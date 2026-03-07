@@ -1,13 +1,15 @@
 #include "leisure/core/engine.h"
-#include <iostream>
+#include <spdlog/spdlog.h>
 
 namespace leisure {
     bool Engine::Initialize() {
-        std::cout << "Engine Initialize()" << std::endl;
+        spdlog::set_level(spdlog::level::debug);
+        SPDLOG_INFO("Engine Initialize()");
+        SPDLOG_DEBUG("Some debug message");
         return true;
     }
 
     void Engine::Run() {
-        std::cout << "Engine Run()" << std::endl;
+        SPDLOG_DEBUG("Engine Run()");
     }
 }

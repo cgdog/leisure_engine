@@ -11,9 +11,19 @@ target_include_directories(${engine_name}
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
-# 编译警告（只影响 engine）
-if (MSVC)
-    target_compile_options(${engine_name} PRIVATE /W4)
-else()
-    target_compile_options(${engine_name} PRIVATE -Wall -Wextra -Wpedantic)
-endif()
+# Set log configs
+target_link_libraries(${engine_name} PUBLIC spdlog::spdlog_header_only)
+target_compile_definitions(${engine_name}
+    PRIVATE
+    $<$<CONFIG:Release>:SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_OFF>
+)
+target_compile_definitions(${engine_name}
+    PRIVATE
+    $<$<CONFIG:Debug>:SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_DEBUG>
+)
+
+# Compiler warning (Only affect leisure_engine)
+target_compile_options(${engine_name} PRIVATE
+    $<$<CXX_COMPILER_ID:MSVC>:/W4>
+    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wpedantic>
+)

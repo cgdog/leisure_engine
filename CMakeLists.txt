@@ -12,4 +12,5 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
 add_subdirectory(engine)
 add_subdirectory(examples)
+add_subdirectory(third_party)
 # add_subdirectory(editor)
