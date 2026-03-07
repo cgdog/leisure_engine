@@ -1,17 +1,19 @@
-add_library(leisure_engine STATIC)
-target_sources(leisure_engine
+set(engine_name leisure_engine)
+
+add_library(${engine_name} STATIC)
+target_sources(${engine_name}
     PRIVATE
-        src/leisure_engine.cpp
+    src/core/engine.cpp
 )
 
-target_include_directories(leisure_engine
+target_include_directories(${engine_name}
     PUBLIC
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
 # 编译警告（只影响 engine）
 if (MSVC)
-    target_compile_options(leisure_engine PRIVATE /W4)
+    target_compile_options(${engine_name} PRIVATE /W4)
 else()
-    target_compile_options(leisure_engine PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(${engine_name} PRIVATE -Wall -Wextra -Wpedantic)
 endif()
