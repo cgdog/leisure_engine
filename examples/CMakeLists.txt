@@ -1,1 +1,1 @@
-add_subdirectory(hello_leisure)
+add_subdirectory(primitives)

@@ -11,6 +11,10 @@ target_include_directories(${engine_name}
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
+find_package(Vulkan REQUIRED)
+target_link_libraries(${engine_name} PUBLIC glm::glm)
+target_link_libraries(${engine_name} PRIVATE ${Vulkan_LIBRARIES} glfw)
+
 # Set log configs
 target_link_libraries(${engine_name} PUBLIC spdlog::spdlog_header_only)
 target_compile_definitions(${engine_name}
