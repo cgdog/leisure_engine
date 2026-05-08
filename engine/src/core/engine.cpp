@@ -6,11 +6,16 @@ namespace leisure {
     }
 
     Engine::~Engine() {
+        if (rhi_device_) {
+            rhi_device_->WaitIdle();
+        }
         SPDLOG_INFO("Engine destroyed");
     }
 
     bool Engine::Initialize() {
+        spdlog::set_level(spdlog::level::debug);
         SPDLOG_INFO("Engine Initialize()");
+
         WindowConfig window_config;
         window_config.title = "Leisure Engine - Primitives";
         window_config.width = 1280;
@@ -32,6 +37,20 @@ namespace leisure {
         window_->SetCloseCallback([]() {
             SPDLOG_INFO("Window close requested");
         });
+
+        RHIDeviceConfig rhi_config;
+        rhi_config.application_name = "Leisure Engine";
+        rhi_config.application_version = 1;
+        rhi_config.validation_layers = true;
+
+        rhi_device_ = std::make_unique<RHIDevice>(rhi_config);
+        
+        if (!rhi_device_->Initialize()) {
+            SPDLOG_ERROR("Failed to initialize RHI device");
+            return false;
+        }
+
+        SPDLOG_INFO("Vulkan device: {}", rhi_device_->GetDeviceName());
         
         return true;
     }

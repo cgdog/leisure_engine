@@ -1,0 +1,424 @@
+#include "leisure/rhi/rhi_device.h"
+#include <spdlog/spdlog.h>
+#include <vulkan/vulkan.h>
+#include <GLFW/glfw3.h>
+
+namespace leisure {
+    /**
+     * @brief Implementation class that hides Vulkan device details.
+     */
+    class RHIDevice::Impl {
+    public:
+        /**
+         * @brief Constructs the implementation with device configuration.
+         * 
+         * @param config Device configuration parameters.
+         */
+        explicit Impl(const RHIDeviceConfig& config)
+            : config_(config) {
+        }
+
+        /**
+         * @brief Destroys the implementation and cleans up Vulkan resources.
+         */
+        ~Impl() {
+            if (device_) {
+                vkDestroyDevice(device_, nullptr);
+            }
+            
+            if (instance_) {
+                vkDestroyInstance(instance_, nullptr);
+            }
+        }
+
+        /**
+         * @brief Initializes Vulkan instance, physical device, and logical device.
+         * 
+         * @return true if initialization succeeds, false otherwise.
+         */
+        bool Initialize() {
+            if (!CreateInstance()) {
+                return false;
+            }
+
+            if (!PickPhysicalDevice()) {
+                return false;
+            }
+
+            if (!CreateLogicalDevice()) {
+                return false;
+            }
+
+            SPDLOG_INFO("Vulkan device initialized successfully");
+            return true;
+        }
+
+        /**
+         * @brief Waits for all GPU operations to complete.
+         */
+        void WaitIdle() {
+            if (device_) {
+                vkDeviceWaitIdle(device_);
+            }
+        }
+
+        /**
+         * @brief Gets the name of the physical device.
+         * 
+         * @return std::string Name of the physical device.
+         */
+        std::string GetDeviceName() const {
+            VkPhysicalDeviceProperties device_properties;
+            vkGetPhysicalDeviceProperties(physical_device_, &device_properties);
+            return device_properties.deviceName;
+        }
+
+    private:
+        /**
+         * @brief Checks if validation layers are available.
+         * 
+         * @return true if all required validation layers are available.
+         */
+        bool CheckValidationLayerSupport() {
+            if (!config_.validation_layers) {
+                return true;
+            }
+
+            uint32_t layer_count;
+            vkEnumerateInstanceLayerProperties(&layer_count, nullptr);
+
+            std::vector<VkLayerProperties> available_layers(layer_count);
+            vkEnumerateInstanceLayerProperties(&layer_count, available_layers.data());
+
+            for (const char* layer_name : validation_layers_) {
+                bool layer_found = false;
+
+                for (const auto& layer_properties : available_layers) {
+                    if (strcmp(layer_name, layer_properties.layerName) == 0) {
+                        layer_found = true;
+                        break;
+                    }
+                }
+
+                if (!layer_found) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /**
+         * @brief Gets required extensions based on platform and validation layers.
+         * 
+         * @return std::vector<const char*> list of required extension names.
+         */
+        std::vector<const char*> GetRequiredExtensions() {
+            uint32_t glfw_extension_count = 0;
+            const char** glfw_extensions = nullptr;
+            glfw_extensions = glfwGetRequiredInstanceExtensions(&glfw_extension_count);
+
+            if (!glfw_extensions) {
+                SPDLOG_ERROR("Failed to get GLFW required instance extensions");
+                return {};
+            }
+
+            std::vector<const char*> extensions(glfw_extensions, glfw_extensions + glfw_extension_count);
+
+#ifdef __APPLE__
+            extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+#endif
+
+            if (config_.validation_layers) {
+                extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+            }
+
+            return extensions;
+        }
+
+        /**
+         * @brief Creates the Vulkan instance.
+         * 
+         * @return true if instance creation succeeds.
+         */
+        bool CreateInstance() {
+            if (config_.validation_layers && !CheckValidationLayerSupport()) {
+                SPDLOG_ERROR("Validation layers requested but not available");
+                return false;
+            }
+
+            VkApplicationInfo app_info{};
+            app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+            app_info.pApplicationName = config_.application_name.c_str();
+            app_info.applicationVersion = config_.application_version;
+            app_info.pEngineName = "Leisure Engine";
+            app_info.engineVersion = VK_MAKE_VERSION(0, 0, 1);
+            app_info.apiVersion = VK_API_VERSION_1_3;
+
+            VkInstanceCreateInfo create_info{};
+            create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+            create_info.pApplicationInfo = &app_info;
+
+#ifdef __APPLE__
+            create_info.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+#endif
+
+            auto extensions = GetRequiredExtensions();
+            if (extensions.empty()) {
+                SPDLOG_ERROR("Failed to get required instance extensions");
+                return false;
+            }
+
+            create_info.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+            create_info.ppEnabledExtensionNames = extensions.data();
+
+            if (config_.validation_layers) {
+                create_info.enabledLayerCount = static_cast<uint32_t>(validation_layers_.size());
+                create_info.ppEnabledLayerNames = validation_layers_.data();
+            } else {
+                create_info.enabledLayerCount = 0;
+            }
+
+            VkResult result = vkCreateInstance(&create_info, nullptr, &instance_);
+            if (result != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to create Vulkan instance: {}", static_cast<int>(result));
+                return false;
+            }
+
+            SPDLOG_INFO("Vulkan instance created successfully");
+            return true;
+        }
+
+        /**
+         * @brief Checks if a physical device is suitable for rendering.
+         * 
+         * @param device Physical device to check.
+         * @return true if device meets requirements.
+         */
+        bool IsDeviceSuitable(VkPhysicalDevice device) {
+            VkPhysicalDeviceProperties device_properties;
+            VkPhysicalDeviceFeatures device_features;
+            vkGetPhysicalDeviceProperties(device, &device_properties);
+            vkGetPhysicalDeviceFeatures(device, &device_features);
+
+#ifdef __APPLE__
+            return true;
+#else
+            bool has_discrete_gpu = device_properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+            
+            if (!has_discrete_gpu) {
+                SPDLOG_DEBUG("Device is not discrete GPU");
+            }
+            
+            return has_discrete_gpu;
+#endif
+        }
+
+        /**
+         * @brief Converts device type enum to string.
+         * 
+         * @param type Device type to convert.
+         * @return const char* String representation of device type.
+         */
+        const char* GetDeviceTypeString(VkPhysicalDeviceType type) {
+            switch (type) {
+                case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+                    return "Integrated GPU";
+                case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+                    return "Discrete GPU";
+                case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+                    return "Virtual GPU";
+                case VK_PHYSICAL_DEVICE_TYPE_CPU:
+                    return "CPU";
+                default:
+                    return "Unknown";
+            }
+        }
+
+        /**
+         * @brief Prints detailed information about all available devices.
+         * 
+         * @param devices Vector of physical devices to print.
+         */
+        void PrintDeviceDetails(const std::vector<VkPhysicalDevice>& devices) {
+            SPDLOG_INFO("=== Available Devices Details ===");
+            for (size_t i = 0; i < devices.size(); ++i) {
+                VkPhysicalDeviceProperties properties;
+                VkPhysicalDeviceFeatures features;
+                vkGetPhysicalDeviceProperties(devices[i], &properties);
+                vkGetPhysicalDeviceFeatures(devices[i], &features);
+
+                SPDLOG_INFO("Device {}: {}", i, properties.deviceName);
+                SPDLOG_INFO("  Type: {}", GetDeviceTypeString(properties.deviceType));
+                SPDLOG_INFO("  API Version: {}.{}.{}", 
+                    VK_VERSION_MAJOR(properties.apiVersion),
+                    VK_VERSION_MINOR(properties.apiVersion),
+                    VK_VERSION_PATCH(properties.apiVersion));
+                SPDLOG_INFO("  Driver Version: {}.{}.{}", 
+                    VK_VERSION_MAJOR(properties.driverVersion),
+                    VK_VERSION_MINOR(properties.driverVersion),
+                    VK_VERSION_PATCH(properties.driverVersion));
+                SPDLOG_INFO("  Geometry Shader: {}", features.geometryShader ? "Supported" : "Not Supported");
+            }
+            SPDLOG_INFO("===================================");
+        }
+
+        /**
+         * @brief Selects a suitable physical device.
+         * 
+         * @return true if a suitable device is found.
+         */
+        bool PickPhysicalDevice() {
+            uint32_t device_count = 0;
+            vkEnumeratePhysicalDevices(instance_, &device_count, nullptr);
+
+            if (device_count == 0) {
+                SPDLOG_ERROR("Failed to find GPUs with Vulkan support");
+                return false;
+            }
+
+            SPDLOG_INFO("Found {} physical device(s)", device_count);
+
+            std::vector<VkPhysicalDevice> devices(device_count);
+            vkEnumeratePhysicalDevices(instance_, &device_count, devices.data());
+
+            for (size_t i = 0; i < devices.size(); ++i) {
+                VkPhysicalDeviceProperties properties;
+                vkGetPhysicalDeviceProperties(devices[i], &properties);
+
+                SPDLOG_INFO("Device {}: {} (Type: {})", 
+                    i, 
+                    properties.deviceName,
+                    GetDeviceTypeString(properties.deviceType));
+
+                if (IsDeviceSuitable(devices[i])) {
+                    physical_device_ = devices[i];
+                    SPDLOG_INFO("Selected physical device: {}", properties.deviceName);
+                    return true;
+                } else {
+                    SPDLOG_DEBUG("Device {} is not suitable", i);
+                }
+            }
+
+            SPDLOG_ERROR("Failed to find a suitable GPU");
+            PrintDeviceDetails(devices);
+            return false;
+        }
+
+        /**
+         * @brief Finds a queue family that supports graphics operations.
+         * 
+         * @param device Physical device to query.
+         * @return uint32_t Queue family index, or UINT32_MAX if not found.
+         */
+        uint32_t FindGraphicsQueueFamily(VkPhysicalDevice device) {
+            uint32_t queue_family_count = 0;
+            vkGetPhysicalDeviceQueueFamilyProperties(device, &queue_family_count, nullptr);
+
+            std::vector<VkQueueFamilyProperties> queue_families(queue_family_count);
+            vkGetPhysicalDeviceQueueFamilyProperties(device, &queue_family_count, queue_families.data());
+
+            for (uint32_t i = 0; i < queue_family_count; ++i) {
+                if (queue_families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) {
+                    return i;
+                }
+            }
+
+            return UINT32_MAX;
+        }
+
+        /**
+         * @brief Gets the list of extensions to enable for the logical device.
+         * 
+         * @return std::vector<const char*> List of device extension names.
+         */
+        std::vector<const char*> GetDeviceExtensions() {
+            std::vector<const char*> extensions;
+
+#ifdef __APPLE__
+            extensions.push_back("VK_KHR_portability_subset");
+#endif
+
+            return extensions;
+        }
+
+        /**
+         * @brief Creates the logical device and queues.
+         * 
+         * @return true if logical device creation succeeds.
+         */
+        bool CreateLogicalDevice() {
+            uint32_t graphics_queue_family = FindGraphicsQueueFamily(physical_device_);
+            if (graphics_queue_family == UINT32_MAX) {
+                SPDLOG_ERROR("Failed to find graphics queue family");
+                return false;
+            }
+
+            float queue_priority = 1.0f;
+            VkDeviceQueueCreateInfo queue_create_info{};
+            queue_create_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+            queue_create_info.queueFamilyIndex = graphics_queue_family;
+            queue_create_info.queueCount = 1;
+            queue_create_info.pQueuePriorities = &queue_priority;
+
+            auto device_extensions = GetDeviceExtensions();
+
+            VkPhysicalDeviceDynamicRenderingFeatures dynamic_rendering_feature{};
+            dynamic_rendering_feature.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
+            dynamic_rendering_feature.dynamicRendering = VK_TRUE;
+
+            VkDeviceCreateInfo create_info{};
+            create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+            create_info.pNext = &dynamic_rendering_feature;
+            create_info.queueCreateInfoCount = 1;
+            create_info.pQueueCreateInfos = &queue_create_info;
+            create_info.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
+            create_info.ppEnabledExtensionNames = device_extensions.data();
+
+            if (config_.validation_layers) {
+                create_info.enabledLayerCount = static_cast<uint32_t>(validation_layers_.size());
+                create_info.ppEnabledLayerNames = validation_layers_.data();
+            } else {
+                create_info.enabledLayerCount = 0;
+            }
+
+            if (vkCreateDevice(physical_device_, &create_info, nullptr, &device_) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to create logical device");
+                return false;
+            }
+
+            vkGetDeviceQueue(device_, graphics_queue_family, 0, &graphics_queue_);
+
+            SPDLOG_INFO("Logical device created with Dynamic Rendering support");
+            return true;
+        }
+
+        RHIDeviceConfig config_;
+        VkInstance instance_ = VK_NULL_HANDLE;
+        VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
+        VkDevice device_ = VK_NULL_HANDLE;
+        VkQueue graphics_queue_ = VK_NULL_HANDLE;
+
+        const std::vector<const char*> validation_layers_ = {
+            "VK_LAYER_KHRONOS_validation"
+        };
+    };
+
+    RHIDevice::RHIDevice(const RHIDeviceConfig& config)
+        : impl_(std::make_unique<Impl>(config)) {
+    }
+
+    RHIDevice::~RHIDevice() = default;
+
+    bool RHIDevice::Initialize() {
+        return impl_->Initialize();
+    }
+
+    void RHIDevice::WaitIdle() {
+        impl_->WaitIdle();
+    }
+
+    std::string RHIDevice::GetDeviceName() const {
+        return impl_->GetDeviceName();
+    }
+}

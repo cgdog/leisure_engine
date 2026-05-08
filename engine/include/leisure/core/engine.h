@@ -1,6 +1,7 @@
 #pragma once
 
-#include "window.h"
+#include "leisure/core/window.h"
+#include "leisure/rhi/rhi_device.h"
 #include <memory>
 
 namespace leisure {
@@ -33,5 +34,6 @@ namespace leisure {
 
     private:
         std::unique_ptr<Window> window_;
+        std::unique_ptr<RHIDevice> rhi_device_;
     };
 }
