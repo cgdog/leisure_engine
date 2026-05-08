@@ -4,6 +4,7 @@ add_library(${engine_name} STATIC)
 target_sources(${engine_name}
     PRIVATE
     src/core/engine.cpp
+    src/core/window.cpp
 )
 
 target_include_directories(${engine_name}
