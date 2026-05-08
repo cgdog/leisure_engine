@@ -12,8 +12,8 @@ target_include_directories(${engine_name}
 )
 
 find_package(Vulkan REQUIRED)
-target_link_libraries(${engine_name} PUBLIC glm::glm)
 target_link_libraries(${engine_name} PRIVATE ${Vulkan_LIBRARIES} glfw)
+target_link_libraries(${engine_name} PUBLIC glm::glm)
 
 # Set log configs
 target_link_libraries(${engine_name} PUBLIC spdlog::spdlog_header_only)

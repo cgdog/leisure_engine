@@ -1,6 +1,7 @@
 add_subdirectory(glfw-3.4)
 add_subdirectory(VulkanMemoryAllocator-3.3.0)
 add_subdirectory(glm-1.0.3)
+set(SPDLOG_SYSTEM_INCLUDES ON)
 add_subdirectory(spdlog-1.17.0)
 add_subdirectory(googletest-1.17.0)
 # add_subdirectory(imgui-1.92.6)
