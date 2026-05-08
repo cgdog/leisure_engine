@@ -12,7 +12,9 @@ target_include_directories(${engine_name}
 )
 
 find_package(Vulkan REQUIRED)
-target_link_libraries(${engine_name} PRIVATE ${Vulkan_LIBRARIES} glfw)
+target_link_libraries(${engine_name} PRIVATE Vulkan::Vulkan glfw)
+message(STATUS "Vulkan found: ${Vulkan_FOUND}")
+message(STATUS "Vulkan version: ${Vulkan_VERSION}")
 target_link_libraries(${engine_name} PUBLIC glm::glm)
 
 # Set log configs
