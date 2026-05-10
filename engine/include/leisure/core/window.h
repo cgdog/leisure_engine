@@ -88,6 +88,13 @@ namespace leisure {
          */
         virtual void SetCloseCallback(std::function<void()> callback) = 0;
 
+        /**
+         * @brief Gets the native window handle (platform-specific).
+         * 
+         * @return void* Native window handle (GLFWwindow* for desktop, ANativeWindow* for Android, etc.).
+         */
+        virtual void* GetNativeWindow() const = 0;
+
     protected:
         IWindow() = default;
     };

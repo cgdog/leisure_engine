@@ -78,6 +78,13 @@ namespace leisure {
          */
         void SetCloseCallback(std::function<void()> callback) override;
 
+        /**
+         * @brief Gets the native GLFW window handle.
+         * 
+         * @return void* GLFWwindow pointer.
+         */
+        void* GetNativeWindow() const override;
+
     private:
         class Impl;
         std::unique_ptr<Impl> impl_;

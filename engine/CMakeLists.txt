@@ -8,6 +8,7 @@ target_sources(${engine_name}
     src/core/platform/desktop/glfw_window.cpp
     src/rhi/rhi_factory.cpp
     src/rhi/backend/vulkan/vulkan_rhi_device.cpp
+    src/rhi/backend/vulkan/vulkan_rhi_swapchain.cpp
 )
 
 # Platform detection and definitions

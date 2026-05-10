@@ -50,6 +50,27 @@ namespace leisure {
          */
         virtual std::string GetDeviceName() const = 0;
 
+        /**
+         * @brief Gets the native graphics API instance handle (backend-specific).
+         * 
+         * @return void* Native instance handle (VkInstance for Vulkan, MTLDevice for Metal, etc.).
+         */
+        virtual void* GetNativeInstance() const = 0;
+
+        /**
+         * @brief Gets the native logical device handle (backend-specific).
+         * 
+         * @return void* Native device handle (VkDevice for Vulkan, id<MTLDevice> for Metal, etc.).
+         */
+        virtual void* GetNativeDevice() const = 0;
+
+        /**
+         * @brief Gets the native graphics queue handle (backend-specific).
+         * 
+         * @return void* Native queue handle (VkQueue for Vulkan, id<MTLCommandQueue> for Metal, etc.).
+         */
+        virtual void* GetNativeGraphicsQueue() const = 0;
+
     protected:
         IRHIDevice() = default;
     };

@@ -43,6 +43,27 @@ namespace leisure {
          */
         std::string GetDeviceName() const override;
 
+        /**
+         * @brief Gets the native Vulkan instance handle.
+         * 
+         * @return void* VkInstance pointer.
+         */
+        void* GetNativeInstance() const override;
+
+        /**
+         * @brief Gets the native Vulkan logical device handle.
+         * 
+         * @return void* VkDevice pointer.
+         */
+        void* GetNativeDevice() const override;
+
+        /**
+         * @brief Gets the native Vulkan graphics queue handle.
+         * 
+         * @return void* VkQueue pointer.
+         */
+        void* GetNativeGraphicsQueue() const override;
+
     private:
         class Impl;
         std::unique_ptr<Impl> impl_;

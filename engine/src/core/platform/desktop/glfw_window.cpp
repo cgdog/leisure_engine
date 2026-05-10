@@ -202,4 +202,8 @@ namespace leisure {
     void GLFWWindow::SetCloseCallback(std::function<void()> callback) {
         impl_->SetCloseCallback(std::move(callback));
     }
+
+    void* GLFWWindow::GetNativeWindow() const {
+        return impl_->GetNativeWindow();
+    }
 }

@@ -51,6 +51,21 @@ namespace leisure {
         }
 
         SPDLOG_INFO("Vulkan device: {}", rhi_device_->GetDeviceName());
+
+        // Initialize swapchain
+        SwapchainConfig swapchain_config;
+        swapchain_config.width = static_cast<uint32_t>(window_->GetWidth());
+        swapchain_config.height = static_cast<uint32_t>(window_->GetHeight());
+        swapchain_config.vsync = window_config.vsync;
+
+        swapchain_ = CreateRHISwapchain();
+        
+        if (!swapchain_->Initialize(rhi_device_.get(), window_.get(), swapchain_config)) {
+            SPDLOG_ERROR("Failed to initialize swapchain");
+            return false;
+        }
+
+        SPDLOG_INFO("Swapchain initialized: {}x{}", swapchain_->GetWidth(), swapchain_->GetHeight());
         
         return true;
     }
@@ -59,7 +74,16 @@ namespace leisure {
         SPDLOG_DEBUG("Engine Run()");
 
         while (window_->Update()) {
-            window_->SwapBuffers();
+            // Render frame using swapchain
+            uint32_t image_index = 0;
+            if (swapchain_->AcquireNextImage(image_index)) {
+                // TODO: Record and submit rendering commands here
+                
+                // Present the frame
+                if (!swapchain_->Present(image_index)) {
+                    SPDLOG_WARN("Failed to present frame");
+                }
+            }
         }
 
         SPDLOG_INFO("Engine loop ended");

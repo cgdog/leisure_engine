@@ -73,6 +73,18 @@ namespace leisure {
             return device_properties.deviceName;
         }
 
+        void* GetNativeInstance() const {
+            return instance_;
+        }
+
+        void* GetNativeDevice() const {
+            return device_;
+        }
+
+        void* GetNativeGraphicsQueue() const {
+            return graphics_queue_;
+        }
+
     private:
         /**
          * @brief Checks if validation layers are available.
@@ -420,5 +432,17 @@ namespace leisure {
 
     std::string VulkanRHIDevice::GetDeviceName() const {
         return impl_->GetDeviceName();
+    }
+
+    void* VulkanRHIDevice::GetNativeInstance() const {
+        return impl_->GetNativeInstance();
+    }
+
+    void* VulkanRHIDevice::GetNativeDevice() const {
+        return impl_->GetNativeDevice();
+    }
+
+    void* VulkanRHIDevice::GetNativeGraphicsQueue() const {
+        return impl_->GetNativeGraphicsQueue();
     }
 }
