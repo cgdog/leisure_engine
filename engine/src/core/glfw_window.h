@@ -1,0 +1,85 @@
+#pragma once
+
+#include "leisure/core/window.h"
+#include <memory>
+
+namespace leisure {
+    /**
+     * @brief GLFW-based window implementation for desktop platforms.
+     * 
+     * Implements IWindow interface using GLFW library.
+     * Suitable for Windows, macOS, and Linux desktop platforms.
+     */
+    class GLFWWindow : public IWindow {
+    public:
+        /**
+         * @brief Constructs a GLFWWindow object.
+         * 
+         * @param config Window configuration parameters.
+         */
+        explicit GLFWWindow(const WindowConfig& config);
+
+        /**
+         * @brief Destroys the GLFWWindow object and cleans up resources.
+         */
+        ~GLFWWindow() override;
+
+        /**
+         * @brief Initializes the window and creates the GLFW window.
+         * 
+         * @return true if initialization succeeds, false otherwise.
+         */
+        bool Initialize() override;
+
+        /**
+         * @brief Processes window events and checks for close requests.
+         * 
+         * @return true if window should remain open, false if close requested.
+         */
+        bool Update() override;
+
+        /**
+         * @brief Swaps the front and back buffers.
+         */
+        void SwapBuffers() override;
+
+        /**
+         * @brief Checks if the window has been requested to close.
+         * 
+         * @return true if close requested, false otherwise.
+         */
+        bool ShouldClose() const override;
+
+        /**
+         * @brief Gets the window width.
+         * 
+         * @return int current window width in pixels.
+         */
+        int GetWidth() const override;
+
+        /**
+         * @brief Gets the window height.
+         * 
+         * @return int current window height in pixels.
+         */
+        int GetHeight() const override;
+
+        /**
+         * @brief Sets the callback for window resize events.
+         * 
+         * @param callback Function called when window is resized.
+         */
+        void SetResizeCallback(std::function<void(int, int)> callback) override;
+
+        /**
+         * @brief Sets the callback for window close events.
+         * 
+         * @param callback Function called when window is closed.
+         */
+        void SetCloseCallback(std::function<void()> callback) override;
+
+    private:
+        class Impl;
+        std::unique_ptr<Impl> impl_;
+    };
+}

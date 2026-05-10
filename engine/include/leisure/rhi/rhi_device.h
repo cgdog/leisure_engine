@@ -14,51 +14,51 @@ namespace leisure {
     };
 
     /**
-     * @brief RHI Device class that encapsulates Vulkan device management.
+     * @brief Abstract interface for RHI device management.
      * 
-     * Provides abstraction for:
-     * - Vulkan Instance creation
-     * - Physical device selection
+     * Provides a backend-independent abstraction for:
+     * - Graphics API instance creation (Vulkan/Metal/D3D12)
+     * - Physical/adapter device selection
      * - Logical device creation
-     * - Queue management
+     * - Queue/command queue management
      * 
-     * Implementation details are hidden using Pimpl idiom.
+     * Backend-specific implementations should inherit from this interface.
      */
-    class RHIDevice {
+    class IRHIDevice {
     public:
         /**
-         * @brief Constructs a RHIDevice object.
-         * 
-         * @param config Device configuration parameters.
+         * @brief Virtual destructor.
          */
-        explicit RHIDevice(const RHIDeviceConfig& config);
+        virtual ~IRHIDevice() = default;
 
         /**
-         * @brief Destroys the RHIDevice object and cleans up resources.
-         */
-        ~RHIDevice();
-
-        /**
-         * @brief Initializes the Vulkan instance and device.
+         * @brief Initializes the graphics API instance and device.
          * 
          * @return true if initialization succeeds, false otherwise.
          */
-        bool Initialize();
+        virtual bool Initialize() = 0;
 
         /**
          * @brief Waits for all GPU operations to complete.
          */
-        void WaitIdle();
+        virtual void WaitIdle() = 0;
 
         /**
-         * @brief Gets the name of the selected physical device.
+         * @brief Gets the name of the selected physical/adapter device.
          * 
-         * @return The device name.
+         * @return std::string device name.
          */
-        std::string GetDeviceName() const;
+        virtual std::string GetDeviceName() const = 0;
 
-    private:
-        class Impl;
-        std::unique_ptr<Impl> impl_;
+    protected:
+        IRHIDevice() = default;
     };
+
+    /**
+     * @brief Factory function to create a backend-specific RHI device instance.
+     * 
+     * @param config Device configuration parameters.
+     * @return std::unique_ptr<IRHIDevice> Backend-specific device implementation.
+     */
+    std::unique_ptr<IRHIDevice> CreateRHIDevice(const RHIDeviceConfig& config);
 }

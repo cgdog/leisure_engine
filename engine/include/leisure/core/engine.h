@@ -33,7 +33,7 @@ namespace leisure {
         void Run();
 
     private:
-        std::unique_ptr<Window> window_;
-        std::unique_ptr<RHIDevice> rhi_device_;
+        std::unique_ptr<IWindow> window_;
+        std::unique_ptr<IRHIDevice> rhi_device_;
     };
 }

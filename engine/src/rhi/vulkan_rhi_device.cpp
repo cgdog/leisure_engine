@@ -1,4 +1,4 @@
-#include "leisure/rhi/rhi_device.h"
+#include "vulkan_rhi_device.h"
 #include <spdlog/spdlog.h>
 #include <vulkan/vulkan.h>
 #include <GLFW/glfw3.h>
@@ -7,7 +7,7 @@ namespace leisure {
     /**
      * @brief Implementation class that hides Vulkan device details.
      */
-    class RHIDevice::Impl {
+    class VulkanRHIDevice::Impl {
     public:
         /**
          * @brief Constructs the implementation with device configuration.
@@ -404,21 +404,31 @@ namespace leisure {
         };
     };
 
-    RHIDevice::RHIDevice(const RHIDeviceConfig& config)
+    VulkanRHIDevice::VulkanRHIDevice(const RHIDeviceConfig& config)
         : impl_(std::make_unique<Impl>(config)) {
     }
 
-    RHIDevice::~RHIDevice() = default;
+    VulkanRHIDevice::~VulkanRHIDevice() = default;
 
-    bool RHIDevice::Initialize() {
+    bool VulkanRHIDevice::Initialize() {
         return impl_->Initialize();
     }
 
-    void RHIDevice::WaitIdle() {
+    void VulkanRHIDevice::WaitIdle() {
         impl_->WaitIdle();
     }
 
-    std::string RHIDevice::GetDeviceName() const {
+    std::string VulkanRHIDevice::GetDeviceName() const {
         return impl_->GetDeviceName();
+    }
+
+    /**
+     * @brief Factory function implementation for Vulkan backend.
+     * 
+     * @param config Device configuration parameters.
+     * @return std::unique_ptr<IRHIDevice> Vulkan-based device instance.
+     */
+    std::unique_ptr<IRHIDevice> CreateRHIDevice(const RHIDeviceConfig& config) {
+        return std::make_unique<VulkanRHIDevice>(config);
     }
 }

@@ -4,8 +4,8 @@ add_library(${engine_name} STATIC)
 target_sources(${engine_name}
     PRIVATE
     src/core/engine.cpp
-    src/core/window.cpp
-    src/rhi/rhi_device.cpp
+    src/core/glfw_window.cpp
+    src/rhi/vulkan_rhi_device.cpp
 )
 
 target_include_directories(${engine_name}

@@ -1,4 +1,4 @@
-#include "leisure/core/window.h"
+#include "glfw_window.h"
 #include <spdlog/spdlog.h>
 #include <GLFW/glfw3.h>
 
@@ -6,7 +6,7 @@ namespace leisure {
     /**
      * @brief Implementation class that hides GLFW details.
      */
-    class Window::Impl {
+    class GLFWWindow::Impl {
     public:
         /**
          * @brief Constructs the implementation with window configuration.
@@ -165,41 +165,51 @@ namespace leisure {
         std::function<void()> close_callback_;
     };
 
-    Window::Window(const WindowConfig& config)
+    GLFWWindow::GLFWWindow(const WindowConfig& config)
         : impl_(std::make_unique<Impl>(config)) {
     }
 
-    Window::~Window() = default;
+    GLFWWindow::~GLFWWindow() = default;
 
-    bool Window::Initialize() {
+    bool GLFWWindow::Initialize() {
         return impl_->Initialize();
     }
 
-    bool Window::Update() {
+    bool GLFWWindow::Update() {
         return impl_->Update();
     }
 
-    void Window::SwapBuffers() {
+    void GLFWWindow::SwapBuffers() {
         impl_->SwapBuffers();
     }
 
-    bool Window::ShouldClose() const {
+    bool GLFWWindow::ShouldClose() const {
         return impl_->ShouldClose();
     }
 
-    int Window::GetWidth() const {
+    int GLFWWindow::GetWidth() const {
         return impl_->GetWidth();
     }
 
-    int Window::GetHeight() const {
+    int GLFWWindow::GetHeight() const {
         return impl_->GetHeight();
     }
 
-    void Window::SetResizeCallback(std::function<void(int, int)> callback) {
+    void GLFWWindow::SetResizeCallback(std::function<void(int, int)> callback) {
         impl_->SetResizeCallback(std::move(callback));
     }
 
-    void Window::SetCloseCallback(std::function<void()> callback) {
+    void GLFWWindow::SetCloseCallback(std::function<void()> callback) {
         impl_->SetCloseCallback(std::move(callback));
+    }
+
+    /**
+     * @brief Factory function implementation for desktop platforms.
+     * 
+     * @param config Window configuration parameters.
+     * @return std::unique_ptr<IWindow> GLFW-based window instance.
+     */
+    std::unique_ptr<IWindow> CreateWindow(const WindowConfig& config) {
+        return std::make_unique<GLFWWindow>(config);
     }
 }

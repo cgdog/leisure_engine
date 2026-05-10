@@ -23,7 +23,7 @@ namespace leisure {
         window_config.resizable = true;
         window_config.vsync = true;
 
-        window_ = std::make_unique<Window>(window_config);
+        window_ = CreateWindow(window_config);
         
         if (!window_->Initialize()) {
             SPDLOG_ERROR("Failed to initialize window");
@@ -43,7 +43,7 @@ namespace leisure {
         rhi_config.application_version = 1;
         rhi_config.validation_layers = true;
 
-        rhi_device_ = std::make_unique<RHIDevice>(rhi_config);
+        rhi_device_ = CreateRHIDevice(rhi_config);
         
         if (!rhi_device_->Initialize()) {
             SPDLOG_ERROR("Failed to initialize RHI device");
