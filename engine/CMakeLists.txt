@@ -38,6 +38,8 @@ endif()
 target_include_directories(${engine_name}
     PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PRIVATE
+    ${CMAKE_SOURCE_DIR}/third_party/VulkanMemoryAllocator-3.3.0/include
 )
 
 find_package(Vulkan REQUIRED)
@@ -45,6 +47,10 @@ target_link_libraries(${engine_name} PRIVATE Vulkan::Vulkan glfw)
 message(STATUS "Vulkan found: ${Vulkan_FOUND}")
 message(STATUS "Vulkan version: ${Vulkan_VERSION}")
 target_link_libraries(${engine_name} PUBLIC glm::glm)
+
+# VMA configuration
+target_compile_definitions(${engine_name} PRIVATE VMA_STATIC_VULKAN_FUNCTIONS=1)
+target_compile_definitions(${engine_name} PRIVATE VMA_DYNAMIC_VULKAN_FUNCTIONS=1)
 
 # Set log configs
 target_link_libraries(${engine_name} PUBLIC spdlog::spdlog_header_only)

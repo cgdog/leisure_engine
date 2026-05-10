@@ -3,6 +3,10 @@
 #include <vulkan/vulkan.h>
 #include <GLFW/glfw3.h>
 
+// VMA implementation - must be included before vk_mem_alloc.h
+#define VMA_IMPLEMENTATION
+#include <vk_mem_alloc.h>
+
 namespace leisure {
     /**
      * @brief Implementation class that hides Vulkan device details.
@@ -22,12 +26,19 @@ namespace leisure {
          * @brief Destroys the implementation and cleans up Vulkan resources.
          */
         ~Impl() {
+            if (allocator_) {
+                vmaDestroyAllocator(allocator_);
+                allocator_ = nullptr;
+            }
+
             if (device_) {
                 vkDestroyDevice(device_, nullptr);
+                device_ = VK_NULL_HANDLE;
             }
-            
+
             if (instance_) {
                 vkDestroyInstance(instance_, nullptr);
+                instance_ = VK_NULL_HANDLE;
             }
         }
 
@@ -83,6 +94,14 @@ namespace leisure {
 
         void* GetNativeGraphicsQueue() const {
             return graphics_queue_;
+        }
+
+        VmaAllocator GetVmaAllocator() const {
+            return allocator_;
+        }
+
+        void* GetNativePhysicalDevice() const {
+            return physical_device_;
         }
 
     private:
@@ -351,6 +370,9 @@ namespace leisure {
             extensions.push_back("VK_KHR_portability_subset");
 #endif
 
+            // Swapchain extension is required for presentation
+            extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+
             return extensions;
         }
 
@@ -401,7 +423,34 @@ namespace leisure {
 
             vkGetDeviceQueue(device_, graphics_queue_family, 0, &graphics_queue_);
 
+            // Create VMA allocator
+            if (!CreateVmaAllocator()) {
+                SPDLOG_ERROR("Failed to create VMA allocator");
+                return false;
+            }
+
             SPDLOG_INFO("Logical device created with Dynamic Rendering support");
+            return true;
+        }
+
+        /**
+         * @brief Creates the VMA allocator.
+         * 
+         * @return true if allocator creation succeeds.
+         */
+        bool CreateVmaAllocator() {
+            VmaAllocatorCreateInfo allocator_info{};
+            allocator_info.vulkanApiVersion = VK_API_VERSION_1_3;
+            allocator_info.physicalDevice = physical_device_;
+            allocator_info.device = device_;
+            allocator_info.instance = instance_;
+
+            if (vmaCreateAllocator(&allocator_info, &allocator_) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to create VMA allocator");
+                return false;
+            }
+
+            SPDLOG_DEBUG("VMA allocator created successfully");
             return true;
         }
 
@@ -410,6 +459,7 @@ namespace leisure {
         VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
         VkDevice device_ = VK_NULL_HANDLE;
         VkQueue graphics_queue_ = VK_NULL_HANDLE;
+        VmaAllocator allocator_ = nullptr;
 
         const std::vector<const char*> validation_layers_ = {
             "VK_LAYER_KHRONOS_validation"
@@ -444,5 +494,13 @@ namespace leisure {
 
     void* VulkanRHIDevice::GetNativeGraphicsQueue() const {
         return impl_->GetNativeGraphicsQueue();
+    }
+
+    void* VulkanRHIDevice::GetNativePhysicalDevice() const {
+        return impl_->GetNativePhysicalDevice();
+    }
+
+    VmaAllocator VulkanRHIDevice::GetVmaAllocator() const {
+        return impl_->GetVmaAllocator();
     }
 }

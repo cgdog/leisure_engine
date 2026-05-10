@@ -3,12 +3,17 @@
 #include "leisure/rhi/rhi_device.h"
 #include <memory>
 
+// Forward declaration for VMA
+struct VmaAllocator_T;
+typedef struct VmaAllocator_T* VmaAllocator;
+
 namespace leisure {
     /**
      * @brief Vulkan-based RHI device implementation.
      * 
      * Implements IRHIDevice interface using Vulkan API.
      * Supports Dynamic Rendering and modern Vulkan features.
+     * Integrates VMA (Vulkan Memory Allocator) for efficient memory management.
      */
     class VulkanRHIDevice : public IRHIDevice {
     public:
@@ -63,6 +68,20 @@ namespace leisure {
          * @return void* VkQueue pointer.
          */
         void* GetNativeGraphicsQueue() const override;
+
+        /**
+         * @brief Gets the native Vulkan physical device handle.
+         * 
+         * @return void* VkPhysicalDevice pointer.
+         */
+        void* GetNativePhysicalDevice() const override;
+
+        /**
+         * @brief Gets the VMA allocator handle.
+         * 
+         * @return VmaAllocator VMA allocator pointer.
+         */
+        VmaAllocator GetVmaAllocator() const;
 
     private:
         class Impl;

@@ -71,6 +71,13 @@ namespace leisure {
          */
         virtual void* GetNativeGraphicsQueue() const = 0;
 
+        /**
+         * @brief Gets the native physical device/adapter handle (backend-specific).
+         * 
+         * @return void* Native physical device handle (VkPhysicalDevice for Vulkan, MTLDevice for Metal, etc.).
+         */
+        virtual void* GetNativePhysicalDevice() const = 0;
+
     protected:
         IRHIDevice() = default;
     };

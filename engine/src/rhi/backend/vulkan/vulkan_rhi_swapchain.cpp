@@ -41,6 +41,7 @@ namespace leisure {
 
             // Get native Vulkan handles from RHIDevice
             instance_ = static_cast<VkInstance>(vulkan_device_->GetNativeInstance());
+            physical_device_ = static_cast<VkPhysicalDevice>(vulkan_device_->GetNativePhysicalDevice());
             logical_device_ = static_cast<VkDevice>(vulkan_device_->GetNativeDevice());
             present_queue_ = static_cast<VkQueue>(vulkan_device_->GetNativeGraphicsQueue());
 
@@ -202,17 +203,182 @@ namespace leisure {
          * @return true if swapchain creation succeeds.
          */
         bool CreateSwapchain() {
-            // Placeholder implementation
-            // Real implementation would:
-            // 1. Query surface capabilities
-            // 2. Choose surface format
-            // 3. Choose present mode
-            // 4. Create swapchain with appropriate extent
+            // Query surface capabilities
+            VkSurfaceCapabilitiesKHR capabilities;
+            if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device_, surface_, &capabilities) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to query surface capabilities");
+                return false;
+            }
+
+            // Choose surface format
+            VkSurfaceFormatKHR surface_format = ChooseSurfaceFormat();
             
-            swapchain_image_count_ = 3; // Triple buffering
-            swapchain_images_.resize(swapchain_image_count_);
+            // Choose present mode
+            VkPresentModeKHR present_mode = ChoosePresentMode();
+
+            // Determine swapchain extent
+            VkExtent2D extent = ChooseSwapExtent(capabilities);
+
+            // Determine image count
+            uint32_t image_count = capabilities.minImageCount + 1;
+            if (capabilities.maxImageCount > 0 && image_count > capabilities.maxImageCount) {
+                image_count = capabilities.maxImageCount;
+            }
+
+            // Create swapchain
+            VkSwapchainCreateInfoKHR swapchain_create_info{};
+            swapchain_create_info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+            swapchain_create_info.surface = surface_;
+            swapchain_create_info.minImageCount = image_count;
+            swapchain_create_info.imageFormat = surface_format.format;
+            swapchain_create_info.imageColorSpace = surface_format.colorSpace;
+            swapchain_create_info.imageExtent = extent;
+            swapchain_create_info.imageArrayLayers = 1;
+            swapchain_create_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            swapchain_create_info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            swapchain_create_info.preTransform = capabilities.currentTransform;
+            swapchain_create_info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+            swapchain_create_info.presentMode = present_mode;
+            swapchain_create_info.clipped = VK_TRUE;
+            swapchain_create_info.oldSwapchain = VK_NULL_HANDLE;
+
+            if (vkCreateSwapchainKHR(logical_device_, &swapchain_create_info, nullptr, &swapchain_) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to create swapchain");
+                return false;
+            }
+
+            // Get swapchain images
+            if (vkGetSwapchainImagesKHR(logical_device_, swapchain_, &image_count, nullptr) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to get swapchain image count");
+                return false;
+            }
+
+            swapchain_images_.resize(image_count);
+            if (vkGetSwapchainImagesKHR(logical_device_, swapchain_, &image_count, swapchain_images_.data()) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to get swapchain images");
+                return false;
+            }
+
+            swapchain_image_count_ = image_count;
+            config_.width = extent.width;
+            config_.height = extent.height;
+
+            // Create image views for each swapchain image
+            if (!CreateImageViews(surface_format.format)) {
+                SPDLOG_ERROR("Failed to create image views");
+                return false;
+            }
+
+            SPDLOG_DEBUG("Swapchain created with {} images", image_count);
+            return true;
+        }
+
+        /**
+         * @brief Chooses the surface format.
+         * 
+         * @return VkSurfaceFormatKHR Selected surface format.
+         */
+        VkSurfaceFormatKHR ChooseSurfaceFormat() {
+            uint32_t format_count;
+            vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device_, surface_, &format_count, nullptr);
             
-            SPDLOG_DEBUG("Swapchain creation (placeholder)");
+            if (format_count == 0) {
+                SPDLOG_ERROR("No surface formats available");
+                return {VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
+            }
+
+            std::vector<VkSurfaceFormatKHR> formats(format_count);
+            vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device_, surface_, &format_count, formats.data());
+
+            // Prefer SRGB format
+            for (const auto& format : formats) {
+                if (format.format == VK_FORMAT_B8G8R8A8_SRGB && 
+                    format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+                    return format;
+                }
+            }
+
+            // Fallback to first available format
+            return formats[0];
+        }
+
+        /**
+         * @brief Chooses the present mode.
+         * 
+         * @return VkPresentModeKHR Selected present mode.
+         */
+        VkPresentModeKHR ChoosePresentMode() {
+            uint32_t mode_count;
+            vkGetPhysicalDeviceSurfacePresentModesKHR(physical_device_, surface_, &mode_count, nullptr);
+            
+            if (mode_count == 0) {
+                SPDLOG_ERROR("No present modes available");
+                return VK_PRESENT_MODE_FIFO_KHR;
+            }
+
+            std::vector<VkPresentModeKHR> modes(mode_count);
+            vkGetPhysicalDeviceSurfacePresentModesKHR(physical_device_, surface_, &mode_count, modes.data());
+
+            // Prefer MAILBOX for low latency without tearing
+            for (const auto& mode : modes) {
+                if (mode == VK_PRESENT_MODE_MAILBOX_KHR) {
+                    return mode;
+                }
+            }
+
+            // Fallback to FIFO (VSync)
+            return VK_PRESENT_MODE_FIFO_KHR;
+        }
+
+        /**
+         * @brief Chooses the swapchain extent.
+         * 
+         * @param capabilities Surface capabilities.
+         * @return VkExtent2D Selected extent.
+         */
+        VkExtent2D ChooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities) {
+            if (capabilities.currentExtent.width != UINT32_MAX) {
+                return capabilities.currentExtent;
+            }
+
+            VkExtent2D actual_extent = {config_.width, config_.height};
+            actual_extent.width = std::clamp(actual_extent.width, 
+                                            capabilities.minImageExtent.width, 
+                                            capabilities.maxImageExtent.width);
+            actual_extent.height = std::clamp(actual_extent.height, 
+                                             capabilities.minImageExtent.height, 
+                                             capabilities.maxImageExtent.height);
+            return actual_extent;
+        }
+
+        /**
+         * @brief Creates image views for all swapchain images.
+         * 
+         * @param format Image format.
+         * @return true if image view creation succeeds.
+         */
+        bool CreateImageViews(VkFormat format) {
+            image_views_.resize(swapchain_image_count_);
+
+            for (uint32_t i = 0; i < swapchain_image_count_; ++i) {
+                VkImageViewCreateInfo view_info{};
+                view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+                view_info.image = swapchain_images_[i];
+                view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+                view_info.format = format;
+                view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+                view_info.subresourceRange.baseMipLevel = 0;
+                view_info.subresourceRange.levelCount = 1;
+                view_info.subresourceRange.baseArrayLayer = 0;
+                view_info.subresourceRange.layerCount = 1;
+
+                if (vkCreateImageView(logical_device_, &view_info, nullptr, &image_views_[i]) != VK_SUCCESS) {
+                    SPDLOG_ERROR("Failed to create image view {}", i);
+                    return false;
+                }
+            }
+
+            SPDLOG_DEBUG("Created {} image views", swapchain_image_count_);
             return true;
         }
 
@@ -232,6 +398,15 @@ namespace leisure {
          * @brief Cleans up only swapchain-related resources.
          */
         void CleanupSwapchainOnly() {
+            // Destroy image views
+            for (auto& image_view : image_views_) {
+                if (image_view != VK_NULL_HANDLE) {
+                    vkDestroyImageView(logical_device_, image_view, nullptr);
+                    image_view = VK_NULL_HANDLE;
+                }
+            }
+            image_views_.clear();
+
             swapchain_images_.clear();
             
             if (swapchain_ != VK_NULL_HANDLE) {
@@ -257,6 +432,7 @@ namespace leisure {
         VkSurfaceKHR surface_ = VK_NULL_HANDLE;
         VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
         std::vector<VkImage> swapchain_images_;
+        std::vector<VkImageView> image_views_;
         uint32_t swapchain_image_count_ = 0;
     };
 
