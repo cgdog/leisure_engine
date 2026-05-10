@@ -421,14 +421,4 @@ namespace leisure {
     std::string VulkanRHIDevice::GetDeviceName() const {
         return impl_->GetDeviceName();
     }
-
-    /**
-     * @brief Factory function implementation for Vulkan backend.
-     * 
-     * @param config Device configuration parameters.
-     * @return std::unique_ptr<IRHIDevice> Vulkan-based device instance.
-     */
-    std::unique_ptr<IRHIDevice> CreateRHIDevice(const RHIDeviceConfig& config) {
-        return std::make_unique<VulkanRHIDevice>(config);
-    }
 }

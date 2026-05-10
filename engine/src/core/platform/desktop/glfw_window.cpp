@@ -202,14 +202,4 @@ namespace leisure {
     void GLFWWindow::SetCloseCallback(std::function<void()> callback) {
         impl_->SetCloseCallback(std::move(callback));
     }
-
-    /**
-     * @brief Factory function implementation for desktop platforms.
-     * 
-     * @param config Window configuration parameters.
-     * @return std::unique_ptr<IWindow> GLFW-based window instance.
-     */
-    std::unique_ptr<IWindow> CreateWindow(const WindowConfig& config) {
-        return std::make_unique<GLFWWindow>(config);
-    }
 }

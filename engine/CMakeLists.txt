@@ -4,9 +4,35 @@ add_library(${engine_name} STATIC)
 target_sources(${engine_name}
     PRIVATE
     src/core/engine.cpp
-    src/core/glfw_window.cpp
-    src/rhi/vulkan_rhi_device.cpp
+    src/core/window_factory.cpp
+    src/core/platform/desktop/glfw_window.cpp
+    src/rhi/rhi_factory.cpp
+    src/rhi/backend/vulkan/vulkan_rhi_device.cpp
 )
+
+# Platform detection and definitions
+if(APPLE)
+    target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
+elseif(WIN32)
+    target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
+elseif(UNIX AND NOT APPLE)
+    target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
+endif()
+
+# RHI backend selection (default to Vulkan)
+set(LEISURE_RHI_BACKEND "VULKAN" CACHE STRING "RHI backend to use (VULKAN/METAL/D3D12)")
+if(${LEISURE_RHI_BACKEND} STREQUAL "VULKAN")
+    target_compile_definitions(${engine_name} PRIVATE LEISURE_RHI_VULKAN)
+    message(STATUS "RHI Backend: Vulkan")
+elseif(${LEISURE_RHI_BACKEND} STREQUAL "METAL")
+    target_compile_definitions(${engine_name} PRIVATE LEISURE_RHI_METAL)
+    message(STATUS "RHI Backend: Metal")
+elseif(${LEISURE_RHI_BACKEND} STREQUAL "D3D12")
+    target_compile_definitions(${engine_name} PRIVATE LEISURE_RHI_D3D12)
+    message(STATUS "RHI Backend: D3D12")
+else()
+    message(FATAL_ERROR "Unknown RHI backend: ${LEISURE_RHI_BACKEND}")
+endif()
 
 target_include_directories(${engine_name}
     PUBLIC
