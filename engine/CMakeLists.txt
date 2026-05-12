@@ -9,6 +9,7 @@ target_sources(${engine_name}
     src/rhi/rhi_factory.cpp
     src/rhi/backend/vulkan/vulkan_rhi_device.cpp
     src/rhi/backend/vulkan/vulkan_rhi_swapchain.cpp
+    src/rhi/backend/vulkan/vulkan_rhi_command_buffer.cpp
 )
 
 # Platform detection and definitions

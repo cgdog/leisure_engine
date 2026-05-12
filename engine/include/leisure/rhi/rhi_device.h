@@ -4,6 +4,8 @@
 #include <string>
 
 namespace leisure {
+    class IRHICommandBuffer;
+
     /**
      * @brief RHI Device configuration structure.
      */
@@ -84,6 +86,13 @@ namespace leisure {
          * @return void* Native command pool handle (VkCommandPool for Vulkan, etc.).
          */
         virtual void* GetNativeCommandPool() const = 0;
+
+        /**
+         * @brief Creates a new command buffer.
+         * 
+         * @return std::unique_ptr<IRHICommandBuffer> New command buffer instance.
+         */
+        virtual std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer() = 0;
 
     protected:
         IRHIDevice() = default;

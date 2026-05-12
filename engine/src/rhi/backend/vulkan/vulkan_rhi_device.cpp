@@ -1,4 +1,5 @@
 #include "vulkan_rhi_device.h"
+#include "vulkan_rhi_command_buffer.h"
 #include <spdlog/spdlog.h>
 #include <vulkan/vulkan.h>
 #include <GLFW/glfw3.h>
@@ -539,6 +540,10 @@ namespace leisure {
 
     void* VulkanRHIDevice::GetNativeCommandPool() const {
         return impl_->GetNativeCommandPool();
+    }
+
+    std::unique_ptr<IRHICommandBuffer> VulkanRHIDevice::CreateCommandBuffer() {
+        return std::make_unique<VulkanRHICommandBuffer>(this, impl_->GetNativeCommandPool());
     }
 
     VmaAllocator VulkanRHIDevice::GetVmaAllocator() const {

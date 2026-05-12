@@ -84,6 +84,13 @@ namespace leisure {
         void* GetNativeCommandPool() const override;
 
         /**
+         * @brief Creates a new Vulkan command buffer.
+         * 
+         * @return std::unique_ptr<IRHICommandBuffer> New command buffer instance.
+         */
+        std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer() override;
+
+        /**
          * @brief Gets the VMA allocator handle.
          * 
          * @return VmaAllocator VMA allocator pointer.

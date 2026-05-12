@@ -30,8 +30,16 @@ namespace leisure {
             return false;
         }
 
-        window_->SetResizeCallback([](int width, int height) {
+        window_->SetResizeCallback([this](int width, int height) {
             SPDLOG_INFO("Window resized: {}x{}", width, height);
+            if (width > 0 && height > 0 && swapchain_) {
+                // Recreate swapchain with new dimensions
+                if (!swapchain_->Recreate(static_cast<uint32_t>(width), static_cast<uint32_t>(height))) {
+                    SPDLOG_ERROR("Failed to recreate swapchain on resize");
+                } else {
+                    SPDLOG_INFO("Swapchain recreated: {}x{}", width, height);
+                }
+            }
         });
 
         window_->SetCloseCallback([]() {

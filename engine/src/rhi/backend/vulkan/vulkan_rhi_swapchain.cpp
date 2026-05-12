@@ -554,7 +554,7 @@ namespace leisure {
                 return false;
             }
 
-            // Transition image layout to COLOR_ATTACHMENT_OPTIMAL
+            // Transition image layout from UNDEFINED to COLOR_ATTACHMENT_OPTIMAL
             VkImageMemoryBarrier barrier{};
             barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
             barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -602,7 +602,7 @@ namespace leisure {
             vkCmdBeginRendering(command_buffers_[frame_index], &rendering_info);
             vkCmdEndRendering(command_buffers_[frame_index]);
 
-            // Transition image layout to PRESENT_SRC_KHR
+            // Transition image layout from COLOR_ATTACHMENT_OPTIMAL to PRESENT_SRC_KHR
             barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
             barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
