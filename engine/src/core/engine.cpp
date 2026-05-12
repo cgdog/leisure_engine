@@ -1,4 +1,5 @@
 #include "leisure/core/engine.h"
+#include "leisure/rhi/rhi_command_buffer.h"
 #include <spdlog/spdlog.h>
 
 namespace leisure {
@@ -85,7 +86,7 @@ namespace leisure {
             // Render frame using swapchain
             uint32_t image_index = 0;
             if (swapchain_->AcquireNextImage(image_index)) {
-                // Clear the screen with dark blue color
+                // Clear the screen with dark blue color using swapchain's internal command buffer
                 float clear_color[4] = {0.2f, 0.4f, 0.6f, 1.0f};
                 if (!swapchain_->Clear(image_index, clear_color)) {
                     SPDLOG_WARN("Failed to clear frame");

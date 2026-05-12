@@ -258,6 +258,19 @@ namespace leisure {
             return config_.height;
         }
 
+        /**
+         * @brief Gets native image view handle.
+         * 
+         * @param image_index Image index.
+         * @return void* VkImageView pointer.
+         */
+        void* GetNativeImageView(uint32_t image_index) const {
+            if (image_index >= image_views_.size()) {
+                return nullptr;
+            }
+            return image_views_[image_index];
+        }
+
     private:
         /**
          * @brief Creates the surface from window.
@@ -743,6 +756,10 @@ namespace leisure {
 
     bool VulkanRHISwapchain::Clear(uint32_t image_index, const float* clear_color) {
         return impl_->Clear(image_index, clear_color);
+    }
+
+    void* VulkanRHISwapchain::GetNativeImageView(uint32_t image_index) const {
+        return impl_->GetNativeImageView(image_index);
     }
 
     uint32_t VulkanRHISwapchain::GetImageCount() const {

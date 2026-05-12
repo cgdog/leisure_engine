@@ -50,6 +50,17 @@ namespace leisure {
         bool Clear(const float clear_color[4]) override;
 
         /**
+         * @brief Clears a specific image view with specified color and render area.
+         * 
+         * @param image_view Native image view handle (VkImageView for Vulkan).
+         * @param width Render area width.
+         * @param height Render area height.
+         * @param clear_color RGBA color values (0.0 - 1.0).
+         * @return true if clear command is recorded successfully.
+         */
+        bool ClearImageView(void* image_view, uint32_t width, uint32_t height, const float clear_color[4]) override;
+
+        /**
          * @brief Submits the command buffer to the GPU queue.
          * 
          * @param wait_semaphore Semaphore to wait on before execution (can be nullptr).

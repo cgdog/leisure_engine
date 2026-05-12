@@ -87,13 +87,44 @@ namespace leisure {
          * @return true if clear command is recorded successfully.
          */
         bool Clear(const float clear_color[4]) {
-            // Note: This is a simplified clear implementation.
-            // For full rendering, you would need image views and render passes.
-            // This method records a clear command that will be executed when submitted.
-            
-            // TODO: Implement proper clear with dynamic rendering
-            // For now, this is a placeholder for future extension
-            
+            // Placeholder for future implementation
+            return true;
+        }
+
+        /**
+         * @brief Clears a specific image view with specified color and render area.
+         * 
+         * @param image_view Native image view handle (VkImageView for Vulkan).
+         * @param width Render area width.
+         * @param height Render area height.
+         * @param clear_color RGBA color values (0.0 - 1.0).
+         * @return true if clear command is recorded successfully.
+         */
+        bool ClearImageView(void* image_view, uint32_t width, uint32_t height, const float clear_color[4]) {
+            VkImageView vk_image_view = static_cast<VkImageView>(image_view);
+
+            // Begin rendering with dynamic rendering API
+            VkRenderingAttachmentInfo color_attachment{};
+            color_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            color_attachment.imageView = vk_image_view;
+            color_attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            color_attachment.clearValue.color = {clear_color[0], clear_color[1], clear_color[2], clear_color[3]};
+
+            VkRenderingInfo rendering_info{};
+            rendering_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+            rendering_info.flags = 0;
+            rendering_info.renderArea.offset = {0, 0};
+            rendering_info.renderArea.extent = {width, height};
+            rendering_info.layerCount = 1;
+            rendering_info.viewMask = 0;
+            rendering_info.colorAttachmentCount = 1;
+            rendering_info.pColorAttachments = &color_attachment;
+
+            vkCmdBeginRendering(command_buffer_, &rendering_info);
+            vkCmdEndRendering(command_buffer_);
+
             return true;
         }
 
@@ -175,6 +206,10 @@ namespace leisure {
 
     bool VulkanRHICommandBuffer::Clear(const float clear_color[4]) {
         return impl_->Clear(clear_color);
+    }
+
+    bool VulkanRHICommandBuffer::ClearImageView(void* image_view, uint32_t width, uint32_t height, const float clear_color[4]) {
+        return impl_->ClearImageView(image_view, width, height, clear_color);
     }
 
     bool VulkanRHICommandBuffer::Submit(void* wait_semaphore, void* signal_semaphore, void* fence) {

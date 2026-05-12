@@ -67,6 +67,14 @@ namespace leisure {
         bool Clear(uint32_t image_index, const float* clear_color = nullptr) override;
 
         /**
+         * @brief Gets the native image view handle for a specific image index.
+         * 
+         * @param image_index Index of the swapchain image.
+         * @return void* Native image view handle (VkImageView for Vulkan).
+         */
+        void* GetNativeImageView(uint32_t image_index) const override;
+
+        /**
          * @brief Gets the number of images in the swapchain.
          * 
          * @return uint32_t Number of swapchain images.
