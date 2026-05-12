@@ -78,6 +78,13 @@ namespace leisure {
          */
         virtual void* GetNativePhysicalDevice() const = 0;
 
+        /**
+         * @brief Gets the native command pool handle (backend-specific).
+         * 
+         * @return void* Native command pool handle (VkCommandPool for Vulkan, etc.).
+         */
+        virtual void* GetNativeCommandPool() const = 0;
+
     protected:
         IRHIDevice() = default;
     };

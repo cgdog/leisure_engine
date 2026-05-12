@@ -44,6 +44,7 @@ namespace leisure {
             physical_device_ = static_cast<VkPhysicalDevice>(vulkan_device_->GetNativePhysicalDevice());
             logical_device_ = static_cast<VkDevice>(vulkan_device_->GetNativeDevice());
             present_queue_ = static_cast<VkQueue>(vulkan_device_->GetNativeGraphicsQueue());
+            command_pool_ = static_cast<VkCommandPool>(vulkan_device_->GetNativeCommandPool());
 
             if (!CreateSurface()) {
                 SPDLOG_ERROR("Failed to create surface");
@@ -52,6 +53,16 @@ namespace leisure {
 
             if (!CreateSwapchain()) {
                 SPDLOG_ERROR("Failed to create swapchain");
+                return false;
+            }
+
+            if (!CreateSyncObjects()) {
+                SPDLOG_ERROR("Failed to create synchronization objects");
+                return false;
+            }
+
+            if (!CreateCommandBuffers()) {
+                SPDLOG_ERROR("Failed to create command buffers");
                 return false;
             }
 
@@ -67,12 +78,46 @@ namespace leisure {
          * @return true if recreation succeeds.
          */
         bool Recreate(uint32_t new_width, uint32_t new_height) {
+            // Clean up existing swapchain resources including command buffers
             CleanupSwapchainOnly();
+            
+            // Clean up sync objects as their count might depend on image count
+            for (size_t i = 0; i < swapchain_image_count_; ++i) {
+                if (image_available_semaphores_[i] != VK_NULL_HANDLE) {
+                    vkDestroySemaphore(logical_device_, image_available_semaphores_[i], nullptr);
+                    image_available_semaphores_[i] = VK_NULL_HANDLE;
+                }
+                
+                if (render_finished_semaphores_[i] != VK_NULL_HANDLE) {
+                    vkDestroySemaphore(logical_device_, render_finished_semaphores_[i], nullptr);
+                    render_finished_semaphores_[i] = VK_NULL_HANDLE;
+                }
+                
+                if (in_flight_fences_[i] != VK_NULL_HANDLE) {
+                    vkDestroyFence(logical_device_, in_flight_fences_[i], nullptr);
+                    in_flight_fences_[i] = VK_NULL_HANDLE;
+                }
+            }
+            image_available_semaphores_.clear();
+            render_finished_semaphores_.clear();
+            in_flight_fences_.clear();
             
             config_.width = new_width;
             config_.height = new_height;
 
-            return CreateSwapchain();
+            if (!CreateSwapchain()) {
+                return false;
+            }
+
+            if (!CreateSyncObjects()) {
+                return false;
+            }
+
+            if (!CreateCommandBuffers()) {
+                return false;
+            }
+
+            return true;
         }
 
         /**
@@ -86,11 +131,17 @@ namespace leisure {
                 return false;
             }
 
+            // Wait for the fence to ensure previous frame is complete
+            vkWaitForFences(logical_device_, 1, &in_flight_fences_[current_frame_], VK_TRUE, UINT64_MAX);
+            
+            // Reset fence before using it
+            vkResetFences(logical_device_, 1, &in_flight_fences_[current_frame_]);
+
             VkResult result = vkAcquireNextImageKHR(
                 logical_device_,
                 swapchain_,
                 UINT64_MAX,
-                VK_NULL_HANDLE,
+                image_available_semaphores_[current_frame_],
                 VK_NULL_HANDLE,
                 &image_index
             );
@@ -100,6 +151,47 @@ namespace leisure {
                 return false;
             } else if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
                 SPDLOG_ERROR("Failed to acquire swapchain image: {}", static_cast<int>(result));
+                return false;
+            }
+
+            return true;
+        }
+
+        /**
+         * @brief Clears the acquired image with specified color.
+         * 
+         * @param image_index Image index to clear.
+         * @param clear_color Clear color (RGBA), default is dark blue.
+         * @return true if clearing succeeds.
+         */
+        bool Clear(uint32_t image_index, const float clear_color[4] = nullptr) {
+            // Default clear color: dark blue
+            float default_color[4] = {0.2f, 0.4f, 0.6f, 1.0f};
+            const float* color = clear_color ? clear_color : default_color;
+
+            // Reset command buffer before recording (use current frame index, not image index)
+            vkResetCommandBuffer(command_buffers_[current_frame_], 0);
+
+            if (!RecordClearCommand(current_frame_, color)) {
+                SPDLOG_ERROR("Failed to record clear command");
+                return false;
+            }
+
+            // Submit the command buffer
+            VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            
+            VkSubmitInfo submit_info{};
+            submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+            submit_info.waitSemaphoreCount = 1;
+            submit_info.pWaitSemaphores = &image_available_semaphores_[current_frame_];
+            submit_info.pWaitDstStageMask = &wait_stage;
+            submit_info.commandBufferCount = 1;
+            submit_info.pCommandBuffers = &command_buffers_[current_frame_];
+            submit_info.signalSemaphoreCount = 1;
+            submit_info.pSignalSemaphores = &render_finished_semaphores_[current_frame_];
+
+            if (vkQueueSubmit(present_queue_, 1, &submit_info, in_flight_fences_[current_frame_]) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to submit command buffer");
                 return false;
             }
 
@@ -118,8 +210,15 @@ namespace leisure {
             present_info.swapchainCount = 1;
             present_info.pSwapchains = &swapchain_;
             present_info.pImageIndices = &image_index;
+            
+            // Wait for render to finish before presenting
+            present_info.waitSemaphoreCount = 1;
+            present_info.pWaitSemaphores = &render_finished_semaphores_[current_frame_];
 
             VkResult result = vkQueuePresentKHR(present_queue_, &present_info);
+
+            // Move to next frame
+            current_frame_ = (current_frame_ + 1) % swapchain_image_count_;
 
             if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
                 SPDLOG_WARN("Swapchain out of date or suboptimal during present");
@@ -383,9 +482,176 @@ namespace leisure {
         }
 
         /**
+         * @brief Creates synchronization objects for frame management.
+         * 
+         * @return true if sync object creation succeeds.
+         */
+        bool CreateSyncObjects() {
+            // Create semaphores for image acquisition and rendering completion
+            VkSemaphoreCreateInfo semaphore_info{};
+            semaphore_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+
+            VkFenceCreateInfo fence_info{};
+            fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            fence_info.flags = VK_FENCE_CREATE_SIGNALED_BIT; // Start signaled so first frame can proceed
+
+            // Create per-frame sync objects (triple buffering)
+            image_available_semaphores_.resize(swapchain_image_count_);
+            render_finished_semaphores_.resize(swapchain_image_count_);
+            in_flight_fences_.resize(swapchain_image_count_);
+
+            for (size_t i = 0; i < swapchain_image_count_; ++i) {
+                if (vkCreateSemaphore(logical_device_, &semaphore_info, nullptr, &image_available_semaphores_[i]) != VK_SUCCESS ||
+                    vkCreateSemaphore(logical_device_, &semaphore_info, nullptr, &render_finished_semaphores_[i]) != VK_SUCCESS ||
+                    vkCreateFence(logical_device_, &fence_info, nullptr, &in_flight_fences_[i]) != VK_SUCCESS) {
+                    
+                    SPDLOG_ERROR("Failed to create synchronization objects for frame {}", i);
+                    return false;
+                }
+            }
+
+            current_frame_ = 0;
+            SPDLOG_DEBUG("Created {} sets of synchronization objects", swapchain_image_count_);
+            return true;
+        }
+
+        /**
+         * @brief Creates command buffers for each swapchain image.
+         * 
+         * @return true if command buffer creation succeeds.
+         */
+        bool CreateCommandBuffers() {
+            command_buffers_.resize(swapchain_image_count_);
+
+            VkCommandBufferAllocateInfo alloc_info{};
+            alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+            alloc_info.commandPool = command_pool_;
+            alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            alloc_info.commandBufferCount = static_cast<uint32_t>(command_buffers_.size());
+
+            if (vkAllocateCommandBuffers(logical_device_, &alloc_info, command_buffers_.data()) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to allocate command buffers");
+                return false;
+            }
+
+            SPDLOG_DEBUG("Allocated {} command buffers", command_buffers_.size());
+            return true;
+        }
+
+        /**
+         * @brief Records clear commands into a command buffer.
+         * 
+         * @param frame_index Frame index (for accessing correct command buffer and image view).
+         * @param clear_color Clear color (RGBA).
+         * @return true if recording succeeds.
+         */
+        bool RecordClearCommand(uint32_t frame_index, const float clear_color[4]) {
+            VkCommandBufferBeginInfo begin_info{};
+            begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+
+            if (vkBeginCommandBuffer(command_buffers_[frame_index], &begin_info) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to begin command buffer");
+                return false;
+            }
+
+            // Transition image layout to COLOR_ATTACHMENT_OPTIMAL
+            VkImageMemoryBarrier barrier{};
+            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.image = swapchain_images_[frame_index];
+            barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            barrier.subresourceRange.baseMipLevel = 0;
+            barrier.subresourceRange.levelCount = 1;
+            barrier.subresourceRange.baseArrayLayer = 0;
+            barrier.subresourceRange.layerCount = 1;
+            barrier.srcAccessMask = 0;
+            barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+
+            vkCmdPipelineBarrier(
+                command_buffers_[frame_index],
+                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                0,
+                0, nullptr,
+                0, nullptr,
+                1, &barrier
+            );
+
+            // Begin rendering with dynamic rendering API
+            VkRenderingAttachmentInfo color_attachment{};
+            color_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            color_attachment.imageView = image_views_[frame_index];
+            color_attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            color_attachment.clearValue.color = {clear_color[0], clear_color[1], clear_color[2], clear_color[3]};
+
+            VkRenderingInfo rendering_info{};
+            rendering_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+            rendering_info.flags = 0;
+            rendering_info.renderArea.offset = {0, 0};
+            rendering_info.renderArea.extent = {config_.width, config_.height};
+            rendering_info.layerCount = 1;
+            rendering_info.viewMask = 0;
+            rendering_info.colorAttachmentCount = 1;
+            rendering_info.pColorAttachments = &color_attachment;
+
+            vkCmdBeginRendering(command_buffers_[frame_index], &rendering_info);
+            vkCmdEndRendering(command_buffers_[frame_index]);
+
+            // Transition image layout to PRESENT_SRC_KHR
+            barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+            barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            barrier.dstAccessMask = 0;
+
+            vkCmdPipelineBarrier(
+                command_buffers_[frame_index],
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                0,
+                0, nullptr,
+                0, nullptr,
+                1, &barrier
+            );
+
+            if (vkEndCommandBuffer(command_buffers_[frame_index]) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to end command buffer");
+                return false;
+            }
+
+            return true;
+        }
+
+        /**
          * @brief Cleans up all resources.
          */
         void Cleanup() {
+            // Destroy synchronization objects
+            for (size_t i = 0; i < swapchain_image_count_; ++i) {
+                if (image_available_semaphores_[i] != VK_NULL_HANDLE) {
+                    vkDestroySemaphore(logical_device_, image_available_semaphores_[i], nullptr);
+                    image_available_semaphores_[i] = VK_NULL_HANDLE;
+                }
+                
+                if (render_finished_semaphores_[i] != VK_NULL_HANDLE) {
+                    vkDestroySemaphore(logical_device_, render_finished_semaphores_[i], nullptr);
+                    render_finished_semaphores_[i] = VK_NULL_HANDLE;
+                }
+                
+                if (in_flight_fences_[i] != VK_NULL_HANDLE) {
+                    vkDestroyFence(logical_device_, in_flight_fences_[i], nullptr);
+                    in_flight_fences_[i] = VK_NULL_HANDLE;
+                }
+            }
+
+            image_available_semaphores_.clear();
+            render_finished_semaphores_.clear();
+            in_flight_fences_.clear();
+
             CleanupSwapchainOnly();
             
             if (surface_ != VK_NULL_HANDLE) {
@@ -398,6 +664,12 @@ namespace leisure {
          * @brief Cleans up only swapchain-related resources.
          */
         void CleanupSwapchainOnly() {
+            // Free command buffers
+            if (!command_buffers_.empty() && command_pool_ != VK_NULL_HANDLE) {
+                vkFreeCommandBuffers(logical_device_, command_pool_, static_cast<uint32_t>(command_buffers_.size()), command_buffers_.data());
+                command_buffers_.clear();
+            }
+
             // Destroy image views
             for (auto& image_view : image_views_) {
                 if (image_view != VK_NULL_HANDLE) {
@@ -427,6 +699,7 @@ namespace leisure {
         VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
         VkDevice logical_device_ = VK_NULL_HANDLE;
         VkQueue present_queue_ = VK_NULL_HANDLE;
+        VkCommandPool command_pool_ = VK_NULL_HANDLE;
         
         // Surface and Swapchain
         VkSurfaceKHR surface_ = VK_NULL_HANDLE;
@@ -434,6 +707,16 @@ namespace leisure {
         std::vector<VkImage> swapchain_images_;
         std::vector<VkImageView> image_views_;
         uint32_t swapchain_image_count_ = 0;
+
+        // Synchronization
+        std::vector<VkSemaphore> image_available_semaphores_;
+        std::vector<VkSemaphore> render_finished_semaphores_;
+        std::vector<VkFence> in_flight_fences_;
+        std::vector<VkFence> images_in_flight_;
+        size_t current_frame_ = 0;
+
+        // Command Buffers
+        std::vector<VkCommandBuffer> command_buffers_;
     };
 
     VulkanRHISwapchain::VulkanRHISwapchain()
@@ -456,6 +739,10 @@ namespace leisure {
 
     bool VulkanRHISwapchain::Present(uint32_t image_index) {
         return impl_->Present(image_index);
+    }
+
+    bool VulkanRHISwapchain::Clear(uint32_t image_index, const float* clear_color) {
+        return impl_->Clear(image_index, clear_color);
     }
 
     uint32_t VulkanRHISwapchain::GetImageCount() const {

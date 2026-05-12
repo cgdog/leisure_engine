@@ -77,6 +77,13 @@ namespace leisure {
         void* GetNativePhysicalDevice() const override;
 
         /**
+         * @brief Gets the native Vulkan command pool handle.
+         * 
+         * @return void* VkCommandPool pointer.
+         */
+        void* GetNativeCommandPool() const override;
+
+        /**
          * @brief Gets the VMA allocator handle.
          * 
          * @return VmaAllocator VMA allocator pointer.

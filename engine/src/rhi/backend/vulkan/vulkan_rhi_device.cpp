@@ -26,6 +26,11 @@ namespace leisure {
          * @brief Destroys the implementation and cleans up Vulkan resources.
          */
         ~Impl() {
+            if (command_pool_) {
+                vkDestroyCommandPool(device_, command_pool_, nullptr);
+                command_pool_ = VK_NULL_HANDLE;
+            }
+
             if (allocator_) {
                 vmaDestroyAllocator(allocator_);
                 allocator_ = nullptr;
@@ -102,6 +107,10 @@ namespace leisure {
 
         void* GetNativePhysicalDevice() const {
             return physical_device_;
+        }
+
+        void* GetNativeCommandPool() const {
+            return command_pool_;
         }
 
     private:
@@ -429,7 +438,34 @@ namespace leisure {
                 return false;
             }
 
+            // Create command pool
+            if (!CreateCommandPool(graphics_queue_family)) {
+                SPDLOG_ERROR("Failed to create command pool");
+                return false;
+            }
+
             SPDLOG_INFO("Logical device created with Dynamic Rendering support");
+            return true;
+        }
+
+        /**
+         * @brief Creates the command pool.
+         * 
+         * @param queue_family_index Graphics queue family index.
+         * @return true if command pool creation succeeds.
+         */
+        bool CreateCommandPool(uint32_t queue_family_index) {
+            VkCommandPoolCreateInfo pool_info{};
+            pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+            pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+            pool_info.queueFamilyIndex = queue_family_index;
+
+            if (vkCreateCommandPool(device_, &pool_info, nullptr, &command_pool_) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to create command pool");
+                return false;
+            }
+
+            SPDLOG_DEBUG("Command pool created successfully");
             return true;
         }
 
@@ -459,6 +495,7 @@ namespace leisure {
         VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
         VkDevice device_ = VK_NULL_HANDLE;
         VkQueue graphics_queue_ = VK_NULL_HANDLE;
+        VkCommandPool command_pool_ = VK_NULL_HANDLE;
         VmaAllocator allocator_ = nullptr;
 
         const std::vector<const char*> validation_layers_ = {
@@ -498,6 +535,10 @@ namespace leisure {
 
     void* VulkanRHIDevice::GetNativePhysicalDevice() const {
         return impl_->GetNativePhysicalDevice();
+    }
+
+    void* VulkanRHIDevice::GetNativeCommandPool() const {
+        return impl_->GetNativeCommandPool();
     }
 
     VmaAllocator VulkanRHIDevice::GetVmaAllocator() const {

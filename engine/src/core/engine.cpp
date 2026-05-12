@@ -77,7 +77,11 @@ namespace leisure {
             // Render frame using swapchain
             uint32_t image_index = 0;
             if (swapchain_->AcquireNextImage(image_index)) {
-                // TODO: Record and submit rendering commands here
+                // Clear the screen with dark blue color
+                float clear_color[4] = {0.2f, 0.4f, 0.6f, 1.0f};
+                if (!swapchain_->Clear(image_index, clear_color)) {
+                    SPDLOG_WARN("Failed to clear frame");
+                }
                 
                 // Present the frame
                 if (!swapchain_->Present(image_index)) {

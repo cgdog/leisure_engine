@@ -70,6 +70,15 @@ namespace leisure {
         virtual bool Present(uint32_t image_index) = 0;
 
         /**
+         * @brief Clears the acquired image with specified color.
+         * 
+         * @param image_index Image index to clear.
+         * @param clear_color Clear color (RGBA), default is dark blue {0.2f, 0.4f, 0.6f, 1.0f}.
+         * @return true if clearing succeeds, false otherwise.
+         */
+        virtual bool Clear(uint32_t image_index, const float* clear_color = nullptr) = 0;
+
+        /**
          * @brief Gets the number of images in the swapchain.
          * 
          * @return uint32_t Number of swapchain images.
