@@ -61,6 +61,36 @@ namespace leisure {
         bool ClearImageView(void* image_view, uint32_t width, uint32_t height, const float clear_color[4]) override;
 
         /**
+         * @brief Binds a graphics pipeline.
+         * 
+         * @param pipeline Native pipeline handle (VkPipeline for Vulkan).
+         * @return true if binding succeeds.
+         */
+        bool BindPipeline(void* pipeline) override;
+
+        /**
+         * @brief Binds a vertex buffer.
+         * 
+         * @param binding Binding index.
+         * @param buffer Native buffer handle (VkBuffer for Vulkan).
+         * @param offset Offset in bytes from the start of the buffer.
+         * @return true if binding succeeds.
+         */
+        bool BindVertexBuffer(uint32_t binding, void* buffer, uint64_t offset) override;
+
+        /**
+         * @brief Executes a draw command.
+         * 
+         * @param vertex_count Number of vertices to draw.
+         * @param instance_count Number of instances to draw (default: 1).
+         * @param first_vertex Index of the first vertex (default: 0).
+         * @param first_instance Index of the first instance (default: 0).
+         * @return true if draw command is recorded successfully.
+         */
+        bool Draw(uint32_t vertex_count, uint32_t instance_count = 1, 
+                 uint32_t first_vertex = 0, uint32_t first_instance = 0) override;
+
+        /**
          * @brief Submits the command buffer to the GPU queue.
          * 
          * @param wait_semaphore Semaphore to wait on before execution (can be nullptr).
@@ -76,6 +106,13 @@ namespace leisure {
          * @return true if reset succeeds.
          */
         bool Reset() override;
+
+        /**
+         * @brief Gets the native command buffer handle.
+         * 
+         * @return void* VkCommandBuffer pointer.
+         */
+        void* GetNativeHandle() const override;
 
     private:
         class Impl;

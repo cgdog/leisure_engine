@@ -1,5 +1,6 @@
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_command_buffer.h"
+#include "render/vulkan_renderer.h"
 #include <spdlog/spdlog.h>
 #include <vulkan/vulkan.h>
 #include <GLFW/glfw3.h>
@@ -546,7 +547,15 @@ namespace leisure {
         return std::make_unique<VulkanRHICommandBuffer>(this, impl_->GetNativeCommandPool());
     }
 
-    VmaAllocator VulkanRHIDevice::GetVmaAllocator() const {
+    std::unique_ptr<IRenderer> VulkanRHIDevice::CreateRenderer() {
+        return std::make_unique<VulkanRenderer>();
+    }
+
+    void* VulkanRHIDevice::GetVmaAllocator() const {
+        return static_cast<void*>(impl_->GetVmaAllocator());
+    }
+
+    VmaAllocator VulkanRHIDevice::GetVmaAllocatorInternal() const {
         return impl_->GetVmaAllocator();
     }
 }

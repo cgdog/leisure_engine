@@ -3,6 +3,7 @@
 #include "leisure/core/window.h"
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_swapchain.h"
+#include "leisure/render/renderer.h"
 #include <memory>
 
 namespace leisure {
@@ -37,5 +38,6 @@ namespace leisure {
         std::unique_ptr<IWindow> window_;
         std::unique_ptr<IRHIDevice> rhi_device_;
         std::unique_ptr<IRHISwapchain> swapchain_;
+        std::unique_ptr<IRenderer> renderer_;
     };
 }

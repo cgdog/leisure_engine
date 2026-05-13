@@ -259,16 +259,90 @@ namespace leisure {
         }
 
         /**
-         * @brief Gets native image view handle.
+         * @brief Gets the native image handle for a specific image index.
          * 
-         * @param image_index Image index.
-         * @return void* VkImageView pointer.
+         * @param image_index Index of the swapchain image.
+         * @return void* Native image handle (VkImage for Vulkan).
+         */
+        void* GetNativeImage(uint32_t image_index) const {
+            if (image_index >= swapchain_images_.size()) {
+                return nullptr;
+            }
+            return swapchain_images_[image_index];
+        }
+
+        /**
+         * @brief Gets the native image view handle for a specific image index.
+         * 
+         * @param image_index Index of the swapchain image.
+         * @return void* Native image view handle (VkImageView for Vulkan).
          */
         void* GetNativeImageView(uint32_t image_index) const {
             if (image_index >= image_views_.size()) {
                 return nullptr;
             }
             return image_views_[image_index];
+        }
+
+        /**
+         * @brief Gets the image available semaphore for a specific frame.
+         * 
+         * @param image_index Index of the swapchain image/frame.
+         * @return void* Native semaphore handle (VkSemaphore for Vulkan).
+         */
+        void* GetImageAvailableSemaphore(uint32_t image_index) const {
+            if (image_index >= image_available_semaphores_.size()) {
+                return nullptr;
+            }
+            return image_available_semaphores_[image_index];
+        }
+
+        /**
+         * @brief Gets the render finished semaphore for a specific frame.
+         * 
+         * @param image_index Index of the swapchain image/frame.
+         * @return void* Native semaphore handle (VkSemaphore for Vulkan).
+         */
+        void* GetRenderFinishedSemaphore(uint32_t image_index) const {
+            if (image_index >= render_finished_semaphores_.size()) {
+                return nullptr;
+            }
+            return render_finished_semaphores_[image_index];
+        }
+
+        /**
+         * @brief Gets the in-flight fence for a specific frame.
+         * 
+         * @param image_index Index of the swapchain image/frame.
+         * @return void* Native fence handle (VkFence for Vulkan).
+         */
+        void* GetInFlightFence(uint32_t image_index) const {
+            if (image_index >= in_flight_fences_.size()) {
+                return nullptr;
+            }
+            return in_flight_fences_[image_index];
+        }
+
+        /**
+         * @brief Gets the current frame index for synchronization.
+         * 
+         * @return uint32_t Current frame index (0 to MAX_FRAMES_IN_FLIGHT-1).
+         */
+        uint32_t GetCurrentFrameIndex() const {
+            return static_cast<uint32_t>(current_frame_);
+        }
+
+        /**
+         * @brief Gets the native command buffer for a specific frame.
+         * 
+         * @param frame_index Frame index (0 to MAX_FRAMES_IN_FLIGHT-1).
+         * @return void* Native VkCommandBuffer handle.
+         */
+        void* GetNativeCommandBuffer(uint32_t frame_index) const {
+            if (frame_index >= command_buffers_.size()) {
+                return nullptr;
+            }
+            return command_buffers_[frame_index];
         }
 
     private:
@@ -758,8 +832,32 @@ namespace leisure {
         return impl_->Clear(image_index, clear_color);
     }
 
+    void* VulkanRHISwapchain::GetNativeImage(uint32_t image_index) const {
+        return impl_->GetNativeImage(image_index);
+    }
+
     void* VulkanRHISwapchain::GetNativeImageView(uint32_t image_index) const {
         return impl_->GetNativeImageView(image_index);
+    }
+
+    void* VulkanRHISwapchain::GetImageAvailableSemaphore(uint32_t image_index) const {
+        return impl_->GetImageAvailableSemaphore(image_index);
+    }
+
+    void* VulkanRHISwapchain::GetRenderFinishedSemaphore(uint32_t image_index) const {
+        return impl_->GetRenderFinishedSemaphore(image_index);
+    }
+
+    void* VulkanRHISwapchain::GetInFlightFence(uint32_t image_index) const {
+        return impl_->GetInFlightFence(image_index);
+    }
+
+    uint32_t VulkanRHISwapchain::GetCurrentFrameIndex() const {
+        return impl_->GetCurrentFrameIndex();
+    }
+
+    void* VulkanRHISwapchain::GetNativeCommandBuffer(uint32_t frame_index) const {
+        return impl_->GetNativeCommandBuffer(frame_index);
     }
 
     uint32_t VulkanRHISwapchain::GetImageCount() const {

@@ -10,6 +10,9 @@ target_sources(${engine_name}
     src/rhi/backend/vulkan/vulkan_rhi_device.cpp
     src/rhi/backend/vulkan/vulkan_rhi_swapchain.cpp
     src/rhi/backend/vulkan/vulkan_rhi_command_buffer.cpp
+    src/render/vulkan_renderer.cpp
+    src/render/shader_compiler.cpp
+    src/render/vulkan_shader_module.cpp
 )
 
 # Platform detection and definitions
@@ -40,6 +43,7 @@ target_include_directories(${engine_name}
     PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/third_party/VulkanMemoryAllocator-3.3.0/include
 )
 

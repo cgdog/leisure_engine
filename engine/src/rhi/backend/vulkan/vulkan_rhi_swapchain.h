@@ -67,12 +67,52 @@ namespace leisure {
         bool Clear(uint32_t image_index, const float* clear_color = nullptr) override;
 
         /**
+         * @brief Gets the native image handle for a specific image index.
+         * 
+         * @param image_index Index of the swapchain image.
+         * @return void* Native image handle (VkImage for Vulkan).
+         */
+        void* GetNativeImage(uint32_t image_index) const override;
+
+        /**
          * @brief Gets the native image view handle for a specific image index.
          * 
          * @param image_index Index of the swapchain image.
          * @return void* Native image view handle (VkImageView for Vulkan).
          */
         void* GetNativeImageView(uint32_t image_index) const override;
+
+        /**
+         * @brief Gets the image available semaphore for a specific frame.
+         * 
+         * @param image_index Index of the swapchain image/frame.
+         * @return void* Native semaphore handle (VkSemaphore for Vulkan).
+         */
+        void* GetImageAvailableSemaphore(uint32_t image_index) const override;
+
+        /**
+         * @brief Gets the render finished semaphore for a specific frame.
+         * 
+         * @param image_index Index of the swapchain image/frame.
+         * @return void* Native semaphore handle (VkSemaphore for Vulkan).
+         */
+        void* GetRenderFinishedSemaphore(uint32_t image_index) const override;
+
+        /**
+         * @brief Gets the in-flight fence for a specific frame.
+         * 
+         * @param image_index Index of the swapchain image/frame.
+         * @return void* Native fence handle (VkFence for Vulkan).
+         */
+        void* GetInFlightFence(uint32_t image_index) const override;
+
+        /**
+         * @brief Gets the native command buffer for a specific frame.
+         * 
+         * @param frame_index Frame index (0 to MAX_FRAMES_IN_FLIGHT-1).
+         * @return void* Native VkCommandBuffer handle.
+         */
+        void* GetNativeCommandBuffer(uint32_t frame_index) const override;
 
         /**
          * @brief Gets the number of images in the swapchain.
@@ -94,6 +134,13 @@ namespace leisure {
          * @return uint32_t Current height in pixels.
          */
         uint32_t GetHeight() const override;
+
+        /**
+         * @brief Gets the current frame index for synchronization.
+         * 
+         * @return uint32_t Current frame index (0 to MAX_FRAMES_IN_FLIGHT-1).
+         */
+        uint32_t GetCurrentFrameIndex() const override;
 
     private:
         class Impl;

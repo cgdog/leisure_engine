@@ -91,13 +91,28 @@ namespace leisure {
         std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer() override;
 
         /**
+         * @brief Creates a new Vulkan renderer.
+         * 
+         * @return std::unique_ptr<IRenderer> New renderer instance.
+         */
+        std::unique_ptr<IRenderer> CreateRenderer() override;
+
+        /**
          * @brief Gets the VMA allocator handle.
+         * 
+         * @return void* VmaAllocator pointer.
+         */
+        void* GetVmaAllocator() const override;
+
+        /**
+         * @brief Gets the VMA allocator handle (internal method).
          * 
          * @return VmaAllocator VMA allocator pointer.
          */
-        VmaAllocator GetVmaAllocator() const;
+        VmaAllocator GetVmaAllocatorInternal() const;
 
     private:
+
         class Impl;
         std::unique_ptr<Impl> impl_;
     };

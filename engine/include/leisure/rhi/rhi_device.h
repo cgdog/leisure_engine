@@ -5,6 +5,7 @@
 
 namespace leisure {
     class IRHICommandBuffer;
+    class IRenderer;
 
     /**
      * @brief RHI Device configuration structure.
@@ -93,6 +94,20 @@ namespace leisure {
          * @return std::unique_ptr<IRHICommandBuffer> New command buffer instance.
          */
         virtual std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer() = 0;
+
+        /**
+         * @brief Creates a new renderer.
+         * 
+         * @return std::unique_ptr<IRenderer> New renderer instance.
+         */
+        virtual std::unique_ptr<IRenderer> CreateRenderer() = 0;
+
+        /**
+         * @brief Gets the VMA allocator handle (backend-specific).
+         * 
+         * @return void* VMA allocator pointer (VmaAllocator for Vulkan).
+         */
+        virtual void* GetVmaAllocator() const = 0;
 
     protected:
         IRHIDevice() = default;

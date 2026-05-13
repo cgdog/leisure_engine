@@ -1,0 +1,62 @@
+#pragma once
+
+#include "leisure/render/renderer.h"
+#include <memory>
+#include <vector>
+
+namespace leisure {
+    class IRHIDevice;
+    class IRHISwapchain;
+    class IRHICommandBuffer;
+
+    /**
+     * @brief Vulkan-based renderer implementation.
+     * 
+     * Implements IRenderer interface using Vulkan API with Dynamic Rendering.
+     * Manages graphics pipelines, descriptor sets, and render operations.
+     */
+    class VulkanRenderer : public IRenderer {
+    public:
+        /**
+         * @brief Constructs a VulkanRenderer object.
+         */
+        VulkanRenderer();
+
+        /**
+         * @brief Destroys the VulkanRenderer object.
+         */
+        ~VulkanRenderer() override;
+
+        /**
+         * @brief Initializes the renderer with device and swapchain.
+         * 
+         * @param device RHI device for resource creation.
+         * @param swapchain Swapchain for presentation targets.
+         * @return true if initialization succeeds.
+         */
+        bool Initialize(IRHIDevice* device, IRHISwapchain* swapchain) override;
+
+        /**
+         * @brief Renders a frame to the specified image.
+         * 
+         * @param command_buffer Command buffer to record rendering commands.
+         * @param image_index Swapchain image index to render to.
+         * @return true if rendering succeeds.
+         */
+        bool RenderFrame(IRHICommandBuffer* command_buffer, uint32_t image_index) override;
+
+        /**
+         * @brief Waits for all GPU operations to complete.
+         */
+        void WaitIdle() override;
+
+        /**
+         * @brief Cleans up all renderer resources.
+         */
+        void Cleanup() override;
+
+    private:
+        class Impl;
+        std::unique_ptr<Impl> impl_;
+    };
+}

@@ -79,12 +79,52 @@ namespace leisure {
         virtual bool Clear(uint32_t image_index, const float* clear_color = nullptr) = 0;
 
         /**
+         * @brief Gets the native image handle for a specific image index.
+         * 
+         * @param image_index Index of the swapchain image.
+         * @return void* Native image handle (VkImage for Vulkan).
+         */
+        virtual void* GetNativeImage(uint32_t image_index) const = 0;
+
+        /**
          * @brief Gets the native image view handle for a specific image index.
          * 
          * @param image_index Index of the swapchain image.
          * @return void* Native image view handle (VkImageView for Vulkan).
          */
         virtual void* GetNativeImageView(uint32_t image_index) const = 0;
+
+        /**
+         * @brief Gets the image available semaphore for a specific frame.
+         * 
+         * @param image_index Index of the swapchain image/frame.
+         * @return void* Native semaphore handle (VkSemaphore for Vulkan).
+         */
+        virtual void* GetImageAvailableSemaphore(uint32_t image_index) const = 0;
+
+        /**
+         * @brief Gets the render finished semaphore for a specific frame.
+         * 
+         * @param image_index Index of the swapchain image/frame.
+         * @return void* Native semaphore handle (VkSemaphore for Vulkan).
+         */
+        virtual void* GetRenderFinishedSemaphore(uint32_t image_index) const = 0;
+
+        /**
+         * @brief Gets the in-flight fence for a specific frame.
+         * 
+         * @param image_index Index of the swapchain image/frame.
+         * @return void* Native fence handle (VkFence for Vulkan).
+         */
+        virtual void* GetInFlightFence(uint32_t image_index) const = 0;
+
+        /**
+         * @brief Gets the native command buffer for a specific frame.
+         * 
+         * @param frame_index Frame index (0 to MAX_FRAMES_IN_FLIGHT-1).
+         * @return void* Native VkCommandBuffer handle.
+         */
+        virtual void* GetNativeCommandBuffer(uint32_t frame_index) const = 0;
 
         /**
          * @brief Gets the number of images in the swapchain.
@@ -106,6 +146,13 @@ namespace leisure {
          * @return uint32_t Current height in pixels.
          */
         virtual uint32_t GetHeight() const = 0;
+
+        /**
+         * @brief Gets the current frame index for synchronization.
+         * 
+         * @return uint32_t Current frame index (0 to MAX_FRAMES_IN_FLIGHT-1).
+         */
+        virtual uint32_t GetCurrentFrameIndex() const = 0;
 
     protected:
         IRHISwapchain() = default;
