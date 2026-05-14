@@ -100,7 +100,7 @@ namespace leisure {
             uint32_t width = swapchain_->GetWidth();
             uint32_t height = swapchain_->GetHeight();
             
-            SPDLOG_DEBUG("Rendering frame: image_index={}, size={}x{}", image_index, width, height);
+            // SPDLOG_DEBUG("Rendering frame: image_index={}, size={}x{}", image_index, width, height);
             
             // Begin dynamic rendering
             VkImageView vk_image_view = static_cast<VkImageView>(image_view);
@@ -137,7 +137,7 @@ namespace leisure {
             color_attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            color_attachment.clearValue.color = {0.1f, 0.1f, 0.2f, 1.0f}; // Dark blue background
+            color_attachment.clearValue.color = { { 0.1f, 0.1f, 0.2f, 1.0f } }; // Dark blue background
             
             VkRenderingInfo rendering_info{};
             rendering_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
@@ -174,7 +174,7 @@ namespace leisure {
             VkDeviceSize offsets[] = {0};
             vkCmdBindVertexBuffers(vk_cmd_buffer, 0, 1, &vertex_buffer_, offsets);
             
-            SPDLOG_DEBUG("Drawing {} vertices", vertex_count_);
+            // SPDLOG_DEBUG("Drawing {} vertices", vertex_count_);
             
             // Draw triangle
             vkCmdDraw(vk_cmd_buffer, vertex_count_, 1, 0, 0);
@@ -214,7 +214,7 @@ namespace leisure {
                 return false;
             }
             
-            SPDLOG_DEBUG("Frame rendering completed");
+            // SPDLOG_DEBUG("Frame rendering completed");
             return true;
         }
 

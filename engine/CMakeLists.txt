@@ -44,6 +44,10 @@ target_include_directories(${engine_name}
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+# Mark third-party includes as SYSTEM to suppress warnings
+target_include_directories(${engine_name} SYSTEM PRIVATE
     ${CMAKE_SOURCE_DIR}/third_party/VulkanMemoryAllocator-3.3.0/include
 )
 

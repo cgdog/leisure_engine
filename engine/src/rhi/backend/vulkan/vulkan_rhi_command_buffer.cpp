@@ -16,9 +16,9 @@ namespace leisure {
          */
         Impl(VulkanRHIDevice* device, void* command_pool)
             : vulkan_device_(device)
+            , logical_device_(static_cast<VkDevice>(device->GetNativeDevice()))
             , command_pool_(static_cast<VkCommandPool>(command_pool))
-            , command_buffer_(VK_NULL_HANDLE)
-            , logical_device_(static_cast<VkDevice>(device->GetNativeDevice())) {
+            , command_buffer_(VK_NULL_HANDLE) {
             
             // Allocate command buffer from pool
             VkCommandBufferAllocateInfo alloc_info{};
@@ -110,7 +110,7 @@ namespace leisure {
             color_attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            color_attachment.clearValue.color = {clear_color[0], clear_color[1], clear_color[2], clear_color[3]};
+            color_attachment.clearValue.color = {{clear_color[0], clear_color[1], clear_color[2], clear_color[3]}};
 
             VkRenderingInfo rendering_info{};
             rendering_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
