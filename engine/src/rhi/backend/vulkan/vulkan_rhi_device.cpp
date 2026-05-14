@@ -408,13 +408,20 @@ namespace leisure {
 
             auto device_extensions = GetDeviceExtensions();
 
+            // Enable Dynamic Rendering feature
             VkPhysicalDeviceDynamicRenderingFeatures dynamic_rendering_feature{};
             dynamic_rendering_feature.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
             dynamic_rendering_feature.dynamicRendering = VK_TRUE;
 
+            // Enable Synchronization2 feature
+            VkPhysicalDeviceSynchronization2Features sync2_feature{};
+            sync2_feature.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES;
+            sync2_feature.pNext = &dynamic_rendering_feature;
+            sync2_feature.synchronization2 = VK_TRUE;
+
             VkDeviceCreateInfo create_info{};
             create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-            create_info.pNext = &dynamic_rendering_feature;
+            create_info.pNext = &sync2_feature;  // Chain: sync2 -> dynamic_rendering
             create_info.queueCreateInfoCount = 1;
             create_info.pQueueCreateInfos = &queue_create_info;
             create_info.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
@@ -446,7 +453,7 @@ namespace leisure {
                 return false;
             }
 
-            SPDLOG_INFO("Logical device created with Dynamic Rendering support");
+            SPDLOG_INFO("Logical device created with Dynamic Rendering and Synchronization2 support");
             return true;
         }
 

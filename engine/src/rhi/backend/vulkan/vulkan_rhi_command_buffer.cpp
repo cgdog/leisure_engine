@@ -170,7 +170,7 @@ namespace leisure {
         }
 
         /**
-         * @brief Submits the command buffer to the GPU queue.
+         * @brief Submits the command buffer to the GPU queue using Synchronization2.
          * 
          * @param wait_semaphore Semaphore to wait on before execution.
          * @param signal_semaphore Semaphore to signal after execution.
@@ -182,28 +182,39 @@ namespace leisure {
             VkSemaphore signal_sem = signal_semaphore ? static_cast<VkSemaphore>(signal_semaphore) : VK_NULL_HANDLE;
             VkFence submit_fence = fence ? static_cast<VkFence>(fence) : VK_NULL_HANDLE;
 
-            VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-
-            VkSubmitInfo submit_info{};
-            submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+            // Prepare semaphore wait info
+            VkSemaphoreSubmitInfo wait_submit_info{};
+            wait_submit_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+            
+            VkCommandBufferSubmitInfo cmd_submit_info{};
+            cmd_submit_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+            cmd_submit_info.commandBuffer = command_buffer_;
+            
+            VkSemaphoreSubmitInfo signal_submit_info{};
+            signal_submit_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+            
+            VkSubmitInfo2 submit_info{};
+            submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+            submit_info.commandBufferInfoCount = 1;
+            submit_info.pCommandBufferInfos = &cmd_submit_info;
             
             if (wait_sem != VK_NULL_HANDLE) {
-                submit_info.waitSemaphoreCount = 1;
-                submit_info.pWaitSemaphores = &wait_sem;
-                submit_info.pWaitDstStageMask = &wait_stage;
+                wait_submit_info.semaphore = wait_sem;
+                wait_submit_info.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+                submit_info.waitSemaphoreInfoCount = 1;
+                submit_info.pWaitSemaphoreInfos = &wait_submit_info;
             }
             
-            submit_info.commandBufferCount = 1;
-            submit_info.pCommandBuffers = &command_buffer_;
-            
             if (signal_sem != VK_NULL_HANDLE) {
-                submit_info.signalSemaphoreCount = 1;
-                submit_info.pSignalSemaphores = &signal_sem;
+                signal_submit_info.semaphore = signal_sem;
+                signal_submit_info.stageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT;
+                submit_info.signalSemaphoreInfoCount = 1;
+                submit_info.pSignalSemaphoreInfos = &signal_submit_info;
             }
 
             VkQueue graphics_queue = static_cast<VkQueue>(vulkan_device_->GetNativeGraphicsQueue());
-            if (vkQueueSubmit(graphics_queue, 1, &submit_info, submit_fence) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to submit command buffer");
+            if (vkQueueSubmit2(graphics_queue, 1, &submit_info, submit_fence) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to submit command buffer with Synchronization2");
                 return false;
             }
 

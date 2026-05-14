@@ -105,32 +105,31 @@ namespace leisure {
             // Begin dynamic rendering
             VkImageView vk_image_view = static_cast<VkImageView>(image_view);
             
-            // Transition image layout from UNDEFINED to COLOR_ATTACHMENT_OPTIMAL
-            VkImageMemoryBarrier barrier{};
-            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.image = static_cast<VkImage>(swapchain_->GetNativeImage(image_index));
-            barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-            barrier.subresourceRange.baseMipLevel = 0;
-            barrier.subresourceRange.levelCount = 1;
-            barrier.subresourceRange.baseArrayLayer = 0;
-            barrier.subresourceRange.layerCount = 1;
-            barrier.srcAccessMask = 0;
-            barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            // Transition image layout from UNDEFINED to COLOR_ATTACHMENT_OPTIMAL using Synchronization2
+            VkImageMemoryBarrier2 layout_barrier{};
+            layout_barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+            layout_barrier.srcStageMask = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+            layout_barrier.srcAccessMask = 0;
+            layout_barrier.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            layout_barrier.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            layout_barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            layout_barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            layout_barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            layout_barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            layout_barrier.image = static_cast<VkImage>(swapchain_->GetNativeImage(image_index));
+            layout_barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            layout_barrier.subresourceRange.baseMipLevel = 0;
+            layout_barrier.subresourceRange.levelCount = 1;
+            layout_barrier.subresourceRange.baseArrayLayer = 0;
+            layout_barrier.subresourceRange.layerCount = 1;
             
-            vkCmdPipelineBarrier(
-                vk_cmd_buffer,
-                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                0,
-                0, nullptr,
-                0, nullptr,
-                1, &barrier
-            );
+            VkDependencyInfo dependency_info{};
+            dependency_info.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+            dependency_info.imageMemoryBarrierCount = 1;
+            dependency_info.pImageMemoryBarriers = &layout_barrier;
             
+            vkCmdPipelineBarrier2(vk_cmd_buffer, &dependency_info);
+
             VkRenderingAttachmentInfo color_attachment{};
             color_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
             color_attachment.imageView = vk_image_view;
@@ -182,9 +181,13 @@ namespace leisure {
             // End dynamic rendering
             vkCmdEndRendering(vk_cmd_buffer);
             
-            // Transition image layout from COLOR_ATTACHMENT_OPTIMAL to PRESENT_SRC_KHR
-            VkImageMemoryBarrier present_barrier{};
-            present_barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            // Transition image layout from COLOR_ATTACHMENT_OPTIMAL to PRESENT_SRC_KHR using Synchronization2
+            VkImageMemoryBarrier2 present_barrier{};
+            present_barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+            present_barrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            present_barrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            present_barrier.dstStageMask = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+            present_barrier.dstAccessMask = 0;
             present_barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             present_barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
             present_barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -195,19 +198,14 @@ namespace leisure {
             present_barrier.subresourceRange.levelCount = 1;
             present_barrier.subresourceRange.baseArrayLayer = 0;
             present_barrier.subresourceRange.layerCount = 1;
-            present_barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-            present_barrier.dstAccessMask = 0;
             
-            vkCmdPipelineBarrier(
-                vk_cmd_buffer,
-                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                0,
-                0, nullptr,
-                0, nullptr,
-                1, &present_barrier
-            );
+            VkDependencyInfo present_dependency{};
+            present_dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+            present_dependency.imageMemoryBarrierCount = 1;
+            present_dependency.pImageMemoryBarriers = &present_barrier;
             
+            vkCmdPipelineBarrier2(vk_cmd_buffer, &present_dependency);
+
             // End command buffer recording
             if (!command_buffer->End()) {
                 SPDLOG_ERROR("Failed to end command buffer");
