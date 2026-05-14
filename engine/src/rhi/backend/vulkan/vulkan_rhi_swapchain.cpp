@@ -71,13 +71,17 @@ namespace leisure {
         }
 
         /**
-         * @brief Recreates the swapchain.
+         * @brief Recreates the swapchain with new dimensions.
          * 
          * @param new_width New width.
          * @param new_height New height.
          * @return true if recreation succeeds.
          */
         bool Recreate(uint32_t new_width, uint32_t new_height) {
+            // Wait for all in-flight frames to complete before recreating swapchain
+            // This ensures no command buffers are in use when we destroy them
+            vkDeviceWaitIdle(logical_device_);
+            
             // Clean up existing swapchain resources including command buffers
             CleanupSwapchainOnly();
             
