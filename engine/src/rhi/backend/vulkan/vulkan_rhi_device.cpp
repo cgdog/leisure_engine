@@ -408,9 +408,21 @@ namespace leisure {
 
             auto device_extensions = GetDeviceExtensions();
 
+            // Enable Descriptor Indexing features (Vulkan 1.2)
+            VkPhysicalDeviceVulkan12Features vulkan12_features{};
+            vulkan12_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+            vulkan12_features.descriptorIndexing = VK_TRUE;
+            vulkan12_features.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+            vulkan12_features.descriptorBindingVariableDescriptorCount = VK_TRUE;
+            vulkan12_features.runtimeDescriptorArray = VK_TRUE;
+            vulkan12_features.bufferDeviceAddress = VK_TRUE;
+            vulkan12_features.descriptorBindingPartiallyBound = VK_TRUE;
+            vulkan12_features.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+
             // Enable Dynamic Rendering feature
             VkPhysicalDeviceDynamicRenderingFeatures dynamic_rendering_feature{};
             dynamic_rendering_feature.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
+            dynamic_rendering_feature.pNext = &vulkan12_features;
             dynamic_rendering_feature.dynamicRendering = VK_TRUE;
 
             // Enable Synchronization2 feature
@@ -421,7 +433,7 @@ namespace leisure {
 
             VkDeviceCreateInfo create_info{};
             create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-            create_info.pNext = &sync2_feature;  // Chain: sync2 -> dynamic_rendering
+            create_info.pNext = &sync2_feature;  // Chain: sync2 -> dynamic_rendering -> vulkan12
             create_info.queueCreateInfoCount = 1;
             create_info.pQueueCreateInfos = &queue_create_info;
             create_info.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
@@ -453,7 +465,7 @@ namespace leisure {
                 return false;
             }
 
-            SPDLOG_INFO("Logical device created with Dynamic Rendering and Synchronization2 support");
+            SPDLOG_INFO("Logical device created with Dynamic Rendering, Synchronization2, Buffer Device Address, and Descriptor Indexing support");
             return true;
         }
 

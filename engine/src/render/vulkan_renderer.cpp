@@ -48,6 +48,12 @@ namespace leisure {
             logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
             graphics_queue_ = static_cast<VkQueue>(device->GetNativeGraphicsQueue());
             
+            // Create bindless descriptor set
+            if (!CreateBindlessDescriptorSet()) {
+                SPDLOG_ERROR("Failed to create bindless descriptor set");
+                return false;
+            }
+            
             // Load shaders
             if (!LoadShaders()) {
                 SPDLOG_ERROR("Failed to load shaders");
@@ -66,7 +72,7 @@ namespace leisure {
                 return false;
             }
             
-            SPDLOG_INFO("VulkanRenderer initialized successfully");
+            SPDLOG_INFO("VulkanRenderer initialized successfully with bindless descriptors");
             return true;
         }
 
@@ -169,6 +175,10 @@ namespace leisure {
             VkPipeline vk_pipeline = static_cast<VkPipeline>(graphics_pipeline_);
             vkCmdBindPipeline(vk_cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline);
             
+            // Bind bindless descriptor set
+            vkCmdBindDescriptorSets(vk_cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, 
+                                   pipeline_layout_, 0, 1, &descriptor_set_, 0, nullptr);
+            
             // Bind vertex buffer
             VkDeviceSize offsets[] = {0};
             vkCmdBindVertexBuffers(vk_cmd_buffer, 0, 1, &vertex_buffer_, offsets);
@@ -236,6 +246,20 @@ namespace leisure {
             // Get VMA allocator
             VmaAllocator allocator = static_cast<VmaAllocator>(device_->GetVmaAllocator());
             
+            // Destroy bindless descriptor set and pool
+            if (descriptor_set_ != VK_NULL_HANDLE) {
+                vkFreeDescriptorSets(logical_device_, descriptor_pool_, 1, &descriptor_set_);
+                descriptor_set_ = VK_NULL_HANDLE;
+            }
+            if (descriptor_pool_ != VK_NULL_HANDLE) {
+                vkDestroyDescriptorPool(logical_device_, descriptor_pool_, nullptr);
+                descriptor_pool_ = VK_NULL_HANDLE;
+            }
+            if (descriptor_set_layout_ != VK_NULL_HANDLE) {
+                vkDestroyDescriptorSetLayout(logical_device_, descriptor_set_layout_, nullptr);
+                descriptor_set_layout_ = VK_NULL_HANDLE;
+            }
+            
             // Destroy shaders
             vertex_shader_.reset();
             fragment_shader_.reset();
@@ -266,6 +290,85 @@ namespace leisure {
         }
 
     private:
+        /**
+         * @brief Creates a bindless descriptor set for texture arrays.
+         * 
+         * @return true if descriptor set creation succeeds.
+         */
+        bool CreateBindlessDescriptorSet() {
+            // Descriptor set layout binding with variable count
+            VkDescriptorSetLayoutBinding binding{};
+            binding.binding = 0;
+            binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            binding.descriptorCount = MAX_BINDLESS_TEXTURES;
+            binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+            
+            // Enable variable descriptor count flag
+            VkDescriptorBindingFlags binding_flags = VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT |
+                                                     VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
+                                                     VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
+            
+            VkDescriptorSetLayoutBindingFlagsCreateInfo binding_flags_info{};
+            binding_flags_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
+            binding_flags_info.bindingCount = 1;
+            binding_flags_info.pBindingFlags = &binding_flags;
+            
+            VkDescriptorSetLayoutCreateInfo layout_info{};
+            layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+            layout_info.pNext = &binding_flags_info;
+            layout_info.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+            layout_info.bindingCount = 1;
+            layout_info.pBindings = &binding;
+            
+            if (vkCreateDescriptorSetLayout(logical_device_, &layout_info, nullptr, &descriptor_set_layout_) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to create bindless descriptor set layout");
+                return false;
+            }
+            
+            // Create descriptor pool with UPDATE_AFTER_BIND and FREE_DESCRIPTOR_SET flags
+            VkDescriptorPoolSize pool_size{};
+            pool_size.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            pool_size.descriptorCount = MAX_BINDLESS_TEXTURES;
+            
+            VkDescriptorPoolCreateInfo pool_info{};
+            pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+            pool_info.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT | 
+                             VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+            pool_info.maxSets = 1;
+            pool_info.poolSizeCount = 1;
+            pool_info.pPoolSizes = &pool_size;
+            
+            if (vkCreateDescriptorPool(logical_device_, &pool_info, nullptr, &descriptor_pool_) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to create bindless descriptor pool");
+                vkDestroyDescriptorSetLayout(logical_device_, descriptor_set_layout_, nullptr);
+                return false;
+            }
+            
+            // Allocate descriptor set with variable count
+            uint32_t variable_counts = MAX_BINDLESS_TEXTURES;
+            VkDescriptorSetVariableDescriptorCountAllocateInfo variable_count_info{};
+            variable_count_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO;
+            variable_count_info.descriptorSetCount = 1;
+            variable_count_info.pDescriptorCounts = &variable_counts;
+            
+            VkDescriptorSetAllocateInfo alloc_info{};
+            alloc_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+            alloc_info.pNext = &variable_count_info;
+            alloc_info.descriptorPool = descriptor_pool_;
+            alloc_info.descriptorSetCount = 1;
+            alloc_info.pSetLayouts = &descriptor_set_layout_;
+            
+            if (vkAllocateDescriptorSets(logical_device_, &alloc_info, &descriptor_set_) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to allocate bindless descriptor set");
+                vkDestroyDescriptorPool(logical_device_, descriptor_pool_, nullptr);
+                vkDestroyDescriptorSetLayout(logical_device_, descriptor_set_layout_, nullptr);
+                return false;
+            }
+            
+            SPDLOG_DEBUG("Bindless descriptor set created with capacity for {} textures", MAX_BINDLESS_TEXTURES);
+            return true;
+        }
+
         /**
          * @brief Loads vertex and fragment shaders.
          * 
@@ -403,9 +506,11 @@ namespace leisure {
             dynamic_state.dynamicStateCount = 2;
             dynamic_state.pDynamicStates = dynamic_states;
             
-            // Pipeline layout
+            // Pipeline layout with bindless descriptor set
             VkPipelineLayoutCreateInfo pipeline_layout_info{};
             pipeline_layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+            pipeline_layout_info.setLayoutCount = 1;
+            pipeline_layout_info.pSetLayouts = &descriptor_set_layout_;
             
             if (vkCreatePipelineLayout(logical_device_, &pipeline_layout_info, nullptr, &pipeline_layout_) != VK_SUCCESS) {
                 SPDLOG_ERROR("Failed to create pipeline layout");
@@ -537,6 +642,12 @@ namespace leisure {
         VkBuffer vertex_buffer_ = VK_NULL_HANDLE;
         VmaAllocation vertex_allocation_ = VK_NULL_HANDLE;
         uint32_t vertex_count_ = 0;
+        
+        // Bindless descriptor resources
+        VkDescriptorSetLayout descriptor_set_layout_ = VK_NULL_HANDLE;
+        VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
+        VkDescriptorSet descriptor_set_ = VK_NULL_HANDLE;
+        static constexpr uint32_t MAX_BINDLESS_TEXTURES = 1024;  // Maximum bindless textures
     };
 
     VulkanRenderer::VulkanRenderer() 
