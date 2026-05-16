@@ -5,8 +5,19 @@
 #include "leisure/rhi/rhi_swapchain.h"
 #include "leisure/render/renderer.h"
 #include <memory>
+#include <string>
 
 namespace leisure {
+    /**
+     * @brief Engine configuration.
+     */
+    struct EngineConfig {
+        std::string window_title = "Leisure Engine";
+        uint32_t window_width = 1280;
+        uint32_t window_height = 720;
+        bool vsync = true;
+    };
+
     /**
      * @brief Main engine class that manages the application lifecycle.
      */
@@ -25,16 +36,38 @@ namespace leisure {
         /**
          * @brief Initializes the engine and all subsystems.
          * 
+         * @param config Engine configuration.
          * @return true if initialization succeeds, false otherwise.
          */
-        bool Initialize();
+        bool Initialize(const EngineConfig& config = EngineConfig());
 
         /**
          * @brief Runs the main engine loop.
          */
         void Run();
+        
+        /**
+         * @brief Shuts down the engine.
+         */
+        void Shutdown();
+        
+        /**
+         * @brief Gets the RHI device.
+         */
+        IRHIDevice* GetDevice() const { return rhi_device_.get(); }
+        
+        /**
+         * @brief Gets the swapchain.
+         */
+        IRHISwapchain* GetSwapchain() const { return swapchain_.get(); }
+        
+        /**
+         * @brief Gets the renderer.
+         */
+        IRenderer* GetRenderer() const { return renderer_.get(); }
 
     private:
+        EngineConfig config_;
         std::unique_ptr<IWindow> window_;
         std::unique_ptr<IRHIDevice> rhi_device_;
         std::unique_ptr<IRHISwapchain> swapchain_;

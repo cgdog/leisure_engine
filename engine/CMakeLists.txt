@@ -6,6 +6,9 @@ target_sources(${engine_name}
     src/core/engine.cpp
     src/core/window_factory.cpp
     src/core/platform/desktop/glfw_window.cpp
+    src/core/resource_manager.cpp
+    src/core/camera.cpp
+    src/core/transform.cpp
     src/rhi/rhi_factory.cpp
     src/rhi/backend/vulkan/vulkan_rhi_device.cpp
     src/rhi/backend/vulkan/vulkan_rhi_swapchain.cpp

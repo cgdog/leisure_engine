@@ -18,16 +18,17 @@ namespace leisure {
         SPDLOG_INFO("Engine destroyed");
     }
 
-    bool Engine::Initialize() {
-        spdlog::set_level(spdlog::level::debug);
+    bool Engine::Initialize(const EngineConfig& config) {
         SPDLOG_INFO("Engine Initialize()");
 
+        config_ = config;
+
         WindowConfig window_config;
-        window_config.title = "Leisure Engine - Primitives";
-        window_config.width = 1280;
-        window_config.height = 720;
+        window_config.title = config.window_title;
+        window_config.width = config.window_width;
+        window_config.height = config.window_height;
         window_config.resizable = true;
-        window_config.vsync = true;
+        window_config.vsync = config.vsync;
 
         window_ = CreateWindow(window_config);
         
@@ -40,10 +41,10 @@ namespace leisure {
             SPDLOG_INFO("Window resized: {}x{}", width, height);
             if (width > 0 && height > 0 && swapchain_) {
                 // Recreate swapchain with new dimensions
-                if (!swapchain_->Recreate(static_cast<uint32_t>(width), static_cast<uint32_t>(height))) {
-                    SPDLOG_ERROR("Failed to recreate swapchain on resize");
-                } else {
+                if (swapchain_->Recreate(static_cast<uint32_t>(width), static_cast<uint32_t>(height))) {
                     SPDLOG_INFO("Swapchain recreated: {}x{}", width, height);
+                } else {
+                    SPDLOG_ERROR("Failed to recreate swapchain on resize");
                 }
             }
         });
@@ -64,7 +65,7 @@ namespace leisure {
             return false;
         }
 
-        SPDLOG_INFO("Vulkan device: {}", rhi_device_->GetDeviceName());
+        SPDLOG_INFO("RHI device: {}", rhi_device_->GetDeviceName());
 
         // Initialize swapchain
         SwapchainConfig swapchain_config;
@@ -142,5 +143,25 @@ namespace leisure {
         }
 
         SPDLOG_INFO("Engine loop ended");
+    }
+    
+    void Engine::Shutdown() {
+        SPDLOG_INFO("Engine Shutdown()");
+        
+        if (renderer_) {
+            renderer_->Cleanup();
+            renderer_.reset();
+        }
+        
+        swapchain_.reset();
+        
+        if (rhi_device_) {
+            rhi_device_->WaitIdle();
+            rhi_device_.reset();
+        }
+        
+        window_.reset();
+        
+        SPDLOG_INFO("Engine shutdown complete");
     }
 }
