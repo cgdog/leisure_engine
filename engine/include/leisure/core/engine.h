@@ -16,6 +16,16 @@ namespace leisure {
         uint32_t window_width = 1280;
         uint32_t window_height = 720;
         bool vsync = true;
+        
+        /**
+         * @brief Maximum number of frames that can be processed simultaneously.
+         * 
+         * Typical values:
+         * - 2: Low latency, suitable for competitive games
+         * - 3: Balanced performance (default)
+         * - 4+: Higher throughput, but increased input lag
+         */
+        uint32_t max_frames_in_flight = 3;
     };
 
     /**

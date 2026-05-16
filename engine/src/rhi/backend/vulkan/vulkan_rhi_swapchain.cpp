@@ -121,6 +121,7 @@ namespace leisure {
                 return false;
             }
 
+            SPDLOG_INFO("Swapchain recreated: {}x{}", new_width, new_height);
             return true;
         }
 

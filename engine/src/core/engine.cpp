@@ -2,6 +2,7 @@
 #include "leisure/rhi/rhi_command_buffer.h"
 #include <spdlog/spdlog.h>
 #include <vulkan/vulkan.h>
+#include <algorithm>
 
 namespace leisure {
     Engine::Engine() {
@@ -97,23 +98,60 @@ namespace leisure {
     void Engine::Run() {
         SPDLOG_DEBUG("Engine Run()");
 
-        // Create command buffers for each frame in flight (3 frames)
-        const uint32_t MAX_FRAMES_IN_FLIGHT = 3;
+        // Use engine-configured max frames in flight
+        uint32_t configured_max_frames = config_.max_frames_in_flight;
+        
+        // Validate configuration
+        if (configured_max_frames < 1 || configured_max_frames > 8) {
+            SPDLOG_WARN("Invalid max_frames_in_flight: {}, clamping to range [1, 8]", configured_max_frames);
+            configured_max_frames = std::clamp(configured_max_frames, 1u, 8u);
+        }
+        
+        // Get swapchain image count
+        uint32_t swapchain_image_count = swapchain_->GetImageCount();
+        
+        // Use the minimum of configured value and swapchain image count
+        // This ensures we never exceed what the swapchain can provide
+        uint32_t max_frames = std::min(configured_max_frames, swapchain_image_count);
+        
+        SPDLOG_INFO("Frame pacing: configured={}, swapchain={}, using {}", 
+                   configured_max_frames, swapchain_image_count, max_frames);
+        
+        // Create command buffers matching max_frames
         std::vector<std::unique_ptr<IRHICommandBuffer>> command_buffers;
-        for (uint32_t i = 0; i < MAX_FRAMES_IN_FLIGHT; ++i) {
+        for (uint32_t i = 0; i < max_frames; ++i) {
             command_buffers.push_back(rhi_device_->CreateCommandBuffer());
         }
 
         while (window_->Update()) {
-            // Acquire next image from swapchain (swapchain handles fence waiting internally)
+            // Acquire next image from swapchain
             uint32_t image_index = 0;
             if (!swapchain_->AcquireNextImage(image_index)) {
                 SPDLOG_WARN("Failed to acquire swapchain image");
                 continue;
             }
 
-            // Get current frame index for synchronization
+            // Get current frame index from swapchain (managed by swapchain internally)
             uint32_t frame_index = swapchain_->GetCurrentFrameIndex();
+
+            // Safety check: ensure frame_index is within bounds
+            if (frame_index >= command_buffers.size()) {
+                SPDLOG_ERROR("Frame index {} out of bounds (command_buffers size: {}). "
+                           "This may happen after swapchain recreation.", 
+                           frame_index, command_buffers.size());
+                
+                // Wait for GPU and recreate command buffers to match new frame count
+                renderer_->WaitIdle();
+                
+                // Recreate command buffers with new max_frames
+                command_buffers.clear();
+                for (uint32_t i = 0; i < max_frames; ++i) {
+                    command_buffers.push_back(rhi_device_->CreateCommandBuffer());
+                }
+                
+                SPDLOG_INFO("Command buffers recreated after swapchain resize");
+                continue;
+            }
 
             // Get the command buffer for this frame
             auto& command_buffer = command_buffers[frame_index];
