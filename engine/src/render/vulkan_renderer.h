@@ -46,6 +46,11 @@ namespace leisure {
         bool RenderFrame(IRHICommandBuffer* command_buffer, uint32_t image_index) override;
 
         /**
+         * @brief Flushes pending draw calls submitted after RenderFrame.
+         */
+        void FlushDrawCalls(IRHICommandBuffer* command_buffer, uint32_t image_index) override;
+
+        /**
          * @brief Waits for all GPU operations to complete.
          */
         void WaitIdle() override;
@@ -54,6 +59,16 @@ namespace leisure {
          * @brief Cleans up all renderer resources.
          */
         void Cleanup() override;
+
+        // ========== Resource Management (IRenderer interface) ==========
+
+        ShaderHandle LoadShader(const std::string& file_path, const std::string& entry_point) override;
+        MeshHandle CreateMesh(const MeshData& mesh_data) override;
+        PipelineHandle CreateGraphicsPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) override;
+        void SubmitDraw(const DrawCall& draw_call) override;
+        void DestroyShader(ShaderHandle shader) override;
+        void DestroyMesh(MeshHandle mesh) override;
+        void DestroyPipeline(PipelineHandle pipeline) override;
 
     private:
         class Impl;

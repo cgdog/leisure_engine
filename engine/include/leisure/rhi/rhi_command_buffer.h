@@ -93,11 +93,12 @@ namespace leisure {
         virtual bool Submit(void* wait_semaphore, void* signal_semaphore, void* fence) = 0;
 
         /**
-         * @brief Resets the command buffer for reuse.
+         * @brief Resets the command buffer to initial state.
          * 
-         * @return true if reset succeeds.
+         * This should be called before Begin() to ensure the command buffer
+         * is in a valid state for recording new commands.
          */
-        virtual bool Reset() = 0;
+        virtual void Reset() = 0;
 
         /**
          * @brief Gets the native command buffer handle (backend-specific).

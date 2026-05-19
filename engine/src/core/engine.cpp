@@ -156,14 +156,42 @@ namespace leisure {
             // Get the command buffer for this frame
             auto& command_buffer = command_buffers[frame_index];
 
+            // Reset command buffer before recording new commands
+            command_buffer->Reset();
+
+            // Begin command buffer recording
+            if (!command_buffer->Begin()) {
+                SPDLOG_ERROR("Failed to begin command buffer");
+                continue;
+            }
+
             // Get synchronization objects using frame_index
             void* wait_semaphore = swapchain_->GetImageAvailableSemaphore(frame_index);
             void* signal_semaphore = swapchain_->GetRenderFinishedSemaphore(frame_index);
             void* fence = swapchain_->GetInFlightFence(frame_index);
 
-            // Render frame using renderer
+            // Always call renderer's RenderFrame to handle:
+            // - Image layout transitions (UNDEFINED → COLOR_ATTACHMENT → PRESENT_SRC)
+            // - Dynamic rendering setup
+            // - Processing pending draw calls
             if (!renderer_->RenderFrame(command_buffer.get(), image_index)) {
-                SPDLOG_WARN("Failed to render frame");
+                SPDLOG_ERROR("Failed to render frame");
+                continue;
+            }
+
+            // Call application render callback AFTER RenderFrame
+            // Application can submit additional draw calls here
+            if (render_callback_) {
+                render_callback_(command_buffer.get(), image_index);
+                
+                // Process any new draw calls submitted by the callback
+                renderer_->FlushDrawCalls(command_buffer.get(), image_index);
+            }
+
+            // End command buffer recording
+            if (!command_buffer->End()) {
+                SPDLOG_ERROR("Failed to end command buffer");
+                continue;
             }
 
             // Submit command buffer with proper synchronization

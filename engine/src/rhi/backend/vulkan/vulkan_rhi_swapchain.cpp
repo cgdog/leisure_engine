@@ -222,7 +222,7 @@ namespace leisure {
 
             VkResult result = vkQueuePresentKHR(present_queue_, &present_info);
 
-            // Move to next frame
+            // Move to next frame after present completes
             current_frame_ = (current_frame_ + 1) % swapchain_image_count_;
 
             if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {

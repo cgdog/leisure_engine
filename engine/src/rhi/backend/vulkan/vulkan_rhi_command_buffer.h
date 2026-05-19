@@ -102,10 +102,8 @@ namespace leisure {
 
         /**
          * @brief Resets the command buffer for reuse.
-         * 
-         * @return true if reset succeeds.
          */
-        bool Reset() override;
+        void Reset() override;
 
         /**
          * @brief Gets the native command buffer handle.

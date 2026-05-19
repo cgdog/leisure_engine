@@ -5,8 +5,9 @@
 #include "leisure/rhi/rhi_command_buffer.h"
 #include <spdlog/spdlog.h>
 #include <vulkan/vulkan.h>
-
 #include <vk_mem_alloc.h>
+#include <unordered_map>
+#include <fstream>
 
 namespace leisure {
     class VulkanRenderer::Impl {
@@ -19,11 +20,9 @@ namespace leisure {
             , swapchain_(nullptr)
             , logical_device_(VK_NULL_HANDLE)
             , graphics_queue_(VK_NULL_HANDLE)
-            , pipeline_layout_(VK_NULL_HANDLE)
-            , graphics_pipeline_(VK_NULL_HANDLE)
-            , vertex_buffer_(VK_NULL_HANDLE)
-            , vertex_allocation_(VK_NULL_HANDLE)
-            , vertex_count_(0) {
+            , next_shader_id_(1)
+            , next_mesh_id_(1)
+            , next_pipeline_id_(1) {
         }
 
         /**
@@ -48,55 +47,27 @@ namespace leisure {
             logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
             graphics_queue_ = static_cast<VkQueue>(device->GetNativeGraphicsQueue());
             
-            // Create bindless descriptor set
+            // Create bindless descriptor set (for future use)
             if (!CreateBindlessDescriptorSet()) {
-                SPDLOG_ERROR("Failed to create bindless descriptor set");
-                return false;
+                SPDLOG_WARN("Failed to create bindless descriptor set (optional feature)");
+                // Continue anyway as this is optional for basic rendering
             }
             
-            // Load shaders
-            if (!LoadShaders()) {
-                SPDLOG_ERROR("Failed to load shaders");
-                return false;
-            }
-            
-            // Create graphics pipeline
-            if (!CreateGraphicsPipeline()) {
-                SPDLOG_ERROR("Failed to create graphics pipeline");
-                return false;
-            }
-            
-            // Create vertex buffer (simple triangle)
-            if (!CreateVertexBuffer()) {
-                SPDLOG_ERROR("Failed to create vertex buffer");
-                return false;
-            }
-            
-            SPDLOG_INFO("VulkanRenderer initialized successfully with bindless descriptors");
+            SPDLOG_INFO("VulkanRenderer initialized successfully");
             return true;
         }
 
         /**
-         * @brief Renders a frame.
+         * @brief Renders a frame (clears screen only).
          * 
-         * @param command_buffer Command buffer to record rendering commands.
-         * @param image_index Swapchain image index to render to.
-         * @return true if rendering succeeds.
-         */
-        /**
-         * @brief Renders a frame with triangle drawing.
+         * Note: Actual drawing commands should be recorded by the application layer.
+         * This method provides the basic render pass setup.
          * 
          * @param command_buffer Command buffer to record rendering commands.
          * @param image_index Swapchain image index to render to.
          * @return true if rendering succeeds.
          */
         bool RenderFrame(IRHICommandBuffer* command_buffer, uint32_t image_index) {
-            // Begin command buffer recording
-            if (!command_buffer->Begin()) {
-                SPDLOG_ERROR("Failed to begin command buffer");
-                return false;
-            }
-            
             // Get native Vulkan command buffer handle for advanced operations
             VkCommandBuffer vk_cmd_buffer = static_cast<VkCommandBuffer>(
                 command_buffer->GetNativeHandle());
@@ -105,8 +76,6 @@ namespace leisure {
             void* image_view = swapchain_->GetNativeImageView(image_index);
             uint32_t width = swapchain_->GetWidth();
             uint32_t height = swapchain_->GetHeight();
-            
-            // SPDLOG_DEBUG("Rendering frame: image_index={}, size={}x{}", image_index, width, height);
             
             // Begin dynamic rendering
             VkImageView vk_image_view = static_cast<VkImageView>(image_view);
@@ -156,7 +125,7 @@ namespace leisure {
             
             vkCmdBeginRendering(vk_cmd_buffer, &rendering_info);
             
-            // Set dynamic viewport and scissor (required by pipeline)
+            // Set dynamic viewport and scissor
             VkViewport viewport{};
             viewport.x = 0.0f;
             viewport.y = 0.0f;
@@ -171,22 +140,13 @@ namespace leisure {
             scissor.extent = {width, height};
             vkCmdSetScissor(vk_cmd_buffer, 0, 1, &scissor);
             
-            // Bind graphics pipeline
-            VkPipeline vk_pipeline = static_cast<VkPipeline>(graphics_pipeline_);
-            vkCmdBindPipeline(vk_cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline);
+            // Process all pending draw calls
+            for (const auto& draw_call : pending_draws_) {
+                DrawSingleObject(vk_cmd_buffer, draw_call);
+            }
             
-            // Bind bindless descriptor set
-            vkCmdBindDescriptorSets(vk_cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, 
-                                   pipeline_layout_, 0, 1, &descriptor_set_, 0, nullptr);
-            
-            // Bind vertex buffer
-            VkDeviceSize offsets[] = {0};
-            vkCmdBindVertexBuffers(vk_cmd_buffer, 0, 1, &vertex_buffer_, offsets);
-            
-            // SPDLOG_DEBUG("Drawing {} vertices", vertex_count_);
-            
-            // Draw triangle
-            vkCmdDraw(vk_cmd_buffer, vertex_count_, 1, 0, 0);
+            // Clear pending draws after processing
+            pending_draws_.clear();
             
             // End dynamic rendering
             vkCmdEndRendering(vk_cmd_buffer);
@@ -216,14 +176,107 @@ namespace leisure {
             
             vkCmdPipelineBarrier2(vk_cmd_buffer, &present_dependency);
 
-            // End command buffer recording
-            if (!command_buffer->End()) {
-                SPDLOG_ERROR("Failed to end command buffer");
-                return false;
+            return true;
+        }
+
+        /**
+         * @brief Flushes pending draw calls and clears the queue.
+         * 
+         * This should be called after application's render callback to process
+         * any new draw calls submitted during the callback.
+         */
+        void FlushDrawCalls(IRHICommandBuffer* command_buffer, uint32_t image_index) {
+            if (pending_draws_.empty()) {
+                return;
             }
             
-            // SPDLOG_DEBUG("Frame rendering completed");
-            return true;
+            VkCommandBuffer vk_cmd_buffer = static_cast<VkCommandBuffer>(
+                command_buffer->GetNativeHandle());
+            
+            // Get image view and dimensions
+            void* image_view = swapchain_->GetNativeImageView(image_index);
+            uint32_t width = swapchain_->GetWidth();
+            uint32_t height = swapchain_->GetHeight();
+            
+            // Transition layout: PRESENT_SRC → COLOR_ATTACHMENT (for additional rendering)
+            VkImageMemoryBarrier2 barrier{};
+            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+            barrier.srcStageMask = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+            barrier.srcAccessMask = 0;
+            barrier.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            barrier.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            barrier.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+            barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.image = static_cast<VkImage>(swapchain_->GetNativeImage(image_index));
+            barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            barrier.subresourceRange.baseMipLevel = 0;
+            barrier.subresourceRange.levelCount = 1;
+            barrier.subresourceRange.baseArrayLayer = 0;
+            barrier.subresourceRange.layerCount = 1;
+            
+            VkDependencyInfo dep_info{};
+            dep_info.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+            dep_info.imageMemoryBarrierCount = 1;
+            dep_info.pImageMemoryBarriers = &barrier;
+            
+            vkCmdPipelineBarrier2(vk_cmd_buffer, &dep_info);
+            
+            // Begin rendering again
+            VkImageView vk_image_view = static_cast<VkImageView>(image_view);
+            VkRenderingAttachmentInfo color_attachment{};
+            color_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            color_attachment.imageView = vk_image_view;
+            color_attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;  // Load existing content
+            color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            
+            VkRenderingInfo rendering_info{};
+            rendering_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+            rendering_info.renderArea.offset = {0, 0};
+            rendering_info.renderArea.extent = {width, height};
+            rendering_info.layerCount = 1;
+            rendering_info.colorAttachmentCount = 1;
+            rendering_info.pColorAttachments = &color_attachment;
+            
+            vkCmdBeginRendering(vk_cmd_buffer, &rendering_info);
+            
+            // Set viewport and scissor
+            VkViewport viewport{};
+            viewport.x = 0.0f;
+            viewport.y = 0.0f;
+            viewport.width = static_cast<float>(width);
+            viewport.height = static_cast<float>(height);
+            viewport.minDepth = 0.0f;
+            viewport.maxDepth = 1.0f;
+            vkCmdSetViewport(vk_cmd_buffer, 0, 1, &viewport);
+            
+            VkRect2D scissor{};
+            scissor.offset = {0, 0};
+            scissor.extent = {width, height};
+            vkCmdSetScissor(vk_cmd_buffer, 0, 1, &scissor);
+            
+            // Process new draw calls
+            for (const auto& draw_call : pending_draws_) {
+                DrawSingleObject(vk_cmd_buffer, draw_call);
+            }
+            
+            // Clear pending draws
+            pending_draws_.clear();
+            
+            // End rendering
+            vkCmdEndRendering(vk_cmd_buffer);
+            
+            // Transition back to PRESENT_SRC
+            barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+            barrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            barrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+            barrier.dstStageMask = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT;
+            barrier.dstAccessMask = 0;
+            
+            vkCmdPipelineBarrier2(vk_cmd_buffer, &dep_info);
         }
 
         /**
@@ -243,8 +296,28 @@ namespace leisure {
                 return;
             }
             
-            // Get VMA allocator
+            // Destroy all pipelines
+            for (auto& [handle, resource] : pipelines_) {
+                vkDestroyPipeline(logical_device_, resource.pipeline, nullptr);
+                vkDestroyPipelineLayout(logical_device_, resource.layout, nullptr);
+            }
+            pipelines_.clear();
+            
+            // Destroy all meshes
             VmaAllocator allocator = static_cast<VmaAllocator>(device_->GetVmaAllocator());
+            for (auto& [handle, resource] : meshes_) {
+                vmaDestroyBuffer(allocator, resource.vertex_buffer, resource.vertex_allocation);
+                if (resource.index_buffer != VK_NULL_HANDLE) {
+                    vmaDestroyBuffer(allocator, resource.index_buffer, resource.index_allocation);
+                }
+            }
+            meshes_.clear();
+            
+            // Destroy all shaders
+            for (auto& [handle, resource] : shaders_) {
+                vkDestroyShaderModule(logical_device_, resource.module, nullptr);
+            }
+            shaders_.clear();
             
             // Destroy bindless descriptor set and pool
             if (descriptor_set_ != VK_NULL_HANDLE) {
@@ -260,28 +333,8 @@ namespace leisure {
                 descriptor_set_layout_ = VK_NULL_HANDLE;
             }
             
-            // Destroy shaders
-            vertex_shader_.reset();
-            fragment_shader_.reset();
-            
-            // Destroy vertex buffer with VMA
-            if (vertex_buffer_ != VK_NULL_HANDLE) {
-                vmaDestroyBuffer(allocator, vertex_buffer_, vertex_allocation_);
-                vertex_buffer_ = VK_NULL_HANDLE;
-                vertex_allocation_ = VK_NULL_HANDLE;
-            }
-            
-            // Destroy graphics pipeline
-            if (graphics_pipeline_ != VK_NULL_HANDLE) {
-                vkDestroyPipeline(logical_device_, graphics_pipeline_, nullptr);
-                graphics_pipeline_ = VK_NULL_HANDLE;
-            }
-            
-            // Destroy pipeline layout
-            if (pipeline_layout_ != VK_NULL_HANDLE) {
-                vkDestroyPipelineLayout(logical_device_, pipeline_layout_, nullptr);
-                pipeline_layout_ = VK_NULL_HANDLE;
-            }
+            // Clear pending draws
+            pending_draws_.clear();
             
             logical_device_ = VK_NULL_HANDLE;
             graphics_queue_ = VK_NULL_HANDLE;
@@ -290,6 +343,7 @@ namespace leisure {
         }
 
     private:
+
         /**
          * @brief Creates a bindless descriptor set for texture arrays.
          * 
@@ -369,267 +423,316 @@ namespace leisure {
             return true;
         }
 
-        /**
-         * @brief Loads vertex and fragment shaders.
-         * 
-         * @return true if shader loading succeeds.
-         */
-        bool LoadShaders() {
-            // Use absolute path to ensure shader files are found
-            std::string shader_dir = "/Users/bytedance/Code/cg/leisure_engine/shaders/";
+    public:
+        // ========== Resource Management Implementation ==========
+
+        bool CompileShaderToSPIRV(const std::string& file_path, const std::string& entry_point, std::vector<char>& spirv_code) {
+            // Generate output path
+            std::string output_path = "/tmp/shader_" + std::to_string(std::hash<std::string>{}(file_path)) + ".spv";
             
-            // Load vertex shader
-            vertex_shader_ = std::make_unique<VulkanShaderModule>(device_);
-            if (!vertex_shader_->LoadFromFile(shader_dir + "triangle.vert.slang", "main")) {
-                SPDLOG_ERROR("Failed to load vertex shader");
+            // Build slangc command
+            std::string slangc_path = "/Users/bytedance/VulkanSDK/1.4.341.1/macOS/bin/slangc";
+            std::string cmd = slangc_path + " \"" + file_path + 
+                             "\" -target spirv -entry " + entry_point + 
+                             " -o \"" + output_path + "\"";
+            
+            SPDLOG_INFO("Compiling shader: {} -> {}", file_path, output_path);
+            
+            // Execute compilation
+            int result = system(cmd.c_str());
+            if (result != 0) {
+                SPDLOG_ERROR("Failed to compile shader: {} (exit code: {})", file_path, result);
                 return false;
             }
             
-            // Load fragment shader
-            fragment_shader_ = std::make_unique<VulkanShaderModule>(device_);
-            if (!fragment_shader_->LoadFromFile(shader_dir + "triangle.frag.slang", "main")) {
-                SPDLOG_ERROR("Failed to load fragment shader");
+            // Read compiled SPIR-V
+            std::ifstream file(output_path, std::ios::ate | std::ios::binary);
+            if (!file.is_open()) {
+                SPDLOG_ERROR("Failed to read compiled shader: {}", output_path);
                 return false;
             }
             
-            SPDLOG_INFO("Shaders loaded successfully");
+            size_t file_size = static_cast<size_t>(file.tellg());
+            spirv_code.resize(file_size);
+            file.seekg(0);
+            file.read(spirv_code.data(), file_size);
+            file.close();
+            
+            SPDLOG_INFO("Shader compiled successfully: {} bytes", file_size);
             return true;
         }
 
-        /**
-         * @brief Creates a graphics pipeline with loaded shaders.
-         * 
-         * @return true if pipeline creation succeeds.
-         */
-        bool CreateGraphicsPipeline() {
-            // Shader stages
-            VkPipelineShaderStageCreateInfo shader_stages[2] = {};
+        ShaderHandle LoadShader(const std::string& file_path, const std::string& entry_point) {
+            std::vector<char> spirv_code;
+            if (!CompileShaderToSPIRV(file_path, entry_point, spirv_code)) {
+                return INVALID_SHADER;
+            }
             
-            // Vertex shader stage
+            VkShaderModuleCreateInfo create_info{};
+            create_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+            create_info.codeSize = spirv_code.size();
+            create_info.pCode = reinterpret_cast<const uint32_t*>(spirv_code.data());
+            
+            VkShaderModule shader_module;
+            if (vkCreateShaderModule(logical_device_, &create_info, nullptr, &shader_module) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to create shader module: {}", file_path);
+                return INVALID_SHADER;
+            }
+            
+            ShaderHandle handle = next_shader_id_++;
+            shaders_[handle] = ShaderResource{.module = shader_module, .source_path = file_path, .entry_point = entry_point};
+            SPDLOG_DEBUG("Shader loaded: {} (handle={})", file_path, handle);
+            return handle;
+        }
+
+        void DestroyShader(ShaderHandle shader) {
+            auto it = shaders_.find(shader);
+            if (it != shaders_.end()) {
+                vkDestroyShaderModule(logical_device_, it->second.module, nullptr);
+                shaders_.erase(it);
+            }
+        }
+
+        MeshHandle CreateMesh(const MeshData& mesh_data) {
+            if (mesh_data.vertices.empty()) {
+                return INVALID_MESH;
+            }
+            
+            VmaAllocator allocator = static_cast<VmaAllocator>(device_->GetVmaAllocator());
+            VkBuffer vertex_buffer = VK_NULL_HANDLE;
+            VmaAllocation vertex_allocation = VK_NULL_HANDLE;
+            
+            VkDeviceSize vertex_buffer_size = sizeof(Vertex) * mesh_data.vertices.size();
+            VkBufferCreateInfo buffer_info{};
+            buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+            buffer_info.size = vertex_buffer_size;
+            buffer_info.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+            
+            VmaAllocationCreateInfo alloc_info{};
+            alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+            alloc_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+            
+            if (vmaCreateBuffer(allocator, &buffer_info, &alloc_info, &vertex_buffer, &vertex_allocation, nullptr) != VK_SUCCESS) {
+                return INVALID_MESH;
+            }
+            
+            void* data;
+            vmaMapMemory(allocator, vertex_allocation, &data);
+            memcpy(data, mesh_data.vertices.data(), static_cast<size_t>(vertex_buffer_size));
+            vmaUnmapMemory(allocator, vertex_allocation);
+            
+            VkBuffer index_buffer = VK_NULL_HANDLE;
+            VmaAllocation index_allocation = VK_NULL_HANDLE;
+            uint32_t index_count = 0;
+            
+            if (!mesh_data.indices.empty()) {
+                VkDeviceSize index_buffer_size = sizeof(uint32_t) * mesh_data.indices.size();
+                buffer_info.size = index_buffer_size;
+                buffer_info.usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+                
+                if (vmaCreateBuffer(allocator, &buffer_info, &alloc_info, &index_buffer, &index_allocation, nullptr) == VK_SUCCESS) {
+                    vmaMapMemory(allocator, index_allocation, &data);
+                    memcpy(data, mesh_data.indices.data(), static_cast<size_t>(index_buffer_size));
+                    vmaUnmapMemory(allocator, index_allocation);
+                    index_count = static_cast<uint32_t>(mesh_data.indices.size());
+                }
+            }
+            
+            MeshHandle handle = next_mesh_id_++;
+            meshes_[handle] = MeshResource{
+                .vertex_buffer = vertex_buffer, .vertex_allocation = vertex_allocation,
+                .index_buffer = index_buffer, .index_allocation = index_allocation,
+                .vertex_count = static_cast<uint32_t>(mesh_data.vertices.size()), .index_count = index_count
+            };
+            return handle;
+        }
+
+        void DestroyMesh(MeshHandle mesh) {
+            auto it = meshes_.find(mesh);
+            if (it != meshes_.end()) {
+                VmaAllocator allocator = static_cast<VmaAllocator>(device_->GetVmaAllocator());
+                vmaDestroyBuffer(allocator, it->second.vertex_buffer, it->second.vertex_allocation);
+                if (it->second.index_buffer != VK_NULL_HANDLE) {
+                    vmaDestroyBuffer(allocator, it->second.index_buffer, it->second.index_allocation);
+                }
+                meshes_.erase(it);
+            }
+        }
+
+        PipelineHandle CreateGraphicsPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) {
+            auto vs_it = shaders_.find(vertex_shader);
+            auto fs_it = shaders_.find(fragment_shader);
+            if (vs_it == shaders_.end() || fs_it == shaders_.end()) {
+                return INVALID_PIPELINE;
+            }
+            
+            VkPipelineShaderStageCreateInfo shader_stages[2]{};
             shader_stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
             shader_stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-            shader_stages[0].module = static_cast<VkShaderModule>(vertex_shader_->GetNativeHandle());
-            shader_stages[0].pName = vertex_shader_->GetEntryPoint().c_str();
+            shader_stages[0].module = vs_it->second.module;
+            shader_stages[0].pName = vs_it->second.entry_point.c_str();
             
-            // Fragment shader stage
             shader_stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
             shader_stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-            shader_stages[1].module = static_cast<VkShaderModule>(fragment_shader_->GetNativeHandle());
-            shader_stages[1].pName = fragment_shader_->GetEntryPoint().c_str();
+            shader_stages[1].module = fs_it->second.module;
+            shader_stages[1].pName = fs_it->second.entry_point.c_str();
             
-            // Vertex input state (position + color)
-            VkVertexInputBindingDescription binding_description{};
-            binding_description.binding = 0;
-            binding_description.stride = sizeof(float) * 6; // 3 position + 3 color
-            binding_description.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+            VkVertexInputBindingDescription binding_desc{};
+            binding_desc.binding = 0;
+            binding_desc.stride = sizeof(Vertex);
+            binding_desc.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
             
-            VkVertexInputAttributeDescription attribute_descriptions[2] = {};
+            VkVertexInputAttributeDescription attr_desc[4]{};
+            attr_desc[0].binding = 0; attr_desc[0].location = 0; attr_desc[0].format = VK_FORMAT_R32G32B32_SFLOAT; attr_desc[0].offset = offsetof(Vertex, position);
+            attr_desc[1].binding = 0; attr_desc[1].location = 1; attr_desc[1].format = VK_FORMAT_R32G32B32_SFLOAT; attr_desc[1].offset = offsetof(Vertex, color);
+            attr_desc[2].binding = 0; attr_desc[2].location = 2; attr_desc[2].format = VK_FORMAT_R32G32_SFLOAT; attr_desc[2].offset = offsetof(Vertex, texcoord);
+            attr_desc[3].binding = 0; attr_desc[3].location = 3; attr_desc[3].format = VK_FORMAT_R32G32B32_SFLOAT; attr_desc[3].offset = offsetof(Vertex, normal);
             
-            // Position attribute
-            attribute_descriptions[0].binding = 0;
-            attribute_descriptions[0].location = 0;
-            attribute_descriptions[0].format = VK_FORMAT_R32G32B32_SFLOAT;
-            attribute_descriptions[0].offset = 0;
+            VkPipelineVertexInputStateCreateInfo vertex_input{};
+            vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+            vertex_input.vertexBindingDescriptionCount = 1;
+            vertex_input.pVertexBindingDescriptions = &binding_desc;
+            vertex_input.vertexAttributeDescriptionCount = 4;
+            vertex_input.pVertexAttributeDescriptions = attr_desc;
             
-            // Color attribute
-            attribute_descriptions[1].binding = 0;
-            attribute_descriptions[1].location = 1;
-            attribute_descriptions[1].format = VK_FORMAT_R32G32B32_SFLOAT;
-            attribute_descriptions[1].offset = sizeof(float) * 3;
-            
-            VkPipelineVertexInputStateCreateInfo vertex_input_info{};
-            vertex_input_info.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-            vertex_input_info.vertexBindingDescriptionCount = 1;
-            vertex_input_info.pVertexBindingDescriptions = &binding_description;
-            vertex_input_info.vertexAttributeDescriptionCount = 2;
-            vertex_input_info.pVertexAttributeDescriptions = attribute_descriptions;
-            
-            // Input assembly state
             VkPipelineInputAssemblyStateCreateInfo input_assembly{};
             input_assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
             input_assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-            input_assembly.primitiveRestartEnable = VK_FALSE;
-            
-            // Viewport state
-            VkViewport viewport{};
-            viewport.x = 0.0f;
-            viewport.y = 0.0f;
-            viewport.width = static_cast<float>(swapchain_->GetWidth());
-            viewport.height = static_cast<float>(swapchain_->GetHeight());
-            viewport.minDepth = 0.0f;
-            viewport.maxDepth = 1.0f;
-            
-            VkRect2D scissor{};
-            scissor.offset = {0, 0};
-            scissor.extent = {swapchain_->GetWidth(), swapchain_->GetHeight()};
             
             VkPipelineViewportStateCreateInfo viewport_state{};
             viewport_state.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
             viewport_state.viewportCount = 1;
-            viewport_state.pViewports = &viewport;
             viewport_state.scissorCount = 1;
-            viewport_state.pScissors = &scissor;
             
-            // Rasterization state
             VkPipelineRasterizationStateCreateInfo rasterizer{};
             rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-            rasterizer.depthClampEnable = VK_FALSE;
-            rasterizer.rasterizerDiscardEnable = VK_FALSE;
             rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
             rasterizer.lineWidth = 1.0f;
             rasterizer.cullMode = VK_CULL_MODE_BACK_BIT;
             rasterizer.frontFace = VK_FRONT_FACE_CLOCKWISE;
-            rasterizer.depthBiasEnable = VK_FALSE;
             
-            // Multisample state
             VkPipelineMultisampleStateCreateInfo multisampling{};
             multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-            multisampling.sampleShadingEnable = VK_FALSE;
             multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
             
-            // Color blend state
             VkPipelineColorBlendAttachmentState color_blend_attachment{};
-            color_blend_attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | 
-                                                   VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-            color_blend_attachment.blendEnable = VK_FALSE;
+            color_blend_attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
             
             VkPipelineColorBlendStateCreateInfo color_blending{};
             color_blending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-            color_blending.logicOpEnable = VK_FALSE;
             color_blending.attachmentCount = 1;
             color_blending.pAttachments = &color_blend_attachment;
             
-            // Dynamic state
             VkDynamicState dynamic_states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
             VkPipelineDynamicStateCreateInfo dynamic_state{};
             dynamic_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
             dynamic_state.dynamicStateCount = 2;
             dynamic_state.pDynamicStates = dynamic_states;
             
-            // Pipeline layout with bindless descriptor set
+            VkPushConstantRange push_constant_range{};
+            push_constant_range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+            push_constant_range.offset = 0;
+            push_constant_range.size = sizeof(glm::mat4);
+            
             VkPipelineLayoutCreateInfo pipeline_layout_info{};
             pipeline_layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-            pipeline_layout_info.setLayoutCount = 1;
-            pipeline_layout_info.pSetLayouts = &descriptor_set_layout_;
+            pipeline_layout_info.pushConstantRangeCount = 1;
+            pipeline_layout_info.pPushConstantRanges = &push_constant_range;
             
-            if (vkCreatePipelineLayout(logical_device_, &pipeline_layout_info, nullptr, &pipeline_layout_) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to create pipeline layout");
-                return false;
+            VkPipelineLayout pipeline_layout;
+            if (vkCreatePipelineLayout(logical_device_, &pipeline_layout_info, nullptr, &pipeline_layout) != VK_SUCCESS) {
+                return INVALID_PIPELINE;
             }
             
-            // Graphics pipeline create info (using dynamic rendering)
-            VkFormat color_format = VK_FORMAT_B8G8R8A8_SRGB; // Common swapchain format
+            VkFormat color_format = VK_FORMAT_B8G8R8A8_SRGB;
+            VkPipelineRenderingCreateInfo rendering_info{};
+            rendering_info.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+            rendering_info.colorAttachmentCount = 1;
+            rendering_info.pColorAttachmentFormats = &color_format;
             
-            VkPipelineRenderingCreateInfo pipeline_rendering_create_info{};
-            pipeline_rendering_create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-            pipeline_rendering_create_info.colorAttachmentCount = 1;
-            pipeline_rendering_create_info.pColorAttachmentFormats = &color_format;
-
             VkGraphicsPipelineCreateInfo pipeline_info{};
             pipeline_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-            pipeline_info.pNext = &pipeline_rendering_create_info;
+            pipeline_info.pNext = &rendering_info;
             pipeline_info.stageCount = 2;
             pipeline_info.pStages = shader_stages;
-            pipeline_info.pVertexInputState = &vertex_input_info;
+            pipeline_info.pVertexInputState = &vertex_input;
             pipeline_info.pInputAssemblyState = &input_assembly;
             pipeline_info.pViewportState = &viewport_state;
             pipeline_info.pRasterizationState = &rasterizer;
             pipeline_info.pMultisampleState = &multisampling;
             pipeline_info.pColorBlendState = &color_blending;
             pipeline_info.pDynamicState = &dynamic_state;
-            pipeline_info.layout = pipeline_layout_;
-            pipeline_info.renderPass = VK_NULL_HANDLE; // Using dynamic rendering
-            pipeline_info.subpass = 0;
+            pipeline_info.layout = pipeline_layout;
             
-            if (vkCreateGraphicsPipelines(logical_device_, VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &graphics_pipeline_) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to create graphics pipeline");
-                vkDestroyPipelineLayout(logical_device_, pipeline_layout_, nullptr);
-                return false;
+            VkPipeline pipeline;
+            if (vkCreateGraphicsPipelines(logical_device_, VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &pipeline) != VK_SUCCESS) {
+                vkDestroyPipelineLayout(logical_device_, pipeline_layout, nullptr);
+                return INVALID_PIPELINE;
             }
             
-            SPDLOG_INFO("Graphics pipeline created successfully");
-            return true;
+            PipelineHandle handle = next_pipeline_id_++;
+            pipelines_[handle] = PipelineResource{.pipeline = pipeline, .layout = pipeline_layout, .vertex_shader = vertex_shader, .fragment_shader = fragment_shader};
+            return handle;
+        }
+
+        void DestroyPipeline(PipelineHandle pipeline) {
+            auto it = pipelines_.find(pipeline);
+            if (it != pipelines_.end()) {
+                vkDestroyPipeline(logical_device_, it->second.pipeline, nullptr);
+                vkDestroyPipelineLayout(logical_device_, it->second.layout, nullptr);
+                pipelines_.erase(it);
+            }
+        }
+
+        void SubmitDraw(const DrawCall& draw_call) {
+            pending_draws_.push_back(draw_call);
         }
 
         /**
-         * @brief Creates a vertex buffer with a simple triangle using VMA.
-         * 
-         * @return true if vertex buffer creation succeeds.
+         * @brief Draws a single object (mesh with pipeline and transform).
          */
-        bool CreateVertexBuffer() {
-            // Define triangle vertices (position + color)
-            struct Vertex {
-                float pos[3];
-                float color[3];
-            };
-            
-            std::vector<Vertex> vertices = {
-                {{0.0f, -0.5f, 0.0f}, {1.0f, 0.0f, 0.0f}},  // Bottom center - Red
-                {{0.5f, 0.5f, 0.0f}, {0.0f, 1.0f, 0.0f}},   // Top right - Green
-                {{-0.5f, 0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}}   // Top left - Blue
-            };
-            
-            vertex_count_ = static_cast<uint32_t>(vertices.size());
-            VkDeviceSize buffer_size = sizeof(vertices[0]) * vertex_count_;
-            
-            // Get VMA allocator from device
-            VmaAllocator allocator = static_cast<VmaAllocator>(device_->GetVmaAllocator());
-            
-            // Create buffer with VMA
-            VkBufferCreateInfo buffer_info{};
-            buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-            buffer_info.size = buffer_size;
-            buffer_info.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
-            buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-            
-            VmaAllocationCreateInfo alloc_info{};
-            alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-            alloc_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
-            
-            if (vmaCreateBuffer(allocator, &buffer_info, &alloc_info, 
-                               &vertex_buffer_, &vertex_allocation_, nullptr) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to create vertex buffer with VMA");
-                return false;
+        void DrawSingleObject(VkCommandBuffer cmd_buffer, const DrawCall& draw_call) {
+            // Validate pipeline
+            auto pipeline_it = pipelines_.find(draw_call.pipeline);
+            if (pipeline_it == pipelines_.end()) {
+                SPDLOG_WARN("Invalid pipeline handle: {}", draw_call.pipeline);
+                return;
             }
             
-            // Map and copy vertex data
-            void* data;
-            if (vmaMapMemory(allocator, vertex_allocation_, &data) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to map vertex buffer memory");
-                return false;
+            const auto& pipeline_resource = pipeline_it->second;
+            
+            // Validate mesh
+            auto mesh_it = meshes_.find(draw_call.mesh);
+            if (mesh_it == meshes_.end()) {
+                SPDLOG_WARN("Invalid mesh handle: {}", draw_call.mesh);
+                return;
             }
             
-            memcpy(data, vertices.data(), static_cast<size_t>(buffer_size));
-            vmaUnmapMemory(allocator, vertex_allocation_);
+            const auto& mesh_resource = mesh_it->second;
             
-            SPDLOG_DEBUG("Vertex buffer created with VMA: {} vertices", vertex_count_);
-            return true;
+            // Bind pipeline
+            vkCmdBindPipeline(cmd_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_resource.pipeline);
+            
+            // Bind vertex buffer
+            VkDeviceSize offsets[] = {0};
+            vkCmdBindVertexBuffers(cmd_buffer, 0, 1, &mesh_resource.vertex_buffer, offsets);
+            
+            // Push model matrix as constant
+            vkCmdPushConstants(cmd_buffer, pipeline_resource.layout,
+                              VK_SHADER_STAGE_VERTEX_BIT,
+                              0, sizeof(glm::mat4), &draw_call.transform.GetLocalMatrix());
+            
+            // Draw (indexed or non-indexed)
+            if (mesh_resource.index_count > 0) {
+                // Bind index buffer first
+                vkCmdBindIndexBuffer(cmd_buffer, mesh_resource.index_buffer, 0, VK_INDEX_TYPE_UINT32);
+                vkCmdDrawIndexed(cmd_buffer, mesh_resource.index_count, 1, 0, 0, 0);
+            } else {
+                vkCmdDraw(cmd_buffer, mesh_resource.vertex_count, 1, 0, 0);
+            }
         }
 
-        /**
-         * @brief Finds suitable memory type index.
-         * 
-         * @param type_filter Bitmask of acceptable memory types.
-         * @param properties Required memory properties.
-         * @return uint32_t Memory type index.
-         */
-        uint32_t FindMemoryType(uint32_t type_filter, VkMemoryPropertyFlags properties) {
-            VkPhysicalDevice physical_device = static_cast<VkPhysicalDevice>(
-                device_->GetNativePhysicalDevice());
-            
-            VkPhysicalDeviceMemoryProperties mem_properties;
-            vkGetPhysicalDeviceMemoryProperties(physical_device, &mem_properties);
-            
-            for (uint32_t i = 0; i < mem_properties.memoryTypeCount; i++) {
-                if ((type_filter & (1 << i)) && 
-                    (mem_properties.memoryTypes[i].propertyFlags & properties) == properties) {
-                    return i;
-                }
-            }
-            
-            SPDLOG_ERROR("Failed to find suitable memory type");
-            return 0;
-        }
+    private:
 
         IRHIDevice* device_ = nullptr;
         IRHISwapchain* swapchain_ = nullptr;
@@ -643,11 +746,46 @@ namespace leisure {
         VmaAllocation vertex_allocation_ = VK_NULL_HANDLE;
         uint32_t vertex_count_ = 0;
         
-        // Bindless descriptor resources
+        // Bindless descriptor resources (for future use)
         VkDescriptorSetLayout descriptor_set_layout_ = VK_NULL_HANDLE;
         VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
         VkDescriptorSet descriptor_set_ = VK_NULL_HANDLE;
         static constexpr uint32_t MAX_BINDLESS_TEXTURES = 1024;  // Maximum bindless textures
+        
+        // Resource management
+        struct ShaderResource {
+            VkShaderModule module = VK_NULL_HANDLE;
+            std::string source_path;
+            std::string entry_point;
+        };
+        
+        struct MeshResource {
+            VkBuffer vertex_buffer = VK_NULL_HANDLE;
+            VmaAllocation vertex_allocation = VK_NULL_HANDLE;
+            VkBuffer index_buffer = VK_NULL_HANDLE;
+            VmaAllocation index_allocation = VK_NULL_HANDLE;
+            uint32_t vertex_count = 0;
+            uint32_t index_count = 0;
+        };
+        
+        struct PipelineResource {
+            VkPipeline pipeline = VK_NULL_HANDLE;
+            VkPipelineLayout layout = VK_NULL_HANDLE;
+            ShaderHandle vertex_shader = INVALID_SHADER;
+            ShaderHandle fragment_shader = INVALID_SHADER;
+        };
+        
+        std::unordered_map<ShaderHandle, ShaderResource> shaders_;
+        std::unordered_map<MeshHandle, MeshResource> meshes_;
+        std::unordered_map<PipelineHandle, PipelineResource> pipelines_;
+        
+        uint32_t next_shader_id_;
+        uint32_t next_mesh_id_;
+        uint32_t next_pipeline_id_;
+        
+        // Pending draw calls for current frame
+        std::vector<DrawCall> pending_draws_;
+
     };
 
     VulkanRenderer::VulkanRenderer() 
@@ -664,11 +802,43 @@ namespace leisure {
         return impl_->RenderFrame(command_buffer, image_index);
     }
 
+    void VulkanRenderer::FlushDrawCalls(IRHICommandBuffer* command_buffer, uint32_t image_index) {
+        impl_->FlushDrawCalls(command_buffer, image_index);
+    }
+
     void VulkanRenderer::WaitIdle() {
         impl_->WaitIdle();
     }
 
     void VulkanRenderer::Cleanup() {
         impl_->Cleanup();
+    }
+
+    ShaderHandle VulkanRenderer::LoadShader(const std::string& file_path, const std::string& entry_point) {
+        return impl_->LoadShader(file_path, entry_point);
+    }
+
+    MeshHandle VulkanRenderer::CreateMesh(const MeshData& mesh_data) {
+        return impl_->CreateMesh(mesh_data);
+    }
+
+    PipelineHandle VulkanRenderer::CreateGraphicsPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) {
+        return impl_->CreateGraphicsPipeline(vertex_shader, fragment_shader);
+    }
+
+    void VulkanRenderer::SubmitDraw(const DrawCall& draw_call) {
+        impl_->SubmitDraw(draw_call);
+    }
+
+    void VulkanRenderer::DestroyShader(ShaderHandle shader) {
+        impl_->DestroyShader(shader);
+    }
+
+    void VulkanRenderer::DestroyMesh(MeshHandle mesh) {
+        impl_->DestroyMesh(mesh);
+    }
+
+    void VulkanRenderer::DestroyPipeline(PipelineHandle pipeline) {
+        impl_->DestroyPipeline(pipeline);
     }
 }

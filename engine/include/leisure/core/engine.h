@@ -34,6 +34,15 @@ namespace leisure {
     class Engine {
     public:
         /**
+         * @brief Render callback function type.
+         * Called after renderer clears the screen, before command buffer submission.
+         * 
+         * @param command_buffer Command buffer to record rendering commands.
+         * @param image_index Current swapchain image index.
+         */
+        using RenderCallback = std::function<void(IRHICommandBuffer* command_buffer, uint32_t image_index)>;
+        
+        /**
          * @brief Constructs an Engine object.
          */
         Engine();
@@ -75,6 +84,17 @@ namespace leisure {
          * @brief Gets the renderer.
          */
         IRenderer* GetRenderer() const { return renderer_.get(); }
+        
+        /**
+         * @brief Sets a render callback to be called each frame.
+         * 
+         * The callback is invoked after the renderer clears the screen but before
+         * the command buffer is submitted. This allows application code to add
+         * custom rendering commands.
+         * 
+         * @param callback Function to call each frame. Pass nullptr to clear.
+         */
+        void SetRenderCallback(RenderCallback callback) { render_callback_ = std::move(callback); }
 
     private:
         EngineConfig config_;
@@ -82,5 +102,7 @@ namespace leisure {
         std::unique_ptr<IRHIDevice> rhi_device_;
         std::unique_ptr<IRHISwapchain> swapchain_;
         std::unique_ptr<IRenderer> renderer_;
+        RenderCallback render_callback_;  // Application render callback
+
     };
 }

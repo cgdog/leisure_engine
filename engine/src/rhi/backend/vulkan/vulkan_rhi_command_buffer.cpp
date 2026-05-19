@@ -57,6 +57,7 @@ namespace leisure {
         bool Begin() {
             VkCommandBufferBeginInfo begin_info{};
             begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+            // Don't use ONE_TIME_SUBMIT_BIT - we reuse command buffers across frames
 
             if (vkBeginCommandBuffer(command_buffer_, &begin_info) != VK_SUCCESS) {
                 SPDLOG_ERROR("Failed to begin command buffer recording");
@@ -64,6 +65,13 @@ namespace leisure {
             }
 
             return true;
+        }
+
+        /**
+         * @brief Resets the command buffer.
+         */
+        void Reset() {
+            vkResetCommandBuffer(command_buffer_, 0);
         }
 
         /**
@@ -222,15 +230,6 @@ namespace leisure {
         }
 
         /**
-         * @brief Resets the command buffer for reuse.
-         * 
-         * @return true if reset succeeds.
-         */
-        bool Reset() {
-            return vkResetCommandBuffer(command_buffer_, 0) == VK_SUCCESS;
-        }
-
-        /**
          * @brief Gets the native command buffer handle.
          * 
          * @return void* VkCommandBuffer pointer.
@@ -281,8 +280,8 @@ namespace leisure {
         return impl_->Draw(vertex_count, instance_count, first_vertex, first_instance);
     }
 
-    bool VulkanRHICommandBuffer::Reset() {
-        return impl_->Reset();
+    void VulkanRHICommandBuffer::Reset() {
+        impl_->Reset();
     }
 
     void* VulkanRHICommandBuffer::GetNativeHandle() const {
