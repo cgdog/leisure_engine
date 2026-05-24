@@ -1,0 +1,140 @@
+#pragma once
+
+#include "node.h"
+#include <vector>
+#include <memory>
+#include <string>
+#include <functional>
+
+namespace leisure {
+    class IRenderer;
+
+    /**
+     * @brief Scene manager that organizes and renders scene hierarchies.
+     * 
+     * The Scene class manages a collection of SceneNodes in a tree structure,
+     * handles update traversal, and submits draw calls to the renderer.
+     */
+    class Scene {
+    public:
+        /**
+         * @brief Constructs an empty Scene.
+         */
+        Scene();
+
+        /**
+         * @brief Destroys the Scene and all nodes.
+         */
+        ~Scene();
+
+        /**
+         * @brief Creates a new scene node and adds it to the root level.
+         * 
+         * @param name Node name (optional).
+         * @return std::shared_ptr<SceneNode> Created node.
+         */
+        std::shared_ptr<SceneNode> CreateNode(const std::string& name = "");
+
+        /**
+         * @brief Removes a node from the scene.
+         * 
+         * @param node Pointer to node to remove.
+         * @return true if node was found and removed, false otherwise.
+         */
+        bool RemoveNode(SceneNode* node);
+
+        /**
+         * @brief Gets all root-level nodes.
+         * 
+         * @return const std::vector<std::shared_ptr<SceneNode>>& Root nodes list.
+         */
+        const std::vector<std::shared_ptr<SceneNode>>& GetRootNodes() const { return root_nodes_; }
+
+        /**
+         * @brief Finds a node by name (depth-first search).
+         * 
+         * @param name Node name to search for.
+         * @return SceneNode* Found node (nullptr if not found).
+         */
+        SceneNode* FindNodeByName(const std::string& name);
+
+        /**
+         * @brief Clears all nodes from the scene.
+         */
+        void Clear();
+
+        /**
+         * @brief Gets the total number of nodes in the scene.
+         * 
+         * @return size_t Total node count.
+         */
+        size_t GetNodeCount() const;
+
+        /**
+         * @brief Updates all nodes in the scene (calls their update callbacks).
+         * 
+         * @param delta_time Time elapsed since last frame in seconds.
+         */
+        void Update(float delta_time);
+
+        /**
+         * @brief Submits all visible nodes' draw calls to the renderer.
+         * 
+         * This method traverses the scene hierarchy and submits DrawCalls
+         * for all visible nodes with valid mesh and pipeline.
+         * 
+         * @param renderer Renderer instance to submit draw calls to.
+         */
+        void SubmitDrawCalls(IRenderer* renderer) const;
+
+        /**
+         * @brief Sets a custom traversal filter.
+         * 
+         * The filter determines which nodes should be processed during
+         * Update and SubmitDrawCalls. Default accepts all nodes.
+         * 
+         * @param filter Filter function taking a node reference, returning true to include.
+         */
+        void SetTraversalFilter(std::function<bool(const SceneNode&)> filter) {
+            traversal_filter_ = std::move(filter);
+        }
+
+    private:
+        /**
+         * @brief Recursively updates a node and its children.
+         * 
+         * @param node Node to update.
+         * @param delta_time Time elapsed since last frame.
+         */
+        void UpdateNodeRecursive(SceneNode& node, float delta_time);
+
+        /**
+         * @brief Recursively submits draw calls for a node and its children.
+         * 
+         * @param node Node to process.
+         * @param renderer Renderer to submit to.
+         */
+        void SubmitDrawCallsRecursive(const SceneNode& node, IRenderer* renderer) const;
+
+        /**
+         * @brief Counts nodes recursively.
+         * 
+         * @param node Starting node.
+         * @return size_t Total count including this node and all descendants.
+         */
+        size_t CountNodesRecursive(const SceneNode& node) const;
+
+        /**
+         * @brief Recursively finds a node by name.
+         * 
+         * @param node Starting node for search.
+         * @param name Node name to search for.
+         * @return SceneNode* Found node (nullptr if not found).
+         */
+        SceneNode* FindNodeByNameRecursive(SceneNode& node, const std::string& name);
+
+    private:
+        std::vector<std::shared_ptr<SceneNode>> root_nodes_;
+        std::function<bool(const SceneNode&)> traversal_filter_;
+    };
+}

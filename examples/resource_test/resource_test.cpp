@@ -143,9 +143,10 @@ int main() {
     SPDLOG_INFO("\n--- Running Engine (close window to exit) ---");
     engine.Run();
     
-    // Cleanup
+    // Cleanup resources before Engine destructor
     resource_manager->ClearCache();
-    engine.Shutdown();
+    
+    // Engine will be destroyed automatically when leaving scope
     
     SPDLOG_INFO("\n✓ All tests completed successfully!");
     return 0;

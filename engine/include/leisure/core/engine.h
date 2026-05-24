@@ -4,10 +4,14 @@
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_swapchain.h"
 #include "leisure/render/renderer.h"
+#include "leisure/scene/scene.h"
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace leisure {
+    class IRHICommandBuffer;
+
     /**
      * @brief Engine configuration.
      */
@@ -35,12 +39,13 @@ namespace leisure {
     public:
         /**
          * @brief Render callback function type.
-         * Called after renderer clears the screen, before command buffer submission.
+         * Called each frame to allow application to update scene and submit draw calls.
          * 
-         * @param command_buffer Command buffer to record rendering commands.
-         * @param image_index Current swapchain image index.
+         * Application should update scene logic and call scene->SubmitDrawCalls().
+         * 
+         * @param delta_time Time elapsed since last frame in seconds.
          */
-        using RenderCallback = std::function<void(IRHICommandBuffer* command_buffer, uint32_t image_index)>;
+        using RenderCallback = std::function<void(float delta_time)>;
         
         /**
          * @brief Constructs an Engine object.
@@ -86,15 +91,30 @@ namespace leisure {
         IRenderer* GetRenderer() const { return renderer_.get(); }
         
         /**
+         * @brief Gets the active scene.
+         */
+        Scene* GetScene() { return scene_.get(); }
+        
+        /**
          * @brief Sets a render callback to be called each frame.
          * 
-         * The callback is invoked after the renderer clears the screen but before
-         * the command buffer is submitted. This allows application code to add
-         * custom rendering commands.
+         * The callback is invoked during the render loop, allowing application
+         * to update scene logic and submit draw calls via Scene::SubmitDrawCalls().
          * 
          * @param callback Function to call each frame. Pass nullptr to clear.
          */
         void SetRenderCallback(RenderCallback callback) { render_callback_ = std::move(callback); }
+
+    private:
+        /**
+         * @brief Creates synchronization objects for frame management.
+         */
+        bool CreateSyncObjects();
+        
+        /**
+         * @brief Cleans up synchronization objects.
+         */
+        void CleanupSyncObjects();
 
     private:
         EngineConfig config_;
@@ -102,7 +122,15 @@ namespace leisure {
         std::unique_ptr<IRHIDevice> rhi_device_;
         std::unique_ptr<IRHISwapchain> swapchain_;
         std::unique_ptr<IRenderer> renderer_;
+        std::unique_ptr<Scene> scene_;
         RenderCallback render_callback_;  // Application render callback
-
+        
+        // Frame management (managed by Engine, not Swapchain)
+        uint32_t current_frame_ = 0;
+        std::vector<std::unique_ptr<IRHICommandBuffer>> command_buffers_;
+        std::vector<void*> image_available_semaphores_;
+        std::vector<void*> render_finished_semaphores_;
+        std::vector<void*> in_flight_fences_;
+        std::vector<void*> images_in_flight_;
     };
 }

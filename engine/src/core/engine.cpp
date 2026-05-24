@@ -3,19 +3,35 @@
 #include <spdlog/spdlog.h>
 #include <vulkan/vulkan.h>
 #include <algorithm>
+#include <chrono>
 
 namespace leisure {
     Engine::Engine() {
     }
 
     Engine::~Engine() {
+        // 1. Wait for GPU first (before destroying any Vulkan resources)
+        if (rhi_device_) {
+            rhi_device_->WaitIdle();
+        }
+        
+        // 2. Clear scene
+        if (scene_) {
+            scene_->Clear();
+        }
+        
+        // 3. Cleanup renderer
         if (renderer_) {
             renderer_->Cleanup();
         }
         
-        if (rhi_device_) {
-            rhi_device_->WaitIdle();
+        // 4. Cleanup sync objects
+        CleanupSyncObjects();
+
+        if (window_) {
+            window_.reset();
         }
+        
         SPDLOG_INFO("Engine destroyed");
     }
 
@@ -41,9 +57,18 @@ namespace leisure {
         window_->SetResizeCallback([this](int width, int height) {
             SPDLOG_INFO("Window resized: {}x{}", width, height);
             if (width > 0 && height > 0 && swapchain_) {
+                // Wait for GPU before recreating swapchain
+                renderer_->WaitIdle();
+                
                 // Recreate swapchain with new dimensions
                 if (swapchain_->Recreate(static_cast<uint32_t>(width), static_cast<uint32_t>(height))) {
                     SPDLOG_INFO("Swapchain recreated: {}x{}", width, height);
+                    
+                    // Recreate sync objects to match new image count
+                    CleanupSyncObjects();
+                    if (!CreateSyncObjects()) {
+                        SPDLOG_ERROR("Failed to recreate sync objects after resize");
+                    }
                 } else {
                     SPDLOG_ERROR("Failed to recreate swapchain on resize");
                 }
@@ -92,69 +117,142 @@ namespace leisure {
         
         SPDLOG_INFO("Renderer initialized successfully");
         
+        // Initialize scene manager
+        scene_ = std::make_unique<Scene>();
+        SPDLOG_INFO("Scene manager initialized");
+        
+        // Create synchronization objects
+        if (!CreateSyncObjects()) {
+            SPDLOG_ERROR("Failed to create synchronization objects");
+            return false;
+        }
+        
         return true;
+    }
+
+    bool Engine::CreateSyncObjects() {
+        uint32_t max_frames = config_.max_frames_in_flight;
+        uint32_t swapchain_image_count = swapchain_->GetImageCount();
+        
+        // Use the minimum of configured value and swapchain image count
+        max_frames = std::min(max_frames, swapchain_image_count);
+        
+        SPDLOG_INFO("Frame pacing: configured={}, swapchain={}, using {}", 
+                   config_.max_frames_in_flight, swapchain_image_count, max_frames);
+        
+        // Create command buffers
+        command_buffers_.resize(max_frames);
+        for (uint32_t i = 0; i < max_frames; ++i) {
+            command_buffers_[i] = rhi_device_->CreateCommandBuffer();
+        }
+        
+        // Get native device for creating Vulkan sync objects
+        VkDevice logical_device = static_cast<VkDevice>(rhi_device_->GetNativeDevice());
+        
+        // Create semaphores and fences
+        image_available_semaphores_.resize(max_frames);
+        render_finished_semaphores_.resize(max_frames);
+        in_flight_fences_.resize(max_frames);
+        images_in_flight_.resize(swapchain_image_count, nullptr);
+        
+        VkSemaphoreCreateInfo semaphore_info{};
+        semaphore_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        
+        VkFenceCreateInfo fence_info{};
+        fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        fence_info.flags = VK_FENCE_CREATE_SIGNALED_BIT;  // Start signaled so first frame can proceed
+        
+        for (size_t i = 0; i < max_frames; ++i) {
+            if (vkCreateSemaphore(logical_device, &semaphore_info, nullptr, 
+                                 reinterpret_cast<VkSemaphore*>(&image_available_semaphores_[i])) != VK_SUCCESS ||
+                vkCreateSemaphore(logical_device, &semaphore_info, nullptr, 
+                                 reinterpret_cast<VkSemaphore*>(&render_finished_semaphores_[i])) != VK_SUCCESS ||
+                vkCreateFence(logical_device, &fence_info, nullptr, 
+                             reinterpret_cast<VkFence*>(&in_flight_fences_[i])) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to create synchronization objects for frame {}", i);
+                CleanupSyncObjects();
+                return false;
+            }
+        }
+        
+        current_frame_ = 0;
+        SPDLOG_INFO("Created {} frames in flight", max_frames);
+        return true;
+    }
+
+    void Engine::CleanupSyncObjects() {
+        VkDevice logical_device = static_cast<VkDevice>(rhi_device_->GetNativeDevice());
+        
+        for (size_t i = 0; i < image_available_semaphores_.size(); ++i) {
+            if (image_available_semaphores_[i]) {
+                vkDestroySemaphore(logical_device, 
+                                  static_cast<VkSemaphore>(image_available_semaphores_[i]), nullptr);
+                image_available_semaphores_[i] = nullptr;
+            }
+            
+            if (render_finished_semaphores_[i]) {
+                vkDestroySemaphore(logical_device, 
+                                  static_cast<VkSemaphore>(render_finished_semaphores_[i]), nullptr);
+                render_finished_semaphores_[i] = nullptr;
+            }
+            
+            if (in_flight_fences_[i]) {
+                vkDestroyFence(logical_device, 
+                              static_cast<VkFence>(in_flight_fences_[i]), nullptr);
+                in_flight_fences_[i] = nullptr;
+            }
+        }
+        
+        command_buffers_.clear();
+        images_in_flight_.clear();
     }
 
     void Engine::Run() {
         SPDLOG_DEBUG("Engine Run()");
 
-        // Use engine-configured max frames in flight
-        uint32_t configured_max_frames = config_.max_frames_in_flight;
-        
-        // Validate configuration
-        if (configured_max_frames < 1 || configured_max_frames > 8) {
-            SPDLOG_WARN("Invalid max_frames_in_flight: {}, clamping to range [1, 8]", configured_max_frames);
-            configured_max_frames = std::clamp(configured_max_frames, 1u, 8u);
-        }
-        
-        // Get swapchain image count
-        uint32_t swapchain_image_count = swapchain_->GetImageCount();
-        
-        // Use the minimum of configured value and swapchain image count
-        // This ensures we never exceed what the swapchain can provide
-        uint32_t max_frames = std::min(configured_max_frames, swapchain_image_count);
-        
-        SPDLOG_INFO("Frame pacing: configured={}, swapchain={}, using {}", 
-                   configured_max_frames, swapchain_image_count, max_frames);
-        
-        // Create command buffers matching max_frames
-        std::vector<std::unique_ptr<IRHICommandBuffer>> command_buffers;
-        for (uint32_t i = 0; i < max_frames; ++i) {
-            command_buffers.push_back(rhi_device_->CreateCommandBuffer());
-        }
+        auto last_time = std::chrono::high_resolution_clock::now();
 
         while (window_->Update()) {
-            // Acquire next image from swapchain
+            // Calculate delta time
+            auto current_time = std::chrono::high_resolution_clock::now();
+            float delta_time = std::chrono::duration<float>(current_time - last_time).count();
+            last_time = current_time;
+            
+            uint32_t max_frames = static_cast<uint32_t>(command_buffers_.size());
+
+            // Wait for the previous frame to finish
+            vkWaitForFences(
+                static_cast<VkDevice>(rhi_device_->GetNativeDevice()),
+                1,
+                reinterpret_cast<VkFence*>(&in_flight_fences_[current_frame_]),
+                VK_TRUE,
+                UINT64_MAX
+            );
+
+            // Reset fence before using it
+            vkResetFences(
+                static_cast<VkDevice>(rhi_device_->GetNativeDevice()),
+                1,
+                reinterpret_cast<VkFence*>(&in_flight_fences_[current_frame_])
+            );
+
+            // Acquire next image from swapchain (signal semaphore when ready)
             uint32_t image_index = 0;
-            if (!swapchain_->AcquireNextImage(image_index)) {
+            if (!swapchain_->AcquireNextImage(image_index, image_available_semaphores_[current_frame_])) {
                 SPDLOG_WARN("Failed to acquire swapchain image");
                 continue;
             }
 
-            // Get current frame index from swapchain (managed by swapchain internally)
-            uint32_t frame_index = swapchain_->GetCurrentFrameIndex();
-
-            // Safety check: ensure frame_index is within bounds
-            if (frame_index >= command_buffers.size()) {
-                SPDLOG_ERROR("Frame index {} out of bounds (command_buffers size: {}). "
-                           "This may happen after swapchain recreation.", 
-                           frame_index, command_buffers.size());
-                
-                // Wait for GPU and recreate command buffers to match new frame count
-                renderer_->WaitIdle();
-                
-                // Recreate command buffers with new max_frames
-                command_buffers.clear();
-                for (uint32_t i = 0; i < max_frames; ++i) {
-                    command_buffers.push_back(rhi_device_->CreateCommandBuffer());
-                }
-                
-                SPDLOG_INFO("Command buffers recreated after swapchain resize");
-                continue;
-            }
+            // Note: We don't need to check images_in_flight_ here because:
+            // 1. We already waited for in_flight_fences_[current_frame_] above
+            // 2. The fence is now reset and ready for reuse
+            // 3. Checking images_in_flight_ would cause double-wait deadlock
+            
+            // Mark this image as in use by current frame
+            images_in_flight_[image_index] = in_flight_fences_[current_frame_];
 
             // Get the command buffer for this frame
-            auto& command_buffer = command_buffers[frame_index];
+            auto& command_buffer = command_buffers_[current_frame_];
 
             // Reset command buffer before recording new commands
             command_buffer->Reset();
@@ -165,27 +263,24 @@ namespace leisure {
                 continue;
             }
 
-            // Get synchronization objects using frame_index
-            void* wait_semaphore = swapchain_->GetImageAvailableSemaphore(frame_index);
-            void* signal_semaphore = swapchain_->GetRenderFinishedSemaphore(frame_index);
-            void* fence = swapchain_->GetInFlightFence(frame_index);
+            // Call application render callback FIRST
+            // Application updates scene logic and submits draw calls
+            if (render_callback_) {
+                render_callback_(delta_time);
+            }
+            
+            // Update scene (call update callbacks on all nodes)
+            if (scene_) {
+                scene_->Update(delta_time);
+                
+                // Submit all visible nodes' draw calls to renderer
+                scene_->SubmitDrawCalls(renderer_.get());
+            }
 
-            // Always call renderer's RenderFrame to handle:
-            // - Image layout transitions (UNDEFINED → COLOR_ATTACHMENT → PRESENT_SRC)
-            // - Dynamic rendering setup
-            // - Processing pending draw calls
+            // Render the frame (process all pending draw calls)
             if (!renderer_->RenderFrame(command_buffer.get(), image_index)) {
                 SPDLOG_ERROR("Failed to render frame");
                 continue;
-            }
-
-            // Call application render callback AFTER RenderFrame
-            // Application can submit additional draw calls here
-            if (render_callback_) {
-                render_callback_(command_buffer.get(), image_index);
-                
-                // Process any new draw calls submitted by the callback
-                renderer_->FlushDrawCalls(command_buffer.get(), image_index);
             }
 
             // End command buffer recording
@@ -195,12 +290,19 @@ namespace leisure {
             }
 
             // Submit command buffer with proper synchronization
-            command_buffer->Submit(wait_semaphore, signal_semaphore, fence);
+            command_buffer->Submit(
+                image_available_semaphores_[current_frame_],
+                render_finished_semaphores_[current_frame_],
+                in_flight_fences_[current_frame_]
+            );
 
             // Present the frame
-            if (!swapchain_->Present(image_index)) {
+            if (!swapchain_->Present(image_index, render_finished_semaphores_[current_frame_])) {
                 SPDLOG_WARN("Failed to present frame");
             }
+
+            // Move to next frame
+            current_frame_ = (current_frame_ + 1) % max_frames;
         }
 
         // Wait for GPU to finish before cleanup
@@ -214,18 +316,36 @@ namespace leisure {
     void Engine::Shutdown() {
         SPDLOG_INFO("Engine Shutdown()");
         
+        // 1. First, wait for all GPU operations to complete
+        // This ensures no command buffers or resources are in use
+        if (rhi_device_) {
+            rhi_device_->WaitIdle();
+        }
+        
+        // 2. Clear scene (destroy all nodes)
+        if (scene_) {
+            scene_->Clear();
+            scene_.reset();
+        }
+        
+        // 3. Cleanup renderer resources (shaders, meshes, pipelines, etc.)
         if (renderer_) {
             renderer_->Cleanup();
             renderer_.reset();
         }
         
+        // 4. Cleanup synchronization objects (semaphores, fences)
+        CleanupSyncObjects();
+        
+        // 5. Destroy swapchain
         swapchain_.reset();
         
+        // 6. Destroy RHI device
         if (rhi_device_) {
-            rhi_device_->WaitIdle();
             rhi_device_.reset();
         }
         
+        // 7. Destroy window
         window_.reset();
         
         SPDLOG_INFO("Engine shutdown complete");

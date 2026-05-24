@@ -45,26 +45,19 @@ namespace leisure {
          * @brief Acquires the next image from the swapchain.
          * 
          * @param image_index Output parameter for the acquired image index.
+         * @param signal_semaphore Optional semaphore to signal when image is acquired (can be nullptr).
          * @return true if acquisition succeeds, false otherwise.
          */
-        bool AcquireNextImage(uint32_t& image_index) override;
+        bool AcquireNextImage(uint32_t& image_index, void* signal_semaphore = nullptr) override;
 
         /**
          * @brief Presents the acquired image to the screen.
          * 
          * @param image_index Index of the image to present.
+         * @param wait_semaphore Semaphore to wait on before presenting (can be nullptr).
          * @return true if presentation succeeds, false otherwise.
          */
-        bool Present(uint32_t image_index) override;
-
-        /**
-         * @brief Clears the acquired image with specified color.
-         * 
-         * @param image_index Image index to clear.
-         * @param clear_color Clear color (RGBA), default is dark blue {0.2f, 0.4f, 0.6f, 1.0f}.
-         * @return true if clearing succeeds, false otherwise.
-         */
-        bool Clear(uint32_t image_index, const float* clear_color = nullptr) override;
+        bool Present(uint32_t image_index, void* wait_semaphore = nullptr) override;
 
         /**
          * @brief Gets the native image handle for a specific image index.
@@ -81,38 +74,6 @@ namespace leisure {
          * @return void* Native image view handle (VkImageView for Vulkan).
          */
         void* GetNativeImageView(uint32_t image_index) const override;
-
-        /**
-         * @brief Gets the image available semaphore for a specific frame.
-         * 
-         * @param image_index Index of the swapchain image/frame.
-         * @return void* Native semaphore handle (VkSemaphore for Vulkan).
-         */
-        void* GetImageAvailableSemaphore(uint32_t image_index) const override;
-
-        /**
-         * @brief Gets the render finished semaphore for a specific frame.
-         * 
-         * @param image_index Index of the swapchain image/frame.
-         * @return void* Native semaphore handle (VkSemaphore for Vulkan).
-         */
-        void* GetRenderFinishedSemaphore(uint32_t image_index) const override;
-
-        /**
-         * @brief Gets the in-flight fence for a specific frame.
-         * 
-         * @param image_index Index of the swapchain image/frame.
-         * @return void* Native fence handle (VkFence for Vulkan).
-         */
-        void* GetInFlightFence(uint32_t image_index) const override;
-
-        /**
-         * @brief Gets the native command buffer for a specific frame.
-         * 
-         * @param frame_index Frame index (0 to MAX_FRAMES_IN_FLIGHT-1).
-         * @return void* Native VkCommandBuffer handle.
-         */
-        void* GetNativeCommandBuffer(uint32_t frame_index) const override;
 
         /**
          * @brief Gets the number of images in the swapchain.
@@ -134,13 +95,6 @@ namespace leisure {
          * @return uint32_t Current height in pixels.
          */
         uint32_t GetHeight() const override;
-
-        /**
-         * @brief Gets the current frame index for synchronization.
-         * 
-         * @return uint32_t Current frame index (0 to MAX_FRAMES_IN_FLIGHT-1).
-         */
-        uint32_t GetCurrentFrameIndex() const override;
 
     private:
         class Impl;

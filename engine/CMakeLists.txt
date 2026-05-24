@@ -16,6 +16,8 @@ target_sources(${engine_name}
     src/render/vulkan_renderer.cpp
     src/render/shader_compiler.cpp
     src/render/vulkan_shader_module.cpp
+    src/scene/scene.cpp
+    src/scene/node.cpp
 )
 
 # Platform detection and definitions
