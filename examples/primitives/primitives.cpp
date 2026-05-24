@@ -98,9 +98,9 @@ int main() {
     // Register render callback to update node transform
     engine.SetRenderCallback([triangle_node = triangle_node.get(), &rotation_angle](float delta_time) {
         // Update transform based on current rotation angle
+        // Note: No need to call transform.Update() manually - SceneNode::Update() does it automatically
         Transform& transform = triangle_node->GetTransform();
         transform.SetRotation(glm::vec3(0.0f, 0.0f, rotation_angle));
-        transform.Update();
     });
     
     // Run engine loop (Engine automatically calls Scene::Update and SubmitDrawCalls)

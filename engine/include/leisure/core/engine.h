@@ -3,6 +3,7 @@
 #include "leisure/core/window.h"
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_swapchain.h"
+#include "leisure/rhi/rhi_sync.h"
 #include "leisure/render/renderer.h"
 #include "leisure/scene/scene.h"
 #include <memory>
@@ -128,9 +129,9 @@ namespace leisure {
         // Frame management (managed by Engine, not Swapchain)
         uint32_t current_frame_ = 0;
         std::vector<std::unique_ptr<IRHICommandBuffer>> command_buffers_;
-        std::vector<void*> image_available_semaphores_;
-        std::vector<void*> render_finished_semaphores_;
-        std::vector<void*> in_flight_fences_;
-        std::vector<void*> images_in_flight_;
+        std::vector<std::unique_ptr<IRHISemaphore>> image_available_semaphores_;
+        std::vector<std::unique_ptr<IRHISemaphore>> render_finished_semaphores_;
+        std::vector<std::unique_ptr<IRHIFence>> in_flight_fences_;
+        std::vector<IRHIFence*> images_in_flight_;
     };
 }

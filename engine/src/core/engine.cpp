@@ -1,7 +1,6 @@
 #include "leisure/core/engine.h"
 #include "leisure/rhi/rhi_command_buffer.h"
 #include <spdlog/spdlog.h>
-#include <vulkan/vulkan.h>
 #include <algorithm>
 #include <chrono>
 
@@ -146,29 +145,21 @@ namespace leisure {
             command_buffers_[i] = rhi_device_->CreateCommandBuffer();
         }
         
-        // Get native device for creating Vulkan sync objects
-        VkDevice logical_device = static_cast<VkDevice>(rhi_device_->GetNativeDevice());
-        
-        // Create semaphores and fences
+        // Create semaphores and fences using RHI abstraction
         image_available_semaphores_.resize(max_frames);
         render_finished_semaphores_.resize(max_frames);
         in_flight_fences_.resize(max_frames);
         images_in_flight_.resize(swapchain_image_count, nullptr);
         
-        VkSemaphoreCreateInfo semaphore_info{};
-        semaphore_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-        
-        VkFenceCreateInfo fence_info{};
-        fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-        fence_info.flags = VK_FENCE_CREATE_SIGNALED_BIT;  // Start signaled so first frame can proceed
-        
         for (size_t i = 0; i < max_frames; ++i) {
-            if (vkCreateSemaphore(logical_device, &semaphore_info, nullptr, 
-                                 reinterpret_cast<VkSemaphore*>(&image_available_semaphores_[i])) != VK_SUCCESS ||
-                vkCreateSemaphore(logical_device, &semaphore_info, nullptr, 
-                                 reinterpret_cast<VkSemaphore*>(&render_finished_semaphores_[i])) != VK_SUCCESS ||
-                vkCreateFence(logical_device, &fence_info, nullptr, 
-                             reinterpret_cast<VkFence*>(&in_flight_fences_[i])) != VK_SUCCESS) {
+            // Create semaphores
+            image_available_semaphores_[i] = CreateRHISemaphore(rhi_device_.get());
+            render_finished_semaphores_[i] = CreateRHISemaphore(rhi_device_.get());
+            
+            // Create fence (start signaled so first frame can proceed)
+            in_flight_fences_[i] = CreateRHIFence(rhi_device_.get(), true);
+            
+            if (!image_available_semaphores_[i] || !render_finished_semaphores_[i] || !in_flight_fences_[i]) {
                 SPDLOG_ERROR("Failed to create synchronization objects for frame {}", i);
                 CleanupSyncObjects();
                 return false;
@@ -181,28 +172,10 @@ namespace leisure {
     }
 
     void Engine::CleanupSyncObjects() {
-        VkDevice logical_device = static_cast<VkDevice>(rhi_device_->GetNativeDevice());
-        
-        for (size_t i = 0; i < image_available_semaphores_.size(); ++i) {
-            if (image_available_semaphores_[i]) {
-                vkDestroySemaphore(logical_device, 
-                                  static_cast<VkSemaphore>(image_available_semaphores_[i]), nullptr);
-                image_available_semaphores_[i] = nullptr;
-            }
-            
-            if (render_finished_semaphores_[i]) {
-                vkDestroySemaphore(logical_device, 
-                                  static_cast<VkSemaphore>(render_finished_semaphores_[i]), nullptr);
-                render_finished_semaphores_[i] = nullptr;
-            }
-            
-            if (in_flight_fences_[i]) {
-                vkDestroyFence(logical_device, 
-                              static_cast<VkFence>(in_flight_fences_[i]), nullptr);
-                in_flight_fences_[i] = nullptr;
-            }
-        }
-        
+        // Clear all sync objects (they will be destroyed automatically via unique_ptr)
+        image_available_semaphores_.clear();
+        render_finished_semaphores_.clear();
+        in_flight_fences_.clear();
         command_buffers_.clear();
         images_in_flight_.clear();
     }
@@ -221,24 +194,14 @@ namespace leisure {
             uint32_t max_frames = static_cast<uint32_t>(command_buffers_.size());
 
             // Wait for the previous frame to finish
-            vkWaitForFences(
-                static_cast<VkDevice>(rhi_device_->GetNativeDevice()),
-                1,
-                reinterpret_cast<VkFence*>(&in_flight_fences_[current_frame_]),
-                VK_TRUE,
-                UINT64_MAX
-            );
+            in_flight_fences_[current_frame_]->Wait(UINT64_MAX);
 
             // Reset fence before using it
-            vkResetFences(
-                static_cast<VkDevice>(rhi_device_->GetNativeDevice()),
-                1,
-                reinterpret_cast<VkFence*>(&in_flight_fences_[current_frame_])
-            );
+            in_flight_fences_[current_frame_]->Reset();
 
             // Acquire next image from swapchain (signal semaphore when ready)
             uint32_t image_index = 0;
-            if (!swapchain_->AcquireNextImage(image_index, image_available_semaphores_[current_frame_])) {
+            if (!swapchain_->AcquireNextImage(image_index, image_available_semaphores_[current_frame_]->GetNativeHandle())) {
                 SPDLOG_WARN("Failed to acquire swapchain image");
                 continue;
             }
@@ -249,7 +212,7 @@ namespace leisure {
             // 3. Checking images_in_flight_ would cause double-wait deadlock
             
             // Mark this image as in use by current frame
-            images_in_flight_[image_index] = in_flight_fences_[current_frame_];
+            images_in_flight_[image_index] = in_flight_fences_[current_frame_].get();
 
             // Get the command buffer for this frame
             auto& command_buffer = command_buffers_[current_frame_];
@@ -291,13 +254,13 @@ namespace leisure {
 
             // Submit command buffer with proper synchronization
             command_buffer->Submit(
-                image_available_semaphores_[current_frame_],
-                render_finished_semaphores_[current_frame_],
-                in_flight_fences_[current_frame_]
+                image_available_semaphores_[current_frame_]->GetNativeHandle(),
+                render_finished_semaphores_[current_frame_]->GetNativeHandle(),
+                in_flight_fences_[current_frame_]->GetNativeHandle()
             );
 
             // Present the frame
-            if (!swapchain_->Present(image_index, render_finished_semaphores_[current_frame_])) {
+            if (!swapchain_->Present(image_index, render_finished_semaphores_[current_frame_]->GetNativeHandle())) {
                 SPDLOG_WARN("Failed to present frame");
             }
 

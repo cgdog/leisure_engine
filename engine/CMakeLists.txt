@@ -13,6 +13,7 @@ target_sources(${engine_name}
     src/rhi/backend/vulkan/vulkan_rhi_device.cpp
     src/rhi/backend/vulkan/vulkan_rhi_swapchain.cpp
     src/rhi/backend/vulkan/vulkan_rhi_command_buffer.cpp
+    src/rhi/backend/vulkan/vulkan_rhi_sync.cpp
     src/render/vulkan_renderer.cpp
     src/render/shader_compiler.cpp
     src/render/vulkan_shader_module.cpp

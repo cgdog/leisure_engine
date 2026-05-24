@@ -10,6 +10,10 @@ namespace leisure {
     }
 
     void SceneNode::Update(float delta_time) {
+        // Automatically update transform matrix
+        transform_.Update();
+        
+        // Call custom update callback if set
         if (update_callback_) {
             update_callback_(delta_time);
         }
