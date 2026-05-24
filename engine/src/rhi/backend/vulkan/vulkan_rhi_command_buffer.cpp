@@ -100,7 +100,126 @@ namespace leisure {
         }
 
         /**
+         * @brief Begins a dynamic rendering pass.
+         * 
+         * @param image_view Native image view handle (VkImageView for Vulkan).
+         * @param image Native image handle (VkImage for Vulkan, for layout transitions).
+         * @param width Render area width.
+         * @param height Render area height.
+         * @param clear_color Optional clear color (nullptr to load existing content).
+         * @return true if begin succeeds.
+         */
+        bool BeginRendering(void* image_view, void* image, uint32_t width, uint32_t height, const float clear_color[4]) {
+            VkImageView vk_image_view = static_cast<VkImageView>(image_view);
+            VkImage vk_image = static_cast<VkImage>(image);
+
+            // SPDLOG_DEBUG("BeginRendering: vk_image={}, vk_image_view={}", (void*)vk_image, (void*)vk_image_view);
+
+            // Transition image layout from UNDEFINED to COLOR_ATTACHMENT_OPTIMAL
+            // Using old API instead of vkCmdPipelineBarrier2 to avoid validation issues on macOS/MoltenVK
+            VkImageMemoryBarrier barrier{};
+            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            barrier.srcAccessMask = 0;
+            barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.image = vk_image;
+            
+            // SPDLOG_DEBUG("After setting barrier.image: {}", (void*)barrier.image);
+            
+            barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            barrier.subresourceRange.baseMipLevel = 0;
+            barrier.subresourceRange.levelCount = 1;
+            barrier.subresourceRange.baseArrayLayer = 0;
+            barrier.subresourceRange.layerCount = 1;
+            
+            vkCmdPipelineBarrier(
+                command_buffer_,
+                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                0,
+                0, nullptr,
+                0, nullptr,
+                1, &barrier
+            );
+
+            VkRenderingAttachmentInfo color_attachment{};
+            color_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            color_attachment.imageView = vk_image_view;
+            color_attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            
+            if (clear_color) {
+                color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                color_attachment.clearValue.color = {{clear_color[0], clear_color[1], clear_color[2], clear_color[3]}};
+            } else {
+                color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            }
+            
+            color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+            VkRenderingInfo rendering_info{};
+            rendering_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+            rendering_info.flags = 0;
+            rendering_info.renderArea.offset = {0, 0};
+            rendering_info.renderArea.extent = {width, height};
+            rendering_info.layerCount = 1;
+            rendering_info.viewMask = 0;
+            rendering_info.colorAttachmentCount = 1;
+            rendering_info.pColorAttachments = &color_attachment;
+
+            vkCmdBeginRendering(command_buffer_, &rendering_info);
+            return true;
+        }
+
+        /**
+         * @brief Ends the current dynamic rendering pass.
+         * 
+         * @param image Native image handle (VkImage for Vulkan) to transition to PRESENT_SRC_KHR.
+         * @return true if end succeeds.
+         */
+        bool EndRendering(void* image) {
+            vkCmdEndRendering(command_buffer_);
+
+            if (image) {
+                VkImage vk_image = static_cast<VkImage>(image);
+
+                // Transition image layout from COLOR_ATTACHMENT_OPTIMAL to PRESENT_SRC_KHR
+                VkImageMemoryBarrier barrier{};
+                barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+                barrier.dstAccessMask = 0;
+                barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+                barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                barrier.image = vk_image;
+                barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+                barrier.subresourceRange.baseMipLevel = 0;
+                barrier.subresourceRange.levelCount = 1;
+                barrier.subresourceRange.baseArrayLayer = 0;
+                barrier.subresourceRange.layerCount = 1;
+
+                vkCmdPipelineBarrier(
+                    command_buffer_,
+                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                    0,
+                    0, nullptr,
+                    0, nullptr,
+                    1, &barrier
+                );
+            }
+
+            return true;
+        }
+
+        /**
          * @brief Clears a specific image view with specified color and render area.
+         * 
+         * This method is deprecated - use BeginRendering + EndRendering instead.
+         * Kept for backward compatibility.
          * 
          * @param image_view Native image view handle (VkImageView for Vulkan).
          * @param width Render area width.
@@ -111,7 +230,6 @@ namespace leisure {
         bool ClearImageView(void* image_view, uint32_t width, uint32_t height, const float clear_color[4]) {
             VkImageView vk_image_view = static_cast<VkImageView>(image_view);
 
-            // Begin rendering with dynamic rendering API
             VkRenderingAttachmentInfo color_attachment{};
             color_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
             color_attachment.imageView = vk_image_view;
@@ -145,6 +263,10 @@ namespace leisure {
         bool BindPipeline(void* pipeline) {
             VkPipeline vk_pipeline = static_cast<VkPipeline>(pipeline);
             vkCmdBindPipeline(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline);
+            
+            // Store the pipeline layout for push constants
+            // We need to get this from the VulkanRHIPipeline object
+            // For now, we'll need to pass it as a parameter or store it elsewhere
             return true;
         }
 
@@ -164,6 +286,92 @@ namespace leisure {
         }
 
         /**
+         * @brief Binds an index buffer.
+         * 
+         * @param buffer Native buffer handle (VkBuffer for Vulkan).
+         * @param offset Offset in bytes from the start of the buffer.
+         * @return true if binding succeeds.
+         */
+        bool BindIndexBuffer(void* buffer, uint64_t offset) {
+            VkBuffer vk_buffer = static_cast<VkBuffer>(buffer);
+            vkCmdBindIndexBuffer(command_buffer_, vk_buffer, static_cast<VkDeviceSize>(offset), VK_INDEX_TYPE_UINT32);
+            return true;
+        }
+
+        /**
+         * @brief Sets the viewport state.
+         * 
+         * @param x Viewport x offset.
+         * @param y Viewport y offset.
+         * @param width Viewport width.
+         * @param height Viewport height.
+         * @param min_depth Minimum depth value (0.0 to 1.0).
+         * @param max_depth Maximum depth value (0.0 to 1.0).
+         * @return true if setting succeeds.
+         */
+        bool SetViewport(float x, float y, float width, float height, float min_depth, float max_depth) {
+            VkViewport viewport{};
+            viewport.x = x;
+            viewport.y = y;
+            viewport.width = width;
+            viewport.height = height;
+            viewport.minDepth = min_depth;
+            viewport.maxDepth = max_depth;
+            
+            vkCmdSetViewport(command_buffer_, 0, 1, &viewport);
+            return true;
+        }
+
+        /**
+         * @brief Sets the scissor rectangle.
+         * 
+         * @param x Scissor x offset.
+         * @param y Scissor y offset.
+         * @param width Scissor width.
+         * @param height Scissor height.
+         * @return true if setting succeeds.
+         */
+        bool SetScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) {
+            VkRect2D scissor{};
+            scissor.offset = {x, y};
+            scissor.extent = {width, height};
+            
+            vkCmdSetScissor(command_buffer_, 0, 1, &scissor);
+            return true;
+        }
+
+        /**
+         * @brief Pushes constant data to the pipeline.
+         * 
+         * @param pipeline_layout Native pipeline layout handle (VkPipelineLayout for Vulkan).
+         * @param stage_flags Shader stage flags where constants are accessible.
+         * @param offset Offset in bytes within the push constants range.
+         * @param size Size of data in bytes.
+         * @param data Pointer to the data.
+         * @return true if pushing succeeds.
+         */
+        bool PushConstants(void* pipeline_layout, uint32_t stage_flags, uint32_t offset, uint32_t size, const void* data) {
+            // Map RHI stage flags to Vulkan shader stage flags
+            VkShaderStageFlags vk_stage_flags = 0;
+            if (stage_flags & 0x1) {  // Assuming bit 0 is vertex
+                vk_stage_flags |= VK_SHADER_STAGE_VERTEX_BIT;
+            }
+            if (stage_flags & 0x2) {  // Assuming bit 1 is fragment
+                vk_stage_flags |= VK_SHADER_STAGE_FRAGMENT_BIT;
+            }
+            
+            VkPipelineLayout vk_pipeline_layout = static_cast<VkPipelineLayout>(pipeline_layout);
+            vkCmdPushConstants(
+                command_buffer_,
+                vk_pipeline_layout,
+                vk_stage_flags,
+                offset,
+                size,
+                data);
+            return true;
+        }
+
+        /**
          * @brief Executes a draw command.
          * 
          * @param vertex_count Number of vertices to draw.
@@ -174,6 +382,23 @@ namespace leisure {
          */
         bool Draw(uint32_t vertex_count, uint32_t instance_count, uint32_t first_vertex, uint32_t first_instance) {
             vkCmdDraw(command_buffer_, vertex_count, instance_count, first_vertex, first_instance);
+            return true;
+        }
+
+        /**
+         * @brief Executes a draw command with indexed vertices.
+         * 
+         * @param index_count Number of indices to draw.
+         * @param instance_count Number of instances to draw.
+         * @param first_index Index of the first index.
+         * @param vertex_offset Value added to the vertex index.
+         * @param first_instance Index of the first instance.
+         * @return true if draw command is recorded successfully.
+         */
+        bool DrawIndexed(uint32_t index_count, uint32_t instance_count, 
+                        uint32_t first_index, int32_t vertex_offset, 
+                        uint32_t first_instance) {
+            vkCmdDrawIndexed(command_buffer_, index_count, instance_count, first_index, vertex_offset, first_instance);
             return true;
         }
 
@@ -267,6 +492,14 @@ namespace leisure {
         return impl_->ClearImageView(image_view, width, height, clear_color);
     }
 
+    bool VulkanRHICommandBuffer::BeginRendering(void* image_view, void* image, uint32_t width, uint32_t height, const float clear_color[4]) {
+        return impl_->BeginRendering(image_view, image, width, height, clear_color);
+    }
+
+    bool VulkanRHICommandBuffer::EndRendering(void* image) {
+        return impl_->EndRendering(image);
+    }
+
     bool VulkanRHICommandBuffer::BindPipeline(void* pipeline) {
         return impl_->BindPipeline(pipeline);
     }
@@ -275,9 +508,31 @@ namespace leisure {
         return impl_->BindVertexBuffer(binding, buffer, offset);
     }
 
+    bool VulkanRHICommandBuffer::BindIndexBuffer(void* buffer, uint64_t offset) {
+        return impl_->BindIndexBuffer(buffer, offset);
+    }
+
+    bool VulkanRHICommandBuffer::SetViewport(float x, float y, float width, float height, float min_depth, float max_depth) {
+        return impl_->SetViewport(x, y, width, height, min_depth, max_depth);
+    }
+
+    bool VulkanRHICommandBuffer::SetScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) {
+        return impl_->SetScissor(x, y, width, height);
+    }
+
+    bool VulkanRHICommandBuffer::PushConstants(void* pipeline_layout, uint32_t stage_flags, uint32_t offset, uint32_t size, const void* data) {
+        return impl_->PushConstants(pipeline_layout, stage_flags, offset, size, data);
+    }
+
     bool VulkanRHICommandBuffer::Draw(uint32_t vertex_count, uint32_t instance_count, 
                                      uint32_t first_vertex, uint32_t first_instance) {
         return impl_->Draw(vertex_count, instance_count, first_vertex, first_instance);
+    }
+
+    bool VulkanRHICommandBuffer::DrawIndexed(uint32_t index_count, uint32_t instance_count, 
+                                            uint32_t first_index, int32_t vertex_offset, 
+                                            uint32_t first_instance) {
+        return impl_->DrawIndexed(index_count, instance_count, first_index, vertex_offset, first_instance);
     }
 
     void VulkanRHICommandBuffer::Reset() {

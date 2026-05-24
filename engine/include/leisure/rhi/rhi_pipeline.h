@@ -1,0 +1,104 @@
+#pragma once
+
+#include <memory>
+#include <cstdint>
+#include <vector>
+
+namespace leisure {
+    class IRHIDevice;
+    class IRHIShader;
+
+    /**
+     * @brief Vertex input attribute description.
+     */
+    struct RHIVertexAttribute {
+        uint32_t location = 0;      // Shader input location
+        uint32_t binding = 0;       // Vertex buffer binding
+        uint32_t offset = 0;        // Offset in bytes
+        uint32_t format = 0;        // Format (backend-specific, e.g., VkFormat)
+    };
+
+    /**
+     * @brief Vertex input binding description.
+     */
+    struct RHIVertexBinding {
+        uint32_t binding = 0;       // Binding index
+        uint32_t stride = 0;        // Stride in bytes
+        uint32_t input_rate = 0;    // 0 = per-vertex, 1 = per-instance
+    };
+
+    /**
+     * @brief Pipeline creation description.
+     */
+    struct RHIPipelineDesc {
+        IRHIShader* vertex_shader = nullptr;
+        IRHIShader* fragment_shader = nullptr;
+        
+        // Vertex input
+        std::vector<RHIVertexBinding> vertex_bindings;
+        std::vector<RHIVertexAttribute> vertex_attributes;
+        
+        // Primitive topology (0 = triangle list, backend-specific)
+        uint32_t topology = 0;
+        
+        // Viewport and scissor count
+        uint32_t viewport_count = 1;
+        uint32_t scissor_count = 1;
+        
+        // Rasterization state
+        uint32_t polygon_mode = 0;  // 0 = fill, backend-specific
+        float line_width = 1.0f;
+        uint32_t cull_mode = 0;     // 0 = back, backend-specific
+        uint32_t front_face = 0;    // 0 = clockwise, backend-specific
+        
+        // Color blend
+        uint32_t color_write_mask = 0xF;  // RGBA all bits
+        
+        // Dynamic states (bitmask: bit 0 = viewport, bit 1 = scissor)
+        uint32_t dynamic_states = 0x3;    // Enable viewport and scissor by default
+        
+        // Push constant size (0 = no push constants)
+        uint32_t push_constant_size = 0;
+        
+        // Render pass attachment format (backend-specific)
+        uint32_t color_attachment_format = 0;
+    };
+
+    /**
+     * @brief Abstract interface for RHI graphics pipeline.
+     * 
+     * Provides a backend-independent abstraction for graphics pipelines,
+     * including shader stages, vertex input layout, and render state.
+     */
+    class IRHIPipeline {
+    public:
+        /**
+         * @brief Virtual destructor.
+         */
+        virtual ~IRHIPipeline() = default;
+
+        /**
+         * @brief Gets the native pipeline handle.
+         */
+        virtual void* GetNativeHandle() const = 0;
+
+        /**
+         * @brief Gets the native pipeline layout handle (backend-specific).
+         * 
+         * @return void* Native pipeline layout handle (VkPipelineLayout for Vulkan).
+         */
+        virtual void* GetNativePipelineLayout() const = 0;
+
+    protected:
+        IRHIPipeline() = default;
+    };
+
+    /**
+     * @brief Factory function to create a backend-specific graphics pipeline.
+     * 
+     * @param device RHI device for resource creation.
+     * @param desc Pipeline creation description.
+     * @return std::unique_ptr<IRHIPipeline> Backend-specific pipeline implementation.
+     */
+    std::unique_ptr<IRHIPipeline> CreateRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& desc);
+}

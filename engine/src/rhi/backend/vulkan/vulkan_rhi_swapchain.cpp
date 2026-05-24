@@ -93,6 +93,7 @@ namespace leisure {
          */
         bool AcquireNextImage(uint32_t& image_index, void* signal_semaphore = nullptr) {
             if (!swapchain_) {
+                SPDLOG_ERROR("AcquireNextImage: swapchain is null");
                 return false;
             }
 
@@ -106,6 +107,9 @@ namespace leisure {
                 VK_NULL_HANDLE,
                 &image_index
             );
+
+            // SPDLOG_DEBUG("AcquireNextImage: result={}, image_index={}, swapchain_images_size={}", 
+            //              static_cast<int>(result), image_index, swapchain_images_.size());
 
             if (result == VK_ERROR_OUT_OF_DATE_KHR) {
                 SPDLOG_WARN("Swapchain out of date during acquire");
@@ -187,9 +191,13 @@ namespace leisure {
          */
         void* GetNativeImage(uint32_t image_index) const {
             if (image_index >= swapchain_images_.size()) {
+                SPDLOG_ERROR("GetNativeImage: image_index {} out of range (size={})", 
+                             image_index, swapchain_images_.size());
                 return nullptr;
             }
-            return swapchain_images_[image_index];
+            VkImage image = swapchain_images_[image_index];
+            // SPDLOG_DEBUG("GetNativeImage: image_index={}, image={}", image_index, (void*)image);
+            return image;
         }
 
         /**

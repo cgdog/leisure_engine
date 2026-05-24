@@ -1,13 +1,22 @@
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_command_buffer.h"
-#include "render/vulkan_renderer.h"
-#include <spdlog/spdlog.h>
-#include <vulkan/vulkan.h>
+#include "leisure/render/renderer.h"
 #include <GLFW/glfw3.h>
+#include <spdlog/spdlog.h>
+#include <set>
+#include <algorithm>
+
+// Forward declaration for Renderer (defined in renderer_impl.h)
+namespace leisure {
+    class Renderer;
+}
 
 // VMA implementation - must be included before vk_mem_alloc.h
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
+
+// Include renderer implementation for CreateRenderer
+#include "leisure/render/renderer_impl.h"
 
 namespace leisure {
     /**
@@ -567,7 +576,7 @@ namespace leisure {
     }
 
     std::unique_ptr<IRenderer> VulkanRHIDevice::CreateRenderer() {
-        return std::make_unique<VulkanRenderer>();
+        return std::make_unique<Renderer>();
     }
 
     void* VulkanRHIDevice::GetVmaAllocator() const {
