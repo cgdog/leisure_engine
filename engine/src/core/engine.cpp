@@ -9,27 +9,7 @@ namespace leisure {
     }
 
     Engine::~Engine() {
-        // 1. Wait for GPU first (before destroying any Vulkan resources)
-        if (rhi_device_) {
-            rhi_device_->WaitIdle();
-        }
-        
-        // 2. Clear scene
-        if (scene_) {
-            scene_->Clear();
-        }
-        
-        // 3. Cleanup renderer
-        if (renderer_) {
-            renderer_->Cleanup();
-        }
-        
-        // 4. Cleanup sync objects
-        CleanupSyncObjects();
-
-        if (window_) {
-            window_.reset();
-        }
+        Shutdown();
         
         SPDLOG_INFO("Engine destroyed");
     }

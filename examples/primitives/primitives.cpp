@@ -106,12 +106,6 @@ int main() {
     // Run engine loop (Engine automatically calls Scene::Update and SubmitDrawCalls)
     engine.Run();
     
-    // Cleanup resources (before Engine destructor destroys them)
-    renderer->DestroyPipeline(triangle_pipeline);
-    renderer->DestroyMesh(triangle_mesh);
-    renderer->DestroyShader(vertex_shader);
-    renderer->DestroyShader(fragment_shader);
-    
     // Engine will be destroyed automatically when leaving scope
     // No need to call Shutdown() explicitly
     
