@@ -16,13 +16,6 @@ namespace leisure {
          */
         virtual ~IRHISemaphore() = default;
 
-        /**
-         * @brief Gets the native handle (backend-specific).
-         * 
-         * @return void* Native handle (VkSemaphore for Vulkan, etc.).
-         */
-        virtual void* GetNativeHandle() const = 0;
-
     protected:
         IRHISemaphore() = default;
     };
@@ -52,13 +45,6 @@ namespace leisure {
          * @brief Resets the fence to unsignaled state.
          */
         virtual void Reset() = 0;
-
-        /**
-         * @brief Gets the native handle (backend-specific).
-         * 
-         * @return void* Native handle (VkFence for Vulkan, etc.).
-         */
-        virtual void* GetNativeHandle() const = 0;
 
     protected:
         IRHIFence() = default;

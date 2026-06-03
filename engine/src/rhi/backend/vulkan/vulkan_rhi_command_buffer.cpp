@@ -1,5 +1,7 @@
 #include "vulkan_rhi_command_buffer.h"
 #include "vulkan_rhi_device.h"
+#include "vulkan_rhi_sync.h"
+#include "vulkan_rhi_buffer.h"
 #include <spdlog/spdlog.h>
 #include <vulkan/vulkan.h>
 
@@ -278,8 +280,8 @@ namespace leisure {
          * @param offset Offset in bytes from the start of the buffer.
          * @return true if binding succeeds.
          */
-        bool BindVertexBuffer(uint32_t binding, void* buffer, uint64_t offset) {
-            VkBuffer vk_buffer = static_cast<VkBuffer>(buffer);
+        bool BindVertexBuffer(uint32_t binding, IRHIBuffer* buffer, uint64_t offset) {
+            VkBuffer vk_buffer = buffer ? static_cast<VulkanRHIBuffer*>(buffer)->NativeBuffer() : VK_NULL_HANDLE;
             VkDeviceSize offsets[] = {static_cast<VkDeviceSize>(offset)};
             vkCmdBindVertexBuffers(command_buffer_, binding, 1, &vk_buffer, offsets);
             return true;
@@ -292,8 +294,8 @@ namespace leisure {
          * @param offset Offset in bytes from the start of the buffer.
          * @return true if binding succeeds.
          */
-        bool BindIndexBuffer(void* buffer, uint64_t offset) {
-            VkBuffer vk_buffer = static_cast<VkBuffer>(buffer);
+        bool BindIndexBuffer(IRHIBuffer* buffer, uint64_t offset) {
+            VkBuffer vk_buffer = buffer ? static_cast<VulkanRHIBuffer*>(buffer)->NativeBuffer() : VK_NULL_HANDLE;
             vkCmdBindIndexBuffer(command_buffer_, vk_buffer, static_cast<VkDeviceSize>(offset), VK_INDEX_TYPE_UINT32);
             return true;
         }
@@ -406,14 +408,14 @@ namespace leisure {
          * @brief Submits the command buffer to the GPU queue using Synchronization2.
          * 
          * @param wait_semaphore Semaphore to wait on before execution.
-         * @param signal_semaphore Semaphore to signal after execution.
-         * @param fence Fence to signal when GPU finishes.
+         * @param semaphore_to_signal Semaphore to signal after execution.
+         * @param fence_to_signal Fence to signal when GPU finishes.
          * @return true if submission succeeds.
          */
-        bool Submit(void* wait_semaphore, void* signal_semaphore, void* fence) {
-            VkSemaphore wait_sem = wait_semaphore ? static_cast<VkSemaphore>(wait_semaphore) : VK_NULL_HANDLE;
-            VkSemaphore signal_sem = signal_semaphore ? static_cast<VkSemaphore>(signal_semaphore) : VK_NULL_HANDLE;
-            VkFence submit_fence = fence ? static_cast<VkFence>(fence) : VK_NULL_HANDLE;
+        bool Submit(IRHISemaphore* wait_semaphore, IRHISemaphore* semaphore_to_signal, IRHIFence* fence_to_signal) {
+            VkSemaphore wait_sem = wait_semaphore ? static_cast<VulkanRHISemaphore*>(wait_semaphore)->NativeHandle() : VK_NULL_HANDLE;
+            VkSemaphore signal_sem = semaphore_to_signal ? static_cast<VulkanRHISemaphore*>(semaphore_to_signal)->NativeHandle() : VK_NULL_HANDLE;
+            VkFence submit_fence = fence_to_signal ? static_cast<VulkanRHIFence*>(fence_to_signal)->NativeHandle() : VK_NULL_HANDLE;
 
             // Prepare semaphore wait info
             VkSemaphoreSubmitInfo wait_submit_info{};
@@ -452,15 +454,6 @@ namespace leisure {
             }
 
             return true;
-        }
-
-        /**
-         * @brief Gets the native command buffer handle.
-         * 
-         * @return void* VkCommandBuffer pointer.
-         */
-        void* GetNativeHandle() const {
-            return command_buffer_;
         }
 
     private:
@@ -504,11 +497,11 @@ namespace leisure {
         return impl_->BindPipeline(pipeline);
     }
 
-    bool VulkanRHICommandBuffer::BindVertexBuffer(uint32_t binding, void* buffer, uint64_t offset) {
+    bool VulkanRHICommandBuffer::BindVertexBuffer(uint32_t binding, IRHIBuffer* buffer, uint64_t offset) {
         return impl_->BindVertexBuffer(binding, buffer, offset);
     }
 
-    bool VulkanRHICommandBuffer::BindIndexBuffer(void* buffer, uint64_t offset) {
+    bool VulkanRHICommandBuffer::BindIndexBuffer(IRHIBuffer* buffer, uint64_t offset) {
         return impl_->BindIndexBuffer(buffer, offset);
     }
 
@@ -539,11 +532,7 @@ namespace leisure {
         impl_->Reset();
     }
 
-    void* VulkanRHICommandBuffer::GetNativeHandle() const {
-        return impl_->GetNativeHandle();
-    }
-
-    bool VulkanRHICommandBuffer::Submit(void* wait_semaphore, void* signal_semaphore, void* fence) {
-        return impl_->Submit(wait_semaphore, signal_semaphore, fence);
+    bool VulkanRHICommandBuffer::Submit(IRHISemaphore* wait_semaphore, IRHISemaphore* semaphore_to_signal, IRHIFence* fence_to_signal) {
+        return impl_->Submit(wait_semaphore, semaphore_to_signal, fence_to_signal);
     }
 }

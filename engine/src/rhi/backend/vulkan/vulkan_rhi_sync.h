@@ -23,17 +23,22 @@ namespace leisure {
          */
         ~VulkanRHISemaphore() override;
 
-        /**
-         * @brief Gets the native Vulkan semaphore handle.
-         * 
-         * @return void* VkSemaphore pointer.
-         */
-        void* GetNativeHandle() const override;
+        inline VkSemaphore NativeHandle() const {
+            return semaphore_;
+        }
 
     private:
         VkDevice logical_device_ = VK_NULL_HANDLE;
         VkSemaphore semaphore_ = VK_NULL_HANDLE;
     };
+
+    inline VkSemaphore ToVulkanSemaphore(IRHISemaphore* semaphore) {
+        if (!semaphore) {
+            return VK_NULL_HANDLE;
+        }
+        VulkanRHISemaphore* vk_semaphore = static_cast<VulkanRHISemaphore*>(semaphore);
+        return vk_semaphore->NativeHandle();
+    }
 
     /**
      * @brief Vulkan-based fence implementation.
@@ -66,15 +71,20 @@ namespace leisure {
          */
         void Reset() override;
 
-        /**
-         * @brief Gets the native Vulkan fence handle.
-         * 
-         * @return void* VkFence pointer.
-         */
-        void* GetNativeHandle() const override;
+        inline VkFence NativeHandle() const {
+            return fence_;
+        }
 
     private:
         VkDevice logical_device_ = VK_NULL_HANDLE;
         VkFence fence_ = VK_NULL_HANDLE;
     };
+
+    inline VkFence ToVulkanFence(IRHIFence* fence) {
+        if (!fence) {
+            return VK_NULL_HANDLE;
+        }
+        VulkanRHIFence* vk_fence = static_cast<VulkanRHIFence*>(fence);
+        return vk_fence->NativeHandle();
+    }
 }

@@ -3,6 +3,11 @@
 #include <cstdint>
 
 namespace leisure {
+
+    class IRHISemaphore;
+    class IRHIFence;
+    class IRHIBuffer;
+
     /**
      * @brief Abstract interface for command buffer management.
      * 
@@ -90,7 +95,7 @@ namespace leisure {
          * @param offset Offset in bytes from the start of the buffer.
          * @return true if binding succeeds.
          */
-        virtual bool BindVertexBuffer(uint32_t binding, void* buffer, uint64_t offset) = 0;
+        virtual bool BindVertexBuffer(uint32_t binding, IRHIBuffer* buffer, uint64_t offset) = 0;
 
         /**
          * @brief Binds an index buffer.
@@ -99,7 +104,7 @@ namespace leisure {
          * @param offset Offset in bytes from the start of the buffer.
          * @return true if binding succeeds.
          */
-        virtual bool BindIndexBuffer(void* buffer, uint64_t offset) = 0;
+        virtual bool BindIndexBuffer(IRHIBuffer* buffer, uint64_t offset) = 0;
 
         /**
          * @brief Sets the viewport state.
@@ -167,11 +172,11 @@ namespace leisure {
          * @brief Submits the command buffer to the GPU queue.
          * 
          * @param wait_semaphore Semaphore to wait on before execution (can be nullptr).
-         * @param signal_semaphore Semaphore to signal after execution (can be nullptr).
-         * @param fence Fence to signal when GPU finishes (can be nullptr).
+         * @param semaphore_to_signal Semaphore to signal after execution (can be nullptr).
+         * @param fence_to_signal Fence to signal when GPU finishes (can be nullptr).
          * @return true if submission succeeds.
          */
-        virtual bool Submit(void* wait_semaphore, void* signal_semaphore, void* fence) = 0;
+        virtual bool Submit(IRHISemaphore* wait_semaphore, IRHISemaphore* semaphore_to_signal, IRHIFence* fence_to_signal) = 0;
 
         /**
          * @brief Resets the command buffer to initial state.
@@ -180,13 +185,6 @@ namespace leisure {
          * is in a valid state for recording new commands.
          */
         virtual void Reset() = 0;
-
-        /**
-         * @brief Gets the native command buffer handle (backend-specific).
-         * 
-         * @return void* Native handle (VkCommandBuffer for Vulkan).
-         */
-        virtual void* GetNativeHandle() const = 0;
 
     protected:
         IRHICommandBuffer() = default;

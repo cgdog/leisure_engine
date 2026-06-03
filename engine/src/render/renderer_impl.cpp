@@ -332,7 +332,7 @@ namespace leisure {
         // Bind vertex buffer
         command_buffer->BindVertexBuffer(
             0, 
-            mesh_resource.vertex_buffer->GetNativeHandle(), 
+            mesh_resource.vertex_buffer.get(),
             0
         );
 
@@ -349,7 +349,7 @@ namespace leisure {
         // Execute draw command
         if (mesh_resource.index_count > 0 && mesh_resource.index_buffer) {
             // Indexed draw
-            command_buffer->BindIndexBuffer(mesh_resource.index_buffer->GetNativeHandle(), 0);
+            command_buffer->BindIndexBuffer(mesh_resource.index_buffer.get(), 0);
             command_buffer->DrawIndexed(mesh_resource.index_count, 1, 0, 0, 0);
         } else {
             // Non-indexed draw

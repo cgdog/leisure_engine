@@ -24,9 +24,6 @@ namespace leisure {
         }
     }
 
-    void* VulkanRHISemaphore::GetNativeHandle() const {
-        return semaphore_;
-    }
 
     // ========== VulkanRHIFence Implementation ==========
 
@@ -65,9 +62,5 @@ namespace leisure {
         if (fence_ != VK_NULL_HANDLE && logical_device_ != VK_NULL_HANDLE) {
             vkResetFences(logical_device_, 1, &fence_);
         }
-    }
-
-    void* VulkanRHIFence::GetNativeHandle() const {
-        return fence_;
     }
 }

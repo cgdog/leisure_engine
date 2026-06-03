@@ -45,10 +45,11 @@ namespace leisure {
          * @brief Acquires the next image from the swapchain.
          * 
          * @param image_index Output parameter for the acquired image index.
-         * @param signal_semaphore Optional semaphore to signal when image is acquired (can be nullptr).
+         * @param semaphore_to_signal Optional semaphore to signal when image is acquired (can be nullptr).
+         * @param fence_to_signal Optional fence to signal when image is acquired (can be nullptr).
          * @return true if acquisition succeeds, false otherwise.
          */
-        bool AcquireNextImage(uint32_t& image_index, void* signal_semaphore = nullptr) override;
+        bool AcquireNextImage(uint32_t& image_index, IRHISemaphore* semaphore_to_signal = nullptr, IRHIFence* fence_to_signal = nullptr) override;
 
         /**
          * @brief Presents the acquired image to the screen.
@@ -57,7 +58,7 @@ namespace leisure {
          * @param wait_semaphore Semaphore to wait on before presenting (can be nullptr).
          * @return true if presentation succeeds, false otherwise.
          */
-        bool Present(uint32_t image_index, void* wait_semaphore = nullptr) override;
+        bool Present(uint32_t image_index, IRHISemaphore* wait_semaphore = nullptr) override;
 
         /**
          * @brief Gets the native image handle for a specific image index.

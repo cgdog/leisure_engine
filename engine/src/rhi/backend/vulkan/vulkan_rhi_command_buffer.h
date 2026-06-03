@@ -96,7 +96,7 @@ namespace leisure {
          * @param offset Offset in bytes from the start of the buffer.
          * @return true if binding succeeds.
          */
-        bool BindVertexBuffer(uint32_t binding, void* buffer, uint64_t offset) override;
+        bool BindVertexBuffer(uint32_t binding, IRHIBuffer* buffer, uint64_t offset) override;
 
         /**
          * @brief Binds an index buffer.
@@ -105,7 +105,7 @@ namespace leisure {
          * @param offset Offset in bytes from the start of the buffer.
          * @return true if binding succeeds.
          */
-        bool BindIndexBuffer(void* buffer, uint64_t offset) override;
+        bool BindIndexBuffer(IRHIBuffer* buffer, uint64_t offset) override;
 
         /**
          * @brief Sets the viewport state.
@@ -173,24 +173,17 @@ namespace leisure {
          * @brief Submits the command buffer to the GPU queue.
          * 
          * @param wait_semaphore Semaphore to wait on before execution (can be nullptr).
-         * @param signal_semaphore Semaphore to signal after execution (can be nullptr).
-         * @param fence Fence to signal when GPU finishes (can be nullptr).
+         * @param semaphore_to_signal Semaphore to signal after execution (can be nullptr).
+         * @param fence_to_signal Fence to signal when GPU finishes (can be nullptr).
          * @return true if submission succeeds.
          */
-        bool Submit(void* wait_semaphore, void* signal_semaphore, void* fence) override;
+        bool Submit(IRHISemaphore* wait_semaphore, IRHISemaphore* semaphore_to_signal, IRHIFence* fence_to_signal) override;
 
         /**
          * @brief Resets the command buffer for reuse.
          */
         void Reset() override;
-
-        /**
-         * @brief Gets the native command buffer handle.
-         * 
-         * @return void* VkCommandBuffer pointer.
-         */
-        void* GetNativeHandle() const override;
-
+    
     private:
         class Impl;
         std::unique_ptr<Impl> impl_;

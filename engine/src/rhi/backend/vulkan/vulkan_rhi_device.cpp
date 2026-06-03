@@ -247,6 +247,7 @@ namespace leisure {
          * @return true if device meets requirements.
          */
         bool IsDeviceSuitable(VkPhysicalDevice device) {
+            // TODO: optimize device selection criteria (e.g. check for required features, queue families, etc.)
             VkPhysicalDeviceProperties device_properties;
             VkPhysicalDeviceFeatures device_features;
             vkGetPhysicalDeviceProperties(device, &device_properties);
@@ -333,18 +334,15 @@ namespace leisure {
             std::vector<VkPhysicalDevice> devices(device_count);
             vkEnumeratePhysicalDevices(instance_, &device_count, devices.data());
 
+            PrintDeviceDetails(devices);
+
             for (size_t i = 0; i < devices.size(); ++i) {
                 VkPhysicalDeviceProperties properties;
                 vkGetPhysicalDeviceProperties(devices[i], &properties);
 
-                SPDLOG_INFO("Device {}: {} (Type: {})", 
-                    i, 
-                    properties.deviceName,
-                    GetDeviceTypeString(properties.deviceType));
-
                 if (IsDeviceSuitable(devices[i])) {
                     physical_device_ = devices[i];
-                    SPDLOG_INFO("Selected physical device: {}", properties.deviceName);
+                    SPDLOG_INFO("Selected physical device {}: {}", i, properties.deviceName);
                     return true;
                 } else {
                     SPDLOG_DEBUG("Device {} is not suitable", i);
@@ -352,7 +350,6 @@ namespace leisure {
             }
 
             SPDLOG_ERROR("Failed to find a suitable GPU");
-            PrintDeviceDetails(devices);
             return false;
         }
 

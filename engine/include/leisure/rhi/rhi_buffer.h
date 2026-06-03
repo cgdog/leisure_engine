@@ -45,12 +45,6 @@ namespace leisure {
          */
         virtual size_t GetSize() const = 0;
 
-        /**
-         * @brief Gets the native handle (backend-specific).
-         * 
-         * @return void* Native handle (VkBuffer for Vulkan, MTLBuffer for Metal, etc.).
-         */
-        virtual void* GetNativeHandle() const = 0;
 
     protected:
         IRHIBuffer() = default;

@@ -6,6 +6,8 @@
 namespace leisure {
     class IRHIDevice;
     class IWindow;
+    class IRHISemaphore;
+    class IRHIFence;
 
     /**
      * @brief Swapchain configuration structure.
@@ -60,10 +62,11 @@ namespace leisure {
          * @brief Acquires the next image from the swapchain.
          * 
          * @param image_index Output parameter for the acquired image index.
-         * @param signal_semaphore Optional semaphore to signal when image is acquired (can be nullptr).
+         * @param semaphore_to_signal Optional semaphore to signal when image is acquired (can be nullptr).
+         * @param fence_to_signal Optional fence to signal when image is acquired (can be nullptr).
          * @return true if acquisition succeeds, false otherwise.
          */
-        virtual bool AcquireNextImage(uint32_t& image_index, void* signal_semaphore = nullptr) = 0;
+        virtual bool AcquireNextImage(uint32_t& image_index, IRHISemaphore* semaphore_to_signal = nullptr, IRHIFence* fence_to_signal = nullptr) = 0;
 
         /**
          * @brief Presents the acquired image to the screen.
@@ -72,7 +75,7 @@ namespace leisure {
          * @param wait_semaphore Semaphore to wait on before presenting (can be nullptr).
          * @return true if presentation succeeds, false otherwise.
          */
-        virtual bool Present(uint32_t image_index, void* wait_semaphore = nullptr) = 0;
+        virtual bool Present(uint32_t image_index, IRHISemaphore* wait_semaphore = nullptr) = 0;
 
         /**
          * @brief Gets the native image handle for a specific image index.

@@ -32,10 +32,7 @@ namespace leisure {
          */
         size_t GetSize() const override { return size_; }
 
-        /**
-         * @brief Gets the native Vulkan buffer handle.
-         */
-        void* GetNativeHandle() const override { return buffer_; }
+        VkBuffer NativeBuffer() const { return buffer_; }
 
     private:
         VkDevice logical_device_ = VK_NULL_HANDLE;

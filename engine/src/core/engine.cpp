@@ -181,7 +181,7 @@ namespace leisure {
 
             // Acquire next image from swapchain (signal semaphore when ready)
             uint32_t image_index = 0;
-            if (!swapchain_->AcquireNextImage(image_index, image_available_semaphores_[current_frame_]->GetNativeHandle())) {
+            if (!swapchain_->AcquireNextImage(image_index, image_available_semaphores_[current_frame_].get(), nullptr)) {
                 SPDLOG_WARN("Failed to acquire swapchain image");
                 continue;
             }
@@ -234,13 +234,13 @@ namespace leisure {
 
             // Submit command buffer with proper synchronization
             command_buffer->Submit(
-                image_available_semaphores_[current_frame_]->GetNativeHandle(),
-                render_finished_semaphores_[current_frame_]->GetNativeHandle(),
-                in_flight_fences_[current_frame_]->GetNativeHandle()
+                image_available_semaphores_[current_frame_].get(),
+                render_finished_semaphores_[current_frame_].get(),
+                in_flight_fences_[current_frame_].get()
             );
 
             // Present the frame
-            if (!swapchain_->Present(image_index, render_finished_semaphores_[current_frame_]->GetNativeHandle())) {
+            if (!swapchain_->Present(image_index, render_finished_semaphores_[current_frame_].get())) {
                 SPDLOG_WARN("Failed to present frame");
             }
 

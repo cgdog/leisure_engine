@@ -1,5 +1,6 @@
 #include "vulkan_rhi_swapchain.h"
 #include "vulkan_rhi_device.h"
+#include "vulkan_rhi_sync.h"
 #include "leisure/core/window.h"
 #include <spdlog/spdlog.h>
 #include <vulkan/vulkan.h>
@@ -91,20 +92,28 @@ namespace leisure {
          * @param signal_semaphore Semaphore to signal when image is acquired (can be nullptr).
          * @return true if acquisition succeeds.
          */
-        bool AcquireNextImage(uint32_t& image_index, void* signal_semaphore = nullptr) {
+        bool AcquireNextImage(uint32_t& image_index,  IRHISemaphore* semaphore_to_signal = nullptr, IRHIFence* fence_to_signal = nullptr) {
             if (!swapchain_) {
                 SPDLOG_ERROR("AcquireNextImage: swapchain is null");
                 return false;
             }
 
-            VkSemaphore semaphore = signal_semaphore ? static_cast<VkSemaphore>(signal_semaphore) : VK_NULL_HANDLE;
+            VkSemaphore semaphore = VK_NULL_HANDLE;
+            if (semaphore_to_signal) {
+                semaphore = static_cast<VulkanRHISemaphore*>(semaphore_to_signal)->NativeHandle();
+            }
+
+            VkFence fence = VK_NULL_HANDLE;
+            if (fence_to_signal) {
+                fence = static_cast<VulkanRHIFence*>(fence_to_signal)->NativeHandle();
+            }
 
             VkResult result = vkAcquireNextImageKHR(
                 logical_device_,
                 swapchain_,
                 UINT64_MAX,
                 semaphore,  // Signal this semaphore when image is ready
-                VK_NULL_HANDLE,
+                fence,
                 &image_index
             );
 
@@ -129,7 +138,7 @@ namespace leisure {
          * @param wait_semaphore Semaphore to wait on before presenting.
          * @return true if presentation succeeds.
          */
-        bool Present(uint32_t image_index, void* wait_semaphore = nullptr) {
+        bool Present(uint32_t image_index, IRHISemaphore* wait_semaphore = nullptr) {
             VkPresentInfoKHR present_info{};
             present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
             present_info.swapchainCount = 1;
@@ -137,8 +146,8 @@ namespace leisure {
             present_info.pImageIndices = &image_index;
             
             // Wait for render to finish before presenting (if semaphore provided)
-            if (wait_semaphore) {
-                VkSemaphore semaphore = static_cast<VkSemaphore>(wait_semaphore);
+            VkSemaphore semaphore = ToVulkanSemaphore(wait_semaphore);
+            if (semaphore) {
                 present_info.waitSemaphoreCount = 1;
                 present_info.pWaitSemaphores = &semaphore;
             }
@@ -220,8 +229,6 @@ namespace leisure {
          * @return true if surface creation succeeds.
          */
         bool CreateSurface() {
-            instance_ = static_cast<VkInstance>(vulkan_device_->GetNativeInstance());
-            
 #ifdef LEISURE_PLATFORM_DESKTOP
             GLFWwindow* glfw_window = static_cast<GLFWwindow*>(window_->GetNativeWindow());
             
@@ -476,11 +483,11 @@ namespace leisure {
         return impl_->Recreate(new_width, new_height);
     }
 
-    bool VulkanRHISwapchain::AcquireNextImage(uint32_t& image_index, void* signal_semaphore) {
-        return impl_->AcquireNextImage(image_index, signal_semaphore);
+    bool VulkanRHISwapchain::AcquireNextImage(uint32_t& image_index, IRHISemaphore* semaphore_to_signal, IRHIFence* fence_to_signal) {
+        return impl_->AcquireNextImage(image_index, semaphore_to_signal, fence_to_signal);
     }
 
-    bool VulkanRHISwapchain::Present(uint32_t image_index, void* wait_semaphore) {
+    bool VulkanRHISwapchain::Present(uint32_t image_index, IRHISemaphore* wait_semaphore) {
         return impl_->Present(image_index, wait_semaphore);
     }
 
