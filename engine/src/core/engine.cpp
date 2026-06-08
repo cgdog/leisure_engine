@@ -123,7 +123,6 @@ namespace leisure {
         image_available_semaphores_.resize(max_frames);
         render_finished_semaphores_.resize(max_frames);
         in_flight_fences_.resize(max_frames);
-        images_in_flight_.resize(max_frames, nullptr);
         
         for (size_t i = 0; i < max_frames; ++i) {
             // Create semaphores
@@ -151,7 +150,6 @@ namespace leisure {
         render_finished_semaphores_.clear();
         in_flight_fences_.clear();
         command_buffers_.clear();
-        images_in_flight_.clear();
     }
 
     void Engine::Run() {
@@ -170,9 +168,6 @@ namespace leisure {
             // Wait for the previous frame to finish
             in_flight_fences_[current_frame_]->Wait(UINT64_MAX);
 
-            // Reset fence before using it
-            in_flight_fences_[current_frame_]->Reset();
-
             // Acquire next image from swapchain (signal semaphore when ready)
             uint32_t image_index = 0;
             if (!swapchain_->AcquireNextImage(image_index, image_available_semaphores_[current_frame_].get(), nullptr)) {
@@ -180,13 +175,8 @@ namespace leisure {
                 continue;
             }
 
-            // Note: We don't need to check images_in_flight_ here because:
-            // 1. We already waited for in_flight_fences_[current_frame_] above
-            // 2. The fence is now reset and ready for reuse
-            // 3. Checking images_in_flight_ would cause double-wait deadlock
-            
-            // Mark this image as in use by current frame
-            images_in_flight_[image_index] = in_flight_fences_[current_frame_].get();
+            // Reset fence before using it
+            in_flight_fences_[current_frame_]->Reset();
 
             // Get the command buffer for this frame
             auto& command_buffer = command_buffers_[current_frame_];

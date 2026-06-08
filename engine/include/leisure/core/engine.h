@@ -132,6 +132,5 @@ namespace leisure {
         std::vector<std::unique_ptr<IRHISemaphore>> image_available_semaphores_;
         std::vector<std::unique_ptr<IRHISemaphore>> render_finished_semaphores_;
         std::vector<std::unique_ptr<IRHIFence>> in_flight_fences_;
-        std::vector<IRHIFence*> images_in_flight_;
     };
 }
