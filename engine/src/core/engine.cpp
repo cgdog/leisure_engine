@@ -76,6 +76,7 @@ namespace leisure {
         SwapchainConfig swapchain_config;
         swapchain_config.width = static_cast<uint32_t>(window_->GetWidth());
         swapchain_config.height = static_cast<uint32_t>(window_->GetHeight());
+        swapchain_config.max_frames_in_flight = config.max_frames_in_flight;
         swapchain_config.vsync = window_config.vsync;
 
         swapchain_ = CreateRHISwapchain();
@@ -110,14 +111,7 @@ namespace leisure {
     }
 
     bool Engine::CreateSyncObjects() {
-        uint32_t max_frames = config_.max_frames_in_flight;
-        uint32_t swapchain_image_count = swapchain_->GetImageCount();
-        
-        // Use the minimum of configured value and swapchain image count
-        max_frames = std::min(max_frames, swapchain_image_count);
-        
-        SPDLOG_INFO("Frame pacing: configured={}, swapchain={}, using {}", 
-                   config_.max_frames_in_flight, swapchain_image_count, max_frames);
+        uint32_t max_frames = swapchain_->GetImageCount();
         
         // Create command buffers
         command_buffers_.resize(max_frames);
@@ -129,7 +123,7 @@ namespace leisure {
         image_available_semaphores_.resize(max_frames);
         render_finished_semaphores_.resize(max_frames);
         in_flight_fences_.resize(max_frames);
-        images_in_flight_.resize(swapchain_image_count, nullptr);
+        images_in_flight_.resize(max_frames, nullptr);
         
         for (size_t i = 0; i < max_frames; ++i) {
             // Create semaphores

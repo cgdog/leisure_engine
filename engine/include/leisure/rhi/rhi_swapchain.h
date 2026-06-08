@@ -15,6 +15,7 @@ namespace leisure {
     struct SwapchainConfig {
         uint32_t width = 0;
         uint32_t height = 0;
+        uint32_t max_frames_in_flight = 3;
         bool vsync = true;
     };
 

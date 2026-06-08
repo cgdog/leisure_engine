@@ -171,7 +171,7 @@ namespace leisure {
          * @return uint32_t Number of images.
          */
         uint32_t GetImageCount() const {
-            return static_cast<uint32_t>(swapchain_images_.size());
+            return swapchain_image_count_;
         }
 
         /**
@@ -270,7 +270,7 @@ namespace leisure {
             VkExtent2D extent = ChooseSwapExtent(capabilities);
 
             // Determine image count
-            uint32_t image_count = capabilities.minImageCount + 1;
+            uint32_t image_count = std::clamp(config_.max_frames_in_flight, capabilities.minImageCount, capabilities.maxImageCount);
             if (capabilities.maxImageCount > 0 && image_count > capabilities.maxImageCount) {
                 image_count = capabilities.maxImageCount;
             }
@@ -302,6 +302,7 @@ namespace leisure {
             swapchain_images_.resize(image_count);
             vkGetSwapchainImagesKHR(logical_device_, swapchain_, &image_count, swapchain_images_.data());
             swapchain_image_count_ = image_count;
+            SPDLOG_INFO("swapchain_image_count_: {}", swapchain_image_count_);
 
             // Create image views
             image_views_.resize(image_count);

@@ -10,7 +10,6 @@ namespace leisure {
     }
 
     Renderer::~Renderer() {
-        Cleanup();
         SPDLOG_INFO("Renderer destroyed");
     }
 
