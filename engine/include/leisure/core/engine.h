@@ -95,6 +95,11 @@ namespace leisure {
          * @brief Gets the active scene.
          */
         Scene* GetScene() { return scene_.get(); }
+
+        /**
+         * @brief Gets the window.
+         */
+        IWindow* GetWindow() const { return window_.get(); }
         
         /**
          * @brief Sets a render callback to be called each frame.

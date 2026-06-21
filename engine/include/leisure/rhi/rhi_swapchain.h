@@ -115,6 +115,16 @@ namespace leisure {
          */
         virtual uint32_t GetHeight() const = 0;
 
+        /**
+         * @brief Gets the native depth image handle (VkImage for Vulkan).
+         */
+        virtual void* GetDepthImage() const = 0;
+
+        /**
+         * @brief Gets the native depth image view handle (VkImageView for Vulkan).
+         */
+        virtual void* GetDepthImageView() const = 0;
+
     protected:
         IRHISwapchain() = default;
     };

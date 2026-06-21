@@ -6,14 +6,11 @@ namespace leisure {
     }
 
     SceneNode::~SceneNode() {
-        // Children are automatically destroyed via shared_ptr
     }
 
     void SceneNode::Update(float delta_time) {
-        // Automatically update transform matrix
         transform_.Update();
         
-        // Call custom update callback if set
         if (update_callback_) {
             update_callback_(delta_time);
         }
@@ -24,7 +21,15 @@ namespace leisure {
         draw_call.pipeline = pipeline_;
         draw_call.mesh = mesh_;
         draw_call.transform = transform_;
-        draw_call.material = material_;
+        draw_call.texture = texture_;
+        draw_call.lighting = lighting_;
+        draw_call.pbr_lighting = pbr_lighting_;
+        draw_call.pbr_material = pbr_material_;
+        draw_call.frame = frame_;
+        draw_call.submesh_index = submesh_index_;
+        draw_call.ibl_irradiance = ibl_irradiance_;
+        draw_call.ibl_prefiltered = ibl_prefiltered_;
+        draw_call.ibl_brdf_lut = ibl_brdf_lut_;
         return draw_call;
     }
 
@@ -33,12 +38,10 @@ namespace leisure {
             return;
         }
         
-        // Remove from old parent if exists
         if (child->parent_) {
             child->parent_->RemoveChild(child.get());
         }
         
-        // Set new parent
         child->parent_ = this;
         children_.push_back(std::move(child));
     }

@@ -17,6 +17,8 @@ target_sources(${engine_name}
     src/rhi/backend/vulkan/vulkan_rhi_buffer.cpp
     src/rhi/backend/vulkan/vulkan_rhi_shader.cpp
     src/rhi/backend/vulkan/vulkan_rhi_pipeline.cpp
+    src/rhi/backend/vulkan/vulkan_rhi_texture.cpp
+    src/rhi/backend/vulkan/vulkan_rhi_descriptor.cpp
     src/render/renderer_impl.cpp
     src/render/shader_compiler.cpp
     src/render/vulkan_shader_module.cpp
@@ -58,6 +60,7 @@ target_include_directories(${engine_name}
 # Mark third-party includes as SYSTEM to suppress warnings
 target_include_directories(${engine_name} SYSTEM PRIVATE
     ${CMAKE_SOURCE_DIR}/third_party/VulkanMemoryAllocator-3.3.0/include
+    ${CMAKE_SOURCE_DIR}/third_party/tinygltf-release
 )
 
 find_package(Vulkan REQUIRED)

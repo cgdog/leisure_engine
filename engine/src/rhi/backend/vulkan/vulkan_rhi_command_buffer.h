@@ -170,6 +170,11 @@ namespace leisure {
                         uint32_t first_instance = 0) override;
 
         /**
+         * @brief Binds descriptor sets to the pipeline.
+         */
+        bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set) override;
+
+        /**
          * @brief Submits the command buffer to the GPU queue.
          * 
          * @param wait_semaphore Semaphore to wait on before execution (can be nullptr).
@@ -178,6 +183,11 @@ namespace leisure {
          * @return true if submission succeeds.
          */
         bool Submit(IRHISemaphore* wait_semaphore, IRHISemaphore* semaphore_to_signal, IRHIFence* fence_to_signal) override;
+
+        /**
+         * @brief Sets the depth attachment for dynamic rendering.
+         */
+        void SetDepthAttachment(void* depth_image, void* depth_image_view) override;
 
         /**
          * @brief Resets the command buffer for reuse.

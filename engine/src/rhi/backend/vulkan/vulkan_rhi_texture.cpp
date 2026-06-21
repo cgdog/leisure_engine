@@ -1,0 +1,648 @@
+#include "vulkan_rhi_texture.h"
+#include "vulkan_rhi_device.h"
+#include <spdlog/spdlog.h>
+#include <cstring>
+
+namespace leisure {
+
+    static VkFormat ToVkFormat(RHITextureFormat format) {
+        switch (format) {
+            case RHITextureFormat::R8G8B8A8_UNORM:     return VK_FORMAT_R8G8B8A8_UNORM;
+            case RHITextureFormat::R8G8B8A8_SRGB:      return VK_FORMAT_R8G8B8A8_SRGB;
+            case RHITextureFormat::B8G8R8A8_UNORM:     return VK_FORMAT_B8G8R8A8_UNORM;
+            case RHITextureFormat::B8G8R8A8_SRGB:      return VK_FORMAT_B8G8R8A8_SRGB;
+            case RHITextureFormat::R8_UNORM:           return VK_FORMAT_R8_UNORM;
+            case RHITextureFormat::R16G16B16A16_SFLOAT: return VK_FORMAT_R16G16B16A16_SFLOAT;
+            case RHITextureFormat::R16G16_SFLOAT:      return VK_FORMAT_R16G16_SFLOAT;
+            case RHITextureFormat::R32G32B32A32_SFLOAT: return VK_FORMAT_R32G32B32A32_SFLOAT;
+            default: return VK_FORMAT_R8G8B8A8_SRGB;
+        }
+    }
+
+    static VkFilter ToVkFilter(RHISamplerFilter filter) {
+        return (filter == RHISamplerFilter::Linear) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+    }
+
+    static VkSamplerAddressMode ToVkAddressMode(RHISamplerAddressMode mode) {
+        switch (mode) {
+            case RHISamplerAddressMode::Repeat:         return VK_SAMPLER_ADDRESS_MODE_REPEAT;
+            case RHISamplerAddressMode::MirroredRepeat: return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+            case RHISamplerAddressMode::ClampToEdge:    return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            case RHISamplerAddressMode::ClampToBorder:  return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+            default: return VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        }
+    }
+
+    VulkanRHITexture::VulkanRHITexture(IRHIDevice* device, uint32_t width, uint32_t height,
+                                       RHITextureFormat format, RHITextureUsage usage, const void* data)
+        : width_(width), height_(height), format_(format) {
+
+        logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
+        allocator_ = static_cast<VmaAllocator>(device->GetVmaAllocator());
+        graphics_queue_ = static_cast<VkQueue>(device->GetNativeGraphicsQueue());
+        command_pool_ = static_cast<VkCommandPool>(device->GetNativeCommandPool());
+
+        VkFormat vk_format = ToVkFormat(format);
+
+        // Convert RHI usage to Vulkan usage
+        VkImageUsageFlags vk_usage = 0;
+        uint32_t usage_bits = static_cast<uint32_t>(usage);
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::Sampled)) {
+            vk_usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+        }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::ColorAttachment)) {
+            vk_usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::TransferSrc)) {
+            vk_usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::TransferDst)) {
+            vk_usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        }
+
+        CreateImage(vk_format, vk_usage, data);
+        CreateImageView(vk_format);
+    }
+
+    VulkanRHITexture::VulkanRHITexture(IRHIDevice* device, uint32_t face_size, RHITextureFormat format,
+                                       RHITextureUsage usage, uint32_t mip_levels, const CubeMapFaceData* faces)
+        : width_(face_size), height_(face_size), format_(format), mip_levels_(mip_levels > 0 ? mip_levels : 1),
+          is_cube_map_(true) {
+
+        logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
+        allocator_ = static_cast<VmaAllocator>(device->GetVmaAllocator());
+        graphics_queue_ = static_cast<VkQueue>(device->GetNativeGraphicsQueue());
+        command_pool_ = static_cast<VkCommandPool>(device->GetNativeCommandPool());
+
+        VkFormat vk_format = ToVkFormat(format);
+
+        VkImageUsageFlags vk_usage = 0;
+        uint32_t usage_bits = static_cast<uint32_t>(usage);
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::Sampled)) {
+            vk_usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+        }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::ColorAttachment)) {
+            vk_usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::TransferSrc)) {
+            vk_usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::TransferDst)) {
+            vk_usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::Storage)) {
+            vk_usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+        }
+
+        // Create cube map image with 6 layers and mip levels
+        VkImageCreateInfo image_info{};
+        image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        image_info.imageType = VK_IMAGE_TYPE_2D;
+        image_info.extent.width = face_size;
+        image_info.extent.height = face_size;
+        image_info.extent.depth = 1;
+        image_info.mipLevels = mip_levels_;
+        image_info.arrayLayers = 6;
+        image_info.format = vk_format;
+        image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+        image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        image_info.usage = vk_usage | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (mip_levels_ > 1) {
+            image_info.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        }
+        image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+        image_info.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+
+        VmaAllocationCreateInfo alloc_info{};
+        alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+
+        if (vmaCreateImage(allocator_, &image_info, &alloc_info, &image_, &allocation_, nullptr) != VK_SUCCESS) {
+            SPDLOG_ERROR("Failed to create Vulkan cube map image ({}x{}x6, {} mips)", face_size, face_size, mip_levels_);
+            image_ = VK_NULL_HANDLE;
+            allocation_ = VK_NULL_HANDLE;
+            return;
+        }
+
+        // Upload face data if provided
+        if (faces) {
+            UploadCubeFaces(faces);
+        }
+
+        // Create cube map image view
+        VkImageViewCreateInfo view_info{};
+        view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        view_info.image = image_;
+        view_info.viewType = VK_IMAGE_VIEW_TYPE_CUBE;
+        view_info.format = vk_format;
+        view_info.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        view_info.subresourceRange.baseMipLevel = 0;
+        view_info.subresourceRange.levelCount = mip_levels_;
+        view_info.subresourceRange.baseArrayLayer = 0;
+        view_info.subresourceRange.layerCount = 6;
+
+        if (vkCreateImageView(logical_device_, &view_info, nullptr, &image_view_) != VK_SUCCESS) {
+            SPDLOG_ERROR("Failed to create cube map image view");
+            image_view_ = VK_NULL_HANDLE;
+        }
+    }
+
+    VulkanRHITexture::~VulkanRHITexture() {
+        if (image_view_ != VK_NULL_HANDLE && logical_device_ != VK_NULL_HANDLE) {
+            vkDestroyImageView(logical_device_, image_view_, nullptr);
+            image_view_ = VK_NULL_HANDLE;
+        }
+        if (image_ != VK_NULL_HANDLE && allocator_ != VK_NULL_HANDLE) {
+            vmaDestroyImage(allocator_, image_, allocation_);
+            image_ = VK_NULL_HANDLE;
+            allocation_ = VK_NULL_HANDLE;
+        }
+    }
+
+    void VulkanRHITexture::CreateImage(VkFormat vk_format, VkImageUsageFlags vk_usage, const void* data) {
+        VkImageCreateInfo image_info{};
+        image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        image_info.imageType = VK_IMAGE_TYPE_2D;
+        image_info.extent.width = width_;
+        image_info.extent.height = height_;
+        image_info.extent.depth = 1;
+        image_info.mipLevels = 1;
+        image_info.arrayLayers = 1;
+        image_info.format = vk_format;
+        image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+        image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        image_info.usage = vk_usage | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+
+        VmaAllocationCreateInfo alloc_info{};
+        alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+
+        if (vmaCreateImage(allocator_, &image_info, &alloc_info, &image_, &allocation_, nullptr) != VK_SUCCESS) {
+            SPDLOG_ERROR("Failed to create Vulkan image ({}x{})", width_, height_);
+            image_ = VK_NULL_HANDLE;
+            allocation_ = VK_NULL_HANDLE;
+            return;
+        }
+
+        if (data) {
+            UploadData(data);
+        }
+    }
+
+    static size_t BytesPerPixel(RHITextureFormat format) {
+        switch (format) {
+            case RHITextureFormat::R8_UNORM:           return 1;
+            case RHITextureFormat::R8G8B8A8_UNORM:     return 4;
+            case RHITextureFormat::R8G8B8A8_SRGB:      return 4;
+            case RHITextureFormat::B8G8R8A8_UNORM:     return 4;
+            case RHITextureFormat::B8G8R8A8_SRGB:      return 4;
+            case RHITextureFormat::R16G16B16A16_SFLOAT: return 8;
+            case RHITextureFormat::R16G16_SFLOAT:      return 4;
+            case RHITextureFormat::R32G32B32A32_SFLOAT: return 16;
+            default: return 4;
+        }
+    }
+
+    void VulkanRHITexture::UploadData(const void* data) {
+        if (!data || image_ == VK_NULL_HANDLE) return;
+
+        size_t image_size = static_cast<size_t>(width_) * height_ * BytesPerPixel(format_);
+
+        // Create staging buffer
+        VkBuffer staging_buffer;
+        VmaAllocation staging_allocation;
+
+        VkBufferCreateInfo buffer_info{};
+        buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        buffer_info.size = image_size;
+        buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+        VmaAllocationCreateInfo staging_alloc_info{};
+        staging_alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+        staging_alloc_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+
+        if (vmaCreateBuffer(allocator_, &buffer_info, &staging_alloc_info,
+                           &staging_buffer, &staging_allocation, nullptr) != VK_SUCCESS) {
+            SPDLOG_ERROR("Failed to create staging buffer for texture upload");
+            return;
+        }
+
+        // Copy data to staging buffer
+        void* mapped_data;
+        if (vmaMapMemory(allocator_, staging_allocation, &mapped_data) == VK_SUCCESS) {
+            std::memcpy(mapped_data, data, image_size);
+            vmaUnmapMemory(allocator_, staging_allocation);
+        }
+
+        // Create temporary command buffer for copy
+        VkCommandBufferAllocateInfo cmd_alloc_info{};
+        cmd_alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        cmd_alloc_info.commandPool = command_pool_;
+        cmd_alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        cmd_alloc_info.commandBufferCount = 1;
+
+        VkCommandBuffer cmd_buffer;
+        vkAllocateCommandBuffers(logical_device_, &cmd_alloc_info, &cmd_buffer);
+
+        VkCommandBufferBeginInfo begin_info{};
+        begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+
+        vkBeginCommandBuffer(cmd_buffer, &begin_info);
+
+        // Transition image to TRANSFER_DST_OPTIMAL
+        VkImageMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = image_;
+        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        barrier.subresourceRange.baseMipLevel = 0;
+        barrier.subresourceRange.levelCount = 1;
+        barrier.subresourceRange.baseArrayLayer = 0;
+        barrier.subresourceRange.layerCount = 1;
+        barrier.srcAccessMask = 0;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+
+        vkCmdPipelineBarrier(cmd_buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                            VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                            0, nullptr, 0, nullptr, 1, &barrier);
+
+        // Copy buffer to image
+        VkBufferImageCopy region{};
+        region.bufferOffset = 0;
+        region.bufferRowLength = 0;
+        region.bufferImageHeight = 0;
+        region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        region.imageSubresource.mipLevel = 0;
+        region.imageSubresource.baseArrayLayer = 0;
+        region.imageSubresource.layerCount = 1;
+        region.imageOffset = {0, 0, 0};
+        region.imageExtent = {width_, height_, 1};
+
+        vkCmdCopyBufferToImage(cmd_buffer, staging_buffer, image_,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+
+        // Transition image to SHADER_READ_ONLY_OPTIMAL
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+        vkCmdPipelineBarrier(cmd_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+                            0, nullptr, 0, nullptr, 1, &barrier);
+
+        vkEndCommandBuffer(cmd_buffer);
+
+        // Submit
+        VkSubmitInfo submit_info{};
+        submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submit_info.commandBufferCount = 1;
+        submit_info.pCommandBuffers = &cmd_buffer;
+
+        vkQueueSubmit(graphics_queue_, 1, &submit_info, VK_NULL_HANDLE);
+        vkQueueWaitIdle(graphics_queue_);
+
+        vkFreeCommandBuffers(logical_device_, command_pool_, 1, &cmd_buffer);
+
+        // Destroy staging buffer
+        vmaDestroyBuffer(allocator_, staging_buffer, staging_allocation);
+    }
+
+    void VulkanRHITexture::CreateImageView(VkFormat vk_format) {
+        VkImageViewCreateInfo view_info{};
+        view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        view_info.image = image_;
+        view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        view_info.format = vk_format;
+        view_info.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        view_info.subresourceRange.baseMipLevel = 0;
+        view_info.subresourceRange.levelCount = 1;
+        view_info.subresourceRange.baseArrayLayer = 0;
+        view_info.subresourceRange.layerCount = 1;
+
+        if (vkCreateImageView(logical_device_, &view_info, nullptr, &image_view_) != VK_SUCCESS) {
+            SPDLOG_ERROR("Failed to create image view");
+            image_view_ = VK_NULL_HANDLE;
+        }
+    }
+
+    void VulkanRHITexture::UploadCubeFaces(const CubeMapFaceData* faces) {
+        if (!faces || image_ == VK_NULL_HANDLE) return;
+
+        size_t bytes_per_pixel = BytesPerPixel(format_);
+        size_t face_size_bytes = static_cast<size_t>(width_) * height_ * bytes_per_pixel;
+        size_t total_size = face_size_bytes * 6;
+
+        // Create staging buffer
+        VkBuffer staging_buffer;
+        VmaAllocation staging_allocation;
+
+        VkBufferCreateInfo buffer_info{};
+        buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        buffer_info.size = total_size;
+        buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+        VmaAllocationCreateInfo staging_alloc_info{};
+        staging_alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+        staging_alloc_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+
+        if (vmaCreateBuffer(allocator_, &buffer_info, &staging_alloc_info,
+                           &staging_buffer, &staging_allocation, nullptr) != VK_SUCCESS) {
+            SPDLOG_ERROR("Failed to create staging buffer for cube map upload");
+            return;
+        }
+
+        // Copy face data to staging buffer
+        void* mapped_data;
+        if (vmaMapMemory(allocator_, staging_allocation, &mapped_data) == VK_SUCCESS) {
+            uint8_t* dst = static_cast<uint8_t*>(mapped_data);
+            for (int face = 0; face < 6; ++face) {
+                if (faces[face].data) {
+                    size_t face_data_size = static_cast<size_t>(faces[face].width) *
+                                           faces[face].height * bytes_per_pixel;
+                    std::memcpy(dst + face * face_size_bytes, faces[face].data, face_data_size);
+                } else {
+                    std::memset(dst + face * face_size_bytes, 0, face_size_bytes);
+                }
+            }
+            vmaUnmapMemory(allocator_, staging_allocation);
+        }
+
+        // Create command buffer for copy
+        VkCommandBufferAllocateInfo cmd_alloc_info{};
+        cmd_alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        cmd_alloc_info.commandPool = command_pool_;
+        cmd_alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        cmd_alloc_info.commandBufferCount = 1;
+
+        VkCommandBuffer cmd_buffer;
+        vkAllocateCommandBuffers(logical_device_, &cmd_alloc_info, &cmd_buffer);
+
+        VkCommandBufferBeginInfo begin_info{};
+        begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+
+        vkBeginCommandBuffer(cmd_buffer, &begin_info);
+
+        // Transition image to TRANSFER_DST_OPTIMAL for all layers and mips
+        VkImageMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = image_;
+        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        barrier.subresourceRange.baseMipLevel = 0;
+        barrier.subresourceRange.levelCount = mip_levels_;
+        barrier.subresourceRange.baseArrayLayer = 0;
+        barrier.subresourceRange.layerCount = 6;
+        barrier.srcAccessMask = 0;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+
+        vkCmdPipelineBarrier(cmd_buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                            VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                            0, nullptr, 0, nullptr, 1, &barrier);
+
+        // Copy each face to the corresponding array layer
+        VkBufferImageCopy regions[6];
+        for (int face = 0; face < 6; ++face) {
+            regions[face] = {};
+            regions[face].bufferOffset = face * face_size_bytes;
+            regions[face].bufferRowLength = 0;
+            regions[face].bufferImageHeight = 0;
+            regions[face].imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            regions[face].imageSubresource.mipLevel = 0;
+            regions[face].imageSubresource.baseArrayLayer = static_cast<uint32_t>(face);
+            regions[face].imageSubresource.layerCount = 1;
+            regions[face].imageOffset = {0, 0, 0};
+            regions[face].imageExtent = {width_, height_, 1};
+        }
+
+        vkCmdCopyBufferToImage(cmd_buffer, staging_buffer, image_,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 6, regions);
+
+        // Transition to SHADER_READ_ONLY_OPTIMAL
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+        vkCmdPipelineBarrier(cmd_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+                            0, nullptr, 0, nullptr, 1, &barrier);
+
+        vkEndCommandBuffer(cmd_buffer);
+
+        // Submit
+        VkSubmitInfo submit_info{};
+        submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submit_info.commandBufferCount = 1;
+        submit_info.pCommandBuffers = &cmd_buffer;
+
+        vkQueueSubmit(graphics_queue_, 1, &submit_info, VK_NULL_HANDLE);
+        vkQueueWaitIdle(graphics_queue_);
+
+        vkFreeCommandBuffers(logical_device_, command_pool_, 1, &cmd_buffer);
+
+        // Destroy staging buffer
+        vmaDestroyBuffer(allocator_, staging_buffer, staging_allocation);
+    }
+
+    void VulkanRHITexture::GenerateMipmaps() {
+        if (mip_levels_ <= 1 || image_ == VK_NULL_HANDLE) return;
+
+        VkCommandBufferAllocateInfo cmd_alloc_info{};
+        cmd_alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        cmd_alloc_info.commandPool = command_pool_;
+        cmd_alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        cmd_alloc_info.commandBufferCount = 1;
+
+        VkCommandBuffer cmd_buffer;
+        vkAllocateCommandBuffers(logical_device_, &cmd_alloc_info, &cmd_buffer);
+
+        VkCommandBufferBeginInfo begin_info{};
+        begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+
+        vkBeginCommandBuffer(cmd_buffer, &begin_info);
+
+        VkImageMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = image_;
+        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        barrier.subresourceRange.levelCount = 1;
+        barrier.subresourceRange.baseArrayLayer = 0;
+        barrier.subresourceRange.layerCount = 6;
+
+        int32_t mip_width = static_cast<int32_t>(width_);
+        int32_t mip_height = static_cast<int32_t>(height_);
+
+        for (uint32_t i = 1; i < mip_levels_; ++i) {
+            // Transition level i-1 to TRANSFER_SRC_OPTIMAL
+            barrier.subresourceRange.baseMipLevel = i - 1;
+            barrier.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+
+            vkCmdPipelineBarrier(cmd_buffer,
+                                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                                0, nullptr, 0, nullptr, 1, &barrier);
+
+            // Blit from level i-1 to level i
+            VkImageBlit blit{};
+            blit.srcOffsets[0] = {0, 0, 0};
+            blit.srcOffsets[1] = {mip_width, mip_height, 1};
+            blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            blit.srcSubresource.mipLevel = i - 1;
+            blit.srcSubresource.baseArrayLayer = 0;
+            blit.srcSubresource.layerCount = 6;
+            blit.dstOffsets[0] = {0, 0, 0};
+            blit.dstOffsets[1] = {mip_width > 1 ? mip_width / 2 : 1, mip_height > 1 ? mip_height / 2 : 1, 1};
+            blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            blit.dstSubresource.mipLevel = i;
+            blit.dstSubresource.baseArrayLayer = 0;
+            blit.dstSubresource.layerCount = 6;
+
+            vkCmdBlitImage(cmd_buffer, image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                          image_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                          1, &blit, VK_FILTER_LINEAR);
+
+            // Transition level i-1 back to SHADER_READ_ONLY_OPTIMAL
+            barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+            vkCmdPipelineBarrier(cmd_buffer,
+                                VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+                                0, nullptr, 0, nullptr, 1, &barrier);
+
+            if (mip_width > 1) mip_width /= 2;
+            if (mip_height > 1) mip_height /= 2;
+        }
+
+        // Transition last mip level from TRANSFER_DST_OPTIMAL to SHADER_READ_ONLY_OPTIMAL
+        barrier.subresourceRange.baseMipLevel = mip_levels_ - 1;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+        vkCmdPipelineBarrier(cmd_buffer,
+                            VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+                            0, nullptr, 0, nullptr, 1, &barrier);
+
+        vkEndCommandBuffer(cmd_buffer);
+
+        VkSubmitInfo submit_info{};
+        submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submit_info.commandBufferCount = 1;
+        submit_info.pCommandBuffers = &cmd_buffer;
+
+        vkQueueSubmit(graphics_queue_, 1, &submit_info, VK_NULL_HANDLE);
+        vkQueueWaitIdle(graphics_queue_);
+
+        vkFreeCommandBuffers(logical_device_, command_pool_, 1, &cmd_buffer);
+
+        SPDLOG_DEBUG("Generated {} mip levels for cube map ({}x{})", mip_levels_, width_, height_);
+    }
+
+    VulkanRHISampler::VulkanRHISampler(IRHIDevice* device, const RHISamplerDesc& desc) {
+        logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
+
+        VkSamplerCreateInfo sampler_info{};
+        sampler_info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        sampler_info.magFilter = ToVkFilter(desc.mag_filter);
+        sampler_info.minFilter = ToVkFilter(desc.min_filter);
+        sampler_info.addressModeU = ToVkAddressMode(desc.address_mode_u);
+        sampler_info.addressModeV = ToVkAddressMode(desc.address_mode_v);
+        sampler_info.addressModeW = ToVkAddressMode(desc.address_mode_w);
+        sampler_info.anisotropyEnable = desc.max_anisotropy > 1.0f ? VK_TRUE : VK_FALSE;
+        sampler_info.maxAnisotropy = desc.max_anisotropy;
+        sampler_info.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK;
+        sampler_info.unnormalizedCoordinates = VK_FALSE;
+        sampler_info.compareEnable = VK_FALSE;
+        sampler_info.compareOp = VK_COMPARE_OP_ALWAYS;
+        sampler_info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        sampler_info.minLod = 0.0f;
+        sampler_info.maxLod = desc.max_lod;
+        sampler_info.mipLodBias = 0.0f;
+
+        if (vkCreateSampler(logical_device_, &sampler_info, nullptr, &sampler_) != VK_SUCCESS) {
+            SPDLOG_ERROR("Failed to create sampler");
+            sampler_ = VK_NULL_HANDLE;
+        }
+    }
+
+    VulkanRHISampler::~VulkanRHISampler() {
+        if (sampler_ != VK_NULL_HANDLE && logical_device_ != VK_NULL_HANDLE) {
+            vkDestroySampler(logical_device_, sampler_, nullptr);
+            sampler_ = VK_NULL_HANDLE;
+        }
+    }
+
+    VkImageView VulkanRHITexture::CreateFaceImageView(uint32_t face_index, uint32_t mip_level) const {
+        if (!is_cube_map_ || image_ == VK_NULL_HANDLE || face_index >= 6) {
+            return VK_NULL_HANDLE;
+        }
+
+        VkFormat vk_format = ToVkFormat(format_);
+
+        VkImageViewCreateInfo view_info{};
+        view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        view_info.image = image_;
+        view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        view_info.format = vk_format;
+        view_info.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        view_info.subresourceRange.baseMipLevel = mip_level;
+        view_info.subresourceRange.levelCount = 1;
+        view_info.subresourceRange.baseArrayLayer = face_index;
+        view_info.subresourceRange.layerCount = 1;
+
+        VkImageView face_view;
+        if (vkCreateImageView(logical_device_, &view_info, nullptr, &face_view) != VK_SUCCESS) {
+            SPDLOG_ERROR("Failed to create face image view for face={} mip={}", face_index, mip_level);
+            return VK_NULL_HANDLE;
+        }
+
+        return face_view;
+    }
+
+    // ========== Factory functions ==========
+
+    std::unique_ptr<IRHITexture> CreateRHICubeMap(
+        IRHIDevice* device,
+        uint32_t face_size,
+        RHITextureFormat format,
+        RHITextureUsage usage,
+        uint32_t mip_levels,
+        const CubeMapFaceData* faces) {
+        return std::make_unique<VulkanRHITexture>(device, face_size, format, usage, mip_levels, faces);
+    }
+}

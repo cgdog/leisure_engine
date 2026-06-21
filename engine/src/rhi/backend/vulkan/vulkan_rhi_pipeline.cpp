@@ -55,8 +55,10 @@ namespace leisure {
         for (size_t i = 0; i < desc.vertex_attributes.size(); ++i) {
             attr_descs[i].location = desc.vertex_attributes[i].location;
             attr_descs[i].binding = desc.vertex_attributes[i].binding;
-            // Map cross-platform RHI formats to Vulkan VkFormat
             switch (desc.vertex_attributes[i].format) {
+                case static_cast<uint32_t>(Format::R32G32B32A32_SFLOAT):
+                    attr_descs[i].format = VK_FORMAT_R32G32B32A32_SFLOAT;
+                    break;
                 case static_cast<uint32_t>(Format::R32G32B32_SFLOAT):
                     attr_descs[i].format = VK_FORMAT_R32G32B32_SFLOAT;
                     break;
@@ -138,16 +140,57 @@ namespace leisure {
         dynamic_state.dynamicStateCount = static_cast<uint32_t>(dynamic_states.size());
         dynamic_state.pDynamicStates = dynamic_states.data();
         
+        // Descriptor set layout
+        std::vector<VkDescriptorSetLayoutBinding> layout_bindings;
+        for (const auto& binding : desc.descriptor_bindings) {
+            VkDescriptorSetLayoutBinding vk_binding{};
+            vk_binding.binding = binding.binding;
+            switch (binding.descriptor_type) {
+                case RHIDescriptorType::CombinedImageSampler:
+                    vk_binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                    break;
+                case RHIDescriptorType::UniformBuffer:
+                    vk_binding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+                    break;
+                case RHIDescriptorType::StorageBuffer:
+                    vk_binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                    break;
+                default:
+                    vk_binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                    break;
+            }
+            vk_binding.descriptorCount = binding.descriptor_count;
+            vk_binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+            layout_bindings.push_back(vk_binding);
+        }
+
+        VkDescriptorSetLayoutCreateInfo set_layout_info{};
+        set_layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        set_layout_info.bindingCount = static_cast<uint32_t>(layout_bindings.size());
+        set_layout_info.pBindings = layout_bindings.data();
+
+        std::vector<VkDescriptorSetLayout> set_layouts;
+        if (!layout_bindings.empty()) {
+            if (vkCreateDescriptorSetLayout(logical_device_, &set_layout_info, nullptr, &descriptor_set_layout_) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to create descriptor set layout");
+                descriptor_set_layout_ = VK_NULL_HANDLE;
+            } else {
+                set_layouts.push_back(descriptor_set_layout_);
+            }
+        }
+        
         // Push constants
         VkPushConstantRange push_constant_range{};
         if (desc.push_constant_size > 0) {
-            push_constant_range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+            push_constant_range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
             push_constant_range.offset = 0;
             push_constant_range.size = desc.push_constant_size;
         }
         
         VkPipelineLayoutCreateInfo pipeline_layout_info{};
         pipeline_layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        pipeline_layout_info.setLayoutCount = static_cast<uint32_t>(set_layouts.size());
+        pipeline_layout_info.pSetLayouts = set_layouts.empty() ? nullptr : set_layouts.data();
         if (desc.push_constant_size > 0) {
             pipeline_layout_info.pushConstantRangeCount = 1;
             pipeline_layout_info.pPushConstantRanges = &push_constant_range;
@@ -162,7 +205,6 @@ namespace leisure {
         VkPipelineRenderingCreateInfo rendering_info{};
         rendering_info.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
         
-        // Convert RHI format to Vulkan format
         VkFormat color_format = VK_FORMAT_UNDEFINED;
         if (desc.color_attachment_format == Format::B8G8R8A8_SRGB) {
             color_format = VK_FORMAT_B8G8R8A8_SRGB;
@@ -176,6 +218,21 @@ namespace leisure {
         rendering_info.colorAttachmentCount = 1;
         rendering_info.pColorAttachmentFormats = &color_format;
 
+        // Depth-stencil format for dynamic rendering
+        VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
+        rendering_info.depthAttachmentFormat = depth_format;
+
+        // Depth-stencil state
+        VkPipelineDepthStencilStateCreateInfo depth_stencil{};
+        depth_stencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+        depth_stencil.depthTestEnable = VK_TRUE;
+        depth_stencil.depthWriteEnable = VK_TRUE;
+        depth_stencil.depthCompareOp = VK_COMPARE_OP_LESS;
+        depth_stencil.depthBoundsTestEnable = VK_FALSE;
+        depth_stencil.stencilTestEnable = VK_FALSE;
+        depth_stencil.minDepthBounds = 0.0f;
+        depth_stencil.maxDepthBounds = 1.0f;
+
         // Create pipeline
         VkGraphicsPipelineCreateInfo pipeline_info{};
         pipeline_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -187,6 +244,7 @@ namespace leisure {
         pipeline_info.pViewportState = &viewport_state;
         pipeline_info.pRasterizationState = &rasterizer;
         pipeline_info.pMultisampleState = &multisampling;
+        pipeline_info.pDepthStencilState = &depth_stencil;
         pipeline_info.pColorBlendState = &color_blending;
         pipeline_info.pDynamicState = &dynamic_state;
         pipeline_info.layout = pipeline_layout_;
@@ -200,6 +258,10 @@ namespace leisure {
     }
 
     VulkanRHIPipeline::~VulkanRHIPipeline() {
+        if (descriptor_set_layout_ != VK_NULL_HANDLE && logical_device_ != VK_NULL_HANDLE) {
+            vkDestroyDescriptorSetLayout(logical_device_, descriptor_set_layout_, nullptr);
+            descriptor_set_layout_ = VK_NULL_HANDLE;
+        }
         if (pipeline_ != VK_NULL_HANDLE && logical_device_ != VK_NULL_HANDLE) {
             vkDestroyPipeline(logical_device_, pipeline_, nullptr);
             pipeline_ = VK_NULL_HANDLE;

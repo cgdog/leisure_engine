@@ -169,6 +169,15 @@ namespace leisure {
                                 uint32_t first_instance = 0) = 0;
 
         /**
+         * @brief Binds descriptor sets to the pipeline.
+         *
+         * @param pipeline_layout Native pipeline layout handle.
+         * @param descriptor_set Native descriptor set handle.
+         * @return true if binding succeeds.
+         */
+        virtual bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set) = 0;
+
+        /**
          * @brief Submits the command buffer to the GPU queue.
          * 
          * @param wait_semaphore Semaphore to wait on before execution (can be nullptr).
@@ -177,6 +186,14 @@ namespace leisure {
          * @return true if submission succeeds.
          */
         virtual bool Submit(IRHISemaphore* wait_semaphore, IRHISemaphore* semaphore_to_signal, IRHIFence* fence_to_signal) = 0;
+
+        /**
+         * @brief Sets the depth attachment for dynamic rendering.
+         *
+         * @param depth_image Native depth image handle (VkImage for Vulkan).
+         * @param depth_image_view Native depth image view handle (VkImageView for Vulkan).
+         */
+        virtual void SetDepthAttachment(void* depth_image, void* depth_image_view) = 0;
 
         /**
          * @brief Resets the command buffer to initial state.

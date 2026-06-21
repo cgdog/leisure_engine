@@ -1,2 +1,3 @@
 add_subdirectory(primitives)
 add_subdirectory(resource_test)
+add_subdirectory(gltf_demo)

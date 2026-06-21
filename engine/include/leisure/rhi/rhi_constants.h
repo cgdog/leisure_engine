@@ -72,6 +72,7 @@ namespace leisure {
      * native formats to these constants or provide conversion functions.
      */
     namespace Format {
+        constexpr uint32_t R32G32B32A32_SFLOAT = 106; // VK_FORMAT_R32G32B32A32_SFLOAT
         constexpr uint32_t R32G32B32_SFLOAT = 100;   // VK_FORMAT_R32G32B32_SFLOAT
         constexpr uint32_t R32G32_SFLOAT = 97;        // VK_FORMAT_R32G32_SFLOAT
         constexpr uint32_t R32_SFLOAT = 96;           // VK_FORMAT_R32_SFLOAT

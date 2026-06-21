@@ -97,6 +97,16 @@ namespace leisure {
          */
         uint32_t GetHeight() const override;
 
+        /**
+         * @brief Gets the native depth image handle.
+         */
+        void* GetDepthImage() const override;
+
+        /**
+         * @brief Gets the native depth image view handle.
+         */
+        void* GetDepthImageView() const override;
+
     private:
         class Impl;
         std::unique_ptr<Impl> impl_;

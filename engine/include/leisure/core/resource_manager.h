@@ -3,10 +3,11 @@
 #include <string>
 #include <unordered_map>
 #include <memory>
-#include <functional>
 #include <vector>
-#include <vulkan/vulkan.h>
+#include <glm/glm.hpp>
 #include "leisure/rhi/rhi_device.h"
+#include "leisure/rhi/rhi_texture.h"
+#include "leisure/render/renderer.h"
 
 namespace leisure {
 
@@ -16,118 +17,287 @@ namespace leisure {
 class Resource {
 public:
     virtual ~Resource() = default;
-    
+
     const std::string& GetPath() const { return path_; }
     bool IsLoaded() const { return loaded_; }
-    
+
 protected:
     std::string path_;
     bool loaded_ = false;
 };
 
 /**
- * @brief Texture resource wrapper.
+ * @brief Texture resource with both CPU and GPU data.
  */
 class Texture : public Resource {
 public:
     struct Info {
         uint32_t width = 0;
         uint32_t height = 0;
-        uint32_t mip_levels = 1;
-        VkFormat format = VK_FORMAT_UNDEFINED;
+        uint32_t channels = 4;
     };
-    
+
     const Info& GetInfo() const { return info_; }
-    
+
+    /**
+     * @brief Gets the RHI texture handle for GPU operations.
+     */
+    IRHITexture* GetRHITexture() const { return rhi_texture_.get(); }
+
+    /**
+     * @brief Gets the RHI sampler handle.
+     */
+    IRHISampler* GetRHISampler() const { return rhi_sampler_.get(); }
+
     // Allow ResourceManager to access private members
     friend class ResourceManager;
-    
+
 private:
     Info info_;
-    // TODO: Add native Vulkan handles when we implement texture loading
+    std::unique_ptr<IRHITexture> rhi_texture_;
+    std::unique_ptr<IRHISampler> rhi_sampler_;
+    std::vector<uint8_t> pixel_data_;
 };
 
 /**
- * @brief Mesh/Vertex buffer resource.
+ * @brief Material resource for PBR rendering.
+ */
+class Material : public Resource {
+public:
+    struct PBRInfo {
+        glm::vec4 base_color = glm::vec4(1.0f);
+        float metallic = 1.0f;
+        float roughness = 1.0f;
+        float ao = 1.0f;
+        float emissive_strength = 0.0f;
+        glm::vec3 emissive_factor = glm::vec3(0.0f);
+
+        // Texture paths (empty = no texture)
+        std::string albedo_texture;
+        std::string normal_texture;
+        std::string metallic_roughness_texture;
+        std::string occlusion_texture;
+        std::string emissive_texture;
+    };
+
+    const PBRInfo& GetPBRInfo() const { return pbr_info_; }
+
+    const std::string& GetName() const { return name_; }
+
+    friend class ResourceManager;
+
+private:
+    std::string name_;
+    PBRInfo pbr_info_;
+};
+
+/**
+ * @brief Sub-mesh with material reference (for glTF models).
+ */
+struct SubMesh {
+    uint32_t index_offset = 0;
+    uint32_t index_count = 0;
+    uint32_t vertex_offset = 0;
+    int32_t material_index = -1;  // -1 = no material
+    std::string name;
+};
+
+/**
+ * @brief Mesh/Vertex buffer resource (CPU-side data).
+ *
+ * Supports both simple meshes and glTF models with sub-meshes.
  */
 class Mesh : public Resource {
 public:
+    /**
+     * @brief Extended vertex structure with tangent for PBR/normal mapping.
+     */
     struct Vertex {
-        float position[3];  // x, y, z
-        float normal[3];    // nx, ny, nz
-        float uv[2];        // u, v
+        float position[3];
+        float normal[3];
+        float uv[2];
+        float tangent[4];  // xyz = tangent, w = handedness
     };
-    
-    const std::vector<Vertex>& GetVertices() const { return vertices_; }
-    const std::vector<uint32_t>& GetIndices() const { return indices_; }
+
+    /**
+     * @brief Converts to MeshData for renderer usage.
+     */
+    MeshData ToMeshData(uint32_t submesh_index = 0) const {
+        MeshData data;
+        if (sub_meshes_.empty()) {
+            // Simple mesh
+            data.vertices.reserve(vertices_.size());
+            for (const auto& v : vertices_) {
+                leisure::Vertex rhi_vertex;
+                rhi_vertex.position = glm::vec3(v.position[0], v.position[1], v.position[2]);
+                rhi_vertex.normal = glm::vec3(v.normal[0], v.normal[1], v.normal[2]);
+                rhi_vertex.texcoord = glm::vec2(v.uv[0], v.uv[1]);
+                rhi_vertex.color = glm::vec3(1.0f, 1.0f, 1.0f);
+                rhi_vertex.tangent = glm::vec4(v.tangent[0], v.tangent[1], v.tangent[2], v.tangent[3]);
+                data.vertices.push_back(rhi_vertex);
+            }
+            data.indices = indices_;
+        } else {
+            // Sub-mesh
+            const auto& sm = sub_meshes_[submesh_index];
+            data.vertices.reserve(vertices_.size());
+            for (const auto& v : vertices_) {
+                leisure::Vertex rhi_vertex;
+                rhi_vertex.position = glm::vec3(v.position[0], v.position[1], v.position[2]);
+                rhi_vertex.normal = glm::vec3(v.normal[0], v.normal[1], v.normal[2]);
+                rhi_vertex.texcoord = glm::vec2(v.uv[0], v.uv[1]);
+                rhi_vertex.color = glm::vec3(1.0f, 1.0f, 1.0f);
+                rhi_vertex.tangent = glm::vec4(v.tangent[0], v.tangent[1], v.tangent[2], v.tangent[3]);
+                data.vertices.push_back(rhi_vertex);
+            }
+            // Copy indices for this sub-mesh
+            data.indices.assign(
+                indices_.begin() + sm.index_offset,
+                indices_.begin() + sm.index_offset + sm.index_count);
+        }
+        return data;
+    }
+
     uint32_t GetVertexCount() const { return static_cast<uint32_t>(vertices_.size()); }
     uint32_t GetIndexCount() const { return static_cast<uint32_t>(indices_.size()); }
-    
+    uint32_t GetSubMeshCount() const { return static_cast<uint32_t>(sub_meshes_.size()); }
+    const std::vector<SubMesh>& GetSubMeshes() const { return sub_meshes_; }
+
     // Allow ResourceManager to access private members
     friend class ResourceManager;
-    
+
 private:
     std::vector<Vertex> vertices_;
     std::vector<uint32_t> indices_;
-    // TODO: Add GPU buffer handles when we implement mesh upload
+    std::vector<SubMesh> sub_meshes_;
+};
+
+/**
+ * @brief glTF model resource containing meshes, materials, and textures.
+ */
+class GLTFModel : public Resource {
+public:
+    /**
+     * @brief Gets the meshes loaded from the glTF file.
+     */
+    const std::vector<std::shared_ptr<Mesh>>& GetMeshes() const { return meshes_; }
+
+    /**
+     * @brief Gets the materials loaded from the glTF file.
+     */
+    const std::vector<std::shared_ptr<Material>>& GetMaterials() const { return materials_; }
+
+    /**
+     * @brief Gets the textures loaded from the glTF file.
+     */
+    const std::vector<std::shared_ptr<Texture>>& GetTextures() const { return textures_; }
+
+    friend class ResourceManager;
+
+private:
+    std::vector<std::shared_ptr<Mesh>> meshes_;
+    std::vector<std::shared_ptr<Material>> materials_;
+    std::vector<std::shared_ptr<Texture>> textures_;
 };
 
 /**
  * @brief Resource manager for loading and caching resources.
+ *
+ * Handles loading textures from image files, meshes from model files,
+ * creating procedural meshes (Cube, Sphere, Quad, Cylinder), and
+ * loading glTF models.
  */
 class ResourceManager {
 public:
     ResourceManager(IRHIDevice* device);
     ~ResourceManager();
-    
+
     // Non-copyable
     ResourceManager(const ResourceManager&) = delete;
     ResourceManager& operator=(const ResourceManager&) = delete;
-    
+
     /**
-     * @brief Load or get cached texture.
-     * @param path Path to texture file.
+     * @brief Load or get cached texture from an image file.
+     * @param path Path to texture file (PNG, JPEG, etc.).
      * @return Shared pointer to texture resource.
      */
     std::shared_ptr<Texture> LoadTexture(const std::string& path);
-    
+
     /**
-     * @brief Load or get cached mesh from file (e.g., glTF).
+     * @brief Load or get cached mesh from file (e.g., OBJ, glTF).
      * @param path Path to mesh file.
      * @return Shared pointer to mesh resource.
      */
     std::shared_ptr<Mesh> LoadMesh(const std::string& path);
-    
+
     /**
-     * @brief Create a procedural mesh (e.g., cube, sphere).
-     * @param name Name for the mesh.
+     * @brief Load a glTF model from file.
+     * @param path Path to glTF file (.gltf or .glb).
+     * @return Shared pointer to GLTFModel resource.
+     */
+    std::shared_ptr<GLTFModel> LoadGLTF(const std::string& path);
+
+    /**
+     * @brief Create a procedural mesh (cube, sphere, icosphere, quad, cylinder, cone).
+     * @param name Name of the procedural mesh type.
      * @return Shared pointer to mesh resource.
      */
     std::shared_ptr<Mesh> CreateProceduralMesh(const std::string& name);
-    
+
+    /**
+     * @brief Load an HDR environment map and generate IBL cube maps.
+     *
+     * Returns 3 textures: irradiance map, prefiltered environment map, BRDF LUT.
+     *
+     * @param path Path to the HDR file.
+     * @param cube_face_size Size of each cube face (e.g. 256).
+     * @param out_irradiance Output irradiance cube map texture.
+     * @param out_prefiltered Output prefiltered environment cube map texture.
+     * @param out_brdf_lut Output BRDF LUT texture.
+     * @return true if successful.
+     */
+    bool LoadEnvironmentMap(const std::string& path, uint32_t cube_face_size,
+                           std::shared_ptr<Texture>& out_irradiance,
+                           std::shared_ptr<Texture>& out_prefiltered,
+                           std::shared_ptr<Texture>& out_brdf_lut);
+
     /**
      * @brief Clear all cached resources.
      */
     void ClearCache();
-    
+
     /**
      * @brief Get statistics about cached resources.
      */
     size_t GetTextureCount() const { return textures_.size(); }
     size_t GetMeshCount() const { return meshes_.size(); }
-    
+    size_t GetGLTFCount() const { return gltf_models_.size(); }
+
+    /**
+     * @brief Gets the RHI device.
+     */
+    IRHIDevice* GetDevice() const { return device_; }
+
 private:
     IRHIDevice* device_;
-    
+
     // Resource caches
     std::unordered_map<std::string, std::shared_ptr<Texture>> textures_;
     std::unordered_map<std::string, std::shared_ptr<Mesh>> meshes_;
-    
+    std::unordered_map<std::string, std::shared_ptr<GLTFModel>> gltf_models_;
+
+    // Default sampler
+    std::unique_ptr<IRHISampler> default_sampler_;
+
     // Helper methods
     std::shared_ptr<Texture> LoadTextureFromFile(const std::string& path);
     std::shared_ptr<Mesh> LoadMeshFromFile(const std::string& path);
     std::shared_ptr<Mesh> CreateCube();
     std::shared_ptr<Mesh> CreateSphere();
+    std::shared_ptr<Mesh> CreateIcosphere();
+    std::shared_ptr<Mesh> CreateQuad();
+    std::shared_ptr<Mesh> CreateCylinder();
+    std::shared_ptr<Mesh> CreateCone();
 };
 
 } // namespace leisure

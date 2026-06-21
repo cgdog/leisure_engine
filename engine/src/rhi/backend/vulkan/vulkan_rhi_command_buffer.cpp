@@ -70,6 +70,14 @@ namespace leisure {
         }
 
         /**
+         * @brief Sets the depth attachment image and image view.
+         */
+        void SetDepthAttachment(void* depth_image, void* depth_image_view) {
+            depth_image_ = static_cast<VkImage>(depth_image);
+            depth_image_view_ = static_cast<VkImageView>(depth_image_view);
+        }
+
+        /**
          * @brief Resets the command buffer.
          */
         void Reset() {
@@ -115,10 +123,7 @@ namespace leisure {
             VkImageView vk_image_view = static_cast<VkImageView>(image_view);
             VkImage vk_image = static_cast<VkImage>(image);
 
-            // SPDLOG_DEBUG("BeginRendering: vk_image={}, vk_image_view={}", (void*)vk_image, (void*)vk_image_view);
-
             // Transition image layout from UNDEFINED to COLOR_ATTACHMENT_OPTIMAL
-            // Using old API instead of vkCmdPipelineBarrier2 to avoid validation issues on macOS/MoltenVK
             VkImageMemoryBarrier barrier{};
             barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
             barrier.srcAccessMask = 0;
@@ -128,15 +133,12 @@ namespace leisure {
             barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             barrier.image = vk_image;
-            
-            // SPDLOG_DEBUG("After setting barrier.image: {}", (void*)barrier.image);
-            
             barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
             barrier.subresourceRange.baseMipLevel = 0;
             barrier.subresourceRange.levelCount = 1;
             barrier.subresourceRange.baseArrayLayer = 0;
             barrier.subresourceRange.layerCount = 1;
-            
+
             vkCmdPipelineBarrier(
                 command_buffer_,
                 VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
@@ -147,19 +149,59 @@ namespace leisure {
                 1, &barrier
             );
 
+            // Transition depth image layout if present
+            if (depth_image_ != VK_NULL_HANDLE) {
+                VkImageMemoryBarrier depth_barrier{};
+                depth_barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                depth_barrier.srcAccessMask = 0;
+                depth_barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+                depth_barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                depth_barrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                depth_barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                depth_barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                depth_barrier.image = depth_image_;
+                depth_barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+                depth_barrier.subresourceRange.baseMipLevel = 0;
+                depth_barrier.subresourceRange.levelCount = 1;
+                depth_barrier.subresourceRange.baseArrayLayer = 0;
+                depth_barrier.subresourceRange.layerCount = 1;
+
+                vkCmdPipelineBarrier(
+                    command_buffer_,
+                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                    VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                    0,
+                    0, nullptr,
+                    0, nullptr,
+                    1, &depth_barrier
+                );
+            }
+
             VkRenderingAttachmentInfo color_attachment{};
             color_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
             color_attachment.imageView = vk_image_view;
             color_attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            
+
             if (clear_color) {
                 color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
                 color_attachment.clearValue.color = {{clear_color[0], clear_color[1], clear_color[2], clear_color[3]}};
             } else {
                 color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
             }
-            
+
             color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+
+            VkRenderingAttachmentInfo depth_attachment{};
+            VkRenderingAttachmentInfo* p_depth_attachment = nullptr;
+            if (depth_image_view_ != VK_NULL_HANDLE) {
+                depth_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+                depth_attachment.imageView = depth_image_view_;
+                depth_attachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                depth_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                depth_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                depth_attachment.clearValue.depthStencil = {1.0f, 0};
+                p_depth_attachment = &depth_attachment;
+            }
 
             VkRenderingInfo rendering_info{};
             rendering_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
@@ -170,6 +212,7 @@ namespace leisure {
             rendering_info.viewMask = 0;
             rendering_info.colorAttachmentCount = 1;
             rendering_info.pColorAttachments = &color_attachment;
+            rendering_info.pDepthAttachment = p_depth_attachment;
 
             vkCmdBeginRendering(command_buffer_, &rendering_info);
             return true;
@@ -405,6 +448,20 @@ namespace leisure {
         }
 
         /**
+         * @brief Binds descriptor sets to the pipeline.
+         */
+        bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set) {
+            VkPipelineLayout vk_layout = static_cast<VkPipelineLayout>(pipeline_layout);
+            VkDescriptorSet vk_set = static_cast<VkDescriptorSet>(descriptor_set);
+
+            if (vk_set != VK_NULL_HANDLE) {
+                vkCmdBindDescriptorSets(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                       vk_layout, 0, 1, &vk_set, 0, nullptr);
+            }
+            return true;
+        }
+
+        /**
          * @brief Submits the command buffer to the GPU queue using Synchronization2.
          * 
          * @param wait_semaphore Semaphore to wait on before execution.
@@ -461,6 +518,8 @@ namespace leisure {
         VkDevice logical_device_ = VK_NULL_HANDLE;
         VkCommandPool command_pool_ = VK_NULL_HANDLE;
         VkCommandBuffer command_buffer_ = VK_NULL_HANDLE;
+        VkImage depth_image_ = VK_NULL_HANDLE;
+        VkImageView depth_image_view_ = VK_NULL_HANDLE;
     };
 
     VulkanRHICommandBuffer::VulkanRHICommandBuffer(VulkanRHIDevice* device, void* command_pool)
@@ -530,6 +589,14 @@ namespace leisure {
 
     void VulkanRHICommandBuffer::Reset() {
         impl_->Reset();
+    }
+
+    void VulkanRHICommandBuffer::SetDepthAttachment(void* depth_image, void* depth_image_view) {
+        impl_->SetDepthAttachment(depth_image, depth_image_view);
+    }
+
+    bool VulkanRHICommandBuffer::BindDescriptorSet(void* pipeline_layout, void* descriptor_set) {
+        return impl_->BindDescriptorSet(pipeline_layout, descriptor_set);
     }
 
     bool VulkanRHICommandBuffer::Submit(IRHISemaphore* wait_semaphore, IRHISemaphore* semaphore_to_signal, IRHIFence* fence_to_signal) {

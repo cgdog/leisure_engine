@@ -4,6 +4,8 @@
 #include "leisure/rhi/rhi_buffer.h"
 #include "leisure/rhi/rhi_shader.h"
 #include "leisure/rhi/rhi_pipeline.h"
+#include "leisure/rhi/rhi_texture.h"
+#include "leisure/rhi/rhi_descriptor.h"
 #include "leisure/rhi/rhi_vertex_layout.h"
 #include "leisure/rhi/rhi_constants.h"
 #include <unordered_map>
@@ -13,56 +15,20 @@
 
 namespace leisure {
     class IRHICommandBuffer;
-    
+
     /**
      * @brief Generic renderer implementation using RHI interfaces.
-     * 
-     * This renderer is platform-independent and works with any RHI backend
-     * (Vulkan, Metal, D3D12) through abstract RHI interfaces.
      */
     class Renderer : public IRenderer {
     public:
-        /**
-         * @brief Constructs a Renderer object.
-         */
         Renderer();
-
-        /**
-         * @brief Destroys the Renderer object.
-         */
         ~Renderer() override;
 
-        /**
-         * @brief Initializes the renderer with device and swapchain.
-         * 
-         * @param device RHI device for resource creation.
-         * @param swapchain Swapchain for presentation targets.
-         * @return true if initialization succeeds.
-         */
         bool Initialize(IRHIDevice* device, IRHISwapchain* swapchain) override;
-
-        /**
-         * @brief Renders a frame to the specified image.
-         * 
-         * @param command_buffer Command buffer to record rendering commands.
-         * @param image_index Swapchain image index to render to.
-         * @return true if rendering succeeds.
-         */
-        bool RenderFrame(IRHICommandBuffer* command_buffer, uint32_t image_index) override;
-
-        /**
-         * @brief Flushes pending draw calls submitted after RenderFrame.
-         */
+        bool RenderFrame(IRHICommandBuffer* command_buffer, uint32_t image_index, uint32_t frame_index) override;
         void FlushDrawCalls(IRHICommandBuffer* command_buffer, uint32_t image_index) override;
-
-        /**
-         * @brief Waits for all GPU operations to complete.
-         */
+        void ResetDescriptorPool(uint32_t frame_index) override;
         void WaitIdle() override;
-
-        /**
-         * @brief Cleans up all renderer resources.
-         */
         void Cleanup() override;
 
         // ========== Resource Management (IRenderer interface) ==========
@@ -70,10 +36,13 @@ namespace leisure {
         ShaderHandle LoadShader(const std::string& file_path, const std::string& entry_point) override;
         MeshHandle CreateMesh(const MeshData& mesh_data) override;
         PipelineHandle CreateGraphicsPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) override;
+        PipelineHandle CreatePBRPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) override;
         void SubmitDraw(const DrawCall& draw_call) override;
         void DestroyShader(ShaderHandle shader) override;
         void DestroyMesh(MeshHandle mesh) override;
         void DestroyPipeline(PipelineHandle pipeline) override;
+        TextureHandle RegisterTexture(IRHITexture* texture, IRHISampler* sampler) override;
+        void DestroyTexture(TextureHandle texture) override;
 
     private:
         // Internal resource structures
@@ -94,36 +63,56 @@ namespace leisure {
             std::unique_ptr<IRHIPipeline> pipeline;
             ShaderHandle vertex_shader;
             ShaderHandle fragment_shader;
+            bool is_pbr = false;
+        };
+
+        struct TextureResource {
+            IRHITexture* rhi_texture = nullptr;
+            IRHISampler* rhi_sampler = nullptr;
+            // Cache descriptor sets per pipeline layout
+            std::unordered_map<void*, void*> descriptor_sets;
         };
 
     private:
-        /**
-         * @brief Creates default vertex layout for standard Vertex structure.
-         */
         void CreateDefaultVertexLayout(RHIVertexBinding& binding, std::vector<RHIVertexAttribute>& attributes);
-
-        /**
-         * @brief Executes a single draw call.
-         */
         void ExecuteDrawCall(IRHICommandBuffer* command_buffer, const DrawCall& draw_call);
+        void* CreateDescriptorSetForTexture(IRHITexture* texture, IRHISampler* sampler, void* descriptor_set_layout);
+
+        // PBR-specific: bind multiple textures
+        void BindPBRTextures(IRHICommandBuffer* command_buffer, const DrawCall& draw_call,
+                             const PipelineResource& pipeline_resource);
 
     private:
         IRHIDevice* device_ = nullptr;
         IRHISwapchain* swapchain_ = nullptr;
-        
+
         // Resource management
         std::unordered_map<ShaderHandle, ShaderResource> shaders_;
         std::unordered_map<MeshHandle, MeshResource> meshes_;
         std::unordered_map<PipelineHandle, PipelineResource> pipelines_;
-        
+        std::unordered_map<TextureHandle, TextureResource> textures_;
+
+        // RHI-level descriptor pool (backend-independent)
+        std::unique_ptr<IRHIDescriptorPool> descriptor_pool_;
+        std::unique_ptr<IRHIDescriptorSetLayout> descriptor_set_layout_;
+
+        // PBR descriptor set layout (8 combined image sampler bindings)
+        std::unique_ptr<IRHIDescriptorSetLayout> pbr_descriptor_set_layout_;
+
         // Handle generation
         ShaderHandle next_shader_id_ = 1;
         MeshHandle next_mesh_id_ = 1;
         PipelineHandle next_pipeline_id_ = 1;
-        
+        TextureHandle next_texture_id_ = 1;
+
         // Pending draw calls
         std::vector<DrawCall> pending_draws_;
-        
+
+        // Per-frame descriptor set tracking (for deferred freeing)
+        // Indexed by frame-in-flight slot; freed when fence for that slot completes.
+        std::vector<std::vector<void*>> frame_descriptor_sets_;
+        uint32_t current_frame_slot_ = 0;
+
         // Default vertex layout cache
         RHIVertexBinding default_vertex_binding_;
         std::vector<RHIVertexAttribute> default_vertex_attributes_;

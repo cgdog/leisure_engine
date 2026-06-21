@@ -4,6 +4,7 @@
 #include "leisure/core/window.h"
 #include <spdlog/spdlog.h>
 #include <vulkan/vulkan.h>
+#include <vk_mem_alloc.h>
 
 #ifdef LEISURE_PLATFORM_DESKTOP
     #include <GLFW/glfw3.h>
@@ -222,6 +223,16 @@ namespace leisure {
             return image_views_[image_index];
         }
 
+        /**
+         * @brief Gets the native depth image handle.
+         */
+        void* GetDepthImage() const { return depth_image_; }
+
+        /**
+         * @brief Gets the native depth image view handle.
+         */
+        void* GetDepthImageView() const { return depth_image_view_; }
+
     private:
         /**
          * @brief Creates the surface from window.
@@ -307,11 +318,17 @@ namespace leisure {
             // Create image views
             image_views_.resize(image_count);
             for (uint32_t i = 0; i < image_count; ++i) {
-                image_views_[i] = CreateImageView(swapchain_images_[i], surface_format.format);
+                image_views_[i] = CreateImageView(swapchain_images_[i], surface_format.format, VK_IMAGE_ASPECT_COLOR_BIT);
                 if (image_views_[i] == VK_NULL_HANDLE) {
                     SPDLOG_ERROR("Failed to create image view {}", i);
                     return false;
                 }
+            }
+
+            // Create depth buffer
+            if (!CreateDepthBuffer(extent.width, extent.height)) {
+                SPDLOG_ERROR("Failed to create depth buffer");
+                return false;
             }
 
             config_.width = extent.width;
@@ -390,9 +407,10 @@ namespace leisure {
          * 
          * @param image Image to create view for.
          * @param format Image format.
+         * @param aspect_mask Aspect mask for the image view.
          * @return VkImageView Created image view.
          */
-        VkImageView CreateImageView(VkImage image, VkFormat format) {
+        VkImageView CreateImageView(VkImage image, VkFormat format, VkImageAspectFlags aspect_mask = VK_IMAGE_ASPECT_COLOR_BIT) {
             VkImageViewCreateInfo create_info{};
             create_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
             create_info.image = image;
@@ -402,7 +420,7 @@ namespace leisure {
             create_info.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
             create_info.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
             create_info.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
-            create_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            create_info.subresourceRange.aspectMask = aspect_mask;
             create_info.subresourceRange.baseMipLevel = 0;
             create_info.subresourceRange.levelCount = 1;
             create_info.subresourceRange.baseArrayLayer = 0;
@@ -414,6 +432,60 @@ namespace leisure {
             }
 
             return image_view;
+        }
+
+        /**
+         * @brief Creates the depth buffer image and image view.
+         */
+        bool CreateDepthBuffer(uint32_t width, uint32_t height) {
+            // Find a suitable depth format
+            VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
+            VkFormatProperties props;
+            vkGetPhysicalDeviceFormatProperties(physical_device_, depth_format, &props);
+            if (!(props.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
+                // Fallback to D24S8
+                depth_format = VK_FORMAT_D24_UNORM_S8_UINT;
+                vkGetPhysicalDeviceFormatProperties(physical_device_, depth_format, &props);
+                if (!(props.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
+                    SPDLOG_ERROR("No suitable depth format found");
+                    return false;
+                }
+            }
+
+            VkImageCreateInfo image_info{};
+            image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+            image_info.imageType = VK_IMAGE_TYPE_2D;
+            image_info.format = depth_format;
+            image_info.extent.width = width;
+            image_info.extent.height = height;
+            image_info.extent.depth = 1;
+            image_info.mipLevels = 1;
+            image_info.arrayLayers = 1;
+            image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+            image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+            image_info.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+            image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+            VmaAllocationCreateInfo alloc_info{};
+            alloc_info.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+
+            VmaAllocator vma_allocator = static_cast<VmaAllocator>(vulkan_device_->GetVmaAllocator());
+            if (vmaCreateImage(vma_allocator, &image_info, &alloc_info,
+                               &depth_image_, &depth_allocation_, nullptr) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to create depth image");
+                return false;
+            }
+
+            depth_image_view_ = CreateImageView(depth_image_, depth_format, VK_IMAGE_ASPECT_DEPTH_BIT);
+            if (depth_image_view_ == VK_NULL_HANDLE) {
+                SPDLOG_ERROR("Failed to create depth image view");
+                return false;
+            }
+
+            depth_format_ = depth_format;
+            SPDLOG_INFO("Depth buffer created: {}x{}", width, height);
+            return true;
         }
 
         /**
@@ -432,6 +504,17 @@ namespace leisure {
          * @brief Cleans up only swapchain-related resources.
          */
         void CleanupSwapchainOnly() {
+            // Destroy depth resources
+            if (depth_image_view_ != VK_NULL_HANDLE) {
+                vkDestroyImageView(logical_device_, depth_image_view_, nullptr);
+                depth_image_view_ = VK_NULL_HANDLE;
+            }
+            if (depth_image_ != VK_NULL_HANDLE) {
+                vmaDestroyImage(static_cast<VmaAllocator>(vulkan_device_->GetVmaAllocator()), depth_image_, depth_allocation_);
+                depth_image_ = VK_NULL_HANDLE;
+                depth_allocation_ = VK_NULL_HANDLE;
+            }
+
             // Destroy image views
             for (auto& image_view : image_views_) {
                 if (image_view != VK_NULL_HANDLE) {
@@ -468,6 +551,12 @@ namespace leisure {
         std::vector<VkImage> swapchain_images_;
         std::vector<VkImageView> image_views_;
         uint32_t swapchain_image_count_ = 0;
+
+        // Depth buffer
+        VkImage depth_image_ = VK_NULL_HANDLE;
+        VkImageView depth_image_view_ = VK_NULL_HANDLE;
+        VmaAllocation depth_allocation_ = VK_NULL_HANDLE;
+        VkFormat depth_format_ = VK_FORMAT_D32_SFLOAT;
     };
 
     VulkanRHISwapchain::VulkanRHISwapchain()
@@ -510,5 +599,13 @@ namespace leisure {
 
     uint32_t VulkanRHISwapchain::GetHeight() const {
         return impl_->GetHeight();
+    }
+
+    void* VulkanRHISwapchain::GetDepthImage() const {
+        return impl_->GetDepthImage();
+    }
+
+    void* VulkanRHISwapchain::GetDepthImageView() const {
+        return impl_->GetDepthImageView();
     }
 }

@@ -3,6 +3,7 @@
 #include <memory>
 #include <cstdint>
 #include <vector>
+#include "leisure/rhi/rhi_descriptor.h"
 
 namespace leisure {
     class IRHIDevice;
@@ -62,6 +63,9 @@ namespace leisure {
         
         // Render pass attachment format (backend-specific)
         uint32_t color_attachment_format = 0;
+
+        // Descriptor set layout bindings
+        std::vector<RHIDescriptorSetLayoutBinding> descriptor_bindings;
     };
 
     /**
@@ -88,6 +92,13 @@ namespace leisure {
          * @return void* Native pipeline layout handle (VkPipelineLayout for Vulkan).
          */
         virtual void* GetNativePipelineLayout() const = 0;
+
+        /**
+         * @brief Gets the native descriptor set layout handle (backend-specific).
+         *
+         * @return void* Native descriptor set layout handle (VkDescriptorSetLayout for Vulkan).
+         */
+        virtual void* GetNativeDescriptorSetLayout() const = 0;
 
     protected:
         IRHIPipeline() = default;

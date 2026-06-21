@@ -86,8 +86,6 @@ namespace leisure {
             return false;
         }
 
-        SPDLOG_INFO("Swapchain initialized: {}x{}", swapchain_->GetWidth(), swapchain_->GetHeight());
-        
         // Initialize renderer
         renderer_ = rhi_device_->CreateRenderer();
         if (!renderer_->Initialize(rhi_device_.get(), swapchain_.get())) {
@@ -168,6 +166,11 @@ namespace leisure {
             // Wait for the previous frame to finish
             in_flight_fences_[current_frame_]->Wait(UINT64_MAX);
 
+            // Free descriptor sets from the frame slot whose fence just completed.
+            if (renderer_) {
+                renderer_->ResetDescriptorPool(current_frame_);
+            }
+
             // Acquire next image from swapchain (signal semaphore when ready)
             uint32_t image_index = 0;
             if (!swapchain_->AcquireNextImage(image_index, image_available_semaphores_[current_frame_].get(), nullptr)) {
@@ -190,6 +193,14 @@ namespace leisure {
                 continue;
             }
 
+            // Set depth attachment on the command buffer
+            if (swapchain_) {
+                command_buffer->SetDepthAttachment(
+                    swapchain_->GetDepthImage(),
+                    swapchain_->GetDepthImageView()
+                );
+            }
+
             // Call application render callback FIRST
             // Application updates scene logic and submits draw calls
             if (render_callback_) {
@@ -205,7 +216,7 @@ namespace leisure {
             }
 
             // Render the frame (process all pending draw calls)
-            if (!renderer_->RenderFrame(command_buffer.get(), image_index)) {
+            if (!renderer_->RenderFrame(command_buffer.get(), image_index, current_frame_)) {
                 SPDLOG_ERROR("Failed to render frame");
                 continue;
             }

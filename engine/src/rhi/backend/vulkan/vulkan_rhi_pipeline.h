@@ -34,9 +34,15 @@ namespace leisure {
          */
         void* GetNativePipelineLayout() const override { return pipeline_layout_; }
 
+        /**
+         * @brief Gets the native descriptor set layout handle.
+         */
+        void* GetNativeDescriptorSetLayout() const override { return descriptor_set_layout_; }
+
     private:
         VkDevice logical_device_ = VK_NULL_HANDLE;
         VkPipeline pipeline_ = VK_NULL_HANDLE;
         VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;
+        VkDescriptorSetLayout descriptor_set_layout_ = VK_NULL_HANDLE;
     };
 }

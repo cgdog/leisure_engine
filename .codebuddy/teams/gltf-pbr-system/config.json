@@ -1,0 +1,18 @@
+{
+  "name": "gltf-pbr-system",
+  "leadAgentId": "0604f8dd314b4ae8b661c31e7ade2d45",
+  "workspacePath": "/Users/bytedance/Code/cg/leisure_engine",
+  "createdAt": "2026-06-21T11:31:55.173Z",
+  "options": {
+    "workspacePath": "/Users/bytedance/Code/cg/leisure_engine",
+    "isAutoTeam": false
+  },
+  "members": [
+    {
+      "memberId": "team-lead@gltf-pbr-system",
+      "name": "team-lead",
+      "role": "Team Lead - coordinates the team and interacts with the user"
+    }
+  ],
+  "isAutoTeam": false
+}

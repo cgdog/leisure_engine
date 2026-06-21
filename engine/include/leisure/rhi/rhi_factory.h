@@ -6,6 +6,8 @@
 #include "leisure/rhi/rhi_buffer.h"
 #include "leisure/rhi/rhi_shader.h"
 #include "leisure/rhi/rhi_pipeline.h"
+#include "leisure/rhi/rhi_texture.h"
+#include "leisure/rhi/rhi_descriptor.h"
 
 namespace leisure {
     /**
