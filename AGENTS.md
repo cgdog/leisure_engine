@@ -1,0 +1,169 @@
+# AGENTS.md
+
+This file gives AI agents the project context needed to work on `leisure_engine`.
+
+## Project Overview
+
+`leisure_engine` is an in-development C++ game engine. The current focus is rendering, a small scene layer, resource loading, and example programs used to validate engine features.
+
+- Language: C++20.
+- Build system: CMake.
+- IDE: VS Code.
+- Shader language: Slang (`.slang`), currently compiled to SPIR-V for Vulkan.
+- Current graphics backend: Vulkan only.
+- Planned graphics backends: Metal, D3D12, and potentially others.
+
+Do not use C++20 modules.
+
+## Repository Layout
+
+- `engine/`: core engine library.
+- `engine/include/leisure/`: public engine headers and user-facing API.
+- `engine/src/`: engine implementation.
+- `engine/src/rhi/backend/vulkan/`: Vulkan RHI implementation details.
+- `examples/`: development examples used to validate features.
+- `examples/primitives/`: renders procedural primitives such as quad, sphere, cylinder, cube, icosphere, and cone.
+- `examples/gltf_demo/`: loads a glTF model and renders a basic PBR material setup. IBL exists but is known to be visually incorrect.
+- `shaders/`: Slang shader sources and generated `.spv` files.
+- `third_party/`: vendored dependencies.
+- `editor/`: present but not currently enabled from the root CMake file.
+
+## Build And Run
+
+Typical build:
+
+```sh
+cmake -S . -B build
+cmake --build build
+```
+
+The root `CMakeLists.txt` sets C++20, builds `engine`, `examples`, and `third_party`, and writes runtime binaries to `build/bin`.
+
+The RHI backend is selected with the `LEISURE_RHI_BACKEND` CMake cache variable:
+
+```sh
+cmake -S . -B build -DLEISURE_RHI_BACKEND=VULKAN
+```
+
+`VULKAN` is the only implemented backend today. `METAL` and `D3D12` are placeholders in the factory layer.
+
+Compile shaders with:
+
+```sh
+shaders/compile_shaders.sh
+```
+
+This script expects `slangc` either on `PATH` or under `$VULKAN_SDK/bin/slangc`.
+
+## Architecture Notes
+
+The engine builds a static library target named `leisure_engine`.
+
+Main public layers:
+
+- `leisure::Engine`: owns the application lifecycle, window, RHI device, swapchain, renderer, scene, command buffers, and frame sync objects.
+- `leisure::Scene` / `leisure::SceneNode`: simple scene hierarchy and draw-call submission layer.
+- `leisure::IRenderer`: renderer-facing resource handles and draw submission API.
+- `leisure::ResourceManager`: loads textures, meshes, glTF models, procedural meshes, and environment maps.
+- `leisure::IRHI*`: backend-independent rendering hardware interface.
+
+Current implementation flow:
+
+1. `Engine::Initialize` creates the platform window, RHI device, swapchain, renderer, scene, and sync resources.
+2. Examples create resources through `ResourceManager` and `IRenderer`.
+3. Scene nodes store mesh/pipeline/texture/material handles and produce `DrawCall` data.
+4. The renderer flushes submitted draw calls through RHI command buffers.
+5. Backend-specific objects are created through factory functions in `engine/src/rhi/rhi_factory.cpp`.
+
+## RHI Boundary Rules
+
+Preserve backend extensibility. Public headers and user-facing APIs must not expose concrete graphics APIs such as Vulkan, Metal, or D3D12 types.
+
+Preferred:
+
+- Add or extend abstract RHI interfaces in `engine/include/leisure/rhi/`.
+- Put Vulkan-specific implementation in `engine/src/rhi/backend/vulkan/`.
+- Use factory functions and `LEISURE_RHI_*` compile definitions to select backend implementations.
+- Keep backend-specific includes out of `engine/include/leisure/`.
+
+Avoid:
+
+- Adding `#include <vulkan/...>` or Vulkan typedefs to public headers.
+- Adding user-facing APIs that require `Vk*`, `MTL*`, `ID3D12*`, or backend-specific enum values.
+- Solving new renderer features only inside the Vulkan backend when an abstract RHI concept is needed.
+
+Current public RHI APIs still contain some `void*` native handles and some integer fields that map to Vulkan concepts. Treat these as existing technical debt, not a pattern to expand casually. When adding new API, prefer strongly named engine enums, descriptors, and opaque handles.
+
+## Coding Guidelines
+
+- Use Google C++ Style for new C++ code unless nearby code has an established local convention that should be preserved.
+- Follow the existing namespace: `leisure`.
+- Keep public headers in `engine/include/leisure/...`.
+- Keep implementation-only headers in `engine/src/...`.
+- Prefer RAII ownership with `std::unique_ptr` and shared resources with `std::shared_ptr`, matching existing code.
+- Use `spdlog` for logging.
+- Use `glm` for math. Examples currently define `GLM_FORCE_DEPTH_ZERO_TO_ONE` before including GLM.
+- Keep changes scoped. Do not refactor unrelated systems while implementing a feature or fix.
+- Do not reformat unrelated existing code just to make it match Google C++ Style.
+- Do not edit vendored code in `third_party/` unless the task explicitly requires it.
+- There is no project-wide `.clang-format` yet; match surrounding formatting style.
+
+## Shader Guidelines
+
+- Author shaders in Slang (`.slang`) under `shaders/`.
+- Generated SPIR-V files (`.spv`) are currently checked in next to sources.
+- Most shaders use `main` as the entry point.
+- Keep shader-side layouts synchronized with C++ push constant and descriptor structs. Several renderer structs have `static_assert` size checks for this reason.
+- Remember that shader output is Vulkan/SPIR-V today, but the source language choice should support future backend expansion.
+
+## Examples
+
+Examples are development validation programs, not polished engine API samples yet.
+
+- `examples/primitives` validates procedural mesh generation and Blinn-Phong rendering.
+- `examples/gltf_demo` validates glTF loading, PBR material data, texture binding, orbit camera input, and environment-map/IBL plumbing.
+- `examples/resource_test` validates resource-related behavior.
+
+Some examples currently use local absolute paths and direct GLFW input. That is acceptable as current development scaffolding, but do not let those assumptions leak into engine public APIs.
+
+## Known State And Priorities
+
+- Vulkan is the only working RHI backend.
+- Metal and D3D12 are future targets, so design new rendering APIs around abstract RHI concepts.
+- Primitive rendering is implemented for quad, sphere, cylinder, cube, icosphere, cone, and related meshes.
+- glTF loading and basic PBR material rendering exist.
+- IBL in `examples/gltf_demo` is known to be incorrect and should be treated as an active area for investigation.
+- Renderer/resource APIs are still evolving; prefer small, testable improvements over large rewrites.
+
+## Verification
+
+For build verification, use:
+
+```sh
+cmake --build build
+```
+
+If changing CMake or adding files, configure first:
+
+```sh
+cmake -S . -B build
+cmake --build build
+```
+
+For shader changes, run:
+
+```sh
+shaders/compile_shaders.sh
+```
+
+For rendering changes, run the relevant executable from `build/bin` when local graphics support is available. If execution is not possible in the current environment, report that clearly.
+
+## Agent Working Rules
+
+- Read nearby code before editing.
+- Protect user work: do not revert unrelated changes.
+- Keep public API backend-agnostic.
+- Prefer `rg` for code search.
+- Use `apply_patch` for manual edits.
+- State which build or run verification was performed.
+- When fixing rendering behavior, inspect both C++ binding code and matching Slang shader layouts.
