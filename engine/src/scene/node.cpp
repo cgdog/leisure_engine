@@ -8,6 +8,21 @@ namespace leisure {
     SceneNode::~SceneNode() {
     }
 
+    void SceneNode::SetTexture(TextureHandle texture) {
+        texture_ = texture;
+        material_.SetTexture("gTexture", texture);
+    }
+
+    void SceneNode::SetLighting(const LightingParams& lighting) {
+        lighting_ = lighting;
+        material_.SetVector3("lightDir", lighting.light_dir);
+        material_.SetVector3("lightColor", lighting.light_color);
+        material_.SetVector3("ambientColor", lighting.ambient_color);
+        material_.SetVector3("cameraPos", lighting.camera_pos);
+        material_.SetFloat("shininess", lighting.shininess);
+        material_.SetInt("useTexture", lighting.use_texture);
+    }
+
     void SceneNode::Update(float delta_time) {
         transform_.Update();
         
@@ -21,15 +36,9 @@ namespace leisure {
         draw_call.pipeline = pipeline_;
         draw_call.mesh = mesh_;
         draw_call.transform = transform_;
-        draw_call.texture = texture_;
-        draw_call.lighting = lighting_;
-        draw_call.pbr_lighting = pbr_lighting_;
-        draw_call.pbr_material = pbr_material_;
+        draw_call.material = material_;
         draw_call.frame = frame_;
         draw_call.submesh_index = submesh_index_;
-        draw_call.ibl_irradiance = ibl_irradiance_;
-        draw_call.ibl_prefiltered = ibl_prefiltered_;
-        draw_call.ibl_brdf_lut = ibl_brdf_lut_;
         return draw_call;
     }
 

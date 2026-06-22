@@ -28,17 +28,15 @@ namespace leisure {
         void SetPipeline(PipelineHandle pipeline) { pipeline_ = pipeline; }
         PipelineHandle GetPipeline() const { return pipeline_; }
 
-        void SetTexture(TextureHandle texture) { texture_ = texture; }
+        void SetTexture(TextureHandle texture);
         TextureHandle GetTexture() const { return texture_; }
 
-        void SetLighting(const LightingParams& lighting) { lighting_ = lighting; }
+        void SetMaterial(const MaterialParameters& material) { material_ = material; }
+        MaterialParameters& GetMaterial() { return material_; }
+        const MaterialParameters& GetMaterial() const { return material_; }
+
+        void SetLighting(const LightingParams& lighting);
         const LightingParams& GetLighting() const { return lighting_; }
-
-        void SetPBRLighting(const PBRLightingParams& lighting) { pbr_lighting_ = lighting; }
-        const PBRLightingParams& GetPBRLighting() const { return pbr_lighting_; }
-
-        void SetPBRMaterial(const PBRMaterialParams& material) { pbr_material_ = material; }
-        const PBRMaterialParams& GetPBRMaterial() const { return pbr_material_; }
 
         void SetFrameParams(const FrameParams& frame) { frame_ = frame; }
         const FrameParams& GetFrameParams() const { return frame_; }
@@ -52,10 +50,6 @@ namespace leisure {
 
         void SetSubmeshIndex(uint32_t index) { submesh_index_ = index; }
         uint32_t GetSubmeshIndex() const { return submesh_index_; }
-
-        void SetIBLIrradiance(TextureHandle handle) { ibl_irradiance_ = handle; }
-        void SetIBLPrefiltered(TextureHandle handle) { ibl_prefiltered_ = handle; }
-        void SetIBLBRDFLUT(TextureHandle handle) { ibl_brdf_lut_ = handle; }
 
         void Update(float delta_time);
         DrawCall CreateDrawCall() const;
@@ -74,18 +68,12 @@ namespace leisure {
         MeshHandle mesh_ = INVALID_MESH;
         PipelineHandle pipeline_ = INVALID_PIPELINE;
         TextureHandle texture_ = INVALID_TEXTURE;
-        PBRMaterialParams pbr_material_;
+        MaterialParameters material_;
         LightingParams lighting_;
-        PBRLightingParams pbr_lighting_;
         FrameParams frame_;
         bool visible_ = true;
         uint32_t submesh_index_ = 0;
 
-        // IBL textures
-        TextureHandle ibl_irradiance_ = INVALID_TEXTURE;
-        TextureHandle ibl_prefiltered_ = INVALID_TEXTURE;
-        TextureHandle ibl_brdf_lut_ = INVALID_TEXTURE;
-        
         // Update logic
         std::function<void(float delta_time)> update_callback_;
         

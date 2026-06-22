@@ -137,7 +137,7 @@ int main(int argc, char* argv[]) {
     }
 
     // ========== Create PBR pipeline ==========
-    PipelineHandle pbr_pipeline = renderer->CreatePBRPipeline(pbr_vert, pbr_frag);
+    PipelineHandle pbr_pipeline = renderer->CreateGraphicsPipeline(pbr_vert, pbr_frag);
     if (pbr_pipeline == INVALID_PIPELINE) {
         SPDLOG_ERROR("Failed to create PBR pipeline");
         return -1;
@@ -189,83 +189,67 @@ int main(int argc, char* argv[]) {
             node->SetPipeline(pbr_pipeline);
             node->SetSubmeshIndex(si);
 
-            // PBR material setup
-            PBRMaterialParams pbr_params;
-            pbr_params.use_ibl = (ibl_irradiance_handle != INVALID_TEXTURE &&
-                                  ibl_prefiltered_handle != INVALID_TEXTURE &&
-                                  ibl_brdf_lut_handle != INVALID_TEXTURE) ? 1 : 0;
+            MaterialParameters material;
+            material.SetInt("useIBL", (ibl_irradiance_handle != INVALID_TEXTURE &&
+                                       ibl_prefiltered_handle != INVALID_TEXTURE &&
+                                       ibl_brdf_lut_handle != INVALID_TEXTURE) ? 1 : 0);
 
             if (submesh.material_index >= 0 &&
                 submesh.material_index < static_cast<int>(gltf_model->GetMaterials().size())) {
                 const auto& mat = gltf_model->GetMaterials()[submesh.material_index];
-                const auto& info = mat->GetPBRInfo();
+                material = mat->GetParameters();
 
-                pbr_params.base_color = info.base_color;
-                pbr_params.metallic = info.metallic;
-                pbr_params.roughness = info.roughness;
-                pbr_params.occlusion_strength = info.ao;
+                struct TextureUseFlag {
+                    const char* texture_name;
+                    const char* use_flag_name;
+                };
+                const TextureUseFlag texture_use_flags[] = {
+                    {"gAlbedoMap", "useAlbedoTexture"},
+                    {"gNormalMap", "useNormalTexture"},
+                    {"gMetallicRoughnessMap", "useMetallicRoughnessTexture"},
+                    {"gOcclusionMap", "useOcclusionTexture"},
+                    {"gEmissiveMap", "useEmissiveTexture"},
+                };
 
-                // Bind textures
-                if (!info.albedo_texture.empty()) {
-                    auto it = texture_handles.find(info.albedo_texture);
+                for (const auto& flag : texture_use_flags) {
+                    material.SetInt(flag.use_flag_name, 0);
+                    const std::string& texture_path = mat->GetTexturePath(flag.texture_name);
+                    if (texture_path.empty()) continue;
+
+                    auto it = texture_handles.find(texture_path);
                     if (it != texture_handles.end()) {
-                        pbr_params.albedo_texture = it->second;
-                        pbr_params.use_albedo_texture = 1;
-                    }
-                }
-                if (!info.normal_texture.empty()) {
-                    auto it = texture_handles.find(info.normal_texture);
-                    if (it != texture_handles.end()) {
-                        pbr_params.normal_texture = it->second;
-                        pbr_params.use_normal_texture = 1;
-                    }
-                }
-                if (!info.metallic_roughness_texture.empty()) {
-                    auto it = texture_handles.find(info.metallic_roughness_texture);
-                    if (it != texture_handles.end()) {
-                        pbr_params.metallic_roughness_texture = it->second;
-                        pbr_params.use_metallic_roughness_texture = 1;
-                    }
-                }
-                if (!info.occlusion_texture.empty()) {
-                    auto it = texture_handles.find(info.occlusion_texture);
-                    if (it != texture_handles.end()) {
-                        pbr_params.occlusion_texture = it->second;
-                        pbr_params.use_occlusion_texture = 1;
-                    }
-                }
-                if (!info.emissive_texture.empty()) {
-                    auto it = texture_handles.find(info.emissive_texture);
-                    if (it != texture_handles.end()) {
-                        pbr_params.emissive_texture = it->second;
-                        pbr_params.use_emissive_texture = 1;
+                        material.SetTexture(flag.texture_name, it->second);
+                        material.SetInt(flag.use_flag_name, 1);
                     }
                 }
 
-                SPDLOG_DEBUG("Material '{}': baseColor=({:.2f},{:.2f},{:.2f},{:.2f}), metallic={:.2f}, roughness={:.2f}",
-                           mat->GetName(),
-                           info.base_color.r, info.base_color.g, info.base_color.b, info.base_color.a,
-                           info.metallic, info.roughness);
+                SPDLOG_DEBUG("Material '{}': {} texture path(s)",
+                             mat->GetName(), mat->GetTexturePaths().size());
             } else {
-                pbr_params.base_color = glm::vec4(0.8f, 0.8f, 0.8f, 1.0f);
-                pbr_params.metallic = 0.0f;
-                pbr_params.roughness = 0.8f;
+                material.SetVector4("baseColorFactor", glm::vec4(0.8f, 0.8f, 0.8f, 1.0f));
+                material.SetFloat("metallicFactor", 0.0f);
+                material.SetFloat("roughnessFactor", 0.8f);
+                material.SetFloat("occlusionStrength", 1.0f);
+                material.SetFloat("emissiveStrength", 0.0f);
+                material.SetFloat("iblIntensity", 1.0f);
+                material.SetInt("useAlbedoTexture", 0);
+                material.SetInt("useNormalTexture", 0);
+                material.SetInt("useMetallicRoughnessTexture", 0);
+                material.SetInt("useOcclusionTexture", 0);
+                material.SetInt("useEmissiveTexture", 0);
             }
 
-            node->SetPBRMaterial(pbr_params);
-
-            // Set IBL textures (shared across all nodes)
-            node->SetIBLIrradiance(ibl_irradiance_handle);
-            node->SetIBLPrefiltered(ibl_prefiltered_handle);
-            node->SetIBLBRDFLUT(ibl_brdf_lut_handle);
-
-            // PBR lighting defaults
-            PBRLightingParams pbr_lighting;
-            pbr_lighting.light_dir = glm::normalize(glm::vec3(1.0f, 2.0f, 1.5f));
-            pbr_lighting.light_color = glm::vec3(1.0f, 0.98f, 0.95f);
-            pbr_lighting.light_intensity = 3.0f;
-            pbr_lighting.ambient_color = glm::vec3(0.15f, 0.15f, 0.2f);
-            node->SetPBRLighting(pbr_lighting);
+            material.SetInt("useIBL", (ibl_irradiance_handle != INVALID_TEXTURE &&
+                                       ibl_prefiltered_handle != INVALID_TEXTURE &&
+                                       ibl_brdf_lut_handle != INVALID_TEXTURE) ? 1 : 0);
+            material.SetTexture("gIrradianceMap", ibl_irradiance_handle);
+            material.SetTexture("gPrefilteredMap", ibl_prefiltered_handle);
+            material.SetTexture("gBRDFLUT", ibl_brdf_lut_handle);
+            material.SetVector3("lightDir", glm::normalize(glm::vec3(1.0f, 2.0f, 1.5f)));
+            material.SetVector3("lightColor", glm::vec3(1.0f, 0.98f, 0.95f));
+            material.SetFloat("lightIntensity", 3.0f);
+            material.SetVector3("ambientColor", glm::vec3(0.15f, 0.15f, 0.2f));
+            node->SetMaterial(material);
 
             model_nodes.push_back(node);
         }
@@ -365,9 +349,9 @@ int main(int argc, char* argv[]) {
         glm::vec3 cam_pos = orbit_camera.GetPosition();
 
         for (auto& node : model_nodes) {
-            auto pbr_lighting = node->GetPBRLighting();
-            pbr_lighting.camera_pos = cam_pos;
-            node->SetPBRLighting(pbr_lighting);
+            auto material = node->GetMaterial();
+            material.SetVector3("cameraPos", cam_pos);
+            node->SetMaterial(material);
             node->SetFrameParams(frame);
         }
     });

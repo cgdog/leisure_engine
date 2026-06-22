@@ -36,7 +36,6 @@ namespace leisure {
         ShaderHandle LoadShader(const std::string& file_path, const std::string& entry_point) override;
         MeshHandle CreateMesh(const MeshData& mesh_data) override;
         PipelineHandle CreateGraphicsPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) override;
-        PipelineHandle CreatePBRPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) override;
         void SubmitDraw(const DrawCall& draw_call) override;
         void DestroyShader(ShaderHandle shader) override;
         void DestroyMesh(MeshHandle mesh) override;
@@ -50,6 +49,7 @@ namespace leisure {
             std::unique_ptr<IRHIShader> shader;
             std::string source_path;
             std::string entry_point;
+            ShaderLayout layout;
         };
 
         struct MeshResource {
@@ -63,24 +63,25 @@ namespace leisure {
             std::unique_ptr<IRHIPipeline> pipeline;
             ShaderHandle vertex_shader;
             ShaderHandle fragment_shader;
-            bool is_pbr = false;
+            ShaderLayout layout;
         };
 
         struct TextureResource {
             IRHITexture* rhi_texture = nullptr;
             IRHISampler* rhi_sampler = nullptr;
-            // Cache descriptor sets per pipeline layout
-            std::unordered_map<void*, void*> descriptor_sets;
         };
 
     private:
         void CreateDefaultVertexLayout(RHIVertexBinding& binding, std::vector<RHIVertexAttribute>& attributes);
         void ExecuteDrawCall(IRHICommandBuffer* command_buffer, const DrawCall& draw_call);
-        void* CreateDescriptorSetForTexture(IRHITexture* texture, IRHISampler* sampler, void* descriptor_set_layout);
-
-        // PBR-specific: bind multiple textures
-        void BindPBRTextures(IRHICommandBuffer* command_buffer, const DrawCall& draw_call,
-                             const PipelineResource& pipeline_resource);
+        ShaderLayout ReflectShaderLayout(const std::string& file_path);
+        ShaderLayout MergeShaderLayouts(const ShaderLayout& vertex_layout, const ShaderLayout& fragment_layout);
+        void FillBuiltinPushConstants(std::vector<uint8_t>& push_data, const ShaderLayout& layout,
+                                      const DrawCall& draw_call) const;
+        void ApplyMaterialPushConstants(std::vector<uint8_t>& push_data, const ShaderLayout& layout,
+                                        const MaterialParameters& material) const;
+        void BindMaterialTextures(IRHICommandBuffer* command_buffer, const DrawCall& draw_call,
+                                  const PipelineResource& pipeline_resource);
 
     private:
         IRHIDevice* device_ = nullptr;
@@ -94,10 +95,6 @@ namespace leisure {
 
         // RHI-level descriptor pool (backend-independent)
         std::unique_ptr<IRHIDescriptorPool> descriptor_pool_;
-        std::unique_ptr<IRHIDescriptorSetLayout> descriptor_set_layout_;
-
-        // PBR descriptor set layout (8 combined image sampler bindings)
-        std::unique_ptr<IRHIDescriptorSetLayout> pbr_descriptor_set_layout_;
 
         // Handle generation
         ShaderHandle next_shader_id_ = 1;

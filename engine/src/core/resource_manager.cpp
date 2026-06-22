@@ -2,6 +2,7 @@
 #include "leisure/rhi/rhi_factory.h"
 #include "rhi/backend/vulkan/vulkan_ibl_baker.h"
 #include "leisure/rhi/rhi_device.h"
+#include <algorithm>
 #include <spdlog/spdlog.h>
 #include <fstream>
 #include <cmath>
@@ -267,12 +268,16 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         material->name_ = gltf_mat.name.empty() ?
             "material_" + std::to_string(i) : gltf_mat.name;
 
-        auto& pbr = material->pbr_info_;
+        glm::vec4 base_color = glm::vec4(1.0f);
+        float metallic = 1.0f;
+        float roughness = 1.0f;
+        float occlusion_strength = 1.0f;
+        float emissive_strength = 0.0f;
 
         // PBR Metallic-Roughness
         if (gltf_mat.values.find("baseColorFactor") != gltf_mat.values.end()) {
             const auto& v = gltf_mat.values.at("baseColorFactor");
-            pbr.base_color = glm::vec4(
+            base_color = glm::vec4(
                 static_cast<float>(v.ColorFactor()[0]),
                 static_cast<float>(v.ColorFactor()[1]),
                 static_cast<float>(v.ColorFactor()[2]),
@@ -280,11 +285,11 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         }
 
         if (gltf_mat.values.find("metallicFactor") != gltf_mat.values.end()) {
-            pbr.metallic = static_cast<float>(gltf_mat.values.at("metallicFactor").Factor());
+            metallic = static_cast<float>(gltf_mat.values.at("metallicFactor").Factor());
         }
 
         if (gltf_mat.values.find("roughnessFactor") != gltf_mat.values.end()) {
-            pbr.roughness = static_cast<float>(gltf_mat.values.at("roughnessFactor").Factor());
+            roughness = static_cast<float>(gltf_mat.values.at("roughnessFactor").Factor());
         }
 
         // Base color texture
@@ -293,7 +298,8 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             if (tex_idx >= 0 && tex_idx < static_cast<int>(gltf_tex_to_our_tex.size())) {
                 int our_idx = gltf_tex_to_our_tex[tex_idx];
                 if (our_idx >= 0 && our_idx < static_cast<int>(model->textures_.size())) {
-                    pbr.albedo_texture = model->textures_[our_idx]->GetPath();
+                    material->SetTexturePath("gAlbedoMap", model->textures_[our_idx]->GetPath());
+                    material->SetInt("useAlbedoTexture", 1);
                 }
             }
         }
@@ -304,7 +310,8 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             if (tex_idx >= 0 && tex_idx < static_cast<int>(gltf_tex_to_our_tex.size())) {
                 int our_idx = gltf_tex_to_our_tex[tex_idx];
                 if (our_idx >= 0 && our_idx < static_cast<int>(model->textures_.size())) {
-                    pbr.metallic_roughness_texture = model->textures_[our_idx]->GetPath();
+                    material->SetTexturePath("gMetallicRoughnessMap", model->textures_[our_idx]->GetPath());
+                    material->SetInt("useMetallicRoughnessTexture", 1);
                 }
             }
         }
@@ -315,7 +322,8 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             if (tex_idx >= 0 && tex_idx < static_cast<int>(gltf_tex_to_our_tex.size())) {
                 int our_idx = gltf_tex_to_our_tex[tex_idx];
                 if (our_idx >= 0 && our_idx < static_cast<int>(model->textures_.size())) {
-                    pbr.normal_texture = model->textures_[our_idx]->GetPath();
+                    material->SetTexturePath("gNormalMap", model->textures_[our_idx]->GetPath());
+                    material->SetInt("useNormalTexture", 1);
                 }
             }
         }
@@ -326,7 +334,8 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             if (tex_idx >= 0 && tex_idx < static_cast<int>(gltf_tex_to_our_tex.size())) {
                 int our_idx = gltf_tex_to_our_tex[tex_idx];
                 if (our_idx >= 0 && our_idx < static_cast<int>(model->textures_.size())) {
-                    pbr.occlusion_texture = model->textures_[our_idx]->GetPath();
+                    material->SetTexturePath("gOcclusionMap", model->textures_[our_idx]->GetPath());
+                    material->SetInt("useOcclusionTexture", 1);
                 }
             }
         }
@@ -337,7 +346,8 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             if (tex_idx >= 0 && tex_idx < static_cast<int>(gltf_tex_to_our_tex.size())) {
                 int our_idx = gltf_tex_to_our_tex[tex_idx];
                 if (our_idx >= 0 && our_idx < static_cast<int>(model->textures_.size())) {
-                    pbr.emissive_texture = model->textures_[our_idx]->GetPath();
+                    material->SetTexturePath("gEmissiveMap", model->textures_[our_idx]->GetPath());
+                    material->SetInt("useEmissiveTexture", 1);
                 }
             }
         }
@@ -345,11 +355,20 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         // Emissive factor
         if (gltf_mat.additionalValues.find("emissiveFactor") != gltf_mat.additionalValues.end()) {
             const auto& v = gltf_mat.additionalValues.at("emissiveFactor");
-            pbr.emissive_factor = glm::vec3(
+            glm::vec3 emissive_factor = glm::vec3(
                 static_cast<float>(v.ColorFactor()[0]),
                 static_cast<float>(v.ColorFactor()[1]),
                 static_cast<float>(v.ColorFactor()[2]));
+            emissive_strength = std::max(emissive_factor.r, std::max(emissive_factor.g, emissive_factor.b));
         }
+
+        material->SetVector4("baseColorFactor", base_color);
+        material->SetFloat("metallicFactor", metallic);
+        material->SetFloat("roughnessFactor", roughness);
+        material->SetFloat("occlusionStrength", occlusion_strength);
+        material->SetFloat("emissiveStrength", emissive_strength);
+        material->SetFloat("iblIntensity", 1.0f);
+        material->SetInt("useIBL", 0);
 
         material->loaded_ = true;
         model->materials_.push_back(material);

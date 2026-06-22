@@ -2,8 +2,10 @@
 #define LEISURE_RENDER_RENDERER_H
 
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <glm/glm.hpp>
 #include "leisure/core/transform.h"
@@ -48,35 +50,102 @@ namespace leisure {
         std::vector<uint32_t> indices;
     };
 
-    /**
-     * @brief PBR material parameters.
-     */
-    struct PBRMaterialParams {
-        // ---- Shader push constant portion (72 bytes, must match pbr.frag.slang layout) ----
-        glm::vec4 base_color = glm::vec4(1.0f);
-        float metallic = 1.0f;
-        float roughness = 1.0f;
-        float occlusion_strength = 1.0f;
-        float emissive_strength = 0.0f;
-        float ibl_intensity = 1.0f;
-        int32_t use_albedo_texture = 0;
-        int32_t use_normal_texture = 0;
-        int32_t use_metallic_roughness_texture = 0;
-        int32_t use_occlusion_texture = 0;
-        int32_t use_emissive_texture = 0;
-        int32_t use_ibl = 0;
-        glm::vec2 padding = glm::vec2(0.0f);
+    enum class ShaderPropertyType : uint8_t {
+        Float,
+        Int,
+        Vector2,
+        Vector3,
+        Vector4,
+        Matrix4,
+        Unknown
+    };
 
-        // ---- Texture handles (for binding, NOT pushed as constants) ----
-        TextureHandle albedo_texture = INVALID_TEXTURE;
-        TextureHandle normal_texture = INVALID_TEXTURE;
-        TextureHandle metallic_roughness_texture = INVALID_TEXTURE;
-        TextureHandle occlusion_texture = INVALID_TEXTURE;
-        TextureHandle emissive_texture = INVALID_TEXTURE;
+    struct ShaderProperty {
+        std::string name;
+        ShaderPropertyType type = ShaderPropertyType::Unknown;
+        uint32_t offset = 0;
+        uint32_t size = 0;
+    };
+
+    struct ShaderTextureBinding {
+        std::string name;
+        uint32_t binding = 0;
+        uint32_t set = 0;
+    };
+
+    struct ShaderLayout {
+        std::vector<ShaderProperty> push_constant_properties;
+        std::vector<ShaderTextureBinding> texture_bindings;
+        uint32_t push_constant_size = 0;
+    };
+
+    struct MaterialValue {
+        ShaderPropertyType type = ShaderPropertyType::Unknown;
+        std::vector<uint8_t> data;
+    };
+
+    class MaterialParameters {
+    public:
+        void SetFloat(const std::string& name, float value) {
+            SetValue(name, ShaderPropertyType::Float, &value, sizeof(value));
+        }
+
+        void SetInt(const std::string& name, int32_t value) {
+            SetValue(name, ShaderPropertyType::Int, &value, sizeof(value));
+        }
+
+        void SetVector2(const std::string& name, const glm::vec2& value) {
+            SetValue(name, ShaderPropertyType::Vector2, &value, sizeof(value));
+        }
+
+        void SetVector3(const std::string& name, const glm::vec3& value) {
+            SetValue(name, ShaderPropertyType::Vector3, &value, sizeof(value));
+        }
+
+        void SetVector4(const std::string& name, const glm::vec4& value) {
+            SetValue(name, ShaderPropertyType::Vector4, &value, sizeof(value));
+        }
+
+        void SetVector(const std::string& name, const glm::vec4& value) {
+            SetVector4(name, value);
+        }
+
+        void SetMatrix4(const std::string& name, const glm::mat4& value) {
+            SetValue(name, ShaderPropertyType::Matrix4, &value, sizeof(value));
+        }
+
+        void SetTexture(const std::string& name, TextureHandle texture) {
+            textures_[name] = texture;
+        }
+
+        const MaterialValue* GetValue(const std::string& name) const {
+            auto it = values_.find(name);
+            return it == values_.end() ? nullptr : &it->second;
+        }
+
+        TextureHandle GetTexture(const std::string& name) const {
+            auto it = textures_.find(name);
+            return it == textures_.end() ? INVALID_TEXTURE : it->second;
+        }
+
+        const std::unordered_map<std::string, MaterialValue>& GetValues() const { return values_; }
+        const std::unordered_map<std::string, TextureHandle>& GetTextures() const { return textures_; }
+
+    private:
+        void SetValue(const std::string& name, ShaderPropertyType type, const void* data, size_t size) {
+            MaterialValue value;
+            value.type = type;
+            value.data.resize(size);
+            std::memcpy(value.data.data(), data, size);
+            values_[name] = std::move(value);
+        }
+
+        std::unordered_map<std::string, MaterialValue> values_;
+        std::unordered_map<std::string, TextureHandle> textures_;
     };
 
     /**
-     * @brief Lighting parameters for PBR rendering.
+     * @brief Lighting parameters used by legacy example helpers.
      *
      * Packed as push constants after the model matrix.
      * Total size: 80 bytes (aligned to 16-byte boundaries).
@@ -99,22 +168,6 @@ namespace leisure {
                   "LightingParams must be 80 bytes (5 * vec4)");
 
     /**
-     * @brief PBR lighting parameters (larger, for PBR shader).
-     *
-     * Packed as push constants after model/view-proj matrices.
-     */
-    struct PBRLightingParams {
-        glm::vec3 light_dir = glm::vec3(0.5f, 1.0f, 0.8f);
-        float padding1 = 0.0f;
-        glm::vec3 light_color = glm::vec3(1.0f, 0.95f, 0.9f);
-        float light_intensity = 2.0f;
-        glm::vec3 ambient_color = glm::vec3(0.1f, 0.1f, 0.15f);
-        float padding3 = 0.0f;
-        glm::vec3 camera_pos = glm::vec3(0.0f, 0.0f, 3.0f);
-        float padding4 = 0.0f;
-    };
-
-    /**
      * @brief Per-frame parameters (view-projection matrix).
      */
     struct FrameParams {
@@ -131,17 +184,9 @@ namespace leisure {
         PipelineHandle pipeline;
         MeshHandle mesh;
         Transform transform;
-        PBRMaterialParams pbr_material;
-        TextureHandle texture = INVALID_TEXTURE;
-        LightingParams lighting;
-        PBRLightingParams pbr_lighting;
+        MaterialParameters material;
         FrameParams frame;
         uint32_t submesh_index = 0;  // For glTF multi-mesh models
-
-        // IBL textures (scene-wide, shared across all nodes)
-        TextureHandle ibl_irradiance = INVALID_TEXTURE;
-        TextureHandle ibl_prefiltered = INVALID_TEXTURE;
-        TextureHandle ibl_brdf_lut = INVALID_TEXTURE;
     };
 
     /**
@@ -174,10 +219,6 @@ namespace leisure {
         virtual TextureHandle RegisterTexture(IRHITexture* texture, IRHISampler* sampler) = 0;
         virtual void DestroyTexture(TextureHandle texture) = 0;
 
-        /**
-         * @brief Creates a PBR graphics pipeline with multiple texture descriptor sets.
-         */
-        virtual PipelineHandle CreatePBRPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) = 0;
     };
 }
 

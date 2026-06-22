@@ -2,10 +2,57 @@
 #include "leisure/rhi/rhi_factory.h"
 #include "leisure/rhi/rhi_command_buffer.h"
 #include <spdlog/spdlog.h>
+#include <algorithm>
 #include <cstring>
+#include <fstream>
 #include <glm/glm.hpp>
+#include <regex>
+#include <unordered_set>
 
 namespace leisure {
+    namespace {
+        uint32_t ShaderPropertyTypeSize(ShaderPropertyType type) {
+            switch (type) {
+                case ShaderPropertyType::Float:
+                case ShaderPropertyType::Int:
+                    return 4;
+                case ShaderPropertyType::Vector2:
+                    return 8;
+                case ShaderPropertyType::Vector3:
+                    return 12;
+                case ShaderPropertyType::Vector4:
+                    return 16;
+                case ShaderPropertyType::Matrix4:
+                    return 64;
+                default:
+                    return 0;
+            }
+        }
+
+        ShaderPropertyType ParseShaderPropertyType(const std::string& type_name) {
+            if (type_name == "float") return ShaderPropertyType::Float;
+            if (type_name == "int") return ShaderPropertyType::Int;
+            if (type_name == "float2") return ShaderPropertyType::Vector2;
+            if (type_name == "float3") return ShaderPropertyType::Vector3;
+            if (type_name == "float4") return ShaderPropertyType::Vector4;
+            if (type_name == "float4x4") return ShaderPropertyType::Matrix4;
+            return ShaderPropertyType::Unknown;
+        }
+
+        void CopyBytes(std::vector<uint8_t>& data, uint32_t offset, uint32_t size, const void* source) {
+            if (offset + size > data.size() || !source) return;
+            std::memcpy(data.data() + offset, source, size);
+        }
+
+        const ShaderProperty* FindProperty(const ShaderLayout& layout, const std::string& name) {
+            for (const auto& property : layout.push_constant_properties) {
+                if (property.name == name) return &property;
+            }
+            return nullptr;
+        }
+
+    }
+
     Renderer::Renderer() {
         SPDLOG_INFO("Renderer constructed");
     }
@@ -34,37 +81,6 @@ namespace leisure {
             return false;
         }
 
-        // Create descriptor set layout for combined image sampler (single texture)
-        std::vector<RHIDescriptorSetLayoutBinding> bindings = {{
-            .binding = 0,
-            .descriptor_type = RHIDescriptorType::CombinedImageSampler,
-            .descriptor_count = 1,
-            .stage_flags = 0
-        }};
-        descriptor_set_layout_ = CreateRHIDescriptorSetLayout(device_, bindings);
-        if (!descriptor_set_layout_) {
-            SPDLOG_ERROR("Failed to create descriptor set layout");
-            return false;
-        }
-
-        // Create PBR descriptor set layout (8 combined image sampler bindings)
-        // [0]=albedo, [1]=normal, [2]=metallicRoughness, [3]=occlusion, [4]=emissive
-        // [5]=irradiance, [6]=prefiltered, [7]=brdfLUT
-        std::vector<RHIDescriptorSetLayoutBinding> pbr_bindings;
-        for (uint32_t i = 0; i < 8; ++i) {
-            pbr_bindings.push_back({
-                .binding = i,
-                .descriptor_type = RHIDescriptorType::CombinedImageSampler,
-                .descriptor_count = 1,
-                .stage_flags = 0
-            });
-        }
-        pbr_descriptor_set_layout_ = CreateRHIDescriptorSetLayout(device_, pbr_bindings);
-        if (!pbr_descriptor_set_layout_) {
-            SPDLOG_ERROR("Failed to create PBR descriptor set layout");
-            return false;
-        }
-
         // Initialize default vertex layout
         CreateDefaultVertexLayout(default_vertex_binding_, default_vertex_attributes_);
         default_layout_initialized_ = true;
@@ -75,8 +91,6 @@ namespace leisure {
 
     void Renderer::Cleanup() {
         descriptor_pool_.reset();
-        descriptor_set_layout_.reset();
-        pbr_descriptor_set_layout_.reset();
 
         for (auto& [handle, resource] : pipelines_) {
             resource.pipeline.reset();
@@ -154,7 +168,8 @@ namespace leisure {
         shaders_[handle] = ShaderResource{
             .shader = std::move(shader),
             .source_path = file_path,
-            .entry_point = entry_point
+            .entry_point = entry_point,
+            .layout = ReflectShaderLayout(file_path)
         };
 
         SPDLOG_DEBUG("Shader loaded: {} (handle={})", file_path, handle);
@@ -259,16 +274,18 @@ namespace leisure {
         desc.front_face = FrontFace::CounterClockwise;
         desc.color_write_mask = ColorComponent::RGBA;
         desc.dynamic_states = DynamicState::Viewport | DynamicState::Scissor;
-        desc.push_constant_size = 208;
+        ShaderLayout pipeline_layout = MergeShaderLayouts(vs_it->second.layout, fs_it->second.layout);
+        desc.push_constant_size = pipeline_layout.push_constant_size > 0 ? pipeline_layout.push_constant_size : 208;
         desc.color_attachment_format = Format::B8G8R8A8_SRGB;
 
-        // Single texture descriptor set layout
-        desc.descriptor_bindings.push_back({
-            .binding = 0,
-            .descriptor_type = RHIDescriptorType::CombinedImageSampler,
-            .descriptor_count = 1,
-            .stage_flags = 0
-        });
+        for (const auto& texture_binding : pipeline_layout.texture_bindings) {
+            desc.descriptor_bindings.push_back({
+                .binding = texture_binding.binding,
+                .descriptor_type = RHIDescriptorType::CombinedImageSampler,
+                .descriptor_count = 1,
+                .stage_flags = 0
+            });
+        }
 
         auto pipeline = CreateRHIPipeline(device_, desc);
         if (!pipeline) {
@@ -281,74 +298,10 @@ namespace leisure {
             .pipeline = std::move(pipeline),
             .vertex_shader = vertex_shader,
             .fragment_shader = fragment_shader,
-            .is_pbr = false
+            .layout = std::move(pipeline_layout)
         };
 
         SPDLOG_DEBUG("Pipeline created (handle={})", handle);
-        return handle;
-    }
-
-    PipelineHandle Renderer::CreatePBRPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) {
-        if (!device_) {
-            return INVALID_PIPELINE;
-        }
-
-        auto vs_it = shaders_.find(vertex_shader);
-        auto fs_it = shaders_.find(fragment_shader);
-
-        if (vs_it == shaders_.end() || fs_it == shaders_.end()) {
-            SPDLOG_ERROR("Invalid shader handles for PBR pipeline creation");
-            return INVALID_PIPELINE;
-        }
-
-        if (!vs_it->second.shader || !fs_it->second.shader) {
-            SPDLOG_ERROR("Invalid shaders for PBR pipeline creation");
-            return INVALID_PIPELINE;
-        }
-
-        RHIPipelineDesc desc;
-        desc.vertex_shader = vs_it->second.shader.get();
-        desc.fragment_shader = fs_it->second.shader.get();
-
-        desc.vertex_bindings.push_back(default_vertex_binding_);
-        desc.vertex_attributes = default_vertex_attributes_;
-
-        desc.topology = Topology::TriangleList;
-        desc.polygon_mode = PolygonMode::Fill;
-        desc.cull_mode = CullMode::Back;
-        desc.front_face = FrontFace::CounterClockwise;
-        desc.color_write_mask = ColorComponent::RGBA;
-        desc.dynamic_states = DynamicState::Viewport | DynamicState::Scissor;
-        desc.push_constant_size = 272;  // PBR: VS(128) + FS(256), SPIR-V merged = 264, round up
-        desc.color_attachment_format = Format::B8G8R8A8_SRGB;
-
-        // PBR uses 8 texture bindings
-        // [0]=albedo, [1]=normal, [2]=metallicRoughness, [3]=occlusion, [4]=emissive
-        // [5]=irradiance, [6]=prefiltered, [7]=brdfLUT
-        for (uint32_t i = 0; i < 8; ++i) {
-            desc.descriptor_bindings.push_back({
-                .binding = i,
-                .descriptor_type = RHIDescriptorType::CombinedImageSampler,
-                .descriptor_count = 1,
-                .stage_flags = 0
-            });
-        }
-
-        auto pipeline = CreateRHIPipeline(device_, desc);
-        if (!pipeline) {
-            SPDLOG_ERROR("Failed to create PBR pipeline");
-            return INVALID_PIPELINE;
-        }
-
-        PipelineHandle handle = next_pipeline_id_++;
-        pipelines_[handle] = PipelineResource{
-            .pipeline = std::move(pipeline),
-            .vertex_shader = vertex_shader,
-            .fragment_shader = fragment_shader,
-            .is_pbr = true
-        };
-
-        SPDLOG_DEBUG("PBR pipeline created (handle={})", handle);
         return handle;
     }
 
@@ -385,68 +338,29 @@ namespace leisure {
         }
     }
 
-    void* Renderer::CreateDescriptorSetForTexture(IRHITexture* texture, IRHISampler* sampler, void* descriptor_set_layout) {
-        if (!descriptor_pool_ || !texture || !sampler || !descriptor_set_layout) {
-            return nullptr;
-        }
-
-        void* descriptor_set = descriptor_pool_->AllocateDescriptorSet(descriptor_set_layout_.get());
-        if (!descriptor_set) {
-            SPDLOG_ERROR("Failed to allocate descriptor set");
-            return nullptr;
-        }
-
-        descriptor_pool_->WriteImageSampler(descriptor_set, 0, texture, sampler);
-        return descriptor_set;
-    }
-
-    void Renderer::BindPBRTextures(IRHICommandBuffer* command_buffer, const DrawCall& draw_call,
-                                    const PipelineResource& pipeline_resource) {
+    void Renderer::BindMaterialTextures(IRHICommandBuffer* command_buffer, const DrawCall& draw_call,
+                                        const PipelineResource& pipeline_resource) {
         void* pipeline_layout = pipeline_resource.pipeline->GetNativePipelineLayout();
         void* desc_set_layout = pipeline_resource.pipeline->GetNativeDescriptorSetLayout();
-        if (!pipeline_layout || !desc_set_layout) return;
+        if (!pipeline_layout || !desc_set_layout || pipeline_resource.layout.texture_bindings.empty()) return;
 
-        // Allocate a descriptor set using the pipeline's own descriptor set layout.
-        // IMPORTANT: must use the same layout that was used to create the pipeline layout,
-        // otherwise the descriptor set will be incompatible.
         void* descriptor_set = descriptor_pool_->AllocateDescriptorSetWithRawLayout(desc_set_layout);
         if (!descriptor_set) {
-            SPDLOG_WARN("Failed to allocate PBR descriptor set");
+            SPDLOG_WARN("Failed to allocate material descriptor set");
             return;
         }
-
-        // Track this set for later freeing (indexed by current frame slot)
         frame_descriptor_sets_[current_frame_slot_].push_back(descriptor_set);
 
-        // Texture bindings:
-        // [0]=albedo, [1]=normal, [2]=metallicRoughness, [3]=occlusion, [4]=emissive
-        // [5]=irradiance, [6]=prefiltered, [7]=brdfLUT
-        struct TextureSlot {
-            TextureHandle handle;
-            uint32_t binding;
-        };
-
-        TextureSlot slots[] = {
-            {draw_call.pbr_material.albedo_texture, 0},
-            {draw_call.pbr_material.normal_texture, 1},
-            {draw_call.pbr_material.metallic_roughness_texture, 2},
-            {draw_call.pbr_material.occlusion_texture, 3},
-            {draw_call.pbr_material.emissive_texture, 4},
-            {draw_call.ibl_irradiance, 5},
-            {draw_call.ibl_prefiltered, 6},
-            {draw_call.ibl_brdf_lut, 7},
-        };
-
         bool any_bound = false;
-        for (const auto& slot : slots) {
-            if (slot.handle == INVALID_TEXTURE) continue;
+        for (const auto& binding : pipeline_resource.layout.texture_bindings) {
+            TextureHandle texture_handle = draw_call.material.GetTexture(binding.name);
+            if (texture_handle == INVALID_TEXTURE) continue;
 
-            auto tex_it = textures_.find(slot.handle);
+            auto tex_it = textures_.find(texture_handle);
             if (tex_it == textures_.end()) continue;
             if (!tex_it->second.rhi_texture || !tex_it->second.rhi_sampler) continue;
 
-            // Write this texture to the descriptor set at the correct binding
-            descriptor_pool_->WriteImageSampler(descriptor_set, slot.binding,
+            descriptor_pool_->WriteImageSampler(descriptor_set, binding.binding,
                                                 tex_it->second.rhi_texture,
                                                 tex_it->second.rhi_sampler);
             any_bound = true;
@@ -467,7 +381,7 @@ namespace leisure {
             return false;
         }
 
-        // Store the frame slot so BindPBRTextures knows where to record descriptor sets
+        // Store the frame slot so transient descriptor sets can be freed safely.
         current_frame_slot_ = frame_index;
 
         // Ensure per-frame descriptor set tracking is sized correctly
@@ -530,90 +444,23 @@ namespace leisure {
         command_buffer->SetScissor(0, 0, width, height);
         command_buffer->BindPipeline(pipeline_resource.pipeline->GetNativeHandle());
 
-        // Bind texture(s)
-        if (pipeline_resource.is_pbr) {
-            BindPBRTextures(command_buffer, draw_call, pipeline_resource);
-        } else if (draw_call.texture != INVALID_TEXTURE) {
-            auto tex_it = textures_.find(draw_call.texture);
-            if (tex_it != textures_.end() && tex_it->second.rhi_texture && tex_it->second.rhi_sampler) {
-                void* desc_layout = pipeline_resource.pipeline->GetNativeDescriptorSetLayout();
-                void* pipeline_layout = pipeline_resource.pipeline->GetNativePipelineLayout();
-                if (desc_layout && pipeline_layout) {
-                    auto& desc_sets = tex_it->second.descriptor_sets;
-                    auto cache_it = desc_sets.find(desc_layout);
-                    void* descriptor_set = nullptr;
-
-                    if (cache_it != desc_sets.end()) {
-                        descriptor_set = cache_it->second;
-                    } else {
-                        descriptor_set = CreateDescriptorSetForTexture(
-                            tex_it->second.rhi_texture,
-                            tex_it->second.rhi_sampler,
-                            desc_layout
-                        );
-                        if (descriptor_set) {
-                            desc_sets[desc_layout] = descriptor_set;
-                        }
-                    }
-
-                    if (descriptor_set) {
-                        command_buffer->BindDescriptorSet(pipeline_layout, descriptor_set);
-                    }
-                }
-            }
-        }
+        BindMaterialTextures(command_buffer, draw_call, pipeline_resource);
 
         command_buffer->BindVertexBuffer(0, mesh_resource.vertex_buffer.get(), 0);
 
         void* pipeline_layout = pipeline_resource.pipeline->GetNativePipelineLayout();
 
-        // Push model matrix (64 bytes at offset 0)
-        const glm::mat4& world_matrix = draw_call.transform.GetWorldMatrix();
-        command_buffer->PushConstants(
-            pipeline_layout,
-            0x1 | 0x2,
-            0,
-            sizeof(glm::mat4),
-            &world_matrix
-        );
+        if (pipeline_resource.layout.push_constant_size > 0) {
+            std::vector<uint8_t> push_data(pipeline_resource.layout.push_constant_size, 0);
+            FillBuiltinPushConstants(push_data, pipeline_resource.layout, draw_call);
+            ApplyMaterialPushConstants(push_data, pipeline_resource.layout, draw_call.material);
 
-        // Push view-projection matrix (64 bytes at offset 64)
-        command_buffer->PushConstants(
-            pipeline_layout,
-            0x1 | 0x2,
-            sizeof(glm::mat4),
-            sizeof(glm::mat4),
-            &draw_call.frame.view_proj
-        );
-
-        if (pipeline_resource.is_pbr) {
-            // Push PBR lighting params (64 bytes at offset 128)
             command_buffer->PushConstants(
                 pipeline_layout,
                 0x1 | 0x2,
-                2 * sizeof(glm::mat4),
-                sizeof(PBRLightingParams),
-                &draw_call.pbr_lighting
-            );
-
-            // Push PBR material params (72 bytes at offset 192, shader-side only)
-            // NOTE: PBRMaterialParams contains extra TextureHandle fields that are NOT
-            // in the shader push constant block. We only push the shader-relevant portion.
-            command_buffer->PushConstants(
-                pipeline_layout,
-                0x1 | 0x2,
-                2 * sizeof(glm::mat4) + sizeof(PBRLightingParams),
-                sizeof(PBRMaterialParams) - 5 * sizeof(TextureHandle),
-                &draw_call.pbr_material
-            );
-        } else {
-            // Push Blinn-Phong lighting params (80 bytes at offset 128)
-            command_buffer->PushConstants(
-                pipeline_layout,
-                0x1 | 0x2,
-                2 * sizeof(glm::mat4),
-                sizeof(LightingParams),
-                &draw_call.lighting
+                0,
+                static_cast<uint32_t>(push_data.size()),
+                push_data.data()
             );
         }
 
@@ -664,5 +511,118 @@ namespace leisure {
             .offset = offsetof(Vertex, tangent),
             .format = Format::R32G32B32A32_SFLOAT
         });
+    }
+
+    ShaderLayout Renderer::ReflectShaderLayout(const std::string& file_path) {
+        ShaderLayout layout;
+
+        std::ifstream file(file_path);
+        if (!file) {
+            SPDLOG_WARN("Unable to read shader source for reflection: {}", file_path);
+            return layout;
+        }
+
+        std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+
+        std::regex texture_regex(
+            R"(\[\[vk::binding\((\d+)\s*,\s*(\d+)\)\]\]\s*(Texture\w*)\s+([A-Za-z_][A-Za-z0-9_]*))");
+        for (auto it = std::sregex_iterator(source.begin(), source.end(), texture_regex);
+             it != std::sregex_iterator(); ++it) {
+            ShaderTextureBinding binding;
+            binding.binding = static_cast<uint32_t>(std::stoul((*it)[1].str()));
+            binding.set = static_cast<uint32_t>(std::stoul((*it)[2].str()));
+            binding.name = (*it)[4].str();
+            layout.texture_bindings.push_back(binding);
+        }
+
+        size_t push_attr_pos = source.find("[[vk::push_constant]]");
+        if (push_attr_pos == std::string::npos) {
+            return layout;
+        }
+
+        size_t brace_begin = source.find('{', push_attr_pos);
+        size_t brace_end = source.find("};", brace_begin);
+        if (brace_begin == std::string::npos || brace_end == std::string::npos || brace_end <= brace_begin) {
+            SPDLOG_WARN("Failed to parse push constant cbuffer in shader: {}", file_path);
+            return layout;
+        }
+
+        std::string body = source.substr(brace_begin + 1, brace_end - brace_begin - 1);
+        std::regex field_regex(R"(\b(float4x4|float4|float3|float2|float|int)\s+([A-Za-z_][A-Za-z0-9_]*)\s*;)");
+
+        uint32_t offset = 0;
+        for (auto it = std::sregex_iterator(body.begin(), body.end(), field_regex);
+             it != std::sregex_iterator(); ++it) {
+            ShaderProperty property;
+            property.type = ParseShaderPropertyType((*it)[1].str());
+            property.name = (*it)[2].str();
+            property.offset = offset;
+            property.size = ShaderPropertyTypeSize(property.type);
+            if (property.size == 0) continue;
+
+            layout.push_constant_properties.push_back(property);
+            offset += property.size;
+        }
+        layout.push_constant_size = (offset + 15u) & ~15u;
+
+        SPDLOG_DEBUG("Shader reflected: {} (push={} bytes, textures={})",
+                     file_path, layout.push_constant_size, layout.texture_bindings.size());
+        return layout;
+    }
+
+    ShaderLayout Renderer::MergeShaderLayouts(const ShaderLayout& vertex_layout, const ShaderLayout& fragment_layout) {
+        ShaderLayout merged;
+        merged.push_constant_properties = vertex_layout.push_constant_properties;
+        merged.push_constant_size = vertex_layout.push_constant_size;
+
+        std::unordered_set<std::string> property_names;
+        for (const auto& property : merged.push_constant_properties) {
+            property_names.insert(property.name);
+        }
+        for (const auto& property : fragment_layout.push_constant_properties) {
+            if (property_names.insert(property.name).second) {
+                merged.push_constant_properties.push_back(property);
+            }
+            merged.push_constant_size = std::max(merged.push_constant_size, property.offset + property.size);
+        }
+        merged.push_constant_size = std::max(merged.push_constant_size, fragment_layout.push_constant_size);
+
+        merged.texture_bindings = vertex_layout.texture_bindings;
+        std::unordered_set<uint32_t> binding_keys;
+        for (const auto& binding : merged.texture_bindings) {
+            binding_keys.insert((binding.set << 16) | binding.binding);
+        }
+        for (const auto& binding : fragment_layout.texture_bindings) {
+            uint32_t key = (binding.set << 16) | binding.binding;
+            if (binding_keys.insert(key).second) {
+                merged.texture_bindings.push_back(binding);
+            }
+        }
+
+        return merged;
+    }
+
+    void Renderer::FillBuiltinPushConstants(std::vector<uint8_t>& push_data, const ShaderLayout& layout,
+                                            const DrawCall& draw_call) const {
+        const glm::mat4& world_matrix = draw_call.transform.GetWorldMatrix();
+        if (const auto* property = FindProperty(layout, "modelMatrix")) {
+            CopyBytes(push_data, property->offset, property->size, &world_matrix);
+        }
+        if (const auto* property = FindProperty(layout, "viewProjMatrix")) {
+            CopyBytes(push_data, property->offset, property->size, &draw_call.frame.view_proj);
+        }
+    }
+
+    void Renderer::ApplyMaterialPushConstants(std::vector<uint8_t>& push_data, const ShaderLayout& layout,
+                                              const MaterialParameters& material) const {
+        for (const auto& property : layout.push_constant_properties) {
+            const MaterialValue* value = material.GetValue(property.name);
+            if (!value) continue;
+
+            uint32_t copy_size = std::min<uint32_t>(
+                property.size, static_cast<uint32_t>(value->data.size()));
+            if (copy_size == 0) continue;
+            CopyBytes(push_data, property.offset, copy_size, value->data.data());
+        }
     }
 }
