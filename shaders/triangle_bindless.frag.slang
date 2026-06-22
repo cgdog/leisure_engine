@@ -4,6 +4,8 @@
 // Declare bindless texture array (non-uniform indexing enabled)
 [[vk::binding(0, 0)]]
 Texture2D textures[] : register(t0);
+[[vk::binding(1, 0)]]
+SamplerState gSampler : register(s0);
 
 struct PSInput {
     float4 position : SV_Position;
@@ -17,7 +19,7 @@ float4 main(PSInput input) : SV_Target0 {
     uint textureIndex = 0;  // Example: use first texture
     
     // Sample from bindless texture array
-    float4 texColor = textures[NonUniformResourceIndex(textureIndex)].Sample(input.position.xy);
+    float4 texColor = textures[NonUniformResourceIndex(textureIndex)].Sample(gSampler, input.position.xy);
     
     // Combine with vertex color
     return float4(input.color * texColor.rgb, 1.0);

@@ -19,6 +19,7 @@ target_sources(${engine_name}
     src/rhi/backend/vulkan/vulkan_rhi_pipeline.cpp
     src/rhi/backend/vulkan/vulkan_rhi_texture.cpp
     src/rhi/backend/vulkan/vulkan_rhi_descriptor.cpp
+    src/rhi/backend/vulkan/vulkan_ibl_baker.cpp
     src/render/renderer_impl.cpp
     src/render/shader_compiler.cpp
     src/render/vulkan_shader_module.cpp

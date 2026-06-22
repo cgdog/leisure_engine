@@ -191,7 +191,9 @@ int main(int argc, char* argv[]) {
 
             // PBR material setup
             PBRMaterialParams pbr_params;
-            pbr_params.use_ibl = 1;  // Enable IBL (requires environment map to be loaded)
+            pbr_params.use_ibl = (ibl_irradiance_handle != INVALID_TEXTURE &&
+                                  ibl_prefiltered_handle != INVALID_TEXTURE &&
+                                  ibl_brdf_lut_handle != INVALID_TEXTURE) ? 1 : 0;
 
             if (submesh.material_index >= 0 &&
                 submesh.material_index < static_cast<int>(gltf_model->GetMaterials().size())) {

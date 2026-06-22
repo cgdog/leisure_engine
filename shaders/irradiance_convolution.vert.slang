@@ -1,24 +1,19 @@
-// Vertex shader for irradiance convolution
-// Renders a unit cube positioned at origin.
+// Fullscreen triangle vertex shader for cubemap baking passes.
 
 struct VSInput {
-    float3 position : POSITION;
+    float2 position : POSITION;
+    float2 texcoord : TEXCOORD;
 };
 
 struct VSOutput {
     float4 position : SV_Position;
-    float3 world_pos : TEXCOORD0;
-};
-
-[[vk::push_constant]]
-cbuffer PushConstants {
-    float4x4 viewProj;
+    float2 texcoord : TEXCOORD0;
 };
 
 [shader("vertex")]
 VSOutput main(VSInput input) {
     VSOutput output;
-    output.position = mul(viewProj, float4(input.position, 1.0));
-    output.world_pos = input.position;
+    output.position = float4(input.position, 0.0, 1.0);
+    output.texcoord = input.texcoord;
     return output;
 }

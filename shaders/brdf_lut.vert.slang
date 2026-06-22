@@ -1,7 +1,7 @@
-// Fullscreen quad vertex shader for BRDF LUT generation
+// Fullscreen triangle vertex shader for BRDF LUT generation.
 
 struct VSInput {
-    float3 position : POSITION;
+    float2 position : POSITION;
     float2 texcoord : TEXCOORD;
 };
 
@@ -13,7 +13,7 @@ struct VSOutput {
 [shader("vertex")]
 VSOutput main(VSInput input) {
     VSOutput output;
-    output.position = float4(input.position, 1.0);
+    output.position = float4(input.position, 0.0, 1.0);
     output.texcoord = input.texcoord;
     return output;
 }

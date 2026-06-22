@@ -23,7 +23,7 @@ Do not use C++20 modules.
 - `engine/src/rhi/backend/vulkan/`: Vulkan RHI implementation details.
 - `examples/`: development examples used to validate features.
 - `examples/primitives/`: renders procedural primitives such as quad, sphere, cylinder, cube, icosphere, and cone.
-- `examples/gltf_demo/`: loads a glTF model and renders a basic PBR material setup. IBL exists but is known to be visually incorrect.
+- `examples/gltf_demo/`: loads a glTF model and renders a PBR material setup with GPU-baked IBL textures.
 - `shaders/`: Slang shader sources and generated `.spv` files.
 - `third_party/`: vendored dependencies.
 - `editor/`: present but not currently enabled from the root CMake file.
@@ -64,7 +64,7 @@ Main public layers:
 - `leisure::Engine`: owns the application lifecycle, window, RHI device, swapchain, renderer, scene, command buffers, and frame sync objects.
 - `leisure::Scene` / `leisure::SceneNode`: simple scene hierarchy and draw-call submission layer.
 - `leisure::IRenderer`: renderer-facing resource handles and draw submission API.
-- `leisure::ResourceManager`: loads textures, meshes, glTF models, procedural meshes, and environment maps.
+- `leisure::ResourceManager`: loads textures, meshes, glTF models, procedural meshes, and environment maps. Environment maps are baked into IBL textures through the active RHI backend.
 - `leisure::IRHI*`: backend-independent rendering hardware interface.
 
 Current implementation flow:
@@ -74,6 +74,7 @@ Current implementation flow:
 3. Scene nodes store mesh/pipeline/texture/material handles and produce `DrawCall` data.
 4. The renderer flushes submitted draw calls through RHI command buffers.
 5. Backend-specific objects are created through factory functions in `engine/src/rhi/rhi_factory.cpp`.
+6. HDR environment maps are uploaded by `ResourceManager` and baked by the Vulkan backend into irradiance, prefiltered specular, and BRDF LUT textures for PBR IBL.
 
 ## RHI Boundary Rules
 
@@ -114,6 +115,8 @@ Current public RHI APIs still contain some `void*` native handles and some integ
 - Generated SPIR-V files (`.spv`) are currently checked in next to sources.
 - Most shaders use `main` as the entry point.
 - Keep shader-side layouts synchronized with C++ push constant and descriptor structs. Several renderer structs have `static_assert` size checks for this reason.
+- PBR fragment output should remain linear when rendering to an sRGB attachment; do not add manual gamma correction unless the render target format changes.
+- IBL generation shaders should keep cube-face direction reconstruction in fragment shader paths so they work with the fullscreen-triangle bake pipeline.
 - Remember that shader output is Vulkan/SPIR-V today, but the source language choice should support future backend expansion.
 
 ## Examples
@@ -121,7 +124,7 @@ Current public RHI APIs still contain some `void*` native handles and some integ
 Examples are development validation programs, not polished engine API samples yet.
 
 - `examples/primitives` validates procedural mesh generation and Blinn-Phong rendering.
-- `examples/gltf_demo` validates glTF loading, PBR material data, texture binding, orbit camera input, and environment-map/IBL plumbing.
+- `examples/gltf_demo` validates glTF loading, PBR material data, texture binding, orbit camera input, and GPU-baked diffuse irradiance plus specular IBL using `DamagedHelmet.glb`.
 - `examples/resource_test` validates resource-related behavior.
 
 Some examples currently use local absolute paths and direct GLFW input. That is acceptable as current development scaffolding, but do not let those assumptions leak into engine public APIs.
@@ -131,8 +134,8 @@ Some examples currently use local absolute paths and direct GLFW input. That is 
 - Vulkan is the only working RHI backend.
 - Metal and D3D12 are future targets, so design new rendering APIs around abstract RHI concepts.
 - Primitive rendering is implemented for quad, sphere, cylinder, cube, icosphere, cone, and related meshes.
-- glTF loading and basic PBR material rendering exist.
-- IBL in `examples/gltf_demo` is known to be incorrect and should be treated as an active area for investigation.
+- glTF loading and PBR material rendering exist, including GPU-baked diffuse irradiance and specular IBL in the Vulkan backend.
+- IBL in `examples/gltf_demo` is expected to render correctly for `DamagedHelmet.glb`; regressions should be checked against C++ texture binding, Slang shader layouts, color-space handling, and generated `.spv` files.
 - Renderer/resource APIs are still evolving; prefer small, testable improvements over large rewrites.
 
 ## Verification

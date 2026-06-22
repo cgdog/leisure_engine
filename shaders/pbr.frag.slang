@@ -142,10 +142,10 @@ float3 PerturbNormal(float3 N, float3 T, float3 B, float3 texNormal) {
 
     // Re-orthogonalize TBN after interpolation
     T = normalize(T - N * dot(N, T));
-    B = cross(N, T);  // Recompute bitangent for orthogonality
+    B = normalize(B - N * dot(N, B) - T * dot(T, B));
 
     float3x3 TBN = float3x3(T, B, N);
-    return normalize(mul(TBN, texNormal));
+    return normalize(mul(texNormal, TBN));
 }
 
 // PBR direct lighting
@@ -275,8 +275,6 @@ float4 main(PSInput input) : SV_Target0 {
     // Simple tone mapping (Reinhard)
     color = color / (color + float3(1.0, 1.0, 1.0));
 
-    // Gamma correction
-    color = pow(color, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
-
+    // Keep output linear; the sRGB swapchain attachment performs final encoding.
     return float4(color, albedo.a);
 }
