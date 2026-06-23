@@ -11,6 +11,10 @@ namespace leisure {
 class IRHIDevice;
 
 struct VulkanIBLBakeResult {
+    std::unique_ptr<IRHITexture> skybox_texture;
+    std::unique_ptr<IRHISampler> skybox_sampler;
+    uint32_t skybox_size = 0;
+
     std::unique_ptr<IRHITexture> irradiance_texture;
     std::unique_ptr<IRHISampler> irradiance_sampler;
     uint32_t irradiance_size = 0;

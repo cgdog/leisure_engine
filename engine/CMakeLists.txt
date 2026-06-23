@@ -69,6 +69,62 @@ target_link_libraries(${engine_name} PRIVATE Vulkan::Vulkan glfw)
 message(STATUS "Vulkan found: ${Vulkan_FOUND}")
 message(STATUS "Vulkan version: ${Vulkan_VERSION}")
 target_link_libraries(${engine_name} PUBLIC glm::glm)
+target_compile_definitions(${engine_name} PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE=1)
+
+if(NOT DEFINED ENV{VULKAN_SDK})
+    message(FATAL_ERROR "VULKAN_SDK is required because Leisure uses Slang reflection for shader layouts")
+endif()
+
+set(LEISURE_VULKAN_SDK "$ENV{VULKAN_SDK}")
+find_path(LEISURE_SLANG_INCLUDE_DIR
+    NAMES slang/slang.h
+    HINTS "${LEISURE_VULKAN_SDK}"
+    PATH_SUFFIXES include Include
+    NO_DEFAULT_PATH
+)
+find_library(LEISURE_SLANG_LIBRARY
+    NAMES slang libslang
+    HINTS "${LEISURE_VULKAN_SDK}"
+    PATH_SUFFIXES lib Lib bin Bin
+    NO_DEFAULT_PATH
+)
+
+if(NOT LEISURE_SLANG_INCLUDE_DIR OR NOT LEISURE_SLANG_LIBRARY)
+    message(FATAL_ERROR
+        "Slang SDK not found under VULKAN_SDK='${LEISURE_VULKAN_SDK}'. "
+        "Expected slang/slang.h and the slang library in the Vulkan SDK.")
+endif()
+
+target_include_directories(${engine_name} SYSTEM PRIVATE "${LEISURE_SLANG_INCLUDE_DIR}")
+target_link_libraries(${engine_name} PRIVATE "${LEISURE_SLANG_LIBRARY}")
+
+get_filename_component(LEISURE_SLANG_LIBRARY_DIR "${LEISURE_SLANG_LIBRARY}" DIRECTORY)
+if(APPLE OR UNIX)
+    set_property(TARGET ${engine_name} APPEND PROPERTY BUILD_RPATH "${LEISURE_SLANG_LIBRARY_DIR}")
+    set(CMAKE_BUILD_RPATH "${CMAKE_BUILD_RPATH};${LEISURE_SLANG_LIBRARY_DIR}" PARENT_SCOPE)
+endif()
+
+if(WIN32)
+    find_file(LEISURE_SLANG_RUNTIME_LIBRARY
+        NAMES slang.dll
+        HINTS "${LEISURE_VULKAN_SDK}"
+        PATH_SUFFIXES bin Bin
+        NO_DEFAULT_PATH
+    )
+    if(LEISURE_SLANG_RUNTIME_LIBRARY)
+        add_custom_target(copy_slang_runtime ALL
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${LEISURE_SLANG_RUNTIME_LIBRARY}"
+                    "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+            COMMENT "Copying Slang runtime library"
+        )
+        add_dependencies(${engine_name} copy_slang_runtime)
+    endif()
+endif()
+
+message(STATUS "Slang include dir: ${LEISURE_SLANG_INCLUDE_DIR}")
+message(STATUS "Slang library: ${LEISURE_SLANG_LIBRARY}")
 
 # VMA configuration
 target_compile_definitions(${engine_name} PRIVATE VMA_STATIC_VULKAN_FUNCTIONS=1)

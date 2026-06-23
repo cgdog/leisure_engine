@@ -36,6 +36,8 @@ namespace leisure {
         ShaderHandle LoadShader(const std::string& file_path, const std::string& entry_point) override;
         MeshHandle CreateMesh(const MeshData& mesh_data) override;
         PipelineHandle CreateGraphicsPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) override;
+        PipelineHandle CreateGraphicsPipeline(const GraphicsPipelineDesc& desc) override;
+        void SubmitFrameData(const RenderFrameData& frame_data) override;
         void SubmitDraw(const DrawCall& draw_call) override;
         void DestroyShader(ShaderHandle shader) override;
         void DestroyMesh(MeshHandle mesh) override;
@@ -74,7 +76,8 @@ namespace leisure {
     private:
         void CreateDefaultVertexLayout(RHIVertexBinding& binding, std::vector<RHIVertexAttribute>& attributes);
         void ExecuteDrawCall(IRHICommandBuffer* command_buffer, const DrawCall& draw_call);
-        ShaderLayout ReflectShaderLayout(const std::string& file_path);
+        bool ReflectShaderLayout(const std::string& file_path, const std::string& entry_point,
+                                 ShaderLayout* out_layout, RHIShaderStage* out_stage);
         ShaderLayout MergeShaderLayouts(const ShaderLayout& vertex_layout, const ShaderLayout& fragment_layout);
         void FillBuiltinPushConstants(std::vector<uint8_t>& push_data, const ShaderLayout& layout,
                                       const DrawCall& draw_call) const;
@@ -92,6 +95,7 @@ namespace leisure {
         std::unordered_map<MeshHandle, MeshResource> meshes_;
         std::unordered_map<PipelineHandle, PipelineResource> pipelines_;
         std::unordered_map<TextureHandle, TextureResource> textures_;
+        std::unordered_map<std::string, PipelineHandle> pipeline_cache_;
 
         // RHI-level descriptor pool (backend-independent)
         std::unique_ptr<IRHIDescriptorPool> descriptor_pool_;
@@ -104,6 +108,7 @@ namespace leisure {
 
         // Pending draw calls
         std::vector<DrawCall> pending_draws_;
+        RenderFrameData current_frame_data_;
 
         // Per-frame descriptor set tracking (for deferred freeing)
         // Indexed by frame-in-flight slot; freed when fence for that slot completes.

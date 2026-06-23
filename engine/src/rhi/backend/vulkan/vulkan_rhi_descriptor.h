@@ -30,6 +30,9 @@ namespace leisure {
         void* AllocateDescriptorSetWithRawLayout(void* raw_layout) override;
         void WriteImageSampler(void* descriptor_set, uint32_t binding,
                                IRHITexture* texture, IRHISampler* sampler) override;
+        void WriteBuffer(void* descriptor_set, uint32_t binding,
+                         IRHIBuffer* buffer, size_t offset, size_t range,
+                         RHIDescriptorType descriptor_type) override;
         void Reset() override;
         void FreeDescriptorSet(void* descriptor_set) override;
 

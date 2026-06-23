@@ -210,10 +210,13 @@ namespace leisure {
             // Update scene (call update callbacks on all nodes)
             if (scene_) {
                 scene_->Update(delta_time);
-                
-                // Submit all visible nodes' draw calls to renderer
-                scene_->SubmitDrawCalls(renderer_.get());
             }
+
+            RenderFrameData frame_data;
+            if (scene_) {
+                scene_->BuildRenderFrameData(&frame_data);
+            }
+            renderer_->SubmitFrameData(frame_data);
 
             // Render the frame (process all pending draw calls)
             if (!renderer_->RenderFrame(command_buffer.get(), image_index, current_frame_)) {

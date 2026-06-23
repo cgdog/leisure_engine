@@ -3,8 +3,32 @@
 #include "vulkan_rhi_shader.h"
 #include "leisure/rhi/rhi_constants.h"
 #include <spdlog/spdlog.h>
+#include <algorithm>
 
 namespace leisure {
+    namespace {
+        VkCompareOp ToVkCompareOp(RHIDepthCompareOp op) {
+            switch (op) {
+                case RHIDepthCompareOp::Never: return VK_COMPARE_OP_NEVER;
+                case RHIDepthCompareOp::Less: return VK_COMPARE_OP_LESS;
+                case RHIDepthCompareOp::Equal: return VK_COMPARE_OP_EQUAL;
+                case RHIDepthCompareOp::LessOrEqual: return VK_COMPARE_OP_LESS_OR_EQUAL;
+                case RHIDepthCompareOp::Greater: return VK_COMPARE_OP_GREATER;
+                case RHIDepthCompareOp::NotEqual: return VK_COMPARE_OP_NOT_EQUAL;
+                case RHIDepthCompareOp::GreaterOrEqual: return VK_COMPARE_OP_GREATER_OR_EQUAL;
+                case RHIDepthCompareOp::Always: return VK_COMPARE_OP_ALWAYS;
+                default: return VK_COMPARE_OP_LESS;
+            }
+        }
+
+        VkShaderStageFlags ToVkShaderStages(uint32_t stage_flags) {
+            VkShaderStageFlags vk_stage_flags = 0;
+            if (stage_flags & 0x1) vk_stage_flags |= VK_SHADER_STAGE_VERTEX_BIT;
+            if (stage_flags & 0x2) vk_stage_flags |= VK_SHADER_STAGE_FRAGMENT_BIT;
+            return vk_stage_flags == 0 ? VK_SHADER_STAGE_FRAGMENT_BIT : vk_stage_flags;
+        }
+    }
+
     VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& desc) {
         logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
         
@@ -140,43 +164,56 @@ namespace leisure {
         dynamic_state.dynamicStateCount = static_cast<uint32_t>(dynamic_states.size());
         dynamic_state.pDynamicStates = dynamic_states.data();
         
-        // Descriptor set layout
-        std::vector<VkDescriptorSetLayoutBinding> layout_bindings;
+        // Descriptor set layouts
+        uint32_t max_set = 0;
+        bool has_descriptors = !desc.descriptor_bindings.empty();
         for (const auto& binding : desc.descriptor_bindings) {
-            VkDescriptorSetLayoutBinding vk_binding{};
-            vk_binding.binding = binding.binding;
-            switch (binding.descriptor_type) {
-                case RHIDescriptorType::CombinedImageSampler:
-                    vk_binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-                    break;
-                case RHIDescriptorType::UniformBuffer:
-                    vk_binding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-                    break;
-                case RHIDescriptorType::StorageBuffer:
-                    vk_binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-                    break;
-                default:
-                    vk_binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-                    break;
-            }
-            vk_binding.descriptorCount = binding.descriptor_count;
-            vk_binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-            layout_bindings.push_back(vk_binding);
+            max_set = std::max(max_set, binding.set);
         }
 
-        VkDescriptorSetLayoutCreateInfo set_layout_info{};
-        set_layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        set_layout_info.bindingCount = static_cast<uint32_t>(layout_bindings.size());
-        set_layout_info.pBindings = layout_bindings.data();
-
         std::vector<VkDescriptorSetLayout> set_layouts;
-        if (!layout_bindings.empty()) {
-            if (vkCreateDescriptorSetLayout(logical_device_, &set_layout_info, nullptr, &descriptor_set_layout_) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to create descriptor set layout");
-                descriptor_set_layout_ = VK_NULL_HANDLE;
-            } else {
-                set_layouts.push_back(descriptor_set_layout_);
+        if (has_descriptors) {
+            std::vector<std::vector<VkDescriptorSetLayoutBinding>> bindings_by_set(max_set + 1);
+            for (const auto& binding : desc.descriptor_bindings) {
+                VkDescriptorSetLayoutBinding vk_binding{};
+                vk_binding.binding = binding.binding;
+                switch (binding.descriptor_type) {
+                    case RHIDescriptorType::CombinedImageSampler:
+                        vk_binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                        break;
+                    case RHIDescriptorType::UniformBuffer:
+                        vk_binding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+                        break;
+                    case RHIDescriptorType::StorageBuffer:
+                        vk_binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                        break;
+                    default:
+                        vk_binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                        break;
+                }
+                vk_binding.descriptorCount = binding.descriptor_count;
+                vk_binding.stageFlags = ToVkShaderStages(binding.stage_flags);
+                bindings_by_set[binding.set].push_back(vk_binding);
             }
+
+            descriptor_set_layouts_.resize(max_set + 1, VK_NULL_HANDLE);
+            set_layouts.resize(max_set + 1, VK_NULL_HANDLE);
+            for (uint32_t set = 0; set <= max_set; ++set) {
+                VkDescriptorSetLayoutCreateInfo set_layout_info{};
+                set_layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+                set_layout_info.bindingCount = static_cast<uint32_t>(bindings_by_set[set].size());
+                set_layout_info.pBindings = bindings_by_set[set].empty() ? nullptr : bindings_by_set[set].data();
+
+                if (vkCreateDescriptorSetLayout(logical_device_, &set_layout_info, nullptr,
+                                                &descriptor_set_layouts_[set]) != VK_SUCCESS) {
+                    SPDLOG_ERROR("Failed to create descriptor set layout {}", set);
+                    descriptor_set_layouts_[set] = VK_NULL_HANDLE;
+                    return;
+                }
+                set_layouts[set] = descriptor_set_layouts_[set];
+            }
+
+            descriptor_set_layout_ = descriptor_set_layouts_.empty() ? VK_NULL_HANDLE : descriptor_set_layouts_[0];
         }
         
         // Push constants
@@ -225,9 +262,9 @@ namespace leisure {
         // Depth-stencil state
         VkPipelineDepthStencilStateCreateInfo depth_stencil{};
         depth_stencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-        depth_stencil.depthTestEnable = VK_TRUE;
-        depth_stencil.depthWriteEnable = VK_TRUE;
-        depth_stencil.depthCompareOp = VK_COMPARE_OP_LESS;
+        depth_stencil.depthTestEnable = desc.depth_test_enable ? VK_TRUE : VK_FALSE;
+        depth_stencil.depthWriteEnable = desc.depth_write_enable ? VK_TRUE : VK_FALSE;
+        depth_stencil.depthCompareOp = ToVkCompareOp(desc.depth_compare_op);
         depth_stencil.depthBoundsTestEnable = VK_FALSE;
         depth_stencil.stencilTestEnable = VK_FALSE;
         depth_stencil.minDepthBounds = 0.0f;
@@ -258,8 +295,13 @@ namespace leisure {
     }
 
     VulkanRHIPipeline::~VulkanRHIPipeline() {
-        if (descriptor_set_layout_ != VK_NULL_HANDLE && logical_device_ != VK_NULL_HANDLE) {
-            vkDestroyDescriptorSetLayout(logical_device_, descriptor_set_layout_, nullptr);
+        if (logical_device_ != VK_NULL_HANDLE) {
+            for (auto layout : descriptor_set_layouts_) {
+                if (layout != VK_NULL_HANDLE) {
+                    vkDestroyDescriptorSetLayout(logical_device_, layout, nullptr);
+                }
+            }
+            descriptor_set_layouts_.clear();
             descriptor_set_layout_ = VK_NULL_HANDLE;
         }
         if (pipeline_ != VK_NULL_HANDLE && logical_device_ != VK_NULL_HANDLE) {
@@ -270,5 +312,12 @@ namespace leisure {
             vkDestroyPipelineLayout(logical_device_, pipeline_layout_, nullptr);
             pipeline_layout_ = VK_NULL_HANDLE;
         }
+    }
+
+    void* VulkanRHIPipeline::GetNativeDescriptorSetLayout(uint32_t set_index) const {
+        if (set_index >= descriptor_set_layouts_.size()) {
+            return nullptr;
+        }
+        return descriptor_set_layouts_[set_index];
     }
 }

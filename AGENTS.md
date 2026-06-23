@@ -24,7 +24,7 @@ Do not use C++20 modules.
 - `examples/`: development examples used to validate features.
 - `examples/primitives/`: renders procedural primitives such as quad, sphere, cylinder, cube, icosphere, and cone.
 - `examples/gltf_demo/`: loads a glTF model and renders a PBR material setup with GPU-baked IBL textures.
-- `shaders/`: Slang shader sources and generated `.spv` files.
+- `engine/shaders/`: Slang shader sources and generated `.spv` files.
 - `third_party/`: vendored dependencies.
 - `editor/`: present but not currently enabled from the root CMake file.
 
@@ -50,7 +50,7 @@ cmake -S . -B build -DLEISURE_RHI_BACKEND=VULKAN
 Compile shaders with:
 
 ```sh
-shaders/compile_shaders.sh
+engine/shaders/compile_shaders.sh
 ```
 
 This script expects `slangc` either on `PATH` or under `$VULKAN_SDK/bin/slangc`.
@@ -103,7 +103,7 @@ Current public RHI APIs still contain some `void*` native handles and some integ
 - Keep implementation-only headers in `engine/src/...`.
 - Prefer RAII ownership with `std::unique_ptr` and shared resources with `std::shared_ptr`, matching existing code.
 - Use `spdlog` for logging.
-- Use `glm` for math. Examples currently define `GLM_FORCE_DEPTH_ZERO_TO_ONE` before including GLM.
+- Use `glm` for math. `GLM_FORCE_DEPTH_ZERO_TO_ONE=1` is defined by the engine target and propagated to examples.
 - Keep changes scoped. Do not refactor unrelated systems while implementing a feature or fix.
 - Do not reformat unrelated existing code just to make it match Google C++ Style.
 - Do not edit vendored code in `third_party/` unless the task explicitly requires it.
@@ -111,10 +111,14 @@ Current public RHI APIs still contain some `void*` native handles and some integ
 
 ## Shader Guidelines
 
-- Author shaders in Slang (`.slang`) under `shaders/`.
+- Author shaders in Slang (`.slang`) under `engine/shaders/`.
 - Generated SPIR-V files (`.spv`) are currently checked in next to sources.
 - Most shaders use `main` as the entry point.
 - Keep shader-side layouts synchronized with C++ push constant and descriptor structs. Several renderer structs have `static_assert` size checks for this reason.
+- Shader layout discovery is Slang-reflection only. Do not add source parser or regex fallback logic.
+- Custom shaders may use arbitrary user material push constant fields. The renderer auto-fills built-in push constant names when present: `modelMatrix`, `viewProjMatrix`, `cameraPos`, `lightDir`, `lightColor`, `lightIntensity`, `ambientColor`, `iblIntensity`, and `useIBL`. Material parameters with matching names override or fill remaining fields.
+- Built-in texture descriptor names currently recognized by renderer frame/environment state are: `gIrradianceMap`, `gPrefilteredMap`, `gBRDFLUT`, and `gSkyboxMap` / `gSkybox` / `gEnvironmentMap`. User materials can bind any reflected texture name explicitly.
+- Current built-in shader conventions use descriptor set `0`; PBR binds material textures at bindings `0` through `4`, IBL textures at `5` through `7`, and the skybox cubemap at binding `0` for the skybox pipeline. Prefer explicit `[[vk::binding(binding, set)]]` annotations in Slang.
 - PBR fragment output should remain linear when rendering to an sRGB attachment; do not add manual gamma correction unless the render target format changes.
 - IBL generation shaders should keep cube-face direction reconstruction in fragment shader paths so they work with the fullscreen-triangle bake pipeline.
 - Remember that shader output is Vulkan/SPIR-V today, but the source language choice should support future backend expansion.
@@ -156,7 +160,7 @@ cmake --build build
 For shader changes, run:
 
 ```sh
-shaders/compile_shaders.sh
+engine/shaders/compile_shaders.sh
 ```
 
 For rendering changes, run the relevant executable from `build/bin` when local graphics support is available. If execution is not possible in the current environment, report that clearly.

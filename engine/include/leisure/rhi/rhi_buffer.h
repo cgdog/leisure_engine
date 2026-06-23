@@ -45,6 +45,15 @@ namespace leisure {
          */
         virtual size_t GetSize() const = 0;
 
+        /**
+         * @brief Updates buffer contents.
+         */
+        virtual bool UpdateData(const void* data, size_t size, size_t offset = 0) = 0;
+
+        /**
+         * @brief Gets the backend-native buffer handle as an opaque pointer.
+         */
+        virtual void* GetNativeHandle() const = 0;
 
     protected:
         IRHIBuffer() = default;

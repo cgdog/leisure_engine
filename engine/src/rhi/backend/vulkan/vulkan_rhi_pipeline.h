@@ -2,6 +2,7 @@
 
 #include "leisure/rhi/rhi_pipeline.h"
 #include <vulkan/vulkan.h>
+#include <vector>
 
 namespace leisure {
     class IRHIDevice;
@@ -38,11 +39,13 @@ namespace leisure {
          * @brief Gets the native descriptor set layout handle.
          */
         void* GetNativeDescriptorSetLayout() const override { return descriptor_set_layout_; }
+        void* GetNativeDescriptorSetLayout(uint32_t set_index) const override;
 
     private:
         VkDevice logical_device_ = VK_NULL_HANDLE;
         VkPipeline pipeline_ = VK_NULL_HANDLE;
         VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;
         VkDescriptorSetLayout descriptor_set_layout_ = VK_NULL_HANDLE;
+        std::vector<VkDescriptorSetLayout> descriptor_set_layouts_;
     };
 }

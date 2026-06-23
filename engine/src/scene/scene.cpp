@@ -1,6 +1,7 @@
 #include "leisure/scene/scene.h"
 #include "leisure/render/renderer.h"
 #include <algorithm>
+#include <utility>
 
 namespace leisure {
     Scene::Scene() {
@@ -80,6 +81,22 @@ namespace leisure {
         }
     }
 
+    void Scene::BuildRenderFrameData(RenderFrameData* frame_data) const {
+        if (!frame_data) {
+            return;
+        }
+
+        frame_data->frame = frame_;
+        frame_data->ambient = ambient_;
+        frame_data->directional_lights = directional_lights_;
+        frame_data->environment = environment_;
+        frame_data->draws.clear();
+
+        for (const auto& root : root_nodes_) {
+            CollectDrawCallsRecursive(*root, &frame_data->draws);
+        }
+    }
+
     void Scene::UpdateNodeRecursive(SceneNode& node, float delta_time) {
         // Apply filter
         if (!traversal_filter_(node)) {
@@ -111,6 +128,26 @@ namespace leisure {
         // Recursively submit children
         for (const auto& child : node.GetChildren()) {
             SubmitDrawCallsRecursive(*child, renderer);
+        }
+    }
+
+    void Scene::CollectDrawCallsRecursive(const SceneNode& node, std::vector<DrawCall>* draws) const {
+        if (!draws || !traversal_filter_(node)) {
+            return;
+        }
+
+        if (node.IsVisible() &&
+            node.GetMesh() != INVALID_MESH &&
+            node.GetPipeline() != INVALID_PIPELINE) {
+            DrawCall draw_call = node.CreateDrawCall();
+            if (draw_call.frame.view_proj == glm::mat4(1.0f)) {
+                draw_call.frame = frame_;
+            }
+            draws->push_back(std::move(draw_call));
+        }
+
+        for (const auto& child : node.GetChildren()) {
+            CollectDrawCallsRecursive(*child, draws);
         }
     }
 

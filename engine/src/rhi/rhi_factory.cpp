@@ -6,6 +6,7 @@
 #include "leisure/rhi/rhi_pipeline.h"
 #include "leisure/rhi/rhi_texture.h"
 #include "leisure/rhi/rhi_descriptor.h"
+#include "leisure/rhi/rhi_environment.h"
 
 #ifdef LEISURE_RHI_VULKAN
     #include "backend/vulkan/vulkan_rhi_device.h"
@@ -16,6 +17,7 @@
     #include "backend/vulkan/vulkan_rhi_pipeline.h"
     #include "backend/vulkan/vulkan_rhi_texture.h"
     #include "backend/vulkan/vulkan_rhi_descriptor.h"
+    #include "backend/vulkan/vulkan_ibl_baker.h"
 #endif
 
 namespace leisure {
@@ -247,6 +249,46 @@ namespace leisure {
         return nullptr;
 #elif defined(LEISURE_RHI_D3D12)
         return nullptr;
+#else
+        #error "No RHI backend selected"
+#endif
+    }
+
+    bool BakeEnvironmentIBL(IRHIDevice* device,
+                            const std::string& hdr_path,
+                            const float* hdr_data,
+                            int hdr_width,
+                            int hdr_height,
+                            uint32_t env_cube_size,
+                            RHIEnvironmentIBLBakeResult* out_result) {
+#ifdef LEISURE_RHI_VULKAN
+        if (!out_result) {
+            return false;
+        }
+        VulkanIBLBakeResult vulkan_result;
+        if (!BakeEnvironmentIBLWithVulkan(device, hdr_path, hdr_data, hdr_width, hdr_height,
+                                          env_cube_size, &vulkan_result)) {
+            return false;
+        }
+
+        out_result->skybox_texture = std::move(vulkan_result.skybox_texture);
+        out_result->skybox_sampler = std::move(vulkan_result.skybox_sampler);
+        out_result->skybox_size = vulkan_result.skybox_size;
+        out_result->irradiance_texture = std::move(vulkan_result.irradiance_texture);
+        out_result->irradiance_sampler = std::move(vulkan_result.irradiance_sampler);
+        out_result->irradiance_size = vulkan_result.irradiance_size;
+        out_result->prefiltered_texture = std::move(vulkan_result.prefiltered_texture);
+        out_result->prefiltered_sampler = std::move(vulkan_result.prefiltered_sampler);
+        out_result->prefiltered_size = vulkan_result.prefiltered_size;
+        out_result->prefiltered_mip_levels = vulkan_result.prefiltered_mip_levels;
+        out_result->brdf_lut_texture = std::move(vulkan_result.brdf_lut_texture);
+        out_result->brdf_lut_sampler = std::move(vulkan_result.brdf_lut_sampler);
+        out_result->brdf_lut_size = vulkan_result.brdf_lut_size;
+        return true;
+#elif defined(LEISURE_RHI_METAL)
+        return false;
+#elif defined(LEISURE_RHI_D3D12)
+        return false;
 #else
         #error "No RHI backend selected"
 #endif

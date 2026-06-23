@@ -175,7 +175,7 @@ namespace leisure {
          * @param descriptor_set Native descriptor set handle.
          * @return true if binding succeeds.
          */
-        virtual bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set) = 0;
+        virtual bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set, uint32_t set_index = 0) = 0;
 
         /**
          * @brief Submits the command buffer to the GPU queue.

@@ -1,6 +1,6 @@
 #include "leisure/core/resource_manager.h"
 #include "leisure/rhi/rhi_factory.h"
-#include "rhi/backend/vulkan/vulkan_ibl_baker.h"
+#include "leisure/rhi/rhi_environment.h"
 #include "leisure/rhi/rhi_device.h"
 #include <algorithm>
 #include <spdlog/spdlog.h>
@@ -685,6 +685,7 @@ void ResourceManager::ClearCache() {
     textures_.clear();
     meshes_.clear();
     gltf_models_.clear();
+    environment_maps_.clear();
     SPDLOG_INFO("Resource cache cleared");
 }
 
@@ -694,24 +695,53 @@ bool ResourceManager::LoadEnvironmentMap(const std::string& path, uint32_t cube_
                                          std::shared_ptr<Texture>& out_irradiance,
                                          std::shared_ptr<Texture>& out_prefiltered,
                                          std::shared_ptr<Texture>& out_brdf_lut) {
+    auto environment = LoadEnvironmentMap(path, cube_face_size);
+    if (!environment || !environment->IsLoaded()) {
+        return false;
+    }
+
+    out_irradiance = environment->GetIrradiance();
+    out_prefiltered = environment->GetPrefiltered();
+    out_brdf_lut = environment->GetBRDFLUT();
+    return out_irradiance && out_prefiltered && out_brdf_lut;
+}
+
+std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::string& path,
+                                                                    uint32_t cube_face_size) {
+    const std::string cache_key = path + "::" + std::to_string(cube_face_size);
+    auto cached = environment_maps_.find(cache_key);
+    if (cached != environment_maps_.end()) {
+        SPDLOG_DEBUG("Environment map cache hit: {}", cache_key);
+        return cached->second;
+    }
+
     SPDLOG_INFO("Loading HDR environment map: {} (cube face size={})", path, cube_face_size);
 
     int hdr_width, hdr_height, hdr_channels;
     float* hdr_data = stbi_loadf(path.c_str(), &hdr_width, &hdr_height, &hdr_channels, 4);
     if (!hdr_data) {
         SPDLOG_ERROR("Failed to load HDR: {} - {}", path, stbi_failure_reason());
-        return false;
+        return nullptr;
     }
     SPDLOG_INFO("HDR loaded: {}x{}, {} channels", hdr_width, hdr_height, hdr_channels);
 
-    VulkanIBLBakeResult bake_result;
-    bool baked = BakeEnvironmentIBLWithVulkan(device_, path, hdr_data, hdr_width, hdr_height,
-                                              cube_face_size, &bake_result);
+    RHIEnvironmentIBLBakeResult bake_result;
+    bool baked = BakeEnvironmentIBL(device_, path, hdr_data, hdr_width, hdr_height,
+                                    cube_face_size, &bake_result);
     stbi_image_free(hdr_data);
     if (!baked) {
         SPDLOG_ERROR("Failed to bake IBL textures on GPU: {}", path);
-        return false;
+        return nullptr;
     }
+
+    auto skybox_texture = std::make_shared<Texture>();
+    skybox_texture->path_ = path + "::skybox";
+    skybox_texture->info_.width = bake_result.skybox_size;
+    skybox_texture->info_.height = bake_result.skybox_size;
+    skybox_texture->info_.channels = 4;
+    skybox_texture->rhi_texture_ = std::move(bake_result.skybox_texture);
+    skybox_texture->rhi_sampler_ = std::move(bake_result.skybox_sampler);
+    skybox_texture->loaded_ = true;
 
     auto irradiance_texture = std::make_shared<Texture>();
     irradiance_texture->path_ = path + "::irradiance";
@@ -740,12 +770,19 @@ bool ResourceManager::LoadEnvironmentMap(const std::string& path, uint32_t cube_
     lut_texture->rhi_sampler_ = std::move(bake_result.brdf_lut_sampler);
     lut_texture->loaded_ = true;
 
-    out_irradiance = irradiance_texture;
-    out_prefiltered = prefiltered_texture;
-    out_brdf_lut = lut_texture;
+    auto environment = std::make_shared<EnvironmentMap>();
+    environment->path_ = path;
+    environment->cube_face_size_ = cube_face_size;
+    environment->skybox_ = skybox_texture;
+    environment->irradiance_ = irradiance_texture;
+    environment->prefiltered_ = prefiltered_texture;
+    environment->brdf_lut_ = lut_texture;
+    environment->loaded_ = true;
+
+    environment_maps_[cache_key] = environment;
 
     SPDLOG_INFO("Environment map loaded and IBL textures generated successfully on GPU");
-    return true;
+    return environment;
 }
 
 // Private implementation methods

@@ -172,7 +172,7 @@ namespace leisure {
         /**
          * @brief Binds descriptor sets to the pipeline.
          */
-        bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set) override;
+        bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set, uint32_t set_index = 0) override;
 
         /**
          * @brief Submits the command buffer to the GPU queue.

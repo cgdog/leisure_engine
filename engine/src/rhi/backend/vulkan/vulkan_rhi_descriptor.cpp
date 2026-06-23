@@ -1,5 +1,6 @@
 #include "vulkan_rhi_descriptor.h"
 #include "vulkan_rhi_texture.h"
+#include "leisure/rhi/rhi_buffer.h"
 #include "leisure/rhi/rhi_device.h"
 #include <spdlog/spdlog.h>
 
@@ -133,6 +134,32 @@ namespace leisure {
         write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         write.descriptorCount = 1;
         write.pImageInfo = &image_info;
+
+        vkUpdateDescriptorSets(logical_device_, 1, &write, 0, nullptr);
+    }
+
+    void VulkanRHIDescriptorPool::WriteBuffer(void* descriptor_set, uint32_t binding,
+                                              IRHIBuffer* buffer, size_t offset, size_t range,
+                                              RHIDescriptorType descriptor_type) {
+        if (!descriptor_set || !buffer) return;
+        if (offset > buffer->GetSize()) {
+            SPDLOG_ERROR("Descriptor buffer offset out of range: offset={}, size={}", offset, buffer->GetSize());
+            return;
+        }
+
+        VkDescriptorBufferInfo buffer_info{};
+        buffer_info.buffer = static_cast<VkBuffer>(buffer->GetNativeHandle());
+        buffer_info.offset = offset;
+        buffer_info.range = range == 0 ? buffer->GetSize() - offset : range;
+
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = static_cast<VkDescriptorSet>(descriptor_set);
+        write.dstBinding = binding;
+        write.dstArrayElement = 0;
+        write.descriptorType = ToVkDescriptorType(descriptor_type);
+        write.descriptorCount = 1;
+        write.pBufferInfo = &buffer_info;
 
         vkUpdateDescriptorSets(logical_device_, 1, &write, 0, nullptr);
     }

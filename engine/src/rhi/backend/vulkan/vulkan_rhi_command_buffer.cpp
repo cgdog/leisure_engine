@@ -450,13 +450,13 @@ namespace leisure {
         /**
          * @brief Binds descriptor sets to the pipeline.
          */
-        bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set) {
+        bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set, uint32_t set_index) {
             VkPipelineLayout vk_layout = static_cast<VkPipelineLayout>(pipeline_layout);
             VkDescriptorSet vk_set = static_cast<VkDescriptorSet>(descriptor_set);
 
             if (vk_set != VK_NULL_HANDLE) {
                 vkCmdBindDescriptorSets(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                       vk_layout, 0, 1, &vk_set, 0, nullptr);
+                                       vk_layout, set_index, 1, &vk_set, 0, nullptr);
             }
             return true;
         }
@@ -595,8 +595,8 @@ namespace leisure {
         impl_->SetDepthAttachment(depth_image, depth_image_view);
     }
 
-    bool VulkanRHICommandBuffer::BindDescriptorSet(void* pipeline_layout, void* descriptor_set) {
-        return impl_->BindDescriptorSet(pipeline_layout, descriptor_set);
+    bool VulkanRHICommandBuffer::BindDescriptorSet(void* pipeline_layout, void* descriptor_set, uint32_t set_index) {
+        return impl_->BindDescriptorSet(pipeline_layout, descriptor_set, set_index);
     }
 
     bool VulkanRHICommandBuffer::Submit(IRHISemaphore* wait_semaphore, IRHISemaphore* semaphore_to_signal, IRHIFence* fence_to_signal) {

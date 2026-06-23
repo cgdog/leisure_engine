@@ -5,26 +5,13 @@
 #include <memory>
 #include <vector>
 #include <glm/glm.hpp>
+#include "leisure/core/material.h"
+#include "leisure/core/resource.h"
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_texture.h"
 #include "leisure/render/renderer.h"
 
 namespace leisure {
-
-/**
- * @brief Base class for all resources.
- */
-class Resource {
-public:
-    virtual ~Resource() = default;
-
-    const std::string& GetPath() const { return path_; }
-    bool IsLoaded() const { return loaded_; }
-
-protected:
-    std::string path_;
-    bool loaded_ = false;
-};
 
 /**
  * @brief Texture resource with both CPU and GPU data.
@@ -57,39 +44,6 @@ private:
     std::unique_ptr<IRHITexture> rhi_texture_;
     std::unique_ptr<IRHISampler> rhi_sampler_;
     std::vector<uint8_t> pixel_data_;
-};
-
-/**
- * @brief Generic material resource with shader-addressable parameters.
- */
-class Material : public Resource {
-public:
-    const std::string& GetName() const { return name_; }
-    const MaterialParameters& GetParameters() const { return parameters_; }
-    MaterialParameters& GetParameters() { return parameters_; }
-    const std::unordered_map<std::string, std::string>& GetTexturePaths() const { return texture_paths_; }
-    const std::string& GetTexturePath(const std::string& name) const {
-        static const std::string empty;
-        auto it = texture_paths_.find(name);
-        return it == texture_paths_.end() ? empty : it->second;
-    }
-
-    void SetFloat(const std::string& name, float value) { parameters_.SetFloat(name, value); }
-    void SetInt(const std::string& name, int32_t value) { parameters_.SetInt(name, value); }
-    void SetVector2(const std::string& name, const glm::vec2& value) { parameters_.SetVector2(name, value); }
-    void SetVector3(const std::string& name, const glm::vec3& value) { parameters_.SetVector3(name, value); }
-    void SetVector4(const std::string& name, const glm::vec4& value) { parameters_.SetVector4(name, value); }
-    void SetVector(const std::string& name, const glm::vec4& value) { parameters_.SetVector(name, value); }
-    void SetMatrix4(const std::string& name, const glm::mat4& value) { parameters_.SetMatrix4(name, value); }
-    void SetTexture(const std::string& name, TextureHandle texture) { parameters_.SetTexture(name, texture); }
-    void SetTexturePath(const std::string& name, const std::string& path) { texture_paths_[name] = path; }
-
-    friend class ResourceManager;
-
-private:
-    std::string name_;
-    MaterialParameters parameters_;
-    std::unordered_map<std::string, std::string> texture_paths_;
 };
 
 /**
@@ -202,6 +156,26 @@ private:
 };
 
 /**
+ * @brief Environment map resource containing radiance and baked IBL textures.
+ */
+class EnvironmentMap : public Resource {
+public:
+    std::shared_ptr<Texture> GetSkybox() const { return skybox_; }
+    std::shared_ptr<Texture> GetIrradiance() const { return irradiance_; }
+    std::shared_ptr<Texture> GetPrefiltered() const { return prefiltered_; }
+    std::shared_ptr<Texture> GetBRDFLUT() const { return brdf_lut_; }
+
+    friend class ResourceManager;
+
+private:
+    uint32_t cube_face_size_ = 0;
+    std::shared_ptr<Texture> skybox_;
+    std::shared_ptr<Texture> irradiance_;
+    std::shared_ptr<Texture> prefiltered_;
+    std::shared_ptr<Texture> brdf_lut_;
+};
+
+/**
  * @brief Resource manager for loading and caching resources.
  *
  * Handles loading textures from image files, meshes from model files,
@@ -262,6 +236,9 @@ public:
                            std::shared_ptr<Texture>& out_prefiltered,
                            std::shared_ptr<Texture>& out_brdf_lut);
 
+    std::shared_ptr<EnvironmentMap> LoadEnvironmentMap(const std::string& path,
+                                                       uint32_t cube_face_size);
+
     /**
      * @brief Clear all cached resources.
      */
@@ -273,6 +250,7 @@ public:
     size_t GetTextureCount() const { return textures_.size(); }
     size_t GetMeshCount() const { return meshes_.size(); }
     size_t GetGLTFCount() const { return gltf_models_.size(); }
+    size_t GetEnvironmentMapCount() const { return environment_maps_.size(); }
 
     /**
      * @brief Gets the RHI device.
@@ -286,6 +264,7 @@ private:
     std::unordered_map<std::string, std::shared_ptr<Texture>> textures_;
     std::unordered_map<std::string, std::shared_ptr<Mesh>> meshes_;
     std::unordered_map<std::string, std::shared_ptr<GLTFModel>> gltf_models_;
+    std::unordered_map<std::string, std::shared_ptr<EnvironmentMap>> environment_maps_;
 
     // Default sampler
     std::unique_ptr<IRHISampler> default_sampler_;

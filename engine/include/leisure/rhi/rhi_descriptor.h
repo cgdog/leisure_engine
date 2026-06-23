@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -8,6 +9,7 @@ namespace leisure {
     class IRHIDevice;
     class IRHITexture;
     class IRHISampler;
+    class IRHIBuffer;
 
     /**
      * @brief Descriptor type enumeration (backend-agnostic).
@@ -22,6 +24,7 @@ namespace leisure {
      * @brief Descriptor set layout binding description.
      */
     struct RHIDescriptorSetLayoutBinding {
+        uint32_t set = 0;
         uint32_t binding = 0;
         RHIDescriptorType descriptor_type = RHIDescriptorType::CombinedImageSampler;
         uint32_t descriptor_count = 1;
@@ -73,6 +76,13 @@ namespace leisure {
          */
         virtual void WriteImageSampler(void* descriptor_set, uint32_t binding,
                                        IRHITexture* texture, IRHISampler* sampler) = 0;
+
+        /**
+         * @brief Writes a buffer descriptor.
+         */
+        virtual void WriteBuffer(void* descriptor_set, uint32_t binding,
+                                 IRHIBuffer* buffer, size_t offset, size_t range,
+                                 RHIDescriptorType descriptor_type) = 0;
 
         /**
          * @brief Resets the descriptor pool, freeing all allocated descriptor sets.

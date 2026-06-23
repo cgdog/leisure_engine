@@ -1,4 +1,5 @@
-#define GLM_FORCE_DEPTH_ZERO_TO_ONE 1
+#include "../example_paths.h"
+
 #include <leisure/core/engine.h>
 #include <leisure/core/window.h>
 #include <leisure/core/resource_manager.h>
@@ -6,9 +7,14 @@
 #include <leisure/scene/node.h>
 #include <leisure/render/renderer.h>
 #include <spdlog/spdlog.h>
+#include <algorithm>
+#include <cmath>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <GLFW/glfw3.h>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 using namespace leisure;
 
@@ -22,11 +28,13 @@ using namespace leisure;
  * - Orbit camera with mouse interaction
  * - Auto-rotation toggle
  * - HDR environment map with IBL (irradiance, prefiltered specular, BRDF LUT)
+ * - Optional skybox rendering for the loaded environment
  *
  * Controls:
  * - Left mouse drag: Orbit camera
  * - Scroll: Zoom in/out
  * - Space: Toggle auto-rotation
+ * - B: Toggle skybox when available
  * - +/- : Zoom in/out
  * - ESC: Exit
  */
@@ -62,25 +70,29 @@ struct OrbitCamera {
     }
 };
 
-// Path to the gltf_demo directory (next to the executable)
-static std::string GetAssetDir() {
-    return "/Users/bytedance/Code/cg/leisure_engine/examples/gltf_demo/";
-}
-
 int main(int argc, char* argv[]) {
     spdlog::set_level(spdlog::level::debug);
     SPDLOG_INFO("=== glTF PBR Demo - DamagedHelmet ===");
 
-    std::string asset_dir = GetAssetDir();
-    std::string model_path = asset_dir + "DamagedHelmet.glb";
-    std::string env_path = asset_dir + "environment.hdr";
+    std::string model_path = leisure::examples::AssetPath(argv[0], "gltf_demo", "DamagedHelmet.glb");
+    std::string env_path = leisure::examples::AssetPath(argv[0], "gltf_demo", "environment.hdr");
+    bool render_skybox = true;
 
-    // Allow overriding paths from command line
-    if (argc > 1) model_path = argv[1];
-    if (argc > 2) env_path = argv[2];
+    std::vector<std::string> positional_args;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--no-skybox") {
+            render_skybox = false;
+        } else {
+            positional_args.push_back(arg);
+        }
+    }
+    if (!positional_args.empty()) model_path = positional_args[0];
+    if (positional_args.size() > 1) env_path = positional_args[1];
 
     SPDLOG_INFO("Model path: {}", model_path);
     SPDLOG_INFO("Env map path: {}", env_path);
+    SPDLOG_INFO("Skybox: {}", render_skybox ? "enabled" : "disabled");
 
     EngineConfig config;
     config.window_title = "Leisure Engine - glTF PBR Demo (DamagedHelmet)";
@@ -125,11 +137,10 @@ int main(int argc, char* argv[]) {
     }
 
     // ========== Load PBR shaders ==========
-    std::string shader_dir = "/Users/bytedance/Code/cg/leisure_engine/shaders/";
     ShaderHandle pbr_vert = renderer->LoadShader(
-        shader_dir + "pbr.vert.slang", "main");
+        leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"), "main");
     ShaderHandle pbr_frag = renderer->LoadShader(
-        shader_dir + "pbr.frag.slang", "main");
+        leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"), "main");
 
     if (pbr_vert == INVALID_SHADER || pbr_frag == INVALID_SHADER) {
         SPDLOG_ERROR("Failed to load PBR shaders");
@@ -144,15 +155,20 @@ int main(int argc, char* argv[]) {
     }
 
     // ========== Load environment map and generate IBL textures ==========
-    std::shared_ptr<Texture> ibl_irradiance;
-    std::shared_ptr<Texture> ibl_prefiltered;
-    std::shared_ptr<Texture> ibl_brdf_lut;
-
+    TextureHandle skybox_handle = INVALID_TEXTURE;
     TextureHandle ibl_irradiance_handle = INVALID_TEXTURE;
     TextureHandle ibl_prefiltered_handle = INVALID_TEXTURE;
     TextureHandle ibl_brdf_lut_handle = INVALID_TEXTURE;
 
-    if (resource_mgr.LoadEnvironmentMap(env_path, 512, ibl_irradiance, ibl_prefiltered, ibl_brdf_lut)) {
+    auto environment_map = resource_mgr.LoadEnvironmentMap(env_path, 512);
+    if (environment_map && environment_map->IsLoaded()) {
+        auto skybox = environment_map->GetSkybox();
+        auto ibl_irradiance = environment_map->GetIrradiance();
+        auto ibl_prefiltered = environment_map->GetPrefiltered();
+        auto ibl_brdf_lut = environment_map->GetBRDFLUT();
+
+        skybox_handle = renderer->RegisterTexture(
+            skybox->GetRHITexture(), skybox->GetRHISampler());
         ibl_irradiance_handle = renderer->RegisterTexture(
             ibl_irradiance->GetRHITexture(), ibl_irradiance->GetRHISampler());
         ibl_prefiltered_handle = renderer->RegisterTexture(
@@ -160,10 +176,81 @@ int main(int argc, char* argv[]) {
         ibl_brdf_lut_handle = renderer->RegisterTexture(
             ibl_brdf_lut->GetRHITexture(), ibl_brdf_lut->GetRHISampler());
 
-        SPDLOG_INFO("IBL textures registered: irradiance={}, prefiltered={}, brdfLUT={}",
-                   ibl_irradiance_handle, ibl_prefiltered_handle, ibl_brdf_lut_handle);
+        SPDLOG_INFO("Environment textures registered: skybox={}, irradiance={}, prefiltered={}, brdfLUT={}",
+                   skybox_handle, ibl_irradiance_handle, ibl_prefiltered_handle, ibl_brdf_lut_handle);
     } else {
         SPDLOG_WARN("Failed to load environment map, IBL will be disabled");
+    }
+
+    RenderEnvironment environment;
+    environment.skybox = skybox_handle;
+    environment.irradiance = ibl_irradiance_handle;
+    environment.prefiltered = ibl_prefiltered_handle;
+    environment.brdf_lut = ibl_brdf_lut_handle;
+    environment.intensity = 1.0f;
+    scene->SetEnvironment(environment);
+
+    AmbientLight ambient;
+    ambient.color = glm::vec3(0.15f, 0.15f, 0.2f);
+    ambient.intensity = 1.0f;
+    scene->SetAmbientLight(ambient);
+
+    scene->ClearDirectionalLights();
+    DirectionalLight key_light;
+    key_light.direction = glm::normalize(glm::vec3(1.0f, 2.0f, 1.5f));
+    key_light.color = glm::vec3(1.0f, 0.98f, 0.95f);
+    key_light.intensity = 3.0f;
+    scene->AddDirectionalLight(key_light);
+
+    std::shared_ptr<SceneNode> skybox_node;
+    if (render_skybox && skybox_handle != INVALID_TEXTURE) {
+        ShaderHandle skybox_vert = renderer->LoadShader(
+            leisure::examples::ShaderPath(argv[0], "skybox.vert.slang"), "main");
+        ShaderHandle skybox_frag = renderer->LoadShader(
+            leisure::examples::ShaderPath(argv[0], "skybox.frag.slang"), "main");
+
+        if (skybox_vert == INVALID_SHADER || skybox_frag == INVALID_SHADER) {
+            SPDLOG_ERROR("Failed to load skybox shaders");
+            return -1;
+        }
+
+        GraphicsPipelineDesc skybox_desc;
+        skybox_desc.vertex_shader = skybox_vert;
+        skybox_desc.fragment_shader = skybox_frag;
+        skybox_desc.cull_mode = CullMode::None;
+        skybox_desc.depth_test_enable = false;
+        skybox_desc.depth_write_enable = false;
+        skybox_desc.depth_compare_op = DepthCompareOp::Always;
+
+        PipelineHandle skybox_pipeline = renderer->CreateGraphicsPipeline(skybox_desc);
+        if (skybox_pipeline == INVALID_PIPELINE) {
+            SPDLOG_ERROR("Failed to create skybox pipeline");
+            return -1;
+        }
+
+        auto skybox_mesh = resource_mgr.CreateProceduralMesh("cube");
+        if (!skybox_mesh) {
+            SPDLOG_ERROR("Failed to create skybox cube mesh");
+            return -1;
+        }
+
+        MeshHandle skybox_mesh_handle = renderer->CreateMesh(skybox_mesh->ToMeshData());
+        if (skybox_mesh_handle == INVALID_MESH) {
+            SPDLOG_ERROR("Failed to create skybox renderer mesh");
+            return -1;
+        }
+
+        skybox_node = scene->CreateNode("skybox");
+        skybox_node->SetMesh(skybox_mesh_handle);
+        skybox_node->SetPipeline(skybox_pipeline);
+
+        MaterialParameters skybox_material;
+        skybox_material.SetTexture("gSkyboxMap", skybox_handle);
+        skybox_material.SetFloat("skyboxIntensity", environment.intensity);
+        skybox_node->SetMaterial(skybox_material);
+    } else if (render_skybox) {
+        SPDLOG_WARN("Skybox requested but no environment skybox texture is available");
+        render_skybox = false;
     }
 
     // ========== Create scene nodes for each sub-mesh ==========
@@ -287,6 +374,17 @@ int main(int argc, char* argv[]) {
         }
         space_was_pressed = space_pressed;
 
+        if (skybox_node) {
+            static bool skybox_was_pressed = false;
+            bool skybox_pressed = glfwGetKey(glfw_window, GLFW_KEY_B) == GLFW_PRESS;
+            if (skybox_pressed && !skybox_was_pressed) {
+                render_skybox = !render_skybox;
+                skybox_node->SetVisible(render_skybox);
+                SPDLOG_INFO("Skybox: {}", render_skybox ? "ON" : "OFF");
+            }
+            skybox_was_pressed = skybox_pressed;
+        }
+
         // Handle ESC to close
         if (glfwGetKey(glfw_window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
             glfwSetWindowShouldClose(glfw_window, GLFW_TRUE);
@@ -345,8 +443,16 @@ int main(int argc, char* argv[]) {
 
         FrameParams frame;
         frame.view_proj = proj * view;
+        frame.camera_pos = orbit_camera.GetPosition();
 
         glm::vec3 cam_pos = orbit_camera.GetPosition();
+        scene->SetFrameParams(frame);
+
+        if (skybox_node) {
+            FrameParams skybox_frame = frame;
+            skybox_frame.view_proj = proj * glm::mat4(glm::mat3(view));
+            skybox_node->SetFrameParams(skybox_frame);
+        }
 
         for (auto& node : model_nodes) {
             auto material = node->GetMaterial();

@@ -72,10 +72,14 @@ std::vector<char> ReadBinaryFile(const std::filesystem::path& path) {
 std::filesystem::path FindShaderPath(const std::string& hdr_path, const char* shader_file) {
     std::vector<std::filesystem::path> candidates;
     candidates.push_back(std::filesystem::current_path() / "shaders" / shader_file);
+    candidates.push_back(std::filesystem::current_path() / "engine" / "shaders" / shader_file);
 
     std::filesystem::path env_path(hdr_path);
     if (env_path.has_parent_path()) {
-        candidates.push_back(env_path.parent_path().parent_path().parent_path() / "shaders" / shader_file);
+        std::filesystem::path runtime_or_repo_root =
+            env_path.parent_path().parent_path().parent_path();
+        candidates.push_back(runtime_or_repo_root / "shaders" / shader_file);
+        candidates.push_back(runtime_or_repo_root / "engine" / "shaders" / shader_file);
     }
 
     for (const auto& candidate : candidates) {
@@ -778,6 +782,10 @@ bool BakeEnvironmentIBLWithVulkan(IRHIDevice* device,
     if (!ok) {
         return false;
     }
+
+    out_result->skybox_texture = std::move(env_cube);
+    out_result->skybox_sampler = std::move(env_sampler);
+    out_result->skybox_size = env_cube_size;
 
     out_result->irradiance_texture = std::move(irradiance_texture);
     out_result->irradiance_sampler = CreateRHISampler(device, clamp_sampler_desc);

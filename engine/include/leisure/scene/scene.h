@@ -1,6 +1,7 @@
 #pragma once
 
 #include "node.h"
+#include "leisure/render/frame_data.h"
 #include <vector>
 #include <memory>
 #include <string>
@@ -88,6 +89,24 @@ namespace leisure {
         void SubmitDrawCalls(IRenderer* renderer) const;
 
         /**
+         * @brief Extracts renderable scene state into frame data.
+         */
+        void BuildRenderFrameData(RenderFrameData* frame_data) const;
+
+        void SetFrameParams(const FrameParams& frame) { frame_ = frame; }
+        const FrameParams& GetFrameParams() const { return frame_; }
+
+        void SetAmbientLight(const AmbientLight& ambient) { ambient_ = ambient; }
+        const AmbientLight& GetAmbientLight() const { return ambient_; }
+
+        void ClearDirectionalLights() { directional_lights_.clear(); }
+        void AddDirectionalLight(const DirectionalLight& light) { directional_lights_.push_back(light); }
+        const std::vector<DirectionalLight>& GetDirectionalLights() const { return directional_lights_; }
+
+        void SetEnvironment(const RenderEnvironment& environment) { environment_ = environment; }
+        const RenderEnvironment& GetEnvironment() const { return environment_; }
+
+        /**
          * @brief Sets a custom traversal filter.
          * 
          * The filter determines which nodes should be processed during
@@ -115,6 +134,7 @@ namespace leisure {
          * @param renderer Renderer to submit to.
          */
         void SubmitDrawCallsRecursive(const SceneNode& node, IRenderer* renderer) const;
+        void CollectDrawCallsRecursive(const SceneNode& node, std::vector<DrawCall>* draws) const;
 
         /**
          * @brief Counts nodes recursively.
@@ -136,5 +156,9 @@ namespace leisure {
     private:
         std::vector<std::shared_ptr<SceneNode>> root_nodes_;
         std::function<bool(const SceneNode&)> traversal_filter_;
+        FrameParams frame_;
+        AmbientLight ambient_;
+        std::vector<DirectionalLight> directional_lights_;
+        RenderEnvironment environment_;
     };
 }

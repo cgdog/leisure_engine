@@ -32,6 +32,10 @@ namespace leisure {
          */
         size_t GetSize() const override { return size_; }
 
+        bool UpdateData(const void* data, size_t size, size_t offset = 0) override;
+
+        void* GetNativeHandle() const override { return buffer_; }
+
         VkBuffer NativeBuffer() const { return buffer_; }
 
     private:

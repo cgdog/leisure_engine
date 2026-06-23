@@ -1,4 +1,5 @@
-#define GLM_FORCE_DEPTH_ZERO_TO_ONE 1
+#include "../example_paths.h"
+
 #include <leisure/core/engine.h>
 #include <leisure/core/resource_manager.h>
 #include <leisure/core/window.h>
@@ -13,7 +14,7 @@
 
 using namespace leisure;
 
-int main() {
+int main(int argc, char* argv[]) {
     spdlog::set_level(spdlog::level::debug);
     SPDLOG_INFO("=== Custom Shader Example ===");
 
@@ -47,9 +48,10 @@ int main() {
         return -1;
     }
 
-    const std::string shader_dir = "/Users/bytedance/Code/cg/leisure_engine/shaders/";
-    ShaderHandle vert = renderer->LoadShader(shader_dir + "custom_wave.vert.slang", "main");
-    ShaderHandle frag = renderer->LoadShader(shader_dir + "custom_wave.frag.slang", "main");
+    ShaderHandle vert = renderer->LoadShader(
+        leisure::examples::ShaderPath(argv[0], "custom_wave.vert.slang"), "main");
+    ShaderHandle frag = renderer->LoadShader(
+        leisure::examples::ShaderPath(argv[0], "custom_wave.frag.slang"), "main");
     if (vert == INVALID_SHADER || frag == INVALID_SHADER) {
         SPDLOG_ERROR("Failed to load custom shaders");
         return -1;

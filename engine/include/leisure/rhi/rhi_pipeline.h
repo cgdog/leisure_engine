@@ -28,6 +28,17 @@ namespace leisure {
         uint32_t input_rate = 0;    // 0 = per-vertex, 1 = per-instance
     };
 
+    enum class RHIDepthCompareOp : uint32_t {
+        Never = 0,
+        Less = 1,
+        Equal = 2,
+        LessOrEqual = 3,
+        Greater = 4,
+        NotEqual = 5,
+        GreaterOrEqual = 6,
+        Always = 7,
+    };
+
     /**
      * @brief Pipeline creation description.
      */
@@ -64,6 +75,10 @@ namespace leisure {
         // Render pass attachment format (backend-specific)
         uint32_t color_attachment_format = 0;
 
+        bool depth_test_enable = true;
+        bool depth_write_enable = true;
+        RHIDepthCompareOp depth_compare_op = RHIDepthCompareOp::Less;
+
         // Descriptor set layout bindings
         std::vector<RHIDescriptorSetLayoutBinding> descriptor_bindings;
     };
@@ -99,6 +114,11 @@ namespace leisure {
          * @return void* Native descriptor set layout handle (VkDescriptorSetLayout for Vulkan).
          */
         virtual void* GetNativeDescriptorSetLayout() const = 0;
+
+        /**
+         * @brief Gets the native descriptor set layout handle for a set index.
+         */
+        virtual void* GetNativeDescriptorSetLayout(uint32_t set_index) const = 0;
 
     protected:
         IRHIPipeline() = default;

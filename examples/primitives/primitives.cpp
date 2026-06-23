@@ -1,4 +1,5 @@
-#define GLM_FORCE_DEPTH_ZERO_TO_ONE 1
+#include "../example_paths.h"
+
 #include <leisure/core/engine.h>
 #include <leisure/core/window.h>
 #include <leisure/core/resource_manager.h>
@@ -21,7 +22,7 @@ using namespace leisure;
  * Press SPACE to toggle rotation on/off.
  */
 
-int main() {
+int main(int argc, char* argv[]) {
     spdlog::set_level(spdlog::level::debug);
     SPDLOG_INFO("=== Primitives Example: Blinn-Phong Lit ===");
 
@@ -45,7 +46,7 @@ int main() {
     ResourceManager resource_mgr(device);
 
     // ========== Load checkerboard texture ==========
-    std::string texture_path = "/Users/bytedance/Code/cg/leisure_engine/examples/primitives/checkerboard.png";
+    std::string texture_path = leisure::examples::AssetPath(argv[0], "primitives", "checkerboard.png");
     auto texture = resource_mgr.LoadTexture(texture_path);
     if (!texture || !texture->IsLoaded()) {
         SPDLOG_ERROR("Failed to load texture: {}", texture_path);
@@ -61,9 +62,9 @@ int main() {
 
     // ========== Load Blinn-Phong shaders ==========
     ShaderHandle bp_vert = renderer->LoadShader(
-        "/Users/bytedance/Code/cg/leisure_engine/shaders/blinn_phong.vert.slang", "main");
+        leisure::examples::ShaderPath(argv[0], "blinn_phong.vert.slang"), "main");
     ShaderHandle bp_frag = renderer->LoadShader(
-        "/Users/bytedance/Code/cg/leisure_engine/shaders/blinn_phong.frag.slang", "main");
+        leisure::examples::ShaderPath(argv[0], "blinn_phong.frag.slang"), "main");
 
     if (bp_vert == INVALID_SHADER || bp_frag == INVALID_SHADER) {
         SPDLOG_ERROR("Failed to load Blinn-Phong shaders");
