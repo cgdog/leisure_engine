@@ -52,6 +52,27 @@ namespace leisure {
         Always = 7,
     };
 
+    enum class BlendFactor : uint32_t {
+        Zero,
+        One,
+        SourceColor,
+        OneMinusSourceColor,
+        DestinationColor,
+        OneMinusDestinationColor,
+        SourceAlpha,
+        OneMinusSourceAlpha,
+        DestinationAlpha,
+        OneMinusDestinationAlpha,
+    };
+
+    enum class BlendOp : uint32_t {
+        Add,
+        Subtract,
+        ReverseSubtract,
+        Min,
+        Max,
+    };
+
     struct GraphicsPipelineDesc {
         ShaderHandle vertex_shader = INVALID_SHADER;
         ShaderHandle fragment_shader = INVALID_SHADER;
@@ -69,6 +90,16 @@ namespace leisure {
         bool depth_test_enable = true;
         bool depth_write_enable = true;
         DepthCompareOp depth_compare_op = DepthCompareOp::Less;
+
+        bool blend_enable = false;
+        BlendFactor source_color_blend_factor = BlendFactor::SourceAlpha;
+        BlendFactor destination_color_blend_factor =
+            BlendFactor::OneMinusSourceAlpha;
+        BlendOp color_blend_op = BlendOp::Add;
+        BlendFactor source_alpha_blend_factor = BlendFactor::One;
+        BlendFactor destination_alpha_blend_factor =
+            BlendFactor::OneMinusSourceAlpha;
+        BlendOp alpha_blend_op = BlendOp::Add;
     };
 
     /**

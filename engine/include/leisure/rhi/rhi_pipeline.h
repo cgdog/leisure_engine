@@ -44,6 +44,27 @@ namespace leisure {
         Always = 7,
     };
 
+    enum class RHIBlendFactor : uint32_t {
+        Zero,
+        One,
+        SourceColor,
+        OneMinusSourceColor,
+        DestinationColor,
+        OneMinusDestinationColor,
+        SourceAlpha,
+        OneMinusSourceAlpha,
+        DestinationAlpha,
+        OneMinusDestinationAlpha,
+    };
+
+    enum class RHIBlendOp : uint32_t {
+        Add,
+        Subtract,
+        ReverseSubtract,
+        Min,
+        Max,
+    };
+
     /**
      * @brief Pipeline creation description.
      */
@@ -71,6 +92,15 @@ namespace leisure {
         
         // Color blend
         uint32_t color_write_mask = 0xF;  // RGBA all bits
+        bool blend_enable = false;
+        RHIBlendFactor source_color_blend_factor = RHIBlendFactor::SourceAlpha;
+        RHIBlendFactor destination_color_blend_factor =
+            RHIBlendFactor::OneMinusSourceAlpha;
+        RHIBlendOp color_blend_op = RHIBlendOp::Add;
+        RHIBlendFactor source_alpha_blend_factor = RHIBlendFactor::One;
+        RHIBlendFactor destination_alpha_blend_factor =
+            RHIBlendFactor::OneMinusSourceAlpha;
+        RHIBlendOp alpha_blend_op = RHIBlendOp::Add;
         
         // Dynamic states (bitmask: bit 0 = viewport, bit 1 = scissor)
         uint32_t dynamic_states = 0x3;    // Enable viewport and scissor by default

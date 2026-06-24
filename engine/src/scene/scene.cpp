@@ -90,6 +90,7 @@ namespace leisure {
         frame_data->ambient = ambient_;
         frame_data->directional_lights = directional_lights_;
         frame_data->environment = environment_;
+        frame_data->views = render_views_;
         frame_data->draws.clear();
 
         for (const auto& root : root_nodes_) {

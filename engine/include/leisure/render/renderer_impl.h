@@ -91,6 +91,7 @@ namespace leisure {
             ShaderHandle fragment_shader;
             ShaderHandle compute_shader = INVALID_SHADER;
             ShaderLayout layout;
+            bool blend_enable = false;
         };
 
         struct TextureResource {
@@ -105,12 +106,15 @@ namespace leisure {
     private:
         void CreateDefaultVertexLayout(RHIVertexBinding& binding, std::vector<RHIVertexAttribute>& attributes);
         void ExecuteDrawCall(IRHICommandBuffer* command_buffer, const DrawCall& draw_call,
-                             uint32_t render_width, uint32_t render_height);
+                             uint32_t render_width, uint32_t render_height,
+                             const RenderViewport& viewport,
+                             const FrameParams* frame_override);
         bool ReflectShaderLayout(const std::string& file_path, const std::string& entry_point,
                                  ShaderLayout* out_layout, RHIShaderStage* out_stage);
         ShaderLayout MergeShaderLayouts(const ShaderLayout& vertex_layout, const ShaderLayout& fragment_layout);
         void FillBuiltinPushConstants(std::vector<uint8_t>& push_data, const ShaderLayout& layout,
-                                      const DrawCall& draw_call) const;
+                                      const DrawCall& draw_call,
+                                      const FrameParams* frame_override) const;
         void ApplyMaterialPushConstants(std::vector<uint8_t>& push_data, const ShaderLayout& layout,
                                         const MaterialParameters& material) const;
         void BindMaterialResources(IRHICommandBuffer* command_buffer,

@@ -5,6 +5,7 @@
 
 #include <glm/glm.hpp>
 
+#include "leisure/core/layer.h"
 #include "leisure/core/transform.h"
 #include "leisure/render/handles.h"
 #include "leisure/render/material.h"
@@ -66,6 +67,27 @@ struct RenderEnvironment {
 };
 
 /**
+ * @brief Normalized viewport rectangle.
+ *
+ * Coordinates are relative to the render target, in the range [0, 1].
+ */
+struct RenderViewport {
+    float x = 0.0f;
+    float y = 0.0f;
+    float width = 1.0f;
+    float height = 1.0f;
+};
+
+/**
+ * @brief Camera-dependent state for one view of a frame.
+ */
+struct RenderView {
+    FrameParams frame;
+    RenderViewport viewport;
+    LayerMask layer_mask = kAllLayers;
+};
+
+/**
  * @brief Draw call submission data.
  */
 struct DrawCall {
@@ -74,6 +96,7 @@ struct DrawCall {
     Transform transform;
     MaterialParameters material;
     FrameParams frame;
+    LayerMask layer_mask = kDefaultLayer;
     uint32_t submesh_index = 0;
 };
 
@@ -88,6 +111,7 @@ struct RenderFrameData {
     AmbientLight ambient;
     std::vector<DirectionalLight> directional_lights;
     RenderEnvironment environment;
+    std::vector<RenderView> views;
     std::vector<DrawCall> draws;
     glm::vec4 clear_color = glm::vec4(0.1f, 0.1f, 0.2f, 1.0f);
 };

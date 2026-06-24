@@ -26,6 +26,37 @@ VkCompareOp ToVkCompareOp(RHIDepthCompareOp op) {
     return VK_COMPARE_OP_LESS;
 }
 
+VkBlendFactor ToVkBlendFactor(RHIBlendFactor factor) {
+    switch (factor) {
+        case RHIBlendFactor::Zero: return VK_BLEND_FACTOR_ZERO;
+        case RHIBlendFactor::One: return VK_BLEND_FACTOR_ONE;
+        case RHIBlendFactor::SourceColor: return VK_BLEND_FACTOR_SRC_COLOR;
+        case RHIBlendFactor::OneMinusSourceColor:
+            return VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR;
+        case RHIBlendFactor::DestinationColor: return VK_BLEND_FACTOR_DST_COLOR;
+        case RHIBlendFactor::OneMinusDestinationColor:
+            return VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR;
+        case RHIBlendFactor::SourceAlpha: return VK_BLEND_FACTOR_SRC_ALPHA;
+        case RHIBlendFactor::OneMinusSourceAlpha:
+            return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        case RHIBlendFactor::DestinationAlpha: return VK_BLEND_FACTOR_DST_ALPHA;
+        case RHIBlendFactor::OneMinusDestinationAlpha:
+            return VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
+    }
+    return VK_BLEND_FACTOR_ONE;
+}
+
+VkBlendOp ToVkBlendOp(RHIBlendOp op) {
+    switch (op) {
+        case RHIBlendOp::Add: return VK_BLEND_OP_ADD;
+        case RHIBlendOp::Subtract: return VK_BLEND_OP_SUBTRACT;
+        case RHIBlendOp::ReverseSubtract: return VK_BLEND_OP_REVERSE_SUBTRACT;
+        case RHIBlendOp::Min: return VK_BLEND_OP_MIN;
+        case RHIBlendOp::Max: return VK_BLEND_OP_MAX;
+    }
+    return VK_BLEND_OP_ADD;
+}
+
 VkShaderStageFlags ToVkShaderStages(uint32_t stage_flags) {
     VkShaderStageFlags result = 0;
     if (stage_flags & ShaderStage::Vertex) result |= VK_SHADER_STAGE_VERTEX_BIT;
@@ -269,6 +300,17 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
 
     VkPipelineColorBlendAttachmentState blend_attachment{};
     blend_attachment.colorWriteMask = desc.color_write_mask;
+    blend_attachment.blendEnable = desc.blend_enable ? VK_TRUE : VK_FALSE;
+    blend_attachment.srcColorBlendFactor =
+        ToVkBlendFactor(desc.source_color_blend_factor);
+    blend_attachment.dstColorBlendFactor =
+        ToVkBlendFactor(desc.destination_color_blend_factor);
+    blend_attachment.colorBlendOp = ToVkBlendOp(desc.color_blend_op);
+    blend_attachment.srcAlphaBlendFactor =
+        ToVkBlendFactor(desc.source_alpha_blend_factor);
+    blend_attachment.dstAlphaBlendFactor =
+        ToVkBlendFactor(desc.destination_alpha_blend_factor);
+    blend_attachment.alphaBlendOp = ToVkBlendOp(desc.alpha_blend_op);
     VkPipelineColorBlendStateCreateInfo color_blending{};
     color_blending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     color_blending.attachmentCount = desc.color_attachment_count;

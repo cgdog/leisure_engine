@@ -62,6 +62,14 @@ namespace leisure {
             return static_cast<RHIDepthCompareOp>(static_cast<uint32_t>(op));
         }
 
+        RHIBlendFactor ToRHIBlendFactor(BlendFactor factor) {
+            return static_cast<RHIBlendFactor>(static_cast<uint32_t>(factor));
+        }
+
+        RHIBlendOp ToRHIBlendOp(BlendOp op) {
+            return static_cast<RHIBlendOp>(static_cast<uint32_t>(op));
+        }
+
         std::string BuildPipelineCacheKey(const GraphicsPipelineDesc& desc) {
             std::ostringstream key;
             key << desc.vertex_shader << '|'
@@ -77,7 +85,14 @@ namespace leisure {
                 << desc.depth_attachment_format << '|'
                 << desc.depth_test_enable << '|'
                 << desc.depth_write_enable << '|'
-                << static_cast<uint32_t>(desc.depth_compare_op);
+                << static_cast<uint32_t>(desc.depth_compare_op) << '|'
+                << desc.blend_enable << '|'
+                << static_cast<uint32_t>(desc.source_color_blend_factor) << '|'
+                << static_cast<uint32_t>(desc.destination_color_blend_factor) << '|'
+                << static_cast<uint32_t>(desc.color_blend_op) << '|'
+                << static_cast<uint32_t>(desc.source_alpha_blend_factor) << '|'
+                << static_cast<uint32_t>(desc.destination_alpha_blend_factor) << '|'
+                << static_cast<uint32_t>(desc.alpha_blend_op);
             return key.str();
         }
 
@@ -733,6 +748,17 @@ namespace leisure {
         desc.depth_test_enable = pipeline_desc.depth_test_enable;
         desc.depth_write_enable = pipeline_desc.depth_write_enable;
         desc.depth_compare_op = ToRHIDepthCompareOp(pipeline_desc.depth_compare_op);
+        desc.blend_enable = pipeline_desc.blend_enable;
+        desc.source_color_blend_factor =
+            ToRHIBlendFactor(pipeline_desc.source_color_blend_factor);
+        desc.destination_color_blend_factor =
+            ToRHIBlendFactor(pipeline_desc.destination_color_blend_factor);
+        desc.color_blend_op = ToRHIBlendOp(pipeline_desc.color_blend_op);
+        desc.source_alpha_blend_factor =
+            ToRHIBlendFactor(pipeline_desc.source_alpha_blend_factor);
+        desc.destination_alpha_blend_factor =
+            ToRHIBlendFactor(pipeline_desc.destination_alpha_blend_factor);
+        desc.alpha_blend_op = ToRHIBlendOp(pipeline_desc.alpha_blend_op);
 
         for (const auto& descriptor_binding : pipeline_layout.descriptor_bindings) {
             desc.descriptor_bindings.push_back({
@@ -756,7 +782,8 @@ namespace leisure {
             .vertex_shader = pipeline_desc.vertex_shader,
             .fragment_shader = pipeline_desc.fragment_shader,
             .compute_shader = INVALID_SHADER,
-            .layout = std::move(pipeline_layout)
+            .layout = std::move(pipeline_layout),
+            .blend_enable = pipeline_desc.blend_enable
         };
         pipeline_cache_[cache_key] = handle;
 
@@ -1016,7 +1043,8 @@ namespace leisure {
             DrawCall draw = source;
             draw.pipeline = pipeline;
             draw.material.MergeFrom(pass_parameters);
-            ExecuteDrawCall(command_buffer, draw, width, height);
+            ExecuteDrawCall(
+                command_buffer, draw, width, height, RenderViewport{}, nullptr);
         }
         return command_buffer->EndDepthRendering(depth_texture, layer);
     }
@@ -1062,10 +1090,65 @@ namespace leisure {
             current_frame_data_.clear_color.a
         };
 
-        command_buffer->BeginRendering(image_view, image, width, height, clear_color);
+        if (!command_buffer->BeginRendering(
+                image_view, image, width, height, clear_color)) {
+            return false;
+        }
 
-        for (const auto& draw_call : pending_draws_) {
-            ExecuteDrawCall(command_buffer, draw_call, width, height);
+        auto render_view = [&](const RenderViewport& viewport,
+                               LayerMask layer_mask,
+                               const FrameParams* frame_override) {
+            std::vector<const DrawCall*> visible_draws;
+            visible_draws.reserve(pending_draws_.size());
+            for (const DrawCall& draw : pending_draws_) {
+                if ((draw.layer_mask & layer_mask) != 0) {
+                    visible_draws.push_back(&draw);
+                }
+            }
+
+            auto is_transparent = [this](const DrawCall& draw) {
+                const auto pipeline = pipelines_.find(draw.pipeline);
+                return pipeline != pipelines_.end() &&
+                    pipeline->second.blend_enable;
+            };
+            std::stable_sort(
+                visible_draws.begin(), visible_draws.end(),
+                [&](const DrawCall* lhs, const DrawCall* rhs) {
+                    const bool lhs_transparent = is_transparent(*lhs);
+                    const bool rhs_transparent = is_transparent(*rhs);
+                    if (lhs_transparent != rhs_transparent) {
+                        return !lhs_transparent;
+                    }
+                    if (!lhs_transparent) {
+                        return false;
+                    }
+
+                    const glm::vec3& lhs_camera = frame_override ?
+                        frame_override->camera_pos : lhs->frame.camera_pos;
+                    const glm::vec3& rhs_camera = frame_override ?
+                        frame_override->camera_pos : rhs->frame.camera_pos;
+                    const glm::vec3 lhs_delta =
+                        lhs->transform.GetWorldPosition() - lhs_camera;
+                    const glm::vec3 rhs_delta =
+                        rhs->transform.GetWorldPosition() - rhs_camera;
+                    const float lhs_distance = glm::dot(lhs_delta, lhs_delta);
+                    const float rhs_distance = glm::dot(rhs_delta, rhs_delta);
+                    return lhs_distance > rhs_distance;
+                });
+
+            for (const DrawCall* draw : visible_draws) {
+                ExecuteDrawCall(
+                    command_buffer, *draw, width, height, viewport,
+                    frame_override);
+            }
+        };
+
+        if (current_frame_data_.views.empty()) {
+            render_view(RenderViewport{}, kAllLayers, nullptr);
+        } else {
+            for (const RenderView& view : current_frame_data_.views) {
+                render_view(view.viewport, view.layer_mask, &view.frame);
+            }
         }
 
         if (overlay_callback_) {
@@ -1087,7 +1170,9 @@ namespace leisure {
     void Renderer::ExecuteDrawCall(IRHICommandBuffer* command_buffer,
                                    const DrawCall& draw_call,
                                    uint32_t render_width,
-                                   uint32_t render_height) {
+                                   uint32_t render_height,
+                                   const RenderViewport& viewport,
+                                   const FrameParams* frame_override) {
         auto pipeline_it = pipelines_.find(draw_call.pipeline);
         auto mesh_it = meshes_.find(draw_call.mesh);
 
@@ -1104,10 +1189,33 @@ namespace leisure {
             return;
         }
 
+        const float normalized_x = glm::clamp(viewport.x, 0.0f, 1.0f);
+        const float normalized_y = glm::clamp(viewport.y, 0.0f, 1.0f);
+        const float normalized_right =
+            glm::clamp(viewport.x + viewport.width, normalized_x, 1.0f);
+        const float normalized_bottom =
+            glm::clamp(viewport.y + viewport.height, normalized_y, 1.0f);
+        const uint32_t viewport_x =
+            static_cast<uint32_t>(normalized_x * render_width);
+        const uint32_t viewport_y =
+            static_cast<uint32_t>(normalized_y * render_height);
+        const uint32_t viewport_right =
+            static_cast<uint32_t>(normalized_right * render_width);
+        const uint32_t viewport_bottom =
+            static_cast<uint32_t>(normalized_bottom * render_height);
+        const uint32_t viewport_width =
+            std::max(1u, viewport_right - viewport_x);
+        const uint32_t viewport_height =
+            std::max(1u, viewport_bottom - viewport_y);
+
         command_buffer->SetViewport(
-            0.0f, 0.0f, static_cast<float>(render_width),
-            static_cast<float>(render_height), 0.0f, 1.0f);
-        command_buffer->SetScissor(0, 0, render_width, render_height);
+            static_cast<float>(viewport_x), static_cast<float>(viewport_y),
+            static_cast<float>(viewport_width),
+            static_cast<float>(viewport_height), 0.0f, 1.0f);
+        command_buffer->SetScissor(
+            static_cast<int32_t>(viewport_x),
+            static_cast<int32_t>(viewport_y),
+            viewport_width, viewport_height);
         command_buffer->BindPipeline(
             pipeline_resource.pipeline->GetNativeHandle(),
             pipeline_resource.pipeline->GetBindPoint());
@@ -1121,7 +1229,8 @@ namespace leisure {
 
         if (pipeline_resource.layout.push_constant_size > 0) {
             std::vector<uint8_t> push_data(pipeline_resource.layout.push_constant_size, 0);
-            FillBuiltinPushConstants(push_data, pipeline_resource.layout, draw_call);
+            FillBuiltinPushConstants(
+                push_data, pipeline_resource.layout, draw_call, frame_override);
             ApplyMaterialPushConstants(push_data, pipeline_resource.layout, draw_call.material);
 
             command_buffer->PushConstants(
@@ -1256,21 +1365,24 @@ namespace leisure {
         return merged;
     }
 
-    void Renderer::FillBuiltinPushConstants(std::vector<uint8_t>& push_data, const ShaderLayout& layout,
-                                            const DrawCall& draw_call) const {
+    void Renderer::FillBuiltinPushConstants(
+        std::vector<uint8_t>& push_data, const ShaderLayout& layout,
+        const DrawCall& draw_call, const FrameParams* frame_override) const {
+        const FrameParams& frame =
+            frame_override ? *frame_override : draw_call.frame;
         const glm::mat4& world_matrix = draw_call.transform.GetWorldMatrix();
         if (const auto* property = FindProperty(layout, "modelMatrix")) {
             CopyBytes(push_data, property->offset, property->size, &world_matrix);
         }
         if (const auto* property = FindProperty(layout, "viewProjMatrix")) {
-            CopyBytes(push_data, property->offset, property->size, &draw_call.frame.view_proj);
+            CopyBytes(push_data, property->offset, property->size, &frame.view_proj);
         }
         if (const auto* property = FindProperty(layout, "inverseViewProjMatrix")) {
-            const glm::mat4 inverse_view_proj = glm::inverse(draw_call.frame.view_proj);
+            const glm::mat4 inverse_view_proj = glm::inverse(frame.view_proj);
             CopyBytes(push_data, property->offset, property->size, &inverse_view_proj);
         }
         if (const auto* property = FindProperty(layout, "cameraPos")) {
-            const glm::vec3& camera_pos = draw_call.frame.camera_pos;
+            const glm::vec3& camera_pos = frame.camera_pos;
             CopyBytes(push_data, property->offset, property->size, &camera_pos);
         }
         if (!current_frame_data_.directional_lights.empty()) {

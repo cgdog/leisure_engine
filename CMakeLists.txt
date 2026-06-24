@@ -43,7 +43,9 @@ add_custom_target(leisure_runtime_assets ALL
     COMMENT "Copying runtime shaders and example assets"
 )
 
-foreach(leisure_example_target IN ITEMS primitives resource_test gltf_demo custom_shader directional_shadow animation_demo)
+foreach(leisure_example_target IN ITEMS
+        primitives resource_test gltf_demo custom_shader directional_shadow
+        animation_demo transparency split_screen)
     if(TARGET ${leisure_example_target})
         add_dependencies(${leisure_example_target} leisure_runtime_assets)
     endif()

@@ -1,5 +1,6 @@
 #include "../example_paths.h"
 
+#include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
 #include <leisure/core/window.h>
 #include <leisure/core/resource_manager.h>
@@ -19,7 +20,8 @@ using namespace leisure;
  * Renders Cube, Quad, Sphere, Icosphere, Cylinder, and Cone in a row
  * with a checkerboard texture and directional lighting.
  * Each primitive auto-rotates around its Y axis.
- * Press SPACE to toggle rotation on/off.
+ * Press SPACE to toggle rotation. Drag with the left mouse button to orbit,
+ * use WASD/QE to pan, and +/- to zoom.
  */
 
 int main(int argc, char* argv[]) {
@@ -138,6 +140,20 @@ int main(int argc, char* argv[]) {
     bool rotating = true;
     GLFWwindow* glfw_window = static_cast<GLFWwindow*>(window->GetNativeWindow());
 
+    Camera::Config camera_config;
+    camera_config.position = glm::vec3(0.0f, 0.5f, 4.0f);
+    camera_config.near_plane = 0.05f;
+    camera_config.far_plane = 100.0f;
+    Camera camera(camera_config);
+    camera.LookAt(glm::vec3(0.0f));
+
+    CameraController::Config controller_config;
+    controller_config.mode = CameraControlMode::Orbit;
+    controller_config.move_speed = 2.5f;
+    controller_config.zoom_sensitivity = 0.8f;
+    CameraController camera_controller(&camera, controller_config);
+    camera_controller.SetTarget(glm::vec3(0.0f));
+
     engine.SetRenderCallback([&](float delta_time) {
         // Handle spacebar toggle via GLFW
         static bool space_was_pressed = false;
@@ -147,6 +163,46 @@ int main(int argc, char* argv[]) {
             SPDLOG_INFO("Rotation: {}", rotating ? "ON" : "OFF");
         }
         space_was_pressed = space_pressed;
+
+        camera_controller.ProcessKeyboard(
+            glfwGetKey(glfw_window, GLFW_KEY_W) == GLFW_PRESS,
+            glfwGetKey(glfw_window, GLFW_KEY_S) == GLFW_PRESS,
+            glfwGetKey(glfw_window, GLFW_KEY_A) == GLFW_PRESS,
+            glfwGetKey(glfw_window, GLFW_KEY_D) == GLFW_PRESS,
+            glfwGetKey(glfw_window, GLFW_KEY_Q) == GLFW_PRESS,
+            glfwGetKey(glfw_window, GLFW_KEY_E) == GLFW_PRESS);
+
+        static bool dragging = false;
+        static double last_mouse_x = 0.0;
+        static double last_mouse_y = 0.0;
+        double mouse_x = 0.0;
+        double mouse_y = 0.0;
+        glfwGetCursorPos(glfw_window, &mouse_x, &mouse_y);
+        const bool left_pressed =
+            glfwGetMouseButton(glfw_window, GLFW_MOUSE_BUTTON_LEFT) ==
+            GLFW_PRESS;
+        if (left_pressed) {
+            if (dragging) {
+                camera_controller.ProcessMouseMovement(
+                    static_cast<float>(mouse_x - last_mouse_x),
+                    static_cast<float>(last_mouse_y - mouse_y));
+            }
+            dragging = true;
+        } else {
+            dragging = false;
+        }
+        last_mouse_x = mouse_x;
+        last_mouse_y = mouse_y;
+
+        float zoom_input = 0.0f;
+        if (glfwGetKey(glfw_window, GLFW_KEY_EQUAL) == GLFW_PRESS) {
+            zoom_input += delta_time * 4.0f;
+        }
+        if (glfwGetKey(glfw_window, GLFW_KEY_MINUS) == GLFW_PRESS) {
+            zoom_input -= delta_time * 4.0f;
+        }
+        camera_controller.ProcessScroll(zoom_input);
+        camera_controller.Update(delta_time);
 
         if (rotating) {
             rotation_angle += glm::radians(60.0f) * delta_time;
@@ -158,29 +214,18 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // Compute view-projection matrix every frame
         int win_width, win_height;
         glfwGetFramebufferSize(glfw_window, &win_width, &win_height);
-        float aspect = static_cast<float>(win_width) / static_cast<float>(win_height);
+        if (win_height > 0) {
+            camera.SetAspectRatio(
+                static_cast<float>(win_width) /
+                static_cast<float>(win_height));
+        }
+        scene->SetRenderView(camera.CreateRenderView());
 
-        glm::mat4 view = glm::lookAt(
-            glm::vec3(0.0f, 0.5f, 4.0f),  // camera position (slightly above, further back)
-            glm::vec3(0.0f, 0.0f, 0.0f),  // look at origin
-            glm::vec3(0.0f, 1.0f, 0.0f)   // up vector
-        );
-
-        glm::mat4 proj = glm::perspective(
-            glm::radians(60.0f),  // FOV
-            aspect,
-            0.05f,   // near plane (closer, since primitives are at z=0)
-            100.0f   // far plane
-        );
-
-        FrameParams frame;
-        frame.view_proj = proj * view;
-
+        lighting.camera_pos = camera.GetPosition();
         for (auto& node : primitive_nodes) {
-            node->SetFrameParams(frame);
+            node->SetLighting(lighting);
         }
     });
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "leisure/core/layer.h"
 #include "leisure/core/transform.h"
 #include "leisure/render/renderer.h"
 #include <string>
@@ -44,6 +45,10 @@ namespace leisure {
         void SetVisible(bool visible) { visible_ = visible; }
         bool IsVisible() const { return visible_; }
 
+        void SetLayer(uint32_t layer) { layer_mask_ = LayerBit(layer); }
+        void SetLayerMask(LayerMask layer_mask) { layer_mask_ = layer_mask; }
+        LayerMask GetLayerMask() const { return layer_mask_; }
+
         void SetUpdateCallback(std::function<void(float delta_time)> callback) {
             update_callback_ = std::move(callback);
         }
@@ -72,6 +77,7 @@ namespace leisure {
         LightingParams lighting_;
         FrameParams frame_;
         bool visible_ = true;
+        LayerMask layer_mask_ = kDefaultLayer;
         uint32_t submesh_index_ = 0;
 
         // Update logic

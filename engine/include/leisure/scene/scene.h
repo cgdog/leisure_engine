@@ -96,6 +96,14 @@ namespace leisure {
         void SetFrameParams(const FrameParams& frame) { frame_ = frame; }
         const FrameParams& GetFrameParams() const { return frame_; }
 
+        void SetRenderViews(std::vector<RenderView> views) {
+            render_views_ = std::move(views);
+        }
+        void SetRenderView(const RenderView& view) { render_views_ = {view}; }
+        void AddRenderView(const RenderView& view) { render_views_.push_back(view); }
+        void ClearRenderViews() { render_views_.clear(); }
+        const std::vector<RenderView>& GetRenderViews() const { return render_views_; }
+
         void SetAmbientLight(const AmbientLight& ambient) { ambient_ = ambient; }
         const AmbientLight& GetAmbientLight() const { return ambient_; }
 
@@ -160,5 +168,6 @@ namespace leisure {
         AmbientLight ambient_;
         std::vector<DirectionalLight> directional_lights_;
         RenderEnvironment environment_;
+        std::vector<RenderView> render_views_;
     };
 }
