@@ -357,9 +357,9 @@ namespace leisure {
         bool SetViewport(float x, float y, float width, float height, float min_depth, float max_depth) {
             VkViewport viewport{};
             viewport.x = x;
-            viewport.y = y;
+            viewport.y = y + height;
             viewport.width = width;
-            viewport.height = height;
+            viewport.height = -height;
             viewport.minDepth = min_depth;
             viewport.maxDepth = max_depth;
             

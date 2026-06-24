@@ -276,5 +276,6 @@ float4 main(PSInput input) : SV_Target0 {
     color = color / (color + float3(1.0, 1.0, 1.0));
 
     // Keep output linear; the sRGB swapchain attachment performs final encoding.
-    return float4(color, albedo.a);
+    // This pipeline currently implements glTF OPAQUE materials only.
+    return float4(color, 1.0);
 }

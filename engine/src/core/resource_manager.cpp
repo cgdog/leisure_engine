@@ -3,11 +3,15 @@
 #include "leisure/rhi/rhi_environment.h"
 #include "leisure/rhi/rhi_device.h"
 #include <algorithm>
-#include <spdlog/spdlog.h>
-#include <fstream>
 #include <cmath>
+#include <fstream>
+#include <functional>
 #include <unordered_map>
+
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <spdlog/spdlog.h>
 
 // stb_image from tinygltf bundle
 #define STB_IMAGE_IMPLEMENTATION
@@ -637,10 +641,94 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         return nullptr;
     }
 
+    auto get_node_transform = [](const tinygltf::Node& node) {
+        if (node.matrix.size() == 16) {
+            glm::mat4 transform(1.0f);
+            for (size_t column = 0; column < 4; ++column) {
+                for (size_t row = 0; row < 4; ++row) {
+                    transform[column][row] =
+                        static_cast<float>(node.matrix[column * 4 + row]);
+                }
+            }
+            return transform;
+        }
+
+        glm::vec3 translation(0.0f);
+        if (node.translation.size() == 3) {
+            translation = glm::vec3(
+                static_cast<float>(node.translation[0]),
+                static_cast<float>(node.translation[1]),
+                static_cast<float>(node.translation[2]));
+        }
+
+        glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
+        if (node.rotation.size() == 4) {
+            rotation = glm::quat(
+                static_cast<float>(node.rotation[3]),
+                static_cast<float>(node.rotation[0]),
+                static_cast<float>(node.rotation[1]),
+                static_cast<float>(node.rotation[2]));
+        }
+
+        glm::vec3 scale(1.0f);
+        if (node.scale.size() == 3) {
+            scale = glm::vec3(
+                static_cast<float>(node.scale[0]),
+                static_cast<float>(node.scale[1]),
+                static_cast<float>(node.scale[2]));
+        }
+
+        return glm::translate(glm::mat4(1.0f), translation) *
+               glm::mat4_cast(rotation) *
+               glm::scale(glm::mat4(1.0f), scale);
+    };
+
+    std::function<void(int, const glm::mat4&)> collect_mesh_instances;
+    collect_mesh_instances = [&](int node_index, const glm::mat4& parent_transform) {
+        if (node_index < 0 || node_index >= static_cast<int>(gltf.nodes.size())) {
+            return;
+        }
+
+        const tinygltf::Node& node = gltf.nodes[node_index];
+        const glm::mat4 world_transform = parent_transform * get_node_transform(node);
+        if (node.mesh >= 0 && node.mesh < static_cast<int>(model->meshes_.size())) {
+            GLTFMeshInstance instance;
+            instance.mesh_index = static_cast<uint32_t>(node.mesh);
+            instance.transform = world_transform;
+            instance.name = node.name.empty() ?
+                "node_" + std::to_string(node_index) : node.name;
+            model->mesh_instances_.push_back(std::move(instance));
+        }
+
+        for (int child_index : node.children) {
+            collect_mesh_instances(child_index, world_transform);
+        }
+    };
+
+    int scene_index = gltf.defaultScene;
+    if (scene_index < 0 && !gltf.scenes.empty()) {
+        scene_index = 0;
+    }
+    if (scene_index >= 0 && scene_index < static_cast<int>(gltf.scenes.size())) {
+        for (int root_node : gltf.scenes[scene_index].nodes) {
+            collect_mesh_instances(root_node, glm::mat4(1.0f));
+        }
+    }
+
+    if (model->mesh_instances_.empty()) {
+        for (size_t mesh_index = 0; mesh_index < model->meshes_.size(); ++mesh_index) {
+            GLTFMeshInstance instance;
+            instance.mesh_index = static_cast<uint32_t>(mesh_index);
+            instance.name = "mesh_" + std::to_string(mesh_index);
+            model->mesh_instances_.push_back(std::move(instance));
+        }
+    }
+
     model->loaded_ = true;
     gltf_models_[path] = model;
-    SPDLOG_INFO("glTF model loaded: {} ({} meshes, {} materials, {} textures)",
-               path, model->meshes_.size(), model->materials_.size(), model->textures_.size());
+    SPDLOG_INFO("glTF model loaded: {} ({} meshes, {} instances, {} materials, {} textures)",
+               path, model->meshes_.size(), model->mesh_instances_.size(),
+               model->materials_.size(), model->textures_.size());
 
     return model;
 }

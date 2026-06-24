@@ -1001,6 +1001,10 @@ namespace leisure {
         if (const auto* property = FindProperty(layout, "viewProjMatrix")) {
             CopyBytes(push_data, property->offset, property->size, &draw_call.frame.view_proj);
         }
+        if (const auto* property = FindProperty(layout, "inverseViewProjMatrix")) {
+            const glm::mat4 inverse_view_proj = glm::inverse(draw_call.frame.view_proj);
+            CopyBytes(push_data, property->offset, property->size, &inverse_view_proj);
+        }
         if (const auto* property = FindProperty(layout, "cameraPos")) {
             const glm::vec3& camera_pos = draw_call.frame.camera_pos;
             CopyBytes(push_data, property->offset, property->size, &camera_pos);

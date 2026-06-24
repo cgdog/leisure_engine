@@ -27,6 +27,14 @@ namespace leisure {
             if (stage_flags & 0x2) vk_stage_flags |= VK_SHADER_STAGE_FRAGMENT_BIT;
             return vk_stage_flags == 0 ? VK_SHADER_STAGE_FRAGMENT_BIT : vk_stage_flags;
         }
+
+        VkFrontFace ToVkFrontFace(uint32_t front_face) {
+            // Engine and Vulkan front-face enums use opposite numeric values.
+            if (front_face == FrontFace::Clockwise) {
+                return VK_FRONT_FACE_CLOCKWISE;
+            }
+            return VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        }
     }
 
     VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& desc) {
@@ -138,7 +146,7 @@ namespace leisure {
         rasterizer.polygonMode = static_cast<VkPolygonMode>(desc.polygon_mode);
         rasterizer.lineWidth = desc.line_width;
         rasterizer.cullMode = static_cast<VkCullModeFlags>(desc.cull_mode);
-        rasterizer.frontFace = static_cast<VkFrontFace>(desc.front_face);
+        rasterizer.frontFace = ToVkFrontFace(desc.front_face);
         
         // Multisampling
         VkPipelineMultisampleStateCreateInfo multisampling{};

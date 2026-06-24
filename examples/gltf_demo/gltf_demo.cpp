@@ -12,6 +12,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <GLFW/glfw3.h>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -120,8 +121,9 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    SPDLOG_INFO("Model loaded: {} meshes, {} materials, {} textures",
+    SPDLOG_INFO("Model loaded: {} meshes, {} instances, {} materials, {} textures",
                gltf_model->GetMeshes().size(),
+               gltf_model->GetMeshInstances().size(),
                gltf_model->GetMaterials().size(),
                gltf_model->GetTextures().size());
 
@@ -228,13 +230,12 @@ int main(int argc, char* argv[]) {
             return -1;
         }
 
-        auto skybox_mesh = resource_mgr.CreateProceduralMesh("cube");
-        if (!skybox_mesh) {
-            SPDLOG_ERROR("Failed to create skybox cube mesh");
-            return -1;
-        }
-
-        MeshHandle skybox_mesh_handle = renderer->CreateMesh(skybox_mesh->ToMeshData());
+        MeshData skybox_mesh;
+        skybox_mesh.vertices.resize(3);
+        skybox_mesh.vertices[0].position = glm::vec3(-1.0f, -1.0f, 0.0f);
+        skybox_mesh.vertices[1].position = glm::vec3( 3.0f, -1.0f, 0.0f);
+        skybox_mesh.vertices[2].position = glm::vec3(-1.0f,  3.0f, 0.0f);
+        MeshHandle skybox_mesh_handle = renderer->CreateMesh(skybox_mesh);
         if (skybox_mesh_handle == INVALID_MESH) {
             SPDLOG_ERROR("Failed to create skybox renderer mesh");
             return -1;
@@ -254,10 +255,19 @@ int main(int argc, char* argv[]) {
     }
 
     // ========== Create scene nodes for each sub-mesh ==========
-    std::vector<std::shared_ptr<SceneNode>> model_nodes;
+    struct ModelRenderNode {
+        std::shared_ptr<SceneNode> node;
+        glm::mat4 instance_transform = glm::mat4(1.0f);
+    };
+    std::vector<ModelRenderNode> model_nodes;
 
-    for (size_t mi = 0; mi < gltf_model->GetMeshes().size(); ++mi) {
-        auto mesh = gltf_model->GetMeshes()[mi];
+    for (const auto& instance : gltf_model->GetMeshInstances()) {
+        if (instance.mesh_index >= gltf_model->GetMeshes().size()) {
+            SPDLOG_WARN("Skipping glTF instance '{}' with invalid mesh index {}",
+                        instance.name, instance.mesh_index);
+            continue;
+        }
+        auto mesh = gltf_model->GetMeshes()[instance.mesh_index];
 
         for (uint32_t si = 0; si < mesh->GetSubMeshCount(); ++si) {
             const auto& submesh = mesh->GetSubMeshes()[si];
@@ -269,8 +279,10 @@ int main(int argc, char* argv[]) {
                 continue;
             }
 
-            auto node = scene->CreateNode(submesh.name.empty() ?
-                "mesh_" + std::to_string(mi) + "_prim_" + std::to_string(si) : submesh.name);
+            const std::string node_name = instance.name + "/" +
+                (submesh.name.empty() ?
+                    "prim_" + std::to_string(si) : submesh.name);
+            auto node = scene->CreateNode(node_name);
 
             node->SetMesh(mesh_handle);
             node->SetPipeline(pbr_pipeline);
@@ -336,9 +348,10 @@ int main(int argc, char* argv[]) {
             material.SetVector3("lightColor", glm::vec3(1.0f, 0.98f, 0.95f));
             material.SetFloat("lightIntensity", 3.0f);
             material.SetVector3("ambientColor", glm::vec3(0.15f, 0.15f, 0.2f));
+            material.SetMatrix4("modelMatrix", instance.transform);
             node->SetMaterial(material);
 
-            model_nodes.push_back(node);
+            model_nodes.push_back({node, instance.transform});
         }
     }
 
@@ -428,10 +441,8 @@ int main(int argc, char* argv[]) {
             rotation_angle += glm::radians(30.0f) * delta_time;
         }
 
-        // Update model transforms
-        for (auto& node : model_nodes) {
-            node->GetTransform().SetRotation(glm::vec3(0.0f, rotation_angle, 0.0f));
-        }
+        const glm::mat4 animation_transform = glm::rotate(
+            glm::mat4(1.0f), rotation_angle, glm::vec3(0.0f, 1.0f, 0.0f));
 
         // Compute view-projection
         int win_width, win_height;
@@ -454,11 +465,13 @@ int main(int argc, char* argv[]) {
             skybox_node->SetFrameParams(skybox_frame);
         }
 
-        for (auto& node : model_nodes) {
-            auto material = node->GetMaterial();
+        for (auto& model_node : model_nodes) {
+            auto material = model_node.node->GetMaterial();
+            material.SetMatrix4(
+                "modelMatrix", animation_transform * model_node.instance_transform);
             material.SetVector3("cameraPos", cam_pos);
-            node->SetMaterial(material);
-            node->SetFrameParams(frame);
+            model_node.node->SetMaterial(material);
+            model_node.node->SetFrameParams(frame);
         }
     });
 

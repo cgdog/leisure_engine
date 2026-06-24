@@ -25,8 +25,8 @@ float3 CubeDirectionFromFaceUV(uint face, float2 uv) {
 
     if (face == 0) return normalize(float3( 1.0, -st.y, -st.x));
     if (face == 1) return normalize(float3(-1.0, -st.y,  st.x));
-    if (face == 2) return normalize(float3( st.x,  1.0, -st.y));
-    if (face == 3) return normalize(float3( st.x, -1.0,  st.y));
+    if (face == 2) return normalize(float3( st.x,  1.0,  st.y));
+    if (face == 3) return normalize(float3( st.x, -1.0, -st.y));
     if (face == 4) return normalize(float3( st.x, -st.y,  1.0));
     return normalize(float3(-st.x, -st.y, -1.0));
 }

@@ -67,7 +67,7 @@ namespace leisure {
         RHISamplerAddressMode address_mode_v = RHISamplerAddressMode::Repeat;
         RHISamplerAddressMode address_mode_w = RHISamplerAddressMode::Repeat;
         float max_anisotropy = 1.0f;
-        float max_lod = 1.0f;  // Allow LOD 0 at minimum (required for sampling to work)
+        float max_lod = 0.0f;
     };
 
     /**

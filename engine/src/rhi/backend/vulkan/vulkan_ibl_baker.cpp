@@ -609,7 +609,7 @@ bool BakeEnvironmentIBLWithVulkan(IRHIDevice* device,
     clamp_sampler_desc.address_mode_u = RHISamplerAddressMode::ClampToEdge;
     clamp_sampler_desc.address_mode_v = RHISamplerAddressMode::ClampToEdge;
     clamp_sampler_desc.address_mode_w = RHISamplerAddressMode::ClampToEdge;
-    clamp_sampler_desc.max_lod = 1.0f;
+    clamp_sampler_desc.max_lod = 0.0f;
     auto equirect_sampler = CreateRHISampler(device, clamp_sampler_desc);
 
     auto env_cube = CreateRHICubeMap(device, env_cube_size, env_format,

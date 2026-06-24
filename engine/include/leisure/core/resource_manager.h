@@ -58,6 +58,15 @@ struct SubMesh {
 };
 
 /**
+ * @brief A mesh instantiation from the active glTF scene.
+ */
+struct GLTFMeshInstance {
+    uint32_t mesh_index = 0;
+    glm::mat4 transform = glm::mat4(1.0f);
+    std::string name;
+};
+
+/**
  * @brief Mesh/Vertex buffer resource (CPU-side data).
  *
  * Supports both simple meshes and glTF models with sub-meshes.
@@ -147,12 +156,18 @@ public:
      */
     const std::vector<std::shared_ptr<Texture>>& GetTextures() const { return textures_; }
 
+    /**
+     * @brief Gets mesh instances and their world transforms from the active scene.
+     */
+    const std::vector<GLTFMeshInstance>& GetMeshInstances() const { return mesh_instances_; }
+
     friend class ResourceManager;
 
 private:
     std::vector<std::shared_ptr<Mesh>> meshes_;
     std::vector<std::shared_ptr<Material>> materials_;
     std::vector<std::shared_ptr<Texture>> textures_;
+    std::vector<GLTFMeshInstance> mesh_instances_;
 };
 
 /**
