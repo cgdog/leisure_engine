@@ -14,7 +14,11 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It cu
 - GPU-baked irradiance, prefiltered environment maps, BRDF LUTs, and optional skybox rendering.
 - Directional lights with 1-4 cascade shadow maps, stable texel snapping, configurable bias, and 3x3 PCF.
 - A backend-independent `GameUI` layer, currently implemented internally with Dear ImGui 1.92.6.
-- Procedural meshes and a small scene/node layer.
+- Jolt-backed rigid-body physics and a backend-independent character controller.
+- GPU instanced rendering with per-instance transforms and colors.
+- Built-in FPS, frame-time, CPU-time, draw-call, and triangle statistics.
+- Procedural meshes including cube, quad, sphere, icosphere, capsule, cylinder, and cone.
+- Event, keyboard, mouse, and camera-controller systems.
 
 Vulkan is the only functional RHI backend. Metal and D3D12 are planned but are currently placeholders.
 
@@ -71,15 +75,29 @@ Run examples from the repository root:
 ./build/bin/resource_test
 ./build/bin/directional_shadow
 ./build/bin/animation_demo
+./build/bin/transparency
+./build/bin/split_screen
+./build/bin/input_system
+./build/bin/events
+./build/bin/physics_falling
+./build/bin/physics_character
+./build/bin/instancing
 ```
 
 The main rendering examples are:
 
-- `primitives`: procedural meshes with Blinn-Phong rendering.
+- `primitives`: procedural meshes, including Capsule, with Blinn-Phong rendering.
 - `gltf_demo`: `DamagedHelmet.glb`, PBR, GPU-baked IBL, and an optional skybox.
 - `custom_shader`: user-defined Slang material parameters and reflection.
 - `directional_shadow`: directional lighting, compute dispatch, cascaded shadows, and live `GameUI` controls.
 - `animation_demo`: callback-based property animation plus glTF skeletal animation and GPU skinning using `Fox.glb`.
+- `transparency`: opaque/transparent ordering and blending.
+- `split_screen`: multiple cameras, viewports, and render layers.
+- `input_system`: device-independent keyboard/mouse actions.
+- `events`: console-only validation of the event bus and typed events.
+- `physics_falling`: Jolt rigid bodies rendered with PBR, IBL, and cascaded shadows.
+- `physics_character`: capsule character controller on uneven terrain, obstacles, and bridges.
+- `instancing`: one instanced draw updating 400 independently transformed cubes.
 
 Use the arrow keys in `directional_shadow` to orbit the camera. Its `GameUI` panel controls shadow enablement, cascade count and visualization, split distribution, distance, bias, light direction, and intensity.
 
@@ -106,6 +124,10 @@ engine.SetUICallback([](leisure::GameUI& ui) {
 ```
 
 `GameUI` currently provides windows, text, separators, checkboxes, buttons, integer/float/angle sliders, combo boxes, and keyboard/mouse capture queries. The engine owns UI initialization, per-frame setup, command recording, swapchain handling, and shutdown.
+
+Window size/position and display dimensions are also exposed through
+backend-independent methods so reusable overlays do not depend on Dear ImGui
+types.
 
 Dear ImGui, GLFW integration, and Vulkan rendering are private implementation details under `engine/src/ui/`. Examples and engine users should not include `<imgui.h>` or use `ImGui::*`. Replacing the UI library should only require another internal `GameUIBackend` implementation.
 
@@ -164,13 +186,71 @@ shadows.Initialize(
 
 Call `shadows.Cleanup()` before the engine and renderer are destroyed.
 
+## Physics
+
+The public physics API is declared in `<leisure/physics/physics_world.h>`.
+Application code works with `PhysicsWorld`, `PhysicsBodyDesc`,
+`PhysicsShape`, and `PhysicsCharacterController`; Jolt types remain private
+under `engine/src/physics/backend/jolt/`.
+
+Enable physics through `EngineConfig`:
+
+```cpp
+leisure::EngineConfig config;
+config.enable_physics = true;
+
+leisure::Engine engine;
+engine.Initialize(config);
+
+auto* physics = engine.GetPhysicsWorld();
+leisure::PhysicsBodyDesc body;
+body.shape = leisure::PhysicsShape::Sphere(0.5f);
+body.transform.position = {0.0f, 5.0f, 0.0f};
+physics->CreateBody(body, scene_node);
+```
+
+## Instanced Rendering
+
+`InstanceData` contains an instance transform and color. Create one or more
+instance buffers through `IRenderer`, then attach the active buffer to a scene
+node:
+
+```cpp
+std::vector<leisure::InstanceData> instances(400);
+auto buffer = renderer->CreateInstanceBuffer(instances);
+node->SetInstanceBuffer(buffer, static_cast<uint32_t>(instances.size()));
+```
+
+Dynamic examples use one instance buffer per frame in flight before calling
+`UpdateInstanceBuffer`.
+
+## Performance Statistics
+
+Enable the shared performance module and overlay with:
+
+```cpp
+leisure::EngineConfig config;
+config.enable_performance_stats = true;
+```
+
+This automatically enables the `GameUI` backend and displays FPS, smoothed
+frame time, CPU frame time, executed draw calls, and rendered triangles.
+Renderer statistics include additional views, instance counts, and shadow
+passes. The latest values are available through
+`Engine::GetPerformanceStats()`.
+
+All windowed examples enable this overlay. The `events` example is
+console-only, so it does not create a `GameUI` frame.
+
 ## Project Layout
 
 ```text
 engine/include/leisure/        Public engine and RHI APIs
 engine/include/leisure/animation/ Public animation API
+engine/include/leisure/physics/ Public backend-independent physics API
 engine/include/leisure/ui/     Public backend-independent GameUI API
 engine/src/                    Engine implementation
+engine/src/physics/backend/jolt/ Private Jolt implementation
 engine/src/rhi/backend/vulkan/ Vulkan backend
 engine/src/ui/                 GameUI backend, currently Dear ImGui
 engine/shaders/                Slang sources and generated SPIR-V
@@ -183,9 +263,11 @@ Additional architecture and contributor guidance is documented in `AGENTS.md`.
 ## Known Limitations
 
 - Vulkan is the only implemented backend.
+- Jolt is the only implemented physics backend.
 - The renderer and resource APIs are still evolving.
 - The current internal `GameUI` backend uses Dear ImGui with GLFW and Vulkan.
 - `GameUI` intentionally exposes a small common widget set rather than every Dear ImGui feature.
 - Skeletal animation is evaluated on the CPU; skinning itself runs in the vertex shader.
 - Compute dispatch is currently exposed through the renderer's material/reflection binding model.
+- Performance statistics are CPU-side and command-recording based; GPU timestamp queries are not implemented yet.
 - There are no project-wide CTest tests yet; rendering regressions are validated through the examples.

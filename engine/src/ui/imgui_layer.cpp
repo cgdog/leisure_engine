@@ -120,6 +120,22 @@ void ImGuiLayer::SetNextWindowSize(float width, float height,
     ImGui::SetNextWindowSize(ImVec2(width, height), imgui_condition);
 }
 
+void ImGuiLayer::SetNextWindowPosition(
+    float x, float y, GameUICondition condition) {
+    const ImGuiCond imgui_condition =
+        condition == GameUICondition::Always ? ImGuiCond_Always
+                                             : ImGuiCond_FirstUseEver;
+    ImGui::SetNextWindowPos(ImVec2(x, y), imgui_condition);
+}
+
+float ImGuiLayer::GetDisplayWidth() const {
+    return ImGui::GetIO().DisplaySize.x;
+}
+
+float ImGuiLayer::GetDisplayHeight() const {
+    return ImGui::GetIO().DisplaySize.y;
+}
+
 bool ImGuiLayer::BeginWindow(std::string_view title) {
     const std::string title_string(title);
     return ImGui::Begin(title_string.c_str());

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "leisure/core/window.h"
+#include "leisure/core/performance_stats.h"
 #include "leisure/events/event_bus.h"
 #include "leisure/input/input_system.h"
 #include "leisure/physics/physics_world.h"
@@ -28,6 +29,8 @@ namespace leisure {
         uint32_t window_height = 720;
         bool vsync = true;
         bool enable_game_ui = false;
+        bool enable_performance_stats = false;
+        PerformanceStatsConfig performance_stats;
         bool enable_physics = false;
         PhysicsWorldConfig physics;
         
@@ -115,6 +118,9 @@ namespace leisure {
         EventBus* GetEventBus() const { return event_bus_.get(); }
         InputSystem* GetInputSystem() const { return input_system_.get(); }
         PhysicsWorld* GetPhysicsWorld() const { return physics_world_.get(); }
+        PerformanceStats* GetPerformanceStats() const {
+            return performance_stats_.get();
+        }
         GameUI* GetGameUI() const;
         uint32_t GetCurrentFrameIndex() const { return current_frame_; }
         uint32_t GetFramesInFlight() const {
@@ -152,6 +158,7 @@ namespace leisure {
         std::unique_ptr<EventBus> event_bus_;
         std::unique_ptr<InputSystem> input_system_;
         std::unique_ptr<PhysicsWorld> physics_world_;
+        std::unique_ptr<PerformanceStats> performance_stats_;
         std::unique_ptr<IRHIDevice> rhi_device_;
         std::unique_ptr<IRHISwapchain> swapchain_;
         std::unique_ptr<IRenderer> renderer_;

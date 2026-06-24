@@ -16,6 +16,7 @@ int main(int argc, char* argv[]) {
     config.window_width = 1280;
     config.window_height = 720;
     config.enable_physics = true;
+    config.enable_performance_stats = true;
 
     Engine engine;
     if (!engine.Initialize(config)) {
@@ -29,7 +30,8 @@ int main(int argc, char* argv[]) {
 
     examples::physics::RenderResources render_resources;
     if (!examples::physics::CreateRenderResources(
-            argv[0], renderer, &render_resources)) {
+            argv[0], &engine, &resource_manager, scene,
+            &render_resources)) {
         return -1;
     }
 
@@ -40,29 +42,29 @@ int main(int argc, char* argv[]) {
 
     CreateBox(
         physics_world, scene, renderer, &resource_manager,
-        render_resources.pipeline, "Ground", glm::vec3(0.0f, -0.5f, 0.0f),
+        &render_resources, "Ground", glm::vec3(0.0f, -0.5f, 0.0f),
         glm::vec3(18.0f, 1.0f, 14.0f),
         glm::vec4(0.32f, 0.36f, 0.42f, 1.0f),
         PhysicsMotionType::Static);
 
     CreateSphere(
         physics_world, scene, renderer, &resource_manager,
-        render_resources.pipeline, "GroundSphere", glm::vec3(-2.5f, 0.7f, 0.5f),
+        &render_resources, "GroundSphere", glm::vec3(-2.5f, 0.7f, 0.5f),
         0.7f, glm::vec4(0.2f, 0.55f, 1.0f, 1.0f),
         PhysicsMotionType::Dynamic);
     CreateBox(
         physics_world, scene, renderer, &resource_manager,
-        render_resources.pipeline, "GroundCube", glm::vec3(0.0f, 0.65f, 0.0f),
+        &render_resources, "GroundCube", glm::vec3(0.0f, 0.65f, 0.0f),
         glm::vec3(1.3f), glm::vec4(0.9f, 0.25f, 0.18f, 1.0f),
         PhysicsMotionType::Dynamic);
     CreateCone(
         physics_world, scene, renderer, &resource_manager,
-        render_resources.pipeline, "GroundCone", glm::vec3(2.4f, 0.8f, 0.4f),
+        &render_resources, "GroundCone", glm::vec3(2.4f, 0.8f, 0.4f),
         0.8f, 1.6f, glm::vec4(0.95f, 0.7f, 0.16f, 1.0f),
         PhysicsMotionType::Dynamic);
     CreateCylinder(
         physics_world, scene, renderer, &resource_manager,
-        render_resources.pipeline, "GroundCylinder",
+        &render_resources, "GroundCylinder",
         glm::vec3(0.8f, 0.9f, -2.1f), 0.7f, 1.8f,
         glm::vec4(0.25f, 0.85f, 0.42f, 1.0f),
         PhysicsMotionType::Dynamic);
@@ -84,7 +86,7 @@ int main(int argc, char* argv[]) {
                 std::to_string(column);
             CreateSphere(
                 physics_world, scene, renderer, &resource_manager,
-                render_resources.pipeline, name.c_str(),
+                &render_resources, name.c_str(),
                 glm::vec3(x, y, z), 0.42f, colors[(row + column) % colors.size()],
                 PhysicsMotionType::Dynamic, 0.45f);
         }
@@ -105,9 +107,17 @@ int main(int argc, char* argv[]) {
             camera.SetAspectRatio(
                 static_cast<float>(width) / static_cast<float>(height));
         }
-        scene->SetRenderView(camera.CreateRenderView());
+        examples::physics::UpdateRenderResources(
+            &render_resources, scene, camera,
+            engine.GetCurrentFrameIndex());
     });
+    engine.SetPreRenderCallback(
+        [&](IRHICommandBuffer* command_buffer,
+            const RenderFrameData& frame_data) {
+            render_resources.shadows.Render(command_buffer, frame_data);
+        });
 
     engine.Run();
+    render_resources.Cleanup();
     return 0;
 }

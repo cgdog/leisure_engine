@@ -40,6 +40,10 @@ add_custom_target(leisure_runtime_assets ALL
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_SOURCE_DIR}/examples/animation_demo/ASSET_LICENSE.md"
             "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/animation_demo/ASSET_LICENSE.md"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/physics"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/physics/environment.hdr"
     COMMENT "Copying runtime shaders and example assets"
 )
 

@@ -253,7 +253,10 @@ public:
     std::shared_ptr<GLTFModel> LoadGLTF(const std::string& path);
 
     /**
-     * @brief Create a procedural mesh (cube, sphere, icosphere, quad, cylinder, cone).
+     * @brief Create a procedural mesh.
+     *
+     * Supported names: cube, sphere, icosphere, capsule, quad, cylinder,
+     * and cone.
      * @param name Name of the procedural mesh type.
      * @return Shared pointer to mesh resource.
      */
@@ -315,6 +318,7 @@ private:
     std::shared_ptr<Mesh> CreateCube();
     std::shared_ptr<Mesh> CreateSphere();
     std::shared_ptr<Mesh> CreateIcosphere();
+    std::shared_ptr<Mesh> CreateCapsule();
     std::shared_ptr<Mesh> CreateQuad();
     std::shared_ptr<Mesh> CreateCylinder();
     std::shared_ptr<Mesh> CreateCone();

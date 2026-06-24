@@ -50,6 +50,7 @@ int main(int argc, char* argv[]) {
     config.window_title = "Leisure Engine - Transparency";
     config.window_width = 1280;
     config.window_height = 720;
+    config.enable_performance_stats = true;
 
     Engine engine;
     if (!engine.Initialize(config)) {

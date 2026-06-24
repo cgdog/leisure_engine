@@ -18,6 +18,7 @@ int main() {
     config.window_title = "Resource Manager & Camera Test";
     config.window_width = 1280;
     config.window_height = 720;
+    config.enable_performance_stats = true;
     
     Engine engine;
     if (!engine.Initialize(config)) {

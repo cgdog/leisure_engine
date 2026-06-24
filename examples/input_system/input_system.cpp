@@ -13,6 +13,7 @@ int main() {
     config.window_width = 960;
     config.window_height = 600;
     config.enable_game_ui = true;
+    config.enable_performance_stats = true;
 
     Engine engine;
     if (!engine.Initialize(config)) {

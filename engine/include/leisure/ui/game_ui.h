@@ -24,6 +24,11 @@ public:
     virtual void SetNextWindowSize(
         float width, float height,
         GameUICondition condition = GameUICondition::FirstUse) = 0;
+    virtual void SetNextWindowPosition(
+        float x, float y,
+        GameUICondition condition = GameUICondition::FirstUse) = 0;
+    virtual float GetDisplayWidth() const = 0;
+    virtual float GetDisplayHeight() const = 0;
     virtual bool BeginWindow(std::string_view title) = 0;
     virtual void EndWindow() = 0;
 

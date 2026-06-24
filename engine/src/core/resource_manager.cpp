@@ -1183,6 +1183,8 @@ std::shared_ptr<Mesh> ResourceManager::CreateProceduralMesh(const std::string& n
         mesh = CreateSphere();
     } else if (name == "icosphere") {
         mesh = CreateIcosphere();
+    } else if (name == "capsule") {
+        mesh = CreateCapsule();
     } else if (name == "quad") {
         mesh = CreateQuad();
     } else if (name == "cylinder") {
@@ -1553,6 +1555,92 @@ std::shared_ptr<Mesh> ResourceManager::CreateIcosphere() {
         mesh->indices_.push_back(f.x);
         mesh->indices_.push_back(f.y);
         mesh->indices_.push_back(f.z);
+    }
+
+    mesh->loaded_ = true;
+    return mesh;
+}
+
+std::shared_ptr<Mesh> ResourceManager::CreateCapsule() {
+    auto mesh = std::make_shared<Mesh>();
+    mesh->path_ = "procedural:capsule";
+
+    constexpr uint32_t kSegments = 32;
+    constexpr uint32_t kHemisphereRings = 8;
+    constexpr float kRadius = 0.5f;
+    constexpr float kCylinderHalfHeight = 0.5f;
+    constexpr float kPi = 3.14159265f;
+
+    struct CapsuleRing {
+        float center_y;
+        float angle;
+    };
+    std::vector<CapsuleRing> rings;
+    rings.reserve((kHemisphereRings + 1) * 2);
+
+    for (uint32_t ring = 0; ring <= kHemisphereRings; ++ring) {
+        const float t =
+            static_cast<float>(ring) / kHemisphereRings;
+        rings.push_back({
+            .center_y = -kCylinderHalfHeight,
+            .angle = -0.5f * kPi + t * 0.5f * kPi,
+        });
+    }
+    for (uint32_t ring = 0; ring <= kHemisphereRings; ++ring) {
+        const float t =
+            static_cast<float>(ring) / kHemisphereRings;
+        rings.push_back({
+            .center_y = kCylinderHalfHeight,
+            .angle = t * 0.5f * kPi,
+        });
+    }
+
+    for (uint32_t ring_index = 0;
+         ring_index < rings.size(); ++ring_index) {
+        const CapsuleRing& ring = rings[ring_index];
+        const float ring_radius = std::cos(ring.angle) * kRadius;
+        const float y =
+            ring.center_y + std::sin(ring.angle) * kRadius;
+        const float normal_y = std::sin(ring.angle);
+
+        for (uint32_t segment = 0; segment <= kSegments; ++segment) {
+            const float u =
+                static_cast<float>(segment) / kSegments;
+            const float theta = u * 2.0f * kPi;
+            const float cos_theta = std::cos(theta);
+            const float sin_theta = std::sin(theta);
+
+            Mesh::Vertex vertex;
+            vertex.position[0] = cos_theta * ring_radius;
+            vertex.position[1] = y;
+            vertex.position[2] = sin_theta * ring_radius;
+            vertex.normal[0] = cos_theta * std::cos(ring.angle);
+            vertex.normal[1] = normal_y;
+            vertex.normal[2] = sin_theta * std::cos(ring.angle);
+            vertex.uv[0] = u;
+            vertex.uv[1] =
+                static_cast<float>(ring_index) /
+                static_cast<float>(rings.size() - 1);
+            vertex.tangent[0] = -sin_theta;
+            vertex.tangent[1] = 0.0f;
+            vertex.tangent[2] = cos_theta;
+            vertex.tangent[3] = 1.0f;
+            mesh->vertices_.push_back(vertex);
+        }
+    }
+
+    for (uint32_t ring = 0; ring + 1 < rings.size(); ++ring) {
+        for (uint32_t segment = 0; segment < kSegments; ++segment) {
+            const uint32_t current =
+                ring * (kSegments + 1) + segment;
+            const uint32_t next = current + kSegments + 1;
+            mesh->indices_.push_back(current);
+            mesh->indices_.push_back(next);
+            mesh->indices_.push_back(current + 1);
+            mesh->indices_.push_back(current + 1);
+            mesh->indices_.push_back(next);
+            mesh->indices_.push_back(next + 1);
+        }
     }
 
     mesh->loaded_ = true;

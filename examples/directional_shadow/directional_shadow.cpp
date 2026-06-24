@@ -43,6 +43,7 @@ int main(int argc, char* argv[]) {
     config.window_width = 1440;
     config.window_height = 900;
     config.enable_game_ui = true;
+    config.enable_performance_stats = true;
 
     Engine engine;
     if (!engine.Initialize(config)) return -1;

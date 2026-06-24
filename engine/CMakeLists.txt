@@ -9,6 +9,7 @@ target_sources(${engine_name}
     src/core/resource_manager.cpp
     src/core/camera.cpp
     src/core/transform.cpp
+    src/core/performance_stats.cpp
     src/input/input_system.cpp
     src/animation/animation.cpp
     src/rhi/rhi_factory.cpp
@@ -31,6 +32,7 @@ target_sources(${engine_name}
     src/scene/scene.cpp
     src/scene/node.cpp
     src/ui/imgui_layer.cpp
+    src/ui/performance_stats_ui.cpp
 )
 
 # Platform detection and definitions

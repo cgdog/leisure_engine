@@ -17,7 +17,7 @@ using namespace leisure;
 /**
  * @brief Blinn-Phong primitives example.
  *
- * Renders Cube, Quad, Sphere, Icosphere, Cylinder, and Cone in a row
+ * Renders Cube, Quad, Sphere, Icosphere, Capsule, Cylinder, and Cone in a row
  * with a checkerboard texture and directional lighting.
  * Each primitive auto-rotates around its Y axis.
  * Press SPACE to toggle rotation. Drag with the left mouse button to orbit,
@@ -33,6 +33,7 @@ int main(int argc, char* argv[]) {
     config.window_title = "Leisure Engine - Blinn-Phong Primitives";
     config.window_width = 1280;
     config.window_height = 720;
+    config.enable_performance_stats = true;
 
     Engine engine;
     if (!engine.Initialize(config)) {
@@ -90,12 +91,13 @@ int main(int argc, char* argv[]) {
     };
 
     PrimitiveInfo primitives_info[] = {
-        {"Cube",      "cube",      glm::vec3(-2.5f, 0.0f, 0.0f)},
-        {"Quad",      "quad",      glm::vec3(-1.5f, 0.0f, 0.0f)},
-        {"Sphere",    "sphere",    glm::vec3(-0.5f, 0.0f, 0.0f)},
-        {"Icosphere", "icosphere", glm::vec3( 0.5f, 0.0f, 0.0f)},
-        {"Cylinder",  "cylinder",  glm::vec3( 1.5f, 0.0f, 0.0f)},
-        {"Cone",      "cone",      glm::vec3( 2.5f, 0.0f, 0.0f)},
+        {"Cube",      "cube",      glm::vec3(-3.0f, 0.0f, 0.0f)},
+        {"Quad",      "quad",      glm::vec3(-2.0f, 0.0f, 0.0f)},
+        {"Sphere",    "sphere",    glm::vec3(-1.0f, 0.0f, 0.0f)},
+        {"Icosphere", "icosphere", glm::vec3( 0.0f, 0.0f, 0.0f)},
+        {"Capsule",   "capsule",   glm::vec3( 1.0f, 0.0f, 0.0f)},
+        {"Cylinder",  "cylinder",  glm::vec3( 2.0f, 0.0f, 0.0f)},
+        {"Cone",      "cone",      glm::vec3( 3.0f, 0.0f, 0.0f)},
     };
 
     std::vector<std::shared_ptr<SceneNode>> primitive_nodes;

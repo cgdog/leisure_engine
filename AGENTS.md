@@ -4,13 +4,14 @@ This file gives AI agents the project context needed to work on `leisure_engine`
 
 ## Project Overview
 
-`leisure_engine` is an in-development C++ game engine. The current focus is rendering, compute workloads, animation, a small scene layer, resource loading, engine-integrated tooling, and example programs used to validate engine features.
+`leisure_engine` is an in-development C++ game engine. The current focus is rendering, physics, input/events, animation, a small scene layer, resource loading, engine-integrated tooling, and example programs used to validate engine features.
 
 - Language: C++20.
 - Build system: CMake.
 - IDE: VS Code.
 - Shader language: Slang (`.slang`), currently compiled to SPIR-V for Vulkan.
 - Current graphics backend: Vulkan only.
+- Current physics backend: Jolt Physics 5.5.0.
 - Planned graphics backends: Metal, D3D12, and potentially others.
 
 Do not use C++20 modules.
@@ -20,16 +21,20 @@ Do not use C++20 modules.
 - `engine/`: core engine library.
 - `engine/include/leisure/`: public engine headers and user-facing API.
 - `engine/include/leisure/animation/`: public property, skeletal-animation, and GPU-skinning helpers.
+- `engine/include/leisure/physics/`: public backend-independent physics API.
 - `engine/include/leisure/ui/`: public backend-independent `GameUI` API.
 - `engine/src/`: engine implementation.
 - `engine/src/animation/`: animation evaluation and GPU skinning-palette implementation.
+- `engine/src/physics/backend/jolt/`: private Jolt integration.
 - `engine/src/rhi/backend/vulkan/`: Vulkan RHI implementation details.
 - `engine/src/ui/`: internal `GameUI` backend, currently Dear ImGui with GLFW and Vulkan.
 - `examples/`: development examples used to validate features.
-- `examples/primitives/`: renders procedural primitives such as quad, sphere, cylinder, cube, icosphere, and cone.
+- `examples/primitives/`: renders procedural primitives such as quad, sphere, capsule, cylinder, cube, icosphere, and cone.
 - `examples/gltf_demo/`: loads a glTF model and renders a PBR material setup with GPU-baked IBL textures.
 - `examples/directional_shadow/`: validates compute dispatch, `GameUI`, and directional-light cascaded shadow maps.
 - `examples/animation_demo/`: validates CPU property animation, glTF skeletal animation, GPU skinning, and animation controls through `GameUI`.
+- `examples/physics/`: validates rigid bodies and capsule character control with PBR, IBL, and CSM shadows.
+- `examples/instancing/`: validates dynamic GPU instanced rendering.
 - `engine/shaders/`: Slang shader sources and generated `.spv` files.
 - `third_party/`: vendored dependencies.
 - `editor/`: present but not currently enabled from the root CMake file.
@@ -68,6 +73,7 @@ The engine builds a static library target named `leisure_engine`.
 Main public layers:
 
 - `leisure::Engine`: owns the application lifecycle, window, RHI device, swapchain, renderer, scene, command buffers, and frame sync objects.
+- `leisure::PerformanceStats`: records FPS, frame/CPU time, executed draw calls, and triangle counts.
 - `leisure::Scene` / `leisure::SceneNode`: simple scene hierarchy and draw-call submission layer.
 - `leisure::IRenderer`: renderer-facing resource handles, graphics/compute pipeline creation, draw submission, compute dispatch, and depth-pass recording API.
 - `leisure::CascadedShadowMap`: computes stable directional-light cascades and records depth-only shadow passes.
@@ -75,27 +81,30 @@ Main public layers:
 - `leisure::SkeletalAnimator`: evaluates glTF node animation and produces world transforms and skin matrices.
 - `leisure::GPUSkinningPalette`: owns per-frame joint-matrix storage buffers and binds them to materials.
 - `leisure::GameUI`: backend-independent immediate-mode widgets and input-capture queries exposed to applications.
+- `leisure::PhysicsWorld` / `leisure::PhysicsCharacterController`: backend-independent rigid-body and character-controller APIs implemented internally with Jolt.
 - `leisure::ResourceManager`: loads textures, meshes, glTF models, procedural meshes, and environment maps. Environment maps are baked into IBL textures through the active RHI backend.
 - `leisure::IRHI*`: backend-independent rendering hardware interface.
 
 Current implementation flow:
 
-1. `Engine::Initialize` creates the platform window, RHI device, swapchain, renderer, scene, and sync resources.
+1. `Engine::Initialize` creates enabled subsystems, the platform window, RHI device, swapchain, renderer, scene, and sync resources.
 2. Examples create resources through `ResourceManager` and `IRenderer`.
 3. Scene nodes store mesh/pipeline/texture/material handles and produce `DrawCall` data.
 4. The renderer flushes submitted draw calls through RHI command buffers.
 5. Backend-specific objects are created through factory functions in `engine/src/rhi/rhi_factory.cpp`.
 6. HDR environment maps are uploaded by `ResourceManager` and baked by the Vulkan backend into irradiance, prefiltered specular, and BRDF LUT textures for PBR IBL.
 7. Optional `GameUI` rendering is owned by `Engine`; examples enable it through `EngineConfig::enable_game_ui` and register `Engine::SetUICallback`.
-8. `Engine::SetPreRenderCallback` records compute and offscreen passes before the main scene pass. `examples/directional_shadow` uses it for compute dispatch followed by CSM depth rendering.
+8. `Engine::SetPreRenderCallback` records compute and offscreen passes before the main scene pass. Directional-shadow and physics examples use it for CSM depth rendering.
+9. Instanced draws bind `InstanceData` through the reflected `gInstanceData` storage buffer and use the RHI draw instance count.
 
 Frame callback order is:
 
-1. Start the active `GameUI` backend frame, invoke `Engine::SetUICallback(GameUI&)`, and finalize UI draw data when `GameUI` is enabled.
+1. Begin the performance sample, start the active `GameUI` backend frame, render the optional performance overlay, invoke `Engine::SetUICallback(GameUI&)`, and finalize UI draw data.
 2. Invoke `Engine::SetRenderCallback` to update frame state and submit scene draws.
-3. Update the scene and build immutable `RenderFrameData`.
+3. Step physics when enabled, update the scene, and build immutable `RenderFrameData`.
 4. Invoke `Engine::SetPreRenderCallback` with the active command buffer and frame data.
 5. Record the main graphics pass followed by the `GameUI` overlay.
+6. Present and finalize the performance sample.
 
 ## GameUI Boundary Rules
 
@@ -105,6 +114,16 @@ Frame callback order is:
 - Extend the common `GameUI` interface when an example needs a reusable widget capability. Do not leak `ImVec*`, `ImGuiCond`, flags, draw data, or native backend handles.
 - `leisure_imgui` is a private implementation dependency of `leisure_engine`.
 - Use `GameUI::WantsKeyboardCapture` and `GameUI::WantsMouseCapture` before application input handling when UI capture matters.
+- Shared overlays should use `GameUI` window position/size and display-dimension APIs rather than backend calls.
+
+## Physics Boundary Rules
+
+- Public headers and examples must not include Jolt headers or expose `JPH::*` types.
+- Put backend-independent shapes, body descriptors, handles, world settings, and controller settings under `engine/include/leisure/physics/`.
+- Keep Jolt initialization, layers, body IDs, jobs, shapes, and character implementation under `engine/src/physics/backend/jolt/`.
+- Scene-node synchronization belongs in the physics wrapper; application code should not copy Jolt transforms directly.
+- Keep visual geometry slightly inside contact geometry where coincident surfaces would produce depth fighting.
+- Destroy physics helpers while the engine renderer/scene dependencies they reference are still alive.
 
 ## RHI Boundary Rules
 
@@ -155,6 +174,8 @@ Current public RHI APIs still contain some `void*` native handles and some integ
 - Compute dispatch currently supports reflected descriptor resources and push constants through `MaterialParameters`. Record dependent GPU work after the dispatch so the RHI compute memory barrier can make shader writes visible.
 - Built-in texture descriptor names currently recognized by renderer frame/environment state are: `gIrradianceMap`, `gPrefilteredMap`, `gBRDFLUT`, and `gSkyboxMap` / `gSkybox` / `gEnvironmentMap`. User materials can bind any reflected texture name explicitly.
 - Current built-in shader conventions use descriptor set `0`; PBR binds material textures at bindings `0` through `4`, IBL textures at `5` through `7`, and the skybox cubemap at binding `0` for the skybox pipeline. Prefer explicit `[[vk::binding(binding, set)]]` annotations in Slang.
+- Physics PBR additionally binds the CSM depth array and data buffer by the reflected names `gShadowMap` and `gShadowData`.
+- Instanced shaders consume `InstanceData` through the reflected storage-buffer name `gInstanceData`.
 - Skinned vertices carry `JOINTS` and `WEIGHTS` at locations `5` and `6`. Built-in PBR and Blinn-Phong vertex shaders read joint matrices from the reflected `gJointMatrices` storage buffer.
 - PBR fragment output should remain linear when rendering to an sRGB attachment; do not add manual gamma correction unless the render target format changes.
 - IBL generation shaders should keep cube-face direction reconstruction in fragment shader paths so they work with the fullscreen-triangle bake pipeline.
@@ -164,11 +185,14 @@ Current public RHI APIs still contain some `void*` native handles and some integ
 
 Examples are development validation programs, not polished engine API samples yet.
 
-- `examples/primitives` validates procedural mesh generation and Blinn-Phong rendering.
+- `examples/primitives` validates procedural mesh generation, including Capsule, and Blinn-Phong rendering.
 - `examples/gltf_demo` validates glTF loading, PBR material data, texture binding, orbit camera input, and GPU-baked diffuse irradiance plus specular IBL using `DamagedHelmet.glb`.
 - `examples/resource_test` validates resource-related behavior.
 - `examples/directional_shadow` validates 1-4 directional shadow cascades, stable split fitting, depth texture arrays, 3x3 PCF, compute dispatch, and `GameUI` controls.
 - `examples/animation_demo` validates callback-driven CPU animation, glTF animation channels and skins, per-frame GPU joint palettes, PBR/Blinn-Phong skinning, and `GameUI` controls using `Fox.glb`.
+- `examples/physics/physics_falling` validates Jolt rigid bodies, PBR/IBL, CSM shadows, and performance statistics.
+- `examples/physics/physics_character` validates the capsule character controller, uneven terrain, bridges, PBR/IBL, CSM shadows, and camera follow.
+- `examples/instancing` validates dynamic per-frame instance buffers and one draw call for hundreds of instances.
 
 Some examples currently use local absolute paths and direct GLFW input. That is acceptable as current development scaffolding, but do not let those assumptions leak into engine public APIs.
 
@@ -176,7 +200,10 @@ Some examples currently use local absolute paths and direct GLFW input. That is 
 
 - Vulkan is the only working RHI backend.
 - Metal and D3D12 are future targets, so design new rendering APIs around abstract RHI concepts.
-- Primitive rendering is implemented for quad, sphere, cylinder, cube, icosphere, cone, and related meshes.
+- Primitive rendering is implemented for quad, sphere, capsule, cylinder, cube, icosphere, cone, and related meshes.
+- Jolt rigid bodies and `CharacterVirtual`-based capsule character control are integrated behind the public physics wrapper.
+- Instanced rendering supports per-instance transforms/colors through backend-independent renderer and scene APIs.
+- Performance statistics can be enabled through `EngineConfig::enable_performance_stats`; the shared overlay automatically enables `GameUI`.
 - glTF loading and PBR material rendering exist, including GPU-baked diffuse irradiance and specular IBL in the Vulkan backend.
 - Compute pipelines, reflected storage-buffer binding, dispatch, and compute memory barriers are implemented by the renderer and Vulkan RHI.
 - `GameUI` is the only user-facing UI API. Dear ImGui 1.92.6 is the current private backend and can be enabled per `Engine` instance.
@@ -216,9 +243,14 @@ Useful rendering regressions:
 ./build/bin/directional_shadow
 ./build/bin/gltf_demo
 ./build/bin/animation_demo
+./build/bin/physics_falling
+./build/bin/physics_character
+./build/bin/instancing
 ```
 
 `directional_shadow` exercises compute dispatch, `GameUI`, depth-only rendering, texture arrays, and CSM. `gltf_demo` exercises glTF/PBR, IBL baking, and skybox rendering. `animation_demo` exercises property animation, glTF skeletal evaluation, GPU skinning, and `GameUI`.
+
+`physics_falling` and `physics_character` exercise Jolt integration, procedural collision visuals, PBR/IBL, CSM, and the shared performance overlay. `instancing` verifies that triangle statistics include instance counts.
 
 ## Agent Working Rules
 

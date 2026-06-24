@@ -17,6 +17,11 @@ public:
     void SetNextWindowSize(
         float width, float height,
         GameUICondition condition = GameUICondition::FirstUse) override;
+    void SetNextWindowPosition(
+        float x, float y,
+        GameUICondition condition = GameUICondition::FirstUse) override;
+    float GetDisplayWidth() const override;
+    float GetDisplayHeight() const override;
     bool BeginWindow(std::string_view title) override;
     void EndWindow() override;
     void Text(std::string_view text) override;

@@ -16,6 +16,7 @@ int main(int argc, char* argv[]) {
     config.window_width = 1280;
     config.window_height = 720;
     config.enable_physics = true;
+    config.enable_performance_stats = true;
 
     Engine engine;
     if (!engine.Initialize(config)) {
@@ -30,7 +31,8 @@ int main(int argc, char* argv[]) {
 
     examples::physics::RenderResources render_resources;
     if (!examples::physics::CreateRenderResources(
-            argv[0], renderer, &render_resources)) {
+            argv[0], &engine, &resource_manager, scene,
+            &render_resources)) {
         return -1;
     }
 
@@ -40,7 +42,7 @@ int main(int argc, char* argv[]) {
     const glm::vec4 ground_color(0.34f, 0.42f, 0.3f, 1.0f);
     CreateBox(
         physics_world, scene, renderer, &resource_manager,
-        render_resources.pipeline, "StartGround",
+        &render_resources, "StartGround",
         glm::vec3(0.0f, -0.5f, 2.0f), glm::vec3(10.0f, 1.0f, 12.0f),
         ground_color, PhysicsMotionType::Static);
 
@@ -48,7 +50,7 @@ int main(int argc, char* argv[]) {
         const float height = 0.25f + i * 0.22f;
         CreateBox(
             physics_world, scene, renderer, &resource_manager,
-            render_resources.pipeline, "UnevenStep",
+            &render_resources, "UnevenStep",
             glm::vec3(-3.0f + i * 1.4f, height * 0.5f, -5.0f),
             glm::vec3(1.4f, height, 3.0f),
             glm::vec4(0.45f, 0.5f, 0.38f, 1.0f),
@@ -59,14 +61,14 @@ int main(int argc, char* argv[]) {
         glm::angleAxis(glm::radians(-13.0f), glm::vec3(1.0f, 0.0f, 0.0f));
     CreateBox(
         physics_world, scene, renderer, &resource_manager,
-        render_resources.pipeline, "Ramp", glm::vec3(4.0f, 0.65f, -4.5f),
+        &render_resources, "Ramp", glm::vec3(4.0f, 0.65f, -4.5f),
         glm::vec3(3.0f, 0.35f, 5.5f),
         glm::vec4(0.52f, 0.43f, 0.28f, 1.0f),
         PhysicsMotionType::Static, ramp_rotation);
 
     CreateBox(
         physics_world, scene, renderer, &resource_manager,
-        render_resources.pipeline, "FarGround",
+        &render_resources, "FarGround",
         glm::vec3(0.0f, -0.1f, -14.0f), glm::vec3(10.0f, 0.8f, 8.0f),
         ground_color, PhysicsMotionType::Static);
 
@@ -74,7 +76,7 @@ int main(int argc, char* argv[]) {
         const float x = (i - 4) * 1.15f;
         CreateBox(
             physics_world, scene, renderer, &resource_manager,
-            render_resources.pipeline, "BridgePlank",
+            &render_resources, "BridgePlank",
             glm::vec3(x, 0.3f + 0.08f * std::cos(i * 0.8f), -9.2f),
             glm::vec3(1.05f, 0.28f, 3.0f),
             glm::vec4(0.48f, 0.28f, 0.13f, 1.0f),
@@ -83,40 +85,34 @@ int main(int argc, char* argv[]) {
 
     CreateBox(
         physics_world, scene, renderer, &resource_manager,
-        render_resources.pipeline, "ObstacleA", glm::vec3(-2.2f, 0.75f, 0.0f),
+        &render_resources, "ObstacleA", glm::vec3(-2.2f, 0.75f, 0.0f),
         glm::vec3(1.5f), glm::vec4(0.85f, 0.25f, 0.18f, 1.0f),
         PhysicsMotionType::Static);
     CreateBox(
         physics_world, scene, renderer, &resource_manager,
-        render_resources.pipeline, "ObstacleB", glm::vec3(2.1f, 1.0f, -1.4f),
+        &render_resources, "ObstacleB", glm::vec3(2.1f, 1.0f, -1.4f),
         glm::vec3(1.2f, 2.0f, 1.2f),
         glm::vec4(0.2f, 0.5f, 0.95f, 1.0f),
         PhysicsMotionType::Static);
 
     CharacterControllerDesc character_desc;
     character_desc.position = glm::vec3(0.0f, 0.0f, 4.0f);
-    character_desc.height = 1.2f;
+    character_desc.height = 0.7f;
     character_desc.radius = 0.35f;
     character_desc.step_height = 0.45f;
     character_desc.move_speed = 5.5f;
     constexpr float kCharacterVisualInset = 0.01f;
-    const float character_visual_radius =
-        character_desc.radius - kCharacterVisualInset;
-    const float character_visual_height =
-        character_desc.height + character_desc.radius * 2.0f -
-        kCharacterVisualInset * 2.0f;
+    const float character_visual_scale =
+        (character_desc.radius - kCharacterVisualInset) / 0.5f;
 
     auto character_node = CreateVisualNode(
-        scene, renderer, &resource_manager, render_resources.pipeline,
-        "Character", "cylinder",
+        scene, renderer, &resource_manager, &render_resources,
+        "Character", "capsule",
         character_desc.position +
             glm::vec3(0.0f,
                       0.5f * character_desc.height + character_desc.radius,
                       0.0f),
-        glm::vec3(
-            character_visual_radius * 2.0f,
-            character_visual_height,
-            character_visual_radius * 2.0f),
+        glm::vec3(character_visual_scale),
         glm::vec4(0.95f, 0.75f, 0.12f, 1.0f));
     auto character = physics_world->CreateCharacterController(
         character_desc, character_node);
@@ -187,9 +183,17 @@ int main(int argc, char* argv[]) {
             camera.SetAspectRatio(
                 static_cast<float>(width) / static_cast<float>(height));
         }
-        scene->SetRenderView(camera.CreateRenderView());
+        examples::physics::UpdateRenderResources(
+            &render_resources, scene, camera,
+            engine.GetCurrentFrameIndex());
     });
+    engine.SetPreRenderCallback(
+        [&](IRHICommandBuffer* command_buffer,
+            const RenderFrameData& frame_data) {
+            render_resources.shadows.Render(command_buffer, frame_data);
+        });
 
     engine.Run();
+    render_resources.Cleanup();
     return 0;
 }

@@ -19,6 +19,7 @@ namespace leisure {
     class IRHIDevice;
     class IRHISwapchain;
     class IRHICommandBuffer;
+    class PerformanceStats;
 
     /**
      * @brief Vertex structure for mesh data.
@@ -118,6 +119,7 @@ namespace leisure {
         virtual void Cleanup() = 0;
         virtual void SetOverlayCallback(
             std::function<void(IRHICommandBuffer*)> callback) = 0;
+        virtual void SetPerformanceStats(PerformanceStats* stats) = 0;
 
     protected:
         IRenderer() = default;

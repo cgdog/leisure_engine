@@ -1,6 +1,7 @@
 #include "leisure/core/engine.h"
 #include "leisure/events/application_events.h"
 #include "leisure/rhi/rhi_command_buffer.h"
+#include "leisure/ui/performance_stats_ui.h"
 #include "ui/game_ui_backend.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
@@ -22,6 +23,10 @@ namespace leisure {
         config_ = config;
         event_bus_ = std::make_unique<EventBus>();
         input_system_ = std::make_unique<InputSystem>();
+        if (config.enable_performance_stats) {
+            performance_stats_ =
+                std::make_unique<PerformanceStats>(config.performance_stats);
+        }
         if (config.enable_physics) {
             physics_world_ = std::make_unique<PhysicsWorld>();
             if (!physics_world_->Initialize(config.physics)) {
@@ -134,10 +139,11 @@ namespace leisure {
             SPDLOG_ERROR("Failed to initialize renderer");
             return false;
         }
+        renderer_->SetPerformanceStats(performance_stats_.get());
         
         SPDLOG_INFO("Renderer initialized successfully");
 
-        if (config_.enable_game_ui) {
+        if (config_.enable_game_ui || config_.enable_performance_stats) {
             game_ui_backend_ = CreateGameUIBackend();
             if (!game_ui_backend_ || !game_ui_backend_->Initialize(
                     window_.get(), rhi_device_.get(), swapchain_.get())) {
@@ -224,6 +230,12 @@ namespace leisure {
             auto current_time = std::chrono::high_resolution_clock::now();
             float delta_time = std::chrono::duration<float>(current_time - last_time).count();
             last_time = current_time;
+            const auto cpu_frame_start =
+                std::chrono::high_resolution_clock::now();
+
+            if (performance_stats_) {
+                performance_stats_->BeginFrame(delta_time);
+            }
             
             uint32_t max_frames = static_cast<uint32_t>(command_buffers_.size());
 
@@ -267,6 +279,12 @@ namespace leisure {
 
             if (game_ui_backend_) {
                 game_ui_backend_->BeginFrame();
+                if (performance_stats_ &&
+                    performance_stats_->IsOverlayVisible()) {
+                    DrawPerformanceStatsUI(
+                        *game_ui_backend_,
+                        performance_stats_->GetSnapshot());
+                }
                 if (ui_callback_) ui_callback_(*game_ui_backend_);
                 game_ui_backend_->EndFrame();
             }
@@ -317,6 +335,15 @@ namespace leisure {
                 SPDLOG_WARN("Failed to present frame");
             }
 
+            if (performance_stats_) {
+                const auto cpu_frame_end =
+                    std::chrono::high_resolution_clock::now();
+                const float cpu_frame_time_ms =
+                    std::chrono::duration<float, std::milli>(
+                        cpu_frame_end - cpu_frame_start).count();
+                performance_stats_->EndFrame(cpu_frame_time_ms);
+            }
+
             // Move to next frame
             current_frame_ = (current_frame_ + 1) % max_frames;
         }
@@ -340,6 +367,7 @@ namespace leisure {
 
         if (renderer_) {
             renderer_->SetOverlayCallback(nullptr);
+            renderer_->SetPerformanceStats(nullptr);
         }
         if (game_ui_backend_) {
             game_ui_backend_->Shutdown();
@@ -350,6 +378,7 @@ namespace leisure {
             physics_world_->Shutdown();
             physics_world_.reset();
         }
+        performance_stats_.reset();
 
         // 2. Clear scene (destroy all nodes)
         if (scene_) {

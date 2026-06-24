@@ -1,4 +1,5 @@
 #include "leisure/render/renderer_impl.h"
+#include "leisure/core/performance_stats.h"
 #include "leisure/rhi/rhi_factory.h"
 #include "leisure/rhi/rhi_command_buffer.h"
 #include <spdlog/spdlog.h>
@@ -783,7 +784,8 @@ namespace leisure {
             .fragment_shader = pipeline_desc.fragment_shader,
             .compute_shader = INVALID_SHADER,
             .layout = std::move(pipeline_layout),
-            .blend_enable = pipeline_desc.blend_enable
+            .blend_enable = pipeline_desc.blend_enable,
+            .topology = pipeline_desc.topology
         };
         pipeline_cache_[cache_key] = handle;
 
@@ -1308,9 +1310,23 @@ namespace leisure {
             command_buffer->BindIndexBuffer(mesh_resource.index_buffer.get(), 0);
             command_buffer->DrawIndexed(
                 mesh_resource.index_count, instance_count, 0, 0, 0);
+            if (performance_stats_) {
+                const uint64_t triangles =
+                    pipeline_resource.topology == Topology::TriangleList ?
+                    static_cast<uint64_t>(mesh_resource.index_count / 3) *
+                        instance_count : 0;
+                performance_stats_->RecordDrawCall(triangles);
+            }
         } else {
             command_buffer->Draw(
                 mesh_resource.vertex_count, instance_count, 0, 0);
+            if (performance_stats_) {
+                const uint64_t triangles =
+                    pipeline_resource.topology == Topology::TriangleList ?
+                    static_cast<uint64_t>(mesh_resource.vertex_count / 3) *
+                        instance_count : 0;
+                performance_stats_->RecordDrawCall(triangles);
+            }
         }
     }
 

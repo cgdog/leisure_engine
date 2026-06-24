@@ -34,6 +34,9 @@ namespace leisure {
             std::function<void(IRHICommandBuffer*)> callback) override {
             overlay_callback_ = std::move(callback);
         }
+        void SetPerformanceStats(PerformanceStats* stats) override {
+            performance_stats_ = stats;
+        }
 
         // ========== Resource Management (IRenderer interface) ==========
 
@@ -98,6 +101,7 @@ namespace leisure {
             ShaderHandle compute_shader = INVALID_SHADER;
             ShaderLayout layout;
             bool blend_enable = false;
+            uint32_t topology = Topology::TriangleList;
         };
 
         struct TextureResource {
@@ -168,5 +172,6 @@ namespace leisure {
         std::vector<RHIVertexAttribute> default_vertex_attributes_;
         bool default_layout_initialized_ = false;
         std::function<void(IRHICommandBuffer*)> overlay_callback_;
+        PerformanceStats* performance_stats_ = nullptr;
     };
 }
