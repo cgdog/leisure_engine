@@ -1628,12 +1628,12 @@ std::shared_ptr<Mesh> ResourceManager::CreateCylinder() {
         uint32_t tr = (i + 1) * 2 + 1;
 
         mesh->indices_.push_back(bl);
-        mesh->indices_.push_back(br);
         mesh->indices_.push_back(tl);
+        mesh->indices_.push_back(br);
 
         mesh->indices_.push_back(tl);
-        mesh->indices_.push_back(br);
         mesh->indices_.push_back(tr);
+        mesh->indices_.push_back(br);
     }
 
     // Top cap
@@ -1663,8 +1663,8 @@ std::shared_ptr<Mesh> ResourceManager::CreateCylinder() {
     uint32_t top_ring_start = top_center_idx + 1;
     for (uint32_t i = 0; i < segments; ++i) {
         mesh->indices_.push_back(top_center_idx);
-        mesh->indices_.push_back(top_ring_start + i);
         mesh->indices_.push_back(top_ring_start + i + 1);
+        mesh->indices_.push_back(top_ring_start + i);
     }
 
     // Bottom cap
@@ -1694,8 +1694,8 @@ std::shared_ptr<Mesh> ResourceManager::CreateCylinder() {
     uint32_t bottom_ring_start = bottom_center_idx + 1;
     for (uint32_t i = 0; i < segments; ++i) {
         mesh->indices_.push_back(bottom_center_idx);
-        mesh->indices_.push_back(bottom_ring_start + i + 1);
         mesh->indices_.push_back(bottom_ring_start + i);
+        mesh->indices_.push_back(bottom_ring_start + i + 1);
     }
 
     mesh->loaded_ = true;
@@ -1749,8 +1749,8 @@ std::shared_ptr<Mesh> ResourceManager::CreateCone() {
         uint32_t curr = apex_index + 1 + i;
         uint32_t next = apex_index + 1 + i + 1;
         mesh->indices_.push_back(apex_index);
-        mesh->indices_.push_back(curr);
         mesh->indices_.push_back(next);
+        mesh->indices_.push_back(curr);
     }
 
     Mesh::Vertex center;
@@ -1770,8 +1770,8 @@ std::shared_ptr<Mesh> ResourceManager::CreateCone() {
         uint32_t curr = apex_index + 1 + i;
         uint32_t next = apex_index + 1 + i + 1;
         mesh->indices_.push_back(center_index);
-        mesh->indices_.push_back(next);
         mesh->indices_.push_back(curr);
+        mesh->indices_.push_back(next);
     }
 
     mesh->loaded_ = true;

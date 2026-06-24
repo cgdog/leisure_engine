@@ -134,6 +134,12 @@ namespace leisure {
                                           const void* data = nullptr) = 0;
         virtual bool UpdateBuffer(BufferHandle buffer, const void* data, size_t size,
                                   size_t offset = 0) = 0;
+        virtual InstanceBufferHandle CreateInstanceBuffer(
+            const std::vector<InstanceData>& instances) = 0;
+        virtual bool UpdateInstanceBuffer(
+            InstanceBufferHandle buffer,
+            const std::vector<InstanceData>& instances) = 0;
+        virtual void DestroyInstanceBuffer(InstanceBufferHandle buffer) = 0;
         virtual bool DispatchCompute(IRHICommandBuffer* command_buffer,
                                      PipelineHandle pipeline,
                                      uint32_t group_count_x,

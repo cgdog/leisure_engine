@@ -80,6 +80,7 @@ public:
     // Getters
     const glm::vec3& GetLocalPosition() const { return local_position_; }
     const glm::vec3& GetLocalRotation() const { return local_rotation_; }
+    const glm::quat& GetLocalQuaternion() const { return local_rotation_quat_; }
     const glm::vec3& GetLocalScale() const { return local_scale_; }
     Transform* GetParent() const { return parent_; }
     const std::vector<std::shared_ptr<Transform>>& GetChildren() const { return children_; }
@@ -88,6 +89,8 @@ private:
     // Local transform
     glm::vec3 local_position_ = glm::vec3(0.0f);
     glm::vec3 local_rotation_ = glm::vec3(0.0f); // Euler angles
+    glm::quat local_rotation_quat_ =
+        glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
     glm::vec3 local_scale_ = glm::vec3(1.0f);
     
     // Matrices

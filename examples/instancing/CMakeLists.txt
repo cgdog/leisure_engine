@@ -1,0 +1,2 @@
+add_executable(instancing instancing.cpp)
+target_link_libraries(instancing PRIVATE leisure_engine)

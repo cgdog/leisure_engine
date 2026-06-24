@@ -88,6 +88,17 @@ struct RenderView {
 };
 
 /**
+ * @brief Per-instance data consumed by built-in instanced shaders.
+ */
+struct InstanceData {
+    glm::mat4 transform = glm::mat4(1.0f);
+    glm::vec4 color = glm::vec4(1.0f);
+};
+
+static_assert(sizeof(InstanceData) == 80,
+              "InstanceData must match the shader storage-buffer layout");
+
+/**
  * @brief Draw call submission data.
  */
 struct DrawCall {
@@ -98,6 +109,8 @@ struct DrawCall {
     FrameParams frame;
     LayerMask layer_mask = kDefaultLayer;
     uint32_t submesh_index = 0;
+    InstanceBufferHandle instance_buffer = INVALID_INSTANCE_BUFFER;
+    uint32_t instance_count = 1;
 };
 
 /**

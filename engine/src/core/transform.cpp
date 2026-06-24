@@ -22,11 +22,19 @@ void Transform::SetPosition(const glm::vec3& position) {
 
 void Transform::SetRotation(const glm::vec3& rotation) {
     local_rotation_ = rotation;
+    const glm::quat rot_x =
+        glm::angleAxis(rotation.x, glm::vec3(1.0f, 0.0f, 0.0f));
+    const glm::quat rot_y =
+        glm::angleAxis(rotation.y, glm::vec3(0.0f, 1.0f, 0.0f));
+    const glm::quat rot_z =
+        glm::angleAxis(rotation.z, glm::vec3(0.0f, 0.0f, 1.0f));
+    local_rotation_quat_ = glm::normalize(rot_z * rot_y * rot_x);
     MarkDirty();
 }
 
 void Transform::SetRotation(const glm::quat& rotation) {
-    local_rotation_ = glm::eulerAngles(rotation);
+    local_rotation_quat_ = glm::normalize(rotation);
+    local_rotation_ = glm::eulerAngles(local_rotation_quat_);
     MarkDirty();
 }
 
@@ -102,12 +110,7 @@ void Transform::UpdateLocalMatrix() {
     // Create translation matrix
     glm::mat4 translation = glm::translate(glm::mat4(1.0f), local_position_);
     
-    // Create rotation matrix from Euler angles
-    glm::quat rot_x = glm::angleAxis(local_rotation_.x, glm::vec3(1.0f, 0.0f, 0.0f));
-    glm::quat rot_y = glm::angleAxis(local_rotation_.y, glm::vec3(0.0f, 1.0f, 0.0f));
-    glm::quat rot_z = glm::angleAxis(local_rotation_.z, glm::vec3(0.0f, 0.0f, 1.0f));
-    glm::quat rotation = rot_z * rot_y * rot_x;
-    glm::mat4 rotation_matrix = glm::mat4_cast(rotation);
+    glm::mat4 rotation_matrix = glm::mat4_cast(local_rotation_quat_);
     
     // Create scale matrix
     glm::mat4 scale = glm::scale(glm::mat4(1.0f), local_scale_);

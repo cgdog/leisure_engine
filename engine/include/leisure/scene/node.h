@@ -56,6 +56,20 @@ namespace leisure {
         void SetSubmeshIndex(uint32_t index) { submesh_index_ = index; }
         uint32_t GetSubmeshIndex() const { return submesh_index_; }
 
+        void SetInstanceBuffer(InstanceBufferHandle buffer,
+                               uint32_t instance_count) {
+            instance_buffer_ = buffer;
+            instance_count_ = instance_count;
+        }
+        InstanceBufferHandle GetInstanceBuffer() const {
+            return instance_buffer_;
+        }
+        uint32_t GetInstanceCount() const { return instance_count_; }
+        void ClearInstances() {
+            instance_buffer_ = INVALID_INSTANCE_BUFFER;
+            instance_count_ = 1;
+        }
+
         void Update(float delta_time);
         DrawCall CreateDrawCall() const;
 
@@ -79,6 +93,8 @@ namespace leisure {
         bool visible_ = true;
         LayerMask layer_mask_ = kDefaultLayer;
         uint32_t submesh_index_ = 0;
+        InstanceBufferHandle instance_buffer_ = INVALID_INSTANCE_BUFFER;
+        uint32_t instance_count_ = 1;
 
         // Update logic
         std::function<void(float delta_time)> update_callback_;

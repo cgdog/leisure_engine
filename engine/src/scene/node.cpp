@@ -40,6 +40,8 @@ namespace leisure {
         draw_call.frame = frame_;
         draw_call.layer_mask = layer_mask_;
         draw_call.submesh_index = submesh_index_;
+        draw_call.instance_buffer = instance_buffer_;
+        draw_call.instance_count = instance_count_;
         return draw_call;
     }
 

@@ -849,6 +849,33 @@ namespace leisure {
             it->second.buffer->UpdateData(data, size, offset);
     }
 
+    InstanceBufferHandle Renderer::CreateInstanceBuffer(
+        const std::vector<InstanceData>& instances) {
+        if (instances.empty()) {
+            return INVALID_INSTANCE_BUFFER;
+        }
+        return CreateBuffer(
+            sizeof(InstanceData) * instances.size(),
+            RHIBufferUsage::Storage, instances.data());
+    }
+
+    bool Renderer::UpdateInstanceBuffer(
+        InstanceBufferHandle buffer,
+        const std::vector<InstanceData>& instances) {
+        if (buffer == INVALID_INSTANCE_BUFFER || instances.empty()) {
+            return false;
+        }
+        return UpdateBuffer(
+            buffer, instances.data(),
+            sizeof(InstanceData) * instances.size());
+    }
+
+    void Renderer::DestroyInstanceBuffer(InstanceBufferHandle buffer) {
+        if (buffer != INVALID_INSTANCE_BUFFER) {
+            DestroyBuffer(buffer);
+        }
+    }
+
     void Renderer::DestroyBuffer(BufferHandle buffer) {
         buffers_.erase(buffer);
     }
@@ -1183,6 +1210,9 @@ namespace leisure {
 
         const auto& pipeline_resource = pipeline_it->second;
         const auto& mesh_resource = mesh_it->second;
+        if (draw_call.instance_count == 0) {
+            return;
+        }
 
         if (!pipeline_resource.pipeline || !pipeline_resource.pipeline->GetNativeHandle()) {
             SPDLOG_ERROR("Pipeline has invalid native handle");
@@ -1220,8 +1250,38 @@ namespace leisure {
             pipeline_resource.pipeline->GetNativeHandle(),
             pipeline_resource.pipeline->GetBindPoint());
 
+        MaterialParameters draw_material = draw_call.material;
+        uint32_t instance_count = 1;
+        if (draw_call.instance_buffer != INVALID_INSTANCE_BUFFER) {
+            const auto instance_buffer =
+                buffers_.find(draw_call.instance_buffer);
+            if (instance_buffer == buffers_.end()) {
+                SPDLOG_WARN("Invalid instance buffer in draw call");
+                return;
+            }
+            const size_t required_size =
+                sizeof(InstanceData) * draw_call.instance_count;
+            if (!instance_buffer->second.buffer ||
+                required_size > instance_buffer->second.buffer->GetSize()) {
+                SPDLOG_WARN(
+                    "Instance draw requires {} bytes, but the buffer has {}",
+                    required_size,
+                    instance_buffer->second.buffer ?
+                        instance_buffer->second.buffer->GetSize() : 0);
+                return;
+            }
+            instance_count = draw_call.instance_count;
+            draw_material.SetBuffer(
+                "gInstanceData", draw_call.instance_buffer, 0,
+                required_size);
+        } else if (draw_call.instance_count > 1) {
+            SPDLOG_WARN(
+                "Draw call requests {} instances without an instance buffer",
+                draw_call.instance_count);
+        }
+
         BindMaterialResources(
-            command_buffer, draw_call.material, pipeline_resource, true);
+            command_buffer, draw_material, pipeline_resource, true);
 
         command_buffer->BindVertexBuffer(0, mesh_resource.vertex_buffer.get(), 0);
 
@@ -1231,7 +1291,8 @@ namespace leisure {
             std::vector<uint8_t> push_data(pipeline_resource.layout.push_constant_size, 0);
             FillBuiltinPushConstants(
                 push_data, pipeline_resource.layout, draw_call, frame_override);
-            ApplyMaterialPushConstants(push_data, pipeline_resource.layout, draw_call.material);
+            ApplyMaterialPushConstants(
+                push_data, pipeline_resource.layout, draw_material);
 
             command_buffer->PushConstants(
                 pipeline_layout,
@@ -1245,9 +1306,11 @@ namespace leisure {
 
         if (mesh_resource.index_count > 0 && mesh_resource.index_buffer) {
             command_buffer->BindIndexBuffer(mesh_resource.index_buffer.get(), 0);
-            command_buffer->DrawIndexed(mesh_resource.index_count, 1, 0, 0, 0);
+            command_buffer->DrawIndexed(
+                mesh_resource.index_count, instance_count, 0, 0, 0);
         } else {
-            command_buffer->Draw(mesh_resource.vertex_count, 1, 0, 0);
+            command_buffer->Draw(
+                mesh_resource.vertex_count, instance_count, 0, 0);
         }
     }
 

@@ -99,6 +99,12 @@ int main(int argc, char* argv[]) {
     character_desc.radius = 0.35f;
     character_desc.step_height = 0.45f;
     character_desc.move_speed = 5.5f;
+    constexpr float kCharacterVisualInset = 0.01f;
+    const float character_visual_radius =
+        character_desc.radius - kCharacterVisualInset;
+    const float character_visual_height =
+        character_desc.height + character_desc.radius * 2.0f -
+        kCharacterVisualInset * 2.0f;
 
     auto character_node = CreateVisualNode(
         scene, renderer, &resource_manager, render_resources.pipeline,
@@ -108,9 +114,9 @@ int main(int argc, char* argv[]) {
                       0.5f * character_desc.height + character_desc.radius,
                       0.0f),
         glm::vec3(
-            character_desc.radius * 2.0f,
-            character_desc.height + character_desc.radius * 2.0f,
-            character_desc.radius * 2.0f),
+            character_visual_radius * 2.0f,
+            character_visual_height,
+            character_visual_radius * 2.0f),
         glm::vec4(0.95f, 0.75f, 0.12f, 1.0f));
     auto character = physics_world->CreateCharacterController(
         character_desc, character_node);
@@ -169,6 +175,9 @@ int main(int argc, char* argv[]) {
                 mouse_delta.x, -mouse_delta.y);
         }
         camera_controller.ProcessScroll(mouse->GetScrollDelta().y);
+    });
+
+    character_node->SetUpdateCallback([&](float delta_time) {
         camera_controller.SetTarget(character->GetPosition());
         camera_controller.Update(delta_time);
 

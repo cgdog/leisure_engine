@@ -46,6 +46,12 @@ namespace leisure {
                                   const void* data = nullptr) override;
         bool UpdateBuffer(BufferHandle buffer, const void* data, size_t size,
                           size_t offset = 0) override;
+        InstanceBufferHandle CreateInstanceBuffer(
+            const std::vector<InstanceData>& instances) override;
+        bool UpdateInstanceBuffer(
+            InstanceBufferHandle buffer,
+            const std::vector<InstanceData>& instances) override;
+        void DestroyInstanceBuffer(InstanceBufferHandle buffer) override;
         bool DispatchCompute(IRHICommandBuffer* command_buffer,
                              PipelineHandle pipeline,
                              uint32_t group_count_x,

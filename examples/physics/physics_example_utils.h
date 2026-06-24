@@ -9,7 +9,11 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
+
 namespace leisure::examples::physics {
+
+constexpr float kDynamicVisualInset = 0.01f;
 
 struct RenderResources {
     ShaderHandle vertex_shader = INVALID_SHADER;
@@ -66,9 +70,14 @@ inline PhysicsBodyHandle CreateBox(
     const glm::vec4& color, PhysicsMotionType motion_type,
     const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
     float restitution = 0.0f) {
+    const float inset =
+        motion_type == PhysicsMotionType::Dynamic ?
+        kDynamicVisualInset : 0.0f;
+    const glm::vec3 visual_size =
+        glm::max(size - glm::vec3(2.0f * inset), glm::vec3(0.001f));
     auto node = CreateVisualNode(
         scene, renderer, resource_manager, pipeline, name, "cube",
-        position, size, color, rotation);
+        position, visual_size, color, rotation);
     if (!node) {
         return kInvalidPhysicsBody;
     }
@@ -89,9 +98,13 @@ inline PhysicsBodyHandle CreateSphere(
     const char* name, const glm::vec3& position, float radius,
     const glm::vec4& color, PhysicsMotionType motion_type,
     float restitution = 0.35f) {
+    const float inset =
+        motion_type == PhysicsMotionType::Dynamic ?
+        kDynamicVisualInset : 0.0f;
+    const float visual_radius = std::max(radius - inset, 0.001f);
     auto node = CreateVisualNode(
         scene, renderer, resource_manager, pipeline, name, "sphere",
-        position, glm::vec3(radius * 2.0f), color);
+        position, glm::vec3(visual_radius * 2.0f), color);
     if (!node) {
         return kInvalidPhysicsBody;
     }
@@ -111,9 +124,17 @@ inline PhysicsBodyHandle CreateCylinder(
     ResourceManager* resource_manager, PipelineHandle pipeline,
     const char* name, const glm::vec3& position, float radius, float height,
     const glm::vec4& color, PhysicsMotionType motion_type) {
+    const float inset =
+        motion_type == PhysicsMotionType::Dynamic ?
+        kDynamicVisualInset : 0.0f;
+    const float visual_radius = std::max(radius - inset, 0.001f);
+    const float visual_height = std::max(height - 2.0f * inset, 0.001f);
     auto node = CreateVisualNode(
         scene, renderer, resource_manager, pipeline, name, "cylinder",
-        position, glm::vec3(radius * 2.0f, height, radius * 2.0f), color);
+        position,
+        glm::vec3(
+            visual_radius * 2.0f, visual_height, visual_radius * 2.0f),
+        color);
     if (!node) {
         return kInvalidPhysicsBody;
     }
@@ -131,9 +152,17 @@ inline PhysicsBodyHandle CreateCone(
     ResourceManager* resource_manager, PipelineHandle pipeline,
     const char* name, const glm::vec3& position, float radius, float height,
     const glm::vec4& color, PhysicsMotionType motion_type) {
+    const float inset =
+        motion_type == PhysicsMotionType::Dynamic ?
+        kDynamicVisualInset : 0.0f;
+    const float visual_radius = std::max(radius - inset, 0.001f);
+    const float visual_height = std::max(height - 2.0f * inset, 0.001f);
     auto node = CreateVisualNode(
         scene, renderer, resource_manager, pipeline, name, "cone",
-        position, glm::vec3(radius * 2.0f, height, radius * 2.0f), color);
+        position,
+        glm::vec3(
+            visual_radius * 2.0f, visual_height, visual_radius * 2.0f),
+        color);
     if (!node) {
         return kInvalidPhysicsBody;
     }
