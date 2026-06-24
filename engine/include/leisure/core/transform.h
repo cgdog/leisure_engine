@@ -25,6 +25,7 @@ public:
      * @brief Set local rotation (Euler angles in radians).
      */
     void SetRotation(const glm::vec3& rotation);
+    void SetRotation(const glm::quat& rotation);
     
     /**
      * @brief Set local scale.

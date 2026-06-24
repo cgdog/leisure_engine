@@ -45,7 +45,8 @@ add_custom_target(leisure_runtime_assets ALL
 
 foreach(leisure_example_target IN ITEMS
         primitives resource_test gltf_demo custom_shader directional_shadow
-        animation_demo transparency split_screen events input_system)
+        animation_demo transparency split_screen events input_system
+        physics_falling physics_character)
     if(TARGET ${leisure_example_target})
         add_dependencies(${leisure_example_target} leisure_runtime_assets)
     endif()

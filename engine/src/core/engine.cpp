@@ -22,6 +22,14 @@ namespace leisure {
         config_ = config;
         event_bus_ = std::make_unique<EventBus>();
         input_system_ = std::make_unique<InputSystem>();
+        if (config.enable_physics) {
+            physics_world_ = std::make_unique<PhysicsWorld>();
+            if (!physics_world_->Initialize(config.physics)) {
+                SPDLOG_ERROR("Failed to initialize physics world");
+                physics_world_.reset();
+                return false;
+            }
+        }
 
         WindowConfig window_config;
         window_config.title = config.window_title;
@@ -266,6 +274,10 @@ namespace leisure {
             if (render_callback_) {
                 render_callback_(delta_time);
             }
+
+            if (physics_world_) {
+                physics_world_->Update(delta_time);
+            }
             
             // Update scene (call update callbacks on all nodes)
             if (scene_) {
@@ -334,6 +346,11 @@ namespace leisure {
             game_ui_backend_.reset();
         }
         
+        if (physics_world_) {
+            physics_world_->Shutdown();
+            physics_world_.reset();
+        }
+
         // 2. Clear scene (destroy all nodes)
         if (scene_) {
             scene_->Clear();

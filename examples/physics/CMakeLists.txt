@@ -1,0 +1,5 @@
+add_executable(physics_falling falling_bodies.cpp)
+target_link_libraries(physics_falling PRIVATE leisure_engine)
+
+add_executable(physics_character character_controller.cpp)
+target_link_libraries(physics_character PRIVATE leisure_engine)

@@ -26,6 +26,8 @@ target_sources(${engine_name}
     src/render/shader_compiler.cpp
     src/render/vulkan_shader_module.cpp
     src/render/cascaded_shadow_map.cpp
+    src/physics/physics_types.cpp
+    src/physics/backend/jolt/jolt_physics_world.cpp
     src/scene/scene.cpp
     src/scene/node.cpp
     src/ui/imgui_layer.cpp
@@ -71,6 +73,7 @@ target_include_directories(${engine_name} SYSTEM PRIVATE
 find_package(Vulkan REQUIRED)
 target_link_libraries(${engine_name} PRIVATE Vulkan::Vulkan glfw)
 target_link_libraries(${engine_name} PRIVATE leisure_imgui)
+target_link_libraries(${engine_name} PRIVATE Jolt)
 message(STATUS "Vulkan found: ${Vulkan_FOUND}")
 message(STATUS "Vulkan version: ${Vulkan_VERSION}")
 target_link_libraries(${engine_name} PUBLIC glm::glm)

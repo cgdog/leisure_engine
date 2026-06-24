@@ -25,6 +25,11 @@ void Transform::SetRotation(const glm::vec3& rotation) {
     MarkDirty();
 }
 
+void Transform::SetRotation(const glm::quat& rotation) {
+    local_rotation_ = glm::eulerAngles(rotation);
+    MarkDirty();
+}
+
 void Transform::SetScale(const glm::vec3& scale) {
     local_scale_ = scale;
     MarkDirty();

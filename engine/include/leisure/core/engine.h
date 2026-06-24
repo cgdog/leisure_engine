@@ -3,6 +3,7 @@
 #include "leisure/core/window.h"
 #include "leisure/events/event_bus.h"
 #include "leisure/input/input_system.h"
+#include "leisure/physics/physics_world.h"
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_swapchain.h"
 #include "leisure/rhi/rhi_sync.h"
@@ -27,6 +28,8 @@ namespace leisure {
         uint32_t window_height = 720;
         bool vsync = true;
         bool enable_game_ui = false;
+        bool enable_physics = false;
+        PhysicsWorldConfig physics;
         
         /**
          * @brief Maximum number of frames that can be processed simultaneously.
@@ -111,6 +114,7 @@ namespace leisure {
         IWindow* GetWindow() const { return window_.get(); }
         EventBus* GetEventBus() const { return event_bus_.get(); }
         InputSystem* GetInputSystem() const { return input_system_.get(); }
+        PhysicsWorld* GetPhysicsWorld() const { return physics_world_.get(); }
         GameUI* GetGameUI() const;
         uint32_t GetCurrentFrameIndex() const { return current_frame_; }
         uint32_t GetFramesInFlight() const {
@@ -147,6 +151,7 @@ namespace leisure {
         std::unique_ptr<IWindow> window_;
         std::unique_ptr<EventBus> event_bus_;
         std::unique_ptr<InputSystem> input_system_;
+        std::unique_ptr<PhysicsWorld> physics_world_;
         std::unique_ptr<IRHIDevice> rhi_device_;
         std::unique_ptr<IRHISwapchain> swapchain_;
         std::unique_ptr<IRenderer> renderer_;
