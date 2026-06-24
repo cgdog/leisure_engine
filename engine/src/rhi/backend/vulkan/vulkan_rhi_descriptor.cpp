@@ -122,7 +122,10 @@ namespace leisure {
         if (!descriptor_set || !texture || !sampler) return;
 
         VkDescriptorImageInfo image_info{};
-        image_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        image_info.imageLayout =
+            texture->GetFormat() == RHITextureFormat::D32_SFLOAT ?
+                VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL :
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         image_info.imageView = static_cast<VkImageView>(texture->GetNativeImageView());
         image_info.sampler = static_cast<VkSampler>(sampler->GetNativeHandle());
 

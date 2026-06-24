@@ -88,6 +88,8 @@ namespace leisure {
          */
         virtual void* GetNativeCommandPool() const = 0;
 
+        virtual uint32_t GetGraphicsQueueFamilyIndex() const = 0;
+
         /**
          * @brief Creates a new command buffer.
          * 

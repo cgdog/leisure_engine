@@ -82,6 +82,7 @@ namespace leisure {
          * @return void* VkCommandPool pointer.
          */
         void* GetNativeCommandPool() const override;
+        uint32_t GetGraphicsQueueFamilyIndex() const override;
 
         /**
          * @brief Creates a new Vulkan command buffer.

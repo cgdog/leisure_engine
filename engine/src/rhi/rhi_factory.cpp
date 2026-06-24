@@ -202,6 +202,25 @@ namespace leisure {
 #endif
     }
 
+    std::unique_ptr<IRHITexture> CreateRHITextureArray(
+        IRHIDevice* device,
+        uint32_t width,
+        uint32_t height,
+        uint32_t layers,
+        RHITextureFormat format,
+        RHITextureUsage usage) {
+#ifdef LEISURE_RHI_VULKAN
+        return std::make_unique<VulkanRHITexture>(
+            device, width, height, layers, format, usage);
+#elif defined(LEISURE_RHI_METAL)
+        return nullptr;
+#elif defined(LEISURE_RHI_D3D12)
+        return nullptr;
+#else
+        #error "No RHI backend selected"
+#endif
+    }
+
     /**
      * @brief Factory function to create a backend-specific sampler.
      */

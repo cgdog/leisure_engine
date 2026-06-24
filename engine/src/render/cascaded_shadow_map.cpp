@@ -1,0 +1,285 @@
+#include "leisure/render/cascaded_shadow_map.h"
+
+#include "leisure/render/frame_data.h"
+#include "leisure/render/material.h"
+#include "leisure/render/renderer.h"
+#include "leisure/rhi/rhi_device.h"
+#include "leisure/rhi/rhi_texture.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <vector>
+
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
+#include <spdlog/spdlog.h>
+
+namespace leisure {
+namespace {
+
+std::array<glm::vec3, 8> FrustumCorners(
+    const glm::mat4& view, float fov, float aspect,
+    float near_plane, float far_plane) {
+    const glm::mat4 projection =
+        glm::perspectiveRH_ZO(fov, aspect, near_plane, far_plane);
+    const glm::mat4 inverse_view_projection = glm::inverse(projection * view);
+
+    std::array<glm::vec3, 8> corners{};
+    size_t index = 0;
+    for (uint32_t z = 0; z < 2; ++z) {
+        for (uint32_t y = 0; y < 2; ++y) {
+            for (uint32_t x = 0; x < 2; ++x) {
+                glm::vec4 corner = inverse_view_projection * glm::vec4(
+                    x == 0 ? -1.0f : 1.0f,
+                    y == 0 ? -1.0f : 1.0f,
+                    static_cast<float>(z),
+                    1.0f);
+                corners[index++] = glm::vec3(corner) / corner.w;
+            }
+        }
+    }
+    return corners;
+}
+
+glm::mat4 FitDirectionalLight(
+    const std::array<glm::vec3, 8>& corners,
+    const glm::vec3& light_direction,
+    uint32_t resolution,
+    float depth_padding) {
+    glm::vec3 center(0.0f);
+    for (const glm::vec3& corner : corners) center += corner;
+    center /= static_cast<float>(corners.size());
+
+    float radius = 0.0f;
+    for (const glm::vec3& corner : corners) {
+        radius = std::max(radius, glm::length(corner - center));
+    }
+    radius = std::ceil(radius * 16.0f) / 16.0f;
+
+    const glm::vec3 light_dir = glm::normalize(light_direction);
+    const glm::vec3 up = std::abs(glm::dot(light_dir, glm::vec3(0, 1, 0))) > 0.95f ?
+        glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
+    const glm::vec3 eye =
+        center + light_dir * (radius + depth_padding);
+    const glm::mat4 light_view = glm::lookAtRH(eye, center, up);
+
+    glm::vec3 center_light = glm::vec3(light_view * glm::vec4(center, 1.0f));
+    const float texel_size = (2.0f * radius) /
+        static_cast<float>(std::max(1u, resolution));
+    center_light.x = std::floor(center_light.x / texel_size) * texel_size;
+    center_light.y = std::floor(center_light.y / texel_size) * texel_size;
+
+    float min_z = std::numeric_limits<float>::max();
+    float max_z = std::numeric_limits<float>::lowest();
+    for (const glm::vec3& corner : corners) {
+        const float z = (light_view * glm::vec4(corner, 1.0f)).z;
+        min_z = std::min(min_z, z);
+        max_z = std::max(max_z, z);
+    }
+
+    const float near_distance = std::max(0.01f, -max_z - depth_padding);
+    const float far_distance =
+        std::max(near_distance + 0.1f, -min_z + depth_padding);
+    const glm::mat4 light_projection = glm::orthoRH_ZO(
+        center_light.x - radius, center_light.x + radius,
+        center_light.y - radius, center_light.y + radius,
+        near_distance, far_distance);
+    return light_projection * light_view;
+}
+
+}  // namespace
+
+CascadedShadowMap::~CascadedShadowMap() {
+    Cleanup();
+}
+
+bool CascadedShadowMap::Initialize(
+    IRHIDevice* device, IRenderer* renderer,
+    const std::string& depth_vertex_shader,
+    const CascadedShadowConfig& config,
+    uint32_t frames_in_flight) {
+    Cleanup();
+    if (!device || !renderer) return false;
+    device_ = device;
+    renderer_ = renderer;
+    config_ = config;
+    config_.cascade_count =
+        std::clamp(config_.cascade_count, 1u, kMaxShadowCascades);
+
+    depth_texture_ = CreateRHITextureArray(
+        device_, config_.resolution, config_.resolution, kMaxShadowCascades,
+        RHITextureFormat::D32_SFLOAT,
+        RHITextureUsage::DepthAttachment | RHITextureUsage::Sampled);
+    RHISamplerDesc sampler_desc;
+    sampler_desc.min_filter = RHISamplerFilter::Nearest;
+    sampler_desc.mag_filter = RHISamplerFilter::Nearest;
+    sampler_desc.address_mode_u = RHISamplerAddressMode::ClampToEdge;
+    sampler_desc.address_mode_v = RHISamplerAddressMode::ClampToEdge;
+    sampler_desc.address_mode_w = RHISamplerAddressMode::ClampToEdge;
+    depth_sampler_ = CreateRHISampler(device_, sampler_desc);
+    if (!depth_texture_ || !depth_sampler_) {
+        SPDLOG_ERROR("Failed to create cascaded shadow depth resources");
+        Cleanup();
+        return false;
+    }
+
+    texture_handle_ = renderer_->RegisterTexture(
+        depth_texture_.get(), depth_sampler_.get());
+    data_buffer_handles_.resize(std::max(1u, frames_in_flight), INVALID_BUFFER);
+    for (BufferHandle& handle : data_buffer_handles_) {
+        handle = renderer_->CreateBuffer(
+            sizeof(GPUData), RHIBufferUsage::Uniform, &gpu_data_);
+    }
+    current_data_buffer_handle_ = data_buffer_handles_.front();
+    const bool all_data_buffers_valid = std::all_of(
+        data_buffer_handles_.begin(), data_buffer_handles_.end(),
+        [](BufferHandle handle) { return handle != INVALID_BUFFER; });
+    depth_shader_ = renderer_->LoadShader(depth_vertex_shader, "main");
+
+    GraphicsPipelineDesc pipeline_desc;
+    pipeline_desc.vertex_shader = depth_shader_;
+    pipeline_desc.fragment_shader = INVALID_SHADER;
+    pipeline_desc.color_attachment_count = 0;
+    pipeline_desc.color_write_mask = 0;
+    pipeline_desc.depth_attachment_format = Format::D32_SFLOAT;
+    pipeline_desc.cull_mode = CullMode::Front;
+    pipeline_desc.depth_test_enable = true;
+    pipeline_desc.depth_write_enable = true;
+    pipeline_desc.depth_compare_op = DepthCompareOp::LessOrEqual;
+    depth_pipeline_ = renderer_->CreateGraphicsPipeline(pipeline_desc);
+
+    if (texture_handle_ == INVALID_TEXTURE ||
+        !all_data_buffers_valid ||
+        depth_shader_ == INVALID_SHADER ||
+        depth_pipeline_ == INVALID_PIPELINE) {
+        SPDLOG_ERROR("Failed to initialize cascaded shadow map");
+        Cleanup();
+        return false;
+    }
+    return true;
+}
+
+void CascadedShadowMap::Cleanup() {
+    if (renderer_) {
+        if (depth_pipeline_ != INVALID_PIPELINE) {
+            renderer_->DestroyPipeline(depth_pipeline_);
+        }
+        if (depth_shader_ != INVALID_SHADER) {
+            renderer_->DestroyShader(depth_shader_);
+        }
+        if (texture_handle_ != INVALID_TEXTURE) {
+            renderer_->DestroyTexture(texture_handle_);
+        }
+        for (BufferHandle handle : data_buffer_handles_) {
+            if (handle != INVALID_BUFFER) renderer_->DestroyBuffer(handle);
+        }
+    }
+    depth_pipeline_ = INVALID_PIPELINE;
+    depth_shader_ = INVALID_SHADER;
+    texture_handle_ = INVALID_TEXTURE;
+    data_buffer_handles_.clear();
+    current_data_buffer_handle_ = INVALID_BUFFER;
+    depth_sampler_.reset();
+    depth_texture_.reset();
+    depth_layers_initialized_ = false;
+    renderer_ = nullptr;
+    device_ = nullptr;
+}
+
+void CascadedShadowMap::Update(
+    const glm::mat4& view_matrix,
+    float vertical_fov_radians,
+    float aspect_ratio,
+    float near_plane,
+    float far_plane,
+    const glm::vec3& light_direction,
+    uint32_t frame_index) {
+    if (!renderer_ || data_buffer_handles_.empty()) return;
+    current_data_buffer_handle_ =
+        data_buffer_handles_[frame_index % data_buffer_handles_.size()];
+
+    const uint32_t cascade_count =
+        std::clamp(config_.cascade_count, 1u, kMaxShadowCascades);
+    const float shadow_far =
+        std::max(near_plane + 0.01f, std::min(far_plane, config_.max_distance));
+
+    float previous_split = near_plane;
+    for (uint32_t cascade = 0; cascade < cascade_count; ++cascade) {
+        const float ratio =
+            static_cast<float>(cascade + 1) / static_cast<float>(cascade_count);
+        const float logarithmic =
+            near_plane * std::pow(shadow_far / near_plane, ratio);
+        const float uniform =
+            near_plane + (shadow_far - near_plane) * ratio;
+        const float split = glm::mix(
+            uniform, logarithmic, std::clamp(config_.split_lambda, 0.0f, 1.0f));
+
+        cascade_splits_[cascade] = split;
+        const auto corners = FrustumCorners(
+            view_matrix, vertical_fov_radians, aspect_ratio,
+            previous_split, split);
+        light_view_proj_[cascade] = FitDirectionalLight(
+            corners, light_direction, config_.resolution,
+            std::max(0.0f, config_.depth_padding));
+        previous_split = split;
+    }
+
+    for (uint32_t cascade = cascade_count;
+         cascade < kMaxShadowCascades; ++cascade) {
+        cascade_splits_[cascade] = shadow_far;
+        light_view_proj_[cascade] = glm::mat4(1.0f);
+    }
+
+    for (uint32_t i = 0; i < kMaxShadowCascades; ++i) {
+        gpu_data_.light_view_proj[i] = light_view_proj_[i];
+        gpu_data_.cascade_splits[i] = cascade_splits_[i];
+    }
+    gpu_data_.view_matrix = view_matrix;
+    gpu_data_.shadow_params = glm::vec4(
+        config_.bias, config_.normal_bias,
+        static_cast<float>(config_.resolution),
+        config_.enabled ? 1.0f : 0.0f);
+    gpu_data_.shadow_options = glm::ivec4(
+        static_cast<int32_t>(cascade_count),
+        config_.visualize_cascades ? 1 : 0, 1, 0);
+    renderer_->UpdateBuffer(
+        current_data_buffer_handle_, &gpu_data_, sizeof(gpu_data_));
+}
+
+bool CascadedShadowMap::Render(
+    IRHICommandBuffer* command_buffer,
+    const RenderFrameData& frame_data) {
+    if (!renderer_ || !depth_texture_ ||
+        depth_pipeline_ == INVALID_PIPELINE) {
+        return false;
+    }
+    if (!config_.enabled && depth_layers_initialized_) return true;
+
+    const uint32_t cascade_count =
+        std::clamp(config_.cascade_count, 1u, kMaxShadowCascades);
+    const uint32_t render_count =
+        depth_layers_initialized_ ? cascade_count : kMaxShadowCascades;
+    for (uint32_t cascade = 0; cascade < render_count; ++cascade) {
+        MaterialParameters parameters;
+        parameters.SetMatrix4(
+            "lightViewProjMatrix", light_view_proj_[cascade]);
+        if (!renderer_->RenderDepthPass(
+                command_buffer, depth_pipeline_, depth_texture_.get(),
+                cascade, config_.resolution, config_.resolution,
+                frame_data.draws, parameters)) {
+            return false;
+        }
+    }
+    depth_layers_initialized_ = true;
+    return true;
+}
+
+void CascadedShadowMap::ApplyToMaterial(
+    MaterialParameters* material) const {
+    if (!material) return;
+    material->SetTexture("gShadowMap", texture_handle_);
+    material->SetBuffer("gShadowData", current_data_buffer_handle_);
+}
+
+}  // namespace leisure

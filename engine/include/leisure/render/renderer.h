@@ -2,6 +2,7 @@
 #define LEISURE_RENDER_RENDERER_H
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -11,6 +12,7 @@
 #include "leisure/render/material.h"
 #include "leisure/render/shader.h"
 #include "leisure/rhi/rhi_constants.h"
+#include "leisure/rhi/rhi_buffer.h"
 #include "leisure/rhi/rhi_texture.h"
 
 namespace leisure {
@@ -59,6 +61,8 @@ namespace leisure {
         uint32_t color_write_mask = ColorComponent::RGBA;
         uint32_t dynamic_states = DynamicState::Viewport | DynamicState::Scissor;
         uint32_t color_attachment_format = Format::B8G8R8A8_SRGB;
+        uint32_t color_attachment_count = 1;
+        uint32_t depth_attachment_format = Format::D32_SFLOAT;
 
         bool depth_test_enable = true;
         bool depth_write_enable = true;
@@ -79,6 +83,8 @@ namespace leisure {
         virtual void ResetDescriptorPool(uint32_t frame_index) = 0;
         virtual void WaitIdle() = 0;
         virtual void Cleanup() = 0;
+        virtual void SetOverlayCallback(
+            std::function<void(IRHICommandBuffer*)> callback) = 0;
 
     protected:
         IRenderer() = default;
@@ -90,10 +96,30 @@ namespace leisure {
         virtual MeshHandle CreateMesh(const MeshData& mesh_data) = 0;
         virtual PipelineHandle CreateGraphicsPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) = 0;
         virtual PipelineHandle CreateGraphicsPipeline(const GraphicsPipelineDesc& desc) = 0;
+        virtual PipelineHandle CreateComputePipeline(ShaderHandle compute_shader) = 0;
+        virtual BufferHandle CreateBuffer(size_t size, RHIBufferUsage usage,
+                                          const void* data = nullptr) = 0;
+        virtual bool UpdateBuffer(BufferHandle buffer, const void* data, size_t size,
+                                  size_t offset = 0) = 0;
+        virtual bool DispatchCompute(IRHICommandBuffer* command_buffer,
+                                     PipelineHandle pipeline,
+                                     uint32_t group_count_x,
+                                     uint32_t group_count_y,
+                                     uint32_t group_count_z,
+                                     const MaterialParameters& parameters = {}) = 0;
+        virtual bool RenderDepthPass(IRHICommandBuffer* command_buffer,
+                                     PipelineHandle pipeline,
+                                     IRHITexture* depth_texture,
+                                     uint32_t layer,
+                                     uint32_t width,
+                                     uint32_t height,
+                                     const std::vector<DrawCall>& draws,
+                                     const MaterialParameters& pass_parameters = {}) = 0;
         virtual void SubmitDraw(const DrawCall& draw_call) = 0;
         virtual void DestroyShader(ShaderHandle shader) = 0;
         virtual void DestroyMesh(MeshHandle mesh) = 0;
         virtual void DestroyPipeline(PipelineHandle pipeline) = 0;
+        virtual void DestroyBuffer(BufferHandle buffer) = 0;
         virtual TextureHandle RegisterTexture(IRHITexture* texture, IRHISampler* sampler) = 0;
         virtual void DestroyTexture(TextureHandle texture) = 0;
 

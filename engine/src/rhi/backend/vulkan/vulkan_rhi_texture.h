@@ -25,6 +25,10 @@ namespace leisure {
         VulkanRHITexture(IRHIDevice* device, uint32_t face_size, RHITextureFormat format,
                         RHITextureUsage usage, uint32_t mip_levels, const CubeMapFaceData* faces);
 
+        VulkanRHITexture(IRHIDevice* device, uint32_t width, uint32_t height,
+                         uint32_t layers, RHITextureFormat format,
+                         RHITextureUsage usage);
+
         /**
          * @brief Destroys the texture.
          */
@@ -35,6 +39,8 @@ namespace leisure {
         RHITextureFormat GetFormat() const override { return format_; }
         void* GetNativeImage() const override { return image_; }
         void* GetNativeImageView() const override { return image_view_; }
+        void* GetNativeLayerView(uint32_t layer) const override;
+        uint32_t GetLayerCount() const override { return layer_count_; }
 
         /**
          * @brief Gets the number of mip levels.
@@ -71,7 +77,9 @@ namespace leisure {
         VkQueue graphics_queue_ = VK_NULL_HANDLE;
         VkCommandPool command_pool_ = VK_NULL_HANDLE;
         uint32_t mip_levels_ = 1;
+        uint32_t layer_count_ = 1;
         bool is_cube_map_ = false;
+        std::vector<VkImageView> layer_views_;
     };
 
     /**

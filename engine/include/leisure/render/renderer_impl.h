@@ -30,6 +30,10 @@ namespace leisure {
         void ResetDescriptorPool(uint32_t frame_index) override;
         void WaitIdle() override;
         void Cleanup() override;
+        void SetOverlayCallback(
+            std::function<void(IRHICommandBuffer*)> callback) override {
+            overlay_callback_ = std::move(callback);
+        }
 
         // ========== Resource Management (IRenderer interface) ==========
 
@@ -37,11 +41,31 @@ namespace leisure {
         MeshHandle CreateMesh(const MeshData& mesh_data) override;
         PipelineHandle CreateGraphicsPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) override;
         PipelineHandle CreateGraphicsPipeline(const GraphicsPipelineDesc& desc) override;
+        PipelineHandle CreateComputePipeline(ShaderHandle compute_shader) override;
+        BufferHandle CreateBuffer(size_t size, RHIBufferUsage usage,
+                                  const void* data = nullptr) override;
+        bool UpdateBuffer(BufferHandle buffer, const void* data, size_t size,
+                          size_t offset = 0) override;
+        bool DispatchCompute(IRHICommandBuffer* command_buffer,
+                             PipelineHandle pipeline,
+                             uint32_t group_count_x,
+                             uint32_t group_count_y,
+                             uint32_t group_count_z,
+                             const MaterialParameters& parameters = {}) override;
+        bool RenderDepthPass(IRHICommandBuffer* command_buffer,
+                             PipelineHandle pipeline,
+                             IRHITexture* depth_texture,
+                             uint32_t layer,
+                             uint32_t width,
+                             uint32_t height,
+                             const std::vector<DrawCall>& draws,
+                             const MaterialParameters& pass_parameters = {}) override;
         void SubmitFrameData(const RenderFrameData& frame_data) override;
         void SubmitDraw(const DrawCall& draw_call) override;
         void DestroyShader(ShaderHandle shader) override;
         void DestroyMesh(MeshHandle mesh) override;
         void DestroyPipeline(PipelineHandle pipeline) override;
+        void DestroyBuffer(BufferHandle buffer) override;
         TextureHandle RegisterTexture(IRHITexture* texture, IRHISampler* sampler) override;
         void DestroyTexture(TextureHandle texture) override;
 
@@ -65,6 +89,7 @@ namespace leisure {
             std::unique_ptr<IRHIPipeline> pipeline;
             ShaderHandle vertex_shader;
             ShaderHandle fragment_shader;
+            ShaderHandle compute_shader = INVALID_SHADER;
             ShaderLayout layout;
         };
 
@@ -73,9 +98,14 @@ namespace leisure {
             IRHISampler* rhi_sampler = nullptr;
         };
 
+        struct BufferResource {
+            std::unique_ptr<IRHIBuffer> buffer;
+        };
+
     private:
         void CreateDefaultVertexLayout(RHIVertexBinding& binding, std::vector<RHIVertexAttribute>& attributes);
-        void ExecuteDrawCall(IRHICommandBuffer* command_buffer, const DrawCall& draw_call);
+        void ExecuteDrawCall(IRHICommandBuffer* command_buffer, const DrawCall& draw_call,
+                             uint32_t render_width, uint32_t render_height);
         bool ReflectShaderLayout(const std::string& file_path, const std::string& entry_point,
                                  ShaderLayout* out_layout, RHIShaderStage* out_stage);
         ShaderLayout MergeShaderLayouts(const ShaderLayout& vertex_layout, const ShaderLayout& fragment_layout);
@@ -83,8 +113,10 @@ namespace leisure {
                                       const DrawCall& draw_call) const;
         void ApplyMaterialPushConstants(std::vector<uint8_t>& push_data, const ShaderLayout& layout,
                                         const MaterialParameters& material) const;
-        void BindMaterialTextures(IRHICommandBuffer* command_buffer, const DrawCall& draw_call,
-                                  const PipelineResource& pipeline_resource);
+        void BindMaterialResources(IRHICommandBuffer* command_buffer,
+                                   const MaterialParameters& material,
+                                   const PipelineResource& pipeline_resource,
+                                   bool use_environment_fallback);
 
     private:
         IRHIDevice* device_ = nullptr;
@@ -95,6 +127,7 @@ namespace leisure {
         std::unordered_map<MeshHandle, MeshResource> meshes_;
         std::unordered_map<PipelineHandle, PipelineResource> pipelines_;
         std::unordered_map<TextureHandle, TextureResource> textures_;
+        std::unordered_map<BufferHandle, BufferResource> buffers_;
         std::unordered_map<std::string, PipelineHandle> pipeline_cache_;
 
         // RHI-level descriptor pool (backend-independent)
@@ -105,6 +138,7 @@ namespace leisure {
         MeshHandle next_mesh_id_ = 1;
         PipelineHandle next_pipeline_id_ = 1;
         TextureHandle next_texture_id_ = 1;
+        BufferHandle next_buffer_id_ = 1;
 
         // Pending draw calls
         std::vector<DrawCall> pending_draws_;
@@ -119,5 +153,6 @@ namespace leisure {
         RHIVertexBinding default_vertex_binding_;
         std::vector<RHIVertexAttribute> default_vertex_attributes_;
         bool default_layout_initialized_ = false;
+        std::function<void(IRHICommandBuffer*)> overlay_callback_;
     };
 }

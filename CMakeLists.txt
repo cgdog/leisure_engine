@@ -10,9 +10,11 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
+find_package(Vulkan REQUIRED)
+
+add_subdirectory(third_party)
 add_subdirectory(engine)
 add_subdirectory(examples)
-add_subdirectory(third_party)
 # add_subdirectory(editor)
 
 add_custom_target(leisure_runtime_assets ALL
@@ -34,7 +36,7 @@ add_custom_target(leisure_runtime_assets ALL
     COMMENT "Copying runtime shaders and example assets"
 )
 
-foreach(leisure_example_target IN ITEMS primitives resource_test gltf_demo custom_shader)
+foreach(leisure_example_target IN ITEMS primitives resource_test gltf_demo custom_shader directional_shadow)
     if(TARGET ${leisure_example_target})
         add_dependencies(${leisure_example_target} leisure_runtime_assets)
     endif()

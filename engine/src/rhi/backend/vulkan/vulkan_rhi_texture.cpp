@@ -15,6 +15,7 @@ namespace leisure {
             case RHITextureFormat::R16G16B16A16_SFLOAT: return VK_FORMAT_R16G16B16A16_SFLOAT;
             case RHITextureFormat::R16G16_SFLOAT:      return VK_FORMAT_R16G16_SFLOAT;
             case RHITextureFormat::R32G32B32A32_SFLOAT: return VK_FORMAT_R32G32B32A32_SFLOAT;
+            case RHITextureFormat::D32_SFLOAT:          return VK_FORMAT_D32_SFLOAT;
             default: return VK_FORMAT_R8G8B8A8_SRGB;
         }
     }
@@ -59,6 +60,12 @@ namespace leisure {
         if (usage_bits & static_cast<uint32_t>(RHITextureUsage::TransferDst)) {
             vk_usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::Storage)) {
+            vk_usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+        }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::DepthAttachment)) {
+            vk_usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        }
 
         CreateImage(vk_format, vk_usage, data);
         CreateImageView(vk_format);
@@ -68,6 +75,7 @@ namespace leisure {
                                        RHITextureUsage usage, uint32_t mip_levels, const CubeMapFaceData* faces)
         : width_(face_size), height_(face_size), format_(format), mip_levels_(mip_levels > 0 ? mip_levels : 1),
           is_cube_map_(true) {
+        layer_count_ = 6;
 
         logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
         allocator_ = static_cast<VmaAllocator>(device->GetVmaAllocator());
@@ -151,7 +159,91 @@ namespace leisure {
         }
     }
 
+    VulkanRHITexture::VulkanRHITexture(IRHIDevice* device, uint32_t width,
+                                       uint32_t height, uint32_t layers,
+                                       RHITextureFormat format,
+                                       RHITextureUsage usage)
+        : width_(width), height_(height), format_(format),
+          layer_count_(std::max(1u, layers)) {
+        logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
+        allocator_ = static_cast<VmaAllocator>(device->GetVmaAllocator());
+        graphics_queue_ = static_cast<VkQueue>(device->GetNativeGraphicsQueue());
+        command_pool_ = static_cast<VkCommandPool>(device->GetNativeCommandPool());
+
+        const VkFormat vk_format = ToVkFormat(format);
+        const bool is_depth = format == RHITextureFormat::D32_SFLOAT;
+        VkImageUsageFlags vk_usage = 0;
+        const uint32_t usage_bits = static_cast<uint32_t>(usage);
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::Sampled)) {
+            vk_usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+        }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::Storage)) {
+            vk_usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+        }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::ColorAttachment)) {
+            vk_usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::DepthAttachment)) {
+            vk_usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        }
+
+        VkImageCreateInfo image_info{};
+        image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        image_info.imageType = VK_IMAGE_TYPE_2D;
+        image_info.extent = {width_, height_, 1};
+        image_info.mipLevels = 1;
+        image_info.arrayLayers = layer_count_;
+        image_info.format = vk_format;
+        image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+        image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        image_info.usage = vk_usage;
+        image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+        image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+        VmaAllocationCreateInfo alloc_info{};
+        alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        if (vmaCreateImage(allocator_, &image_info, &alloc_info,
+                           &image_, &allocation_, nullptr) != VK_SUCCESS) {
+            SPDLOG_ERROR("Failed to create Vulkan texture array ({}x{}x{})",
+                         width_, height_, layer_count_);
+            return;
+        }
+
+        const VkImageAspectFlags aspect =
+            is_depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+        VkImageViewCreateInfo view_info{};
+        view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        view_info.image = image_;
+        view_info.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+        view_info.format = vk_format;
+        view_info.subresourceRange.aspectMask = aspect;
+        view_info.subresourceRange.levelCount = 1;
+        view_info.subresourceRange.layerCount = layer_count_;
+        if (vkCreateImageView(logical_device_, &view_info, nullptr,
+                              &image_view_) != VK_SUCCESS) {
+            SPDLOG_ERROR("Failed to create Vulkan texture array view");
+            return;
+        }
+
+        layer_views_.resize(layer_count_, VK_NULL_HANDLE);
+        view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        view_info.subresourceRange.layerCount = 1;
+        for (uint32_t layer = 0; layer < layer_count_; ++layer) {
+            view_info.subresourceRange.baseArrayLayer = layer;
+            if (vkCreateImageView(logical_device_, &view_info, nullptr,
+                                  &layer_views_[layer]) != VK_SUCCESS) {
+                SPDLOG_ERROR("Failed to create texture array layer view {}", layer);
+            }
+        }
+    }
+
     VulkanRHITexture::~VulkanRHITexture() {
+        for (VkImageView view : layer_views_) {
+            if (view != VK_NULL_HANDLE) {
+                vkDestroyImageView(logical_device_, view, nullptr);
+            }
+        }
+        layer_views_.clear();
         if (image_view_ != VK_NULL_HANDLE && logical_device_ != VK_NULL_HANDLE) {
             vkDestroyImageView(logical_device_, image_view_, nullptr);
             image_view_ = VK_NULL_HANDLE;
@@ -175,7 +267,10 @@ namespace leisure {
         image_info.format = vk_format;
         image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
         image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        image_info.usage = vk_usage | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        image_info.usage = vk_usage;
+        if (data) {
+            image_info.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        }
         image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         image_info.samples = VK_SAMPLE_COUNT_1_BIT;
 
@@ -328,7 +423,9 @@ namespace leisure {
         view_info.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
         view_info.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
         view_info.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
-        view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        view_info.subresourceRange.aspectMask =
+            format_ == RHITextureFormat::D32_SFLOAT ?
+                VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
         view_info.subresourceRange.baseMipLevel = 0;
         view_info.subresourceRange.levelCount = 1;
         view_info.subresourceRange.baseArrayLayer = 0;
@@ -632,6 +729,13 @@ namespace leisure {
         }
 
         return face_view;
+    }
+
+    void* VulkanRHITexture::GetNativeLayerView(uint32_t layer) const {
+        if (layer_count_ == 1) {
+            return layer == 0 ? image_view_ : nullptr;
+        }
+        return layer < layer_views_.size() ? layer_views_[layer] : nullptr;
     }
 
     // ========== Factory functions ==========

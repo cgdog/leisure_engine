@@ -18,6 +18,7 @@ namespace leisure {
         R16G16B16A16_SFLOAT = 97,  // VK_FORMAT_R16G16B16A16_SFLOAT
         R16G16_SFLOAT = 83,        // VK_FORMAT_R16G16_SFLOAT
         R32G32B32A32_SFLOAT = 109, // VK_FORMAT_R32G32B32A32_SFLOAT
+        D32_SFLOAT = 126,           // VK_FORMAT_D32_SFLOAT
     };
 
     /**
@@ -29,6 +30,7 @@ namespace leisure {
         TransferSrc = 0x00000004,
         TransferDst = 0x00000008,
         Storage = 0x00000010,
+        DepthAttachment = 0x00000020,
     };
 
     inline RHITextureUsage operator|(RHITextureUsage a, RHITextureUsage b) {
@@ -107,6 +109,9 @@ namespace leisure {
          */
         virtual void* GetNativeImageView() const = 0;
 
+        virtual void* GetNativeLayerView(uint32_t layer) const = 0;
+        virtual uint32_t GetLayerCount() const = 0;
+
     protected:
         IRHITexture() = default;
     };
@@ -176,6 +181,17 @@ namespace leisure {
         RHITextureUsage usage,
         uint32_t mip_levels = 1,
         const CubeMapFaceData* faces = nullptr);
+
+    /**
+     * @brief Creates a 2D texture array.
+     */
+    std::unique_ptr<IRHITexture> CreateRHITextureArray(
+        IRHIDevice* device,
+        uint32_t width,
+        uint32_t height,
+        uint32_t layers,
+        RHITextureFormat format,
+        RHITextureUsage usage);
 
     /**
      * @brief Factory function to create a backend-specific sampler.

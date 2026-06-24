@@ -106,6 +106,7 @@ namespace leisure {
          * @brief Gets the native depth image view handle.
          */
         void* GetDepthImageView() const override;
+        RHITextureFormat GetColorFormat() const override;
 
     private:
         class Impl;

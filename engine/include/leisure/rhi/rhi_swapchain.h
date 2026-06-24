@@ -3,6 +3,8 @@
 #include <memory>
 #include <vector>
 
+#include "leisure/rhi/rhi_texture.h"
+
 namespace leisure {
     class IRHIDevice;
     class IWindow;
@@ -124,6 +126,8 @@ namespace leisure {
          * @brief Gets the native depth image view handle (VkImageView for Vulkan).
          */
         virtual void* GetDepthImageView() const = 0;
+
+        virtual RHITextureFormat GetColorFormat() const = 0;
 
     protected:
         IRHISwapchain() = default;

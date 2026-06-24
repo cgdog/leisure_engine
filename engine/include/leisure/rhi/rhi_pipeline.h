@@ -9,6 +9,11 @@ namespace leisure {
     class IRHIDevice;
     class IRHIShader;
 
+    enum class RHIPipelineBindPoint : uint32_t {
+        Graphics,
+        Compute,
+    };
+
     /**
      * @brief Vertex input attribute description.
      */
@@ -45,6 +50,7 @@ namespace leisure {
     struct RHIPipelineDesc {
         IRHIShader* vertex_shader = nullptr;
         IRHIShader* fragment_shader = nullptr;
+        IRHIShader* compute_shader = nullptr;
         
         // Vertex input
         std::vector<RHIVertexBinding> vertex_bindings;
@@ -71,9 +77,12 @@ namespace leisure {
         
         // Push constant size (0 = no push constants)
         uint32_t push_constant_size = 0;
+        uint32_t push_constant_stage_flags = 0;
         
         // Render pass attachment format (backend-specific)
         uint32_t color_attachment_format = 0;
+        uint32_t color_attachment_count = 1;
+        uint32_t depth_attachment_format = 0;
 
         bool depth_test_enable = true;
         bool depth_write_enable = true;
@@ -119,6 +128,8 @@ namespace leisure {
          * @brief Gets the native descriptor set layout handle for a set index.
          */
         virtual void* GetNativeDescriptorSetLayout(uint32_t set_index) const = 0;
+
+        virtual RHIPipelineBindPoint GetBindPoint() const = 0;
 
     protected:
         IRHIPipeline() = default;

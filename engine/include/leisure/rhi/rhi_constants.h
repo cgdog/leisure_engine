@@ -65,6 +65,12 @@ namespace leisure {
         constexpr uint32_t Scissor = 0x2;
     }
 
+    namespace ShaderStage {
+        constexpr uint32_t Vertex = 0x1;
+        constexpr uint32_t Fragment = 0x2;
+        constexpr uint32_t Compute = 0x4;
+    }
+
     /**
      * @brief Cross-platform format constants (Vulkan formats as base).
      * 
@@ -79,5 +85,6 @@ namespace leisure {
         constexpr uint32_t B8G8R8A8_SRGB = 44;        // VK_FORMAT_B8G8R8A8_SRGB
         constexpr uint32_t B8G8R8A8_UNORM = 43;       // VK_FORMAT_B8G8R8A8_UNORM
         constexpr uint32_t R8G8B8A8_UNORM = 37;       // VK_FORMAT_R8G8B8A8_UNORM
+        constexpr uint32_t D32_SFLOAT = 126;           // VK_FORMAT_D32_SFLOAT
     }
 }

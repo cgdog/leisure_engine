@@ -74,6 +74,9 @@ namespace leisure {
         }
 
         std::memcpy(static_cast<uint8_t*>(mapped_data) + offset, data, size);
+        vmaFlushAllocation(
+            allocator_, allocation_, static_cast<VkDeviceSize>(offset),
+            static_cast<VkDeviceSize>(size));
         vmaUnmapMemory(allocator_, allocation_);
         return true;
     }

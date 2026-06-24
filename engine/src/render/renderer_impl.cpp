@@ -48,9 +48,11 @@ namespace leisure {
         uint32_t StageFlagsForRHIShaderStage(RHIShaderStage stage) {
             switch (stage) {
                 case RHIShaderStage::Vertex:
-                    return 0x1;
+                    return ShaderStage::Vertex;
                 case RHIShaderStage::Fragment:
-                    return 0x2;
+                    return ShaderStage::Fragment;
+                case RHIShaderStage::Compute:
+                    return ShaderStage::Compute;
                 default:
                     return 0;
             }
@@ -71,6 +73,8 @@ namespace leisure {
                 << desc.color_write_mask << '|'
                 << desc.dynamic_states << '|'
                 << desc.color_attachment_format << '|'
+                << desc.color_attachment_count << '|'
+                << desc.depth_attachment_format << '|'
                 << desc.depth_test_enable << '|'
                 << desc.depth_write_enable << '|'
                 << static_cast<uint32_t>(desc.depth_compare_op);
@@ -199,6 +203,9 @@ namespace leisure {
                     return true;
                 case SLANG_STAGE_FRAGMENT:
                     *out_stage = RHIShaderStage::Fragment;
+                    return true;
+                case SLANG_STAGE_COMPUTE:
+                    *out_stage = RHIShaderStage::Compute;
                     return true;
                 default:
                     return false;
@@ -464,6 +471,7 @@ namespace leisure {
         shaders_.clear();
 
         textures_.clear();
+        buffers_.clear();
         pending_draws_.clear();
         frame_descriptor_sets_.clear();
 
@@ -475,6 +483,7 @@ namespace leisure {
     }
 
     void Renderer::ResetDescriptorPool(uint32_t frame_index) {
+        current_frame_slot_ = frame_index;
         // Free all descriptor sets that were allocated for the given frame slot.
         // By the time this is called (after fence wait), the GPU has finished
         // executing the command buffer that used these sets.
@@ -625,19 +634,24 @@ namespace leisure {
         auto vs_it = shaders_.find(pipeline_desc.vertex_shader);
         auto fs_it = shaders_.find(pipeline_desc.fragment_shader);
 
-        if (vs_it == shaders_.end() || fs_it == shaders_.end()) {
+        if (vs_it == shaders_.end() ||
+            (pipeline_desc.fragment_shader != INVALID_SHADER &&
+             fs_it == shaders_.end())) {
             SPDLOG_ERROR("Invalid shader handles for pipeline creation");
             return INVALID_PIPELINE;
         }
 
-        if (!vs_it->second.shader || !fs_it->second.shader) {
+        if (!vs_it->second.shader ||
+            (pipeline_desc.fragment_shader != INVALID_SHADER &&
+             !fs_it->second.shader)) {
             SPDLOG_ERROR("Invalid shaders for pipeline creation");
             return INVALID_PIPELINE;
         }
 
         RHIPipelineDesc desc;
         desc.vertex_shader = vs_it->second.shader.get();
-        desc.fragment_shader = fs_it->second.shader.get();
+        desc.fragment_shader = pipeline_desc.fragment_shader != INVALID_SHADER ?
+            fs_it->second.shader.get() : nullptr;
 
         desc.vertex_bindings.push_back(default_vertex_binding_);
         desc.vertex_attributes = default_vertex_attributes_;
@@ -648,9 +662,14 @@ namespace leisure {
         desc.front_face = pipeline_desc.front_face;
         desc.color_write_mask = pipeline_desc.color_write_mask;
         desc.dynamic_states = pipeline_desc.dynamic_states;
-        ShaderLayout pipeline_layout = MergeShaderLayouts(vs_it->second.layout, fs_it->second.layout);
+        ShaderLayout pipeline_layout = pipeline_desc.fragment_shader != INVALID_SHADER ?
+            MergeShaderLayouts(vs_it->second.layout, fs_it->second.layout) :
+            vs_it->second.layout;
         desc.push_constant_size = pipeline_layout.push_constant_size;
+        desc.push_constant_stage_flags = pipeline_layout.push_constant_stage_flags;
         desc.color_attachment_format = pipeline_desc.color_attachment_format;
+        desc.color_attachment_count = pipeline_desc.color_attachment_count;
+        desc.depth_attachment_format = pipeline_desc.depth_attachment_format;
         desc.depth_test_enable = pipeline_desc.depth_test_enable;
         desc.depth_write_enable = pipeline_desc.depth_write_enable;
         desc.depth_compare_op = ToRHIDepthCompareOp(pipeline_desc.depth_compare_op);
@@ -676,12 +695,75 @@ namespace leisure {
             .pipeline = std::move(pipeline),
             .vertex_shader = pipeline_desc.vertex_shader,
             .fragment_shader = pipeline_desc.fragment_shader,
+            .compute_shader = INVALID_SHADER,
             .layout = std::move(pipeline_layout)
         };
         pipeline_cache_[cache_key] = handle;
 
         SPDLOG_DEBUG("Pipeline created (handle={})", handle);
         return handle;
+    }
+
+    PipelineHandle Renderer::CreateComputePipeline(ShaderHandle compute_shader) {
+        if (!device_) return INVALID_PIPELINE;
+        auto shader_it = shaders_.find(compute_shader);
+        if (shader_it == shaders_.end() || !shader_it->second.shader ||
+            shader_it->second.shader->GetStage() != RHIShaderStage::Compute) {
+            SPDLOG_ERROR("Invalid compute shader handle");
+            return INVALID_PIPELINE;
+        }
+
+        RHIPipelineDesc desc;
+        desc.compute_shader = shader_it->second.shader.get();
+        desc.push_constant_size = shader_it->second.layout.push_constant_size;
+        desc.push_constant_stage_flags =
+            shader_it->second.layout.push_constant_stage_flags;
+        for (const auto& binding : shader_it->second.layout.descriptor_bindings) {
+            desc.descriptor_bindings.push_back({
+                .set = binding.set,
+                .binding = binding.binding,
+                .descriptor_type = binding.descriptor_type,
+                .descriptor_count = binding.descriptor_count,
+                .stage_flags = binding.stage_flags,
+            });
+        }
+
+        auto pipeline = CreateRHIPipeline(device_, desc);
+        if (!pipeline || !pipeline->GetNativeHandle()) {
+            SPDLOG_ERROR("Failed to create compute pipeline");
+            return INVALID_PIPELINE;
+        }
+
+        const PipelineHandle handle = next_pipeline_id_++;
+        pipelines_[handle] = {
+            .pipeline = std::move(pipeline),
+            .vertex_shader = INVALID_SHADER,
+            .fragment_shader = INVALID_SHADER,
+            .compute_shader = compute_shader,
+            .layout = shader_it->second.layout,
+        };
+        SPDLOG_DEBUG("Compute pipeline created (handle={})", handle);
+        return handle;
+    }
+
+    BufferHandle Renderer::CreateBuffer(size_t size, RHIBufferUsage usage,
+                                        const void* data) {
+        auto buffer = CreateRHIBuffer(device_, size, usage, data);
+        if (!buffer || !buffer->GetNativeHandle()) return INVALID_BUFFER;
+        const BufferHandle handle = next_buffer_id_++;
+        buffers_[handle] = {.buffer = std::move(buffer)};
+        return handle;
+    }
+
+    bool Renderer::UpdateBuffer(BufferHandle buffer, const void* data,
+                                size_t size, size_t offset) {
+        auto it = buffers_.find(buffer);
+        return it != buffers_.end() && it->second.buffer &&
+            it->second.buffer->UpdateData(data, size, offset);
+    }
+
+    void Renderer::DestroyBuffer(BufferHandle buffer) {
+        buffers_.erase(buffer);
     }
 
     void Renderer::DestroyPipeline(PipelineHandle pipeline) {
@@ -724,19 +806,23 @@ namespace leisure {
         }
     }
 
-    void Renderer::BindMaterialTextures(IRHICommandBuffer* command_buffer, const DrawCall& draw_call,
-                                        const PipelineResource& pipeline_resource) {
+    void Renderer::BindMaterialResources(
+        IRHICommandBuffer* command_buffer,
+        const MaterialParameters& material,
+        const PipelineResource& pipeline_resource,
+        bool use_environment_fallback) {
         void* pipeline_layout = pipeline_resource.pipeline->GetNativePipelineLayout();
-        if (!pipeline_layout || pipeline_resource.layout.texture_bindings.empty()) return;
+        if (!pipeline_layout || pipeline_resource.layout.descriptor_bindings.empty()) return;
 
         std::unordered_map<uint32_t, void*> descriptor_sets_by_set;
         std::unordered_set<uint32_t> bound_sets;
 
         auto resolve_texture = [&](const std::string& name) {
-            TextureHandle texture_handle = draw_call.material.GetTexture(name);
+            TextureHandle texture_handle = material.GetTexture(name);
             if (texture_handle != INVALID_TEXTURE) {
                 return texture_handle;
             }
+            if (!use_environment_fallback) return INVALID_TEXTURE;
             if (name == "gIrradianceMap") return current_frame_data_.environment.irradiance;
             if (name == "gPrefilteredMap") return current_frame_data_.environment.prefiltered;
             if (name == "gBRDFLUT") return current_frame_data_.environment.brdf_lut;
@@ -746,38 +832,115 @@ namespace leisure {
             return INVALID_TEXTURE;
         };
 
-        for (const auto& binding : pipeline_resource.layout.texture_bindings) {
-            TextureHandle texture_handle = resolve_texture(binding.name);
-            if (texture_handle == INVALID_TEXTURE) continue;
-
-            auto tex_it = textures_.find(texture_handle);
-            if (tex_it == textures_.end()) continue;
-            if (!tex_it->second.rhi_texture || !tex_it->second.rhi_sampler) continue;
-
-            void*& descriptor_set = descriptor_sets_by_set[binding.set];
-            if (!descriptor_set) {
-                void* desc_set_layout = pipeline_resource.pipeline->GetNativeDescriptorSetLayout(binding.set);
-                if (!desc_set_layout) {
-                    SPDLOG_WARN("Missing descriptor set layout {}", binding.set);
-                    continue;
-                }
-                descriptor_set = descriptor_pool_->AllocateDescriptorSetWithRawLayout(desc_set_layout);
-                if (!descriptor_set) {
-                    SPDLOG_WARN("Failed to allocate material descriptor set {}", binding.set);
-                    continue;
+        auto allocate_set = [&](uint32_t set) -> void* {
+            void*& descriptor_set = descriptor_sets_by_set[set];
+            if (descriptor_set) return descriptor_set;
+            void* layout =
+                pipeline_resource.pipeline->GetNativeDescriptorSetLayout(set);
+            if (!layout) return nullptr;
+            descriptor_set =
+                descriptor_pool_->AllocateDescriptorSetWithRawLayout(layout);
+            if (descriptor_set) {
+                if (current_frame_slot_ >= frame_descriptor_sets_.size()) {
+                    frame_descriptor_sets_.resize(current_frame_slot_ + 1);
                 }
                 frame_descriptor_sets_[current_frame_slot_].push_back(descriptor_set);
             }
+            return descriptor_set;
+        };
 
-            descriptor_pool_->WriteImageSampler(descriptor_set, binding.binding,
-                                                tex_it->second.rhi_texture,
-                                                tex_it->second.rhi_sampler);
-            bound_sets.insert(binding.set);
+        for (const auto& binding : pipeline_resource.layout.descriptor_bindings) {
+            void* descriptor_set = nullptr;
+            if (binding.descriptor_type == RHIDescriptorType::CombinedImageSampler) {
+                const TextureHandle texture_handle = resolve_texture(binding.name);
+                auto texture_it = textures_.find(texture_handle);
+                if (texture_handle == INVALID_TEXTURE ||
+                    texture_it == textures_.end() ||
+                    !texture_it->second.rhi_texture ||
+                    !texture_it->second.rhi_sampler) {
+                    continue;
+                }
+                descriptor_set = allocate_set(binding.set);
+                if (!descriptor_set) continue;
+                descriptor_pool_->WriteImageSampler(
+                    descriptor_set, binding.binding,
+                    texture_it->second.rhi_texture,
+                    texture_it->second.rhi_sampler);
+            } else {
+                auto material_buffer = material.GetBuffers().find(binding.name);
+                if (material_buffer == material.GetBuffers().end()) continue;
+                auto buffer_it = buffers_.find(material_buffer->second.buffer);
+                if (buffer_it == buffers_.end() || !buffer_it->second.buffer) continue;
+                descriptor_set = allocate_set(binding.set);
+                if (!descriptor_set) continue;
+                descriptor_pool_->WriteBuffer(
+                    descriptor_set, binding.binding, buffer_it->second.buffer.get(),
+                    material_buffer->second.offset, material_buffer->second.range,
+                    binding.descriptor_type);
+            }
+            if (descriptor_set) bound_sets.insert(binding.set);
         }
 
         for (uint32_t set : bound_sets) {
-            command_buffer->BindDescriptorSet(pipeline_layout, descriptor_sets_by_set[set], set);
+            command_buffer->BindDescriptorSet(
+                pipeline_layout, descriptor_sets_by_set[set],
+                pipeline_resource.pipeline->GetBindPoint(), set);
         }
+    }
+
+    bool Renderer::DispatchCompute(IRHICommandBuffer* command_buffer,
+                                   PipelineHandle pipeline,
+                                   uint32_t group_count_x,
+                                   uint32_t group_count_y,
+                                   uint32_t group_count_z,
+                                   const MaterialParameters& parameters) {
+        auto it = pipelines_.find(pipeline);
+        if (!command_buffer || it == pipelines_.end() ||
+            !it->second.pipeline ||
+            it->second.pipeline->GetBindPoint() != RHIPipelineBindPoint::Compute) {
+            return false;
+        }
+        const auto& resource = it->second;
+        command_buffer->BindPipeline(
+            resource.pipeline->GetNativeHandle(), RHIPipelineBindPoint::Compute);
+        BindMaterialResources(command_buffer, parameters, resource, false);
+        if (resource.layout.push_constant_size > 0) {
+            std::vector<uint8_t> data(resource.layout.push_constant_size, 0);
+            ApplyMaterialPushConstants(data, resource.layout, parameters);
+            command_buffer->PushConstants(
+                resource.pipeline->GetNativePipelineLayout(),
+                resource.layout.push_constant_stage_flags,
+                0, static_cast<uint32_t>(data.size()), data.data());
+        }
+        if (!command_buffer->Dispatch(
+                group_count_x, group_count_y, group_count_z)) {
+            return false;
+        }
+        return command_buffer->ComputeMemoryBarrier();
+    }
+
+    bool Renderer::RenderDepthPass(
+        IRHICommandBuffer* command_buffer,
+        PipelineHandle pipeline,
+        IRHITexture* depth_texture,
+        uint32_t layer,
+        uint32_t width,
+        uint32_t height,
+        const std::vector<DrawCall>& draws,
+        const MaterialParameters& pass_parameters) {
+        if (!command_buffer || !depth_texture ||
+            pipelines_.find(pipeline) == pipelines_.end() ||
+            !command_buffer->BeginDepthRendering(
+                depth_texture, layer, width, height, 1.0f)) {
+            return false;
+        }
+        for (const DrawCall& source : draws) {
+            DrawCall draw = source;
+            draw.pipeline = pipeline;
+            draw.material.MergeFrom(pass_parameters);
+            ExecuteDrawCall(command_buffer, draw, width, height);
+        }
+        return command_buffer->EndDepthRendering(depth_texture, layer);
     }
 
     void Renderer::SubmitFrameData(const RenderFrameData& frame_data) {
@@ -824,7 +987,11 @@ namespace leisure {
         command_buffer->BeginRendering(image_view, image, width, height, clear_color);
 
         for (const auto& draw_call : pending_draws_) {
-            ExecuteDrawCall(command_buffer, draw_call);
+            ExecuteDrawCall(command_buffer, draw_call, width, height);
+        }
+
+        if (overlay_callback_) {
+            overlay_callback_(command_buffer);
         }
 
         command_buffer->EndRendering(image);
@@ -839,7 +1006,10 @@ namespace leisure {
         RenderFrame(command_buffer, image_index, 0);
     }
 
-    void Renderer::ExecuteDrawCall(IRHICommandBuffer* command_buffer, const DrawCall& draw_call) {
+    void Renderer::ExecuteDrawCall(IRHICommandBuffer* command_buffer,
+                                   const DrawCall& draw_call,
+                                   uint32_t render_width,
+                                   uint32_t render_height) {
         auto pipeline_it = pipelines_.find(draw_call.pipeline);
         auto mesh_it = meshes_.find(draw_call.mesh);
 
@@ -856,14 +1026,16 @@ namespace leisure {
             return;
         }
 
-        uint32_t width = swapchain_->GetWidth();
-        uint32_t height = swapchain_->GetHeight();
+        command_buffer->SetViewport(
+            0.0f, 0.0f, static_cast<float>(render_width),
+            static_cast<float>(render_height), 0.0f, 1.0f);
+        command_buffer->SetScissor(0, 0, render_width, render_height);
+        command_buffer->BindPipeline(
+            pipeline_resource.pipeline->GetNativeHandle(),
+            pipeline_resource.pipeline->GetBindPoint());
 
-        command_buffer->SetViewport(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f);
-        command_buffer->SetScissor(0, 0, width, height);
-        command_buffer->BindPipeline(pipeline_resource.pipeline->GetNativeHandle());
-
-        BindMaterialTextures(command_buffer, draw_call, pipeline_resource);
+        BindMaterialResources(
+            command_buffer, draw_call.material, pipeline_resource, true);
 
         command_buffer->BindVertexBuffer(0, mesh_resource.vertex_buffer.get(), 0);
 

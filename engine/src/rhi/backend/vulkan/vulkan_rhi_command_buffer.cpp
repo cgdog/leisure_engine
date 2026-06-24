@@ -2,12 +2,21 @@
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_sync.h"
 #include "vulkan_rhi_buffer.h"
+#include "vulkan_rhi_texture.h"
+#include "leisure/rhi/rhi_pipeline.h"
 #include <spdlog/spdlog.h>
 #include <vulkan/vulkan.h>
 
 #include <vk_mem_alloc.h>
 
 namespace leisure {
+    namespace {
+        VkPipelineBindPoint ToVkBindPoint(RHIPipelineBindPoint bind_point) {
+            return bind_point == RHIPipelineBindPoint::Compute ?
+                VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS;
+        }
+    }
+
     class VulkanRHICommandBuffer::Impl {
     public:
         /**
@@ -305,13 +314,9 @@ namespace leisure {
          * @param pipeline Native pipeline handle (VkPipeline for Vulkan).
          * @return true if binding succeeds.
          */
-        bool BindPipeline(void* pipeline) {
+        bool BindPipeline(void* pipeline, RHIPipelineBindPoint bind_point) {
             VkPipeline vk_pipeline = static_cast<VkPipeline>(pipeline);
-            vkCmdBindPipeline(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, vk_pipeline);
-            
-            // Store the pipeline layout for push constants
-            // We need to get this from the VulkanRHIPipeline object
-            // For now, we'll need to pass it as a parameter or store it elsewhere
+            vkCmdBindPipeline(command_buffer_, ToVkBindPoint(bind_point), vk_pipeline);
             return true;
         }
 
@@ -404,6 +409,9 @@ namespace leisure {
             if (stage_flags & 0x2) {  // Assuming bit 1 is fragment
                 vk_stage_flags |= VK_SHADER_STAGE_FRAGMENT_BIT;
             }
+            if (stage_flags & 0x4) {
+                vk_stage_flags |= VK_SHADER_STAGE_COMPUTE_BIT;
+            }
             
             VkPipelineLayout vk_pipeline_layout = static_cast<VkPipelineLayout>(pipeline_layout);
             vkCmdPushConstants(
@@ -450,14 +458,120 @@ namespace leisure {
         /**
          * @brief Binds descriptor sets to the pipeline.
          */
-        bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set, uint32_t set_index) {
+        bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set,
+                               RHIPipelineBindPoint bind_point, uint32_t set_index) {
             VkPipelineLayout vk_layout = static_cast<VkPipelineLayout>(pipeline_layout);
             VkDescriptorSet vk_set = static_cast<VkDescriptorSet>(descriptor_set);
 
             if (vk_set != VK_NULL_HANDLE) {
-                vkCmdBindDescriptorSets(command_buffer_, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                vkCmdBindDescriptorSets(command_buffer_, ToVkBindPoint(bind_point),
                                        vk_layout, set_index, 1, &vk_set, 0, nullptr);
             }
+            return true;
+        }
+
+        bool Dispatch(uint32_t group_count_x, uint32_t group_count_y,
+                      uint32_t group_count_z) {
+            vkCmdDispatch(command_buffer_, group_count_x, group_count_y, group_count_z);
+            return true;
+        }
+
+        bool ComputeMemoryBarrier() {
+            VkMemoryBarrier2 memory_barrier{};
+            memory_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+            memory_barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            memory_barrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+            memory_barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            memory_barrier.dstAccessMask =
+                VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+
+            VkDependencyInfo dependency{};
+            dependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+            dependency.memoryBarrierCount = 1;
+            dependency.pMemoryBarriers = &memory_barrier;
+            vkCmdPipelineBarrier2(command_buffer_, &dependency);
+            return true;
+        }
+
+        bool BeginDepthRendering(IRHITexture* texture, uint32_t layer,
+                                 uint32_t width, uint32_t height,
+                                 float clear_depth) {
+            if (!texture || layer >= texture->GetLayerCount()) {
+                return false;
+            }
+
+            VkImage image = static_cast<VkImage>(texture->GetNativeImage());
+            VkImageView view =
+                static_cast<VkImageView>(texture->GetNativeLayerView(layer));
+            if (image == VK_NULL_HANDLE || view == VK_NULL_HANDLE) {
+                return false;
+            }
+
+            VkImageMemoryBarrier barrier{};
+            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            barrier.srcAccessMask = 0;
+            barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            barrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.image = image;
+            barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+            barrier.subresourceRange.baseMipLevel = 0;
+            barrier.subresourceRange.levelCount = 1;
+            barrier.subresourceRange.baseArrayLayer = layer;
+            barrier.subresourceRange.layerCount = 1;
+            vkCmdPipelineBarrier(
+                command_buffer_,
+                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                    VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                0, 0, nullptr, 0, nullptr, 1, &barrier);
+
+            VkRenderingAttachmentInfo depth_attachment{};
+            depth_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            depth_attachment.imageView = view;
+            depth_attachment.imageLayout =
+                VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            depth_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            depth_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            depth_attachment.clearValue.depthStencil = {clear_depth, 0};
+
+            VkRenderingInfo rendering_info{};
+            rendering_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+            rendering_info.renderArea.extent = {width, height};
+            rendering_info.layerCount = 1;
+            rendering_info.colorAttachmentCount = 0;
+            rendering_info.pDepthAttachment = &depth_attachment;
+            vkCmdBeginRendering(command_buffer_, &rendering_info);
+            return true;
+        }
+
+        bool EndDepthRendering(IRHITexture* texture, uint32_t layer) {
+            if (!texture || layer >= texture->GetLayerCount()) {
+                return false;
+            }
+            vkCmdEndRendering(command_buffer_);
+
+            VkImageMemoryBarrier barrier{};
+            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            barrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            barrier.oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            barrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.image = static_cast<VkImage>(texture->GetNativeImage());
+            barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+            barrier.subresourceRange.baseMipLevel = 0;
+            barrier.subresourceRange.levelCount = 1;
+            barrier.subresourceRange.baseArrayLayer = layer;
+            barrier.subresourceRange.layerCount = 1;
+            vkCmdPipelineBarrier(
+                command_buffer_,
+                VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                0, 0, nullptr, 0, nullptr, 1, &barrier);
             return true;
         }
 
@@ -492,14 +606,14 @@ namespace leisure {
             
             if (wait_sem != VK_NULL_HANDLE) {
                 wait_submit_info.semaphore = wait_sem;
-                wait_submit_info.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+                wait_submit_info.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
                 submit_info.waitSemaphoreInfoCount = 1;
                 submit_info.pWaitSemaphoreInfos = &wait_submit_info;
             }
             
             if (signal_sem != VK_NULL_HANDLE) {
                 signal_submit_info.semaphore = signal_sem;
-                signal_submit_info.stageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT;
+                signal_submit_info.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
                 submit_info.signalSemaphoreInfoCount = 1;
                 submit_info.pSignalSemaphoreInfos = &signal_submit_info;
             }
@@ -520,6 +634,9 @@ namespace leisure {
         VkCommandBuffer command_buffer_ = VK_NULL_HANDLE;
         VkImage depth_image_ = VK_NULL_HANDLE;
         VkImageView depth_image_view_ = VK_NULL_HANDLE;
+
+    public:
+        VkCommandBuffer NativeHandle() const { return command_buffer_; }
     };
 
     VulkanRHICommandBuffer::VulkanRHICommandBuffer(VulkanRHIDevice* device, void* command_pool)
@@ -552,8 +669,8 @@ namespace leisure {
         return impl_->EndRendering(image);
     }
 
-    bool VulkanRHICommandBuffer::BindPipeline(void* pipeline) {
-        return impl_->BindPipeline(pipeline);
+    bool VulkanRHICommandBuffer::BindPipeline(void* pipeline, RHIPipelineBindPoint bind_point) {
+        return impl_->BindPipeline(pipeline, bind_point);
     }
 
     bool VulkanRHICommandBuffer::BindVertexBuffer(uint32_t binding, IRHIBuffer* buffer, uint64_t offset) {
@@ -595,11 +712,37 @@ namespace leisure {
         impl_->SetDepthAttachment(depth_image, depth_image_view);
     }
 
-    bool VulkanRHICommandBuffer::BindDescriptorSet(void* pipeline_layout, void* descriptor_set, uint32_t set_index) {
-        return impl_->BindDescriptorSet(pipeline_layout, descriptor_set, set_index);
+    bool VulkanRHICommandBuffer::BindDescriptorSet(void* pipeline_layout, void* descriptor_set,
+                                                   RHIPipelineBindPoint bind_point,
+                                                   uint32_t set_index) {
+        return impl_->BindDescriptorSet(
+            pipeline_layout, descriptor_set, bind_point, set_index);
+    }
+
+    bool VulkanRHICommandBuffer::Dispatch(uint32_t group_count_x, uint32_t group_count_y,
+                                          uint32_t group_count_z) {
+        return impl_->Dispatch(group_count_x, group_count_y, group_count_z);
+    }
+
+    bool VulkanRHICommandBuffer::ComputeMemoryBarrier() {
+        return impl_->ComputeMemoryBarrier();
+    }
+
+    bool VulkanRHICommandBuffer::BeginDepthRendering(IRHITexture* texture, uint32_t layer,
+                                                     uint32_t width, uint32_t height,
+                                                     float clear_depth) {
+        return impl_->BeginDepthRendering(texture, layer, width, height, clear_depth);
+    }
+
+    bool VulkanRHICommandBuffer::EndDepthRendering(IRHITexture* texture, uint32_t layer) {
+        return impl_->EndDepthRendering(texture, layer);
     }
 
     bool VulkanRHICommandBuffer::Submit(IRHISemaphore* wait_semaphore, IRHISemaphore* semaphore_to_signal, IRHIFence* fence_to_signal) {
         return impl_->Submit(wait_semaphore, semaphore_to_signal, fence_to_signal);
+    }
+
+    VkCommandBuffer VulkanRHICommandBuffer::NativeHandle() const {
+        return impl_->NativeHandle();
     }
 }

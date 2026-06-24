@@ -232,6 +232,7 @@ namespace leisure {
          * @brief Gets the native depth image view handle.
          */
         void* GetDepthImageView() const { return depth_image_view_; }
+        RHITextureFormat GetColorFormat() const { return color_format_; }
 
     private:
         /**
@@ -273,6 +274,7 @@ namespace leisure {
 
             // Choose surface format
             VkSurfaceFormatKHR surface_format = ChooseSwapSurfaceFormat();
+            color_format_ = static_cast<RHITextureFormat>(surface_format.format);
             
             // Choose present mode
             VkPresentModeKHR present_mode = ChooseSwapPresentMode();
@@ -557,6 +559,7 @@ namespace leisure {
         VkImageView depth_image_view_ = VK_NULL_HANDLE;
         VmaAllocation depth_allocation_ = VK_NULL_HANDLE;
         VkFormat depth_format_ = VK_FORMAT_D32_SFLOAT;
+        RHITextureFormat color_format_ = RHITextureFormat::B8G8R8A8_SRGB;
     };
 
     VulkanRHISwapchain::VulkanRHISwapchain()
@@ -607,5 +610,9 @@ namespace leisure {
 
     void* VulkanRHISwapchain::GetDepthImageView() const {
         return impl_->GetDepthImageView();
+    }
+
+    RHITextureFormat VulkanRHISwapchain::GetColorFormat() const {
+        return impl_->GetColorFormat();
     }
 }

@@ -40,6 +40,7 @@ namespace leisure {
          */
         void* GetNativeDescriptorSetLayout() const override { return descriptor_set_layout_; }
         void* GetNativeDescriptorSetLayout(uint32_t set_index) const override;
+        RHIPipelineBindPoint GetBindPoint() const override { return bind_point_; }
 
     private:
         VkDevice logical_device_ = VK_NULL_HANDLE;
@@ -47,5 +48,6 @@ namespace leisure {
         VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;
         VkDescriptorSetLayout descriptor_set_layout_ = VK_NULL_HANDLE;
         std::vector<VkDescriptorSetLayout> descriptor_set_layouts_;
+        RHIPipelineBindPoint bind_point_ = RHIPipelineBindPoint::Graphics;
     };
 }

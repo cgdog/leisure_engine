@@ -24,6 +24,7 @@ Do not use C++20 modules.
 - `examples/`: development examples used to validate features.
 - `examples/primitives/`: renders procedural primitives such as quad, sphere, cylinder, cube, icosphere, and cone.
 - `examples/gltf_demo/`: loads a glTF model and renders a PBR material setup with GPU-baked IBL textures.
+- `examples/directional_shadow/`: validates compute dispatch, engine-integrated ImGui, and directional-light cascaded shadow maps.
 - `engine/shaders/`: Slang shader sources and generated `.spv` files.
 - `third_party/`: vendored dependencies.
 - `editor/`: present but not currently enabled from the root CMake file.
@@ -64,6 +65,7 @@ Main public layers:
 - `leisure::Engine`: owns the application lifecycle, window, RHI device, swapchain, renderer, scene, command buffers, and frame sync objects.
 - `leisure::Scene` / `leisure::SceneNode`: simple scene hierarchy and draw-call submission layer.
 - `leisure::IRenderer`: renderer-facing resource handles and draw submission API.
+- `leisure::CascadedShadowMap`: computes stable directional-light cascades and records depth-only shadow passes.
 - `leisure::ResourceManager`: loads textures, meshes, glTF models, procedural meshes, and environment maps. Environment maps are baked into IBL textures through the active RHI backend.
 - `leisure::IRHI*`: backend-independent rendering hardware interface.
 
@@ -75,6 +77,7 @@ Current implementation flow:
 4. The renderer flushes submitted draw calls through RHI command buffers.
 5. Backend-specific objects are created through factory functions in `engine/src/rhi/rhi_factory.cpp`.
 6. HDR environment maps are uploaded by `ResourceManager` and baked by the Vulkan backend into irradiance, prefiltered specular, and BRDF LUT textures for PBR IBL.
+7. Optional ImGui rendering is owned by `Engine`; examples enable it through `EngineConfig::enable_imgui` and register `Engine::SetUICallback`.
 
 ## RHI Boundary Rules
 
@@ -117,6 +120,7 @@ Current public RHI APIs still contain some `void*` native handles and some integ
 - Keep shader-side layouts synchronized with C++ push constant and descriptor structs. Several renderer structs have `static_assert` size checks for this reason.
 - Shader layout discovery is Slang-reflection only. Do not add source parser or regex fallback logic.
 - Custom shaders may use arbitrary user material push constant fields. The renderer auto-fills built-in push constant names when present: `modelMatrix`, `viewProjMatrix`, `inverseViewProjMatrix`, `cameraPos`, `lightDir`, `lightColor`, `lightIntensity`, `ambientColor`, `iblIntensity`, and `useIBL`. Material parameters with matching names override or fill remaining fields.
+- Compute shaders use the same Slang reflection path. Storage/uniform buffers are bound by reflected parameter name through `MaterialParameters::SetBuffer`.
 - Built-in texture descriptor names currently recognized by renderer frame/environment state are: `gIrradianceMap`, `gPrefilteredMap`, `gBRDFLUT`, and `gSkyboxMap` / `gSkybox` / `gEnvironmentMap`. User materials can bind any reflected texture name explicitly.
 - Current built-in shader conventions use descriptor set `0`; PBR binds material textures at bindings `0` through `4`, IBL textures at `5` through `7`, and the skybox cubemap at binding `0` for the skybox pipeline. Prefer explicit `[[vk::binding(binding, set)]]` annotations in Slang.
 - PBR fragment output should remain linear when rendering to an sRGB attachment; do not add manual gamma correction unless the render target format changes.
@@ -130,6 +134,7 @@ Examples are development validation programs, not polished engine API samples ye
 - `examples/primitives` validates procedural mesh generation and Blinn-Phong rendering.
 - `examples/gltf_demo` validates glTF loading, PBR material data, texture binding, orbit camera input, and GPU-baked diffuse irradiance plus specular IBL using `DamagedHelmet.glb`.
 - `examples/resource_test` validates resource-related behavior.
+- `examples/directional_shadow` validates 1-4 directional shadow cascades, stable split fitting, depth texture arrays, 3x3 PCF, compute dispatch, and ImGui controls.
 
 Some examples currently use local absolute paths and direct GLFW input. That is acceptable as current development scaffolding, but do not let those assumptions leak into engine public APIs.
 

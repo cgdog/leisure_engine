@@ -1,6 +1,7 @@
 #pragma once
 
 #include "leisure/rhi/rhi_command_buffer.h"
+#include <vulkan/vulkan.h>
 #include <memory>
 
 namespace leisure {
@@ -86,7 +87,7 @@ namespace leisure {
          * @param pipeline Native pipeline handle (VkPipeline for Vulkan).
          * @return true if binding succeeds.
          */
-        bool BindPipeline(void* pipeline) override;
+        bool BindPipeline(void* pipeline, RHIPipelineBindPoint bind_point) override;
 
         /**
          * @brief Binds a vertex buffer.
@@ -172,7 +173,16 @@ namespace leisure {
         /**
          * @brief Binds descriptor sets to the pipeline.
          */
-        bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set, uint32_t set_index = 0) override;
+        bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set,
+                               RHIPipelineBindPoint bind_point,
+                               uint32_t set_index = 0) override;
+        bool Dispatch(uint32_t group_count_x, uint32_t group_count_y,
+                      uint32_t group_count_z) override;
+        bool ComputeMemoryBarrier() override;
+        bool BeginDepthRendering(IRHITexture* texture, uint32_t layer,
+                                 uint32_t width, uint32_t height,
+                                 float clear_depth = 1.0f) override;
+        bool EndDepthRendering(IRHITexture* texture, uint32_t layer) override;
 
         /**
          * @brief Submits the command buffer to the GPU queue.
@@ -193,6 +203,8 @@ namespace leisure {
          * @brief Resets the command buffer for reuse.
          */
         void Reset() override;
+
+        VkCommandBuffer NativeHandle() const;
     
     private:
         class Impl;

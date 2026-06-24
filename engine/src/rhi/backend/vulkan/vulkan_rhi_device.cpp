@@ -124,6 +124,10 @@ namespace leisure {
             return command_pool_;
         }
 
+        uint32_t GetGraphicsQueueFamilyIndex() const {
+            return graphics_queue_family_index_;
+        }
+
     private:
         /**
          * @brief Checks if validation layers are available.
@@ -404,6 +408,7 @@ namespace leisure {
                 SPDLOG_ERROR("Failed to find graphics queue family");
                 return false;
             }
+            graphics_queue_family_index_ = graphics_queue_family;
 
             float queue_priority = 1.0f;
             VkDeviceQueueCreateInfo queue_create_info{};
@@ -523,6 +528,7 @@ namespace leisure {
         VkDevice device_ = VK_NULL_HANDLE;
         VkQueue graphics_queue_ = VK_NULL_HANDLE;
         VkCommandPool command_pool_ = VK_NULL_HANDLE;
+        uint32_t graphics_queue_family_index_ = UINT32_MAX;
         VmaAllocator allocator_ = nullptr;
 
         const std::vector<const char*> validation_layers_ = {
@@ -566,6 +572,10 @@ namespace leisure {
 
     void* VulkanRHIDevice::GetNativeCommandPool() const {
         return impl_->GetNativeCommandPool();
+    }
+
+    uint32_t VulkanRHIDevice::GetGraphicsQueueFamilyIndex() const {
+        return impl_->GetGraphicsQueueFamilyIndex();
     }
 
     std::unique_ptr<IRHICommandBuffer> VulkanRHIDevice::CreateCommandBuffer() {

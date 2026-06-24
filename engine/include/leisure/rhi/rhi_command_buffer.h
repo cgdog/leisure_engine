@@ -7,6 +7,8 @@ namespace leisure {
     class IRHISemaphore;
     class IRHIFence;
     class IRHIBuffer;
+    class IRHITexture;
+    enum class RHIPipelineBindPoint : uint32_t;
 
     /**
      * @brief Abstract interface for command buffer management.
@@ -85,7 +87,7 @@ namespace leisure {
          * @param pipeline Native pipeline handle (VkPipeline for Vulkan).
          * @return true if binding succeeds.
          */
-        virtual bool BindPipeline(void* pipeline) = 0;
+        virtual bool BindPipeline(void* pipeline, RHIPipelineBindPoint bind_point) = 0;
 
         /**
          * @brief Binds a vertex buffer.
@@ -175,7 +177,32 @@ namespace leisure {
          * @param descriptor_set Native descriptor set handle.
          * @return true if binding succeeds.
          */
-        virtual bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set, uint32_t set_index = 0) = 0;
+        virtual bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set,
+                                       RHIPipelineBindPoint bind_point,
+                                       uint32_t set_index = 0) = 0;
+
+        /**
+         * @brief Dispatches compute workgroups.
+         */
+        virtual bool Dispatch(uint32_t group_count_x, uint32_t group_count_y,
+                              uint32_t group_count_z) = 0;
+
+        /**
+         * @brief Makes compute shader writes visible to subsequent GPU commands.
+         */
+        virtual bool ComputeMemoryBarrier() = 0;
+
+        /**
+         * @brief Begins a depth-only rendering pass targeting one texture layer.
+         */
+        virtual bool BeginDepthRendering(IRHITexture* texture, uint32_t layer,
+                                         uint32_t width, uint32_t height,
+                                         float clear_depth = 1.0f) = 0;
+
+        /**
+         * @brief Ends a depth-only pass and makes the layer shader-readable.
+         */
+        virtual bool EndDepthRendering(IRHITexture* texture, uint32_t layer) = 0;
 
         /**
          * @brief Submits the command buffer to the GPU queue.

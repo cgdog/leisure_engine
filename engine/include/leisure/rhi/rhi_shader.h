@@ -13,7 +13,7 @@ namespace leisure {
     enum class RHIShaderStage : uint32_t {
         Vertex,
         Fragment,
-        // TODO: Add more stages (Geometry, Tessellation, Compute, etc.)
+        Compute,
     };
 
     /**
