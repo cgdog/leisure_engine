@@ -4,7 +4,7 @@ This file gives AI agents the project context needed to work on `leisure_engine`
 
 ## Project Overview
 
-`leisure_engine` is an in-development C++ game engine. The current focus is rendering, a small scene layer, resource loading, and example programs used to validate engine features.
+`leisure_engine` is an in-development C++ game engine. The current focus is rendering, compute workloads, a small scene layer, resource loading, engine-integrated tooling, and example programs used to validate engine features.
 
 - Language: C++20.
 - Build system: CMake.
@@ -21,6 +21,7 @@ Do not use C++20 modules.
 - `engine/include/leisure/`: public engine headers and user-facing API.
 - `engine/src/`: engine implementation.
 - `engine/src/rhi/backend/vulkan/`: Vulkan RHI implementation details.
+- `engine/src/ui/`: internal engine UI integration, currently Dear ImGui.
 - `examples/`: development examples used to validate features.
 - `examples/primitives/`: renders procedural primitives such as quad, sphere, cylinder, cube, icosphere, and cone.
 - `examples/gltf_demo/`: loads a glTF model and renders a PBR material setup with GPU-baked IBL textures.
@@ -64,7 +65,7 @@ Main public layers:
 
 - `leisure::Engine`: owns the application lifecycle, window, RHI device, swapchain, renderer, scene, command buffers, and frame sync objects.
 - `leisure::Scene` / `leisure::SceneNode`: simple scene hierarchy and draw-call submission layer.
-- `leisure::IRenderer`: renderer-facing resource handles and draw submission API.
+- `leisure::IRenderer`: renderer-facing resource handles, graphics/compute pipeline creation, draw submission, compute dispatch, and depth-pass recording API.
 - `leisure::CascadedShadowMap`: computes stable directional-light cascades and records depth-only shadow passes.
 - `leisure::ResourceManager`: loads textures, meshes, glTF models, procedural meshes, and environment maps. Environment maps are baked into IBL textures through the active RHI backend.
 - `leisure::IRHI*`: backend-independent rendering hardware interface.
@@ -78,6 +79,15 @@ Current implementation flow:
 5. Backend-specific objects are created through factory functions in `engine/src/rhi/rhi_factory.cpp`.
 6. HDR environment maps are uploaded by `ResourceManager` and baked by the Vulkan backend into irradiance, prefiltered specular, and BRDF LUT textures for PBR IBL.
 7. Optional ImGui rendering is owned by `Engine`; examples enable it through `EngineConfig::enable_imgui` and register `Engine::SetUICallback`.
+8. `Engine::SetPreRenderCallback` records compute and offscreen passes before the main scene pass. `examples/directional_shadow` uses it for compute dispatch followed by CSM depth rendering.
+
+Frame callback order is:
+
+1. Start the ImGui frame, invoke `Engine::SetUICallback`, and finalize UI draw data when ImGui is enabled.
+2. Invoke `Engine::SetRenderCallback` to update frame state and submit scene draws.
+3. Update the scene and build immutable `RenderFrameData`.
+4. Invoke `Engine::SetPreRenderCallback` with the active command buffer and frame data.
+5. Record the main graphics pass followed by the ImGui overlay.
 
 ## RHI Boundary Rules
 
@@ -89,6 +99,8 @@ Preferred:
 - Put Vulkan-specific implementation in `engine/src/rhi/backend/vulkan/`.
 - Use factory functions and `LEISURE_RHI_*` compile definitions to select backend implementations.
 - Keep backend-specific includes out of `engine/include/leisure/`.
+- Keep graphics and compute pipeline binding explicit through `RHIPipelineBindPoint`.
+- Represent synchronization through RHI commands such as `ComputeMemoryBarrier`; do not expose Vulkan pipeline-stage or access-mask values in public APIs.
 
 Avoid:
 
@@ -107,6 +119,7 @@ Current public RHI APIs still contain some `void*` native handles and some integ
 - Prefer RAII ownership with `std::unique_ptr` and shared resources with `std::shared_ptr`, matching existing code.
 - Use `spdlog` for logging.
 - Use `glm` for math. `GLM_FORCE_DEPTH_ZERO_TO_ONE=1` is defined by the engine target and propagated to examples.
+- Destroy renderer-owned handles and call helper cleanup methods before `Engine` is destroyed. `CascadedShadowMap::Cleanup` requires its renderer to still be alive.
 - Keep changes scoped. Do not refactor unrelated systems while implementing a feature or fix.
 - Do not reformat unrelated existing code just to make it match Google C++ Style.
 - Do not edit vendored code in `third_party/` unless the task explicitly requires it.
@@ -121,6 +134,7 @@ Current public RHI APIs still contain some `void*` native handles and some integ
 - Shader layout discovery is Slang-reflection only. Do not add source parser or regex fallback logic.
 - Custom shaders may use arbitrary user material push constant fields. The renderer auto-fills built-in push constant names when present: `modelMatrix`, `viewProjMatrix`, `inverseViewProjMatrix`, `cameraPos`, `lightDir`, `lightColor`, `lightIntensity`, `ambientColor`, `iblIntensity`, and `useIBL`. Material parameters with matching names override or fill remaining fields.
 - Compute shaders use the same Slang reflection path. Storage/uniform buffers are bound by reflected parameter name through `MaterialParameters::SetBuffer`.
+- Compute dispatch currently supports reflected descriptor resources and push constants through `MaterialParameters`. Record dependent GPU work after the dispatch so the RHI compute memory barrier can make shader writes visible.
 - Built-in texture descriptor names currently recognized by renderer frame/environment state are: `gIrradianceMap`, `gPrefilteredMap`, `gBRDFLUT`, and `gSkyboxMap` / `gSkybox` / `gEnvironmentMap`. User materials can bind any reflected texture name explicitly.
 - Current built-in shader conventions use descriptor set `0`; PBR binds material textures at bindings `0` through `4`, IBL textures at `5` through `7`, and the skybox cubemap at binding `0` for the skybox pipeline. Prefer explicit `[[vk::binding(binding, set)]]` annotations in Slang.
 - PBR fragment output should remain linear when rendering to an sRGB attachment; do not add manual gamma correction unless the render target format changes.
@@ -144,7 +158,11 @@ Some examples currently use local absolute paths and direct GLFW input. That is 
 - Metal and D3D12 are future targets, so design new rendering APIs around abstract RHI concepts.
 - Primitive rendering is implemented for quad, sphere, cylinder, cube, icosphere, cone, and related meshes.
 - glTF loading and PBR material rendering exist, including GPU-baked diffuse irradiance and specular IBL in the Vulkan backend.
+- Compute pipelines, reflected storage-buffer binding, dispatch, and compute memory barriers are implemented by the renderer and Vulkan RHI.
+- Dear ImGui 1.92.6 is linked through `leisure_imgui` and can be enabled per `Engine` instance.
+- Directional-light CSM supports 1-4 cascades, stable texel-snapped projections, depth texture arrays, configurable bias, 3x3 PCF, and cascade visualization.
 - IBL in `examples/gltf_demo` is expected to render correctly for `DamagedHelmet.glb`; regressions should be checked against C++ texture binding, Slang shader layouts, color-space handling, and generated `.spv` files.
+- CSM regressions should be checked against camera-depth split selection, depth-array layer transitions, front-face culling in the shadow pass, and per-frame shadow uniform buffers.
 - Renderer/resource APIs are still evolving; prefer small, testable improvements over large rewrites.
 
 ## Verification
@@ -169,6 +187,15 @@ engine/shaders/compile_shaders.sh
 ```
 
 For rendering changes, run the relevant executable from `build/bin` when local graphics support is available. If execution is not possible in the current environment, report that clearly.
+
+Useful rendering regressions:
+
+```sh
+./build/bin/directional_shadow
+./build/bin/gltf_demo
+```
+
+`directional_shadow` exercises compute dispatch, ImGui, depth-only rendering, texture arrays, and CSM. `gltf_demo` exercises glTF/PBR, IBL baking, and skybox rendering.
 
 ## Agent Working Rules
 
