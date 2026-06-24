@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 #include <glm/glm.hpp>
+#include "leisure/animation/animation.h"
 #include "leisure/core/material.h"
 #include "leisure/core/resource.h"
 #include "leisure/rhi/rhi_device.h"
@@ -62,6 +63,8 @@ struct SubMesh {
  */
 struct GLTFMeshInstance {
     uint32_t mesh_index = 0;
+    uint32_t node_index = 0;
+    int32_t skin_index = -1;
     glm::mat4 transform = glm::mat4(1.0f);
     std::string name;
 };
@@ -81,6 +84,8 @@ public:
         float normal[3];
         float uv[2];
         float tangent[4];  // xyz = tangent, w = handedness
+        uint32_t joints[4] = {0, 0, 0, 0};
+        float weights[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     };
 
     /**
@@ -98,6 +103,10 @@ public:
                 rhi_vertex.texcoord = glm::vec2(v.uv[0], v.uv[1]);
                 rhi_vertex.color = glm::vec3(1.0f, 1.0f, 1.0f);
                 rhi_vertex.tangent = glm::vec4(v.tangent[0], v.tangent[1], v.tangent[2], v.tangent[3]);
+                rhi_vertex.joints = glm::uvec4(
+                    v.joints[0], v.joints[1], v.joints[2], v.joints[3]);
+                rhi_vertex.weights = glm::vec4(
+                    v.weights[0], v.weights[1], v.weights[2], v.weights[3]);
                 data.vertices.push_back(rhi_vertex);
             }
             data.indices = indices_;
@@ -112,6 +121,10 @@ public:
                 rhi_vertex.texcoord = glm::vec2(v.uv[0], v.uv[1]);
                 rhi_vertex.color = glm::vec3(1.0f, 1.0f, 1.0f);
                 rhi_vertex.tangent = glm::vec4(v.tangent[0], v.tangent[1], v.tangent[2], v.tangent[3]);
+                rhi_vertex.joints = glm::uvec4(
+                    v.joints[0], v.joints[1], v.joints[2], v.joints[3]);
+                rhi_vertex.weights = glm::vec4(
+                    v.weights[0], v.weights[1], v.weights[2], v.weights[3]);
                 data.vertices.push_back(rhi_vertex);
             }
             // Copy indices for this sub-mesh
@@ -160,6 +173,14 @@ public:
      * @brief Gets mesh instances and their world transforms from the active scene.
      */
     const std::vector<GLTFMeshInstance>& GetMeshInstances() const { return mesh_instances_; }
+    const std::vector<GLTFNodeData>& GetNodes() const { return nodes_; }
+    const std::vector<uint32_t>& GetSceneRootNodes() const {
+        return scene_root_nodes_;
+    }
+    const std::vector<GLTFSkin>& GetSkins() const { return skins_; }
+    const std::vector<GLTFAnimationClip>& GetAnimations() const {
+        return animations_;
+    }
 
     friend class ResourceManager;
 
@@ -168,6 +189,10 @@ private:
     std::vector<std::shared_ptr<Material>> materials_;
     std::vector<std::shared_ptr<Texture>> textures_;
     std::vector<GLTFMeshInstance> mesh_instances_;
+    std::vector<GLTFNodeData> nodes_;
+    std::vector<uint32_t> scene_root_nodes_;
+    std::vector<GLTFSkin> skins_;
+    std::vector<GLTFAnimationClip> animations_;
 };
 
 /**

@@ -6,6 +6,7 @@
 #include "leisure/rhi/rhi_sync.h"
 #include "leisure/render/renderer.h"
 #include "leisure/scene/scene.h"
+#include "leisure/ui/game_ui.h"
 #include <functional>
 #include <memory>
 #include <string>
@@ -13,7 +14,7 @@
 
 namespace leisure {
     class IRHICommandBuffer;
-    class ImGuiLayer;
+    class GameUIBackend;
 
     /**
      * @brief Engine configuration.
@@ -23,7 +24,7 @@ namespace leisure {
         uint32_t window_width = 1280;
         uint32_t window_height = 720;
         bool vsync = true;
-        bool enable_imgui = false;
+        bool enable_game_ui = false;
         
         /**
          * @brief Maximum number of frames that can be processed simultaneously.
@@ -50,7 +51,7 @@ namespace leisure {
          * @param delta_time Time elapsed since last frame in seconds.
          */
         using RenderCallback = std::function<void(float delta_time)>;
-        using UICallback = std::function<void()>;
+        using UICallback = std::function<void(GameUI&)>;
         using PreRenderCallback =
             std::function<void(IRHICommandBuffer*, const RenderFrameData&)>;
         
@@ -106,6 +107,7 @@ namespace leisure {
          * @brief Gets the window.
          */
         IWindow* GetWindow() const { return window_.get(); }
+        GameUI* GetGameUI() const;
         uint32_t GetCurrentFrameIndex() const { return current_frame_; }
         uint32_t GetFramesInFlight() const {
             return static_cast<uint32_t>(command_buffers_.size());
@@ -146,7 +148,7 @@ namespace leisure {
         RenderCallback render_callback_;  // Application render callback
         UICallback ui_callback_;
         PreRenderCallback pre_render_callback_;
-        std::unique_ptr<ImGuiLayer> imgui_layer_;
+        std::unique_ptr<GameUIBackend> game_ui_backend_;
         
         // Frame management (managed by Engine, not Swapchain)
         uint32_t current_frame_ = 0;

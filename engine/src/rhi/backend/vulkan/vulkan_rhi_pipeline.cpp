@@ -205,6 +205,9 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
         vk_attribute.binding = attribute.binding;
         vk_attribute.offset = attribute.offset;
         switch (attribute.format) {
+            case Format::R32G32B32A32_UINT:
+                vk_attribute.format = VK_FORMAT_R32G32B32A32_UINT;
+                break;
             case Format::R32G32B32A32_SFLOAT:
                 vk_attribute.format = VK_FORMAT_R32G32B32A32_SFLOAT;
                 break;

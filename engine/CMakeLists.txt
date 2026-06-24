@@ -9,6 +9,7 @@ target_sources(${engine_name}
     src/core/resource_manager.cpp
     src/core/camera.cpp
     src/core/transform.cpp
+    src/animation/animation.cpp
     src/rhi/rhi_factory.cpp
     src/rhi/backend/vulkan/vulkan_rhi_device.cpp
     src/rhi/backend/vulkan/vulkan_rhi_swapchain.cpp
@@ -68,7 +69,7 @@ target_include_directories(${engine_name} SYSTEM PRIVATE
 
 find_package(Vulkan REQUIRED)
 target_link_libraries(${engine_name} PRIVATE Vulkan::Vulkan glfw)
-target_link_libraries(${engine_name} PUBLIC leisure_imgui)
+target_link_libraries(${engine_name} PRIVATE leisure_imgui)
 message(STATUS "Vulkan found: ${Vulkan_FOUND}")
 message(STATUS "Vulkan version: ${Vulkan_VERSION}")
 target_link_libraries(${engine_name} PUBLIC glm::glm)

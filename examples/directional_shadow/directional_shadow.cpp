@@ -7,6 +7,7 @@
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
+#include <leisure/ui/game_ui.h>
 
 #include <algorithm>
 #include <array>
@@ -18,7 +19,6 @@
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
-#include <imgui.h>
 #include <spdlog/spdlog.h>
 
 using namespace leisure;
@@ -42,7 +42,7 @@ int main(int argc, char* argv[]) {
     config.window_title = "Leisure Engine - Cascaded Directional Shadows";
     config.window_width = 1440;
     config.window_height = 900;
-    config.enable_imgui = true;
+    config.enable_game_ui = true;
 
     Engine engine;
     if (!engine.Initialize(config)) return -1;
@@ -148,37 +148,45 @@ int main(int argc, char* argv[]) {
     glm::mat4 current_view(1.0f);
     glm::vec3 current_light_direction(0.0f, 1.0f, 0.0f);
 
-    engine.SetUICallback([&]() {
-        ImGui::SetNextWindowSize(ImVec2(330.0f, 0.0f), ImGuiCond_FirstUseEver);
-        ImGui::Begin("Directional Shadow");
-        CascadedShadowConfig& settings = shadows.GetConfig();
-        ImGui::Checkbox("Shadows", &settings.enabled);
-        ImGui::Checkbox("Cascade colors", &settings.visualize_cascades);
-        int cascade_count = static_cast<int>(settings.cascade_count);
-        if (ImGui::SliderInt("Cascades", &cascade_count, 1, 4)) {
-            settings.cascade_count = static_cast<uint32_t>(cascade_count);
+    engine.SetUICallback([&](GameUI& ui) {
+        ui.SetNextWindowSize(330.0f, 0.0f);
+        if (ui.BeginWindow("Directional Shadow")) {
+            CascadedShadowConfig& settings = shadows.GetConfig();
+            ui.Checkbox("Shadows", &settings.enabled);
+            ui.Checkbox("Cascade colors", &settings.visualize_cascades);
+            int cascade_count = static_cast<int>(settings.cascade_count);
+            if (ui.SliderInt("Cascades", &cascade_count, 1, 4)) {
+                settings.cascade_count =
+                    static_cast<uint32_t>(cascade_count);
+            }
+            ui.SliderFloat("Split lambda", &settings.split_lambda, 0.0f,
+                           1.0f);
+            ui.SliderFloat("Shadow distance", &settings.max_distance, 10.0f,
+                           90.0f);
+            ui.SliderFloat("Depth padding", &settings.depth_padding, 1.0f,
+                           50.0f);
+            ui.SliderFloat("Bias", &settings.bias, 0.0001f, 0.01f, "%.5f");
+            ui.SliderFloat("Normal bias", &settings.normal_bias, 0.0001f,
+                           0.02f, "%.5f");
+            ui.Separator();
+            ui.SliderAngle("Light azimuth", &light_azimuth, -180.0f,
+                           180.0f);
+            ui.SliderAngle("Light elevation", &light_elevation, 5.0f,
+                           85.0f);
+            ui.SliderFloat("Intensity", &light_intensity, 0.0f, 3.0f);
+            ui.SliderFloat("Camera distance", &camera_distance, 8.0f, 40.0f);
+            const auto& splits = shadows.GetCascadeSplits();
+            ui.TextFormat("Splits: %.1f / %.1f / %.1f / %.1f", splits[0],
+                          splits[1], splits[2], splits[3]);
         }
-        ImGui::SliderFloat("Split lambda", &settings.split_lambda, 0.0f, 1.0f);
-        ImGui::SliderFloat("Shadow distance", &settings.max_distance, 10.0f, 90.0f);
-        ImGui::SliderFloat("Depth padding", &settings.depth_padding, 1.0f, 50.0f);
-        ImGui::SliderFloat("Bias", &settings.bias, 0.0001f, 0.01f, "%.5f");
-        ImGui::SliderFloat(
-            "Normal bias", &settings.normal_bias, 0.0001f, 0.02f, "%.5f");
-        ImGui::Separator();
-        ImGui::SliderAngle("Light azimuth", &light_azimuth, -180.0f, 180.0f);
-        ImGui::SliderAngle("Light elevation", &light_elevation, 5.0f, 85.0f);
-        ImGui::SliderFloat("Intensity", &light_intensity, 0.0f, 3.0f);
-        ImGui::SliderFloat("Camera distance", &camera_distance, 8.0f, 40.0f);
-        const auto& splits = shadows.GetCascadeSplits();
-        ImGui::Text("Splits: %.1f / %.1f / %.1f / %.1f",
-                    splits[0], splits[1], splits[2], splits[3]);
-        ImGui::End();
+        ui.EndWindow();
     });
 
+    GameUI* game_ui = engine.GetGameUI();
     GLFWwindow* glfw_window =
         static_cast<GLFWwindow*>(window->GetNativeWindow());
     engine.SetRenderCallback([&](float delta_time) {
-        if (!ImGui::GetIO().WantCaptureKeyboard) {
+        if (!game_ui || !game_ui->WantsKeyboardCapture()) {
             if (glfwGetKey(glfw_window, GLFW_KEY_LEFT) == GLFW_PRESS) {
                 camera_azimuth -= delta_time;
             }

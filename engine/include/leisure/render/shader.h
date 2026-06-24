@@ -31,11 +31,19 @@ struct ShaderTextureBinding {
     uint32_t set = 0;
 };
 
+enum class ShaderTextureDimension : uint8_t {
+    Unknown,
+    Texture2D,
+    TextureCube,
+};
+
 struct ShaderDescriptorBinding {
     std::string name;
     uint32_t binding = 0;
     uint32_t set = 0;
     RHIDescriptorType descriptor_type = RHIDescriptorType::CombinedImageSampler;
+    ShaderTextureDimension texture_dimension =
+        ShaderTextureDimension::Unknown;
     uint32_t descriptor_count = 1;
     uint32_t stage_flags = 0;
 };

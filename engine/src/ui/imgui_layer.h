@@ -1,20 +1,42 @@
 #pragma once
 
+#include "ui/game_ui_backend.h"
+
 namespace leisure {
 
-class IRHICommandBuffer;
-class IRHIDevice;
-class IRHISwapchain;
-class IWindow;
-
-class ImGuiLayer {
+class ImGuiLayer final : public GameUIBackend {
 public:
-    bool Initialize(IWindow* window, IRHIDevice* device, IRHISwapchain* swapchain);
-    void Shutdown();
-    void BeginFrame();
-    void EndFrame();
-    void Render(IRHICommandBuffer* command_buffer);
-    void OnSwapchainRecreated(IRHISwapchain* swapchain);
+    bool Initialize(IWindow* window, IRHIDevice* device,
+                    IRHISwapchain* swapchain) override;
+    void Shutdown() override;
+    void BeginFrame() override;
+    void EndFrame() override;
+    void Render(IRHICommandBuffer* command_buffer) override;
+    void OnSwapchainRecreated(IRHISwapchain* swapchain) override;
+
+    void SetNextWindowSize(
+        float width, float height,
+        GameUICondition condition = GameUICondition::FirstUse) override;
+    bool BeginWindow(std::string_view title) override;
+    void EndWindow() override;
+    void Text(std::string_view text) override;
+    void TextFormat(const char* format, ...) override;
+    void Separator() override;
+    bool Checkbox(std::string_view label, bool* value) override;
+    bool SliderInt(std::string_view label, int* value,
+                   int minimum, int maximum) override;
+    bool SliderFloat(std::string_view label, float* value,
+                     float minimum, float maximum,
+                     std::string_view format = "%.3f") override;
+    bool SliderAngle(std::string_view label, float* radians,
+                     float minimum_degrees = -360.0f,
+                     float maximum_degrees = 360.0f) override;
+    bool Combo(std::string_view label, int* selected_index,
+               std::span<const std::string_view> items) override;
+    bool Button(std::string_view label) override;
+
+    bool WantsKeyboardCapture() const override;
+    bool WantsMouseCapture() const override;
 
 private:
     bool initialized_ = false;

@@ -180,6 +180,23 @@ namespace leisure {
                    shape == SLANG_TEXTURE_CUBE;
         }
 
+        ShaderTextureDimension GetTextureDimension(
+            slang::TypeReflection* type) {
+            if (!type || type->getKind() !=
+                             slang::TypeReflection::Kind::Resource) {
+                return ShaderTextureDimension::Unknown;
+            }
+            const auto shape = static_cast<SlangResourceShape>(
+                type->getResourceShape() & SLANG_RESOURCE_BASE_SHAPE_MASK);
+            if (shape == SLANG_TEXTURE_CUBE) {
+                return ShaderTextureDimension::TextureCube;
+            }
+            if (shape == SLANG_TEXTURE_2D) {
+                return ShaderTextureDimension::Texture2D;
+            }
+            return ShaderTextureDimension::Unknown;
+        }
+
         bool IsWritableResource(slang::TypeReflection* type) {
             if (!type || type->getKind() != slang::TypeReflection::Kind::Resource) {
                 return false;
@@ -387,6 +404,8 @@ namespace leisure {
                     }
 
                     descriptor.descriptor_type = RHIDescriptorType::CombinedImageSampler;
+                    descriptor.texture_dimension =
+                        GetTextureDimension(param_type);
                     ShaderTextureBinding texture_binding;
                     texture_binding.name = descriptor.name;
                     texture_binding.binding = descriptor.binding;
@@ -446,12 +465,52 @@ namespace leisure {
         CreateDefaultVertexLayout(default_vertex_binding_, default_vertex_attributes_);
         default_layout_initialized_ = true;
 
+        const glm::mat4 identity_joint(1.0f);
+        default_skinning_buffer_ = CreateBuffer(
+            sizeof(identity_joint), RHIBufferUsage::Storage, &identity_joint);
+        if (default_skinning_buffer_ == INVALID_BUFFER) {
+            SPDLOG_ERROR("Failed to create default skinning buffer");
+            return false;
+        }
+
+        const uint8_t white_pixel[4] = {255, 255, 255, 255};
+        fallback_texture_2d_ = CreateRHITexture(
+            device_, 1, 1, RHITextureFormat::R8G8B8A8_UNORM,
+            RHITextureUsage::Sampled, white_pixel);
+        CubeMapFaceData fallback_faces[6];
+        for (auto& face : fallback_faces) {
+            face.data = white_pixel;
+            face.width = 1;
+            face.height = 1;
+        }
+        fallback_texture_cube_ = CreateRHICubeMap(
+            device_, 1, RHITextureFormat::R8G8B8A8_UNORM,
+            RHITextureUsage::Sampled, 1, fallback_faces);
+        RHISamplerDesc fallback_sampler_desc;
+        fallback_sampler_desc.min_filter = RHISamplerFilter::Linear;
+        fallback_sampler_desc.mag_filter = RHISamplerFilter::Linear;
+        fallback_sampler_desc.address_mode_u =
+            RHISamplerAddressMode::ClampToEdge;
+        fallback_sampler_desc.address_mode_v =
+            RHISamplerAddressMode::ClampToEdge;
+        fallback_sampler_desc.address_mode_w =
+            RHISamplerAddressMode::ClampToEdge;
+        fallback_sampler_ = CreateRHISampler(device_, fallback_sampler_desc);
+        if (!fallback_texture_2d_ || !fallback_texture_cube_ ||
+            !fallback_sampler_) {
+            SPDLOG_ERROR("Failed to create fallback texture resources");
+            return false;
+        }
+
         SPDLOG_INFO("Renderer initialized successfully");
         return true;
     }
 
     void Renderer::Cleanup() {
         descriptor_pool_.reset();
+        fallback_sampler_.reset();
+        fallback_texture_cube_.reset();
+        fallback_texture_2d_.reset();
 
         for (auto& [handle, resource] : pipelines_) {
             resource.pipeline.reset();
@@ -472,6 +531,7 @@ namespace leisure {
 
         textures_.clear();
         buffers_.clear();
+        default_skinning_buffer_ = INVALID_BUFFER;
         pending_draws_.clear();
         frame_descriptor_sets_.clear();
 
@@ -854,28 +914,46 @@ namespace leisure {
             if (binding.descriptor_type == RHIDescriptorType::CombinedImageSampler) {
                 const TextureHandle texture_handle = resolve_texture(binding.name);
                 auto texture_it = textures_.find(texture_handle);
-                if (texture_handle == INVALID_TEXTURE ||
-                    texture_it == textures_.end() ||
-                    !texture_it->second.rhi_texture ||
-                    !texture_it->second.rhi_sampler) {
+                IRHITexture* texture = nullptr;
+                IRHISampler* sampler = nullptr;
+                if (texture_handle != INVALID_TEXTURE &&
+                    texture_it != textures_.end()) {
+                    texture = texture_it->second.rhi_texture;
+                    sampler = texture_it->second.rhi_sampler;
+                }
+                if (!texture || !sampler) {
+                    texture =
+                        binding.texture_dimension ==
+                                ShaderTextureDimension::TextureCube
+                            ? fallback_texture_cube_.get()
+                            : fallback_texture_2d_.get();
+                    sampler = fallback_sampler_.get();
+                }
+                if (!texture || !sampler) {
                     continue;
                 }
                 descriptor_set = allocate_set(binding.set);
                 if (!descriptor_set) continue;
                 descriptor_pool_->WriteImageSampler(
-                    descriptor_set, binding.binding,
-                    texture_it->second.rhi_texture,
-                    texture_it->second.rhi_sampler);
+                    descriptor_set, binding.binding, texture, sampler);
             } else {
                 auto material_buffer = material.GetBuffers().find(binding.name);
-                if (material_buffer == material.GetBuffers().end()) continue;
-                auto buffer_it = buffers_.find(material_buffer->second.buffer);
+                MaterialBufferBinding buffer_binding;
+                if (material_buffer != material.GetBuffers().end()) {
+                    buffer_binding = material_buffer->second;
+                } else if (binding.name == "gJointMatrices") {
+                    buffer_binding.buffer = default_skinning_buffer_;
+                    buffer_binding.range = sizeof(glm::mat4);
+                } else {
+                    continue;
+                }
+                auto buffer_it = buffers_.find(buffer_binding.buffer);
                 if (buffer_it == buffers_.end() || !buffer_it->second.buffer) continue;
                 descriptor_set = allocate_set(binding.set);
                 if (!descriptor_set) continue;
                 descriptor_pool_->WriteBuffer(
                     descriptor_set, binding.binding, buffer_it->second.buffer.get(),
-                    material_buffer->second.offset, material_buffer->second.range,
+                    buffer_binding.offset, buffer_binding.range,
                     binding.descriptor_type);
             }
             if (descriptor_set) bound_sets.insert(binding.set);
@@ -1101,6 +1179,20 @@ namespace leisure {
             .location = 4,
             .binding = 0,
             .offset = offsetof(Vertex, tangent),
+            .format = Format::R32G32B32A32_SFLOAT
+        });
+
+        attributes.push_back({
+            .location = 5,
+            .binding = 0,
+            .offset = offsetof(Vertex, joints),
+            .format = Format::R32G32B32A32_UINT
+        });
+
+        attributes.push_back({
+            .location = 6,
+            .binding = 0,
+            .offset = offsetof(Vertex, weights),
             .format = Format::R32G32B32A32_SFLOAT
         });
     }

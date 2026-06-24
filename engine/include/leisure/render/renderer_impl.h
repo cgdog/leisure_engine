@@ -132,6 +132,9 @@ namespace leisure {
 
         // RHI-level descriptor pool (backend-independent)
         std::unique_ptr<IRHIDescriptorPool> descriptor_pool_;
+        std::unique_ptr<IRHITexture> fallback_texture_2d_;
+        std::unique_ptr<IRHITexture> fallback_texture_cube_;
+        std::unique_ptr<IRHISampler> fallback_sampler_;
 
         // Handle generation
         ShaderHandle next_shader_id_ = 1;
@@ -139,6 +142,7 @@ namespace leisure {
         PipelineHandle next_pipeline_id_ = 1;
         TextureHandle next_texture_id_ = 1;
         BufferHandle next_buffer_id_ = 1;
+        BufferHandle default_skinning_buffer_ = INVALID_BUFFER;
 
         // Pending draw calls
         std::vector<DrawCall> pending_draws_;

@@ -1,6 +1,6 @@
 #include "leisure/core/engine.h"
 #include "leisure/rhi/rhi_command_buffer.h"
-#include "ui/imgui_layer.h"
+#include "ui/game_ui_backend.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
 #include <chrono>
@@ -49,8 +49,8 @@ namespace leisure {
                     if (!CreateSyncObjects()) {
                         SPDLOG_ERROR("Failed to recreate sync objects after resize");
                     }
-                    if (imgui_layer_) {
-                        imgui_layer_->OnSwapchainRecreated(swapchain_.get());
+                    if (game_ui_backend_) {
+                        game_ui_backend_->OnSwapchainRecreated(swapchain_.get());
                     }
                 } else {
                     SPDLOG_ERROR("Failed to recreate swapchain on resize");
@@ -99,15 +99,15 @@ namespace leisure {
         
         SPDLOG_INFO("Renderer initialized successfully");
 
-        if (config_.enable_imgui) {
-            imgui_layer_ = std::make_unique<ImGuiLayer>();
-            if (!imgui_layer_->Initialize(
+        if (config_.enable_game_ui) {
+            game_ui_backend_ = CreateGameUIBackend();
+            if (!game_ui_backend_ || !game_ui_backend_->Initialize(
                     window_.get(), rhi_device_.get(), swapchain_.get())) {
-                SPDLOG_ERROR("Failed to initialize ImGui");
+                SPDLOG_ERROR("Failed to initialize the GameUI backend");
                 return false;
             }
             renderer_->SetOverlayCallback([this](IRHICommandBuffer* command_buffer) {
-                if (imgui_layer_) imgui_layer_->Render(command_buffer);
+                if (game_ui_backend_) game_ui_backend_->Render(command_buffer);
             });
         }
         
@@ -217,10 +217,10 @@ namespace leisure {
                 );
             }
 
-            if (imgui_layer_) {
-                imgui_layer_->BeginFrame();
-                if (ui_callback_) ui_callback_();
-                imgui_layer_->EndFrame();
+            if (game_ui_backend_) {
+                game_ui_backend_->BeginFrame();
+                if (ui_callback_) ui_callback_(*game_ui_backend_);
+                game_ui_backend_->EndFrame();
             }
 
             if (render_callback_) {
@@ -289,9 +289,9 @@ namespace leisure {
         if (renderer_) {
             renderer_->SetOverlayCallback(nullptr);
         }
-        if (imgui_layer_) {
-            imgui_layer_->Shutdown();
-            imgui_layer_.reset();
+        if (game_ui_backend_) {
+            game_ui_backend_->Shutdown();
+            game_ui_backend_.reset();
         }
         
         // 2. Clear scene (destroy all nodes)
@@ -321,5 +321,9 @@ namespace leisure {
         window_.reset();
         
         SPDLOG_INFO("Engine shutdown complete");
+    }
+
+    GameUI* Engine::GetGameUI() const {
+        return game_ui_backend_.get();
     }
 }

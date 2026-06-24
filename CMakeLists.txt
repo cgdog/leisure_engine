@@ -33,10 +33,17 @@ add_custom_target(leisure_runtime_assets ALL
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_SOURCE_DIR}/examples/primitives/checkerboard.png"
             "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/primitives/checkerboard.png"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/animation_demo"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/examples/animation_demo/Fox.glb"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/animation_demo/Fox.glb"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/examples/animation_demo/ASSET_LICENSE.md"
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/animation_demo/ASSET_LICENSE.md"
     COMMENT "Copying runtime shaders and example assets"
 )
 
-foreach(leisure_example_target IN ITEMS primitives resource_test gltf_demo custom_shader directional_shadow)
+foreach(leisure_example_target IN ITEMS primitives resource_test gltf_demo custom_shader directional_shadow animation_demo)
     if(TARGET ${leisure_example_target})
         add_dependencies(${leisure_example_target} leisure_runtime_assets)
     endif()

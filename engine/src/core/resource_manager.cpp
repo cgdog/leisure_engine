@@ -24,6 +24,212 @@
 #include "tiny_gltf.h"
 
 namespace leisure {
+namespace {
+
+size_t ComponentSize(int component_type) {
+    switch (component_type) {
+        case TINYGLTF_COMPONENT_TYPE_BYTE:
+        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
+            return sizeof(uint8_t);
+        case TINYGLTF_COMPONENT_TYPE_SHORT:
+        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
+            return sizeof(uint16_t);
+        case TINYGLTF_COMPONENT_TYPE_INT:
+        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
+        case TINYGLTF_COMPONENT_TYPE_FLOAT:
+            return sizeof(uint32_t);
+        case TINYGLTF_COMPONENT_TYPE_DOUBLE:
+            return sizeof(double);
+        default:
+            return 0;
+    }
+}
+
+const uint8_t* AccessorData(const tinygltf::Model& gltf,
+                            const tinygltf::Accessor& accessor) {
+    if (accessor.bufferView < 0 ||
+        accessor.bufferView >= static_cast<int>(gltf.bufferViews.size())) {
+        return nullptr;
+    }
+    const auto& buffer_view = gltf.bufferViews[accessor.bufferView];
+    if (buffer_view.buffer < 0 ||
+        buffer_view.buffer >= static_cast<int>(gltf.buffers.size())) {
+        return nullptr;
+    }
+    const auto& buffer = gltf.buffers[buffer_view.buffer];
+    const size_t offset = buffer_view.byteOffset + accessor.byteOffset;
+    return offset < buffer.data.size() ? buffer.data.data() + offset : nullptr;
+}
+
+size_t AccessorStride(const tinygltf::Model& gltf,
+                      const tinygltf::Accessor& accessor) {
+    if (accessor.bufferView < 0 ||
+        accessor.bufferView >= static_cast<int>(gltf.bufferViews.size())) {
+        return 0;
+    }
+    const auto& buffer_view = gltf.bufferViews[accessor.bufferView];
+    const int stride = accessor.ByteStride(buffer_view);
+    if (stride > 0) {
+        return static_cast<size_t>(stride);
+    }
+    return ComponentSize(accessor.componentType) *
+           static_cast<size_t>(tinygltf::GetNumComponentsInType(accessor.type));
+}
+
+float ReadFloatComponent(const uint8_t* data, int component_type,
+                         bool normalized) {
+    switch (component_type) {
+        case TINYGLTF_COMPONENT_TYPE_FLOAT:
+            return *reinterpret_cast<const float*>(data);
+        case TINYGLTF_COMPONENT_TYPE_DOUBLE:
+            return static_cast<float>(*reinterpret_cast<const double*>(data));
+        case TINYGLTF_COMPONENT_TYPE_BYTE: {
+            const int8_t value = *reinterpret_cast<const int8_t*>(data);
+            return normalized ? std::max(-1.0f, value / 127.0f)
+                              : static_cast<float>(value);
+        }
+        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE: {
+            const uint8_t value = *data;
+            return normalized ? value / 255.0f : static_cast<float>(value);
+        }
+        case TINYGLTF_COMPONENT_TYPE_SHORT: {
+            const int16_t value = *reinterpret_cast<const int16_t*>(data);
+            return normalized ? std::max(-1.0f, value / 32767.0f)
+                              : static_cast<float>(value);
+        }
+        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT: {
+            const uint16_t value = *reinterpret_cast<const uint16_t*>(data);
+            return normalized ? value / 65535.0f : static_cast<float>(value);
+        }
+        case TINYGLTF_COMPONENT_TYPE_INT:
+            return static_cast<float>(*reinterpret_cast<const int32_t*>(data));
+        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
+            return static_cast<float>(*reinterpret_cast<const uint32_t*>(data));
+        default:
+            return 0.0f;
+    }
+}
+
+uint32_t ReadUnsignedComponent(const uint8_t* data, int component_type) {
+    switch (component_type) {
+        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
+            return *data;
+        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
+            return *reinterpret_cast<const uint16_t*>(data);
+        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
+            return *reinterpret_cast<const uint32_t*>(data);
+        default:
+            return 0;
+    }
+}
+
+bool ReadScalarAccessor(const tinygltf::Model& gltf,
+                        const tinygltf::Accessor& accessor,
+                        std::vector<float>* values) {
+    if (!values || accessor.type != TINYGLTF_TYPE_SCALAR) {
+        return false;
+    }
+    const uint8_t* data = AccessorData(gltf, accessor);
+    const size_t stride = AccessorStride(gltf, accessor);
+    if (!data || stride == 0) {
+        return false;
+    }
+    values->resize(accessor.count);
+    for (size_t i = 0; i < accessor.count; ++i) {
+        (*values)[i] = ReadFloatComponent(
+            data + i * stride, accessor.componentType, accessor.normalized);
+    }
+    return true;
+}
+
+bool ReadVectorAccessor(const tinygltf::Model& gltf,
+                        const tinygltf::Accessor& accessor,
+                        std::vector<glm::vec4>* values) {
+    if (!values) {
+        return false;
+    }
+    const int component_count =
+        tinygltf::GetNumComponentsInType(accessor.type);
+    if (component_count < 2 || component_count > 4) {
+        return false;
+    }
+    const uint8_t* data = AccessorData(gltf, accessor);
+    const size_t stride = AccessorStride(gltf, accessor);
+    const size_t component_size = ComponentSize(accessor.componentType);
+    if (!data || stride == 0 || component_size == 0) {
+        return false;
+    }
+    values->resize(accessor.count, glm::vec4(0.0f));
+    for (size_t i = 0; i < accessor.count; ++i) {
+        for (int component = 0; component < component_count; ++component) {
+            (*values)[i][component] = ReadFloatComponent(
+                data + i * stride + component * component_size,
+                accessor.componentType, accessor.normalized);
+        }
+    }
+    return true;
+}
+
+bool ReadMatrixAccessor(const tinygltf::Model& gltf,
+                        const tinygltf::Accessor& accessor,
+                        std::vector<glm::mat4>* values) {
+    if (!values || accessor.type != TINYGLTF_TYPE_MAT4 ||
+        accessor.componentType != TINYGLTF_COMPONENT_TYPE_FLOAT) {
+        return false;
+    }
+    const uint8_t* data = AccessorData(gltf, accessor);
+    const size_t stride = AccessorStride(gltf, accessor);
+    if (!data || stride == 0) {
+        return false;
+    }
+    values->resize(accessor.count, glm::mat4(1.0f));
+    for (size_t i = 0; i < accessor.count; ++i) {
+        const float* matrix =
+            reinterpret_cast<const float*>(data + i * stride);
+        for (size_t column = 0; column < 4; ++column) {
+            for (size_t row = 0; row < 4; ++row) {
+                (*values)[i][column][row] = matrix[column * 4 + row];
+            }
+        }
+    }
+    return true;
+}
+
+GLTFNodeTransform ReadNodeTransform(const tinygltf::Node& node) {
+    GLTFNodeTransform transform;
+    if (node.matrix.size() == 16) {
+        transform.uses_matrix = true;
+        for (size_t column = 0; column < 4; ++column) {
+            for (size_t row = 0; row < 4; ++row) {
+                transform.matrix[column][row] =
+                    static_cast<float>(node.matrix[column * 4 + row]);
+            }
+        }
+        return transform;
+    }
+    if (node.translation.size() == 3) {
+        transform.translation = glm::vec3(
+            static_cast<float>(node.translation[0]),
+            static_cast<float>(node.translation[1]),
+            static_cast<float>(node.translation[2]));
+    }
+    if (node.rotation.size() == 4) {
+        transform.rotation = glm::quat(
+            static_cast<float>(node.rotation[3]),
+            static_cast<float>(node.rotation[0]),
+            static_cast<float>(node.rotation[1]),
+            static_cast<float>(node.rotation[2]));
+    }
+    if (node.scale.size() == 3) {
+        transform.scale = glm::vec3(
+            static_cast<float>(node.scale[0]),
+            static_cast<float>(node.scale[1]),
+            static_cast<float>(node.scale[2]));
+    }
+    return transform;
+}
+
+}  // namespace
 
 ResourceManager::ResourceManager(IRHIDevice* device)
     : device_(device) {
@@ -111,6 +317,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             (void)req_width;
             (void)req_height;
             (void)user_data;
+            (void)warn;
             int w, h, comp;
             unsigned char* data = stbi_load_from_memory(bytes, size, &w, &h, &comp, 0);
             if (!data) {
@@ -407,10 +614,16 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             const uint8_t* normal_data = nullptr;
             const uint8_t* uv_data = nullptr;
             const uint8_t* tangent_data = nullptr;
+            const uint8_t* joints_data = nullptr;
+            const uint8_t* weights_data = nullptr;
+            const tinygltf::Accessor* joints_accessor = nullptr;
+            const tinygltf::Accessor* weights_accessor = nullptr;
             size_t pos_stride = 3 * sizeof(float);
             size_t normal_stride = 3 * sizeof(float);
             size_t uv_stride = 2 * sizeof(float);
             size_t tangent_stride = 4 * sizeof(float);
+            size_t joints_stride = 4 * sizeof(uint16_t);
+            size_t weights_stride = 4 * sizeof(float);
             uint32_t vertex_count = 0;
 
             // Position (required)
@@ -464,6 +677,28 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                 }
             }
 
+            // Skin joints (optional)
+            {
+                auto it = prim.attributes.find("JOINTS_0");
+                if (it != prim.attributes.end()) {
+                    const auto& acc = gltf.accessors[it->second];
+                    joints_accessor = &acc;
+                    joints_data = AccessorData(gltf, acc);
+                    joints_stride = AccessorStride(gltf, acc);
+                }
+            }
+
+            // Skin weights (optional)
+            {
+                auto it = prim.attributes.find("WEIGHTS_0");
+                if (it != prim.attributes.end()) {
+                    const auto& acc = gltf.accessors[it->second];
+                    weights_accessor = &acc;
+                    weights_data = AccessorData(gltf, acc);
+                    weights_stride = AccessorStride(gltf, acc);
+                }
+            }
+
             // Build vertices
             uint32_t base_vertex = static_cast<uint32_t>(mesh->vertices_.size());
             for (uint32_t v = 0; v < vertex_count; ++v) {
@@ -511,6 +746,38 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                     vertex.tangent[3] = 1.0f;
                 }
 
+                if (joints_data && joints_accessor &&
+                    joints_accessor->type == TINYGLTF_TYPE_VEC4) {
+                    const size_t component_size =
+                        ComponentSize(joints_accessor->componentType);
+                    for (size_t component = 0; component < 4; ++component) {
+                        vertex.joints[component] = ReadUnsignedComponent(
+                            joints_data + v * joints_stride +
+                                component * component_size,
+                            joints_accessor->componentType);
+                    }
+                }
+
+                if (weights_data && weights_accessor &&
+                    weights_accessor->type == TINYGLTF_TYPE_VEC4) {
+                    const size_t component_size =
+                        ComponentSize(weights_accessor->componentType);
+                    float weight_sum = 0.0f;
+                    for (size_t component = 0; component < 4; ++component) {
+                        vertex.weights[component] = ReadFloatComponent(
+                            weights_data + v * weights_stride +
+                                component * component_size,
+                            weights_accessor->componentType,
+                            weights_accessor->normalized);
+                        weight_sum += vertex.weights[component];
+                    }
+                    if (weight_sum > 0.0f) {
+                        for (float& weight : vertex.weights) {
+                            weight /= weight_sum;
+                        }
+                    }
+                }
+
                 mesh->vertices_.push_back(vertex);
             }
 
@@ -555,8 +822,48 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                 submesh.index_count = count;
             }
 
+            if (!normal_data) {
+                std::vector<glm::vec3> normal_accum(vertex_count,
+                                                    glm::vec3(0.0f));
+                const uint32_t index_begin =
+                    static_cast<uint32_t>(mesh->indices_.size()) -
+                    submesh.index_count;
+                for (uint32_t i = index_begin;
+                     i + 2 < mesh->indices_.size(); i += 3) {
+                    const uint32_t i0 = mesh->indices_[i] - base_vertex;
+                    const uint32_t i1 = mesh->indices_[i + 1] - base_vertex;
+                    const uint32_t i2 = mesh->indices_[i + 2] - base_vertex;
+                    const auto& v0 = mesh->vertices_[base_vertex + i0];
+                    const auto& v1 = mesh->vertices_[base_vertex + i1];
+                    const auto& v2 = mesh->vertices_[base_vertex + i2];
+                    const glm::vec3 p0(v0.position[0], v0.position[1],
+                                       v0.position[2]);
+                    const glm::vec3 p1(v1.position[0], v1.position[1],
+                                       v1.position[2]);
+                    const glm::vec3 p2(v2.position[0], v2.position[1],
+                                       v2.position[2]);
+                    const glm::vec3 face_normal =
+                        glm::cross(p1 - p0, p2 - p0);
+                    normal_accum[i0] += face_normal;
+                    normal_accum[i1] += face_normal;
+                    normal_accum[i2] += face_normal;
+                }
+                for (uint32_t v = 0; v < vertex_count; ++v) {
+                    glm::vec3 normal = normal_accum[v];
+                    if (glm::length(normal) < 0.0001f) {
+                        normal = glm::vec3(0.0f, 1.0f, 0.0f);
+                    } else {
+                        normal = glm::normalize(normal);
+                    }
+                    auto& vertex = mesh->vertices_[base_vertex + v];
+                    vertex.normal[0] = normal.x;
+                    vertex.normal[1] = normal.y;
+                    vertex.normal[2] = normal.z;
+                }
+            }
+
             // If no tangent data, compute tangents from position/normal/uv
-            if (!tangent_data && uv_data && normal_data) {
+            if (!tangent_data && uv_data) {
                 // Accumulate tangents per vertex
                 std::vector<glm::vec3> tan_accum(vertex_count, glm::vec3(0.0f));
                 std::vector<glm::vec3> btan_accum(vertex_count, glm::vec3(0.0f));
@@ -641,47 +948,174 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         return nullptr;
     }
 
-    auto get_node_transform = [](const tinygltf::Node& node) {
-        if (node.matrix.size() == 16) {
-            glm::mat4 transform(1.0f);
-            for (size_t column = 0; column < 4; ++column) {
-                for (size_t row = 0; row < 4; ++row) {
-                    transform[column][row] =
-                        static_cast<float>(node.matrix[column * 4 + row]);
-                }
+    // ========== Load scene nodes ==========
+    model->nodes_.resize(gltf.nodes.size());
+    for (size_t node_index = 0; node_index < gltf.nodes.size(); ++node_index) {
+        const auto& source = gltf.nodes[node_index];
+        auto& destination = model->nodes_[node_index];
+        destination.name = source.name.empty()
+            ? "node_" + std::to_string(node_index)
+            : source.name;
+        destination.mesh_index = source.mesh;
+        destination.skin_index = source.skin;
+        destination.transform = ReadNodeTransform(source);
+        destination.children.reserve(source.children.size());
+        for (int child : source.children) {
+            if (child < 0 || child >= static_cast<int>(gltf.nodes.size())) {
+                continue;
             }
-            return transform;
+            destination.children.push_back(static_cast<uint32_t>(child));
+            model->nodes_[child].parent_index =
+                static_cast<int32_t>(node_index);
+        }
+    }
+
+    int scene_index = gltf.defaultScene;
+    if (scene_index < 0 && !gltf.scenes.empty()) {
+        scene_index = 0;
+    }
+    if (scene_index >= 0 && scene_index < static_cast<int>(gltf.scenes.size())) {
+        for (int root_node : gltf.scenes[scene_index].nodes) {
+            if (root_node >= 0 &&
+                root_node < static_cast<int>(gltf.nodes.size())) {
+                model->scene_root_nodes_.push_back(
+                    static_cast<uint32_t>(root_node));
+            }
+        }
+    }
+
+    // ========== Load skins ==========
+    model->skins_.reserve(gltf.skins.size());
+    for (size_t skin_index = 0; skin_index < gltf.skins.size(); ++skin_index) {
+        const auto& source = gltf.skins[skin_index];
+        GLTFSkin skin;
+        skin.name = source.name.empty()
+            ? "skin_" + std::to_string(skin_index)
+            : source.name;
+        skin.skeleton_root = source.skeleton;
+        skin.joints.reserve(source.joints.size());
+        for (int joint : source.joints) {
+            if (joint >= 0 && joint < static_cast<int>(gltf.nodes.size())) {
+                skin.joints.push_back(static_cast<uint32_t>(joint));
+            }
+        }
+        if (source.inverseBindMatrices >= 0 &&
+            source.inverseBindMatrices <
+                static_cast<int>(gltf.accessors.size())) {
+            if (!ReadMatrixAccessor(
+                    gltf, gltf.accessors[source.inverseBindMatrices],
+                    &skin.inverse_bind_matrices)) {
+                SPDLOG_WARN("Unable to read inverse bind matrices for skin {}",
+                            skin.name);
+            }
+        }
+        if (skin.inverse_bind_matrices.size() < skin.joints.size()) {
+            skin.inverse_bind_matrices.resize(skin.joints.size(),
+                                              glm::mat4(1.0f));
+        }
+        model->skins_.push_back(std::move(skin));
+    }
+
+    // ========== Load animations ==========
+    model->animations_.reserve(gltf.animations.size());
+    for (size_t animation_index = 0;
+         animation_index < gltf.animations.size(); ++animation_index) {
+        const auto& source_animation = gltf.animations[animation_index];
+        GLTFAnimationClip clip;
+        clip.name = source_animation.name.empty()
+            ? "animation_" + std::to_string(animation_index)
+            : source_animation.name;
+
+        for (const auto& source_channel : source_animation.channels) {
+            if (source_channel.sampler < 0 ||
+                source_channel.sampler >=
+                    static_cast<int>(source_animation.samplers.size()) ||
+                source_channel.target_node < 0 ||
+                source_channel.target_node >=
+                    static_cast<int>(gltf.nodes.size())) {
+                continue;
+            }
+            if (source_channel.target_path != "translation" &&
+                source_channel.target_path != "rotation" &&
+                source_channel.target_path != "scale") {
+                SPDLOG_DEBUG("Ignoring unsupported glTF animation path '{}'",
+                             source_channel.target_path);
+                continue;
+            }
+
+            const auto& source_sampler =
+                source_animation.samplers[source_channel.sampler];
+            if (source_sampler.input < 0 ||
+                source_sampler.input >= static_cast<int>(gltf.accessors.size()) ||
+                source_sampler.output < 0 ||
+                source_sampler.output >=
+                    static_cast<int>(gltf.accessors.size())) {
+                continue;
+            }
+
+            GLTFAnimationChannel channel;
+            channel.node_index =
+                static_cast<uint32_t>(source_channel.target_node);
+            if (source_channel.target_path == "rotation") {
+                channel.path = GLTFAnimationPath::Rotation;
+            } else if (source_channel.target_path == "scale") {
+                channel.path = GLTFAnimationPath::Scale;
+            } else {
+                channel.path = GLTFAnimationPath::Translation;
+            }
+            if (source_sampler.interpolation == "STEP") {
+                channel.interpolation = AnimationInterpolation::Step;
+            } else if (source_sampler.interpolation == "CUBICSPLINE") {
+                channel.interpolation =
+                    AnimationInterpolation::CubicSpline;
+            }
+
+            std::vector<glm::vec4> output_values;
+            if (!ReadScalarAccessor(gltf,
+                                    gltf.accessors[source_sampler.input],
+                                    &channel.times) ||
+                !ReadVectorAccessor(gltf,
+                                    gltf.accessors[source_sampler.output],
+                                    &output_values) ||
+                channel.times.empty()) {
+                SPDLOG_WARN("Unable to read channel in animation '{}'",
+                            clip.name);
+                continue;
+            }
+
+            if (channel.interpolation ==
+                AnimationInterpolation::CubicSpline) {
+                if (output_values.size() != channel.times.size() * 3) {
+                    SPDLOG_WARN(
+                        "Invalid cubic spline output count in animation '{}'",
+                        clip.name);
+                    continue;
+                }
+                channel.in_tangents.reserve(channel.times.size());
+                channel.values.reserve(channel.times.size());
+                channel.out_tangents.reserve(channel.times.size());
+                for (size_t i = 0; i < channel.times.size(); ++i) {
+                    channel.in_tangents.push_back(output_values[i * 3]);
+                    channel.values.push_back(output_values[i * 3 + 1]);
+                    channel.out_tangents.push_back(output_values[i * 3 + 2]);
+                }
+            } else {
+                if (output_values.size() != channel.times.size()) {
+                    SPDLOG_WARN(
+                        "Animation input/output count mismatch in '{}'",
+                        clip.name);
+                    continue;
+                }
+                channel.values = std::move(output_values);
+            }
+            clip.duration = std::max(clip.duration, channel.times.back());
+            clip.channels.push_back(std::move(channel));
         }
 
-        glm::vec3 translation(0.0f);
-        if (node.translation.size() == 3) {
-            translation = glm::vec3(
-                static_cast<float>(node.translation[0]),
-                static_cast<float>(node.translation[1]),
-                static_cast<float>(node.translation[2]));
+        if (!clip.channels.empty()) {
+            model->animations_.push_back(std::move(clip));
         }
-
-        glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
-        if (node.rotation.size() == 4) {
-            rotation = glm::quat(
-                static_cast<float>(node.rotation[3]),
-                static_cast<float>(node.rotation[0]),
-                static_cast<float>(node.rotation[1]),
-                static_cast<float>(node.rotation[2]));
-        }
-
-        glm::vec3 scale(1.0f);
-        if (node.scale.size() == 3) {
-            scale = glm::vec3(
-                static_cast<float>(node.scale[0]),
-                static_cast<float>(node.scale[1]),
-                static_cast<float>(node.scale[2]));
-        }
-
-        return glm::translate(glm::mat4(1.0f), translation) *
-               glm::mat4_cast(rotation) *
-               glm::scale(glm::mat4(1.0f), scale);
-    };
+    }
 
     std::function<void(int, const glm::mat4&)> collect_mesh_instances;
     collect_mesh_instances = [&](int node_index, const glm::mat4& parent_transform) {
@@ -690,10 +1124,13 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         }
 
         const tinygltf::Node& node = gltf.nodes[node_index];
-        const glm::mat4 world_transform = parent_transform * get_node_transform(node);
+        const glm::mat4 world_transform =
+            parent_transform * model->nodes_[node_index].transform.ToMatrix();
         if (node.mesh >= 0 && node.mesh < static_cast<int>(model->meshes_.size())) {
             GLTFMeshInstance instance;
             instance.mesh_index = static_cast<uint32_t>(node.mesh);
+            instance.node_index = static_cast<uint32_t>(node_index);
+            instance.skin_index = node.skin;
             instance.transform = world_transform;
             instance.name = node.name.empty() ?
                 "node_" + std::to_string(node_index) : node.name;
@@ -705,14 +1142,8 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         }
     };
 
-    int scene_index = gltf.defaultScene;
-    if (scene_index < 0 && !gltf.scenes.empty()) {
-        scene_index = 0;
-    }
-    if (scene_index >= 0 && scene_index < static_cast<int>(gltf.scenes.size())) {
-        for (int root_node : gltf.scenes[scene_index].nodes) {
-            collect_mesh_instances(root_node, glm::mat4(1.0f));
-        }
+    for (uint32_t root_node : model->scene_root_nodes_) {
+        collect_mesh_instances(static_cast<int>(root_node), glm::mat4(1.0f));
     }
 
     if (model->mesh_instances_.empty()) {
@@ -726,9 +1157,12 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
 
     model->loaded_ = true;
     gltf_models_[path] = model;
-    SPDLOG_INFO("glTF model loaded: {} ({} meshes, {} instances, {} materials, {} textures)",
+    SPDLOG_INFO(
+        "glTF model loaded: {} ({} meshes, {} instances, {} materials, "
+        "{} textures, {} skins, {} animations)",
                path, model->meshes_.size(), model->mesh_instances_.size(),
-               model->materials_.size(), model->textures_.size());
+               model->materials_.size(), model->textures_.size(),
+               model->skins_.size(), model->animations_.size());
 
     return model;
 }

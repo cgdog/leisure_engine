@@ -6,6 +6,9 @@
 #include "rhi/backend/vulkan/vulkan_rhi_command_buffer.h"
 
 #include <algorithm>
+#include <cstdarg>
+#include <memory>
+#include <string>
 
 #include <GLFW/glfw3.h>
 #include <backends/imgui_impl_glfw.h>
@@ -107,6 +110,117 @@ void ImGuiLayer::OnSwapchainRecreated(IRHISwapchain* swapchain) {
         ImGui_ImplVulkan_SetMinImageCount(
             std::max(2u, swapchain->GetImageCount()));
     }
+}
+
+void ImGuiLayer::SetNextWindowSize(float width, float height,
+                                   GameUICondition condition) {
+    const ImGuiCond imgui_condition =
+        condition == GameUICondition::Always ? ImGuiCond_Always
+                                             : ImGuiCond_FirstUseEver;
+    ImGui::SetNextWindowSize(ImVec2(width, height), imgui_condition);
+}
+
+bool ImGuiLayer::BeginWindow(std::string_view title) {
+    const std::string title_string(title);
+    return ImGui::Begin(title_string.c_str());
+}
+
+void ImGuiLayer::EndWindow() {
+    ImGui::End();
+}
+
+void ImGuiLayer::Text(std::string_view text) {
+    if (text.empty()) {
+        ImGui::TextUnformatted("");
+        return;
+    }
+    ImGui::TextUnformatted(text.data(), text.data() + text.size());
+}
+
+void ImGuiLayer::TextFormat(const char* format, ...) {
+    va_list arguments;
+    va_start(arguments, format);
+    ImGui::TextV(format, arguments);
+    va_end(arguments);
+}
+
+void ImGuiLayer::Separator() {
+    ImGui::Separator();
+}
+
+bool ImGuiLayer::Checkbox(std::string_view label, bool* value) {
+    const std::string label_string(label);
+    return ImGui::Checkbox(label_string.c_str(), value);
+}
+
+bool ImGuiLayer::SliderInt(std::string_view label, int* value,
+                           int minimum, int maximum) {
+    const std::string label_string(label);
+    return ImGui::SliderInt(label_string.c_str(), value, minimum, maximum);
+}
+
+bool ImGuiLayer::SliderFloat(std::string_view label, float* value,
+                             float minimum, float maximum,
+                             std::string_view format) {
+    const std::string label_string(label);
+    const std::string format_string(format);
+    return ImGui::SliderFloat(label_string.c_str(), value, minimum, maximum,
+                              format_string.c_str());
+}
+
+bool ImGuiLayer::SliderAngle(std::string_view label, float* radians,
+                             float minimum_degrees, float maximum_degrees) {
+    const std::string label_string(label);
+    return ImGui::SliderAngle(label_string.c_str(), radians, minimum_degrees,
+                              maximum_degrees);
+}
+
+bool ImGuiLayer::Combo(std::string_view label, int* selected_index,
+                       std::span<const std::string_view> items) {
+    if (!selected_index || items.empty()) {
+        return false;
+    }
+
+    const bool has_valid_selection =
+        *selected_index >= 0 &&
+        static_cast<size_t>(*selected_index) < items.size();
+    const std::string preview = has_valid_selection
+                                    ? std::string(items[*selected_index])
+                                    : std::string();
+    const std::string label_string(label);
+    bool changed = false;
+    if (ImGui::BeginCombo(label_string.c_str(), preview.c_str())) {
+        for (size_t i = 0; i < items.size(); ++i) {
+            const bool selected = static_cast<int>(i) == *selected_index;
+            const std::string item(items[i]);
+            if (ImGui::Selectable(item.c_str(), selected)) {
+                *selected_index = static_cast<int>(i);
+                changed = true;
+            }
+            if (selected) {
+                ImGui::SetItemDefaultFocus();
+            }
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+bool ImGuiLayer::Button(std::string_view label) {
+    const std::string label_string(label);
+    return ImGui::Button(label_string.c_str());
+}
+
+bool ImGuiLayer::WantsKeyboardCapture() const {
+    return initialized_ && ImGui::GetIO().WantCaptureKeyboard;
+}
+
+bool ImGuiLayer::WantsMouseCapture() const {
+    return initialized_ && ImGui::GetIO().WantCaptureMouse;
+}
+
+std::unique_ptr<GameUIBackend> CreateGameUIBackend() {
+    return std::make_unique<ImGuiLayer>();
 }
 
 }  // namespace leisure

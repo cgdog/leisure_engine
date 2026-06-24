@@ -4,7 +4,7 @@ This file gives AI agents the project context needed to work on `leisure_engine`
 
 ## Project Overview
 
-`leisure_engine` is an in-development C++ game engine. The current focus is rendering, compute workloads, a small scene layer, resource loading, engine-integrated tooling, and example programs used to validate engine features.
+`leisure_engine` is an in-development C++ game engine. The current focus is rendering, compute workloads, animation, a small scene layer, resource loading, engine-integrated tooling, and example programs used to validate engine features.
 
 - Language: C++20.
 - Build system: CMake.
@@ -19,13 +19,17 @@ Do not use C++20 modules.
 
 - `engine/`: core engine library.
 - `engine/include/leisure/`: public engine headers and user-facing API.
+- `engine/include/leisure/animation/`: public property, skeletal-animation, and GPU-skinning helpers.
+- `engine/include/leisure/ui/`: public backend-independent `GameUI` API.
 - `engine/src/`: engine implementation.
+- `engine/src/animation/`: animation evaluation and GPU skinning-palette implementation.
 - `engine/src/rhi/backend/vulkan/`: Vulkan RHI implementation details.
-- `engine/src/ui/`: internal engine UI integration, currently Dear ImGui.
+- `engine/src/ui/`: internal `GameUI` backend, currently Dear ImGui with GLFW and Vulkan.
 - `examples/`: development examples used to validate features.
 - `examples/primitives/`: renders procedural primitives such as quad, sphere, cylinder, cube, icosphere, and cone.
 - `examples/gltf_demo/`: loads a glTF model and renders a PBR material setup with GPU-baked IBL textures.
-- `examples/directional_shadow/`: validates compute dispatch, engine-integrated ImGui, and directional-light cascaded shadow maps.
+- `examples/directional_shadow/`: validates compute dispatch, `GameUI`, and directional-light cascaded shadow maps.
+- `examples/animation_demo/`: validates CPU property animation, glTF skeletal animation, GPU skinning, and animation controls through `GameUI`.
 - `engine/shaders/`: Slang shader sources and generated `.spv` files.
 - `third_party/`: vendored dependencies.
 - `editor/`: present but not currently enabled from the root CMake file.
@@ -67,6 +71,10 @@ Main public layers:
 - `leisure::Scene` / `leisure::SceneNode`: simple scene hierarchy and draw-call submission layer.
 - `leisure::IRenderer`: renderer-facing resource handles, graphics/compute pipeline creation, draw submission, compute dispatch, and depth-pass recording API.
 - `leisure::CascadedShadowMap`: computes stable directional-light cascades and records depth-only shadow passes.
+- `leisure::PropertyAnimator`: callback-backed CPU keyframe animation for arbitrary engine or application properties.
+- `leisure::SkeletalAnimator`: evaluates glTF node animation and produces world transforms and skin matrices.
+- `leisure::GPUSkinningPalette`: owns per-frame joint-matrix storage buffers and binds them to materials.
+- `leisure::GameUI`: backend-independent immediate-mode widgets and input-capture queries exposed to applications.
 - `leisure::ResourceManager`: loads textures, meshes, glTF models, procedural meshes, and environment maps. Environment maps are baked into IBL textures through the active RHI backend.
 - `leisure::IRHI*`: backend-independent rendering hardware interface.
 
@@ -78,16 +86,25 @@ Current implementation flow:
 4. The renderer flushes submitted draw calls through RHI command buffers.
 5. Backend-specific objects are created through factory functions in `engine/src/rhi/rhi_factory.cpp`.
 6. HDR environment maps are uploaded by `ResourceManager` and baked by the Vulkan backend into irradiance, prefiltered specular, and BRDF LUT textures for PBR IBL.
-7. Optional ImGui rendering is owned by `Engine`; examples enable it through `EngineConfig::enable_imgui` and register `Engine::SetUICallback`.
+7. Optional `GameUI` rendering is owned by `Engine`; examples enable it through `EngineConfig::enable_game_ui` and register `Engine::SetUICallback`.
 8. `Engine::SetPreRenderCallback` records compute and offscreen passes before the main scene pass. `examples/directional_shadow` uses it for compute dispatch followed by CSM depth rendering.
 
 Frame callback order is:
 
-1. Start the ImGui frame, invoke `Engine::SetUICallback`, and finalize UI draw data when ImGui is enabled.
+1. Start the active `GameUI` backend frame, invoke `Engine::SetUICallback(GameUI&)`, and finalize UI draw data when `GameUI` is enabled.
 2. Invoke `Engine::SetRenderCallback` to update frame state and submit scene draws.
 3. Update the scene and build immutable `RenderFrameData`.
 4. Invoke `Engine::SetPreRenderCallback` with the active command buffer and frame data.
-5. Record the main graphics pass followed by the ImGui overlay.
+5. Record the main graphics pass followed by the `GameUI` overlay.
+
+## GameUI Boundary Rules
+
+- Application and example code must use `leisure::GameUI`; do not include `<imgui.h>` or call `ImGui::*`.
+- Keep public UI types in `engine/include/leisure/ui/` free of Dear ImGui, GLFW, Vulkan, Metal, and D3D12 types.
+- Keep backend lifecycle and rendering interfaces internal under `engine/src/ui/`.
+- Extend the common `GameUI` interface when an example needs a reusable widget capability. Do not leak `ImVec*`, `ImGuiCond`, flags, draw data, or native backend handles.
+- `leisure_imgui` is a private implementation dependency of `leisure_engine`.
+- Use `GameUI::WantsKeyboardCapture` and `GameUI::WantsMouseCapture` before application input handling when UI capture matters.
 
 ## RHI Boundary Rules
 
@@ -120,6 +137,7 @@ Current public RHI APIs still contain some `void*` native handles and some integ
 - Use `spdlog` for logging.
 - Use `glm` for math. `GLM_FORCE_DEPTH_ZERO_TO_ONE=1` is defined by the engine target and propagated to examples.
 - Destroy renderer-owned handles and call helper cleanup methods before `Engine` is destroyed. `CascadedShadowMap::Cleanup` requires its renderer to still be alive.
+- Call `GPUSkinningPalette::Cleanup` before its renderer is destroyed.
 - Keep changes scoped. Do not refactor unrelated systems while implementing a feature or fix.
 - Do not reformat unrelated existing code just to make it match Google C++ Style.
 - Do not edit vendored code in `third_party/` unless the task explicitly requires it.
@@ -137,6 +155,7 @@ Current public RHI APIs still contain some `void*` native handles and some integ
 - Compute dispatch currently supports reflected descriptor resources and push constants through `MaterialParameters`. Record dependent GPU work after the dispatch so the RHI compute memory barrier can make shader writes visible.
 - Built-in texture descriptor names currently recognized by renderer frame/environment state are: `gIrradianceMap`, `gPrefilteredMap`, `gBRDFLUT`, and `gSkyboxMap` / `gSkybox` / `gEnvironmentMap`. User materials can bind any reflected texture name explicitly.
 - Current built-in shader conventions use descriptor set `0`; PBR binds material textures at bindings `0` through `4`, IBL textures at `5` through `7`, and the skybox cubemap at binding `0` for the skybox pipeline. Prefer explicit `[[vk::binding(binding, set)]]` annotations in Slang.
+- Skinned vertices carry `JOINTS` and `WEIGHTS` at locations `5` and `6`. Built-in PBR and Blinn-Phong vertex shaders read joint matrices from the reflected `gJointMatrices` storage buffer.
 - PBR fragment output should remain linear when rendering to an sRGB attachment; do not add manual gamma correction unless the render target format changes.
 - IBL generation shaders should keep cube-face direction reconstruction in fragment shader paths so they work with the fullscreen-triangle bake pipeline.
 - Remember that shader output is Vulkan/SPIR-V today, but the source language choice should support future backend expansion.
@@ -148,7 +167,8 @@ Examples are development validation programs, not polished engine API samples ye
 - `examples/primitives` validates procedural mesh generation and Blinn-Phong rendering.
 - `examples/gltf_demo` validates glTF loading, PBR material data, texture binding, orbit camera input, and GPU-baked diffuse irradiance plus specular IBL using `DamagedHelmet.glb`.
 - `examples/resource_test` validates resource-related behavior.
-- `examples/directional_shadow` validates 1-4 directional shadow cascades, stable split fitting, depth texture arrays, 3x3 PCF, compute dispatch, and ImGui controls.
+- `examples/directional_shadow` validates 1-4 directional shadow cascades, stable split fitting, depth texture arrays, 3x3 PCF, compute dispatch, and `GameUI` controls.
+- `examples/animation_demo` validates callback-driven CPU animation, glTF animation channels and skins, per-frame GPU joint palettes, PBR/Blinn-Phong skinning, and `GameUI` controls using `Fox.glb`.
 
 Some examples currently use local absolute paths and direct GLFW input. That is acceptable as current development scaffolding, but do not let those assumptions leak into engine public APIs.
 
@@ -159,7 +179,9 @@ Some examples currently use local absolute paths and direct GLFW input. That is 
 - Primitive rendering is implemented for quad, sphere, cylinder, cube, icosphere, cone, and related meshes.
 - glTF loading and PBR material rendering exist, including GPU-baked diffuse irradiance and specular IBL in the Vulkan backend.
 - Compute pipelines, reflected storage-buffer binding, dispatch, and compute memory barriers are implemented by the renderer and Vulkan RHI.
-- Dear ImGui 1.92.6 is linked through `leisure_imgui` and can be enabled per `Engine` instance.
+- `GameUI` is the only user-facing UI API. Dear ImGui 1.92.6 is the current private backend and can be enabled per `Engine` instance.
+- glTF loading includes node hierarchies, mesh instances, joint/weight attributes, skins, inverse bind matrices, and translation/rotation/scale animation channels.
+- CPU `PropertyAnimator`, glTF `SkeletalAnimator`, and per-frame `GPUSkinningPalette` support the current animation workflow.
 - Directional-light CSM supports 1-4 cascades, stable texel-snapped projections, depth texture arrays, configurable bias, 3x3 PCF, and cascade visualization.
 - IBL in `examples/gltf_demo` is expected to render correctly for `DamagedHelmet.glb`; regressions should be checked against C++ texture binding, Slang shader layouts, color-space handling, and generated `.spv` files.
 - CSM regressions should be checked against camera-depth split selection, depth-array layer transitions, front-face culling in the shadow pass, and per-frame shadow uniform buffers.
@@ -193,9 +215,10 @@ Useful rendering regressions:
 ```sh
 ./build/bin/directional_shadow
 ./build/bin/gltf_demo
+./build/bin/animation_demo
 ```
 
-`directional_shadow` exercises compute dispatch, ImGui, depth-only rendering, texture arrays, and CSM. `gltf_demo` exercises glTF/PBR, IBL baking, and skybox rendering.
+`directional_shadow` exercises compute dispatch, `GameUI`, depth-only rendering, texture arrays, and CSM. `gltf_demo` exercises glTF/PBR, IBL baking, and skybox rendering. `animation_demo` exercises property animation, glTF skeletal evaluation, GPU skinning, and `GameUI`.
 
 ## Agent Working Rules
 

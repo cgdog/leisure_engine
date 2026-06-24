@@ -9,9 +9,11 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It cu
 - Slang shader compilation and reflection without source-parser fallbacks.
 - Reflected textures, samplers, uniform buffers, storage buffers, and push constants.
 - glTF loading and metallic-roughness PBR rendering.
+- CPU property animation for callback-bound float, vector, quaternion, transform, and material values.
+- glTF node, skin, and animation loading with CPU skeletal evaluation and GPU vertex skinning.
 - GPU-baked irradiance, prefiltered environment maps, BRDF LUTs, and optional skybox rendering.
 - Directional lights with 1-4 cascade shadow maps, stable texel snapping, configurable bias, and 3x3 PCF.
-- Engine-integrated Dear ImGui 1.92.6 using the GLFW and Vulkan backends.
+- A backend-independent `GameUI` layer, currently implemented internally with Dear ImGui 1.92.6.
 - Procedural meshes and a small scene/node layer.
 
 Vulkan is the only functional RHI backend. Metal and D3D12 are planned but are currently placeholders.
@@ -68,6 +70,7 @@ Run examples from the repository root:
 ./build/bin/custom_shader
 ./build/bin/resource_test
 ./build/bin/directional_shadow
+./build/bin/animation_demo
 ```
 
 The main rendering examples are:
@@ -75,30 +78,48 @@ The main rendering examples are:
 - `primitives`: procedural meshes with Blinn-Phong rendering.
 - `gltf_demo`: `DamagedHelmet.glb`, PBR, GPU-baked IBL, and an optional skybox.
 - `custom_shader`: user-defined Slang material parameters and reflection.
-- `directional_shadow`: directional lighting, compute dispatch, cascaded shadows, and live ImGui controls.
+- `directional_shadow`: directional lighting, compute dispatch, cascaded shadows, and live `GameUI` controls.
+- `animation_demo`: callback-based property animation plus glTF skeletal animation and GPU skinning using `Fox.glb`.
 
-Use the arrow keys in `directional_shadow` to orbit the camera. Its ImGui panel controls shadow enablement, cascade count and visualization, split distribution, distance, bias, light direction, and intensity.
+Use the arrow keys in `directional_shadow` to orbit the camera. Its `GameUI` panel controls shadow enablement, cascade count and visualization, split distribution, distance, bias, light direction, and intensity.
 
-## Engine ImGui
+## GameUI
 
-ImGui is linked publicly by the `leisure_engine` CMake target. Enable it in `EngineConfig`, include `<imgui.h>`, and build widgets in the UI callback:
+Applications use the backend-independent `leisure::GameUI` interface. Enable it in `EngineConfig` and build widgets in the UI callback:
 
 ```cpp
-#include <imgui.h>
+#include <leisure/core/engine.h>
+#include <leisure/ui/game_ui.h>
 
 leisure::EngineConfig config;
-config.enable_imgui = true;
+config.enable_game_ui = true;
 
 leisure::Engine engine;
 engine.Initialize(config);
-engine.SetUICallback([] {
-    ImGui::Begin("Tools");
-    ImGui::TextUnformatted("Leisure Engine");
-    ImGui::End();
+engine.SetUICallback([](leisure::GameUI& ui) {
+    ui.SetNextWindowSize(320.0f, 0.0f);
+    if (ui.BeginWindow("Tools")) {
+        ui.Text("Leisure Engine");
+    }
+    ui.EndWindow();
 });
 ```
 
-The engine owns ImGui initialization, per-frame setup, Vulkan command recording, and shutdown. Application code should only build widgets in `SetUICallback`.
+`GameUI` currently provides windows, text, separators, checkboxes, buttons, integer/float/angle sliders, combo boxes, and keyboard/mouse capture queries. The engine owns UI initialization, per-frame setup, command recording, swapchain handling, and shutdown.
+
+Dear ImGui, GLFW integration, and Vulkan rendering are private implementation details under `engine/src/ui/`. Examples and engine users should not include `<imgui.h>` or use `ImGui::*`. Replacing the UI library should only require another internal `GameUIBackend` implementation.
+
+## Animation
+
+The animation layer is declared in `<leisure/animation/animation.h>`:
+
+- `PropertyAnimator` owns callback-backed keyframe tracks for application and engine properties.
+- `SkeletalAnimator` evaluates glTF translation, rotation, and scale channels, including step, linear, and cubic-spline interpolation.
+- `GPUSkinningPalette` owns one joint-matrix storage buffer per frame in flight and binds it to `gJointMatrices`.
+
+`ResourceManager::LoadGLTF` imports node hierarchies, mesh instances, joints, weights, inverse bind matrices, skins, and animation clips. The built-in PBR and Blinn-Phong vertex shaders apply up to four joint influences when a skinning palette is bound.
+
+`animation_demo` shows a procedural cube driven by CPU property tracks beside an animated glTF fox driven by `SkeletalAnimator` and `GPUSkinningPalette`. Its `GameUI` panel controls playback, speed, clip selection, seeking, material mode, and camera azimuth.
 
 ## Compute Pipelines
 
@@ -147,9 +168,11 @@ Call `shadows.Cleanup()` before the engine and renderer are destroyed.
 
 ```text
 engine/include/leisure/        Public engine and RHI APIs
+engine/include/leisure/animation/ Public animation API
+engine/include/leisure/ui/     Public backend-independent GameUI API
 engine/src/                    Engine implementation
 engine/src/rhi/backend/vulkan/ Vulkan backend
-engine/src/ui/                 Dear ImGui integration
+engine/src/ui/                 GameUI backend, currently Dear ImGui
 engine/shaders/                Slang sources and generated SPIR-V
 examples/                      Validation programs
 third_party/                   Vendored dependencies
@@ -161,6 +184,8 @@ Additional architecture and contributor guidance is documented in `AGENTS.md`.
 
 - Vulkan is the only implemented backend.
 - The renderer and resource APIs are still evolving.
-- ImGui's active renderer backend is Vulkan-specific internally.
+- The current internal `GameUI` backend uses Dear ImGui with GLFW and Vulkan.
+- `GameUI` intentionally exposes a small common widget set rather than every Dear ImGui feature.
+- Skeletal animation is evaluated on the CPU; skinning itself runs in the vertex shader.
 - Compute dispatch is currently exposed through the renderer's material/reflection binding model.
 - There are no project-wide CTest tests yet; rendering regressions are validated through the examples.
