@@ -1,4 +1,5 @@
 #include "leisure/core/engine.h"
+#include "leisure/events/application_events.h"
 #include "leisure/rhi/rhi_command_buffer.h"
 #include "ui/game_ui_backend.h"
 #include <spdlog/spdlog.h>
@@ -19,6 +20,8 @@ namespace leisure {
         SPDLOG_INFO("Engine Initialize()");
 
         config_ = config;
+        event_bus_ = std::make_unique<EventBus>();
+        input_system_ = std::make_unique<InputSystem>();
 
         WindowConfig window_config;
         window_config.title = config.window_title;
@@ -35,6 +38,12 @@ namespace leisure {
         }
 
         window_->SetResizeCallback([this](int width, int height) {
+            if (event_bus_) {
+                event_bus_->Publish(WindowResizeEvent{
+                    .width = width,
+                    .height = height,
+                });
+            }
             SPDLOG_INFO("Window resized: {}x{}", width, height);
             if (width > 0 && height > 0 && swapchain_) {
                 // Wait for GPU before recreating swapchain
@@ -58,9 +67,30 @@ namespace leisure {
             }
         });
 
-        window_->SetCloseCallback([]() {
+        window_->SetCloseCallback([this]() {
+            if (event_bus_) {
+                event_bus_->Publish(WindowCloseEvent{});
+            }
             SPDLOG_INFO("Window close requested");
         });
+        window_->SetKeyCallback([this](const KeyEvent& event) {
+            if (input_system_) input_system_->ProcessEvent(event);
+            if (event_bus_) event_bus_->Publish(event);
+        });
+        window_->SetMouseButtonCallback(
+            [this](const MouseButtonEvent& event) {
+                if (input_system_) input_system_->ProcessEvent(event);
+                if (event_bus_) event_bus_->Publish(event);
+            });
+        window_->SetMouseMoveCallback([this](const MouseMoveEvent& event) {
+            if (input_system_) input_system_->ProcessEvent(event);
+            if (event_bus_) event_bus_->Publish(event);
+        });
+        window_->SetMouseScrollCallback(
+            [this](const MouseScrollEvent& event) {
+                if (input_system_) input_system_->ProcessEvent(event);
+                if (event_bus_) event_bus_->Publish(event);
+            });
 
         RHIDeviceConfig rhi_config;
         rhi_config.application_name = "Leisure Engine";
@@ -171,7 +201,17 @@ namespace leisure {
 
         auto last_time = std::chrono::high_resolution_clock::now();
 
-        while (window_->Update()) {
+        while (true) {
+            if (input_system_) {
+                input_system_->BeginFrame();
+            }
+            if (!window_->Update()) {
+                break;
+            }
+            if (input_system_) {
+                input_system_->Update();
+            }
+
             // Calculate delta time
             auto current_time = std::chrono::high_resolution_clock::now();
             float delta_time = std::chrono::duration<float>(current_time - last_time).count();
@@ -319,6 +359,9 @@ namespace leisure {
         
         // 7. Destroy window
         window_.reset();
+
+        input_system_.reset();
+        event_bus_.reset();
         
         SPDLOG_INFO("Engine shutdown complete");
     }

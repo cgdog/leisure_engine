@@ -9,6 +9,7 @@ target_sources(${engine_name}
     src/core/resource_manager.cpp
     src/core/camera.cpp
     src/core/transform.cpp
+    src/input/input_system.cpp
     src/animation/animation.cpp
     src/rhi/rhi_factory.cpp
     src/rhi/backend/vulkan/vulkan_rhi_device.cpp

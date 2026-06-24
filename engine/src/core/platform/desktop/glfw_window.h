@@ -49,6 +49,7 @@ namespace leisure {
          * @return true if close requested, false otherwise.
          */
         bool ShouldClose() const override;
+        void RequestClose() override;
 
         /**
          * @brief Gets the window width.
@@ -77,6 +78,14 @@ namespace leisure {
          * @param callback Function called when window is closed.
          */
         void SetCloseCallback(std::function<void()> callback) override;
+        void SetKeyCallback(
+            std::function<void(const KeyEvent&)> callback) override;
+        void SetMouseButtonCallback(
+            std::function<void(const MouseButtonEvent&)> callback) override;
+        void SetMouseMoveCallback(
+            std::function<void(const MouseMoveEvent&)> callback) override;
+        void SetMouseScrollCallback(
+            std::function<void(const MouseScrollEvent&)> callback) override;
 
         /**
          * @brief Gets the native GLFW window handle.

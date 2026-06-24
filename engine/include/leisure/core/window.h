@@ -1,5 +1,7 @@
 #pragma once
 
+#include "leisure/input/input_events.h"
+
 #include <string>
 #include <functional>
 #include <memory>
@@ -59,6 +61,7 @@ namespace leisure {
          * @return true if close requested, false otherwise.
          */
         virtual bool ShouldClose() const = 0;
+        virtual void RequestClose() = 0;
 
         /**
          * @brief Gets the window width.
@@ -87,6 +90,15 @@ namespace leisure {
          * @param callback Function called when window is closed.
          */
         virtual void SetCloseCallback(std::function<void()> callback) = 0;
+
+        virtual void SetKeyCallback(
+            std::function<void(const KeyEvent&)> callback) = 0;
+        virtual void SetMouseButtonCallback(
+            std::function<void(const MouseButtonEvent&)> callback) = 0;
+        virtual void SetMouseMoveCallback(
+            std::function<void(const MouseMoveEvent&)> callback) = 0;
+        virtual void SetMouseScrollCallback(
+            std::function<void(const MouseScrollEvent&)> callback) = 0;
 
         /**
          * @brief Gets the native window handle (platform-specific).

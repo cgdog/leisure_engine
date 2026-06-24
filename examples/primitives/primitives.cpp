@@ -4,13 +4,13 @@
 #include <leisure/core/engine.h>
 #include <leisure/core/window.h>
 #include <leisure/core/resource_manager.h>
+#include <leisure/input/input_system.h>
 #include <leisure/scene/scene.h>
 #include <leisure/scene/node.h>
 #include <leisure/render/renderer.h>
 #include <spdlog/spdlog.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
-#include <GLFW/glfw3.h>
 
 using namespace leisure;
 
@@ -21,7 +21,8 @@ using namespace leisure;
  * with a checkerboard texture and directional lighting.
  * Each primitive auto-rotates around its Y axis.
  * Press SPACE to toggle rotation. Drag with the left mouse button to orbit,
- * use WASD/QE to pan, and +/- to zoom.
+ * use WASD/QE to pan, and use the mouse wheel, two-finger trackpad scroll,
+ * or +/- to zoom.
  */
 
 int main(int argc, char* argv[]) {
@@ -43,6 +44,7 @@ int main(int argc, char* argv[]) {
     auto* renderer = engine.GetRenderer();
     auto* device = engine.GetDevice();
     auto* window = engine.GetWindow();
+    auto* input = engine.GetInputSystem();
 
     // Create resource manager
     ResourceManager resource_mgr(device);
@@ -138,8 +140,6 @@ int main(int argc, char* argv[]) {
     // ========== Animation state ==========
     float rotation_angle = 0.0f;
     bool rotating = true;
-    GLFWwindow* glfw_window = static_cast<GLFWwindow*>(window->GetNativeWindow());
-
     Camera::Config camera_config;
     camera_config.position = glm::vec3(0.0f, 0.5f, 4.0f);
     camera_config.near_plane = 0.05f;
@@ -155,50 +155,33 @@ int main(int argc, char* argv[]) {
     camera_controller.SetTarget(glm::vec3(0.0f));
 
     engine.SetRenderCallback([&](float delta_time) {
-        // Handle spacebar toggle via GLFW
-        static bool space_was_pressed = false;
-        bool space_pressed = glfwGetKey(glfw_window, GLFW_KEY_SPACE) == GLFW_PRESS;
-        if (space_pressed && !space_was_pressed) {
+        const IKeyboardDevice* keyboard = input->GetKeyboard();
+        const IMouseDevice* mouse = input->GetMouse();
+
+        if (keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
             rotating = !rotating;
             SPDLOG_INFO("Rotation: {}", rotating ? "ON" : "OFF");
         }
-        space_was_pressed = space_pressed;
 
         camera_controller.ProcessKeyboard(
-            glfwGetKey(glfw_window, GLFW_KEY_W) == GLFW_PRESS,
-            glfwGetKey(glfw_window, GLFW_KEY_S) == GLFW_PRESS,
-            glfwGetKey(glfw_window, GLFW_KEY_A) == GLFW_PRESS,
-            glfwGetKey(glfw_window, GLFW_KEY_D) == GLFW_PRESS,
-            glfwGetKey(glfw_window, GLFW_KEY_Q) == GLFW_PRESS,
-            glfwGetKey(glfw_window, GLFW_KEY_E) == GLFW_PRESS);
+            keyboard->IsKeyDown(KeyCode::W),
+            keyboard->IsKeyDown(KeyCode::S),
+            keyboard->IsKeyDown(KeyCode::A),
+            keyboard->IsKeyDown(KeyCode::D),
+            keyboard->IsKeyDown(KeyCode::Q),
+            keyboard->IsKeyDown(KeyCode::E));
 
-        static bool dragging = false;
-        static double last_mouse_x = 0.0;
-        static double last_mouse_y = 0.0;
-        double mouse_x = 0.0;
-        double mouse_y = 0.0;
-        glfwGetCursorPos(glfw_window, &mouse_x, &mouse_y);
-        const bool left_pressed =
-            glfwGetMouseButton(glfw_window, GLFW_MOUSE_BUTTON_LEFT) ==
-            GLFW_PRESS;
-        if (left_pressed) {
-            if (dragging) {
-                camera_controller.ProcessMouseMovement(
-                    static_cast<float>(mouse_x - last_mouse_x),
-                    static_cast<float>(last_mouse_y - mouse_y));
-            }
-            dragging = true;
-        } else {
-            dragging = false;
+        if (mouse->IsButtonDown(MouseButton::Left)) {
+            const glm::vec2 mouse_delta = mouse->GetDelta();
+            camera_controller.ProcessMouseMovement(
+                mouse_delta.x, -mouse_delta.y);
         }
-        last_mouse_x = mouse_x;
-        last_mouse_y = mouse_y;
 
-        float zoom_input = 0.0f;
-        if (glfwGetKey(glfw_window, GLFW_KEY_EQUAL) == GLFW_PRESS) {
+        float zoom_input = mouse->GetScrollDelta().y;
+        if (keyboard->IsKeyDown(KeyCode::Equal)) {
             zoom_input += delta_time * 4.0f;
         }
-        if (glfwGetKey(glfw_window, GLFW_KEY_MINUS) == GLFW_PRESS) {
+        if (keyboard->IsKeyDown(KeyCode::Minus)) {
             zoom_input -= delta_time * 4.0f;
         }
         camera_controller.ProcessScroll(zoom_input);
@@ -214,8 +197,8 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        int win_width, win_height;
-        glfwGetFramebufferSize(glfw_window, &win_width, &win_height);
+        const int win_width = window->GetWidth();
+        const int win_height = window->GetHeight();
         if (win_height > 0) {
             camera.SetAspectRatio(
                 static_cast<float>(win_width) /
