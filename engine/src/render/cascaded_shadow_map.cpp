@@ -2,6 +2,7 @@
 
 #include "leisure/render/frame_data.h"
 #include "leisure/render/material.h"
+#include "leisure/render/render_graph.h"
 #include "leisure/render/renderer.h"
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_texture.h"
@@ -272,6 +273,48 @@ bool CascadedShadowMap::Render(
         }
     }
     depth_layers_initialized_ = true;
+    return true;
+}
+
+bool CascadedShadowMap::AddRenderGraphPasses(
+    RenderGraph& graph, const RenderFrameData& frame_data) {
+    if (!renderer_ || !depth_texture_ ||
+        depth_pipeline_ == INVALID_PIPELINE) {
+        return false;
+    }
+    if (!config_.enabled && depth_layers_initialized_) {
+        return true;
+    }
+
+    const uint32_t cascade_count =
+        std::clamp(config_.cascade_count, 1u, kMaxShadowCascades);
+    const uint32_t render_count =
+        depth_layers_initialized_ ? cascade_count : kMaxShadowCascades;
+    for (uint32_t cascade = 0; cascade < render_count; ++cascade) {
+        graph.AddPass(
+            "Directional Shadow Cascade " + std::to_string(cascade),
+            [this](RenderGraphPassBuilder& builder) {
+                builder.WriteDepth(texture_handle_);
+            },
+            [this, cascade, render_count, &frame_data](
+                const RenderGraphContext& context) {
+                MaterialParameters parameters;
+                parameters.SetMatrix4(
+                    "lightViewProjMatrix",
+                    light_view_proj_[cascade]);
+                if (!renderer_->RenderDepthPass(
+                        context.command_buffer, depth_pipeline_,
+                        depth_texture_.get(), cascade,
+                        config_.resolution, config_.resolution,
+                        frame_data.draws, parameters)) {
+                    return false;
+                }
+                if (cascade + 1 == render_count) {
+                    depth_layers_initialized_ = true;
+                }
+                return true;
+            });
+    }
     return true;
 }
 

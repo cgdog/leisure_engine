@@ -86,6 +86,8 @@ namespace leisure {
         constexpr uint32_t B8G8R8A8_SRGB = 44;        // VK_FORMAT_B8G8R8A8_SRGB
         constexpr uint32_t B8G8R8A8_UNORM = 43;       // VK_FORMAT_B8G8R8A8_UNORM
         constexpr uint32_t R8G8B8A8_UNORM = 37;       // VK_FORMAT_R8G8B8A8_UNORM
+        constexpr uint32_t R8G8B8A8_SRGB = 1001;
+        constexpr uint32_t R16G16B16A16_SFLOAT = 1002;
         constexpr uint32_t D32_SFLOAT = 126;           // VK_FORMAT_D32_SFLOAT
     }
 }

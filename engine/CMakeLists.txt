@@ -10,6 +10,8 @@ target_sources(${engine_name}
     src/core/camera.cpp
     src/core/transform.cpp
     src/core/performance_stats.cpp
+    src/audio/audio_system.cpp
+    src/audio/backend/miniaudio/miniaudio_impl.cpp
     src/input/input_system.cpp
     src/animation/animation.cpp
     src/rhi/rhi_factory.cpp
@@ -24,6 +26,8 @@ target_sources(${engine_name}
     src/rhi/backend/vulkan/vulkan_rhi_descriptor.cpp
     src/rhi/backend/vulkan/vulkan_ibl_baker.cpp
     src/render/renderer_impl.cpp
+    src/render/render_graph.cpp
+    src/render/post_processing.cpp
     src/render/shader_compiler.cpp
     src/render/vulkan_shader_module.cpp
     src/render/cascaded_shadow_map.cpp
@@ -32,8 +36,16 @@ target_sources(${engine_name}
     src/scene/scene.cpp
     src/scene/node.cpp
     src/ui/imgui_layer.cpp
+    src/ui/audio_debug_ui.cpp
     src/ui/performance_stats_ui.cpp
+    src/serialization/serialization_value.cpp
+    src/serialization/save_system.cpp
 )
+set_source_files_properties(
+    src/audio/backend/miniaudio/miniaudio_impl.cpp
+    PROPERTIES
+    COMPILE_OPTIONS
+        "$<$<CXX_COMPILER_ID:MSVC>:/W0>;$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>")
 
 # Platform detection and definitions
 if(APPLE)
@@ -64,77 +76,60 @@ target_include_directories(${engine_name}
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_BINARY_DIR}/generated
 )
 
 # Mark third-party includes as SYSTEM to suppress warnings
 target_include_directories(${engine_name} SYSTEM PRIVATE
     ${CMAKE_SOURCE_DIR}/third_party/VulkanMemoryAllocator-3.3.0/include
     ${CMAKE_SOURCE_DIR}/third_party/tinygltf-release
+    ${CMAKE_SOURCE_DIR}/third_party/miniaudio
 )
 
-find_package(Vulkan REQUIRED)
 target_link_libraries(${engine_name} PRIVATE Vulkan::Vulkan glfw)
 target_link_libraries(${engine_name} PRIVATE leisure_imgui)
 target_link_libraries(${engine_name} PRIVATE Jolt)
+target_link_libraries(${engine_name} PRIVATE slang::slang)
+find_package(Threads REQUIRED)
+target_link_libraries(${engine_name} PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+if(UNIX AND NOT APPLE)
+    target_link_libraries(${engine_name} PRIVATE m)
+endif()
+
+set(LEISURE_STB_VORBIS_SOURCE
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/stb_vorbis.c")
+if(NOT EXISTS "${LEISURE_STB_VORBIS_SOURCE}")
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    file(DOWNLOAD
+        "https://raw.githubusercontent.com/mackron/miniaudio/0.11.25/extras/stb_vorbis.c"
+        "${LEISURE_STB_VORBIS_SOURCE}"
+        EXPECTED_HASH
+            "SHA256=4c7cb2ff1f7011e9d67950446b7eb9ca044f2e464d76bfbb0b84dd2e23e65636"
+        STATUS LEISURE_STB_VORBIS_DOWNLOAD_STATUS
+        TLS_VERIFY ON)
+    list(GET LEISURE_STB_VORBIS_DOWNLOAD_STATUS 0
+         LEISURE_STB_VORBIS_DOWNLOAD_CODE)
+    if(NOT LEISURE_STB_VORBIS_DOWNLOAD_CODE EQUAL 0)
+        list(GET LEISURE_STB_VORBIS_DOWNLOAD_STATUS 1
+             LEISURE_STB_VORBIS_DOWNLOAD_MESSAGE)
+        message(FATAL_ERROR
+            "Failed to download pinned stb_vorbis decoder: "
+            "${LEISURE_STB_VORBIS_DOWNLOAD_MESSAGE}")
+    endif()
+endif()
+target_compile_definitions(${engine_name} PRIVATE
+    LEISURE_STB_VORBIS_SOURCE="${LEISURE_STB_VORBIS_SOURCE}")
 message(STATUS "Vulkan found: ${Vulkan_FOUND}")
 message(STATUS "Vulkan version: ${Vulkan_VERSION}")
 target_link_libraries(${engine_name} PUBLIC glm::glm)
 target_compile_definitions(${engine_name} PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE=1)
 
-if(NOT DEFINED ENV{VULKAN_SDK})
-    message(FATAL_ERROR "VULKAN_SDK is required because Leisure uses Slang reflection for shader layouts")
-endif()
-
-set(LEISURE_VULKAN_SDK "$ENV{VULKAN_SDK}")
-find_path(LEISURE_SLANG_INCLUDE_DIR
-    NAMES slang/slang.h
-    HINTS "${LEISURE_VULKAN_SDK}"
-    PATH_SUFFIXES include Include
-    NO_DEFAULT_PATH
-)
-find_library(LEISURE_SLANG_LIBRARY
-    NAMES slang libslang
-    HINTS "${LEISURE_VULKAN_SDK}"
-    PATH_SUFFIXES lib Lib bin Bin
-    NO_DEFAULT_PATH
-)
-
-if(NOT LEISURE_SLANG_INCLUDE_DIR OR NOT LEISURE_SLANG_LIBRARY)
-    message(FATAL_ERROR
-        "Slang SDK not found under VULKAN_SDK='${LEISURE_VULKAN_SDK}'. "
-        "Expected slang/slang.h and the slang library in the Vulkan SDK.")
-endif()
-
-target_include_directories(${engine_name} SYSTEM PRIVATE "${LEISURE_SLANG_INCLUDE_DIR}")
-target_link_libraries(${engine_name} PRIVATE "${LEISURE_SLANG_LIBRARY}")
-
-get_filename_component(LEISURE_SLANG_LIBRARY_DIR "${LEISURE_SLANG_LIBRARY}" DIRECTORY)
-if(APPLE OR UNIX)
-    set_property(TARGET ${engine_name} APPEND PROPERTY BUILD_RPATH "${LEISURE_SLANG_LIBRARY_DIR}")
-    set(CMAKE_BUILD_RPATH "${CMAKE_BUILD_RPATH};${LEISURE_SLANG_LIBRARY_DIR}" PARENT_SCOPE)
-endif()
-
-if(WIN32)
-    find_file(LEISURE_SLANG_RUNTIME_LIBRARY
-        NAMES slang.dll
-        HINTS "${LEISURE_VULKAN_SDK}"
-        PATH_SUFFIXES bin Bin
-        NO_DEFAULT_PATH
-    )
-    if(LEISURE_SLANG_RUNTIME_LIBRARY)
-        add_custom_target(copy_slang_runtime ALL
-            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                    "${LEISURE_SLANG_RUNTIME_LIBRARY}"
-                    "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
-            COMMENT "Copying Slang runtime library"
-        )
-        add_dependencies(${engine_name} copy_slang_runtime)
-    endif()
-endif()
-
-message(STATUS "Slang include dir: ${LEISURE_SLANG_INCLUDE_DIR}")
-message(STATUS "Slang library: ${LEISURE_SLANG_LIBRARY}")
+get_filename_component(
+    LEISURE_SLANGC_FILENAME "${LEISURE_SLANGC_EXECUTABLE}" NAME)
+configure_file(
+    src/render/shader_compiler_config.h.in
+    generated/shader_compiler_config.h
+    @ONLY)
 
 # VMA configuration
 target_compile_definitions(${engine_name} PRIVATE VMA_STATIC_VULKAN_FUNCTIONS=1)

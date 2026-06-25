@@ -18,6 +18,7 @@ class IRHISampler;
 class IRHITexture;
 class IRenderer;
 class MaterialParameters;
+class RenderGraph;
 struct RenderFrameData;
 
 constexpr uint32_t kMaxShadowCascades = 4;
@@ -54,6 +55,8 @@ public:
                 uint32_t frame_index = 0);
     bool Render(IRHICommandBuffer* command_buffer,
                 const RenderFrameData& frame_data);
+    bool AddRenderGraphPasses(
+        RenderGraph& graph, const RenderFrameData& frame_data);
     void ApplyToMaterial(MaterialParameters* material) const;
 
     CascadedShadowConfig& GetConfig() { return config_; }

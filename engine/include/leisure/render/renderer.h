@@ -10,6 +10,7 @@
 #include "leisure/render/frame_data.h"
 #include "leisure/render/handles.h"
 #include "leisure/render/material.h"
+#include "leisure/render/render_texture.h"
 #include "leisure/render/shader.h"
 #include "leisure/rhi/rhi_constants.h"
 #include "leisure/rhi/rhi_buffer.h"
@@ -20,6 +21,8 @@ namespace leisure {
     class IRHISwapchain;
     class IRHICommandBuffer;
     class PerformanceStats;
+    class PostProcessing;
+    class RenderGraph;
 
     /**
      * @brief Vertex structure for mesh data.
@@ -103,6 +106,23 @@ namespace leisure {
         BlendOp alpha_blend_op = BlendOp::Add;
     };
 
+    struct SceneRenderPassDesc {
+        TextureHandle color_target = BACKBUFFER_TEXTURE;
+        TextureHandle depth_target = BACKBUFFER_TEXTURE;
+        LayerMask layer_mask = kAllLayers;
+        const FrameParams* frame_override = nullptr;
+        glm::vec4 clear_color = glm::vec4(0.1f, 0.1f, 0.2f, 1.0f);
+        bool render_overlay = false;
+    };
+
+    struct FullscreenPassDesc {
+        PipelineHandle pipeline = INVALID_PIPELINE;
+        TextureHandle color_target = BACKBUFFER_TEXTURE;
+        MaterialParameters material;
+        glm::vec4 clear_color = glm::vec4(0.0f);
+        bool render_overlay = false;
+    };
+
     /**
      * @brief Abstract interface for renderer management.
      */
@@ -111,7 +131,9 @@ namespace leisure {
         virtual ~IRenderer() = default;
 
         virtual bool Initialize(IRHIDevice* device, IRHISwapchain* swapchain) = 0;
-        virtual bool RenderFrame(IRHICommandBuffer* command_buffer, uint32_t image_index, uint32_t frame_index) = 0;
+        virtual bool RenderFrame(IRHICommandBuffer* command_buffer,
+                                 uint32_t image_index, uint32_t frame_index,
+                                 RenderGraph* graph = nullptr) = 0;
         virtual void FlushDrawCalls(IRHICommandBuffer* command_buffer, uint32_t image_index) = 0;
         virtual void SubmitFrameData(const RenderFrameData& frame_data) = 0;
         virtual void ResetDescriptorPool(uint32_t frame_index) = 0;
@@ -120,6 +142,7 @@ namespace leisure {
         virtual void SetOverlayCallback(
             std::function<void(IRHICommandBuffer*)> callback) = 0;
         virtual void SetPerformanceStats(PerformanceStats* stats) = 0;
+        virtual void SetPostProcessing(PostProcessing* post_processing) = 0;
 
     protected:
         IRenderer() = default;
@@ -156,13 +179,28 @@ namespace leisure {
                                      uint32_t height,
                                      const std::vector<DrawCall>& draws,
                                      const MaterialParameters& pass_parameters = {}) = 0;
+        virtual bool RenderScenePass(
+            IRHICommandBuffer* command_buffer, uint32_t image_index,
+            const SceneRenderPassDesc& desc) = 0;
+        virtual bool RenderFullscreenPass(
+            IRHICommandBuffer* command_buffer, uint32_t image_index,
+            const FullscreenPassDesc& desc) = 0;
         virtual void SubmitDraw(const DrawCall& draw_call) = 0;
         virtual void DestroyShader(ShaderHandle shader) = 0;
         virtual void DestroyMesh(MeshHandle mesh) = 0;
         virtual void DestroyPipeline(PipelineHandle pipeline) = 0;
         virtual void DestroyBuffer(BufferHandle buffer) = 0;
         virtual TextureHandle RegisterTexture(IRHITexture* texture, IRHISampler* sampler) = 0;
+        virtual TextureHandle CreateRenderTexture(
+            const RenderTextureDesc& desc) = 0;
+        virtual bool ResizeRenderTexture(
+            TextureHandle texture, uint32_t width, uint32_t height) = 0;
+        virtual bool GetTextureInfo(
+            TextureHandle texture, TextureInfo* info) const = 0;
         virtual void DestroyTexture(TextureHandle texture) = 0;
+        virtual uint32_t GetRenderWidth() const = 0;
+        virtual uint32_t GetRenderHeight() const = 0;
+        virtual RHITextureFormat GetBackbufferFormat() const = 0;
 
     };
 }

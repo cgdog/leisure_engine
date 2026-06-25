@@ -41,6 +41,8 @@ namespace leisure {
         void* GetNativeImageView() const override { return image_view_; }
         void* GetNativeLayerView(uint32_t layer) const override;
         uint32_t GetLayerCount() const override { return layer_count_; }
+        RHITextureState GetState(uint32_t layer = 0) const override;
+        void SetState(RHITextureState state, uint32_t layer = 0) override;
 
         /**
          * @brief Gets the number of mip levels.
@@ -80,6 +82,7 @@ namespace leisure {
         uint32_t layer_count_ = 1;
         bool is_cube_map_ = false;
         std::vector<VkImageView> layer_views_;
+        std::vector<RHITextureState> states_{RHITextureState::Undefined};
     };
 
     /**

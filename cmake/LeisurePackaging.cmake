@@ -1,0 +1,159 @@
+set(LEISURE_PACKAGE_TARGETS
+    primitives
+    resource_test
+    gltf_demo
+    custom_shader
+    directional_shadow
+    animation_demo
+    transparency
+    split_screen
+    events
+    input_system
+    physics_falling
+    physics_character
+    instancing
+    render_texture
+    post_processing
+    audio_demo
+    serialization_demo)
+
+set(_leisure_install_targets)
+foreach(_leisure_target IN LISTS LEISURE_PACKAGE_TARGETS)
+    if(TARGET ${_leisure_target})
+        list(APPEND _leisure_install_targets ${_leisure_target})
+        if(APPLE)
+            set_property(
+                TARGET ${_leisure_target}
+                PROPERTY INSTALL_RPATH "@loader_path")
+        elseif(UNIX)
+            set_property(
+                TARGET ${_leisure_target}
+                PROPERTY INSTALL_RPATH "$ORIGIN")
+        endif()
+    endif()
+endforeach()
+
+install(
+    TARGETS ${_leisure_install_targets}
+    RUNTIME_DEPENDENCY_SET leisure_runtime_dependencies
+    RUNTIME DESTINATION "."
+    LIBRARY DESTINATION "."
+    BUNDLE DESTINATION ".")
+
+install(
+    IMPORTED_RUNTIME_ARTIFACTS
+        leisure_slangc
+        slang::slang
+        slang::slang-glslang
+        slang::slang-glsl-module
+    RUNTIME_DEPENDENCY_SET leisure_runtime_dependencies
+    RUNTIME DESTINATION "."
+    LIBRARY DESTINATION "."
+    FRAMEWORK DESTINATION ".")
+
+set(_leisure_runtime_dependency_arguments
+    DIRECTORIES
+        "$<TARGET_FILE_DIR:slang::slang>"
+        "$<TARGET_FILE_DIR:Vulkan::Vulkan>")
+
+if(WIN32)
+    list(APPEND _leisure_runtime_dependency_arguments
+        PRE_EXCLUDE_REGEXES
+            "api-ms-win-.*"
+            "ext-ms-win-.*"
+        POST_EXCLUDE_REGEXES
+            ".*[\\\\/]Windows[\\\\/]System32[\\\\/].*")
+elseif(APPLE)
+    list(APPEND _leisure_runtime_dependency_arguments
+        PRE_EXCLUDE_REGEXES
+            "^@rpath/libslang.*"
+            "^@rpath/libvulkan.*"
+        POST_EXCLUDE_REGEXES
+            "^/System/Library/.*"
+            "^/usr/lib/.*")
+elseif(UNIX)
+    list(APPEND _leisure_runtime_dependency_arguments
+        POST_EXCLUDE_REGEXES
+            "^/lib/.*"
+            "^/lib64/.*"
+            "^/usr/lib/.*"
+            "^/usr/lib64/.*")
+endif()
+
+install(
+    RUNTIME_DEPENDENCY_SET leisure_runtime_dependencies
+    ${_leisure_runtime_dependency_arguments}
+    RUNTIME DESTINATION "."
+    LIBRARY DESTINATION "."
+    FRAMEWORK DESTINATION ".")
+
+install(
+    DIRECTORY "${CMAKE_SOURCE_DIR}/engine/shaders/"
+    DESTINATION "shaders"
+    FILES_MATCHING
+        PATTERN "*.slang"
+        PATTERN "*.spv")
+
+install(
+    FILES
+        "${CMAKE_SOURCE_DIR}/examples/gltf_demo/DamagedHelmet.glb"
+        "${CMAKE_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
+    DESTINATION "assets/gltf_demo")
+install(
+    FILES "${CMAKE_SOURCE_DIR}/examples/primitives/checkerboard.png"
+    DESTINATION "assets/primitives")
+install(
+    FILES
+        "${CMAKE_SOURCE_DIR}/examples/animation_demo/Fox.glb"
+        "${CMAKE_SOURCE_DIR}/examples/animation_demo/ASSET_LICENSE.md"
+    DESTINATION "assets/animation_demo")
+install(
+    FILES "${CMAKE_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
+    DESTINATION "assets/physics")
+install(
+    FILES
+        "${CMAKE_SOURCE_DIR}/examples/audio/bgm.ogg"
+        "${CMAKE_SOURCE_DIR}/examples/audio/sfx.wav"
+        "${CMAKE_SOURCE_DIR}/examples/audio/ui.mp3"
+    DESTINATION "assets/audio")
+install(FILES "${CMAKE_SOURCE_DIR}/Readme.md" DESTINATION ".")
+
+if(APPLE)
+    get_filename_component(_leisure_vulkan_library_dir
+        "${Vulkan_LIBRARY}" DIRECTORY)
+    find_file(LEISURE_MOLTENVK_DYLIB
+        NAMES libMoltenVK.dylib
+        HINTS "${_leisure_vulkan_library_dir}"
+        NO_DEFAULT_PATH
+        NO_CACHE)
+    if(NOT LEISURE_MOLTENVK_DYLIB)
+        message(FATAL_ERROR
+            "MoltenVK is required when packaging the Vulkan backend on macOS.")
+    endif()
+
+    configure_file(
+        "${CMAKE_CURRENT_LIST_DIR}/MoltenVK_icd.json.in"
+        "${CMAKE_BINARY_DIR}/MoltenVK_icd.json"
+        @ONLY)
+    install(
+        FILES
+            "${LEISURE_MOLTENVK_DYLIB}"
+            "${CMAKE_BINARY_DIR}/MoltenVK_icd.json"
+        DESTINATION ".")
+    file(REAL_PATH
+        "${Vulkan_LIBRARY}" LEISURE_VULKAN_RUNTIME_LIBRARY)
+    install(
+        FILES "${LEISURE_VULKAN_RUNTIME_LIBRARY}"
+        DESTINATION "."
+        RENAME "libvulkan.1.dylib")
+endif()
+
+set(CPACK_GENERATOR "ZIP")
+set(CPACK_PACKAGE_NAME "${PROJECT_NAME}")
+set(CPACK_PACKAGE_VENDOR "Leisure Engine")
+set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+set(CPACK_PACKAGE_FILE_NAME
+    "${PROJECT_NAME}-${PROJECT_VERSION}-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}")
+set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY ON)
+
+include(CPack)

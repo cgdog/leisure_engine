@@ -3,8 +3,14 @@
 #include "leisure/render/renderer.h"
 #include <GLFW/glfw3.h>
 #include <spdlog/spdlog.h>
-#include <set>
 #include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <set>
+
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 // Forward declaration for Renderer (defined in renderer_impl.h)
 namespace leisure {
@@ -19,6 +25,41 @@ namespace leisure {
 #include "leisure/render/renderer_impl.h"
 
 namespace leisure {
+    namespace {
+#ifdef __APPLE__
+        void ConfigureBundledVulkanDriver() {
+            if (std::getenv("VK_DRIVER_FILES") ||
+                std::getenv("VK_ICD_FILENAMES")) {
+                return;
+            }
+
+            uint32_t size = 0;
+            _NSGetExecutablePath(nullptr, &size);
+            std::string buffer(size, '\0');
+            if (_NSGetExecutablePath(buffer.data(), &size) != 0) {
+                return;
+            }
+
+            std::error_code error;
+            auto executable =
+                std::filesystem::weakly_canonical(buffer.c_str(), error);
+            if (error) {
+                executable = std::filesystem::path(buffer.c_str());
+            }
+            const auto manifest =
+                executable.parent_path() / "MoltenVK_icd.json";
+            if (!std::filesystem::is_regular_file(manifest, error)) {
+                return;
+            }
+
+            setenv("VK_DRIVER_FILES", manifest.c_str(), 0);
+            SPDLOG_DEBUG(
+                "Using bundled Vulkan driver manifest: {}",
+                manifest.string());
+        }
+#endif
+    }  // namespace
+
     /**
      * @brief Implementation class that hides Vulkan device details.
      */
@@ -64,6 +105,9 @@ namespace leisure {
          * @return true if initialization succeeds, false otherwise.
          */
         bool Initialize() {
+#ifdef __APPLE__
+            ConfigureBundledVulkanDriver();
+#endif
             if (!CreateInstance()) {
                 return false;
             }

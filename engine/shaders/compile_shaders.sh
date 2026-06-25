@@ -15,8 +15,8 @@ echo "Using slangc: $SLANGC"
 echo "Compiling shaders in: $SCRIPT_DIR"
 echo ""
 
-# Compile each .slang file
-for slang_file in *.slang; do
+# Compile every .slang file, including organized subdirectories.
+while IFS= read -r slang_file; do
     if [ -f "$slang_file" ]; then
         spv_file="${slang_file%.slang}.spv"
         echo "Compiling $slang_file -> $spv_file"
@@ -33,6 +33,6 @@ for slang_file in *.slang; do
         fi
         echo ""
     fi
-done
+done < <(find . -type f -name '*.slang' | sort)
 
 echo "Done!"

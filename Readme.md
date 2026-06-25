@@ -6,6 +6,12 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It cu
 
 - Backend-independent RHI interfaces with a Vulkan implementation.
 - Graphics and compute pipelines.
+- Renderer-owned Render Textures consumed through the same `TextureHandle`
+  material API as loaded textures.
+- A dependency-ordered RenderGraph for shadow, offscreen, scene,
+  post-processing, presentation, and custom passes.
+- HDR post processing with bloom, vignette, Reinhard/ACES tone mapping, and
+  user-provided fragment-shader effects.
 - Slang shader compilation and reflection without source-parser fallbacks.
 - Reflected textures, samplers, uniform buffers, storage buffers, and push constants.
 - glTF loading and metallic-roughness PBR rendering.
@@ -19,6 +25,12 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It cu
 - Built-in FPS, frame-time, CPU-time, draw-call, and triangle statistics.
 - Procedural meshes including cube, quad, sphere, icosphere, capsule, cylinder, and cone.
 - Event, keyboard, mouse, and camera-controller systems.
+- Backend-independent audio API using miniaudio 0.11.25 internally, with
+  WAV/OGG/MP3 playback, streamed music, one-shot sounds, 2D/3D sources,
+  listeners, fades, loops, and Master/Music/SFX/UI mixer buses.
+- Versioned JSON serialization and save files with tolerant field loading,
+  ordered migrations, module-specific versions, checksums, asynchronous I/O,
+  temporary-file commits, and `.bak` recovery.
 
 Vulkan is the only functional RHI backend. Metal and D3D12 are planned but are currently placeholders.
 
@@ -27,9 +39,12 @@ Vulkan is the only functional RHI backend. Metal and D3D12 are planned but are c
 - CMake 3.26 or newer.
 - A C++20 compiler.
 - Ninja, Make, Visual Studio, or another CMake-supported build tool.
-- A Vulkan SDK that includes Vulkan, Slang headers, the Slang runtime library, and `slangc`.
+- A Vulkan SDK.
+- A Slang installation that provides `slangConfig.cmake`, the Slang runtime,
+  `slangc`, and the standard compiler plugins. The Vulkan SDK currently
+  supplies this installation.
 
-The project expects `VULKAN_SDK` to point at the installed SDK:
+The usual setup points `VULKAN_SDK` at the installed SDK:
 
 ```sh
 # macOS/Linux
@@ -44,7 +59,23 @@ set VULKAN_SDK=C:\VulkanSDK\<version>
 set PATH=%VULKAN_SDK%\Bin;%PATH%
 ```
 
-All other dependencies are vendored under `third_party/`.
+All other primary dependencies are vendored under `third_party/`. The pinned
+`stb_vorbis` source used by miniaudio's OGG decoder is downloaded with a
+verified SHA-256 hash during the first CMake configure.
+
+CMake discovers Slang through its config package. To use a standalone or
+repository-local Slang build later, set:
+
+```sh
+cmake -S . -B build \
+  -DLEISURE_SLANG_ROOT=/path/to/slang/install
+```
+
+`LEISURE_SLANGC_EXECUTABLE` can override the compiler executable. Configuration
+fails immediately when the Slang package or `slangc` is unavailable. Runtime
+code does not inspect `VULKAN_SDK`; packaged applications first look for
+`slangc` beside their executable and development builds use the path selected
+by CMake.
 
 ## Build
 
@@ -64,6 +95,24 @@ engine/shaders/compile_shaders.sh
 cmake --build build
 ```
 
+## Packaging
+
+Generate a self-contained ZIP through the CMake `package` target or CPack:
+
+```sh
+cmake --build build --target package
+# Equivalent after configuration:
+cpack --config build/CPackConfig.cmake -G ZIP
+```
+
+The archive is written under `build/`. Its top-level application directory
+contains all example executables, `slangc`, Slang compiler plugins, and dynamic
+libraries in the same directory. Shaders and example assets remain in
+`shaders/` and `assets/`.
+
+On macOS the package also contains the Vulkan loader, MoltenVK, and a local ICD
+manifest, so it does not rely on `VULKAN_SDK` at runtime.
+
 ## Examples
 
 Run examples from the repository root:
@@ -82,6 +131,10 @@ Run examples from the repository root:
 ./build/bin/physics_falling
 ./build/bin/physics_character
 ./build/bin/instancing
+./build/bin/render_texture
+./build/bin/post_processing
+./build/bin/audio_demo
+./build/bin/serialization_demo
 ```
 
 The main rendering examples are:
@@ -98,6 +151,14 @@ The main rendering examples are:
 - `physics_falling`: Jolt rigid bodies rendered with PBR, IBL, and cascaded shadows.
 - `physics_character`: capsule character controller on uneven terrain, obstacles, and bridges.
 - `instancing`: one instanced draw updating 400 independently transformed cubes.
+- `render_texture`: an offscreen scene rendered to color/depth textures, then
+  displayed by sampling the color target as a normal material texture.
+- `post_processing`: HDR bloom, a custom chromatic effect, vignette, tone
+  mapping, effect toggles, and live parameter controls.
+- `audio_demo`: streamed OGG BGM, WAV/MP3 one-shots, a moving 3D source,
+  listener controls, fades, loops, mixer buses, and the audio debug panel.
+- `serialization_demo`: asynchronous safe saves, schema migration, missing
+  field defaults, module versions, checksum validation, and `.bak` fallback.
 
 Use the arrow keys in `directional_shadow` to orbit the camera. Its `GameUI` panel controls shadow enablement, cascade count and visualization, split distribution, distance, bias, light direction, and intensity.
 
@@ -131,6 +192,10 @@ types.
 
 Dear ImGui, GLFW integration, and Vulkan rendering are private implementation details under `engine/src/ui/`. Examples and engine users should not include `<imgui.h>` or use `ImGui::*`. Replacing the UI library should only require another internal `GameUIBackend` implementation.
 
+Slang compiler and reflection APIs are also implementation details. Slang
+headers are included only by engine `.cpp` files; public rendering APIs expose
+engine-owned shader layouts, descriptors, and handles.
+
 ## Animation
 
 The animation layer is declared in `<leisure/animation/animation.h>`:
@@ -161,7 +226,75 @@ renderer->DispatchCompute(
     command_buffer, pipeline, group_count_x, 1, 1, parameters);
 ```
 
-Record compute work in `Engine::SetPreRenderCallback`. The renderer inserts its compute memory barrier after dispatch so following GPU work can consume shader writes.
+Prefer adding compute work as a pass from `Engine::SetRenderGraphCallback`.
+`SetPreRenderCallback` remains available for compatibility. The renderer
+inserts its compute memory barrier after dispatch so following GPU work can
+consume shader writes.
+
+## Render Textures And RenderGraph
+
+Render textures are created by the renderer and return an ordinary
+`TextureHandle`:
+
+```cpp
+leisure::RenderTextureDesc desc;
+desc.width = 1024;
+desc.height = 1024;
+desc.format = leisure::RHITextureFormat::R16G16B16A16_SFLOAT;
+auto color = renderer->CreateRenderTexture(desc);
+
+leisure::MaterialParameters material;
+material.SetTexture("gTexture", color);
+```
+
+Applications add custom passes with `Engine::SetRenderGraphCallback`. Each pass
+declares texture reads and color/depth/backbuffer writes, then records work
+through the backend-independent renderer:
+
+```cpp
+engine.SetRenderGraphCallback(
+    [&](leisure::RenderGraph& graph,
+        const leisure::RenderFrameData&) {
+        graph.AddPass(
+            "Offscreen",
+            [&](leisure::RenderGraphPassBuilder& builder) {
+                builder.WriteColor(color);
+                builder.WriteDepth(depth);
+            },
+            [&](const leisure::RenderGraphContext& context) {
+                leisure::SceneRenderPassDesc pass;
+                pass.color_target = color;
+                pass.depth_target = depth;
+                return renderer->RenderScenePass(
+                    context.command_buffer,
+                    context.image_index, pass);
+            });
+    });
+```
+
+The graph performs stable dependency sorting from declared hazards. Resource
+aliasing and asynchronous queues are intentionally not part of this initial
+implementation.
+
+## Post Processing
+
+Initialize `PostProcessing` with the packaged shader directory and keep it
+alive until rendering stops:
+
+```cpp
+leisure::PostProcessing post;
+post.Initialize(renderer, shader_directory);
+post.Bloom().intensity = 1.0f;
+post.Vignette().enabled = true;
+post.ToneMapping().operator_type =
+    leisure::ToneMappingOperator::Aces;
+```
+
+The scene and every pre-tone-mapping effect render into linear
+`R16G16B16A16_SFLOAT` textures. The built-in order is bloom, custom effects,
+vignette, then tone mapping/presentation. Custom fragment shaders receive the
+previous stage as `gSource`. Call `post.Cleanup()` before destroying the
+renderer.
 
 ## Cascaded Directional Shadows
 
@@ -170,7 +303,8 @@ Record compute work in `Engine::SetPreRenderCallback`. The renderer inserts its 
 1. Update the camera, directional light, and scene transforms in `SetRenderCallback`.
 2. Call `CascadedShadowMap::Update`.
 3. Apply shadow resources to scene materials with `ApplyToMaterial`.
-4. Call `CascadedShadowMap::Render` from `SetPreRenderCallback`.
+4. Call `CascadedShadowMap::AddRenderGraphPasses` from
+   `SetRenderGraphCallback`.
 
 Initialize it with the engine's frame count:
 
@@ -254,6 +388,7 @@ engine/src/physics/backend/jolt/ Private Jolt implementation
 engine/src/rhi/backend/vulkan/ Vulkan backend
 engine/src/ui/                 GameUI backend, currently Dear ImGui
 engine/shaders/                Slang sources and generated SPIR-V
+engine/shaders/post_processing/ Built-in post-process shaders
 examples/                      Validation programs
 third_party/                   Vendored dependencies
 ```

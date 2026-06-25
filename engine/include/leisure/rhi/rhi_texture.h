@@ -33,6 +33,13 @@ namespace leisure {
         DepthAttachment = 0x00000020,
     };
 
+    enum class RHITextureState : uint8_t {
+        Undefined,
+        ShaderRead,
+        ColorAttachment,
+        DepthAttachment,
+    };
+
     inline RHITextureUsage operator|(RHITextureUsage a, RHITextureUsage b) {
         return static_cast<RHITextureUsage>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
     }
@@ -111,6 +118,8 @@ namespace leisure {
 
         virtual void* GetNativeLayerView(uint32_t layer) const = 0;
         virtual uint32_t GetLayerCount() const = 0;
+        virtual RHITextureState GetState(uint32_t layer = 0) const = 0;
+        virtual void SetState(RHITextureState state, uint32_t layer = 0) = 0;
 
     protected:
         IRHITexture() = default;

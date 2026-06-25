@@ -183,6 +183,13 @@ namespace leisure {
                                  uint32_t width, uint32_t height,
                                  float clear_depth = 1.0f) override;
         bool EndDepthRendering(IRHITexture* texture, uint32_t layer) override;
+        bool BeginTextureRendering(
+            IRHITexture* color_texture, IRHITexture* depth_texture,
+            uint32_t width, uint32_t height,
+            const float clear_color[4] = nullptr,
+            float clear_depth = 1.0f) override;
+        bool EndTextureRendering(
+            IRHITexture* color_texture, IRHITexture* depth_texture) override;
 
         /**
          * @brief Submits the command buffer to the GPU queue.

@@ -23,6 +23,14 @@ namespace leisure {
         config_ = config;
         event_bus_ = std::make_unique<EventBus>();
         input_system_ = std::make_unique<InputSystem>();
+        if (config.enable_audio) {
+            audio_system_ = std::make_unique<AudioSystem>();
+            if (!audio_system_->Initialize(config.audio)) {
+                SPDLOG_ERROR("Failed to initialize audio system");
+                audio_system_.reset();
+                return false;
+            }
+        }
         if (config.enable_performance_stats) {
             performance_stats_ =
                 std::make_unique<PerformanceStats>(config.performance_stats);
@@ -236,6 +244,9 @@ namespace leisure {
             if (performance_stats_) {
                 performance_stats_->BeginFrame(delta_time);
             }
+            if (audio_system_) {
+                audio_system_->Update();
+            }
             
             uint32_t max_frames = static_cast<uint32_t>(command_buffers_.size());
 
@@ -307,12 +318,25 @@ namespace leisure {
                 scene_->BuildRenderFrameData(&frame_data);
             }
             renderer_->SubmitFrameData(frame_data);
+            RenderGraph render_graph;
             if (pre_render_callback_) {
-                pre_render_callback_(command_buffer.get(), frame_data);
+                render_graph.AddPass(
+                    "Legacy Pre-Render",
+                    nullptr,
+                    [&](const RenderGraphContext&) {
+                        pre_render_callback_(
+                            command_buffer.get(), frame_data);
+                        return true;
+                    });
+            }
+            if (render_graph_callback_) {
+                render_graph_callback_(render_graph, frame_data);
             }
 
             // Render the frame (process all pending draw calls)
-            if (!renderer_->RenderFrame(command_buffer.get(), image_index, current_frame_)) {
+            if (!renderer_->RenderFrame(
+                    command_buffer.get(), image_index, current_frame_,
+                    &render_graph)) {
                 SPDLOG_ERROR("Failed to render frame");
                 continue;
             }
@@ -377,6 +401,10 @@ namespace leisure {
         if (physics_world_) {
             physics_world_->Shutdown();
             physics_world_.reset();
+        }
+        if (audio_system_) {
+            audio_system_->Shutdown();
+            audio_system_.reset();
         }
         performance_stats_.reset();
 

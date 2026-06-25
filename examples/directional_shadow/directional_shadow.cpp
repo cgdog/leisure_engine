@@ -247,15 +247,20 @@ int main(int argc, char* argv[]) {
         }
     });
 
-    engine.SetPreRenderCallback(
-        [&](IRHICommandBuffer* command_buffer, const RenderFrameData& frame_data) {
+    engine.SetRenderGraphCallback(
+        [&](RenderGraph& graph, const RenderFrameData& frame_data) {
             if (compute_pipeline != INVALID_PIPELINE &&
                 compute_buffer != INVALID_BUFFER) {
-                renderer->DispatchCompute(
-                    command_buffer, compute_pipeline, 1, 1, 1,
-                    compute_parameters);
+                graph.AddPass(
+                    "Compute Validation",
+                    nullptr,
+                    [&](const RenderGraphContext& context) {
+                        return renderer->DispatchCompute(
+                            context.command_buffer, compute_pipeline,
+                            1, 1, 1, compute_parameters);
+                    });
             }
-            shadows.Render(command_buffer, frame_data);
+            shadows.AddRenderGraphPasses(graph, frame_data);
         });
 
     engine.Run();

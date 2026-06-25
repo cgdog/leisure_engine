@@ -69,6 +69,9 @@ namespace leisure {
 
         CreateImage(vk_format, vk_usage, data);
         CreateImageView(vk_format);
+        if (data) {
+            states_[0] = RHITextureState::ShaderRead;
+        }
     }
 
     VulkanRHITexture::VulkanRHITexture(IRHIDevice* device, uint32_t face_size, RHITextureFormat format,
@@ -135,6 +138,9 @@ namespace leisure {
         // Upload face data if provided
         if (faces) {
             UploadCubeFaces(faces);
+            states_.assign(layer_count_, RHITextureState::ShaderRead);
+        } else {
+            states_.assign(layer_count_, RHITextureState::Undefined);
         }
 
         // Create cube map image view
@@ -165,6 +171,7 @@ namespace leisure {
                                        RHITextureUsage usage)
         : width_(width), height_(height), format_(format),
           layer_count_(std::max(1u, layers)) {
+        states_.assign(layer_count_, RHITextureState::Undefined);
         logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
         allocator_ = static_cast<VmaAllocator>(device->GetVmaAllocator());
         graphics_queue_ = static_cast<VkQueue>(device->GetNativeGraphicsQueue());
@@ -252,6 +259,17 @@ namespace leisure {
             vmaDestroyImage(allocator_, image_, allocation_);
             image_ = VK_NULL_HANDLE;
             allocation_ = VK_NULL_HANDLE;
+        }
+    }
+
+    RHITextureState VulkanRHITexture::GetState(uint32_t layer) const {
+        return layer < states_.size() ? states_[layer] :
+            RHITextureState::Undefined;
+    }
+
+    void VulkanRHITexture::SetState(RHITextureState state, uint32_t layer) {
+        if (layer < states_.size()) {
+            states_[layer] = state;
         }
     }
 

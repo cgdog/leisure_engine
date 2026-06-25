@@ -15,6 +15,53 @@ namespace leisure {
             return bind_point == RHIPipelineBindPoint::Compute ?
                 VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS;
         }
+
+        VkImageLayout ToVkImageLayout(RHITextureState state, bool depth) {
+            switch (state) {
+                case RHITextureState::ShaderRead:
+                    return depth ?
+                        VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL :
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                case RHITextureState::ColorAttachment:
+                    return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                case RHITextureState::DepthAttachment:
+                    return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                case RHITextureState::Undefined:
+                default:
+                    return VK_IMAGE_LAYOUT_UNDEFINED;
+            }
+        }
+
+        VkAccessFlags AccessForState(RHITextureState state) {
+            switch (state) {
+                case RHITextureState::ShaderRead:
+                    return VK_ACCESS_SHADER_READ_BIT;
+                case RHITextureState::ColorAttachment:
+                    return VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+                        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+                case RHITextureState::DepthAttachment:
+                    return VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+                case RHITextureState::Undefined:
+                default:
+                    return 0;
+            }
+        }
+
+        VkPipelineStageFlags StageForState(RHITextureState state) {
+            switch (state) {
+                case RHITextureState::ShaderRead:
+                    return VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+                case RHITextureState::ColorAttachment:
+                    return VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+                case RHITextureState::DepthAttachment:
+                    return VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                        VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+                case RHITextureState::Undefined:
+                default:
+                    return VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+            }
+        }
     }
 
     class VulkanRHICommandBuffer::Impl {
@@ -493,6 +540,39 @@ namespace leisure {
             return true;
         }
 
+        bool TransitionTexture(IRHITexture* texture, uint32_t layer,
+                               RHITextureState state) {
+            if (!texture || layer >= texture->GetLayerCount()) {
+                return false;
+            }
+            const RHITextureState old_state = texture->GetState(layer);
+            if (old_state == state) {
+                return true;
+            }
+            const bool depth =
+                texture->GetFormat() == RHITextureFormat::D32_SFLOAT;
+            VkImageMemoryBarrier barrier{};
+            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            barrier.srcAccessMask = AccessForState(old_state);
+            barrier.dstAccessMask = AccessForState(state);
+            barrier.oldLayout = ToVkImageLayout(old_state, depth);
+            barrier.newLayout = ToVkImageLayout(state, depth);
+            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.image = static_cast<VkImage>(texture->GetNativeImage());
+            barrier.subresourceRange.aspectMask = depth ?
+                VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+            barrier.subresourceRange.baseMipLevel = 0;
+            barrier.subresourceRange.levelCount = 1;
+            barrier.subresourceRange.baseArrayLayer = layer;
+            barrier.subresourceRange.layerCount = 1;
+            vkCmdPipelineBarrier(
+                command_buffer_, StageForState(old_state),
+                StageForState(state), 0, 0, nullptr, 0, nullptr, 1, &barrier);
+            texture->SetState(state, layer);
+            return true;
+        }
+
         bool BeginDepthRendering(IRHITexture* texture, uint32_t layer,
                                  uint32_t width, uint32_t height,
                                  float clear_depth) {
@@ -507,26 +587,10 @@ namespace leisure {
                 return false;
             }
 
-            VkImageMemoryBarrier barrier{};
-            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            barrier.srcAccessMask = 0;
-            barrier.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-            barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-            barrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.image = image;
-            barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-            barrier.subresourceRange.baseMipLevel = 0;
-            barrier.subresourceRange.levelCount = 1;
-            barrier.subresourceRange.baseArrayLayer = layer;
-            barrier.subresourceRange.layerCount = 1;
-            vkCmdPipelineBarrier(
-                command_buffer_,
-                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
-                    VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
-                0, 0, nullptr, 0, nullptr, 1, &barrier);
+            if (!TransitionTexture(
+                    texture, layer, RHITextureState::DepthAttachment)) {
+                return false;
+            }
 
             VkRenderingAttachmentInfo depth_attachment{};
             depth_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -553,26 +617,82 @@ namespace leisure {
             }
             vkCmdEndRendering(command_buffer_);
 
-            VkImageMemoryBarrier barrier{};
-            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            barrier.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-            barrier.oldLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-            barrier.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
-            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.image = static_cast<VkImage>(texture->GetNativeImage());
-            barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-            barrier.subresourceRange.baseMipLevel = 0;
-            barrier.subresourceRange.levelCount = 1;
-            barrier.subresourceRange.baseArrayLayer = layer;
-            barrier.subresourceRange.layerCount = 1;
-            vkCmdPipelineBarrier(
-                command_buffer_,
-                VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
-                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                0, 0, nullptr, 0, nullptr, 1, &barrier);
+            return TransitionTexture(
+                texture, layer, RHITextureState::ShaderRead);
+        }
+
+        bool BeginTextureRendering(
+            IRHITexture* color_texture, IRHITexture* depth_texture,
+            uint32_t width, uint32_t height, const float clear_color[4],
+            float clear_depth) {
+            if (!color_texture ||
+                color_texture->GetFormat() == RHITextureFormat::D32_SFLOAT) {
+                return false;
+            }
+            if (!TransitionTexture(
+                    color_texture, 0, RHITextureState::ColorAttachment)) {
+                return false;
+            }
+            if (depth_texture &&
+                !TransitionTexture(
+                    depth_texture, 0, RHITextureState::DepthAttachment)) {
+                return false;
+            }
+
+            VkRenderingAttachmentInfo color_attachment{};
+            color_attachment.sType =
+                VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            color_attachment.imageView = static_cast<VkImageView>(
+                color_texture->GetNativeImageView());
+            color_attachment.imageLayout =
+                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            color_attachment.loadOp = clear_color ?
+                VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+            color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            if (clear_color) {
+                color_attachment.clearValue.color = {{
+                    clear_color[0], clear_color[1],
+                    clear_color[2], clear_color[3],
+                }};
+            }
+
+            VkRenderingAttachmentInfo depth_attachment{};
+            if (depth_texture) {
+                depth_attachment.sType =
+                    VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+                depth_attachment.imageView = static_cast<VkImageView>(
+                    depth_texture->GetNativeImageView());
+                depth_attachment.imageLayout =
+                    VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                depth_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                depth_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                depth_attachment.clearValue.depthStencil = {clear_depth, 0};
+            }
+
+            VkRenderingInfo rendering_info{};
+            rendering_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+            rendering_info.renderArea.extent = {width, height};
+            rendering_info.layerCount = 1;
+            rendering_info.colorAttachmentCount = 1;
+            rendering_info.pColorAttachments = &color_attachment;
+            rendering_info.pDepthAttachment =
+                depth_texture ? &depth_attachment : nullptr;
+            vkCmdBeginRendering(command_buffer_, &rendering_info);
             return true;
+        }
+
+        bool EndTextureRendering(
+            IRHITexture* color_texture, IRHITexture* depth_texture) {
+            if (!color_texture) {
+                return false;
+            }
+            vkCmdEndRendering(command_buffer_);
+            if (!TransitionTexture(
+                    color_texture, 0, RHITextureState::ShaderRead)) {
+                return false;
+            }
+            return !depth_texture || TransitionTexture(
+                depth_texture, 0, RHITextureState::ShaderRead);
         }
 
         /**
@@ -736,6 +856,20 @@ namespace leisure {
 
     bool VulkanRHICommandBuffer::EndDepthRendering(IRHITexture* texture, uint32_t layer) {
         return impl_->EndDepthRendering(texture, layer);
+    }
+
+    bool VulkanRHICommandBuffer::BeginTextureRendering(
+        IRHITexture* color_texture, IRHITexture* depth_texture,
+        uint32_t width, uint32_t height, const float clear_color[4],
+        float clear_depth) {
+        return impl_->BeginTextureRendering(
+            color_texture, depth_texture, width, height,
+            clear_color, clear_depth);
+    }
+
+    bool VulkanRHICommandBuffer::EndTextureRendering(
+        IRHITexture* color_texture, IRHITexture* depth_texture) {
+        return impl_->EndTextureRendering(color_texture, depth_texture);
     }
 
     bool VulkanRHICommandBuffer::Submit(IRHISemaphore* wait_semaphore, IRHISemaphore* semaphore_to_signal, IRHIFence* fence_to_signal) {

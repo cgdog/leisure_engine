@@ -1,5 +1,6 @@
 #pragma once
 
+#include "leisure/audio/audio_system.h"
 #include "leisure/core/window.h"
 #include "leisure/core/performance_stats.h"
 #include "leisure/events/event_bus.h"
@@ -9,6 +10,7 @@
 #include "leisure/rhi/rhi_swapchain.h"
 #include "leisure/rhi/rhi_sync.h"
 #include "leisure/render/renderer.h"
+#include "leisure/render/render_graph.h"
 #include "leisure/scene/scene.h"
 #include "leisure/ui/game_ui.h"
 #include <functional>
@@ -33,6 +35,8 @@ namespace leisure {
         PerformanceStatsConfig performance_stats;
         bool enable_physics = false;
         PhysicsWorldConfig physics;
+        bool enable_audio = false;
+        AudioSystemConfig audio;
         
         /**
          * @brief Maximum number of frames that can be processed simultaneously.
@@ -62,6 +66,8 @@ namespace leisure {
         using UICallback = std::function<void(GameUI&)>;
         using PreRenderCallback =
             std::function<void(IRHICommandBuffer*, const RenderFrameData&)>;
+        using RenderGraphCallback =
+            std::function<void(RenderGraph&, const RenderFrameData&)>;
         
         /**
          * @brief Constructs an Engine object.
@@ -118,6 +124,7 @@ namespace leisure {
         EventBus* GetEventBus() const { return event_bus_.get(); }
         InputSystem* GetInputSystem() const { return input_system_.get(); }
         PhysicsWorld* GetPhysicsWorld() const { return physics_world_.get(); }
+        AudioSystem* GetAudioSystem() const { return audio_system_.get(); }
         PerformanceStats* GetPerformanceStats() const {
             return performance_stats_.get();
         }
@@ -140,6 +147,9 @@ namespace leisure {
         void SetPreRenderCallback(PreRenderCallback callback) {
             pre_render_callback_ = std::move(callback);
         }
+        void SetRenderGraphCallback(RenderGraphCallback callback) {
+            render_graph_callback_ = std::move(callback);
+        }
 
     private:
         /**
@@ -157,6 +167,7 @@ namespace leisure {
         std::unique_ptr<IWindow> window_;
         std::unique_ptr<EventBus> event_bus_;
         std::unique_ptr<InputSystem> input_system_;
+        std::unique_ptr<AudioSystem> audio_system_;
         std::unique_ptr<PhysicsWorld> physics_world_;
         std::unique_ptr<PerformanceStats> performance_stats_;
         std::unique_ptr<IRHIDevice> rhi_device_;
@@ -166,6 +177,7 @@ namespace leisure {
         RenderCallback render_callback_;  // Application render callback
         UICallback ui_callback_;
         PreRenderCallback pre_render_callback_;
+        RenderGraphCallback render_graph_callback_;
         std::unique_ptr<GameUIBackend> game_ui_backend_;
         
         // Frame management (managed by Engine, not Swapchain)

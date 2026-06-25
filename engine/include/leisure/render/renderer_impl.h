@@ -25,7 +25,9 @@ namespace leisure {
         ~Renderer() override;
 
         bool Initialize(IRHIDevice* device, IRHISwapchain* swapchain) override;
-        bool RenderFrame(IRHICommandBuffer* command_buffer, uint32_t image_index, uint32_t frame_index) override;
+        bool RenderFrame(IRHICommandBuffer* command_buffer,
+                         uint32_t image_index, uint32_t frame_index,
+                         RenderGraph* graph = nullptr) override;
         void FlushDrawCalls(IRHICommandBuffer* command_buffer, uint32_t image_index) override;
         void ResetDescriptorPool(uint32_t frame_index) override;
         void WaitIdle() override;
@@ -36,6 +38,9 @@ namespace leisure {
         }
         void SetPerformanceStats(PerformanceStats* stats) override {
             performance_stats_ = stats;
+        }
+        void SetPostProcessing(PostProcessing* post_processing) override {
+            post_processing_ = post_processing;
         }
 
         // ========== Resource Management (IRenderer interface) ==========
@@ -69,6 +74,12 @@ namespace leisure {
                              uint32_t height,
                              const std::vector<DrawCall>& draws,
                              const MaterialParameters& pass_parameters = {}) override;
+        bool RenderScenePass(
+            IRHICommandBuffer* command_buffer, uint32_t image_index,
+            const SceneRenderPassDesc& desc) override;
+        bool RenderFullscreenPass(
+            IRHICommandBuffer* command_buffer, uint32_t image_index,
+            const FullscreenPassDesc& desc) override;
         void SubmitFrameData(const RenderFrameData& frame_data) override;
         void SubmitDraw(const DrawCall& draw_call) override;
         void DestroyShader(ShaderHandle shader) override;
@@ -76,7 +87,16 @@ namespace leisure {
         void DestroyPipeline(PipelineHandle pipeline) override;
         void DestroyBuffer(BufferHandle buffer) override;
         TextureHandle RegisterTexture(IRHITexture* texture, IRHISampler* sampler) override;
+        TextureHandle CreateRenderTexture(
+            const RenderTextureDesc& desc) override;
+        bool ResizeRenderTexture(
+            TextureHandle texture, uint32_t width, uint32_t height) override;
+        bool GetTextureInfo(
+            TextureHandle texture, TextureInfo* info) const override;
         void DestroyTexture(TextureHandle texture) override;
+        uint32_t GetRenderWidth() const override;
+        uint32_t GetRenderHeight() const override;
+        RHITextureFormat GetBackbufferFormat() const override;
 
     private:
         // Internal resource structures
@@ -96,10 +116,13 @@ namespace leisure {
 
         struct PipelineResource {
             std::unique_ptr<IRHIPipeline> pipeline;
+            std::unordered_map<uint64_t, std::unique_ptr<IRHIPipeline>>
+                variants;
             ShaderHandle vertex_shader;
             ShaderHandle fragment_shader;
             ShaderHandle compute_shader = INVALID_SHADER;
             ShaderLayout layout;
+            GraphicsPipelineDesc graphics_desc;
             bool blend_enable = false;
             uint32_t topology = Topology::TriangleList;
         };
@@ -107,6 +130,10 @@ namespace leisure {
         struct TextureResource {
             IRHITexture* rhi_texture = nullptr;
             IRHISampler* rhi_sampler = nullptr;
+            std::unique_ptr<IRHITexture> owned_texture;
+            std::unique_ptr<IRHISampler> owned_sampler;
+            RenderTextureDesc render_desc;
+            bool render_texture = false;
         };
 
         struct BufferResource {
@@ -118,7 +145,15 @@ namespace leisure {
         void ExecuteDrawCall(IRHICommandBuffer* command_buffer, const DrawCall& draw_call,
                              uint32_t render_width, uint32_t render_height,
                              const RenderViewport& viewport,
-                             const FrameParams* frame_override);
+                             const FrameParams* frame_override,
+                             RHITextureFormat color_format,
+                             bool has_depth);
+        std::unique_ptr<IRHIPipeline> CreateGraphicsRHIPipeline(
+            const GraphicsPipelineDesc& pipeline_desc,
+            const ShaderLayout& pipeline_layout);
+        IRHIPipeline* ResolveGraphicsPipeline(
+            PipelineResource* resource, RHITextureFormat color_format,
+            bool has_depth);
         bool ReflectShaderLayout(const std::string& file_path, const std::string& entry_point,
                                  ShaderLayout* out_layout, RHIShaderStage* out_stage);
         ShaderLayout MergeShaderLayouts(const ShaderLayout& vertex_layout, const ShaderLayout& fragment_layout);
@@ -130,7 +165,22 @@ namespace leisure {
         void BindMaterialResources(IRHICommandBuffer* command_buffer,
                                    const MaterialParameters& material,
                                    const PipelineResource& pipeline_resource,
+                                   IRHIPipeline* pipeline,
                                    bool use_environment_fallback);
+        IRHITexture* ResolveTexture(TextureHandle texture) const;
+        RHITextureFormat ResolveTargetFormat(TextureHandle texture) const;
+        bool BeginColorPass(IRHICommandBuffer* command_buffer,
+                            uint32_t image_index,
+                            TextureHandle color_target,
+                            TextureHandle depth_target,
+                            const glm::vec4& clear_color,
+                            uint32_t* width, uint32_t* height);
+        bool EndColorPass(IRHICommandBuffer* command_buffer,
+                          uint32_t image_index,
+                          TextureHandle color_target,
+                          TextureHandle depth_target);
+        void AddDefaultFramePasses(
+            RenderGraph* graph, uint32_t image_index);
 
     private:
         IRHIDevice* device_ = nullptr;
@@ -173,5 +223,6 @@ namespace leisure {
         bool default_layout_initialized_ = false;
         std::function<void(IRHICommandBuffer*)> overlay_callback_;
         PerformanceStats* performance_stats_ = nullptr;
+        PostProcessing* post_processing_ = nullptr;
     };
 }

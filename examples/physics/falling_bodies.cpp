@@ -111,10 +111,10 @@ int main(int argc, char* argv[]) {
             &render_resources, scene, camera,
             engine.GetCurrentFrameIndex());
     });
-    engine.SetPreRenderCallback(
-        [&](IRHICommandBuffer* command_buffer,
-            const RenderFrameData& frame_data) {
-            render_resources.shadows.Render(command_buffer, frame_data);
+    engine.SetRenderGraphCallback(
+        [&](RenderGraph& graph, const RenderFrameData& frame_data) {
+            render_resources.shadows.AddRenderGraphPasses(
+                graph, frame_data);
         });
 
     engine.Run();

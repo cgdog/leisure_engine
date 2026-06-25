@@ -23,11 +23,14 @@ Do not use C++20 modules.
 - `engine/include/leisure/animation/`: public property, skeletal-animation, and GPU-skinning helpers.
 - `engine/include/leisure/physics/`: public backend-independent physics API.
 - `engine/include/leisure/ui/`: public backend-independent `GameUI` API.
+- `engine/include/leisure/render/`: public renderer, Render Texture,
+  RenderGraph, shadow, and post-processing APIs.
 - `engine/src/`: engine implementation.
 - `engine/src/animation/`: animation evaluation and GPU skinning-palette implementation.
 - `engine/src/physics/backend/jolt/`: private Jolt integration.
 - `engine/src/rhi/backend/vulkan/`: Vulkan RHI implementation details.
 - `engine/src/ui/`: internal `GameUI` backend, currently Dear ImGui with GLFW and Vulkan.
+- `cmake/LeisurePackaging.cmake`: runtime installation and ZIP/CPack rules.
 - `examples/`: development examples used to validate features.
 - `examples/primitives/`: renders procedural primitives such as quad, sphere, capsule, cylinder, cube, icosphere, and cone.
 - `examples/gltf_demo/`: loads a glTF model and renders a PBR material setup with GPU-baked IBL textures.
@@ -35,7 +38,13 @@ Do not use C++20 modules.
 - `examples/animation_demo/`: validates CPU property animation, glTF skeletal animation, GPU skinning, and animation controls through `GameUI`.
 - `examples/physics/`: validates rigid bodies and capsule character control with PBR, IBL, and CSM shadows.
 - `examples/instancing/`: validates dynamic GPU instanced rendering.
+- `examples/render_texture/`: renders one scene layer into a texture and
+  samples it through the normal material texture path.
+- `examples/post_processing/`: validates HDR post processing, built-in
+  effects, a custom effect, and live `GameUI` controls.
 - `engine/shaders/`: Slang shader sources and generated `.spv` files.
+- `engine/shaders/post_processing/`: shared fullscreen, bloom, vignette,
+  tone-mapping, and post-process example shaders.
 - `third_party/`: vendored dependencies.
 - `editor/`: present but not currently enabled from the root CMake file.
 
@@ -66,6 +75,22 @@ engine/shaders/compile_shaders.sh
 
 This script expects `slangc` either on `PATH` or under `$VULKAN_SDK/bin/slangc`.
 
+CMake itself discovers Slang through `slangConfig.cmake`. It searches
+`LEISURE_SLANG_ROOT`, `SLANG_ROOT`, `VULKAN_SDK`, repository-local Slang
+installations, and normal CMake package paths. Configuration must fail if the
+Slang package, runtime, compiler, or required compiler plugins are missing.
+Runtime C++ code must not reconstruct the SDK path from environment variables.
+
+Create the distributable ZIP with:
+
+```sh
+cmake --build build --target package
+```
+
+The package keeps executables, `slangc`, dynamically loaded Slang plugins, and
+runtime libraries together at its top level. Keep shaders and assets in their
+existing subdirectories.
+
 ## Architecture Notes
 
 The engine builds a static library target named `leisure_engine`.
@@ -76,6 +101,14 @@ Main public layers:
 - `leisure::PerformanceStats`: records FPS, frame/CPU time, executed draw calls, and triangle counts.
 - `leisure::Scene` / `leisure::SceneNode`: simple scene hierarchy and draw-call submission layer.
 - `leisure::IRenderer`: renderer-facing resource handles, graphics/compute pipeline creation, draw submission, compute dispatch, and depth-pass recording API.
+- `leisure::RenderGraph`: per-frame pass graph with explicit texture reads,
+  color/depth writes, backbuffer writes, stable dependency sorting, and
+  user-defined execution callbacks.
+- Render textures are renderer-owned textures created with
+  `IRenderer::CreateRenderTexture`. They use the same `TextureHandle` and
+  `MaterialParameters::SetTexture` path as loaded textures.
+- `leisure::PostProcessing`: builds an HDR RenderGraph chain with bloom,
+  custom effects, vignette, and a final optional tone-mapping/present pass.
 - `leisure::CascadedShadowMap`: computes stable directional-light cascades and records depth-only shadow passes.
 - `leisure::PropertyAnimator`: callback-backed CPU keyframe animation for arbitrary engine or application properties.
 - `leisure::SkeletalAnimator`: evaluates glTF node animation and produces world transforms and skin matrices.
@@ -90,11 +123,15 @@ Current implementation flow:
 1. `Engine::Initialize` creates enabled subsystems, the platform window, RHI device, swapchain, renderer, scene, and sync resources.
 2. Examples create resources through `ResourceManager` and `IRenderer`.
 3. Scene nodes store mesh/pipeline/texture/material handles and produce `DrawCall` data.
-4. The renderer flushes submitted draw calls through RHI command buffers.
+4. `Engine` creates a `RenderGraph`, applications add optional passes through
+   `SetRenderGraphCallback`, and the renderer appends the main scene or
+   post-processing passes.
 5. Backend-specific objects are created through factory functions in `engine/src/rhi/rhi_factory.cpp`.
 6. HDR environment maps are uploaded by `ResourceManager` and baked by the Vulkan backend into irradiance, prefiltered specular, and BRDF LUT textures for PBR IBL.
 7. Optional `GameUI` rendering is owned by `Engine`; examples enable it through `EngineConfig::enable_game_ui` and register `Engine::SetUICallback`.
-8. `Engine::SetPreRenderCallback` records compute and offscreen passes before the main scene pass. Directional-shadow and physics examples use it for CSM depth rendering.
+8. Directional-shadow and physics examples add CSM depth passes through
+   `CascadedShadowMap::AddRenderGraphPasses`. `SetPreRenderCallback` remains a
+   legacy compatibility hook wrapped as an early graph pass.
 9. Instanced draws bind `InstanceData` through the reflected `gInstanceData` storage buffer and use the RHI draw instance count.
 
 Frame callback order is:
@@ -102,8 +139,10 @@ Frame callback order is:
 1. Begin the performance sample, start the active `GameUI` backend frame, render the optional performance overlay, invoke `Engine::SetUICallback(GameUI&)`, and finalize UI draw data.
 2. Invoke `Engine::SetRenderCallback` to update frame state and submit scene draws.
 3. Step physics when enabled, update the scene, and build immutable `RenderFrameData`.
-4. Invoke `Engine::SetPreRenderCallback` with the active command buffer and frame data.
-5. Record the main graphics pass followed by the `GameUI` overlay.
+4. Invoke `Engine::SetRenderGraphCallback` so application passes can declare
+   texture dependencies; wrap the optional legacy pre-render callback.
+5. Append and execute the main scene pass, or the HDR post-processing chain,
+   followed by the `GameUI` overlay in the final backbuffer pass.
 6. Present and finalize the performance sample.
 
 ## GameUI Boundary Rules
@@ -137,6 +176,8 @@ Preferred:
 - Keep backend-specific includes out of `engine/include/leisure/`.
 - Keep graphics and compute pipeline binding explicit through `RHIPipelineBindPoint`.
 - Represent synchronization through RHI commands such as `ComputeMemoryBarrier`; do not expose Vulkan pipeline-stage or access-mask values in public APIs.
+- Keep RenderGraph resource declarations backend-independent. Image layout
+  transitions belong in the RHI command implementation.
 
 Avoid:
 
@@ -157,6 +198,7 @@ Current public RHI APIs still contain some `void*` native handles and some integ
 - Use `glm` for math. `GLM_FORCE_DEPTH_ZERO_TO_ONE=1` is defined by the engine target and propagated to examples.
 - Destroy renderer-owned handles and call helper cleanup methods before `Engine` is destroyed. `CascadedShadowMap::Cleanup` requires its renderer to still be alive.
 - Call `GPUSkinningPalette::Cleanup` before its renderer is destroyed.
+- Call `PostProcessing::Cleanup` before its renderer is destroyed.
 - Keep changes scoped. Do not refactor unrelated systems while implementing a feature or fix.
 - Do not reformat unrelated existing code just to make it match Google C++ Style.
 - Do not edit vendored code in `third_party/` unless the task explicitly requires it.
@@ -165,6 +207,8 @@ Current public RHI APIs still contain some `void*` native handles and some integ
 ## Shader Guidelines
 
 - Author shaders in Slang (`.slang`) under `engine/shaders/`.
+- Keep engine-provided post-process shaders together under
+  `engine/shaders/post_processing/`.
 - Generated SPIR-V files (`.spv`) are currently checked in next to sources.
 - Most shaders use `main` as the entry point.
 - Keep shader-side layouts synchronized with C++ push constant and descriptor structs. Several renderer structs have `static_assert` size checks for this reason.
@@ -178,8 +222,21 @@ Current public RHI APIs still contain some `void*` native handles and some integ
 - Instanced shaders consume `InstanceData` through the reflected storage-buffer name `gInstanceData`.
 - Skinned vertices carry `JOINTS` and `WEIGHTS` at locations `5` and `6`. Built-in PBR and Blinn-Phong vertex shaders read joint matrices from the reflected `gJointMatrices` storage buffer.
 - PBR fragment output should remain linear when rendering to an sRGB attachment; do not add manual gamma correction unless the render target format changes.
+- HDR scene and intermediate post-process render textures use linear
+  `R16G16B16A16_SFLOAT`. Tone mapping/presentation is last; shaders writing to
+  the sRGB swapchain must still output linear values.
+- Custom post-process fragment shaders sample the previous stage through the
+  reflected `gSource` texture and should preserve linear color unless they are
+  explicitly the presentation pass.
 - IBL generation shaders should keep cube-face direction reconstruction in fragment shader paths so they work with the fullscreen-triangle bake pipeline.
 - Remember that shader output is Vulkan/SPIR-V today, but the source language choice should support future backend expansion.
+- Keep Slang headers, COM pointers, sessions, reflection objects, resource
+  shapes, and compiler invocation helpers private to engine implementation
+  files. Public headers and examples must not expose `slang::*`, `Slang::*`,
+  or `Slang*` API types.
+- `ShaderCompiler` is an internal renderer helper. Its configured development
+  compiler path comes from CMake; packaged builds resolve `slangc` beside the
+  executable before using that development path.
 
 ## Examples
 
@@ -193,6 +250,10 @@ Examples are development validation programs, not polished engine API samples ye
 - `examples/physics/physics_falling` validates Jolt rigid bodies, PBR/IBL, CSM shadows, and performance statistics.
 - `examples/physics/physics_character` validates the capsule character controller, uneven terrain, bridges, PBR/IBL, CSM shadows, and camera follow.
 - `examples/instancing` validates dynamic per-frame instance buffers and one draw call for hundreds of instances.
+- `examples/render_texture` validates offscreen color/depth rendering and
+  sampling the result as a normal material texture.
+- `examples/post_processing` validates bloom, custom post processing,
+  vignette, tone mapping, effect ordering, and `GameUI` parameters.
 
 Some examples currently use local absolute paths and direct GLFW input. That is acceptable as current development scaffolding, but do not let those assumptions leak into engine public APIs.
 
@@ -210,6 +271,10 @@ Some examples currently use local absolute paths and direct GLFW input. That is 
 - glTF loading includes node hierarchies, mesh instances, joint/weight attributes, skins, inverse bind matrices, and translation/rotation/scale animation channels.
 - CPU `PropertyAnimator`, glTF `SkeletalAnimator`, and per-frame `GPUSkinningPalette` support the current animation workflow.
 - Directional-light CSM supports 1-4 cascades, stable texel-snapped projections, depth texture arrays, configurable bias, 3x3 PCF, and cascade visualization.
+- RenderGraph orders declared texture hazards and now composes shadow, scene,
+  Render Texture, post-processing, and presentation passes.
+- Post processing uses linear HDR intermediates and supports bloom, vignette,
+  optional Reinhard/ACES tone mapping, and user fragment-shader effects.
 - IBL in `examples/gltf_demo` is expected to render correctly for `DamagedHelmet.glb`; regressions should be checked against C++ texture binding, Slang shader layouts, color-space handling, and generated `.spv` files.
 - CSM regressions should be checked against camera-depth split selection, depth-array layer transitions, front-face culling in the shadow pass, and per-frame shadow uniform buffers.
 - Renderer/resource APIs are still evolving; prefer small, testable improvements over large rewrites.
@@ -235,6 +300,16 @@ For shader changes, run:
 engine/shaders/compile_shaders.sh
 ```
 
+For packaging changes, run and inspect:
+
+```sh
+cmake --build build --target package
+unzip -l build/leisure_engine-*.zip
+```
+
+Verify packaged `slangc` in an environment without `VULKAN_SDK`, and launch at
+least one packaged rendering example from the extracted directory.
+
 For rendering changes, run the relevant executable from `build/bin` when local graphics support is available. If execution is not possible in the current environment, report that clearly.
 
 Useful rendering regressions:
@@ -246,11 +321,17 @@ Useful rendering regressions:
 ./build/bin/physics_falling
 ./build/bin/physics_character
 ./build/bin/instancing
+./build/bin/render_texture
+./build/bin/post_processing
 ```
 
 `directional_shadow` exercises compute dispatch, `GameUI`, depth-only rendering, texture arrays, and CSM. `gltf_demo` exercises glTF/PBR, IBL baking, and skybox rendering. `animation_demo` exercises property animation, glTF skeletal evaluation, GPU skinning, and `GameUI`.
 
 `physics_falling` and `physics_character` exercise Jolt integration, procedural collision visuals, PBR/IBL, CSM, and the shared performance overlay. `instancing` verifies that triangle statistics include instance counts.
+
+`render_texture` exercises offscreen color/depth attachments and unified
+texture consumption. `post_processing` exercises the HDR graph, built-in and
+custom effects, final tone mapping, and UI overlay composition.
 
 ## Agent Working Rules
 
