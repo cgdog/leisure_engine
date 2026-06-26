@@ -15,6 +15,7 @@
 
 namespace leisure {
     class IRHICommandBuffer;
+    class DeferredRendering;
 
     /**
      * @brief Generic renderer implementation using RHI interfaces.
@@ -41,6 +42,9 @@ namespace leisure {
         }
         void SetPostProcessing(PostProcessing* post_processing) override {
             post_processing_ = post_processing;
+        }
+        void SetDeferredRendering(DeferredRendering* deferred_rendering) override {
+            deferred_rendering_ = deferred_rendering;
         }
 
         // ========== Resource Management (IRenderer interface) ==========
@@ -77,6 +81,9 @@ namespace leisure {
         bool RenderScenePass(
             IRHICommandBuffer* command_buffer, uint32_t image_index,
             const SceneRenderPassDesc& desc) override;
+        bool RenderScenePassMRT(
+            IRHICommandBuffer* command_buffer, uint32_t image_index,
+            const MRTSceneRenderPassDesc& desc) override;
         bool RenderFullscreenPass(
             IRHICommandBuffer* command_buffer, uint32_t image_index,
             const FullscreenPassDesc& desc) override;
@@ -112,6 +119,7 @@ namespace leisure {
             std::unique_ptr<IRHIBuffer> index_buffer;
             uint32_t vertex_count = 0;
             uint32_t index_count = 0;
+            BoundingSphere bounds;
         };
 
         struct PipelineResource {
@@ -147,13 +155,14 @@ namespace leisure {
                              const RenderViewport& viewport,
                              const FrameParams* frame_override,
                              RHITextureFormat color_format,
+                             uint32_t color_attachment_count,
                              bool has_depth);
         std::unique_ptr<IRHIPipeline> CreateGraphicsRHIPipeline(
             const GraphicsPipelineDesc& pipeline_desc,
             const ShaderLayout& pipeline_layout);
         IRHIPipeline* ResolveGraphicsPipeline(
             PipelineResource* resource, RHITextureFormat color_format,
-            bool has_depth);
+            uint32_t color_attachment_count, bool has_depth);
         bool ReflectShaderLayout(const std::string& file_path, const std::string& entry_point,
                                  ShaderLayout* out_layout, RHIShaderStage* out_stage);
         ShaderLayout MergeShaderLayouts(const ShaderLayout& vertex_layout, const ShaderLayout& fragment_layout);
@@ -175,10 +184,29 @@ namespace leisure {
                             TextureHandle depth_target,
                             const glm::vec4& clear_color,
                             uint32_t* width, uint32_t* height);
+        bool BeginColorPassMRT(IRHICommandBuffer* command_buffer,
+                               const std::vector<TextureHandle>& color_targets,
+                               TextureHandle depth_target,
+                               const glm::vec4& clear_color,
+                               uint32_t* width, uint32_t* height);
         bool EndColorPass(IRHICommandBuffer* command_buffer,
                           uint32_t image_index,
                           TextureHandle color_target,
                           TextureHandle depth_target);
+        bool EndColorPassMRT(IRHICommandBuffer* command_buffer,
+                             const std::vector<TextureHandle>& color_targets,
+                             TextureHandle depth_target);
+        bool RenderScenePassInternal(
+            IRHICommandBuffer* command_buffer, uint32_t image_index,
+            const std::vector<TextureHandle>& color_targets,
+            TextureHandle depth_target, LayerMask layer_mask,
+            const FrameParams* frame_override,
+            const glm::vec4& clear_color, bool render_overlay,
+            bool frustum_culling);
+        bool IsDrawVisible(const DrawCall& draw,
+                           const MeshResource& mesh,
+                           const FrameParams& frame) const;
+        void UpdateForwardPlusBuffers();
         void AddDefaultFramePasses(
             RenderGraph* graph, uint32_t image_index);
 
@@ -207,6 +235,14 @@ namespace leisure {
         TextureHandle next_texture_id_ = 1;
         BufferHandle next_buffer_id_ = 1;
         BufferHandle default_skinning_buffer_ = INVALID_BUFFER;
+        BufferHandle forward_plus_frame_buffer_ = INVALID_BUFFER;
+        BufferHandle forward_plus_lights_buffer_ = INVALID_BUFFER;
+        BufferHandle forward_plus_tiles_buffer_ = INVALID_BUFFER;
+        BufferHandle forward_plus_indices_buffer_ = INVALID_BUFFER;
+        size_t forward_plus_frame_capacity_ = 0;
+        size_t forward_plus_lights_capacity_ = 0;
+        size_t forward_plus_tiles_capacity_ = 0;
+        size_t forward_plus_indices_capacity_ = 0;
 
         // Pending draw calls
         std::vector<DrawCall> pending_draws_;
@@ -224,5 +260,6 @@ namespace leisure {
         std::function<void(IRHICommandBuffer*)> overlay_callback_;
         PerformanceStats* performance_stats_ = nullptr;
         PostProcessing* post_processing_ = nullptr;
+        DeferredRendering* deferred_rendering_ = nullptr;
     };
 }

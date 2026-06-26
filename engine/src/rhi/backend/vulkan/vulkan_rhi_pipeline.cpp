@@ -314,11 +314,13 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
     blend_attachment.dstAlphaBlendFactor =
         ToVkBlendFactor(desc.destination_alpha_blend_factor);
     blend_attachment.alphaBlendOp = ToVkBlendOp(desc.alpha_blend_op);
+    std::vector<VkPipelineColorBlendAttachmentState> blend_attachments(
+        desc.color_attachment_count, blend_attachment);
     VkPipelineColorBlendStateCreateInfo color_blending{};
     color_blending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     color_blending.attachmentCount = desc.color_attachment_count;
     color_blending.pAttachments =
-        desc.color_attachment_count > 0 ? &blend_attachment : nullptr;
+        blend_attachments.empty() ? nullptr : blend_attachments.data();
 
     std::vector<VkDynamicState> dynamic_states;
     if (desc.dynamic_states & DynamicState::Viewport) {
@@ -341,11 +343,13 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
 
     const VkFormat color_format = ToVkAttachmentFormat(desc.color_attachment_format);
     const VkFormat depth_format = ToVkAttachmentFormat(desc.depth_attachment_format);
+    std::vector<VkFormat> color_formats(
+        desc.color_attachment_count, color_format);
     VkPipelineRenderingCreateInfo rendering_info{};
     rendering_info.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     rendering_info.colorAttachmentCount = desc.color_attachment_count;
     rendering_info.pColorAttachmentFormats =
-        desc.color_attachment_count > 0 ? &color_format : nullptr;
+        color_formats.empty() ? nullptr : color_formats.data();
     rendering_info.depthAttachmentFormat = depth_format;
 
     VkGraphicsPipelineCreateInfo pipeline_info{};

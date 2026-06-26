@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 namespace leisure {
 
@@ -212,12 +213,20 @@ namespace leisure {
             uint32_t width, uint32_t height,
             const float clear_color[4] = nullptr,
             float clear_depth = 1.0f) = 0;
+        virtual bool BeginTextureRendering(
+            const std::vector<IRHITexture*>& color_textures,
+            IRHITexture* depth_texture, uint32_t width, uint32_t height,
+            const float clear_color[4] = nullptr,
+            float clear_depth = 1.0f) = 0;
 
         /**
          * @brief Ends texture rendering and makes written attachments readable.
          */
         virtual bool EndTextureRendering(
             IRHITexture* color_texture, IRHITexture* depth_texture) = 0;
+        virtual bool EndTextureRendering(
+            const std::vector<IRHITexture*>& color_textures,
+            IRHITexture* depth_texture) = 0;
 
         /**
          * @brief Submits the command buffer to the GPU queue.

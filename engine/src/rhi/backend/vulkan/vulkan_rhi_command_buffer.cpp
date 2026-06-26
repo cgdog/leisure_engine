@@ -622,16 +622,21 @@ namespace leisure {
         }
 
         bool BeginTextureRendering(
-            IRHITexture* color_texture, IRHITexture* depth_texture,
-            uint32_t width, uint32_t height, const float clear_color[4],
-            float clear_depth) {
-            if (!color_texture ||
-                color_texture->GetFormat() == RHITextureFormat::D32_SFLOAT) {
+            const std::vector<IRHITexture*>& color_textures,
+            IRHITexture* depth_texture, uint32_t width, uint32_t height,
+            const float clear_color[4], float clear_depth) {
+            if (color_textures.empty()) {
                 return false;
             }
-            if (!TransitionTexture(
-                    color_texture, 0, RHITextureState::ColorAttachment)) {
-                return false;
+            for (IRHITexture* color_texture : color_textures) {
+                if (!color_texture ||
+                    color_texture->GetFormat() == RHITextureFormat::D32_SFLOAT) {
+                    return false;
+                }
+                if (!TransitionTexture(
+                        color_texture, 0, RHITextureState::ColorAttachment)) {
+                    return false;
+                }
             }
             if (depth_texture &&
                 !TransitionTexture(
@@ -639,21 +644,26 @@ namespace leisure {
                 return false;
             }
 
-            VkRenderingAttachmentInfo color_attachment{};
-            color_attachment.sType =
-                VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-            color_attachment.imageView = static_cast<VkImageView>(
-                color_texture->GetNativeImageView());
-            color_attachment.imageLayout =
-                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            color_attachment.loadOp = clear_color ?
-                VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-            color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            if (clear_color) {
-                color_attachment.clearValue.color = {{
-                    clear_color[0], clear_color[1],
-                    clear_color[2], clear_color[3],
-                }};
+            std::vector<VkRenderingAttachmentInfo> color_attachments(
+                color_textures.size());
+            for (size_t i = 0; i < color_textures.size(); ++i) {
+                VkRenderingAttachmentInfo& color_attachment =
+                    color_attachments[i];
+                color_attachment.sType =
+                    VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+                color_attachment.imageView = static_cast<VkImageView>(
+                    color_textures[i]->GetNativeImageView());
+                color_attachment.imageLayout =
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                color_attachment.loadOp = clear_color ?
+                    VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+                color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                if (clear_color) {
+                    color_attachment.clearValue.color = {{
+                        clear_color[0], clear_color[1],
+                        clear_color[2], clear_color[3],
+                    }};
+                }
             }
 
             VkRenderingAttachmentInfo depth_attachment{};
@@ -673,26 +683,46 @@ namespace leisure {
             rendering_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
             rendering_info.renderArea.extent = {width, height};
             rendering_info.layerCount = 1;
-            rendering_info.colorAttachmentCount = 1;
-            rendering_info.pColorAttachments = &color_attachment;
+            rendering_info.colorAttachmentCount =
+                static_cast<uint32_t>(color_attachments.size());
+            rendering_info.pColorAttachments = color_attachments.data();
             rendering_info.pDepthAttachment =
                 depth_texture ? &depth_attachment : nullptr;
             vkCmdBeginRendering(command_buffer_, &rendering_info);
             return true;
         }
 
+        bool BeginTextureRendering(
+            IRHITexture* color_texture, IRHITexture* depth_texture,
+            uint32_t width, uint32_t height, const float clear_color[4],
+            float clear_depth) {
+            std::vector<IRHITexture*> color_textures = {color_texture};
+            return BeginTextureRendering(
+                color_textures, depth_texture, width, height, clear_color,
+                clear_depth);
+        }
+
         bool EndTextureRendering(
-            IRHITexture* color_texture, IRHITexture* depth_texture) {
-            if (!color_texture) {
+            const std::vector<IRHITexture*>& color_textures,
+            IRHITexture* depth_texture) {
+            if (color_textures.empty()) {
                 return false;
             }
             vkCmdEndRendering(command_buffer_);
-            if (!TransitionTexture(
-                    color_texture, 0, RHITextureState::ShaderRead)) {
-                return false;
+            for (IRHITexture* color_texture : color_textures) {
+                if (!TransitionTexture(
+                        color_texture, 0, RHITextureState::ShaderRead)) {
+                    return false;
+                }
             }
             return !depth_texture || TransitionTexture(
                 depth_texture, 0, RHITextureState::ShaderRead);
+        }
+
+        bool EndTextureRendering(
+            IRHITexture* color_texture, IRHITexture* depth_texture) {
+            std::vector<IRHITexture*> color_textures = {color_texture};
+            return EndTextureRendering(color_textures, depth_texture);
         }
 
         /**
@@ -867,9 +897,24 @@ namespace leisure {
             clear_color, clear_depth);
     }
 
+    bool VulkanRHICommandBuffer::BeginTextureRendering(
+        const std::vector<IRHITexture*>& color_textures,
+        IRHITexture* depth_texture, uint32_t width, uint32_t height,
+        const float clear_color[4], float clear_depth) {
+        return impl_->BeginTextureRendering(
+            color_textures, depth_texture, width, height,
+            clear_color, clear_depth);
+    }
+
     bool VulkanRHICommandBuffer::EndTextureRendering(
         IRHITexture* color_texture, IRHITexture* depth_texture) {
         return impl_->EndTextureRendering(color_texture, depth_texture);
+    }
+
+    bool VulkanRHICommandBuffer::EndTextureRendering(
+        const std::vector<IRHITexture*>& color_textures,
+        IRHITexture* depth_texture) {
+        return impl_->EndTextureRendering(color_textures, depth_texture);
     }
 
     bool VulkanRHICommandBuffer::Submit(IRHISemaphore* wait_semaphore, IRHISemaphore* semaphore_to_signal, IRHIFence* fence_to_signal) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -40,17 +41,71 @@ static_assert(sizeof(LightingParams) == 80,
  */
 struct FrameParams {
     glm::mat4 view_proj = glm::mat4(1.0f);
+    glm::mat4 view = glm::mat4(1.0f);
+    glm::mat4 projection = glm::mat4(1.0f);
     glm::vec3 camera_pos = glm::vec3(0.0f, 0.0f, 3.0f);
     float time = 0.0f;
 };
 
 static_assert(sizeof(glm::mat4) == 64, "glm::mat4 must be 64 bytes");
 
+struct BoundingSphere {
+    glm::vec3 center = glm::vec3(0.0f);
+    float radius = 0.0f;
+};
+
 struct DirectionalLight {
     glm::vec3 direction = glm::normalize(glm::vec3(0.5f, 1.0f, 0.8f));
     float intensity = 1.0f;
     glm::vec3 color = glm::vec3(1.0f);
     float padding = 0.0f;
+};
+
+struct PointLight {
+    glm::vec3 position = glm::vec3(0.0f);
+    float range = 10.0f;
+    glm::vec3 color = glm::vec3(1.0f);
+    float intensity = 1.0f;
+    bool casts_shadow = false;
+    float shadow_bias = 0.0015f;
+};
+
+struct SpotLight {
+    glm::vec3 position = glm::vec3(0.0f);
+    float range = 15.0f;
+    glm::vec3 direction = glm::vec3(0.0f, -1.0f, 0.0f);
+    float inner_cone_angle = glm::radians(18.0f);
+    glm::vec3 color = glm::vec3(1.0f);
+    float intensity = 1.0f;
+    float outer_cone_angle = glm::radians(28.0f);
+    bool casts_shadow = false;
+    float shadow_bias = 0.0015f;
+};
+
+enum class AreaLightShape : uint32_t {
+    Rectangle = 0,
+    Circle = 1,
+};
+
+struct AreaLight {
+    AreaLightShape shape = AreaLightShape::Rectangle;
+    glm::vec3 position = glm::vec3(0.0f);
+    float range = 12.0f;
+    glm::vec3 direction = glm::vec3(0.0f, -1.0f, 0.0f);
+    float width = 2.0f;
+    glm::vec3 up = glm::vec3(0.0f, 1.0f, 0.0f);
+    float height = 2.0f;
+    glm::vec3 color = glm::vec3(1.0f);
+    float intensity = 1.0f;
+    bool casts_shadow = false;
+    float shadow_bias = 0.0015f;
+};
+
+struct ForwardPlusConfig {
+    bool enabled = true;
+    uint32_t tile_size = 16;
+    uint32_t max_lights = 128;
+    uint32_t max_lights_per_tile = 64;
 };
 
 struct AmbientLight {
@@ -108,6 +163,7 @@ struct DrawCall {
     MaterialParameters material;
     FrameParams frame;
     LayerMask layer_mask = kDefaultLayer;
+    bool frustum_culling = true;
     uint32_t submesh_index = 0;
     InstanceBufferHandle instance_buffer = INVALID_INSTANCE_BUFFER;
     uint32_t instance_count = 1;
@@ -123,10 +179,15 @@ struct RenderFrameData {
     FrameParams frame;
     AmbientLight ambient;
     std::vector<DirectionalLight> directional_lights;
+    std::vector<PointLight> point_lights;
+    std::vector<SpotLight> spot_lights;
+    std::vector<AreaLight> area_lights;
+    ForwardPlusConfig forward_plus;
     RenderEnvironment environment;
     std::vector<RenderView> views;
     std::vector<DrawCall> draws;
     glm::vec4 clear_color = glm::vec4(0.1f, 0.1f, 0.2f, 1.0f);
+    bool frustum_culling_enabled = true;
 };
 
 } // namespace leisure

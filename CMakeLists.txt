@@ -134,7 +134,8 @@ foreach(leisure_example_target IN ITEMS
         primitives resource_test gltf_demo custom_shader directional_shadow
         animation_demo transparency split_screen events input_system
         physics_falling physics_character instancing render_texture
-        post_processing audio_demo serialization_demo)
+        post_processing frustum_culling forward_plus_lights
+        deferred_rendering terrain audio_demo serialization_demo)
     if(TARGET ${leisure_example_target})
         add_dependencies(${leisure_example_target} leisure_runtime_assets)
     endif()

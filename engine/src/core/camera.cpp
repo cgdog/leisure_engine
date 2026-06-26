@@ -240,9 +240,21 @@ void Camera::SetAspectRatio(float aspect_ratio) {
     UpdateProjectionMatrix();
 }
 
+void Camera::SetPerspective(float fov, float aspect_ratio,
+                            float near_plane, float far_plane) {
+    config_.type = CameraType::Perspective;
+    config_.fov = fov;
+    config_.aspect_ratio = aspect_ratio;
+    config_.near_plane = near_plane;
+    config_.far_plane = far_plane;
+    UpdateProjectionMatrix();
+}
+
 FrameParams Camera::GetFrameParams() const {
     FrameParams frame;
     frame.view_proj = view_projection_matrix_;
+    frame.view = view_matrix_;
+    frame.projection = projection_matrix_;
     frame.camera_pos = position_;
     return frame;
 }

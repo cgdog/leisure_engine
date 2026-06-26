@@ -89,6 +89,11 @@ namespace leisure {
         frame_data->frame = frame_;
         frame_data->ambient = ambient_;
         frame_data->directional_lights = directional_lights_;
+        frame_data->point_lights = point_lights_;
+        frame_data->spot_lights = spot_lights_;
+        frame_data->area_lights = area_lights_;
+        frame_data->forward_plus = forward_plus_;
+        frame_data->frustum_culling_enabled = frustum_culling_enabled_;
         frame_data->environment = environment_;
         frame_data->views = render_views_;
         frame_data->draws.clear();

@@ -28,13 +28,16 @@ target_sources(${engine_name}
     src/render/renderer_impl.cpp
     src/render/render_graph.cpp
     src/render/post_processing.cpp
+    src/render/deferred_rendering.cpp
     src/render/shader_compiler.cpp
     src/render/vulkan_shader_module.cpp
     src/render/cascaded_shadow_map.cpp
+    src/render/local_shadow_map.cpp
     src/physics/physics_types.cpp
     src/physics/backend/jolt/jolt_physics_world.cpp
     src/scene/scene.cpp
     src/scene/node.cpp
+    src/terrain/terrain.cpp
     src/ui/imgui_layer.cpp
     src/ui/audio_debug_ui.cpp
     src/ui/performance_stats_ui.cpp

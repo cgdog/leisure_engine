@@ -36,6 +36,8 @@ public:
     bool SliderAngle(std::string_view label, float* radians,
                      float minimum_degrees = -360.0f,
                      float maximum_degrees = 360.0f) override;
+    bool ColorEdit3(std::string_view label, glm::vec3* color) override;
+    bool ColorEdit4(std::string_view label, glm::vec4* color) override;
     bool Combo(std::string_view label, int* selected_index,
                std::span<const std::string_view> items) override;
     bool Button(std::string_view label) override;

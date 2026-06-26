@@ -111,6 +111,37 @@ namespace leisure {
         void AddDirectionalLight(const DirectionalLight& light) { directional_lights_.push_back(light); }
         const std::vector<DirectionalLight>& GetDirectionalLights() const { return directional_lights_; }
 
+        void ClearPointLights() { point_lights_.clear(); }
+        void AddPointLight(const PointLight& light) { point_lights_.push_back(light); }
+        const std::vector<PointLight>& GetPointLights() const { return point_lights_; }
+
+        void ClearSpotLights() { spot_lights_.clear(); }
+        void AddSpotLight(const SpotLight& light) { spot_lights_.push_back(light); }
+        const std::vector<SpotLight>& GetSpotLights() const { return spot_lights_; }
+
+        void ClearAreaLights() { area_lights_.clear(); }
+        void AddAreaLight(const AreaLight& light) { area_lights_.push_back(light); }
+        const std::vector<AreaLight>& GetAreaLights() const { return area_lights_; }
+
+        void ClearLocalLights() {
+            point_lights_.clear();
+            spot_lights_.clear();
+            area_lights_.clear();
+        }
+
+        ForwardPlusConfig& GetForwardPlusConfig() { return forward_plus_; }
+        const ForwardPlusConfig& GetForwardPlusConfig() const { return forward_plus_; }
+        void SetForwardPlusConfig(const ForwardPlusConfig& config) {
+            forward_plus_ = config;
+        }
+
+        void SetFrustumCullingEnabled(bool enabled) {
+            frustum_culling_enabled_ = enabled;
+        }
+        bool IsFrustumCullingEnabled() const {
+            return frustum_culling_enabled_;
+        }
+
         void SetEnvironment(const RenderEnvironment& environment) { environment_ = environment; }
         const RenderEnvironment& GetEnvironment() const { return environment_; }
 
@@ -167,6 +198,11 @@ namespace leisure {
         FrameParams frame_;
         AmbientLight ambient_;
         std::vector<DirectionalLight> directional_lights_;
+        std::vector<PointLight> point_lights_;
+        std::vector<SpotLight> spot_lights_;
+        std::vector<AreaLight> area_lights_;
+        ForwardPlusConfig forward_plus_;
+        bool frustum_culling_enabled_ = true;
         RenderEnvironment environment_;
         std::vector<RenderView> render_views_;
     };

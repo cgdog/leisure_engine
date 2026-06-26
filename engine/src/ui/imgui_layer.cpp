@@ -191,6 +191,22 @@ bool ImGuiLayer::SliderAngle(std::string_view label, float* radians,
                               maximum_degrees);
 }
 
+bool ImGuiLayer::ColorEdit3(std::string_view label, glm::vec3* color) {
+    if (!color) {
+        return false;
+    }
+    const std::string label_string(label);
+    return ImGui::ColorEdit3(label_string.c_str(), &color->x);
+}
+
+bool ImGuiLayer::ColorEdit4(std::string_view label, glm::vec4* color) {
+    if (!color) {
+        return false;
+    }
+    const std::string label_string(label);
+    return ImGui::ColorEdit4(label_string.c_str(), &color->x);
+}
+
 bool ImGuiLayer::Combo(std::string_view label, int* selected_index,
                        std::span<const std::string_view> items) {
     if (!selected_index || items.empty()) {

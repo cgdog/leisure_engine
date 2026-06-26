@@ -45,6 +45,13 @@ namespace leisure {
         void SetVisible(bool visible) { visible_ = visible; }
         bool IsVisible() const { return visible_; }
 
+        void SetFrustumCullingEnabled(bool enabled) {
+            frustum_culling_enabled_ = enabled;
+        }
+        bool IsFrustumCullingEnabled() const {
+            return frustum_culling_enabled_;
+        }
+
         void SetLayer(uint32_t layer) { layer_mask_ = LayerBit(layer); }
         void SetLayerMask(LayerMask layer_mask) { layer_mask_ = layer_mask; }
         LayerMask GetLayerMask() const { return layer_mask_; }
@@ -91,6 +98,7 @@ namespace leisure {
         LightingParams lighting_;
         FrameParams frame_;
         bool visible_ = true;
+        bool frustum_culling_enabled_ = true;
         LayerMask layer_mask_ = kDefaultLayer;
         uint32_t submesh_index_ = 0;
         InstanceBufferHandle instance_buffer_ = INVALID_INSTANCE_BUFFER;

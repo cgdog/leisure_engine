@@ -189,6 +189,8 @@ public:
      * @brief Update aspect ratio (call on window resize).
      */
     void SetAspectRatio(float aspect_ratio);
+    void SetPerspective(float fov, float aspect_ratio,
+                        float near_plane, float far_plane);
 
     void SetViewport(const RenderViewport& viewport) { config_.viewport = viewport; }
     const RenderViewport& GetViewport() const { return config_.viewport; }

@@ -1,15 +1,20 @@
 #include "leisure/render/renderer_impl.h"
 #include "leisure/core/performance_stats.h"
+#include "leisure/render/deferred_rendering.h"
 #include "leisure/render/post_processing.h"
 #include "leisure/render/render_graph.h"
 #include "leisure/rhi/rhi_factory.h"
 #include "leisure/rhi/rhi_command_buffer.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <limits>
 #include <sstream>
 #include <unordered_set>
 
@@ -90,6 +95,202 @@ namespace leisure {
                 default:
                     return Format::R8G8B8A8_UNORM;
             }
+        }
+
+        constexpr uint32_t kForwardPlusDefaultTileSize = 16;
+        constexpr uint32_t kForwardPlusFallbackMaxLights = 128;
+        constexpr uint32_t kForwardPlusFallbackMaxLightsPerTile = 64;
+
+        enum class GPULightType : uint32_t {
+            Directional = 0,
+            Point = 1,
+            Spot = 2,
+            RectangleArea = 3,
+            CircleArea = 4,
+        };
+
+        struct alignas(16) GPUForwardPlusFrame {
+            glm::uvec4 light_counts = glm::uvec4(0);
+            glm::uvec4 tile_info = glm::uvec4(1, 1, kForwardPlusDefaultTileSize,
+                                              kForwardPlusFallbackMaxLightsPerTile);
+            glm::vec4 ambient = glm::vec4(0.0f);
+            glm::vec4 camera_pos_time = glm::vec4(0.0f);
+            glm::mat4 view = glm::mat4(1.0f);
+            glm::mat4 projection = glm::mat4(1.0f);
+            glm::mat4 view_proj = glm::mat4(1.0f);
+            glm::mat4 inverse_view_proj = glm::mat4(1.0f);
+            glm::vec4 screen_size = glm::vec4(1.0f);
+        };
+
+        struct alignas(16) GPUForwardLight {
+            glm::vec4 position_range = glm::vec4(0.0f);
+            glm::vec4 direction_outer_cos = glm::vec4(0.0f);
+            glm::vec4 color_intensity = glm::vec4(1.0f);
+            glm::vec4 params = glm::vec4(0.0f);
+            glm::vec4 extra = glm::vec4(0.0f);
+        };
+
+        struct alignas(16) GPUForwardTile {
+            uint32_t offset = 0;
+            uint32_t count = 0;
+            uint32_t padding0 = 0;
+            uint32_t padding1 = 0;
+        };
+
+        BoundingSphere ComputeBounds(const MeshData& mesh_data) {
+            BoundingSphere bounds;
+            if (mesh_data.vertices.empty()) {
+                return bounds;
+            }
+            glm::vec3 minimum(std::numeric_limits<float>::max());
+            glm::vec3 maximum(std::numeric_limits<float>::lowest());
+            for (const Vertex& vertex : mesh_data.vertices) {
+                minimum = glm::min(minimum, vertex.position);
+                maximum = glm::max(maximum, vertex.position);
+            }
+            bounds.center = (minimum + maximum) * 0.5f;
+            for (const Vertex& vertex : mesh_data.vertices) {
+                bounds.radius = std::max(
+                    bounds.radius, glm::length(vertex.position - bounds.center));
+            }
+            return bounds;
+        }
+
+        std::array<glm::vec4, 6> ExtractFrustumPlanes(
+            const glm::mat4& view_projection) {
+            const glm::vec4 row0(
+                view_projection[0][0], view_projection[1][0],
+                view_projection[2][0], view_projection[3][0]);
+            const glm::vec4 row1(
+                view_projection[0][1], view_projection[1][1],
+                view_projection[2][1], view_projection[3][1]);
+            const glm::vec4 row2(
+                view_projection[0][2], view_projection[1][2],
+                view_projection[2][2], view_projection[3][2]);
+            const glm::vec4 row3(
+                view_projection[0][3], view_projection[1][3],
+                view_projection[2][3], view_projection[3][3]);
+
+            std::array<glm::vec4, 6> planes = {
+                row3 + row0, row3 - row0, row3 + row1,
+                row3 - row1, row2, row3 - row2,
+            };
+            for (glm::vec4& plane : planes) {
+                const float length = glm::length(glm::vec3(plane));
+                if (length > 0.00001f) {
+                    plane /= length;
+                }
+            }
+            return planes;
+        }
+
+        BoundingSphere TransformBounds(
+            const BoundingSphere& local_bounds,
+            const glm::mat4& transform) {
+            BoundingSphere world_bounds;
+            world_bounds.center = glm::vec3(
+                transform * glm::vec4(local_bounds.center, 1.0f));
+            const float scale = std::max({
+                glm::length(glm::vec3(transform[0])),
+                glm::length(glm::vec3(transform[1])),
+                glm::length(glm::vec3(transform[2])),
+            });
+            world_bounds.radius = local_bounds.radius * scale;
+            return world_bounds;
+        }
+
+        bool SphereIntersectsFrustum(
+            const BoundingSphere& bounds,
+            const glm::mat4& view_projection) {
+            const auto planes = ExtractFrustumPlanes(view_projection);
+            for (const glm::vec4& plane : planes) {
+                const float distance =
+                    glm::dot(glm::vec3(plane), bounds.center) + plane.w;
+                if (distance < -bounds.radius) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        bool MatrixLooksUsable(const glm::mat4& matrix) {
+            return matrix != glm::mat4(1.0f);
+        }
+
+        bool ProjectSphereToTiles(
+            const glm::vec3& center, float radius,
+            const FrameParams& frame, uint32_t width, uint32_t height,
+            uint32_t tile_size, uint32_t tile_count_x,
+            uint32_t tile_count_y, uint32_t* min_tile_x,
+            uint32_t* min_tile_y, uint32_t* max_tile_x,
+            uint32_t* max_tile_y) {
+            if (!min_tile_x || !min_tile_y || !max_tile_x || !max_tile_y ||
+                width == 0 || height == 0 || tile_count_x == 0 ||
+                tile_count_y == 0 || !MatrixLooksUsable(frame.view_proj)) {
+                return false;
+            }
+
+            glm::vec2 min_ndc(std::numeric_limits<float>::max());
+            glm::vec2 max_ndc(std::numeric_limits<float>::lowest());
+            bool projected_any = false;
+            for (int z = -1; z <= 1; z += 2) {
+                for (int y = -1; y <= 1; y += 2) {
+                    for (int x = -1; x <= 1; x += 2) {
+                        const glm::vec3 corner =
+                            center + glm::vec3(x, y, z) * radius;
+                        const glm::vec4 clip =
+                            frame.view_proj * glm::vec4(corner, 1.0f);
+                        if (std::abs(clip.w) < 0.00001f) {
+                            continue;
+                        }
+                        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+                        if (ndc.z < -0.25f || ndc.z > 1.25f) {
+                            continue;
+                        }
+                        min_ndc = glm::min(min_ndc, glm::vec2(ndc));
+                        max_ndc = glm::max(max_ndc, glm::vec2(ndc));
+                        projected_any = true;
+                    }
+                }
+            }
+            if (!projected_any) {
+                const glm::vec3 view_center =
+                    glm::vec3(frame.view * glm::vec4(center, 1.0f));
+                if (view_center.z + radius >= 0.0f) {
+                    *min_tile_x = 0;
+                    *min_tile_y = 0;
+                    *max_tile_x = tile_count_x - 1;
+                    *max_tile_y = tile_count_y - 1;
+                    return true;
+                }
+                return false;
+            }
+
+            const float min_x = min_ndc.x * 0.5f + 0.5f;
+            const float max_x = max_ndc.x * 0.5f + 0.5f;
+            const float min_y = 0.5f - max_ndc.y * 0.5f;
+            const float max_y = 0.5f - min_ndc.y * 0.5f;
+            if (max_x < 0.0f || min_x > 1.0f ||
+                max_y < 0.0f || min_y > 1.0f) {
+                return false;
+            }
+
+            auto to_tile = [&](float normalized, uint32_t pixel_count,
+                               uint32_t tile_count) {
+                const float pixels =
+                    std::clamp(normalized, 0.0f, 1.0f) *
+                    static_cast<float>(pixel_count);
+                return static_cast<uint32_t>(
+                    std::min(
+                        tile_count - 1,
+                        static_cast<uint32_t>(
+                            pixels / static_cast<float>(tile_size))));
+            };
+            *min_tile_x = to_tile(min_x, width, tile_count_x);
+            *max_tile_x = to_tile(max_x, width, tile_count_x);
+            *min_tile_y = to_tile(min_y, height, tile_count_y);
+            *max_tile_y = to_tile(max_y, height, tile_count_y);
+            return true;
         }
 
         std::string BuildPipelineCacheKey(const GraphicsPipelineDesc& desc) {
@@ -569,6 +770,14 @@ namespace leisure {
         textures_.clear();
         buffers_.clear();
         default_skinning_buffer_ = INVALID_BUFFER;
+        forward_plus_frame_buffer_ = INVALID_BUFFER;
+        forward_plus_lights_buffer_ = INVALID_BUFFER;
+        forward_plus_tiles_buffer_ = INVALID_BUFFER;
+        forward_plus_indices_buffer_ = INVALID_BUFFER;
+        forward_plus_frame_capacity_ = 0;
+        forward_plus_lights_capacity_ = 0;
+        forward_plus_tiles_capacity_ = 0;
+        forward_plus_indices_capacity_ = 0;
         pending_draws_.clear();
         frame_descriptor_sets_.clear();
 
@@ -688,7 +897,8 @@ namespace leisure {
             .vertex_buffer = std::move(vertex_buffer),
             .index_buffer = std::move(index_buffer),
             .vertex_count = static_cast<uint32_t>(mesh_data.vertices.size()),
-            .index_count = index_count
+            .index_count = index_count,
+            .bounds = ComputeBounds(mesh_data),
         };
 
         SPDLOG_DEBUG("Mesh created: {} vertices, {} indices (handle={})",
@@ -833,12 +1043,13 @@ namespace leisure {
 
     IRHIPipeline* Renderer::ResolveGraphicsPipeline(
         PipelineResource* resource, RHITextureFormat color_format,
-        bool has_depth) {
+        uint32_t color_attachment_count, bool has_depth) {
         if (!resource || resource->compute_shader != INVALID_SHADER) {
             return nullptr;
         }
         GraphicsPipelineDesc desc = resource->graphics_desc;
         desc.color_attachment_format = ToRenderFormat(color_format);
+        desc.color_attachment_count = color_attachment_count;
         if (!has_depth) {
             desc.depth_attachment_format = 0;
             desc.depth_test_enable = false;
@@ -846,12 +1057,15 @@ namespace leisure {
         }
         if (desc.color_attachment_format ==
                 resource->graphics_desc.color_attachment_format &&
+            desc.color_attachment_count ==
+                resource->graphics_desc.color_attachment_count &&
             desc.depth_attachment_format ==
                 resource->graphics_desc.depth_attachment_format) {
             return resource->pipeline.get();
         }
         const uint64_t key =
             (static_cast<uint64_t>(desc.color_attachment_format) << 32) |
+            (static_cast<uint64_t>(desc.color_attachment_count) << 24) |
             desc.depth_attachment_format;
         auto variant = resource->variants.find(key);
         if (variant != resource->variants.end()) {
@@ -1190,6 +1404,18 @@ namespace leisure {
                 } else if (binding.name == "gJointMatrices") {
                     buffer_binding.buffer = default_skinning_buffer_;
                     buffer_binding.range = sizeof(glm::mat4);
+                } else if (binding.name == "gForwardPlusFrame") {
+                    buffer_binding.buffer = forward_plus_frame_buffer_;
+                    buffer_binding.range = sizeof(GPUForwardPlusFrame);
+                } else if (binding.name == "gForwardPlusLights") {
+                    buffer_binding.buffer = forward_plus_lights_buffer_;
+                    buffer_binding.range = forward_plus_lights_capacity_;
+                } else if (binding.name == "gForwardPlusTiles") {
+                    buffer_binding.buffer = forward_plus_tiles_buffer_;
+                    buffer_binding.range = forward_plus_tiles_capacity_;
+                } else if (binding.name == "gForwardPlusLightIndices") {
+                    buffer_binding.buffer = forward_plus_indices_buffer_;
+                    buffer_binding.range = forward_plus_indices_capacity_;
                 } else {
                     continue;
                 }
@@ -1266,7 +1492,7 @@ namespace leisure {
             draw.material.MergeFrom(pass_parameters);
             ExecuteDrawCall(
                 command_buffer, draw, width, height, RenderViewport{}, nullptr,
-                RHITextureFormat::B8G8R8A8_SRGB, true);
+                RHITextureFormat::B8G8R8A8_SRGB, 0, true);
         }
         return command_buffer->EndDepthRendering(depth_texture, layer);
     }
@@ -1274,10 +1500,242 @@ namespace leisure {
     void Renderer::SubmitFrameData(const RenderFrameData& frame_data) {
         current_frame_data_ = frame_data;
         pending_draws_ = frame_data.draws;
+        UpdateForwardPlusBuffers();
     }
 
     void Renderer::SubmitDraw(const DrawCall& draw_call) {
         pending_draws_.push_back(draw_call);
+    }
+
+    void Renderer::UpdateForwardPlusBuffers() {
+        if (!device_) {
+            return;
+        }
+
+        const uint32_t render_width = std::max(1u, GetRenderWidth());
+        const uint32_t render_height = std::max(1u, GetRenderHeight());
+        const uint32_t tile_size = std::max(
+            1u, current_frame_data_.forward_plus.tile_size == 0 ?
+                kForwardPlusDefaultTileSize :
+                current_frame_data_.forward_plus.tile_size);
+        const uint32_t tile_count_x =
+            std::max(1u, (render_width + tile_size - 1) / tile_size);
+        const uint32_t tile_count_y =
+            std::max(1u, (render_height + tile_size - 1) / tile_size);
+        const uint32_t tile_count = tile_count_x * tile_count_y;
+        const uint32_t max_lights = std::max(
+            1u, current_frame_data_.forward_plus.max_lights == 0 ?
+                kForwardPlusFallbackMaxLights :
+                current_frame_data_.forward_plus.max_lights);
+        const uint32_t max_lights_per_tile = std::max(
+            1u, current_frame_data_.forward_plus.max_lights_per_tile == 0 ?
+                kForwardPlusFallbackMaxLightsPerTile :
+                current_frame_data_.forward_plus.max_lights_per_tile);
+
+        std::vector<GPUForwardLight> lights;
+        lights.reserve(max_lights);
+        auto push_light = [&](const GPUForwardLight& light) {
+            if (lights.size() < max_lights) {
+                lights.push_back(light);
+            }
+        };
+
+        for (const DirectionalLight& source :
+             current_frame_data_.directional_lights) {
+            GPUForwardLight light;
+            light.position_range = glm::vec4(0.0f);
+            light.direction_outer_cos =
+                glm::vec4(glm::normalize(source.direction), 0.0f);
+            light.color_intensity =
+                glm::vec4(source.color, source.intensity);
+            light.params = glm::vec4(
+                static_cast<float>(GPULightType::Directional),
+                -1.0f, 0.0f, 0.0f);
+            light.extra = glm::vec4(0.0f);
+            push_light(light);
+        }
+
+        int32_t shadow_layer = 0;
+        for (const PointLight& source : current_frame_data_.point_lights) {
+            GPUForwardLight light;
+            light.position_range =
+                glm::vec4(source.position, std::max(0.01f, source.range));
+            light.direction_outer_cos = glm::vec4(0.0f);
+            light.color_intensity =
+                glm::vec4(source.color, source.intensity);
+            const float first_shadow_layer =
+                source.casts_shadow ? static_cast<float>(shadow_layer) : -1.0f;
+            light.params = glm::vec4(
+                static_cast<float>(GPULightType::Point),
+                first_shadow_layer, source.shadow_bias, 0.0f);
+            light.extra = glm::vec4(0.0f);
+            push_light(light);
+            if (source.casts_shadow) shadow_layer += 6;
+        }
+        for (const SpotLight& source : current_frame_data_.spot_lights) {
+            GPUForwardLight light;
+            light.position_range =
+                glm::vec4(source.position, std::max(0.01f, source.range));
+            light.direction_outer_cos = glm::vec4(
+                glm::normalize(source.direction),
+                std::cos(source.outer_cone_angle));
+            light.color_intensity =
+                glm::vec4(source.color, source.intensity);
+            const float first_shadow_layer =
+                source.casts_shadow ? static_cast<float>(shadow_layer) : -1.0f;
+            light.params = glm::vec4(
+                static_cast<float>(GPULightType::Spot),
+                std::cos(source.inner_cone_angle),
+                first_shadow_layer, source.shadow_bias);
+            light.extra = glm::vec4(0.0f);
+            push_light(light);
+            if (source.casts_shadow) ++shadow_layer;
+        }
+        for (const AreaLight& source : current_frame_data_.area_lights) {
+            GPUForwardLight light;
+            light.position_range =
+                glm::vec4(source.position, std::max(0.01f, source.range));
+            light.direction_outer_cos =
+                glm::vec4(glm::normalize(source.direction), 0.0f);
+            light.color_intensity =
+                glm::vec4(source.color, source.intensity);
+            const float first_shadow_layer =
+                source.casts_shadow ? static_cast<float>(shadow_layer) : -1.0f;
+            const GPULightType type =
+                source.shape == AreaLightShape::Circle ?
+                    GPULightType::CircleArea : GPULightType::RectangleArea;
+            light.params = glm::vec4(
+                static_cast<float>(type), source.width, source.height,
+                first_shadow_layer);
+            light.extra = glm::vec4(source.up, source.shadow_bias);
+            push_light(light);
+            if (source.casts_shadow) ++shadow_layer;
+        }
+        if (lights.empty()) {
+            GPUForwardLight empty_light;
+            empty_light.color_intensity = glm::vec4(0.0f);
+            lights.push_back(empty_light);
+        }
+
+        std::vector<GPUForwardTile> tiles(tile_count);
+        std::vector<uint32_t> indices(
+            static_cast<size_t>(tile_count) * max_lights_per_tile, 0);
+        const FrameParams& frame = current_frame_data_.frame;
+        struct LightTileBounds {
+            bool visible = false;
+            bool full_screen = false;
+            uint32_t min_x = 0;
+            uint32_t min_y = 0;
+            uint32_t max_x = 0;
+            uint32_t max_y = 0;
+        };
+        std::vector<LightTileBounds> light_bounds(lights.size());
+        const bool can_project =
+            current_frame_data_.forward_plus.enabled &&
+            MatrixLooksUsable(frame.view) &&
+            MatrixLooksUsable(frame.projection) &&
+            MatrixLooksUsable(frame.view_proj);
+        for (uint32_t light_index = 0;
+             light_index < static_cast<uint32_t>(lights.size());
+             ++light_index) {
+            const GPUForwardLight& light = lights[light_index];
+            LightTileBounds& bounds = light_bounds[light_index];
+            const uint32_t type = static_cast<uint32_t>(light.params.x);
+            if (type == static_cast<uint32_t>(GPULightType::Directional) ||
+                !can_project) {
+                bounds.visible = true;
+                bounds.full_screen = true;
+                bounds.max_x = tile_count_x - 1;
+                bounds.max_y = tile_count_y - 1;
+                continue;
+            }
+            bounds.visible = ProjectSphereToTiles(
+                glm::vec3(light.position_range),
+                light.position_range.w, frame,
+                render_width, render_height, tile_size,
+                tile_count_x, tile_count_y,
+                &bounds.min_x, &bounds.min_y,
+                &bounds.max_x, &bounds.max_y);
+        }
+        for (uint32_t tile_y = 0; tile_y < tile_count_y; ++tile_y) {
+            for (uint32_t tile_x = 0; tile_x < tile_count_x; ++tile_x) {
+                const uint32_t tile_index = tile_y * tile_count_x + tile_x;
+                GPUForwardTile& tile = tiles[tile_index];
+                tile.offset = tile_index * max_lights_per_tile;
+                tile.count = 0;
+                for (uint32_t light_index = 0;
+                     light_index < static_cast<uint32_t>(lights.size());
+                     ++light_index) {
+                    const LightTileBounds& bounds = light_bounds[light_index];
+                    const bool affects_tile =
+                        bounds.visible &&
+                        (bounds.full_screen ||
+                         (tile_x >= bounds.min_x && tile_x <= bounds.max_x &&
+                          tile_y >= bounds.min_y && tile_y <= bounds.max_y));
+                    if (!affects_tile ||
+                        tile.count >= max_lights_per_tile) {
+                        continue;
+                    }
+                    indices[tile.offset + tile.count] = light_index;
+                    ++tile.count;
+                }
+            }
+        }
+
+        GPUForwardPlusFrame gpu_frame;
+        gpu_frame.light_counts = glm::uvec4(
+            static_cast<uint32_t>(lights.size()),
+            static_cast<uint32_t>(current_frame_data_.point_lights.size()),
+            static_cast<uint32_t>(current_frame_data_.spot_lights.size()),
+            static_cast<uint32_t>(current_frame_data_.area_lights.size()));
+        gpu_frame.tile_info = glm::uvec4(
+            tile_count_x, tile_count_y, tile_size, max_lights_per_tile);
+        gpu_frame.ambient = glm::vec4(
+            current_frame_data_.ambient.color,
+            current_frame_data_.ambient.intensity);
+        gpu_frame.camera_pos_time = glm::vec4(
+            current_frame_data_.frame.camera_pos,
+            current_frame_data_.frame.time);
+        gpu_frame.view = current_frame_data_.frame.view;
+        gpu_frame.projection = current_frame_data_.frame.projection;
+        gpu_frame.view_proj = current_frame_data_.frame.view_proj;
+        gpu_frame.inverse_view_proj =
+            glm::inverse(current_frame_data_.frame.view_proj);
+        gpu_frame.screen_size = glm::vec4(
+            static_cast<float>(render_width),
+            static_cast<float>(render_height),
+            1.0f / static_cast<float>(render_width),
+            1.0f / static_cast<float>(render_height));
+
+        auto ensure_buffer = [&](BufferHandle* handle, size_t* capacity,
+                                 size_t size, RHIBufferUsage usage,
+                                 const void* data) {
+            if (*handle == INVALID_BUFFER || *capacity < size) {
+                if (*handle != INVALID_BUFFER) {
+                    DestroyBuffer(*handle);
+                }
+                *handle = CreateBuffer(size, usage, data);
+                *capacity = *handle == INVALID_BUFFER ? 0 : size;
+            } else {
+                UpdateBuffer(*handle, data, size);
+            }
+        };
+
+        ensure_buffer(
+            &forward_plus_frame_buffer_, &forward_plus_frame_capacity_,
+            sizeof(gpu_frame), RHIBufferUsage::Uniform, &gpu_frame);
+        const size_t lights_size = sizeof(GPUForwardLight) * lights.size();
+        ensure_buffer(
+            &forward_plus_lights_buffer_, &forward_plus_lights_capacity_,
+            lights_size, RHIBufferUsage::Storage, lights.data());
+        const size_t tiles_size = sizeof(GPUForwardTile) * tiles.size();
+        ensure_buffer(
+            &forward_plus_tiles_buffer_, &forward_plus_tiles_capacity_,
+            tiles_size, RHIBufferUsage::Storage, tiles.data());
+        const size_t indices_size = sizeof(uint32_t) * indices.size();
+        ensure_buffer(
+            &forward_plus_indices_buffer_, &forward_plus_indices_capacity_,
+            indices_size, RHIBufferUsage::Storage, indices.data());
     }
 
     bool Renderer::BeginColorPass(
@@ -1336,28 +1794,126 @@ namespace leisure {
                 nullptr : ResolveTexture(depth_target));
     }
 
-    bool Renderer::RenderScenePass(
+    bool Renderer::BeginColorPassMRT(
+        IRHICommandBuffer* command_buffer,
+        const std::vector<TextureHandle>& color_targets,
+        TextureHandle depth_target, const glm::vec4& clear_color,
+        uint32_t* width, uint32_t* height) {
+        if (!command_buffer || !width || !height ||
+            color_targets.empty()) {
+            return false;
+        }
+        std::vector<IRHITexture*> colors;
+        colors.reserve(color_targets.size());
+        for (TextureHandle target : color_targets) {
+            if (target == BACKBUFFER_TEXTURE || target == INVALID_TEXTURE) {
+                return false;
+            }
+            IRHITexture* texture = ResolveTexture(target);
+            if (!texture) {
+                return false;
+            }
+            colors.push_back(texture);
+        }
+        IRHITexture* depth = depth_target == INVALID_TEXTURE ?
+            nullptr : ResolveTexture(depth_target);
+        if (depth_target != INVALID_TEXTURE && !depth) {
+            return false;
+        }
+        *width = colors.front()->GetWidth();
+        *height = colors.front()->GetHeight();
+        for (IRHITexture* color : colors) {
+            if (color->GetWidth() != *width ||
+                color->GetHeight() != *height) {
+                SPDLOG_ERROR("MRT color target sizes do not match");
+                return false;
+            }
+        }
+        if (depth &&
+            (depth->GetWidth() != *width || depth->GetHeight() != *height)) {
+            SPDLOG_ERROR("MRT color/depth target sizes do not match");
+            return false;
+        }
+        const float clear[4] = {
+            clear_color.r, clear_color.g, clear_color.b, clear_color.a,
+        };
+        return command_buffer->BeginTextureRendering(
+            colors, depth, *width, *height, clear);
+    }
+
+    bool Renderer::EndColorPassMRT(
+        IRHICommandBuffer* command_buffer,
+        const std::vector<TextureHandle>& color_targets,
+        TextureHandle depth_target) {
+        std::vector<IRHITexture*> colors;
+        colors.reserve(color_targets.size());
+        for (TextureHandle target : color_targets) {
+            colors.push_back(ResolveTexture(target));
+        }
+        return command_buffer->EndTextureRendering(
+            colors, depth_target == INVALID_TEXTURE ?
+                nullptr : ResolveTexture(depth_target));
+    }
+
+    bool Renderer::IsDrawVisible(
+        const DrawCall& draw, const MeshResource& mesh,
+        const FrameParams& frame) const {
+        if (!draw.frustum_culling || !MatrixLooksUsable(frame.view_proj)) {
+            return true;
+        }
+        const BoundingSphere world_bounds =
+            TransformBounds(mesh.bounds, draw.transform.GetWorldMatrix());
+        return SphereIntersectsFrustum(world_bounds, frame.view_proj);
+    }
+
+    bool Renderer::RenderScenePassInternal(
         IRHICommandBuffer* command_buffer, uint32_t image_index,
-        const SceneRenderPassDesc& desc) {
+        const std::vector<TextureHandle>& color_targets,
+        TextureHandle depth_target, LayerMask layer_mask,
+        const FrameParams* frame_override,
+        const glm::vec4& clear_color, bool render_overlay,
+        bool frustum_culling) {
+        if (color_targets.empty()) {
+            return false;
+        }
         uint32_t width = 0;
         uint32_t height = 0;
-        if (!BeginColorPass(
-                command_buffer, image_index, desc.color_target,
-                desc.depth_target, desc.clear_color, &width, &height)) {
+        const bool backbuffer = color_targets.size() == 1 &&
+            color_targets.front() == BACKBUFFER_TEXTURE;
+        const bool began = backbuffer ?
+            BeginColorPass(
+                command_buffer, image_index, color_targets.front(),
+                depth_target, clear_color, &width, &height) :
+            BeginColorPassMRT(
+                command_buffer, color_targets, depth_target,
+                clear_color, &width, &height);
+        if (!began) {
             return false;
         }
         const RHITextureFormat color_format =
-            ResolveTargetFormat(desc.color_target);
-        const bool has_depth =
-            desc.depth_target != INVALID_TEXTURE;
+            ResolveTargetFormat(color_targets.front());
+        const uint32_t color_attachment_count =
+            static_cast<uint32_t>(color_targets.size());
+        const bool has_depth = depth_target != INVALID_TEXTURE;
 
         auto render_view = [&](const RenderViewport& viewport,
-                               LayerMask layer_mask,
-                               const FrameParams* frame_override) {
+                               LayerMask view_layer_mask,
+                               const FrameParams* view_frame) {
             std::vector<const DrawCall*> visible_draws;
             visible_draws.reserve(pending_draws_.size());
             for (const DrawCall& draw : pending_draws_) {
-                if ((draw.layer_mask & layer_mask & desc.layer_mask) != 0) {
+                if ((draw.layer_mask & view_layer_mask & layer_mask) == 0) {
+                    continue;
+                }
+                auto mesh_it = meshes_.find(draw.mesh);
+                if (mesh_it == meshes_.end()) {
+                    continue;
+                }
+                const FrameParams& culling_frame =
+                    view_frame ? *view_frame : draw.frame;
+                if (!frustum_culling ||
+                    !current_frame_data_.frustum_culling_enabled ||
+                    IsDrawVisible(draw, mesh_it->second, culling_frame)) {
                     visible_draws.push_back(&draw);
                 }
             }
@@ -1378,10 +1934,10 @@ namespace leisure {
                     if (!lhs_transparent) {
                         return false;
                     }
-                    const glm::vec3& lhs_camera = frame_override ?
-                        frame_override->camera_pos : lhs->frame.camera_pos;
-                    const glm::vec3& rhs_camera = frame_override ?
-                        frame_override->camera_pos : rhs->frame.camera_pos;
+                    const glm::vec3& lhs_camera = view_frame ?
+                        view_frame->camera_pos : lhs->frame.camera_pos;
+                    const glm::vec3& rhs_camera = view_frame ?
+                        view_frame->camera_pos : rhs->frame.camera_pos;
                     const glm::vec3 lhs_delta =
                         lhs->transform.GetWorldPosition() - lhs_camera;
                     const glm::vec3 rhs_delta =
@@ -1393,15 +1949,15 @@ namespace leisure {
             for (const DrawCall* draw : visible_draws) {
                 ExecuteDrawCall(
                     command_buffer, *draw, width, height, viewport,
-                    frame_override, color_format, has_depth);
+                    view_frame, color_format, color_attachment_count,
+                    has_depth);
             }
         };
 
-        if (desc.frame_override) {
-            render_view(
-                RenderViewport{}, desc.layer_mask, desc.frame_override);
+        if (frame_override) {
+            render_view(RenderViewport{}, layer_mask, frame_override);
         } else if (current_frame_data_.views.empty()) {
-            render_view(RenderViewport{}, desc.layer_mask, nullptr);
+            render_view(RenderViewport{}, layer_mask, nullptr);
         } else {
             for (const RenderView& view : current_frame_data_.views) {
                 render_view(
@@ -1409,12 +1965,32 @@ namespace leisure {
             }
         }
 
-        if (desc.render_overlay && overlay_callback_) {
+        if (render_overlay && overlay_callback_) {
             overlay_callback_(command_buffer);
         }
-        return EndColorPass(
-            command_buffer, image_index,
-            desc.color_target, desc.depth_target);
+        return backbuffer ?
+            EndColorPass(
+                command_buffer, image_index, color_targets.front(),
+                depth_target) :
+            EndColorPassMRT(command_buffer, color_targets, depth_target);
+    }
+
+    bool Renderer::RenderScenePass(
+        IRHICommandBuffer* command_buffer, uint32_t image_index,
+        const SceneRenderPassDesc& desc) {
+        return RenderScenePassInternal(
+            command_buffer, image_index, {desc.color_target},
+            desc.depth_target, desc.layer_mask, desc.frame_override,
+            desc.clear_color, desc.render_overlay, desc.frustum_culling);
+    }
+
+    bool Renderer::RenderScenePassMRT(
+        IRHICommandBuffer* command_buffer, uint32_t image_index,
+        const MRTSceneRenderPassDesc& desc) {
+        return RenderScenePassInternal(
+            command_buffer, image_index, desc.color_targets,
+            desc.depth_target, desc.layer_mask, desc.frame_override,
+            desc.clear_color, false, desc.frustum_culling);
     }
 
     bool Renderer::RenderFullscreenPass(
@@ -1426,7 +2002,7 @@ namespace leisure {
         }
         PipelineResource& resource = pipeline_it->second;
         IRHIPipeline* pipeline = ResolveGraphicsPipeline(
-            &resource, ResolveTargetFormat(desc.color_target), false);
+            &resource, ResolveTargetFormat(desc.color_target), 1, false);
         if (!pipeline) {
             return false;
         }
@@ -1470,6 +2046,11 @@ namespace leisure {
 
     void Renderer::AddDefaultFramePasses(
         RenderGraph* graph, uint32_t image_index) {
+        if (deferred_rendering_ && deferred_rendering_->IsEnabled() &&
+            deferred_rendering_->AddRenderGraphPasses(
+                *graph, image_index, current_frame_data_)) {
+            return;
+        }
         if (post_processing_ && post_processing_->IsEnabled() &&
             post_processing_->AddRenderGraphPasses(
                 *graph, image_index, current_frame_data_)) {
@@ -1550,6 +2131,7 @@ namespace leisure {
                                    const RenderViewport& viewport,
                                    const FrameParams* frame_override,
                                    RHITextureFormat color_format,
+                                   uint32_t color_attachment_count,
                                    bool has_depth) {
         auto pipeline_it = pipelines_.find(draw_call.pipeline);
         auto mesh_it = meshes_.find(draw_call.mesh);
@@ -1566,7 +2148,8 @@ namespace leisure {
         }
 
         IRHIPipeline* pipeline = ResolveGraphicsPipeline(
-            &pipeline_resource, color_format, has_depth);
+            &pipeline_resource, color_format, color_attachment_count,
+            has_depth);
         if (!pipeline || !pipeline->GetNativeHandle()) {
             SPDLOG_ERROR("Pipeline has invalid native handle");
             return;
@@ -1807,6 +2390,12 @@ namespace leisure {
         }
         if (const auto* property = FindProperty(layout, "viewProjMatrix")) {
             CopyBytes(push_data, property->offset, property->size, &frame.view_proj);
+        }
+        if (const auto* property = FindProperty(layout, "viewMatrix")) {
+            CopyBytes(push_data, property->offset, property->size, &frame.view);
+        }
+        if (const auto* property = FindProperty(layout, "projectionMatrix")) {
+            CopyBytes(push_data, property->offset, property->size, &frame.projection);
         }
         if (const auto* property = FindProperty(layout, "inverseViewProjMatrix")) {
             const glm::mat4 inverse_view_proj = glm::inverse(frame.view_proj);

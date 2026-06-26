@@ -21,6 +21,7 @@ namespace leisure {
     class IRHISwapchain;
     class IRHICommandBuffer;
     class PerformanceStats;
+    class DeferredRendering;
     class PostProcessing;
     class RenderGraph;
 
@@ -113,6 +114,16 @@ namespace leisure {
         const FrameParams* frame_override = nullptr;
         glm::vec4 clear_color = glm::vec4(0.1f, 0.1f, 0.2f, 1.0f);
         bool render_overlay = false;
+        bool frustum_culling = true;
+    };
+
+    struct MRTSceneRenderPassDesc {
+        std::vector<TextureHandle> color_targets;
+        TextureHandle depth_target = INVALID_TEXTURE;
+        LayerMask layer_mask = kAllLayers;
+        const FrameParams* frame_override = nullptr;
+        glm::vec4 clear_color = glm::vec4(0.0f);
+        bool frustum_culling = true;
     };
 
     struct FullscreenPassDesc {
@@ -143,6 +154,7 @@ namespace leisure {
             std::function<void(IRHICommandBuffer*)> callback) = 0;
         virtual void SetPerformanceStats(PerformanceStats* stats) = 0;
         virtual void SetPostProcessing(PostProcessing* post_processing) = 0;
+        virtual void SetDeferredRendering(DeferredRendering* deferred_rendering) = 0;
 
     protected:
         IRenderer() = default;
@@ -182,6 +194,9 @@ namespace leisure {
         virtual bool RenderScenePass(
             IRHICommandBuffer* command_buffer, uint32_t image_index,
             const SceneRenderPassDesc& desc) = 0;
+        virtual bool RenderScenePassMRT(
+            IRHICommandBuffer* command_buffer, uint32_t image_index,
+            const MRTSceneRenderPassDesc& desc) = 0;
         virtual bool RenderFullscreenPass(
             IRHICommandBuffer* command_buffer, uint32_t image_index,
             const FullscreenPassDesc& desc) = 0;

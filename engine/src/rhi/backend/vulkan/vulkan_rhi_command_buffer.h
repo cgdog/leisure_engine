@@ -3,6 +3,7 @@
 #include "leisure/rhi/rhi_command_buffer.h"
 #include <vulkan/vulkan.h>
 #include <memory>
+#include <vector>
 
 namespace leisure {
     class VulkanRHIDevice;
@@ -188,8 +189,16 @@ namespace leisure {
             uint32_t width, uint32_t height,
             const float clear_color[4] = nullptr,
             float clear_depth = 1.0f) override;
+        bool BeginTextureRendering(
+            const std::vector<IRHITexture*>& color_textures,
+            IRHITexture* depth_texture, uint32_t width, uint32_t height,
+            const float clear_color[4] = nullptr,
+            float clear_depth = 1.0f) override;
         bool EndTextureRendering(
             IRHITexture* color_texture, IRHITexture* depth_texture) override;
+        bool EndTextureRendering(
+            const std::vector<IRHITexture*>& color_textures,
+            IRHITexture* depth_texture) override;
 
         /**
          * @brief Submits the command buffer to the GPU queue.

@@ -39,6 +39,7 @@ namespace leisure {
         draw_call.material = material_;
         draw_call.frame = frame_;
         draw_call.layer_mask = layer_mask_;
+        draw_call.frustum_culling = frustum_culling_enabled_;
         draw_call.submesh_index = submesh_index_;
         draw_call.instance_buffer = instance_buffer_;
         draw_call.instance_count = instance_count_;
