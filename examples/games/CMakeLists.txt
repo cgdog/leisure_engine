@@ -1,0 +1,2 @@
+add_subdirectory(tower_defense)
+add_subdirectory(island_outpost)

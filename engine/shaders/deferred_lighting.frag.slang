@@ -174,10 +174,15 @@ float3 AreaLightDirection(ForwardLight light, float3 worldPos,
     float3 right = normalize(cross(up, lightDir));
     up = normalize(cross(lightDir, right));
     float3 toPoint = worldPos - light.positionRange.xyz;
+    float frontDepth = dot(toPoint, lightDir);
     float2 planePos = float2(dot(toPoint, right), dot(toPoint, up));
     int type = int(light.params.x + 0.5);
     float halfW = max(light.params.y * 0.5, 0.01);
     float halfH = type == 4 ? halfW : max(light.params.z * 0.5, 0.01);
+    if (frontDepth < 0.0) {
+        attenuation = 0.0;
+        return -lightDir;
+    }
     float2 clamped = clamp(planePos, float2(-halfW, -halfH),
                            float2(halfW, halfH));
     if (type == 4) {
@@ -188,8 +193,9 @@ float3 AreaLightDirection(ForwardLight light, float3 worldPos,
     float3 delta = closest - worldPos;
     float distance = length(delta);
     float rangeAttenuation = saturate(1.0 - distance / light.positionRange.w);
+    float facing = saturate(dot(-delta / max(distance, 0.0001), lightDir));
     attenuation = rangeAttenuation * rangeAttenuation /
-        max(distance * distance, 1.0);
+        max(distance * distance, 1.0) * facing;
     return delta / max(distance, 0.0001);
 }
 
@@ -262,6 +268,7 @@ float4 main(PSInput input) : SV_Target0 {
             L = AreaLightDirection(light, worldPos, attenuation);
             shadowLayer = int(light.params.w + 0.5);
         }
+        if (attenuation <= 0.0) continue;
         float shadow = SampleShadowLayer(worldPos, N, L, shadowLayer);
         float3 radiance = light.colorIntensity.rgb *
             light.colorIntensity.w * attenuation * (1.0 - shadow);
