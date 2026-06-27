@@ -100,26 +100,7 @@ if(UNIX AND NOT APPLE)
 endif()
 
 set(LEISURE_STB_VORBIS_SOURCE
-    "${CMAKE_CURRENT_BINARY_DIR}/generated/stb_vorbis.c")
-if(NOT EXISTS "${LEISURE_STB_VORBIS_SOURCE}")
-    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
-    file(DOWNLOAD
-        "https://raw.githubusercontent.com/mackron/miniaudio/0.11.25/extras/stb_vorbis.c"
-        "${LEISURE_STB_VORBIS_SOURCE}"
-        EXPECTED_HASH
-            "SHA256=4c7cb2ff1f7011e9d67950446b7eb9ca044f2e464d76bfbb0b84dd2e23e65636"
-        STATUS LEISURE_STB_VORBIS_DOWNLOAD_STATUS
-        TLS_VERIFY ON)
-    list(GET LEISURE_STB_VORBIS_DOWNLOAD_STATUS 0
-         LEISURE_STB_VORBIS_DOWNLOAD_CODE)
-    if(NOT LEISURE_STB_VORBIS_DOWNLOAD_CODE EQUAL 0)
-        list(GET LEISURE_STB_VORBIS_DOWNLOAD_STATUS 1
-             LEISURE_STB_VORBIS_DOWNLOAD_MESSAGE)
-        message(FATAL_ERROR
-            "Failed to download pinned stb_vorbis decoder: "
-            "${LEISURE_STB_VORBIS_DOWNLOAD_MESSAGE}")
-    endif()
-endif()
+    "${CMAKE_SOURCE_DIR}/third_party/stb_vorbis/stb_vorbis.c")
 target_compile_definitions(${engine_name} PRIVATE
     LEISURE_STB_VORBIS_SOURCE="${LEISURE_STB_VORBIS_SOURCE}")
 message(STATUS "Vulkan found: ${Vulkan_FOUND}")

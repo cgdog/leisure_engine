@@ -59,9 +59,8 @@ set VULKAN_SDK=C:\VulkanSDK\<version>
 set PATH=%VULKAN_SDK%\Bin;%PATH%
 ```
 
-All other primary dependencies are vendored under `third_party/`. The pinned
-`stb_vorbis` source used by miniaudio's OGG decoder is downloaded with a
-verified SHA-256 hash during the first CMake configure.
+All other primary dependencies are vendored under `third_party/`, including the
+`stb_vorbis` source used by miniaudio's OGG decoder.
 
 CMake discovers Slang through its config package. To use a standalone or
 repository-local Slang build later, set:
