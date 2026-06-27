@@ -9,8 +9,8 @@
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 
-#include <glm/glm.hpp>
-#include <spdlog/spdlog.h>
+#include <leisure/math/math.h>
+#include <leisure/core/logger.h>
 
 using namespace leisure;
 
@@ -19,8 +19,8 @@ namespace {
 std::shared_ptr<SceneNode> CreateNode(
     Scene* scene, IRenderer* renderer, ResourceManager* resources,
     const char* name, const char* mesh_name, PipelineHandle pipeline,
-    uint32_t layer, const glm::vec3& position, const glm::vec3& scale,
-    const glm::vec4& color) {
+    uint32_t layer, const Vec3& position, const Vec3& scale,
+    const Vec4& color) {
     auto mesh = resources->CreateProceduralMesh(mesh_name);
     if (!mesh) {
         return nullptr;
@@ -45,7 +45,7 @@ std::shared_ptr<SceneNode> CreateNode(
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    spdlog::set_level(spdlog::level::debug);
+    SetLogLevel(LogLevel::Debug);
 
     EngineConfig config;
     config.window_title = "Leisure Engine - Split Screen and Layers";
@@ -82,42 +82,42 @@ int main(int argc, char* argv[]) {
 
     auto floor = CreateNode(
         scene, renderer, &resources, "SharedFloor", "cube", pipeline,
-        kSharedLayer, glm::vec3(0.0f, -1.2f, 0.0f),
-        glm::vec3(5.0f, 0.15f, 5.0f),
-        glm::vec4(0.35f, 0.38f, 0.42f, 1.0f));
+        kSharedLayer, Vec3(0.0f, -1.2f, 0.0f),
+        Vec3(5.0f, 0.15f, 5.0f),
+        Vec4(0.35f, 0.38f, 0.42f, 1.0f));
     auto shared = CreateNode(
         scene, renderer, &resources, "SharedCylinder", "cylinder", pipeline,
-        kSharedLayer, glm::vec3(0.0f, -0.15f, 0.0f), glm::vec3(0.8f),
-        glm::vec4(0.9f, 0.75f, 0.18f, 1.0f));
+        kSharedLayer, Vec3(0.0f, -0.15f, 0.0f), Vec3(0.8f),
+        Vec4(0.9f, 0.75f, 0.18f, 1.0f));
     auto left_only = CreateNode(
         scene, renderer, &resources, "LeftOnlyCube", "cube", pipeline,
-        kLeftLayer, glm::vec3(-1.8f, -0.25f, 0.0f), glm::vec3(0.8f),
-        glm::vec4(0.9f, 0.18f, 0.15f, 1.0f));
+        kLeftLayer, Vec3(-1.8f, -0.25f, 0.0f), Vec3(0.8f),
+        Vec4(0.9f, 0.18f, 0.15f, 1.0f));
     auto right_only = CreateNode(
         scene, renderer, &resources, "RightOnlySphere", "sphere", pipeline,
-        kRightLayer, glm::vec3(1.8f, -0.25f, 0.0f), glm::vec3(0.9f),
-        glm::vec4(0.15f, 0.45f, 1.0f, 1.0f));
+        kRightLayer, Vec3(1.8f, -0.25f, 0.0f), Vec3(0.9f),
+        Vec4(0.15f, 0.45f, 1.0f, 1.0f));
     if (!floor || !shared || !left_only || !right_only) {
         return -1;
     }
 
     Camera::Config left_config;
-    left_config.position = glm::vec3(0.0f, 2.5f, 7.0f);
-    left_config.fov = glm::radians(52.0f);
+    left_config.position = Vec3(0.0f, 2.5f, 7.0f);
+    left_config.fov = Radians(52.0f);
     left_config.viewport = RenderViewport{0.0f, 0.0f, 0.5f, 1.0f};
     left_config.layer_mask =
         LayerBit(kSharedLayer) | LayerBit(kLeftLayer);
     Camera left_camera(left_config);
-    left_camera.LookAt(glm::vec3(0.0f, -0.2f, 0.0f));
+    left_camera.LookAt(Vec3(0.0f, -0.2f, 0.0f));
 
     Camera::Config right_config;
-    right_config.position = glm::vec3(6.0f, 3.8f, 4.5f);
-    right_config.fov = glm::radians(72.0f);
+    right_config.position = Vec3(6.0f, 3.8f, 4.5f);
+    right_config.fov = Radians(72.0f);
     right_config.viewport = RenderViewport{0.5f, 0.0f, 0.5f, 1.0f};
     right_config.layer_mask =
         LayerBit(kSharedLayer) | LayerBit(kRightLayer);
     Camera right_camera(right_config);
-    right_camera.LookAt(glm::vec3(0.0f, -0.1f, 0.0f));
+    right_camera.LookAt(Vec3(0.0f, -0.1f, 0.0f));
 
     float elapsed = 0.0f;
     engine.SetRenderCallback([&](float delta_time) {
@@ -127,11 +127,11 @@ int main(int argc, char* argv[]) {
         }
 
         shared->GetTransform().SetRotation(
-            glm::vec3(0.0f, elapsed * 0.7f, 0.0f));
+            Vec3(0.0f, elapsed * 0.7f, 0.0f));
         left_only->GetTransform().SetRotation(
-            glm::vec3(elapsed * 0.25f, elapsed, 0.0f));
+            Vec3(elapsed * 0.25f, elapsed, 0.0f));
         right_only->GetTransform().SetRotation(
-            glm::vec3(0.0f, -elapsed * 0.8f, 0.0f));
+            Vec3(0.0f, -elapsed * 0.8f, 0.0f));
 
         const int width = window->GetFramebufferWidth();
         const int height = window->GetFramebufferHeight();

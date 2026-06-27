@@ -1,6 +1,6 @@
 #include <leisure/events/event_bus.h>
 
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 
 #include <string>
 
@@ -24,12 +24,12 @@ int main() {
 
     auto score_subscription =
         events.Subscribe<ScoreChangedEvent>([](const ScoreChangedEvent& event) {
-            SPDLOG_INFO("Score changed: {} -> {}", event.old_score,
+            LOG_INFO("Score changed: {} -> {}", event.old_score,
                         event.new_score);
         });
     auto message_subscription =
         events.Subscribe<MessageEvent>([](const MessageEvent& event) {
-            SPDLOG_INFO("Message: {}", event.message);
+            LOG_INFO("Message: {}", event.message);
         });
 
     events.Publish(ScoreChangedEvent{.old_score = 0, .new_score = 10});

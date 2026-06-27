@@ -6,7 +6,7 @@
 #include <array>
 #include <string>
 
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 
 using namespace leisure;
 
@@ -42,39 +42,39 @@ int main(int argc, char* argv[]) {
 
     CreateBox(
         physics_world, scene, renderer, &resource_manager,
-        &render_resources, "Ground", glm::vec3(0.0f, -0.5f, 0.0f),
-        glm::vec3(18.0f, 1.0f, 14.0f),
-        glm::vec4(0.32f, 0.36f, 0.42f, 1.0f),
+        &render_resources, "Ground", Vec3(0.0f, -0.5f, 0.0f),
+        Vec3(18.0f, 1.0f, 14.0f),
+        Vec4(0.32f, 0.36f, 0.42f, 1.0f),
         PhysicsMotionType::Static);
 
     CreateSphere(
         physics_world, scene, renderer, &resource_manager,
-        &render_resources, "GroundSphere", glm::vec3(-2.5f, 0.7f, 0.5f),
-        0.7f, glm::vec4(0.2f, 0.55f, 1.0f, 1.0f),
+        &render_resources, "GroundSphere", Vec3(-2.5f, 0.7f, 0.5f),
+        0.7f, Vec4(0.2f, 0.55f, 1.0f, 1.0f),
         PhysicsMotionType::Dynamic);
     CreateBox(
         physics_world, scene, renderer, &resource_manager,
-        &render_resources, "GroundCube", glm::vec3(0.0f, 0.65f, 0.0f),
-        glm::vec3(1.3f), glm::vec4(0.9f, 0.25f, 0.18f, 1.0f),
+        &render_resources, "GroundCube", Vec3(0.0f, 0.65f, 0.0f),
+        Vec3(1.3f), Vec4(0.9f, 0.25f, 0.18f, 1.0f),
         PhysicsMotionType::Dynamic);
     CreateCone(
         physics_world, scene, renderer, &resource_manager,
-        &render_resources, "GroundCone", glm::vec3(2.4f, 0.8f, 0.4f),
-        0.8f, 1.6f, glm::vec4(0.95f, 0.7f, 0.16f, 1.0f),
+        &render_resources, "GroundCone", Vec3(2.4f, 0.8f, 0.4f),
+        0.8f, 1.6f, Vec4(0.95f, 0.7f, 0.16f, 1.0f),
         PhysicsMotionType::Dynamic);
     CreateCylinder(
         physics_world, scene, renderer, &resource_manager,
         &render_resources, "GroundCylinder",
-        glm::vec3(0.8f, 0.9f, -2.1f), 0.7f, 1.8f,
-        glm::vec4(0.25f, 0.85f, 0.42f, 1.0f),
+        Vec3(0.8f, 0.9f, -2.1f), 0.7f, 1.8f,
+        Vec4(0.25f, 0.85f, 0.42f, 1.0f),
         PhysicsMotionType::Dynamic);
 
-    const std::array<glm::vec4, 5> colors = {
-        glm::vec4(0.95f, 0.25f, 0.2f, 1.0f),
-        glm::vec4(0.2f, 0.65f, 1.0f, 1.0f),
-        glm::vec4(0.95f, 0.75f, 0.16f, 1.0f),
-        glm::vec4(0.35f, 0.9f, 0.45f, 1.0f),
-        glm::vec4(0.75f, 0.35f, 1.0f, 1.0f),
+    const std::array<Vec4, 5> colors = {
+        Vec4(0.95f, 0.25f, 0.2f, 1.0f),
+        Vec4(0.2f, 0.65f, 1.0f, 1.0f),
+        Vec4(0.95f, 0.75f, 0.16f, 1.0f),
+        Vec4(0.35f, 0.9f, 0.45f, 1.0f),
+        Vec4(0.75f, 0.35f, 1.0f, 1.0f),
     };
     for (int row = 0; row < 5; ++row) {
         for (int column = 0; column < 5; ++column) {
@@ -87,18 +87,18 @@ int main(int argc, char* argv[]) {
             CreateSphere(
                 physics_world, scene, renderer, &resource_manager,
                 &render_resources, name.c_str(),
-                glm::vec3(x, y, z), 0.42f, colors[(row + column) % colors.size()],
+                Vec3(x, y, z), 0.42f, colors[(row + column) % colors.size()],
                 PhysicsMotionType::Dynamic, 0.45f);
         }
     }
     physics_world->OptimizeBroadPhase();
 
     Camera::Config camera_config;
-    camera_config.position = glm::vec3(11.0f, 8.0f, 14.0f);
+    camera_config.position = Vec3(11.0f, 8.0f, 14.0f);
     camera_config.near_plane = 0.05f;
     camera_config.far_plane = 100.0f;
     Camera camera(camera_config);
-    camera.LookAt(glm::vec3(0.0f, 3.0f, 0.0f));
+    camera.LookAt(Vec3(0.0f, 3.0f, 0.0f));
 
     engine.SetRenderCallback([&](float) {
         const int width = engine.GetWindow()->GetWidth();

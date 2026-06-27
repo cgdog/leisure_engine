@@ -15,15 +15,14 @@
 #include <memory>
 #include <vector>
 
-#include <glm/gtc/constants.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <spdlog/spdlog.h>
+#include <leisure/math/math.h>
+#include <leisure/core/logger.h>
 
 using namespace leisure;
 
 namespace {
 
-MaterialParameters MakeMaterial(const glm::vec4& color) {
+MaterialParameters MakeMaterial(const Vec4& color) {
     MaterialParameters material;
     material.SetVector4("baseColor", color);
     return material;
@@ -32,7 +31,7 @@ MaterialParameters MakeMaterial(const glm::vec4& color) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    spdlog::set_level(spdlog::level::debug);
+    SetLogLevel(LogLevel::Debug);
 
     EngineConfig config;
     config.window_title = "Leisure Engine - Frustum Culling";
@@ -94,11 +93,11 @@ int main(int argc, char* argv[]) {
             node->SetPipeline(pipeline);
             node->SetLayer(kWorldLayer);
             node->GetTransform().SetPosition(
-                glm::vec3(fx * 2.2f, height * 0.5f - 0.7f,
+                Vec3(fx * 2.2f, height * 0.5f - 0.7f,
                           -8.0f - fz * 2.5f));
             node->GetTransform().SetScale(
-                glm::vec3(use_sphere ? height * 0.7f : height));
-            const glm::vec4 color(
+                Vec3(use_sphere ? height * 0.7f : height));
+            const Vec4 color(
                 0.22f + 0.55f * static_cast<float>(x) /
                             static_cast<float>(kColumns - 1),
                 0.32f + 0.35f * static_cast<float>(z) /
@@ -118,13 +117,13 @@ int main(int argc, char* argv[]) {
     ground->SetMesh(ground_handle);
     ground->SetPipeline(pipeline);
     ground->SetLayer(kWorldLayer);
-    ground->SetMaterial(MakeMaterial(glm::vec4(0.22f, 0.24f, 0.26f, 1.0f)));
-    ground->GetTransform().SetPosition(glm::vec3(0.0f, -1.05f, -48.0f));
+    ground->SetMaterial(MakeMaterial(Vec4(0.22f, 0.24f, 0.26f, 1.0f)));
+    ground->GetTransform().SetPosition(Vec3(0.0f, -1.05f, -48.0f));
     ground->GetTransform().SetRotation(
-        glm::vec3(-glm::half_pi<float>(), 0.0f, 0.0f));
-    ground->GetTransform().SetScale(glm::vec3(110.0f, 100.0f, 1.0f));
+        Vec3(-HalfPi<float>(), 0.0f, 0.0f));
+    ground->GetTransform().SetScale(Vec3(110.0f, 100.0f, 1.0f));
 
-    float target_fov = glm::radians(34.0f);
+    float target_fov = Radians(34.0f);
     float target_aspect = 0.8f;
     float target_near = 0.1f;
     float target_far = 34.0f;
@@ -133,24 +132,24 @@ int main(int argc, char* argv[]) {
     const MeshHandle camera_frustum_mesh = renderer->CreateMesh(
         example::MakeFrustumLines(
             target_fov, target_aspect, target_near, target_far,
-            glm::vec3(1.0f, 0.82f, 0.15f)));
+            Vec3(1.0f, 0.82f, 0.15f)));
     auto camera_gizmo = example::CreateGizmoNode(
         scene, "target_camera_frustum", camera_frustum_mesh, gizmo_pipeline,
-        glm::vec4(1.0f, 0.82f, 0.15f, 0.9f), LayerBit(kGizmoLayer));
+        Vec4(1.0f, 0.82f, 0.15f, 0.9f), LayerBit(kGizmoLayer));
     camera_gizmo->SetVisible(false);
 
     Camera::Config observer_config;
-    observer_config.position = glm::vec3(52.0f, 30.0f, 24.0f);
-    observer_config.fov = glm::radians(54.0f);
+    observer_config.position = Vec3(52.0f, 30.0f, 24.0f);
+    observer_config.fov = Radians(54.0f);
     observer_config.near_plane = 0.1f;
     observer_config.far_plane = 180.0f;
     observer_config.viewport = RenderViewport{0.0f, 0.0f, 0.5f, 1.0f};
     observer_config.layer_mask = LayerBit(kWorldLayer) | LayerBit(kGizmoLayer);
     Camera observer_camera(observer_config);
-    observer_camera.LookAt(glm::vec3(0.0f, 0.0f, -48.0f));
+    observer_camera.LookAt(Vec3(0.0f, 0.0f, -48.0f));
 
     Camera::Config target_config;
-    target_config.position = glm::vec3(0.0f, 5.6f, 10.0f);
+    target_config.position = Vec3(0.0f, 5.6f, 10.0f);
     target_config.fov = target_fov;
     target_config.aspect_ratio = target_aspect;
     target_config.near_plane = target_near;
@@ -159,8 +158,8 @@ int main(int argc, char* argv[]) {
     target_config.layer_mask = LayerBit(kWorldLayer);
     Camera target_camera(target_config);
     float target_yaw = 0.0f;
-    float target_pitch = glm::radians(-5.0f);
-    target_camera.SetRotation(glm::vec3(target_pitch, target_yaw, 0.0f));
+    float target_pitch = Radians(-5.0f);
+    target_camera.SetRotation(Vec3(target_pitch, target_yaw, 0.0f));
 
     bool show_camera_gizmo = false;
     bool frustum_culling_enabled = true;
@@ -183,7 +182,7 @@ int main(int argc, char* argv[]) {
     });
 
     bool rotating_camera = false;
-    glm::vec2 last_mouse_position(0.0f);
+    Vec2 last_mouse_position(0.0f);
     MeshHandle current_frustum_mesh = camera_frustum_mesh;
     engine.SetRenderCallback([&](float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
@@ -197,7 +196,7 @@ int main(int argc, char* argv[]) {
             game_ui && game_ui->WantsMouseCapture();
         const bool keyboard_captured =
             game_ui && game_ui->WantsKeyboardCapture();
-        const glm::vec2 mouse_position = mouse->GetPosition();
+        const Vec2 mouse_position = mouse->GetPosition();
         const bool right_mouse_down = mouse->IsButtonDown(MouseButton::Right);
         if (right_mouse_down && !mouse_captured) {
             if (!rotating_camera) {
@@ -205,7 +204,7 @@ int main(int argc, char* argv[]) {
                 last_mouse_position = mouse_position;
             } else {
                 constexpr float kMouseSensitivity = 0.0035f;
-                const glm::vec2 delta = mouse_position - last_mouse_position;
+                const Vec2 delta = mouse_position - last_mouse_position;
                 target_yaw -= delta.x * kMouseSensitivity;
                 target_pitch -= delta.y * kMouseSensitivity;
                 last_mouse_position = mouse_position;
@@ -213,14 +212,14 @@ int main(int argc, char* argv[]) {
         } else {
             rotating_camera = false;
         }
-        target_pitch = glm::clamp(
-            target_pitch, glm::radians(-82.0f), glm::radians(82.0f));
+        target_pitch = Clamp(
+            target_pitch, Radians(-82.0f), Radians(82.0f));
 
         target_camera.SetRotation(
-            glm::vec3(target_pitch, target_yaw, 0.0f));
-        const glm::vec3 forward = target_camera.GetForward();
-        const glm::vec3 right = target_camera.GetRight();
-        glm::vec3 movement(0.0f);
+            Vec3(target_pitch, target_yaw, 0.0f));
+        const Vec3 forward = target_camera.GetForward();
+        const Vec3 right = target_camera.GetRight();
+        Vec3 movement(0.0f);
         if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::W)) {
             movement += forward;
         }
@@ -234,13 +233,13 @@ int main(int argc, char* argv[]) {
             movement -= right;
         }
         if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::E)) {
-            movement += glm::vec3(0.0f, 1.0f, 0.0f);
+            movement += Vec3(0.0f, 1.0f, 0.0f);
         }
         if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::Q)) {
-            movement -= glm::vec3(0.0f, 1.0f, 0.0f);
+            movement -= Vec3(0.0f, 1.0f, 0.0f);
         }
-        if (glm::dot(movement, movement) > 0.0001f) {
-            movement = glm::normalize(movement);
+        if (Dot(movement, movement) > 0.0001f) {
+            movement = Normalize(movement);
         }
         const bool fast =
             keyboard->IsKeyDown(KeyCode::LeftShift) ||
@@ -267,7 +266,7 @@ int main(int argc, char* argv[]) {
             const MeshHandle new_mesh = renderer->CreateMesh(
                 example::MakeFrustumLines(
                     target_fov, target_aspect, target_near, target_far,
-                    glm::vec3(1.0f, 0.82f, 0.15f)));
+                    Vec3(1.0f, 0.82f, 0.15f)));
             if (new_mesh != INVALID_MESH) {
                 camera_gizmo->SetMesh(new_mesh);
                 if (current_frustum_mesh != INVALID_MESH) {
@@ -281,7 +280,7 @@ int main(int argc, char* argv[]) {
         camera_gizmo->SetVisible(show_camera_gizmo);
         camera_gizmo->GetTransform().SetPosition(target_camera.GetPosition());
         camera_gizmo->GetTransform().SetRotation(target_camera.GetRotation());
-        camera_gizmo->GetTransform().SetScale(glm::vec3(1.0f));
+        camera_gizmo->GetTransform().SetScale(Vec3(1.0f));
 
         observer_camera.SetLayerMask(
             LayerBit(kGizmoLayer) |

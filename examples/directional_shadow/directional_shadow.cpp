@@ -17,17 +17,16 @@
 #include <string>
 #include <vector>
 
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <spdlog/spdlog.h>
+#include <leisure/math/math.h>
+#include <leisure/core/logger.h>
 
 using namespace leisure;
 
 namespace {
 
-glm::vec3 DirectionFromAngles(float azimuth, float elevation) {
+Vec3 DirectionFromAngles(float azimuth, float elevation) {
     const float cos_elevation = std::cos(elevation);
-    return glm::normalize(glm::vec3(
+    return Normalize(Vec3(
         cos_elevation * std::sin(azimuth),
         std::sin(elevation),
         cos_elevation * std::cos(azimuth)));
@@ -36,7 +35,7 @@ glm::vec3 DirectionFromAngles(float azimuth, float elevation) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    spdlog::set_level(spdlog::level::debug);
+    SetLogLevel(LogLevel::Debug);
 
     EngineConfig config;
     config.window_title = "Leisure Engine - Cascaded Directional Shadows";
@@ -99,9 +98,9 @@ int main(int argc, char* argv[]) {
 
     std::vector<std::shared_ptr<SceneNode>> render_nodes;
     auto create_object = [&](const std::string& name, MeshHandle mesh,
-                             const glm::vec3& position,
-                             const glm::vec3& scale,
-                             const glm::vec4& color) {
+                             const Vec3& position,
+                             const Vec3& scale,
+                             const Vec4& color) {
         auto node = scene->CreateNode(name);
         node->SetMesh(mesh);
         node->SetPipeline(scene_pipeline);
@@ -116,39 +115,39 @@ int main(int argc, char* argv[]) {
     };
 
     auto ground = create_object(
-        "ground", plane_handle, glm::vec3(0.0f, -0.5f, -10.0f),
-        glm::vec3(50.0f), glm::vec4(0.34f, 0.38f, 0.31f, 1.0f));
+        "ground", plane_handle, Vec3(0.0f, -0.5f, -10.0f),
+        Vec3(50.0f), Vec4(0.34f, 0.38f, 0.31f, 1.0f));
     ground->GetTransform().SetRotation(
-        glm::vec3(-glm::half_pi<float>(), 0.0f, 0.0f));
+        Vec3(-HalfPi<float>(), 0.0f, 0.0f));
 
-    create_object("near_cube", cube_handle, glm::vec3(-2.5f, 0.5f, 1.0f),
-                  glm::vec3(2.0f), glm::vec4(0.82f, 0.35f, 0.22f, 1.0f));
-    create_object("near_sphere", sphere_handle, glm::vec3(2.2f, 0.6f, -1.0f),
-                  glm::vec3(2.2f), glm::vec4(0.22f, 0.48f, 0.82f, 1.0f));
-    create_object("middle_tower", cube_handle, glm::vec3(-4.0f, 2.0f, -10.0f),
-                  glm::vec3(2.2f, 5.0f, 2.2f),
-                  glm::vec4(0.72f, 0.62f, 0.28f, 1.0f));
-    create_object("middle_sphere", sphere_handle, glm::vec3(3.5f, 1.0f, -13.0f),
-                  glm::vec3(3.0f), glm::vec4(0.32f, 0.72f, 0.48f, 1.0f));
-    create_object("far_tower", cube_handle, glm::vec3(0.0f, 3.0f, -28.0f),
-                  glm::vec3(3.0f, 7.0f, 3.0f),
-                  glm::vec4(0.58f, 0.38f, 0.72f, 1.0f));
+    create_object("near_cube", cube_handle, Vec3(-2.5f, 0.5f, 1.0f),
+                  Vec3(2.0f), Vec4(0.82f, 0.35f, 0.22f, 1.0f));
+    create_object("near_sphere", sphere_handle, Vec3(2.2f, 0.6f, -1.0f),
+                  Vec3(2.2f), Vec4(0.22f, 0.48f, 0.82f, 1.0f));
+    create_object("middle_tower", cube_handle, Vec3(-4.0f, 2.0f, -10.0f),
+                  Vec3(2.2f, 5.0f, 2.2f),
+                  Vec4(0.72f, 0.62f, 0.28f, 1.0f));
+    create_object("middle_sphere", sphere_handle, Vec3(3.5f, 1.0f, -13.0f),
+                  Vec3(3.0f), Vec4(0.32f, 0.72f, 0.48f, 1.0f));
+    create_object("far_tower", cube_handle, Vec3(0.0f, 3.0f, -28.0f),
+                  Vec3(3.0f, 7.0f, 3.0f),
+                  Vec4(0.58f, 0.38f, 0.72f, 1.0f));
 
     AmbientLight ambient;
-    ambient.color = glm::vec3(0.12f, 0.14f, 0.18f);
+    ambient.color = Vec3(0.12f, 0.14f, 0.18f);
     scene->SetAmbientLight(ambient);
 
-    float light_azimuth = glm::radians(35.0f);
-    float light_elevation = glm::radians(55.0f);
+    float light_azimuth = Radians(35.0f);
+    float light_elevation = Radians(55.0f);
     float light_intensity = 1.25f;
     float camera_distance = 20.0f;
     float camera_azimuth = 0.35f;
     float camera_elevation = 0.32f;
-    const float camera_fov = glm::radians(55.0f);
+    const float camera_fov = Radians(55.0f);
     const float near_plane = 0.1f;
     const float far_plane = 100.0f;
-    glm::mat4 current_view(1.0f);
-    glm::vec3 current_light_direction(0.0f, 1.0f, 0.0f);
+    Mat4 current_view(1.0f);
+    Vec3 current_light_direction(0.0f, 1.0f, 0.0f);
 
     engine.SetUICallback([&](GameUI& ui) {
         ui.SetNextWindowSize(330.0f, 0.0f);
@@ -206,15 +205,15 @@ int main(int argc, char* argv[]) {
         const int height = std::max(1, window->GetFramebufferHeight());
         const float aspect = static_cast<float>(width) /
             static_cast<float>(std::max(height, 1));
-        const glm::vec3 target(0.0f, 1.0f, -8.0f);
-        const glm::vec3 camera_position = target + glm::vec3(
+        const Vec3 target(0.0f, 1.0f, -8.0f);
+        const Vec3 camera_position = target + Vec3(
             camera_distance * std::cos(camera_elevation) * std::sin(camera_azimuth),
             camera_distance * std::sin(camera_elevation),
             camera_distance * std::cos(camera_elevation) * std::cos(camera_azimuth));
-        current_view = glm::lookAtRH(
-            camera_position, target, glm::vec3(0.0f, 1.0f, 0.0f));
-        const glm::mat4 projection =
-            glm::perspectiveRH_ZO(camera_fov, aspect, near_plane, far_plane);
+        current_view = LookAtRH(
+            camera_position, target, Vec3(0.0f, 1.0f, 0.0f));
+        const Mat4 projection =
+            PerspectiveRH_ZO(camera_fov, aspect, near_plane, far_plane);
 
         FrameParams frame;
         frame.view_proj = projection * current_view;
@@ -227,7 +226,7 @@ int main(int argc, char* argv[]) {
         scene->ClearDirectionalLights();
         DirectionalLight light;
         light.direction = current_light_direction;
-        light.color = glm::vec3(1.0f, 0.94f, 0.82f);
+        light.color = Vec3(1.0f, 0.94f, 0.82f);
         light.intensity = light_intensity;
         scene->AddDirectionalLight(light);
 

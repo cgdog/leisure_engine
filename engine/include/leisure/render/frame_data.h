@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <vector>
 
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 
 #include "leisure/core/layer.h"
 #include "leisure/core/transform.h"
@@ -20,17 +20,17 @@ namespace leisure {
  * Total size: 80 bytes (aligned to 16-byte boundaries).
  */
 struct LightingParams {
-    glm::vec3 light_dir = glm::vec3(0.5f, 1.0f, 0.8f);
+    Vec3 light_dir = Vec3(0.5f, 1.0f, 0.8f);
     float padding1 = 0.0f;
-    glm::vec3 light_color = glm::vec3(1.0f, 0.95f, 0.9f);
+    Vec3 light_color = Vec3(1.0f, 0.95f, 0.9f);
     float light_intensity = 1.0f;
-    glm::vec3 ambient_color = glm::vec3(0.15f, 0.15f, 0.2f);
+    Vec3 ambient_color = Vec3(0.15f, 0.15f, 0.2f);
     float padding3 = 0.0f;
-    glm::vec3 camera_pos = glm::vec3(0.0f, 0.0f, 3.0f);
+    Vec3 camera_pos = Vec3(0.0f, 0.0f, 3.0f);
     float padding4 = 0.0f;
     float shininess = 64.0f;
     int32_t use_texture = 1;
-    glm::vec2 padding5 = glm::vec2(0.0f);
+    Vec2 padding5 = Vec2(0.0f);
 };
 
 static_assert(sizeof(LightingParams) == 80,
@@ -40,44 +40,44 @@ static_assert(sizeof(LightingParams) == 80,
  * @brief Per-frame parameters.
  */
 struct FrameParams {
-    glm::mat4 view_proj = glm::mat4(1.0f);
-    glm::mat4 view = glm::mat4(1.0f);
-    glm::mat4 projection = glm::mat4(1.0f);
-    glm::vec3 camera_pos = glm::vec3(0.0f, 0.0f, 3.0f);
+    Mat4 view_proj = Mat4(1.0f);
+    Mat4 view = Mat4(1.0f);
+    Mat4 projection = Mat4(1.0f);
+    Vec3 camera_pos = Vec3(0.0f, 0.0f, 3.0f);
     float time = 0.0f;
 };
 
-static_assert(sizeof(glm::mat4) == 64, "glm::mat4 must be 64 bytes");
+static_assert(sizeof(Mat4) == 64, "Mat4 must be 64 bytes");
 
 struct BoundingSphere {
-    glm::vec3 center = glm::vec3(0.0f);
+    Vec3 center = Vec3(0.0f);
     float radius = 0.0f;
 };
 
 struct DirectionalLight {
-    glm::vec3 direction = glm::normalize(glm::vec3(0.5f, 1.0f, 0.8f));
+    Vec3 direction = Normalize(Vec3(0.5f, 1.0f, 0.8f));
     float intensity = 1.0f;
-    glm::vec3 color = glm::vec3(1.0f);
+    Vec3 color = Vec3(1.0f);
     float padding = 0.0f;
 };
 
 struct PointLight {
-    glm::vec3 position = glm::vec3(0.0f);
+    Vec3 position = Vec3(0.0f);
     float range = 10.0f;
-    glm::vec3 color = glm::vec3(1.0f);
+    Vec3 color = Vec3(1.0f);
     float intensity = 1.0f;
     bool casts_shadow = false;
     float shadow_bias = 0.0015f;
 };
 
 struct SpotLight {
-    glm::vec3 position = glm::vec3(0.0f);
+    Vec3 position = Vec3(0.0f);
     float range = 15.0f;
-    glm::vec3 direction = glm::vec3(0.0f, -1.0f, 0.0f);
-    float inner_cone_angle = glm::radians(18.0f);
-    glm::vec3 color = glm::vec3(1.0f);
+    Vec3 direction = Vec3(0.0f, -1.0f, 0.0f);
+    float inner_cone_angle = Radians(18.0f);
+    Vec3 color = Vec3(1.0f);
     float intensity = 1.0f;
-    float outer_cone_angle = glm::radians(28.0f);
+    float outer_cone_angle = Radians(28.0f);
     bool casts_shadow = false;
     float shadow_bias = 0.0015f;
 };
@@ -89,13 +89,13 @@ enum class AreaLightShape : uint32_t {
 
 struct AreaLight {
     AreaLightShape shape = AreaLightShape::Rectangle;
-    glm::vec3 position = glm::vec3(0.0f);
+    Vec3 position = Vec3(0.0f);
     float range = 12.0f;
-    glm::vec3 direction = glm::vec3(0.0f, -1.0f, 0.0f);
+    Vec3 direction = Vec3(0.0f, -1.0f, 0.0f);
     float width = 2.0f;
-    glm::vec3 up = glm::vec3(0.0f, 1.0f, 0.0f);
+    Vec3 up = Vec3(0.0f, 1.0f, 0.0f);
     float height = 2.0f;
-    glm::vec3 color = glm::vec3(1.0f);
+    Vec3 color = Vec3(1.0f);
     float intensity = 1.0f;
     bool casts_shadow = false;
     float shadow_bias = 0.0015f;
@@ -109,7 +109,7 @@ struct ForwardPlusConfig {
 };
 
 struct AmbientLight {
-    glm::vec3 color = glm::vec3(0.15f, 0.15f, 0.2f);
+    Vec3 color = Vec3(0.15f, 0.15f, 0.2f);
     float intensity = 1.0f;
 };
 
@@ -146,8 +146,8 @@ struct RenderView {
  * @brief Per-instance data consumed by built-in instanced shaders.
  */
 struct InstanceData {
-    glm::mat4 transform = glm::mat4(1.0f);
-    glm::vec4 color = glm::vec4(1.0f);
+    Mat4 transform = Mat4(1.0f);
+    Vec4 color = Vec4(1.0f);
 };
 
 static_assert(sizeof(InstanceData) == 80,
@@ -186,7 +186,7 @@ struct RenderFrameData {
     RenderEnvironment environment;
     std::vector<RenderView> views;
     std::vector<DrawCall> draws;
-    glm::vec4 clear_color = glm::vec4(0.1f, 0.1f, 0.2f, 1.0f);
+    Vec4 clear_color = Vec4(0.1f, 0.1f, 0.2f, 1.0f);
     bool frustum_culling_enabled = true;
 };
 

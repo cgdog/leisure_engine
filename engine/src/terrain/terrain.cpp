@@ -39,7 +39,7 @@ float SampleHeightGrid(const TerrainDesc& desc, uint32_t x, uint32_t z) {
     return 0.0f;
 }
 
-glm::vec3 CalculateNormal(const TerrainDesc& desc, uint32_t x, uint32_t z) {
+Vec3 CalculateNormal(const TerrainDesc& desc, uint32_t x, uint32_t z) {
     const uint32_t count_x = VertexCountX(desc);
     const uint32_t count_z = VertexCountZ(desc);
     const uint32_t left = x > 0 ? x - 1 : x;
@@ -54,7 +54,7 @@ glm::vec3 CalculateNormal(const TerrainDesc& desc, uint32_t x, uint32_t z) {
         std::max(1u, count_x - 1));
     const float dz = desc.size.y / static_cast<float>(
         std::max(1u, count_z - 1));
-    return glm::normalize(glm::vec3(
+    return Normalize(Vec3(
         -(h_r - h_l) / std::max(dx, 0.0001f),
         2.0f,
         -(h_u - h_d) / std::max(dz, 0.0001f)));
@@ -120,17 +120,17 @@ MeshData Terrain::BuildMeshData(const TerrainDesc& desc) {
             const float u = static_cast<float>(x) * inv_x;
             const float v = static_cast<float>(z) * inv_z;
             Vertex vertex;
-            vertex.position = glm::vec3(
+            vertex.position = Vec3(
                 (u - 0.5f) * desc.size.x,
                 SampleHeightGrid(desc, x, z),
                 (v - 0.5f) * desc.size.y);
             vertex.normal = CalculateNormal(desc, x, z);
-            vertex.texcoord = glm::vec2(u, v) * desc.uv_scale;
-            vertex.color = glm::mix(
-                glm::vec3(0.28f, 0.42f, 0.22f),
-                glm::vec3(0.62f, 0.58f, 0.48f),
-                glm::clamp((vertex.position.y + 2.0f) / 6.0f, 0.0f, 1.0f));
-            vertex.tangent = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+            vertex.texcoord = Vec2(u, v) * desc.uv_scale;
+            vertex.color = Mix(
+                Vec3(0.28f, 0.42f, 0.22f),
+                Vec3(0.62f, 0.58f, 0.48f),
+                Clamp((vertex.position.y + 2.0f) / 6.0f, 0.0f, 1.0f));
+            vertex.tangent = Vec4(1.0f, 0.0f, 0.0f, 1.0f);
             data.vertices.push_back(vertex);
         }
     }

@@ -28,7 +28,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 
 namespace leisure {
 namespace {
@@ -49,12 +49,12 @@ void JoltTrace(const char* format, ...) {
     va_start(arguments, format);
     vsnprintf(buffer, sizeof(buffer), format, arguments);
     va_end(arguments);
-    SPDLOG_DEBUG("Jolt: {}", buffer);
+    LOG_DEBUG("Jolt: {}", buffer);
 }
 
 bool JoltAssertFailed(const char* expression, const char* message,
                       const char* file, uint32_t line) {
-    SPDLOG_ERROR("Jolt assertion failed: {} ({}:{}): {}",
+    LOG_ERROR("Jolt assertion failed: {} ({}:{}): {}",
                  expression ? expression : "", file ? file : "", line,
                  message ? message : "");
     return true;
@@ -86,33 +86,33 @@ void ReleaseJoltRuntime() {
     JPH_IF_ENABLE_ASSERTS(JPH::AssertFailed = nullptr;)
 }
 
-JPH::Vec3 ToJolt(const glm::vec3& value) {
+JPH::Vec3 ToJolt(const Vec3& value) {
     return JPH::Vec3(value.x, value.y, value.z);
 }
 
-JPH::RVec3 ToJoltPosition(const glm::vec3& value) {
+JPH::RVec3 ToJoltPosition(const Vec3& value) {
     return JPH::RVec3(value.x, value.y, value.z);
 }
 
-JPH::Quat ToJolt(const glm::quat& value) {
+JPH::Quat ToJolt(const Quat& value) {
     return JPH::Quat(value.x, value.y, value.z, value.w);
 }
 
-glm::vec3 ToGlm(JPH::Vec3Arg value) {
-    return glm::vec3(value.GetX(), value.GetY(), value.GetZ());
+Vec3 ToGlm(JPH::Vec3Arg value) {
+    return Vec3(value.GetX(), value.GetY(), value.GetZ());
 }
 
 #ifdef JPH_DOUBLE_PRECISION
-glm::vec3 ToGlm(JPH::RVec3Arg value) {
-    return glm::vec3(
+Vec3 ToGlm(JPH::RVec3Arg value) {
+    return Vec3(
         static_cast<float>(value.GetX()),
         static_cast<float>(value.GetY()),
         static_cast<float>(value.GetZ()));
 }
 #endif
 
-glm::quat ToGlm(JPH::QuatArg value) {
-    return glm::normalize(glm::quat(
+Quat ToGlm(JPH::QuatArg value) {
+    return Normalize(Quat(
         value.GetW(), value.GetX(), value.GetY(), value.GetZ()));
 }
 
@@ -131,8 +131,8 @@ JPH::EMotionType ToJoltMotionType(PhysicsMotionType motion_type) {
 JPH::RefConst<JPH::Shape> CreateJoltShape(const PhysicsShape& shape) {
     switch (shape.type) {
         case PhysicsShapeType::Box:
-            return new JPH::BoxShape(ToJolt(glm::max(
-                shape.half_extents, glm::vec3(0.001f))));
+            return new JPH::BoxShape(ToJolt(Max(
+                shape.half_extents, Vec3(0.001f))));
         case PhysicsShapeType::Sphere:
             return new JPH::SphereShape(std::max(shape.radius, 0.001f));
         case PhysicsShapeType::Capsule:
@@ -149,7 +149,7 @@ JPH::RefConst<JPH::Shape> CreateJoltShape(const PhysicsShape& shape) {
                 std::max(shape.radius, 0.001f), 0.0f);
             auto result = settings.Create();
             if (result.HasError()) {
-                SPDLOG_ERROR("Failed to create Jolt cone shape: {}",
+                LOG_ERROR("Failed to create Jolt cone shape: {}",
                              result.GetError().c_str());
                 return nullptr;
             }
@@ -242,7 +242,7 @@ struct PhysicsCharacterController::Impl {
     JPH::Ref<JPH::CharacterVirtual> character;
     std::weak_ptr<SceneNode> node;
     CharacterControllerDesc desc;
-    glm::vec3 move_direction = glm::vec3(0.0f);
+    Vec3 move_direction = Vec3(0.0f);
     bool jump_requested = false;
 
     ~Impl() {
@@ -279,10 +279,10 @@ struct PhysicsCharacterController::Impl {
         }
 
         velocity += world->physics_system->GetGravity() * delta_time;
-        glm::vec3 movement = move_direction;
+        Vec3 movement = move_direction;
         movement.y = 0.0f;
-        if (glm::dot(movement, movement) > 1.0f) {
-            movement = glm::normalize(movement);
+        if (Dot(movement, movement) > 1.0f) {
+            movement = Normalize(movement);
         }
         velocity += ToJolt(movement * desc.move_speed);
         character->SetLinearVelocity(velocity);
@@ -302,11 +302,11 @@ struct PhysicsCharacterController::Impl {
         jump_requested = false;
 
         if (const auto scene_node = node.lock()) {
-            const glm::vec3 feet_position =
+            const Vec3 feet_position =
                 ToGlm(character->GetPosition());
             scene_node->GetTransform().SetPosition(
                 feet_position +
-                glm::vec3(0.0f,
+                Vec3(0.0f,
                           0.5f * desc.height + desc.radius, 0.0f));
             scene_node->GetTransform().SetRotation(
                 ToGlm(character->GetRotation()));
@@ -479,7 +479,7 @@ PhysicsBodyHandle PhysicsWorld::CreateBody(
         desc.motion_type == PhysicsMotionType::Dynamic ?
         JPH::EActivation::Activate : JPH::EActivation::DontActivate);
     if (body_id.IsInvalid()) {
-        SPDLOG_ERROR("Jolt failed to create physics body");
+        LOG_ERROR("Jolt failed to create physics body");
         return kInvalidPhysicsBody;
     }
 
@@ -539,17 +539,17 @@ void PhysicsWorld::SetBodyTransform(
                    JPH::EActivation::DontActivate);
 }
 
-glm::vec3 PhysicsWorld::GetLinearVelocity(
+Vec3 PhysicsWorld::GetLinearVelocity(
     PhysicsBodyHandle body) const {
     if (!IsBodyValid(body)) {
-        return glm::vec3(0.0f);
+        return Vec3(0.0f);
     }
     return ToGlm(impl_->physics_system->GetBodyInterface().GetLinearVelocity(
         impl_->bodies.at(body).body_id));
 }
 
 void PhysicsWorld::SetLinearVelocity(
-    PhysicsBodyHandle body, const glm::vec3& velocity) {
+    PhysicsBodyHandle body, const Vec3& velocity) {
     if (IsBodyValid(body)) {
         impl_->physics_system->GetBodyInterface().SetLinearVelocity(
             impl_->bodies.at(body).body_id, ToJolt(velocity));
@@ -557,23 +557,23 @@ void PhysicsWorld::SetLinearVelocity(
 }
 
 void PhysicsWorld::AddImpulse(
-    PhysicsBodyHandle body, const glm::vec3& impulse) {
+    PhysicsBodyHandle body, const Vec3& impulse) {
     if (IsBodyValid(body)) {
         impl_->physics_system->GetBodyInterface().AddImpulse(
             impl_->bodies.at(body).body_id, ToJolt(impulse));
     }
 }
 
-void PhysicsWorld::SetGravity(const glm::vec3& gravity) {
+void PhysicsWorld::SetGravity(const Vec3& gravity) {
     if (IsInitialized()) {
         impl_->config.gravity = gravity;
         impl_->physics_system->SetGravity(ToJolt(gravity));
     }
 }
 
-glm::vec3 PhysicsWorld::GetGravity() const {
+Vec3 PhysicsWorld::GetGravity() const {
     return IsInitialized() ?
-        ToGlm(impl_->physics_system->GetGravity()) : glm::vec3(0.0f);
+        ToGlm(impl_->physics_system->GetGravity()) : Vec3(0.0f);
 }
 
 void PhysicsWorld::OptimizeBroadPhase() {
@@ -597,7 +597,7 @@ PhysicsWorld::CreateCharacterController(
         new JPH::CapsuleShape(0.5f * desc.height, desc.radius));
     auto shape_result = shape_settings.Create();
     if (shape_result.HasError()) {
-        SPDLOG_ERROR("Failed to create character shape: {}",
+        LOG_ERROR("Failed to create character shape: {}",
                      shape_result.GetError().c_str());
         return nullptr;
     }
@@ -633,7 +633,7 @@ PhysicsCharacterController::PhysicsCharacterController(
 PhysicsCharacterController::~PhysicsCharacterController() = default;
 
 void PhysicsCharacterController::SetMoveDirection(
-    const glm::vec3& direction) {
+    const Vec3& direction) {
     if (impl_) {
         impl_->move_direction = direction;
     }
@@ -645,20 +645,20 @@ void PhysicsCharacterController::Jump() {
     }
 }
 
-void PhysicsCharacterController::Teleport(const glm::vec3& position) {
+void PhysicsCharacterController::Teleport(const Vec3& position) {
     if (impl_ && impl_->character) {
         impl_->character->SetPosition(ToJoltPosition(position));
     }
 }
 
-glm::vec3 PhysicsCharacterController::GetPosition() const {
+Vec3 PhysicsCharacterController::GetPosition() const {
     return impl_ && impl_->character ?
-        ToGlm(impl_->character->GetPosition()) : glm::vec3(0.0f);
+        ToGlm(impl_->character->GetPosition()) : Vec3(0.0f);
 }
 
-glm::vec3 PhysicsCharacterController::GetVelocity() const {
+Vec3 PhysicsCharacterController::GetVelocity() const {
     return impl_ && impl_->character ?
-        ToGlm(impl_->character->GetLinearVelocity()) : glm::vec3(0.0f);
+        ToGlm(impl_->character->GetLinearVelocity()) : Vec3(0.0f);
 }
 
 bool PhysicsCharacterController::IsGrounded() const {

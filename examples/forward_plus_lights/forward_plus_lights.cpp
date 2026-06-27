@@ -16,15 +16,14 @@
 #include <string>
 #include <vector>
 
-#include <glm/gtc/constants.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <spdlog/spdlog.h>
+#include <leisure/math/math.h>
+#include <leisure/core/logger.h>
 
 using namespace leisure;
 
 namespace {
 
-MaterialParameters MakeMaterial(const glm::vec4& color, float roughness) {
+MaterialParameters MakeMaterial(const Vec4& color, float roughness) {
     MaterialParameters material;
     material.SetVector4("baseColorFactor", color);
     material.SetFloat("metallicFactor", 0.0f);
@@ -37,7 +36,7 @@ MaterialParameters MakeMaterial(const glm::vec4& color, float roughness) {
 struct PointLightControls {
     bool enabled = true;
     bool casts_shadow = true;
-    glm::vec3 color = glm::vec3(1.0f, 0.42f, 0.22f);
+    Vec3 color = Vec3(1.0f, 0.42f, 0.22f);
     float intensity = 36.0f;
     float range = 9.0f;
 };
@@ -45,17 +44,17 @@ struct PointLightControls {
 struct SpotLightControls {
     bool enabled = true;
     bool casts_shadow = true;
-    glm::vec3 color = glm::vec3(0.35f, 0.55f, 1.0f);
+    Vec3 color = Vec3(0.35f, 0.55f, 1.0f);
     float intensity = 50.0f;
     float range = 14.0f;
-    float inner_angle = glm::radians(16.0f);
-    float outer_angle = glm::radians(28.0f);
+    float inner_angle = Radians(16.0f);
+    float outer_angle = Radians(28.0f);
 };
 
 struct AreaLightControls {
     bool enabled = true;
     bool casts_shadow = true;
-    glm::vec3 color = glm::vec3(1.0f);
+    Vec3 color = Vec3(1.0f);
     float intensity = 40.0f;
     float range = 12.0f;
 };
@@ -112,7 +111,7 @@ void DrawAreaLightUI(GameUI& ui, const char* label,
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    spdlog::set_level(spdlog::level::debug);
+    SetLogLevel(LogLevel::Debug);
 
     EngineConfig config;
     config.window_title = "Leisure Engine - Forward+ Local Lights";
@@ -177,9 +176,9 @@ int main(int argc, char* argv[]) {
 
     std::vector<std::shared_ptr<SceneNode>> nodes;
     auto add_node = [&](const std::string& name, MeshHandle mesh,
-                        const glm::vec3& position,
-                        const glm::vec3& scale,
-                        const glm::vec4& color) {
+                        const Vec3& position,
+                        const Vec3& scale,
+                        const Vec4& color) {
         auto node = scene->CreateNode(name);
         node->SetMesh(mesh);
         node->SetPipeline(pipeline);
@@ -195,7 +194,7 @@ int main(int argc, char* argv[]) {
         "ground", quad, {0.0f, -0.55f, -3.0f}, {28.0f, 28.0f, 1.0f},
         {0.36f, 0.38f, 0.34f, 1.0f});
     ground->GetTransform().SetRotation(
-        glm::vec3(-glm::half_pi<float>(), 0.0f, 0.0f));
+        Vec3(-HalfPi<float>(), 0.0f, 0.0f));
 
     add_node("red_cube", cube, {-3.0f, 0.3f, -2.5f}, {1.4f, 1.4f, 1.4f},
              {0.82f, 0.24f, 0.18f, 1.0f});
@@ -220,7 +219,7 @@ int main(int argc, char* argv[]) {
         {0.45f, 1.0f, 0.7f, 0.9f}, LayerBit(kGizmoLayer));
 
     AmbientLight ambient;
-    ambient.color = glm::vec3(0.08f, 0.09f, 0.11f);
+    ambient.color = Vec3(0.08f, 0.09f, 0.11f);
     ambient.intensity = 1.0f;
     scene->SetAmbientLight(ambient);
 
@@ -230,11 +229,11 @@ int main(int argc, char* argv[]) {
     PointLightControls point_controls;
     SpotLightControls spot_controls;
     AreaLightControls rectangle_controls;
-    rectangle_controls.color = glm::vec3(0.95f, 0.82f, 0.48f);
+    rectangle_controls.color = Vec3(0.95f, 0.82f, 0.48f);
     rectangle_controls.intensity = 65.0f;
     rectangle_controls.range = 12.0f;
     AreaLightControls circle_controls;
-    circle_controls.color = glm::vec3(0.45f, 1.0f, 0.7f);
+    circle_controls.color = Vec3(0.45f, 1.0f, 0.7f);
     circle_controls.intensity = 36.0f;
     circle_controls.range = 9.0f;
     float rectangle_gizmo_range = rectangle_controls.range;
@@ -266,13 +265,13 @@ int main(int argc, char* argv[]) {
         const float aspect =
             static_cast<float>(std::max(1u, renderer->GetRenderWidth())) /
             static_cast<float>(std::max(1u, renderer->GetRenderHeight()));
-        const glm::vec3 camera_position(
+        const Vec3 camera_position(
             std::sin(time * 0.18f) * 2.5f, 4.2f, 9.0f);
-        const glm::mat4 view = glm::lookAtRH(
-            camera_position, glm::vec3(0.0f, 0.8f, -3.5f),
-            glm::vec3(0.0f, 1.0f, 0.0f));
-        const glm::mat4 projection = glm::perspectiveRH_ZO(
-            glm::radians(52.0f), aspect, 0.1f, 80.0f);
+        const Mat4 view = LookAtRH(
+            camera_position, Vec3(0.0f, 0.8f, -3.5f),
+            Vec3(0.0f, 1.0f, 0.0f));
+        const Mat4 projection = PerspectiveRH_ZO(
+            Radians(52.0f), aspect, 0.1f, 80.0f);
 
         FrameParams frame;
         frame.view = view;
@@ -296,7 +295,7 @@ int main(int argc, char* argv[]) {
             std::max(spot_controls.outer_angle, spot_controls.inner_angle);
 
         PointLight point;
-        point.position = glm::vec3(
+        point.position = Vec3(
             std::sin(time) * 3.2f, 2.3f, -3.0f + std::cos(time) * 1.0f);
         point.range = point_controls.range;
         point.color = point_controls.color;
@@ -309,8 +308,8 @@ int main(int argc, char* argv[]) {
         }
 
         SpotLight spot;
-        spot.position = glm::vec3(-4.0f, 5.0f, 2.0f);
-        spot.direction = glm::normalize(glm::vec3(0.6f, -1.0f, -0.7f));
+        spot.position = Vec3(-4.0f, 5.0f, 2.0f);
+        spot.direction = Normalize(Vec3(0.6f, -1.0f, -0.7f));
         spot.range = spot_controls.range;
         spot.inner_cone_angle = spot_controls.inner_angle;
         spot.outer_cone_angle = spot_controls.outer_angle;
@@ -325,9 +324,9 @@ int main(int argc, char* argv[]) {
 
         AreaLight rectangle;
         rectangle.shape = AreaLightShape::Rectangle;
-        rectangle.position = glm::vec3(0.0f, 4.0f, -5.5f);
-        rectangle.direction = glm::normalize(glm::vec3(0.0f, -1.0f, 0.15f));
-        rectangle.up = glm::vec3(0.0f, 0.0f, 1.0f);
+        rectangle.position = Vec3(0.0f, 4.0f, -5.5f);
+        rectangle.direction = Normalize(Vec3(0.0f, -1.0f, 0.15f));
+        rectangle.up = Vec3(0.0f, 0.0f, 1.0f);
         rectangle.width = 4.0f;
         rectangle.height = 1.3f;
         rectangle.range = rectangle_controls.range;
@@ -342,8 +341,8 @@ int main(int argc, char* argv[]) {
 
         AreaLight circle;
         circle.shape = AreaLightShape::Circle;
-        circle.position = glm::vec3(3.4f, 3.0f, -0.5f);
-        circle.direction = glm::normalize(glm::vec3(-0.6f, -0.8f, -0.3f));
+        circle.position = Vec3(3.4f, 3.0f, -0.5f);
+        circle.direction = Normalize(Vec3(-0.6f, -0.8f, -0.3f));
         circle.width = 2.2f;
         circle.height = 2.2f;
         circle.range = circle_controls.range;
@@ -386,23 +385,23 @@ int main(int argc, char* argv[]) {
 
         auto update_gizmo =
             [](const std::shared_ptr<SceneNode>& node, bool visible,
-               const glm::vec3& position, const glm::quat& rotation,
-               const glm::vec3& scale, const glm::vec3& color) {
+               const Vec3& position, const Quat& rotation,
+               const Vec3& scale, const Vec3& color) {
                 node->SetVisible(visible);
                 node->GetTransform().SetPosition(position);
                 node->GetTransform().SetRotation(rotation);
                 node->GetTransform().SetScale(scale);
                 node->SetMaterial(
-                    example::MakeGizmoMaterial(glm::vec4(color, 0.9f)));
+                    example::MakeGizmoMaterial(Vec4(color, 0.9f)));
             };
         update_gizmo(
             point_gizmo, show_light_gizmos && point_controls.enabled,
-            point.position, glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
-            glm::vec3(point.range), point.color);
+            point.position, Quat(1.0f, 0.0f, 0.0f, 0.0f),
+            Vec3(point.range), point.color);
         update_gizmo(
             spot_gizmo, show_light_gizmos && spot_controls.enabled,
             spot.position, example::LookAtDirection(spot.direction),
-            glm::vec3(
+            Vec3(
                 std::tan(spot.outer_cone_angle) * spot.range,
                 std::tan(spot.outer_cone_angle) * spot.range,
                 spot.range),
@@ -410,14 +409,14 @@ int main(int argc, char* argv[]) {
         update_gizmo(
             rectangle_light_gizmo,
             show_light_gizmos && rectangle_controls.enabled,
-            rectangle.position, glm::quatLookAtRH(
-                rectangle.direction, glm::normalize(rectangle.up)),
-            glm::vec3(1.0f),
+            rectangle.position, QuatLookAtRH(
+                rectangle.direction, Normalize(rectangle.up)),
+            Vec3(1.0f),
             rectangle.color);
         update_gizmo(
             circle_light_gizmo, show_light_gizmos && circle_controls.enabled,
             circle.position, example::LookAtDirection(circle.direction),
-            glm::vec3(1.0f),
+            Vec3(1.0f),
             circle.color);
 
         RenderFrameData shadow_frame;

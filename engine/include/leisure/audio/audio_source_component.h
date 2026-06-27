@@ -3,7 +3,7 @@
 #include <memory>
 #include <string>
 
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 
 #include "leisure/audio/audio_types.h"
 
@@ -38,9 +38,9 @@ public:
 
     void SetSpatialMode(AudioSpatialMode mode);
     AudioSpatialMode GetSpatialMode() const;
-    void SetPosition(const glm::vec3& position);
-    glm::vec3 GetPosition() const;
-    void SetVelocity(const glm::vec3& velocity);
+    void SetPosition(const Vec3& position);
+    Vec3 GetPosition() const;
+    void SetVelocity(const Vec3& velocity);
     void SetDistanceRange(float minimum, float maximum);
     void SetAttenuationModel(AudioAttenuationModel model);
     void SyncFromTransform(const Transform& transform);

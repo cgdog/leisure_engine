@@ -1,6 +1,6 @@
 #include "vulkan_rhi_sync.h"
 #include "vulkan_rhi_device.h"
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 
 namespace leisure {
     // ========== VulkanRHISemaphore Implementation ==========
@@ -12,7 +12,7 @@ namespace leisure {
         create_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
         
         if (vkCreateSemaphore(logical_device_, &create_info, nullptr, &semaphore_) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create Vulkan semaphore");
+            LOG_ERROR("Failed to create Vulkan semaphore");
             semaphore_ = VK_NULL_HANDLE;
         }
     }
@@ -37,7 +37,7 @@ namespace leisure {
         }
         
         if (vkCreateFence(logical_device_, &create_info, nullptr, &fence_) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create Vulkan fence");
+            LOG_ERROR("Failed to create Vulkan fence");
             fence_ = VK_NULL_HANDLE;
         }
     }

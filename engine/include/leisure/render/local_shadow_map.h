@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 
 #include "leisure/core/layer.h"
 #include "leisure/render/handles.h"
@@ -62,12 +62,12 @@ public:
 
 private:
     struct alignas(16) GPUData {
-        glm::mat4 light_view_proj[kMaxLocalShadowLayers];
-        glm::vec4 shadow_params[kMaxLocalShadowLayers];
-        glm::ivec4 options = glm::ivec4(0);
+        Mat4 light_view_proj[kMaxLocalShadowLayers];
+        Vec4 shadow_params[kMaxLocalShadowLayers];
+        IVec4 options = IVec4(0);
     };
 
-    bool AddShadowView(const glm::mat4& light_view_proj,
+    bool AddShadowView(const Mat4& light_view_proj,
                        float far_plane, float bias);
 
     IRHIDevice* device_ = nullptr;

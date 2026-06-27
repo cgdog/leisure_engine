@@ -2,7 +2,7 @@
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_sync.h"
 #include "leisure/core/window.h"
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 #include <vulkan/vulkan.h>
 #include <vk_mem_alloc.h>
 
@@ -48,16 +48,16 @@ namespace leisure {
             present_queue_ = static_cast<VkQueue>(vulkan_device_->GetNativeGraphicsQueue());
 
             if (!CreateSurface()) {
-                SPDLOG_ERROR("Failed to create surface");
+                LOG_ERROR("Failed to create surface");
                 return false;
             }
 
             if (!CreateSwapchain()) {
-                SPDLOG_ERROR("Failed to create swapchain");
+                LOG_ERROR("Failed to create swapchain");
                 return false;
             }
 
-            SPDLOG_INFO("Swapchain created: {}x{}", config_.width, config_.height);
+            LOG_INFO("Swapchain created: {}x{}", config_.width, config_.height);
             return true;
         }
 
@@ -82,7 +82,7 @@ namespace leisure {
                 return false;
             }
 
-            SPDLOG_INFO("Swapchain recreated: {}x{}", new_width, new_height);
+            LOG_INFO("Swapchain recreated: {}x{}", new_width, new_height);
             return true;
         }
 
@@ -95,7 +95,7 @@ namespace leisure {
          */
         bool AcquireNextImage(uint32_t& image_index,  IRHISemaphore* semaphore_to_signal = nullptr, IRHIFence* fence_to_signal = nullptr) {
             if (!swapchain_) {
-                SPDLOG_ERROR("AcquireNextImage: swapchain is null");
+                LOG_ERROR("AcquireNextImage: swapchain is null");
                 return false;
             }
 
@@ -118,14 +118,14 @@ namespace leisure {
                 &image_index
             );
 
-            // SPDLOG_DEBUG("AcquireNextImage: result={}, image_index={}, swapchain_images_size={}", 
+            // LOG_DEBUG("AcquireNextImage: result={}, image_index={}, swapchain_images_size={}", 
             //              static_cast<int>(result), image_index, swapchain_images_.size());
 
             if (result == VK_ERROR_OUT_OF_DATE_KHR) {
-                SPDLOG_WARN("Swapchain out of date during acquire");
+                LOG_WARN("Swapchain out of date during acquire");
                 return false;
             } else if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
-                SPDLOG_ERROR("Failed to acquire swapchain image: {}", static_cast<int>(result));
+                LOG_ERROR("Failed to acquire swapchain image: {}", static_cast<int>(result));
                 return false;
             }
 
@@ -156,10 +156,10 @@ namespace leisure {
             VkResult result = vkQueuePresentKHR(present_queue_, &present_info);
 
             if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
-                SPDLOG_WARN("Swapchain out of date or suboptimal during present");
+                LOG_WARN("Swapchain out of date or suboptimal during present");
                 return false;
             } else if (result != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to present image: {}", static_cast<int>(result));
+                LOG_ERROR("Failed to present image: {}", static_cast<int>(result));
                 return false;
             }
 
@@ -201,12 +201,12 @@ namespace leisure {
          */
         void* GetNativeImage(uint32_t image_index) const {
             if (image_index >= swapchain_images_.size()) {
-                SPDLOG_ERROR("GetNativeImage: image_index {} out of range (size={})", 
+                LOG_ERROR("GetNativeImage: image_index {} out of range (size={})", 
                              image_index, swapchain_images_.size());
                 return nullptr;
             }
             VkImage image = swapchain_images_[image_index];
-            // SPDLOG_DEBUG("GetNativeImage: image_index={}, image={}", image_index, (void*)image);
+            // LOG_DEBUG("GetNativeImage: image_index={}, image={}", image_index, (void*)image);
             return image;
         }
 
@@ -245,17 +245,17 @@ namespace leisure {
             GLFWwindow* glfw_window = static_cast<GLFWwindow*>(window_->GetNativeWindow());
             
             if (glfwCreateWindowSurface(instance_, glfw_window, nullptr, &surface_) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to create window surface");
+                LOG_ERROR("Failed to create window surface");
                 return false;
             }
 #elif defined(LEISURE_PLATFORM_ANDROID)
-            SPDLOG_ERROR("Android platform not yet implemented");
+            LOG_ERROR("Android platform not yet implemented");
             return false;
 #else
             #error "Unsupported platform for Vulkan surface creation"
 #endif
 
-            SPDLOG_DEBUG("Surface created successfully");
+            LOG_DEBUG("Surface created successfully");
             return true;
         }
 
@@ -268,7 +268,7 @@ namespace leisure {
             // Query surface capabilities
             VkSurfaceCapabilitiesKHR capabilities;
             if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device_, surface_, &capabilities) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to query surface capabilities");
+                LOG_ERROR("Failed to query surface capabilities");
                 return false;
             }
 
@@ -306,7 +306,7 @@ namespace leisure {
             create_info.oldSwapchain = VK_NULL_HANDLE;
 
             if (vkCreateSwapchainKHR(logical_device_, &create_info, nullptr, &swapchain_) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to create swapchain");
+                LOG_ERROR("Failed to create swapchain");
                 return false;
             }
 
@@ -315,28 +315,28 @@ namespace leisure {
             swapchain_images_.resize(image_count);
             vkGetSwapchainImagesKHR(logical_device_, swapchain_, &image_count, swapchain_images_.data());
             swapchain_image_count_ = image_count;
-            SPDLOG_INFO("swapchain_image_count_: {}", swapchain_image_count_);
+            LOG_INFO("swapchain_image_count_: {}", swapchain_image_count_);
 
             // Create image views
             image_views_.resize(image_count);
             for (uint32_t i = 0; i < image_count; ++i) {
                 image_views_[i] = CreateImageView(swapchain_images_[i], surface_format.format, VK_IMAGE_ASPECT_COLOR_BIT);
                 if (image_views_[i] == VK_NULL_HANDLE) {
-                    SPDLOG_ERROR("Failed to create image view {}", i);
+                    LOG_ERROR("Failed to create image view {}", i);
                     return false;
                 }
             }
 
             // Create depth buffer
             if (!CreateDepthBuffer(extent.width, extent.height)) {
-                SPDLOG_ERROR("Failed to create depth buffer");
+                LOG_ERROR("Failed to create depth buffer");
                 return false;
             }
 
             config_.width = extent.width;
             config_.height = extent.height;
 
-            SPDLOG_INFO("Swapchain created with {} images", image_count);
+            LOG_INFO("Swapchain created with {} images", image_count);
             return true;
         }
 
@@ -449,7 +449,7 @@ namespace leisure {
                 depth_format = VK_FORMAT_D24_UNORM_S8_UINT;
                 vkGetPhysicalDeviceFormatProperties(physical_device_, depth_format, &props);
                 if (!(props.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
-                    SPDLOG_ERROR("No suitable depth format found");
+                    LOG_ERROR("No suitable depth format found");
                     return false;
                 }
             }
@@ -475,18 +475,18 @@ namespace leisure {
             VmaAllocator vma_allocator = static_cast<VmaAllocator>(vulkan_device_->GetVmaAllocator());
             if (vmaCreateImage(vma_allocator, &image_info, &alloc_info,
                                &depth_image_, &depth_allocation_, nullptr) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to create depth image");
+                LOG_ERROR("Failed to create depth image");
                 return false;
             }
 
             depth_image_view_ = CreateImageView(depth_image_, depth_format, VK_IMAGE_ASPECT_DEPTH_BIT);
             if (depth_image_view_ == VK_NULL_HANDLE) {
-                SPDLOG_ERROR("Failed to create depth image view");
+                LOG_ERROR("Failed to create depth image view");
                 return false;
             }
 
             depth_format_ = depth_format;
-            SPDLOG_INFO("Depth buffer created: {}x{}", width, height);
+            LOG_INFO("Depth buffer created: {}x{}", width, height);
             return true;
         }
 

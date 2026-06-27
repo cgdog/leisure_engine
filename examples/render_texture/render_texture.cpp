@@ -7,8 +7,8 @@
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 
-#include <glm/gtc/matrix_transform.hpp>
-#include <spdlog/spdlog.h>
+#include <leisure/math/math.h>
+#include <leisure/core/logger.h>
 
 #include <cmath>
 
@@ -22,7 +22,7 @@ constexpr uint32_t kDisplayLayer = 2;
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    spdlog::set_level(spdlog::level::debug);
+    SetLogLevel(LogLevel::Debug);
     EngineConfig config;
     config.window_title = "Leisure Engine - Render Texture";
     config.window_width = 1280;
@@ -93,27 +93,27 @@ int main(int argc, char* argv[]) {
     cube_node->SetMesh(cube);
     cube_node->SetPipeline(scene_pipeline);
     cube_node->SetLayer(kOffscreenLayer);
-    cube_node->GetTransform().SetPosition(glm::vec3(-0.8f, 0.0f, 0.0f));
+    cube_node->GetTransform().SetPosition(Vec3(-0.8f, 0.0f, 0.0f));
     MaterialParameters cube_material;
     cube_material.SetVector4(
-        "baseColor", glm::vec4(0.15f, 0.8f, 1.0f, 1.0f));
+        "baseColor", Vec4(0.15f, 0.8f, 1.0f, 1.0f));
     cube_node->SetMaterial(cube_material);
 
     auto sphere_node = scene->CreateNode("offscreen_sphere");
     sphere_node->SetMesh(sphere);
     sphere_node->SetPipeline(scene_pipeline);
     sphere_node->SetLayer(kOffscreenLayer);
-    sphere_node->GetTransform().SetPosition(glm::vec3(0.9f, 0.0f, 0.0f));
+    sphere_node->GetTransform().SetPosition(Vec3(0.9f, 0.0f, 0.0f));
     MaterialParameters sphere_material;
     sphere_material.SetVector4(
-        "baseColor", glm::vec4(1.0f, 0.25f, 0.12f, 1.0f));
+        "baseColor", Vec4(1.0f, 0.25f, 0.12f, 1.0f));
     sphere_node->SetMaterial(sphere_material);
 
     auto display = scene->CreateNode("render_texture_display");
     display->SetMesh(quad);
     display->SetPipeline(quad_pipeline);
     display->SetLayer(kDisplayLayer);
-    display->GetTransform().SetScale(glm::vec3(1.75f, 1.75f, 1.0f));
+    display->GetTransform().SetScale(Vec3(1.75f, 1.75f, 1.0f));
     MaterialParameters display_material;
     // Render textures and loaded textures use the same material API.
     display_material.SetTexture("gTexture", color_target);
@@ -124,20 +124,20 @@ int main(int argc, char* argv[]) {
     scene->SetRenderView(display_view);
 
     FrameParams offscreen_frame;
-    const glm::mat4 projection = glm::perspectiveRH_ZO(
-        glm::radians(50.0f), 1.0f, 0.1f, 20.0f);
-    const glm::mat4 view = glm::lookAtRH(
-        glm::vec3(0.0f, 1.2f, 4.5f),
-        glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    const Mat4 projection = PerspectiveRH_ZO(
+        Radians(50.0f), 1.0f, 0.1f, 20.0f);
+    const Mat4 view = LookAtRH(
+        Vec3(0.0f, 1.2f, 4.5f),
+        Vec3(0.0f), Vec3(0.0f, 1.0f, 0.0f));
     offscreen_frame.view_proj = projection * view;
-    offscreen_frame.camera_pos = glm::vec3(0.0f, 1.2f, 4.5f);
+    offscreen_frame.camera_pos = Vec3(0.0f, 1.2f, 4.5f);
 
     float time = 0.0f;
     engine.SetRenderCallback([&](float delta_time) {
         time += delta_time;
         cube_node->GetTransform().SetRotation(
-            glm::vec3(time * 0.7f, time, 0.0f));
-        sphere_node->GetTransform().SetPosition(glm::vec3(
+            Vec3(time * 0.7f, time, 0.0f));
+        sphere_node->GetTransform().SetPosition(Vec3(
             0.9f, 0.25f * std::sin(time * 1.8f), 0.0f));
         cube_node->SetFrameParams(offscreen_frame);
         sphere_node->SetFrameParams(offscreen_frame);
@@ -158,7 +158,7 @@ int main(int argc, char* argv[]) {
                     desc.layer_mask = LayerBit(kOffscreenLayer);
                     desc.frame_override = &offscreen_frame;
                     desc.clear_color =
-                        glm::vec4(0.025f, 0.04f, 0.08f, 1.0f);
+                        Vec4(0.025f, 0.04f, 0.08f, 1.0f);
                     return renderer->RenderScenePass(
                         context.command_buffer,
                         context.image_index, desc);

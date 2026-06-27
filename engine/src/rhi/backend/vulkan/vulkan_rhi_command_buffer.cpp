@@ -4,7 +4,7 @@
 #include "vulkan_rhi_buffer.h"
 #include "vulkan_rhi_texture.h"
 #include "leisure/rhi/rhi_pipeline.h"
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 #include <vulkan/vulkan.h>
 
 #include <vk_mem_alloc.h>
@@ -89,7 +89,7 @@ namespace leisure {
                     logical_device_,
                     &alloc_info,
                     &command_buffer_) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to allocate command buffer");
+                LOG_ERROR("Failed to allocate command buffer");
             }
         }
 
@@ -118,7 +118,7 @@ namespace leisure {
             // Don't use ONE_TIME_SUBMIT_BIT - we reuse command buffers across frames
 
             if (vkBeginCommandBuffer(command_buffer_, &begin_info) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to begin command buffer recording");
+                LOG_ERROR("Failed to begin command buffer recording");
                 return false;
             }
 
@@ -147,7 +147,7 @@ namespace leisure {
          */
         bool End() {
             if (vkEndCommandBuffer(command_buffer_) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to end command buffer recording");
+                LOG_ERROR("Failed to end command buffer recording");
                 return false;
             }
 
@@ -770,7 +770,7 @@ namespace leisure {
 
             VkQueue graphics_queue = static_cast<VkQueue>(vulkan_device_->GetNativeGraphicsQueue());
             if (vkQueueSubmit2(graphics_queue, 1, &submit_info, submit_fence) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to submit command buffer with Synchronization2");
+                LOG_ERROR("Failed to submit command buffer with Synchronization2");
                 return false;
             }
 

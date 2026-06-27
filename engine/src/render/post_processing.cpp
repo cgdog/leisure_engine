@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <filesystem>
 
-#include <glm/glm.hpp>
-#include <spdlog/spdlog.h>
+#include <leisure/math/math.h>
+#include <leisure/core/logger.h>
 
 #include "leisure/render/frame_data.h"
 #include "leisure/render/render_graph.h"
@@ -67,7 +67,7 @@ bool PostProcessing::Initialize(
         !EnsureRenderTextures(
             std::max(1u, renderer_->GetRenderWidth()),
             std::max(1u, renderer_->GetRenderHeight()))) {
-        SPDLOG_ERROR("Failed to initialize post processing");
+        LOG_ERROR("Failed to initialize post processing");
         Cleanup();
         return false;
     }
@@ -322,10 +322,10 @@ bool PostProcessing::AddRenderGraphPasses(
 
         MaterialParameters blur_horizontal;
         blur_horizontal.SetVector2(
-            "texelSize", glm::vec2(
+            "texelSize", Vec2(
                 1.0f / static_cast<float>(width_),
                 1.0f / static_cast<float>(height_)));
-        blur_horizontal.SetVector2("direction", glm::vec2(1.0f, 0.0f));
+        blur_horizontal.SetVector2("direction", Vec2(1.0f, 0.0f));
         blur_horizontal.SetFloat("radius", bloom_.radius);
         AddFullscreenPass(
             graph, "Bloom Blur Horizontal", bloom_blur_pipeline_,
@@ -334,10 +334,10 @@ bool PostProcessing::AddRenderGraphPasses(
 
         MaterialParameters blur_vertical;
         blur_vertical.SetVector2(
-            "texelSize", glm::vec2(
+            "texelSize", Vec2(
                 1.0f / static_cast<float>(width_),
                 1.0f / static_cast<float>(height_)));
-        blur_vertical.SetVector2("direction", glm::vec2(0.0f, 1.0f));
+        blur_vertical.SetVector2("direction", Vec2(0.0f, 1.0f));
         blur_vertical.SetFloat("radius", bloom_.radius);
         AddFullscreenPass(
             graph, "Bloom Blur Vertical", bloom_blur_pipeline_,

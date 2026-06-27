@@ -3,7 +3,7 @@
 #include <leisure/input/input_system.h>
 #include <leisure/ui/game_ui.h>
 
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 
 using namespace leisure;
 
@@ -51,12 +51,12 @@ int main() {
     fire.AddCallback([&](const InputActionContext& context) {
         if (context.phase == InputActionPhase::Performed) {
             ++performed_count;
-            SPDLOG_INFO("Fire action performed");
+            LOG_INFO("Fire action performed");
         }
     });
 
     KeyCode last_key = KeyCode::Unknown;
-    glm::vec2 last_scroll(0.0f);
+    Vec2 last_scroll(0.0f);
     auto key_subscription =
         events->Subscribe<KeyEvent>([&](const KeyEvent& event) {
             if (event.action == InputButtonAction::Press) {
@@ -70,9 +70,9 @@ int main() {
             });
 
     engine.SetUICallback([&](GameUI& ui) {
-        const glm::vec2 move_value = move.ReadValue().AsVector2();
-        const glm::vec2 look_value = look.ReadValue().AsVector2();
-        const glm::vec2 zoom_value = zoom.ReadValue().AsVector2();
+        const Vec2 move_value = move.ReadValue().AsVector2();
+        const Vec2 look_value = look.ReadValue().AsVector2();
+        const Vec2 zoom_value = zoom.ReadValue().AsVector2();
         const IMouseDevice* mouse = input->GetMouse();
 
         ui.SetNextWindowSize(560.0f, 390.0f);
@@ -91,7 +91,7 @@ int main() {
                           look_value.x, look_value.y);
             ui.TextFormat("Zoom action: (%.3f, %.3f)",
                           zoom_value.x, zoom_value.y);
-            const glm::vec2 mouse_position = mouse->GetPosition();
+            const Vec2 mouse_position = mouse->GetPosition();
             ui.TextFormat("Mouse position: (%.1f, %.1f)",
                           mouse_position.x, mouse_position.y);
             ui.TextFormat("Fire performed count: %d", performed_count);

@@ -34,13 +34,13 @@ public:
     void SetBodyTransform(PhysicsBodyHandle body,
                           const PhysicsTransform& transform,
                           bool activate = true);
-    glm::vec3 GetLinearVelocity(PhysicsBodyHandle body) const;
+    Vec3 GetLinearVelocity(PhysicsBodyHandle body) const;
     void SetLinearVelocity(PhysicsBodyHandle body,
-                           const glm::vec3& velocity);
-    void AddImpulse(PhysicsBodyHandle body, const glm::vec3& impulse);
+                           const Vec3& velocity);
+    void AddImpulse(PhysicsBodyHandle body, const Vec3& impulse);
 
-    void SetGravity(const glm::vec3& gravity);
-    glm::vec3 GetGravity() const;
+    void SetGravity(const Vec3& gravity);
+    Vec3 GetGravity() const;
     void OptimizeBroadPhase();
 
     std::unique_ptr<PhysicsCharacterController> CreateCharacterController(
@@ -61,12 +61,12 @@ public:
     PhysicsCharacterController& operator=(
         const PhysicsCharacterController&) = delete;
 
-    void SetMoveDirection(const glm::vec3& direction);
+    void SetMoveDirection(const Vec3& direction);
     void Jump();
-    void Teleport(const glm::vec3& position);
+    void Teleport(const Vec3& position);
 
-    glm::vec3 GetPosition() const;
-    glm::vec3 GetVelocity() const;
+    Vec3 GetPosition() const;
+    Vec3 GetVelocity() const;
     bool IsGrounded() const;
 
 private:

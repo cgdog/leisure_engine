@@ -19,9 +19,8 @@
 #include <string_view>
 #include <vector>
 
-#include <glm/gtc/constants.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <spdlog/spdlog.h>
+#include <leisure/math/math.h>
+#include <leisure/core/logger.h>
 
 using namespace leisure;
 
@@ -57,8 +56,8 @@ struct EnemySpec {
     int reward = 4;
     int life_damage = 1;
     MeshHandle mesh = INVALID_MESH;
-    glm::vec3 scale = glm::vec3(1.0f);
-    glm::vec4 color = glm::vec4(1.0f);
+    Vec3 scale = Vec3(1.0f);
+    Vec4 color = Vec4(1.0f);
 };
 
 struct TowerSpec {
@@ -70,7 +69,7 @@ struct TowerSpec {
     float projectile_speed = 12.0f;
     float splash_radius = 0.0f;
     float slow_seconds = 0.0f;
-    glm::vec4 color = glm::vec4(1.0f);
+    Vec4 color = Vec4(1.0f);
 };
 
 struct SpawnEvent {
@@ -96,7 +95,7 @@ struct Enemy {
 
 struct Tower {
     TowerKind kind = TowerKind::Bolt;
-    glm::vec2 position = glm::vec2(0.0f);
+    Vec2 position = Vec2(0.0f);
     float cooldown = 0.0f;
     int pad_index = -1;
     std::shared_ptr<SceneNode> base;
@@ -104,9 +103,9 @@ struct Tower {
 };
 
 struct Projectile {
-    glm::vec3 position = glm::vec3(0.0f);
-    glm::vec3 velocity = glm::vec3(0.0f);
-    glm::vec3 impact_position = glm::vec3(0.0f);
+    Vec3 position = Vec3(0.0f);
+    Vec3 velocity = Vec3(0.0f);
+    Vec3 impact_position = Vec3(0.0f);
     float time_to_impact = 0.0f;
     float damage = 0.0f;
     float splash_radius = 0.0f;
@@ -117,20 +116,20 @@ struct Projectile {
 };
 
 struct TowerPad {
-    glm::vec2 position = glm::vec2(0.0f);
+    Vec2 position = Vec2(0.0f);
     int tower_index = -1;
     std::shared_ptr<SceneNode> node;
 };
 
 struct OrbitCameraState {
-    glm::vec3 target = glm::vec3(0.0f);
-    float yaw = glm::radians(42.0f);
-    float pitch = glm::radians(52.0f);
+    Vec3 target = Vec3(0.0f);
+    float yaw = Radians(42.0f);
+    float pitch = Radians(52.0f);
     float distance = 31.0f;
 };
 
 MaterialParameters MakeMaterial(
-    const glm::vec4& color, float roughness = 0.64f,
+    const Vec4& color, float roughness = 0.64f,
     float metallic = 0.0f) {
     MaterialParameters material;
     material.SetVector4("baseColorFactor", color);
@@ -149,9 +148,9 @@ MaterialParameters MakeMaterial(
 
 std::shared_ptr<SceneNode> AddNode(
     Scene* scene, PipelineHandle pipeline, MeshHandle mesh,
-    std::string name, const glm::vec3& position, const glm::vec3& scale,
-    const glm::vec4& color,
-    const glm::vec3& rotation = glm::vec3(0.0f)) {
+    std::string name, const Vec3& position, const Vec3& scale,
+    const Vec4& color,
+    const Vec3& rotation = Vec3(0.0f)) {
     auto node = scene->CreateNode(name);
     node->SetMesh(mesh);
     node->SetPipeline(pipeline);
@@ -162,11 +161,11 @@ std::shared_ptr<SceneNode> AddNode(
     return node;
 }
 
-float Distance2D(const glm::vec2& a, const glm::vec2& b) {
-    return glm::length(a - b);
+float Distance2D(const Vec2& a, const Vec2& b) {
+    return Length(a - b);
 }
 
-float PathLength(const std::vector<glm::vec2>& path) {
+float PathLength(const std::vector<Vec2>& path) {
     float length = 0.0f;
     for (size_t i = 1; i < path.size(); ++i) {
         length += Distance2D(path[i - 1], path[i]);
@@ -174,34 +173,34 @@ float PathLength(const std::vector<glm::vec2>& path) {
     return length;
 }
 
-glm::vec2 PositionOnPath(const std::vector<glm::vec2>& path, float distance) {
-    if (path.empty()) return glm::vec2(0.0f);
+Vec2 PositionOnPath(const std::vector<Vec2>& path, float distance) {
+    if (path.empty()) return Vec2(0.0f);
     float remaining = std::max(0.0f, distance);
     for (size_t i = 1; i < path.size(); ++i) {
         const float segment_length = Distance2D(path[i - 1], path[i]);
         if (remaining <= segment_length) {
             const float t =
                 segment_length > 0.0001f ? remaining / segment_length : 0.0f;
-            return glm::mix(path[i - 1], path[i], t);
+            return Mix(path[i - 1], path[i], t);
         }
         remaining -= segment_length;
     }
     return path.back();
 }
 
-glm::vec2 DirectionOnPath(const std::vector<glm::vec2>& path, float distance) {
-    if (path.size() < 2) return glm::vec2(0.0f, 1.0f);
+Vec2 DirectionOnPath(const std::vector<Vec2>& path, float distance) {
+    if (path.size() < 2) return Vec2(0.0f, 1.0f);
     float remaining = std::max(0.0f, distance);
     for (size_t i = 1; i < path.size(); ++i) {
-        const glm::vec2 segment = path[i] - path[i - 1];
-        const float segment_length = glm::length(segment);
+        const Vec2 segment = path[i] - path[i - 1];
+        const float segment_length = Length(segment);
         if (remaining <= segment_length || i + 1 == path.size()) {
             return segment_length > 0.0001f ?
-                segment / segment_length : glm::vec2(0.0f, 1.0f);
+                segment / segment_length : Vec2(0.0f, 1.0f);
         }
         remaining -= segment_length;
     }
-    return glm::normalize(path.back() - path[path.size() - 2]);
+    return Normalize(path.back() - path[path.size() - 2]);
 }
 
 std::vector<Wave> MakeWaves() {
@@ -253,16 +252,16 @@ FrameParams MakeCameraFrame(
     const float aspect =
         static_cast<float>(std::max(1u, renderer->GetRenderWidth())) /
         static_cast<float>(std::max(1u, renderer->GetRenderHeight()));
-    const glm::vec3 offset(
+    const Vec3 offset(
         std::sin(camera.yaw) * std::cos(camera.pitch) * camera.distance,
         std::sin(camera.pitch) * camera.distance,
         std::cos(camera.yaw) * std::cos(camera.pitch) * camera.distance);
-    const glm::vec3 eye = camera.target + offset;
+    const Vec3 eye = camera.target + offset;
 
     FrameParams frame;
-    frame.view = glm::lookAtRH(eye, camera.target, glm::vec3(0.0f, 1.0f, 0.0f));
-    frame.projection = glm::perspectiveRH_ZO(
-        glm::radians(49.0f), aspect, 0.1f, 150.0f);
+    frame.view = LookAtRH(eye, camera.target, Vec3(0.0f, 1.0f, 0.0f));
+    frame.projection = PerspectiveRH_ZO(
+        Radians(49.0f), aspect, 0.1f, 150.0f);
     frame.view_proj = frame.projection * frame.view;
     frame.camera_pos = eye;
     frame.time = time;
@@ -271,26 +270,26 @@ FrameParams MakeCameraFrame(
 
 bool ScreenToGround(
     const IWindow* window, const IMouseDevice* mouse,
-    const FrameParams& frame, float ground_y, glm::vec3* out_position) {
+    const FrameParams& frame, float ground_y, Vec3* out_position) {
     const int width = window->GetContentWidth();
     const int height = window->GetContentHeight();
     if (width <= 0 || height <= 0) return false;
 
-    const glm::vec2 mouse_position = mouse->GetPosition();
+    const Vec2 mouse_position = mouse->GetPosition();
     const float ndc_x =
         (mouse_position.x / static_cast<float>(width)) * 2.0f - 1.0f;
     const float ndc_y =
         1.0f - (mouse_position.y / static_cast<float>(height)) * 2.0f;
 
-    const glm::mat4 inverse_view_proj = glm::inverse(frame.view_proj);
-    glm::vec4 near_world = inverse_view_proj * glm::vec4(ndc_x, ndc_y, 0.0f, 1.0f);
-    glm::vec4 far_world = inverse_view_proj * glm::vec4(ndc_x, ndc_y, 1.0f, 1.0f);
+    const Mat4 inverse_view_proj = Inverse(frame.view_proj);
+    Vec4 near_world = inverse_view_proj * Vec4(ndc_x, ndc_y, 0.0f, 1.0f);
+    Vec4 far_world = inverse_view_proj * Vec4(ndc_x, ndc_y, 1.0f, 1.0f);
     near_world /= std::max(std::abs(near_world.w), 0.0001f);
     far_world /= std::max(std::abs(far_world.w), 0.0001f);
 
-    const glm::vec3 ray_origin = glm::vec3(near_world);
-    const glm::vec3 ray_direction =
-        glm::normalize(glm::vec3(far_world) - ray_origin);
+    const Vec3 ray_origin = Vec3(near_world);
+    const Vec3 ray_direction =
+        Normalize(Vec3(far_world) - ray_origin);
     if (std::abs(ray_direction.y) < 0.0001f) return false;
     const float t = (ground_y - ray_origin.y) / ray_direction.y;
     if (t < 0.0f) return false;
@@ -301,7 +300,7 @@ bool ScreenToGround(
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    spdlog::set_level(spdlog::level::debug);
+    SetLogLevel(LogLevel::Debug);
 
     EngineConfig config;
     config.window_title = "Leisure Engine - Game Demo - Tower Defense";
@@ -312,7 +311,7 @@ int main(int argc, char* argv[]) {
 
     Engine engine;
     if (!engine.Initialize(config)) {
-        SPDLOG_ERROR("Failed to initialize tower defense demo");
+        LOG_ERROR("Failed to initialize tower defense demo");
         return -1;
     }
 
@@ -329,7 +328,7 @@ int main(int argc, char* argv[]) {
     const PipelineHandle pipeline =
         renderer->CreateGraphicsPipeline(vertex, fragment);
     if (pipeline == INVALID_PIPELINE) {
-        SPDLOG_ERROR("Failed to create tower defense pipeline");
+        LOG_ERROR("Failed to create tower defense pipeline");
         return -1;
     }
 
@@ -347,7 +346,7 @@ int main(int argc, char* argv[]) {
     if (meshes.cube == INVALID_MESH || meshes.sphere == INVALID_MESH ||
         meshes.capsule == INVALID_MESH || meshes.cylinder == INVALID_MESH ||
         meshes.cone == INVALID_MESH) {
-        SPDLOG_ERROR("Failed to create procedural meshes for tower defense");
+        LOG_ERROR("Failed to create procedural meshes for tower defense");
         return -1;
     }
 
@@ -358,24 +357,24 @@ int main(int argc, char* argv[]) {
          .reward = 7,
          .life_damage = 1,
          .mesh = meshes.sphere,
-         .scale = glm::vec3(0.72f),
-         .color = glm::vec4(0.96f, 0.42f, 0.22f, 1.0f)},
+         .scale = Vec3(0.72f),
+         .color = Vec4(0.96f, 0.42f, 0.22f, 1.0f)},
         {.name = "Grunt",
          .health = 48.0f,
          .speed = 3.0f,
          .reward = 10,
          .life_damage = 1,
          .mesh = meshes.capsule,
-         .scale = glm::vec3(0.72f, 0.64f, 0.72f),
-         .color = glm::vec4(0.72f, 0.18f, 0.28f, 1.0f)},
+         .scale = Vec3(0.72f, 0.64f, 0.72f),
+         .color = Vec4(0.72f, 0.18f, 0.28f, 1.0f)},
         {.name = "Siege",
          .health = 138.0f,
          .speed = 1.65f,
          .reward = 22,
          .life_damage = 3,
          .mesh = meshes.cube,
-         .scale = glm::vec3(1.25f, 0.92f, 1.25f),
-         .color = glm::vec4(0.48f, 0.18f, 0.62f, 1.0f)},
+         .scale = Vec3(1.25f, 0.92f, 1.25f),
+         .color = Vec4(0.48f, 0.18f, 0.62f, 1.0f)},
     }};
 
     const std::array<TowerSpec, 3> tower_specs = {{
@@ -387,7 +386,7 @@ int main(int argc, char* argv[]) {
          .projectile_speed = 17.0f,
          .splash_radius = 0.0f,
          .slow_seconds = 0.0f,
-         .color = glm::vec4(0.28f, 0.60f, 0.95f, 1.0f)},
+         .color = Vec4(0.28f, 0.60f, 0.95f, 1.0f)},
         {.name = "Shell Mortar",
          .cost = 70,
          .range = 8.8f,
@@ -396,7 +395,7 @@ int main(int argc, char* argv[]) {
          .projectile_speed = 10.5f,
          .splash_radius = 2.15f,
          .slow_seconds = 0.0f,
-         .color = glm::vec4(0.95f, 0.68f, 0.22f, 1.0f)},
+         .color = Vec4(0.95f, 0.68f, 0.22f, 1.0f)},
         {.name = "Frost Needle",
          .cost = 60,
          .range = 6.4f,
@@ -405,10 +404,10 @@ int main(int argc, char* argv[]) {
          .projectile_speed = 14.0f,
          .splash_radius = 0.0f,
          .slow_seconds = 1.25f,
-         .color = glm::vec4(0.40f, 0.95f, 0.92f, 1.0f)},
+         .color = Vec4(0.40f, 0.95f, 0.92f, 1.0f)},
     }};
 
-    const std::vector<glm::vec2> path = {
+    const std::vector<Vec2> path = {
         {-20.5f, -7.0f}, {-13.5f, -7.0f}, {-13.5f, 5.5f},
         {-5.0f, 5.5f}, {-5.0f, -5.0f}, {3.8f, -5.0f},
         {3.8f, 7.4f}, {12.8f, 7.4f}, {12.8f, -1.2f},
@@ -428,11 +427,11 @@ int main(int argc, char* argv[]) {
             {0.22f, 0.88f, 0.72f, 1.0f}, {0.0f, 0.0f, 0.0f});
 
     for (size_t i = 1; i < path.size(); ++i) {
-        const glm::vec2 a = path[i - 1];
-        const glm::vec2 b = path[i];
-        const glm::vec2 mid = (a + b) * 0.5f;
-        const glm::vec2 segment = b - a;
-        const float length = glm::length(segment);
+        const Vec2 a = path[i - 1];
+        const Vec2 b = path[i];
+        const Vec2 mid = (a + b) * 0.5f;
+        const Vec2 segment = b - a;
+        const float length = Length(segment);
         const float yaw = std::atan2(segment.x, segment.y);
         AddNode(scene, pipeline, meshes.cube,
                 "road_segment_" + std::to_string(i),
@@ -454,7 +453,7 @@ int main(int argc, char* argv[]) {
     }
 
     AmbientLight ambient;
-    ambient.color = glm::vec3(0.16f, 0.20f, 0.22f);
+    ambient.color = Vec3(0.16f, 0.20f, 0.22f);
     ambient.intensity = 1.0f;
     scene->SetAmbientLight(ambient);
 
@@ -500,12 +499,12 @@ int main(int argc, char* argv[]) {
             scene, pipeline, head_mesh,
             "tower_head_" + std::to_string(towers.size()),
             {tower.position.x, 1.35f, tower.position.y},
-            kind == TowerKind::Bolt ? glm::vec3(0.62f, 0.42f, 1.0f) :
-                glm::vec3(0.82f, 0.82f, 0.82f),
+            kind == TowerKind::Bolt ? Vec3(0.62f, 0.42f, 1.0f) :
+                Vec3(0.82f, 0.82f, 0.82f),
             spec.color);
         pads[pad_index].tower_index = static_cast<int>(towers.size());
         pads[pad_index].node->SetMaterial(
-            MakeMaterial(glm::mix(spec.color, glm::vec4(0.18f, 0.20f, 0.20f, 1.0f), 0.45f)));
+            MakeMaterial(Mix(spec.color, Vec4(0.18f, 0.20f, 0.20f, 1.0f), 0.45f)));
         towers.push_back(std::move(tower));
         return true;
     };
@@ -517,7 +516,7 @@ int main(int argc, char* argv[]) {
         enemy.health = spec.health;
         enemy.max_health = spec.health;
         enemy.path_distance = 0.0f;
-        const glm::vec2 p = PositionOnPath(path, 0.0f);
+        const Vec2 p = PositionOnPath(path, 0.0f);
         enemy.body = AddNode(
             scene, pipeline, spec.mesh,
             "enemy_" + std::to_string(enemies.size()),
@@ -616,7 +615,7 @@ int main(int argc, char* argv[]) {
     OrbitCameraState camera;
     bool previous_left_down = false;
     bool rotating_camera = false;
-    glm::vec2 last_mouse_position(0.0f);
+    Vec2 last_mouse_position(0.0f);
 
     engine.SetRenderCallback([&](float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
@@ -639,7 +638,7 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        const glm::vec2 mouse_position = mouse->GetPosition();
+        const Vec2 mouse_position = mouse->GetPosition();
         const bool right_down = mouse->IsButtonDown(MouseButton::Right);
         if (right_down && !mouse_captured) {
             if (!rotating_camera) {
@@ -647,11 +646,11 @@ int main(int argc, char* argv[]) {
                 last_mouse_position = mouse_position;
             } else {
                 const float sensitivity = 0.0035f;
-                const glm::vec2 delta = mouse_position - last_mouse_position;
+                const Vec2 delta = mouse_position - last_mouse_position;
                 camera.yaw -= delta.x * sensitivity;
                 camera.pitch -= delta.y * sensitivity;
-                camera.pitch = glm::clamp(
-                    camera.pitch, glm::radians(28.0f), glm::radians(70.0f));
+                camera.pitch = Clamp(
+                    camera.pitch, Radians(28.0f), Radians(70.0f));
                 last_mouse_position = mouse_position;
             }
         } else {
@@ -661,24 +660,24 @@ int main(int argc, char* argv[]) {
         const float scroll = mouse->GetScrollDelta().y;
         if (!mouse_captured && std::abs(scroll) > 0.001f) {
             camera.distance =
-                glm::clamp(camera.distance - scroll * 1.8f, 18.0f, 48.0f);
+                Clamp(camera.distance - scroll * 1.8f, 18.0f, 48.0f);
         }
 
-        const glm::vec3 camera_forward(
+        const Vec3 camera_forward(
             std::sin(camera.yaw), 0.0f, std::cos(camera.yaw));
-        const glm::vec3 camera_right(
+        const Vec3 camera_right(
             std::cos(camera.yaw), 0.0f, -std::sin(camera.yaw));
-        glm::vec3 pan(0.0f);
+        Vec3 pan(0.0f);
         if (!keyboard_captured) {
             if (keyboard->IsKeyDown(KeyCode::W)) pan -= camera_forward;
             if (keyboard->IsKeyDown(KeyCode::S)) pan += camera_forward;
             if (keyboard->IsKeyDown(KeyCode::A)) pan -= camera_right;
             if (keyboard->IsKeyDown(KeyCode::D)) pan += camera_right;
         }
-        if (glm::dot(pan, pan) > 0.0001f) {
-            camera.target += glm::normalize(pan) * delta_time * 12.0f;
-            camera.target.x = glm::clamp(camera.target.x, -8.0f, 8.0f);
-            camera.target.z = glm::clamp(camera.target.z, -5.0f, 5.0f);
+        if (Dot(pan, pan) > 0.0001f) {
+            camera.target += Normalize(pan) * delta_time * 12.0f;
+            camera.target.x = Clamp(camera.target.x, -8.0f, 8.0f);
+            camera.target.z = Clamp(camera.target.z, -5.0f, 5.0f);
         }
 
         const FrameParams frame =
@@ -687,13 +686,13 @@ int main(int argc, char* argv[]) {
         const bool left_down = mouse->IsButtonDown(MouseButton::Left);
         if (left_down && !previous_left_down && !mouse_captured &&
             !defeat && !victory) {
-            glm::vec3 hit;
+            Vec3 hit;
             if (ScreenToGround(window, mouse, frame, kGroundY, &hit)) {
                 int closest_pad = -1;
                 float closest_distance = std::numeric_limits<float>::max();
                 for (int i = 0; i < static_cast<int>(pads.size()); ++i) {
                     const float distance =
-                        glm::length(glm::vec2(hit.x, hit.z) - pads[i].position);
+                        Length(Vec2(hit.x, hit.z) - pads[i].position);
                     if (distance < closest_distance) {
                         closest_distance = distance;
                         closest_pad = i;
@@ -737,20 +736,20 @@ int main(int argc, char* argv[]) {
                 continue;
             }
 
-            const glm::vec2 p = PositionOnPath(path, enemy.path_distance);
-            const glm::vec2 dir = DirectionOnPath(path, enemy.path_distance);
+            const Vec2 p = PositionOnPath(path, enemy.path_distance);
+            const Vec2 dir = DirectionOnPath(path, enemy.path_distance);
             const float yaw = std::atan2(dir.x, dir.y);
             enemy.body->GetTransform().SetPosition({p.x, 0.62f, p.y});
             enemy.body->GetTransform().SetRotation({0.0f, yaw, 0.0f});
             const float health_ratio =
-                glm::clamp(enemy.health / enemy.max_health, 0.0f, 1.0f);
+                Clamp(enemy.health / enemy.max_health, 0.0f, 1.0f);
             enemy.health_bar->GetTransform().SetPosition({p.x, 1.45f, p.y});
             enemy.health_bar->GetTransform().SetScale(
                 {0.90f * health_ratio, 0.08f, 0.08f});
             enemy.health_bar->SetMaterial(
-                MakeMaterial(glm::mix(
-                    glm::vec4(0.96f, 0.18f, 0.12f, 1.0f),
-                    glm::vec4(0.24f, 0.95f, 0.34f, 1.0f),
+                MakeMaterial(Mix(
+                    Vec4(0.96f, 0.18f, 0.12f, 1.0f),
+                    Vec4(0.24f, 0.95f, 0.34f, 1.0f),
                     health_ratio)));
         }
 
@@ -764,10 +763,10 @@ int main(int argc, char* argv[]) {
             for (int i = 0; i < static_cast<int>(enemies.size()); ++i) {
                 const Enemy& enemy = enemies[i];
                 if (!enemy.alive) continue;
-                const glm::vec2 enemy_pos =
+                const Vec2 enemy_pos =
                     PositionOnPath(path, enemy.path_distance);
                 const float distance =
-                    glm::length(enemy_pos - tower.position);
+                    Length(enemy_pos - tower.position);
                 if (distance <= spec.range && enemy.path_distance > target_progress) {
                     target_progress = enemy.path_distance;
                     target_distance = distance;
@@ -776,28 +775,28 @@ int main(int argc, char* argv[]) {
             }
 
             if (target_index >= 0) {
-                const glm::vec2 enemy_pos =
+                const Vec2 enemy_pos =
                     PositionOnPath(path, enemies[target_index].path_distance);
-                const glm::vec2 aim = enemy_pos - tower.position;
-                if (glm::dot(aim, aim) > 0.0001f) {
+                const Vec2 aim = enemy_pos - tower.position;
+                if (Dot(aim, aim) > 0.0001f) {
                     tower.head->GetTransform().SetRotation(
                         {0.0f, std::atan2(aim.x, aim.y), 0.0f});
                 }
             }
 
             if (target_index >= 0 && tower.cooldown <= 0.0f) {
-                const glm::vec2 enemy_pos =
+                const Vec2 enemy_pos =
                     PositionOnPath(path, enemies[target_index].path_distance);
-                const glm::vec3 start(tower.position.x, 1.55f, tower.position.y);
-                const glm::vec3 impact(enemy_pos.x, 0.68f, enemy_pos.y);
-                const float distance = glm::length(impact - start);
+                const Vec3 start(tower.position.x, 1.55f, tower.position.y);
+                const Vec3 impact(enemy_pos.x, 0.68f, enemy_pos.y);
+                const float distance = Length(impact - start);
                 Projectile projectile;
                 projectile.position = start;
                 projectile.impact_position = impact;
                 projectile.velocity =
                     distance > 0.0001f ?
                     (impact - start) / distance * spec.projectile_speed :
-                    glm::vec3(0.0f);
+                    Vec3(0.0f);
                 projectile.time_to_impact =
                     distance / std::max(spec.projectile_speed, 0.001f);
                 projectile.damage = spec.damage;
@@ -810,7 +809,7 @@ int main(int argc, char* argv[]) {
                     "projectile_" + std::to_string(projectiles.size()),
                     start,
                     tower.kind == TowerKind::Mortar ?
-                        glm::vec3(0.28f) : glm::vec3(0.18f),
+                        Vec3(0.28f) : Vec3(0.18f),
                     spec.color);
                 projectiles.push_back(std::move(projectile));
                 tower.cooldown = spec.fire_interval;
@@ -827,14 +826,14 @@ int main(int argc, char* argv[]) {
 
             projectile.active = false;
             projectile.node->SetVisible(false);
-            const glm::vec2 impact(projectile.impact_position.x,
+            const Vec2 impact(projectile.impact_position.x,
                                    projectile.impact_position.z);
             if (projectile.splash_radius > 0.001f) {
                 for (auto& enemy : enemies) {
                     if (!enemy.alive) continue;
-                    const glm::vec2 enemy_pos =
+                    const Vec2 enemy_pos =
                         PositionOnPath(path, enemy.path_distance);
-                    if (glm::length(enemy_pos - impact) <= projectile.splash_radius) {
+                    if (Length(enemy_pos - impact) <= projectile.splash_radius) {
                         enemy.health -= projectile.damage;
                         enemy.slow_timer =
                             std::max(enemy.slow_timer, projectile.slow_seconds);
@@ -883,8 +882,8 @@ int main(int argc, char* argv[]) {
         scene->ClearDirectionalLights();
         scene->ClearLocalLights();
         DirectionalLight sun;
-        sun.direction = glm::normalize(glm::vec3(0.55f, 0.90f, 0.40f));
-        sun.color = glm::vec3(1.0f, 0.93f, 0.78f);
+        sun.direction = Normalize(Vec3(0.55f, 0.90f, 0.40f));
+        sun.color = Vec3(1.0f, 0.93f, 0.78f);
         sun.intensity = 4.6f;
         scene->AddDirectionalLight(sun);
     });

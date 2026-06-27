@@ -1,6 +1,6 @@
 #include "vulkan_rhi_shader.h"
 #include "vulkan_rhi_device.h"
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 #include <fstream>
 #include <vector>
 
@@ -13,7 +13,7 @@ namespace leisure {
         // Read SPIRV file
         std::ifstream file(file_path, std::ios::ate | std::ios::binary);
         if (!file.is_open()) {
-            SPDLOG_ERROR("Failed to open shader file: {}", file_path);
+            LOG_ERROR("Failed to open shader file: {}", file_path);
             shader_module_ = VK_NULL_HANDLE;
             return;
         }
@@ -31,7 +31,7 @@ namespace leisure {
         create_info.pCode = reinterpret_cast<const uint32_t*>(buffer.data());
         
         if (vkCreateShaderModule(logical_device_, &create_info, nullptr, &shader_module_) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create Vulkan shader module from: {}", file_path);
+            LOG_ERROR("Failed to create Vulkan shader module from: {}", file_path);
             shader_module_ = VK_NULL_HANDLE;
         }
     }

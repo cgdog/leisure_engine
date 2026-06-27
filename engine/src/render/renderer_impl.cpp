@@ -5,15 +5,14 @@
 #include "leisure/render/render_graph.h"
 #include "leisure/rhi/rhi_factory.h"
 #include "leisure/rhi/rhi_command_buffer.h"
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
+#include <leisure/math/math.h>
 #include <limits>
 #include <sstream>
 #include <unordered_set>
@@ -110,24 +109,24 @@ namespace leisure {
         };
 
         struct alignas(16) GPUForwardPlusFrame {
-            glm::uvec4 light_counts = glm::uvec4(0);
-            glm::uvec4 tile_info = glm::uvec4(1, 1, kForwardPlusDefaultTileSize,
+            UVec4 light_counts = UVec4(0);
+            UVec4 tile_info = UVec4(1, 1, kForwardPlusDefaultTileSize,
                                               kForwardPlusFallbackMaxLightsPerTile);
-            glm::vec4 ambient = glm::vec4(0.0f);
-            glm::vec4 camera_pos_time = glm::vec4(0.0f);
-            glm::mat4 view = glm::mat4(1.0f);
-            glm::mat4 projection = glm::mat4(1.0f);
-            glm::mat4 view_proj = glm::mat4(1.0f);
-            glm::mat4 inverse_view_proj = glm::mat4(1.0f);
-            glm::vec4 screen_size = glm::vec4(1.0f);
+            Vec4 ambient = Vec4(0.0f);
+            Vec4 camera_pos_time = Vec4(0.0f);
+            Mat4 view = Mat4(1.0f);
+            Mat4 projection = Mat4(1.0f);
+            Mat4 view_proj = Mat4(1.0f);
+            Mat4 inverse_view_proj = Mat4(1.0f);
+            Vec4 screen_size = Vec4(1.0f);
         };
 
         struct alignas(16) GPUForwardLight {
-            glm::vec4 position_range = glm::vec4(0.0f);
-            glm::vec4 direction_outer_cos = glm::vec4(0.0f);
-            glm::vec4 color_intensity = glm::vec4(1.0f);
-            glm::vec4 params = glm::vec4(0.0f);
-            glm::vec4 extra = glm::vec4(0.0f);
+            Vec4 position_range = Vec4(0.0f);
+            Vec4 direction_outer_cos = Vec4(0.0f);
+            Vec4 color_intensity = Vec4(1.0f);
+            Vec4 params = Vec4(0.0f);
+            Vec4 extra = Vec4(0.0f);
         };
 
         struct alignas(16) GPUForwardTile {
@@ -142,41 +141,41 @@ namespace leisure {
             if (mesh_data.vertices.empty()) {
                 return bounds;
             }
-            glm::vec3 minimum(std::numeric_limits<float>::max());
-            glm::vec3 maximum(std::numeric_limits<float>::lowest());
+            Vec3 minimum(std::numeric_limits<float>::max());
+            Vec3 maximum(std::numeric_limits<float>::lowest());
             for (const Vertex& vertex : mesh_data.vertices) {
-                minimum = glm::min(minimum, vertex.position);
-                maximum = glm::max(maximum, vertex.position);
+                minimum = Min(minimum, vertex.position);
+                maximum = Max(maximum, vertex.position);
             }
             bounds.center = (minimum + maximum) * 0.5f;
             for (const Vertex& vertex : mesh_data.vertices) {
                 bounds.radius = std::max(
-                    bounds.radius, glm::length(vertex.position - bounds.center));
+                    bounds.radius, Length(vertex.position - bounds.center));
             }
             return bounds;
         }
 
-        std::array<glm::vec4, 6> ExtractFrustumPlanes(
-            const glm::mat4& view_projection) {
-            const glm::vec4 row0(
+        std::array<Vec4, 6> ExtractFrustumPlanes(
+            const Mat4& view_projection) {
+            const Vec4 row0(
                 view_projection[0][0], view_projection[1][0],
                 view_projection[2][0], view_projection[3][0]);
-            const glm::vec4 row1(
+            const Vec4 row1(
                 view_projection[0][1], view_projection[1][1],
                 view_projection[2][1], view_projection[3][1]);
-            const glm::vec4 row2(
+            const Vec4 row2(
                 view_projection[0][2], view_projection[1][2],
                 view_projection[2][2], view_projection[3][2]);
-            const glm::vec4 row3(
+            const Vec4 row3(
                 view_projection[0][3], view_projection[1][3],
                 view_projection[2][3], view_projection[3][3]);
 
-            std::array<glm::vec4, 6> planes = {
+            std::array<Vec4, 6> planes = {
                 row3 + row0, row3 - row0, row3 + row1,
                 row3 - row1, row2, row3 - row2,
             };
-            for (glm::vec4& plane : planes) {
-                const float length = glm::length(glm::vec3(plane));
+            for (Vec4& plane : planes) {
+                const float length = Length(Vec3(plane));
                 if (length > 0.00001f) {
                     plane /= length;
                 }
@@ -186,14 +185,14 @@ namespace leisure {
 
         BoundingSphere TransformBounds(
             const BoundingSphere& local_bounds,
-            const glm::mat4& transform) {
+            const Mat4& transform) {
             BoundingSphere world_bounds;
-            world_bounds.center = glm::vec3(
-                transform * glm::vec4(local_bounds.center, 1.0f));
+            world_bounds.center = Vec3(
+                transform * Vec4(local_bounds.center, 1.0f));
             const float scale = std::max({
-                glm::length(glm::vec3(transform[0])),
-                glm::length(glm::vec3(transform[1])),
-                glm::length(glm::vec3(transform[2])),
+                Length(Vec3(transform[0])),
+                Length(Vec3(transform[1])),
+                Length(Vec3(transform[2])),
             });
             world_bounds.radius = local_bounds.radius * scale;
             return world_bounds;
@@ -201,11 +200,11 @@ namespace leisure {
 
         bool SphereIntersectsFrustum(
             const BoundingSphere& bounds,
-            const glm::mat4& view_projection) {
+            const Mat4& view_projection) {
             const auto planes = ExtractFrustumPlanes(view_projection);
-            for (const glm::vec4& plane : planes) {
+            for (const Vec4& plane : planes) {
                 const float distance =
-                    glm::dot(glm::vec3(plane), bounds.center) + plane.w;
+                    Dot(Vec3(plane), bounds.center) + plane.w;
                 if (distance < -bounds.radius) {
                     return false;
                 }
@@ -213,12 +212,12 @@ namespace leisure {
             return true;
         }
 
-        bool MatrixLooksUsable(const glm::mat4& matrix) {
-            return matrix != glm::mat4(1.0f);
+        bool MatrixLooksUsable(const Mat4& matrix) {
+            return matrix != Mat4(1.0f);
         }
 
         bool ProjectSphereToTiles(
-            const glm::vec3& center, float radius,
+            const Vec3& center, float radius,
             const FrameParams& frame, uint32_t width, uint32_t height,
             uint32_t tile_size, uint32_t tile_count_x,
             uint32_t tile_count_y, uint32_t* min_tile_x,
@@ -230,32 +229,32 @@ namespace leisure {
                 return false;
             }
 
-            glm::vec2 min_ndc(std::numeric_limits<float>::max());
-            glm::vec2 max_ndc(std::numeric_limits<float>::lowest());
+            Vec2 min_ndc(std::numeric_limits<float>::max());
+            Vec2 max_ndc(std::numeric_limits<float>::lowest());
             bool projected_any = false;
             for (int z = -1; z <= 1; z += 2) {
                 for (int y = -1; y <= 1; y += 2) {
                     for (int x = -1; x <= 1; x += 2) {
-                        const glm::vec3 corner =
-                            center + glm::vec3(x, y, z) * radius;
-                        const glm::vec4 clip =
-                            frame.view_proj * glm::vec4(corner, 1.0f);
+                        const Vec3 corner =
+                            center + Vec3(x, y, z) * radius;
+                        const Vec4 clip =
+                            frame.view_proj * Vec4(corner, 1.0f);
                         if (std::abs(clip.w) < 0.00001f) {
                             continue;
                         }
-                        const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+                        const Vec3 ndc = Vec3(clip) / clip.w;
                         if (ndc.z < -0.25f || ndc.z > 1.25f) {
                             continue;
                         }
-                        min_ndc = glm::min(min_ndc, glm::vec2(ndc));
-                        max_ndc = glm::max(max_ndc, glm::vec2(ndc));
+                        min_ndc = Min(min_ndc, Vec2(ndc));
+                        max_ndc = Max(max_ndc, Vec2(ndc));
                         projected_any = true;
                     }
                 }
             }
             if (!projected_any) {
-                const glm::vec3 view_center =
-                    glm::vec3(frame.view * glm::vec4(center, 1.0f));
+                const Vec3 view_center =
+                    Vec3(frame.view * Vec4(center, 1.0f));
                 if (view_center.z + radius >= 0.0f) {
                     *min_tile_x = 0;
                     *min_tile_y = 0;
@@ -491,13 +490,13 @@ namespace leisure {
 
             std::string source;
             if (!ReadShaderSource(file_path, &source)) {
-                SPDLOG_ERROR("Unable to read shader source for Slang reflection: {}", file_path);
+                LOG_ERROR("Unable to read shader source for Slang reflection: {}", file_path);
                 return false;
             }
 
             Slang::ComPtr<slang::IGlobalSession> global_session;
             if (SLANG_FAILED(slang::createGlobalSession(global_session.writeRef())) || !global_session) {
-                SPDLOG_ERROR("Failed to create Slang global session");
+                LOG_ERROR("Failed to create Slang global session");
                 return false;
             }
 
@@ -517,7 +516,7 @@ namespace leisure {
 
             Slang::ComPtr<slang::ISession> session;
             if (SLANG_FAILED(global_session->createSession(session_desc, session.writeRef())) || !session) {
-                SPDLOG_ERROR("Failed to create Slang reflection session for {}", file_path);
+                LOG_ERROR("Failed to create Slang reflection session for {}", file_path);
                 return false;
             }
 
@@ -531,16 +530,16 @@ namespace leisure {
                 diagnostics.writeRef());
             if (!module) {
                 if (diagnostics) {
-                    SPDLOG_ERROR("Slang reflection load failed for {}: {}", file_path, BlobText(diagnostics.get()));
+                    LOG_ERROR("Slang reflection load failed for {}: {}", file_path, BlobText(diagnostics.get()));
                 } else {
-                    SPDLOG_ERROR("Slang reflection load failed for {}", file_path);
+                    LOG_ERROR("Slang reflection load failed for {}", file_path);
                 }
                 return false;
             }
 
             Slang::ComPtr<slang::IEntryPoint> entry;
             if (SLANG_FAILED(module->findEntryPointByName(entry_point.c_str(), entry.writeRef())) || !entry) {
-                SPDLOG_ERROR("Entry point '{}' not found in shader {}", entry_point, file_path);
+                LOG_ERROR("Entry point '{}' not found in shader {}", entry_point, file_path);
                 return false;
             }
 
@@ -550,7 +549,7 @@ namespace leisure {
             if (SLANG_FAILED(session->createCompositeComponentType(
                     components, 2, composite.writeRef(), diagnostics.writeRef())) || !composite) {
                 if (diagnostics) {
-                    SPDLOG_ERROR("Failed to compose Slang shader {}: {}", file_path, BlobText(diagnostics.get()));
+                    LOG_ERROR("Failed to compose Slang shader {}: {}", file_path, BlobText(diagnostics.get()));
                 }
                 return false;
             }
@@ -559,7 +558,7 @@ namespace leisure {
             diagnostics.setNull();
             if (SLANG_FAILED(composite->link(linked.writeRef(), diagnostics.writeRef())) || !linked) {
                 if (diagnostics) {
-                    SPDLOG_ERROR("Failed to link Slang shader {}: {}", file_path, BlobText(diagnostics.get()));
+                    LOG_ERROR("Failed to link Slang shader {}: {}", file_path, BlobText(diagnostics.get()));
                 }
                 return false;
             }
@@ -568,22 +567,22 @@ namespace leisure {
             slang::ProgramLayout* program_layout = linked->getLayout(0, diagnostics.writeRef());
             if (!program_layout) {
                 if (diagnostics) {
-                    SPDLOG_ERROR("Failed to get Slang reflection layout for {}: {}", file_path, BlobText(diagnostics.get()));
+                    LOG_ERROR("Failed to get Slang reflection layout for {}: {}", file_path, BlobText(diagnostics.get()));
                 } else {
-                    SPDLOG_ERROR("Failed to get Slang reflection layout for {}", file_path);
+                    LOG_ERROR("Failed to get Slang reflection layout for {}", file_path);
                 }
                 return false;
             }
 
             auto* entry_layout = program_layout->findEntryPointByName(entry_point.c_str());
             if (!entry_layout) {
-                SPDLOG_ERROR("Slang reflection layout missing entry point '{}' in {}", entry_point, file_path);
+                LOG_ERROR("Slang reflection layout missing entry point '{}' in {}", entry_point, file_path);
                 return false;
             }
 
             RHIShaderStage stage = RHIShaderStage::Vertex;
             if (!ToRHIShaderStage(entry_layout->getStage(), &stage)) {
-                SPDLOG_ERROR("Unsupported shader stage {} in {}", static_cast<uint32_t>(entry_layout->getStage()), file_path);
+                LOG_ERROR("Unsupported shader stage {} in {}", static_cast<uint32_t>(entry_layout->getStage()), file_path);
                 return false;
             }
 
@@ -670,16 +669,16 @@ namespace leisure {
     }
 
     Renderer::Renderer() {
-        SPDLOG_INFO("Renderer constructed");
+        LOG_INFO("Renderer constructed");
     }
 
     Renderer::~Renderer() {
-        SPDLOG_INFO("Renderer destroyed");
+        LOG_INFO("Renderer destroyed");
     }
 
     bool Renderer::Initialize(IRHIDevice* device, IRHISwapchain* swapchain) {
         if (!device || !swapchain) {
-            SPDLOG_ERROR("Invalid device or swapchain for renderer initialization");
+            LOG_ERROR("Invalid device or swapchain for renderer initialization");
             return false;
         }
 
@@ -695,7 +694,7 @@ namespace leisure {
              RHIDescriptorType::StorageBuffer}
         );
         if (!descriptor_pool_) {
-            SPDLOG_ERROR("Failed to create descriptor pool");
+            LOG_ERROR("Failed to create descriptor pool");
             return false;
         }
 
@@ -703,11 +702,11 @@ namespace leisure {
         CreateDefaultVertexLayout(default_vertex_binding_, default_vertex_attributes_);
         default_layout_initialized_ = true;
 
-        const glm::mat4 identity_joint(1.0f);
+        const Mat4 identity_joint(1.0f);
         default_skinning_buffer_ = CreateBuffer(
             sizeof(identity_joint), RHIBufferUsage::Storage, &identity_joint);
         if (default_skinning_buffer_ == INVALID_BUFFER) {
-            SPDLOG_ERROR("Failed to create default skinning buffer");
+            LOG_ERROR("Failed to create default skinning buffer");
             return false;
         }
 
@@ -736,11 +735,11 @@ namespace leisure {
         fallback_sampler_ = CreateRHISampler(device_, fallback_sampler_desc);
         if (!fallback_texture_2d_ || !fallback_texture_cube_ ||
             !fallback_sampler_) {
-            SPDLOG_ERROR("Failed to create fallback texture resources");
+            LOG_ERROR("Failed to create fallback texture resources");
             return false;
         }
 
-        SPDLOG_INFO("Renderer initialized successfully");
+        LOG_INFO("Renderer initialized successfully");
         return true;
     }
 
@@ -785,7 +784,7 @@ namespace leisure {
         swapchain_ = nullptr;
         default_layout_initialized_ = false;
 
-        SPDLOG_DEBUG("Renderer resources cleaned up");
+        LOG_DEBUG("Renderer resources cleaned up");
     }
 
     void Renderer::ResetDescriptorPool(uint32_t frame_index) {
@@ -811,7 +810,7 @@ namespace leisure {
 
     ShaderHandle Renderer::LoadShader(const std::string& file_path, const std::string& entry_point) {
         if (!device_) {
-            SPDLOG_ERROR("Renderer not initialized");
+            LOG_ERROR("Renderer not initialized");
             return INVALID_SHADER;
         }
 
@@ -826,13 +825,13 @@ namespace leisure {
         ShaderLayout layout;
         RHIShaderStage stage = RHIShaderStage::Vertex;
         if (!ReflectShaderLayout(file_path, entry_point, &layout, &stage)) {
-            SPDLOG_ERROR("Failed to reflect shader with Slang: {}", file_path);
+            LOG_ERROR("Failed to reflect shader with Slang: {}", file_path);
             return INVALID_SHADER;
         }
 
         auto shader = CreateRHIShader(device_, spv_path, stage);
         if (!shader) {
-            SPDLOG_ERROR("Failed to load shader: {}", spv_path);
+            LOG_ERROR("Failed to load shader: {}", spv_path);
             return INVALID_SHADER;
         }
 
@@ -844,7 +843,7 @@ namespace leisure {
             .layout = std::move(layout)
         };
 
-        SPDLOG_DEBUG("Shader loaded: {} (handle={})", file_path, handle);
+        LOG_DEBUG("Shader loaded: {} (handle={})", file_path, handle);
         return handle;
     }
 
@@ -853,7 +852,7 @@ namespace leisure {
         if (it != shaders_.end()) {
             it->second.shader.reset();
             shaders_.erase(it);
-            SPDLOG_DEBUG("Shader destroyed: handle={}", shader);
+            LOG_DEBUG("Shader destroyed: handle={}", shader);
         }
     }
 
@@ -871,7 +870,7 @@ namespace leisure {
         );
 
         if (!vertex_buffer) {
-            SPDLOG_ERROR("Failed to create vertex buffer");
+            LOG_ERROR("Failed to create vertex buffer");
             return INVALID_MESH;
         }
 
@@ -901,7 +900,7 @@ namespace leisure {
             .bounds = ComputeBounds(mesh_data),
         };
 
-        SPDLOG_DEBUG("Mesh created: {} vertices, {} indices (handle={})",
+        LOG_DEBUG("Mesh created: {} vertices, {} indices (handle={})",
                      mesh_data.vertices.size(), index_count, handle);
         return handle;
     }
@@ -912,7 +911,7 @@ namespace leisure {
             it->second.vertex_buffer.reset();
             it->second.index_buffer.reset();
             meshes_.erase(it);
-            SPDLOG_DEBUG("Mesh destroyed: handle={}", mesh);
+            LOG_DEBUG("Mesh destroyed: handle={}", mesh);
         }
     }
 
@@ -1003,14 +1002,14 @@ namespace leisure {
         if (vs_it == shaders_.end() ||
             (pipeline_desc.fragment_shader != INVALID_SHADER &&
              fs_it == shaders_.end())) {
-            SPDLOG_ERROR("Invalid shader handles for pipeline creation");
+            LOG_ERROR("Invalid shader handles for pipeline creation");
             return INVALID_PIPELINE;
         }
 
         if (!vs_it->second.shader ||
             (pipeline_desc.fragment_shader != INVALID_SHADER &&
              !fs_it->second.shader)) {
-            SPDLOG_ERROR("Invalid shaders for pipeline creation");
+            LOG_ERROR("Invalid shaders for pipeline creation");
             return INVALID_PIPELINE;
         }
 
@@ -1020,7 +1019,7 @@ namespace leisure {
         auto pipeline =
             CreateGraphicsRHIPipeline(pipeline_desc, pipeline_layout);
         if (!pipeline || !pipeline->GetNativeHandle()) {
-            SPDLOG_ERROR("Failed to create graphics pipeline");
+            LOG_ERROR("Failed to create graphics pipeline");
             return INVALID_PIPELINE;
         }
 
@@ -1037,7 +1036,7 @@ namespace leisure {
         };
         pipeline_cache_[cache_key] = handle;
 
-        SPDLOG_DEBUG("Pipeline created (handle={})", handle);
+        LOG_DEBUG("Pipeline created (handle={})", handle);
         return handle;
     }
 
@@ -1085,7 +1084,7 @@ namespace leisure {
         auto shader_it = shaders_.find(compute_shader);
         if (shader_it == shaders_.end() || !shader_it->second.shader ||
             shader_it->second.shader->GetStage() != RHIShaderStage::Compute) {
-            SPDLOG_ERROR("Invalid compute shader handle");
+            LOG_ERROR("Invalid compute shader handle");
             return INVALID_PIPELINE;
         }
 
@@ -1106,7 +1105,7 @@ namespace leisure {
 
         auto pipeline = CreateRHIPipeline(device_, desc);
         if (!pipeline || !pipeline->GetNativeHandle()) {
-            SPDLOG_ERROR("Failed to create compute pipeline");
+            LOG_ERROR("Failed to create compute pipeline");
             return INVALID_PIPELINE;
         }
 
@@ -1118,7 +1117,7 @@ namespace leisure {
             .compute_shader = compute_shader,
             .layout = shader_it->second.layout,
         };
-        SPDLOG_DEBUG("Compute pipeline created (handle={})", handle);
+        LOG_DEBUG("Compute pipeline created (handle={})", handle);
         return handle;
     }
 
@@ -1181,13 +1180,13 @@ namespace leisure {
                     ++cache_it;
                 }
             }
-            SPDLOG_DEBUG("Pipeline destroyed: handle={}", pipeline);
+            LOG_DEBUG("Pipeline destroyed: handle={}", pipeline);
         }
     }
 
     TextureHandle Renderer::RegisterTexture(IRHITexture* texture, IRHISampler* sampler) {
         if (!texture || !sampler) {
-            SPDLOG_ERROR("Invalid texture or sampler for registration");
+            LOG_ERROR("Invalid texture or sampler for registration");
             return INVALID_TEXTURE;
         }
 
@@ -1197,7 +1196,7 @@ namespace leisure {
             .rhi_sampler = sampler
         };
 
-        SPDLOG_DEBUG("Texture registered (handle={})", handle);
+        LOG_DEBUG("Texture registered (handle={})", handle);
         return handle;
     }
 
@@ -1290,7 +1289,7 @@ namespace leisure {
         auto it = textures_.find(texture);
         if (it != textures_.end()) {
             textures_.erase(it);
-            SPDLOG_DEBUG("Texture destroyed: handle={}", texture);
+            LOG_DEBUG("Texture destroyed: handle={}", texture);
         }
     }
 
@@ -1403,7 +1402,7 @@ namespace leisure {
                     buffer_binding = material_buffer->second;
                 } else if (binding.name == "gJointMatrices") {
                     buffer_binding.buffer = default_skinning_buffer_;
-                    buffer_binding.range = sizeof(glm::mat4);
+                    buffer_binding.range = sizeof(Mat4);
                 } else if (binding.name == "gForwardPlusFrame") {
                     buffer_binding.buffer = forward_plus_frame_buffer_;
                     buffer_binding.range = sizeof(GPUForwardPlusFrame);
@@ -1543,15 +1542,15 @@ namespace leisure {
         for (const DirectionalLight& source :
              current_frame_data_.directional_lights) {
             GPUForwardLight light;
-            light.position_range = glm::vec4(0.0f);
+            light.position_range = Vec4(0.0f);
             light.direction_outer_cos =
-                glm::vec4(glm::normalize(source.direction), 0.0f);
+                Vec4(Normalize(source.direction), 0.0f);
             light.color_intensity =
-                glm::vec4(source.color, source.intensity);
-            light.params = glm::vec4(
+                Vec4(source.color, source.intensity);
+            light.params = Vec4(
                 static_cast<float>(GPULightType::Directional),
                 -1.0f, 0.0f, 0.0f);
-            light.extra = glm::vec4(0.0f);
+            light.extra = Vec4(0.0f);
             push_light(light);
         }
 
@@ -1559,61 +1558,61 @@ namespace leisure {
         for (const PointLight& source : current_frame_data_.point_lights) {
             GPUForwardLight light;
             light.position_range =
-                glm::vec4(source.position, std::max(0.01f, source.range));
-            light.direction_outer_cos = glm::vec4(0.0f);
+                Vec4(source.position, std::max(0.01f, source.range));
+            light.direction_outer_cos = Vec4(0.0f);
             light.color_intensity =
-                glm::vec4(source.color, source.intensity);
+                Vec4(source.color, source.intensity);
             const float first_shadow_layer =
                 source.casts_shadow ? static_cast<float>(shadow_layer) : -1.0f;
-            light.params = glm::vec4(
+            light.params = Vec4(
                 static_cast<float>(GPULightType::Point),
                 first_shadow_layer, source.shadow_bias, 0.0f);
-            light.extra = glm::vec4(0.0f);
+            light.extra = Vec4(0.0f);
             push_light(light);
             if (source.casts_shadow) shadow_layer += 6;
         }
         for (const SpotLight& source : current_frame_data_.spot_lights) {
             GPUForwardLight light;
             light.position_range =
-                glm::vec4(source.position, std::max(0.01f, source.range));
-            light.direction_outer_cos = glm::vec4(
-                glm::normalize(source.direction),
+                Vec4(source.position, std::max(0.01f, source.range));
+            light.direction_outer_cos = Vec4(
+                Normalize(source.direction),
                 std::cos(source.outer_cone_angle));
             light.color_intensity =
-                glm::vec4(source.color, source.intensity);
+                Vec4(source.color, source.intensity);
             const float first_shadow_layer =
                 source.casts_shadow ? static_cast<float>(shadow_layer) : -1.0f;
-            light.params = glm::vec4(
+            light.params = Vec4(
                 static_cast<float>(GPULightType::Spot),
                 std::cos(source.inner_cone_angle),
                 first_shadow_layer, source.shadow_bias);
-            light.extra = glm::vec4(0.0f);
+            light.extra = Vec4(0.0f);
             push_light(light);
             if (source.casts_shadow) ++shadow_layer;
         }
         for (const AreaLight& source : current_frame_data_.area_lights) {
             GPUForwardLight light;
             light.position_range =
-                glm::vec4(source.position, std::max(0.01f, source.range));
+                Vec4(source.position, std::max(0.01f, source.range));
             light.direction_outer_cos =
-                glm::vec4(glm::normalize(source.direction), 0.0f);
+                Vec4(Normalize(source.direction), 0.0f);
             light.color_intensity =
-                glm::vec4(source.color, source.intensity);
+                Vec4(source.color, source.intensity);
             const float first_shadow_layer =
                 source.casts_shadow ? static_cast<float>(shadow_layer) : -1.0f;
             const GPULightType type =
                 source.shape == AreaLightShape::Circle ?
                     GPULightType::CircleArea : GPULightType::RectangleArea;
-            light.params = glm::vec4(
+            light.params = Vec4(
                 static_cast<float>(type), source.width, source.height,
                 first_shadow_layer);
-            light.extra = glm::vec4(source.up, source.shadow_bias);
+            light.extra = Vec4(source.up, source.shadow_bias);
             push_light(light);
             if (source.casts_shadow) ++shadow_layer;
         }
         if (lights.empty()) {
             GPUForwardLight empty_light;
-            empty_light.color_intensity = glm::vec4(0.0f);
+            empty_light.color_intensity = Vec4(0.0f);
             lights.push_back(empty_light);
         }
 
@@ -1650,7 +1649,7 @@ namespace leisure {
                 continue;
             }
             bounds.visible = ProjectSphereToTiles(
-                glm::vec3(light.position_range),
+                Vec3(light.position_range),
                 light.position_range.w, frame,
                 render_width, render_height, tile_size,
                 tile_count_x, tile_count_y,
@@ -1683,25 +1682,25 @@ namespace leisure {
         }
 
         GPUForwardPlusFrame gpu_frame;
-        gpu_frame.light_counts = glm::uvec4(
+        gpu_frame.light_counts = UVec4(
             static_cast<uint32_t>(lights.size()),
             static_cast<uint32_t>(current_frame_data_.point_lights.size()),
             static_cast<uint32_t>(current_frame_data_.spot_lights.size()),
             static_cast<uint32_t>(current_frame_data_.area_lights.size()));
-        gpu_frame.tile_info = glm::uvec4(
+        gpu_frame.tile_info = UVec4(
             tile_count_x, tile_count_y, tile_size, max_lights_per_tile);
-        gpu_frame.ambient = glm::vec4(
+        gpu_frame.ambient = Vec4(
             current_frame_data_.ambient.color,
             current_frame_data_.ambient.intensity);
-        gpu_frame.camera_pos_time = glm::vec4(
+        gpu_frame.camera_pos_time = Vec4(
             current_frame_data_.frame.camera_pos,
             current_frame_data_.frame.time);
         gpu_frame.view = current_frame_data_.frame.view;
         gpu_frame.projection = current_frame_data_.frame.projection;
         gpu_frame.view_proj = current_frame_data_.frame.view_proj;
         gpu_frame.inverse_view_proj =
-            glm::inverse(current_frame_data_.frame.view_proj);
-        gpu_frame.screen_size = glm::vec4(
+            Inverse(current_frame_data_.frame.view_proj);
+        gpu_frame.screen_size = Vec4(
             static_cast<float>(render_width),
             static_cast<float>(render_height),
             1.0f / static_cast<float>(render_width),
@@ -1741,7 +1740,7 @@ namespace leisure {
     bool Renderer::BeginColorPass(
         IRHICommandBuffer* command_buffer, uint32_t image_index,
         TextureHandle color_target, TextureHandle depth_target,
-        const glm::vec4& clear_color, uint32_t* width, uint32_t* height) {
+        const Vec4& clear_color, uint32_t* width, uint32_t* height) {
         if (!command_buffer || !width || !height) {
             return false;
         }
@@ -1774,7 +1773,7 @@ namespace leisure {
         *height = color->GetHeight();
         if (depth &&
             (depth->GetWidth() != *width || depth->GetHeight() != *height)) {
-            SPDLOG_ERROR("Render texture color/depth sizes do not match");
+            LOG_ERROR("Render texture color/depth sizes do not match");
             return false;
         }
         return command_buffer->BeginTextureRendering(
@@ -1797,7 +1796,7 @@ namespace leisure {
     bool Renderer::BeginColorPassMRT(
         IRHICommandBuffer* command_buffer,
         const std::vector<TextureHandle>& color_targets,
-        TextureHandle depth_target, const glm::vec4& clear_color,
+        TextureHandle depth_target, const Vec4& clear_color,
         uint32_t* width, uint32_t* height) {
         if (!command_buffer || !width || !height ||
             color_targets.empty()) {
@@ -1825,13 +1824,13 @@ namespace leisure {
         for (IRHITexture* color : colors) {
             if (color->GetWidth() != *width ||
                 color->GetHeight() != *height) {
-                SPDLOG_ERROR("MRT color target sizes do not match");
+                LOG_ERROR("MRT color target sizes do not match");
                 return false;
             }
         }
         if (depth &&
             (depth->GetWidth() != *width || depth->GetHeight() != *height)) {
-            SPDLOG_ERROR("MRT color/depth target sizes do not match");
+            LOG_ERROR("MRT color/depth target sizes do not match");
             return false;
         }
         const float clear[4] = {
@@ -1871,7 +1870,7 @@ namespace leisure {
         const std::vector<TextureHandle>& color_targets,
         TextureHandle depth_target, LayerMask layer_mask,
         const FrameParams* frame_override,
-        const glm::vec4& clear_color, bool render_overlay,
+        const Vec4& clear_color, bool render_overlay,
         bool frustum_culling) {
         if (color_targets.empty()) {
             return false;
@@ -1934,16 +1933,16 @@ namespace leisure {
                     if (!lhs_transparent) {
                         return false;
                     }
-                    const glm::vec3& lhs_camera = view_frame ?
+                    const Vec3& lhs_camera = view_frame ?
                         view_frame->camera_pos : lhs->frame.camera_pos;
-                    const glm::vec3& rhs_camera = view_frame ?
+                    const Vec3& rhs_camera = view_frame ?
                         view_frame->camera_pos : rhs->frame.camera_pos;
-                    const glm::vec3 lhs_delta =
+                    const Vec3 lhs_delta =
                         lhs->transform.GetWorldPosition() - lhs_camera;
-                    const glm::vec3 rhs_delta =
+                    const Vec3 rhs_delta =
                         rhs->transform.GetWorldPosition() - rhs_camera;
-                    return glm::dot(lhs_delta, lhs_delta) >
-                        glm::dot(rhs_delta, rhs_delta);
+                    return Dot(lhs_delta, lhs_delta) >
+                        Dot(rhs_delta, rhs_delta);
                 });
 
             for (const DrawCall* draw : visible_draws) {
@@ -2088,7 +2087,7 @@ namespace leisure {
         IRHICommandBuffer* command_buffer, uint32_t image_index,
         uint32_t frame_index, RenderGraph* graph) {
         if (!command_buffer || !swapchain_) {
-            SPDLOG_ERROR("Invalid command buffer or swapchain");
+            LOG_ERROR("Invalid command buffer or swapchain");
             return false;
         }
 
@@ -2102,7 +2101,7 @@ namespace leisure {
 
         if (!swapchain_->GetNativeImage(image_index) ||
             !swapchain_->GetNativeImageView(image_index)) {
-            SPDLOG_ERROR("Invalid swapchain image or view at index {}", image_index);
+            LOG_ERROR("Invalid swapchain image or view at index {}", image_index);
             return false;
         }
         RenderGraph local_graph;
@@ -2137,7 +2136,7 @@ namespace leisure {
         auto mesh_it = meshes_.find(draw_call.mesh);
 
         if (pipeline_it == pipelines_.end() || mesh_it == meshes_.end()) {
-            SPDLOG_WARN("Invalid pipeline or mesh in draw call");
+            LOG_WARN("Invalid pipeline or mesh in draw call");
             return;
         }
 
@@ -2151,16 +2150,16 @@ namespace leisure {
             &pipeline_resource, color_format, color_attachment_count,
             has_depth);
         if (!pipeline || !pipeline->GetNativeHandle()) {
-            SPDLOG_ERROR("Pipeline has invalid native handle");
+            LOG_ERROR("Pipeline has invalid native handle");
             return;
         }
 
-        const float normalized_x = glm::clamp(viewport.x, 0.0f, 1.0f);
-        const float normalized_y = glm::clamp(viewport.y, 0.0f, 1.0f);
+        const float normalized_x = Clamp(viewport.x, 0.0f, 1.0f);
+        const float normalized_y = Clamp(viewport.y, 0.0f, 1.0f);
         const float normalized_right =
-            glm::clamp(viewport.x + viewport.width, normalized_x, 1.0f);
+            Clamp(viewport.x + viewport.width, normalized_x, 1.0f);
         const float normalized_bottom =
-            glm::clamp(viewport.y + viewport.height, normalized_y, 1.0f);
+            Clamp(viewport.y + viewport.height, normalized_y, 1.0f);
         const uint32_t viewport_x =
             static_cast<uint32_t>(normalized_x * render_width);
         const uint32_t viewport_y =
@@ -2192,14 +2191,14 @@ namespace leisure {
             const auto instance_buffer =
                 buffers_.find(draw_call.instance_buffer);
             if (instance_buffer == buffers_.end()) {
-                SPDLOG_WARN("Invalid instance buffer in draw call");
+                LOG_WARN("Invalid instance buffer in draw call");
                 return;
             }
             const size_t required_size =
                 sizeof(InstanceData) * draw_call.instance_count;
             if (!instance_buffer->second.buffer ||
                 required_size > instance_buffer->second.buffer->GetSize()) {
-                SPDLOG_WARN(
+                LOG_WARN(
                     "Instance draw requires {} bytes, but the buffer has {}",
                     required_size,
                     instance_buffer->second.buffer ?
@@ -2211,7 +2210,7 @@ namespace leisure {
                 "gInstanceData", draw_call.instance_buffer, 0,
                 required_size);
         } else if (draw_call.instance_count > 1) {
-            SPDLOG_WARN(
+            LOG_WARN(
                 "Draw call requests {} instances without an instance buffer",
                 draw_call.instance_count);
         }
@@ -2326,7 +2325,7 @@ namespace leisure {
             return false;
         }
 
-        SPDLOG_DEBUG("Shader reflected with Slang: {} (push={} bytes, descriptors={})",
+        LOG_DEBUG("Shader reflected with Slang: {} (push={} bytes, descriptors={})",
                      file_path,
                      out_layout ? out_layout->push_constant_size : 0,
                      out_layout ? out_layout->descriptor_bindings.size() : 0);
@@ -2384,7 +2383,7 @@ namespace leisure {
         const DrawCall& draw_call, const FrameParams* frame_override) const {
         const FrameParams& frame =
             frame_override ? *frame_override : draw_call.frame;
-        const glm::mat4& world_matrix = draw_call.transform.GetWorldMatrix();
+        const Mat4& world_matrix = draw_call.transform.GetWorldMatrix();
         if (const auto* property = FindProperty(layout, "modelMatrix")) {
             CopyBytes(push_data, property->offset, property->size, &world_matrix);
         }
@@ -2398,11 +2397,11 @@ namespace leisure {
             CopyBytes(push_data, property->offset, property->size, &frame.projection);
         }
         if (const auto* property = FindProperty(layout, "inverseViewProjMatrix")) {
-            const glm::mat4 inverse_view_proj = glm::inverse(frame.view_proj);
+            const Mat4 inverse_view_proj = Inverse(frame.view_proj);
             CopyBytes(push_data, property->offset, property->size, &inverse_view_proj);
         }
         if (const auto* property = FindProperty(layout, "cameraPos")) {
-            const glm::vec3& camera_pos = frame.camera_pos;
+            const Vec3& camera_pos = frame.camera_pos;
             CopyBytes(push_data, property->offset, property->size, &camera_pos);
         }
         if (!current_frame_data_.directional_lights.empty()) {

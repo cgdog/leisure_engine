@@ -146,7 +146,7 @@ namespace leisure {
             node.GetMesh() != INVALID_MESH &&
             node.GetPipeline() != INVALID_PIPELINE) {
             DrawCall draw_call = node.CreateDrawCall();
-            if (draw_call.frame.view_proj == glm::mat4(1.0f)) {
+            if (draw_call.frame.view_proj == Mat4(1.0f)) {
                 draw_call.frame = frame_;
             }
             draws->push_back(std::move(draw_call));

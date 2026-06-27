@@ -1,7 +1,7 @@
 #include "vulkan_shader_module.h"
 #include "shader_compiler.h"
 #include "leisure/rhi/rhi_device.h"
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 #include <vulkan/vulkan.h>
 
 namespace leisure {
@@ -49,7 +49,7 @@ namespace leisure {
                           filepath.find("pixel") != std::string::npos) {
                     stage_ = VK_SHADER_STAGE_FRAGMENT_BIT;
                 } else {
-                    SPDLOG_WARN("Cannot determine shader stage from filename: {}", filepath);
+                    LOG_WARN("Cannot determine shader stage from filename: {}", filepath);
                     stage_ = VK_SHADER_STAGE_VERTEX_BIT; // Default to vertex
                 }
                 
@@ -60,16 +60,16 @@ namespace leisure {
                 create_info.pCode = bytecode_.data();
                 
                 if (vkCreateShaderModule(logical_device_, &create_info, nullptr, &shader_module_) != VK_SUCCESS) {
-                    SPDLOG_ERROR("Failed to create Vulkan shader module");
+                    LOG_ERROR("Failed to create Vulkan shader module");
                     return false;
                 }
                 
-                SPDLOG_DEBUG("Shader module created: {} (stage: {}, size: {} bytes)", 
+                LOG_DEBUG("Shader module created: {} (stage: {}, size: {} bytes)", 
                            filepath, stage_, bytecode_.size() * sizeof(uint32_t));
                 return true;
                 
             } catch (const std::exception& e) {
-                SPDLOG_ERROR("Failed to load shader: {} - {}", filepath, e.what());
+                LOG_ERROR("Failed to load shader: {} - {}", filepath, e.what());
                 return false;
             }
         }

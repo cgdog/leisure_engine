@@ -8,10 +8,8 @@
 #include <functional>
 #include <unordered_map>
 
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/quaternion.hpp>
-#include <spdlog/spdlog.h>
+#include <leisure/math/math.h>
+#include <leisure/core/logger.h>
 
 // stb_image from tinygltf bundle
 #define STB_IMAGE_IMPLEMENTATION
@@ -144,7 +142,7 @@ bool ReadScalarAccessor(const tinygltf::Model& gltf,
 
 bool ReadVectorAccessor(const tinygltf::Model& gltf,
                         const tinygltf::Accessor& accessor,
-                        std::vector<glm::vec4>* values) {
+                        std::vector<Vec4>* values) {
     if (!values) {
         return false;
     }
@@ -159,7 +157,7 @@ bool ReadVectorAccessor(const tinygltf::Model& gltf,
     if (!data || stride == 0 || component_size == 0) {
         return false;
     }
-    values->resize(accessor.count, glm::vec4(0.0f));
+    values->resize(accessor.count, Vec4(0.0f));
     for (size_t i = 0; i < accessor.count; ++i) {
         for (int component = 0; component < component_count; ++component) {
             (*values)[i][component] = ReadFloatComponent(
@@ -172,7 +170,7 @@ bool ReadVectorAccessor(const tinygltf::Model& gltf,
 
 bool ReadMatrixAccessor(const tinygltf::Model& gltf,
                         const tinygltf::Accessor& accessor,
-                        std::vector<glm::mat4>* values) {
+                        std::vector<Mat4>* values) {
     if (!values || accessor.type != TINYGLTF_TYPE_MAT4 ||
         accessor.componentType != TINYGLTF_COMPONENT_TYPE_FLOAT) {
         return false;
@@ -182,7 +180,7 @@ bool ReadMatrixAccessor(const tinygltf::Model& gltf,
     if (!data || stride == 0) {
         return false;
     }
-    values->resize(accessor.count, glm::mat4(1.0f));
+    values->resize(accessor.count, Mat4(1.0f));
     for (size_t i = 0; i < accessor.count; ++i) {
         const float* matrix =
             reinterpret_cast<const float*>(data + i * stride);
@@ -208,20 +206,20 @@ GLTFNodeTransform ReadNodeTransform(const tinygltf::Node& node) {
         return transform;
     }
     if (node.translation.size() == 3) {
-        transform.translation = glm::vec3(
+        transform.translation = Vec3(
             static_cast<float>(node.translation[0]),
             static_cast<float>(node.translation[1]),
             static_cast<float>(node.translation[2]));
     }
     if (node.rotation.size() == 4) {
-        transform.rotation = glm::quat(
+        transform.rotation = Quat(
             static_cast<float>(node.rotation[3]),
             static_cast<float>(node.rotation[0]),
             static_cast<float>(node.rotation[1]),
             static_cast<float>(node.rotation[2]));
     }
     if (node.scale.size() == 3) {
-        transform.scale = glm::vec3(
+        transform.scale = Vec3(
             static_cast<float>(node.scale[0]),
             static_cast<float>(node.scale[1]),
             static_cast<float>(node.scale[2]));
@@ -242,20 +240,20 @@ ResourceManager::ResourceManager(IRHIDevice* device)
     sampler_desc.max_anisotropy = 1.0f;
     default_sampler_ = CreateRHISampler(device_, sampler_desc);
 
-    SPDLOG_INFO("ResourceManager initialized");
+    LOG_INFO("ResourceManager initialized");
 }
 
 ResourceManager::~ResourceManager() {
     ClearCache();
     default_sampler_.reset();
-    SPDLOG_INFO("ResourceManager destroyed");
+    LOG_INFO("ResourceManager destroyed");
 }
 
 std::shared_ptr<Texture> ResourceManager::LoadTexture(const std::string& path) {
     // Check cache first
     auto it = textures_.find(path);
     if (it != textures_.end()) {
-        SPDLOG_DEBUG("Texture cache hit: {}", path);
+        LOG_DEBUG("Texture cache hit: {}", path);
         return it->second;
     }
 
@@ -263,11 +261,11 @@ std::shared_ptr<Texture> ResourceManager::LoadTexture(const std::string& path) {
     auto texture = LoadTextureFromFile(path);
     if (texture) {
         textures_[path] = texture;
-        SPDLOG_INFO("Texture loaded and cached: {} ({}x{}, {} channels)",
+        LOG_INFO("Texture loaded and cached: {} ({}x{}, {} channels)",
                    path, texture->GetInfo().width, texture->GetInfo().height,
                    texture->GetInfo().channels);
     } else {
-        SPDLOG_ERROR("Failed to load texture: {}", path);
+        LOG_ERROR("Failed to load texture: {}", path);
     }
 
     return texture;
@@ -277,7 +275,7 @@ std::shared_ptr<Mesh> ResourceManager::LoadMesh(const std::string& path) {
     // Check cache first
     auto it = meshes_.find(path);
     if (it != meshes_.end()) {
-        SPDLOG_DEBUG("Mesh cache hit: {}", path);
+        LOG_DEBUG("Mesh cache hit: {}", path);
         return it->second;
     }
 
@@ -285,10 +283,10 @@ std::shared_ptr<Mesh> ResourceManager::LoadMesh(const std::string& path) {
     auto mesh = LoadMeshFromFile(path);
     if (mesh) {
         meshes_[path] = mesh;
-        SPDLOG_INFO("Mesh loaded and cached: {} ({} vertices, {} indices)",
+        LOG_INFO("Mesh loaded and cached: {} ({} vertices, {} indices)",
                    path, mesh->GetVertexCount(), mesh->GetIndexCount());
     } else {
-        SPDLOG_ERROR("Failed to load mesh: {}", path);
+        LOG_ERROR("Failed to load mesh: {}", path);
     }
 
     return mesh;
@@ -298,7 +296,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
     // Check cache first
     auto it = gltf_models_.find(path);
     if (it != gltf_models_.end()) {
-        SPDLOG_DEBUG("glTF model cache hit: {}", path);
+        LOG_DEBUG("glTF model cache hit: {}", path);
         return it->second;
     }
 
@@ -346,15 +344,15 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
     }
 
     if (!warn.empty()) {
-        SPDLOG_WARN("glTF warning for {}: {}", path, warn);
+        LOG_WARN("glTF warning for {}: {}", path, warn);
     }
 
     if (!err.empty()) {
-        SPDLOG_ERROR("glTF error for {}: {}", path, err);
+        LOG_ERROR("glTF error for {}: {}", path, err);
     }
 
     if (!success) {
-        SPDLOG_ERROR("Failed to load glTF: {}", path);
+        LOG_ERROR("Failed to load glTF: {}", path);
         return nullptr;
     }
 
@@ -391,7 +389,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         int image_idx = gltf_tex.source;
 
         if (image_idx < 0 || image_idx >= static_cast<int>(gltf.images.size())) {
-            SPDLOG_WARN("glTF texture {} has invalid image source", i);
+            LOG_WARN("glTF texture {} has invalid image source", i);
             continue;
         }
 
@@ -399,7 +397,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
 
         std::shared_ptr<Texture> texture;
         if (!image.uri.empty() && !image.image.empty()) {
-            SPDLOG_WARN("glTF image has both uri and embedded data, using embedded");
+            LOG_WARN("glTF image has both uri and embedded data, using embedded");
         }
 
         if (!image.image.empty()) {
@@ -457,7 +455,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         if (texture && texture->IsLoaded()) {
             texture_indices[image_idx] = static_cast<int>(model->textures_.size());
             model->textures_.push_back(texture);
-            SPDLOG_DEBUG("glTF texture loaded: image[{}] -> texture[{}]",
+            LOG_DEBUG("glTF texture loaded: image[{}] -> texture[{}]",
                         image_idx, model->textures_.size() - 1);
         }
     }
@@ -479,7 +477,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         material->name_ = gltf_mat.name.empty() ?
             "material_" + std::to_string(i) : gltf_mat.name;
 
-        glm::vec4 base_color = glm::vec4(1.0f);
+        Vec4 base_color = Vec4(1.0f);
         float metallic = 1.0f;
         float roughness = 1.0f;
         float occlusion_strength = 1.0f;
@@ -488,7 +486,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         // PBR Metallic-Roughness
         if (gltf_mat.values.find("baseColorFactor") != gltf_mat.values.end()) {
             const auto& v = gltf_mat.values.at("baseColorFactor");
-            base_color = glm::vec4(
+            base_color = Vec4(
                 static_cast<float>(v.ColorFactor()[0]),
                 static_cast<float>(v.ColorFactor()[1]),
                 static_cast<float>(v.ColorFactor()[2]),
@@ -566,7 +564,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         // Emissive factor
         if (gltf_mat.additionalValues.find("emissiveFactor") != gltf_mat.additionalValues.end()) {
             const auto& v = gltf_mat.additionalValues.at("emissiveFactor");
-            glm::vec3 emissive_factor = glm::vec3(
+            Vec3 emissive_factor = Vec3(
                 static_cast<float>(v.ColorFactor()[0]),
                 static_cast<float>(v.ColorFactor()[1]),
                 static_cast<float>(v.ColorFactor()[2]));
@@ -583,7 +581,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
 
         material->loaded_ = true;
         model->materials_.push_back(material);
-        SPDLOG_DEBUG("glTF material loaded: {}", material->name_);
+        LOG_DEBUG("glTF material loaded: {}", material->name_);
     }
 
     // ========== Load meshes ==========
@@ -630,7 +628,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             {
                 auto it = prim.attributes.find("POSITION");
                 if (it == prim.attributes.end()) {
-                    SPDLOG_WARN("glTF primitive missing POSITION attribute, skipping");
+                    LOG_WARN("glTF primitive missing POSITION attribute, skipping");
                     continue;
                 }
                 const auto& acc = gltf.accessors[it->second];
@@ -823,8 +821,8 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             }
 
             if (!normal_data) {
-                std::vector<glm::vec3> normal_accum(vertex_count,
-                                                    glm::vec3(0.0f));
+                std::vector<Vec3> normal_accum(vertex_count,
+                                                    Vec3(0.0f));
                 const uint32_t index_begin =
                     static_cast<uint32_t>(mesh->indices_.size()) -
                     submesh.index_count;
@@ -836,24 +834,24 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                     const auto& v0 = mesh->vertices_[base_vertex + i0];
                     const auto& v1 = mesh->vertices_[base_vertex + i1];
                     const auto& v2 = mesh->vertices_[base_vertex + i2];
-                    const glm::vec3 p0(v0.position[0], v0.position[1],
+                    const Vec3 p0(v0.position[0], v0.position[1],
                                        v0.position[2]);
-                    const glm::vec3 p1(v1.position[0], v1.position[1],
+                    const Vec3 p1(v1.position[0], v1.position[1],
                                        v1.position[2]);
-                    const glm::vec3 p2(v2.position[0], v2.position[1],
+                    const Vec3 p2(v2.position[0], v2.position[1],
                                        v2.position[2]);
-                    const glm::vec3 face_normal =
-                        glm::cross(p1 - p0, p2 - p0);
+                    const Vec3 face_normal =
+                        Cross(p1 - p0, p2 - p0);
                     normal_accum[i0] += face_normal;
                     normal_accum[i1] += face_normal;
                     normal_accum[i2] += face_normal;
                 }
                 for (uint32_t v = 0; v < vertex_count; ++v) {
-                    glm::vec3 normal = normal_accum[v];
-                    if (glm::length(normal) < 0.0001f) {
-                        normal = glm::vec3(0.0f, 1.0f, 0.0f);
+                    Vec3 normal = normal_accum[v];
+                    if (Length(normal) < 0.0001f) {
+                        normal = Vec3(0.0f, 1.0f, 0.0f);
                     } else {
-                        normal = glm::normalize(normal);
+                        normal = Normalize(normal);
                     }
                     auto& vertex = mesh->vertices_[base_vertex + v];
                     vertex.normal[0] = normal.x;
@@ -865,8 +863,8 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             // If no tangent data, compute tangents from position/normal/uv
             if (!tangent_data && uv_data) {
                 // Accumulate tangents per vertex
-                std::vector<glm::vec3> tan_accum(vertex_count, glm::vec3(0.0f));
-                std::vector<glm::vec3> btan_accum(vertex_count, glm::vec3(0.0f));
+                std::vector<Vec3> tan_accum(vertex_count, Vec3(0.0f));
+                std::vector<Vec3> btan_accum(vertex_count, Vec3(0.0f));
 
                 uint32_t idx_count = submesh.index_count;
                 uint32_t idx_begin = mesh->indices_.size() - idx_count;
@@ -879,16 +877,16 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                     const auto& v1 = mesh->vertices_[base_vertex + i1];
                     const auto& v2 = mesh->vertices_[base_vertex + i2];
 
-                    glm::vec3 p0(v0.position[0], v0.position[1], v0.position[2]);
-                    glm::vec3 p1(v1.position[0], v1.position[1], v1.position[2]);
-                    glm::vec3 p2(v2.position[0], v2.position[1], v2.position[2]);
+                    Vec3 p0(v0.position[0], v0.position[1], v0.position[2]);
+                    Vec3 p1(v1.position[0], v1.position[1], v1.position[2]);
+                    Vec3 p2(v2.position[0], v2.position[1], v2.position[2]);
 
-                    glm::vec2 uv0(v0.uv[0], v0.uv[1]);
-                    glm::vec2 uv1(v1.uv[0], v1.uv[1]);
-                    glm::vec2 uv2(v2.uv[0], v2.uv[1]);
+                    Vec2 uv0(v0.uv[0], v0.uv[1]);
+                    Vec2 uv1(v1.uv[0], v1.uv[1]);
+                    Vec2 uv2(v2.uv[0], v2.uv[1]);
 
-                    glm::vec3 e1 = p1 - p0;
-                    glm::vec3 e2 = p2 - p0;
+                    Vec3 e1 = p1 - p0;
+                    Vec3 e2 = p2 - p0;
                     float du1 = uv1.x - uv0.x;
                     float dv1 = uv1.y - uv0.y;
                     float du2 = uv2.x - uv0.x;
@@ -897,8 +895,8 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                     float inv_det = 1.0f / (du1 * dv2 - du2 * dv1);
                     if (!std::isfinite(inv_det)) inv_det = 1.0f;
 
-                    glm::vec3 T = (e1 * dv2 - e2 * dv1) * inv_det;
-                    glm::vec3 B = (e2 * du1 - e1 * du2) * inv_det;
+                    Vec3 T = (e1 * dv2 - e2 * dv1) * inv_det;
+                    Vec3 B = (e2 * du1 - e1 * du2) * inv_det;
 
                     tan_accum[i0] += T;
                     tan_accum[i1] += T;
@@ -911,17 +909,17 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                 // Orthogonalize and store
                 for (uint32_t v = 0; v < vertex_count; ++v) {
                     auto& vert = mesh->vertices_[base_vertex + v];
-                    glm::vec3 N(vert.normal[0], vert.normal[1], vert.normal[2]);
+                    Vec3 N(vert.normal[0], vert.normal[1], vert.normal[2]);
 
-                    glm::vec3 T = tan_accum[v];
-                    if (glm::length(T) < 0.0001f) {
-                        T = (std::abs(N.x) < 0.9f) ? glm::vec3(1, 0, 0) : glm::vec3(0, 0, 1);
+                    Vec3 T = tan_accum[v];
+                    if (Length(T) < 0.0001f) {
+                        T = (std::abs(N.x) < 0.9f) ? Vec3(1, 0, 0) : Vec3(0, 0, 1);
                     }
                     // Gram-Schmidt orthogonalize
-                    T = glm::normalize(T - N * glm::dot(N, T));
+                    T = Normalize(T - N * Dot(N, T));
 
                     // Determine handedness
-                    float handedness = (glm::dot(glm::cross(N, T), btan_accum[v]) < 0.0f) ? -1.0f : 1.0f;
+                    float handedness = (Dot(Cross(N, T), btan_accum[v]) < 0.0f) ? -1.0f : 1.0f;
 
                     vert.tangent[0] = T.x;
                     vert.tangent[1] = T.y;
@@ -929,7 +927,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                     vert.tangent[3] = handedness;
                 }
 
-                SPDLOG_DEBUG("Generated tangents for mesh {} primitive ({} vertices)", mi, vertex_count);
+                LOG_DEBUG("Generated tangents for mesh {} primitive ({} vertices)", mi, vertex_count);
             }
 
             submesh.vertex_offset = base_vertex;
@@ -938,13 +936,13 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
 
         mesh->loaded_ = true;
         model->meshes_.push_back(mesh);
-        SPDLOG_INFO("glTF mesh loaded: {} ({} vertices, {} indices, {} primitives)",
+        LOG_INFO("glTF mesh loaded: {} ({} vertices, {} indices, {} primitives)",
                    gltf_mesh.name.empty() ? "mesh_" + std::to_string(mi) : gltf_mesh.name,
                    mesh->GetVertexCount(), mesh->GetIndexCount(), mesh->sub_meshes_.size());
     }
 
     if (model->meshes_.empty()) {
-        SPDLOG_ERROR("glTF model has no meshes: {}", path);
+        LOG_ERROR("glTF model has no meshes: {}", path);
         return nullptr;
     }
 
@@ -1005,13 +1003,13 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             if (!ReadMatrixAccessor(
                     gltf, gltf.accessors[source.inverseBindMatrices],
                     &skin.inverse_bind_matrices)) {
-                SPDLOG_WARN("Unable to read inverse bind matrices for skin {}",
+                LOG_WARN("Unable to read inverse bind matrices for skin {}",
                             skin.name);
             }
         }
         if (skin.inverse_bind_matrices.size() < skin.joints.size()) {
             skin.inverse_bind_matrices.resize(skin.joints.size(),
-                                              glm::mat4(1.0f));
+                                              Mat4(1.0f));
         }
         model->skins_.push_back(std::move(skin));
     }
@@ -1038,7 +1036,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             if (source_channel.target_path != "translation" &&
                 source_channel.target_path != "rotation" &&
                 source_channel.target_path != "scale") {
-                SPDLOG_DEBUG("Ignoring unsupported glTF animation path '{}'",
+                LOG_DEBUG("Ignoring unsupported glTF animation path '{}'",
                              source_channel.target_path);
                 continue;
             }
@@ -1070,7 +1068,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                     AnimationInterpolation::CubicSpline;
             }
 
-            std::vector<glm::vec4> output_values;
+            std::vector<Vec4> output_values;
             if (!ReadScalarAccessor(gltf,
                                     gltf.accessors[source_sampler.input],
                                     &channel.times) ||
@@ -1078,7 +1076,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                                     gltf.accessors[source_sampler.output],
                                     &output_values) ||
                 channel.times.empty()) {
-                SPDLOG_WARN("Unable to read channel in animation '{}'",
+                LOG_WARN("Unable to read channel in animation '{}'",
                             clip.name);
                 continue;
             }
@@ -1086,7 +1084,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             if (channel.interpolation ==
                 AnimationInterpolation::CubicSpline) {
                 if (output_values.size() != channel.times.size() * 3) {
-                    SPDLOG_WARN(
+                    LOG_WARN(
                         "Invalid cubic spline output count in animation '{}'",
                         clip.name);
                     continue;
@@ -1101,7 +1099,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                 }
             } else {
                 if (output_values.size() != channel.times.size()) {
-                    SPDLOG_WARN(
+                    LOG_WARN(
                         "Animation input/output count mismatch in '{}'",
                         clip.name);
                     continue;
@@ -1117,14 +1115,14 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         }
     }
 
-    std::function<void(int, const glm::mat4&)> collect_mesh_instances;
-    collect_mesh_instances = [&](int node_index, const glm::mat4& parent_transform) {
+    std::function<void(int, const Mat4&)> collect_mesh_instances;
+    collect_mesh_instances = [&](int node_index, const Mat4& parent_transform) {
         if (node_index < 0 || node_index >= static_cast<int>(gltf.nodes.size())) {
             return;
         }
 
         const tinygltf::Node& node = gltf.nodes[node_index];
-        const glm::mat4 world_transform =
+        const Mat4 world_transform =
             parent_transform * model->nodes_[node_index].transform.ToMatrix();
         if (node.mesh >= 0 && node.mesh < static_cast<int>(model->meshes_.size())) {
             GLTFMeshInstance instance;
@@ -1143,7 +1141,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
     };
 
     for (uint32_t root_node : model->scene_root_nodes_) {
-        collect_mesh_instances(static_cast<int>(root_node), glm::mat4(1.0f));
+        collect_mesh_instances(static_cast<int>(root_node), Mat4(1.0f));
     }
 
     if (model->mesh_instances_.empty()) {
@@ -1157,7 +1155,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
 
     model->loaded_ = true;
     gltf_models_[path] = model;
-    SPDLOG_INFO(
+    LOG_INFO(
         "glTF model loaded: {} ({} meshes, {} instances, {} materials, "
         "{} textures, {} skins, {} animations)",
                path, model->meshes_.size(), model->mesh_instances_.size(),
@@ -1171,7 +1169,7 @@ std::shared_ptr<Mesh> ResourceManager::CreateProceduralMesh(const std::string& n
     // Check cache first
     auto it = meshes_.find(name);
     if (it != meshes_.end()) {
-        SPDLOG_DEBUG("Procedural mesh cache hit: {}", name);
+        LOG_DEBUG("Procedural mesh cache hit: {}", name);
         return it->second;
     }
 
@@ -1192,13 +1190,13 @@ std::shared_ptr<Mesh> ResourceManager::CreateProceduralMesh(const std::string& n
     } else if (name == "cone") {
         mesh = CreateCone();
     } else {
-        SPDLOG_WARN("Unknown procedural mesh type: {}", name);
+        LOG_WARN("Unknown procedural mesh type: {}", name);
         return nullptr;
     }
 
     if (mesh) {
         meshes_[name] = mesh;
-        SPDLOG_INFO("Procedural mesh created: {} ({} vertices, {} indices)",
+        LOG_INFO("Procedural mesh created: {} ({} vertices, {} indices)",
                    name, mesh->GetVertexCount(), mesh->GetIndexCount());
     }
 
@@ -1210,7 +1208,7 @@ void ResourceManager::ClearCache() {
     meshes_.clear();
     gltf_models_.clear();
     environment_maps_.clear();
-    SPDLOG_INFO("Resource cache cleared");
+    LOG_INFO("Resource cache cleared");
 }
 
 // ========== IBL Environment Map Loading ==========
@@ -1235,26 +1233,26 @@ std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::s
     const std::string cache_key = path + "::" + std::to_string(cube_face_size);
     auto cached = environment_maps_.find(cache_key);
     if (cached != environment_maps_.end()) {
-        SPDLOG_DEBUG("Environment map cache hit: {}", cache_key);
+        LOG_DEBUG("Environment map cache hit: {}", cache_key);
         return cached->second;
     }
 
-    SPDLOG_INFO("Loading HDR environment map: {} (cube face size={})", path, cube_face_size);
+    LOG_INFO("Loading HDR environment map: {} (cube face size={})", path, cube_face_size);
 
     int hdr_width, hdr_height, hdr_channels;
     float* hdr_data = stbi_loadf(path.c_str(), &hdr_width, &hdr_height, &hdr_channels, 4);
     if (!hdr_data) {
-        SPDLOG_ERROR("Failed to load HDR: {} - {}", path, stbi_failure_reason());
+        LOG_ERROR("Failed to load HDR: {} - {}", path, stbi_failure_reason());
         return nullptr;
     }
-    SPDLOG_INFO("HDR loaded: {}x{}, {} channels", hdr_width, hdr_height, hdr_channels);
+    LOG_INFO("HDR loaded: {}x{}, {} channels", hdr_width, hdr_height, hdr_channels);
 
     RHIEnvironmentIBLBakeResult bake_result;
     bool baked = BakeEnvironmentIBL(device_, path, hdr_data, hdr_width, hdr_height,
                                     cube_face_size, &bake_result);
     stbi_image_free(hdr_data);
     if (!baked) {
-        SPDLOG_ERROR("Failed to bake IBL textures on GPU: {}", path);
+        LOG_ERROR("Failed to bake IBL textures on GPU: {}", path);
         return nullptr;
     }
 
@@ -1305,7 +1303,7 @@ std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::s
 
     environment_maps_[cache_key] = environment;
 
-    SPDLOG_INFO("Environment map loaded and IBL textures generated successfully on GPU");
+    LOG_INFO("Environment map loaded and IBL textures generated successfully on GPU");
     return environment;
 }
 
@@ -1317,7 +1315,7 @@ std::shared_ptr<Texture> ResourceManager::LoadTextureFromFile(const std::string&
     // Load image using stb_image
     stbi_uc* pixels = stbi_load(path.c_str(), &width, &height, &channels, 4);  // Force RGBA
     if (!pixels) {
-        SPDLOG_ERROR("Failed to load image: {} - {}", path, stbi_failure_reason());
+        LOG_ERROR("Failed to load image: {} - {}", path, stbi_failure_reason());
         return nullptr;
     }
 
@@ -1365,7 +1363,7 @@ std::shared_ptr<Mesh> ResourceManager::LoadMeshFromFile(const std::string& path)
     auto mesh = std::make_shared<Mesh>();
     mesh->path_ = path;
     mesh->loaded_ = false;
-    SPDLOG_WARN("Mesh file loading not supported for: {}", path);
+    LOG_WARN("Mesh file loading not supported for: {}", path);
     return mesh;
 }
 
@@ -1490,13 +1488,13 @@ std::shared_ptr<Mesh> ResourceManager::CreateIcosphere() {
     const float X = 0.525731112119133606f;
     const float Z = 0.850650808352039932f;
 
-    std::vector<glm::vec3> positions = {
+    std::vector<Vec3> positions = {
         {-X, 0.0f, Z}, {X, 0.0f, Z}, {-X, 0.0f, -Z}, {X, 0.0f, -Z},
         {0.0f, Z, X}, {0.0f, Z, -X}, {0.0f, -Z, X}, {0.0f, -Z, -X},
         {Z, X, 0.0f}, {-Z, X, 0.0f}, {Z, -X, 0.0f}, {-Z, -X, 0.0f}
     };
 
-    std::vector<glm::uvec3> faces = {
+    std::vector<UVec3> faces = {
         {0, 4, 1}, {0, 9, 4}, {9, 5, 4}, {4, 5, 8}, {4, 8, 1},
         {8, 10, 1}, {8, 3, 10}, {5, 3, 8}, {5, 2, 3}, {2, 7, 3},
         {7, 10, 3}, {7, 6, 10}, {7, 11, 6}, {11, 0, 6}, {0, 1, 6},
@@ -1510,7 +1508,7 @@ std::shared_ptr<Mesh> ResourceManager::CreateIcosphere() {
         auto it = edge_midpoints.find(key);
         if (it != edge_midpoints.end()) return it->second;
 
-        glm::vec3 mid = glm::normalize((positions[a] + positions[b]) * 0.5f);
+        Vec3 mid = Normalize((positions[a] + positions[b]) * 0.5f);
         uint32_t idx = static_cast<uint32_t>(positions.size());
         positions.push_back(mid);
         edge_midpoints[key] = idx;
@@ -1518,7 +1516,7 @@ std::shared_ptr<Mesh> ResourceManager::CreateIcosphere() {
     };
 
     for (uint32_t s = 0; s < subdivisions; ++s) {
-        std::vector<glm::uvec3> new_faces;
+        std::vector<UVec3> new_faces;
         for (const auto& f : faces) {
             uint32_t m01 = get_midpoint(f.x, f.y);
             uint32_t m12 = get_midpoint(f.y, f.z);
@@ -1533,7 +1531,7 @@ std::shared_ptr<Mesh> ResourceManager::CreateIcosphere() {
     }
 
     for (const auto& p : positions) {
-        glm::vec3 n = glm::normalize(p);
+        Vec3 n = Normalize(p);
         Mesh::Vertex v;
         v.position[0] = n.x * radius;
         v.position[1] = n.y * radius;

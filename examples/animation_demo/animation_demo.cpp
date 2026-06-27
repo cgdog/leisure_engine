@@ -10,8 +10,7 @@
 #include <utility>
 #include <vector>
 
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
+#include <leisure/math/math.h>
 #include <leisure/animation/animation.h>
 #include <leisure/core/engine.h>
 #include <leisure/core/resource_manager.h>
@@ -21,7 +20,7 @@
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/game_ui.h>
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 
 using namespace leisure;
 
@@ -35,7 +34,7 @@ MaterialParameters BuildPBRMaterial(
         material = source->GetParameters();
     } else {
         material.SetVector4("baseColorFactor",
-                            glm::vec4(0.8f, 0.5f, 0.2f, 1.0f));
+                            Vec4(0.8f, 0.5f, 0.2f, 1.0f));
         material.SetFloat("metallicFactor", 0.0f);
         material.SetFloat("roughnessFactor", 0.7f);
         material.SetFloat("occlusionStrength", 1.0f);
@@ -79,9 +78,9 @@ MaterialParameters BuildBlinnPhongMaterial(TextureHandle albedo) {
         material.SetInt("useTexture", 0);
     }
     material.SetVector3("lightDir",
-                        glm::normalize(glm::vec3(1.0f, 2.0f, 1.5f)));
-    material.SetVector3("lightColor", glm::vec3(1.0f, 0.96f, 0.9f));
-    material.SetVector3("ambientColor", glm::vec3(0.16f, 0.18f, 0.24f));
+                        Normalize(Vec3(1.0f, 2.0f, 1.5f)));
+    material.SetVector3("lightColor", Vec3(1.0f, 0.96f, 0.9f));
+    material.SetVector3("ambientColor", Vec3(0.16f, 0.18f, 0.24f));
     material.SetFloat("shininess", 48.0f);
     return material;
 }
@@ -108,14 +107,14 @@ struct SkinnedInstance {
     uint32_t skin_index = 0;
     std::vector<AnimatedSubmesh> submeshes;
     std::unique_ptr<GPUSkinningPalette> palette;
-    std::vector<glm::mat4> joint_matrices;
+    std::vector<Mat4> joint_matrices;
 };
 
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    spdlog::set_level(spdlog::level::debug);
-    SPDLOG_INFO("=== Animation Demo ===");
+    SetLogLevel(LogLevel::Debug);
+    LOG_INFO("=== Animation Demo ===");
 
     bool start_with_blinn_phong = false;
     for (int i = 1; i < argc; ++i) {
@@ -133,7 +132,7 @@ int main(int argc, char* argv[]) {
 
     Engine engine;
     if (!engine.Initialize(config)) {
-        SPDLOG_ERROR("Failed to initialize engine");
+        LOG_ERROR("Failed to initialize engine");
         return -1;
     }
 
@@ -148,7 +147,7 @@ int main(int argc, char* argv[]) {
     auto fox = resource_manager.LoadGLTF(fox_path);
     if (!fox || !fox->IsLoaded() || fox->GetSkins().empty() ||
         fox->GetAnimations().empty()) {
-        SPDLOG_ERROR("Failed to load animated Fox glTF: {}", fox_path);
+        LOG_ERROR("Failed to load animated Fox glTF: {}", fox_path);
         return -1;
     }
 
@@ -167,7 +166,7 @@ int main(int argc, char* argv[]) {
         argv[0], "primitives", "checkerboard.png");
     auto checkerboard = resource_manager.LoadTexture(checkerboard_path);
     if (!checkerboard || !checkerboard->IsLoaded()) {
-        SPDLOG_ERROR("Failed to load checkerboard texture");
+        LOG_ERROR("Failed to load checkerboard texture");
         return -1;
     }
     const TextureHandle checkerboard_handle = renderer->RegisterTexture(
@@ -187,7 +186,7 @@ int main(int argc, char* argv[]) {
     if (pbr_vertex == INVALID_SHADER || pbr_fragment == INVALID_SHADER ||
         blinn_vertex == INVALID_SHADER ||
         blinn_fragment == INVALID_SHADER) {
-        SPDLOG_ERROR("Failed to load animation demo shaders");
+        LOG_ERROR("Failed to load animation demo shaders");
         return -1;
     }
 
@@ -197,16 +196,16 @@ int main(int argc, char* argv[]) {
         renderer->CreateGraphicsPipeline(blinn_vertex, blinn_fragment);
     if (pbr_pipeline == INVALID_PIPELINE ||
         blinn_pipeline == INVALID_PIPELINE) {
-        SPDLOG_ERROR("Failed to create animation demo pipelines");
+        LOG_ERROR("Failed to create animation demo pipelines");
         return -1;
     }
 
     AmbientLight ambient;
-    ambient.color = glm::vec3(0.16f, 0.18f, 0.24f);
+    ambient.color = Vec3(0.16f, 0.18f, 0.24f);
     scene->SetAmbientLight(ambient);
     DirectionalLight light;
-    light.direction = glm::normalize(glm::vec3(1.0f, 2.0f, 1.5f));
-    light.color = glm::vec3(1.0f, 0.96f, 0.9f);
+    light.direction = Normalize(Vec3(1.0f, 2.0f, 1.5f));
+    light.color = Vec3(1.0f, 0.96f, 0.9f);
     light.intensity = 2.5f;
     scene->AddDirectionalLight(light);
 
@@ -225,18 +224,18 @@ int main(int argc, char* argv[]) {
         BuildBlinnPhongMaterial(checkerboard_handle));
 
     PropertyAnimator property_animator;
-    property_animator.AddTrack<glm::vec3>(
-        {{0.0f, glm::vec3(-2.2f, 0.4f, 0.0f)},
-         {1.0f, glm::vec3(-2.2f, 1.4f, 0.0f)},
-         {2.0f, glm::vec3(-2.2f, 0.4f, 0.0f)}},
-        [property_node](const glm::vec3& position) {
+    property_animator.AddTrack<Vec3>(
+        {{0.0f, Vec3(-2.2f, 0.4f, 0.0f)},
+         {1.0f, Vec3(-2.2f, 1.4f, 0.0f)},
+         {2.0f, Vec3(-2.2f, 0.4f, 0.0f)}},
+        [property_node](const Vec3& position) {
             property_node->GetTransform().SetPosition(position);
         });
-    property_animator.AddTrack<glm::vec3>(
-        {{0.0f, glm::vec3(0.55f)},
-         {1.0f, glm::vec3(0.85f)},
-         {2.0f, glm::vec3(0.55f)}},
-        [property_node](const glm::vec3& scale) {
+    property_animator.AddTrack<Vec3>(
+        {{0.0f, Vec3(0.55f)},
+         {1.0f, Vec3(0.85f)},
+         {2.0f, Vec3(0.55f)}},
+        [property_node](const Vec3& scale) {
             property_node->GetTransform().SetScale(scale);
         });
     property_animator.AddTrack<float>(
@@ -266,7 +265,7 @@ int main(int argc, char* argv[]) {
             fox->GetSkins()[skinned_instance.skin_index].joints.size());
         if (!skinned_instance.palette->Initialize(
                 renderer, engine.GetFramesInFlight(), joint_count)) {
-            SPDLOG_ERROR("Failed to create GPU skinning palette");
+            LOG_ERROR("Failed to create GPU skinning palette");
             return -1;
         }
 
@@ -304,7 +303,7 @@ int main(int argc, char* argv[]) {
     }
 
     if (skinned_instances.empty()) {
-        SPDLOG_ERROR("Fox model did not produce a skinned mesh instance");
+        LOG_ERROR("Fox model did not produce a skinned mesh instance");
         return -1;
     }
 
@@ -388,14 +387,14 @@ int main(int argc, char* argv[]) {
         const int height = std::max(1, window->GetFramebufferHeight());
         const float aspect =
             static_cast<float>(width) / static_cast<float>(height);
-        const glm::vec3 target(0.0f, 0.8f, 0.0f);
-        const glm::vec3 camera_position =
-            target + glm::vec3(std::sin(camera_azimuth) * 6.0f, 2.7f,
+        const Vec3 target(0.0f, 0.8f, 0.0f);
+        const Vec3 camera_position =
+            target + Vec3(std::sin(camera_azimuth) * 6.0f, 2.7f,
                                std::cos(camera_azimuth) * 6.0f);
-        const glm::mat4 view = glm::lookAt(
-            camera_position, target, glm::vec3(0.0f, 1.0f, 0.0f));
-        const glm::mat4 projection = glm::perspective(
-            glm::radians(55.0f), aspect, 0.05f, 100.0f);
+        const Mat4 view = LookAt(
+            camera_position, target, Vec3(0.0f, 1.0f, 0.0f));
+        const Mat4 projection = Perspective(
+            Radians(55.0f), aspect, 0.05f, 100.0f);
         FrameParams frame;
         frame.view_proj = projection * view;
         frame.camera_pos = camera_position;
@@ -405,9 +404,9 @@ int main(int argc, char* argv[]) {
                                                  camera_position);
 
         const uint32_t frame_index = engine.GetCurrentFrameIndex();
-        const glm::mat4 fox_presentation =
-            glm::translate(glm::mat4(1.0f), glm::vec3(1.25f, 0.0f, 0.0f)) *
-            glm::scale(glm::mat4(1.0f), glm::vec3(0.02f));
+        const Mat4 fox_presentation =
+            Translate(Mat4(1.0f), Vec3(1.25f, 0.0f, 0.0f)) *
+            Scale(Mat4(1.0f), Vec3(0.02f));
         for (auto& instance : skinned_instances) {
             skeletal_animator.BuildSkinMatrices(
                 instance.skin_index, instance.node_index,
@@ -415,7 +414,7 @@ int main(int argc, char* argv[]) {
             instance.palette->Update(frame_index,
                                      instance.joint_matrices);
 
-            const glm::mat4 model_matrix =
+            const Mat4 model_matrix =
                 fox_presentation *
                 skeletal_animator.GetNodeWorldTransform(
                     instance.node_index);

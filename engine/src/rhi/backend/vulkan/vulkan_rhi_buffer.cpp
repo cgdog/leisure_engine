@@ -1,6 +1,6 @@
 #include "vulkan_rhi_buffer.h"
 #include "vulkan_rhi_device.h"
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 #include <cstring>
 
 namespace leisure {
@@ -39,14 +39,14 @@ namespace leisure {
         alloc_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
         
         if (vmaCreateBuffer(allocator_, &buffer_info, &alloc_info, &buffer_, &allocation_, nullptr) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create Vulkan buffer");
+            LOG_ERROR("Failed to create Vulkan buffer");
             buffer_ = VK_NULL_HANDLE;
             allocation_ = VK_NULL_HANDLE;
             return;
         }
         
         if (data && !UpdateData(data, size)) {
-            SPDLOG_WARN("Failed to upload initial buffer data");
+            LOG_WARN("Failed to upload initial buffer data");
         }
     }
 
@@ -63,13 +63,13 @@ namespace leisure {
             return false;
         }
         if (offset > size_ || size > size_ - offset) {
-            SPDLOG_ERROR("Buffer update out of range: offset={}, size={}, buffer={}", offset, size, size_);
+            LOG_ERROR("Buffer update out of range: offset={}, size={}, buffer={}", offset, size, size_);
             return false;
         }
 
         void* mapped_data = nullptr;
         if (vmaMapMemory(allocator_, allocation_, &mapped_data) != VK_SUCCESS) {
-            SPDLOG_WARN("Failed to map buffer for data upload");
+            LOG_WARN("Failed to map buffer for data upload");
             return false;
         }
 

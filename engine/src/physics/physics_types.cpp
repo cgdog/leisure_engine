@@ -2,7 +2,7 @@
 
 namespace leisure {
 
-PhysicsShape PhysicsShape::Box(const glm::vec3& half_extents) {
+PhysicsShape PhysicsShape::Box(const Vec3& half_extents) {
     PhysicsShape shape;
     shape.type = PhysicsShapeType::Box;
     shape.half_extents = half_extents;

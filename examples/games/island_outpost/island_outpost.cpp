@@ -20,9 +20,8 @@
 #include <string_view>
 #include <vector>
 
-#include <glm/gtc/constants.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <spdlog/spdlog.h>
+#include <leisure/math/math.h>
+#include <leisure/core/logger.h>
 
 using namespace leisure;
 
@@ -109,13 +108,13 @@ struct BuildOptionSpec {
     bool is_road = false;
     BuildingType building = BuildingType::Command;
     ResourceBundle cost = {};
-    glm::vec4 color = glm::vec4(1.0f);
+    Vec4 color = Vec4(1.0f);
 };
 
 struct OrbitCameraState {
-    glm::vec3 target = glm::vec3(0.0f);
-    float yaw = glm::radians(46.0f);
-    float pitch = glm::radians(56.0f);
+    Vec3 target = Vec3(0.0f);
+    float yaw = Radians(46.0f);
+    float pitch = Radians(56.0f);
     float distance = 42.0f;
 };
 
@@ -141,13 +140,13 @@ bool InBounds(int x, int z) {
     return x >= 0 && x < kMapSize && z >= 0 && z < kMapSize;
 }
 
-glm::vec2 CellToWorld(int x, int z) {
+Vec2 CellToWorld(int x, int z) {
     return {
         (static_cast<float>(x) + 0.5f - kMapSize * 0.5f) * kCellSize,
         (static_cast<float>(z) + 0.5f - kMapSize * 0.5f) * kCellSize};
 }
 
-bool WorldToCell(const glm::vec3& world, int* out_x, int* out_z) {
+bool WorldToCell(const Vec3& world, int* out_x, int* out_z) {
     const int x = static_cast<int>(
         std::floor(world.x / kCellSize + kMapSize * 0.5f));
     const int z = static_cast<int>(
@@ -172,7 +171,7 @@ float SmoothNoise(float x, float z) {
     const float fz = z - std::floor(z);
     const float sx = fx * fx * (3.0f - 2.0f * fx);
     const float sz = fz * fz * (3.0f - 2.0f * fz);
-    return glm::mix(glm::mix(n0, n1, sx), glm::mix(n2, n3, sx), sz);
+    return Mix(Mix(n0, n1, sx), Mix(n2, n3, sx), sz);
 }
 
 float IslandRadial(float x, float z) {
@@ -186,7 +185,7 @@ float IslandRadial(float x, float z) {
 
 float IslandHeight(float x, float z) {
     const float radial = IslandRadial(x, z);
-    const float shelf = glm::clamp(1.0f - radial, 0.0f, 1.0f);
+    const float shelf = Clamp(1.0f - radial, 0.0f, 1.0f);
     const float rolling =
         std::sin(x * 0.18f) * 0.32f +
         std::cos(z * 0.16f) * 0.28f +
@@ -198,7 +197,7 @@ float IslandHeight(float x, float z) {
 }
 
 MaterialParameters MakeMaterial(
-    const glm::vec4& color, float roughness = 0.72f,
+    const Vec4& color, float roughness = 0.72f,
     float metallic = 0.0f) {
     MaterialParameters material;
     material.SetVector4("baseColorFactor", color);
@@ -217,9 +216,9 @@ MaterialParameters MakeMaterial(
 
 std::shared_ptr<SceneNode> AddNode(
     Scene* scene, PipelineHandle pipeline, MeshHandle mesh,
-    std::string name, const glm::vec3& position, const glm::vec3& scale,
-    const glm::vec4& color,
-    const glm::vec3& rotation = glm::vec3(0.0f)) {
+    std::string name, const Vec3& position, const Vec3& scale,
+    const Vec4& color,
+    const Vec3& rotation = Vec3(0.0f)) {
     auto node = scene->CreateNode(name);
     node->SetMesh(mesh);
     node->SetPipeline(pipeline);
@@ -232,7 +231,7 @@ std::shared_ptr<SceneNode> AddNode(
 
 MaterialParameters MakeTerrainMaterial() {
     MaterialParameters material;
-    material.SetVector4("baseColorFactor", glm::vec4(0.72f, 0.82f, 0.68f, 1.0f));
+    material.SetVector4("baseColorFactor", Vec4(0.72f, 0.82f, 0.68f, 1.0f));
     material.SetFloat("metallicFactor", 0.0f);
     material.SetFloat("roughnessFactor", 0.84f);
     material.SetFloat("occlusionStrength", 1.0f);
@@ -246,16 +245,16 @@ FrameParams MakeCameraFrame(
     const float aspect =
         static_cast<float>(std::max(1u, renderer->GetRenderWidth())) /
         static_cast<float>(std::max(1u, renderer->GetRenderHeight()));
-    const glm::vec3 offset(
+    const Vec3 offset(
         std::sin(camera.yaw) * std::cos(camera.pitch) * camera.distance,
         std::sin(camera.pitch) * camera.distance,
         std::cos(camera.yaw) * std::cos(camera.pitch) * camera.distance);
-    const glm::vec3 eye = camera.target + offset;
+    const Vec3 eye = camera.target + offset;
 
     FrameParams frame;
-    frame.view = glm::lookAtRH(eye, camera.target, glm::vec3(0.0f, 1.0f, 0.0f));
-    frame.projection = glm::perspectiveRH_ZO(
-        glm::radians(50.0f), aspect, 0.1f, 180.0f);
+    frame.view = LookAtRH(eye, camera.target, Vec3(0.0f, 1.0f, 0.0f));
+    frame.projection = PerspectiveRH_ZO(
+        Radians(50.0f), aspect, 0.1f, 180.0f);
     frame.view_proj = frame.projection * frame.view;
     frame.camera_pos = eye;
     frame.time = time;
@@ -264,26 +263,26 @@ FrameParams MakeCameraFrame(
 
 bool ScreenToPlane(
     const IWindow* window, const IMouseDevice* mouse,
-    const FrameParams& frame, float ground_y, glm::vec3* out_position) {
+    const FrameParams& frame, float ground_y, Vec3* out_position) {
     const int width = window->GetContentWidth();
     const int height = window->GetContentHeight();
     if (width <= 0 || height <= 0) return false;
 
-    const glm::vec2 mouse_position = mouse->GetPosition();
+    const Vec2 mouse_position = mouse->GetPosition();
     const float ndc_x =
         (mouse_position.x / static_cast<float>(width)) * 2.0f - 1.0f;
     const float ndc_y =
         1.0f - (mouse_position.y / static_cast<float>(height)) * 2.0f;
 
-    const glm::mat4 inverse_view_proj = glm::inverse(frame.view_proj);
-    glm::vec4 near_world = inverse_view_proj * glm::vec4(ndc_x, ndc_y, 0.0f, 1.0f);
-    glm::vec4 far_world = inverse_view_proj * glm::vec4(ndc_x, ndc_y, 1.0f, 1.0f);
+    const Mat4 inverse_view_proj = Inverse(frame.view_proj);
+    Vec4 near_world = inverse_view_proj * Vec4(ndc_x, ndc_y, 0.0f, 1.0f);
+    Vec4 far_world = inverse_view_proj * Vec4(ndc_x, ndc_y, 1.0f, 1.0f);
     near_world /= std::max(std::abs(near_world.w), 0.0001f);
     far_world /= std::max(std::abs(far_world.w), 0.0001f);
 
-    const glm::vec3 ray_origin = glm::vec3(near_world);
-    const glm::vec3 ray_direction =
-        glm::normalize(glm::vec3(far_world) - ray_origin);
+    const Vec3 ray_origin = Vec3(near_world);
+    const Vec3 ray_direction =
+        Normalize(Vec3(far_world) - ray_origin);
     if (std::abs(ray_direction.y) < 0.0001f) return false;
     const float t = (ground_y - ray_origin.y) / ray_direction.y;
     if (t < 0.0f) return false;
@@ -294,7 +293,7 @@ bool ScreenToPlane(
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    spdlog::set_level(spdlog::level::debug);
+    SetLogLevel(LogLevel::Debug);
 
     EngineConfig config;
     config.window_title = "Leisure Engine - Game Demo - Island Outpost";
@@ -305,7 +304,7 @@ int main(int argc, char* argv[]) {
 
     Engine engine;
     if (!engine.Initialize(config)) {
-        SPDLOG_ERROR("Failed to initialize island outpost demo");
+        LOG_ERROR("Failed to initialize island outpost demo");
         return -1;
     }
 
@@ -322,7 +321,7 @@ int main(int argc, char* argv[]) {
     const PipelineHandle pipeline =
         renderer->CreateGraphicsPipeline(vertex, fragment);
     if (pipeline == INVALID_PIPELINE) {
-        SPDLOG_ERROR("Failed to create island outpost pipeline");
+        LOG_ERROR("Failed to create island outpost pipeline");
         return -1;
     }
 
@@ -340,24 +339,24 @@ int main(int argc, char* argv[]) {
     if (meshes.cube == INVALID_MESH || meshes.sphere == INVALID_MESH ||
         meshes.icosphere == INVALID_MESH || meshes.cylinder == INVALID_MESH ||
         meshes.cone == INVALID_MESH) {
-        SPDLOG_ERROR("Failed to create island outpost meshes");
+        LOG_ERROR("Failed to create island outpost meshes");
         return -1;
     }
 
     TerrainDesc terrain_desc;
-    terrain_desc.size = glm::vec2(kMapSize * kCellSize);
+    terrain_desc.size = Vec2(kMapSize * kCellSize);
     terrain_desc.component_count_x = 4;
     terrain_desc.component_count_z = 4;
     terrain_desc.quads_per_component = 16;
     terrain_desc.height_scale = 1.0f;
-    terrain_desc.uv_scale = glm::vec2(10.0f);
+    terrain_desc.uv_scale = Vec2(10.0f);
     terrain_desc.height_function = [](float x, float z) {
         return IslandHeight(x, z);
     };
 
     Terrain terrain;
     if (!terrain.Initialize(renderer, terrain_desc)) {
-        SPDLOG_ERROR("Failed to initialize procedural island terrain");
+        LOG_ERROR("Failed to initialize procedural island terrain");
         return -1;
     }
 
@@ -367,7 +366,7 @@ int main(int argc, char* argv[]) {
 
     AddNode(scene, pipeline, meshes.cone, "floating_island_core",
             {0.0f, -4.8f, 0.0f}, {31.0f, 8.0f, 27.0f},
-            {0.15f, 0.13f, 0.12f, 1.0f}, {glm::pi<float>(), 0.0f, 0.0f});
+            {0.15f, 0.13f, 0.12f, 1.0f}, {Pi<float>(), 0.0f, 0.0f});
     AddNode(scene, pipeline, meshes.icosphere, "moon_anchor",
             {-22.0f, -2.2f, 20.0f}, {3.6f, 2.4f, 3.6f},
             {0.18f, 0.17f, 0.16f, 1.0f});
@@ -379,22 +378,22 @@ int main(int argc, char* argv[]) {
     auto generate_cells = [&]() {
         for (int z = 0; z < kMapSize; ++z) {
             for (int x = 0; x < kMapSize; ++x) {
-                const glm::vec2 world = CellToWorld(x, z);
+                const Vec2 world = CellToWorld(x, z);
                 Cell cell;
                 cell.height = IslandHeight(world.x, world.y);
                 const float radial = IslandRadial(world.x, world.y);
                 cell.island = radial < 0.98f && cell.height > -0.55f;
                 const float local_noise =
                     SmoothNoise(world.x * 0.18f + 5.0f, world.y * 0.18f - 8.0f);
-                cell.fertility = glm::clamp(
+                cell.fertility = Clamp(
                     1.15f - radial * 0.95f - std::abs(cell.height - 1.45f) * 0.12f +
                         local_noise * 0.32f,
                     0.0f, 1.0f);
-                cell.ore = glm::clamp(
+                cell.ore = Clamp(
                     (cell.height - 1.4f) * 0.18f +
                         SmoothNoise(world.x * 0.15f - 11.0f, world.y * 0.15f + 7.0f),
                     0.0f, 1.0f);
-                cell.ruins = glm::clamp(
+                cell.ruins = Clamp(
                     SmoothNoise(world.x * 0.24f + 20.0f, world.y * 0.24f + 3.0f) -
                         radial * 0.18f,
                     0.0f, 1.0f);
@@ -410,39 +409,39 @@ int main(int argc, char* argv[]) {
              .is_road = true,
              .building = BuildingType::Command,
              .cost = Bundle(0.0f, 0.0f, 1.0f, 0.5f, 0.0f, 0.0f),
-             .color = glm::vec4(0.36f, 0.33f, 0.29f, 1.0f)},
+             .color = Vec4(0.36f, 0.33f, 0.29f, 1.0f)},
             {.name = "Mist Condenser",
              .building = BuildingType::WaterHarvester,
              .cost = Bundle(0.0f, 0.0f, 4.0f, 8.0f, 0.0f, 0.0f),
-             .color = glm::vec4(0.18f, 0.66f, 0.92f, 1.0f)},
+             .color = Vec4(0.18f, 0.66f, 0.92f, 1.0f)},
             {.name = "Greenhouse",
              .building = BuildingType::Greenhouse,
              .cost = Bundle(0.0f, 0.0f, 5.0f, 7.0f, 0.0f, 0.0f),
-             .color = glm::vec4(0.30f, 0.74f, 0.38f, 1.0f)},
+             .color = Vec4(0.30f, 0.74f, 0.38f, 1.0f)},
             {.name = "Quarry",
              .building = BuildingType::Quarry,
              .cost = Bundle(0.0f, 0.0f, 4.0f, 8.0f, 0.0f, 0.0f),
-             .color = glm::vec4(0.56f, 0.50f, 0.44f, 1.0f)},
+             .color = Vec4(0.56f, 0.50f, 0.44f, 1.0f)},
             {.name = "Scrap Yard",
              .building = BuildingType::Scrapper,
              .cost = Bundle(0.0f, 0.0f, 6.0f, 3.0f, 0.0f, 0.0f),
-             .color = glm::vec4(0.86f, 0.52f, 0.26f, 1.0f)},
+             .color = Vec4(0.86f, 0.52f, 0.26f, 1.0f)},
             {.name = "Solar Array",
              .building = BuildingType::SolarArray,
              .cost = Bundle(0.0f, 0.0f, 3.0f, 7.0f, 0.0f, 0.0f),
-             .color = glm::vec4(0.28f, 0.48f, 0.90f, 1.0f)},
+             .color = Vec4(0.28f, 0.48f, 0.90f, 1.0f)},
             {.name = "Workshop",
              .building = BuildingType::Workshop,
              .cost = Bundle(0.0f, 0.0f, 10.0f, 14.0f, 3.0f, 0.0f),
-             .color = glm::vec4(0.74f, 0.68f, 0.48f, 1.0f)},
+             .color = Vec4(0.74f, 0.68f, 0.48f, 1.0f)},
             {.name = "Habitat",
              .building = BuildingType::Habitat,
              .cost = Bundle(0.0f, 0.0f, 7.0f, 9.0f, 0.0f, 1.0f),
-             .color = glm::vec4(0.70f, 0.42f, 0.78f, 1.0f)},
+             .color = Vec4(0.70f, 0.42f, 0.78f, 1.0f)},
             {.name = "Beacon",
              .building = BuildingType::Beacon,
              .cost = Bundle(12.0f, 0.0f, 24.0f, 26.0f, 18.0f, 8.0f),
-             .color = glm::vec4(0.96f, 0.88f, 0.34f, 1.0f)},
+             .color = Vec4(0.96f, 0.88f, 0.34f, 1.0f)},
         }};
 
     std::array<std::string_view, static_cast<size_t>(BuildOption::Count)>
@@ -480,7 +479,7 @@ int main(int argc, char* argv[]) {
 
     auto add_resources = [&](const ResourceBundle& bundle) {
         for (size_t i = 0; i < kResourceCount; ++i) {
-            stock[i] = glm::clamp(stock[i] + bundle[i], 0.0f, 999.0f);
+            stock[i] = Clamp(stock[i] + bundle[i], 0.0f, 999.0f);
         }
     };
 
@@ -504,17 +503,17 @@ int main(int argc, char* argv[]) {
         const Cell& cell = cell_at(x, z);
         switch (type) {
             case BuildingType::WaterHarvester:
-                return glm::clamp(0.55f + edge_score(x, z) * 0.85f +
+                return Clamp(0.55f + edge_score(x, z) * 0.85f +
                                       cell.height * 0.035f,
                                   0.35f, 1.65f);
             case BuildingType::Greenhouse:
-                return glm::clamp(0.55f + cell.fertility * 0.95f, 0.30f, 1.55f);
+                return Clamp(0.55f + cell.fertility * 0.95f, 0.30f, 1.55f);
             case BuildingType::Quarry:
-                return glm::clamp(0.55f + cell.ore * 1.05f, 0.30f, 1.70f);
+                return Clamp(0.55f + cell.ore * 1.05f, 0.30f, 1.70f);
             case BuildingType::Scrapper:
-                return glm::clamp(0.55f + cell.ruins * 0.95f, 0.30f, 1.55f);
+                return Clamp(0.55f + cell.ruins * 0.95f, 0.30f, 1.55f);
             case BuildingType::SolarArray:
-                return glm::clamp(0.75f + std::max(cell.height, 0.0f) * 0.10f,
+                return Clamp(0.75f + std::max(cell.height, 0.0f) * 0.10f,
                                   0.50f, 1.45f);
             case BuildingType::Workshop:
             case BuildingType::Habitat:
@@ -531,12 +530,12 @@ int main(int argc, char* argv[]) {
         const int start_x = buildings[0].x;
         const int start_z = buildings[0].z;
 
-        std::queue<glm::ivec2> queue;
+        std::queue<IVec2> queue;
         queue.push({start_x, start_z});
         constexpr std::array<int, 4> dx = {1, -1, 0, 0};
         constexpr std::array<int, 4> dz = {0, 0, 1, -1};
         while (!queue.empty()) {
-            const glm::ivec2 current = queue.front();
+            const IVec2 current = queue.front();
             queue.pop();
             for (size_t i = 0; i < dx.size(); ++i) {
                 const int nx = current.x + dx[i];
@@ -594,14 +593,14 @@ int main(int argc, char* argv[]) {
     };
 
     auto create_building_nodes = [&](Building& building) {
-        const glm::vec2 world = CellToWorld(building.x, building.z);
+        const Vec2 world = CellToWorld(building.x, building.z);
         const float y = cell_at(building.x, building.z).height;
-        glm::vec4 color = glm::vec4(0.92f);
+        Vec4 color = Vec4(0.92f);
         MeshHandle top_mesh = meshes.cube;
-        glm::vec3 base_scale(0.88f, 0.42f, 0.88f);
-        glm::vec3 top_scale(0.72f, 0.58f, 0.72f);
-        glm::vec3 top_offset(0.0f, 0.52f, 0.0f);
-        glm::vec3 top_rotation(0.0f);
+        Vec3 base_scale(0.88f, 0.42f, 0.88f);
+        Vec3 top_scale(0.72f, 0.58f, 0.72f);
+        Vec3 top_offset(0.0f, 0.52f, 0.0f);
+        Vec3 top_rotation(0.0f);
 
         switch (building.type) {
             case BuildingType::Command:
@@ -638,7 +637,7 @@ int main(int argc, char* argv[]) {
                 base_scale = {0.72f, 0.26f, 0.72f};
                 top_scale = {1.35f, 0.10f, 0.85f};
                 top_offset.y = 0.40f;
-                top_rotation = {0.0f, glm::radians(28.0f), 0.0f};
+                top_rotation = {0.0f, Radians(28.0f), 0.0f};
                 break;
             case BuildingType::Workshop:
                 color = {0.74f, 0.68f, 0.48f, 1.0f};
@@ -651,7 +650,7 @@ int main(int argc, char* argv[]) {
                 top_mesh = meshes.capsule;
                 top_scale = {0.52f, 0.38f, 0.52f};
                 top_offset.y = 0.58f;
-                top_rotation = {0.0f, 0.0f, glm::half_pi<float>()};
+                top_rotation = {0.0f, 0.0f, HalfPi<float>()};
                 break;
             case BuildingType::Beacon:
                 color = {0.96f, 0.88f, 0.34f, 1.0f};
@@ -666,7 +665,7 @@ int main(int argc, char* argv[]) {
             scene, pipeline, meshes.cube,
             "island_building_base_" + std::to_string(buildings.size()),
             {world.x, y + base_scale.y * 0.5f + 0.05f, world.y},
-            base_scale, glm::mix(color, glm::vec4(0.18f, 0.18f, 0.16f, 1.0f), 0.38f));
+            base_scale, Mix(color, Vec4(0.18f, 0.18f, 0.16f, 1.0f), 0.38f));
         building.top = AddNode(
             scene, pipeline, top_mesh,
             "island_building_top_" + std::to_string(buildings.size()),
@@ -676,7 +675,7 @@ int main(int argc, char* argv[]) {
 
     auto refresh_building_materials = [&]() {
         for (auto& building : buildings) {
-            glm::vec4 color = glm::vec4(0.72f);
+            Vec4 color = Vec4(0.72f);
             for (const auto& option : build_options) {
                 if (!option.is_road && option.building == building.type) {
                     color = option.color;
@@ -689,10 +688,10 @@ int main(int argc, char* argv[]) {
             const float pulse =
                 building.type == BuildingType::Beacon ?
                     0.5f + 0.5f * std::sin(beacon_progress * 0.20f) : 0.0f;
-            const glm::vec4 active_color =
-                glm::mix(color, glm::vec4(1.0f, 0.96f, 0.62f, 1.0f), pulse * 0.22f);
-            const glm::vec4 dim_color =
-                glm::mix(active_color, glm::vec4(0.12f, 0.12f, 0.12f, 1.0f), 0.62f);
+            const Vec4 active_color =
+                Mix(color, Vec4(1.0f, 0.96f, 0.62f, 1.0f), pulse * 0.22f);
+            const Vec4 dim_color =
+                Mix(active_color, Vec4(0.12f, 0.12f, 0.12f, 1.0f), 0.62f);
             if (building.top) {
                 building.top->SetMaterial(MakeMaterial(
                     building.connected ? active_color : dim_color));
@@ -700,7 +699,7 @@ int main(int argc, char* argv[]) {
             if (building.base) {
                 building.base->SetMaterial(MakeMaterial(
                     building.connected ?
-                        glm::mix(active_color, glm::vec4(0.20f, 0.20f, 0.18f, 1.0f), 0.42f) :
+                        Mix(active_color, Vec4(0.20f, 0.20f, 0.18f, 1.0f), 0.42f) :
                         dim_color));
             }
         }
@@ -720,7 +719,7 @@ int main(int argc, char* argv[]) {
             status = "Not enough resources";
             return false;
         }
-        const glm::vec2 world = CellToWorld(x, z);
+        const Vec2 world = CellToWorld(x, z);
         cell.road = true;
         cell.road_node = AddNode(
             scene, pipeline, meshes.cube,
@@ -869,7 +868,7 @@ int main(int argc, char* argv[]) {
     OrbitCameraState camera;
     bool previous_left_down = false;
     bool rotating_camera = false;
-    glm::vec2 last_mouse_position(0.0f);
+    Vec2 last_mouse_position(0.0f);
 
     engine.SetRenderCallback([&](float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
@@ -897,7 +896,7 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        const glm::vec2 mouse_position = mouse->GetPosition();
+        const Vec2 mouse_position = mouse->GetPosition();
         const bool right_down = mouse->IsButtonDown(MouseButton::Right);
         if (right_down && !mouse_captured) {
             if (!rotating_camera) {
@@ -905,11 +904,11 @@ int main(int argc, char* argv[]) {
                 last_mouse_position = mouse_position;
             } else {
                 const float sensitivity = 0.0032f;
-                const glm::vec2 delta = mouse_position - last_mouse_position;
+                const Vec2 delta = mouse_position - last_mouse_position;
                 camera.yaw -= delta.x * sensitivity;
                 camera.pitch -= delta.y * sensitivity;
-                camera.pitch = glm::clamp(
-                    camera.pitch, glm::radians(32.0f), glm::radians(72.0f));
+                camera.pitch = Clamp(
+                    camera.pitch, Radians(32.0f), Radians(72.0f));
                 last_mouse_position = mouse_position;
             }
         } else {
@@ -919,42 +918,42 @@ int main(int argc, char* argv[]) {
         const float scroll = mouse->GetScrollDelta().y;
         if (!mouse_captured && std::abs(scroll) > 0.001f) {
             camera.distance =
-                glm::clamp(camera.distance - scroll * 2.0f, 25.0f, 65.0f);
+                Clamp(camera.distance - scroll * 2.0f, 25.0f, 65.0f);
         }
 
-        const glm::vec3 camera_forward(
+        const Vec3 camera_forward(
             std::sin(camera.yaw), 0.0f, std::cos(camera.yaw));
-        const glm::vec3 camera_right(
+        const Vec3 camera_right(
             std::cos(camera.yaw), 0.0f, -std::sin(camera.yaw));
-        glm::vec3 pan(0.0f);
+        Vec3 pan(0.0f);
         if (!keyboard_captured) {
             if (keyboard->IsKeyDown(KeyCode::W)) pan -= camera_forward;
             if (keyboard->IsKeyDown(KeyCode::S)) pan += camera_forward;
             if (keyboard->IsKeyDown(KeyCode::A)) pan -= camera_right;
             if (keyboard->IsKeyDown(KeyCode::D)) pan += camera_right;
         }
-        if (glm::dot(pan, pan) > 0.0001f) {
-            camera.target += glm::normalize(pan) * delta_time * 14.0f;
-            camera.target.x = glm::clamp(camera.target.x, -19.0f, 19.0f);
-            camera.target.z = glm::clamp(camera.target.z, -16.0f, 16.0f);
+        if (Dot(pan, pan) > 0.0001f) {
+            camera.target += Normalize(pan) * delta_time * 14.0f;
+            camera.target.x = Clamp(camera.target.x, -19.0f, 19.0f);
+            camera.target.z = Clamp(camera.target.z, -16.0f, 16.0f);
         }
 
         const FrameParams frame = MakeCameraFrame(camera, renderer, sim_minutes);
         hover_x = -1;
         hover_z = -1;
-        glm::vec3 hit;
+        Vec3 hit;
         if (!mouse_captured && ScreenToPlane(window, mouse, frame, 0.0f, &hit) &&
             WorldToCell(hit, &hover_x, &hover_z)) {
             const Cell& cell = cell_at(hover_x, hover_z);
             if (cell.island) {
-                const glm::vec2 world = CellToWorld(hover_x, hover_z);
+                const Vec2 world = CellToWorld(hover_x, hover_z);
                 cursor->SetVisible(true);
                 cursor->GetTransform().SetPosition(
                     {world.x, cell.height + 0.12f, world.y});
                 cursor->SetMaterial(MakeMaterial(
                     cell.building < 0 && !cell.road ?
-                        glm::vec4(0.95f, 0.90f, 0.25f, 1.0f) :
-                        glm::vec4(0.95f, 0.25f, 0.18f, 1.0f)));
+                        Vec4(0.95f, 0.90f, 0.25f, 1.0f) :
+                        Vec4(0.95f, 0.25f, 0.18f, 1.0f)));
             } else {
                 cursor->SetVisible(false);
             }
@@ -1037,7 +1036,7 @@ int main(int argc, char* argv[]) {
                         break;
                     case BuildingType::Beacon:
                         if (consume(Bundle(0.45f, 0.0f, 0.0f, 0.0f, 2.1f, 0.34f))) {
-                            beacon_progress = glm::clamp(
+                            beacon_progress = Clamp(
                                 beacon_progress + 1.15f * e, 0.0f, 100.0f);
                         }
                         break;
@@ -1065,8 +1064,8 @@ int main(int argc, char* argv[]) {
         scene->ClearDirectionalLights();
         scene->ClearLocalLights();
         DirectionalLight sun;
-        sun.direction = glm::normalize(glm::vec3(0.52f, 0.88f, 0.36f));
-        sun.color = glm::vec3(1.0f, 0.94f, 0.78f);
+        sun.direction = Normalize(Vec3(0.52f, 0.88f, 0.36f));
+        sun.color = Vec3(1.0f, 0.94f, 0.78f);
         sun.intensity = 4.4f;
         scene->AddDirectionalLight(sun);
     });

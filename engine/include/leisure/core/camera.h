@@ -3,9 +3,7 @@
 #include "leisure/core/layer.h"
 #include "leisure/render/frame_data.h"
 
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/quaternion.hpp>
+#include <leisure/math/math.h>
 
 namespace leisure {
 
@@ -37,9 +35,9 @@ public:
         float zoom_sensitivity = 0.75f;
         float min_distance = 0.5f;
         float max_distance = 100.0f;
-        float min_pitch = glm::radians(-89.0f);
-        float max_pitch = glm::radians(89.0f);
-        glm::vec3 third_person_target_offset = glm::vec3(0.0f, 1.0f, 0.0f);
+        float min_pitch = Radians(-89.0f);
+        float max_pitch = Radians(89.0f);
+        Vec3 third_person_target_offset = Vec3(0.0f, 1.0f, 0.0f);
         bool enable_mouse_look = true;
     };
 
@@ -54,8 +52,8 @@ public:
     void SetMode(CameraControlMode mode);
     CameraControlMode GetMode() const { return config_.mode; }
 
-    void SetTarget(const glm::vec3& target);
-    const glm::vec3& GetTarget() const { return target_; }
+    void SetTarget(const Vec3& target);
+    const Vec3& GetTarget() const { return target_; }
 
     void SetDistance(float distance);
     float GetDistance() const { return distance_; }
@@ -93,7 +91,7 @@ private:
 
     Config config_;
     Camera* camera_ = nullptr;
-    glm::vec3 target_ = glm::vec3(0.0f);
+    Vec3 target_ = Vec3(0.0f);
     float distance_ = 5.0f;
     float pitch_ = 0.0f;
     float yaw_ = 0.0f;
@@ -118,15 +116,15 @@ public:
         float ortho_size;
         
         // Initial transform
-        glm::vec3 position;
-        glm::vec3 rotation; // Euler angles (pitch, yaw, roll)
+        Vec3 position;
+        Vec3 rotation; // Euler angles (pitch, yaw, roll)
 
         RenderViewport viewport;
         LayerMask layer_mask;
         
         Config()
             : type(CameraType::Perspective)
-            , fov(glm::radians(60.0f))
+            , fov(Radians(60.0f))
             , aspect_ratio(16.0f / 9.0f)
             , near_plane(0.1f)
             , far_plane(1000.0f)
@@ -147,37 +145,37 @@ public:
     /**
      * @brief Set camera position.
      */
-    void SetPosition(const glm::vec3& position);
+    void SetPosition(const Vec3& position);
     
     /**
      * @brief Set camera rotation (Euler angles in radians).
      */
-    void SetRotation(const glm::vec3& rotation);
+    void SetRotation(const Vec3& rotation);
     
     /**
      * @brief Look at a target position.
      */
-    void LookAt(const glm::vec3& target, const glm::vec3& up = glm::vec3(0.0f, 1.0f, 0.0f));
+    void LookAt(const Vec3& target, const Vec3& up = Vec3(0.0f, 1.0f, 0.0f));
     
     /**
      * @brief Move camera relative to current orientation.
      */
-    void Move(const glm::vec3& offset);
+    void Move(const Vec3& offset);
     
     /**
      * @brief Rotate camera by offset.
      */
-    void Rotate(const glm::vec3& offset);
+    void Rotate(const Vec3& offset);
     
     // Getters
-    const glm::mat4& GetViewMatrix() const { return view_matrix_; }
-    const glm::mat4& GetProjectionMatrix() const { return projection_matrix_; }
-    const glm::mat4& GetViewProjectionMatrix() const { return view_projection_matrix_; }
-    const glm::vec3& GetPosition() const { return position_; }
-    const glm::vec3& GetRotation() const { return rotation_; }
-    const glm::vec3& GetForward() const { return forward_; }
-    const glm::vec3& GetRight() const { return right_; }
-    const glm::vec3& GetUp() const { return up_; }
+    const Mat4& GetViewMatrix() const { return view_matrix_; }
+    const Mat4& GetProjectionMatrix() const { return projection_matrix_; }
+    const Mat4& GetViewProjectionMatrix() const { return view_projection_matrix_; }
+    const Vec3& GetPosition() const { return position_; }
+    const Vec3& GetRotation() const { return rotation_; }
+    const Vec3& GetForward() const { return forward_; }
+    const Vec3& GetRight() const { return right_; }
+    const Vec3& GetUp() const { return up_; }
 
     FrameParams GetFrameParams() const;
     RenderView CreateRenderView() const;
@@ -204,18 +202,18 @@ private:
     Config config_;
     
     // Transform
-    glm::vec3 position_;
-    glm::vec3 rotation_; // Euler angles
+    Vec3 position_;
+    Vec3 rotation_; // Euler angles
     
     // Basis vectors
-    glm::vec3 forward_;
-    glm::vec3 right_;
-    glm::vec3 up_;
+    Vec3 forward_;
+    Vec3 right_;
+    Vec3 up_;
     
     // Matrices
-    glm::mat4 view_matrix_;
-    glm::mat4 projection_matrix_;
-    glm::mat4 view_projection_matrix_;
+    Mat4 view_matrix_;
+    Mat4 projection_matrix_;
+    Mat4 view_projection_matrix_;
     
     // Helper methods
     void UpdateVectors();

@@ -5,7 +5,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 
 namespace leisure {
 namespace {
@@ -130,7 +130,7 @@ std::vector<uint32_t> RenderGraph::Compile() const {
     }
 
     if (order.size() != pass_count) {
-        SPDLOG_ERROR("RenderGraph contains a dependency cycle");
+        LOG_ERROR("RenderGraph contains a dependency cycle");
         return {};
     }
     return order;
@@ -144,7 +144,7 @@ bool RenderGraph::Execute(const RenderGraphContext& context) {
     for (uint32_t pass_index : order) {
         const Pass& pass = passes_[pass_index];
         if (pass.execute && !pass.execute(context)) {
-            SPDLOG_ERROR("RenderGraph pass failed: {}", pass.name);
+            LOG_ERROR("RenderGraph pass failed: {}", pass.name);
             return false;
         }
     }

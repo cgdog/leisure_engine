@@ -4,7 +4,7 @@
 #include <memory>
 #include <vector>
 
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 
 #include "leisure/render/handles.h"
 #include "leisure/render/material.h"
@@ -17,12 +17,12 @@ class Scene;
 class SceneNode;
 
 struct TerrainDesc {
-    glm::vec2 size = glm::vec2(64.0f, 64.0f);
+    Vec2 size = Vec2(64.0f, 64.0f);
     uint32_t component_count_x = 4;
     uint32_t component_count_z = 4;
     uint32_t quads_per_component = 16;
     float height_scale = 1.0f;
-    glm::vec2 uv_scale = glm::vec2(8.0f, 8.0f);
+    Vec2 uv_scale = Vec2(8.0f, 8.0f);
     std::vector<float> heights;
     std::function<float(float x, float z)> height_function;
 };

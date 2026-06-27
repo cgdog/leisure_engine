@@ -83,15 +83,15 @@ public:
     bool WasButtonReleasedThisFrame(MouseButton button) const override {
         return Read(released_, button);
     }
-    glm::vec2 GetPosition() const override { return position_; }
-    glm::vec2 GetDelta() const override { return delta_; }
-    glm::vec2 GetScrollDelta() const override { return scroll_delta_; }
+    Vec2 GetPosition() const override { return position_; }
+    Vec2 GetDelta() const override { return delta_; }
+    Vec2 GetScrollDelta() const override { return scroll_delta_; }
 
     void BeginFrame() {
         pressed_.fill(false);
         released_.fill(false);
-        delta_ = glm::vec2(0.0f);
-        scroll_delta_ = glm::vec2(0.0f);
+        delta_ = Vec2(0.0f);
+        scroll_delta_ = Vec2(0.0f);
     }
 
     void Process(const MouseButtonEvent& event) {
@@ -131,9 +131,9 @@ private:
     std::array<bool, EnumIndex(MouseButton::Count)> down_{};
     std::array<bool, EnumIndex(MouseButton::Count)> pressed_{};
     std::array<bool, EnumIndex(MouseButton::Count)> released_{};
-    glm::vec2 position_ = glm::vec2(0.0f);
-    glm::vec2 delta_ = glm::vec2(0.0f);
-    glm::vec2 scroll_delta_ = glm::vec2(0.0f);
+    Vec2 position_ = Vec2(0.0f);
+    Vec2 delta_ = Vec2(0.0f);
+    Vec2 scroll_delta_ = Vec2(0.0f);
     bool has_position_ = false;
 };
 
@@ -238,7 +238,7 @@ void InputAction::Evaluate(const IKeyboardDevice* keyboard,
     }
 
     if (value_type_ == InputActionValueType::Axis2D) {
-        const float length = glm::length(value_.value);
+        const float length = Length(value_.value);
         if (length > 1.0f &&
             std::none_of(bindings_.begin(), bindings_.end(),
                          [](const InputBinding& binding) {
@@ -253,7 +253,7 @@ void InputAction::Evaluate(const IKeyboardDevice* keyboard,
     const bool was_actuated = previous_value_.IsActuated();
     const bool is_actuated = value_.IsActuated();
     const bool changed =
-        glm::dot(value_.value - previous_value_.value,
+        Dot(value_.value - previous_value_.value,
                  value_.value - previous_value_.value) > 0.0000001f;
 
     if (!was_actuated && is_actuated) {

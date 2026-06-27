@@ -1,5 +1,5 @@
 #include "glfw_window.h"
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 #include <GLFW/glfw3.h>
 
 namespace leisure {
@@ -164,7 +164,7 @@ namespace leisure {
         ~Impl() {
             if (window_) {
                 glfwDestroyWindow(window_);
-                SPDLOG_INFO("Window destroyed");
+                LOG_INFO("Window destroyed");
             }
         }
 
@@ -175,7 +175,7 @@ namespace leisure {
          */
         bool Initialize() {
             if (!glfwInit()) {
-                SPDLOG_ERROR("Failed to initialize GLFW");
+                LOG_ERROR("Failed to initialize GLFW");
                 return false;
             }
 
@@ -194,7 +194,7 @@ namespace leisure {
             );
 
             if (!window_) {
-                SPDLOG_ERROR("Failed to create GLFW window");
+                LOG_ERROR("Failed to create GLFW window");
                 glfwTerminate();
                 return false;
             }
@@ -211,7 +211,7 @@ namespace leisure {
             glfwSetCursorPosCallback(window_, CursorPositionCallback);
             glfwSetScrollCallback(window_, ScrollCallback);
 
-            SPDLOG_INFO("Window created: {}x{} - {}", config_.width, config_.height, config_.title);
+            LOG_INFO("Window created: {}x{} - {}", config_.width, config_.height, config_.title);
             
             return true;
         }
@@ -319,7 +319,7 @@ namespace leisure {
                 double y = 0.0;
                 glfwGetCursorPos(window_, &x, &y);
                 mouse_move_callback_(MouseMoveEvent{
-                    .position = glm::vec2(
+                    .position = Vec2(
                         static_cast<float>(x), static_cast<float>(y)),
                 });
             }
@@ -405,7 +405,7 @@ namespace leisure {
             auto* self = static_cast<Impl*>(glfwGetWindowUserPointer(window));
             if (self && self->mouse_move_callback_) {
                 self->mouse_move_callback_(MouseMoveEvent{
-                    .position = glm::vec2(
+                    .position = Vec2(
                         static_cast<float>(x), static_cast<float>(y)),
                 });
             }
@@ -416,7 +416,7 @@ namespace leisure {
             auto* self = static_cast<Impl*>(glfwGetWindowUserPointer(window));
             if (self && self->mouse_scroll_callback_) {
                 self->mouse_scroll_callback_(MouseScrollEvent{
-                    .offset = glm::vec2(
+                    .offset = Vec2(
                         static_cast<float>(x_offset),
                         static_cast<float>(y_offset)),
                 });

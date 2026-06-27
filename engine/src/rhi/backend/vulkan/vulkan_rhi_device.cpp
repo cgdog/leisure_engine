@@ -2,7 +2,7 @@
 #include "vulkan_rhi_command_buffer.h"
 #include "leisure/render/renderer.h"
 #include <GLFW/glfw3.h>
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -53,7 +53,7 @@ namespace leisure {
             }
 
             setenv("VK_DRIVER_FILES", manifest.c_str(), 0);
-            SPDLOG_DEBUG(
+            LOG_DEBUG(
                 "Using bundled Vulkan driver manifest: {}",
                 manifest.string());
         }
@@ -120,7 +120,7 @@ namespace leisure {
                 return false;
             }
 
-            SPDLOG_INFO("Vulkan device initialized successfully");
+            LOG_INFO("Vulkan device initialized successfully");
             return true;
         }
 
@@ -218,7 +218,7 @@ namespace leisure {
             glfw_extensions = glfwGetRequiredInstanceExtensions(&glfw_extension_count);
 
             if (!glfw_extensions) {
-                SPDLOG_ERROR("Failed to get GLFW required instance extensions");
+                LOG_ERROR("Failed to get GLFW required instance extensions");
                 return {};
             }
 
@@ -242,7 +242,7 @@ namespace leisure {
          */
         bool CreateInstance() {
             if (config_.validation_layers && !CheckValidationLayerSupport()) {
-                SPDLOG_ERROR("Validation layers requested but not available");
+                LOG_ERROR("Validation layers requested but not available");
                 return false;
             }
 
@@ -264,7 +264,7 @@ namespace leisure {
 
             auto extensions = GetRequiredExtensions();
             if (extensions.empty()) {
-                SPDLOG_ERROR("Failed to get required instance extensions");
+                LOG_ERROR("Failed to get required instance extensions");
                 return false;
             }
 
@@ -280,11 +280,11 @@ namespace leisure {
 
             VkResult result = vkCreateInstance(&create_info, nullptr, &instance_);
             if (result != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to create Vulkan instance: {}", static_cast<int>(result));
+                LOG_ERROR("Failed to create Vulkan instance: {}", static_cast<int>(result));
                 return false;
             }
 
-            SPDLOG_INFO("Vulkan instance created successfully");
+            LOG_INFO("Vulkan instance created successfully");
             return true;
         }
 
@@ -302,7 +302,7 @@ namespace leisure {
             vkGetPhysicalDeviceFeatures(device, &device_features);
 
             if (!device_features.fillModeNonSolid) {
-                SPDLOG_DEBUG("Device does not support non-solid polygon modes");
+                LOG_DEBUG("Device does not support non-solid polygon modes");
                 return false;
             }
 
@@ -312,7 +312,7 @@ namespace leisure {
             bool has_discrete_gpu = device_properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
             
             if (!has_discrete_gpu) {
-                SPDLOG_DEBUG("Device is not discrete GPU");
+                LOG_DEBUG("Device is not discrete GPU");
             }
             
             return has_discrete_gpu;
@@ -346,27 +346,27 @@ namespace leisure {
          * @param devices Vector of physical devices to print.
          */
         void PrintDeviceDetails(const std::vector<VkPhysicalDevice>& devices) {
-            SPDLOG_INFO("=== Available Devices Details ===");
+            LOG_INFO("=== Available Devices Details ===");
             for (size_t i = 0; i < devices.size(); ++i) {
                 VkPhysicalDeviceProperties properties;
                 VkPhysicalDeviceFeatures features;
                 vkGetPhysicalDeviceProperties(devices[i], &properties);
                 vkGetPhysicalDeviceFeatures(devices[i], &features);
 
-                SPDLOG_INFO("Device {}: {}", i, properties.deviceName);
-                SPDLOG_INFO("  Type: {}", GetDeviceTypeString(properties.deviceType));
-                SPDLOG_INFO("  API Version: {}.{}.{}", 
+                LOG_INFO("Device {}: {}", i, properties.deviceName);
+                LOG_INFO("  Type: {}", GetDeviceTypeString(properties.deviceType));
+                LOG_INFO("  API Version: {}.{}.{}", 
                     VK_VERSION_MAJOR(properties.apiVersion),
                     VK_VERSION_MINOR(properties.apiVersion),
                     VK_VERSION_PATCH(properties.apiVersion));
-                SPDLOG_INFO("  Driver Version: {}.{}.{}", 
+                LOG_INFO("  Driver Version: {}.{}.{}", 
                     VK_VERSION_MAJOR(properties.driverVersion),
                     VK_VERSION_MINOR(properties.driverVersion),
                     VK_VERSION_PATCH(properties.driverVersion));
-                SPDLOG_INFO("  Geometry Shader: {}", features.geometryShader ? "Supported" : "Not Supported");
-                SPDLOG_INFO("  Non-solid Polygon Modes: {}", features.fillModeNonSolid ? "Supported" : "Not Supported");
+                LOG_INFO("  Geometry Shader: {}", features.geometryShader ? "Supported" : "Not Supported");
+                LOG_INFO("  Non-solid Polygon Modes: {}", features.fillModeNonSolid ? "Supported" : "Not Supported");
             }
-            SPDLOG_INFO("===================================");
+            LOG_INFO("===================================");
         }
 
         /**
@@ -379,11 +379,11 @@ namespace leisure {
             vkEnumeratePhysicalDevices(instance_, &device_count, nullptr);
 
             if (device_count == 0) {
-                SPDLOG_ERROR("Failed to find GPUs with Vulkan support");
+                LOG_ERROR("Failed to find GPUs with Vulkan support");
                 return false;
             }
 
-            SPDLOG_INFO("Found {} physical device(s)", device_count);
+            LOG_INFO("Found {} physical device(s)", device_count);
 
             std::vector<VkPhysicalDevice> devices(device_count);
             vkEnumeratePhysicalDevices(instance_, &device_count, devices.data());
@@ -396,14 +396,14 @@ namespace leisure {
 
                 if (IsDeviceSuitable(devices[i])) {
                     physical_device_ = devices[i];
-                    SPDLOG_INFO("Selected physical device {}: {}", i, properties.deviceName);
+                    LOG_INFO("Selected physical device {}: {}", i, properties.deviceName);
                     return true;
                 } else {
-                    SPDLOG_DEBUG("Device {} is not suitable", i);
+                    LOG_DEBUG("Device {} is not suitable", i);
                 }
             }
 
-            SPDLOG_ERROR("Failed to find a suitable GPU");
+            LOG_ERROR("Failed to find a suitable GPU");
             return false;
         }
 
@@ -455,7 +455,7 @@ namespace leisure {
         bool CreateLogicalDevice() {
             uint32_t graphics_queue_family = FindGraphicsQueueFamily(physical_device_);
             if (graphics_queue_family == UINT32_MAX) {
-                SPDLOG_ERROR("Failed to find graphics queue family");
+                LOG_ERROR("Failed to find graphics queue family");
                 return false;
             }
             graphics_queue_family_index_ = graphics_queue_family;
@@ -480,12 +480,12 @@ namespace leisure {
             supported_features.pNext = &supported_vulkan11_features;
             vkGetPhysicalDeviceFeatures2(physical_device_, &supported_features);
             if (!supported_vulkan11_features.shaderDrawParameters) {
-                SPDLOG_ERROR(
+                LOG_ERROR(
                     "Selected device does not support shaderDrawParameters");
                 return false;
             }
             if (!supported_features.features.fillModeNonSolid) {
-                SPDLOG_ERROR(
+                LOG_ERROR(
                     "Selected device does not support non-solid polygon modes");
                 return false;
             }
@@ -541,7 +541,7 @@ namespace leisure {
             }
 
             if (vkCreateDevice(physical_device_, &create_info, nullptr, &device_) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to create logical device");
+                LOG_ERROR("Failed to create logical device");
                 return false;
             }
 
@@ -549,17 +549,17 @@ namespace leisure {
 
             // Create VMA allocator
             if (!CreateVmaAllocator()) {
-                SPDLOG_ERROR("Failed to create VMA allocator");
+                LOG_ERROR("Failed to create VMA allocator");
                 return false;
             }
 
             // Create command pool
             if (!CreateCommandPool(graphics_queue_family)) {
-                SPDLOG_ERROR("Failed to create command pool");
+                LOG_ERROR("Failed to create command pool");
                 return false;
             }
 
-            SPDLOG_INFO(
+            LOG_INFO(
                 "Logical device created with Dynamic Rendering, "
                 "Synchronization2, Buffer Device Address, Descriptor "
                 "Indexing, Shader Draw Parameters, and Non-solid Polygon "
@@ -580,11 +580,11 @@ namespace leisure {
             pool_info.queueFamilyIndex = queue_family_index;
 
             if (vkCreateCommandPool(device_, &pool_info, nullptr, &command_pool_) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to create command pool");
+                LOG_ERROR("Failed to create command pool");
                 return false;
             }
 
-            SPDLOG_DEBUG("Command pool created successfully");
+            LOG_DEBUG("Command pool created successfully");
             return true;
         }
 
@@ -601,11 +601,11 @@ namespace leisure {
             allocator_info.instance = instance_;
 
             if (vmaCreateAllocator(&allocator_info, &allocator_) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to create VMA allocator");
+                LOG_ERROR("Failed to create VMA allocator");
                 return false;
             }
 
-            SPDLOG_DEBUG("VMA allocator created successfully");
+            LOG_DEBUG("VMA allocator created successfully");
             return true;
         }
 

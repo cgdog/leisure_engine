@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <string_view>
 
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 
 namespace leisure {
 
@@ -39,9 +39,9 @@ public:
     virtual bool IsButtonDown(MouseButton button) const = 0;
     virtual bool WasButtonPressedThisFrame(MouseButton button) const = 0;
     virtual bool WasButtonReleasedThisFrame(MouseButton button) const = 0;
-    virtual glm::vec2 GetPosition() const = 0;
-    virtual glm::vec2 GetDelta() const = 0;
-    virtual glm::vec2 GetScrollDelta() const = 0;
+    virtual Vec2 GetPosition() const = 0;
+    virtual Vec2 GetDelta() const = 0;
+    virtual Vec2 GetScrollDelta() const = 0;
 };
 
 }  // namespace leisure

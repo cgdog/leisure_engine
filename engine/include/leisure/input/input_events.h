@@ -2,7 +2,7 @@
 
 #include "leisure/input/input_types.h"
 
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 
 namespace leisure {
 
@@ -19,11 +19,11 @@ struct MouseButtonEvent {
 };
 
 struct MouseMoveEvent {
-    glm::vec2 position = glm::vec2(0.0f);
+    Vec2 position = Vec2(0.0f);
 };
 
 struct MouseScrollEvent {
-    glm::vec2 offset = glm::vec2(0.0f);
+    Vec2 offset = Vec2(0.0f);
 };
 
 }  // namespace leisure

@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 
 namespace leisure {
 
@@ -45,8 +45,8 @@ struct AudioSourceDesc {
     float pitch = 1.0f;
     float min_distance = 1.0f;
     float max_distance = 100.0f;
-    glm::vec3 position = glm::vec3(0.0f);
-    glm::vec3 velocity = glm::vec3(0.0f);
+    Vec3 position = Vec3(0.0f);
+    Vec3 velocity = Vec3(0.0f);
 };
 
 struct AudioSourceDebugInfo {
@@ -60,7 +60,7 @@ struct AudioSourceDebugInfo {
     float volume = 1.0f;
     float cursor_seconds = 0.0f;
     float length_seconds = 0.0f;
-    glm::vec3 position = glm::vec3(0.0f);
+    Vec3 position = Vec3(0.0f);
 };
 
 struct AudioDebugSnapshot {

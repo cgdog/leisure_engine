@@ -2,8 +2,8 @@
 
 #include <limits>
 
-#include <glm/gtc/matrix_transform.hpp>
-#include <spdlog/spdlog.h>
+#include <leisure/math/math.h>
+#include <leisure/core/logger.h>
 
 #include "leisure/core/resource_manager.h"
 #include "leisure/render/material.h"
@@ -14,10 +14,10 @@ namespace {
 
 constexpr uint32_t kInvalidAnimation = std::numeric_limits<uint32_t>::max();
 
-glm::vec4 CubicHermite(const glm::vec4& value0,
-                       const glm::vec4& out_tangent,
-                       const glm::vec4& value1,
-                       const glm::vec4& in_tangent, float alpha,
+Vec4 CubicHermite(const Vec4& value0,
+                       const Vec4& out_tangent,
+                       const Vec4& value1,
+                       const Vec4& in_tangent, float alpha,
                        float interval) {
     const float alpha2 = alpha * alpha;
     const float alpha3 = alpha2 * alpha;
@@ -89,13 +89,13 @@ void PropertyAnimator::Apply() {
     }
 }
 
-glm::mat4 GLTFNodeTransform::ToMatrix() const {
+Mat4 GLTFNodeTransform::ToMatrix() const {
     if (uses_matrix) {
         return matrix;
     }
-    return glm::translate(glm::mat4(1.0f), translation) *
-           glm::mat4_cast(rotation) *
-           glm::scale(glm::mat4(1.0f), scale);
+    return Translate(Mat4(1.0f), translation) *
+           Mat4Cast(rotation) *
+           Scale(Mat4(1.0f), scale);
 }
 
 SkeletalAnimator::SkeletalAnimator(std::shared_ptr<const GLTFModel> model)
@@ -172,7 +172,7 @@ void SkeletalAnimator::ResetPose() {
     for (const auto& node : nodes) {
         local_pose_.push_back(node.transform);
     }
-    node_world_transforms_.resize(nodes.size(), glm::mat4(1.0f));
+    node_world_transforms_.resize(nodes.size(), Mat4(1.0f));
     UpdateWorldTransforms();
 }
 
@@ -183,33 +183,33 @@ float SkeletalAnimator::GetDuration() const {
     return model_->GetAnimations()[animation_index_].duration;
 }
 
-glm::mat4 SkeletalAnimator::GetNodeWorldTransform(uint32_t node_index) const {
+Mat4 SkeletalAnimator::GetNodeWorldTransform(uint32_t node_index) const {
     if (node_index >= node_world_transforms_.size()) {
-        return glm::mat4(1.0f);
+        return Mat4(1.0f);
     }
     return node_world_transforms_[node_index];
 }
 
 bool SkeletalAnimator::BuildSkinMatrices(
     uint32_t skin_index, uint32_t mesh_node_index,
-    std::vector<glm::mat4>* matrices) const {
+    std::vector<Mat4>* matrices) const {
     if (!matrices || !model_ || skin_index >= model_->GetSkins().size()) {
         return false;
     }
 
     const auto& skin = model_->GetSkins()[skin_index];
-    matrices->resize(skin.joints.size(), glm::mat4(1.0f));
-    const glm::mat4 inverse_mesh_transform =
-        glm::inverse(GetNodeWorldTransform(mesh_node_index));
+    matrices->resize(skin.joints.size(), Mat4(1.0f));
+    const Mat4 inverse_mesh_transform =
+        Inverse(GetNodeWorldTransform(mesh_node_index));
     for (size_t i = 0; i < skin.joints.size(); ++i) {
         const uint32_t joint_node = skin.joints[i];
         if (joint_node >= node_world_transforms_.size()) {
             continue;
         }
-        const glm::mat4 inverse_bind =
+        const Mat4 inverse_bind =
             i < skin.inverse_bind_matrices.size()
                 ? skin.inverse_bind_matrices[i]
-                : glm::mat4(1.0f);
+                : Mat4(1.0f);
         (*matrices)[i] = inverse_mesh_transform *
                          node_world_transforms_[joint_node] * inverse_bind;
     }
@@ -238,17 +238,17 @@ void SkeletalAnimator::EvaluatePose() {
             }
             auto& transform = local_pose_[channel.node_index];
             transform.uses_matrix = false;
-            const glm::vec4 value = SampleChannel(channel, time_);
+            const Vec4 value = SampleChannel(channel, time_);
             switch (channel.path) {
                 case GLTFAnimationPath::Translation:
-                    transform.translation = glm::vec3(value);
+                    transform.translation = Vec3(value);
                     break;
                 case GLTFAnimationPath::Rotation:
-                    transform.rotation = glm::normalize(glm::quat(
+                    transform.rotation = Normalize(Quat(
                         value.w, value.x, value.y, value.z));
                     break;
                 case GLTFAnimationPath::Scale:
-                    transform.scale = glm::vec3(value);
+                    transform.scale = Vec3(value);
                     break;
             }
         }
@@ -261,10 +261,10 @@ void SkeletalAnimator::UpdateWorldTransforms() {
         return;
     }
     const auto& nodes = model_->GetNodes();
-    node_world_transforms_.resize(nodes.size(), glm::mat4(1.0f));
+    node_world_transforms_.resize(nodes.size(), Mat4(1.0f));
 
-    std::function<void(uint32_t, const glm::mat4&)> update_node;
-    update_node = [&](uint32_t node_index, const glm::mat4& parent_transform) {
+    std::function<void(uint32_t, const Mat4&)> update_node;
+    update_node = [&](uint32_t node_index, const Mat4& parent_transform) {
         if (node_index >= nodes.size() || node_index >= local_pose_.size()) {
             return;
         }
@@ -278,18 +278,18 @@ void SkeletalAnimator::UpdateWorldTransforms() {
     const auto& roots = model_->GetSceneRootNodes();
     if (!roots.empty()) {
         for (uint32_t root : roots) {
-            update_node(root, glm::mat4(1.0f));
+            update_node(root, Mat4(1.0f));
         }
     } else {
         for (uint32_t i = 0; i < nodes.size(); ++i) {
             if (nodes[i].parent_index < 0) {
-                update_node(i, glm::mat4(1.0f));
+                update_node(i, Mat4(1.0f));
             }
         }
     }
 }
 
-glm::vec4 SkeletalAnimator::SampleChannel(
+Vec4 SkeletalAnimator::SampleChannel(
     const GLTFAnimationChannel& channel, float time) const {
     if (time <= channel.times.front()) {
         return channel.values.front();
@@ -315,33 +315,33 @@ glm::vec4 SkeletalAnimator::SampleChannel(
     if (channel.interpolation == AnimationInterpolation::CubicSpline &&
         previous_index < channel.out_tangents.size() &&
         next_index < channel.in_tangents.size()) {
-        glm::vec4 value = CubicHermite(
+        Vec4 value = CubicHermite(
             channel.values[previous_index],
             channel.out_tangents[previous_index],
             channel.values[next_index], channel.in_tangents[next_index],
             alpha, interval);
         if (channel.path == GLTFAnimationPath::Rotation) {
-            const glm::quat rotation =
-                glm::normalize(glm::quat(value.w, value.x, value.y, value.z));
-            return glm::vec4(rotation.x, rotation.y, rotation.z, rotation.w);
+            const Quat rotation =
+                Normalize(Quat(value.w, value.x, value.y, value.z));
+            return Vec4(rotation.x, rotation.y, rotation.z, rotation.w);
         }
         return value;
     }
 
     if (channel.path == GLTFAnimationPath::Rotation) {
-        const glm::quat previous(
+        const Quat previous(
             channel.values[previous_index].w,
             channel.values[previous_index].x,
             channel.values[previous_index].y,
             channel.values[previous_index].z);
-        const glm::quat next(
+        const Quat next(
             channel.values[next_index].w, channel.values[next_index].x,
             channel.values[next_index].y, channel.values[next_index].z);
-        const glm::quat rotation =
-            glm::normalize(glm::slerp(previous, next, alpha));
-        return glm::vec4(rotation.x, rotation.y, rotation.z, rotation.w);
+        const Quat rotation =
+            Normalize(Slerp(previous, next, alpha));
+        return Vec4(rotation.x, rotation.y, rotation.z, rotation.w);
     }
-    return glm::mix(channel.values[previous_index],
+    return Mix(channel.values[previous_index],
                     channel.values[next_index], alpha);
 }
 
@@ -358,12 +358,12 @@ bool GPUSkinningPalette::Initialize(IRenderer* renderer, uint32_t frame_count,
 
     renderer_ = renderer;
     max_joint_count_ = max_joint_count;
-    std::vector<glm::mat4> identity_matrices(max_joint_count_,
-                                             glm::mat4(1.0f));
+    std::vector<Mat4> identity_matrices(max_joint_count_,
+                                             Mat4(1.0f));
     buffers_.reserve(frame_count);
     for (uint32_t i = 0; i < frame_count; ++i) {
         BufferHandle buffer = renderer_->CreateBuffer(
-            sizeof(glm::mat4) * max_joint_count_, RHIBufferUsage::Storage,
+            sizeof(Mat4) * max_joint_count_, RHIBufferUsage::Storage,
             identity_matrices.data());
         if (buffer == INVALID_BUFFER) {
             Cleanup();
@@ -386,7 +386,7 @@ void GPUSkinningPalette::Cleanup() {
 }
 
 bool GPUSkinningPalette::Update(
-    uint32_t frame_index, std::span<const glm::mat4> joint_matrices) {
+    uint32_t frame_index, std::span<const Mat4> joint_matrices) {
     if (!renderer_ || frame_index >= buffers_.size() ||
         joint_matrices.size() > max_joint_count_) {
         return false;
@@ -405,7 +405,7 @@ void GPUSkinningPalette::Bind(MaterialParameters* material,
         return;
     }
     material->SetBuffer("gJointMatrices", buffers_[frame_index], 0,
-                        sizeof(glm::mat4) * max_joint_count_);
+                        sizeof(Mat4) * max_joint_count_);
 }
 
 }  // namespace leisure

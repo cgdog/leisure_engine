@@ -4,7 +4,7 @@
 #include <leisure/core/engine.h>
 #include <leisure/core/resource_manager.h>
 
-#include <glm/gtc/matrix_transform.hpp>
+#include <leisure/math/math.h>
 
 #include <cmath>
 #include <vector>
@@ -55,15 +55,15 @@ int main(int argc, char* argv[]) {
                 const float z = (row - (kRows - 1) * 0.5f) * 1.15f;
                 const float wave =
                     std::sin(time * 2.0f + x * 0.35f + z * 0.3f);
-                glm::mat4 transform =
-                    glm::translate(glm::mat4(1.0f),
-                                   glm::vec3(x, wave * 0.8f, z));
-                transform = glm::rotate(
+                Mat4 transform =
+                    Translate(Mat4(1.0f),
+                                   Vec3(x, wave * 0.8f, z));
+                transform = Rotate(
                     transform, time * 0.4f + wave * 0.25f,
-                    glm::normalize(glm::vec3(0.3f, 1.0f, 0.2f)));
-                transform = glm::scale(transform, glm::vec3(0.42f));
+                    Normalize(Vec3(0.3f, 1.0f, 0.2f)));
+                transform = Scale(transform, Vec3(0.42f));
                 instances[index].transform = transform;
-                instances[index].color = glm::vec4(
+                instances[index].color = Vec4(
                     0.35f + 0.55f *
                         static_cast<float>(column) / (kColumns - 1),
                     0.3f + 0.6f *
@@ -89,15 +89,15 @@ int main(int argc, char* argv[]) {
     node->SetInstanceBuffer(
         instance_buffers.front(), static_cast<uint32_t>(instances.size()));
     MaterialParameters material;
-    material.SetVector4("baseColor", glm::vec4(1.0f));
+    material.SetVector4("baseColor", Vec4(1.0f));
     node->SetMaterial(material);
 
     Camera::Config camera_config;
-    camera_config.position = glm::vec3(17.0f, 15.0f, 20.0f);
+    camera_config.position = Vec3(17.0f, 15.0f, 20.0f);
     camera_config.near_plane = 0.1f;
     camera_config.far_plane = 150.0f;
     Camera camera(camera_config);
-    camera.LookAt(glm::vec3(0.0f));
+    camera.LookAt(Vec3(0.0f));
 
     float elapsed_time = 0.0f;
     engine.SetRenderCallback([&](float delta_time) {

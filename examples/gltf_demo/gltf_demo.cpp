@@ -7,11 +7,10 @@
 #include <leisure/scene/scene.h>
 #include <leisure/scene/node.h>
 #include <leisure/render/renderer.h>
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 #include <algorithm>
 #include <cmath>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
+#include <leisure/math/math.h>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -45,35 +44,35 @@ struct OrbitCamera {
     float azimuth = 0.0f;
     float elevation = 0.4f;
     float distance = 3.0f;
-    glm::vec3 target = glm::vec3(0.0f, 0.0f, 0.0f);
+    Vec3 target = Vec3(0.0f, 0.0f, 0.0f);
 
-    float fov = glm::radians(60.0f);
+    float fov = Radians(60.0f);
     float near_plane = 0.05f;
     float far_plane = 100.0f;
 
-    glm::mat4 GetViewMatrix() const {
+    Mat4 GetViewMatrix() const {
         float x = distance * std::cos(elevation) * std::sin(azimuth);
         float y = distance * std::sin(elevation);
         float z = distance * std::cos(elevation) * std::cos(azimuth);
-        glm::vec3 eye = target + glm::vec3(x, y, z);
-        return glm::lookAt(eye, target, glm::vec3(0.0f, 1.0f, 0.0f));
+        Vec3 eye = target + Vec3(x, y, z);
+        return LookAt(eye, target, Vec3(0.0f, 1.0f, 0.0f));
     }
 
-    glm::mat4 GetProjectionMatrix(float aspect) const {
-        return glm::perspective(fov, aspect, near_plane, far_plane);
+    Mat4 GetProjectionMatrix(float aspect) const {
+        return Perspective(fov, aspect, near_plane, far_plane);
     }
 
-    glm::vec3 GetPosition() const {
+    Vec3 GetPosition() const {
         float x = distance * std::cos(elevation) * std::sin(azimuth);
         float y = distance * std::sin(elevation);
         float z = distance * std::cos(elevation) * std::cos(azimuth);
-        return target + glm::vec3(x, y, z);
+        return target + Vec3(x, y, z);
     }
 };
 
 int main(int argc, char* argv[]) {
-    spdlog::set_level(spdlog::level::debug);
-    SPDLOG_INFO("=== glTF PBR Demo - DamagedHelmet ===");
+    SetLogLevel(LogLevel::Debug);
+    LOG_INFO("=== glTF PBR Demo - DamagedHelmet ===");
 
     std::string model_path = leisure::examples::AssetPath(argv[0], "gltf_demo", "DamagedHelmet.glb");
     std::string env_path = leisure::examples::AssetPath(argv[0], "gltf_demo", "environment.hdr");
@@ -91,9 +90,9 @@ int main(int argc, char* argv[]) {
     if (!positional_args.empty()) model_path = positional_args[0];
     if (positional_args.size() > 1) env_path = positional_args[1];
 
-    SPDLOG_INFO("Model path: {}", model_path);
-    SPDLOG_INFO("Env map path: {}", env_path);
-    SPDLOG_INFO("Skybox: {}", render_skybox ? "enabled" : "disabled");
+    LOG_INFO("Model path: {}", model_path);
+    LOG_INFO("Env map path: {}", env_path);
+    LOG_INFO("Skybox: {}", render_skybox ? "enabled" : "disabled");
 
     EngineConfig config;
     config.window_title = "Leisure Engine - glTF PBR Demo (DamagedHelmet)";
@@ -103,7 +102,7 @@ int main(int argc, char* argv[]) {
 
     Engine engine;
     if (!engine.Initialize(config)) {
-        SPDLOG_ERROR("Failed to initialize engine");
+        LOG_ERROR("Failed to initialize engine");
         return -1;
     }
 
@@ -116,14 +115,14 @@ int main(int argc, char* argv[]) {
     // ========== Load glTF model ==========
     ResourceManager resource_mgr(device);
 
-    SPDLOG_INFO("Loading glTF model: {}", model_path);
+    LOG_INFO("Loading glTF model: {}", model_path);
     auto gltf_model = resource_mgr.LoadGLTF(model_path);
     if (!gltf_model || !gltf_model->IsLoaded()) {
-        SPDLOG_ERROR("Failed to load glTF model: {}", model_path);
+        LOG_ERROR("Failed to load glTF model: {}", model_path);
         return -1;
     }
 
-    SPDLOG_INFO("Model loaded: {} meshes, {} instances, {} materials, {} textures",
+    LOG_INFO("Model loaded: {} meshes, {} instances, {} materials, {} textures",
                gltf_model->GetMeshes().size(),
                gltf_model->GetMeshInstances().size(),
                gltf_model->GetMaterials().size(),
@@ -136,7 +135,7 @@ int main(int argc, char* argv[]) {
             tex->GetRHITexture(), tex->GetRHISampler());
         if (handle != INVALID_TEXTURE) {
             texture_handles[tex->GetPath()] = handle;
-            SPDLOG_DEBUG("Registered texture: {} -> handle={}", tex->GetPath(), handle);
+            LOG_DEBUG("Registered texture: {} -> handle={}", tex->GetPath(), handle);
         }
     }
 
@@ -147,14 +146,14 @@ int main(int argc, char* argv[]) {
         leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"), "main");
 
     if (pbr_vert == INVALID_SHADER || pbr_frag == INVALID_SHADER) {
-        SPDLOG_ERROR("Failed to load PBR shaders");
+        LOG_ERROR("Failed to load PBR shaders");
         return -1;
     }
 
     // ========== Create PBR pipeline ==========
     PipelineHandle pbr_pipeline = renderer->CreateGraphicsPipeline(pbr_vert, pbr_frag);
     if (pbr_pipeline == INVALID_PIPELINE) {
-        SPDLOG_ERROR("Failed to create PBR pipeline");
+        LOG_ERROR("Failed to create PBR pipeline");
         return -1;
     }
 
@@ -180,10 +179,10 @@ int main(int argc, char* argv[]) {
         ibl_brdf_lut_handle = renderer->RegisterTexture(
             ibl_brdf_lut->GetRHITexture(), ibl_brdf_lut->GetRHISampler());
 
-        SPDLOG_INFO("Environment textures registered: skybox={}, irradiance={}, prefiltered={}, brdfLUT={}",
+        LOG_INFO("Environment textures registered: skybox={}, irradiance={}, prefiltered={}, brdfLUT={}",
                    skybox_handle, ibl_irradiance_handle, ibl_prefiltered_handle, ibl_brdf_lut_handle);
     } else {
-        SPDLOG_WARN("Failed to load environment map, IBL will be disabled");
+        LOG_WARN("Failed to load environment map, IBL will be disabled");
     }
 
     RenderEnvironment environment;
@@ -195,14 +194,14 @@ int main(int argc, char* argv[]) {
     scene->SetEnvironment(environment);
 
     AmbientLight ambient;
-    ambient.color = glm::vec3(0.15f, 0.15f, 0.2f);
+    ambient.color = Vec3(0.15f, 0.15f, 0.2f);
     ambient.intensity = 1.0f;
     scene->SetAmbientLight(ambient);
 
     scene->ClearDirectionalLights();
     DirectionalLight key_light;
-    key_light.direction = glm::normalize(glm::vec3(1.0f, 2.0f, 1.5f));
-    key_light.color = glm::vec3(1.0f, 0.98f, 0.95f);
+    key_light.direction = Normalize(Vec3(1.0f, 2.0f, 1.5f));
+    key_light.color = Vec3(1.0f, 0.98f, 0.95f);
     key_light.intensity = 3.0f;
     scene->AddDirectionalLight(key_light);
 
@@ -214,7 +213,7 @@ int main(int argc, char* argv[]) {
             leisure::examples::ShaderPath(argv[0], "skybox.frag.slang"), "main");
 
         if (skybox_vert == INVALID_SHADER || skybox_frag == INVALID_SHADER) {
-            SPDLOG_ERROR("Failed to load skybox shaders");
+            LOG_ERROR("Failed to load skybox shaders");
             return -1;
         }
 
@@ -228,18 +227,18 @@ int main(int argc, char* argv[]) {
 
         PipelineHandle skybox_pipeline = renderer->CreateGraphicsPipeline(skybox_desc);
         if (skybox_pipeline == INVALID_PIPELINE) {
-            SPDLOG_ERROR("Failed to create skybox pipeline");
+            LOG_ERROR("Failed to create skybox pipeline");
             return -1;
         }
 
         MeshData skybox_mesh;
         skybox_mesh.vertices.resize(3);
-        skybox_mesh.vertices[0].position = glm::vec3(-1.0f, -1.0f, 0.0f);
-        skybox_mesh.vertices[1].position = glm::vec3( 3.0f, -1.0f, 0.0f);
-        skybox_mesh.vertices[2].position = glm::vec3(-1.0f,  3.0f, 0.0f);
+        skybox_mesh.vertices[0].position = Vec3(-1.0f, -1.0f, 0.0f);
+        skybox_mesh.vertices[1].position = Vec3( 3.0f, -1.0f, 0.0f);
+        skybox_mesh.vertices[2].position = Vec3(-1.0f,  3.0f, 0.0f);
         MeshHandle skybox_mesh_handle = renderer->CreateMesh(skybox_mesh);
         if (skybox_mesh_handle == INVALID_MESH) {
-            SPDLOG_ERROR("Failed to create skybox renderer mesh");
+            LOG_ERROR("Failed to create skybox renderer mesh");
             return -1;
         }
 
@@ -252,20 +251,20 @@ int main(int argc, char* argv[]) {
         skybox_material.SetFloat("skyboxIntensity", environment.intensity);
         skybox_node->SetMaterial(skybox_material);
     } else if (render_skybox) {
-        SPDLOG_WARN("Skybox requested but no environment skybox texture is available");
+        LOG_WARN("Skybox requested but no environment skybox texture is available");
         render_skybox = false;
     }
 
     // ========== Create scene nodes for each sub-mesh ==========
     struct ModelRenderNode {
         std::shared_ptr<SceneNode> node;
-        glm::mat4 instance_transform = glm::mat4(1.0f);
+        Mat4 instance_transform = Mat4(1.0f);
     };
     std::vector<ModelRenderNode> model_nodes;
 
     for (const auto& instance : gltf_model->GetMeshInstances()) {
         if (instance.mesh_index >= gltf_model->GetMeshes().size()) {
-            SPDLOG_WARN("Skipping glTF instance '{}' with invalid mesh index {}",
+            LOG_WARN("Skipping glTF instance '{}' with invalid mesh index {}",
                         instance.name, instance.mesh_index);
             continue;
         }
@@ -277,7 +276,7 @@ int main(int argc, char* argv[]) {
             MeshData mesh_data = mesh->ToMeshData(si);
             MeshHandle mesh_handle = renderer->CreateMesh(mesh_data);
             if (mesh_handle == INVALID_MESH) {
-                SPDLOG_ERROR("Failed to create mesh for sub-mesh {}", si);
+                LOG_ERROR("Failed to create mesh for sub-mesh {}", si);
                 continue;
             }
 
@@ -324,10 +323,10 @@ int main(int argc, char* argv[]) {
                     }
                 }
 
-                SPDLOG_DEBUG("Material '{}': {} texture path(s)",
+                LOG_DEBUG("Material '{}': {} texture path(s)",
                              mat->GetName(), mat->GetTexturePaths().size());
             } else {
-                material.SetVector4("baseColorFactor", glm::vec4(0.8f, 0.8f, 0.8f, 1.0f));
+                material.SetVector4("baseColorFactor", Vec4(0.8f, 0.8f, 0.8f, 1.0f));
                 material.SetFloat("metallicFactor", 0.0f);
                 material.SetFloat("roughnessFactor", 0.8f);
                 material.SetFloat("occlusionStrength", 1.0f);
@@ -346,10 +345,10 @@ int main(int argc, char* argv[]) {
             material.SetTexture("gIrradianceMap", ibl_irradiance_handle);
             material.SetTexture("gPrefilteredMap", ibl_prefiltered_handle);
             material.SetTexture("gBRDFLUT", ibl_brdf_lut_handle);
-            material.SetVector3("lightDir", glm::normalize(glm::vec3(1.0f, 2.0f, 1.5f)));
-            material.SetVector3("lightColor", glm::vec3(1.0f, 0.98f, 0.95f));
+            material.SetVector3("lightDir", Normalize(Vec3(1.0f, 2.0f, 1.5f)));
+            material.SetVector3("lightColor", Vec3(1.0f, 0.98f, 0.95f));
             material.SetFloat("lightIntensity", 3.0f);
-            material.SetVector3("ambientColor", glm::vec3(0.15f, 0.15f, 0.2f));
+            material.SetVector3("ambientColor", Vec3(0.15f, 0.15f, 0.2f));
             material.SetMatrix4("modelMatrix", instance.transform);
             node->SetMaterial(material);
 
@@ -358,11 +357,11 @@ int main(int argc, char* argv[]) {
     }
 
     if (model_nodes.empty()) {
-        SPDLOG_ERROR("No meshes created from glTF model");
+        LOG_ERROR("No meshes created from glTF model");
         return -1;
     }
 
-    SPDLOG_INFO("Created {} scene nodes from glTF model", model_nodes.size());
+    LOG_INFO("Created {} scene nodes from glTF model", model_nodes.size());
 
     // ========== Orbit camera & input state ==========
     OrbitCamera orbit_camera;
@@ -374,7 +373,7 @@ int main(int argc, char* argv[]) {
 
     // Mouse state tracking
     bool mouse_down = false;
-    glm::vec2 last_mouse_position(0.0f);
+    Vec2 last_mouse_position(0.0f);
 
     engine.SetRenderCallback([&](float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
@@ -382,14 +381,14 @@ int main(int argc, char* argv[]) {
         // Handle spacebar toggle
         if (keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
             auto_rotate = !auto_rotate;
-            SPDLOG_INFO("Auto-rotation: {}", auto_rotate ? "ON" : "OFF");
+            LOG_INFO("Auto-rotation: {}", auto_rotate ? "ON" : "OFF");
         }
 
         if (skybox_node) {
             if (keyboard->WasKeyPressedThisFrame(KeyCode::B)) {
                 render_skybox = !render_skybox;
                 skybox_node->SetVisible(render_skybox);
-                SPDLOG_INFO("Skybox: {}", render_skybox ? "ON" : "OFF");
+                LOG_INFO("Skybox: {}", render_skybox ? "ON" : "OFF");
             }
         }
 
@@ -401,13 +400,13 @@ int main(int argc, char* argv[]) {
 
         // Mouse orbit via engine input.
         bool left_pressed = mouse->IsButtonDown(MouseButton::Left);
-        const glm::vec2 mouse_position = mouse->GetPosition();
+        const Vec2 mouse_position = mouse->GetPosition();
 
         if (left_pressed && !mouse_down) {
             mouse_down = true;
             last_mouse_position = mouse_position;
         } else if (left_pressed && mouse_down) {
-            const glm::vec2 delta = mouse_position - last_mouse_position;
+            const Vec2 delta = mouse_position - last_mouse_position;
 
             orbit_camera.azimuth -= delta.x * 0.005f;
             orbit_camera.elevation += delta.y * 0.005f;
@@ -429,30 +428,30 @@ int main(int argc, char* argv[]) {
 
         // Auto-rotation
         if (auto_rotate) {
-            rotation_angle += glm::radians(30.0f) * delta_time;
+            rotation_angle += Radians(30.0f) * delta_time;
         }
 
-        const glm::mat4 animation_transform = glm::rotate(
-            glm::mat4(1.0f), rotation_angle, glm::vec3(0.0f, 1.0f, 0.0f));
+        const Mat4 animation_transform = Rotate(
+            Mat4(1.0f), rotation_angle, Vec3(0.0f, 1.0f, 0.0f));
 
         // Compute view-projection
         const int win_width = std::max(1, window->GetFramebufferWidth());
         const int win_height = std::max(1, window->GetFramebufferHeight());
         float aspect = static_cast<float>(win_width) / static_cast<float>(win_height);
 
-        glm::mat4 view = orbit_camera.GetViewMatrix();
-        glm::mat4 proj = orbit_camera.GetProjectionMatrix(aspect);
+        Mat4 view = orbit_camera.GetViewMatrix();
+        Mat4 proj = orbit_camera.GetProjectionMatrix(aspect);
 
         FrameParams frame;
         frame.view_proj = proj * view;
         frame.camera_pos = orbit_camera.GetPosition();
 
-        glm::vec3 cam_pos = orbit_camera.GetPosition();
+        Vec3 cam_pos = orbit_camera.GetPosition();
         scene->SetFrameParams(frame);
 
         if (skybox_node) {
             FrameParams skybox_frame = frame;
-            skybox_frame.view_proj = proj * glm::mat4(glm::mat3(view));
+            skybox_frame.view_proj = proj * Mat4(Mat3(view));
             skybox_node->SetFrameParams(skybox_frame);
         }
 
@@ -469,6 +468,6 @@ int main(int argc, char* argv[]) {
     // Run
     engine.Run();
 
-    SPDLOG_INFO("Application exited successfully");
+    LOG_INFO("Application exited successfully");
     return 0;
 }

@@ -182,12 +182,12 @@ namespace leisure {
                             uint32_t image_index,
                             TextureHandle color_target,
                             TextureHandle depth_target,
-                            const glm::vec4& clear_color,
+                            const Vec4& clear_color,
                             uint32_t* width, uint32_t* height);
         bool BeginColorPassMRT(IRHICommandBuffer* command_buffer,
                                const std::vector<TextureHandle>& color_targets,
                                TextureHandle depth_target,
-                               const glm::vec4& clear_color,
+                               const Vec4& clear_color,
                                uint32_t* width, uint32_t* height);
         bool EndColorPass(IRHICommandBuffer* command_buffer,
                           uint32_t image_index,
@@ -201,7 +201,7 @@ namespace leisure {
             const std::vector<TextureHandle>& color_targets,
             TextureHandle depth_target, LayerMask layer_mask,
             const FrameParams* frame_override,
-            const glm::vec4& clear_color, bool render_overlay,
+            const Vec4& clear_color, bool render_overlay,
             bool frustum_culling);
         bool IsDrawVisible(const DrawCall& draw,
                            const MeshResource& mesh,

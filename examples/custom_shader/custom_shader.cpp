@@ -7,17 +7,16 @@
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 #include <algorithm>
 #include <cmath>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
+#include <leisure/math/math.h>
 
 using namespace leisure;
 
 int main(int argc, char* argv[]) {
-    spdlog::set_level(spdlog::level::debug);
-    SPDLOG_INFO("=== Custom Shader Example ===");
+    SetLogLevel(LogLevel::Debug);
+    LOG_INFO("=== Custom Shader Example ===");
 
     EngineConfig config;
     config.window_title = "Leisure Engine - Custom Shader Material";
@@ -27,7 +26,7 @@ int main(int argc, char* argv[]) {
 
     Engine engine;
     if (!engine.Initialize(config)) {
-        SPDLOG_ERROR("Failed to initialize engine");
+        LOG_ERROR("Failed to initialize engine");
         return -1;
     }
 
@@ -41,13 +40,13 @@ int main(int argc, char* argv[]) {
 
     auto mesh = resource_mgr.CreateProceduralMesh("sphere");
     if (!mesh) {
-        SPDLOG_ERROR("Failed to create sphere mesh");
+        LOG_ERROR("Failed to create sphere mesh");
         return -1;
     }
 
     MeshHandle mesh_handle = renderer->CreateMesh(mesh->ToMeshData());
     if (mesh_handle == INVALID_MESH) {
-        SPDLOG_ERROR("Failed to create renderer mesh");
+        LOG_ERROR("Failed to create renderer mesh");
         return -1;
     }
 
@@ -56,23 +55,23 @@ int main(int argc, char* argv[]) {
     ShaderHandle frag = renderer->LoadShader(
         leisure::examples::ShaderPath(argv[0], "custom_wave.frag.slang"), "main");
     if (vert == INVALID_SHADER || frag == INVALID_SHADER) {
-        SPDLOG_ERROR("Failed to load custom shaders");
+        LOG_ERROR("Failed to load custom shaders");
         return -1;
     }
 
     PipelineHandle pipeline = renderer->CreateGraphicsPipeline(vert, frag);
     if (pipeline == INVALID_PIPELINE) {
-        SPDLOG_ERROR("Failed to create custom shader pipeline");
+        LOG_ERROR("Failed to create custom shader pipeline");
         return -1;
     }
 
     auto node = scene->CreateNode("custom_wave_sphere");
     node->SetMesh(mesh_handle);
     node->SetPipeline(pipeline);
-    node->GetTransform().SetScale(glm::vec3(1.1f));
+    node->GetTransform().SetScale(Vec3(1.1f));
 
     MaterialParameters material;
-    material.SetVector4("tint", glm::vec4(0.15f, 0.85f, 1.0f, 1.0f));
+    material.SetVector4("tint", Vec4(0.15f, 0.85f, 1.0f, 1.0f));
     material.SetFloat("time", 0.0f);
     material.SetFloat("waveStrength", 0.05f);
     node->SetMaterial(material);
@@ -86,18 +85,18 @@ int main(int argc, char* argv[]) {
             return;
         }
 
-        node->GetTransform().SetRotation(glm::vec3(0.0f, elapsed * 0.7f, 0.0f));
+        node->GetTransform().SetRotation(Vec3(0.0f, elapsed * 0.7f, 0.0f));
 
         const int win_width = std::max(1, window->GetFramebufferWidth());
         const int win_height = std::max(1, window->GetFramebufferHeight());
         float aspect =
             static_cast<float>(win_width) / static_cast<float>(win_height);
 
-        glm::mat4 view = glm::lookAt(
-            glm::vec3(0.0f, 0.25f, 3.0f),
-            glm::vec3(0.0f, 0.0f, 0.0f),
-            glm::vec3(0.0f, 1.0f, 0.0f));
-        glm::mat4 proj = glm::perspective(glm::radians(60.0f), aspect, 0.05f, 100.0f);
+        Mat4 view = LookAt(
+            Vec3(0.0f, 0.25f, 3.0f),
+            Vec3(0.0f, 0.0f, 0.0f),
+            Vec3(0.0f, 1.0f, 0.0f));
+        Mat4 proj = Perspective(Radians(60.0f), aspect, 0.05f, 100.0f);
 
         FrameParams frame;
         frame.view_proj = proj * view;
@@ -106,7 +105,7 @@ int main(int argc, char* argv[]) {
         auto current_material = node->GetMaterial();
         current_material.SetFloat("time", elapsed);
         current_material.SetFloat("waveStrength", 0.04f + 0.02f * (0.5f + 0.5f * std::sin(elapsed * 1.7f)));
-        current_material.SetVector4("tint", glm::vec4(
+        current_material.SetVector4("tint", Vec4(
             0.2f + 0.2f * std::sin(elapsed * 0.8f),
             0.75f,
             1.0f,
@@ -116,6 +115,6 @@ int main(int argc, char* argv[]) {
 
     engine.Run();
 
-    SPDLOG_INFO("Application exited successfully");
+    LOG_INFO("Application exited successfully");
     return 0;
 }

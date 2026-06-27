@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 
 #include "leisure/render/handles.h"
 
@@ -46,12 +46,12 @@ public:
                     uint32_t frames_in_flight = 3);
     void Cleanup();
 
-    void Update(const glm::mat4& view_matrix,
+    void Update(const Mat4& view_matrix,
                 float vertical_fov_radians,
                 float aspect_ratio,
                 float near_plane,
                 float far_plane,
-                const glm::vec3& light_direction,
+                const Vec3& light_direction,
                 uint32_t frame_index = 0);
     bool Render(IRHICommandBuffer* command_buffer,
                 const RenderFrameData& frame_data);
@@ -69,11 +69,11 @@ public:
 
 private:
     struct alignas(16) GPUData {
-        glm::mat4 light_view_proj[kMaxShadowCascades];
-        glm::mat4 view_matrix = glm::mat4(1.0f);
-        glm::vec4 cascade_splits = glm::vec4(0.0f);
-        glm::vec4 shadow_params = glm::vec4(0.0f);
-        glm::ivec4 shadow_options = glm::ivec4(0);
+        Mat4 light_view_proj[kMaxShadowCascades];
+        Mat4 view_matrix = Mat4(1.0f);
+        Vec4 cascade_splits = Vec4(0.0f);
+        Vec4 shadow_params = Vec4(0.0f);
+        IVec4 shadow_options = IVec4(0);
     };
 
     IRHIDevice* device_ = nullptr;
@@ -86,7 +86,7 @@ private:
     TextureHandle texture_handle_ = INVALID_TEXTURE;
     std::vector<BufferHandle> data_buffer_handles_;
     BufferHandle current_data_buffer_handle_ = INVALID_BUFFER;
-    std::array<glm::mat4, kMaxShadowCascades> light_view_proj_{};
+    std::array<Mat4, kMaxShadowCascades> light_view_proj_{};
     std::array<float, kMaxShadowCascades> cascade_splits_{};
     GPUData gpu_data_;
     bool depth_layers_initialized_ = false;

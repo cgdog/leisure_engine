@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 
 namespace leisure {
 
@@ -27,10 +27,10 @@ enum class InputActionPhase {
 };
 
 struct InputValue {
-    glm::vec2 value = glm::vec2(0.0f);
+    Vec2 value = Vec2(0.0f);
 
     float AsFloat() const { return value.x; }
-    const glm::vec2& AsVector2() const { return value; }
+    const Vec2& AsVector2() const { return value; }
     bool IsActuated(float threshold = 0.0001f) const;
 };
 

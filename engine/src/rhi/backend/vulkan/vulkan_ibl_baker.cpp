@@ -4,7 +4,7 @@
 #include "leisure/rhi/rhi_factory.h"
 #include "rhi/backend/vulkan/vulkan_rhi_texture.h"
 
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 #include <vulkan/vulkan.h>
 #include <vk_mem_alloc.h>
 
@@ -54,7 +54,7 @@ VkFormat ToVkFormat(RHITextureFormat format) {
 std::vector<char> ReadBinaryFile(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file.is_open()) {
-        SPDLOG_ERROR("Failed to open shader: {}", path.string());
+        LOG_ERROR("Failed to open shader: {}", path.string());
         return {};
     }
 
@@ -63,7 +63,7 @@ std::vector<char> ReadBinaryFile(const std::filesystem::path& path) {
 
     std::vector<char> data(static_cast<size_t>(size));
     if (!file.read(data.data(), size)) {
-        SPDLOG_ERROR("Failed to read shader: {}", path.string());
+        LOG_ERROR("Failed to read shader: {}", path.string());
         return {};
     }
     return data;
@@ -104,7 +104,7 @@ VkShaderModule CreateShaderModule(VkDevice device, const std::filesystem::path& 
 
     VkShaderModule module = VK_NULL_HANDLE;
     if (vkCreateShaderModule(device, &create_info, nullptr, &module) != VK_SUCCESS) {
-        SPDLOG_ERROR("Failed to create shader module: {}", path.string());
+        LOG_ERROR("Failed to create shader module: {}", path.string());
     }
     return module;
 }
@@ -221,7 +221,7 @@ VulkanPipelineResource CreateFullscreenPipeline(VkDevice device,
     }
 
     if (vkCreatePipelineLayout(device, &layout_info, nullptr, &resource.layout) != VK_SUCCESS) {
-        SPDLOG_ERROR("Failed to create IBL bake pipeline layout");
+        LOG_ERROR("Failed to create IBL bake pipeline layout");
         vkDestroyShaderModule(device, vertex_module, nullptr);
         vkDestroyShaderModule(device, fragment_module, nullptr);
         return resource;
@@ -250,7 +250,7 @@ VulkanPipelineResource CreateFullscreenPipeline(VkDevice device,
 
     if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipeline_info, nullptr,
                                   &resource.pipeline) != VK_SUCCESS) {
-        SPDLOG_ERROR("Failed to create IBL bake pipeline");
+        LOG_ERROR("Failed to create IBL bake pipeline");
         vkDestroyPipelineLayout(device, resource.layout, nullptr);
         resource.layout = VK_NULL_HANDLE;
     }
@@ -316,7 +316,7 @@ VkDescriptorSetLayout CreateSourceDescriptorSetLayout(VkDevice device) {
 
     VkDescriptorSetLayout layout = VK_NULL_HANDLE;
     if (vkCreateDescriptorSetLayout(device, &info, nullptr, &layout) != VK_SUCCESS) {
-        SPDLOG_ERROR("Failed to create IBL source descriptor set layout");
+        LOG_ERROR("Failed to create IBL source descriptor set layout");
     }
     return layout;
 }
@@ -334,7 +334,7 @@ VkDescriptorPool CreateDescriptorPool(VkDevice device, uint32_t max_sets) {
 
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (vkCreateDescriptorPool(device, &info, nullptr, &pool) != VK_SUCCESS) {
-        SPDLOG_ERROR("Failed to create IBL descriptor pool");
+        LOG_ERROR("Failed to create IBL descriptor pool");
     }
     return pool;
 }
@@ -352,7 +352,7 @@ VkDescriptorSet AllocateAndWriteSourceSet(VkDevice device,
 
     VkDescriptorSet set = VK_NULL_HANDLE;
     if (vkAllocateDescriptorSets(device, &alloc_info, &set) != VK_SUCCESS) {
-        SPDLOG_ERROR("Failed to allocate IBL descriptor set");
+        LOG_ERROR("Failed to allocate IBL descriptor set");
         return VK_NULL_HANDLE;
     }
 
@@ -394,13 +394,13 @@ bool CreateFullscreenVertexBuffer(VmaAllocator allocator,
 
     if (vmaCreateBuffer(allocator, &buffer_info, &alloc_info,
                         out_buffer, out_allocation, nullptr) != VK_SUCCESS) {
-        SPDLOG_ERROR("Failed to create IBL fullscreen vertex buffer");
+        LOG_ERROR("Failed to create IBL fullscreen vertex buffer");
         return false;
     }
 
     void* mapped = nullptr;
     if (vmaMapMemory(allocator, *out_allocation, &mapped) != VK_SUCCESS) {
-        SPDLOG_ERROR("Failed to map IBL fullscreen vertex buffer");
+        LOG_ERROR("Failed to map IBL fullscreen vertex buffer");
         vmaDestroyBuffer(allocator, *out_buffer, *out_allocation);
         *out_buffer = VK_NULL_HANDLE;
         *out_allocation = VK_NULL_HANDLE;
@@ -578,7 +578,7 @@ bool BakeEnvironmentIBLWithVulkan(IRHIDevice* device,
     VkCommandPool command_pool = static_cast<VkCommandPool>(device->GetNativeCommandPool());
     if (logical_device == VK_NULL_HANDLE || allocator == VK_NULL_HANDLE ||
         queue == VK_NULL_HANDLE || command_pool == VK_NULL_HANDLE) {
-        SPDLOG_ERROR("Invalid Vulkan device handles for IBL baking");
+        LOG_ERROR("Invalid Vulkan device handles for IBL baking");
         return false;
     }
 
@@ -589,7 +589,7 @@ bool BakeEnvironmentIBLWithVulkan(IRHIDevice* device,
     const uint32_t prefiltered_mip_levels = 5;
     const uint32_t brdf_lut_size = 256;
 
-    SPDLOG_INFO("Baking IBL textures on GPU: env={}x{}, irradiance={}x{}, prefilter={}x{} ({} mips), BRDF LUT={}x{}",
+    LOG_INFO("Baking IBL textures on GPU: env={}x{}, irradiance={}x{}, prefilter={}x{} ({} mips), BRDF LUT={}x{}",
                 env_cube_size, env_cube_size,
                 irradiance_size, irradiance_size,
                 prefiltered_size, prefiltered_size, prefiltered_mip_levels,
@@ -634,7 +634,7 @@ bool BakeEnvironmentIBLWithVulkan(IRHIDevice* device,
 
     if (!equirect_texture || !equirect_sampler || !env_cube || !env_sampler ||
         !irradiance_texture || !prefiltered_texture || !brdf_lut_texture) {
-        SPDLOG_ERROR("Failed to create IBL bake textures");
+        LOG_ERROR("Failed to create IBL bake textures");
         return false;
     }
 
@@ -714,7 +714,7 @@ bool BakeEnvironmentIBLWithVulkan(IRHIDevice* device,
 
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     if (vkAllocateCommandBuffers(logical_device, &alloc_info, &cmd) != VK_SUCCESS) {
-        SPDLOG_ERROR("Failed to allocate IBL bake command buffer");
+        LOG_ERROR("Failed to allocate IBL bake command buffer");
         vmaDestroyBuffer(allocator, fullscreen_vertex_buffer, fullscreen_vertex_allocation);
         DestroyPipelineResource(logical_device, &equirect_pipeline);
         DestroyPipelineResource(logical_device, &irradiance_pipeline);
@@ -762,7 +762,7 @@ bool BakeEnvironmentIBLWithVulkan(IRHIDevice* device,
     if (ok && vkQueueSubmit(queue, 1, &submit_info, VK_NULL_HANDLE) == VK_SUCCESS) {
         vkQueueWaitIdle(queue);
     } else {
-        SPDLOG_ERROR("Failed to submit IBL bake commands");
+        LOG_ERROR("Failed to submit IBL bake commands");
         ok = false;
     }
 
@@ -800,7 +800,7 @@ bool BakeEnvironmentIBLWithVulkan(IRHIDevice* device,
     out_result->brdf_lut_sampler = CreateRHISampler(device, clamp_sampler_desc);
     out_result->brdf_lut_size = brdf_lut_size;
 
-    SPDLOG_INFO("IBL textures baked successfully on GPU");
+    LOG_INFO("IBL textures baked successfully on GPU");
     return true;
 }
 

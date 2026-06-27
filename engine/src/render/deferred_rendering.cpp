@@ -9,7 +9,7 @@
 #include <filesystem>
 #include <utility>
 
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 
 namespace leisure {
 
@@ -203,11 +203,11 @@ bool DeferredRendering::AddRenderGraphPasses(
             parameters.SetTexture("gDepth", gbuffer_depth_);
             parameters.SetMatrix4(
                 "inverseViewProjMatrix",
-                glm::inverse(frame_data.frame.view_proj));
+                Inverse(frame_data.frame.view_proj));
             parameters.SetVector3("cameraPos", frame_data.frame.camera_pos);
             parameters.SetVector2(
                 "screenSize",
-                glm::vec2(static_cast<float>(width_),
+                Vec2(static_cast<float>(width_),
                           static_cast<float>(height_)));
 
             FullscreenPassDesc desc;

@@ -16,15 +16,14 @@
 #include <string>
 #include <vector>
 
-#include <glm/gtc/constants.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <spdlog/spdlog.h>
+#include <leisure/math/math.h>
+#include <leisure/core/logger.h>
 
 using namespace leisure;
 
 namespace {
 
-MaterialParameters MakeMaterial(const glm::vec4& color, float roughness,
+MaterialParameters MakeMaterial(const Vec4& color, float roughness,
                                 float metallic = 0.0f) {
     MaterialParameters material;
     material.SetVector4("baseColorFactor", color);
@@ -38,7 +37,7 @@ MaterialParameters MakeMaterial(const glm::vec4& color, float roughness,
 struct PointLightControls {
     bool enabled = true;
     bool casts_shadow = true;
-    glm::vec3 color = glm::vec3(1.0f, 0.52f, 0.28f);
+    Vec3 color = Vec3(1.0f, 0.52f, 0.28f);
     float intensity = 42.0f;
     float range = 10.0f;
 };
@@ -46,17 +45,17 @@ struct PointLightControls {
 struct SpotLightControls {
     bool enabled = true;
     bool casts_shadow = true;
-    glm::vec3 color = glm::vec3(0.36f, 0.55f, 1.0f);
+    Vec3 color = Vec3(0.36f, 0.55f, 1.0f);
     float intensity = 58.0f;
     float range = 16.0f;
-    float inner_angle = glm::radians(14.0f);
-    float outer_angle = glm::radians(27.0f);
+    float inner_angle = Radians(14.0f);
+    float outer_angle = Radians(27.0f);
 };
 
 struct AreaLightControls {
     bool enabled = true;
     bool casts_shadow = true;
-    glm::vec3 color = glm::vec3(0.95f, 0.82f, 0.5f);
+    Vec3 color = Vec3(0.95f, 0.82f, 0.5f);
     float intensity = 84.0f;
     float range = 13.0f;
 };
@@ -113,7 +112,7 @@ void DrawAreaLightUI(GameUI& ui, const char* label,
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    spdlog::set_level(spdlog::level::debug);
+    SetLogLevel(LogLevel::Debug);
 
     EngineConfig config;
     config.window_title = "Leisure Engine - Deferred Rendering";
@@ -180,8 +179,8 @@ int main(int argc, char* argv[]) {
 
     std::vector<std::shared_ptr<SceneNode>> nodes;
     auto add_node = [&](const std::string& name, MeshHandle mesh,
-                        const glm::vec3& position, const glm::vec3& scale,
-                        const glm::vec4& color, float roughness = 0.5f,
+                        const Vec3& position, const Vec3& scale,
+                        const Vec4& color, float roughness = 0.5f,
                         float metallic = 0.0f) {
         auto node = scene->CreateNode(name);
         node->SetMesh(mesh);
@@ -198,23 +197,23 @@ int main(int argc, char* argv[]) {
         "floor", quad, {0.0f, -0.6f, -3.5f}, {32.0f, 32.0f, 1.0f},
         {0.34f, 0.36f, 0.32f, 1.0f}, 0.8f);
     floor->GetTransform().SetRotation(
-        glm::vec3(-glm::half_pi<float>(), 0.0f, 0.0f));
+        Vec3(-HalfPi<float>(), 0.0f, 0.0f));
 
     for (int z = 0; z < 4; ++z) {
         for (int x = 0; x < 5; ++x) {
             const bool use_sphere = (x + z) % 2 == 0;
-            const glm::vec3 position(
+            const Vec3 position(
                 (static_cast<float>(x) - 2.0f) * 2.0f,
                 use_sphere ? 0.35f : 0.15f,
                 -1.5f - static_cast<float>(z) * 2.0f);
-            const glm::vec4 color(
+            const Vec4 color(
                 0.25f + 0.15f * x,
                 0.25f + 0.12f * z,
                 use_sphere ? 0.85f : 0.38f,
                 1.0f);
             add_node(
                 "deferred_object", use_sphere ? sphere : cube,
-                position, glm::vec3(use_sphere ? 0.85f : 1.0f),
+                position, Vec3(use_sphere ? 0.85f : 1.0f),
                 color, 0.35f + 0.08f * z, x == 4 ? 0.45f : 0.0f);
         }
     }
@@ -230,7 +229,7 @@ int main(int argc, char* argv[]) {
         {0.95f, 0.82f, 0.5f, 1.0f}, LayerBit(kGizmoLayer));
 
     AmbientLight ambient;
-    ambient.color = glm::vec3(0.08f, 0.09f, 0.11f);
+    ambient.color = Vec3(0.08f, 0.09f, 0.11f);
     ambient.intensity = 0.9f;
     scene->SetAmbientLight(ambient);
 
@@ -264,12 +263,12 @@ int main(int argc, char* argv[]) {
         const float aspect =
             static_cast<float>(std::max(1u, renderer->GetRenderWidth())) /
             static_cast<float>(std::max(1u, renderer->GetRenderHeight()));
-        const glm::vec3 camera_position(0.0f, 5.0f, 10.5f);
-        const glm::mat4 view = glm::lookAtRH(
-            camera_position, glm::vec3(0.0f, 0.2f, -5.2f),
-            glm::vec3(0.0f, 1.0f, 0.0f));
-        const glm::mat4 projection = glm::perspectiveRH_ZO(
-            glm::radians(50.0f), aspect, 0.1f, 100.0f);
+        const Vec3 camera_position(0.0f, 5.0f, 10.5f);
+        const Mat4 view = LookAtRH(
+            camera_position, Vec3(0.0f, 0.2f, -5.2f),
+            Vec3(0.0f, 1.0f, 0.0f));
+        const Mat4 projection = PerspectiveRH_ZO(
+            Radians(50.0f), aspect, 0.1f, 100.0f);
 
         FrameParams frame;
         frame.view = view;
@@ -291,7 +290,7 @@ int main(int argc, char* argv[]) {
             std::max(spot_controls.outer_angle, spot_controls.inner_angle);
 
         PointLight warm;
-        warm.position = glm::vec3(
+        warm.position = Vec3(
             std::sin(time * 0.9f) * 4.5f, 3.2f,
             -4.0f + std::cos(time * 0.7f) * 2.0f);
         warm.range = warm_controls.range;
@@ -305,8 +304,8 @@ int main(int argc, char* argv[]) {
         }
 
         SpotLight spot;
-        spot.position = glm::vec3(-5.0f, 6.0f, 2.0f);
-        spot.direction = glm::normalize(glm::vec3(0.7f, -1.0f, -0.8f));
+        spot.position = Vec3(-5.0f, 6.0f, 2.0f);
+        spot.direction = Normalize(Vec3(0.7f, -1.0f, -0.8f));
         spot.range = spot_controls.range;
         spot.color = spot_controls.color;
         spot.intensity = spot_controls.intensity;
@@ -321,9 +320,9 @@ int main(int argc, char* argv[]) {
 
         AreaLight panel;
         panel.shape = AreaLightShape::Rectangle;
-        panel.position = glm::vec3(1.0f, 5.0f, -7.5f);
-        panel.direction = glm::normalize(glm::vec3(0.0f, -1.0f, 0.2f));
-        panel.up = glm::vec3(0.0f, 0.0f, 1.0f);
+        panel.position = Vec3(1.0f, 5.0f, -7.5f);
+        panel.direction = Normalize(Vec3(0.0f, -1.0f, 0.2f));
+        panel.up = Vec3(0.0f, 0.0f, 1.0f);
         panel.width = 5.5f;
         panel.height = 1.6f;
         panel.range = panel_controls.range;
@@ -352,23 +351,23 @@ int main(int argc, char* argv[]) {
 
         auto update_gizmo =
             [](const std::shared_ptr<SceneNode>& node, bool visible,
-               const glm::vec3& position, const glm::quat& rotation,
-               const glm::vec3& scale, const glm::vec3& color) {
+               const Vec3& position, const Quat& rotation,
+               const Vec3& scale, const Vec3& color) {
                 node->SetVisible(visible);
                 node->GetTransform().SetPosition(position);
                 node->GetTransform().SetRotation(rotation);
                 node->GetTransform().SetScale(scale);
                 node->SetMaterial(
-                    example::MakeGizmoMaterial(glm::vec4(color, 1.0f)));
+                    example::MakeGizmoMaterial(Vec4(color, 1.0f)));
             };
         update_gizmo(
             warm_gizmo, show_light_gizmos && warm_controls.enabled,
-            warm.position, glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
-            glm::vec3(warm.range), warm.color);
+            warm.position, Quat(1.0f, 0.0f, 0.0f, 0.0f),
+            Vec3(warm.range), warm.color);
         update_gizmo(
             spot_gizmo, show_light_gizmos && spot_controls.enabled,
             spot.position, example::LookAtDirection(spot.direction),
-            glm::vec3(
+            Vec3(
                 std::tan(spot.outer_cone_angle) * spot.range,
                 std::tan(spot.outer_cone_angle) * spot.range,
                 spot.range),
@@ -376,8 +375,8 @@ int main(int argc, char* argv[]) {
         update_gizmo(
             panel_gizmo, show_light_gizmos && panel_controls.enabled,
             panel.position,
-            glm::quatLookAtRH(panel.direction, glm::normalize(panel.up)),
-            glm::vec3(1.0f),
+            QuatLookAtRH(panel.direction, Normalize(panel.up)),
+            Vec3(1.0f),
             panel.color);
 
         RenderFrameData shadow_frame;

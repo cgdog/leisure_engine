@@ -2,7 +2,7 @@
 #include "vulkan_rhi_texture.h"
 #include "leisure/rhi/rhi_buffer.h"
 #include "leisure/rhi/rhi_device.h"
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 
 namespace leisure {
 
@@ -43,7 +43,7 @@ namespace leisure {
         info.pBindings = vk_bindings.data();
 
         if (vkCreateDescriptorSetLayout(logical_device_, &info, nullptr, &layout_) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create descriptor set layout");
+            LOG_ERROR("Failed to create descriptor set layout");
             layout_ = VK_NULL_HANDLE;
         }
     }
@@ -81,7 +81,7 @@ namespace leisure {
         info.pPoolSizes = pool_sizes.data();
 
         if (vkCreateDescriptorPool(logical_device_, &info, nullptr, &pool_) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create descriptor pool");
+            LOG_ERROR("Failed to create descriptor pool");
             pool_ = VK_NULL_HANDLE;
         }
     }
@@ -111,7 +111,7 @@ namespace leisure {
 
         VkDescriptorSet descriptor_set;
         if (vkAllocateDescriptorSets(logical_device_, &alloc_info, &descriptor_set) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to allocate descriptor set");
+            LOG_ERROR("Failed to allocate descriptor set");
             return nullptr;
         }
         return descriptor_set;
@@ -146,7 +146,7 @@ namespace leisure {
                                               RHIDescriptorType descriptor_type) {
         if (!descriptor_set || !buffer) return;
         if (offset > buffer->GetSize()) {
-            SPDLOG_ERROR("Descriptor buffer offset out of range: offset={}, size={}", offset, buffer->GetSize());
+            LOG_ERROR("Descriptor buffer offset out of range: offset={}, size={}", offset, buffer->GetSize());
             return;
         }
 

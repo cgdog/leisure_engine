@@ -10,7 +10,7 @@
 #include <leisure/render/renderer.h>
 #include <leisure/scene/scene.h>
 
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 
 #include <algorithm>
 
@@ -26,9 +26,9 @@ struct RenderResources {
     std::shared_ptr<EnvironmentMap> environment_map;
     CascadedShadowMap shadows;
     std::vector<std::shared_ptr<SceneNode>> nodes;
-    glm::vec3 light_direction =
-        glm::normalize(glm::vec3(1.0f, 2.0f, 1.5f));
-    glm::vec3 light_color = glm::vec3(1.0f, 0.96f, 0.9f);
+    Vec3 light_direction =
+        Normalize(Vec3(1.0f, 2.0f, 1.5f));
+    Vec3 light_color = Vec3(1.0f, 0.96f, 0.9f);
     float light_intensity = 4.0f;
 
     void Cleanup() {
@@ -100,7 +100,7 @@ inline bool CreateRenderResources(
     scene->SetEnvironment(environment);
 
     AmbientLight ambient;
-    ambient.color = glm::vec3(0.06f, 0.07f, 0.09f);
+    ambient.color = Vec3(0.06f, 0.07f, 0.09f);
     ambient.intensity = 1.0f;
     scene->SetAmbientLight(ambient);
 
@@ -138,9 +138,9 @@ inline void UpdateRenderResources(
 inline std::shared_ptr<SceneNode> CreateVisualNode(
     Scene* scene, IRenderer* renderer, ResourceManager* resource_manager,
     RenderResources* resources, const char* name, const char* mesh_name,
-    const glm::vec3& position, const glm::vec3& scale,
-    const glm::vec4& color,
-    const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f)) {
+    const Vec3& position, const Vec3& scale,
+    const Vec4& color,
+    const Quat& rotation = Quat(1.0f, 0.0f, 0.0f, 0.0f)) {
     auto mesh = resource_manager->CreateProceduralMesh(mesh_name);
     if (!mesh) {
         return nullptr;
@@ -178,15 +178,15 @@ inline std::shared_ptr<SceneNode> CreateVisualNode(
 inline PhysicsBodyHandle CreateBox(
     PhysicsWorld* physics_world, Scene* scene, IRenderer* renderer,
     ResourceManager* resource_manager, RenderResources* resources,
-    const char* name, const glm::vec3& position, const glm::vec3& size,
-    const glm::vec4& color, PhysicsMotionType motion_type,
-    const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
+    const char* name, const Vec3& position, const Vec3& size,
+    const Vec4& color, PhysicsMotionType motion_type,
+    const Quat& rotation = Quat(1.0f, 0.0f, 0.0f, 0.0f),
     float restitution = 0.0f) {
     const float inset =
         motion_type == PhysicsMotionType::Dynamic ?
         kDynamicVisualInset : 0.0f;
-    const glm::vec3 visual_size =
-        glm::max(size - glm::vec3(2.0f * inset), glm::vec3(0.001f));
+    const Vec3 visual_size =
+        Max(size - Vec3(2.0f * inset), Vec3(0.001f));
     auto node = CreateVisualNode(
         scene, renderer, resource_manager, resources, name, "cube",
         position, visual_size, color, rotation);
@@ -207,8 +207,8 @@ inline PhysicsBodyHandle CreateBox(
 inline PhysicsBodyHandle CreateSphere(
     PhysicsWorld* physics_world, Scene* scene, IRenderer* renderer,
     ResourceManager* resource_manager, RenderResources* resources,
-    const char* name, const glm::vec3& position, float radius,
-    const glm::vec4& color, PhysicsMotionType motion_type,
+    const char* name, const Vec3& position, float radius,
+    const Vec4& color, PhysicsMotionType motion_type,
     float restitution = 0.35f) {
     const float inset =
         motion_type == PhysicsMotionType::Dynamic ?
@@ -216,7 +216,7 @@ inline PhysicsBodyHandle CreateSphere(
     const float visual_radius = std::max(radius - inset, 0.001f);
     auto node = CreateVisualNode(
         scene, renderer, resource_manager, resources, name, "sphere",
-        position, glm::vec3(visual_radius * 2.0f), color);
+        position, Vec3(visual_radius * 2.0f), color);
     if (!node) {
         return kInvalidPhysicsBody;
     }
@@ -234,8 +234,8 @@ inline PhysicsBodyHandle CreateSphere(
 inline PhysicsBodyHandle CreateCylinder(
     PhysicsWorld* physics_world, Scene* scene, IRenderer* renderer,
     ResourceManager* resource_manager, RenderResources* resources,
-    const char* name, const glm::vec3& position, float radius, float height,
-    const glm::vec4& color, PhysicsMotionType motion_type) {
+    const char* name, const Vec3& position, float radius, float height,
+    const Vec4& color, PhysicsMotionType motion_type) {
     const float inset =
         motion_type == PhysicsMotionType::Dynamic ?
         kDynamicVisualInset : 0.0f;
@@ -244,7 +244,7 @@ inline PhysicsBodyHandle CreateCylinder(
     auto node = CreateVisualNode(
         scene, renderer, resource_manager, resources, name, "cylinder",
         position,
-        glm::vec3(
+        Vec3(
             visual_radius * 2.0f, visual_height, visual_radius * 2.0f),
         color);
     if (!node) {
@@ -262,8 +262,8 @@ inline PhysicsBodyHandle CreateCylinder(
 inline PhysicsBodyHandle CreateCone(
     PhysicsWorld* physics_world, Scene* scene, IRenderer* renderer,
     ResourceManager* resource_manager, RenderResources* resources,
-    const char* name, const glm::vec3& position, float radius, float height,
-    const glm::vec4& color, PhysicsMotionType motion_type) {
+    const char* name, const Vec3& position, float radius, float height,
+    const Vec4& color, PhysicsMotionType motion_type) {
     const float inset =
         motion_type == PhysicsMotionType::Dynamic ?
         kDynamicVisualInset : 0.0f;
@@ -272,7 +272,7 @@ inline PhysicsBodyHandle CreateCone(
     auto node = CreateVisualNode(
         scene, renderer, resource_manager, resources, name, "cone",
         position,
-        glm::vec3(
+        Vec3(
             visual_radius * 2.0f, visual_height, visual_radius * 2.0f),
         color);
     if (!node) {

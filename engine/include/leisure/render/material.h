@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 
 #include "leisure/render/handles.h"
 #include "leisure/render/shader.h"
@@ -35,23 +35,23 @@ public:
         SetValue(name, ShaderPropertyType::Int, &value, sizeof(value));
     }
 
-    void SetVector2(const std::string& name, const glm::vec2& value) {
+    void SetVector2(const std::string& name, const Vec2& value) {
         SetValue(name, ShaderPropertyType::Vector2, &value, sizeof(value));
     }
 
-    void SetVector3(const std::string& name, const glm::vec3& value) {
+    void SetVector3(const std::string& name, const Vec3& value) {
         SetValue(name, ShaderPropertyType::Vector3, &value, sizeof(value));
     }
 
-    void SetVector4(const std::string& name, const glm::vec4& value) {
+    void SetVector4(const std::string& name, const Vec4& value) {
         SetValue(name, ShaderPropertyType::Vector4, &value, sizeof(value));
     }
 
-    void SetVector(const std::string& name, const glm::vec4& value) {
+    void SetVector(const std::string& name, const Vec4& value) {
         SetVector4(name, value);
     }
 
-    void SetMatrix4(const std::string& name, const glm::mat4& value) {
+    void SetMatrix4(const std::string& name, const Mat4& value) {
         SetValue(name, ShaderPropertyType::Matrix4, &value, sizeof(value));
     }
 

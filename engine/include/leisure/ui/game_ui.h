@@ -3,7 +3,7 @@
 #include <span>
 #include <string_view>
 
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 
 namespace leisure {
 
@@ -46,8 +46,8 @@ public:
     virtual bool SliderAngle(std::string_view label, float* radians,
                              float minimum_degrees = -360.0f,
                              float maximum_degrees = 360.0f) = 0;
-    virtual bool ColorEdit3(std::string_view label, glm::vec3* color) = 0;
-    virtual bool ColorEdit4(std::string_view label, glm::vec4* color) = 0;
+    virtual bool ColorEdit3(std::string_view label, Vec3* color) = 0;
+    virtual bool ColorEdit4(std::string_view label, Vec4* color) = 0;
     virtual bool Combo(std::string_view label, int* selected_index,
                        std::span<const std::string_view> items) = 0;
     virtual bool Button(std::string_view label) = 0;

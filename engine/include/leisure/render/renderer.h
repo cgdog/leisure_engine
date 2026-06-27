@@ -6,7 +6,7 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 #include "leisure/render/frame_data.h"
 #include "leisure/render/handles.h"
 #include "leisure/render/material.h"
@@ -29,13 +29,13 @@ namespace leisure {
      * @brief Vertex structure for mesh data.
      */
     struct Vertex {
-        glm::vec3 position;
-        glm::vec3 color;
-        glm::vec2 texcoord;
-        glm::vec3 normal;
-        glm::vec4 tangent;
-        glm::uvec4 joints = glm::uvec4(0);
-        glm::vec4 weights = glm::vec4(0.0f);
+        Vec3 position;
+        Vec3 color;
+        Vec2 texcoord;
+        Vec3 normal;
+        Vec4 tangent;
+        UVec4 joints = UVec4(0);
+        Vec4 weights = Vec4(0.0f);
     };
 
     /**
@@ -112,7 +112,7 @@ namespace leisure {
         TextureHandle depth_target = BACKBUFFER_TEXTURE;
         LayerMask layer_mask = kAllLayers;
         const FrameParams* frame_override = nullptr;
-        glm::vec4 clear_color = glm::vec4(0.1f, 0.1f, 0.2f, 1.0f);
+        Vec4 clear_color = Vec4(0.1f, 0.1f, 0.2f, 1.0f);
         bool render_overlay = false;
         bool frustum_culling = true;
     };
@@ -122,7 +122,7 @@ namespace leisure {
         TextureHandle depth_target = INVALID_TEXTURE;
         LayerMask layer_mask = kAllLayers;
         const FrameParams* frame_override = nullptr;
-        glm::vec4 clear_color = glm::vec4(0.0f);
+        Vec4 clear_color = Vec4(0.0f);
         bool frustum_culling = true;
     };
 
@@ -130,7 +130,7 @@ namespace leisure {
         PipelineHandle pipeline = INVALID_PIPELINE;
         TextureHandle color_target = BACKBUFFER_TEXTURE;
         MaterialParameters material;
-        glm::vec4 clear_color = glm::vec4(0.0f);
+        Vec4 clear_color = Vec4(0.0f);
         bool render_overlay = false;
     };
 

@@ -2,7 +2,7 @@
 
 #include "shader_compiler_config.h"
 
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 
 #include <chrono>
 #include <cerrno>
@@ -106,7 +106,7 @@ std::filesystem::path ShaderCompiler::GetSlangcPath() {
         const auto bundled_slangc =
             executable_directory / LEISURE_SLANGC_FILENAME;
         if (IsExecutableFile(bundled_slangc)) {
-            SPDLOG_DEBUG("Using bundled slangc: {}", bundled_slangc.string());
+            LOG_DEBUG("Using bundled slangc: {}", bundled_slangc.string());
             return bundled_slangc;
         }
     }
@@ -114,7 +114,7 @@ std::filesystem::path ShaderCompiler::GetSlangcPath() {
     const std::filesystem::path configured_slangc =
         LEISURE_BUILD_SLANGC_PATH;
     if (IsExecutableFile(configured_slangc)) {
-        SPDLOG_DEBUG(
+        LOG_DEBUG(
             "Using CMake-configured slangc: {}",
             configured_slangc.string());
         return configured_slangc;
@@ -129,7 +129,7 @@ std::filesystem::path ShaderCompiler::GetSlangcPath() {
 int ShaderCompiler::ExecuteCompiler(
     const std::filesystem::path& executable,
     const std::vector<std::string>& arguments) {
-    SPDLOG_DEBUG("Executing compiler: {}", executable.string());
+    LOG_DEBUG("Executing compiler: {}", executable.string());
 
 #ifdef _WIN32
     std::vector<std::wstring> wide_arguments;
@@ -248,7 +248,7 @@ std::vector<uint32_t> ShaderCompiler::CompileSlangToSPIRV(
         spv_output.string(),
     };
 
-    SPDLOG_INFO(
+    LOG_INFO(
         "Compiling shader: {} -> {}", input_path, spv_output.string());
 
     try {
@@ -261,7 +261,7 @@ std::vector<uint32_t> ShaderCompiler::CompileSlangToSPIRV(
 
         std::vector<uint32_t> bytecode =
             ReadSPIRVFile(spv_output.string());
-        SPDLOG_INFO(
+        LOG_INFO(
             "Shader compiled successfully: {} bytes",
             bytecode.size() * sizeof(uint32_t));
 
@@ -283,7 +283,7 @@ std::vector<uint32_t> ShaderCompiler::ReadSPIRVFile(
     const std::string& filepath) {
     std::ifstream file(filepath, std::ios::binary | std::ios::ate);
     if (!file.is_open()) {
-        SPDLOG_ERROR("Failed to open SPIR-V file: {}", filepath);
+        LOG_ERROR("Failed to open SPIR-V file: {}", filepath);
         throw std::runtime_error("Cannot open SPIR-V file: " + filepath);
     }
 
@@ -291,14 +291,14 @@ std::vector<uint32_t> ShaderCompiler::ReadSPIRVFile(
     file.seekg(0, std::ios::beg);
 
     if (size < 0 || size % sizeof(uint32_t) != 0) {
-        SPDLOG_ERROR("Invalid SPIR-V file size: {} bytes", size);
+        LOG_ERROR("Invalid SPIR-V file size: {} bytes", size);
         throw std::runtime_error("Invalid SPIR-V file size");
     }
 
     std::vector<uint32_t> bytecode(
         static_cast<size_t>(size) / sizeof(uint32_t));
     if (!file.read(reinterpret_cast<char*>(bytecode.data()), size)) {
-        SPDLOG_ERROR("Failed to read SPIR-V file: {}", filepath);
+        LOG_ERROR("Failed to read SPIR-V file: {}", filepath);
         throw std::runtime_error("Failed to read SPIR-V file");
     }
 

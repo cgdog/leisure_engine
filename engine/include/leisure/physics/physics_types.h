@@ -2,8 +2,7 @@
 
 #include <cstdint>
 
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
+#include <leisure/math/math.h>
 
 namespace leisure {
 
@@ -26,11 +25,11 @@ enum class PhysicsShapeType {
 
 struct PhysicsShape {
     PhysicsShapeType type = PhysicsShapeType::Box;
-    glm::vec3 half_extents = glm::vec3(0.5f);
+    Vec3 half_extents = Vec3(0.5f);
     float radius = 0.5f;
     float half_height = 0.5f;
 
-    static PhysicsShape Box(const glm::vec3& half_extents);
+    static PhysicsShape Box(const Vec3& half_extents);
     static PhysicsShape Sphere(float radius);
     static PhysicsShape Capsule(float half_height, float radius);
     static PhysicsShape Cylinder(float half_height, float radius);
@@ -38,16 +37,16 @@ struct PhysicsShape {
 };
 
 struct PhysicsTransform {
-    glm::vec3 position = glm::vec3(0.0f);
-    glm::quat rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    Vec3 position = Vec3(0.0f);
+    Quat rotation = Quat(1.0f, 0.0f, 0.0f, 0.0f);
 };
 
 struct PhysicsBodyDesc {
     PhysicsShape shape;
     PhysicsMotionType motion_type = PhysicsMotionType::Dynamic;
     PhysicsTransform transform;
-    glm::vec3 linear_velocity = glm::vec3(0.0f);
-    glm::vec3 angular_velocity = glm::vec3(0.0f);
+    Vec3 linear_velocity = Vec3(0.0f);
+    Vec3 angular_velocity = Vec3(0.0f);
     float mass = 0.0f;
     float friction = 0.5f;
     float restitution = 0.0f;
@@ -59,7 +58,7 @@ struct PhysicsBodyDesc {
 };
 
 struct PhysicsWorldConfig {
-    glm::vec3 gravity = glm::vec3(0.0f, -9.81f, 0.0f);
+    Vec3 gravity = Vec3(0.0f, -9.81f, 0.0f);
     float fixed_time_step = 1.0f / 60.0f;
     uint32_t max_sub_steps = 4;
     uint32_t max_bodies = 65536;
@@ -70,12 +69,12 @@ struct PhysicsWorldConfig {
 };
 
 struct CharacterControllerDesc {
-    glm::vec3 position = glm::vec3(0.0f);
+    Vec3 position = Vec3(0.0f);
     float height = 1.2f;
     float radius = 0.35f;
     float mass = 70.0f;
     float max_strength = 100.0f;
-    float max_slope_angle = glm::radians(50.0f);
+    float max_slope_angle = Radians(50.0f);
     float step_height = 0.4f;
     float stick_to_floor_distance = 0.5f;
     float move_speed = 5.0f;

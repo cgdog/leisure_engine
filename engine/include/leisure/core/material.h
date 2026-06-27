@@ -3,7 +3,7 @@
 #include <string>
 #include <unordered_map>
 
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 
 #include "leisure/core/resource.h"
 #include "leisure/render/material.h"
@@ -27,11 +27,11 @@ public:
 
     void SetFloat(const std::string& name, float value) { parameters_.SetFloat(name, value); }
     void SetInt(const std::string& name, int32_t value) { parameters_.SetInt(name, value); }
-    void SetVector2(const std::string& name, const glm::vec2& value) { parameters_.SetVector2(name, value); }
-    void SetVector3(const std::string& name, const glm::vec3& value) { parameters_.SetVector3(name, value); }
-    void SetVector4(const std::string& name, const glm::vec4& value) { parameters_.SetVector4(name, value); }
-    void SetVector(const std::string& name, const glm::vec4& value) { parameters_.SetVector(name, value); }
-    void SetMatrix4(const std::string& name, const glm::mat4& value) { parameters_.SetMatrix4(name, value); }
+    void SetVector2(const std::string& name, const Vec2& value) { parameters_.SetVector2(name, value); }
+    void SetVector3(const std::string& name, const Vec3& value) { parameters_.SetVector3(name, value); }
+    void SetVector4(const std::string& name, const Vec4& value) { parameters_.SetVector4(name, value); }
+    void SetVector(const std::string& name, const Vec4& value) { parameters_.SetVector(name, value); }
+    void SetMatrix4(const std::string& name, const Mat4& value) { parameters_.SetMatrix4(name, value); }
     void SetTexture(const std::string& name, TextureHandle texture) { parameters_.SetTexture(name, texture); }
     void SetTexturePath(const std::string& name, const std::string& path) { texture_paths_[name] = path; }
 

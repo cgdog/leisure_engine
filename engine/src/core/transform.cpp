@@ -1,5 +1,5 @@
 #include "leisure/core/transform.h"
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 
 namespace leisure {
 
@@ -15,30 +15,30 @@ Transform::~Transform() {
     }
 }
 
-void Transform::SetPosition(const glm::vec3& position) {
+void Transform::SetPosition(const Vec3& position) {
     local_position_ = position;
     MarkDirty();
 }
 
-void Transform::SetRotation(const glm::vec3& rotation) {
+void Transform::SetRotation(const Vec3& rotation) {
     local_rotation_ = rotation;
-    const glm::quat rot_x =
-        glm::angleAxis(rotation.x, glm::vec3(1.0f, 0.0f, 0.0f));
-    const glm::quat rot_y =
-        glm::angleAxis(rotation.y, glm::vec3(0.0f, 1.0f, 0.0f));
-    const glm::quat rot_z =
-        glm::angleAxis(rotation.z, glm::vec3(0.0f, 0.0f, 1.0f));
-    local_rotation_quat_ = glm::normalize(rot_z * rot_y * rot_x);
+    const Quat rot_x =
+        AngleAxis(rotation.x, Vec3(1.0f, 0.0f, 0.0f));
+    const Quat rot_y =
+        AngleAxis(rotation.y, Vec3(0.0f, 1.0f, 0.0f));
+    const Quat rot_z =
+        AngleAxis(rotation.z, Vec3(0.0f, 0.0f, 1.0f));
+    local_rotation_quat_ = Normalize(rot_z * rot_y * rot_x);
     MarkDirty();
 }
 
-void Transform::SetRotation(const glm::quat& rotation) {
-    local_rotation_quat_ = glm::normalize(rotation);
-    local_rotation_ = glm::eulerAngles(local_rotation_quat_);
+void Transform::SetRotation(const Quat& rotation) {
+    local_rotation_quat_ = Normalize(rotation);
+    local_rotation_ = EulerAngles(local_rotation_quat_);
     MarkDirty();
 }
 
-void Transform::SetScale(const glm::vec3& scale) {
+void Transform::SetScale(const Vec3& scale) {
     local_scale_ = scale;
     MarkDirty();
 }
@@ -72,22 +72,22 @@ void Transform::RemoveChild(Transform* child) {
     children_.erase(it, children_.end());
 }
 
-glm::vec3 Transform::GetWorldPosition() const {
-    return glm::vec3(world_matrix_[3]);
+Vec3 Transform::GetWorldPosition() const {
+    return Vec3(world_matrix_[3]);
 }
 
-glm::quat Transform::GetWorldRotation() const {
+Quat Transform::GetWorldRotation() const {
     // Extract rotation from world matrix
-    glm::mat3 rotation_matrix(world_matrix_);
-    return glm::quat_cast(rotation_matrix);
+    Mat3 rotation_matrix(world_matrix_);
+    return QuatCast(rotation_matrix);
 }
 
-glm::vec3 Transform::GetWorldScale() const {
+Vec3 Transform::GetWorldScale() const {
     // Extract scale from world matrix
-    glm::vec3 scale(
-        glm::length(glm::vec3(world_matrix_[0])),
-        glm::length(glm::vec3(world_matrix_[1])),
-        glm::length(glm::vec3(world_matrix_[2]))
+    Vec3 scale(
+        Length(Vec3(world_matrix_[0])),
+        Length(Vec3(world_matrix_[1])),
+        Length(Vec3(world_matrix_[2]))
     );
     return scale;
 }
@@ -108,12 +108,12 @@ void Transform::Update() {
 
 void Transform::UpdateLocalMatrix() {
     // Create translation matrix
-    glm::mat4 translation = glm::translate(glm::mat4(1.0f), local_position_);
+    Mat4 translation = Translate(Mat4(1.0f), local_position_);
     
-    glm::mat4 rotation_matrix = glm::mat4_cast(local_rotation_quat_);
+    Mat4 rotation_matrix = Mat4Cast(local_rotation_quat_);
     
     // Create scale matrix
-    glm::mat4 scale = glm::scale(glm::mat4(1.0f), local_scale_);
+    Mat4 scale = Scale(Mat4(1.0f), local_scale_);
     
     // Combine: T * R * S
     local_matrix_ = translation * rotation_matrix * scale;

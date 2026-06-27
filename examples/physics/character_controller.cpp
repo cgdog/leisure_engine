@@ -4,7 +4,7 @@
 #include <leisure/core/engine.h>
 #include <leisure/input/input_system.h>
 
-#include <glm/gtc/quaternion.hpp>
+#include <leisure/math/math.h>
 
 #include <cmath>
 
@@ -39,11 +39,11 @@ int main(int argc, char* argv[]) {
     using examples::physics::CreateBox;
     using examples::physics::CreateVisualNode;
 
-    const glm::vec4 ground_color(0.34f, 0.42f, 0.3f, 1.0f);
+    const Vec4 ground_color(0.34f, 0.42f, 0.3f, 1.0f);
     CreateBox(
         physics_world, scene, renderer, &resource_manager,
         &render_resources, "StartGround",
-        glm::vec3(0.0f, -0.5f, 2.0f), glm::vec3(10.0f, 1.0f, 12.0f),
+        Vec3(0.0f, -0.5f, 2.0f), Vec3(10.0f, 1.0f, 12.0f),
         ground_color, PhysicsMotionType::Static);
 
     for (int i = 0; i < 5; ++i) {
@@ -51,25 +51,25 @@ int main(int argc, char* argv[]) {
         CreateBox(
             physics_world, scene, renderer, &resource_manager,
             &render_resources, "UnevenStep",
-            glm::vec3(-3.0f + i * 1.4f, height * 0.5f, -5.0f),
-            glm::vec3(1.4f, height, 3.0f),
-            glm::vec4(0.45f, 0.5f, 0.38f, 1.0f),
+            Vec3(-3.0f + i * 1.4f, height * 0.5f, -5.0f),
+            Vec3(1.4f, height, 3.0f),
+            Vec4(0.45f, 0.5f, 0.38f, 1.0f),
             PhysicsMotionType::Static);
     }
 
-    const glm::quat ramp_rotation =
-        glm::angleAxis(glm::radians(-13.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+    const Quat ramp_rotation =
+        AngleAxis(Radians(-13.0f), Vec3(1.0f, 0.0f, 0.0f));
     CreateBox(
         physics_world, scene, renderer, &resource_manager,
-        &render_resources, "Ramp", glm::vec3(4.0f, 0.65f, -4.5f),
-        glm::vec3(3.0f, 0.35f, 5.5f),
-        glm::vec4(0.52f, 0.43f, 0.28f, 1.0f),
+        &render_resources, "Ramp", Vec3(4.0f, 0.65f, -4.5f),
+        Vec3(3.0f, 0.35f, 5.5f),
+        Vec4(0.52f, 0.43f, 0.28f, 1.0f),
         PhysicsMotionType::Static, ramp_rotation);
 
     CreateBox(
         physics_world, scene, renderer, &resource_manager,
         &render_resources, "FarGround",
-        glm::vec3(0.0f, -0.1f, -14.0f), glm::vec3(10.0f, 0.8f, 8.0f),
+        Vec3(0.0f, -0.1f, -14.0f), Vec3(10.0f, 0.8f, 8.0f),
         ground_color, PhysicsMotionType::Static);
 
     for (int i = 0; i < 9; ++i) {
@@ -77,26 +77,26 @@ int main(int argc, char* argv[]) {
         CreateBox(
             physics_world, scene, renderer, &resource_manager,
             &render_resources, "BridgePlank",
-            glm::vec3(x, 0.3f + 0.08f * std::cos(i * 0.8f), -9.2f),
-            glm::vec3(1.05f, 0.28f, 3.0f),
-            glm::vec4(0.48f, 0.28f, 0.13f, 1.0f),
+            Vec3(x, 0.3f + 0.08f * std::cos(i * 0.8f), -9.2f),
+            Vec3(1.05f, 0.28f, 3.0f),
+            Vec4(0.48f, 0.28f, 0.13f, 1.0f),
             PhysicsMotionType::Static);
     }
 
     CreateBox(
         physics_world, scene, renderer, &resource_manager,
-        &render_resources, "ObstacleA", glm::vec3(-2.2f, 0.75f, 0.0f),
-        glm::vec3(1.5f), glm::vec4(0.85f, 0.25f, 0.18f, 1.0f),
+        &render_resources, "ObstacleA", Vec3(-2.2f, 0.75f, 0.0f),
+        Vec3(1.5f), Vec4(0.85f, 0.25f, 0.18f, 1.0f),
         PhysicsMotionType::Static);
     CreateBox(
         physics_world, scene, renderer, &resource_manager,
-        &render_resources, "ObstacleB", glm::vec3(2.1f, 1.0f, -1.4f),
-        glm::vec3(1.2f, 2.0f, 1.2f),
-        glm::vec4(0.2f, 0.5f, 0.95f, 1.0f),
+        &render_resources, "ObstacleB", Vec3(2.1f, 1.0f, -1.4f),
+        Vec3(1.2f, 2.0f, 1.2f),
+        Vec4(0.2f, 0.5f, 0.95f, 1.0f),
         PhysicsMotionType::Static);
 
     CharacterControllerDesc character_desc;
-    character_desc.position = glm::vec3(0.0f, 0.0f, 4.0f);
+    character_desc.position = Vec3(0.0f, 0.0f, 4.0f);
     character_desc.height = 0.7f;
     character_desc.radius = 0.35f;
     character_desc.step_height = 0.45f;
@@ -109,11 +109,11 @@ int main(int argc, char* argv[]) {
         scene, renderer, &resource_manager, &render_resources,
         "Character", "capsule",
         character_desc.position +
-            glm::vec3(0.0f,
+            Vec3(0.0f,
                       0.5f * character_desc.height + character_desc.radius,
                       0.0f),
-        glm::vec3(character_visual_scale),
-        glm::vec4(0.95f, 0.75f, 0.12f, 1.0f));
+        Vec3(character_visual_scale),
+        Vec4(0.95f, 0.75f, 0.12f, 1.0f));
     auto character = physics_world->CreateCharacterController(
         character_desc, character_node);
     if (!character) {
@@ -122,7 +122,7 @@ int main(int argc, char* argv[]) {
     physics_world->OptimizeBroadPhase();
 
     Camera::Config camera_config;
-    camera_config.position = glm::vec3(0.0f, 4.0f, 12.0f);
+    camera_config.position = Vec3(0.0f, 4.0f, 12.0f);
     camera_config.near_plane = 0.05f;
     camera_config.far_plane = 150.0f;
     Camera camera(camera_config);
@@ -132,7 +132,7 @@ int main(int argc, char* argv[]) {
     camera_controller_config.mode = CameraControlMode::ThirdPerson;
     camera_controller_config.zoom_sensitivity = 0.8f;
     camera_controller_config.third_person_target_offset =
-        glm::vec3(0.0f, 0.8f, 0.0f);
+        Vec3(0.0f, 0.8f, 0.0f);
     CameraController camera_controller(&camera, camera_controller_config);
     camera_controller.SetTarget(character_desc.position);
     camera_controller.SetDistance(9.0f);
@@ -141,18 +141,18 @@ int main(int argc, char* argv[]) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
 
-        glm::vec3 forward = camera.GetForward();
+        Vec3 forward = camera.GetForward();
         forward.y = 0.0f;
-        if (glm::dot(forward, forward) > 0.0f) {
-            forward = glm::normalize(forward);
+        if (Dot(forward, forward) > 0.0f) {
+            forward = Normalize(forward);
         }
-        glm::vec3 right = camera.GetRight();
+        Vec3 right = camera.GetRight();
         right.y = 0.0f;
-        if (glm::dot(right, right) > 0.0f) {
-            right = glm::normalize(right);
+        if (Dot(right, right) > 0.0f) {
+            right = Normalize(right);
         }
 
-        glm::vec3 move(0.0f);
+        Vec3 move(0.0f);
         if (keyboard->IsKeyDown(KeyCode::W)) move += forward;
         if (keyboard->IsKeyDown(KeyCode::S)) move -= forward;
         if (keyboard->IsKeyDown(KeyCode::D)) move += right;
@@ -166,7 +166,7 @@ int main(int argc, char* argv[]) {
         }
 
         if (mouse->IsButtonDown(MouseButton::Right)) {
-            const glm::vec2 mouse_delta = mouse->GetDelta();
+            const Vec2 mouse_delta = mouse->GetDelta();
             camera_controller.ProcessMouseMovement(
                 mouse_delta.x, -mouse_delta.y);
         }

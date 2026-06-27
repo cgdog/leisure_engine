@@ -3,7 +3,7 @@
 #include "leisure/rhi/rhi_command_buffer.h"
 #include "leisure/ui/performance_stats_ui.h"
 #include "ui/game_ui_backend.h"
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 #include <algorithm>
 #include <chrono>
 
@@ -14,11 +14,11 @@ namespace leisure {
     Engine::~Engine() {
         Shutdown();
         
-        SPDLOG_INFO("Engine destroyed");
+        LOG_INFO("Engine destroyed");
     }
 
     bool Engine::Initialize(const EngineConfig& config) {
-        SPDLOG_INFO("Engine Initialize()");
+        LOG_INFO("Engine Initialize()");
 
         config_ = config;
         event_bus_ = std::make_unique<EventBus>();
@@ -26,7 +26,7 @@ namespace leisure {
         if (config.enable_audio) {
             audio_system_ = std::make_unique<AudioSystem>();
             if (!audio_system_->Initialize(config.audio)) {
-                SPDLOG_ERROR("Failed to initialize audio system");
+                LOG_ERROR("Failed to initialize audio system");
                 audio_system_.reset();
                 return false;
             }
@@ -38,7 +38,7 @@ namespace leisure {
         if (config.enable_physics) {
             physics_world_ = std::make_unique<PhysicsWorld>();
             if (!physics_world_->Initialize(config.physics)) {
-                SPDLOG_ERROR("Failed to initialize physics world");
+                LOG_ERROR("Failed to initialize physics world");
                 physics_world_.reset();
                 return false;
             }
@@ -54,7 +54,7 @@ namespace leisure {
         window_ = CreateWindow(window_config);
         
         if (!window_->Initialize()) {
-            SPDLOG_ERROR("Failed to initialize window");
+            LOG_ERROR("Failed to initialize window");
             return false;
         }
 
@@ -65,25 +65,25 @@ namespace leisure {
                     .height = height,
                 });
             }
-            SPDLOG_INFO("Window resized: {}x{}", width, height);
+            LOG_INFO("Window resized: {}x{}", width, height);
             if (width > 0 && height > 0 && swapchain_) {
                 // Wait for GPU before recreating swapchain
                 renderer_->WaitIdle();
                 
                 // Recreate swapchain with new dimensions
                 if (swapchain_->Recreate(static_cast<uint32_t>(width), static_cast<uint32_t>(height))) {
-                    SPDLOG_INFO("Swapchain recreated: {}x{}", width, height);
+                    LOG_INFO("Swapchain recreated: {}x{}", width, height);
                     
                     // Recreate sync objects to match new image count
                     CleanupSyncObjects();
                     if (!CreateSyncObjects()) {
-                        SPDLOG_ERROR("Failed to recreate sync objects after resize");
+                        LOG_ERROR("Failed to recreate sync objects after resize");
                     }
                     if (game_ui_backend_) {
                         game_ui_backend_->OnSwapchainRecreated(swapchain_.get());
                     }
                 } else {
-                    SPDLOG_ERROR("Failed to recreate swapchain on resize");
+                    LOG_ERROR("Failed to recreate swapchain on resize");
                 }
             }
         });
@@ -92,7 +92,7 @@ namespace leisure {
             if (event_bus_) {
                 event_bus_->Publish(WindowCloseEvent{});
             }
-            SPDLOG_INFO("Window close requested");
+            LOG_INFO("Window close requested");
         });
         window_->SetKeyCallback([this](const KeyEvent& event) {
             if (input_system_) input_system_->ProcessEvent(event);
@@ -121,11 +121,11 @@ namespace leisure {
         rhi_device_ = CreateRHIDevice(rhi_config);
         
         if (!rhi_device_->Initialize()) {
-            SPDLOG_ERROR("Failed to initialize RHI device");
+            LOG_ERROR("Failed to initialize RHI device");
             return false;
         }
 
-        SPDLOG_INFO("RHI device: {}", rhi_device_->GetDeviceName());
+        LOG_INFO("RHI device: {}", rhi_device_->GetDeviceName());
 
         // Initialize swapchain
         SwapchainConfig swapchain_config;
@@ -139,25 +139,25 @@ namespace leisure {
         swapchain_ = CreateRHISwapchain();
         
         if (!swapchain_->Initialize(rhi_device_.get(), window_.get(), swapchain_config)) {
-            SPDLOG_ERROR("Failed to initialize swapchain");
+            LOG_ERROR("Failed to initialize swapchain");
             return false;
         }
 
         // Initialize renderer
         renderer_ = rhi_device_->CreateRenderer();
         if (!renderer_->Initialize(rhi_device_.get(), swapchain_.get())) {
-            SPDLOG_ERROR("Failed to initialize renderer");
+            LOG_ERROR("Failed to initialize renderer");
             return false;
         }
         renderer_->SetPerformanceStats(performance_stats_.get());
         
-        SPDLOG_INFO("Renderer initialized successfully");
+        LOG_INFO("Renderer initialized successfully");
 
         if (config_.enable_game_ui || config_.enable_performance_stats) {
             game_ui_backend_ = CreateGameUIBackend();
             if (!game_ui_backend_ || !game_ui_backend_->Initialize(
                     window_.get(), rhi_device_.get(), swapchain_.get())) {
-                SPDLOG_ERROR("Failed to initialize the GameUI backend");
+                LOG_ERROR("Failed to initialize the GameUI backend");
                 return false;
             }
             renderer_->SetOverlayCallback([this](IRHICommandBuffer* command_buffer) {
@@ -167,11 +167,11 @@ namespace leisure {
         
         // Initialize scene manager
         scene_ = std::make_unique<Scene>();
-        SPDLOG_INFO("Scene manager initialized");
+        LOG_INFO("Scene manager initialized");
         
         // Create synchronization objects
         if (!CreateSyncObjects()) {
-            SPDLOG_ERROR("Failed to create synchronization objects");
+            LOG_ERROR("Failed to create synchronization objects");
             return false;
         }
         
@@ -201,14 +201,14 @@ namespace leisure {
             in_flight_fences_[i] = CreateRHIFence(rhi_device_.get(), true);
             
             if (!image_available_semaphores_[i] || !render_finished_semaphores_[i] || !in_flight_fences_[i]) {
-                SPDLOG_ERROR("Failed to create synchronization objects for frame {}", i);
+                LOG_ERROR("Failed to create synchronization objects for frame {}", i);
                 CleanupSyncObjects();
                 return false;
             }
         }
         
         current_frame_ = 0;
-        SPDLOG_INFO("Created {} frames in flight", max_frames);
+        LOG_INFO("Created {} frames in flight", max_frames);
         return true;
     }
 
@@ -221,7 +221,7 @@ namespace leisure {
     }
 
     void Engine::Run() {
-        SPDLOG_DEBUG("Engine Run()");
+        LOG_DEBUG("Engine Run()");
 
         auto last_time = std::chrono::high_resolution_clock::now();
 
@@ -263,7 +263,7 @@ namespace leisure {
             // Acquire next image from swapchain (signal semaphore when ready)
             uint32_t image_index = 0;
             if (!swapchain_->AcquireNextImage(image_index, image_available_semaphores_[current_frame_].get(), nullptr)) {
-                SPDLOG_WARN("Failed to acquire swapchain image");
+                LOG_WARN("Failed to acquire swapchain image");
                 continue;
             }
 
@@ -278,7 +278,7 @@ namespace leisure {
 
             // Begin command buffer recording
             if (!command_buffer->Begin()) {
-                SPDLOG_ERROR("Failed to begin command buffer");
+                LOG_ERROR("Failed to begin command buffer");
                 continue;
             }
 
@@ -339,13 +339,13 @@ namespace leisure {
             if (!renderer_->RenderFrame(
                     command_buffer.get(), image_index, current_frame_,
                     &render_graph)) {
-                SPDLOG_ERROR("Failed to render frame");
+                LOG_ERROR("Failed to render frame");
                 continue;
             }
 
             // End command buffer recording
             if (!command_buffer->End()) {
-                SPDLOG_ERROR("Failed to end command buffer");
+                LOG_ERROR("Failed to end command buffer");
                 continue;
             }
 
@@ -358,7 +358,7 @@ namespace leisure {
 
             // Present the frame
             if (!swapchain_->Present(image_index, render_finished_semaphores_[current_frame_].get())) {
-                SPDLOG_WARN("Failed to present frame");
+                LOG_WARN("Failed to present frame");
             }
 
             if (performance_stats_) {
@@ -379,11 +379,11 @@ namespace leisure {
             renderer_->WaitIdle();
         }
 
-        SPDLOG_INFO("Engine loop ended");
+        LOG_INFO("Engine loop ended");
     }
     
     void Engine::Shutdown() {
-        SPDLOG_INFO("Engine Shutdown()");
+        LOG_INFO("Engine Shutdown()");
         
         // 1. First, wait for all GPU operations to complete
         // This ensures no command buffers or resources are in use
@@ -439,7 +439,7 @@ namespace leisure {
         input_system_.reset();
         event_bus_.reset();
         
-        SPDLOG_INFO("Engine shutdown complete");
+        LOG_INFO("Engine shutdown complete");
     }
 
     GameUI* Engine::GetGameUI() const {

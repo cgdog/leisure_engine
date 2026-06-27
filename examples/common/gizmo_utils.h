@@ -6,8 +6,7 @@
 #include <string>
 #include <vector>
 
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
+#include <leisure/math/math.h>
 
 #include "leisure/scene/scene.h"
 
@@ -15,7 +14,7 @@ namespace leisure::example {
 
 inline constexpr float kPi = 3.14159265358979323846f;
 
-inline MaterialParameters MakeGizmoMaterial(const glm::vec4& color) {
+inline MaterialParameters MakeGizmoMaterial(const Vec4& color) {
     MaterialParameters material;
     material.SetVector4("baseColorFactor", color);
     return material;
@@ -36,31 +35,31 @@ inline GraphicsPipelineDesc MakeGizmoPipelineDesc(
     return desc;
 }
 
-inline glm::quat LookAtDirection(const glm::vec3& direction) {
-    const glm::vec3 forward =
-        glm::length(direction) > 0.0001f ?
-            glm::normalize(direction) : glm::vec3(0.0f, 0.0f, -1.0f);
-    const glm::vec3 up =
-        std::abs(glm::dot(forward, glm::vec3(0.0f, 1.0f, 0.0f))) > 0.98f ?
-            glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
-    return glm::quatLookAtRH(forward, up);
+inline Quat LookAtDirection(const Vec3& direction) {
+    const Vec3 forward =
+        Length(direction) > 0.0001f ?
+            Normalize(direction) : Vec3(0.0f, 0.0f, -1.0f);
+    const Vec3 up =
+        std::abs(Dot(forward, Vec3(0.0f, 1.0f, 0.0f))) > 0.98f ?
+            Vec3(1.0f, 0.0f, 0.0f) : Vec3(0.0f, 1.0f, 0.0f);
+    return QuatLookAtRH(forward, up);
 }
 
-inline void AddLine(MeshData* mesh, const glm::vec3& a, const glm::vec3& b,
-                    const glm::vec3& color = glm::vec3(1.0f)) {
+inline void AddLine(MeshData* mesh, const Vec3& a, const Vec3& b,
+                    const Vec3& color = Vec3(1.0f)) {
     Vertex first{};
     first.position = a;
     first.color = color;
-    first.normal = glm::vec3(0.0f, 1.0f, 0.0f);
+    first.normal = Vec3(0.0f, 1.0f, 0.0f);
     Vertex second = first;
     second.position = b;
     mesh->vertices.push_back(first);
     mesh->vertices.push_back(second);
 }
 
-inline MeshData MakeLineBox(const glm::vec3& color = glm::vec3(1.0f)) {
+inline MeshData MakeLineBox(const Vec3& color = Vec3(1.0f)) {
     MeshData mesh;
-    const glm::vec3 c[8] = {
+    const Vec3 c[8] = {
         {-0.5f, -0.5f, -0.5f}, {0.5f, -0.5f, -0.5f},
         {0.5f, 0.5f, -0.5f},   {-0.5f, 0.5f, -0.5f},
         {-0.5f, -0.5f, 0.5f},  {0.5f, -0.5f, 0.5f},
@@ -78,7 +77,7 @@ inline MeshData MakeLineBox(const glm::vec3& color = glm::vec3(1.0f)) {
 }
 
 inline MeshData MakeCircleLines(
-    const glm::vec3& color = glm::vec3(1.0f), int segments = 64,
+    const Vec3& color = Vec3(1.0f), int segments = 64,
     float radius = 1.0f) {
     MeshData mesh;
     segments = std::max(8, segments);
@@ -88,15 +87,15 @@ inline MeshData MakeCircleLines(
         const float a1 = 2.0f * kPi * static_cast<float>(i + 1) /
                          static_cast<float>(segments);
         AddLine(&mesh,
-                glm::vec3(std::cos(a0) * radius, std::sin(a0) * radius, 0.0f),
-                glm::vec3(std::cos(a1) * radius, std::sin(a1) * radius, 0.0f),
+                Vec3(std::cos(a0) * radius, std::sin(a0) * radius, 0.0f),
+                Vec3(std::cos(a1) * radius, std::sin(a1) * radius, 0.0f),
                 color);
     }
     return mesh;
 }
 
 inline MeshData MakeSphereLines(
-    const glm::vec3& color = glm::vec3(1.0f), int segments = 64) {
+    const Vec3& color = Vec3(1.0f), int segments = 64) {
     MeshData mesh;
     segments = std::max(8, segments);
     for (int i = 0; i < segments; ++i) {
@@ -104,31 +103,31 @@ inline MeshData MakeSphereLines(
                          static_cast<float>(segments);
         const float a1 = 2.0f * kPi * static_cast<float>(i + 1) /
                          static_cast<float>(segments);
-        const glm::vec2 p0(std::cos(a0), std::sin(a0));
-        const glm::vec2 p1(std::cos(a1), std::sin(a1));
-        AddLine(&mesh, glm::vec3(p0.x, p0.y, 0.0f),
-                glm::vec3(p1.x, p1.y, 0.0f), color);
-        AddLine(&mesh, glm::vec3(p0.x, 0.0f, p0.y),
-                glm::vec3(p1.x, 0.0f, p1.y), color);
-        AddLine(&mesh, glm::vec3(0.0f, p0.x, p0.y),
-                glm::vec3(0.0f, p1.x, p1.y), color);
+        const Vec2 p0(std::cos(a0), std::sin(a0));
+        const Vec2 p1(std::cos(a1), std::sin(a1));
+        AddLine(&mesh, Vec3(p0.x, p0.y, 0.0f),
+                Vec3(p1.x, p1.y, 0.0f), color);
+        AddLine(&mesh, Vec3(p0.x, 0.0f, p0.y),
+                Vec3(p1.x, 0.0f, p1.y), color);
+        AddLine(&mesh, Vec3(0.0f, p0.x, p0.y),
+                Vec3(0.0f, p1.x, p1.y), color);
     }
     return mesh;
 }
 
 inline MeshData MakeConeLines(
-    const glm::vec3& color = glm::vec3(1.0f), int segments = 64) {
+    const Vec3& color = Vec3(1.0f), int segments = 64) {
     MeshData mesh;
     segments = std::max(8, segments);
-    const glm::vec3 apex(0.0f);
-    AddLine(&mesh, apex, glm::vec3(0.0f, 0.0f, -1.0f), color * 0.75f);
+    const Vec3 apex(0.0f);
+    AddLine(&mesh, apex, Vec3(0.0f, 0.0f, -1.0f), color * 0.75f);
     for (int i = 0; i < segments; ++i) {
         const float a0 = 2.0f * kPi * static_cast<float>(i) /
                          static_cast<float>(segments);
         const float a1 = 2.0f * kPi * static_cast<float>(i + 1) /
                          static_cast<float>(segments);
-        const glm::vec3 p0(std::cos(a0), std::sin(a0), -1.0f);
-        const glm::vec3 p1(std::cos(a1), std::sin(a1), -1.0f);
+        const Vec3 p0(std::cos(a0), std::sin(a0), -1.0f);
+        const Vec3 p1(std::cos(a1), std::sin(a1), -1.0f);
         AddLine(&mesh, p0, p1, color);
         if (i % std::max(1, segments / 8) == 0) {
             AddLine(&mesh, apex, p0, color);
@@ -138,15 +137,15 @@ inline MeshData MakeConeLines(
 }
 
 inline MeshData MakeRectangleRangeLines(
-    const glm::vec3& color = glm::vec3(1.0f)) {
+    const Vec3& color = Vec3(1.0f)) {
     MeshData mesh;
-    const glm::vec3 near_corners[4] = {
+    const Vec3 near_corners[4] = {
         {-0.5f, -0.5f, 0.0f},
         {0.5f, -0.5f, 0.0f},
         {0.5f, 0.5f, 0.0f},
         {-0.5f, 0.5f, 0.0f},
     };
-    const glm::vec3 far_corners[4] = {
+    const Vec3 far_corners[4] = {
         {-0.5f, -0.5f, -1.0f},
         {0.5f, -0.5f, -1.0f},
         {0.5f, 0.5f, -1.0f},
@@ -160,13 +159,13 @@ inline MeshData MakeRectangleRangeLines(
     }
     AddLine(&mesh, near_corners[0], near_corners[2], color * 0.55f);
     AddLine(&mesh, near_corners[1], near_corners[3], color * 0.55f);
-    AddLine(&mesh, glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f),
+    AddLine(&mesh, Vec3(0.0f), Vec3(0.0f, 0.0f, -1.0f),
             color * 0.75f);
     return mesh;
 }
 
 inline MeshData MakeCircleRangeLines(
-    const glm::vec3& color = glm::vec3(1.0f), int segments = 64) {
+    const Vec3& color = Vec3(1.0f), int segments = 64) {
     MeshData mesh;
     segments = std::max(8, segments);
     for (int i = 0; i < segments; ++i) {
@@ -174,25 +173,25 @@ inline MeshData MakeCircleRangeLines(
                          static_cast<float>(segments);
         const float a1 = 2.0f * kPi * static_cast<float>(i + 1) /
                          static_cast<float>(segments);
-        const glm::vec3 near0(std::cos(a0), std::sin(a0), 0.0f);
-        const glm::vec3 near1(std::cos(a1), std::sin(a1), 0.0f);
-        const glm::vec3 far0(std::cos(a0), std::sin(a0), -1.0f);
-        const glm::vec3 far1(std::cos(a1), std::sin(a1), -1.0f);
+        const Vec3 near0(std::cos(a0), std::sin(a0), 0.0f);
+        const Vec3 near1(std::cos(a1), std::sin(a1), 0.0f);
+        const Vec3 far0(std::cos(a0), std::sin(a0), -1.0f);
+        const Vec3 far1(std::cos(a1), std::sin(a1), -1.0f);
         AddLine(&mesh, near0, near1, color);
         AddLine(&mesh, far0, far1, color * 0.75f);
         if (i % std::max(1, segments / 8) == 0) {
             AddLine(&mesh, near0, far0, color * 0.75f);
         }
     }
-    AddLine(&mesh, glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f),
+    AddLine(&mesh, Vec3(0.0f), Vec3(0.0f, 0.0f, -1.0f),
             color * 0.75f);
     return mesh;
 }
 
 inline void AddRectangleOutline(MeshData* mesh, float half_width,
                                 float half_height, float z,
-                                const glm::vec3& color) {
-    const glm::vec3 corners[4] = {
+                                const Vec3& color) {
+    const Vec3 corners[4] = {
         {-half_width, -half_height, z},
         {half_width, -half_height, z},
         {half_width, half_height, z},
@@ -205,7 +204,7 @@ inline void AddRectangleOutline(MeshData* mesh, float half_width,
 
 inline MeshData MakeRectangleAreaInfluenceLines(
     float width, float height, float range,
-    const glm::vec3& color = glm::vec3(1.0f)) {
+    const Vec3& color = Vec3(1.0f)) {
     MeshData mesh;
     width = std::max(width, 0.01f);
     height = std::max(height, 0.01f);
@@ -216,13 +215,13 @@ inline MeshData MakeRectangleAreaInfluenceLines(
     const float near_half_height = height * 0.5f;
     const float far_half_width = near_half_width + range * kAreaGuideSpread;
     const float far_half_height = near_half_height + range * kAreaGuideSpread;
-    const glm::vec3 near_corners[4] = {
+    const Vec3 near_corners[4] = {
         {-near_half_width, -near_half_height, 0.0f},
         {near_half_width, -near_half_height, 0.0f},
         {near_half_width, near_half_height, 0.0f},
         {-near_half_width, near_half_height, 0.0f},
     };
-    const glm::vec3 far_corners[4] = {
+    const Vec3 far_corners[4] = {
         {-far_half_width, -far_half_height, -range},
         {far_half_width, -far_half_height, -range},
         {far_half_width, far_half_height, -range},
@@ -236,13 +235,13 @@ inline MeshData MakeRectangleAreaInfluenceLines(
     for (int i = 0; i < 4; ++i) {
         AddLine(&mesh, near_corners[i], far_corners[i], color * 0.65f);
     }
-    AddLine(&mesh, glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -range),
+    AddLine(&mesh, Vec3(0.0f), Vec3(0.0f, 0.0f, -range),
             color * 0.75f);
     return mesh;
 }
 
 inline MeshData MakeCircleAreaInfluenceLines(
-    float radius, float range, const glm::vec3& color = glm::vec3(1.0f),
+    float radius, float range, const Vec3& color = Vec3(1.0f),
     int segments = 64) {
     MeshData mesh;
     radius = std::max(radius, 0.01f);
@@ -257,13 +256,13 @@ inline MeshData MakeCircleAreaInfluenceLines(
                          static_cast<float>(segments);
         const float a1 = 2.0f * kPi * static_cast<float>(i + 1) /
                          static_cast<float>(segments);
-        const glm::vec3 near0(
+        const Vec3 near0(
             std::cos(a0) * radius, std::sin(a0) * radius, 0.0f);
-        const glm::vec3 near1(
+        const Vec3 near1(
             std::cos(a1) * radius, std::sin(a1) * radius, 0.0f);
-        const glm::vec3 far0(
+        const Vec3 far0(
             std::cos(a0) * far_radius, std::sin(a0) * far_radius, -range);
-        const glm::vec3 far1(
+        const Vec3 far1(
             std::cos(a1) * far_radius, std::sin(a1) * far_radius, -range);
         AddLine(&mesh, near0, near1, color);
         AddLine(&mesh, far0, far1, color * 0.75f);
@@ -271,17 +270,17 @@ inline MeshData MakeCircleAreaInfluenceLines(
             AddLine(&mesh, near0, far0, color * 0.65f);
         }
     }
-    AddLine(&mesh, glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -range),
+    AddLine(&mesh, Vec3(0.0f), Vec3(0.0f, 0.0f, -range),
             color * 0.75f);
     return mesh;
 }
 
-inline MeshData MakeRectangleLines(const glm::vec3& color = glm::vec3(1.0f)) {
+inline MeshData MakeRectangleLines(const Vec3& color = Vec3(1.0f)) {
     MeshData mesh;
-    const glm::vec3 a(-0.5f, -0.5f, 0.0f);
-    const glm::vec3 b(0.5f, -0.5f, 0.0f);
-    const glm::vec3 c(0.5f, 0.5f, 0.0f);
-    const glm::vec3 d(-0.5f, 0.5f, 0.0f);
+    const Vec3 a(-0.5f, -0.5f, 0.0f);
+    const Vec3 b(0.5f, -0.5f, 0.0f);
+    const Vec3 c(0.5f, 0.5f, 0.0f);
+    const Vec3 d(-0.5f, 0.5f, 0.0f);
     AddLine(&mesh, a, b, color);
     AddLine(&mesh, b, c, color);
     AddLine(&mesh, c, d, color);
@@ -293,19 +292,19 @@ inline MeshData MakeRectangleLines(const glm::vec3& color = glm::vec3(1.0f)) {
 
 inline MeshData MakeFrustumLines(float vertical_fov_radians, float aspect,
                                  float near_plane, float far_plane,
-                                 const glm::vec3& color = glm::vec3(1.0f)) {
+                                 const Vec3& color = Vec3(1.0f)) {
     MeshData mesh;
     const float near_height = std::tan(vertical_fov_radians * 0.5f) * near_plane;
     const float near_width = near_height * aspect;
     const float far_height = std::tan(vertical_fov_radians * 0.5f) * far_plane;
     const float far_width = far_height * aspect;
-    const glm::vec3 n[4] = {
+    const Vec3 n[4] = {
         {-near_width, -near_height, -near_plane},
         {near_width, -near_height, -near_plane},
         {near_width, near_height, -near_plane},
         {-near_width, near_height, -near_plane},
     };
-    const glm::vec3 f[4] = {
+    const Vec3 f[4] = {
         {-far_width, -far_height, -far_plane},
         {far_width, -far_height, -far_plane},
         {far_width, far_height, -far_plane},
@@ -318,7 +317,7 @@ inline MeshData MakeFrustumLines(float vertical_fov_radians, float aspect,
     }
 
     const float body = near_plane * 0.35f;
-    const glm::vec3 body_color = color * 0.8f;
+    const Vec3 body_color = color * 0.8f;
     AddLine(&mesh, {-body, -body, body}, {body, -body, body}, body_color);
     AddLine(&mesh, {body, -body, body}, {body, body, body}, body_color);
     AddLine(&mesh, {body, body, body}, {-body, body, body}, body_color);
@@ -332,7 +331,7 @@ inline MeshData MakeFrustumLines(float vertical_fov_radians, float aspect,
 
 inline std::shared_ptr<SceneNode> CreateGizmoNode(
     Scene* scene, const std::string& name, MeshHandle mesh,
-    PipelineHandle pipeline, const glm::vec4& color,
+    PipelineHandle pipeline, const Vec4& color,
     LayerMask layer_mask = kAllLayers) {
     auto node = scene->CreateNode(name);
     node->SetMesh(mesh);

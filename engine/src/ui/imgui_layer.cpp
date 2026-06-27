@@ -14,7 +14,7 @@
 #include <backends/imgui_impl_glfw.h>
 #include <backends/imgui_impl_vulkan.h>
 #include <imgui.h>
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 #include <vulkan/vulkan.h>
 
 namespace leisure {
@@ -22,7 +22,7 @@ namespace {
 
 void CheckVkResult(VkResult result) {
     if (result != VK_SUCCESS) {
-        SPDLOG_ERROR("ImGui Vulkan error: {}", static_cast<int>(result));
+        LOG_ERROR("ImGui Vulkan error: {}", static_cast<int>(result));
     }
 }
 
@@ -191,7 +191,7 @@ bool ImGuiLayer::SliderAngle(std::string_view label, float* radians,
                               maximum_degrees);
 }
 
-bool ImGuiLayer::ColorEdit3(std::string_view label, glm::vec3* color) {
+bool ImGuiLayer::ColorEdit3(std::string_view label, Vec3* color) {
     if (!color) {
         return false;
     }
@@ -199,7 +199,7 @@ bool ImGuiLayer::ColorEdit3(std::string_view label, glm::vec3* color) {
     return ImGui::ColorEdit3(label_string.c_str(), &color->x);
 }
 
-bool ImGuiLayer::ColorEdit4(std::string_view label, glm::vec4* color) {
+bool ImGuiLayer::ColorEdit4(std::string_view label, Vec4* color) {
     if (!color) {
         return false;
     }

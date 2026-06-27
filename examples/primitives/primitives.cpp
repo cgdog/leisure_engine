@@ -9,9 +9,8 @@
 #include <leisure/scene/node.h>
 #include <leisure/render/renderer.h>
 #include <leisure/ui/game_ui.h>
-#include <spdlog/spdlog.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
+#include <leisure/core/logger.h>
+#include <leisure/math/math.h>
 #include <string>
 #include <vector>
 
@@ -29,8 +28,8 @@ using namespace leisure;
  */
 
 int main(int argc, char* argv[]) {
-    spdlog::set_level(spdlog::level::debug);
-    SPDLOG_INFO("=== Primitives Example: Blinn-Phong Lit ===");
+    SetLogLevel(LogLevel::Debug);
+    LOG_INFO("=== Primitives Example: Blinn-Phong Lit ===");
 
     EngineConfig config;
     config.window_title = "Leisure Engine - Blinn-Phong Primitives";
@@ -40,7 +39,7 @@ int main(int argc, char* argv[]) {
 
     Engine engine;
     if (!engine.Initialize(config)) {
-        SPDLOG_ERROR("Failed to initialize engine");
+        LOG_ERROR("Failed to initialize engine");
         return -1;
     }
 
@@ -57,14 +56,14 @@ int main(int argc, char* argv[]) {
     std::string texture_path = leisure::examples::AssetPath(argv[0], "primitives", "checkerboard.png");
     auto texture = resource_mgr.LoadTexture(texture_path);
     if (!texture || !texture->IsLoaded()) {
-        SPDLOG_ERROR("Failed to load texture: {}", texture_path);
+        LOG_ERROR("Failed to load texture: {}", texture_path);
         return -1;
     }
 
     TextureHandle tex_handle = renderer->RegisterTexture(
         texture->GetRHITexture(), texture->GetRHISampler());
     if (tex_handle == INVALID_TEXTURE) {
-        SPDLOG_ERROR("Failed to register texture with renderer");
+        LOG_ERROR("Failed to register texture with renderer");
         return -1;
     }
 
@@ -75,7 +74,7 @@ int main(int argc, char* argv[]) {
         leisure::examples::ShaderPath(argv[0], "blinn_phong.frag.slang"), "main");
 
     if (bp_vert == INVALID_SHADER || bp_frag == INVALID_SHADER) {
-        SPDLOG_ERROR("Failed to load Blinn-Phong shaders");
+        LOG_ERROR("Failed to load Blinn-Phong shaders");
         return -1;
     }
 
@@ -86,7 +85,7 @@ int main(int argc, char* argv[]) {
 
     PipelineHandle fill_pipeline = renderer->CreateGraphicsPipeline(bp_desc);
     if (fill_pipeline == INVALID_PIPELINE) {
-        SPDLOG_ERROR("Failed to create Blinn-Phong fill pipeline");
+        LOG_ERROR("Failed to create Blinn-Phong fill pipeline");
         return -1;
     }
 
@@ -96,7 +95,7 @@ int main(int argc, char* argv[]) {
     PipelineHandle wireframe_pipeline =
         renderer->CreateGraphicsPipeline(wireframe_desc);
     if (wireframe_pipeline == INVALID_PIPELINE) {
-        SPDLOG_ERROR("Failed to create Blinn-Phong wireframe pipeline");
+        LOG_ERROR("Failed to create Blinn-Phong wireframe pipeline");
         return -1;
     }
 
@@ -104,7 +103,7 @@ int main(int argc, char* argv[]) {
     struct PrimitiveInfo {
         const char* name;
         const char* mesh_key;
-        glm::vec3 position;
+        Vec3 position;
     };
     struct PrimitiveStats {
         const char* name;
@@ -113,13 +112,13 @@ int main(int argc, char* argv[]) {
     };
 
     PrimitiveInfo primitives_info[] = {
-        {"Cube",      "cube",      glm::vec3(-3.0f, 0.0f, 0.0f)},
-        {"Quad",      "quad",      glm::vec3(-2.0f, 0.0f, 0.0f)},
-        {"Sphere",    "sphere",    glm::vec3(-1.0f, 0.0f, 0.0f)},
-        {"Icosphere", "icosphere", glm::vec3( 0.0f, 0.0f, 0.0f)},
-        {"Capsule",   "capsule",   glm::vec3( 1.0f, 0.0f, 0.0f)},
-        {"Cylinder",  "cylinder",  glm::vec3( 2.0f, 0.0f, 0.0f)},
-        {"Cone",      "cone",      glm::vec3( 3.0f, 0.0f, 0.0f)},
+        {"Cube",      "cube",      Vec3(-3.0f, 0.0f, 0.0f)},
+        {"Quad",      "quad",      Vec3(-2.0f, 0.0f, 0.0f)},
+        {"Sphere",    "sphere",    Vec3(-1.0f, 0.0f, 0.0f)},
+        {"Icosphere", "icosphere", Vec3( 0.0f, 0.0f, 0.0f)},
+        {"Capsule",   "capsule",   Vec3( 1.0f, 0.0f, 0.0f)},
+        {"Cylinder",  "cylinder",  Vec3( 2.0f, 0.0f, 0.0f)},
+        {"Cone",      "cone",      Vec3( 3.0f, 0.0f, 0.0f)},
     };
 
     std::vector<std::shared_ptr<SceneNode>> primitive_nodes;
@@ -128,7 +127,7 @@ int main(int argc, char* argv[]) {
     for (const auto& info : primitives_info) {
         auto mesh = resource_mgr.CreateProceduralMesh(std::string(info.mesh_key));
         if (!mesh) {
-            SPDLOG_ERROR("Failed to create {} mesh", info.mesh_key);
+            LOG_ERROR("Failed to create {} mesh", info.mesh_key);
             return -1;
         }
         primitive_stats.push_back({
@@ -139,7 +138,7 @@ int main(int argc, char* argv[]) {
 
         MeshHandle mesh_handle = renderer->CreateMesh(mesh->ToMeshData());
         if (mesh_handle == INVALID_MESH) {
-            SPDLOG_ERROR("Failed to create {} mesh in renderer", info.mesh_key);
+            LOG_ERROR("Failed to create {} mesh in renderer", info.mesh_key);
             return -1;
         }
 
@@ -148,7 +147,7 @@ int main(int argc, char* argv[]) {
         node->SetPipeline(fill_pipeline);
         node->SetTexture(tex_handle);
         node->GetTransform().SetPosition(info.position);
-        node->GetTransform().SetScale(glm::vec3(0.7f));
+        node->GetTransform().SetScale(Vec3(0.7f));
 
         primitive_nodes.push_back(node);
     }
@@ -156,10 +155,10 @@ int main(int argc, char* argv[]) {
     // ========== Directional light setup ==========
     LightingParams lighting;
     // Sun-like directional light coming from upper-right-front
-    lighting.light_dir = glm::normalize(glm::vec3(1.0f, 2.0f, 1.5f));
-    lighting.light_color = glm::vec3(1.0f, 0.98f, 0.95f);  // warm white
-    lighting.ambient_color = glm::vec3(0.12f, 0.12f, 0.18f); // cool dark ambient
-    lighting.camera_pos = glm::vec3(0.0f, 0.0f, 3.0f);
+    lighting.light_dir = Normalize(Vec3(1.0f, 2.0f, 1.5f));
+    lighting.light_color = Vec3(1.0f, 0.98f, 0.95f);  // warm white
+    lighting.ambient_color = Vec3(0.12f, 0.12f, 0.18f); // cool dark ambient
+    lighting.camera_pos = Vec3(0.0f, 0.0f, 3.0f);
     lighting.shininess = 64.0f;
     lighting.use_texture = 1;
 
@@ -171,18 +170,18 @@ int main(int argc, char* argv[]) {
     float rotation_angle = 0.0f;
     bool rotating = true;
     Camera::Config camera_config;
-    camera_config.position = glm::vec3(0.0f, 0.5f, 4.0f);
+    camera_config.position = Vec3(0.0f, 0.5f, 4.0f);
     camera_config.near_plane = 0.05f;
     camera_config.far_plane = 100.0f;
     Camera camera(camera_config);
-    camera.LookAt(glm::vec3(0.0f));
+    camera.LookAt(Vec3(0.0f));
 
     CameraController::Config controller_config;
     controller_config.mode = CameraControlMode::Orbit;
     controller_config.move_speed = 2.5f;
     controller_config.zoom_sensitivity = 0.8f;
     CameraController camera_controller(&camera, controller_config);
-    camera_controller.SetTarget(glm::vec3(0.0f));
+    camera_controller.SetTarget(Vec3(0.0f));
 
     bool wireframe_enabled = false;
     auto apply_render_mode = [&]() {
@@ -220,7 +219,7 @@ int main(int argc, char* argv[]) {
         if (!wants_keyboard &&
             keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
             rotating = !rotating;
-            SPDLOG_INFO("Rotation: {}", rotating ? "ON" : "OFF");
+            LOG_INFO("Rotation: {}", rotating ? "ON" : "OFF");
         }
 
         if (!wants_keyboard) {
@@ -234,7 +233,7 @@ int main(int argc, char* argv[]) {
         }
 
         if (!wants_mouse && mouse->IsButtonDown(MouseButton::Left)) {
-            const glm::vec2 mouse_delta = mouse->GetDelta();
+            const Vec2 mouse_delta = mouse->GetDelta();
             camera_controller.ProcessMouseMovement(
                 mouse_delta.x, -mouse_delta.y);
         }
@@ -250,12 +249,12 @@ int main(int argc, char* argv[]) {
         camera_controller.Update(delta_time);
 
         if (rotating) {
-            rotation_angle += glm::radians(60.0f) * delta_time;
+            rotation_angle += Radians(60.0f) * delta_time;
 
             for (size_t i = 0; i < primitive_nodes.size(); ++i) {
                 float speed_mult = 1.0f + static_cast<float>(i) * 0.15f;
                 float angle = rotation_angle * speed_mult;
-                primitive_nodes[i]->GetTransform().SetRotation(glm::vec3(0.0f, angle, 0.0f));
+                primitive_nodes[i]->GetTransform().SetRotation(Vec3(0.0f, angle, 0.0f));
             }
         }
 
@@ -277,6 +276,6 @@ int main(int argc, char* argv[]) {
     // Run engine loop
     engine.Run();
 
-    SPDLOG_INFO("Application exited successfully");
+    LOG_INFO("Application exited successfully");
     return 0;
 }

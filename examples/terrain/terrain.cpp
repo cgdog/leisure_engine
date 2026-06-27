@@ -15,9 +15,8 @@
 #include <memory>
 #include <vector>
 
-#include <glm/gtc/constants.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <spdlog/spdlog.h>
+#include <leisure/math/math.h>
+#include <leisure/core/logger.h>
 
 using namespace leisure;
 
@@ -25,7 +24,7 @@ namespace {
 
 MaterialParameters MakeTerrainMaterial() {
     MaterialParameters material;
-    material.SetVector4("baseColorFactor", glm::vec4(0.72f, 0.78f, 0.58f, 1.0f));
+    material.SetVector4("baseColorFactor", Vec4(0.72f, 0.78f, 0.58f, 1.0f));
     material.SetFloat("metallicFactor", 0.0f);
     material.SetFloat("roughnessFactor", 0.82f);
     material.SetFloat("occlusionStrength", 1.0f);
@@ -33,7 +32,7 @@ MaterialParameters MakeTerrainMaterial() {
     return material;
 }
 
-MaterialParameters MakeObjectMaterial(const glm::vec4& color) {
+MaterialParameters MakeObjectMaterial(const Vec4& color) {
     MaterialParameters material;
     material.SetVector4("baseColorFactor", color);
     material.SetFloat("metallicFactor", 0.0f);
@@ -46,7 +45,7 @@ MaterialParameters MakeObjectMaterial(const glm::vec4& color) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    spdlog::set_level(spdlog::level::debug);
+    SetLogLevel(LogLevel::Debug);
 
     EngineConfig config;
     config.window_title = "Leisure Engine - Terrain";
@@ -94,16 +93,16 @@ int main(int argc, char* argv[]) {
         environment.intensity = 0.65f;
         scene->SetEnvironment(environment);
     } else {
-        SPDLOG_WARN("Terrain example could not load environment.hdr");
+        LOG_WARN("Terrain example could not load environment.hdr");
     }
 
     TerrainDesc terrain_desc;
-    terrain_desc.size = glm::vec2(96.0f, 96.0f);
+    terrain_desc.size = Vec2(96.0f, 96.0f);
     terrain_desc.component_count_x = 4;
     terrain_desc.component_count_z = 4;
     terrain_desc.quads_per_component = 24;
     terrain_desc.height_scale = 1.0f;
-    terrain_desc.uv_scale = glm::vec2(12.0f);
+    terrain_desc.uv_scale = Vec2(12.0f);
     terrain_desc.height_function = [](float x, float z) {
         const float rolling = std::sin(x * 0.12f) * 1.4f +
             std::cos(z * 0.16f) * 1.0f;
@@ -131,9 +130,9 @@ int main(int argc, char* argv[]) {
         renderer->CreateMesh(capsule_mesh->ToMeshData());
 
     auto add_marker = [&](const std::string& name, MeshHandle mesh,
-                          const glm::vec3& position,
-                          const glm::vec3& scale,
-                          const glm::vec4& color) {
+                          const Vec3& position,
+                          const Vec3& scale,
+                          const Vec4& color) {
         auto node = scene->CreateNode(name);
         node->SetMesh(mesh);
         node->SetPipeline(pipeline);
@@ -158,19 +157,19 @@ int main(int argc, char* argv[]) {
 
     constexpr float kCharacterRadius = 0.48f;
     constexpr float kCharacterHalfHeight = kCharacterRadius * 2.0f;
-    glm::vec3 character_position(
+    Vec3 character_position(
         0.0f, terrain.GetHeight(0.0f, -2.0f) + kCharacterHalfHeight,
         -2.0f);
-    glm::vec3 character_velocity(0.0f);
+    Vec3 character_velocity(0.0f);
     bool character_grounded = true;
     bool previous_jump_pressed = false;
     auto character = add_marker(
         "terrain_character", capsule, character_position,
-        glm::vec3(kCharacterRadius * 2.0f),
+        Vec3(kCharacterRadius * 2.0f),
         {0.95f, 0.72f, 0.18f, 1.0f});
 
     AmbientLight ambient;
-    ambient.color = glm::vec3(0.10f, 0.12f, 0.13f);
+    ambient.color = Vec3(0.10f, 0.12f, 0.13f);
     ambient.intensity = 1.0f;
     scene->SetAmbientLight(ambient);
 
@@ -193,9 +192,9 @@ int main(int argc, char* argv[]) {
     bool shadows_enabled = true;
     float camera_distance = 11.5f;
     float character_speed = 8.0f;
-    glm::vec3 light_direction =
-        glm::normalize(glm::vec3(0.75f, 0.48f, 0.35f));
-    glm::vec3 light_color = glm::vec3(1.0f, 0.92f, 0.78f);
+    Vec3 light_direction =
+        Normalize(Vec3(0.75f, 0.48f, 0.35f));
+    Vec3 light_color = Vec3(1.0f, 0.92f, 0.78f);
     float light_intensity = 4.2f;
     engine.SetUICallback([&](GameUI& ui) {
         ui.SetNextWindowSize(320.0f, 0.0f);
@@ -222,9 +221,9 @@ int main(int argc, char* argv[]) {
 
     float time = 0.0f;
     float camera_yaw = 0.0f;
-    float camera_pitch = glm::radians(28.0f);
+    float camera_pitch = Radians(28.0f);
     bool rotating_camera = false;
-    glm::vec2 last_mouse_position(0.0f);
+    Vec2 last_mouse_position(0.0f);
     engine.SetRenderCallback([&](float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
@@ -238,7 +237,7 @@ int main(int argc, char* argv[]) {
             game_ui && game_ui->WantsMouseCapture();
         const bool keyboard_captured =
             game_ui && game_ui->WantsKeyboardCapture();
-        const glm::vec2 mouse_position = mouse->GetPosition();
+        const Vec2 mouse_position = mouse->GetPosition();
         const bool right_mouse_down = mouse->IsButtonDown(MouseButton::Right);
         if (right_mouse_down && !mouse_captured) {
             if (!rotating_camera) {
@@ -246,7 +245,7 @@ int main(int argc, char* argv[]) {
                 last_mouse_position = mouse_position;
             } else {
                 const float sensitivity = 0.0035f;
-                const glm::vec2 delta = mouse_position - last_mouse_position;
+                const Vec2 delta = mouse_position - last_mouse_position;
                 camera_yaw -= delta.x * sensitivity;
                 camera_pitch -= delta.y * sensitivity;
                 last_mouse_position = mouse_position;
@@ -268,14 +267,14 @@ int main(int argc, char* argv[]) {
         if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::Down)) {
             camera_pitch -= camera_turn_speed * 0.6f * delta_time;
         }
-        camera_pitch = glm::clamp(
-            camera_pitch, glm::radians(12.0f), glm::radians(72.0f));
+        camera_pitch = Clamp(
+            camera_pitch, Radians(12.0f), Radians(72.0f));
 
-        const glm::vec3 move_forward(
+        const Vec3 move_forward(
             std::sin(camera_yaw), 0.0f, -std::cos(camera_yaw));
-        const glm::vec3 move_right(
+        const Vec3 move_right(
             std::cos(camera_yaw), 0.0f, std::sin(camera_yaw));
-        glm::vec3 move(0.0f);
+        Vec3 move(0.0f);
         if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::W)) {
             move += move_forward;
         }
@@ -288,8 +287,8 @@ int main(int argc, char* argv[]) {
         if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::A)) {
             move -= move_right;
         }
-        if (glm::dot(move, move) > 0.0001f) {
-            move = glm::normalize(move);
+        if (Dot(move, move) > 0.0001f) {
+            move = Normalize(move);
         }
 
         const bool jump_pressed =
@@ -305,9 +304,9 @@ int main(int argc, char* argv[]) {
         const float half_size_x = terrain_desc.size.x * 0.5f - 1.0f;
         const float half_size_z = terrain_desc.size.y * 0.5f - 1.0f;
         character_position.x =
-            glm::clamp(character_position.x, -half_size_x, half_size_x);
+            Clamp(character_position.x, -half_size_x, half_size_x);
         character_position.z =
-            glm::clamp(character_position.z, -half_size_z, half_size_z);
+            Clamp(character_position.z, -half_size_z, half_size_z);
 
         character_velocity.y -= 18.0f * delta_time;
         character_position.y += character_velocity.y * delta_time;
@@ -320,27 +319,27 @@ int main(int argc, char* argv[]) {
             character_grounded = true;
         }
         character->GetTransform().SetPosition(character_position);
-        if (glm::dot(move, move) > 0.0001f) {
+        if (Dot(move, move) > 0.0001f) {
             const float yaw = std::atan2(move.x, -move.z);
             character->GetTransform().SetRotation(
-                glm::vec3(0.0f, yaw, 0.0f));
+                Vec3(0.0f, yaw, 0.0f));
         }
 
         const float aspect =
             static_cast<float>(std::max(1u, renderer->GetRenderWidth())) /
             static_cast<float>(std::max(1u, renderer->GetRenderHeight()));
-        const glm::vec3 target =
-            character_position + glm::vec3(0.0f, 0.75f, 0.0f);
-        const glm::vec3 camera_offset(
+        const Vec3 target =
+            character_position + Vec3(0.0f, 0.75f, 0.0f);
+        const Vec3 camera_offset(
             std::sin(camera_yaw) * std::cos(camera_pitch) * camera_distance,
             std::sin(camera_pitch) * camera_distance,
             std::cos(camera_yaw) * std::cos(camera_pitch) * camera_distance);
-        const glm::vec3 camera_position(
+        const Vec3 camera_position(
             target + camera_offset);
-        const glm::mat4 view = glm::lookAtRH(
-            camera_position, target, glm::vec3(0.0f, 1.0f, 0.0f));
-        const glm::mat4 projection = glm::perspectiveRH_ZO(
-            glm::radians(58.0f), aspect, 0.1f, 180.0f);
+        const Mat4 view = LookAtRH(
+            camera_position, target, Vec3(0.0f, 1.0f, 0.0f));
+        const Mat4 projection = PerspectiveRH_ZO(
+            Radians(58.0f), aspect, 0.1f, 180.0f);
 
         FrameParams frame;
         frame.view = view;
@@ -361,7 +360,7 @@ int main(int argc, char* argv[]) {
 
         shadows.GetConfig().enabled = shadows_enabled;
         shadows.Update(
-            view, glm::radians(58.0f), aspect, 0.1f, 180.0f,
+            view, Radians(58.0f), aspect, 0.1f, 180.0f,
             light_direction, engine.GetCurrentFrameIndex());
         for (auto& node : nodes) {
             shadows.ApplyToMaterial(&node->GetMaterial());

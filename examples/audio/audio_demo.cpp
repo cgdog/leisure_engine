@@ -118,12 +118,12 @@ int main(int argc, char* argv[]) {
             ui.SliderFloat("3D source X", &source_x, -8.0f, 8.0f);
             ui.SliderFloat("Listener X", &listener_x, -4.0f, 4.0f);
             spatial_source->SetPosition(
-                glm::vec3(source_x, 0.0f, -3.0f));
+                Vec3(source_x, 0.0f, -3.0f));
             listener->SetPosition(
-                glm::vec3(listener_x, 0.0f, 0.0f));
+                Vec3(listener_x, 0.0f, 0.0f));
             listener->SetOrientation(
-                glm::vec3(0.0f, 0.0f, -1.0f),
-                glm::vec3(0.0f, 1.0f, 0.0f));
+                Vec3(0.0f, 0.0f, -1.0f),
+                Vec3(0.0f, 1.0f, 0.0f));
 
             ui.Separator();
             ui.Text(status);

@@ -1,8 +1,6 @@
 #pragma once
 
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/quaternion.hpp>
+#include <leisure/math/math.h>
 #include <vector>
 #include <memory>
 
@@ -19,18 +17,18 @@ public:
     /**
      * @brief Set local position.
      */
-    void SetPosition(const glm::vec3& position);
+    void SetPosition(const Vec3& position);
     
     /**
      * @brief Set local rotation (Euler angles in radians).
      */
-    void SetRotation(const glm::vec3& rotation);
-    void SetRotation(const glm::quat& rotation);
+    void SetRotation(const Vec3& rotation);
+    void SetRotation(const Quat& rotation);
     
     /**
      * @brief Set local scale.
      */
-    void SetScale(const glm::vec3& scale);
+    void SetScale(const Vec3& scale);
     
     /**
      * @brief Set parent transform.
@@ -50,27 +48,27 @@ public:
     /**
      * @brief Get world space position.
      */
-    glm::vec3 GetWorldPosition() const;
+    Vec3 GetWorldPosition() const;
     
     /**
      * @brief Get world space rotation.
      */
-    glm::quat GetWorldRotation() const;
+    Quat GetWorldRotation() const;
     
     /**
      * @brief Get world space scale.
      */
-    glm::vec3 GetWorldScale() const;
+    Vec3 GetWorldScale() const;
     
     /**
      * @brief Get local transformation matrix.
      */
-    const glm::mat4& GetLocalMatrix() const { return local_matrix_; }
+    const Mat4& GetLocalMatrix() const { return local_matrix_; }
     
     /**
      * @brief Get world transformation matrix.
      */
-    const glm::mat4& GetWorldMatrix() const { return world_matrix_; }
+    const Mat4& GetWorldMatrix() const { return world_matrix_; }
     
     /**
      * @brief Update transforms (call after changes).
@@ -78,24 +76,24 @@ public:
     void Update();
     
     // Getters
-    const glm::vec3& GetLocalPosition() const { return local_position_; }
-    const glm::vec3& GetLocalRotation() const { return local_rotation_; }
-    const glm::quat& GetLocalQuaternion() const { return local_rotation_quat_; }
-    const glm::vec3& GetLocalScale() const { return local_scale_; }
+    const Vec3& GetLocalPosition() const { return local_position_; }
+    const Vec3& GetLocalRotation() const { return local_rotation_; }
+    const Quat& GetLocalQuaternion() const { return local_rotation_quat_; }
+    const Vec3& GetLocalScale() const { return local_scale_; }
     Transform* GetParent() const { return parent_; }
     const std::vector<std::shared_ptr<Transform>>& GetChildren() const { return children_; }
     
 private:
     // Local transform
-    glm::vec3 local_position_ = glm::vec3(0.0f);
-    glm::vec3 local_rotation_ = glm::vec3(0.0f); // Euler angles
-    glm::quat local_rotation_quat_ =
-        glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-    glm::vec3 local_scale_ = glm::vec3(1.0f);
+    Vec3 local_position_ = Vec3(0.0f);
+    Vec3 local_rotation_ = Vec3(0.0f); // Euler angles
+    Quat local_rotation_quat_ =
+        Quat(1.0f, 0.0f, 0.0f, 0.0f);
+    Vec3 local_scale_ = Vec3(1.0f);
     
     // Matrices
-    glm::mat4 local_matrix_;
-    glm::mat4 world_matrix_;
+    Mat4 local_matrix_;
+    Mat4 world_matrix_;
     
     // Hierarchy
     Transform* parent_ = nullptr;

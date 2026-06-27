@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <vector>
 
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 
 namespace leisure {
 namespace {
@@ -138,7 +138,7 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
                 nullptr : bindings_by_set[set].data();
             if (vkCreateDescriptorSetLayout(logical_device_, &layout_info, nullptr,
                                             &descriptor_set_layouts_[set]) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to create descriptor set layout {}", set);
+                LOG_ERROR("Failed to create descriptor set layout {}", set);
                 return;
             }
             set_layouts[set] = descriptor_set_layouts_[set];
@@ -169,14 +169,14 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
     }
     if (vkCreatePipelineLayout(logical_device_, &pipeline_layout_info, nullptr,
                                &pipeline_layout_) != VK_SUCCESS) {
-        SPDLOG_ERROR("Failed to create pipeline layout");
+        LOG_ERROR("Failed to create pipeline layout");
         return;
     }
 
     if (bind_point_ == RHIPipelineBindPoint::Compute) {
         const VkShaderModule compute_module = GetShaderModule(desc.compute_shader);
         if (compute_module == VK_NULL_HANDLE) {
-            SPDLOG_ERROR("Invalid compute shader");
+            LOG_ERROR("Invalid compute shader");
             return;
         }
 
@@ -192,7 +192,7 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
         pipeline_info.layout = pipeline_layout_;
         if (vkCreateComputePipelines(logical_device_, VK_NULL_HANDLE, 1,
                                      &pipeline_info, nullptr, &pipeline_) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create compute pipeline");
+            LOG_ERROR("Failed to create compute pipeline");
         }
         return;
     }
@@ -201,7 +201,7 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
     const VkShaderModule fragment_module = GetShaderModule(desc.fragment_shader);
     if (vertex_module == VK_NULL_HANDLE ||
         (desc.color_attachment_count > 0 && fragment_module == VK_NULL_HANDLE)) {
-        SPDLOG_ERROR("Invalid shaders for graphics pipeline creation");
+        LOG_ERROR("Invalid shaders for graphics pipeline creation");
         return;
     }
 
@@ -368,7 +368,7 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
     pipeline_info.layout = pipeline_layout_;
     if (vkCreateGraphicsPipelines(logical_device_, VK_NULL_HANDLE, 1,
                                   &pipeline_info, nullptr, &pipeline_) != VK_SUCCESS) {
-        SPDLOG_ERROR("Failed to create graphics pipeline");
+        LOG_ERROR("Failed to create graphics pipeline");
     }
 }
 

@@ -11,8 +11,7 @@
 #include <utility>
 #include <vector>
 
-#include <glm/glm.hpp>
-#include <glm/gtc/quaternion.hpp>
+#include <leisure/math/math.h>
 
 #include "leisure/render/handles.h"
 
@@ -54,10 +53,10 @@ public:
                   AnimationInterpolation interpolation =
                       AnimationInterpolation::Linear) {
         static_assert(
-            std::is_same_v<T, float> || std::is_same_v<T, glm::vec2> ||
-                std::is_same_v<T, glm::vec3> ||
-                std::is_same_v<T, glm::vec4> ||
-                std::is_same_v<T, glm::quat>,
+            std::is_same_v<T, float> || std::is_same_v<T, Vec2> ||
+                std::is_same_v<T, Vec3> ||
+                std::is_same_v<T, Vec4> ||
+                std::is_same_v<T, Quat>,
             "PropertyAnimator supports float, vec2, vec3, vec4, and quat tracks");
         if (keyframes.empty() || !setter) {
             return;
@@ -133,9 +132,9 @@ private:
             const float alpha = interval > 0.0f
                                     ? (time - previous.time) / interval
                                     : 0.0f;
-            if constexpr (std::is_same_v<T, glm::quat>) {
-                setter_(glm::normalize(
-                    glm::slerp(previous.value, next.value, alpha)));
+            if constexpr (std::is_same_v<T, Quat>) {
+                setter_(Normalize(
+                    Slerp(previous.value, next.value, alpha)));
             } else {
                 setter_(previous.value + (next.value - previous.value) * alpha);
             }
@@ -158,13 +157,13 @@ private:
 };
 
 struct GLTFNodeTransform {
-    glm::vec3 translation = glm::vec3(0.0f);
-    glm::quat rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-    glm::vec3 scale = glm::vec3(1.0f);
-    glm::mat4 matrix = glm::mat4(1.0f);
+    Vec3 translation = Vec3(0.0f);
+    Quat rotation = Quat(1.0f, 0.0f, 0.0f, 0.0f);
+    Vec3 scale = Vec3(1.0f);
+    Mat4 matrix = Mat4(1.0f);
     bool uses_matrix = false;
 
-    glm::mat4 ToMatrix() const;
+    Mat4 ToMatrix() const;
 };
 
 struct GLTFNodeData {
@@ -180,7 +179,7 @@ struct GLTFSkin {
     std::string name;
     int32_t skeleton_root = -1;
     std::vector<uint32_t> joints;
-    std::vector<glm::mat4> inverse_bind_matrices;
+    std::vector<Mat4> inverse_bind_matrices;
 };
 
 enum class GLTFAnimationPath {
@@ -194,9 +193,9 @@ struct GLTFAnimationChannel {
     GLTFAnimationPath path = GLTFAnimationPath::Translation;
     AnimationInterpolation interpolation = AnimationInterpolation::Linear;
     std::vector<float> times;
-    std::vector<glm::vec4> values;
-    std::vector<glm::vec4> in_tangents;
-    std::vector<glm::vec4> out_tangents;
+    std::vector<Vec4> values;
+    std::vector<Vec4> in_tangents;
+    std::vector<Vec4> out_tangents;
 };
 
 struct GLTFAnimationClip {
@@ -227,23 +226,23 @@ public:
     uint32_t GetAnimationIndex() const { return animation_index_; }
     float GetTime() const { return time_; }
     float GetDuration() const;
-    const std::vector<glm::mat4>& GetNodeWorldTransforms() const {
+    const std::vector<Mat4>& GetNodeWorldTransforms() const {
         return node_world_transforms_;
     }
-    glm::mat4 GetNodeWorldTransform(uint32_t node_index) const;
+    Mat4 GetNodeWorldTransform(uint32_t node_index) const;
 
     bool BuildSkinMatrices(uint32_t skin_index, uint32_t mesh_node_index,
-                           std::vector<glm::mat4>* matrices) const;
+                           std::vector<Mat4>* matrices) const;
 
 private:
     void EvaluatePose();
     void UpdateWorldTransforms();
-    glm::vec4 SampleChannel(const GLTFAnimationChannel& channel,
+    Vec4 SampleChannel(const GLTFAnimationChannel& channel,
                             float time) const;
 
     std::shared_ptr<const GLTFModel> model_;
     std::vector<GLTFNodeTransform> local_pose_;
-    std::vector<glm::mat4> node_world_transforms_;
+    std::vector<Mat4> node_world_transforms_;
     uint32_t animation_index_ = 0;
     float time_ = 0.0f;
     float speed_ = 1.0f;
@@ -266,7 +265,7 @@ public:
                     uint32_t max_joint_count);
     void Cleanup();
     bool Update(uint32_t frame_index,
-                std::span<const glm::mat4> joint_matrices);
+                std::span<const Mat4> joint_matrices);
     void Bind(MaterialParameters* material, uint32_t frame_index) const;
 
     uint32_t GetFrameCount() const {

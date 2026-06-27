@@ -8,8 +8,8 @@
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 
-#include <glm/glm.hpp>
-#include <spdlog/spdlog.h>
+#include <leisure/math/math.h>
+#include <leisure/core/logger.h>
 
 using namespace leisure;
 
@@ -18,8 +18,8 @@ namespace {
 std::shared_ptr<SceneNode> CreateColoredNode(
     Scene* scene, IRenderer* renderer, ResourceManager* resources,
     const char* name, const char* mesh_name, PipelineHandle pipeline,
-    const glm::vec3& position, const glm::vec3& scale,
-    const glm::vec4& color) {
+    const Vec3& position, const Vec3& scale,
+    const Vec4& color) {
     auto mesh = resources->CreateProceduralMesh(mesh_name);
     if (!mesh) {
         return nullptr;
@@ -44,7 +44,7 @@ std::shared_ptr<SceneNode> CreateColoredNode(
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    spdlog::set_level(spdlog::level::debug);
+    SetLogLevel(LogLevel::Debug);
 
     EngineConfig config;
     config.window_title = "Leisure Engine - Transparency";
@@ -92,30 +92,30 @@ int main(int argc, char* argv[]) {
 
     auto floor = CreateColoredNode(
         scene, renderer, &resources, "Floor", "cube", opaque_pipeline,
-        glm::vec3(0.0f, -1.2f, 0.0f), glm::vec3(5.0f, 0.15f, 5.0f),
-        glm::vec4(0.35f, 0.38f, 0.42f, 1.0f));
+        Vec3(0.0f, -1.2f, 0.0f), Vec3(5.0f, 0.15f, 5.0f),
+        Vec4(0.35f, 0.38f, 0.42f, 1.0f));
     auto opaque_cube = CreateColoredNode(
         scene, renderer, &resources, "OpaqueCube", "cube", opaque_pipeline,
-        glm::vec3(-1.4f, -0.2f, 0.0f), glm::vec3(0.85f),
-        glm::vec4(0.15f, 0.8f, 0.3f, 1.0f));
+        Vec3(-1.4f, -0.2f, 0.0f), Vec3(0.85f),
+        Vec4(0.15f, 0.8f, 0.3f, 1.0f));
     auto far_glass = CreateColoredNode(
         scene, renderer, &resources, "FarGlass", "sphere",
-        transparent_pipeline, glm::vec3(0.9f, -0.15f, -1.0f),
-        glm::vec3(1.15f), glm::vec4(0.15f, 0.55f, 1.0f, 0.38f));
+        transparent_pipeline, Vec3(0.9f, -0.15f, -1.0f),
+        Vec3(1.15f), Vec4(0.15f, 0.55f, 1.0f, 0.38f));
     auto near_glass = CreateColoredNode(
         scene, renderer, &resources, "NearGlass", "cube",
-        transparent_pipeline, glm::vec3(0.5f, -0.15f, 1.0f),
-        glm::vec3(0.95f), glm::vec4(1.0f, 0.25f, 0.2f, 0.42f));
+        transparent_pipeline, Vec3(0.5f, -0.15f, 1.0f),
+        Vec3(0.95f), Vec4(1.0f, 0.25f, 0.2f, 0.42f));
     if (!floor || !opaque_cube || !far_glass || !near_glass) {
         return -1;
     }
 
     Camera::Config camera_config;
-    camera_config.position = glm::vec3(0.0f, 2.2f, 7.0f);
+    camera_config.position = Vec3(0.0f, 2.2f, 7.0f);
     camera_config.near_plane = 0.05f;
     camera_config.far_plane = 100.0f;
     Camera camera(camera_config);
-    camera.LookAt(glm::vec3(0.0f, -0.2f, 0.0f));
+    camera.LookAt(Vec3(0.0f, -0.2f, 0.0f));
 
     float elapsed = 0.0f;
     engine.SetRenderCallback([&](float delta_time) {
@@ -125,11 +125,11 @@ int main(int argc, char* argv[]) {
         }
 
         opaque_cube->GetTransform().SetRotation(
-            glm::vec3(0.0f, elapsed * 0.6f, 0.0f));
+            Vec3(0.0f, elapsed * 0.6f, 0.0f));
         far_glass->GetTransform().SetRotation(
-            glm::vec3(0.0f, -elapsed * 0.45f, 0.0f));
+            Vec3(0.0f, -elapsed * 0.45f, 0.0f));
         near_glass->GetTransform().SetRotation(
-            glm::vec3(elapsed * 0.25f, elapsed * 0.7f, 0.0f));
+            Vec3(elapsed * 0.25f, elapsed * 0.7f, 0.0f));
 
         const int width = window->GetFramebufferWidth();
         const int height = window->GetFramebufferHeight();

@@ -14,13 +14,13 @@
 #include <string_view>
 #include <vector>
 
-#include <glm/gtc/matrix_transform.hpp>
-#include <spdlog/spdlog.h>
+#include <leisure/math/math.h>
+#include <leisure/core/logger.h>
 
 using namespace leisure;
 
 int main(int argc, char* argv[]) {
-    spdlog::set_level(spdlog::level::debug);
+    SetLogLevel(LogLevel::Debug);
     EngineConfig config;
     config.window_title = "Leisure Engine - Post Processing";
     config.window_width = 1440;
@@ -60,9 +60,9 @@ int main(int argc, char* argv[]) {
 
     struct ObjectDesc {
         MeshHandle mesh;
-        glm::vec3 position;
-        glm::vec3 scale;
-        glm::vec4 color;
+        Vec3 position;
+        Vec3 scale;
+        Vec4 color;
     };
     const std::array<ObjectDesc, 7> objects = {{
         {sphere, {-3.2f, 1.3f, -1.0f}, {1.2f, 1.2f, 1.2f},
@@ -185,7 +185,7 @@ int main(int argc, char* argv[]) {
             if (i == 4) {
                 continue;
             }
-            nodes[i]->GetTransform().SetRotation(glm::vec3(
+            nodes[i]->GetTransform().SetRotation(Vec3(
                 time * (0.18f + i * 0.03f),
                 time * (0.35f + i * 0.04f), 0.0f));
         }
@@ -193,13 +193,13 @@ int main(int argc, char* argv[]) {
         const float aspect =
             static_cast<float>(std::max(1u, renderer->GetRenderWidth())) /
             static_cast<float>(std::max(1u, renderer->GetRenderHeight()));
-        const glm::vec3 camera_position(0.0f, 2.2f, 11.5f);
+        const Vec3 camera_position(0.0f, 2.2f, 11.5f);
         FrameParams frame;
-        frame.view_proj = glm::perspectiveRH_ZO(
-            glm::radians(52.0f), aspect, 0.1f, 100.0f) *
-            glm::lookAtRH(
-                camera_position, glm::vec3(0.0f, 0.0f, -1.0f),
-                glm::vec3(0.0f, 1.0f, 0.0f));
+        frame.view_proj = PerspectiveRH_ZO(
+            Radians(52.0f), aspect, 0.1f, 100.0f) *
+            LookAtRH(
+                camera_position, Vec3(0.0f, 0.0f, -1.0f),
+                Vec3(0.0f, 1.0f, 0.0f));
         frame.camera_pos = camera_position;
         scene->SetFrameParams(frame);
         for (auto& node : nodes) {

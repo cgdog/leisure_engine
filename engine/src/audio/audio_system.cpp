@@ -8,7 +8,7 @@
 #include <vector>
 
 #include <miniaudio.h>
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 
 #include "leisure/core/transform.h"
 
@@ -226,7 +226,7 @@ AudioSpatialMode AudioSourceComponent::GetSpatialMode() const {
         AudioSpatialMode::TwoDimensional;
 }
 
-void AudioSourceComponent::SetPosition(const glm::vec3& position) {
+void AudioSourceComponent::SetPosition(const Vec3& position) {
     if (IsValid()) {
         impl_->desc.position = position;
         ma_sound_set_position(
@@ -234,11 +234,11 @@ void AudioSourceComponent::SetPosition(const glm::vec3& position) {
     }
 }
 
-glm::vec3 AudioSourceComponent::GetPosition() const {
-    return impl_ ? impl_->desc.position : glm::vec3(0.0f);
+Vec3 AudioSourceComponent::GetPosition() const {
+    return impl_ ? impl_->desc.position : Vec3(0.0f);
 }
 
-void AudioSourceComponent::SetVelocity(const glm::vec3& velocity) {
+void AudioSourceComponent::SetVelocity(const Vec3& velocity) {
     if (IsValid()) {
         impl_->desc.velocity = velocity;
         ma_sound_set_velocity(
@@ -344,7 +344,7 @@ bool AudioListenerComponent::IsEnabled() const {
     return IsValid() && impl_->enabled;
 }
 
-void AudioListenerComponent::SetPosition(const glm::vec3& position) {
+void AudioListenerComponent::SetPosition(const Vec3& position) {
     if (IsValid()) {
         ma_engine_listener_set_position(
             impl_->engine, impl_->index,
@@ -352,7 +352,7 @@ void AudioListenerComponent::SetPosition(const glm::vec3& position) {
     }
 }
 
-void AudioListenerComponent::SetVelocity(const glm::vec3& velocity) {
+void AudioListenerComponent::SetVelocity(const Vec3& velocity) {
     if (IsValid()) {
         ma_engine_listener_set_velocity(
             impl_->engine, impl_->index,
@@ -361,16 +361,16 @@ void AudioListenerComponent::SetVelocity(const glm::vec3& velocity) {
 }
 
 void AudioListenerComponent::SetOrientation(
-    const glm::vec3& forward, const glm::vec3& up) {
+    const Vec3& forward, const Vec3& up) {
     if (!IsValid()) {
         return;
     }
-    const glm::vec3 safe_forward =
-        glm::length(forward) > 0.0001f ?
-            glm::normalize(forward) : glm::vec3(0.0f, 0.0f, -1.0f);
-    const glm::vec3 safe_up =
-        glm::length(up) > 0.0001f ?
-            glm::normalize(up) : glm::vec3(0.0f, 1.0f, 0.0f);
+    const Vec3 safe_forward =
+        Length(forward) > 0.0001f ?
+            Normalize(forward) : Vec3(0.0f, 0.0f, -1.0f);
+    const Vec3 safe_up =
+        Length(up) > 0.0001f ?
+            Normalize(up) : Vec3(0.0f, 1.0f, 0.0f);
     ma_engine_listener_set_direction(
         impl_->engine, impl_->index,
         safe_forward.x, safe_forward.y, safe_forward.z);
@@ -382,10 +382,10 @@ void AudioListenerComponent::SetOrientation(
 void AudioListenerComponent::SyncFromTransform(
     const Transform& transform) {
     SetPosition(transform.GetWorldPosition());
-    const glm::quat rotation = transform.GetWorldRotation();
+    const Quat rotation = transform.GetWorldRotation();
     SetOrientation(
-        rotation * glm::vec3(0.0f, 0.0f, -1.0f),
-        rotation * glm::vec3(0.0f, 1.0f, 0.0f));
+        rotation * Vec3(0.0f, 0.0f, -1.0f),
+        rotation * Vec3(0.0f, 1.0f, 0.0f));
 }
 
 void AudioListenerComponent::Invalidate() {
@@ -413,7 +413,7 @@ bool AudioSystem::Initialize(const AudioSystemConfig& config) {
     const ma_result result =
         ma_engine_init(&engine_config, &impl_->engine);
     if (result != MA_SUCCESS) {
-        SPDLOG_ERROR(
+        LOG_ERROR(
             "Failed to initialize audio device: {}",
             ma_result_description(result));
         return false;
@@ -433,7 +433,7 @@ bool AudioSystem::Initialize(const AudioSystemConfig& config) {
             &impl_->sfx_group, &impl_->sfx_group_initialized) ||
         !initialize_group(
             &impl_->ui_group, &impl_->ui_group_initialized)) {
-        SPDLOG_ERROR("Failed to initialize audio mixer groups");
+        LOG_ERROR("Failed to initialize audio mixer groups");
         Shutdown();
         return false;
     }
@@ -442,7 +442,7 @@ bool AudioSystem::Initialize(const AudioSystemConfig& config) {
     SetBusVolume(AudioBus::Music, 1.0f);
     SetBusVolume(AudioBus::Sfx, 1.0f);
     SetBusVolume(AudioBus::UI, 1.0f);
-    SPDLOG_INFO("Audio system initialized with miniaudio {}",
+    LOG_INFO("Audio system initialized with miniaudio {}",
                 ma_version_string());
     return true;
 }
@@ -530,7 +530,7 @@ std::shared_ptr<AudioSourceComponent> AudioSystem::CreateSource(
         &impl_->engine, desc.path.c_str(), flags,
         impl_->GroupForBus(desc.bus), nullptr, &source_impl->sound);
     if (result != MA_SUCCESS) {
-        SPDLOG_ERROR(
+        LOG_ERROR(
             "Failed to load audio '{}': {}",
             desc.path, ma_result_description(result));
         return nullptr;
@@ -607,8 +607,8 @@ std::shared_ptr<AudioListenerComponent> AudioSystem::CreateListener(
         new AudioListenerComponent(std::move(listener_impl)));
     listener->SetEnabled(true);
     listener->SetOrientation(
-        glm::vec3(0.0f, 0.0f, -1.0f),
-        glm::vec3(0.0f, 1.0f, 0.0f));
+        Vec3(0.0f, 0.0f, -1.0f),
+        Vec3(0.0f, 1.0f, 0.0f));
     impl_->listeners.push_back(listener);
     return listener;
 }

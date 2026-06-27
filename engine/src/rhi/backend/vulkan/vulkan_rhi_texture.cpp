@@ -1,6 +1,6 @@
 #include "vulkan_rhi_texture.h"
 #include "vulkan_rhi_device.h"
-#include <spdlog/spdlog.h>
+#include <leisure/core/logger.h>
 #include <cstring>
 
 namespace leisure {
@@ -129,7 +129,7 @@ namespace leisure {
         alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
 
         if (vmaCreateImage(allocator_, &image_info, &alloc_info, &image_, &allocation_, nullptr) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create Vulkan cube map image ({}x{}x6, {} mips)", face_size, face_size, mip_levels_);
+            LOG_ERROR("Failed to create Vulkan cube map image ({}x{}x6, {} mips)", face_size, face_size, mip_levels_);
             image_ = VK_NULL_HANDLE;
             allocation_ = VK_NULL_HANDLE;
             return;
@@ -160,7 +160,7 @@ namespace leisure {
         view_info.subresourceRange.layerCount = 6;
 
         if (vkCreateImageView(logical_device_, &view_info, nullptr, &image_view_) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create cube map image view");
+            LOG_ERROR("Failed to create cube map image view");
             image_view_ = VK_NULL_HANDLE;
         }
     }
@@ -211,7 +211,7 @@ namespace leisure {
         alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
         if (vmaCreateImage(allocator_, &image_info, &alloc_info,
                            &image_, &allocation_, nullptr) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create Vulkan texture array ({}x{}x{})",
+            LOG_ERROR("Failed to create Vulkan texture array ({}x{}x{})",
                          width_, height_, layer_count_);
             return;
         }
@@ -228,7 +228,7 @@ namespace leisure {
         view_info.subresourceRange.layerCount = layer_count_;
         if (vkCreateImageView(logical_device_, &view_info, nullptr,
                               &image_view_) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create Vulkan texture array view");
+            LOG_ERROR("Failed to create Vulkan texture array view");
             return;
         }
 
@@ -239,7 +239,7 @@ namespace leisure {
             view_info.subresourceRange.baseArrayLayer = layer;
             if (vkCreateImageView(logical_device_, &view_info, nullptr,
                                   &layer_views_[layer]) != VK_SUCCESS) {
-                SPDLOG_ERROR("Failed to create texture array layer view {}", layer);
+                LOG_ERROR("Failed to create texture array layer view {}", layer);
             }
         }
     }
@@ -296,7 +296,7 @@ namespace leisure {
         alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
 
         if (vmaCreateImage(allocator_, &image_info, &alloc_info, &image_, &allocation_, nullptr) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create Vulkan image ({}x{})", width_, height_);
+            LOG_ERROR("Failed to create Vulkan image ({}x{})", width_, height_);
             image_ = VK_NULL_HANDLE;
             allocation_ = VK_NULL_HANDLE;
             return;
@@ -342,7 +342,7 @@ namespace leisure {
 
         if (vmaCreateBuffer(allocator_, &buffer_info, &staging_alloc_info,
                            &staging_buffer, &staging_allocation, nullptr) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create staging buffer for texture upload");
+            LOG_ERROR("Failed to create staging buffer for texture upload");
             return;
         }
 
@@ -450,7 +450,7 @@ namespace leisure {
         view_info.subresourceRange.layerCount = 1;
 
         if (vkCreateImageView(logical_device_, &view_info, nullptr, &image_view_) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create image view");
+            LOG_ERROR("Failed to create image view");
             image_view_ = VK_NULL_HANDLE;
         }
     }
@@ -478,7 +478,7 @@ namespace leisure {
 
         if (vmaCreateBuffer(allocator_, &buffer_info, &staging_alloc_info,
                            &staging_buffer, &staging_allocation, nullptr) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create staging buffer for cube map upload");
+            LOG_ERROR("Failed to create staging buffer for cube map upload");
             return;
         }
 
@@ -681,7 +681,7 @@ namespace leisure {
 
         vkFreeCommandBuffers(logical_device_, command_pool_, 1, &cmd_buffer);
 
-        SPDLOG_DEBUG("Generated {} mip levels for cube map ({}x{})", mip_levels_, width_, height_);
+        LOG_DEBUG("Generated {} mip levels for cube map ({}x{})", mip_levels_, width_, height_);
     }
 
     VulkanRHISampler::VulkanRHISampler(IRHIDevice* device, const RHISamplerDesc& desc) {
@@ -706,7 +706,7 @@ namespace leisure {
         sampler_info.mipLodBias = 0.0f;
 
         if (vkCreateSampler(logical_device_, &sampler_info, nullptr, &sampler_) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create sampler");
+            LOG_ERROR("Failed to create sampler");
             sampler_ = VK_NULL_HANDLE;
         }
     }
@@ -742,7 +742,7 @@ namespace leisure {
 
         VkImageView face_view;
         if (vkCreateImageView(logical_device_, &view_info, nullptr, &face_view) != VK_SUCCESS) {
-            SPDLOG_ERROR("Failed to create face image view for face={} mip={}", face_index, mip_level);
+            LOG_ERROR("Failed to create face image view for face={} mip={}", face_index, mip_level);
             return VK_NULL_HANDLE;
         }
 

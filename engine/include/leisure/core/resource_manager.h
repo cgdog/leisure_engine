@@ -4,7 +4,7 @@
 #include <unordered_map>
 #include <memory>
 #include <vector>
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 #include "leisure/animation/animation.h"
 #include "leisure/core/material.h"
 #include "leisure/core/resource.h"
@@ -65,7 +65,7 @@ struct GLTFMeshInstance {
     uint32_t mesh_index = 0;
     uint32_t node_index = 0;
     int32_t skin_index = -1;
-    glm::mat4 transform = glm::mat4(1.0f);
+    Mat4 transform = Mat4(1.0f);
     std::string name;
 };
 
@@ -98,14 +98,14 @@ public:
             data.vertices.reserve(vertices_.size());
             for (const auto& v : vertices_) {
                 leisure::Vertex rhi_vertex;
-                rhi_vertex.position = glm::vec3(v.position[0], v.position[1], v.position[2]);
-                rhi_vertex.normal = glm::vec3(v.normal[0], v.normal[1], v.normal[2]);
-                rhi_vertex.texcoord = glm::vec2(v.uv[0], v.uv[1]);
-                rhi_vertex.color = glm::vec3(1.0f, 1.0f, 1.0f);
-                rhi_vertex.tangent = glm::vec4(v.tangent[0], v.tangent[1], v.tangent[2], v.tangent[3]);
-                rhi_vertex.joints = glm::uvec4(
+                rhi_vertex.position = Vec3(v.position[0], v.position[1], v.position[2]);
+                rhi_vertex.normal = Vec3(v.normal[0], v.normal[1], v.normal[2]);
+                rhi_vertex.texcoord = Vec2(v.uv[0], v.uv[1]);
+                rhi_vertex.color = Vec3(1.0f, 1.0f, 1.0f);
+                rhi_vertex.tangent = Vec4(v.tangent[0], v.tangent[1], v.tangent[2], v.tangent[3]);
+                rhi_vertex.joints = UVec4(
                     v.joints[0], v.joints[1], v.joints[2], v.joints[3]);
-                rhi_vertex.weights = glm::vec4(
+                rhi_vertex.weights = Vec4(
                     v.weights[0], v.weights[1], v.weights[2], v.weights[3]);
                 data.vertices.push_back(rhi_vertex);
             }
@@ -116,14 +116,14 @@ public:
             data.vertices.reserve(vertices_.size());
             for (const auto& v : vertices_) {
                 leisure::Vertex rhi_vertex;
-                rhi_vertex.position = glm::vec3(v.position[0], v.position[1], v.position[2]);
-                rhi_vertex.normal = glm::vec3(v.normal[0], v.normal[1], v.normal[2]);
-                rhi_vertex.texcoord = glm::vec2(v.uv[0], v.uv[1]);
-                rhi_vertex.color = glm::vec3(1.0f, 1.0f, 1.0f);
-                rhi_vertex.tangent = glm::vec4(v.tangent[0], v.tangent[1], v.tangent[2], v.tangent[3]);
-                rhi_vertex.joints = glm::uvec4(
+                rhi_vertex.position = Vec3(v.position[0], v.position[1], v.position[2]);
+                rhi_vertex.normal = Vec3(v.normal[0], v.normal[1], v.normal[2]);
+                rhi_vertex.texcoord = Vec2(v.uv[0], v.uv[1]);
+                rhi_vertex.color = Vec3(1.0f, 1.0f, 1.0f);
+                rhi_vertex.tangent = Vec4(v.tangent[0], v.tangent[1], v.tangent[2], v.tangent[3]);
+                rhi_vertex.joints = UVec4(
                     v.joints[0], v.joints[1], v.joints[2], v.joints[3]);
-                rhi_vertex.weights = glm::vec4(
+                rhi_vertex.weights = Vec4(
                     v.weights[0], v.weights[1], v.weights[2], v.weights[3]);
                 data.vertices.push_back(rhi_vertex);
             }

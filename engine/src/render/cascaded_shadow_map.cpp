@@ -12,60 +12,59 @@
 #include <limits>
 #include <vector>
 
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/type_ptr.hpp>
-#include <spdlog/spdlog.h>
+#include <leisure/math/math.h>
+#include <leisure/core/logger.h>
 
 namespace leisure {
 namespace {
 
-std::array<glm::vec3, 8> FrustumCorners(
-    const glm::mat4& view, float fov, float aspect,
+std::array<Vec3, 8> FrustumCorners(
+    const Mat4& view, float fov, float aspect,
     float near_plane, float far_plane) {
-    const glm::mat4 projection =
-        glm::perspectiveRH_ZO(fov, aspect, near_plane, far_plane);
-    const glm::mat4 inverse_view_projection = glm::inverse(projection * view);
+    const Mat4 projection =
+        PerspectiveRH_ZO(fov, aspect, near_plane, far_plane);
+    const Mat4 inverse_view_projection = Inverse(projection * view);
 
-    std::array<glm::vec3, 8> corners{};
+    std::array<Vec3, 8> corners{};
     size_t index = 0;
     for (uint32_t z = 0; z < 2; ++z) {
         for (uint32_t y = 0; y < 2; ++y) {
             for (uint32_t x = 0; x < 2; ++x) {
-                glm::vec4 corner = inverse_view_projection * glm::vec4(
+                Vec4 corner = inverse_view_projection * Vec4(
                     x == 0 ? -1.0f : 1.0f,
                     y == 0 ? -1.0f : 1.0f,
                     static_cast<float>(z),
                     1.0f);
-                corners[index++] = glm::vec3(corner) / corner.w;
+                corners[index++] = Vec3(corner) / corner.w;
             }
         }
     }
     return corners;
 }
 
-glm::mat4 FitDirectionalLight(
-    const std::array<glm::vec3, 8>& corners,
-    const glm::vec3& light_direction,
+Mat4 FitDirectionalLight(
+    const std::array<Vec3, 8>& corners,
+    const Vec3& light_direction,
     uint32_t resolution,
     float depth_padding) {
-    glm::vec3 center(0.0f);
-    for (const glm::vec3& corner : corners) center += corner;
+    Vec3 center(0.0f);
+    for (const Vec3& corner : corners) center += corner;
     center /= static_cast<float>(corners.size());
 
     float radius = 0.0f;
-    for (const glm::vec3& corner : corners) {
-        radius = std::max(radius, glm::length(corner - center));
+    for (const Vec3& corner : corners) {
+        radius = std::max(radius, Length(corner - center));
     }
     radius = std::ceil(radius * 16.0f) / 16.0f;
 
-    const glm::vec3 light_dir = glm::normalize(light_direction);
-    const glm::vec3 up = std::abs(glm::dot(light_dir, glm::vec3(0, 1, 0))) > 0.95f ?
-        glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
-    const glm::vec3 eye =
+    const Vec3 light_dir = Normalize(light_direction);
+    const Vec3 up = std::abs(Dot(light_dir, Vec3(0, 1, 0))) > 0.95f ?
+        Vec3(0, 0, 1) : Vec3(0, 1, 0);
+    const Vec3 eye =
         center + light_dir * (radius + depth_padding);
-    const glm::mat4 light_view = glm::lookAtRH(eye, center, up);
+    const Mat4 light_view = LookAtRH(eye, center, up);
 
-    glm::vec3 center_light = glm::vec3(light_view * glm::vec4(center, 1.0f));
+    Vec3 center_light = Vec3(light_view * Vec4(center, 1.0f));
     const float texel_size = (2.0f * radius) /
         static_cast<float>(std::max(1u, resolution));
     center_light.x = std::floor(center_light.x / texel_size) * texel_size;
@@ -73,8 +72,8 @@ glm::mat4 FitDirectionalLight(
 
     float min_z = std::numeric_limits<float>::max();
     float max_z = std::numeric_limits<float>::lowest();
-    for (const glm::vec3& corner : corners) {
-        const float z = (light_view * glm::vec4(corner, 1.0f)).z;
+    for (const Vec3& corner : corners) {
+        const float z = (light_view * Vec4(corner, 1.0f)).z;
         min_z = std::min(min_z, z);
         max_z = std::max(max_z, z);
     }
@@ -82,7 +81,7 @@ glm::mat4 FitDirectionalLight(
     const float near_distance = std::max(0.01f, -max_z - depth_padding);
     const float far_distance =
         std::max(near_distance + 0.1f, -min_z + depth_padding);
-    const glm::mat4 light_projection = glm::orthoRH_ZO(
+    const Mat4 light_projection = OrthoRH_ZO(
         center_light.x - radius, center_light.x + radius,
         center_light.y - radius, center_light.y + radius,
         near_distance, far_distance);
@@ -120,7 +119,7 @@ bool CascadedShadowMap::Initialize(
     sampler_desc.address_mode_w = RHISamplerAddressMode::ClampToEdge;
     depth_sampler_ = CreateRHISampler(device_, sampler_desc);
     if (!depth_texture_ || !depth_sampler_) {
-        SPDLOG_ERROR("Failed to create cascaded shadow depth resources");
+        LOG_ERROR("Failed to create cascaded shadow depth resources");
         Cleanup();
         return false;
     }
@@ -154,7 +153,7 @@ bool CascadedShadowMap::Initialize(
         !all_data_buffers_valid ||
         depth_shader_ == INVALID_SHADER ||
         depth_pipeline_ == INVALID_PIPELINE) {
-        SPDLOG_ERROR("Failed to initialize cascaded shadow map");
+        LOG_ERROR("Failed to initialize cascaded shadow map");
         Cleanup();
         return false;
     }
@@ -189,12 +188,12 @@ void CascadedShadowMap::Cleanup() {
 }
 
 void CascadedShadowMap::Update(
-    const glm::mat4& view_matrix,
+    const Mat4& view_matrix,
     float vertical_fov_radians,
     float aspect_ratio,
     float near_plane,
     float far_plane,
-    const glm::vec3& light_direction,
+    const Vec3& light_direction,
     uint32_t frame_index) {
     if (!renderer_ || data_buffer_handles_.empty()) return;
     current_data_buffer_handle_ =
@@ -213,7 +212,7 @@ void CascadedShadowMap::Update(
             near_plane * std::pow(shadow_far / near_plane, ratio);
         const float uniform =
             near_plane + (shadow_far - near_plane) * ratio;
-        const float split = glm::mix(
+        const float split = Mix(
             uniform, logarithmic, std::clamp(config_.split_lambda, 0.0f, 1.0f));
 
         cascade_splits_[cascade] = split;
@@ -229,7 +228,7 @@ void CascadedShadowMap::Update(
     for (uint32_t cascade = cascade_count;
          cascade < kMaxShadowCascades; ++cascade) {
         cascade_splits_[cascade] = shadow_far;
-        light_view_proj_[cascade] = glm::mat4(1.0f);
+        light_view_proj_[cascade] = Mat4(1.0f);
     }
 
     for (uint32_t i = 0; i < kMaxShadowCascades; ++i) {
@@ -237,11 +236,11 @@ void CascadedShadowMap::Update(
         gpu_data_.cascade_splits[i] = cascade_splits_[i];
     }
     gpu_data_.view_matrix = view_matrix;
-    gpu_data_.shadow_params = glm::vec4(
+    gpu_data_.shadow_params = Vec4(
         config_.bias, config_.normal_bias,
         static_cast<float>(config_.resolution),
         config_.enabled ? 1.0f : 0.0f);
-    gpu_data_.shadow_options = glm::ivec4(
+    gpu_data_.shadow_options = IVec4(
         static_cast<int32_t>(cascade_count),
         config_.visualize_cascades ? 1 : 0, 1, 0);
     renderer_->UpdateBuffer(

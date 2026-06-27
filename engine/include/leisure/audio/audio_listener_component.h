@@ -2,7 +2,7 @@
 
 #include <memory>
 
-#include <glm/glm.hpp>
+#include <leisure/math/math.h>
 
 namespace leisure {
 
@@ -19,9 +19,9 @@ public:
     bool IsValid() const;
     void SetEnabled(bool enabled);
     bool IsEnabled() const;
-    void SetPosition(const glm::vec3& position);
-    void SetVelocity(const glm::vec3& velocity);
-    void SetOrientation(const glm::vec3& forward, const glm::vec3& up);
+    void SetPosition(const Vec3& position);
+    void SetVelocity(const Vec3& velocity);
+    void SetOrientation(const Vec3& forward, const Vec3& up);
     void SyncFromTransform(const Transform& transform);
 
 private:
