@@ -1,4 +1,6 @@
 set(engine_name leisure_engine)
+get_filename_component(
+    LEISURE_ENGINE_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 
 add_library(${engine_name} STATIC)
 target_sources(${engine_name}
@@ -84,9 +86,9 @@ target_include_directories(${engine_name}
 
 # Mark third-party includes as SYSTEM to suppress warnings
 target_include_directories(${engine_name} SYSTEM PRIVATE
-    ${CMAKE_SOURCE_DIR}/third_party/VulkanMemoryAllocator-3.3.0/include
-    ${CMAKE_SOURCE_DIR}/third_party/tinygltf-release
-    ${CMAKE_SOURCE_DIR}/third_party/miniaudio
+    ${LEISURE_ENGINE_ROOT_DIR}/third_party/VulkanMemoryAllocator-3.3.0/include
+    ${LEISURE_ENGINE_ROOT_DIR}/third_party/tinygltf-release
+    ${LEISURE_ENGINE_ROOT_DIR}/third_party/miniaudio
 )
 
 target_link_libraries(${engine_name} PRIVATE Vulkan::Vulkan glfw)
@@ -100,7 +102,7 @@ if(UNIX AND NOT APPLE)
 endif()
 
 set(LEISURE_STB_VORBIS_SOURCE
-    "${CMAKE_SOURCE_DIR}/third_party/stb_vorbis/stb_vorbis.c")
+    "${LEISURE_ENGINE_ROOT_DIR}/third_party/stb_vorbis/stb_vorbis.c")
 target_compile_definitions(${engine_name} PRIVATE
     LEISURE_STB_VORBIS_SOURCE="${LEISURE_STB_VORBIS_SOURCE}")
 message(STATUS "Vulkan found: ${Vulkan_FOUND}")
