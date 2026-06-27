@@ -3,8 +3,8 @@
 namespace leisure {
 
 class AudioSystem;
-class GameUI;
+class ToolUI;
 
-void DrawAudioDebugUI(GameUI& ui, AudioSystem& audio_system);
+void DrawAudioDebugUI(ToolUI& ui, AudioSystem& audio_system);
 
 }  // namespace leisure

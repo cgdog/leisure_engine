@@ -7,7 +7,7 @@
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
-#include <leisure/ui/game_ui.h>
+#include <leisure/ui/tool_ui.h>
 
 #include <algorithm>
 #include <array>
@@ -306,7 +306,7 @@ int main(int argc, char* argv[]) {
     config.window_title = "Leisure Engine - Game Demo - Tower Defense";
     config.window_width = 1440;
     config.window_height = 900;
-    config.enable_game_ui = true;
+    config.enable_tool_ui = true;
     config.enable_performance_stats = true;
 
     Engine engine;
@@ -579,7 +579,7 @@ int main(int argc, char* argv[]) {
     std::array<std::string_view, 3> tower_names = {
         tower_specs[0].name, tower_specs[1].name, tower_specs[2].name};
 
-    engine.SetUICallback([&](GameUI& ui) {
+    engine.SetToolUICallback([&](ToolUI& ui) {
         ui.SetNextWindowPosition(18.0f, 18.0f);
         ui.SetNextWindowSize(330.0f, 0.0f);
         if (ui.BeginWindow("Tower Defense")) {
@@ -624,10 +624,10 @@ int main(int argc, char* argv[]) {
             window->RequestClose();
         }
 
-        GameUI* game_ui = engine.GetGameUI();
+        ToolUI* tool_ui = engine.GetToolUI();
         const bool keyboard_captured =
-            game_ui && game_ui->WantsKeyboardCapture();
-        const bool mouse_captured = game_ui && game_ui->WantsMouseCapture();
+            tool_ui && tool_ui->WantsKeyboardCapture();
+        const bool mouse_captured = tool_ui && tool_ui->WantsMouseCapture();
 
         if (!keyboard_captured) {
             if (keyboard->IsKeyDown(KeyCode::Number1)) selected_tower = 0;

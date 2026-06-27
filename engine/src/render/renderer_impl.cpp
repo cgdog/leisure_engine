@@ -5,6 +5,7 @@
 #include "leisure/render/render_graph.h"
 #include "leisure/rhi/rhi_factory.h"
 #include "leisure/rhi/rhi_command_buffer.h"
+#include "ui/overlay_draw_data.h"
 #include <leisure/core/logger.h>
 #include <algorithm>
 #include <array>
@@ -314,7 +315,21 @@ namespace leisure {
                 << static_cast<uint32_t>(desc.color_blend_op) << '|'
                 << static_cast<uint32_t>(desc.source_alpha_blend_factor) << '|'
                 << static_cast<uint32_t>(desc.destination_alpha_blend_factor) << '|'
-                << static_cast<uint32_t>(desc.alpha_blend_op);
+                << static_cast<uint32_t>(desc.alpha_blend_op) << '|'
+                << desc.vertex_bindings.size() << '|'
+                << desc.vertex_attributes.size();
+            for (const RHIVertexBinding& binding : desc.vertex_bindings) {
+                key << '|' << binding.binding << ':'
+                    << binding.stride << ':'
+                    << binding.input_rate;
+            }
+            for (const RHIVertexAttribute& attribute :
+                 desc.vertex_attributes) {
+                key << '|' << attribute.location << ':'
+                    << attribute.binding << ':'
+                    << attribute.offset << ':'
+                    << attribute.format;
+            }
             return key.str();
         }
 
@@ -938,8 +953,14 @@ namespace leisure {
         desc.fragment_shader =
             pipeline_desc.fragment_shader != INVALID_SHADER ?
                 fs_it->second.shader.get() : nullptr;
-        desc.vertex_bindings.push_back(default_vertex_binding_);
-        desc.vertex_attributes = default_vertex_attributes_;
+        if (!pipeline_desc.vertex_bindings.empty() ||
+            !pipeline_desc.vertex_attributes.empty()) {
+            desc.vertex_bindings = pipeline_desc.vertex_bindings;
+            desc.vertex_attributes = pipeline_desc.vertex_attributes;
+        } else {
+            desc.vertex_bindings.push_back(default_vertex_binding_);
+            desc.vertex_attributes = default_vertex_attributes_;
+        }
         desc.topology = pipeline_desc.topology;
         desc.polygon_mode = pipeline_desc.polygon_mode;
         desc.cull_mode = pipeline_desc.cull_mode;
@@ -1309,6 +1330,11 @@ namespace leisure {
     IRHITexture* Renderer::ResolveTexture(TextureHandle texture) const {
         const auto it = textures_.find(texture);
         return it != textures_.end() ? it->second.rhi_texture : nullptr;
+    }
+
+    IRHIBuffer* Renderer::ResolveBuffer(BufferHandle buffer) const {
+        const auto it = buffers_.find(buffer);
+        return it != buffers_.end() ? it->second.buffer.get() : nullptr;
     }
 
     RHITextureFormat Renderer::ResolveTargetFormat(
@@ -1793,6 +1819,28 @@ namespace leisure {
                 nullptr : ResolveTexture(depth_target));
     }
 
+    bool Renderer::BeginBackbufferLoadPass(
+        IRHICommandBuffer* command_buffer, uint32_t image_index,
+        uint32_t* width, uint32_t* height) {
+        if (!command_buffer || !swapchain_ || !width || !height) {
+            return false;
+        }
+        *width = swapchain_->GetWidth();
+        *height = swapchain_->GetHeight();
+        command_buffer->SetDepthAttachment(nullptr, nullptr);
+        return command_buffer->BeginRendering(
+            swapchain_->GetNativeImageView(image_index),
+            swapchain_->GetNativeImage(image_index),
+            *width, *height, nullptr);
+    }
+
+    bool Renderer::EndBackbufferPass(
+        IRHICommandBuffer* command_buffer, uint32_t image_index) {
+        return command_buffer && swapchain_ &&
+            command_buffer->EndRendering(
+                swapchain_->GetNativeImage(image_index));
+    }
+
     bool Renderer::BeginColorPassMRT(
         IRHICommandBuffer* command_buffer,
         const std::vector<TextureHandle>& color_targets,
@@ -2043,6 +2091,88 @@ namespace leisure {
             desc.color_target, INVALID_TEXTURE);
     }
 
+    bool Renderer::RenderBackbufferOverlayPass(
+        IRHICommandBuffer* command_buffer, uint32_t image_index,
+        BackbufferOverlayCallback callback) {
+        if (!command_buffer || !callback) {
+            return false;
+        }
+        uint32_t width = 0;
+        uint32_t height = 0;
+        if (!BeginBackbufferLoadPass(
+                command_buffer, image_index, &width, &height)) {
+            return false;
+        }
+        command_buffer->SetViewport(
+            0.0f, 0.0f, static_cast<float>(width),
+            static_cast<float>(height));
+        command_buffer->SetScissor(0, 0, width, height);
+        callback(command_buffer);
+        return EndBackbufferPass(command_buffer, image_index);
+    }
+
+    bool Renderer::RenderRuntimeOverlay(
+        IRHICommandBuffer* command_buffer, uint32_t image_index,
+        const RuntimeOverlayDrawData& draw_data) {
+        if (!command_buffer || draw_data.pipeline == INVALID_PIPELINE ||
+            draw_data.vertex_buffer == INVALID_BUFFER ||
+            draw_data.index_buffer == INVALID_BUFFER ||
+            draw_data.index_count == 0 || draw_data.batches.empty()) {
+            return true;
+        }
+        auto pipeline_it = pipelines_.find(draw_data.pipeline);
+        if (pipeline_it == pipelines_.end()) {
+            return false;
+        }
+        IRHIBuffer* vertex_buffer = ResolveBuffer(draw_data.vertex_buffer);
+        IRHIBuffer* index_buffer = ResolveBuffer(draw_data.index_buffer);
+        if (!vertex_buffer || !index_buffer) {
+            return false;
+        }
+        PipelineResource& resource = pipeline_it->second;
+        IRHIPipeline* pipeline = ResolveGraphicsPipeline(
+            &resource, GetBackbufferFormat(), 1, false);
+        if (!pipeline) {
+            return false;
+        }
+
+        uint32_t width = 0;
+        uint32_t height = 0;
+        if (!BeginBackbufferLoadPass(
+                command_buffer, image_index, &width, &height)) {
+            return false;
+        }
+        command_buffer->SetViewport(
+            0.0f, 0.0f, static_cast<float>(width),
+            static_cast<float>(height));
+        command_buffer->SetScissor(0, 0, width, height);
+        command_buffer->BindPipeline(
+            pipeline->GetNativeHandle(), pipeline->GetBindPoint());
+        command_buffer->BindVertexBuffer(0, vertex_buffer, 0);
+        command_buffer->BindIndexBuffer(index_buffer, 0);
+
+        for (const OverlayGpuBatch& batch : draw_data.batches) {
+            if (batch.index_count == 0) {
+                continue;
+            }
+            TextureHandle texture = batch.texture;
+            if (texture == INVALID_TEXTURE) {
+                texture = draw_data.fallback_texture;
+            }
+            MaterialParameters material;
+            material.SetTexture("gTexture", texture);
+            BindMaterialResources(
+                command_buffer, material, resource, pipeline, false);
+            command_buffer->DrawIndexed(
+                batch.index_count, 1, batch.first_index, 0, 0);
+            if (performance_stats_) {
+                performance_stats_->RecordDrawCall(batch.index_count / 3);
+            }
+        }
+
+        return EndBackbufferPass(command_buffer, image_index);
+    }
+
     void Renderer::AddDefaultFramePasses(
         RenderGraph* graph, uint32_t image_index) {
         if (deferred_rendering_ && deferred_rendering_->IsEnabled() &&
@@ -2107,6 +2237,10 @@ namespace leisure {
         RenderGraph local_graph;
         RenderGraph* active_graph = graph ? graph : &local_graph;
         AddDefaultFramePasses(active_graph, image_index);
+        if (late_render_graph_callback_) {
+            late_render_graph_callback_(
+                *active_graph, current_frame_data_, image_index);
+        }
         const bool success = active_graph->Execute({
             .command_buffer = command_buffer,
             .renderer = this,

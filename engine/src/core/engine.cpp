@@ -2,7 +2,8 @@
 #include "leisure/events/application_events.h"
 #include "leisure/rhi/rhi_command_buffer.h"
 #include "leisure/ui/performance_stats_ui.h"
-#include "ui/game_ui_backend.h"
+#include "ui/overlay_renderer.h"
+#include "ui/tool_ui_backend.h"
 #include <leisure/core/logger.h>
 #include <algorithm>
 #include <chrono>
@@ -79,8 +80,8 @@ namespace leisure {
                     if (!CreateSyncObjects()) {
                         LOG_ERROR("Failed to recreate sync objects after resize");
                     }
-                    if (game_ui_backend_) {
-                        game_ui_backend_->OnSwapchainRecreated(swapchain_.get());
+                    if (tool_ui_backend_) {
+                        tool_ui_backend_->OnSwapchainRecreated(swapchain_.get());
                     }
                 } else {
                     LOG_ERROR("Failed to recreate swapchain on resize");
@@ -153,16 +154,53 @@ namespace leisure {
         
         LOG_INFO("Renderer initialized successfully");
 
-        if (config_.enable_game_ui || config_.enable_performance_stats) {
-            game_ui_backend_ = CreateGameUIBackend();
-            if (!game_ui_backend_ || !game_ui_backend_->Initialize(
+        if (config_.enable_tool_ui || config_.enable_performance_stats) {
+            tool_ui_backend_ = CreateToolUIBackend();
+            if (!tool_ui_backend_ || !tool_ui_backend_->Initialize(
                     window_.get(), rhi_device_.get(), swapchain_.get())) {
-                LOG_ERROR("Failed to initialize the GameUI backend");
+                LOG_ERROR("Failed to initialize the ToolUI backend");
                 return false;
             }
-            renderer_->SetOverlayCallback([this](IRHICommandBuffer* command_buffer) {
-                if (game_ui_backend_) game_ui_backend_->Render(command_buffer);
-            });
+        }
+
+        if (config_.enable_overlay_ui) {
+            overlay_renderer_ = std::make_unique<OverlayRenderer>();
+            if (!overlay_renderer_->Initialize(
+                    renderer_.get(), rhi_device_.get(),
+                    config_.shader_directory)) {
+                LOG_ERROR("Failed to initialize the Runtime Overlay UI");
+                return false;
+            }
+        }
+
+        if (tool_ui_backend_ || overlay_renderer_) {
+            renderer_->SetLateRenderGraphCallback(
+                [this](RenderGraph& graph, const RenderFrameData&,
+                       uint32_t image_index) {
+                    if (overlay_renderer_ &&
+                        overlay_renderer_->HasDrawCommands()) {
+                        overlay_renderer_->AddRenderGraphPass(
+                            graph, image_index);
+                    }
+                    if (tool_ui_backend_) {
+                        graph.AddPass(
+                            "Tool UI",
+                            [](RenderGraphPassBuilder& builder) {
+                                builder.WriteBackbuffer();
+                            },
+                            [this, image_index](
+                                const RenderGraphContext& context) {
+                                return context.renderer
+                                    ->RenderBackbufferOverlayPass(
+                                        context.command_buffer, image_index,
+                                        [this](IRHICommandBuffer*
+                                                   command_buffer) {
+                                            tool_ui_backend_->Render(
+                                                command_buffer);
+                                        });
+                            });
+                    }
+                });
         }
         
         // Initialize scene manager
@@ -290,16 +328,16 @@ namespace leisure {
                 );
             }
 
-            if (game_ui_backend_) {
-                game_ui_backend_->BeginFrame();
+            if (tool_ui_backend_) {
+                tool_ui_backend_->BeginFrame();
                 if (performance_stats_ &&
                     performance_stats_->IsOverlayVisible()) {
                     DrawPerformanceStatsUI(
-                        *game_ui_backend_,
+                        *tool_ui_backend_,
                         performance_stats_->GetSnapshot());
                 }
-                if (ui_callback_) ui_callback_(*game_ui_backend_);
-                game_ui_backend_->EndFrame();
+                if (tool_ui_callback_) tool_ui_callback_(*tool_ui_backend_);
+                tool_ui_backend_->EndFrame();
             }
 
             if (render_callback_) {
@@ -320,6 +358,16 @@ namespace leisure {
                 scene_->BuildRenderFrameData(&frame_data);
             }
             renderer_->SubmitFrameData(frame_data);
+            if (overlay_renderer_) {
+                overlay_renderer_->BeginFrame(
+                    std::max(1u, renderer_->GetRenderWidth()),
+                    std::max(1u, renderer_->GetRenderHeight()),
+                    1.0f);
+                if (overlay_ui_callback_) {
+                    overlay_ui_callback_(
+                        overlay_renderer_->GetUI(), frame_data);
+                }
+            }
             RenderGraph render_graph;
             if (pre_render_callback_) {
                 render_graph.AddPass(
@@ -392,12 +440,17 @@ namespace leisure {
         }
 
         if (renderer_) {
+            renderer_->SetLateRenderGraphCallback(nullptr);
             renderer_->SetOverlayCallback(nullptr);
             renderer_->SetPerformanceStats(nullptr);
         }
-        if (game_ui_backend_) {
-            game_ui_backend_->Shutdown();
-            game_ui_backend_.reset();
+        if (overlay_renderer_) {
+            overlay_renderer_->Cleanup();
+            overlay_renderer_.reset();
+        }
+        if (tool_ui_backend_) {
+            tool_ui_backend_->Shutdown();
+            tool_ui_backend_.reset();
         }
         
         if (physics_world_) {
@@ -442,7 +495,11 @@ namespace leisure {
         LOG_INFO("Engine shutdown complete");
     }
 
-    GameUI* Engine::GetGameUI() const {
-        return game_ui_backend_.get();
+    ToolUI* Engine::GetToolUI() const {
+        return tool_ui_backend_.get();
+    }
+
+    OverlayUI* Engine::GetOverlayUI() const {
+        return overlay_renderer_ ? &overlay_renderer_->GetUI() : nullptr;
     }
 }

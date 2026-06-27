@@ -8,7 +8,7 @@
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
-#include <leisure/ui/game_ui.h>
+#include <leisure/ui/tool_ui.h>
 
 #include <algorithm>
 #include <cmath>
@@ -37,7 +37,7 @@ int main(int argc, char* argv[]) {
     config.window_title = "Leisure Engine - Frustum Culling";
     config.window_width = 1440;
     config.window_height = 900;
-    config.enable_game_ui = true;
+    config.enable_tool_ui = true;
     config.enable_performance_stats = true;
 
     Engine engine;
@@ -164,7 +164,7 @@ int main(int argc, char* argv[]) {
     bool show_camera_gizmo = false;
     bool frustum_culling_enabled = true;
     bool show_world_in_observer = false;
-    engine.SetUICallback([&](GameUI& ui) {
+    engine.SetToolUICallback([&](ToolUI& ui) {
         ui.SetNextWindowSize(360.0f, 0.0f);
         if (ui.BeginWindow("Frustum Culling")) {
             ui.Checkbox("Show camera/frustum gizmo", &show_camera_gizmo);
@@ -191,11 +191,11 @@ int main(int argc, char* argv[]) {
             window->RequestClose();
         }
 
-        GameUI* game_ui = engine.GetGameUI();
+        ToolUI* tool_ui = engine.GetToolUI();
         const bool mouse_captured =
-            game_ui && game_ui->WantsMouseCapture();
+            tool_ui && tool_ui->WantsMouseCapture();
         const bool keyboard_captured =
-            game_ui && game_ui->WantsKeyboardCapture();
+            tool_ui && tool_ui->WantsKeyboardCapture();
         const Vec2 mouse_position = mouse->GetPosition();
         const bool right_mouse_down = mouse->IsButtonDown(MouseButton::Right);
         if (right_mouse_down && !mouse_captured) {

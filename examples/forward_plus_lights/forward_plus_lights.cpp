@@ -7,7 +7,7 @@
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
-#include <leisure/ui/game_ui.h>
+#include <leisure/ui/tool_ui.h>
 
 #include <algorithm>
 #include <array>
@@ -59,7 +59,7 @@ struct AreaLightControls {
     float range = 12.0f;
 };
 
-void DrawPointLightUI(GameUI& ui, const char* label,
+void DrawPointLightUI(ToolUI& ui, const char* label,
                       PointLightControls* controls) {
     ui.Text(label);
     ui.Checkbox((std::string(label) + " enabled").c_str(),
@@ -74,7 +74,7 @@ void DrawPointLightUI(GameUI& ui, const char* label,
                    &controls->range, 1.0f, 24.0f);
 }
 
-void DrawSpotLightUI(GameUI& ui, const char* label,
+void DrawSpotLightUI(ToolUI& ui, const char* label,
                      SpotLightControls* controls) {
     ui.Text(label);
     ui.Checkbox((std::string(label) + " enabled").c_str(),
@@ -93,7 +93,7 @@ void DrawSpotLightUI(GameUI& ui, const char* label,
                    &controls->outer_angle, 1.0f, 85.0f);
 }
 
-void DrawAreaLightUI(GameUI& ui, const char* label,
+void DrawAreaLightUI(ToolUI& ui, const char* label,
                      AreaLightControls* controls) {
     ui.Text(label);
     ui.Checkbox((std::string(label) + " enabled").c_str(),
@@ -117,7 +117,7 @@ int main(int argc, char* argv[]) {
     config.window_title = "Leisure Engine - Forward+ Local Lights";
     config.window_width = 1440;
     config.window_height = 900;
-    config.enable_game_ui = true;
+    config.enable_tool_ui = true;
     config.enable_performance_stats = true;
 
     Engine engine;
@@ -239,7 +239,7 @@ int main(int argc, char* argv[]) {
     float rectangle_gizmo_range = rectangle_controls.range;
     float circle_gizmo_range = circle_controls.range;
 
-    engine.SetUICallback([&](GameUI& ui) {
+    engine.SetToolUICallback([&](ToolUI& ui) {
         ui.SetNextWindowSize(410.0f, 0.0f);
         if (ui.BeginWindow("Forward+ Lights")) {
             ui.Checkbox("Forward+ tile culling", &forward_plus_enabled);

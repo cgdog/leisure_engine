@@ -3,7 +3,7 @@
 #include <leisure/audio/audio_system.h>
 #include <leisure/core/engine.h>
 #include <leisure/ui/audio_debug_ui.h>
-#include <leisure/ui/game_ui.h>
+#include <leisure/ui/tool_ui.h>
 
 #include <memory>
 #include <string>
@@ -15,7 +15,7 @@ int main(int argc, char* argv[]) {
     config.window_title = "Leisure Engine - Audio";
     config.window_width = 1050;
     config.window_height = 680;
-    config.enable_game_ui = true;
+    config.enable_tool_ui = true;
     config.enable_audio = true;
 
     Engine engine;
@@ -65,7 +65,7 @@ int main(int argc, char* argv[]) {
     bool spatial_loop = true;
     std::string status = "OGG BGM streaming";
 
-    engine.SetUICallback([&](GameUI& ui) {
+    engine.SetToolUICallback([&](ToolUI& ui) {
         ui.SetNextWindowSize(440.0f, 430.0f);
         ui.SetNextWindowPosition(20.0f, 20.0f);
         if (ui.BeginWindow("Audio Demo")) {

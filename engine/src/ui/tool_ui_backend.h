@@ -2,7 +2,7 @@
 
 #include <memory>
 
-#include "leisure/ui/game_ui.h"
+#include "leisure/ui/tool_ui.h"
 
 namespace leisure {
 
@@ -11,9 +11,9 @@ class IRHIDevice;
 class IRHISwapchain;
 class IWindow;
 
-class GameUIBackend : public GameUI {
+class ToolUIBackend : public ToolUI {
 public:
-    ~GameUIBackend() override = default;
+    ~ToolUIBackend() override = default;
 
     virtual bool Initialize(IWindow* window, IRHIDevice* device,
                             IRHISwapchain* swapchain) = 0;
@@ -24,6 +24,6 @@ public:
     virtual void OnSwapchainRecreated(IRHISwapchain* swapchain) = 0;
 };
 
-std::unique_ptr<GameUIBackend> CreateGameUIBackend();
+std::unique_ptr<ToolUIBackend> CreateToolUIBackend();
 
 }  // namespace leisure

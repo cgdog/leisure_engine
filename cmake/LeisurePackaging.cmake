@@ -88,7 +88,7 @@ install(
     FRAMEWORK DESTINATION ".")
 
 install(
-    DIRECTORY "${CMAKE_SOURCE_DIR}/engine/shaders/"
+    DIRECTORY "${PROJECT_SOURCE_DIR}/engine/shaders/"
     DESTINATION "shaders"
     FILES_MATCHING
         PATTERN "*.slang"
@@ -96,27 +96,27 @@ install(
 
 install(
     FILES
-        "${CMAKE_SOURCE_DIR}/examples/gltf_demo/DamagedHelmet.glb"
-        "${CMAKE_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
+        "${PROJECT_SOURCE_DIR}/examples/gltf_demo/DamagedHelmet.glb"
+        "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
     DESTINATION "assets/gltf_demo")
 install(
-    FILES "${CMAKE_SOURCE_DIR}/examples/primitives/checkerboard.png"
+    FILES "${PROJECT_SOURCE_DIR}/examples/primitives/checkerboard.png"
     DESTINATION "assets/primitives")
 install(
     FILES
-        "${CMAKE_SOURCE_DIR}/examples/animation_demo/Fox.glb"
-        "${CMAKE_SOURCE_DIR}/examples/animation_demo/ASSET_LICENSE.md"
+        "${PROJECT_SOURCE_DIR}/examples/animation_demo/Fox.glb"
+        "${PROJECT_SOURCE_DIR}/examples/animation_demo/ASSET_LICENSE.md"
     DESTINATION "assets/animation_demo")
 install(
-    FILES "${CMAKE_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
+    FILES "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
     DESTINATION "assets/physics")
 install(
     FILES
-        "${CMAKE_SOURCE_DIR}/examples/audio/bgm.ogg"
-        "${CMAKE_SOURCE_DIR}/examples/audio/sfx.wav"
-        "${CMAKE_SOURCE_DIR}/examples/audio/ui.mp3"
+        "${PROJECT_SOURCE_DIR}/examples/audio/bgm.ogg"
+        "${PROJECT_SOURCE_DIR}/examples/audio/sfx.wav"
+        "${PROJECT_SOURCE_DIR}/examples/audio/ui.mp3"
     DESTINATION "assets/audio")
-install(FILES "${CMAKE_SOURCE_DIR}/Readme.md" DESTINATION ".")
+install(FILES "${PROJECT_SOURCE_DIR}/Readme.md" DESTINATION ".")
 
 if(APPLE)
     get_filename_component(_leisure_vulkan_library_dir

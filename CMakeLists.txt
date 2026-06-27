@@ -10,6 +10,8 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
+option(LEISURE_BUILD_EXAMPLES "Build Leisure Engine development examples" ON)
+
 find_package(Vulkan REQUIRED)
 
 set(LEISURE_SLANG_ROOT "" CACHE PATH
@@ -26,8 +28,8 @@ if(DEFINED ENV{VULKAN_SDK})
     list(APPEND _leisure_slang_hints "$ENV{VULKAN_SDK}")
 endif()
 list(APPEND _leisure_slang_hints
-    "${CMAKE_SOURCE_DIR}/third_party/slang"
-    "${CMAKE_SOURCE_DIR}/third_party/Slang")
+    "${PROJECT_SOURCE_DIR}/third_party/slang"
+    "${PROJECT_SOURCE_DIR}/third_party/Slang")
 
 find_package(slang CONFIG QUIET
     HINTS ${_leisure_slang_hints}
@@ -87,58 +89,67 @@ set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
 
 add_subdirectory(third_party)
 add_subdirectory(engine)
-add_subdirectory(examples)
+if(LEISURE_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()
 # add_subdirectory(editor)
 
 add_custom_target(leisure_runtime_assets ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_SOURCE_DIR}/engine/shaders"
+            "${PROJECT_SOURCE_DIR}/engine/shaders"
             "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/gltf_demo"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/examples/gltf_demo/DamagedHelmet.glb"
-            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/gltf_demo/DamagedHelmet.glb"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
-            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/gltf_demo/environment.hdr"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/primitives"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/examples/primitives/checkerboard.png"
-            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/primitives/checkerboard.png"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/animation_demo"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/examples/animation_demo/Fox.glb"
-            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/animation_demo/Fox.glb"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/examples/animation_demo/ASSET_LICENSE.md"
-            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/animation_demo/ASSET_LICENSE.md"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/physics"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
-            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/physics/environment.hdr"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/audio"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/examples/audio/bgm.ogg"
-            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/audio/bgm.ogg"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/examples/audio/sfx.wav"
-            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/audio/sfx.wav"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/examples/audio/ui.mp3"
-            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/audio/ui.mp3"
-    COMMENT "Copying runtime shaders and example assets"
+    COMMENT "Copying runtime shaders"
 )
 
-foreach(leisure_example_target IN ITEMS
-        primitives resource_test gltf_demo custom_shader directional_shadow
-        animation_demo transparency split_screen events input_system
-        physics_falling physics_character instancing render_texture
-        post_processing frustum_culling forward_plus_lights
-        deferred_rendering terrain audio_demo serialization_demo)
-    if(TARGET ${leisure_example_target})
-        add_dependencies(${leisure_example_target} leisure_runtime_assets)
-    endif()
-endforeach()
+if(LEISURE_BUILD_EXAMPLES)
+    add_custom_target(leisure_example_assets ALL
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/gltf_demo"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROJECT_SOURCE_DIR}/examples/gltf_demo/DamagedHelmet.glb"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/gltf_demo/DamagedHelmet.glb"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/gltf_demo/environment.hdr"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/primitives"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROJECT_SOURCE_DIR}/examples/primitives/checkerboard.png"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/primitives/checkerboard.png"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/animation_demo"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROJECT_SOURCE_DIR}/examples/animation_demo/Fox.glb"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/animation_demo/Fox.glb"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROJECT_SOURCE_DIR}/examples/animation_demo/ASSET_LICENSE.md"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/animation_demo/ASSET_LICENSE.md"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/physics"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/physics/environment.hdr"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/audio"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROJECT_SOURCE_DIR}/examples/audio/bgm.ogg"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/audio/bgm.ogg"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROJECT_SOURCE_DIR}/examples/audio/sfx.wav"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/audio/sfx.wav"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROJECT_SOURCE_DIR}/examples/audio/ui.mp3"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/audio/ui.mp3"
+        COMMENT "Copying example assets"
+    )
+    add_dependencies(leisure_example_assets leisure_runtime_assets)
 
-include(cmake/LeisurePackaging.cmake)
+    foreach(leisure_example_target IN ITEMS
+            primitives resource_test gltf_demo custom_shader directional_shadow
+            animation_demo transparency split_screen events input_system
+            physics_falling physics_character instancing render_texture
+            post_processing runtime_overlay frustum_culling forward_plus_lights
+            deferred_rendering terrain audio_demo serialization_demo)
+        if(TARGET ${leisure_example_target})
+            add_dependencies(${leisure_example_target} leisure_example_assets)
+        endif()
+    endforeach()
+
+    include(cmake/LeisurePackaging.cmake)
+endif()

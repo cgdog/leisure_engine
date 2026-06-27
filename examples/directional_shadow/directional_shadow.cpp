@@ -8,7 +8,7 @@
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
-#include <leisure/ui/game_ui.h>
+#include <leisure/ui/tool_ui.h>
 
 #include <algorithm>
 #include <array>
@@ -41,7 +41,7 @@ int main(int argc, char* argv[]) {
     config.window_title = "Leisure Engine - Cascaded Directional Shadows";
     config.window_width = 1440;
     config.window_height = 900;
-    config.enable_game_ui = true;
+    config.enable_tool_ui = true;
     config.enable_performance_stats = true;
 
     Engine engine;
@@ -149,7 +149,7 @@ int main(int argc, char* argv[]) {
     Mat4 current_view(1.0f);
     Vec3 current_light_direction(0.0f, 1.0f, 0.0f);
 
-    engine.SetUICallback([&](GameUI& ui) {
+    engine.SetToolUICallback([&](ToolUI& ui) {
         ui.SetNextWindowSize(330.0f, 0.0f);
         if (ui.BeginWindow("Directional Shadow")) {
             CascadedShadowConfig& settings = shadows.GetConfig();
@@ -183,10 +183,10 @@ int main(int argc, char* argv[]) {
         ui.EndWindow();
     });
 
-    GameUI* game_ui = engine.GetGameUI();
+    ToolUI* tool_ui = engine.GetToolUI();
     engine.SetRenderCallback([&](float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
-        if (!game_ui || !game_ui->WantsKeyboardCapture()) {
+        if (!tool_ui || !tool_ui->WantsKeyboardCapture()) {
             if (keyboard->IsKeyDown(KeyCode::Left)) {
                 camera_azimuth -= delta_time;
             }

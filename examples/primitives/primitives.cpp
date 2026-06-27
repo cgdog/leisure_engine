@@ -8,7 +8,7 @@
 #include <leisure/scene/scene.h>
 #include <leisure/scene/node.h>
 #include <leisure/render/renderer.h>
-#include <leisure/ui/game_ui.h>
+#include <leisure/ui/tool_ui.h>
 #include <leisure/core/logger.h>
 #include <leisure/math/math.h>
 #include <string>
@@ -192,7 +192,7 @@ int main(int argc, char* argv[]) {
         }
     };
 
-    engine.SetUICallback([&](GameUI& ui) {
+    engine.SetToolUICallback([&](ToolUI& ui) {
         ui.SetNextWindowSize(300.0f, 0.0f);
         if (ui.BeginWindow("Primitives")) {
             if (ui.Checkbox("Wireframe", &wireframe_enabled)) {
@@ -208,13 +208,13 @@ int main(int argc, char* argv[]) {
         ui.EndWindow();
     });
 
-    GameUI* game_ui = engine.GetGameUI();
+    ToolUI* tool_ui = engine.GetToolUI();
     engine.SetRenderCallback([&](float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
         const bool wants_keyboard =
-            game_ui && game_ui->WantsKeyboardCapture();
-        const bool wants_mouse = game_ui && game_ui->WantsMouseCapture();
+            tool_ui && tool_ui->WantsKeyboardCapture();
+        const bool wants_mouse = tool_ui && tool_ui->WantsMouseCapture();
 
         if (!wants_keyboard &&
             keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {

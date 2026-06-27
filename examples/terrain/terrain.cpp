@@ -8,7 +8,7 @@
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/terrain/terrain.h>
-#include <leisure/ui/game_ui.h>
+#include <leisure/ui/tool_ui.h>
 
 #include <algorithm>
 #include <cmath>
@@ -51,7 +51,7 @@ int main(int argc, char* argv[]) {
     config.window_title = "Leisure Engine - Terrain";
     config.window_width = 1440;
     config.window_height = 900;
-    config.enable_game_ui = true;
+    config.enable_tool_ui = true;
     config.enable_performance_stats = true;
 
     Engine engine;
@@ -196,7 +196,7 @@ int main(int argc, char* argv[]) {
         Normalize(Vec3(0.75f, 0.48f, 0.35f));
     Vec3 light_color = Vec3(1.0f, 0.92f, 0.78f);
     float light_intensity = 4.2f;
-    engine.SetUICallback([&](GameUI& ui) {
+    engine.SetToolUICallback([&](ToolUI& ui) {
         ui.SetNextWindowSize(320.0f, 0.0f);
         if (ui.BeginWindow("Terrain")) {
             ui.Checkbox("Directional shadows", &shadows_enabled);
@@ -232,11 +232,11 @@ int main(int argc, char* argv[]) {
             window->RequestClose();
         }
 
-        GameUI* game_ui = engine.GetGameUI();
+        ToolUI* tool_ui = engine.GetToolUI();
         const bool mouse_captured =
-            game_ui && game_ui->WantsMouseCapture();
+            tool_ui && tool_ui->WantsMouseCapture();
         const bool keyboard_captured =
-            game_ui && game_ui->WantsKeyboardCapture();
+            tool_ui && tool_ui->WantsKeyboardCapture();
         const Vec2 mouse_position = mouse->GetPosition();
         const bool right_mouse_down = mouse->IsButtonDown(MouseButton::Right);
         if (right_mouse_down && !mouse_captured) {

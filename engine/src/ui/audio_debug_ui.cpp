@@ -1,7 +1,7 @@
 #include "leisure/ui/audio_debug_ui.h"
 
 #include "leisure/audio/audio_system.h"
-#include "leisure/ui/game_ui.h"
+#include "leisure/ui/tool_ui.h"
 
 #include <algorithm>
 
@@ -22,7 +22,7 @@ const char* BusName(AudioBus bus) {
 
 }  // namespace
 
-void DrawAudioDebugUI(GameUI& ui, AudioSystem& audio_system) {
+void DrawAudioDebugUI(ToolUI& ui, AudioSystem& audio_system) {
     AudioDebugSnapshot snapshot = audio_system.GetDebugSnapshot();
     ui.SetNextWindowSize(430.0f, 420.0f);
     ui.SetNextWindowPosition(

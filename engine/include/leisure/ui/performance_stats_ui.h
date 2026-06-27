@@ -2,10 +2,10 @@
 
 namespace leisure {
 
-class GameUI;
+class ToolUI;
 struct PerformanceSnapshot;
 
 void DrawPerformanceStatsUI(
-    GameUI& ui, const PerformanceSnapshot& snapshot);
+    ToolUI& ui, const PerformanceSnapshot& snapshot);
 
 }  // namespace leisure

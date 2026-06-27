@@ -1,7 +1,7 @@
 #include <leisure/core/engine.h>
 #include <leisure/events/event_bus.h>
 #include <leisure/input/input_system.h>
-#include <leisure/ui/game_ui.h>
+#include <leisure/ui/tool_ui.h>
 
 #include <leisure/core/logger.h>
 
@@ -12,7 +12,7 @@ int main() {
     config.window_title = "Leisure Engine - Input System";
     config.window_width = 960;
     config.window_height = 600;
-    config.enable_game_ui = true;
+    config.enable_tool_ui = true;
     config.enable_performance_stats = true;
 
     Engine engine;
@@ -69,7 +69,7 @@ int main() {
                 last_scroll = event.offset;
             });
 
-    engine.SetUICallback([&](GameUI& ui) {
+    engine.SetToolUICallback([&](ToolUI& ui) {
         const Vec2 move_value = move.ReadValue().AsVector2();
         const Vec2 look_value = look.ReadValue().AsVector2();
         const Vec2 zoom_value = zoom.ReadValue().AsVector2();

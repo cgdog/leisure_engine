@@ -2,7 +2,7 @@
 
 #include <leisure/core/engine.h>
 #include <leisure/serialization/save_system.h>
-#include <leisure/ui/game_ui.h>
+#include <leisure/ui/tool_ui.h>
 
 #include <chrono>
 #include <filesystem>
@@ -72,7 +72,7 @@ int main(int argc, char* argv[]) {
     engine_config.window_title = "Leisure Engine - Serialization";
     engine_config.window_width = 900;
     engine_config.window_height = 620;
-    engine_config.enable_game_ui = true;
+    engine_config.enable_tool_ui = true;
 
     Engine engine;
     if (!engine.Initialize(engine_config)) {
@@ -111,7 +111,7 @@ int main(int argc, char* argv[]) {
     std::string status = "Ready";
     bool loaded_from_backup = false;
 
-    engine.SetUICallback([&](GameUI& ui) {
+    engine.SetToolUICallback([&](ToolUI& ui) {
         if (pending_save.valid() &&
             pending_save.wait_for(std::chrono::seconds(0)) ==
                 std::future_status::ready) {

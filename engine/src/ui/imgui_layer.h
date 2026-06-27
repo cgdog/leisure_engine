@@ -1,10 +1,10 @@
 #pragma once
 
-#include "ui/game_ui_backend.h"
+#include "ui/tool_ui_backend.h"
 
 namespace leisure {
 
-class ImGuiLayer final : public GameUIBackend {
+class ImGuiLayer final : public ToolUIBackend {
 public:
     bool Initialize(IWindow* window, IRHIDevice* device,
                     IRHISwapchain* swapchain) override;
@@ -16,10 +16,10 @@ public:
 
     void SetNextWindowSize(
         float width, float height,
-        GameUICondition condition = GameUICondition::FirstUse) override;
+        ToolUICondition condition = ToolUICondition::FirstUse) override;
     void SetNextWindowPosition(
         float x, float y,
-        GameUICondition condition = GameUICondition::FirstUse) override;
+        ToolUICondition condition = ToolUICondition::FirstUse) override;
     float GetDisplayWidth() const override;
     float GetDisplayHeight() const override;
     bool BeginWindow(std::string_view title) override;

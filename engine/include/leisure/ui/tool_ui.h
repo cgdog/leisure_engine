@@ -7,28 +7,28 @@
 
 namespace leisure {
 
-enum class GameUICondition {
+enum class ToolUICondition {
     Always,
     FirstUse,
 };
 
 /**
- * @brief Backend-independent immediate-mode game UI interface.
+ * @brief Backend-independent immediate-mode tool UI interface.
  *
- * Applications build UI through this interface without depending on the
- * engine's active UI library. The Engine owns the UI backend and invokes the
- * registered UI callback once per frame.
+ * Applications build debug and development UI through this interface without
+ * depending on the engine's active UI library. The Engine owns the UI backend
+ * and invokes the registered tool UI callback once per frame.
  */
-class GameUI {
+class ToolUI {
 public:
-    virtual ~GameUI() = default;
+    virtual ~ToolUI() = default;
 
     virtual void SetNextWindowSize(
         float width, float height,
-        GameUICondition condition = GameUICondition::FirstUse) = 0;
+        ToolUICondition condition = ToolUICondition::FirstUse) = 0;
     virtual void SetNextWindowPosition(
         float x, float y,
-        GameUICondition condition = GameUICondition::FirstUse) = 0;
+        ToolUICondition condition = ToolUICondition::FirstUse) = 0;
     virtual float GetDisplayWidth() const = 0;
     virtual float GetDisplayHeight() const = 0;
     virtual bool BeginWindow(std::string_view title) = 0;

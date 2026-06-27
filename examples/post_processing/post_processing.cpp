@@ -6,7 +6,7 @@
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
-#include <leisure/ui/game_ui.h>
+#include <leisure/ui/tool_ui.h>
 
 #include <array>
 #include <algorithm>
@@ -25,7 +25,7 @@ int main(int argc, char* argv[]) {
     config.window_title = "Leisure Engine - Post Processing";
     config.window_width = 1440;
     config.window_height = 900;
-    config.enable_game_ui = true;
+    config.enable_tool_ui = true;
     config.enable_performance_stats = true;
 
     Engine engine;
@@ -135,7 +135,7 @@ int main(int argc, char* argv[]) {
             custom_enabled = false;
         }
     }
-    engine.SetUICallback([&](GameUI& ui) {
+    engine.SetToolUICallback([&](ToolUI& ui) {
         ui.SetNextWindowSize(350.0f, 0.0f);
         if (ui.BeginWindow("Post Processing")) {
             ui.Checkbox("Enable post processing", &post_enabled);

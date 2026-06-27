@@ -179,12 +179,17 @@ namespace leisure {
             VkImageView vk_image_view = static_cast<VkImageView>(image_view);
             VkImage vk_image = static_cast<VkImage>(image);
 
-            // Transition image layout from UNDEFINED to COLOR_ATTACHMENT_OPTIMAL
+            // The first backbuffer pass in a frame clears from UNDEFINED.
+            // Later overlay passes load the image after a previous pass has
+            // transitioned it to PRESENT_SRC_KHR.
             VkImageMemoryBarrier barrier{};
             barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
             barrier.srcAccessMask = 0;
-            barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-            barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            barrier.dstAccessMask =
+                VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            barrier.oldLayout = clear_color ?
+                VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
             barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -197,7 +202,8 @@ namespace leisure {
 
             vkCmdPipelineBarrier(
                 command_buffer_,
-                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                clear_color ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT :
+                    VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0,
                 0, nullptr,

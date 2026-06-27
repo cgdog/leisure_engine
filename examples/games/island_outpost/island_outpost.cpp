@@ -8,7 +8,7 @@
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/terrain/terrain.h>
-#include <leisure/ui/game_ui.h>
+#include <leisure/ui/tool_ui.h>
 
 #include <algorithm>
 #include <array>
@@ -299,7 +299,7 @@ int main(int argc, char* argv[]) {
     config.window_title = "Leisure Engine - Game Demo - Island Outpost";
     config.window_width = 1440;
     config.window_height = 900;
-    config.enable_game_ui = true;
+    config.enable_tool_ui = true;
     config.enable_performance_stats = true;
 
     Engine engine;
@@ -823,7 +823,7 @@ int main(int argc, char* argv[]) {
         {0.95f, 0.90f, 0.25f, 1.0f});
     cursor->SetVisible(false);
 
-    engine.SetUICallback([&](GameUI& ui) {
+    engine.SetToolUICallback([&](ToolUI& ui) {
         ui.SetNextWindowPosition(18.0f, 18.0f);
         ui.SetNextWindowSize(380.0f, 0.0f);
         if (ui.BeginWindow("Island Outpost")) {
@@ -877,10 +877,10 @@ int main(int argc, char* argv[]) {
             window->RequestClose();
         }
 
-        GameUI* game_ui = engine.GetGameUI();
+        ToolUI* tool_ui = engine.GetToolUI();
         const bool keyboard_captured =
-            game_ui && game_ui->WantsKeyboardCapture();
-        const bool mouse_captured = game_ui && game_ui->WantsMouseCapture();
+            tool_ui && tool_ui->WantsKeyboardCapture();
+        const bool mouse_captured = tool_ui && tool_ui->WantsMouseCapture();
 
         if (!keyboard_captured) {
             constexpr std::array<KeyCode,

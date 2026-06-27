@@ -19,7 +19,7 @@
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
-#include <leisure/ui/game_ui.h>
+#include <leisure/ui/tool_ui.h>
 #include <leisure/core/logger.h>
 
 using namespace leisure;
@@ -127,7 +127,7 @@ int main(int argc, char* argv[]) {
     config.window_title = "Leisure Engine - CPU Animation + GPU Skinning";
     config.window_width = 1280;
     config.window_height = 720;
-    config.enable_game_ui = true;
+    config.enable_tool_ui = true;
     config.enable_performance_stats = true;
 
     Engine engine;
@@ -323,7 +323,7 @@ int main(int argc, char* argv[]) {
     const std::array<std::string_view, 2> material_names = {
         "PBR", "Blinn-Phong"};
 
-    engine.SetUICallback([&](GameUI& ui) {
+    engine.SetToolUICallback([&](ToolUI& ui) {
         ui.SetNextWindowSize(360.0f, 0.0f);
         if (ui.BeginWindow("Animation")) {
             ui.Text("CPU property animation");

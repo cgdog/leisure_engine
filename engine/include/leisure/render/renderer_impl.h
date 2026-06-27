@@ -16,6 +16,7 @@
 namespace leisure {
     class IRHICommandBuffer;
     class DeferredRendering;
+    struct RuntimeOverlayDrawData;
 
     /**
      * @brief Generic renderer implementation using RHI interfaces.
@@ -36,6 +37,10 @@ namespace leisure {
         void SetOverlayCallback(
             std::function<void(IRHICommandBuffer*)> callback) override {
             overlay_callback_ = std::move(callback);
+        }
+        void SetLateRenderGraphCallback(
+            LateRenderGraphCallback callback) override {
+            late_render_graph_callback_ = std::move(callback);
         }
         void SetPerformanceStats(PerformanceStats* stats) override {
             performance_stats_ = stats;
@@ -87,6 +92,12 @@ namespace leisure {
         bool RenderFullscreenPass(
             IRHICommandBuffer* command_buffer, uint32_t image_index,
             const FullscreenPassDesc& desc) override;
+        bool RenderBackbufferOverlayPass(
+            IRHICommandBuffer* command_buffer, uint32_t image_index,
+            BackbufferOverlayCallback callback) override;
+        bool RenderRuntimeOverlay(
+            IRHICommandBuffer* command_buffer, uint32_t image_index,
+            const RuntimeOverlayDrawData& draw_data);
         void SubmitFrameData(const RenderFrameData& frame_data) override;
         void SubmitDraw(const DrawCall& draw_call) override;
         void DestroyShader(ShaderHandle shader) override;
@@ -177,6 +188,7 @@ namespace leisure {
                                    IRHIPipeline* pipeline,
                                    bool use_environment_fallback);
         IRHITexture* ResolveTexture(TextureHandle texture) const;
+        IRHIBuffer* ResolveBuffer(BufferHandle buffer) const;
         RHITextureFormat ResolveTargetFormat(TextureHandle texture) const;
         bool BeginColorPass(IRHICommandBuffer* command_buffer,
                             uint32_t image_index,
@@ -206,6 +218,11 @@ namespace leisure {
         bool IsDrawVisible(const DrawCall& draw,
                            const MeshResource& mesh,
                            const FrameParams& frame) const;
+        bool BeginBackbufferLoadPass(
+            IRHICommandBuffer* command_buffer, uint32_t image_index,
+            uint32_t* width, uint32_t* height);
+        bool EndBackbufferPass(
+            IRHICommandBuffer* command_buffer, uint32_t image_index);
         void UpdateForwardPlusBuffers();
         void AddDefaultFramePasses(
             RenderGraph* graph, uint32_t image_index);
@@ -258,6 +275,7 @@ namespace leisure {
         std::vector<RHIVertexAttribute> default_vertex_attributes_;
         bool default_layout_initialized_ = false;
         std::function<void(IRHICommandBuffer*)> overlay_callback_;
+        LateRenderGraphCallback late_render_graph_callback_;
         PerformanceStats* performance_stats_ = nullptr;
         PostProcessing* post_processing_ = nullptr;
         DeferredRendering* deferred_rendering_ = nullptr;

@@ -113,17 +113,17 @@ void ImGuiLayer::OnSwapchainRecreated(IRHISwapchain* swapchain) {
 }
 
 void ImGuiLayer::SetNextWindowSize(float width, float height,
-                                   GameUICondition condition) {
+                                   ToolUICondition condition) {
     const ImGuiCond imgui_condition =
-        condition == GameUICondition::Always ? ImGuiCond_Always
+        condition == ToolUICondition::Always ? ImGuiCond_Always
                                              : ImGuiCond_FirstUseEver;
     ImGui::SetNextWindowSize(ImVec2(width, height), imgui_condition);
 }
 
 void ImGuiLayer::SetNextWindowPosition(
-    float x, float y, GameUICondition condition) {
+    float x, float y, ToolUICondition condition) {
     const ImGuiCond imgui_condition =
-        condition == GameUICondition::Always ? ImGuiCond_Always
+        condition == ToolUICondition::Always ? ImGuiCond_Always
                                              : ImGuiCond_FirstUseEver;
     ImGui::SetNextWindowPos(ImVec2(x, y), imgui_condition);
 }
@@ -251,7 +251,7 @@ bool ImGuiLayer::WantsMouseCapture() const {
     return initialized_ && ImGui::GetIO().WantCaptureMouse;
 }
 
-std::unique_ptr<GameUIBackend> CreateGameUIBackend() {
+std::unique_ptr<ToolUIBackend> CreateToolUIBackend() {
     return std::make_unique<ImGuiLayer>();
 }
 

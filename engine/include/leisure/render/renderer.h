@@ -14,6 +14,7 @@
 #include "leisure/render/shader.h"
 #include "leisure/rhi/rhi_constants.h"
 #include "leisure/rhi/rhi_buffer.h"
+#include "leisure/rhi/rhi_pipeline.h"
 #include "leisure/rhi/rhi_texture.h"
 
 namespace leisure {
@@ -91,6 +92,8 @@ namespace leisure {
         uint32_t color_attachment_format = Format::B8G8R8A8_SRGB;
         uint32_t color_attachment_count = 1;
         uint32_t depth_attachment_format = Format::D32_SFLOAT;
+        std::vector<RHIVertexBinding> vertex_bindings;
+        std::vector<RHIVertexAttribute> vertex_attributes;
 
         bool depth_test_enable = true;
         bool depth_write_enable = true;
@@ -139,6 +142,11 @@ namespace leisure {
      */
     class IRenderer {
     public:
+        using LateRenderGraphCallback =
+            std::function<void(RenderGraph&, const RenderFrameData&, uint32_t)>;
+        using BackbufferOverlayCallback =
+            std::function<void(IRHICommandBuffer*)>;
+
         virtual ~IRenderer() = default;
 
         virtual bool Initialize(IRHIDevice* device, IRHISwapchain* swapchain) = 0;
@@ -152,6 +160,8 @@ namespace leisure {
         virtual void Cleanup() = 0;
         virtual void SetOverlayCallback(
             std::function<void(IRHICommandBuffer*)> callback) = 0;
+        virtual void SetLateRenderGraphCallback(
+            LateRenderGraphCallback callback) = 0;
         virtual void SetPerformanceStats(PerformanceStats* stats) = 0;
         virtual void SetPostProcessing(PostProcessing* post_processing) = 0;
         virtual void SetDeferredRendering(DeferredRendering* deferred_rendering) = 0;
@@ -200,6 +210,9 @@ namespace leisure {
         virtual bool RenderFullscreenPass(
             IRHICommandBuffer* command_buffer, uint32_t image_index,
             const FullscreenPassDesc& desc) = 0;
+        virtual bool RenderBackbufferOverlayPass(
+            IRHICommandBuffer* command_buffer, uint32_t image_index,
+            BackbufferOverlayCallback callback) = 0;
         virtual void SubmitDraw(const DrawCall& draw_call) = 0;
         virtual void DestroyShader(ShaderHandle shader) = 0;
         virtual void DestroyMesh(MeshHandle mesh) = 0;

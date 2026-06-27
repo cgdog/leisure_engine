@@ -12,7 +12,8 @@
 #include "leisure/render/renderer.h"
 #include "leisure/render/render_graph.h"
 #include "leisure/scene/scene.h"
-#include "leisure/ui/game_ui.h"
+#include "leisure/ui/overlay_ui.h"
+#include "leisure/ui/tool_ui.h"
 #include <functional>
 #include <memory>
 #include <string>
@@ -20,7 +21,8 @@
 
 namespace leisure {
     class IRHICommandBuffer;
-    class GameUIBackend;
+    class OverlayRenderer;
+    class ToolUIBackend;
 
     /**
      * @brief Engine configuration.
@@ -30,7 +32,9 @@ namespace leisure {
         uint32_t window_width = 1280;
         uint32_t window_height = 720;
         bool vsync = true;
-        bool enable_game_ui = false;
+        bool enable_tool_ui = false;
+        bool enable_overlay_ui = false;
+        std::string shader_directory = "engine/shaders";
         bool enable_performance_stats = false;
         PerformanceStatsConfig performance_stats;
         bool enable_physics = false;
@@ -63,7 +67,9 @@ namespace leisure {
          * @param delta_time Time elapsed since last frame in seconds.
          */
         using RenderCallback = std::function<void(float delta_time)>;
-        using UICallback = std::function<void(GameUI&)>;
+        using ToolUICallback = std::function<void(ToolUI&)>;
+        using OverlayUICallback =
+            std::function<void(OverlayUI&, const RenderFrameData&)>;
         using PreRenderCallback =
             std::function<void(IRHICommandBuffer*, const RenderFrameData&)>;
         using RenderGraphCallback =
@@ -128,7 +134,8 @@ namespace leisure {
         PerformanceStats* GetPerformanceStats() const {
             return performance_stats_.get();
         }
-        GameUI* GetGameUI() const;
+        ToolUI* GetToolUI() const;
+        OverlayUI* GetOverlayUI() const;
         uint32_t GetCurrentFrameIndex() const { return current_frame_; }
         uint32_t GetFramesInFlight() const {
             return static_cast<uint32_t>(command_buffers_.size());
@@ -143,7 +150,10 @@ namespace leisure {
          * @param callback Function to call each frame. Pass nullptr to clear.
          */
         void SetRenderCallback(RenderCallback callback) { render_callback_ = std::move(callback); }
-        void SetUICallback(UICallback callback) { ui_callback_ = std::move(callback); }
+        void SetToolUICallback(ToolUICallback callback) { tool_ui_callback_ = std::move(callback); }
+        void SetOverlayUICallback(OverlayUICallback callback) {
+            overlay_ui_callback_ = std::move(callback);
+        }
         void SetPreRenderCallback(PreRenderCallback callback) {
             pre_render_callback_ = std::move(callback);
         }
@@ -175,10 +185,12 @@ namespace leisure {
         std::unique_ptr<IRenderer> renderer_;
         std::unique_ptr<Scene> scene_;
         RenderCallback render_callback_;  // Application render callback
-        UICallback ui_callback_;
+        ToolUICallback tool_ui_callback_;
+        OverlayUICallback overlay_ui_callback_;
         PreRenderCallback pre_render_callback_;
         RenderGraphCallback render_graph_callback_;
-        std::unique_ptr<GameUIBackend> game_ui_backend_;
+        std::unique_ptr<ToolUIBackend> tool_ui_backend_;
+        std::unique_ptr<OverlayRenderer> overlay_renderer_;
         
         // Frame management (managed by Engine, not Swapchain)
         uint32_t current_frame_ = 0;
