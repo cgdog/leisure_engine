@@ -64,18 +64,40 @@ namespace leisure {
         virtual void RequestClose() = 0;
 
         /**
-         * @brief Gets the window width.
-         * 
-         * @return int current window width in pixels.
+         * @brief Gets the drawable framebuffer width in pixels.
+         *
+         * Kept for compatibility with existing code. Prefer
+         * GetFramebufferWidth() for new rendering code.
          */
         virtual int GetWidth() const = 0;
 
         /**
-         * @brief Gets the window height.
-         * 
-         * @return int current window height in pixels.
+         * @brief Gets the drawable framebuffer height in pixels.
+         *
+         * Kept for compatibility with existing code. Prefer
+         * GetFramebufferHeight() for new rendering code.
          */
         virtual int GetHeight() const = 0;
+
+        /**
+         * @brief Gets the drawable framebuffer width in pixels.
+         */
+        virtual int GetFramebufferWidth() const = 0;
+
+        /**
+         * @brief Gets the drawable framebuffer height in pixels.
+         */
+        virtual int GetFramebufferHeight() const = 0;
+
+        /**
+         * @brief Gets the window content width in input-coordinate units.
+         */
+        virtual int GetContentWidth() const = 0;
+
+        /**
+         * @brief Gets the window content height in input-coordinate units.
+         */
+        virtual int GetContentHeight() const = 0;
 
         /**
          * @brief Sets the callback for window resize events.
@@ -101,9 +123,7 @@ namespace leisure {
             std::function<void(const MouseScrollEvent&)> callback) = 0;
 
         /**
-         * @brief Gets the native window handle (platform-specific).
-         * 
-         * @return void* Native window handle (GLFWwindow* for desktop, ANativeWindow* for Android, etc.).
+         * @brief Gets the native window handle for engine backend integration.
          */
         virtual void* GetNativeWindow() const = 0;
 

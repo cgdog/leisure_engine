@@ -3,11 +3,11 @@
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
 #include <leisure/core/resource_manager.h>
+#include <leisure/input/input_system.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 
-#include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
 #include <spdlog/spdlog.h>
 
@@ -60,6 +60,7 @@ int main(int argc, char* argv[]) {
     auto* scene = engine.GetScene();
     auto* renderer = engine.GetRenderer();
     auto* window = engine.GetWindow();
+    auto* input = engine.GetInputSystem();
     ResourceManager resources(engine.GetDevice());
 
     const ShaderHandle vertex_shader = renderer->LoadShader(
@@ -116,12 +117,11 @@ int main(int argc, char* argv[]) {
     Camera camera(camera_config);
     camera.LookAt(glm::vec3(0.0f, -0.2f, 0.0f));
 
-    auto* glfw_window = static_cast<GLFWwindow*>(window->GetNativeWindow());
     float elapsed = 0.0f;
     engine.SetRenderCallback([&](float delta_time) {
         elapsed += delta_time;
-        if (glfwGetKey(glfw_window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
-            glfwSetWindowShouldClose(glfw_window, GLFW_TRUE);
+        if (input->GetKeyboard()->IsKeyDown(KeyCode::Escape)) {
+            window->RequestClose();
         }
 
         opaque_cube->GetTransform().SetRotation(
@@ -131,9 +131,8 @@ int main(int argc, char* argv[]) {
         near_glass->GetTransform().SetRotation(
             glm::vec3(elapsed * 0.25f, elapsed * 0.7f, 0.0f));
 
-        int width = 0;
-        int height = 0;
-        glfwGetFramebufferSize(glfw_window, &width, &height);
+        const int width = window->GetFramebufferWidth();
+        const int height = window->GetFramebufferHeight();
         if (height > 0) {
             camera.SetAspectRatio(
                 static_cast<float>(width) / static_cast<float>(height));

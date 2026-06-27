@@ -200,7 +200,11 @@ namespace leisure {
             }
 
             glfwSetWindowUserPointer(window_, this);
+            glfwGetWindowSize(window_, &content_width_, &content_height_);
+            glfwGetFramebufferSize(
+                window_, &framebuffer_width_, &framebuffer_height_);
             glfwSetFramebufferSizeCallback(window_, FramebufferSizeCallback);
+            glfwSetWindowSizeCallback(window_, WindowSizeCallback);
             glfwSetWindowCloseCallback(window_, WindowCloseCallback);
             glfwSetKeyCallback(window_, KeyCallback);
             glfwSetMouseButtonCallback(window_, MouseButtonCallback);
@@ -252,7 +256,7 @@ namespace leisure {
          * @return int current width.
          */
         int GetWidth() const {
-            return config_.width;
+            return framebuffer_width_;
         }
 
         /**
@@ -261,7 +265,23 @@ namespace leisure {
          * @return int current height.
          */
         int GetHeight() const {
-            return config_.height;
+            return framebuffer_height_;
+        }
+
+        int GetFramebufferWidth() const {
+            return framebuffer_width_;
+        }
+
+        int GetFramebufferHeight() const {
+            return framebuffer_height_;
+        }
+
+        int GetContentWidth() const {
+            return content_width_;
+        }
+
+        int GetContentHeight() const {
+            return content_height_;
         }
 
         /**
@@ -294,6 +314,15 @@ namespace leisure {
         void SetMouseMoveCallback(
             std::function<void(const MouseMoveEvent&)> callback) {
             mouse_move_callback_ = std::move(callback);
+            if (window_ && mouse_move_callback_) {
+                double x = 0.0;
+                double y = 0.0;
+                glfwGetCursorPos(window_, &x, &y);
+                mouse_move_callback_(MouseMoveEvent{
+                    .position = glm::vec2(
+                        static_cast<float>(x), static_cast<float>(y)),
+                });
+            }
         }
 
         void SetMouseScrollCallback(
@@ -321,12 +350,21 @@ namespace leisure {
         static void FramebufferSizeCallback(GLFWwindow* window, int width, int height) {
             auto* self = static_cast<Impl*>(glfwGetWindowUserPointer(window));
             if (self) {
-                self->config_.width = width;
-                self->config_.height = height;
+                self->framebuffer_width_ = width;
+                self->framebuffer_height_ = height;
                 
                 if (self->resize_callback_) {
                     self->resize_callback_(width, height);
                 }
+            }
+        }
+
+        static void WindowSizeCallback(GLFWwindow* window, int width,
+                                       int height) {
+            auto* self = static_cast<Impl*>(glfwGetWindowUserPointer(window));
+            if (self) {
+                self->content_width_ = width;
+                self->content_height_ = height;
             }
         }
 
@@ -387,6 +425,10 @@ namespace leisure {
 
         WindowConfig config_;
         GLFWwindow* window_ = nullptr;
+        int content_width_ = 0;
+        int content_height_ = 0;
+        int framebuffer_width_ = 0;
+        int framebuffer_height_ = 0;
         std::function<void(int, int)> resize_callback_;
         std::function<void()> close_callback_;
         std::function<void(const KeyEvent&)> key_callback_;
@@ -427,6 +469,22 @@ namespace leisure {
 
     int GLFWWindow::GetHeight() const {
         return impl_->GetHeight();
+    }
+
+    int GLFWWindow::GetFramebufferWidth() const {
+        return impl_->GetFramebufferWidth();
+    }
+
+    int GLFWWindow::GetFramebufferHeight() const {
+        return impl_->GetFramebufferHeight();
+    }
+
+    int GLFWWindow::GetContentWidth() const {
+        return impl_->GetContentWidth();
+    }
+
+    int GLFWWindow::GetContentHeight() const {
+        return impl_->GetContentHeight();
     }
 
     void GLFWWindow::SetResizeCallback(std::function<void(int, int)> callback) {

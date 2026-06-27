@@ -3,11 +3,12 @@
 #include <leisure/core/engine.h>
 #include <leisure/core/resource_manager.h>
 #include <leisure/core/window.h>
+#include <leisure/input/input_system.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <spdlog/spdlog.h>
-#include <GLFW/glfw3.h>
+#include <algorithm>
 #include <cmath>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -34,6 +35,7 @@ int main(int argc, char* argv[]) {
     auto* renderer = engine.GetRenderer();
     auto* device = engine.GetDevice();
     auto* window = engine.GetWindow();
+    auto* input = engine.GetInputSystem();
 
     ResourceManager resource_mgr(device);
 
@@ -75,22 +77,21 @@ int main(int argc, char* argv[]) {
     material.SetFloat("waveStrength", 0.05f);
     node->SetMaterial(material);
 
-    GLFWwindow* glfw_window = static_cast<GLFWwindow*>(window->GetNativeWindow());
     float elapsed = 0.0f;
 
     engine.SetRenderCallback([&](float delta_time) {
         elapsed += delta_time;
-        if (glfwGetKey(glfw_window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
-            glfwSetWindowShouldClose(glfw_window, GLFW_TRUE);
+        if (input->GetKeyboard()->IsKeyDown(KeyCode::Escape)) {
+            window->RequestClose();
             return;
         }
 
         node->GetTransform().SetRotation(glm::vec3(0.0f, elapsed * 0.7f, 0.0f));
 
-        int win_width = 0;
-        int win_height = 0;
-        glfwGetFramebufferSize(glfw_window, &win_width, &win_height);
-        float aspect = static_cast<float>(win_width) / static_cast<float>(win_height);
+        const int win_width = std::max(1, window->GetFramebufferWidth());
+        const int win_height = std::max(1, window->GetFramebufferHeight());
+        float aspect =
+            static_cast<float>(win_width) / static_cast<float>(win_height);
 
         glm::mat4 view = glm::lookAt(
             glm::vec3(0.0f, 0.25f, 3.0f),

@@ -3,6 +3,7 @@
 #include <leisure/core/engine.h>
 #include <leisure/core/resource_manager.h>
 #include <leisure/core/window.h>
+#include <leisure/input/input_system.h>
 #include <leisure/render/cascaded_shadow_map.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
@@ -16,7 +17,6 @@
 #include <string>
 #include <vector>
 
-#include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <spdlog/spdlog.h>
@@ -51,6 +51,7 @@ int main(int argc, char* argv[]) {
     IRenderer* renderer = engine.GetRenderer();
     Scene* scene = engine.GetScene();
     IWindow* window = engine.GetWindow();
+    InputSystem* input = engine.GetInputSystem();
     ResourceManager resources(engine.GetDevice());
 
     const ShaderHandle scene_vertex = renderer->LoadShader(
@@ -184,27 +185,25 @@ int main(int argc, char* argv[]) {
     });
 
     GameUI* game_ui = engine.GetGameUI();
-    GLFWwindow* glfw_window =
-        static_cast<GLFWwindow*>(window->GetNativeWindow());
     engine.SetRenderCallback([&](float delta_time) {
+        const IKeyboardDevice* keyboard = input->GetKeyboard();
         if (!game_ui || !game_ui->WantsKeyboardCapture()) {
-            if (glfwGetKey(glfw_window, GLFW_KEY_LEFT) == GLFW_PRESS) {
+            if (keyboard->IsKeyDown(KeyCode::Left)) {
                 camera_azimuth -= delta_time;
             }
-            if (glfwGetKey(glfw_window, GLFW_KEY_RIGHT) == GLFW_PRESS) {
+            if (keyboard->IsKeyDown(KeyCode::Right)) {
                 camera_azimuth += delta_time;
             }
-            if (glfwGetKey(glfw_window, GLFW_KEY_UP) == GLFW_PRESS) {
+            if (keyboard->IsKeyDown(KeyCode::Up)) {
                 camera_elevation = std::min(1.25f, camera_elevation + delta_time);
             }
-            if (glfwGetKey(glfw_window, GLFW_KEY_DOWN) == GLFW_PRESS) {
+            if (keyboard->IsKeyDown(KeyCode::Down)) {
                 camera_elevation = std::max(0.08f, camera_elevation - delta_time);
             }
         }
 
-        int width = 1;
-        int height = 1;
-        glfwGetFramebufferSize(glfw_window, &width, &height);
+        const int width = std::max(1, window->GetFramebufferWidth());
+        const int height = std::max(1, window->GetFramebufferHeight());
         const float aspect = static_cast<float>(width) /
             static_cast<float>(std::max(height, 1));
         const glm::vec3 target(0.0f, 1.0f, -8.0f);

@@ -10,13 +10,13 @@
 #include <utility>
 #include <vector>
 
-#include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <leisure/animation/animation.h>
 #include <leisure/core/engine.h>
 #include <leisure/core/resource_manager.h>
 #include <leisure/core/window.h>
+#include <leisure/input/input_system.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
@@ -140,6 +140,7 @@ int main(int argc, char* argv[]) {
     auto* renderer = engine.GetRenderer();
     auto* scene = engine.GetScene();
     auto* window = engine.GetWindow();
+    auto* input = engine.GetInputSystem();
     ResourceManager resource_manager(engine.GetDevice());
 
     const std::string fox_path =
@@ -369,11 +370,9 @@ int main(int argc, char* argv[]) {
         ui.EndWindow();
     });
 
-    GLFWwindow* glfw_window =
-        static_cast<GLFWwindow*>(window->GetNativeWindow());
     engine.SetRenderCallback([&](float delta_time) {
-        if (glfwGetKey(glfw_window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
-            glfwSetWindowShouldClose(glfw_window, GLFW_TRUE);
+        if (input->GetKeyboard()->IsKeyDown(KeyCode::Escape)) {
+            window->RequestClose();
             return;
         }
 
@@ -385,9 +384,8 @@ int main(int argc, char* argv[]) {
         skeletal_animator.SetPlaying(skeletal_animation_enabled);
         skeletal_animator.Update(delta_time);
 
-        int width = 1;
-        int height = 1;
-        glfwGetFramebufferSize(glfw_window, &width, &height);
+        const int width = std::max(1, window->GetFramebufferWidth());
+        const int height = std::max(1, window->GetFramebufferHeight());
         const float aspect =
             static_cast<float>(width) / static_cast<float>(height);
         const glm::vec3 target(0.0f, 0.8f, 0.0f);

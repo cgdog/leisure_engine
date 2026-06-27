@@ -2,6 +2,7 @@
 
 #include <leisure/core/engine.h>
 #include <leisure/core/resource_manager.h>
+#include <leisure/input/input_system.h>
 #include <leisure/render/cascaded_shadow_map.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
@@ -14,7 +15,6 @@
 #include <memory>
 #include <vector>
 
-#include <GLFW/glfw3.h>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <spdlog/spdlog.h>
@@ -60,6 +60,8 @@ int main(int argc, char* argv[]) {
 
     IRenderer* renderer = engine.GetRenderer();
     Scene* scene = engine.GetScene();
+    auto* window = engine.GetWindow();
+    auto* input = engine.GetInputSystem();
     ResourceManager resources(engine.GetDevice());
 
     const ShaderHandle vertex = renderer->LoadShader(
@@ -218,18 +220,17 @@ int main(int argc, char* argv[]) {
         ui.EndWindow();
     });
 
-    auto* glfw_window =
-        static_cast<GLFWwindow*>(engine.GetWindow()->GetNativeWindow());
     float time = 0.0f;
     float camera_yaw = 0.0f;
     float camera_pitch = glm::radians(28.0f);
     bool rotating_camera = false;
-    double last_mouse_x = 0.0;
-    double last_mouse_y = 0.0;
+    glm::vec2 last_mouse_position(0.0f);
     engine.SetRenderCallback([&](float delta_time) {
+        const IKeyboardDevice* keyboard = input->GetKeyboard();
+        const IMouseDevice* mouse = input->GetMouse();
         time += delta_time;
-        if (glfwGetKey(glfw_window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
-            glfwSetWindowShouldClose(glfw_window, GLFW_TRUE);
+        if (keyboard->IsKeyDown(KeyCode::Escape)) {
+            window->RequestClose();
         }
 
         GameUI* game_ui = engine.GetGameUI();
@@ -237,45 +238,34 @@ int main(int argc, char* argv[]) {
             game_ui && game_ui->WantsMouseCapture();
         const bool keyboard_captured =
             game_ui && game_ui->WantsKeyboardCapture();
-        double mouse_x = 0.0;
-        double mouse_y = 0.0;
-        glfwGetCursorPos(glfw_window, &mouse_x, &mouse_y);
-        const bool right_mouse_down =
-            glfwGetMouseButton(glfw_window, GLFW_MOUSE_BUTTON_RIGHT) ==
-            GLFW_PRESS;
+        const glm::vec2 mouse_position = mouse->GetPosition();
+        const bool right_mouse_down = mouse->IsButtonDown(MouseButton::Right);
         if (right_mouse_down && !mouse_captured) {
             if (!rotating_camera) {
                 rotating_camera = true;
-                last_mouse_x = mouse_x;
-                last_mouse_y = mouse_y;
+                last_mouse_position = mouse_position;
             } else {
                 const float sensitivity = 0.0035f;
-                const double dx = mouse_x - last_mouse_x;
-                const double dy = mouse_y - last_mouse_y;
-                camera_yaw -= static_cast<float>(dx) * sensitivity;
-                camera_pitch -= static_cast<float>(dy) * sensitivity;
-                last_mouse_x = mouse_x;
-                last_mouse_y = mouse_y;
+                const glm::vec2 delta = mouse_position - last_mouse_position;
+                camera_yaw -= delta.x * sensitivity;
+                camera_pitch -= delta.y * sensitivity;
+                last_mouse_position = mouse_position;
             }
         } else {
             rotating_camera = false;
         }
 
         const float camera_turn_speed = 1.6f;
-        if (!keyboard_captured &&
-            glfwGetKey(glfw_window, GLFW_KEY_LEFT) == GLFW_PRESS) {
+        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::Left)) {
             camera_yaw += camera_turn_speed * delta_time;
         }
-        if (!keyboard_captured &&
-            glfwGetKey(glfw_window, GLFW_KEY_RIGHT) == GLFW_PRESS) {
+        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::Right)) {
             camera_yaw -= camera_turn_speed * delta_time;
         }
-        if (!keyboard_captured &&
-            glfwGetKey(glfw_window, GLFW_KEY_UP) == GLFW_PRESS) {
+        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::Up)) {
             camera_pitch += camera_turn_speed * 0.6f * delta_time;
         }
-        if (!keyboard_captured &&
-            glfwGetKey(glfw_window, GLFW_KEY_DOWN) == GLFW_PRESS) {
+        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::Down)) {
             camera_pitch -= camera_turn_speed * 0.6f * delta_time;
         }
         camera_pitch = glm::clamp(
@@ -286,20 +276,16 @@ int main(int argc, char* argv[]) {
         const glm::vec3 move_right(
             std::cos(camera_yaw), 0.0f, std::sin(camera_yaw));
         glm::vec3 move(0.0f);
-        if (!keyboard_captured &&
-            glfwGetKey(glfw_window, GLFW_KEY_W) == GLFW_PRESS) {
+        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::W)) {
             move += move_forward;
         }
-        if (!keyboard_captured &&
-            glfwGetKey(glfw_window, GLFW_KEY_S) == GLFW_PRESS) {
+        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::S)) {
             move -= move_forward;
         }
-        if (!keyboard_captured &&
-            glfwGetKey(glfw_window, GLFW_KEY_D) == GLFW_PRESS) {
+        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::D)) {
             move += move_right;
         }
-        if (!keyboard_captured &&
-            glfwGetKey(glfw_window, GLFW_KEY_A) == GLFW_PRESS) {
+        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::A)) {
             move -= move_right;
         }
         if (glm::dot(move, move) > 0.0001f) {
@@ -307,8 +293,7 @@ int main(int argc, char* argv[]) {
         }
 
         const bool jump_pressed =
-            !keyboard_captured &&
-            glfwGetKey(glfw_window, GLFW_KEY_SPACE) == GLFW_PRESS;
+            !keyboard_captured && keyboard->IsKeyDown(KeyCode::Space);
         if (jump_pressed && !previous_jump_pressed && character_grounded) {
             character_velocity.y = 7.0f;
             character_grounded = false;

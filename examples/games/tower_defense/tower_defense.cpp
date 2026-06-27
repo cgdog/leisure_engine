@@ -19,7 +19,6 @@
 #include <string_view>
 #include <vector>
 
-#include <GLFW/glfw3.h>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <spdlog/spdlog.h>
@@ -271,20 +270,17 @@ FrameParams MakeCameraFrame(
 }
 
 bool ScreenToGround(
-    GLFWwindow* window, const FrameParams& frame, float ground_y,
-    glm::vec3* out_position) {
-    int width = 0;
-    int height = 0;
-    glfwGetWindowSize(window, &width, &height);
+    const IWindow* window, const IMouseDevice* mouse,
+    const FrameParams& frame, float ground_y, glm::vec3* out_position) {
+    const int width = window->GetContentWidth();
+    const int height = window->GetContentHeight();
     if (width <= 0 || height <= 0) return false;
 
-    double mouse_x = 0.0;
-    double mouse_y = 0.0;
-    glfwGetCursorPos(window, &mouse_x, &mouse_y);
+    const glm::vec2 mouse_position = mouse->GetPosition();
     const float ndc_x =
-        static_cast<float>((mouse_x / static_cast<double>(width)) * 2.0 - 1.0);
+        (mouse_position.x / static_cast<float>(width)) * 2.0f - 1.0f;
     const float ndc_y =
-        static_cast<float>(1.0 - (mouse_y / static_cast<double>(height)) * 2.0);
+        1.0f - (mouse_position.y / static_cast<float>(height)) * 2.0f;
 
     const glm::mat4 inverse_view_proj = glm::inverse(frame.view_proj);
     glm::vec4 near_world = inverse_view_proj * glm::vec4(ndc_x, ndc_y, 0.0f, 1.0f);
@@ -322,9 +318,8 @@ int main(int argc, char* argv[]) {
 
     auto* renderer = engine.GetRenderer();
     auto* scene = engine.GetScene();
+    auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
-    auto* glfw_window =
-        static_cast<GLFWwindow*>(engine.GetWindow()->GetNativeWindow());
     ResourceManager resources(engine.GetDevice());
 
     const ShaderHandle vertex = renderer->LoadShader(
@@ -621,12 +616,13 @@ int main(int argc, char* argv[]) {
     OrbitCameraState camera;
     bool previous_left_down = false;
     bool rotating_camera = false;
-    double last_mouse_x = 0.0;
-    double last_mouse_y = 0.0;
+    glm::vec2 last_mouse_position(0.0f);
 
     engine.SetRenderCallback([&](float delta_time) {
-        if (glfwGetKey(glfw_window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
-            glfwSetWindowShouldClose(glfw_window, GLFW_TRUE);
+        const IKeyboardDevice* keyboard = input->GetKeyboard();
+        const IMouseDevice* mouse = input->GetMouse();
+        if (keyboard->IsKeyDown(KeyCode::Escape)) {
+            window->RequestClose();
         }
 
         GameUI* game_ui = engine.GetGameUI();
@@ -635,38 +631,34 @@ int main(int argc, char* argv[]) {
         const bool mouse_captured = game_ui && game_ui->WantsMouseCapture();
 
         if (!keyboard_captured) {
-            if (glfwGetKey(glfw_window, GLFW_KEY_1) == GLFW_PRESS) selected_tower = 0;
-            if (glfwGetKey(glfw_window, GLFW_KEY_2) == GLFW_PRESS) selected_tower = 1;
-            if (glfwGetKey(glfw_window, GLFW_KEY_3) == GLFW_PRESS) selected_tower = 2;
-            if (glfwGetKey(glfw_window, GLFW_KEY_SPACE) == GLFW_PRESS) {
+            if (keyboard->IsKeyDown(KeyCode::Number1)) selected_tower = 0;
+            if (keyboard->IsKeyDown(KeyCode::Number2)) selected_tower = 1;
+            if (keyboard->IsKeyDown(KeyCode::Number3)) selected_tower = 2;
+            if (keyboard->IsKeyDown(KeyCode::Space)) {
                 start_next_wave();
             }
         }
 
-        double mouse_x = 0.0;
-        double mouse_y = 0.0;
-        glfwGetCursorPos(glfw_window, &mouse_x, &mouse_y);
-        const bool right_down =
-            glfwGetMouseButton(glfw_window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+        const glm::vec2 mouse_position = mouse->GetPosition();
+        const bool right_down = mouse->IsButtonDown(MouseButton::Right);
         if (right_down && !mouse_captured) {
             if (!rotating_camera) {
                 rotating_camera = true;
-                last_mouse_x = mouse_x;
-                last_mouse_y = mouse_y;
+                last_mouse_position = mouse_position;
             } else {
                 const float sensitivity = 0.0035f;
-                camera.yaw -= static_cast<float>(mouse_x - last_mouse_x) * sensitivity;
-                camera.pitch -= static_cast<float>(mouse_y - last_mouse_y) * sensitivity;
+                const glm::vec2 delta = mouse_position - last_mouse_position;
+                camera.yaw -= delta.x * sensitivity;
+                camera.pitch -= delta.y * sensitivity;
                 camera.pitch = glm::clamp(
                     camera.pitch, glm::radians(28.0f), glm::radians(70.0f));
-                last_mouse_x = mouse_x;
-                last_mouse_y = mouse_y;
+                last_mouse_position = mouse_position;
             }
         } else {
             rotating_camera = false;
         }
 
-        const float scroll = input->GetMouse()->GetScrollDelta().y;
+        const float scroll = mouse->GetScrollDelta().y;
         if (!mouse_captured && std::abs(scroll) > 0.001f) {
             camera.distance =
                 glm::clamp(camera.distance - scroll * 1.8f, 18.0f, 48.0f);
@@ -678,10 +670,10 @@ int main(int argc, char* argv[]) {
             std::cos(camera.yaw), 0.0f, -std::sin(camera.yaw));
         glm::vec3 pan(0.0f);
         if (!keyboard_captured) {
-            if (glfwGetKey(glfw_window, GLFW_KEY_W) == GLFW_PRESS) pan -= camera_forward;
-            if (glfwGetKey(glfw_window, GLFW_KEY_S) == GLFW_PRESS) pan += camera_forward;
-            if (glfwGetKey(glfw_window, GLFW_KEY_A) == GLFW_PRESS) pan -= camera_right;
-            if (glfwGetKey(glfw_window, GLFW_KEY_D) == GLFW_PRESS) pan += camera_right;
+            if (keyboard->IsKeyDown(KeyCode::W)) pan -= camera_forward;
+            if (keyboard->IsKeyDown(KeyCode::S)) pan += camera_forward;
+            if (keyboard->IsKeyDown(KeyCode::A)) pan -= camera_right;
+            if (keyboard->IsKeyDown(KeyCode::D)) pan += camera_right;
         }
         if (glm::dot(pan, pan) > 0.0001f) {
             camera.target += glm::normalize(pan) * delta_time * 12.0f;
@@ -692,12 +684,11 @@ int main(int argc, char* argv[]) {
         const FrameParams frame =
             MakeCameraFrame(camera, renderer, game_time);
 
-        const bool left_down =
-            glfwGetMouseButton(glfw_window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+        const bool left_down = mouse->IsButtonDown(MouseButton::Left);
         if (left_down && !previous_left_down && !mouse_captured &&
             !defeat && !victory) {
             glm::vec3 hit;
-            if (ScreenToGround(glfw_window, frame, kGroundY, &hit)) {
+            if (ScreenToGround(window, mouse, frame, kGroundY, &hit)) {
                 int closest_pad = -1;
                 float closest_distance = std::numeric_limits<float>::max();
                 for (int i = 0; i < static_cast<int>(pads.size()); ++i) {

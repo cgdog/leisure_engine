@@ -129,8 +129,10 @@ namespace leisure {
 
         // Initialize swapchain
         SwapchainConfig swapchain_config;
-        swapchain_config.width = static_cast<uint32_t>(window_->GetWidth());
-        swapchain_config.height = static_cast<uint32_t>(window_->GetHeight());
+        swapchain_config.width =
+            static_cast<uint32_t>(window_->GetFramebufferWidth());
+        swapchain_config.height =
+            static_cast<uint32_t>(window_->GetFramebufferHeight());
         swapchain_config.max_frames_in_flight = config.max_frames_in_flight;
         swapchain_config.vsync = window_config.vsync;
 

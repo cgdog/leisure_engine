@@ -3,6 +3,7 @@
 #include <leisure/core/engine.h>
 #include <leisure/core/window.h>
 #include <leisure/core/resource_manager.h>
+#include <leisure/input/input_system.h>
 #include <leisure/scene/scene.h>
 #include <leisure/scene/node.h>
 #include <leisure/render/renderer.h>
@@ -11,7 +12,6 @@
 #include <cmath>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
-#include <GLFW/glfw3.h>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -111,6 +111,7 @@ int main(int argc, char* argv[]) {
     auto* renderer = engine.GetRenderer();
     auto* device = engine.GetDevice();
     auto* window = engine.GetWindow();
+    auto* input = engine.GetInputSystem();
 
     // ========== Load glTF model ==========
     ResourceManager resource_mgr(device);
@@ -368,71 +369,60 @@ int main(int argc, char* argv[]) {
     orbit_camera.distance = 2.0f;
     orbit_camera.elevation = 0.2f;
 
-    GLFWwindow* glfw_window = static_cast<GLFWwindow*>(window->GetNativeWindow());
-
     float rotation_angle = 0.0f;
     bool auto_rotate = true;
 
     // Mouse state tracking
     bool mouse_down = false;
-    double last_mouse_x = 0.0;
-    double last_mouse_y = 0.0;
+    glm::vec2 last_mouse_position(0.0f);
 
     engine.SetRenderCallback([&](float delta_time) {
+        const IKeyboardDevice* keyboard = input->GetKeyboard();
+        const IMouseDevice* mouse = input->GetMouse();
         // Handle spacebar toggle
-        static bool space_was_pressed = false;
-        bool space_pressed = glfwGetKey(glfw_window, GLFW_KEY_SPACE) == GLFW_PRESS;
-        if (space_pressed && !space_was_pressed) {
+        if (keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
             auto_rotate = !auto_rotate;
             SPDLOG_INFO("Auto-rotation: {}", auto_rotate ? "ON" : "OFF");
         }
-        space_was_pressed = space_pressed;
 
         if (skybox_node) {
-            static bool skybox_was_pressed = false;
-            bool skybox_pressed = glfwGetKey(glfw_window, GLFW_KEY_B) == GLFW_PRESS;
-            if (skybox_pressed && !skybox_was_pressed) {
+            if (keyboard->WasKeyPressedThisFrame(KeyCode::B)) {
                 render_skybox = !render_skybox;
                 skybox_node->SetVisible(render_skybox);
                 SPDLOG_INFO("Skybox: {}", render_skybox ? "ON" : "OFF");
             }
-            skybox_was_pressed = skybox_pressed;
         }
 
         // Handle ESC to close
-        if (glfwGetKey(glfw_window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
-            glfwSetWindowShouldClose(glfw_window, GLFW_TRUE);
+        if (keyboard->IsKeyDown(KeyCode::Escape)) {
+            window->RequestClose();
             return;
         }
 
-        // Mouse orbit via GLFW polling
-        bool left_pressed = glfwGetMouseButton(glfw_window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-        double mx, my;
-        glfwGetCursorPos(glfw_window, &mx, &my);
+        // Mouse orbit via engine input.
+        bool left_pressed = mouse->IsButtonDown(MouseButton::Left);
+        const glm::vec2 mouse_position = mouse->GetPosition();
 
         if (left_pressed && !mouse_down) {
             mouse_down = true;
-            last_mouse_x = mx;
-            last_mouse_y = my;
+            last_mouse_position = mouse_position;
         } else if (left_pressed && mouse_down) {
-            float dx = static_cast<float>(mx - last_mouse_x);
-            float dy = static_cast<float>(my - last_mouse_y);
+            const glm::vec2 delta = mouse_position - last_mouse_position;
 
-            orbit_camera.azimuth -= dx * 0.005f;
-            orbit_camera.elevation += dy * 0.005f;
+            orbit_camera.azimuth -= delta.x * 0.005f;
+            orbit_camera.elevation += delta.y * 0.005f;
             orbit_camera.elevation = std::max(-1.5f, std::min(orbit_camera.elevation, 1.5f));
 
-            last_mouse_x = mx;
-            last_mouse_y = my;
+            last_mouse_position = mouse_position;
         } else if (!left_pressed) {
             mouse_down = false;
         }
 
         // +/- keys for zoom
-        if (glfwGetKey(glfw_window, GLFW_KEY_EQUAL) == GLFW_PRESS) {
+        if (keyboard->IsKeyDown(KeyCode::Equal)) {
             orbit_camera.distance -= 2.0f * delta_time;
         }
-        if (glfwGetKey(glfw_window, GLFW_KEY_MINUS) == GLFW_PRESS) {
+        if (keyboard->IsKeyDown(KeyCode::Minus)) {
             orbit_camera.distance += 2.0f * delta_time;
         }
         orbit_camera.distance = std::max(0.5f, std::min(orbit_camera.distance, 20.0f));
@@ -446,8 +436,8 @@ int main(int argc, char* argv[]) {
             glm::mat4(1.0f), rotation_angle, glm::vec3(0.0f, 1.0f, 0.0f));
 
         // Compute view-projection
-        int win_width, win_height;
-        glfwGetFramebufferSize(glfw_window, &win_width, &win_height);
+        const int win_width = std::max(1, window->GetFramebufferWidth());
+        const int win_height = std::max(1, window->GetFramebufferHeight());
         float aspect = static_cast<float>(win_width) / static_cast<float>(win_height);
 
         glm::mat4 view = orbit_camera.GetViewMatrix();

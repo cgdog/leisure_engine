@@ -64,6 +64,10 @@ namespace leisure {
          * @return int current window height in pixels.
          */
         int GetHeight() const override;
+        int GetFramebufferWidth() const override;
+        int GetFramebufferHeight() const override;
+        int GetContentWidth() const override;
+        int GetContentHeight() const override;
 
         /**
          * @brief Sets the callback for window resize events.
@@ -88,9 +92,7 @@ namespace leisure {
             std::function<void(const MouseScrollEvent&)> callback) override;
 
         /**
-         * @brief Gets the native GLFW window handle.
-         * 
-         * @return void* GLFWwindow pointer.
+         * @brief Gets the native window handle for engine backend integration.
          */
         void* GetNativeWindow() const override;
 
