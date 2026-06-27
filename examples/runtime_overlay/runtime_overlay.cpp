@@ -12,9 +12,11 @@
 #include <leisure/ui/overlay_ui.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace leisure;
@@ -165,59 +167,159 @@ int main(int argc, char* argv[]) {
         [&](OverlayUI& ui, const RenderFrameData& frame_data) {
             const FrameParams& frame = frame_data.views.empty() ?
                 frame_data.frame : frame_data.views.front().frame;
+            const Vec2 display = ui.GetDisplaySize();
+            constexpr float kHudScale = 1.45f;
+            auto px = [hud_scale = kHudScale](float value) {
+                return value * hud_scale;
+            };
 
-            ui.RectFilled(
-                {Vec2(18.0f, 18.0f), Vec2(238.0f, 78.0f)},
-                {0.02f, 0.025f, 0.03f, 0.74f});
-            ui.RectOutline(
-                {Vec2(18.0f, 18.0f), Vec2(238.0f, 78.0f)},
-                {1.0f, 1.0f, 1.0f, 0.22f}, 1.0f);
+            OverlayPanelStyle panel_style;
+            panel_style.background = {0.02f, 0.025f, 0.03f, 0.78f};
+            panel_style.border = {1.0f, 1.0f, 1.0f, 0.18f};
+            panel_style.radius = px(7.0f);
+            ui.Panel(
+                {Vec2(px(18.0f), px(18.0f)),
+                 Vec2(display.x - px(18.0f), px(86.0f))},
+                panel_style);
+
+            OverlayLabelStyle label_style;
+            label_style.text = {
+                .size = px(13.0f),
+                .color = {0.94f, 0.97f, 1.0f, 1.0f},
+                .outline_color = {0.0f, 0.0f, 0.0f, 1.0f},
+                .outline_width = px(1.0f),
+            };
+            label_style.background = {0.05f, 0.06f, 0.07f, 0.82f};
+            label_style.border = {1.0f, 1.0f, 1.0f, 0.14f};
+            label_style.padding = Vec2(px(9.0f), px(5.0f));
+            label_style.radius = px(5.0f);
+            constexpr size_t kResourceLabelCount = 3;
+            const std::array<std::string_view, kResourceLabelCount>
+                resource_labels = {
+                "POWER 84",
+                "AMMO 52",
+                "PARTS 18",
+            };
+            std::array<OverlayLayoutItem, kResourceLabelCount>
+                resource_items;
+            for (size_t i = 0; i < resource_labels.size(); ++i) {
+                resource_items[i].size =
+                    ui.MeasureLabel(resource_labels[i], label_style);
+            }
+            std::array<UIRect, kResourceLabelCount> resource_rects;
+            OverlayLinearLayoutStyle resource_layout;
+            resource_layout.direction = OverlayLayoutDirection::Horizontal;
+            resource_layout.gap = px(10.0f);
+            resource_layout.alignment = OverlayLayoutAlignment::Center;
+            ui.LinearLayout(
+                {Vec2(px(34.0f), px(28.0f)),
+                 Vec2(display.x * 0.5f - px(260.0f), px(68.0f))},
+                resource_items, resource_rects, resource_layout);
+            for (size_t i = 0; i < resource_labels.size(); ++i) {
+                ui.Label(resource_rects[i], resource_labels[i], label_style);
+            }
+
+            OverlayProgressBarStyle day_style;
+            day_style.background = {0.04f, 0.05f, 0.06f, 0.82f};
+            day_style.fill = {0.95f, 0.68f, 0.20f, 1.0f};
+            day_style.border = {0.0f, 0.0f, 0.0f, 0.68f};
+            day_style.border_thickness = px(1.0f);
+            day_style.radius = px(4.0f);
             ui.Text(
-                Vec2(32.0f, 31.0f), "Runtime Overlay UI",
-                {.size = 18.0f,
+                Vec2(display.x * 0.5f, px(31.0f)),
+                "DAY 03 - NIGHT IN 02:14",
+                {.size = px(14.0f),
                  .color = {0.95f, 0.98f, 1.0f, 1.0f},
                  .outline_color = {0.0f, 0.0f, 0.0f, 1.0f},
-                 .outline_width = 1.0f});
+                 .outline_width = px(1.0f)},
+                UIAnchor::TopCenter);
+            ui.ProgressBar(
+                {Vec2(display.x * 0.5f - px(190.0f), px(54.0f)),
+                 Vec2(display.x * 0.5f + px(190.0f), px(64.0f))},
+                0.68f, day_style);
+
+            OverlayProgressBarStyle wave_style;
+            wave_style.background = {0.08f, 0.035f, 0.035f, 0.80f};
+            wave_style.fill = {1.0f, 0.28f, 0.18f, 0.98f};
+            wave_style.border = {0.0f, 0.0f, 0.0f, 0.72f};
+            wave_style.border_thickness = px(1.0f);
+            wave_style.radius = px(3.0f);
+            wave_style.segment_gap = px(3.0f);
             ui.Text(
-                Vec2(32.0f, 54.0f), "world labels + health bars",
-                {.size = 12.0f,
-                 .color = {0.72f, 0.80f, 0.86f, 1.0f}});
+                Vec2(display.x - px(34.0f), px(32.0f)), "WAVE 3 / 5",
+                {.size = px(14.0f),
+                 .color = {1.0f, 0.88f, 0.78f, 1.0f},
+                 .outline_color = {0.0f, 0.0f, 0.0f, 1.0f},
+                 .outline_width = px(1.0f)},
+                UIAnchor::TopRight);
+            ui.SegmentedProgressBar(
+                {Vec2(display.x - px(252.0f), px(55.0f)),
+                 Vec2(display.x - px(34.0f), px(66.0f))},
+                0.58f, 5, wave_style);
+
+            ui.Label(
+                Vec2(px(34.0f), px(102.0f)),
+                "LOW AMMO ON MORTAR LINE",
+                {.text = {.size = px(12.0f),
+                          .color = {1.0f, 0.78f, 0.42f, 1.0f},
+                          .outline_color = {0.0f, 0.0f, 0.0f, 1.0f},
+                          .outline_width = px(1.0f)},
+                 .background = {0.14f, 0.08f, 0.02f, 0.78f},
+                 .border = {1.0f, 0.62f, 0.22f, 0.35f},
+                 .padding = Vec2(px(9.0f), px(4.0f)),
+                 .border_thickness = px(1.0f),
+                 .radius = px(5.0f)});
+
+            const std::array<Vec2, 4> route = {
+                Vec2(display.x - px(270.0f), px(120.0f)),
+                Vec2(display.x - px(205.0f), px(156.0f)),
+                Vec2(display.x - px(160.0f), px(138.0f)),
+                Vec2(display.x - px(78.0f), px(182.0f)),
+            };
+            ui.Polyline(route, {1.0f, 0.27f, 0.18f, 0.85f}, px(4.0f));
+            ui.Text(
+                route.front() + Vec2(-px(8.0f), -px(20.0f)),
+                "INCOMING ROUTE",
+                {.size = px(11.0f),
+                 .color = {1.0f, 0.82f, 0.72f, 1.0f},
+                 .outline_color = {0.0f, 0.0f, 0.0f, 1.0f},
+                 .outline_width = px(1.0f)},
+                UIAnchor::TopRight);
 
             for (const Actor& actor : actors) {
                 const Vec3 world_position =
                     actor.node->GetTransform().GetWorldPosition() +
                     Vec3(0.0f, 0.78f, 0.0f);
-                const WorldToScreenResult screen =
-                    ui.WorldToScreen(world_position, frame);
-                if (!screen.visible) {
-                    continue;
-                }
-
-                const float bar_width = 70.0f;
-                const float bar_height = 7.0f;
-                const Vec2 bar_min =
-                    screen.position + Vec2(-bar_width * 0.5f, -11.0f);
-                const Vec2 bar_max = bar_min + Vec2(bar_width, bar_height);
                 const float health =
                     Clamp(actor.health, 0.0f, 1.0f);
-                UIRect fill = {bar_min, bar_max};
-                fill.max.x = fill.min.x + bar_width * health;
+                OverlayProgressBarStyle health_style;
+                health_style.background = {0.03f, 0.03f, 0.035f, 0.86f};
+                health_style.fill = {
+                    0.12f + (1.0f - health) * 0.75f,
+                    0.82f * health, 0.16f, 1.0f};
+                health_style.border = {0.0f, 0.0f, 0.0f, 0.9f};
+                health_style.border_thickness = px(1.0f);
+                health_style.radius = px(3.0f);
 
-                ui.Text(
-                    screen.position + Vec2(0.0f, -31.0f),
-                    actor.name,
-                    {.size = 14.0f,
-                     .color = {1.0f, 1.0f, 1.0f, 1.0f},
-                     .outline_color = {0.0f, 0.0f, 0.0f, 1.0f},
-                     .outline_width = 1.0f},
-                    UIAnchor::TopCenter);
-                ui.RectFilled(
-                    {bar_min, bar_max}, {0.03f, 0.03f, 0.035f, 0.86f});
-                ui.RectFilled(
-                    fill, {0.12f + (1.0f - health) * 0.75f,
-                           0.82f * health, 0.16f, 1.0f});
-                ui.RectOutline(
-                    {bar_min, bar_max}, {0.0f, 0.0f, 0.0f, 0.9f}, 1.0f);
+                ui.WorldLabel(
+                    world_position, frame, actor.name, label_style,
+                    Vec2(0.0f, -px(32.0f)), UIAnchor::BottomCenter);
+                ui.WorldProgressBar(
+                    world_position, frame, Vec2(px(70.0f), px(7.0f)),
+                    health, health_style, Vec2(0.0f, -px(11.0f)),
+                    UIAnchor::Center);
+            }
+
+            for (size_t i = 1; i < actors.size(); ++i) {
+                const Vec3 start =
+                    actors[i - 1].node->GetTransform().GetWorldPosition() +
+                    Vec3(0.0f, 0.35f, 0.0f);
+                const Vec3 end =
+                    actors[i].node->GetTransform().GetWorldPosition() +
+                    Vec3(0.0f, 0.35f, 0.0f);
+                ui.WorldLine(
+                    start, end, frame, {0.20f, 0.72f, 1.0f, 0.48f},
+                    px(2.0f));
             }
         });
 

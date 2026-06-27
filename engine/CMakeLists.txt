@@ -40,6 +40,7 @@ target_sources(${engine_name}
     src/scene/scene.cpp
     src/scene/node.cpp
     src/terrain/terrain.cpp
+    src/ui/overlay_ui.cpp
     src/ui/overlay_renderer.cpp
     src/ui/imgui_layer.cpp
     src/ui/audio_debug_ui.cpp

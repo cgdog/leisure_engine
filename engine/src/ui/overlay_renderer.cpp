@@ -24,6 +24,14 @@ constexpr uint32_t kGlyphAtlasWidth = kGlyphColumns * kGlyphCellWidth;
 constexpr uint32_t kGlyphAtlasHeight = kGlyphRows * kGlyphCellHeight;
 constexpr float kGlyphBaseHeight = static_cast<float>(kGlyphCellHeight);
 constexpr float kGlyphAdvance = 7.0f;
+constexpr uint32_t kRoundedRectCornerSegments = 5;
+constexpr uint32_t kRoundedRectPointCount =
+    (kRoundedRectCornerSegments + 1) * 4;
+
+struct RoundedRectGeometry {
+    std::array<Vec2, kRoundedRectPointCount> points{};
+    size_t count = 0;
+};
 
 std::filesystem::path ResolveShaderDirectory(
     const std::string& shader_directory) {
@@ -107,6 +115,50 @@ uint64_t NextCapacity(uint64_t size) {
         capacity *= 2;
     }
     return capacity;
+}
+
+RoundedRectGeometry RoundedRectPoints(const UIRect& rect, float radius) {
+    RoundedRectGeometry geometry;
+    const float width = rect.max.x - rect.min.x;
+    const float height = rect.max.y - rect.min.y;
+    if (width <= 0.0f || height <= 0.0f) {
+        return geometry;
+    }
+
+    const float r =
+        std::min(std::max(0.0f, radius), std::min(width, height) * 0.5f);
+    if (r <= 0.0f) {
+        geometry.points[geometry.count++] = rect.min;
+        geometry.points[geometry.count++] = Vec2(rect.max.x, rect.min.y);
+        geometry.points[geometry.count++] = rect.max;
+        geometry.points[geometry.count++] = Vec2(rect.min.x, rect.max.y);
+        return geometry;
+    }
+
+    constexpr float kHalfPi = 1.5707963267948966f;
+    auto append_corner =
+        [&](Vec2 center, float start_angle, float end_angle) {
+            for (uint32_t i = 0; i <= kRoundedRectCornerSegments; ++i) {
+                const float t =
+                    static_cast<float>(i) /
+                    static_cast<float>(kRoundedRectCornerSegments);
+                const float angle =
+                    start_angle + (end_angle - start_angle) * t;
+                geometry.points[geometry.count++] =
+                    center + Vec2(std::cos(angle), std::sin(angle)) * r;
+            }
+        };
+
+    append_corner(
+        Vec2(rect.max.x - r, rect.min.y + r), -kHalfPi, 0.0f);
+    append_corner(
+        Vec2(rect.max.x - r, rect.max.y - r), 0.0f, kHalfPi);
+    append_corner(
+        Vec2(rect.min.x + r, rect.max.y - r), kHalfPi, kHalfPi * 2.0f);
+    append_corner(
+        Vec2(rect.min.x + r, rect.min.y + r),
+        kHalfPi * 2.0f, kHalfPi * 3.0f);
+    return geometry;
 }
 
 }  // namespace
@@ -257,7 +309,16 @@ WorldToScreenResult OverlayRenderer::WorldToScreen(
 
 void OverlayRenderer::RectFilled(
     const UIRect& rect, const UIColor& color, float radius) {
-    (void)radius;
+    if (radius > 0.0f) {
+        const RoundedRectGeometry geometry =
+            RoundedRectPoints(rect, radius);
+        AddConvexPolygon(
+            white_texture_handle_,
+            std::span<const Vec2>(geometry.points.data(), geometry.count),
+            color);
+        return;
+    }
+
     AddQuad(
         white_texture_handle_, rect, Vec2(0.0f), Vec2(1.0f), color);
 }
@@ -265,12 +326,45 @@ void OverlayRenderer::RectFilled(
 void OverlayRenderer::RectOutline(
     const UIRect& rect, const UIColor& color,
     float thickness, float radius) {
-    (void)radius;
     const float t = std::max(1.0f, thickness);
+    if (radius > 0.0f) {
+        const RoundedRectGeometry geometry =
+            RoundedRectPoints(rect, radius);
+        if (geometry.count < 2) {
+            return;
+        }
+        for (size_t i = 0; i < geometry.count; ++i) {
+            Line(
+                geometry.points[i],
+                geometry.points[(i + 1) % geometry.count], color, t);
+        }
+        return;
+    }
+
     RectFilled({rect.min, Vec2(rect.max.x, rect.min.y + t)}, color);
     RectFilled({Vec2(rect.min.x, rect.max.y - t), rect.max}, color);
     RectFilled({rect.min, Vec2(rect.min.x + t, rect.max.y)}, color);
     RectFilled({Vec2(rect.max.x - t, rect.min.y), rect.max}, color);
+}
+
+void OverlayRenderer::Line(
+    Vec2 start, Vec2 end, const UIColor& color, float thickness) {
+    if (color.a <= 0.0f || thickness <= 0.0f) {
+        return;
+    }
+
+    const Vec2 delta = end - start;
+    const float length = Length(delta);
+    if (length <= 0.0001f) {
+        return;
+    }
+
+    const Vec2 normal =
+        Vec2(-delta.y, delta.x) * (thickness * 0.5f / length);
+    AddQuad(
+        white_texture_handle_,
+        {start + normal, end + normal, end - normal, start - normal},
+        Vec2(0.0f), Vec2(1.0f), color);
 }
 
 void OverlayRenderer::Image(
@@ -550,6 +644,20 @@ void OverlayRenderer::AddQuad(
         rect.max.y <= rect.min.y) {
         return;
     }
+
+    AddQuad(
+        texture,
+        {rect.min, Vec2(rect.max.x, rect.min.y), rect.max,
+         Vec2(rect.min.x, rect.max.y)},
+        uv_min, uv_max, color);
+}
+
+void OverlayRenderer::AddQuad(
+    TextureHandle texture, const std::array<Vec2, 4>& corners,
+    const Vec2& uv_min, const Vec2& uv_max, const UIColor& color) {
+    if (color.a <= 0.0f) {
+        return;
+    }
     if (texture == INVALID_TEXTURE) {
         texture = white_texture_handle_;
     }
@@ -560,22 +668,22 @@ void OverlayRenderer::AddQuad(
         static_cast<uint32_t>(indices_.size());
     const Vec4 vertex_color = color.ToVec4();
     vertices_.push_back({
-        .position = ToClipPosition(rect.min),
+        .position = ToClipPosition(corners[0]),
         .uv = uv_min,
         .color = vertex_color,
     });
     vertices_.push_back({
-        .position = ToClipPosition(Vec2(rect.max.x, rect.min.y)),
+        .position = ToClipPosition(corners[1]),
         .uv = Vec2(uv_max.x, uv_min.y),
         .color = vertex_color,
     });
     vertices_.push_back({
-        .position = ToClipPosition(rect.max),
+        .position = ToClipPosition(corners[2]),
         .uv = uv_max,
         .color = vertex_color,
     });
     vertices_.push_back({
-        .position = ToClipPosition(Vec2(rect.min.x, rect.max.y)),
+        .position = ToClipPosition(corners[3]),
         .uv = Vec2(uv_min.x, uv_max.y),
         .color = vertex_color,
     });
@@ -594,6 +702,48 @@ void OverlayRenderer::AddQuad(
             .texture = texture,
             .first_index = first_index,
             .index_count = 6,
+        });
+    }
+}
+
+void OverlayRenderer::AddConvexPolygon(
+    TextureHandle texture, std::span<const Vec2> points,
+    const UIColor& color) {
+    if (color.a <= 0.0f || points.size() < 3) {
+        return;
+    }
+    if (texture == INVALID_TEXTURE) {
+        texture = white_texture_handle_;
+    }
+
+    const uint32_t first_vertex =
+        static_cast<uint32_t>(vertices_.size());
+    const uint32_t first_index =
+        static_cast<uint32_t>(indices_.size());
+    const Vec4 vertex_color = color.ToVec4();
+    for (const Vec2& point : points) {
+        vertices_.push_back({
+            .position = ToClipPosition(point),
+            .uv = Vec2(0.5f),
+            .color = vertex_color,
+        });
+    }
+
+    for (uint32_t i = 1; i + 1 < points.size(); ++i) {
+        indices_.push_back(first_vertex);
+        indices_.push_back(first_vertex + i);
+        indices_.push_back(first_vertex + i + 1);
+    }
+
+    const uint32_t index_count =
+        static_cast<uint32_t>((points.size() - 2) * 3);
+    if (!batches_.empty() && batches_.back().texture == texture) {
+        batches_.back().index_count += index_count;
+    } else {
+        batches_.push_back({
+            .texture = texture,
+            .first_index = first_index,
+            .index_count = index_count,
         });
     }
 }
@@ -618,9 +768,9 @@ void OverlayRenderer::AddTextGeometry(
             const Vec2 glyph_size(
                 static_cast<float>(kGlyphCellWidth) * scale,
                 static_cast<float>(kGlyphCellHeight) * scale);
+            const UIRect glyph_rect = {cursor, cursor + glyph_size};
             AddQuad(
-                font_texture_handle_,
-                {cursor, cursor + glyph_size},
+                font_texture_handle_, glyph_rect,
                 glyph.uv_min, glyph.uv_max, color);
         }
         cursor.x += glyph.advance * scale;

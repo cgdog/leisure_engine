@@ -29,9 +29,22 @@ Runtime Overlay API 当前支持：
 
 - `RectFilled`
 - `RectOutline`
+- `Line`
+- `Polyline`
+- `WorldLine`
+- `WorldPolyline`
 - `Image`
 - `Text`
 - `MeasureText`
+- `Panel`
+- `Label`
+- `MeasureLabel`
+- `ProgressBar`
+- `SegmentedProgressBar`
+- `MeasureLinearLayout`
+- `LinearLayout`
+- `WorldLabel`
+- `WorldProgressBar`
 - `WorldToScreen`
 - `GetDisplaySize`
 - `GetDPIScale`
@@ -47,22 +60,18 @@ engine.SetOverlayUICallback(
             ? frame_data.frame
             : frame_data.views.front().frame;
 
-        WorldToScreenResult screen =
-            ui.WorldToScreen(actor_position + Vec3(0.0f, 1.8f, 0.0f),
-                             frame);
-        if (!screen.visible) return;
+        OverlayLabelStyle label_style;
+        label_style.text.size = 14.0f;
+        label_style.text.color = {1.0f, 1.0f, 1.0f, 1.0f};
+        label_style.text.outline_color = {0.0f, 0.0f, 0.0f, 1.0f};
+        label_style.text.outline_width = 1.0f;
+        ui.WorldLabel(actor_position + Vec3(0.0f, 1.8f, 0.0f),
+                      frame, "Enemy", label_style,
+                      Vec2(0.0f, -30.0f),
+                      UIAnchor::BottomCenter);
 
-        ui.Text(screen.position + Vec2(0.0f, -30.0f),
-                "Enemy",
-                {.size = 14.0f,
-                 .color = {1.0f, 1.0f, 1.0f, 1.0f},
-                 .outline_color = {0.0f, 0.0f, 0.0f, 1.0f},
-                 .outline_width = 1.0f},
-                UIAnchor::TopCenter);
-
-        ui.RectFilled({screen.position + Vec2(-30.0f, -10.0f),
-                       screen.position + Vec2(30.0f, -4.0f)},
-                      {0.03f, 0.03f, 0.03f, 0.85f});
+        ui.WorldProgressBar(actor_position + Vec3(0.0f, 1.8f, 0.0f),
+                            frame, Vec2(70.0f, 7.0f), health);
     });
 ```
 
@@ -113,6 +122,7 @@ Runtime Overlay pass 对 backbuffer 使用 load，不清屏，不绑定 depth。
 
 ```text
 engine/include/leisure/ui/overlay_ui.h
+engine/src/ui/overlay_ui.cpp
 engine/src/ui/overlay_renderer.h
 engine/src/ui/overlay_renderer.cpp
 engine/src/ui/overlay_draw_data.h
@@ -133,6 +143,36 @@ engine/shaders/ui/overlay.frag.slang
 - rect 使用 1x1 white texture。
 - image 使用用户传入的 `TextureHandle`。
 - text 使用内置 bitmap font atlas。
+
+## 面向游戏开发的 HUD 基础件
+
+`leisure_game` 的当前设计需要顶部资源栏、昼夜计时、波次预览、建造/选中面板、路线和资源警告、岛屿目标、世界空间建筑状态，以及后续战役/结算界面。
+
+Runtime Overlay 已补齐第一批通用能力：
+
+- `Panel` / `Label`：资源栏、告警条、岛屿目标、选中建筑摘要。
+- `ProgressBar` / `SegmentedProgressBar`：昼夜进度、波次进度、血量、电池、电力、弹药和维修覆盖。
+- `MeasureLabel` / `LinearLayout`：按真实文本尺寸排布资源栏、按钮条和状态块，避免字号或 DPI 变化后重叠。
+- `Line` / `Polyline`：2D 屏幕空间的资源流、波次路线、小地图连线和调试叠层。
+- `WorldLine` / `WorldPolyline`：世界空间物流线路、敌人进攻路线、连通性和路径调试。
+- `WorldLabel` / `WorldProgressBar`：头顶名称、建筑短缺提示、信标充能、塔/敌人状态条。
+- `RectFilled` / `RectOutline` 的 `radius` 现在会生成圆角几何，适合正式 HUD 面板早期打磨。
+
+Runtime Overlay 仍然是绘制 API，不处理鼠标命中、焦点、输入路由或菜单状态。存档/读档、设置、战役升级这类可交互界面在正式 UI 系统完成前，可以继续用 `ToolUI` 做内部版本，或由游戏层处理输入后用 Runtime Overlay 绘制外观。
+
+Runtime Overlay 的尺寸由调用方逐项控制：矩形范围、文本字号、label
+padding、progress bar 高度、线宽和圆角都会直接影响最终大小。
+`OverlayUI::GetDisplaySize()` 和 `OverlayUI::GetDPIScale()` 可用于应用层布局决策；`GetDPIScale()` 来自 framebuffer/content 尺寸比例，用于 HiDPI 文本测量和绘制。当前还没有全局 runtime HUD scale 设置。
+
+布局能力目前是轻量 linear layout：
+
+- `OverlayLinearLayoutStyle::direction` 支持 `Horizontal` 和 `Vertical`。
+- `gap` 控制相邻 item 间距，`padding` 控制容器内边距。
+- `alignment` 控制交叉轴对齐：`Start`、`Center`、`End`、`Stretch`。
+- `MeasureLinearLayout` 只计算需求尺寸；`LinearLayout` 把一组
+  `OverlayLayoutItem::size` 排进容器并输出 `UIRect`，调用方再用
+  `Label`、`Image`、`ProgressBar` 或自定义绘制填充这些 rect。
+- `LinearLayout` 会返回 `OverlayLayoutResult::overflow`，用于调试或后续自适应策略。
 
 ## 字体方案
 
@@ -189,7 +229,5 @@ engine/include/leisure/
 
 - `ToolUI` 当前仍由 Dear ImGui backend 实现。后续可以把 `imgui_layer.*` 移入 `engine/src/ui/imgui/`，进一步明确边界。
 - `IRenderer::SetOverlayCallback` 仍作为旧的内部兼容钩子保留；Runtime Overlay 和 Tool UI 的正常路径已改为 late RenderGraph pass。
-- Runtime Overlay 的圆角参数目前保留但首版未实现真实圆角。
 - Runtime Overlay 还没有 clip rect/scissor、排序层、多字体、富文本。
 - 当前 `WorldToScreen` 不做遮挡检测；如需“被墙挡住则隐藏”，后续可加 depth sampling 或 physics raycast 策略。
-

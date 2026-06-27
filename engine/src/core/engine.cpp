@@ -359,10 +359,26 @@ namespace leisure {
             }
             renderer_->SubmitFrameData(frame_data);
             if (overlay_renderer_) {
+                float dpi_scale = 1.0f;
+                if (window_) {
+                    const int content_width =
+                        std::max(1, window_->GetContentWidth());
+                    const int content_height =
+                        std::max(1, window_->GetContentHeight());
+                    const float scale_x =
+                        static_cast<float>(std::max(
+                            1u, renderer_->GetRenderWidth())) /
+                        static_cast<float>(content_width);
+                    const float scale_y =
+                        static_cast<float>(std::max(
+                            1u, renderer_->GetRenderHeight())) /
+                        static_cast<float>(content_height);
+                    dpi_scale = std::max(0.01f, (scale_x + scale_y) * 0.5f);
+                }
                 overlay_renderer_->BeginFrame(
                     std::max(1u, renderer_->GetRenderWidth()),
                     std::max(1u, renderer_->GetRenderHeight()),
-                    1.0f);
+                    dpi_scale);
                 if (overlay_ui_callback_) {
                     overlay_ui_callback_(
                         overlay_renderer_->GetUI(), frame_data);

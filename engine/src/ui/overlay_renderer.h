@@ -43,6 +43,9 @@ public:
         const UIRect& rect, const UIColor& color,
         float thickness = 1.0f,
         float radius = 0.0f) override;
+    void Line(
+        Vec2 start, Vec2 end, const UIColor& color,
+        float thickness = 1.0f) override;
     void Image(
         TextureHandle texture, const UIRect& rect,
         const UIColor& tint = {}) override;
@@ -67,6 +70,11 @@ private:
     void AddQuad(TextureHandle texture, const UIRect& rect,
                  const Vec2& uv_min, const Vec2& uv_max,
                  const UIColor& color);
+    void AddQuad(TextureHandle texture, const std::array<Vec2, 4>& corners,
+                 const Vec2& uv_min, const Vec2& uv_max,
+                 const UIColor& color);
+    void AddConvexPolygon(TextureHandle texture, std::span<const Vec2> points,
+                          const UIColor& color);
     void AddTextGeometry(Vec2 position, std::string_view text,
                          const OverlayTextStyle& style,
                          const UIColor& color);

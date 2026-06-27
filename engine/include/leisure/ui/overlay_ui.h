@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 #include <leisure/math/math.h>
@@ -44,6 +45,61 @@ struct OverlayTextStyle {
     float outline_width = 0.0f;
 };
 
+struct OverlayPanelStyle {
+    UIColor background = {0.02f, 0.025f, 0.03f, 0.78f};
+    UIColor border = {1.0f, 1.0f, 1.0f, 0.18f};
+    float border_thickness = 1.0f;
+    float radius = 0.0f;
+};
+
+struct OverlayProgressBarStyle {
+    UIColor background = {0.03f, 0.035f, 0.04f, 0.86f};
+    UIColor fill = {0.18f, 0.72f, 0.95f, 1.0f};
+    UIColor border = {0.0f, 0.0f, 0.0f, 0.75f};
+    float border_thickness = 1.0f;
+    float radius = 0.0f;
+    float segment_gap = 2.0f;
+};
+
+struct OverlayLabelStyle {
+    OverlayTextStyle text = {};
+    UIColor background = {0.02f, 0.025f, 0.03f, 0.78f};
+    UIColor border = {1.0f, 1.0f, 1.0f, 0.16f};
+    Vec2 padding = Vec2(8.0f, 4.0f);
+    float border_thickness = 1.0f;
+    float radius = 0.0f;
+};
+
+enum class OverlayLayoutDirection : uint8_t {
+    Horizontal,
+    Vertical,
+};
+
+enum class OverlayLayoutAlignment : uint8_t {
+    Start,
+    Center,
+    End,
+    Stretch,
+};
+
+struct OverlayLayoutItem {
+    Vec2 size = Vec2(0.0f);
+};
+
+struct OverlayLinearLayoutStyle {
+    OverlayLayoutDirection direction = OverlayLayoutDirection::Horizontal;
+    Vec2 padding = Vec2(0.0f);
+    float gap = 0.0f;
+    OverlayLayoutAlignment alignment = OverlayLayoutAlignment::Start;
+};
+
+struct OverlayLayoutResult {
+    UIRect used_rect = {};
+    Vec2 required_size = Vec2(0.0f);
+    uint32_t item_count = 0;
+    bool overflow = false;
+};
+
 struct WorldToScreenResult {
     Vec2 position = Vec2(0.0f);
     float depth = 0.0f;
@@ -69,6 +125,9 @@ public:
         const UIRect& rect, const UIColor& color,
         float thickness = 1.0f,
         float radius = 0.0f) = 0;
+    virtual void Line(
+        Vec2 start, Vec2 end, const UIColor& color,
+        float thickness = 1.0f) = 0;
     virtual void Image(
         TextureHandle texture, const UIRect& rect,
         const UIColor& tint = {}) = 0;
@@ -79,6 +138,59 @@ public:
     virtual Vec2 MeasureText(
         std::string_view text,
         const OverlayTextStyle& style = {}) const = 0;
+
+    void Polyline(
+        std::span<const Vec2> points, const UIColor& color,
+        float thickness = 1.0f);
+    bool WorldLine(
+        const Vec3& start, const Vec3& end, const FrameParams& frame,
+        const UIColor& color, float thickness = 1.0f,
+        const RenderViewport& viewport = {});
+    bool WorldPolyline(
+        std::span<const Vec3> points, const FrameParams& frame,
+        const UIColor& color, float thickness = 1.0f,
+        const RenderViewport& viewport = {});
+
+    void Panel(
+        const UIRect& rect, const OverlayPanelStyle& style = {});
+    void ProgressBar(
+        const UIRect& rect, float value,
+        const OverlayProgressBarStyle& style = {});
+    void SegmentedProgressBar(
+        const UIRect& rect, float value, uint32_t segment_count,
+        const OverlayProgressBarStyle& style = {});
+    Vec2 MeasureLabel(
+        std::string_view text,
+        const OverlayLabelStyle& style = {}) const;
+    void Label(
+        Vec2 position, std::string_view text,
+        const OverlayLabelStyle& style = {},
+        UIAnchor anchor = UIAnchor::TopLeft);
+    void Label(
+        const UIRect& rect, std::string_view text,
+        const OverlayLabelStyle& style = {},
+        UIAnchor text_anchor = UIAnchor::Center);
+    OverlayLayoutResult MeasureLinearLayout(
+        std::span<const OverlayLayoutItem> items,
+        const OverlayLinearLayoutStyle& style = {}) const;
+    OverlayLayoutResult LinearLayout(
+        const UIRect& rect,
+        std::span<const OverlayLayoutItem> items,
+        std::span<UIRect> output_rects,
+        const OverlayLinearLayoutStyle& style = {}) const;
+    bool WorldLabel(
+        const Vec3& world_position, const FrameParams& frame,
+        std::string_view text, const OverlayLabelStyle& style = {},
+        Vec2 screen_offset = Vec2(0.0f),
+        UIAnchor anchor = UIAnchor::BottomCenter,
+        const RenderViewport& viewport = {});
+    bool WorldProgressBar(
+        const Vec3& world_position, const FrameParams& frame,
+        Vec2 size, float value,
+        const OverlayProgressBarStyle& style = {},
+        Vec2 screen_offset = Vec2(0.0f),
+        UIAnchor anchor = UIAnchor::Center,
+        const RenderViewport& viewport = {});
 };
 
 }  // namespace leisure

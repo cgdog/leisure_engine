@@ -19,10 +19,16 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It cu
 - glTF node, skin, and animation loading with CPU skeletal evaluation and GPU vertex skinning.
 - GPU-baked irradiance, prefiltered environment maps, BRDF LUTs, and optional skybox rendering.
 - Directional lights with 1-4 cascade shadow maps, stable texel snapping, configurable bias, and 3x3 PCF.
-- A backend-independent `GameUI` layer, currently implemented internally with Dear ImGui 1.92.6.
+- Local-light shadows and validation paths for point, spot, and area lights.
+- Forward+ local-light culling and deferred geometry/lighting validation paths.
+- A backend-independent `ToolUI` layer for development controls, currently implemented internally with Dear ImGui 1.92.6.
+- A backend-independent runtime `OverlayUI` layer for HUD drawing, including
+  panels, labels, progress bars, linear layout helpers, images, text,
+  screen/world lines, and world-space labels.
 - Jolt-backed rigid-body physics and a backend-independent character controller.
 - GPU instanced rendering with per-instance transforms and colors.
 - Built-in FPS, frame-time, CPU-time, draw-call, and triangle statistics.
+- Height-grid terrain mesh generation and sampling.
 - Procedural meshes including cube, quad, sphere, icosphere, capsule, cylinder, and cone.
 - Event, keyboard, mouse, and camera-controller systems.
 - Backend-independent audio API using miniaudio 0.11.25 internally, with
@@ -132,6 +138,11 @@ Run examples from the repository root:
 ./build/bin/instancing
 ./build/bin/render_texture
 ./build/bin/post_processing
+./build/bin/runtime_overlay
+./build/bin/frustum_culling
+./build/bin/forward_plus_lights
+./build/bin/deferred_rendering
+./build/bin/terrain
 ./build/bin/audio_demo
 ./build/bin/serialization_demo
 ```
@@ -141,7 +152,7 @@ The main rendering examples are:
 - `primitives`: procedural meshes, including Capsule, with Blinn-Phong rendering.
 - `gltf_demo`: `DamagedHelmet.glb`, PBR, GPU-baked IBL, and an optional skybox.
 - `custom_shader`: user-defined Slang material parameters and reflection.
-- `directional_shadow`: directional lighting, compute dispatch, cascaded shadows, and live `GameUI` controls.
+- `directional_shadow`: directional lighting, compute dispatch, cascaded shadows, and live `ToolUI` controls.
 - `animation_demo`: callback-based property animation plus glTF skeletal animation and GPU skinning using `Fox.glb`.
 - `transparency`: opaque/transparent ordering and blending.
 - `split_screen`: multiple cameras, viewports, and render layers.
@@ -154,27 +165,42 @@ The main rendering examples are:
   displayed by sampling the color target as a normal material texture.
 - `post_processing`: HDR bloom, a custom chromatic effect, vignette, tone
   mapping, effect toggles, and live parameter controls.
+- `runtime_overlay`: runtime HUD drawing with panels, labels, progress bars,
+  screen/world lines, and world-space labels.
+- `frustum_culling`: scene culling controls and culling-stat feedback.
+- `forward_plus_lights`: Forward+ tile light culling, point/spot/area lights,
+  local shadows, and live lighting controls.
+- `deferred_rendering`: deferred geometry and lighting passes with local lights.
+- `terrain`: generated height-grid terrain, material controls, and height sampling.
 - `audio_demo`: streamed OGG BGM, WAV/MP3 one-shots, a moving 3D source,
   listener controls, fades, loops, mixer buses, and the audio debug panel.
 - `serialization_demo`: asynchronous safe saves, schema migration, missing
   field defaults, module versions, checksum validation, and `.bak` fallback.
 
-Use the arrow keys in `directional_shadow` to orbit the camera. Its `GameUI` panel controls shadow enablement, cascade count and visualization, split distribution, distance, bias, light direction, and intensity.
+Use the arrow keys in `directional_shadow` to orbit the camera. Its `ToolUI` panel controls shadow enablement, cascade count and visualization, split distribution, distance, bias, light direction, and intensity.
 
-## GameUI
+## UI
 
-Applications use the backend-independent `leisure::GameUI` interface. Enable it in `EngineConfig` and build widgets in the UI callback:
+Leisure Engine currently has two user-facing UI layers:
+
+- `ToolUI` is for development tools, debug windows, sliders, checkboxes, and
+  performance/audio/debug panels.
+- `OverlayUI` is a lightweight runtime HUD canvas rendered after the scene or
+  post-processing chain and before Tool UI.
+
+Applications use the backend-independent `leisure::ToolUI` interface for tool
+widgets. Enable it in `EngineConfig` and build widgets in the tool UI callback:
 
 ```cpp
 #include <leisure/core/engine.h>
-#include <leisure/ui/game_ui.h>
+#include <leisure/ui/tool_ui.h>
 
 leisure::EngineConfig config;
-config.enable_game_ui = true;
+config.enable_tool_ui = true;
 
 leisure::Engine engine;
 engine.Initialize(config);
-engine.SetUICallback([](leisure::GameUI& ui) {
+engine.SetToolUICallback([](leisure::ToolUI& ui) {
     ui.SetNextWindowSize(320.0f, 0.0f);
     if (ui.BeginWindow("Tools")) {
         ui.Text("Leisure Engine");
@@ -183,13 +209,47 @@ engine.SetUICallback([](leisure::GameUI& ui) {
 });
 ```
 
-`GameUI` currently provides windows, text, separators, checkboxes, buttons, integer/float/angle sliders, combo boxes, and keyboard/mouse capture queries. The engine owns UI initialization, per-frame setup, command recording, swapchain handling, and shutdown.
+`ToolUI` currently provides windows, text, separators, checkboxes, buttons, integer/float/angle sliders, color editors, combo boxes, and keyboard/mouse capture queries. The engine owns UI initialization, per-frame setup, command recording, swapchain handling, and shutdown.
 
 Window size/position and display dimensions are also exposed through
 backend-independent methods so reusable overlays do not depend on Dear ImGui
 types.
 
-Dear ImGui, GLFW integration, and Vulkan rendering are private implementation details under `engine/src/ui/`. Examples and engine users should not include `<imgui.h>` or use `ImGui::*`. Replacing the UI library should only require another internal `GameUIBackend` implementation.
+Applications use `leisure::OverlayUI` for game HUD rendering:
+
+```cpp
+#include <leisure/core/engine.h>
+#include <leisure/ui/overlay_ui.h>
+
+leisure::EngineConfig config;
+config.enable_overlay_ui = true;
+
+leisure::Engine engine;
+engine.Initialize(config);
+engine.SetOverlayUICallback(
+    [](leisure::OverlayUI& ui,
+       const leisure::RenderFrameData& frame_data) {
+        leisure::OverlayPanelStyle panel;
+        panel.radius = 8.0f;
+        ui.Panel({{24.0f, 24.0f}, {320.0f, 92.0f}}, panel);
+        ui.Label({40.0f, 42.0f}, "POWER 84");
+        ui.ProgressBar({{40.0f, 70.0f}, {280.0f, 84.0f}}, 0.68f);
+    });
+```
+
+Runtime overlay size is controlled per draw call through rectangles, text
+style sizes, label padding, progress-bar dimensions, line thickness, and
+radius values. `OverlayUI::GetDisplaySize()` and `OverlayUI::GetDPIScale()` are
+available for application-level layout decisions; `GetDPIScale()` is derived
+from the framebuffer/content ratio for HiDPI text measurement and drawing.
+There is not yet a single global runtime HUD scale setting.
+
+For rows and columns, use `MeasureLabel`, `MeasureLinearLayout`, and
+`LinearLayout` with `OverlayLinearLayoutStyle`. The layout helper supports
+horizontal or vertical direction, container padding, item gaps, and
+Start/Center/End/Stretch cross-axis alignment.
+
+Dear ImGui, GLFW integration, and Vulkan rendering are private implementation details under `engine/src/ui/`. Examples and engine users should not include `<imgui.h>` or use `ImGui::*`. Replacing the tool UI library should only require another internal `ToolUIBackend` implementation.
 
 Slang compiler and reflection APIs are also implementation details. Slang
 headers are included only by engine `.cpp` files; public rendering APIs expose
@@ -205,7 +265,7 @@ The animation layer is declared in `<leisure/animation/animation.h>`:
 
 `ResourceManager::LoadGLTF` imports node hierarchies, mesh instances, joints, weights, inverse bind matrices, skins, and animation clips. The built-in PBR and Blinn-Phong vertex shaders apply up to four joint influences when a skinning palette is bound.
 
-`animation_demo` shows a procedural cube driven by CPU property tracks beside an animated glTF fox driven by `SkeletalAnimator` and `GPUSkinningPalette`. Its `GameUI` panel controls playback, speed, clip selection, seeking, material mode, and camera azimuth.
+`animation_demo` shows a procedural cube driven by CPU property tracks beside an animated glTF fox driven by `SkeletalAnimator` and `GPUSkinningPalette`. Its `ToolUI` panel controls playback, speed, clip selection, seeking, material mode, and camera azimuth.
 
 ## Compute Pipelines
 
@@ -366,14 +426,14 @@ leisure::EngineConfig config;
 config.enable_performance_stats = true;
 ```
 
-This automatically enables the `GameUI` backend and displays FPS, smoothed
+This automatically enables the `ToolUI` backend and displays FPS, smoothed
 frame time, CPU frame time, executed draw calls, and rendered triangles.
 Renderer statistics include additional views, instance counts, and shadow
 passes. The latest values are available through
 `Engine::GetPerformanceStats()`.
 
 All windowed examples enable this overlay. The `events` example is
-console-only, so it does not create a `GameUI` frame.
+console-only, so it does not create a `ToolUI` frame.
 
 ## Project Layout
 
@@ -381,11 +441,11 @@ console-only, so it does not create a `GameUI` frame.
 engine/include/leisure/        Public engine and RHI APIs
 engine/include/leisure/animation/ Public animation API
 engine/include/leisure/physics/ Public backend-independent physics API
-engine/include/leisure/ui/     Public backend-independent GameUI API
+engine/include/leisure/ui/     Public backend-independent ToolUI and OverlayUI APIs
 engine/src/                    Engine implementation
 engine/src/physics/backend/jolt/ Private Jolt implementation
 engine/src/rhi/backend/vulkan/ Vulkan backend
-engine/src/ui/                 GameUI backend, currently Dear ImGui
+engine/src/ui/                 ToolUI backend and runtime overlay renderer
 engine/shaders/                Slang sources and generated SPIR-V
 engine/shaders/post_processing/ Built-in post-process shaders
 examples/                      Validation programs
@@ -399,8 +459,10 @@ Additional architecture and contributor guidance is documented in `AGENTS.md`.
 - Vulkan is the only implemented backend.
 - Jolt is the only implemented physics backend.
 - The renderer and resource APIs are still evolving.
-- The current internal `GameUI` backend uses Dear ImGui with GLFW and Vulkan.
-- `GameUI` intentionally exposes a small common widget set rather than every Dear ImGui feature.
+- The current internal `ToolUI` backend uses Dear ImGui with GLFW and Vulkan.
+- `ToolUI` intentionally exposes a small common widget set rather than every Dear ImGui feature.
+- Runtime `OverlayUI` currently exposes draw primitives and HUD helpers, not
+  input hit testing, focus, scrolling, clipping, rich text, or a global scale setting.
 - Skeletal animation is evaluated on the CPU; skinning itself runs in the vertex shader.
 - Compute dispatch is currently exposed through the renderer's material/reflection binding model.
 - Performance statistics are CPU-side and command-recording based; GPU timestamp queries are not implemented yet.
