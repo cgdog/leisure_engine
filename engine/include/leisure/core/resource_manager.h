@@ -224,7 +224,18 @@ private:
  */
 class ResourceManager {
 public:
-    ResourceManager(IRHIDevice* device);
+    struct Config {
+        /**
+         * @brief Directories used to resolve relative asset paths.
+         *
+         * Paths are searched in insertion order before falling back to the
+         * current working directory. Absolute asset paths ignore this list.
+         */
+        std::vector<std::string> search_paths;
+    };
+
+    explicit ResourceManager(IRHIDevice* device,
+                             Config config = Config());
     ~ResourceManager();
 
     // Non-copyable
@@ -233,21 +244,24 @@ public:
 
     /**
      * @brief Load or get cached texture from an image file.
-     * @param path Path to texture file (PNG, JPEG, etc.).
+     * @param path Path to texture file (PNG, JPEG, etc.). Relative paths are
+     * resolved against configured search paths.
      * @return Shared pointer to texture resource.
      */
     std::shared_ptr<Texture> LoadTexture(const std::string& path);
 
     /**
      * @brief Load or get cached mesh from file (e.g., OBJ, glTF).
-     * @param path Path to mesh file.
+     * @param path Path to mesh file. Relative paths are resolved against
+     * configured search paths.
      * @return Shared pointer to mesh resource.
      */
     std::shared_ptr<Mesh> LoadMesh(const std::string& path);
 
     /**
      * @brief Load a glTF model from file.
-     * @param path Path to glTF file (.gltf or .glb).
+     * @param path Path to glTF file (.gltf or .glb). Relative paths are
+     * resolved against configured search paths.
      * @return Shared pointer to GLTFModel resource.
      */
     std::shared_ptr<GLTFModel> LoadGLTF(const std::string& path);
@@ -283,6 +297,37 @@ public:
                                                        uint32_t cube_face_size);
 
     /**
+     * @brief Adds an asset search path used by future relative loads.
+     */
+    void AddSearchPath(const std::string& path);
+
+    /**
+     * @brief Replaces the asset search path list.
+     */
+    void SetSearchPaths(std::vector<std::string> paths);
+
+    /**
+     * @brief Removes all configured asset search paths.
+     */
+    void ClearSearchPaths();
+
+    /**
+     * @brief Gets the normalized asset search path list.
+     */
+    const std::vector<std::string>& GetSearchPaths() const {
+        return search_paths_;
+    }
+
+    /**
+     * @brief Resolves an asset path using the configured search paths.
+     *
+     * Existing files are returned as normalized absolute paths. Missing
+     * relative files return the first search-path candidate when one exists,
+     * or the original normalized relative path otherwise.
+     */
+    std::string ResolvePath(const std::string& path) const;
+
+    /**
      * @brief Clear all cached resources.
      */
     void ClearCache();
@@ -302,6 +347,7 @@ public:
 
 private:
     IRHIDevice* device_;
+    std::vector<std::string> search_paths_;
 
     // Resource caches
     std::unordered_map<std::string, std::shared_ptr<Texture>> textures_;

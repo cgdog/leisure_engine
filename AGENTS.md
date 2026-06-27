@@ -32,6 +32,8 @@ Do not use C++20 modules.
 - `engine/src/rhi/backend/vulkan/`: Vulkan RHI implementation details.
 - `engine/src/ui/`: internal `ToolUI` backend, currently Dear ImGui with
   GLFW and Vulkan, plus the lightweight runtime overlay renderer.
+- `cmake/LeisureRuntimeAssets.cmake`: helper function for attaching engine
+  shaders and game asset roots to external executable targets.
 - `cmake/LeisurePackaging.cmake`: runtime installation and ZIP/CPack rules.
 - `examples/`: development examples used to validate features.
 - `examples/primitives/`: renders procedural primitives such as quad, sphere, capsule, cylinder, cube, icosphere, and cone.
@@ -105,6 +107,10 @@ The package keeps executables, `slangc`, dynamically loaded Slang plugins, and
 runtime libraries together at its top level. Keep shaders and assets in their
 existing subdirectories.
 
+External game targets can include `cmake/LeisureRuntimeAssets.cmake` and call
+`leisure_copy_runtime_assets(target ASSET_ROOT /path/to/assets)` to copy engine
+shaders and the game's runtime asset root beside the executable.
+
 ## Architecture Notes
 
 The engine builds a static library target named `leisure_engine`.
@@ -112,6 +118,9 @@ The engine builds a static library target named `leisure_engine`.
 Main public layers:
 
 - `leisure::Engine`: owns the application lifecycle, window, RHI device, swapchain, renderer, scene, command buffers, and frame sync objects.
+- `EngineConfig::application_name` names the application for backend tools,
+  and `Engine::RequestShutdown` is the preferred game-level way to exit the
+  main loop.
 - `leisure::PerformanceStats`: records FPS, frame/CPU time, executed draw calls, and triangle counts.
 - `leisure::Scene` / `leisure::SceneNode`: simple scene hierarchy and draw-call submission layer.
 - `leisure::IRenderer`: renderer-facing resource handles, graphics/compute pipeline creation, draw submission, compute dispatch, and depth-pass recording API.
@@ -139,7 +148,11 @@ Main public layers:
 - `leisure::AudioSystem`: backend-independent audio API implemented with
   miniaudio, including streamed music, one-shot sounds, 2D/3D sources,
   listeners, fades, loops, and Master/Music/SFX/UI mixer buses.
-- `leisure::ResourceManager`: loads textures, meshes, glTF models, procedural meshes, and environment maps. Environment maps are baked into IBL textures through the active RHI backend.
+- `leisure::ResourceManager`: loads textures, meshes, glTF models, procedural
+  meshes, and environment maps. Configured search paths resolve relative game
+  asset paths and normalized cache keys avoid duplicate loads for the same
+  file. Environment maps are baked into IBL textures through the active RHI
+  backend.
 - `leisure::Terrain`: height-grid terrain mesh generation, height sampling,
   normal generation, and scene-node creation.
 - `leisure::SerializationValue` / `leisure::SaveSystem`: versioned JSON save

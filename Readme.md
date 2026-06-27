@@ -37,6 +37,12 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It cu
 - Versioned JSON serialization and save files with tolerant field loading,
   ordered migrations, module-specific versions, checksums, asynchronous I/O,
   temporary-file commits, and `.bak` recovery.
+- Configurable resource search paths for textures, glTF models, meshes, and
+  environment maps, with normalized cache keys for stable game asset loading.
+- Engine-level application naming and shutdown requests through
+  `EngineConfig::application_name` and `Engine::RequestShutdown`.
+- CMake helper `leisure_copy_runtime_assets` for attaching engine shaders and
+  game asset directories to external runtime targets.
 
 Vulkan is the only functional RHI backend. Metal and D3D12 are planned but are currently placeholders.
 
@@ -99,6 +105,39 @@ After editing a Slang shader, regenerate checked-in SPIR-V files before rebuildi
 engine/shaders/compile_shaders.sh
 cmake --build build
 ```
+
+## Using From A Game Project
+
+When a game target consumes the engine with `add_subdirectory` or
+`FetchContent`, include the runtime-asset helper and attach engine shaders to
+the executable target:
+
+```cmake
+include("${leisure_engine_SOURCE_DIR}/cmake/LeisureRuntimeAssets.cmake")
+
+add_executable(leisure_game src/main.cpp)
+target_link_libraries(leisure_game PRIVATE leisure_engine)
+leisure_copy_runtime_assets(
+    leisure_game
+    ASSET_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/assets")
+```
+
+Create the resource manager with the executable's runtime asset directory as a
+search path so relative game loads stay independent from the current working
+directory:
+
+```cpp
+leisure::ResourceManager::Config resources_config;
+resources_config.search_paths.push_back(
+    (ExecutableDir(argv[0]) / "assets").string());
+leisure::ResourceManager resources(engine.GetDevice(), resources_config);
+
+auto model = resources.LoadGLTF("models/concept_kit/outpost.glb");
+```
+
+Set `EngineConfig::application_name` for the game name reported to the RHI and
+call `Engine::RequestShutdown()` from game logic when the main loop should
+exit without reaching through the platform window API.
 
 ## Packaging
 
@@ -453,6 +492,8 @@ third_party/                   Vendored dependencies
 ```
 
 Additional architecture and contributor guidance is documented in `AGENTS.md`.
+The current pre-game readiness review is tracked in
+`engine/docs/PRE_GAME_ENGINE_REVIEW.md`.
 
 ## Known Limitations
 

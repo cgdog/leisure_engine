@@ -28,6 +28,7 @@ namespace leisure {
      * @brief Engine configuration.
      */
     struct EngineConfig {
+        std::string application_name = "Leisure Engine";
         std::string window_title = "Leisure Engine";
         uint32_t window_width = 1280;
         uint32_t window_height = 720;
@@ -97,6 +98,21 @@ namespace leisure {
          * @brief Runs the main engine loop.
          */
         void Run();
+
+        /**
+         * @brief Requests the main loop to exit at the next safe point.
+         */
+        void RequestShutdown();
+
+        /**
+         * @brief Returns true while the main loop is active.
+         */
+        bool IsRunning() const { return running_; }
+
+        /**
+         * @brief Returns true after application or window shutdown is requested.
+         */
+        bool IsShutdownRequested() const { return shutdown_requested_; }
         
         /**
          * @brief Shuts down the engine.
@@ -194,6 +210,8 @@ namespace leisure {
         
         // Frame management (managed by Engine, not Swapchain)
         uint32_t current_frame_ = 0;
+        bool running_ = false;
+        bool shutdown_requested_ = false;
         std::vector<std::unique_ptr<IRHICommandBuffer>> command_buffers_;
         std::vector<std::unique_ptr<IRHISemaphore>> image_available_semaphores_;
         std::vector<std::unique_ptr<IRHISemaphore>> render_finished_semaphores_;

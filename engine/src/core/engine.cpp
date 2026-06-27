@@ -22,6 +22,8 @@ namespace leisure {
         LOG_INFO("Engine Initialize()");
 
         config_ = config;
+        running_ = false;
+        shutdown_requested_ = false;
         event_bus_ = std::make_unique<EventBus>();
         input_system_ = std::make_unique<InputSystem>();
         if (config.enable_audio) {
@@ -53,6 +55,10 @@ namespace leisure {
         window_config.vsync = config.vsync;
 
         window_ = CreateWindow(window_config);
+        if (!window_) {
+            LOG_ERROR("Failed to create platform window");
+            return false;
+        }
         
         if (!window_->Initialize()) {
             LOG_ERROR("Failed to initialize window");
@@ -90,6 +96,7 @@ namespace leisure {
         });
 
         window_->SetCloseCallback([this]() {
+            shutdown_requested_ = true;
             if (event_bus_) {
                 event_bus_->Publish(WindowCloseEvent{});
             }
@@ -115,11 +122,16 @@ namespace leisure {
             });
 
         RHIDeviceConfig rhi_config;
-        rhi_config.application_name = "Leisure Engine";
+        rhi_config.application_name = config.application_name.empty() ?
+            config.window_title : config.application_name;
         rhi_config.application_version = 1;
         rhi_config.validation_layers = true;
 
         rhi_device_ = CreateRHIDevice(rhi_config);
+        if (!rhi_device_) {
+            LOG_ERROR("Failed to create RHI device for the selected backend");
+            return false;
+        }
         
         if (!rhi_device_->Initialize()) {
             LOG_ERROR("Failed to initialize RHI device");
@@ -138,6 +150,10 @@ namespace leisure {
         swapchain_config.vsync = window_config.vsync;
 
         swapchain_ = CreateRHISwapchain();
+        if (!swapchain_) {
+            LOG_ERROR("Failed to create swapchain for the selected backend");
+            return false;
+        }
         
         if (!swapchain_->Initialize(rhi_device_.get(), window_.get(), swapchain_config)) {
             LOG_ERROR("Failed to initialize swapchain");
@@ -262,12 +278,14 @@ namespace leisure {
         LOG_DEBUG("Engine Run()");
 
         auto last_time = std::chrono::high_resolution_clock::now();
+        running_ = true;
 
-        while (true) {
+        while (!shutdown_requested_) {
             if (input_system_) {
                 input_system_->BeginFrame();
             }
             if (!window_->Update()) {
+                shutdown_requested_ = true;
                 break;
             }
             if (input_system_) {
@@ -438,6 +456,8 @@ namespace leisure {
             current_frame_ = (current_frame_ + 1) % max_frames;
         }
 
+        running_ = false;
+
         // Wait for GPU to finish before cleanup
         if (renderer_) {
             renderer_->WaitIdle();
@@ -445,9 +465,18 @@ namespace leisure {
 
         LOG_INFO("Engine loop ended");
     }
+
+    void Engine::RequestShutdown() {
+        shutdown_requested_ = true;
+        if (window_) {
+            window_->RequestClose();
+        }
+    }
     
     void Engine::Shutdown() {
         LOG_INFO("Engine Shutdown()");
+        shutdown_requested_ = true;
+        running_ = false;
         
         // 1. First, wait for all GPU operations to complete
         // This ensures no command buffers or resources are in use

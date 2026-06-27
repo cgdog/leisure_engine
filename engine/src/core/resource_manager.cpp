@@ -4,9 +4,11 @@
 #include "leisure/rhi/rhi_device.h"
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <unordered_map>
+#include <utility>
 
 #include <leisure/math/math.h>
 #include <leisure/core/logger.h>
@@ -23,6 +25,27 @@
 
 namespace leisure {
 namespace {
+
+std::filesystem::path NormalizePath(const std::filesystem::path& path) {
+    std::error_code error;
+    std::filesystem::path normalized =
+        std::filesystem::weakly_canonical(path, error);
+    if (error) {
+        normalized = path;
+        if (!normalized.is_absolute()) {
+            normalized = std::filesystem::absolute(normalized, error);
+            if (error) {
+                normalized = path;
+            }
+        }
+        normalized = normalized.lexically_normal();
+    }
+    return normalized;
+}
+
+std::string NormalizePathString(const std::filesystem::path& path) {
+    return NormalizePath(path).string();
+}
 
 size_t ComponentSize(int component_type) {
     switch (component_type) {
@@ -229,8 +252,10 @@ GLTFNodeTransform ReadNodeTransform(const tinygltf::Node& node) {
 
 }  // namespace
 
-ResourceManager::ResourceManager(IRHIDevice* device)
+ResourceManager::ResourceManager(IRHIDevice* device, Config config)
     : device_(device) {
+    SetSearchPaths(std::move(config.search_paths));
+
     // Create default sampler
     RHISamplerDesc sampler_desc;
     sampler_desc.min_filter = RHISamplerFilter::Linear;
@@ -250,58 +275,65 @@ ResourceManager::~ResourceManager() {
 }
 
 std::shared_ptr<Texture> ResourceManager::LoadTexture(const std::string& path) {
+    const std::string resolved_path = ResolvePath(path);
+
     // Check cache first
-    auto it = textures_.find(path);
+    auto it = textures_.find(resolved_path);
     if (it != textures_.end()) {
-        LOG_DEBUG("Texture cache hit: {}", path);
+        LOG_DEBUG("Texture cache hit: {}", resolved_path);
         return it->second;
     }
 
     // Load from file
-    auto texture = LoadTextureFromFile(path);
+    auto texture = LoadTextureFromFile(resolved_path);
     if (texture) {
-        textures_[path] = texture;
+        textures_[resolved_path] = texture;
         LOG_INFO("Texture loaded and cached: {} ({}x{}, {} channels)",
-                   path, texture->GetInfo().width, texture->GetInfo().height,
-                   texture->GetInfo().channels);
+                 resolved_path, texture->GetInfo().width,
+                 texture->GetInfo().height, texture->GetInfo().channels);
     } else {
-        LOG_ERROR("Failed to load texture: {}", path);
+        LOG_ERROR("Failed to load texture: {}", resolved_path);
     }
 
     return texture;
 }
 
 std::shared_ptr<Mesh> ResourceManager::LoadMesh(const std::string& path) {
+    const std::string resolved_path = ResolvePath(path);
+
     // Check cache first
-    auto it = meshes_.find(path);
+    auto it = meshes_.find(resolved_path);
     if (it != meshes_.end()) {
-        LOG_DEBUG("Mesh cache hit: {}", path);
+        LOG_DEBUG("Mesh cache hit: {}", resolved_path);
         return it->second;
     }
 
     // Load from file
-    auto mesh = LoadMeshFromFile(path);
+    auto mesh = LoadMeshFromFile(resolved_path);
     if (mesh) {
-        meshes_[path] = mesh;
+        meshes_[resolved_path] = mesh;
         LOG_INFO("Mesh loaded and cached: {} ({} vertices, {} indices)",
-                   path, mesh->GetVertexCount(), mesh->GetIndexCount());
+                 resolved_path, mesh->GetVertexCount(),
+                 mesh->GetIndexCount());
     } else {
-        LOG_ERROR("Failed to load mesh: {}", path);
+        LOG_ERROR("Failed to load mesh: {}", resolved_path);
     }
 
     return mesh;
 }
 
 std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
+    const std::string resolved_path = ResolvePath(path);
+
     // Check cache first
-    auto it = gltf_models_.find(path);
+    auto it = gltf_models_.find(resolved_path);
     if (it != gltf_models_.end()) {
-        LOG_DEBUG("glTF model cache hit: {}", path);
+        LOG_DEBUG("glTF model cache hit: {}", resolved_path);
         return it->second;
     }
 
     auto model = std::make_shared<GLTFModel>();
-    model->path_ = path;
+    model->path_ = resolved_path;
 
     // Load glTF file
     tinygltf::TinyGLTF loader;
@@ -336,28 +368,32 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
     std::string err, warn;
 
     bool success = false;
-    std::string ext = path.substr(path.find_last_of('.') + 1);
+    std::string ext =
+        resolved_path.substr(resolved_path.find_last_of('.') + 1);
     if (ext == "glb") {
-        success = loader.LoadBinaryFromFile(&gltf, &err, &warn, path);
+        success = loader.LoadBinaryFromFile(&gltf, &err, &warn,
+                                            resolved_path);
     } else {
-        success = loader.LoadASCIIFromFile(&gltf, &err, &warn, path);
+        success = loader.LoadASCIIFromFile(&gltf, &err, &warn,
+                                           resolved_path);
     }
 
     if (!warn.empty()) {
-        LOG_WARN("glTF warning for {}: {}", path, warn);
+        LOG_WARN("glTF warning for {}: {}", resolved_path, warn);
     }
 
     if (!err.empty()) {
-        LOG_ERROR("glTF error for {}: {}", path, err);
+        LOG_ERROR("glTF error for {}: {}", resolved_path, err);
     }
 
     if (!success) {
-        LOG_ERROR("Failed to load glTF: {}", path);
+        LOG_ERROR("Failed to load glTF: {}", resolved_path);
         return nullptr;
     }
 
     // Get base directory for resolving texture paths
-    std::string base_dir = path.substr(0, path.find_last_of("/\\") + 1);
+    std::string base_dir = resolved_path.substr(
+        0, resolved_path.find_last_of("/\\") + 1);
 
     // ========== Load textures ==========
     std::vector<bool> texture_is_srgb(gltf.textures.size(), false);
@@ -423,7 +459,8 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             }
 
             texture = std::make_shared<Texture>();
-            texture->path_ = path + "::image_" + std::to_string(image_idx);
+            texture->path_ =
+                resolved_path + "::image_" + std::to_string(image_idx);
             texture->info_.width = static_cast<uint32_t>(width);
             texture->info_.height = static_cast<uint32_t>(height);
             texture->info_.channels = 4;  // Always RGBA on GPU
@@ -448,7 +485,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             texture->loaded_ = true;
         } else if (!image.uri.empty()) {
             // External image file
-            std::string tex_path = base_dir + image.uri;
+            std::string tex_path = NormalizePathString(base_dir + image.uri);
             texture = LoadTextureFromFile(tex_path, texture_is_srgb[i]);
         }
 
@@ -473,7 +510,8 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
     for (size_t i = 0; i < gltf.materials.size(); ++i) {
         const auto& gltf_mat = gltf.materials[i];
         auto material = std::make_shared<Material>();
-        material->path_ = path + "::material_" + std::to_string(i);
+        material->path_ =
+            resolved_path + "::material_" + std::to_string(i);
         material->name_ = gltf_mat.name.empty() ?
             "material_" + std::to_string(i) : gltf_mat.name;
 
@@ -588,7 +626,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
     for (size_t mi = 0; mi < gltf.meshes.size(); ++mi) {
         const auto& gltf_mesh = gltf.meshes[mi];
         auto mesh = std::make_shared<Mesh>();
-        mesh->path_ = path + "::mesh_" + std::to_string(mi);
+        mesh->path_ = resolved_path + "::mesh_" + std::to_string(mi);
 
         // Collect all vertices and indices across primitives
         for (size_t pi = 0; pi < gltf_mesh.primitives.size(); ++pi) {
@@ -1154,13 +1192,13 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
     }
 
     model->loaded_ = true;
-    gltf_models_[path] = model;
+    gltf_models_[resolved_path] = model;
     LOG_INFO(
         "glTF model loaded: {} ({} meshes, {} instances, {} materials, "
         "{} textures, {} skins, {} animations)",
-               path, model->meshes_.size(), model->mesh_instances_.size(),
-               model->materials_.size(), model->textures_.size(),
-               model->skins_.size(), model->animations_.size());
+        resolved_path, model->meshes_.size(), model->mesh_instances_.size(),
+        model->materials_.size(), model->textures_.size(),
+        model->skins_.size(), model->animations_.size());
 
     return model;
 }
@@ -1203,6 +1241,55 @@ std::shared_ptr<Mesh> ResourceManager::CreateProceduralMesh(const std::string& n
     return mesh;
 }
 
+void ResourceManager::AddSearchPath(const std::string& path) {
+    if (path.empty()) {
+        return;
+    }
+    search_paths_.push_back(NormalizePathString(path));
+}
+
+void ResourceManager::SetSearchPaths(std::vector<std::string> paths) {
+    search_paths_.clear();
+    for (const std::string& path : paths) {
+        AddSearchPath(path);
+    }
+}
+
+void ResourceManager::ClearSearchPaths() {
+    search_paths_.clear();
+}
+
+std::string ResourceManager::ResolvePath(const std::string& path) const {
+    if (path.empty()) {
+        return {};
+    }
+
+    const std::filesystem::path input(path);
+    if (input.is_absolute()) {
+        return NormalizePathString(input);
+    }
+
+    for (const std::string& root : search_paths_) {
+        const std::filesystem::path candidate =
+            std::filesystem::path(root) / input;
+        if (std::filesystem::exists(candidate)) {
+            return NormalizePathString(candidate);
+        }
+    }
+
+    if (std::filesystem::exists(input)) {
+        return NormalizePathString(input);
+    }
+
+    if (!search_paths_.empty()) {
+        return (std::filesystem::path(search_paths_.front()) / input)
+            .lexically_normal()
+            .string();
+    }
+
+    return input.lexically_normal().string();
+}
+
 void ResourceManager::ClearCache() {
     textures_.clear();
     meshes_.clear();
@@ -1230,34 +1317,40 @@ bool ResourceManager::LoadEnvironmentMap(const std::string& path, uint32_t cube_
 
 std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::string& path,
                                                                     uint32_t cube_face_size) {
-    const std::string cache_key = path + "::" + std::to_string(cube_face_size);
+    const std::string resolved_path = ResolvePath(path);
+    const std::string cache_key =
+        resolved_path + "::" + std::to_string(cube_face_size);
     auto cached = environment_maps_.find(cache_key);
     if (cached != environment_maps_.end()) {
         LOG_DEBUG("Environment map cache hit: {}", cache_key);
         return cached->second;
     }
 
-    LOG_INFO("Loading HDR environment map: {} (cube face size={})", path, cube_face_size);
+    LOG_INFO("Loading HDR environment map: {} (cube face size={})",
+             resolved_path, cube_face_size);
 
     int hdr_width, hdr_height, hdr_channels;
-    float* hdr_data = stbi_loadf(path.c_str(), &hdr_width, &hdr_height, &hdr_channels, 4);
+    float* hdr_data = stbi_loadf(
+        resolved_path.c_str(), &hdr_width, &hdr_height, &hdr_channels, 4);
     if (!hdr_data) {
-        LOG_ERROR("Failed to load HDR: {} - {}", path, stbi_failure_reason());
+        LOG_ERROR("Failed to load HDR: {} - {}", resolved_path,
+                  stbi_failure_reason());
         return nullptr;
     }
     LOG_INFO("HDR loaded: {}x{}, {} channels", hdr_width, hdr_height, hdr_channels);
 
     RHIEnvironmentIBLBakeResult bake_result;
-    bool baked = BakeEnvironmentIBL(device_, path, hdr_data, hdr_width, hdr_height,
-                                    cube_face_size, &bake_result);
+    bool baked = BakeEnvironmentIBL(
+        device_, resolved_path, hdr_data, hdr_width, hdr_height,
+        cube_face_size, &bake_result);
     stbi_image_free(hdr_data);
     if (!baked) {
-        LOG_ERROR("Failed to bake IBL textures on GPU: {}", path);
+        LOG_ERROR("Failed to bake IBL textures on GPU: {}", resolved_path);
         return nullptr;
     }
 
     auto skybox_texture = std::make_shared<Texture>();
-    skybox_texture->path_ = path + "::skybox";
+    skybox_texture->path_ = resolved_path + "::skybox";
     skybox_texture->info_.width = bake_result.skybox_size;
     skybox_texture->info_.height = bake_result.skybox_size;
     skybox_texture->info_.channels = 4;
@@ -1266,7 +1359,7 @@ std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::s
     skybox_texture->loaded_ = true;
 
     auto irradiance_texture = std::make_shared<Texture>();
-    irradiance_texture->path_ = path + "::irradiance";
+    irradiance_texture->path_ = resolved_path + "::irradiance";
     irradiance_texture->info_.width = bake_result.irradiance_size;
     irradiance_texture->info_.height = bake_result.irradiance_size;
     irradiance_texture->info_.channels = 4;
@@ -1275,7 +1368,7 @@ std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::s
     irradiance_texture->loaded_ = true;
 
     auto prefiltered_texture = std::make_shared<Texture>();
-    prefiltered_texture->path_ = path + "::prefiltered";
+    prefiltered_texture->path_ = resolved_path + "::prefiltered";
     prefiltered_texture->info_.width = bake_result.prefiltered_size;
     prefiltered_texture->info_.height = bake_result.prefiltered_size;
     prefiltered_texture->info_.channels = 4;
@@ -1284,7 +1377,7 @@ std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::s
     prefiltered_texture->loaded_ = true;
 
     auto lut_texture = std::make_shared<Texture>();
-    lut_texture->path_ = path + "::brdf_lut";
+    lut_texture->path_ = resolved_path + "::brdf_lut";
     lut_texture->info_.width = bake_result.brdf_lut_size;
     lut_texture->info_.height = bake_result.brdf_lut_size;
     lut_texture->info_.channels = 2;
@@ -1293,7 +1386,7 @@ std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::s
     lut_texture->loaded_ = true;
 
     auto environment = std::make_shared<EnvironmentMap>();
-    environment->path_ = path;
+    environment->path_ = resolved_path;
     environment->cube_face_size_ = cube_face_size;
     environment->skybox_ = skybox_texture;
     environment->irradiance_ = irradiance_texture;

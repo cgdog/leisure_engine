@@ -12,6 +12,8 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
 option(LEISURE_BUILD_EXAMPLES "Build Leisure Engine development examples" ON)
 
+include(cmake/LeisureRuntimeAssets.cmake)
+
 find_package(Vulkan REQUIRED)
 
 set(LEISURE_SLANG_ROOT "" CACHE PATH
