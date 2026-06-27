@@ -3,10 +3,9 @@
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
 #include <leisure/core/logger.h>
-#include <leisure/core/resource_manager.h>
+#include <leisure/core/render_asset_manager.h>
 #include <leisure/core/window.h>
 #include <leisure/math/math.h>
-#include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/overlay_ui.h>
@@ -23,20 +22,10 @@ using namespace leisure;
 
 namespace {
 
-MaterialParameters MakeMaterial(const Vec4& color) {
-    MaterialParameters material;
+Material MakeMaterial(const Vec4& color) {
+    Material material;
     material.SetVector4("baseColor", color);
     return material;
-}
-
-FrameParams MakeFrame(const Camera& camera, float time) {
-    FrameParams frame;
-    frame.view = camera.GetViewMatrix();
-    frame.projection = camera.GetProjectionMatrix();
-    frame.view_proj = frame.projection * frame.view;
-    frame.camera_pos = camera.GetPosition();
-    frame.time = time;
-    return frame;
 }
 
 struct Actor {
@@ -68,41 +57,19 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    IRenderer* renderer = engine.GetRenderer();
-    IRHIDevice* device = engine.GetDevice();
+    RenderAssetManager* assets = engine.GetRenderAssets();
     Scene* scene = engine.GetScene();
     IWindow* window = engine.GetWindow();
-    ResourceManager resources(device);
 
-    const ShaderHandle vertex_shader = renderer->LoadShader(
+    auto pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(argv[0], "simple_color.vert.slang"),
-        "main");
-    const ShaderHandle fragment_shader = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang"),
-        "main");
-    if (vertex_shader == INVALID_SHADER ||
-        fragment_shader == INVALID_SHADER) {
-        LOG_ERROR("Failed to load simple color shaders");
-        return -1;
-    }
-
-    GraphicsPipelineDesc pipeline_desc;
-    pipeline_desc.vertex_shader = vertex_shader;
-    pipeline_desc.fragment_shader = fragment_shader;
-    const PipelineHandle pipeline =
-        renderer->CreateGraphicsPipeline(pipeline_desc);
-    if (pipeline == INVALID_PIPELINE) {
+        leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang"));
+    if (!pipeline) {
         LOG_ERROR("Failed to create simple color pipeline");
         return -1;
     }
 
-    auto sphere_mesh = resources.CreateProceduralMesh("sphere");
-    if (!sphere_mesh) {
-        LOG_ERROR("Failed to create sphere mesh");
-        return -1;
-    }
-    const MeshHandle sphere_handle =
-        renderer->CreateMesh(sphere_mesh->ToMeshData());
+    const MeshHandle sphere_handle = assets->CreateProceduralMesh("sphere");
     if (sphere_handle == INVALID_MESH) {
         LOG_ERROR("Failed to upload sphere mesh");
         return -1;
@@ -125,8 +92,9 @@ int main(int argc, char* argv[]) {
             Vec3(static_cast<float>(i) * 1.7f - 2.55f, 0.0f, 0.0f);
         actor.node = scene->CreateNode(actor.name);
         actor.node->SetMesh(sphere_handle);
-        actor.node->SetPipeline(pipeline);
-        actor.node->SetMaterial(MakeMaterial(actor.color));
+        Material material = MakeMaterial(actor.color);
+        material.SetPipeline(pipeline);
+        actor.node->SetMaterial(material);
         actor.node->GetTransform().SetScale(Vec3(0.45f));
         actors.push_back(std::move(actor));
     }
@@ -139,7 +107,7 @@ int main(int argc, char* argv[]) {
     camera.LookAt(Vec3(0.0f, 0.2f, 0.0f));
 
     float elapsed = 0.0f;
-    engine.SetRenderCallback([&](float delta_time) {
+    engine.SetUpdateCallback([&](float delta_time) {
         elapsed += delta_time;
         for (size_t i = 0; i < actors.size(); ++i) {
             Actor& actor = actors[i];
@@ -160,13 +128,11 @@ int main(int argc, char* argv[]) {
         const int height = std::max(1, window->GetHeight());
         camera.SetAspectRatio(
             static_cast<float>(width) / static_cast<float>(height));
-        scene->SetRenderView({MakeFrame(camera, elapsed)});
+        scene->SetRenderView(camera, elapsed);
     });
 
     engine.SetOverlayUICallback(
         [&](OverlayUI& ui, const RenderFrameData& frame_data) {
-            const FrameParams& frame = frame_data.views.empty() ?
-                frame_data.frame : frame_data.views.front().frame;
             const Vec2 display = ui.GetDisplaySize();
             constexpr float kHudScale = 1.45f;
             auto px = [hud_scale = kHudScale](float value) {
@@ -302,10 +268,10 @@ int main(int argc, char* argv[]) {
                 health_style.radius = px(3.0f);
 
                 ui.WorldLabel(
-                    world_position, frame, actor.name, label_style,
+                    world_position, frame_data, actor.name, label_style,
                     Vec2(0.0f, -px(32.0f)), UIAnchor::BottomCenter);
                 ui.WorldProgressBar(
-                    world_position, frame, Vec2(px(70.0f), px(7.0f)),
+                    world_position, frame_data, Vec2(px(70.0f), px(7.0f)),
                     health, health_style, Vec2(0.0f, -px(11.0f)),
                     UIAnchor::Center);
             }
@@ -318,7 +284,7 @@ int main(int argc, char* argv[]) {
                     actors[i].node->GetTransform().GetWorldPosition() +
                     Vec3(0.0f, 0.35f, 0.0f);
                 ui.WorldLine(
-                    start, end, frame, {0.20f, 0.72f, 1.0f, 0.48f},
+                    start, end, frame_data, {0.20f, 0.72f, 1.0f, 0.48f},
                     px(2.0f));
             }
         });

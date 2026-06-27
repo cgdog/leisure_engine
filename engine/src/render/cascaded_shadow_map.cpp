@@ -1,5 +1,6 @@
 #include "leisure/render/cascaded_shadow_map.h"
 
+#include "leisure/core/material.h"
 #include "leisure/render/frame_data.h"
 #include "leisure/render/material.h"
 #include "leisure/render/render_graph.h"
@@ -317,8 +318,12 @@ bool CascadedShadowMap::AddRenderGraphPasses(
     return true;
 }
 
-void CascadedShadowMap::ApplyToMaterial(
-    MaterialParameters* material) const {
+void CascadedShadowMap::ApplyToMaterial(Material* material) const {
+    if (!material) return;
+    ApplyToMaterial(&material->GetParameters());
+}
+
+void CascadedShadowMap::ApplyToMaterial(MaterialParameters* material) const {
     if (!material) return;
     material->SetTexture("gShadowMap", texture_handle_);
     material->SetBuffer("gShadowData", current_data_buffer_handle_);

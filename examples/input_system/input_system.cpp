@@ -103,7 +103,7 @@ int main() {
         ui.EndWindow();
     });
 
-    engine.SetRenderCallback([&](float) {
+    engine.SetUpdateCallback([&](float) {
         if (quit.WasPressedThisFrame()) {
             engine.GetWindow()->RequestClose();
         }

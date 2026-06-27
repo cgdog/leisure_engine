@@ -8,6 +8,7 @@ target_sources(${engine_name}
     src/core/engine.cpp
     src/core/window_factory.cpp
     src/core/platform/desktop/glfw_window.cpp
+    src/core/render_asset_manager.cpp
     src/core/resource_manager.cpp
     src/core/camera.cpp
     src/core/transform.cpp

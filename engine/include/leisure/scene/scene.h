@@ -1,6 +1,7 @@
 #pragma once
 
 #include "node.h"
+#include "leisure/core/camera.h"
 #include "leisure/render/frame_data.h"
 #include <vector>
 #include <memory>
@@ -93,14 +94,56 @@ namespace leisure {
          */
         void BuildRenderFrameData(RenderFrameData* frame_data) const;
 
-        void SetFrameParams(const FrameParams& frame) { frame_ = frame; }
-        const FrameParams& GetFrameParams() const { return frame_; }
+        void SetViewProjection(const Mat4& view_projection,
+                               const Vec3& camera_position = Vec3(0.0f),
+                               float time = 0.0f);
+
+        /**
+         * @brief Sets the scene's default render camera.
+         *
+         * The scene does not own the camera. When auto render view is enabled,
+         * Engine updates this camera's aspect ratio from the current render
+         * target and submits it as the scene's render view each frame.
+         */
+        void SetActiveCamera(Camera* camera);
+        Camera* GetActiveCamera() const { return active_camera_; }
+        void SetMainCamera(Camera* camera) { SetActiveCamera(camera); }
+        Camera* GetMainCamera() const { return GetActiveCamera(); }
+
+        /**
+         * @brief Controls whether Engine should derive the scene render view
+         * from the active camera automatically.
+         */
+        void SetAutoRenderViewEnabled(bool enabled) {
+            auto_render_view_enabled_ = enabled;
+        }
+        bool IsAutoRenderViewEnabled() const {
+            return auto_render_view_enabled_;
+        }
+        void UpdateActiveCameraRenderView(uint32_t render_width,
+                                          uint32_t render_height,
+                                          float time);
 
         void SetRenderViews(std::vector<RenderView> views) {
             render_views_ = std::move(views);
         }
         void SetRenderView(const RenderView& view) { render_views_ = {view}; }
+        void SetRenderView(const Camera& camera, float time = 0.0f);
+        void SetRenderView(const Camera& camera,
+                           const RenderViewport& viewport,
+                           LayerMask layer_mask,
+                           float time = 0.0f);
+        void SetRenderView(const Mat4& view_projection,
+                           const Vec3& camera_position = Vec3(0.0f),
+                           float time = 0.0f,
+                           const RenderViewport& viewport = {},
+                           LayerMask layer_mask = kAllLayers);
         void AddRenderView(const RenderView& view) { render_views_.push_back(view); }
+        void AddRenderView(const Camera& camera, float time = 0.0f);
+        void AddRenderView(const Camera& camera,
+                           const RenderViewport& viewport,
+                           LayerMask layer_mask,
+                           float time = 0.0f);
         void ClearRenderViews() { render_views_.clear(); }
         const std::vector<RenderView>& GetRenderViews() const { return render_views_; }
 
@@ -205,5 +248,7 @@ namespace leisure {
         bool frustum_culling_enabled_ = true;
         RenderEnvironment environment_;
         std::vector<RenderView> render_views_;
+        Camera* active_camera_ = nullptr;
+        bool auto_render_view_enabled_ = true;
     };
 }

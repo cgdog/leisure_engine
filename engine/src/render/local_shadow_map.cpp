@@ -1,5 +1,6 @@
 #include "leisure/render/local_shadow_map.h"
 
+#include "leisure/core/material.h"
 #include "leisure/render/frame_data.h"
 #include "leisure/render/material.h"
 #include "leisure/render/render_graph.h"
@@ -334,6 +335,11 @@ bool LocalShadowMap::AddRenderGraphPasses(
             });
     }
     return true;
+}
+
+void LocalShadowMap::ApplyToMaterial(Material* material) const {
+    if (!material) return;
+    ApplyToMaterial(&material->GetParameters());
 }
 
 void LocalShadowMap::ApplyToMaterial(MaterialParameters* material) const {

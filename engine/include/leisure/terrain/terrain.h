@@ -13,6 +13,8 @@
 namespace leisure {
 
 class IRenderer;
+class Material;
+class MaterialPipeline;
 class Scene;
 class SceneNode;
 
@@ -41,6 +43,15 @@ public:
 
     std::shared_ptr<SceneNode> CreateNode(
         Scene* scene, PipelineHandle pipeline,
+        const Material& material) const;
+    std::shared_ptr<SceneNode> CreateNode(
+        Scene* scene, std::shared_ptr<MaterialPipeline> pipeline,
+        const Material& material) const;
+    std::shared_ptr<SceneNode> CreateNode(
+        Scene* scene, PipelineHandle pipeline,
+        const MaterialParameters& material = {}) const;
+    std::shared_ptr<SceneNode> CreateNode(
+        Scene* scene, std::shared_ptr<MaterialPipeline> pipeline,
         const MaterialParameters& material = {}) const;
 
     static MeshData BuildMeshData(const TerrainDesc& desc);

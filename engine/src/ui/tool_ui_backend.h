@@ -10,6 +10,7 @@ class IRHICommandBuffer;
 class IRHIDevice;
 class IRHISwapchain;
 class IWindow;
+class PerformanceStats;
 
 class ToolUIBackend : public ToolUI {
 public:
@@ -21,6 +22,7 @@ public:
     virtual void BeginFrame() = 0;
     virtual void EndFrame() = 0;
     virtual void Render(IRHICommandBuffer* command_buffer) = 0;
+    virtual void SetPerformanceStats(PerformanceStats*) {}
     virtual void OnSwapchainRecreated(IRHISwapchain* swapchain) = 0;
 };
 

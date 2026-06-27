@@ -1,14 +1,35 @@
 #pragma once
 
 #include "leisure/core/layer.h"
+#include "leisure/core/material.h"
 #include "leisure/core/transform.h"
 #include "leisure/render/renderer.h"
 #include <string>
 #include <vector>
 #include <memory>
 #include <functional>
+#include <type_traits>
+#include <utility>
 
 namespace leisure {
+    class SceneNode;
+
+    /**
+     * @brief Attach per-node game behavior with a small lifecycle.
+     */
+    class SceneScript {
+    public:
+        virtual ~SceneScript() = default;
+
+        virtual void OnStart(SceneNode&) {}
+        virtual void OnUpdate(SceneNode&, float) {}
+        virtual void OnDestroy(SceneNode&) {}
+
+    private:
+        friend class SceneNode;
+        bool started_ = false;
+    };
+
     /**
      * @brief Scene node representing an entity in the scene hierarchy.
      */
@@ -28,19 +49,25 @@ namespace leisure {
 
         void SetPipeline(PipelineHandle pipeline) { pipeline_ = pipeline; }
         PipelineHandle GetPipeline() const { return pipeline_; }
+        PipelineHandle GetResolvedPipeline() const;
 
         void SetTexture(TextureHandle texture);
         TextureHandle GetTexture() const { return texture_; }
 
-        void SetMaterial(const MaterialParameters& material) { material_ = material; }
-        MaterialParameters& GetMaterial() { return material_; }
-        const MaterialParameters& GetMaterial() const { return material_; }
+        void SetMaterial(std::shared_ptr<Material> material);
+        void SetMaterial(const Material& material);
+        Material* GetMaterial() { return material_.get(); }
+        const Material* GetMaterial() const { return material_.get(); }
+        std::shared_ptr<Material> GetMaterialResource() const {
+            return material_;
+        }
 
         void SetLighting(const LightingParams& lighting);
         const LightingParams& GetLighting() const { return lighting_; }
 
-        void SetFrameParams(const FrameParams& frame) { frame_ = frame; }
-        const FrameParams& GetFrameParams() const { return frame_; }
+        void SetViewProjection(const Mat4& view_projection,
+                               const Vec3& camera_position = Vec3(0.0f),
+                               float time = 0.0f);
 
         void SetVisible(bool visible) { visible_ = visible; }
         bool IsVisible() const { return visible_; }
@@ -58,6 +85,18 @@ namespace leisure {
 
         void SetUpdateCallback(std::function<void(float delta_time)> callback) {
             update_callback_ = std::move(callback);
+        }
+
+        SceneScript* AddScript(std::unique_ptr<SceneScript> script);
+
+        template <typename T, typename... Args>
+        T* AddScript(Args&&... args) {
+            static_assert(std::is_base_of_v<SceneScript, T>,
+                          "T must derive from SceneScript");
+            auto script = std::make_unique<T>(std::forward<Args>(args)...);
+            T* raw_script = script.get();
+            AddScript(std::move(script));
+            return raw_script;
         }
 
         void SetSubmeshIndex(uint32_t index) { submesh_index_ = index; }
@@ -94,7 +133,8 @@ namespace leisure {
         MeshHandle mesh_ = INVALID_MESH;
         PipelineHandle pipeline_ = INVALID_PIPELINE;
         TextureHandle texture_ = INVALID_TEXTURE;
-        MaterialParameters material_;
+        std::shared_ptr<Material> material_;
+        MaterialParameters material_parameters_;
         LightingParams lighting_;
         FrameParams frame_;
         bool visible_ = true;
@@ -106,6 +146,7 @@ namespace leisure {
 
         // Update logic
         std::function<void(float delta_time)> update_callback_;
+        std::vector<std::unique_ptr<SceneScript>> scripts_;
         
         // Hierarchy
         SceneNode* parent_ = nullptr;

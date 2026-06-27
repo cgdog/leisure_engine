@@ -14,8 +14,8 @@ namespace leisure::example {
 
 inline constexpr float kPi = 3.14159265358979323846f;
 
-inline MaterialParameters MakeGizmoMaterial(const Vec4& color) {
-    MaterialParameters material;
+inline Material MakeGizmoMaterial(const Vec4& color) {
+    Material material;
     material.SetVector4("baseColorFactor", color);
     return material;
 }
@@ -331,12 +331,13 @@ inline MeshData MakeFrustumLines(float vertical_fov_radians, float aspect,
 
 inline std::shared_ptr<SceneNode> CreateGizmoNode(
     Scene* scene, const std::string& name, MeshHandle mesh,
-    PipelineHandle pipeline, const Vec4& color,
+    const std::shared_ptr<MaterialPipeline>& pipeline, const Vec4& color,
     LayerMask layer_mask = kAllLayers) {
     auto node = scene->CreateNode(name);
     node->SetMesh(mesh);
-    node->SetPipeline(pipeline);
-    node->SetMaterial(MakeGizmoMaterial(color));
+    Material material = MakeGizmoMaterial(color);
+    material.SetPipeline(pipeline);
+    node->SetMaterial(material);
     node->SetLayerMask(layer_mask);
     node->SetFrustumCullingEnabled(false);
     return node;

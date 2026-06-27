@@ -213,6 +213,7 @@ namespace leisure {
             const std::vector<TextureHandle>& color_targets,
             TextureHandle depth_target, LayerMask layer_mask,
             const FrameParams* frame_override,
+            const RenderView* render_view_override,
             const Vec4& clear_color, bool render_overlay,
             bool frustum_culling);
         bool IsDrawVisible(const DrawCall& draw,

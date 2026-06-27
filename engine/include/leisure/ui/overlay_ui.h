@@ -117,6 +117,9 @@ public:
         const Vec3& world_position,
         const FrameParams& frame,
         const RenderViewport& viewport = {}) const = 0;
+    WorldToScreenResult WorldToScreen(
+        const Vec3& world_position,
+        const RenderFrameData& frame_data) const;
 
     virtual void RectFilled(
         const UIRect& rect, const UIColor& color,
@@ -146,10 +149,17 @@ public:
         const Vec3& start, const Vec3& end, const FrameParams& frame,
         const UIColor& color, float thickness = 1.0f,
         const RenderViewport& viewport = {});
+    bool WorldLine(
+        const Vec3& start, const Vec3& end,
+        const RenderFrameData& frame_data,
+        const UIColor& color, float thickness = 1.0f);
     bool WorldPolyline(
         std::span<const Vec3> points, const FrameParams& frame,
         const UIColor& color, float thickness = 1.0f,
         const RenderViewport& viewport = {});
+    bool WorldPolyline(
+        std::span<const Vec3> points, const RenderFrameData& frame_data,
+        const UIColor& color, float thickness = 1.0f);
 
     void Panel(
         const UIRect& rect, const OverlayPanelStyle& style = {});
@@ -184,6 +194,11 @@ public:
         Vec2 screen_offset = Vec2(0.0f),
         UIAnchor anchor = UIAnchor::BottomCenter,
         const RenderViewport& viewport = {});
+    bool WorldLabel(
+        const Vec3& world_position, const RenderFrameData& frame_data,
+        std::string_view text, const OverlayLabelStyle& style = {},
+        Vec2 screen_offset = Vec2(0.0f),
+        UIAnchor anchor = UIAnchor::BottomCenter);
     bool WorldProgressBar(
         const Vec3& world_position, const FrameParams& frame,
         Vec2 size, float value,
@@ -191,6 +206,12 @@ public:
         Vec2 screen_offset = Vec2(0.0f),
         UIAnchor anchor = UIAnchor::Center,
         const RenderViewport& viewport = {});
+    bool WorldProgressBar(
+        const Vec3& world_position, const RenderFrameData& frame_data,
+        Vec2 size, float value,
+        const OverlayProgressBarStyle& style = {},
+        Vec2 screen_offset = Vec2(0.0f),
+        UIAnchor anchor = UIAnchor::Center);
 };
 
 }  // namespace leisure

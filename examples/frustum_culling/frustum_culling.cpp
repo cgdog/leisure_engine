@@ -3,7 +3,7 @@
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
-#include <leisure/core/resource_manager.h>
+#include <leisure/core/render_asset_manager.h>
 #include <leisure/input/input_system.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
@@ -22,8 +22,8 @@ using namespace leisure;
 
 namespace {
 
-MaterialParameters MakeMaterial(const Vec4& color) {
-    MaterialParameters material;
+Material MakeMaterial(const Vec4& color) {
+    Material material;
     material.SetVector4("baseColor", color);
     return material;
 }
@@ -44,34 +44,29 @@ int main(int argc, char* argv[]) {
     if (!engine.Initialize(config)) return -1;
 
     IRenderer* renderer = engine.GetRenderer();
+    RenderAssetManager* assets = engine.GetRenderAssets();
     Scene* scene = engine.GetScene();
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
-    ResourceManager resources(engine.GetDevice());
 
-    const ShaderHandle vertex = renderer->LoadShader(
+    auto pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(argv[0], "simple_color.vert.slang"),
-        "main");
-    const ShaderHandle fragment = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang"),
-        "main");
-    const PipelineHandle pipeline =
-        renderer->CreateGraphicsPipeline(vertex, fragment);
-    if (pipeline == INVALID_PIPELINE) return -1;
+        leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang"));
+    if (!pipeline) return -1;
 
-    const ShaderHandle gizmo_vertex = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "gizmo.vert.slang"), "main");
-    const ShaderHandle gizmo_fragment = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "gizmo.frag.slang"), "main");
-    const PipelineHandle gizmo_pipeline = renderer->CreateGraphicsPipeline(
-        example::MakeGizmoPipelineDesc(gizmo_vertex, gizmo_fragment));
-    if (gizmo_pipeline == INVALID_PIPELINE) return -1;
+    MaterialPipelineDesc gizmo_desc;
+    gizmo_desc.vertex_shader =
+        leisure::examples::ShaderPath(argv[0], "gizmo.vert.slang");
+    gizmo_desc.fragment_shader =
+        leisure::examples::ShaderPath(argv[0], "gizmo.frag.slang");
+    gizmo_desc.pipeline_state =
+        example::MakeGizmoPipelineDesc(INVALID_SHADER, INVALID_SHADER);
+    auto gizmo_pipeline = assets->LoadMaterialPipeline(gizmo_desc);
+    if (!gizmo_pipeline) return -1;
 
-    auto cube_mesh = resources.CreateProceduralMesh("cube");
-    auto sphere_mesh = resources.CreateProceduralMesh("sphere");
-    if (!cube_mesh || !sphere_mesh) return -1;
-    const MeshHandle cube = renderer->CreateMesh(cube_mesh->ToMeshData());
-    const MeshHandle sphere = renderer->CreateMesh(sphere_mesh->ToMeshData());
+    const MeshHandle cube = assets->CreateProceduralMesh("cube");
+    const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
+    if (cube == INVALID_MESH || sphere == INVALID_MESH) return -1;
 
     constexpr uint32_t kWorldLayer = 0;
     constexpr uint32_t kGizmoLayer = 1;
@@ -90,7 +85,6 @@ int main(int argc, char* argv[]) {
                 0.35f + 0.45f * (0.5f + 0.5f * std::sin(fx * 0.35f + fz));
             auto node = scene->CreateNode("cull_object");
             node->SetMesh(use_sphere ? sphere : cube);
-            node->SetPipeline(pipeline);
             node->SetLayer(kWorldLayer);
             node->GetTransform().SetPosition(
                 Vec3(fx * 2.2f, height * 0.5f - 0.7f,
@@ -104,20 +98,22 @@ int main(int argc, char* argv[]) {
                             static_cast<float>(kRows - 1),
                 use_sphere ? 0.88f : 0.42f,
                 1.0f);
-            node->SetMaterial(MakeMaterial(color));
+            Material material = MakeMaterial(color);
+            material.SetPipeline(pipeline);
+            node->SetMaterial(material);
             objects.push_back(node);
         }
     }
 
-    auto ground_mesh = resources.CreateProceduralMesh("quad");
-    if (!ground_mesh) return -1;
-    const MeshHandle ground_handle =
-        renderer->CreateMesh(ground_mesh->ToMeshData());
+    const MeshHandle ground_handle = assets->CreateProceduralMesh("quad");
+    if (ground_handle == INVALID_MESH) return -1;
     auto ground = scene->CreateNode("ground");
     ground->SetMesh(ground_handle);
-    ground->SetPipeline(pipeline);
     ground->SetLayer(kWorldLayer);
-    ground->SetMaterial(MakeMaterial(Vec4(0.22f, 0.24f, 0.26f, 1.0f)));
+    Material ground_material =
+        MakeMaterial(Vec4(0.22f, 0.24f, 0.26f, 1.0f));
+    ground_material.SetPipeline(pipeline);
+    ground->SetMaterial(ground_material);
     ground->GetTransform().SetPosition(Vec3(0.0f, -1.05f, -48.0f));
     ground->GetTransform().SetRotation(
         Vec3(-HalfPi<float>(), 0.0f, 0.0f));
@@ -129,7 +125,7 @@ int main(int argc, char* argv[]) {
     float target_far = 34.0f;
     float camera_speed = 10.0f;
     bool frustum_mesh_dirty = false;
-    const MeshHandle camera_frustum_mesh = renderer->CreateMesh(
+    const MeshHandle camera_frustum_mesh = assets->UploadMeshData(
         example::MakeFrustumLines(
             target_fov, target_aspect, target_near, target_far,
             Vec3(1.0f, 0.82f, 0.15f)));
@@ -184,7 +180,7 @@ int main(int argc, char* argv[]) {
     bool rotating_camera = false;
     Vec2 last_mouse_position(0.0f);
     MeshHandle current_frustum_mesh = camera_frustum_mesh;
-    engine.SetRenderCallback([&](float delta_time) {
+    engine.SetUpdateCallback([&](float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
         if (keyboard->IsKeyDown(KeyCode::Escape)) {
@@ -263,7 +259,7 @@ int main(int argc, char* argv[]) {
         target_camera.SetPerspective(
             target_fov, target_aspect, target_near, target_far);
         if (frustum_mesh_dirty) {
-            const MeshHandle new_mesh = renderer->CreateMesh(
+            const MeshHandle new_mesh = assets->UploadMeshData(
                 example::MakeFrustumLines(
                     target_fov, target_aspect, target_near, target_far,
                     Vec3(1.0f, 0.82f, 0.15f)));
@@ -286,10 +282,9 @@ int main(int argc, char* argv[]) {
             LayerBit(kGizmoLayer) |
             (show_world_in_observer ? LayerBit(kWorldLayer) : LayerMask{0}));
         scene->SetFrustumCullingEnabled(frustum_culling_enabled);
-        scene->SetRenderViews({
-            observer_camera.CreateRenderView(),
-            target_camera.CreateRenderView(),
-        });
+        scene->ClearRenderViews();
+        scene->AddRenderView(observer_camera);
+        scene->AddRenderView(target_camera);
     });
 
     engine.Run();

@@ -17,11 +17,15 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace leisure {
+    class Application;
     class IRHICommandBuffer;
     class OverlayRenderer;
+    class RenderAssetManager;
+    class ResourceManager;
     class ToolUIBackend;
 
     /**
@@ -42,6 +46,7 @@ namespace leisure {
         PhysicsWorldConfig physics;
         bool enable_audio = false;
         AudioSystemConfig audio;
+        std::vector<std::string> asset_search_paths;
         
         /**
          * @brief Maximum number of frames that can be processed simultaneously.
@@ -60,14 +65,12 @@ namespace leisure {
     class Engine {
     public:
         /**
-         * @brief Render callback function type.
-         * Called each frame to allow application to update scene and submit draw calls.
-         * 
-         * Application should update scene logic and call scene->SubmitDrawCalls().
-         * 
-         * @param delta_time Time elapsed since last frame in seconds.
+         * @brief Per-frame game update callback.
+         *
+         * Called before physics, SceneNode scripts, and render-frame extraction.
          */
-        using RenderCallback = std::function<void(float delta_time)>;
+        using UpdateCallback = std::function<void(float delta_time)>;
+        using RenderCallback = UpdateCallback;
         using ToolUICallback = std::function<void(ToolUI&)>;
         using OverlayUICallback =
             std::function<void(OverlayUI&, const RenderFrameData&)>;
@@ -150,6 +153,12 @@ namespace leisure {
         PerformanceStats* GetPerformanceStats() const {
             return performance_stats_.get();
         }
+        ResourceManager* GetResourceManager() const {
+            return resource_manager_.get();
+        }
+        RenderAssetManager* GetRenderAssets() const {
+            return render_assets_.get();
+        }
         ToolUI* GetToolUI() const;
         OverlayUI* GetOverlayUI() const;
         uint32_t GetCurrentFrameIndex() const { return current_frame_; }
@@ -158,14 +167,20 @@ namespace leisure {
         }
         
         /**
-         * @brief Sets a render callback to be called each frame.
-         * 
-         * The callback is invoked during the render loop, allowing application
-         * to update scene logic and submit draw calls via Scene::SubmitDrawCalls().
-         * 
+         * @brief Sets a game update callback to be called each frame.
+         *
          * @param callback Function to call each frame. Pass nullptr to clear.
          */
-        void SetRenderCallback(RenderCallback callback) { render_callback_ = std::move(callback); }
+        void SetUpdateCallback(UpdateCallback callback) {
+            update_callback_ = std::move(callback);
+        }
+        /**
+         * @brief Legacy name for SetUpdateCallback.
+         */
+        void SetRenderCallback(RenderCallback callback) {
+            SetUpdateCallback(std::move(callback));
+        }
+        void SetApplication(Application* application);
         void SetToolUICallback(ToolUICallback callback) { tool_ui_callback_ = std::move(callback); }
         void SetOverlayUICallback(OverlayUICallback callback) {
             overlay_ui_callback_ = std::move(callback);
@@ -199,8 +214,12 @@ namespace leisure {
         std::unique_ptr<IRHIDevice> rhi_device_;
         std::unique_ptr<IRHISwapchain> swapchain_;
         std::unique_ptr<IRenderer> renderer_;
+        std::unique_ptr<ResourceManager> resource_manager_;
+        std::unique_ptr<RenderAssetManager> render_assets_;
         std::unique_ptr<Scene> scene_;
-        RenderCallback render_callback_;  // Application render callback
+        UpdateCallback update_callback_;
+        Application* application_ = nullptr;
+        bool application_started_ = false;
         ToolUICallback tool_ui_callback_;
         OverlayUICallback overlay_ui_callback_;
         PreRenderCallback pre_render_callback_;
@@ -210,6 +229,7 @@ namespace leisure {
         
         // Frame management (managed by Engine, not Swapchain)
         uint32_t current_frame_ = 0;
+        float elapsed_time_ = 0.0f;
         bool running_ = false;
         bool shutdown_requested_ = false;
         std::vector<std::unique_ptr<IRHICommandBuffer>> command_buffers_;

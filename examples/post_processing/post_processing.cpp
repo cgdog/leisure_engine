@@ -1,7 +1,7 @@
 #include "../example_paths.h"
 
 #include <leisure/core/engine.h>
-#include <leisure/core/resource_manager.h>
+#include <leisure/core/render_asset_manager.h>
 #include <leisure/render/post_processing.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
@@ -34,29 +34,21 @@ int main(int argc, char* argv[]) {
     }
 
     IRenderer* renderer = engine.GetRenderer();
+    RenderAssetManager* assets = engine.GetRenderAssets();
     Scene* scene = engine.GetScene();
-    ResourceManager resources(engine.GetDevice());
 
-    const ShaderHandle vertex = renderer->LoadShader(
+    auto pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(
             argv[0], "simple_color.vert.slang"),
-        "main");
-    const ShaderHandle fragment = renderer->LoadShader(
         leisure::examples::ShaderPath(
-            argv[0], "simple_color.frag.slang"),
-        "main");
-    const PipelineHandle pipeline =
-        renderer->CreateGraphicsPipeline(vertex, fragment);
+            argv[0], "simple_color.frag.slang"));
 
-    auto cube_mesh = resources.CreateProceduralMesh("cube");
-    auto sphere_mesh = resources.CreateProceduralMesh("sphere");
-    if (!cube_mesh || !sphere_mesh) {
+    const MeshHandle cube = assets->CreateProceduralMesh("cube");
+    const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
+    if (!pipeline || cube == INVALID_MESH ||
+        sphere == INVALID_MESH) {
         return -1;
     }
-    const MeshHandle cube =
-        renderer->CreateMesh(cube_mesh->ToMeshData());
-    const MeshHandle sphere =
-        renderer->CreateMesh(sphere_mesh->ToMeshData());
 
     struct ObjectDesc {
         MeshHandle mesh;
@@ -86,10 +78,10 @@ int main(int argc, char* argv[]) {
         const ObjectDesc& object = objects[i];
         auto node = scene->CreateNode("post_object_" + std::to_string(i));
         node->SetMesh(object.mesh);
-        node->SetPipeline(pipeline);
         node->GetTransform().SetPosition(object.position);
         node->GetTransform().SetScale(object.scale);
-        MaterialParameters material;
+        Material material;
+        material.SetPipeline(pipeline);
         material.SetVector4("baseColor", object.color);
         node->SetMaterial(material);
         nodes.push_back(node);
@@ -179,7 +171,7 @@ int main(int argc, char* argv[]) {
     });
 
     float time = 0.0f;
-    engine.SetRenderCallback([&](float delta_time) {
+    engine.SetUpdateCallback([&](float delta_time) {
         time += delta_time;
         for (size_t i = 0; i < nodes.size(); ++i) {
             if (i == 4) {
@@ -194,17 +186,12 @@ int main(int argc, char* argv[]) {
             static_cast<float>(std::max(1u, renderer->GetRenderWidth())) /
             static_cast<float>(std::max(1u, renderer->GetRenderHeight()));
         const Vec3 camera_position(0.0f, 2.2f, 11.5f);
-        FrameParams frame;
-        frame.view_proj = PerspectiveRH_ZO(
-            Radians(52.0f), aspect, 0.1f, 100.0f) *
-            LookAtRH(
-                camera_position, Vec3(0.0f, 0.0f, -1.0f),
-                Vec3(0.0f, 1.0f, 0.0f));
-        frame.camera_pos = camera_position;
-        scene->SetFrameParams(frame);
-        for (auto& node : nodes) {
-            node->SetFrameParams(frame);
-        }
+        scene->SetRenderView(
+            PerspectiveRH_ZO(Radians(52.0f), aspect, 0.1f, 100.0f) *
+                LookAtRH(
+                    camera_position, Vec3(0.0f, 0.0f, -1.0f),
+                    Vec3(0.0f, 1.0f, 0.0f)),
+            camera_position, time);
 
         post_processing.SetEnabled(post_enabled);
         post_processing.Bloom().enabled = bloom_enabled;

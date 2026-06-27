@@ -1,10 +1,9 @@
 #include "../example_paths.h"
 
 #include <leisure/core/engine.h>
-#include <leisure/core/resource_manager.h>
+#include <leisure/core/render_asset_manager.h>
 #include <leisure/core/window.h>
 #include <leisure/input/input_system.h>
-#include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/core/logger.h>
@@ -31,46 +30,30 @@ int main(int argc, char* argv[]) {
     }
 
     auto* scene = engine.GetScene();
-    auto* renderer = engine.GetRenderer();
-    auto* device = engine.GetDevice();
+    auto* assets = engine.GetRenderAssets();
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    ResourceManager resource_mgr(device);
-
-    auto mesh = resource_mgr.CreateProceduralMesh("sphere");
-    if (!mesh) {
-        LOG_ERROR("Failed to create sphere mesh");
-        return -1;
-    }
-
-    MeshHandle mesh_handle = renderer->CreateMesh(mesh->ToMeshData());
+    MeshHandle mesh_handle = assets->CreateProceduralMesh("sphere");
     if (mesh_handle == INVALID_MESH) {
         LOG_ERROR("Failed to create renderer mesh");
         return -1;
     }
 
-    ShaderHandle vert = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "custom_wave.vert.slang"), "main");
-    ShaderHandle frag = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "custom_wave.frag.slang"), "main");
-    if (vert == INVALID_SHADER || frag == INVALID_SHADER) {
-        LOG_ERROR("Failed to load custom shaders");
-        return -1;
-    }
-
-    PipelineHandle pipeline = renderer->CreateGraphicsPipeline(vert, frag);
-    if (pipeline == INVALID_PIPELINE) {
+    auto pipeline = assets->LoadMaterialPipeline(
+        leisure::examples::ShaderPath(argv[0], "custom_wave.vert.slang"),
+        leisure::examples::ShaderPath(argv[0], "custom_wave.frag.slang"));
+    if (!pipeline) {
         LOG_ERROR("Failed to create custom shader pipeline");
         return -1;
     }
 
     auto node = scene->CreateNode("custom_wave_sphere");
     node->SetMesh(mesh_handle);
-    node->SetPipeline(pipeline);
     node->GetTransform().SetScale(Vec3(1.1f));
 
-    MaterialParameters material;
+    Material material;
+    material.SetPipeline(pipeline);
     material.SetVector4("tint", Vec4(0.15f, 0.85f, 1.0f, 1.0f));
     material.SetFloat("time", 0.0f);
     material.SetFloat("waveStrength", 0.05f);
@@ -78,7 +61,7 @@ int main(int argc, char* argv[]) {
 
     float elapsed = 0.0f;
 
-    engine.SetRenderCallback([&](float delta_time) {
+    engine.SetUpdateCallback([&](float delta_time) {
         elapsed += delta_time;
         if (input->GetKeyboard()->IsKeyDown(KeyCode::Escape)) {
             window->RequestClose();
@@ -98,19 +81,21 @@ int main(int argc, char* argv[]) {
             Vec3(0.0f, 1.0f, 0.0f));
         Mat4 proj = Perspective(Radians(60.0f), aspect, 0.05f, 100.0f);
 
-        FrameParams frame;
-        frame.view_proj = proj * view;
-        node->SetFrameParams(frame);
+        node->SetViewProjection(proj * view);
 
-        auto current_material = node->GetMaterial();
-        current_material.SetFloat("time", elapsed);
-        current_material.SetFloat("waveStrength", 0.04f + 0.02f * (0.5f + 0.5f * std::sin(elapsed * 1.7f)));
-        current_material.SetVector4("tint", Vec4(
-            0.2f + 0.2f * std::sin(elapsed * 0.8f),
-            0.75f,
-            1.0f,
-            1.0f));
-        node->SetMaterial(current_material);
+        if (Material* current_material = node->GetMaterial()) {
+            current_material->SetFloat("time", elapsed);
+            current_material->SetFloat(
+                "waveStrength",
+                0.04f + 0.02f *
+                    (0.5f + 0.5f * std::sin(elapsed * 1.7f)));
+            current_material->SetVector4(
+                "tint", Vec4(
+                    0.2f + 0.2f * std::sin(elapsed * 0.8f),
+                    0.75f,
+                    1.0f,
+                    1.0f));
+        }
     });
 
     engine.Run();

@@ -177,14 +177,16 @@ public:
     const Vec3& GetRight() const { return right_; }
     const Vec3& GetUp() const { return up_; }
 
-    FrameParams GetFrameParams() const;
     RenderView CreateRenderView() const;
     
     const Config& GetConfig() const { return config_; }
     void SetConfig(const Config& config);
     
     /**
-     * @brief Update aspect ratio (call on window resize).
+     * @brief Update aspect ratio.
+     *
+     * Engine updates this automatically for a Scene active camera. Call it
+     * directly only for custom camera/view routing.
      */
     void SetAspectRatio(float aspect_ratio);
     void SetPerspective(float fov, float aspect_ratio,

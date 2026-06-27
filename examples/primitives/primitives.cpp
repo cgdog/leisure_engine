@@ -3,11 +3,10 @@
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
 #include <leisure/core/window.h>
-#include <leisure/core/resource_manager.h>
+#include <leisure/core/render_asset_manager.h>
 #include <leisure/input/input_system.h>
 #include <leisure/scene/scene.h>
 #include <leisure/scene/node.h>
-#include <leisure/render/renderer.h>
 #include <leisure/ui/tool_ui.h>
 #include <leisure/core/logger.h>
 #include <leisure/math/math.h>
@@ -44,57 +43,38 @@ int main(int argc, char* argv[]) {
     }
 
     auto* scene = engine.GetScene();
-    auto* renderer = engine.GetRenderer();
-    auto* device = engine.GetDevice();
+    auto* resources = engine.GetResourceManager();
+    auto* assets = engine.GetRenderAssets();
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    // Create resource manager
-    ResourceManager resource_mgr(device);
-
     // ========== Load checkerboard texture ==========
     std::string texture_path = leisure::examples::AssetPath(argv[0], "primitives", "checkerboard.png");
-    auto texture = resource_mgr.LoadTexture(texture_path);
-    if (!texture || !texture->IsLoaded()) {
+    TextureHandle tex_handle = assets->LoadTexture(texture_path);
+    if (tex_handle == INVALID_TEXTURE) {
         LOG_ERROR("Failed to load texture: {}", texture_path);
         return -1;
     }
 
-    TextureHandle tex_handle = renderer->RegisterTexture(
-        texture->GetRHITexture(), texture->GetRHISampler());
-    if (tex_handle == INVALID_TEXTURE) {
-        LOG_ERROR("Failed to register texture with renderer");
-        return -1;
-    }
-
-    // ========== Load Blinn-Phong shaders ==========
-    ShaderHandle bp_vert = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "blinn_phong.vert.slang"), "main");
-    ShaderHandle bp_frag = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "blinn_phong.frag.slang"), "main");
-
-    if (bp_vert == INVALID_SHADER || bp_frag == INVALID_SHADER) {
-        LOG_ERROR("Failed to load Blinn-Phong shaders");
-        return -1;
-    }
-
     // ========== Create Blinn-Phong pipelines ==========
-    GraphicsPipelineDesc bp_desc;
-    bp_desc.vertex_shader = bp_vert;
-    bp_desc.fragment_shader = bp_frag;
+    MaterialPipelineDesc bp_desc;
+    bp_desc.vertex_shader =
+        leisure::examples::ShaderPath(argv[0], "blinn_phong.vert.slang");
+    bp_desc.fragment_shader =
+        leisure::examples::ShaderPath(argv[0], "blinn_phong.frag.slang");
 
-    PipelineHandle fill_pipeline = renderer->CreateGraphicsPipeline(bp_desc);
-    if (fill_pipeline == INVALID_PIPELINE) {
+    auto fill_pipeline = assets->LoadMaterialPipeline(bp_desc);
+    if (!fill_pipeline) {
         LOG_ERROR("Failed to create Blinn-Phong fill pipeline");
         return -1;
     }
 
-    GraphicsPipelineDesc wireframe_desc = bp_desc;
-    wireframe_desc.polygon_mode = PolygonMode::Line;
-    wireframe_desc.cull_mode = CullMode::None;
-    PipelineHandle wireframe_pipeline =
-        renderer->CreateGraphicsPipeline(wireframe_desc);
-    if (wireframe_pipeline == INVALID_PIPELINE) {
+    MaterialPipelineDesc wireframe_desc = bp_desc;
+    wireframe_desc.pipeline_state.polygon_mode = PolygonMode::Line;
+    wireframe_desc.pipeline_state.cull_mode = CullMode::None;
+    auto wireframe_pipeline =
+        assets->LoadMaterialPipeline(wireframe_desc);
+    if (!wireframe_pipeline) {
         LOG_ERROR("Failed to create Blinn-Phong wireframe pipeline");
         return -1;
     }
@@ -125,7 +105,7 @@ int main(int argc, char* argv[]) {
     std::vector<PrimitiveStats> primitive_stats;
 
     for (const auto& info : primitives_info) {
-        auto mesh = resource_mgr.CreateProceduralMesh(std::string(info.mesh_key));
+        auto mesh = resources->CreateProceduralMesh(std::string(info.mesh_key));
         if (!mesh) {
             LOG_ERROR("Failed to create {} mesh", info.mesh_key);
             return -1;
@@ -136,16 +116,19 @@ int main(int argc, char* argv[]) {
             mesh->GetIndexCount() / 3,
         });
 
-        MeshHandle mesh_handle = renderer->CreateMesh(mesh->ToMeshData());
+        MeshHandle mesh_handle = assets->UploadMesh(
+            mesh, 0, std::string("primitives:") + info.mesh_key);
         if (mesh_handle == INVALID_MESH) {
-            LOG_ERROR("Failed to create {} mesh in renderer", info.mesh_key);
+            LOG_ERROR("Failed to upload {} mesh", info.mesh_key);
             return -1;
         }
 
         auto node = scene->CreateNode(std::string(info.name));
         node->SetMesh(mesh_handle);
-        node->SetPipeline(fill_pipeline);
-        node->SetTexture(tex_handle);
+        Material material;
+        material.SetPipeline(fill_pipeline);
+        material.SetTexture("gTexture", tex_handle);
+        node->SetMaterial(material);
         node->GetTransform().SetPosition(info.position);
         node->GetTransform().SetScale(Vec3(0.7f));
 
@@ -185,10 +168,12 @@ int main(int argc, char* argv[]) {
 
     bool wireframe_enabled = false;
     auto apply_render_mode = [&]() {
-        const PipelineHandle active_pipeline =
+        std::shared_ptr<MaterialPipeline> active_pipeline =
             wireframe_enabled ? wireframe_pipeline : fill_pipeline;
         for (auto& node : primitive_nodes) {
-            node->SetPipeline(active_pipeline);
+            if (Material* material = node->GetMaterial()) {
+                material->SetPipeline(active_pipeline);
+            }
         }
     };
 
@@ -209,7 +194,7 @@ int main(int argc, char* argv[]) {
     });
 
     ToolUI* tool_ui = engine.GetToolUI();
-    engine.SetRenderCallback([&](float delta_time) {
+    engine.SetUpdateCallback([&](float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
         const bool wants_keyboard =
@@ -265,7 +250,7 @@ int main(int argc, char* argv[]) {
                 static_cast<float>(win_width) /
                 static_cast<float>(win_height));
         }
-        scene->SetRenderView(camera.CreateRenderView());
+        scene->SetRenderView(camera);
 
         lighting.camera_pos = camera.GetPosition();
         for (auto& node : primitive_nodes) {

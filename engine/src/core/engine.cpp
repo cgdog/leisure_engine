@@ -1,5 +1,8 @@
 #include "leisure/core/engine.h"
+#include "leisure/core/application.h"
 #include "leisure/events/application_events.h"
+#include "leisure/core/render_asset_manager.h"
+#include "leisure/core/resource_manager.h"
 #include "leisure/rhi/rhi_command_buffer.h"
 #include "leisure/ui/performance_stats_ui.h"
 #include "ui/overlay_renderer.h"
@@ -167,6 +170,14 @@ namespace leisure {
             return false;
         }
         renderer_->SetPerformanceStats(performance_stats_.get());
+
+        ResourceManager::Config resource_config;
+        resource_config.search_paths = config_.asset_search_paths;
+        resource_manager_ =
+            std::make_unique<ResourceManager>(rhi_device_.get(),
+                                              std::move(resource_config));
+        render_assets_ = std::make_unique<RenderAssetManager>(
+            resource_manager_.get(), renderer_.get());
         
         LOG_INFO("Renderer initialized successfully");
 
@@ -177,6 +188,7 @@ namespace leisure {
                 LOG_ERROR("Failed to initialize the ToolUI backend");
                 return false;
             }
+            tool_ui_backend_->SetPerformanceStats(performance_stats_.get());
         }
 
         if (config_.enable_overlay_ui) {
@@ -279,6 +291,11 @@ namespace leisure {
 
         auto last_time = std::chrono::high_resolution_clock::now();
         running_ = true;
+        elapsed_time_ = 0.0f;
+        if (application_ && !application_started_) {
+            application_->OnStart(*this);
+            application_started_ = true;
+        }
 
         while (!shutdown_requested_) {
             if (input_system_) {
@@ -296,6 +313,7 @@ namespace leisure {
             auto current_time = std::chrono::high_resolution_clock::now();
             float delta_time = std::chrono::duration<float>(current_time - last_time).count();
             last_time = current_time;
+            elapsed_time_ += delta_time;
             const auto cpu_frame_start =
                 std::chrono::high_resolution_clock::now();
 
@@ -358,8 +376,11 @@ namespace leisure {
                 tool_ui_backend_->EndFrame();
             }
 
-            if (render_callback_) {
-                render_callback_(delta_time);
+            if (application_) {
+                application_->OnUpdate(*this, delta_time);
+            }
+            if (update_callback_) {
+                update_callback_(delta_time);
             }
 
             if (physics_world_) {
@@ -369,6 +390,12 @@ namespace leisure {
             // Update scene (call update callbacks on all nodes)
             if (scene_) {
                 scene_->Update(delta_time);
+                if (renderer_) {
+                    scene_->UpdateActiveCameraRenderView(
+                        renderer_->GetRenderWidth(),
+                        renderer_->GetRenderHeight(),
+                        elapsed_time_);
+                }
             }
 
             RenderFrameData frame_data;
@@ -458,6 +485,11 @@ namespace leisure {
 
         running_ = false;
 
+        if (application_ && application_started_) {
+            application_->OnShutdown(*this);
+            application_started_ = false;
+        }
+
         // Wait for GPU to finish before cleanup
         if (renderer_) {
             renderer_->WaitIdle();
@@ -472,11 +504,24 @@ namespace leisure {
             window_->RequestClose();
         }
     }
+
+    void Engine::SetApplication(Application* application) {
+        if (application_ && application_started_) {
+            application_->OnShutdown(*this);
+            application_started_ = false;
+        }
+        application_ = application;
+    }
     
     void Engine::Shutdown() {
         LOG_INFO("Engine Shutdown()");
         shutdown_requested_ = true;
         running_ = false;
+
+        if (application_ && application_started_) {
+            application_->OnShutdown(*this);
+            application_started_ = false;
+        }
         
         // 1. First, wait for all GPU operations to complete
         // This ensures no command buffers or resources are in use
@@ -494,6 +539,7 @@ namespace leisure {
             overlay_renderer_.reset();
         }
         if (tool_ui_backend_) {
+            tool_ui_backend_->SetPerformanceStats(nullptr);
             tool_ui_backend_->Shutdown();
             tool_ui_backend_.reset();
         }
@@ -513,6 +559,9 @@ namespace leisure {
             scene_->Clear();
             scene_.reset();
         }
+
+        render_assets_.reset();
+        resource_manager_.reset();
         
         // 3. Cleanup renderer resources (shaders, meshes, pipelines, etc.)
         if (renderer_) {

@@ -26,6 +26,25 @@ void DrawPerformanceStatsUI(
         ui.TextFormat(
             "Triangles: %llu",
             static_cast<unsigned long long>(snapshot.triangles));
+        ui.Separator();
+        ui.TextFormat(
+            "Scene draws: %llu",
+            static_cast<unsigned long long>(snapshot.scene_draw_calls));
+        ui.TextFormat(
+            "Scene tris: %llu",
+            static_cast<unsigned long long>(snapshot.scene_triangles));
+        ui.TextFormat(
+            "UI draws: %llu",
+            static_cast<unsigned long long>(snapshot.ui_draw_calls));
+        ui.TextFormat(
+            "UI tris: %llu",
+            static_cast<unsigned long long>(snapshot.ui_triangles));
+        ui.TextFormat(
+            "Other draws: %llu",
+            static_cast<unsigned long long>(snapshot.other_draw_calls));
+        ui.TextFormat(
+            "Other tris: %llu",
+            static_cast<unsigned long long>(snapshot.other_triangles));
     }
     ui.EndWindow();
 }

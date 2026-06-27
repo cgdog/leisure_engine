@@ -17,6 +17,7 @@ class IRHIDevice;
 class IRHISampler;
 class IRHITexture;
 class IRenderer;
+class Material;
 class MaterialParameters;
 class RenderGraph;
 struct RenderFrameData;
@@ -57,6 +58,7 @@ public:
                 const RenderFrameData& frame_data);
     bool AddRenderGraphPasses(
         RenderGraph& graph, const RenderFrameData& frame_data);
+    void ApplyToMaterial(Material* material) const;
     void ApplyToMaterial(MaterialParameters* material) const;
 
     CascadedShadowConfig& GetConfig() { return config_; }

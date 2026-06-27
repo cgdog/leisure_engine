@@ -1,5 +1,6 @@
 #include "ui/imgui_layer.h"
 
+#include "leisure/core/performance_stats.h"
 #include "leisure/core/window.h"
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_swapchain.h"
@@ -23,6 +24,28 @@ namespace {
 void CheckVkResult(VkResult result) {
     if (result != VK_SUCCESS) {
         LOG_ERROR("ImGui Vulkan error: {}", static_cast<int>(result));
+    }
+}
+
+void CountImGuiDraws(
+    const ImDrawData* draw_data, uint64_t* draw_calls,
+    uint64_t* triangles) {
+    if (!draw_data || !draw_calls || !triangles) {
+        return;
+    }
+    for (int list_index = 0; list_index < draw_data->CmdListsCount;
+         ++list_index) {
+        const ImDrawList* command_list = draw_data->CmdLists[list_index];
+        if (!command_list) {
+            continue;
+        }
+        for (const ImDrawCmd& command : command_list->CmdBuffer) {
+            if (command.UserCallback || command.ElemCount == 0) {
+                continue;
+            }
+            ++(*draw_calls);
+            *triangles += static_cast<uint64_t>(command.ElemCount / 3);
+        }
     }
 }
 
@@ -101,8 +124,16 @@ void ImGuiLayer::Render(IRHICommandBuffer* command_buffer) {
     auto* vk_command_buffer =
         dynamic_cast<VulkanRHICommandBuffer*>(command_buffer);
     if (!vk_command_buffer) return;
+    ImDrawData* draw_data = ImGui::GetDrawData();
+    if (performance_stats_) {
+        uint64_t draw_calls = 0;
+        uint64_t triangles = 0;
+        CountImGuiDraws(draw_data, &draw_calls, &triangles);
+        performance_stats_->RecordDrawCalls(
+            draw_calls, triangles, PerformanceDrawCategory::UI);
+    }
     ImGui_ImplVulkan_RenderDrawData(
-        ImGui::GetDrawData(), vk_command_buffer->NativeHandle());
+        draw_data, vk_command_buffer->NativeHandle());
 }
 
 void ImGuiLayer::OnSwapchainRecreated(IRHISwapchain* swapchain) {

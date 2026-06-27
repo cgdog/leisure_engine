@@ -26,11 +26,11 @@ int main(int argc, char* argv[]) {
     auto* scene = engine.GetScene();
     auto* renderer = engine.GetRenderer();
     auto* physics_world = engine.GetPhysicsWorld();
-    ResourceManager resource_manager(engine.GetDevice());
+    auto* resource_manager = engine.GetResourceManager();
 
     examples::physics::RenderResources render_resources;
     if (!examples::physics::CreateRenderResources(
-            argv[0], &engine, &resource_manager, scene,
+            argv[0], &engine, resource_manager, scene,
             &render_resources)) {
         return -1;
     }
@@ -41,29 +41,29 @@ int main(int argc, char* argv[]) {
     using examples::physics::CreateSphere;
 
     CreateBox(
-        physics_world, scene, renderer, &resource_manager,
+        physics_world, scene, renderer, resource_manager,
         &render_resources, "Ground", Vec3(0.0f, -0.5f, 0.0f),
         Vec3(18.0f, 1.0f, 14.0f),
         Vec4(0.32f, 0.36f, 0.42f, 1.0f),
         PhysicsMotionType::Static);
 
     CreateSphere(
-        physics_world, scene, renderer, &resource_manager,
+        physics_world, scene, renderer, resource_manager,
         &render_resources, "GroundSphere", Vec3(-2.5f, 0.7f, 0.5f),
         0.7f, Vec4(0.2f, 0.55f, 1.0f, 1.0f),
         PhysicsMotionType::Dynamic);
     CreateBox(
-        physics_world, scene, renderer, &resource_manager,
+        physics_world, scene, renderer, resource_manager,
         &render_resources, "GroundCube", Vec3(0.0f, 0.65f, 0.0f),
         Vec3(1.3f), Vec4(0.9f, 0.25f, 0.18f, 1.0f),
         PhysicsMotionType::Dynamic);
     CreateCone(
-        physics_world, scene, renderer, &resource_manager,
+        physics_world, scene, renderer, resource_manager,
         &render_resources, "GroundCone", Vec3(2.4f, 0.8f, 0.4f),
         0.8f, 1.6f, Vec4(0.95f, 0.7f, 0.16f, 1.0f),
         PhysicsMotionType::Dynamic);
     CreateCylinder(
-        physics_world, scene, renderer, &resource_manager,
+        physics_world, scene, renderer, resource_manager,
         &render_resources, "GroundCylinder",
         Vec3(0.8f, 0.9f, -2.1f), 0.7f, 1.8f,
         Vec4(0.25f, 0.85f, 0.42f, 1.0f),
@@ -85,7 +85,7 @@ int main(int argc, char* argv[]) {
                 "FallingSphere_" + std::to_string(row) + "_" +
                 std::to_string(column);
             CreateSphere(
-                physics_world, scene, renderer, &resource_manager,
+                physics_world, scene, renderer, resource_manager,
                 &render_resources, name.c_str(),
                 Vec3(x, y, z), 0.42f, colors[(row + column) % colors.size()],
                 PhysicsMotionType::Dynamic, 0.45f);
@@ -100,7 +100,7 @@ int main(int argc, char* argv[]) {
     Camera camera(camera_config);
     camera.LookAt(Vec3(0.0f, 3.0f, 0.0f));
 
-    engine.SetRenderCallback([&](float) {
+    engine.SetUpdateCallback([&](float) {
         const int width = engine.GetWindow()->GetWidth();
         const int height = engine.GetWindow()->GetHeight();
         if (height > 0) {

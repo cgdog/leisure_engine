@@ -1,7 +1,7 @@
 #include "../../example_paths.h"
 
 #include <leisure/core/engine.h>
-#include <leisure/core/resource_manager.h>
+#include <leisure/core/render_asset_manager.h>
 #include <leisure/core/window.h>
 #include <leisure/input/input_system.h>
 #include <leisure/render/renderer.h>
@@ -128,10 +128,15 @@ struct OrbitCameraState {
     float distance = 31.0f;
 };
 
-MaterialParameters MakeMaterial(
+struct CameraView {
+    Mat4 view_projection = Mat4(1.0f);
+    Vec3 position = Vec3(0.0f);
+};
+
+Material MakeMaterial(
     const Vec4& color, float roughness = 0.64f,
     float metallic = 0.0f) {
-    MaterialParameters material;
+    Material material;
     material.SetVector4("baseColorFactor", color);
     material.SetFloat("metallicFactor", metallic);
     material.SetFloat("roughnessFactor", roughness);
@@ -147,17 +152,19 @@ MaterialParameters MakeMaterial(
 }
 
 std::shared_ptr<SceneNode> AddNode(
-    Scene* scene, PipelineHandle pipeline, MeshHandle mesh,
+    Scene* scene, const std::shared_ptr<MaterialPipeline>& pipeline,
+    MeshHandle mesh,
     std::string name, const Vec3& position, const Vec3& scale,
     const Vec4& color,
     const Vec3& rotation = Vec3(0.0f)) {
     auto node = scene->CreateNode(name);
     node->SetMesh(mesh);
-    node->SetPipeline(pipeline);
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetScale(scale);
     node->GetTransform().SetRotation(rotation);
-    node->SetMaterial(MakeMaterial(color));
+    Material material = MakeMaterial(color);
+    material.SetPipeline(pipeline);
+    node->SetMaterial(material);
     return node;
 }
 
@@ -247,7 +254,7 @@ std::vector<Wave> MakeWaves() {
     return waves;
 }
 
-FrameParams MakeCameraFrame(
+CameraView MakeCameraView(
     const OrbitCameraState& camera, IRenderer* renderer, float time) {
     const float aspect =
         static_cast<float>(std::max(1u, renderer->GetRenderWidth())) /
@@ -258,19 +265,17 @@ FrameParams MakeCameraFrame(
         std::cos(camera.yaw) * std::cos(camera.pitch) * camera.distance);
     const Vec3 eye = camera.target + offset;
 
-    FrameParams frame;
-    frame.view = LookAtRH(eye, camera.target, Vec3(0.0f, 1.0f, 0.0f));
-    frame.projection = PerspectiveRH_ZO(
+    const Mat4 view =
+        LookAtRH(eye, camera.target, Vec3(0.0f, 1.0f, 0.0f));
+    const Mat4 projection = PerspectiveRH_ZO(
         Radians(49.0f), aspect, 0.1f, 150.0f);
-    frame.view_proj = frame.projection * frame.view;
-    frame.camera_pos = eye;
-    frame.time = time;
-    return frame;
+    (void)time;
+    return {projection * view, eye};
 }
 
 bool ScreenToGround(
     const IWindow* window, const IMouseDevice* mouse,
-    const FrameParams& frame, float ground_y, Vec3* out_position) {
+    const Mat4& view_projection, float ground_y, Vec3* out_position) {
     const int width = window->GetContentWidth();
     const int height = window->GetContentHeight();
     if (width <= 0 || height <= 0) return false;
@@ -281,7 +286,7 @@ bool ScreenToGround(
     const float ndc_y =
         1.0f - (mouse_position.y / static_cast<float>(height)) * 2.0f;
 
-    const Mat4 inverse_view_proj = Inverse(frame.view_proj);
+    const Mat4 inverse_view_proj = Inverse(view_projection);
     Vec4 near_world = inverse_view_proj * Vec4(ndc_x, ndc_y, 0.0f, 1.0f);
     Vec4 far_world = inverse_view_proj * Vec4(ndc_x, ndc_y, 1.0f, 1.0f);
     near_world /= std::max(std::abs(near_world.w), 0.0001f);
@@ -316,25 +321,21 @@ int main(int argc, char* argv[]) {
     }
 
     auto* renderer = engine.GetRenderer();
+    auto* assets = engine.GetRenderAssets();
     auto* scene = engine.GetScene();
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
-    ResourceManager resources(engine.GetDevice());
 
-    const ShaderHandle vertex = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"), "main");
-    const ShaderHandle fragment = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"), "main");
-    const PipelineHandle pipeline =
-        renderer->CreateGraphicsPipeline(vertex, fragment);
-    if (pipeline == INVALID_PIPELINE) {
+    auto pipeline = assets->LoadMaterialPipeline(
+        leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
+        leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"));
+    if (!pipeline) {
         LOG_ERROR("Failed to create tower defense pipeline");
         return -1;
     }
 
     auto make_mesh = [&](std::string_view name) {
-        auto mesh = resources.CreateProceduralMesh(std::string(name));
-        return mesh ? renderer->CreateMesh(mesh->ToMeshData()) : INVALID_MESH;
+        return assets->CreateProceduralMesh(std::string(name));
     };
     MeshSet meshes;
     meshes.cube = make_mesh("cube");
@@ -617,7 +618,7 @@ int main(int argc, char* argv[]) {
     bool rotating_camera = false;
     Vec2 last_mouse_position(0.0f);
 
-    engine.SetRenderCallback([&](float delta_time) {
+    engine.SetUpdateCallback([&](float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
         if (keyboard->IsKeyDown(KeyCode::Escape)) {
@@ -680,14 +681,16 @@ int main(int argc, char* argv[]) {
             camera.target.z = Clamp(camera.target.z, -5.0f, 5.0f);
         }
 
-        const FrameParams frame =
-            MakeCameraFrame(camera, renderer, game_time);
+        const CameraView camera_view =
+            MakeCameraView(camera, renderer, game_time);
 
         const bool left_down = mouse->IsButtonDown(MouseButton::Left);
         if (left_down && !previous_left_down && !mouse_captured &&
             !defeat && !victory) {
             Vec3 hit;
-            if (ScreenToGround(window, mouse, frame, kGroundY, &hit)) {
+            if (ScreenToGround(
+                    window, mouse, camera_view.view_projection, kGroundY,
+                    &hit)) {
                 int closest_pad = -1;
                 float closest_distance = std::numeric_limits<float>::max();
                 for (int i = 0; i < static_cast<int>(pads.size()); ++i) {
@@ -877,8 +880,8 @@ int main(int argc, char* argv[]) {
             defeat = true;
         }
 
-        scene->SetFrameParams(frame);
-        scene->SetRenderView({frame});
+        scene->SetRenderView(
+            camera_view.view_projection, camera_view.position, game_time);
         scene->ClearDirectionalLights();
         scene->ClearLocalLights();
         DirectionalLight sun;

@@ -2,7 +2,7 @@
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
-#include <leisure/core/resource_manager.h>
+#include <leisure/core/render_asset_manager.h>
 
 #include <leisure/math/math.h>
 
@@ -24,21 +24,17 @@ int main(int argc, char* argv[]) {
     }
 
     auto* renderer = engine.GetRenderer();
+    auto* assets = engine.GetRenderAssets();
     auto* scene = engine.GetScene();
-    ResourceManager resource_manager(engine.GetDevice());
 
-    const ShaderHandle vertex_shader = renderer->LoadShader(
-        examples::ShaderPath(argv[0], "instanced_color.vert.slang"), "main");
-    const ShaderHandle fragment_shader = renderer->LoadShader(
-        examples::ShaderPath(argv[0], "instanced_color.frag.slang"), "main");
-    const PipelineHandle pipeline =
-        renderer->CreateGraphicsPipeline(vertex_shader, fragment_shader);
+    auto pipeline = assets->LoadMaterialPipeline(
+        examples::ShaderPath(argv[0], "instanced_color.vert.slang"),
+        examples::ShaderPath(argv[0], "instanced_color.frag.slang"));
 
-    auto cube = resource_manager.CreateProceduralMesh("cube");
-    if (!cube || pipeline == INVALID_PIPELINE) {
+    if (!pipeline) {
         return -1;
     }
-    const MeshHandle mesh = renderer->CreateMesh(cube->ToMeshData());
+    const MeshHandle mesh = assets->CreateProceduralMesh("cube");
     if (mesh == INVALID_MESH) {
         return -1;
     }
@@ -85,10 +81,10 @@ int main(int argc, char* argv[]) {
 
     auto node = scene->CreateNode("InstancedCubes");
     node->SetMesh(mesh);
-    node->SetPipeline(pipeline);
     node->SetInstanceBuffer(
         instance_buffers.front(), static_cast<uint32_t>(instances.size()));
-    MaterialParameters material;
+    Material material;
+    material.SetPipeline(pipeline);
     material.SetVector4("baseColor", Vec4(1.0f));
     node->SetMaterial(material);
 
@@ -100,7 +96,7 @@ int main(int argc, char* argv[]) {
     camera.LookAt(Vec3(0.0f));
 
     float elapsed_time = 0.0f;
-    engine.SetRenderCallback([&](float delta_time) {
+    engine.SetUpdateCallback([&](float delta_time) {
         elapsed_time += delta_time;
         update_instances(elapsed_time);
         const uint32_t frame_index = engine.GetCurrentFrameIndex();
@@ -116,7 +112,7 @@ int main(int argc, char* argv[]) {
             camera.SetAspectRatio(
                 static_cast<float>(width) / static_cast<float>(height));
         }
-        scene->SetRenderView(camera.CreateRenderView());
+        scene->SetRenderView(camera);
     });
 
     engine.Run();
@@ -125,9 +121,5 @@ int main(int argc, char* argv[]) {
     for (const InstanceBufferHandle buffer : instance_buffers) {
         renderer->DestroyInstanceBuffer(buffer);
     }
-    renderer->DestroyMesh(mesh);
-    renderer->DestroyPipeline(pipeline);
-    renderer->DestroyShader(fragment_shader);
-    renderer->DestroyShader(vertex_shader);
     return 0;
 }

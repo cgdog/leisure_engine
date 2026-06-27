@@ -1,7 +1,9 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 #include <leisure/math/math.h>
 
@@ -11,11 +13,49 @@
 namespace leisure {
 
 /**
+ * @brief Shader/pass pipeline resource referenced by materials.
+ *
+ * This is the material-facing pipeline concept. Renderer backends may still
+ * create concrete RHI pipeline variants for render-target formats and other
+ * fixed state behind this handle.
+ */
+class MaterialPipeline : public Resource {
+public:
+    MaterialPipeline() = default;
+    explicit MaterialPipeline(
+        PipelineHandle handle, std::string name = {})
+        : name_(std::move(name)), handle_(handle) {}
+
+    const std::string& GetName() const { return name_; }
+    PipelineHandle GetHandle() const { return handle_; }
+    bool IsValid() const { return handle_ != INVALID_PIPELINE; }
+
+private:
+    friend class RenderAssetManager;
+
+    void SetName(std::string name) { name_ = std::move(name); }
+    void SetHandle(PipelineHandle handle) { handle_ = handle; }
+
+    std::string name_;
+    PipelineHandle handle_ = INVALID_PIPELINE;
+};
+
+/**
  * @brief Generic material resource with shader-addressable parameters.
  */
 class Material : public Resource {
 public:
     const std::string& GetName() const { return name_; }
+    void SetName(const std::string& name) { name_ = name; }
+    void SetPipeline(std::shared_ptr<MaterialPipeline> pipeline) {
+        pipeline_ = std::move(pipeline);
+    }
+    std::shared_ptr<MaterialPipeline> GetPipeline() const {
+        return pipeline_;
+    }
+    PipelineHandle GetPipelineHandle() const {
+        return pipeline_ ? pipeline_->GetHandle() : INVALID_PIPELINE;
+    }
     const MaterialParameters& GetParameters() const { return parameters_; }
     MaterialParameters& GetParameters() { return parameters_; }
     const std::unordered_map<std::string, std::string>& GetTexturePaths() const { return texture_paths_; }
@@ -39,6 +79,7 @@ public:
 
 private:
     std::string name_;
+    std::shared_ptr<MaterialPipeline> pipeline_;
     MaterialParameters parameters_;
     std::unordered_map<std::string, std::string> texture_paths_;
 };

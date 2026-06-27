@@ -83,7 +83,28 @@ Vec2 MakeLayoutSize(
         Vec2(main_size, cross_size) : Vec2(cross_size, main_size);
 }
 
+const FrameParams& SelectOverlayFrame(
+    const RenderFrameData& frame_data, RenderViewport* viewport) {
+    if (!frame_data.views.empty()) {
+        if (viewport) {
+            *viewport = frame_data.views.front().viewport;
+        }
+        return frame_data.views.front().frame;
+    }
+    if (viewport) {
+        *viewport = {};
+    }
+    return frame_data.frame;
+}
+
 }  // namespace
+
+WorldToScreenResult OverlayUI::WorldToScreen(
+    const Vec3& world_position, const RenderFrameData& frame_data) const {
+    RenderViewport viewport;
+    const FrameParams& frame = SelectOverlayFrame(frame_data, &viewport);
+    return WorldToScreen(world_position, frame, viewport);
+}
 
 void OverlayUI::Polyline(
     std::span<const Vec2> points, const UIColor& color, float thickness) {
@@ -110,6 +131,15 @@ bool OverlayUI::WorldLine(
     return true;
 }
 
+bool OverlayUI::WorldLine(
+    const Vec3& start, const Vec3& end,
+    const RenderFrameData& frame_data,
+    const UIColor& color, float thickness) {
+    RenderViewport viewport;
+    const FrameParams& frame = SelectOverlayFrame(frame_data, &viewport);
+    return WorldLine(start, end, frame, color, thickness, viewport);
+}
+
 bool OverlayUI::WorldPolyline(
     std::span<const Vec3> points, const FrameParams& frame,
     const UIColor& color, float thickness, const RenderViewport& viewport) {
@@ -123,6 +153,14 @@ bool OverlayUI::WorldPolyline(
             points[i - 1], points[i], frame, color, thickness, viewport);
     }
     return drew_any;
+}
+
+bool OverlayUI::WorldPolyline(
+    std::span<const Vec3> points, const RenderFrameData& frame_data,
+    const UIColor& color, float thickness) {
+    RenderViewport viewport;
+    const FrameParams& frame = SelectOverlayFrame(frame_data, &viewport);
+    return WorldPolyline(points, frame, color, thickness, viewport);
 }
 
 void OverlayUI::Panel(
@@ -392,6 +430,16 @@ bool OverlayUI::WorldLabel(
     return true;
 }
 
+bool OverlayUI::WorldLabel(
+    const Vec3& world_position, const RenderFrameData& frame_data,
+    std::string_view text, const OverlayLabelStyle& style,
+    Vec2 screen_offset, UIAnchor anchor) {
+    RenderViewport viewport;
+    const FrameParams& frame = SelectOverlayFrame(frame_data, &viewport);
+    return WorldLabel(
+        world_position, frame, text, style, screen_offset, anchor, viewport);
+}
+
 bool OverlayUI::WorldProgressBar(
     const Vec3& world_position, const FrameParams& frame,
     Vec2 size, float value, const OverlayProgressBarStyle& style,
@@ -407,6 +455,17 @@ bool OverlayUI::WorldProgressBar(
         MakeAnchoredRect(screen.position + screen_offset, size, anchor);
     ProgressBar(rect, value, style);
     return true;
+}
+
+bool OverlayUI::WorldProgressBar(
+    const Vec3& world_position, const RenderFrameData& frame_data,
+    Vec2 size, float value, const OverlayProgressBarStyle& style,
+    Vec2 screen_offset, UIAnchor anchor) {
+    RenderViewport viewport;
+    const FrameParams& frame = SelectOverlayFrame(frame_data, &viewport);
+    return WorldProgressBar(
+        world_position, frame, size, value, style, screen_offset, anchor,
+        viewport);
 }
 
 }  // namespace leisure

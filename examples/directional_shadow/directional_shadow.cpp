@@ -1,7 +1,7 @@
 #include "../example_paths.h"
 
 #include <leisure/core/engine.h>
-#include <leisure/core/resource_manager.h>
+#include <leisure/core/render_asset_manager.h>
 #include <leisure/core/window.h>
 #include <leisure/input/input_system.h>
 #include <leisure/render/cascaded_shadow_map.h>
@@ -48,18 +48,15 @@ int main(int argc, char* argv[]) {
     if (!engine.Initialize(config)) return -1;
 
     IRenderer* renderer = engine.GetRenderer();
+    RenderAssetManager* assets = engine.GetRenderAssets();
     Scene* scene = engine.GetScene();
     IWindow* window = engine.GetWindow();
     InputSystem* input = engine.GetInputSystem();
-    ResourceManager resources(engine.GetDevice());
 
-    const ShaderHandle scene_vertex = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "csm_scene.vert.slang"), "main");
-    const ShaderHandle scene_fragment = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "csm_scene.frag.slang"), "main");
-    const PipelineHandle scene_pipeline =
-        renderer->CreateGraphicsPipeline(scene_vertex, scene_fragment);
-    if (scene_pipeline == INVALID_PIPELINE) return -1;
+    auto scene_pipeline = assets->LoadMaterialPipeline(
+        leisure::examples::ShaderPath(argv[0], "csm_scene.vert.slang"),
+        leisure::examples::ShaderPath(argv[0], "csm_scene.frag.slang"));
+    if (!scene_pipeline) return -1;
 
     CascadedShadowConfig shadow_config;
     CascadedShadowMap shadows;
@@ -70,10 +67,8 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    const ShaderHandle compute_shader = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "compute_scale.comp.slang"), "main");
-    const PipelineHandle compute_pipeline =
-        renderer->CreateComputePipeline(compute_shader);
+    const PipelineHandle compute_pipeline = assets->LoadComputePipeline(
+        leisure::examples::ShaderPath(argv[0], "compute_scale.comp.slang"));
     std::array<float, 64> compute_values{};
     compute_values.fill(1.0f);
     const BufferHandle compute_buffer = renderer->CreateBuffer(
@@ -84,17 +79,13 @@ int main(int argc, char* argv[]) {
     compute_parameters.SetInt(
         "valueCount", static_cast<int32_t>(compute_values.size()));
 
-    auto cube_mesh = resources.CreateProceduralMesh("cube");
-    auto sphere_mesh = resources.CreateProceduralMesh("sphere");
-    auto plane_mesh = resources.CreateProceduralMesh("quad");
-    if (!cube_mesh || !sphere_mesh || !plane_mesh) return -1;
-
-    const MeshHandle cube_handle =
-        renderer->CreateMesh(cube_mesh->ToMeshData());
-    const MeshHandle sphere_handle =
-        renderer->CreateMesh(sphere_mesh->ToMeshData());
-    const MeshHandle plane_handle =
-        renderer->CreateMesh(plane_mesh->ToMeshData());
+    const MeshHandle cube_handle = assets->CreateProceduralMesh("cube");
+    const MeshHandle sphere_handle = assets->CreateProceduralMesh("sphere");
+    const MeshHandle plane_handle = assets->CreateProceduralMesh("quad");
+    if (cube_handle == INVALID_MESH || sphere_handle == INVALID_MESH ||
+        plane_handle == INVALID_MESH) {
+        return -1;
+    }
 
     std::vector<std::shared_ptr<SceneNode>> render_nodes;
     auto create_object = [&](const std::string& name, MeshHandle mesh,
@@ -103,10 +94,10 @@ int main(int argc, char* argv[]) {
                              const Vec4& color) {
         auto node = scene->CreateNode(name);
         node->SetMesh(mesh);
-        node->SetPipeline(scene_pipeline);
         node->GetTransform().SetPosition(position);
         node->GetTransform().SetScale(scale);
-        MaterialParameters material;
+        Material material;
+        material.SetPipeline(scene_pipeline);
         material.SetVector4("baseColor", color);
         shadows.ApplyToMaterial(&material);
         node->SetMaterial(material);
@@ -184,7 +175,7 @@ int main(int argc, char* argv[]) {
     });
 
     ToolUI* tool_ui = engine.GetToolUI();
-    engine.SetRenderCallback([&](float delta_time) {
+    engine.SetUpdateCallback([&](float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         if (!tool_ui || !tool_ui->WantsKeyboardCapture()) {
             if (keyboard->IsKeyDown(KeyCode::Left)) {
@@ -215,11 +206,7 @@ int main(int argc, char* argv[]) {
         const Mat4 projection =
             PerspectiveRH_ZO(camera_fov, aspect, near_plane, far_plane);
 
-        FrameParams frame;
-        frame.view_proj = projection * current_view;
-        frame.camera_pos = camera_position;
-        scene->SetFrameParams(frame);
-        for (auto& node : render_nodes) node->SetFrameParams(frame);
+        scene->SetRenderView(projection * current_view, camera_position);
 
         current_light_direction =
             DirectionFromAngles(light_azimuth, light_elevation);
@@ -231,17 +218,18 @@ int main(int argc, char* argv[]) {
         scene->AddDirectionalLight(light);
 
         for (auto& node : render_nodes) {
-            MaterialParameters& material = node->GetMaterial();
-            material.SetVector3("lightDir", current_light_direction);
-            material.SetFloat("lightIntensity", light_intensity);
-            material.SetVector3("ambientColor", ambient.color);
+            if (Material* material = node->GetMaterial()) {
+                material->SetVector3("lightDir", current_light_direction);
+                material->SetFloat("lightIntensity", light_intensity);
+                material->SetVector3("ambientColor", ambient.color);
+            }
         }
 
         shadows.Update(
             current_view, camera_fov, aspect, near_plane, far_plane,
             current_light_direction, engine.GetCurrentFrameIndex());
         for (auto& node : render_nodes) {
-            shadows.ApplyToMaterial(&node->GetMaterial());
+            shadows.ApplyToMaterial(node->GetMaterial());
         }
     });
 
@@ -263,8 +251,6 @@ int main(int argc, char* argv[]) {
 
     engine.Run();
     renderer->DestroyBuffer(compute_buffer);
-    renderer->DestroyPipeline(compute_pipeline);
-    renderer->DestroyShader(compute_shader);
     shadows.Cleanup();
     return 0;
 }

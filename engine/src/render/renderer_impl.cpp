@@ -1918,6 +1918,7 @@ namespace leisure {
         const std::vector<TextureHandle>& color_targets,
         TextureHandle depth_target, LayerMask layer_mask,
         const FrameParams* frame_override,
+        const RenderView* render_view_override,
         const Vec4& clear_color, bool render_overlay,
         bool frustum_culling) {
         if (color_targets.empty()) {
@@ -2001,7 +2002,12 @@ namespace leisure {
             }
         };
 
-        if (frame_override) {
+        if (render_view_override) {
+            render_view(
+                render_view_override->viewport,
+                render_view_override->layer_mask,
+                &render_view_override->frame);
+        } else if (frame_override) {
             render_view(RenderViewport{}, layer_mask, frame_override);
         } else if (current_frame_data_.views.empty()) {
             render_view(RenderViewport{}, layer_mask, nullptr);
@@ -2028,6 +2034,7 @@ namespace leisure {
         return RenderScenePassInternal(
             command_buffer, image_index, {desc.color_target},
             desc.depth_target, desc.layer_mask, desc.frame_override,
+            desc.use_render_view_override ? &desc.render_view_override : nullptr,
             desc.clear_color, desc.render_overlay, desc.frustum_culling);
     }
 
@@ -2037,6 +2044,7 @@ namespace leisure {
         return RenderScenePassInternal(
             command_buffer, image_index, desc.color_targets,
             desc.depth_target, desc.layer_mask, desc.frame_override,
+            desc.use_render_view_override ? &desc.render_view_override : nullptr,
             desc.clear_color, false, desc.frustum_culling);
     }
 
@@ -2081,7 +2089,8 @@ namespace leisure {
         }
         command_buffer->Draw(3, 1, 0, 0);
         if (performance_stats_) {
-            performance_stats_->RecordDrawCall(1);
+            performance_stats_->RecordDrawCall(
+                1, PerformanceDrawCategory::Other);
         }
         if (desc.render_overlay && overlay_callback_) {
             overlay_callback_(command_buffer);
@@ -2166,7 +2175,8 @@ namespace leisure {
             command_buffer->DrawIndexed(
                 batch.index_count, 1, batch.first_index, 0, 0);
             if (performance_stats_) {
-                performance_stats_->RecordDrawCall(batch.index_count / 3);
+                performance_stats_->RecordDrawCall(
+                    batch.index_count / 3, PerformanceDrawCategory::UI);
             }
         }
 

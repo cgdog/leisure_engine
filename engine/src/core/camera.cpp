@@ -250,18 +250,12 @@ void Camera::SetPerspective(float fov, float aspect_ratio,
     UpdateProjectionMatrix();
 }
 
-FrameParams Camera::GetFrameParams() const {
-    FrameParams frame;
-    frame.view_proj = view_projection_matrix_;
-    frame.view = view_matrix_;
-    frame.projection = projection_matrix_;
-    frame.camera_pos = position_;
-    return frame;
-}
-
 RenderView Camera::CreateRenderView() const {
     RenderView view;
-    view.frame = GetFrameParams();
+    view.frame.view_proj = view_projection_matrix_;
+    view.frame.view = view_matrix_;
+    view.frame.projection = projection_matrix_;
+    view.frame.camera_pos = position_;
     view.viewport = config_.viewport;
     view.layer_mask = config_.layer_mask;
     return view;

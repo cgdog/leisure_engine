@@ -114,19 +114,65 @@ namespace leisure {
         TextureHandle color_target = BACKBUFFER_TEXTURE;
         TextureHandle depth_target = BACKBUFFER_TEXTURE;
         LayerMask layer_mask = kAllLayers;
+        // Advanced compatibility path. Prefer SetViewProjection or
+        // SetRenderView for application-defined scene passes.
         const FrameParams* frame_override = nullptr;
+        RenderView render_view_override;
+        bool use_render_view_override = false;
         Vec4 clear_color = Vec4(0.1f, 0.1f, 0.2f, 1.0f);
         bool render_overlay = false;
         bool frustum_culling = true;
+
+        void SetRenderView(const RenderView& view) {
+            render_view_override = view;
+            use_render_view_override = true;
+        }
+
+        void SetViewProjection(
+            const Mat4& view_projection,
+            const Vec3& camera_position = Vec3(0.0f),
+            float time = 0.0f,
+            const RenderViewport& viewport = {},
+            LayerMask view_layer_mask = kAllLayers) {
+            render_view_override.frame.view_proj = view_projection;
+            render_view_override.frame.camera_pos = camera_position;
+            render_view_override.frame.time = time;
+            render_view_override.viewport = viewport;
+            render_view_override.layer_mask = view_layer_mask;
+            use_render_view_override = true;
+        }
     };
 
     struct MRTSceneRenderPassDesc {
         std::vector<TextureHandle> color_targets;
         TextureHandle depth_target = INVALID_TEXTURE;
         LayerMask layer_mask = kAllLayers;
+        // Advanced compatibility path. Prefer SetViewProjection or
+        // SetRenderView for application-defined scene passes.
         const FrameParams* frame_override = nullptr;
+        RenderView render_view_override;
+        bool use_render_view_override = false;
         Vec4 clear_color = Vec4(0.0f);
         bool frustum_culling = true;
+
+        void SetRenderView(const RenderView& view) {
+            render_view_override = view;
+            use_render_view_override = true;
+        }
+
+        void SetViewProjection(
+            const Mat4& view_projection,
+            const Vec3& camera_position = Vec3(0.0f),
+            float time = 0.0f,
+            const RenderViewport& viewport = {},
+            LayerMask view_layer_mask = kAllLayers) {
+            render_view_override.frame.view_proj = view_projection;
+            render_view_override.frame.camera_pos = camera_position;
+            render_view_override.frame.time = time;
+            render_view_override.viewport = viewport;
+            render_view_override.layer_mask = view_layer_mask;
+            use_render_view_override = true;
+        }
     };
 
     struct FullscreenPassDesc {

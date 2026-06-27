@@ -12,6 +12,9 @@ public:
     void BeginFrame() override;
     void EndFrame() override;
     void Render(IRHICommandBuffer* command_buffer) override;
+    void SetPerformanceStats(PerformanceStats* stats) override {
+        performance_stats_ = stats;
+    }
     void OnSwapchainRecreated(IRHISwapchain* swapchain) override;
 
     void SetNextWindowSize(
@@ -47,6 +50,7 @@ public:
 
 private:
     bool initialized_ = false;
+    PerformanceStats* performance_stats_ = nullptr;
 };
 
 }  // namespace leisure

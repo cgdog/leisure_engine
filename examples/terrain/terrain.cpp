@@ -1,7 +1,7 @@
 #include "../example_paths.h"
 
 #include <leisure/core/engine.h>
-#include <leisure/core/resource_manager.h>
+#include <leisure/core/render_asset_manager.h>
 #include <leisure/input/input_system.h>
 #include <leisure/render/cascaded_shadow_map.h>
 #include <leisure/render/renderer.h>
@@ -22,8 +22,8 @@ using namespace leisure;
 
 namespace {
 
-MaterialParameters MakeTerrainMaterial() {
-    MaterialParameters material;
+Material MakeTerrainMaterial() {
+    Material material;
     material.SetVector4("baseColorFactor", Vec4(0.72f, 0.78f, 0.58f, 1.0f));
     material.SetFloat("metallicFactor", 0.0f);
     material.SetFloat("roughnessFactor", 0.82f);
@@ -32,8 +32,8 @@ MaterialParameters MakeTerrainMaterial() {
     return material;
 }
 
-MaterialParameters MakeObjectMaterial(const Vec4& color) {
-    MaterialParameters material;
+Material MakeObjectMaterial(const Vec4& color) {
+    Material material;
     material.SetVector4("baseColorFactor", color);
     material.SetFloat("metallicFactor", 0.0f);
     material.SetFloat("roughnessFactor", 0.55f);
@@ -58,38 +58,26 @@ int main(int argc, char* argv[]) {
     if (!engine.Initialize(config)) return -1;
 
     IRenderer* renderer = engine.GetRenderer();
+    RenderAssetManager* assets = engine.GetRenderAssets();
     Scene* scene = engine.GetScene();
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
-    ResourceManager resources(engine.GetDevice());
 
-    const ShaderHandle vertex = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"), "main");
-    const ShaderHandle fragment = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "physics_pbr.frag.slang"),
-        "main");
-    const PipelineHandle pipeline =
-        renderer->CreateGraphicsPipeline(vertex, fragment);
-    if (pipeline == INVALID_PIPELINE) return -1;
+    auto pipeline = assets->LoadMaterialPipeline(
+        leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
+        leisure::examples::ShaderPath(argv[0], "physics_pbr.frag.slang")
+    );
+    if (!pipeline) return -1;
 
-    auto environment_map = resources.LoadEnvironmentMap(
+    EnvironmentTextureHandles environment_handles = assets->LoadEnvironmentMap(
         leisure::examples::AssetPath(argv[0], "physics", "environment.hdr"),
         256);
-    if (environment_map && environment_map->IsLoaded()) {
-        const auto register_texture = [renderer](
-            const std::shared_ptr<Texture>& texture) {
-            return renderer->RegisterTexture(
-                texture->GetRHITexture(), texture->GetRHISampler());
-        };
+    if (environment_handles.IsValid()) {
         RenderEnvironment environment;
-        environment.skybox =
-            register_texture(environment_map->GetSkybox());
-        environment.irradiance =
-            register_texture(environment_map->GetIrradiance());
-        environment.prefiltered =
-            register_texture(environment_map->GetPrefiltered());
-        environment.brdf_lut =
-            register_texture(environment_map->GetBRDFLUT());
+        environment.skybox = environment_handles.skybox;
+        environment.irradiance = environment_handles.irradiance;
+        environment.prefiltered = environment_handles.prefiltered;
+        environment.brdf_lut = environment_handles.brdf_lut;
         environment.intensity = 0.65f;
         scene->SetEnvironment(environment);
     } else {
@@ -120,14 +108,13 @@ int main(int argc, char* argv[]) {
     if (!terrain_node) return -1;
     nodes.push_back(terrain_node);
 
-    auto sphere_mesh = resources.CreateProceduralMesh("sphere");
-    auto cube_mesh = resources.CreateProceduralMesh("cube");
-    auto capsule_mesh = resources.CreateProceduralMesh("capsule");
-    if (!sphere_mesh || !cube_mesh || !capsule_mesh) return -1;
-    const MeshHandle sphere = renderer->CreateMesh(sphere_mesh->ToMeshData());
-    const MeshHandle cube = renderer->CreateMesh(cube_mesh->ToMeshData());
-    const MeshHandle capsule =
-        renderer->CreateMesh(capsule_mesh->ToMeshData());
+    const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
+    const MeshHandle cube = assets->CreateProceduralMesh("cube");
+    const MeshHandle capsule = assets->CreateProceduralMesh("capsule");
+    if (sphere == INVALID_MESH || cube == INVALID_MESH ||
+        capsule == INVALID_MESH) {
+        return -1;
+    }
 
     auto add_marker = [&](const std::string& name, MeshHandle mesh,
                           const Vec3& position,
@@ -135,10 +122,11 @@ int main(int argc, char* argv[]) {
                           const Vec4& color) {
         auto node = scene->CreateNode(name);
         node->SetMesh(mesh);
-        node->SetPipeline(pipeline);
         node->GetTransform().SetPosition(position);
         node->GetTransform().SetScale(scale);
-        node->SetMaterial(MakeObjectMaterial(color));
+        Material material = MakeObjectMaterial(color);
+        material.SetPipeline(pipeline);
+        node->SetMaterial(material);
         nodes.push_back(node);
         return node;
     };
@@ -224,7 +212,7 @@ int main(int argc, char* argv[]) {
     float camera_pitch = Radians(28.0f);
     bool rotating_camera = false;
     Vec2 last_mouse_position(0.0f);
-    engine.SetRenderCallback([&](float delta_time) {
+    engine.SetUpdateCallback([&](float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
         time += delta_time;
@@ -341,14 +329,7 @@ int main(int argc, char* argv[]) {
         const Mat4 projection = PerspectiveRH_ZO(
             Radians(58.0f), aspect, 0.1f, 180.0f);
 
-        FrameParams frame;
-        frame.view = view;
-        frame.projection = projection;
-        frame.view_proj = projection * view;
-        frame.camera_pos = camera_position;
-        frame.time = time;
-        scene->SetFrameParams(frame);
-        for (auto& node : nodes) node->SetFrameParams(frame);
+        scene->SetRenderView(projection * view, camera_position, time);
 
         scene->ClearDirectionalLights();
         scene->ClearLocalLights();
@@ -363,7 +344,7 @@ int main(int argc, char* argv[]) {
             view, Radians(58.0f), aspect, 0.1f, 180.0f,
             light_direction, engine.GetCurrentFrameIndex());
         for (auto& node : nodes) {
-            shadows.ApplyToMaterial(&node->GetMaterial());
+            shadows.ApplyToMaterial(node->GetMaterial());
         }
     });
 

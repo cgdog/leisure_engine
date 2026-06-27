@@ -4,7 +4,7 @@
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
-#include <leisure/core/resource_manager.h>
+#include <leisure/core/render_asset_manager.h>
 #include <leisure/physics/physics_world.h>
 #include <leisure/render/cascaded_shadow_map.h>
 #include <leisure/render/renderer.h>
@@ -20,10 +20,8 @@ constexpr float kDynamicVisualInset = 0.01f;
 
 struct RenderResources {
     IRenderer* renderer = nullptr;
-    ShaderHandle vertex_shader = INVALID_SHADER;
-    ShaderHandle fragment_shader = INVALID_SHADER;
-    PipelineHandle pipeline = INVALID_PIPELINE;
-    std::shared_ptr<EnvironmentMap> environment_map;
+    RenderAssetManager* assets = nullptr;
+    std::shared_ptr<MaterialPipeline> pipeline;
     CascadedShadowMap shadows;
     std::vector<std::shared_ptr<SceneNode>> nodes;
     Vec3 light_direction =
@@ -36,18 +34,8 @@ struct RenderResources {
         if (!renderer) {
             return;
         }
-        if (pipeline != INVALID_PIPELINE) {
-            renderer->DestroyPipeline(pipeline);
-        }
-        if (fragment_shader != INVALID_SHADER) {
-            renderer->DestroyShader(fragment_shader);
-        }
-        if (vertex_shader != INVALID_SHADER) {
-            renderer->DestroyShader(vertex_shader);
-        }
-        pipeline = INVALID_PIPELINE;
-        fragment_shader = INVALID_SHADER;
-        vertex_shader = INVALID_SHADER;
+        pipeline.reset();
+        assets = nullptr;
         renderer = nullptr;
     }
 };
@@ -60,42 +48,28 @@ inline bool CreateRenderResources(
     }
 
     IRenderer* renderer = engine->GetRenderer();
+    RenderAssetManager* assets = engine->GetRenderAssets();
     resources->renderer = renderer;
-    resources->vertex_shader = renderer->LoadShader(
-        ShaderPath(argv0, "pbr.vert.slang"), "main");
-    resources->fragment_shader = renderer->LoadShader(
-        ShaderPath(argv0, "physics_pbr.frag.slang"), "main");
-    if (resources->vertex_shader == INVALID_SHADER ||
-        resources->fragment_shader == INVALID_SHADER) {
-        return false;
-    }
-    resources->pipeline = renderer->CreateGraphicsPipeline(
-        resources->vertex_shader, resources->fragment_shader);
-    if (resources->pipeline == INVALID_PIPELINE) {
+    resources->assets = assets;
+    resources->pipeline = assets->LoadMaterialPipeline(
+        ShaderPath(argv0, "pbr.vert.slang"),
+        ShaderPath(argv0, "physics_pbr.frag.slang"));
+    if (!resources->pipeline) {
         return false;
     }
 
-    resources->environment_map = resource_manager->LoadEnvironmentMap(
-        AssetPath(argv0, "physics", "environment.hdr"), 256);
-    if (!resources->environment_map ||
-        !resources->environment_map->IsLoaded()) {
+    EnvironmentTextureHandles environment_handles =
+        assets->LoadEnvironmentMap(
+            AssetPath(argv0, "physics", "environment.hdr"), 256);
+    if (!environment_handles.IsValid()) {
         return false;
     }
 
-    const auto register_texture = [renderer](
-        const std::shared_ptr<Texture>& texture) {
-        return renderer->RegisterTexture(
-            texture->GetRHITexture(), texture->GetRHISampler());
-    };
     RenderEnvironment environment;
-    environment.skybox =
-        register_texture(resources->environment_map->GetSkybox());
-    environment.irradiance =
-        register_texture(resources->environment_map->GetIrradiance());
-    environment.prefiltered =
-        register_texture(resources->environment_map->GetPrefiltered());
-    environment.brdf_lut =
-        register_texture(resources->environment_map->GetBRDFLUT());
+    environment.skybox = environment_handles.skybox;
+    environment.irradiance = environment_handles.irradiance;
+    environment.prefiltered = environment_handles.prefiltered;
+    environment.brdf_lut = environment_handles.brdf_lut;
     environment.intensity = 1.0f;
     scene->SetEnvironment(environment);
 
@@ -130,9 +104,9 @@ inline void UpdateRenderResources(
         camera_config.aspect_ratio, camera_config.near_plane,
         camera_config.far_plane, resources->light_direction, frame_index);
     for (const auto& node : resources->nodes) {
-        resources->shadows.ApplyToMaterial(&node->GetMaterial());
+        resources->shadows.ApplyToMaterial(node->GetMaterial());
     }
-    scene->SetRenderView(camera.CreateRenderView());
+    scene->SetRenderView(camera);
 }
 
 inline std::shared_ptr<SceneNode> CreateVisualNode(
@@ -141,22 +115,24 @@ inline std::shared_ptr<SceneNode> CreateVisualNode(
     const Vec3& position, const Vec3& scale,
     const Vec4& color,
     const Quat& rotation = Quat(1.0f, 0.0f, 0.0f, 0.0f)) {
-    auto mesh = resource_manager->CreateProceduralMesh(mesh_name);
-    if (!mesh) {
+    (void)renderer;
+    (void)resource_manager;
+    if (!resources || !resources->assets) {
         return nullptr;
     }
-    const MeshHandle mesh_handle = renderer->CreateMesh(mesh->ToMeshData());
+    const MeshHandle mesh_handle =
+        resources->assets->CreateProceduralMesh(mesh_name);
     if (mesh_handle == INVALID_MESH) {
         return nullptr;
     }
 
     auto node = scene->CreateNode(name);
     node->SetMesh(mesh_handle);
-    node->SetPipeline(resources->pipeline);
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetRotation(rotation);
     node->GetTransform().SetScale(scale);
-    MaterialParameters material;
+    Material material;
+    material.SetPipeline(resources->pipeline);
     material.SetVector4("baseColorFactor", color);
     material.SetFloat("metallicFactor", 0.05f);
     material.SetFloat("roughnessFactor", 0.58f);

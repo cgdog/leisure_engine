@@ -2,11 +2,10 @@
 
 #include <leisure/core/engine.h>
 #include <leisure/core/window.h>
-#include <leisure/core/resource_manager.h>
+#include <leisure/core/render_asset_manager.h>
 #include <leisure/input/input_system.h>
 #include <leisure/scene/scene.h>
 #include <leisure/scene/node.h>
-#include <leisure/render/renderer.h>
 #include <leisure/core/logger.h>
 #include <algorithm>
 #include <cmath>
@@ -107,16 +106,14 @@ int main(int argc, char* argv[]) {
     }
 
     auto* scene = engine.GetScene();
-    auto* renderer = engine.GetRenderer();
-    auto* device = engine.GetDevice();
+    auto* resources = engine.GetResourceManager();
+    auto* assets = engine.GetRenderAssets();
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
     // ========== Load glTF model ==========
-    ResourceManager resource_mgr(device);
-
     LOG_INFO("Loading glTF model: {}", model_path);
-    auto gltf_model = resource_mgr.LoadGLTF(model_path);
+    auto gltf_model = resources->LoadGLTF(model_path);
     if (!gltf_model || !gltf_model->IsLoaded()) {
         LOG_ERROR("Failed to load glTF model: {}", model_path);
         return -1;
@@ -128,31 +125,21 @@ int main(int argc, char* argv[]) {
                gltf_model->GetMaterials().size(),
                gltf_model->GetTextures().size());
 
-    // ========== Register textures with renderer ==========
+    // ========== Register textures with render assets ==========
     std::unordered_map<std::string, TextureHandle> texture_handles;
     for (const auto& tex : gltf_model->GetTextures()) {
-        TextureHandle handle = renderer->RegisterTexture(
-            tex->GetRHITexture(), tex->GetRHISampler());
+        TextureHandle handle = assets->RegisterTexture(tex, tex->GetPath());
         if (handle != INVALID_TEXTURE) {
             texture_handles[tex->GetPath()] = handle;
             LOG_DEBUG("Registered texture: {} -> handle={}", tex->GetPath(), handle);
         }
     }
 
-    // ========== Load PBR shaders ==========
-    ShaderHandle pbr_vert = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"), "main");
-    ShaderHandle pbr_frag = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"), "main");
-
-    if (pbr_vert == INVALID_SHADER || pbr_frag == INVALID_SHADER) {
-        LOG_ERROR("Failed to load PBR shaders");
-        return -1;
-    }
-
     // ========== Create PBR pipeline ==========
-    PipelineHandle pbr_pipeline = renderer->CreateGraphicsPipeline(pbr_vert, pbr_frag);
-    if (pbr_pipeline == INVALID_PIPELINE) {
+    auto pbr_pipeline = assets->LoadMaterialPipeline(
+        leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
+        leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"));
+    if (!pbr_pipeline) {
         LOG_ERROR("Failed to create PBR pipeline");
         return -1;
     }
@@ -163,21 +150,13 @@ int main(int argc, char* argv[]) {
     TextureHandle ibl_prefiltered_handle = INVALID_TEXTURE;
     TextureHandle ibl_brdf_lut_handle = INVALID_TEXTURE;
 
-    auto environment_map = resource_mgr.LoadEnvironmentMap(env_path, 512);
-    if (environment_map && environment_map->IsLoaded()) {
-        auto skybox = environment_map->GetSkybox();
-        auto ibl_irradiance = environment_map->GetIrradiance();
-        auto ibl_prefiltered = environment_map->GetPrefiltered();
-        auto ibl_brdf_lut = environment_map->GetBRDFLUT();
-
-        skybox_handle = renderer->RegisterTexture(
-            skybox->GetRHITexture(), skybox->GetRHISampler());
-        ibl_irradiance_handle = renderer->RegisterTexture(
-            ibl_irradiance->GetRHITexture(), ibl_irradiance->GetRHISampler());
-        ibl_prefiltered_handle = renderer->RegisterTexture(
-            ibl_prefiltered->GetRHITexture(), ibl_prefiltered->GetRHISampler());
-        ibl_brdf_lut_handle = renderer->RegisterTexture(
-            ibl_brdf_lut->GetRHITexture(), ibl_brdf_lut->GetRHISampler());
+    EnvironmentTextureHandles environment_handles =
+        assets->LoadEnvironmentMap(env_path, 512);
+    if (environment_handles.IsValid()) {
+        skybox_handle = environment_handles.skybox;
+        ibl_irradiance_handle = environment_handles.irradiance;
+        ibl_prefiltered_handle = environment_handles.prefiltered;
+        ibl_brdf_lut_handle = environment_handles.brdf_lut;
 
         LOG_INFO("Environment textures registered: skybox={}, irradiance={}, prefiltered={}, brdfLUT={}",
                    skybox_handle, ibl_irradiance_handle, ibl_prefiltered_handle, ibl_brdf_lut_handle);
@@ -207,26 +186,18 @@ int main(int argc, char* argv[]) {
 
     std::shared_ptr<SceneNode> skybox_node;
     if (render_skybox && skybox_handle != INVALID_TEXTURE) {
-        ShaderHandle skybox_vert = renderer->LoadShader(
-            leisure::examples::ShaderPath(argv[0], "skybox.vert.slang"), "main");
-        ShaderHandle skybox_frag = renderer->LoadShader(
-            leisure::examples::ShaderPath(argv[0], "skybox.frag.slang"), "main");
+        MaterialPipelineDesc skybox_desc;
+        skybox_desc.vertex_shader =
+            leisure::examples::ShaderPath(argv[0], "skybox.vert.slang");
+        skybox_desc.fragment_shader =
+            leisure::examples::ShaderPath(argv[0], "skybox.frag.slang");
+        skybox_desc.pipeline_state.cull_mode = CullMode::None;
+        skybox_desc.pipeline_state.depth_test_enable = false;
+        skybox_desc.pipeline_state.depth_write_enable = false;
+        skybox_desc.pipeline_state.depth_compare_op = DepthCompareOp::Always;
 
-        if (skybox_vert == INVALID_SHADER || skybox_frag == INVALID_SHADER) {
-            LOG_ERROR("Failed to load skybox shaders");
-            return -1;
-        }
-
-        GraphicsPipelineDesc skybox_desc;
-        skybox_desc.vertex_shader = skybox_vert;
-        skybox_desc.fragment_shader = skybox_frag;
-        skybox_desc.cull_mode = CullMode::None;
-        skybox_desc.depth_test_enable = false;
-        skybox_desc.depth_write_enable = false;
-        skybox_desc.depth_compare_op = DepthCompareOp::Always;
-
-        PipelineHandle skybox_pipeline = renderer->CreateGraphicsPipeline(skybox_desc);
-        if (skybox_pipeline == INVALID_PIPELINE) {
+        auto skybox_pipeline = assets->LoadMaterialPipeline(skybox_desc);
+        if (!skybox_pipeline) {
             LOG_ERROR("Failed to create skybox pipeline");
             return -1;
         }
@@ -236,17 +207,18 @@ int main(int argc, char* argv[]) {
         skybox_mesh.vertices[0].position = Vec3(-1.0f, -1.0f, 0.0f);
         skybox_mesh.vertices[1].position = Vec3( 3.0f, -1.0f, 0.0f);
         skybox_mesh.vertices[2].position = Vec3(-1.0f,  3.0f, 0.0f);
-        MeshHandle skybox_mesh_handle = renderer->CreateMesh(skybox_mesh);
+        MeshHandle skybox_mesh_handle = assets->UploadMeshData(
+            skybox_mesh, "gltf_demo:skybox_triangle");
         if (skybox_mesh_handle == INVALID_MESH) {
-            LOG_ERROR("Failed to create skybox renderer mesh");
+            LOG_ERROR("Failed to upload skybox mesh");
             return -1;
         }
 
         skybox_node = scene->CreateNode("skybox");
         skybox_node->SetMesh(skybox_mesh_handle);
-        skybox_node->SetPipeline(skybox_pipeline);
 
-        MaterialParameters skybox_material;
+        Material skybox_material;
+        skybox_material.SetPipeline(skybox_pipeline);
         skybox_material.SetTexture("gSkyboxMap", skybox_handle);
         skybox_material.SetFloat("skyboxIntensity", environment.intensity);
         skybox_node->SetMaterial(skybox_material);
@@ -273,8 +245,11 @@ int main(int argc, char* argv[]) {
         for (uint32_t si = 0; si < mesh->GetSubMeshCount(); ++si) {
             const auto& submesh = mesh->GetSubMeshes()[si];
 
-            MeshData mesh_data = mesh->ToMeshData(si);
-            MeshHandle mesh_handle = renderer->CreateMesh(mesh_data);
+            MeshHandle mesh_handle = assets->UploadMesh(
+                mesh, si,
+                "gltf:" + model_path + ":" +
+                    std::to_string(instance.mesh_index) + ":" +
+                    std::to_string(si));
             if (mesh_handle == INVALID_MESH) {
                 LOG_ERROR("Failed to create mesh for sub-mesh {}", si);
                 continue;
@@ -286,10 +261,10 @@ int main(int argc, char* argv[]) {
             auto node = scene->CreateNode(node_name);
 
             node->SetMesh(mesh_handle);
-            node->SetPipeline(pbr_pipeline);
             node->SetSubmeshIndex(si);
 
-            MaterialParameters material;
+            Material material;
+            material.SetPipeline(pbr_pipeline);
             material.SetInt("useIBL", (ibl_irradiance_handle != INVALID_TEXTURE &&
                                        ibl_prefiltered_handle != INVALID_TEXTURE &&
                                        ibl_brdf_lut_handle != INVALID_TEXTURE) ? 1 : 0);
@@ -297,7 +272,8 @@ int main(int argc, char* argv[]) {
             if (submesh.material_index >= 0 &&
                 submesh.material_index < static_cast<int>(gltf_model->GetMaterials().size())) {
                 const auto& mat = gltf_model->GetMaterials()[submesh.material_index];
-                material = mat->GetParameters();
+                material = *mat;
+                material.SetPipeline(pbr_pipeline);
 
                 struct TextureUseFlag {
                     const char* texture_name;
@@ -375,7 +351,7 @@ int main(int argc, char* argv[]) {
     bool mouse_down = false;
     Vec2 last_mouse_position(0.0f);
 
-    engine.SetRenderCallback([&](float delta_time) {
+    engine.SetUpdateCallback([&](float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
         // Handle spacebar toggle
@@ -442,26 +418,20 @@ int main(int argc, char* argv[]) {
         Mat4 view = orbit_camera.GetViewMatrix();
         Mat4 proj = orbit_camera.GetProjectionMatrix(aspect);
 
-        FrameParams frame;
-        frame.view_proj = proj * view;
-        frame.camera_pos = orbit_camera.GetPosition();
-
         Vec3 cam_pos = orbit_camera.GetPosition();
-        scene->SetFrameParams(frame);
+        scene->SetRenderView(proj * view, cam_pos);
 
         if (skybox_node) {
-            FrameParams skybox_frame = frame;
-            skybox_frame.view_proj = proj * Mat4(Mat3(view));
-            skybox_node->SetFrameParams(skybox_frame);
+            skybox_node->SetViewProjection(proj * Mat4(Mat3(view)), cam_pos);
         }
 
         for (auto& model_node : model_nodes) {
-            auto material = model_node.node->GetMaterial();
-            material.SetMatrix4(
-                "modelMatrix", animation_transform * model_node.instance_transform);
-            material.SetVector3("cameraPos", cam_pos);
-            model_node.node->SetMaterial(material);
-            model_node.node->SetFrameParams(frame);
+            if (Material* material = model_node.node->GetMaterial()) {
+                material->SetMatrix4(
+                    "modelMatrix",
+                    animation_transform * model_node.instance_transform);
+                material->SetVector3("cameraPos", cam_pos);
+            }
         }
     });
 

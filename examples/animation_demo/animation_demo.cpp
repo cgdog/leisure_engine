@@ -13,7 +13,7 @@
 #include <leisure/math/math.h>
 #include <leisure/animation/animation.h>
 #include <leisure/core/engine.h>
-#include <leisure/core/resource_manager.h>
+#include <leisure/core/render_asset_manager.h>
 #include <leisure/core/window.h>
 #include <leisure/input/input_system.h>
 #include <leisure/render/renderer.h>
@@ -26,12 +26,12 @@ using namespace leisure;
 
 namespace {
 
-MaterialParameters BuildPBRMaterial(
+Material BuildPBRMaterial(
     const std::shared_ptr<Material>& source,
     const std::unordered_map<std::string, TextureHandle>& textures) {
-    MaterialParameters material;
+    Material material;
     if (source) {
-        material = source->GetParameters();
+        material = *source;
     } else {
         material.SetVector4("baseColorFactor",
                             Vec4(0.8f, 0.5f, 0.2f, 1.0f));
@@ -69,8 +69,8 @@ MaterialParameters BuildPBRMaterial(
     return material;
 }
 
-MaterialParameters BuildBlinnPhongMaterial(TextureHandle albedo) {
-    MaterialParameters material;
+Material BuildBlinnPhongMaterial(TextureHandle albedo) {
+    Material material;
     if (albedo != INVALID_TEXTURE) {
         material.SetTexture("gTexture", albedo);
         material.SetInt("useTexture", 1);
@@ -98,8 +98,8 @@ TextureHandle FindAlbedoTexture(
 
 struct AnimatedSubmesh {
     std::shared_ptr<SceneNode> node;
-    MaterialParameters pbr_material;
-    MaterialParameters blinn_phong_material;
+    Material pbr_material;
+    Material blinn_phong_material;
 };
 
 struct SkinnedInstance {
@@ -137,65 +137,48 @@ int main(int argc, char* argv[]) {
     }
 
     auto* renderer = engine.GetRenderer();
+    auto* resources = engine.GetResourceManager();
+    auto* assets = engine.GetRenderAssets();
     auto* scene = engine.GetScene();
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
-    ResourceManager resource_manager(engine.GetDevice());
 
     const std::string fox_path =
         leisure::examples::AssetPath(argv[0], "animation_demo", "Fox.glb");
-    auto fox = resource_manager.LoadGLTF(fox_path);
+    auto fox = resources->LoadGLTF(fox_path);
     if (!fox || !fox->IsLoaded() || fox->GetSkins().empty() ||
         fox->GetAnimations().empty()) {
         LOG_ERROR("Failed to load animated Fox glTF: {}", fox_path);
         return -1;
     }
 
-    std::vector<TextureHandle> texture_handles_to_destroy;
     std::unordered_map<std::string, TextureHandle> texture_handles;
     for (const auto& texture : fox->GetTextures()) {
-        const TextureHandle handle = renderer->RegisterTexture(
-            texture->GetRHITexture(), texture->GetRHISampler());
+        const TextureHandle handle =
+            assets->RegisterTexture(texture, texture->GetPath());
         if (handle != INVALID_TEXTURE) {
             texture_handles[texture->GetPath()] = handle;
-            texture_handles_to_destroy.push_back(handle);
         }
     }
 
     const std::string checkerboard_path = leisure::examples::AssetPath(
         argv[0], "primitives", "checkerboard.png");
-    auto checkerboard = resource_manager.LoadTexture(checkerboard_path);
-    if (!checkerboard || !checkerboard->IsLoaded()) {
+    const TextureHandle checkerboard_handle =
+        assets->LoadTexture(checkerboard_path);
+    if (checkerboard_handle == INVALID_TEXTURE) {
         LOG_ERROR("Failed to load checkerboard texture");
         return -1;
     }
-    const TextureHandle checkerboard_handle = renderer->RegisterTexture(
-        checkerboard->GetRHITexture(), checkerboard->GetRHISampler());
-    texture_handles_to_destroy.push_back(checkerboard_handle);
 
-    const ShaderHandle pbr_vertex = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"), "main");
-    const ShaderHandle pbr_fragment = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"), "main");
-    const ShaderHandle blinn_vertex = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "blinn_phong.vert.slang"),
-        "main");
-    const ShaderHandle blinn_fragment = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "blinn_phong.frag.slang"),
-        "main");
-    if (pbr_vertex == INVALID_SHADER || pbr_fragment == INVALID_SHADER ||
-        blinn_vertex == INVALID_SHADER ||
-        blinn_fragment == INVALID_SHADER) {
-        LOG_ERROR("Failed to load animation demo shaders");
-        return -1;
-    }
-
-    const PipelineHandle pbr_pipeline =
-        renderer->CreateGraphicsPipeline(pbr_vertex, pbr_fragment);
-    const PipelineHandle blinn_pipeline =
-        renderer->CreateGraphicsPipeline(blinn_vertex, blinn_fragment);
-    if (pbr_pipeline == INVALID_PIPELINE ||
-        blinn_pipeline == INVALID_PIPELINE) {
+    auto pbr_pipeline =
+        assets->LoadMaterialPipeline(
+            leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
+            leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"));
+    auto blinn_pipeline =
+        assets->LoadMaterialPipeline(
+            leisure::examples::ShaderPath(argv[0], "blinn_phong.vert.slang"),
+            leisure::examples::ShaderPath(argv[0], "blinn_phong.frag.slang"));
+    if (!pbr_pipeline || !blinn_pipeline) {
         LOG_ERROR("Failed to create animation demo pipelines");
         return -1;
     }
@@ -209,19 +192,19 @@ int main(int argc, char* argv[]) {
     light.intensity = 2.5f;
     scene->AddDirectionalLight(light);
 
-    std::vector<MeshHandle> mesh_handles;
-
     // CPU property animation: a procedural cube animates position, scale, and
     // a material property through callback-backed keyframe tracks.
-    auto cube_mesh = resource_manager.CreateProceduralMesh("cube");
     const MeshHandle cube_mesh_handle =
-        renderer->CreateMesh(cube_mesh->ToMeshData());
-    mesh_handles.push_back(cube_mesh_handle);
+        assets->CreateProceduralMesh("cube");
+    if (cube_mesh_handle == INVALID_MESH) {
+        LOG_ERROR("Failed to create animation demo cube mesh");
+        return -1;
+    }
     auto property_node = scene->CreateNode("CPU property animation");
     property_node->SetMesh(cube_mesh_handle);
-    property_node->SetPipeline(blinn_pipeline);
-    property_node->SetMaterial(
-        BuildBlinnPhongMaterial(checkerboard_handle));
+    Material property_material = BuildBlinnPhongMaterial(checkerboard_handle);
+    property_material.SetPipeline(blinn_pipeline);
+    property_node->SetMaterial(property_material);
 
     PropertyAnimator property_animator;
     property_animator.AddTrack<Vec3>(
@@ -241,7 +224,9 @@ int main(int argc, char* argv[]) {
     property_animator.AddTrack<float>(
         {{0.0f, 12.0f}, {1.0f, 96.0f}, {2.0f, 12.0f}},
         [property_node](const float& shininess) {
-            property_node->GetMaterial().SetFloat("shininess", shininess);
+            if (Material* material = property_node->GetMaterial()) {
+                material->SetFloat("shininess", shininess);
+            }
         });
     property_animator.Play();
 
@@ -274,13 +259,15 @@ int main(int argc, char* argv[]) {
              submesh_index < mesh->GetSubMeshCount(); ++submesh_index) {
             const auto& submesh = mesh->GetSubMeshes()[submesh_index];
             const MeshHandle mesh_handle =
-                renderer->CreateMesh(mesh->ToMeshData(submesh_index));
-            mesh_handles.push_back(mesh_handle);
+                assets->UploadMesh(
+                    mesh, submesh_index,
+                    "animation:" + fox_path + ":" +
+                        std::to_string(instance.mesh_index) + ":" +
+                        std::to_string(submesh_index));
 
             auto node = scene->CreateNode(
                 instance.name + "/" + submesh.name);
             node->SetMesh(mesh_handle);
-            node->SetPipeline(pbr_pipeline);
 
             std::shared_ptr<Material> source_material;
             if (submesh.material_index >= 0 &&
@@ -293,9 +280,11 @@ int main(int argc, char* argv[]) {
             animated_submesh.node = std::move(node);
             animated_submesh.pbr_material =
                 BuildPBRMaterial(source_material, texture_handles);
+            animated_submesh.pbr_material.SetPipeline(pbr_pipeline);
             animated_submesh.blinn_phong_material =
                 BuildBlinnPhongMaterial(
                     FindAlbedoTexture(source_material, texture_handles));
+            animated_submesh.blinn_phong_material.SetPipeline(blinn_pipeline);
             skinned_instance.submeshes.push_back(
                 std::move(animated_submesh));
         }
@@ -369,7 +358,7 @@ int main(int argc, char* argv[]) {
         ui.EndWindow();
     });
 
-    engine.SetRenderCallback([&](float delta_time) {
+    engine.SetUpdateCallback([&](float delta_time) {
         if (input->GetKeyboard()->IsKeyDown(KeyCode::Escape)) {
             window->RequestClose();
             return;
@@ -395,13 +384,11 @@ int main(int argc, char* argv[]) {
             camera_position, target, Vec3(0.0f, 1.0f, 0.0f));
         const Mat4 projection = Perspective(
             Radians(55.0f), aspect, 0.05f, 100.0f);
-        FrameParams frame;
-        frame.view_proj = projection * view;
-        frame.camera_pos = camera_position;
-        scene->SetFrameParams(frame);
-        property_node->SetFrameParams(frame);
-        property_node->GetMaterial().SetVector3("cameraPos",
-                                                 camera_position);
+        scene->SetRenderView(
+            projection * view, camera_position, skeletal_animator.GetTime());
+        if (Material* material = property_node->GetMaterial()) {
+            material->SetVector3("cameraPos", camera_position);
+        }
 
         const uint32_t frame_index = engine.GetCurrentFrameIndex();
         const Mat4 fox_presentation =
@@ -419,16 +406,13 @@ int main(int argc, char* argv[]) {
                 skeletal_animator.GetNodeWorldTransform(
                     instance.node_index);
             for (auto& submesh : instance.submeshes) {
-                MaterialParameters material =
+                Material material =
                     material_mode == 0 ? submesh.pbr_material
                                        : submesh.blinn_phong_material;
-                instance.palette->Bind(&material, frame_index);
+                instance.palette->Bind(&material.GetParameters(), frame_index);
                 material.SetMatrix4("modelMatrix", model_matrix);
                 material.SetVector3("cameraPos", camera_position);
-                submesh.node->SetPipeline(
-                    material_mode == 0 ? pbr_pipeline : blinn_pipeline);
                 submesh.node->SetMaterial(material);
-                submesh.node->SetFrameParams(frame);
             }
         }
     });
@@ -440,20 +424,6 @@ int main(int argc, char* argv[]) {
         instance.palette->Cleanup();
     }
     scene->Clear();
-    for (MeshHandle mesh : mesh_handles) {
-        renderer->DestroyMesh(mesh);
-    }
-    renderer->DestroyPipeline(pbr_pipeline);
-    renderer->DestroyPipeline(blinn_pipeline);
-    renderer->DestroyShader(pbr_vertex);
-    renderer->DestroyShader(pbr_fragment);
-    renderer->DestroyShader(blinn_vertex);
-    renderer->DestroyShader(blinn_fragment);
-    for (TextureHandle texture : texture_handles_to_destroy) {
-        if (texture != INVALID_TEXTURE) {
-            renderer->DestroyTexture(texture);
-        }
-    }
 
     return 0;
 }

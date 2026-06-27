@@ -103,6 +103,90 @@ namespace leisure {
         }
     }
 
+    void Scene::SetViewProjection(const Mat4& view_projection,
+                                  const Vec3& camera_position,
+                                  float time) {
+        frame_.view_proj = view_projection;
+        frame_.camera_pos = camera_position;
+        frame_.time = time;
+    }
+
+    void Scene::SetActiveCamera(Camera* camera) {
+        active_camera_ = camera;
+        if (active_camera_) {
+            auto_render_view_enabled_ = true;
+        }
+    }
+
+    void Scene::UpdateActiveCameraRenderView(uint32_t render_width,
+                                             uint32_t render_height,
+                                             float time) {
+        if (!auto_render_view_enabled_ || !active_camera_) {
+            return;
+        }
+
+        const uint32_t safe_width = std::max(1u, render_width);
+        const uint32_t safe_height = std::max(1u, render_height);
+        active_camera_->SetAspectRatio(
+            static_cast<float>(safe_width) / static_cast<float>(safe_height));
+        SetRenderView(*active_camera_, time);
+    }
+
+    void Scene::SetRenderView(const Camera& camera, float time) {
+        RenderView view = camera.CreateRenderView();
+        view.frame.time = time;
+        frame_ = view.frame;
+        render_views_ = {view};
+    }
+
+    void Scene::SetRenderView(const Camera& camera,
+                              const RenderViewport& viewport,
+                              LayerMask layer_mask,
+                              float time) {
+        RenderView view = camera.CreateRenderView();
+        view.viewport = viewport;
+        view.layer_mask = layer_mask;
+        view.frame.time = time;
+        frame_ = view.frame;
+        render_views_ = {view};
+    }
+
+    void Scene::SetRenderView(const Mat4& view_projection,
+                              const Vec3& camera_position,
+                              float time,
+                              const RenderViewport& viewport,
+                              LayerMask layer_mask) {
+        SetViewProjection(view_projection, camera_position, time);
+        RenderView view;
+        view.frame = frame_;
+        view.viewport = viewport;
+        view.layer_mask = layer_mask;
+        render_views_ = {view};
+    }
+
+    void Scene::AddRenderView(const Camera& camera, float time) {
+        RenderView view = camera.CreateRenderView();
+        view.frame.time = time;
+        if (render_views_.empty()) {
+            frame_ = view.frame;
+        }
+        render_views_.push_back(view);
+    }
+
+    void Scene::AddRenderView(const Camera& camera,
+                              const RenderViewport& viewport,
+                              LayerMask layer_mask,
+                              float time) {
+        RenderView view = camera.CreateRenderView();
+        view.viewport = viewport;
+        view.layer_mask = layer_mask;
+        view.frame.time = time;
+        if (render_views_.empty()) {
+            frame_ = view.frame;
+        }
+        render_views_.push_back(view);
+    }
+
     void Scene::UpdateNodeRecursive(SceneNode& node, float delta_time) {
         // Apply filter
         if (!traversal_filter_(node)) {
@@ -127,7 +211,7 @@ namespace leisure {
         // Submit draw call if node is visible and has valid resources
         if (node.IsVisible() && 
             node.GetMesh() != INVALID_MESH && 
-            node.GetPipeline() != INVALID_PIPELINE) {
+            node.GetResolvedPipeline() != INVALID_PIPELINE) {
             renderer->SubmitDraw(node.CreateDrawCall());
         }
         
@@ -144,7 +228,7 @@ namespace leisure {
 
         if (node.IsVisible() &&
             node.GetMesh() != INVALID_MESH &&
-            node.GetPipeline() != INVALID_PIPELINE) {
+            node.GetResolvedPipeline() != INVALID_PIPELINE) {
             DrawCall draw_call = node.CreateDrawCall();
             if (draw_call.frame.view_proj == Mat4(1.0f)) {
                 draw_call.frame = frame_;

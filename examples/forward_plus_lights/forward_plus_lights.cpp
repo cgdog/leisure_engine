@@ -2,7 +2,7 @@
 #include "../common/gizmo_utils.h"
 
 #include <leisure/core/engine.h>
-#include <leisure/core/resource_manager.h>
+#include <leisure/core/render_asset_manager.h>
 #include <leisure/render/local_shadow_map.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
@@ -23,8 +23,8 @@ using namespace leisure;
 
 namespace {
 
-MaterialParameters MakeMaterial(const Vec4& color, float roughness) {
-    MaterialParameters material;
+Material MakeMaterial(const Vec4& color, float roughness) {
+    Material material;
     material.SetVector4("baseColorFactor", color);
     material.SetFloat("metallicFactor", 0.0f);
     material.SetFloat("roughnessFactor", roughness);
@@ -124,25 +124,24 @@ int main(int argc, char* argv[]) {
     if (!engine.Initialize(config)) return -1;
 
     IRenderer* renderer = engine.GetRenderer();
+    RenderAssetManager* assets = engine.GetRenderAssets();
     Scene* scene = engine.GetScene();
-    ResourceManager resources(engine.GetDevice());
 
-    const ShaderHandle vertex = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"), "main");
-    const ShaderHandle fragment = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "forward_plus_pbr.frag.slang"),
-        "main");
-    const PipelineHandle pipeline =
-        renderer->CreateGraphicsPipeline(vertex, fragment);
-    if (pipeline == INVALID_PIPELINE) return -1;
+    auto pipeline = assets->LoadMaterialPipeline(
+        leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
+        leisure::examples::ShaderPath(argv[0], "forward_plus_pbr.frag.slang")
+    );
+    if (!pipeline) return -1;
 
-    const ShaderHandle gizmo_vertex = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "gizmo.vert.slang"), "main");
-    const ShaderHandle gizmo_fragment = renderer->LoadShader(
-        leisure::examples::ShaderPath(argv[0], "gizmo.frag.slang"), "main");
-    const PipelineHandle gizmo_pipeline = renderer->CreateGraphicsPipeline(
-        example::MakeGizmoPipelineDesc(gizmo_vertex, gizmo_fragment));
-    if (gizmo_pipeline == INVALID_PIPELINE) return -1;
+    MaterialPipelineDesc gizmo_desc;
+    gizmo_desc.vertex_shader =
+        leisure::examples::ShaderPath(argv[0], "gizmo.vert.slang");
+    gizmo_desc.fragment_shader =
+        leisure::examples::ShaderPath(argv[0], "gizmo.frag.slang");
+    gizmo_desc.pipeline_state =
+        example::MakeGizmoPipelineDesc(INVALID_SHADER, INVALID_SHADER);
+    auto gizmo_pipeline = assets->LoadMaterialPipeline(gizmo_desc);
+    if (!gizmo_pipeline) return -1;
 
     LocalShadowMap local_shadows;
     LocalShadowConfig shadow_config;
@@ -157,21 +156,20 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    auto cube_mesh = resources.CreateProceduralMesh("cube");
-    auto sphere_mesh = resources.CreateProceduralMesh("sphere");
-    auto quad_mesh = resources.CreateProceduralMesh("quad");
-    if (!cube_mesh || !sphere_mesh || !quad_mesh) return -1;
-
-    const MeshHandle cube = renderer->CreateMesh(cube_mesh->ToMeshData());
-    const MeshHandle sphere = renderer->CreateMesh(sphere_mesh->ToMeshData());
-    const MeshHandle quad = renderer->CreateMesh(quad_mesh->ToMeshData());
+    const MeshHandle cube = assets->CreateProceduralMesh("cube");
+    const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
+    const MeshHandle quad = assets->CreateProceduralMesh("quad");
+    if (cube == INVALID_MESH || sphere == INVALID_MESH ||
+        quad == INVALID_MESH) {
+        return -1;
+    }
     const MeshHandle sphere_gizmo =
-        renderer->CreateMesh(example::MakeSphereLines());
+        assets->UploadMeshData(example::MakeSphereLines());
     const MeshHandle cone_gizmo =
-        renderer->CreateMesh(example::MakeConeLines());
-    MeshHandle rectangle_gizmo = renderer->CreateMesh(
+        assets->UploadMeshData(example::MakeConeLines());
+    MeshHandle rectangle_gizmo = assets->UploadMeshData(
         example::MakeRectangleAreaInfluenceLines(4.0f, 1.3f, 12.0f));
-    MeshHandle circle_gizmo = renderer->CreateMesh(
+    MeshHandle circle_gizmo = assets->UploadMeshData(
         example::MakeCircleAreaInfluenceLines(1.1f, 9.0f));
 
     std::vector<std::shared_ptr<SceneNode>> nodes;
@@ -181,11 +179,12 @@ int main(int argc, char* argv[]) {
                         const Vec4& color) {
         auto node = scene->CreateNode(name);
         node->SetMesh(mesh);
-        node->SetPipeline(pipeline);
         node->GetTransform().SetPosition(position);
         node->GetTransform().SetScale(scale);
         node->SetLayer(kWorldLayer);
-        node->SetMaterial(MakeMaterial(color, 0.55f));
+        Material material = MakeMaterial(color, 0.55f);
+        material.SetPipeline(pipeline);
+        node->SetMaterial(material);
         nodes.push_back(node);
         return node;
     };
@@ -260,7 +259,7 @@ int main(int argc, char* argv[]) {
     });
 
     float time = 0.0f;
-    engine.SetRenderCallback([&](float delta_time) {
+    engine.SetUpdateCallback([&](float delta_time) {
         time += delta_time;
         const float aspect =
             static_cast<float>(std::max(1u, renderer->GetRenderWidth())) /
@@ -273,16 +272,7 @@ int main(int argc, char* argv[]) {
         const Mat4 projection = PerspectiveRH_ZO(
             Radians(52.0f), aspect, 0.1f, 80.0f);
 
-        FrameParams frame;
-        frame.view = view;
-        frame.projection = projection;
-        frame.view_proj = projection * view;
-        frame.camera_pos = camera_position;
-        frame.time = time;
-        scene->SetFrameParams(frame);
-        for (auto& node : nodes) {
-            node->SetFrameParams(frame);
-        }
+        scene->SetRenderView(projection * view, camera_position, time);
 
         scene->ClearDirectionalLights();
         scene->ClearLocalLights();
@@ -358,7 +348,7 @@ int main(int argc, char* argv[]) {
         auto rebuild_gizmo_mesh =
             [&](const std::shared_ptr<SceneNode>& node, MeshHandle* handle,
                 const MeshData& mesh_data) {
-                const MeshHandle new_handle = renderer->CreateMesh(mesh_data);
+                const MeshHandle new_handle = assets->UploadMeshData(mesh_data);
                 if (new_handle == INVALID_MESH) {
                     return;
                 }
@@ -391,8 +381,12 @@ int main(int argc, char* argv[]) {
                 node->GetTransform().SetPosition(position);
                 node->GetTransform().SetRotation(rotation);
                 node->GetTransform().SetScale(scale);
-                node->SetMaterial(
-                    example::MakeGizmoMaterial(Vec4(color, 0.9f)));
+                Material material =
+                    example::MakeGizmoMaterial(Vec4(color, 0.9f));
+                if (const Material* current = node->GetMaterial()) {
+                    material.SetPipeline(current->GetPipeline());
+                }
+                node->SetMaterial(material);
             };
         update_gizmo(
             point_gizmo, show_light_gizmos && point_controls.enabled,
@@ -424,7 +418,7 @@ int main(int argc, char* argv[]) {
         local_shadows.GetConfig().enabled = shadows_enabled;
         local_shadows.Update(shadow_frame, engine.GetCurrentFrameIndex());
         for (auto& node : nodes) {
-            local_shadows.ApplyToMaterial(&node->GetMaterial());
+            local_shadows.ApplyToMaterial(node->GetMaterial());
         }
     });
 

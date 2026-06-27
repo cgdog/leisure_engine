@@ -1,7 +1,7 @@
 #include "../example_paths.h"
 
 #include <leisure/core/engine.h>
-#include <leisure/core/resource_manager.h>
+#include <leisure/core/render_asset_manager.h>
 #include <leisure/render/render_graph.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
@@ -35,43 +35,30 @@ int main(int argc, char* argv[]) {
     }
 
     IRenderer* renderer = engine.GetRenderer();
+    RenderAssetManager* assets = engine.GetRenderAssets();
     Scene* scene = engine.GetScene();
-    ResourceManager resources(engine.GetDevice());
 
-    const ShaderHandle scene_vertex = renderer->LoadShader(
+    auto scene_pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(
             argv[0], "simple_color.vert.slang"),
-        "main");
-    const ShaderHandle scene_fragment = renderer->LoadShader(
         leisure::examples::ShaderPath(
-            argv[0], "simple_color.frag.slang"),
-        "main");
-    const PipelineHandle scene_pipeline =
-        renderer->CreateGraphicsPipeline(scene_vertex, scene_fragment);
+            argv[0], "simple_color.frag.slang"));
 
-    const ShaderHandle quad_vertex = renderer->LoadShader(
+    auto quad_pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(
             argv[0], "textured_quad.vert.slang"),
-        "main");
-    const ShaderHandle quad_fragment = renderer->LoadShader(
         leisure::examples::ShaderPath(
-            argv[0], "textured_quad.frag.slang"),
-        "main");
-    const PipelineHandle quad_pipeline =
-        renderer->CreateGraphicsPipeline(quad_vertex, quad_fragment);
+            argv[0], "textured_quad.frag.slang"));
 
-    auto cube_mesh = resources.CreateProceduralMesh("cube");
-    auto sphere_mesh = resources.CreateProceduralMesh("sphere");
-    auto quad_mesh = resources.CreateProceduralMesh("quad");
-    if (!cube_mesh || !sphere_mesh || !quad_mesh) {
+    const MeshHandle cube = assets->CreateProceduralMesh("cube");
+    const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
+    const MeshHandle quad = assets->CreateProceduralMesh("quad");
+    if (!scene_pipeline ||
+        !quad_pipeline ||
+        cube == INVALID_MESH || sphere == INVALID_MESH ||
+        quad == INVALID_MESH) {
         return -1;
     }
-    const MeshHandle cube =
-        renderer->CreateMesh(cube_mesh->ToMeshData());
-    const MeshHandle sphere =
-        renderer->CreateMesh(sphere_mesh->ToMeshData());
-    const MeshHandle quad =
-        renderer->CreateMesh(quad_mesh->ToMeshData());
 
     RenderTextureDesc color_desc;
     color_desc.width = 512;
@@ -91,56 +78,56 @@ int main(int argc, char* argv[]) {
 
     auto cube_node = scene->CreateNode("offscreen_cube");
     cube_node->SetMesh(cube);
-    cube_node->SetPipeline(scene_pipeline);
     cube_node->SetLayer(kOffscreenLayer);
     cube_node->GetTransform().SetPosition(Vec3(-0.8f, 0.0f, 0.0f));
-    MaterialParameters cube_material;
+    Material cube_material;
+    cube_material.SetPipeline(scene_pipeline);
     cube_material.SetVector4(
         "baseColor", Vec4(0.15f, 0.8f, 1.0f, 1.0f));
     cube_node->SetMaterial(cube_material);
 
     auto sphere_node = scene->CreateNode("offscreen_sphere");
     sphere_node->SetMesh(sphere);
-    sphere_node->SetPipeline(scene_pipeline);
     sphere_node->SetLayer(kOffscreenLayer);
     sphere_node->GetTransform().SetPosition(Vec3(0.9f, 0.0f, 0.0f));
-    MaterialParameters sphere_material;
+    Material sphere_material;
+    sphere_material.SetPipeline(scene_pipeline);
     sphere_material.SetVector4(
         "baseColor", Vec4(1.0f, 0.25f, 0.12f, 1.0f));
     sphere_node->SetMaterial(sphere_material);
 
     auto display = scene->CreateNode("render_texture_display");
     display->SetMesh(quad);
-    display->SetPipeline(quad_pipeline);
     display->SetLayer(kDisplayLayer);
     display->GetTransform().SetScale(Vec3(1.75f, 1.75f, 1.0f));
-    MaterialParameters display_material;
+    Material display_material;
+    display_material.SetPipeline(quad_pipeline);
     // Render textures and loaded textures use the same material API.
     display_material.SetTexture("gTexture", color_target);
     display->SetMaterial(display_material);
 
-    RenderView display_view;
-    display_view.layer_mask = LayerBit(kDisplayLayer);
-    scene->SetRenderView(display_view);
+    scene->SetRenderView(
+        Mat4(1.0f), Vec3(0.0f), 0.0f, {}, LayerBit(kDisplayLayer));
 
-    FrameParams offscreen_frame;
     const Mat4 projection = PerspectiveRH_ZO(
         Radians(50.0f), 1.0f, 0.1f, 20.0f);
     const Mat4 view = LookAtRH(
         Vec3(0.0f, 1.2f, 4.5f),
         Vec3(0.0f), Vec3(0.0f, 1.0f, 0.0f));
-    offscreen_frame.view_proj = projection * view;
-    offscreen_frame.camera_pos = Vec3(0.0f, 1.2f, 4.5f);
+    const Mat4 offscreen_view_projection = projection * view;
+    const Vec3 offscreen_camera_position(0.0f, 1.2f, 4.5f);
 
     float time = 0.0f;
-    engine.SetRenderCallback([&](float delta_time) {
+    engine.SetUpdateCallback([&](float delta_time) {
         time += delta_time;
         cube_node->GetTransform().SetRotation(
             Vec3(time * 0.7f, time, 0.0f));
         sphere_node->GetTransform().SetPosition(Vec3(
             0.9f, 0.25f * std::sin(time * 1.8f), 0.0f));
-        cube_node->SetFrameParams(offscreen_frame);
-        sphere_node->SetFrameParams(offscreen_frame);
+        cube_node->SetViewProjection(
+            offscreen_view_projection, offscreen_camera_position);
+        sphere_node->SetViewProjection(
+            offscreen_view_projection, offscreen_camera_position);
     });
 
     engine.SetRenderGraphCallback(
@@ -156,7 +143,9 @@ int main(int argc, char* argv[]) {
                     desc.color_target = color_target;
                     desc.depth_target = depth_target;
                     desc.layer_mask = LayerBit(kOffscreenLayer);
-                    desc.frame_override = &offscreen_frame;
+                    desc.SetViewProjection(
+                        offscreen_view_projection,
+                        offscreen_camera_position, time);
                     desc.clear_color =
                         Vec4(0.025f, 0.04f, 0.08f, 1.0f);
                     return renderer->RenderScenePass(

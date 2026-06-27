@@ -13,6 +13,12 @@ PerformanceStats::PerformanceStats(const PerformanceStatsConfig& config)
 void PerformanceStats::BeginFrame(float delta_time) {
     current_draw_calls_ = 0;
     current_triangles_ = 0;
+    current_scene_draw_calls_ = 0;
+    current_scene_triangles_ = 0;
+    current_ui_draw_calls_ = 0;
+    current_ui_triangles_ = 0;
+    current_other_draw_calls_ = 0;
+    current_other_triangles_ = 0;
 
     if (delta_time <= 0.0f) {
         return;
@@ -39,11 +45,41 @@ void PerformanceStats::EndFrame(float cpu_frame_time_ms) {
     snapshot_.cpu_frame_time_ms = std::max(cpu_frame_time_ms, 0.0f);
     snapshot_.draw_calls = current_draw_calls_;
     snapshot_.triangles = current_triangles_;
+    snapshot_.scene_draw_calls = current_scene_draw_calls_;
+    snapshot_.scene_triangles = current_scene_triangles_;
+    snapshot_.ui_draw_calls = current_ui_draw_calls_;
+    snapshot_.ui_triangles = current_ui_triangles_;
+    snapshot_.other_draw_calls = current_other_draw_calls_;
+    snapshot_.other_triangles = current_other_triangles_;
 }
 
-void PerformanceStats::RecordDrawCall(uint64_t triangle_count) {
-    ++current_draw_calls_;
+void PerformanceStats::RecordDrawCall(
+    uint64_t triangle_count, PerformanceDrawCategory category) {
+    RecordDrawCalls(1, triangle_count, category);
+}
+
+void PerformanceStats::RecordDrawCalls(
+    uint64_t draw_call_count, uint64_t triangle_count,
+    PerformanceDrawCategory category) {
+    if (draw_call_count == 0) {
+        return;
+    }
+    current_draw_calls_ += draw_call_count;
     current_triangles_ += triangle_count;
+    switch (category) {
+        case PerformanceDrawCategory::Scene:
+            current_scene_draw_calls_ += draw_call_count;
+            current_scene_triangles_ += triangle_count;
+            break;
+        case PerformanceDrawCategory::UI:
+            current_ui_draw_calls_ += draw_call_count;
+            current_ui_triangles_ += triangle_count;
+            break;
+        case PerformanceDrawCategory::Other:
+            current_other_draw_calls_ += draw_call_count;
+            current_other_triangles_ += triangle_count;
+            break;
+    }
 }
 
 }  // namespace leisure

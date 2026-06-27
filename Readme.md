@@ -39,6 +39,11 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It cu
   temporary-file commits, and `.bak` recovery.
 - Configurable resource search paths for textures, glTF models, meshes, and
   environment maps, with normalized cache keys for stable game asset loading.
+- Engine-owned `ResourceManager` and `RenderAssetManager` accessors for game
+  code that wants to load textures, glTF data, shaders, material pipelines,
+  and uploaded mesh handles without directly creating renderer resources.
+- `Application` and `SceneScript` lifecycle hooks for game logic updates,
+  alongside the lower-level callback APIs used by rendering examples.
 - Engine-level application naming and shutdown requests through
   `EngineConfig::application_name` and `Engine::RequestShutdown`.
 - CMake helper `leisure_copy_runtime_assets` for attaching engine shaders and
@@ -122,18 +127,56 @@ leisure_copy_runtime_assets(
     ASSET_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/assets")
 ```
 
-Create the resource manager with the executable's runtime asset directory as a
-search path so relative game loads stay independent from the current working
-directory:
+Give the engine the executable's runtime asset directory as a search path so
+relative game loads stay independent from the current working directory:
 
 ```cpp
-leisure::ResourceManager::Config resources_config;
-resources_config.search_paths.push_back(
+leisure::EngineConfig config;
+config.application_name = "Leisure Game";
+config.asset_search_paths.push_back(
     (ExecutableDir(argv[0]) / "assets").string());
-leisure::ResourceManager resources(engine.GetDevice(), resources_config);
 
-auto model = resources.LoadGLTF("models/concept_kit/outpost.glb");
+leisure::Engine engine;
+engine.Initialize(config);
+
+auto* resources = engine.GetResourceManager();
+auto* render_assets = engine.GetRenderAssets();
+
+auto model = resources->LoadGLTF("models/concept_kit/outpost.glb");
+auto material = render_assets->CreateMaterial(
+    ShaderPath(argv[0], "pbr.vert.slang"),
+    ShaderPath(argv[0], "pbr.frag.slang"),
+    "outpost_material");
+auto cube = render_assets->CreateProceduralMesh("cube");
 ```
+
+Ordinary game code should prefer `RenderAssetManager::CreateMaterial` for
+shader-backed materials and `RenderAssetManager` for mesh-upload,
+texture-registration, and environment-map handles. A `Material` references a
+`MaterialPipeline`, which represents shader/pass and fixed render state. The
+renderer still owns and caches concrete backend pipeline variants internally.
+`IRenderer` remains public for advanced rendering systems such as RenderGraph
+passes, render textures, compute dispatch, post processing, shadow helpers,
+and dynamic GPU buffers.
+
+Scene-facing code should use `leisure::Material` for node materials. For a
+normal single-camera game, call `Scene::SetActiveCamera(&camera)` once and let
+the engine update that camera's aspect ratio and scene render view each frame.
+Use `Scene::SetRenderView`, `Scene::AddRenderView`, or `Scene::ClearRenderViews`
+only for custom camera routing such as split screen, render textures, or
+manual RenderGraph passes. `FrameParams` and `MaterialParameters` remain
+advanced renderer data types for RenderGraph, compute, post-processing, and
+other low-level extensions rather than normal gameplay plumbing.
+`SceneNode::SetPipeline` remains available for low-level or legacy rendering
+code, but normal nodes should get their pipeline from their material.
+
+Do not include per-camera, per-object, or per-scene values in material pipeline
+keys. Camera matrices, object transforms, time, lighting, fog, and similar
+frame data are supplied through frame data, push constants, descriptors, or
+material parameters. Pipeline caching is for fixed GPU state such as shaders,
+vertex layout, topology, raster/depth/blend state, and render-target/depth
+formats; the renderer creates render-target variants from that fixed state
+when needed.
 
 Set `EngineConfig::application_name` for the game name reported to the RHI and
 call `Engine::RequestShutdown()` from game logic when the main loop should
@@ -308,11 +351,11 @@ The animation layer is declared in `<leisure/animation/animation.h>`:
 
 ## Compute Pipelines
 
-Compute shaders use the same Slang reflection and `MaterialParameters` system as graphics shaders:
+Compute shaders use the same Slang reflection and `MaterialParameters` shader
+parameter bag as graphics shaders:
 
 ```cpp
-auto shader = renderer->LoadShader(shader_path, "main");
-auto pipeline = renderer->CreateComputePipeline(shader);
+auto pipeline = render_assets->LoadComputePipeline(shader_path);
 auto buffer = renderer->CreateBuffer(
     byte_size, leisure::RHIBufferUsage::Storage, initial_data);
 
@@ -341,7 +384,7 @@ desc.height = 1024;
 desc.format = leisure::RHITextureFormat::R16G16B16A16_SFLOAT;
 auto color = renderer->CreateRenderTexture(desc);
 
-leisure::MaterialParameters material;
+leisure::Material material;
 material.SetTexture("gTexture", color);
 ```
 
@@ -363,6 +406,8 @@ engine.SetRenderGraphCallback(
                 leisure::SceneRenderPassDesc pass;
                 pass.color_target = color;
                 pass.depth_target = depth;
+                pass.SetViewProjection(
+                    view_projection, camera_position, time);
                 return renderer->RenderScenePass(
                     context.command_buffer,
                     context.image_index, pass);
@@ -370,9 +415,10 @@ engine.SetRenderGraphCallback(
     });
 ```
 
-The graph performs stable dependency sorting from declared hazards. Resource
-aliasing and asynchronous queues are intentionally not part of this initial
-implementation.
+The graph performs stable dependency sorting from declared hazards. Use
+`SceneRenderPassDesc::SetViewProjection` or `SetRenderView` when a custom scene
+pass needs a camera override. Resource aliasing and asynchronous queues are
+intentionally not part of this initial implementation.
 
 ## Post Processing
 
@@ -398,9 +444,12 @@ renderer.
 
 `leisure::CascadedShadowMap` owns a depth texture array, one uniform buffer per frame in flight, and the depth-only shadow pipeline. A typical frame performs:
 
-1. Update the camera, directional light, and scene transforms in `SetRenderCallback`.
+1. Update directional light, scene transforms, and any camera movement in
+   `SetUpdateCallback`, an `Application::OnUpdate`, or scene-node scripts.
+   Ordinary single-camera scenes can rely on `Scene::SetActiveCamera` for
+   aspect-ratio and render-view submission.
 2. Call `CascadedShadowMap::Update`.
-3. Apply shadow resources to scene materials with `ApplyToMaterial`.
+3. Apply shadow resources to scene materials with `ApplyToMaterial(Material*)`.
 4. Call `CascadedShadowMap::AddRenderGraphPasses` from
    `SetRenderGraphCallback`.
 

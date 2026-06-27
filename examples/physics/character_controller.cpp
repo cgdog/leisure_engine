@@ -27,11 +27,11 @@ int main(int argc, char* argv[]) {
     auto* renderer = engine.GetRenderer();
     auto* physics_world = engine.GetPhysicsWorld();
     auto* input = engine.GetInputSystem();
-    ResourceManager resource_manager(engine.GetDevice());
+    auto* resource_manager = engine.GetResourceManager();
 
     examples::physics::RenderResources render_resources;
     if (!examples::physics::CreateRenderResources(
-            argv[0], &engine, &resource_manager, scene,
+            argv[0], &engine, resource_manager, scene,
             &render_resources)) {
         return -1;
     }
@@ -41,7 +41,7 @@ int main(int argc, char* argv[]) {
 
     const Vec4 ground_color(0.34f, 0.42f, 0.3f, 1.0f);
     CreateBox(
-        physics_world, scene, renderer, &resource_manager,
+        physics_world, scene, renderer, resource_manager,
         &render_resources, "StartGround",
         Vec3(0.0f, -0.5f, 2.0f), Vec3(10.0f, 1.0f, 12.0f),
         ground_color, PhysicsMotionType::Static);
@@ -49,7 +49,7 @@ int main(int argc, char* argv[]) {
     for (int i = 0; i < 5; ++i) {
         const float height = 0.25f + i * 0.22f;
         CreateBox(
-            physics_world, scene, renderer, &resource_manager,
+            physics_world, scene, renderer, resource_manager,
             &render_resources, "UnevenStep",
             Vec3(-3.0f + i * 1.4f, height * 0.5f, -5.0f),
             Vec3(1.4f, height, 3.0f),
@@ -60,14 +60,14 @@ int main(int argc, char* argv[]) {
     const Quat ramp_rotation =
         AngleAxis(Radians(-13.0f), Vec3(1.0f, 0.0f, 0.0f));
     CreateBox(
-        physics_world, scene, renderer, &resource_manager,
+        physics_world, scene, renderer, resource_manager,
         &render_resources, "Ramp", Vec3(4.0f, 0.65f, -4.5f),
         Vec3(3.0f, 0.35f, 5.5f),
         Vec4(0.52f, 0.43f, 0.28f, 1.0f),
         PhysicsMotionType::Static, ramp_rotation);
 
     CreateBox(
-        physics_world, scene, renderer, &resource_manager,
+        physics_world, scene, renderer, resource_manager,
         &render_resources, "FarGround",
         Vec3(0.0f, -0.1f, -14.0f), Vec3(10.0f, 0.8f, 8.0f),
         ground_color, PhysicsMotionType::Static);
@@ -75,7 +75,7 @@ int main(int argc, char* argv[]) {
     for (int i = 0; i < 9; ++i) {
         const float x = (i - 4) * 1.15f;
         CreateBox(
-            physics_world, scene, renderer, &resource_manager,
+            physics_world, scene, renderer, resource_manager,
             &render_resources, "BridgePlank",
             Vec3(x, 0.3f + 0.08f * std::cos(i * 0.8f), -9.2f),
             Vec3(1.05f, 0.28f, 3.0f),
@@ -84,12 +84,12 @@ int main(int argc, char* argv[]) {
     }
 
     CreateBox(
-        physics_world, scene, renderer, &resource_manager,
+        physics_world, scene, renderer, resource_manager,
         &render_resources, "ObstacleA", Vec3(-2.2f, 0.75f, 0.0f),
         Vec3(1.5f), Vec4(0.85f, 0.25f, 0.18f, 1.0f),
         PhysicsMotionType::Static);
     CreateBox(
-        physics_world, scene, renderer, &resource_manager,
+        physics_world, scene, renderer, resource_manager,
         &render_resources, "ObstacleB", Vec3(2.1f, 1.0f, -1.4f),
         Vec3(1.2f, 2.0f, 1.2f),
         Vec4(0.2f, 0.5f, 0.95f, 1.0f),
@@ -106,7 +106,7 @@ int main(int argc, char* argv[]) {
         (character_desc.radius - kCharacterVisualInset) / 0.5f;
 
     auto character_node = CreateVisualNode(
-        scene, renderer, &resource_manager, &render_resources,
+        scene, renderer, resource_manager, &render_resources,
         "Character", "capsule",
         character_desc.position +
             Vec3(0.0f,
@@ -137,7 +137,7 @@ int main(int argc, char* argv[]) {
     camera_controller.SetTarget(character_desc.position);
     camera_controller.SetDistance(9.0f);
 
-    engine.SetRenderCallback([&](float delta_time) {
+    engine.SetUpdateCallback([&](float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
 
