@@ -1462,13 +1462,17 @@ std::shared_ptr<Mesh> ResourceManager::CreateSphere() {
             uint32_t current = ring * (segments + 1) + seg;
             uint32_t next = current + segments + 1;
 
-            mesh->indices_.push_back(current);
-            mesh->indices_.push_back(next);
-            mesh->indices_.push_back(current + 1);
+            if (ring > 0) {
+                mesh->indices_.push_back(current);
+                mesh->indices_.push_back(next);
+                mesh->indices_.push_back(current + 1);
+            }
 
-            mesh->indices_.push_back(current + 1);
-            mesh->indices_.push_back(next);
-            mesh->indices_.push_back(next + 1);
+            if (ring + 1 < rings) {
+                mesh->indices_.push_back(current + 1);
+                mesh->indices_.push_back(next);
+                mesh->indices_.push_back(next + 1);
+            }
         }
     }
 

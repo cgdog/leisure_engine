@@ -301,6 +301,11 @@ namespace leisure {
             vkGetPhysicalDeviceProperties(device, &device_properties);
             vkGetPhysicalDeviceFeatures(device, &device_features);
 
+            if (!device_features.fillModeNonSolid) {
+                SPDLOG_DEBUG("Device does not support non-solid polygon modes");
+                return false;
+            }
+
 #ifdef __APPLE__
             return true;
 #else
@@ -359,6 +364,7 @@ namespace leisure {
                     VK_VERSION_MINOR(properties.driverVersion),
                     VK_VERSION_PATCH(properties.driverVersion));
                 SPDLOG_INFO("  Geometry Shader: {}", features.geometryShader ? "Supported" : "Not Supported");
+                SPDLOG_INFO("  Non-solid Polygon Modes: {}", features.fillModeNonSolid ? "Supported" : "Not Supported");
             }
             SPDLOG_INFO("===================================");
         }
@@ -478,6 +484,11 @@ namespace leisure {
                     "Selected device does not support shaderDrawParameters");
                 return false;
             }
+            if (!supported_features.features.fillModeNonSolid) {
+                SPDLOG_ERROR(
+                    "Selected device does not support non-solid polygon modes");
+                return false;
+            }
 
             VkPhysicalDeviceVulkan11Features vulkan11_features{};
             vulkan11_features.sType =
@@ -508,9 +519,15 @@ namespace leisure {
             sync2_feature.pNext = &dynamic_rendering_feature;
             sync2_feature.synchronization2 = VK_TRUE;
 
+            VkPhysicalDeviceFeatures2 enabled_features{};
+            enabled_features.sType =
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+            enabled_features.pNext = &sync2_feature;
+            enabled_features.features.fillModeNonSolid = VK_TRUE;
+
             VkDeviceCreateInfo create_info{};
             create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-            create_info.pNext = &sync2_feature;
+            create_info.pNext = &enabled_features;
             create_info.queueCreateInfoCount = 1;
             create_info.pQueueCreateInfos = &queue_create_info;
             create_info.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
@@ -545,7 +562,8 @@ namespace leisure {
             SPDLOG_INFO(
                 "Logical device created with Dynamic Rendering, "
                 "Synchronization2, Buffer Device Address, Descriptor "
-                "Indexing, and Shader Draw Parameters support");
+                "Indexing, Shader Draw Parameters, and Non-solid Polygon "
+                "Mode support");
             return true;
         }
 

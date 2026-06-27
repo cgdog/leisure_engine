@@ -8,9 +8,12 @@
 #include <leisure/scene/scene.h>
 #include <leisure/scene/node.h>
 #include <leisure/render/renderer.h>
+#include <leisure/ui/game_ui.h>
 #include <spdlog/spdlog.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <string>
+#include <vector>
 
 using namespace leisure;
 
@@ -76,10 +79,24 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    // ========== Create Blinn-Phong pipeline ==========
-    PipelineHandle bp_pipeline = renderer->CreateGraphicsPipeline(bp_vert, bp_frag);
-    if (bp_pipeline == INVALID_PIPELINE) {
-        SPDLOG_ERROR("Failed to create Blinn-Phong pipeline");
+    // ========== Create Blinn-Phong pipelines ==========
+    GraphicsPipelineDesc bp_desc;
+    bp_desc.vertex_shader = bp_vert;
+    bp_desc.fragment_shader = bp_frag;
+
+    PipelineHandle fill_pipeline = renderer->CreateGraphicsPipeline(bp_desc);
+    if (fill_pipeline == INVALID_PIPELINE) {
+        SPDLOG_ERROR("Failed to create Blinn-Phong fill pipeline");
+        return -1;
+    }
+
+    GraphicsPipelineDesc wireframe_desc = bp_desc;
+    wireframe_desc.polygon_mode = PolygonMode::Line;
+    wireframe_desc.cull_mode = CullMode::None;
+    PipelineHandle wireframe_pipeline =
+        renderer->CreateGraphicsPipeline(wireframe_desc);
+    if (wireframe_pipeline == INVALID_PIPELINE) {
+        SPDLOG_ERROR("Failed to create Blinn-Phong wireframe pipeline");
         return -1;
     }
 
@@ -88,6 +105,11 @@ int main(int argc, char* argv[]) {
         const char* name;
         const char* mesh_key;
         glm::vec3 position;
+    };
+    struct PrimitiveStats {
+        const char* name;
+        uint32_t vertex_count;
+        uint32_t triangle_count;
     };
 
     PrimitiveInfo primitives_info[] = {
@@ -101,6 +123,7 @@ int main(int argc, char* argv[]) {
     };
 
     std::vector<std::shared_ptr<SceneNode>> primitive_nodes;
+    std::vector<PrimitiveStats> primitive_stats;
 
     for (const auto& info : primitives_info) {
         auto mesh = resource_mgr.CreateProceduralMesh(std::string(info.mesh_key));
@@ -108,6 +131,11 @@ int main(int argc, char* argv[]) {
             SPDLOG_ERROR("Failed to create {} mesh", info.mesh_key);
             return -1;
         }
+        primitive_stats.push_back({
+            info.name,
+            mesh->GetVertexCount(),
+            mesh->GetIndexCount() / 3,
+        });
 
         MeshHandle mesh_handle = renderer->CreateMesh(mesh->ToMeshData());
         if (mesh_handle == INVALID_MESH) {
@@ -117,7 +145,7 @@ int main(int argc, char* argv[]) {
 
         auto node = scene->CreateNode(std::string(info.name));
         node->SetMesh(mesh_handle);
-        node->SetPipeline(bp_pipeline);
+        node->SetPipeline(fill_pipeline);
         node->SetTexture(tex_handle);
         node->GetTransform().SetPosition(info.position);
         node->GetTransform().SetScale(glm::vec3(0.7f));
@@ -156,34 +184,66 @@ int main(int argc, char* argv[]) {
     CameraController camera_controller(&camera, controller_config);
     camera_controller.SetTarget(glm::vec3(0.0f));
 
+    bool wireframe_enabled = false;
+    auto apply_render_mode = [&]() {
+        const PipelineHandle active_pipeline =
+            wireframe_enabled ? wireframe_pipeline : fill_pipeline;
+        for (auto& node : primitive_nodes) {
+            node->SetPipeline(active_pipeline);
+        }
+    };
+
+    engine.SetUICallback([&](GameUI& ui) {
+        ui.SetNextWindowSize(300.0f, 0.0f);
+        if (ui.BeginWindow("Primitives")) {
+            if (ui.Checkbox("Wireframe", &wireframe_enabled)) {
+                apply_render_mode();
+            }
+            ui.Checkbox("Rotate", &rotating);
+            ui.Separator();
+            for (const PrimitiveStats& stats : primitive_stats) {
+                ui.TextFormat("%s: %u verts / %u tris", stats.name,
+                              stats.vertex_count, stats.triangle_count);
+            }
+        }
+        ui.EndWindow();
+    });
+
+    GameUI* game_ui = engine.GetGameUI();
     engine.SetRenderCallback([&](float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
+        const bool wants_keyboard =
+            game_ui && game_ui->WantsKeyboardCapture();
+        const bool wants_mouse = game_ui && game_ui->WantsMouseCapture();
 
-        if (keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
+        if (!wants_keyboard &&
+            keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
             rotating = !rotating;
             SPDLOG_INFO("Rotation: {}", rotating ? "ON" : "OFF");
         }
 
-        camera_controller.ProcessKeyboard(
-            keyboard->IsKeyDown(KeyCode::W),
-            keyboard->IsKeyDown(KeyCode::S),
-            keyboard->IsKeyDown(KeyCode::A),
-            keyboard->IsKeyDown(KeyCode::D),
-            keyboard->IsKeyDown(KeyCode::Q),
-            keyboard->IsKeyDown(KeyCode::E));
+        if (!wants_keyboard) {
+            camera_controller.ProcessKeyboard(
+                keyboard->IsKeyDown(KeyCode::W),
+                keyboard->IsKeyDown(KeyCode::S),
+                keyboard->IsKeyDown(KeyCode::A),
+                keyboard->IsKeyDown(KeyCode::D),
+                keyboard->IsKeyDown(KeyCode::Q),
+                keyboard->IsKeyDown(KeyCode::E));
+        }
 
-        if (mouse->IsButtonDown(MouseButton::Left)) {
+        if (!wants_mouse && mouse->IsButtonDown(MouseButton::Left)) {
             const glm::vec2 mouse_delta = mouse->GetDelta();
             camera_controller.ProcessMouseMovement(
                 mouse_delta.x, -mouse_delta.y);
         }
 
-        float zoom_input = mouse->GetScrollDelta().y;
-        if (keyboard->IsKeyDown(KeyCode::Equal)) {
+        float zoom_input = wants_mouse ? 0.0f : mouse->GetScrollDelta().y;
+        if (!wants_keyboard && keyboard->IsKeyDown(KeyCode::Equal)) {
             zoom_input += delta_time * 4.0f;
         }
-        if (keyboard->IsKeyDown(KeyCode::Minus)) {
+        if (!wants_keyboard && keyboard->IsKeyDown(KeyCode::Minus)) {
             zoom_input -= delta_time * 4.0f;
         }
         camera_controller.ProcessScroll(zoom_input);
