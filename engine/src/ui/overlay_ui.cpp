@@ -162,6 +162,35 @@ float MeasuredLineHeight(
     return std::max(1.0f, ui.MeasureText("M", style).y);
 }
 
+OverlayTextStyle FitTextToRect(
+    const OverlayUI& ui, std::string_view text, Vec2 max_size,
+    const OverlayTextStyle& style) {
+    OverlayTextStyle fitted = style;
+    if (text.empty() || max_size.x <= 0.0f || max_size.y <= 0.0f) {
+        return fitted;
+    }
+
+    const Vec2 measured = ui.MeasureText(text, style);
+    if (measured.x <= max_size.x && measured.y <= max_size.y) {
+        return fitted;
+    }
+
+    float low = 1.0f;
+    float high = std::max(1.0f, style.size);
+    for (uint32_t i = 0; i < 12; ++i) {
+        const float mid = (low + high) * 0.5f;
+        fitted.size = mid;
+        const Vec2 size = ui.MeasureText(text, fitted);
+        if (size.x <= max_size.x && size.y <= max_size.y) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    fitted.size = low;
+    return fitted;
+}
+
 std::vector<std::string_view> WrapTextLines(
     const OverlayUI& ui, std::string_view text, float max_width,
     const OverlayTextStyle& style) {
@@ -236,6 +265,37 @@ std::vector<std::string_view> WrapTextLines(
         push_line(line_start, text.size());
     }
     return lines;
+}
+
+OverlayTextStyle FitWrappedTextToRect(
+    const OverlayUI& ui, std::string_view text, Vec2 max_size,
+    const OverlayTextStyle& style, float line_gap) {
+    OverlayTextStyle fitted = style;
+    if (text.empty() || max_size.x <= 0.0f || max_size.y <= 0.0f) {
+        return fitted;
+    }
+
+    const Vec2 measured =
+        ui.MeasureTextWrapped(text, max_size.x, style, line_gap);
+    if (measured.x <= max_size.x && measured.y <= max_size.y) {
+        return fitted;
+    }
+
+    float low = 1.0f;
+    float high = std::max(1.0f, style.size);
+    for (uint32_t i = 0; i < 12; ++i) {
+        const float mid = (low + high) * 0.5f;
+        fitted.size = mid;
+        const Vec2 size =
+            ui.MeasureTextWrapped(text, max_size.x, fitted, line_gap);
+        if (size.x <= max_size.x && size.y <= max_size.y) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    fitted.size = low;
+    return fitted;
 }
 
 struct FlowLine {
@@ -670,10 +730,13 @@ void OverlayUI::Label(
         return;
     }
 
-    const Vec2 text_size = MeasureText(text, style.text);
+    const Vec2 available_size = RectSize(text_rect);
+    const OverlayTextStyle text_style =
+        FitTextToRect(*this, text, available_size, style.text);
+    const Vec2 text_size = MeasureText(text, text_style);
     const Vec2 position =
         AnchorMinInRect(text_rect, text_size, text_anchor);
-    Text(position, text, style.text);
+    Text(position, text, text_style);
 }
 
 void OverlayUI::LabelWrapped(
@@ -700,13 +763,17 @@ void OverlayUI::LabelWrapped(
         return;
     }
 
-    const float max_text_width = text_rect.max.x - text_rect.min.x;
+    const Vec2 available_size = RectSize(text_rect);
+    const float max_text_width = available_size.x;
+    const OverlayTextStyle text_style =
+        FitWrappedTextToRect(
+            *this, text, available_size, style.text, line_gap);
     const Vec2 text_size =
-        MeasureTextWrapped(text, max_text_width, style.text, line_gap);
+        MeasureTextWrapped(text, max_text_width, text_style, line_gap);
     const Vec2 position =
         AnchorMinInRect(text_rect, text_size, text_anchor);
     TextWrapped(
-        position, text, max_text_width, style.text,
+        position, text, max_text_width, text_style,
         UIAnchor::TopLeft, line_gap);
 }
 

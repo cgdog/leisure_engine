@@ -59,6 +59,12 @@ content.
 
 ## Text Fit And Wrap
 
+`Label(rect, text, style)` automatically reduces the label text size when the
+measured text would exceed the padded content rect. This keeps fixed-size chips
+and status badges inside their borders across DPI and language changes. Prefer
+measuring labels and giving them enough room first; automatic fitting is a
+safety net, not a substitute for good layout.
+
 Use `TextFitted` for short single-line labels that must remain inside a known
 width, such as clock text or wave counters.
 

@@ -25,6 +25,7 @@ namespace leisure {
         LOG_INFO("Engine Initialize()");
 
         config_ = config;
+        RegisterPerformanceStatsUILocalization(&localization_);
         running_ = false;
         shutdown_requested_ = false;
         event_bus_ = std::make_unique<EventBus>();
@@ -371,7 +372,8 @@ namespace leisure {
                     performance_stats_->IsOverlayVisible()) {
                     DrawPerformanceStatsUI(
                         *tool_ui_backend_,
-                        performance_stats_->GetSnapshot());
+                        performance_stats_->GetSnapshot(),
+                        &localization_);
                 }
                 if (tool_ui_callback_) tool_ui_callback_(*tool_ui_backend_);
                 tool_ui_backend_->EndFrame();
