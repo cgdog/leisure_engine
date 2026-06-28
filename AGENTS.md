@@ -207,8 +207,12 @@ Frame callback order is:
 - Runtime overlays should use `OverlayUI::GetDisplaySize`,
   `OverlayUI::GetDPIScale`, and per-widget sizes, padding, line thickness, and
   text styles. There is no global runtime overlay scale setting yet.
-- Runtime overlay rows/columns should use `OverlayUI::LinearLayout` with
-  measured item sizes instead of fixed x/y offsets when text or DPI can change.
+- Runtime overlay rows/columns should use `OverlayUI::LinearLayout` or
+  `OverlayUI::FlowLayout` with measured item sizes instead of fixed x/y offsets
+  when text, language, or DPI can change. Use `OverlayUI::GetSafeArea`,
+  `OverlayUI::ReserveArea`, `OverlayUI::TextFitted`, `OverlayUI::TextWrapped`,
+  and `OverlayUI::LabelWrapped` to keep HUD bands, labels, and localized text
+  from overlapping.
 - Runtime overlay UI and ToolUI text are UTF-8. Use engine localization keys
   for multilingual text, and use `EngineConfig::ui_font_paths` when an
   application needs to ship or force a specific UI font. The engine may fall

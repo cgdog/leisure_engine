@@ -34,6 +34,13 @@ enum class UIAnchor : uint8_t {
     BottomRight,
 };
 
+enum class OverlayEdge : uint8_t {
+    Left,
+    Top,
+    Right,
+    Bottom,
+};
+
 using OverlayFontHandle = uint32_t;
 inline constexpr OverlayFontHandle INVALID_OVERLAY_FONT = 0;
 
@@ -93,10 +100,20 @@ struct OverlayLinearLayoutStyle {
     OverlayLayoutAlignment alignment = OverlayLayoutAlignment::Start;
 };
 
+struct OverlayFlowLayoutStyle {
+    OverlayLayoutDirection direction = OverlayLayoutDirection::Horizontal;
+    Vec2 padding = Vec2(0.0f);
+    Vec2 gap = Vec2(0.0f);
+    OverlayLayoutAlignment main_alignment = OverlayLayoutAlignment::Start;
+    OverlayLayoutAlignment cross_alignment = OverlayLayoutAlignment::Start;
+    bool wrap = true;
+};
+
 struct OverlayLayoutResult {
     UIRect used_rect = {};
     Vec2 required_size = Vec2(0.0f);
     uint32_t item_count = 0;
+    uint32_t line_count = 0;
     bool overflow = false;
 };
 
@@ -112,6 +129,16 @@ public:
 
     virtual Vec2 GetDisplaySize() const = 0;
     virtual float GetDPIScale() const = 0;
+    UIRect GetDisplayRect() const;
+    UIRect GetSafeArea(Vec2 margin) const;
+    UIRect InsetRect(const UIRect& rect, Vec2 inset) const;
+    UIRect AnchorRect(
+        const UIRect& bounds, Vec2 size, UIAnchor anchor) const;
+    UIRect ClampRectToBounds(
+        const UIRect& rect, const UIRect& bounds) const;
+    UIRect ReserveArea(
+        UIRect* available, OverlayEdge edge, float size,
+        float gap = 0.0f) const;
 
     virtual WorldToScreenResult WorldToScreen(
         const Vec3& world_position,
@@ -141,6 +168,24 @@ public:
     virtual Vec2 MeasureText(
         std::string_view text,
         const OverlayTextStyle& style = {}) const = 0;
+    OverlayTextStyle FitTextToWidth(
+        std::string_view text, float max_width,
+        const OverlayTextStyle& style = {},
+        float min_size = 10.0f) const;
+    Vec2 MeasureTextWrapped(
+        std::string_view text, float max_width,
+        const OverlayTextStyle& style = {},
+        float line_gap = 0.0f) const;
+    void TextFitted(
+        Vec2 position, std::string_view text, float max_width,
+        const OverlayTextStyle& style = {},
+        UIAnchor anchor = UIAnchor::TopLeft,
+        float min_size = 10.0f);
+    void TextWrapped(
+        Vec2 position, std::string_view text, float max_width,
+        const OverlayTextStyle& style = {},
+        UIAnchor anchor = UIAnchor::TopLeft,
+        float line_gap = 0.0f);
 
     void Polyline(
         std::span<const Vec2> points, const UIColor& color,
@@ -172,6 +217,10 @@ public:
     Vec2 MeasureLabel(
         std::string_view text,
         const OverlayLabelStyle& style = {}) const;
+    Vec2 MeasureLabelWrapped(
+        std::string_view text, float max_text_width,
+        const OverlayLabelStyle& style = {},
+        float line_gap = 0.0f) const;
     void Label(
         Vec2 position, std::string_view text,
         const OverlayLabelStyle& style = {},
@@ -180,6 +229,11 @@ public:
         const UIRect& rect, std::string_view text,
         const OverlayLabelStyle& style = {},
         UIAnchor text_anchor = UIAnchor::Center);
+    void LabelWrapped(
+        const UIRect& rect, std::string_view text,
+        const OverlayLabelStyle& style = {},
+        UIAnchor text_anchor = UIAnchor::TopLeft,
+        float line_gap = 0.0f);
     OverlayLayoutResult MeasureLinearLayout(
         std::span<const OverlayLayoutItem> items,
         const OverlayLinearLayoutStyle& style = {}) const;
@@ -188,6 +242,15 @@ public:
         std::span<const OverlayLayoutItem> items,
         std::span<UIRect> output_rects,
         const OverlayLinearLayoutStyle& style = {}) const;
+    OverlayLayoutResult MeasureFlowLayout(
+        Vec2 max_size,
+        std::span<const OverlayLayoutItem> items,
+        const OverlayFlowLayoutStyle& style = {}) const;
+    OverlayLayoutResult FlowLayout(
+        const UIRect& rect,
+        std::span<const OverlayLayoutItem> items,
+        std::span<UIRect> output_rects,
+        const OverlayFlowLayoutStyle& style = {}) const;
     bool WorldLabel(
         const Vec3& world_position, const FrameParams& frame,
         std::string_view text, const OverlayLabelStyle& style = {},

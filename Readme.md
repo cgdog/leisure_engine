@@ -23,8 +23,9 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It cu
 - Forward+ local-light culling and deferred geometry/lighting validation paths.
 - A backend-independent `ToolUI` layer for development controls, currently implemented internally with Dear ImGui 1.92.6.
 - A backend-independent runtime `OverlayUI` layer for HUD drawing, including
-  panels, labels, progress bars, linear layout helpers, images, text,
-  screen/world lines, and world-space labels.
+  panels, labels, progress bars, safe-area reservation, linear and wrapping
+  flow layout helpers, fitted/wrapped text, images, screen/world lines, and
+  world-space labels.
 - Jolt-backed rigid-body physics and a backend-independent character controller.
 - GPU instanced rendering with per-instance transforms and colors.
 - Built-in FPS, frame-time, CPU-time, draw-call, and triangle statistics.

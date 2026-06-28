@@ -46,6 +46,7 @@ void RegisterRuntimeOverlayTranslations(Localization* localization) {
         {"runtime_overlay.language_window", "Runtime Overlay"},
         {"runtime_overlay.language", "Language"},
         {"runtime_overlay.description", "Overlay text uses engine localization."},
+        {"runtime_overlay.layout_note", "Automatic layout: safe areas reserve HUD bands, flow rows wrap chips, and long labels wrap without fixed coordinates."},
         {"runtime_overlay.power", "POWER 84"},
         {"runtime_overlay.ammo", "AMMO 52"},
         {"runtime_overlay.parts", "PARTS 18"},
@@ -62,6 +63,7 @@ void RegisterRuntimeOverlayTranslations(Localization* localization) {
         {"runtime_overlay.language_window", "运行时叠加层"},
         {"runtime_overlay.language", "语言"},
         {"runtime_overlay.description", "叠加层文字使用引擎本地化。"},
+        {"runtime_overlay.layout_note", "自动布局：安全区域预留 HUD 条带，流式行会自动换行，长标签不再依赖固定坐标。"},
         {"runtime_overlay.power", "电力 84"},
         {"runtime_overlay.ammo", "弹药 52"},
         {"runtime_overlay.parts", "零件 18"},
@@ -215,20 +217,23 @@ int main(int argc, char* argv[]) {
             auto tr = [localization](std::string_view key) {
                 return localization ? localization->Translate(key) : key;
             };
-            const Vec2 display = ui.GetDisplaySize();
             constexpr float kHudScale = 1.45f;
             auto px = [hud_scale = kHudScale](float value) {
                 return value * hud_scale;
             };
+            UIRect available = ui.GetSafeArea(Vec2(px(18.0f)));
 
             OverlayPanelStyle panel_style;
             panel_style.background = {0.02f, 0.025f, 0.03f, 0.78f};
             panel_style.border = {1.0f, 1.0f, 1.0f, 0.18f};
             panel_style.radius = px(7.0f);
-            ui.Panel(
-                {Vec2(px(18.0f), px(18.0f)),
-                 Vec2(display.x - px(18.0f), px(86.0f))},
-                panel_style);
+            const UIRect top_bar =
+                ui.ReserveArea(&available, OverlayEdge::Top, px(76.0f),
+                               px(12.0f));
+            const UIRect bottom_bar =
+                ui.ReserveArea(&available, OverlayEdge::Bottom, px(66.0f),
+                               px(12.0f));
+            ui.Panel(top_bar, panel_style);
 
             OverlayLabelStyle label_style;
             label_style.text = {
@@ -241,6 +246,20 @@ int main(int argc, char* argv[]) {
             label_style.border = {1.0f, 1.0f, 1.0f, 0.14f};
             label_style.padding = Vec2(px(9.0f), px(5.0f));
             label_style.radius = px(5.0f);
+
+            UIRect top_content =
+                ui.InsetRect(top_bar, Vec2(px(10.0f), px(10.0f)));
+            const float top_width = top_content.max.x - top_content.min.x;
+            UIRect resource_area =
+                ui.ReserveArea(
+                    &top_content, OverlayEdge::Left,
+                    std::min(px(430.0f), top_width * 0.38f), px(12.0f));
+            UIRect wave_area =
+                ui.ReserveArea(
+                    &top_content, OverlayEdge::Right,
+                    std::min(px(310.0f), top_width * 0.28f), px(12.0f));
+            const UIRect clock_area = top_content;
+
             constexpr size_t kResourceLabelCount = 3;
             const std::array<std::string_view, kResourceLabelCount>
                 resource_labels = {
@@ -255,13 +274,12 @@ int main(int argc, char* argv[]) {
                     ui.MeasureLabel(resource_labels[i], label_style);
             }
             std::array<UIRect, kResourceLabelCount> resource_rects;
-            OverlayLinearLayoutStyle resource_layout;
+            OverlayFlowLayoutStyle resource_layout;
             resource_layout.direction = OverlayLayoutDirection::Horizontal;
-            resource_layout.gap = px(10.0f);
-            resource_layout.alignment = OverlayLayoutAlignment::Center;
-            ui.LinearLayout(
-                {Vec2(px(34.0f), px(28.0f)),
-                 Vec2(display.x * 0.5f - px(260.0f), px(68.0f))},
+            resource_layout.gap = Vec2(px(8.0f), px(6.0f));
+            resource_layout.cross_alignment = OverlayLayoutAlignment::Center;
+            ui.FlowLayout(
+                resource_area,
                 resource_items, resource_rects, resource_layout);
             for (size_t i = 0; i < resource_labels.size(); ++i) {
                 ui.Label(resource_rects[i], resource_labels[i], label_style);
@@ -273,17 +291,21 @@ int main(int argc, char* argv[]) {
             day_style.border = {0.0f, 0.0f, 0.0f, 0.68f};
             day_style.border_thickness = px(1.0f);
             day_style.radius = px(4.0f);
-            ui.Text(
-                Vec2(display.x * 0.5f, px(31.0f)),
+            const float clock_width =
+                std::max(1.0f, clock_area.max.x - clock_area.min.x);
+            ui.TextFitted(
+                Vec2((clock_area.min.x + clock_area.max.x) * 0.5f,
+                     clock_area.min.y + px(1.0f)),
                 tr("runtime_overlay.clock"),
+                clock_width,
                 {.size = px(14.0f),
                  .color = {0.95f, 0.98f, 1.0f, 1.0f},
                  .outline_color = {0.0f, 0.0f, 0.0f, 1.0f},
                  .outline_width = px(1.0f)},
-                UIAnchor::TopCenter);
+                UIAnchor::TopCenter, px(10.0f));
             ui.ProgressBar(
-                {Vec2(display.x * 0.5f - px(190.0f), px(54.0f)),
-                 Vec2(display.x * 0.5f + px(190.0f), px(64.0f))},
+                {Vec2(clock_area.min.x, clock_area.max.y - px(16.0f)),
+                 Vec2(clock_area.max.x, clock_area.max.y - px(6.0f))},
                 0.68f, day_style);
 
             OverlayProgressBarStyle wave_style;
@@ -293,21 +315,30 @@ int main(int argc, char* argv[]) {
             wave_style.border_thickness = px(1.0f);
             wave_style.radius = px(3.0f);
             wave_style.segment_gap = px(3.0f);
-            ui.Text(
-                Vec2(display.x - px(34.0f), px(32.0f)),
+            const float wave_width =
+                std::max(1.0f, wave_area.max.x - wave_area.min.x);
+            ui.TextFitted(
+                Vec2(wave_area.max.x, wave_area.min.y + px(1.0f)),
                 tr("runtime_overlay.wave"),
+                wave_width,
                 {.size = px(14.0f),
                  .color = {1.0f, 0.88f, 0.78f, 1.0f},
                  .outline_color = {0.0f, 0.0f, 0.0f, 1.0f},
                  .outline_width = px(1.0f)},
-                UIAnchor::TopRight);
+                UIAnchor::TopRight, px(10.0f));
             ui.SegmentedProgressBar(
-                {Vec2(display.x - px(252.0f), px(55.0f)),
-                 Vec2(display.x - px(34.0f), px(66.0f))},
+                {Vec2(wave_area.min.x, wave_area.max.y - px(16.0f)),
+                 Vec2(wave_area.max.x, wave_area.max.y - px(5.0f))},
                 0.58f, 5, wave_style);
 
-            ui.Label(
-                Vec2(px(34.0f), px(102.0f)),
+            UIRect warning_band =
+                ui.ReserveArea(&available, OverlayEdge::Top, px(54.0f),
+                               px(8.0f));
+            warning_band.max.x =
+                std::min(warning_band.max.x,
+                         warning_band.min.x + px(500.0f));
+            ui.LabelWrapped(
+                warning_band,
                 tr("runtime_overlay.warning"),
                 {.text = {.size = px(12.0f),
                           .color = {1.0f, 0.78f, 0.42f, 1.0f},
@@ -317,23 +348,44 @@ int main(int argc, char* argv[]) {
                  .border = {1.0f, 0.62f, 0.22f, 0.35f},
                  .padding = Vec2(px(9.0f), px(4.0f)),
                  .border_thickness = px(1.0f),
-                 .radius = px(5.0f)});
+                 .radius = px(5.0f)},
+                UIAnchor::Center, px(2.0f));
 
+            ui.LabelWrapped(
+                bottom_bar, tr("runtime_overlay.layout_note"),
+                {.text = {.size = px(11.0f),
+                          .color = {0.88f, 0.96f, 1.0f, 1.0f},
+                          .outline_color = {0.0f, 0.0f, 0.0f, 1.0f},
+                          .outline_width = px(1.0f)},
+                 .background = {0.02f, 0.025f, 0.03f, 0.70f},
+                 .border = {0.45f, 0.72f, 0.95f, 0.24f},
+                 .padding = Vec2(px(12.0f), px(7.0f)),
+                 .border_thickness = px(1.0f),
+                 .radius = px(6.0f)},
+                UIAnchor::Center, px(2.0f));
+
+            const UIRect route_bounds =
+                ui.ClampRectToBounds(
+                    ui.AnchorRect(
+                        available, Vec2(px(330.0f), px(140.0f)),
+                        UIAnchor::TopRight),
+                    available);
             const std::array<Vec2, 4> route = {
-                Vec2(display.x - px(270.0f), px(120.0f)),
-                Vec2(display.x - px(205.0f), px(156.0f)),
-                Vec2(display.x - px(160.0f), px(138.0f)),
-                Vec2(display.x - px(78.0f), px(182.0f)),
+                route_bounds.min + Vec2(px(40.0f), px(22.0f)),
+                route_bounds.min + Vec2(px(105.0f), px(58.0f)),
+                route_bounds.min + Vec2(px(150.0f), px(40.0f)),
+                route_bounds.min + Vec2(px(232.0f), px(84.0f)),
             };
             ui.Polyline(route, {1.0f, 0.27f, 0.18f, 0.85f}, px(4.0f));
-            ui.Text(
+            ui.TextFitted(
                 route.front() + Vec2(-px(8.0f), -px(20.0f)),
                 tr("runtime_overlay.route"),
+                px(180.0f),
                 {.size = px(11.0f),
                  .color = {1.0f, 0.82f, 0.72f, 1.0f},
                  .outline_color = {0.0f, 0.0f, 0.0f, 1.0f},
                  .outline_width = px(1.0f)},
-                UIAnchor::TopRight);
+                UIAnchor::TopRight, px(8.0f));
 
             for (const Actor& actor : actors) {
                 const Vec3 world_position =
