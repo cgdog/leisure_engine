@@ -6,12 +6,15 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include <leisure/rhi/rhi_texture.h>
 #include <leisure/ui/overlay_ui.h>
 
 #include "ui/overlay_draw_data.h"
+
+struct stbtt_fontinfo;
 
 namespace leisure {
 
@@ -23,7 +26,8 @@ class RenderGraph;
 class OverlayRenderer final : public OverlayUI {
 public:
     bool Initialize(IRenderer* renderer, IRHIDevice* device,
-                    const std::string& shader_directory);
+                    const std::string& shader_directory,
+                    const std::vector<std::string>& font_paths);
     void Cleanup();
 
     void BeginFrame(uint32_t width, uint32_t height, float dpi_scale);
@@ -61,11 +65,18 @@ private:
     struct Glyph {
         Vec2 uv_min = Vec2(0.0f);
         Vec2 uv_max = Vec2(0.0f);
+        Vec2 size = Vec2(0.0f);
+        Vec2 offset = Vec2(0.0f);
         float advance = 0.0f;
+        bool visible = false;
     };
 
     bool CreatePipeline(const std::filesystem::path& shader_directory);
-    bool CreateBuiltinTextures();
+    bool CreateBuiltinTextures(const std::vector<std::string>& font_paths);
+    bool LoadTrueTypeFont(const std::vector<std::string>& font_paths);
+    void ResetDynamicFontAtlas();
+    bool EnsureGlyph(uint32_t codepoint) const;
+    bool UploadFontTextureIfNeeded();
     bool EnsureBuffers();
     void AddQuad(TextureHandle texture, const UIRect& rect,
                  const Vec2& uv_min, const Vec2& uv_max,
@@ -79,7 +90,7 @@ private:
                          const OverlayTextStyle& style,
                          const UIColor& color);
     Vec2 ToClipPosition(Vec2 pixel_position) const;
-    Glyph GetGlyph(char character) const;
+    const Glyph& GetGlyph(uint32_t codepoint) const;
 
     IRenderer* renderer_ = nullptr;
     Renderer* renderer_impl_ = nullptr;
@@ -102,7 +113,21 @@ private:
     TextureHandle white_texture_handle_ = INVALID_TEXTURE;
     TextureHandle font_texture_handle_ = INVALID_TEXTURE;
 
-    std::array<Glyph, 96> glyphs_{};
+    mutable std::unordered_map<uint32_t, Glyph> glyphs_;
+    mutable std::vector<uint8_t> font_atlas_;
+    mutable uint32_t font_atlas_cursor_x_ = 1;
+    mutable uint32_t font_atlas_cursor_y_ = 1;
+    mutable uint32_t font_atlas_row_height_ = 0;
+    mutable bool font_texture_dirty_ = false;
+    bool true_type_font_loaded_ = false;
+    std::vector<uint8_t> font_data_;
+    ::stbtt_fontinfo* font_info_ = nullptr;
+    float font_base_size_ = 32.0f;
+    float font_scale_ = 1.0f;
+    float font_ascent_ = 0.0f;
+    float font_descent_ = 0.0f;
+    float font_line_gap_ = 0.0f;
+    float font_line_height_ = 32.0f;
     std::vector<OverlayGpuVertex> vertices_;
     std::vector<uint32_t> indices_;
     std::vector<OverlayGpuBatch> batches_;

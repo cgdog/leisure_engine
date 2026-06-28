@@ -2,6 +2,7 @@
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
+#include <leisure/core/localization.h>
 #include <leisure/core/logger.h>
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/core/window.h>
@@ -9,6 +10,7 @@
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/overlay_ui.h>
+#include <leisure/ui/tool_ui.h>
 
 #include <algorithm>
 #include <array>
@@ -37,6 +39,46 @@ struct Actor {
     float health = 1.0f;
 };
 
+void RegisterRuntimeOverlayTranslations(Localization* localization) {
+    if (!localization) return;
+    using LT = LocalizedText;
+    constexpr LT kEnglish[] = {
+        {"runtime_overlay.language_window", "Runtime Overlay"},
+        {"runtime_overlay.language", "Language"},
+        {"runtime_overlay.description", "Overlay text uses engine localization."},
+        {"runtime_overlay.power", "POWER 84"},
+        {"runtime_overlay.ammo", "AMMO 52"},
+        {"runtime_overlay.parts", "PARTS 18"},
+        {"runtime_overlay.clock", "DAY 03 - NIGHT IN 02:14"},
+        {"runtime_overlay.wave", "WAVE 3 / 5"},
+        {"runtime_overlay.warning", "LOW AMMO ON MORTAR LINE"},
+        {"runtime_overlay.route", "INCOMING ROUTE"},
+        {"actor.vanguard", "Vanguard"},
+        {"actor.runner", "Runner"},
+        {"actor.caster", "Caster"},
+        {"actor.guardian", "Guardian"},
+    };
+    constexpr LT kChinese[] = {
+        {"runtime_overlay.language_window", "运行时叠加层"},
+        {"runtime_overlay.language", "语言"},
+        {"runtime_overlay.description", "叠加层文字使用引擎本地化。"},
+        {"runtime_overlay.power", "电力 84"},
+        {"runtime_overlay.ammo", "弹药 52"},
+        {"runtime_overlay.parts", "零件 18"},
+        {"runtime_overlay.clock", "第 03 天 - 入夜 02:14"},
+        {"runtime_overlay.wave", "第 3 / 5 波"},
+        {"runtime_overlay.warning", "迫击炮线弹药不足"},
+        {"runtime_overlay.route", "来袭路线"},
+        {"actor.vanguard", "先锋"},
+        {"actor.runner", "奔袭者"},
+        {"actor.caster", "施术者"},
+        {"actor.guardian", "守卫"},
+    };
+    localization->SetFallbackLanguage("en");
+    localization->AddTranslations("en", kEnglish);
+    localization->AddTranslations("zh-Hans", kChinese);
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -47,6 +89,7 @@ int main(int argc, char* argv[]) {
     config.window_title = "Leisure Engine - Runtime Overlay UI";
     config.window_width = 1280;
     config.window_height = 720;
+    config.enable_tool_ui = true;
     config.enable_overlay_ui = true;
     config.shader_directory =
         (leisure::examples::ExecutableDir(argv[0]) / "shaders").string();
@@ -56,6 +99,7 @@ int main(int argc, char* argv[]) {
         LOG_ERROR("Failed to initialize engine");
         return -1;
     }
+    RegisterRuntimeOverlayTranslations(engine.GetLocalization());
 
     RenderAssetManager* assets = engine.GetRenderAssets();
     Scene* scene = engine.GetScene();
@@ -82,10 +126,15 @@ int main(int argc, char* argv[]) {
         Vec4(0.20f, 0.80f, 0.35f, 1.0f),
         Vec4(0.95f, 0.70f, 0.20f, 1.0f),
     };
-    const char* names[] = {"Vanguard", "Runner", "Caster", "Guardian"};
+    const char* name_keys[] = {
+        "actor.vanguard",
+        "actor.runner",
+        "actor.caster",
+        "actor.guardian",
+    };
     for (int i = 0; i < 4; ++i) {
         Actor actor;
-        actor.name = names[i];
+        actor.name = name_keys[i];
         actor.color = colors[i];
         actor.phase = static_cast<float>(i) * HalfPi<float>();
         actor.base_position =
@@ -107,6 +156,15 @@ int main(int argc, char* argv[]) {
     camera.LookAt(Vec3(0.0f, 0.2f, 0.0f));
 
     float elapsed = 0.0f;
+    int language_index = 0;
+    constexpr std::array<std::string_view, 2> kLanguageNames = {
+        "English",
+        "中文",
+    };
+    constexpr std::array<std::string_view, 2> kLanguageCodes = {
+        "en",
+        "zh-Hans",
+    };
     engine.SetUpdateCallback([&](float delta_time) {
         elapsed += delta_time;
         for (size_t i = 0; i < actors.size(); ++i) {
@@ -131,8 +189,32 @@ int main(int argc, char* argv[]) {
         scene->SetRenderView(camera, elapsed);
     });
 
+    engine.SetToolUICallback([&](ToolUI& ui) {
+        Localization* localization = engine.GetLocalization();
+        auto tr = [localization](std::string_view key) {
+            return localization ? localization->Translate(key) : key;
+        };
+        ui.SetNextWindowPosition(24.0f, 92.0f, ToolUICondition::FirstUse);
+        ui.SetNextWindowSize(300.0f, 120.0f, ToolUICondition::FirstUse);
+        if (ui.BeginWindow(tr("runtime_overlay.language_window"))) {
+            if (ui.Combo(
+                    tr("runtime_overlay.language"), &language_index,
+                    std::span<const std::string_view>(kLanguageNames))) {
+                if (localization) {
+                    localization->SetLanguage(kLanguageCodes[language_index]);
+                }
+            }
+            ui.Text(tr("runtime_overlay.description"));
+        }
+        ui.EndWindow();
+    });
+
     engine.SetOverlayUICallback(
         [&](OverlayUI& ui, const RenderFrameData& frame_data) {
+            Localization* localization = engine.GetLocalization();
+            auto tr = [localization](std::string_view key) {
+                return localization ? localization->Translate(key) : key;
+            };
             const Vec2 display = ui.GetDisplaySize();
             constexpr float kHudScale = 1.45f;
             auto px = [hud_scale = kHudScale](float value) {
@@ -162,9 +244,9 @@ int main(int argc, char* argv[]) {
             constexpr size_t kResourceLabelCount = 3;
             const std::array<std::string_view, kResourceLabelCount>
                 resource_labels = {
-                "POWER 84",
-                "AMMO 52",
-                "PARTS 18",
+                tr("runtime_overlay.power"),
+                tr("runtime_overlay.ammo"),
+                tr("runtime_overlay.parts"),
             };
             std::array<OverlayLayoutItem, kResourceLabelCount>
                 resource_items;
@@ -193,7 +275,7 @@ int main(int argc, char* argv[]) {
             day_style.radius = px(4.0f);
             ui.Text(
                 Vec2(display.x * 0.5f, px(31.0f)),
-                "DAY 03 - NIGHT IN 02:14",
+                tr("runtime_overlay.clock"),
                 {.size = px(14.0f),
                  .color = {0.95f, 0.98f, 1.0f, 1.0f},
                  .outline_color = {0.0f, 0.0f, 0.0f, 1.0f},
@@ -212,7 +294,8 @@ int main(int argc, char* argv[]) {
             wave_style.radius = px(3.0f);
             wave_style.segment_gap = px(3.0f);
             ui.Text(
-                Vec2(display.x - px(34.0f), px(32.0f)), "WAVE 3 / 5",
+                Vec2(display.x - px(34.0f), px(32.0f)),
+                tr("runtime_overlay.wave"),
                 {.size = px(14.0f),
                  .color = {1.0f, 0.88f, 0.78f, 1.0f},
                  .outline_color = {0.0f, 0.0f, 0.0f, 1.0f},
@@ -225,7 +308,7 @@ int main(int argc, char* argv[]) {
 
             ui.Label(
                 Vec2(px(34.0f), px(102.0f)),
-                "LOW AMMO ON MORTAR LINE",
+                tr("runtime_overlay.warning"),
                 {.text = {.size = px(12.0f),
                           .color = {1.0f, 0.78f, 0.42f, 1.0f},
                           .outline_color = {0.0f, 0.0f, 0.0f, 1.0f},
@@ -245,7 +328,7 @@ int main(int argc, char* argv[]) {
             ui.Polyline(route, {1.0f, 0.27f, 0.18f, 0.85f}, px(4.0f));
             ui.Text(
                 route.front() + Vec2(-px(8.0f), -px(20.0f)),
-                "INCOMING ROUTE",
+                tr("runtime_overlay.route"),
                 {.size = px(11.0f),
                  .color = {1.0f, 0.82f, 0.72f, 1.0f},
                  .outline_color = {0.0f, 0.0f, 0.0f, 1.0f},
@@ -268,7 +351,7 @@ int main(int argc, char* argv[]) {
                 health_style.radius = px(3.0f);
 
                 ui.WorldLabel(
-                    world_position, frame_data, actor.name, label_style,
+                    world_position, frame_data, tr(actor.name), label_style,
                     Vec2(0.0f, -px(32.0f)), UIAnchor::BottomCenter);
                 ui.WorldProgressBar(
                     world_position, frame_data, Vec2(px(70.0f), px(7.0f)),

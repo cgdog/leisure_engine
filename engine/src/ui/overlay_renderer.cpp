@@ -3,7 +3,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <fstream>
+#include <limits>
 #include <unordered_set>
+
+#define STB_TRUETYPE_IMPLEMENTATION
+#include <imstb_truetype.h>
 
 #include <leisure/core/logger.h>
 #include <leisure/render/render_graph.h>
@@ -22,6 +27,8 @@ constexpr uint32_t kGlyphCellWidth = 8;
 constexpr uint32_t kGlyphCellHeight = 12;
 constexpr uint32_t kGlyphAtlasWidth = kGlyphColumns * kGlyphCellWidth;
 constexpr uint32_t kGlyphAtlasHeight = kGlyphRows * kGlyphCellHeight;
+constexpr uint32_t kDynamicFontAtlasWidth = 2048;
+constexpr uint32_t kDynamicFontAtlasHeight = 2048;
 constexpr float kGlyphBaseHeight = static_cast<float>(kGlyphCellHeight);
 constexpr float kGlyphAdvance = 7.0f;
 constexpr uint32_t kRoundedRectCornerSegments = 5;
@@ -54,6 +61,95 @@ std::filesystem::path ResolveShaderDirectory(
     return shader_directory.empty() ?
         std::filesystem::path("engine/shaders") :
         std::filesystem::path(shader_directory);
+}
+
+std::vector<std::filesystem::path> DefaultUIFontCandidates() {
+    return {
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simhei.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    };
+}
+
+std::filesystem::path ResolveUIFontPath(
+    const std::vector<std::string>& configured_paths) {
+    std::vector<std::filesystem::path> candidates;
+    for (const std::string& path : configured_paths) {
+        if (!path.empty()) {
+            candidates.emplace_back(path);
+        }
+    }
+    const auto defaults = DefaultUIFontCandidates();
+    candidates.insert(candidates.end(), defaults.begin(), defaults.end());
+
+    for (const std::filesystem::path& candidate : candidates) {
+        std::error_code error;
+        if (std::filesystem::exists(candidate, error) &&
+            std::filesystem::is_regular_file(candidate, error)) {
+            return candidate;
+        }
+    }
+    return {};
+}
+
+bool ReadBinaryFile(
+    const std::filesystem::path& path, std::vector<uint8_t>* out_data) {
+    if (!out_data) return false;
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream) return false;
+    stream.seekg(0, std::ios::end);
+    const std::streamoff size = stream.tellg();
+    if (size <= 0) return false;
+    stream.seekg(0, std::ios::beg);
+    out_data->resize(static_cast<size_t>(size));
+    stream.read(reinterpret_cast<char*>(out_data->data()), size);
+    return stream.good();
+}
+
+uint32_t NextCodepoint(std::string_view text, size_t* index) {
+    if (!index || *index >= text.size()) {
+        return 0;
+    }
+
+    const unsigned char first =
+        static_cast<unsigned char>(text[(*index)++]);
+    if (first < 0x80) {
+        return first;
+    }
+
+    uint32_t codepoint = 0;
+    int continuation_count = 0;
+    if ((first & 0xE0) == 0xC0) {
+        codepoint = first & 0x1F;
+        continuation_count = 1;
+    } else if ((first & 0xF0) == 0xE0) {
+        codepoint = first & 0x0F;
+        continuation_count = 2;
+    } else if ((first & 0xF8) == 0xF0) {
+        codepoint = first & 0x07;
+        continuation_count = 3;
+    } else {
+        return '?';
+    }
+
+    for (int i = 0; i < continuation_count; ++i) {
+        if (*index >= text.size()) {
+            return '?';
+        }
+        const unsigned char next =
+            static_cast<unsigned char>(text[(*index)++]);
+        if ((next & 0xC0) != 0x80) {
+            return '?';
+        }
+        codepoint = (codepoint << 6) | (next & 0x3F);
+    }
+    return codepoint;
 }
 
 std::array<std::string_view, 7> PatternFor(char character) {
@@ -165,7 +261,8 @@ RoundedRectGeometry RoundedRectPoints(const UIRect& rect, float radius) {
 
 bool OverlayRenderer::Initialize(
     IRenderer* renderer, IRHIDevice* device,
-    const std::string& shader_directory) {
+    const std::string& shader_directory,
+    const std::vector<std::string>& font_paths) {
     Cleanup();
     renderer_ = renderer;
     renderer_impl_ = dynamic_cast<Renderer*>(renderer);
@@ -179,7 +276,7 @@ bool OverlayRenderer::Initialize(
     const std::filesystem::path resolved_shader_directory =
         ResolveShaderDirectory(shader_directory);
     if (!CreatePipeline(resolved_shader_directory) ||
-        !CreateBuiltinTextures()) {
+        !CreateBuiltinTextures(font_paths)) {
         LOG_ERROR("Failed to initialize Runtime Overlay UI");
         Cleanup();
         return false;
@@ -228,6 +325,21 @@ void OverlayRenderer::Cleanup() {
     white_texture_.reset();
     font_texture_.reset();
     overlay_sampler_.reset();
+    glyphs_.clear();
+    font_atlas_.clear();
+    font_atlas_cursor_x_ = 1;
+    font_atlas_cursor_y_ = 1;
+    font_atlas_row_height_ = 0;
+    font_texture_dirty_ = false;
+    true_type_font_loaded_ = false;
+    font_data_.clear();
+    delete font_info_;
+    font_info_ = nullptr;
+    font_scale_ = 1.0f;
+    font_ascent_ = 0.0f;
+    font_descent_ = 0.0f;
+    font_line_gap_ = 0.0f;
+    font_line_height_ = font_base_size_;
     renderer_ = nullptr;
     renderer_impl_ = nullptr;
     device_ = nullptr;
@@ -247,7 +359,23 @@ void OverlayRenderer::BeginFrame(
 
 void OverlayRenderer::AddRenderGraphPass(
     RenderGraph& graph, uint32_t image_index) {
-    if (!HasDrawCommands() || !EnsureBuffers()) {
+    if (!HasDrawCommands()) {
+        return;
+    }
+
+    const TextureHandle previous_font_texture = font_texture_handle_;
+    if (font_texture_dirty_ && !UploadFontTextureIfNeeded()) {
+        return;
+    }
+    if (font_texture_handle_ != previous_font_texture) {
+        for (OverlayGpuBatch& batch : batches_) {
+            if (batch.texture == previous_font_texture) {
+                batch.texture = font_texture_handle_;
+            }
+        }
+    }
+
+    if (!EnsureBuffers()) {
         return;
     }
 
@@ -426,20 +554,27 @@ void OverlayRenderer::Text(
 Vec2 OverlayRenderer::MeasureText(
     std::string_view text, const OverlayTextStyle& style) const {
     const float size = std::max(1.0f, style.size * dpi_scale_);
-    const float scale = size / kGlyphBaseHeight;
-    const float line_height = size;
+    const float base_height =
+        true_type_font_loaded_ ? font_base_size_ : kGlyphBaseHeight;
+    const float scale = size / base_height;
+    const float line_height =
+        (true_type_font_loaded_ ? font_line_height_ : kGlyphBaseHeight) *
+        scale;
     float line_width = 0.0f;
     float max_width = 0.0f;
     float total_height = line_height;
 
-    for (char c : text) {
-        if (c == '\n') {
+    size_t index = 0;
+    while (index < text.size()) {
+        const uint32_t codepoint = NextCodepoint(text, &index);
+        if (codepoint == '\n') {
             max_width = std::max(max_width, line_width);
             line_width = 0.0f;
             total_height += line_height;
             continue;
         }
-        line_width += GetGlyph(c).advance * scale;
+        EnsureGlyph(codepoint);
+        line_width += GetGlyph(codepoint).advance * scale;
     }
     max_width = std::max(max_width, line_width);
     return Vec2(max_width, total_height);
@@ -504,11 +639,48 @@ bool OverlayRenderer::CreatePipeline(
     return pipeline_ != INVALID_PIPELINE;
 }
 
-bool OverlayRenderer::CreateBuiltinTextures() {
+bool OverlayRenderer::CreateBuiltinTextures(
+    const std::vector<std::string>& font_paths) {
     const uint8_t white_pixel[4] = {255, 255, 255, 255};
     white_texture_ = CreateRHITexture(
         device_, 1, 1, RHITextureFormat::R8G8B8A8_UNORM,
         RHITextureUsage::Sampled, white_pixel);
+
+    const bool loaded_true_type = LoadTrueTypeFont(font_paths);
+    RHISamplerDesc sampler_desc;
+    sampler_desc.min_filter =
+        loaded_true_type ? RHISamplerFilter::Linear
+                         : RHISamplerFilter::Nearest;
+    sampler_desc.mag_filter =
+        loaded_true_type ? RHISamplerFilter::Linear
+                         : RHISamplerFilter::Nearest;
+    sampler_desc.address_mode_u = RHISamplerAddressMode::ClampToEdge;
+    sampler_desc.address_mode_v = RHISamplerAddressMode::ClampToEdge;
+    sampler_desc.address_mode_w = RHISamplerAddressMode::ClampToEdge;
+    sampler_desc.max_lod = 1.0f;
+    overlay_sampler_ = CreateRHISampler(device_, sampler_desc);
+    if (!white_texture_ || !overlay_sampler_) {
+        return false;
+    }
+
+    white_texture_handle_ =
+        renderer_->RegisterTexture(
+            white_texture_.get(), overlay_sampler_.get());
+    if (white_texture_handle_ == INVALID_TEXTURE) {
+        return false;
+    }
+
+    if (loaded_true_type) {
+        ResetDynamicFontAtlas();
+        for (uint32_t codepoint = kGlyphFirst;
+             codepoint < kGlyphFirst + kGlyphCount; ++codepoint) {
+            EnsureGlyph(codepoint);
+        }
+        if (!UploadFontTextureIfNeeded()) {
+            return false;
+        }
+        return font_texture_handle_ != INVALID_TEXTURE;
+    }
 
     std::vector<uint8_t> atlas(
         kGlyphAtlasWidth * kGlyphAtlasHeight * 4, 0);
@@ -551,10 +723,15 @@ bool OverlayRenderer::CreateBuiltinTextures() {
         const float v1 =
             static_cast<float>((glyph_row + 1) * kGlyphCellHeight) /
             static_cast<float>(kGlyphAtlasHeight);
-        glyphs_[glyph_index] = {
+        glyphs_[static_cast<uint32_t>(character)] = {
             .uv_min = Vec2(u0, v0),
             .uv_max = Vec2(u1, v1),
+            .size = Vec2(
+                static_cast<float>(kGlyphCellWidth),
+                static_cast<float>(kGlyphCellHeight)),
+            .offset = Vec2(0.0f),
             .advance = character == ' ' ? 4.0f : kGlyphAdvance,
+            .visible = character != ' ',
         };
     }
 
@@ -563,27 +740,237 @@ bool OverlayRenderer::CreateBuiltinTextures() {
         RHITextureFormat::R8G8B8A8_UNORM, RHITextureUsage::Sampled,
         atlas.data());
 
-    RHISamplerDesc sampler_desc;
-    sampler_desc.min_filter = RHISamplerFilter::Nearest;
-    sampler_desc.mag_filter = RHISamplerFilter::Nearest;
-    sampler_desc.address_mode_u = RHISamplerAddressMode::ClampToEdge;
-    sampler_desc.address_mode_v = RHISamplerAddressMode::ClampToEdge;
-    sampler_desc.address_mode_w = RHISamplerAddressMode::ClampToEdge;
-    sampler_desc.max_lod = 1.0f;
-    overlay_sampler_ = CreateRHISampler(device_, sampler_desc);
-
-    if (!white_texture_ || !font_texture_ || !overlay_sampler_) {
+    if (!font_texture_) {
         return false;
     }
 
-    white_texture_handle_ =
-        renderer_->RegisterTexture(
-            white_texture_.get(), overlay_sampler_.get());
     font_texture_handle_ =
         renderer_->RegisterTexture(
             font_texture_.get(), overlay_sampler_.get());
-    return white_texture_handle_ != INVALID_TEXTURE &&
-        font_texture_handle_ != INVALID_TEXTURE;
+    return font_texture_handle_ != INVALID_TEXTURE;
+}
+
+bool OverlayRenderer::LoadTrueTypeFont(
+    const std::vector<std::string>& font_paths) {
+    const std::filesystem::path font_path = ResolveUIFontPath(font_paths);
+    if (font_path.empty()) {
+        LOG_WARN(
+            "Runtime Overlay UI did not find a CJK-capable UI font; "
+            "falling back to ASCII bitmap text");
+        return false;
+    }
+
+    std::vector<uint8_t> data;
+    if (!ReadBinaryFile(font_path, &data)) {
+        LOG_WARN(
+            "Failed to read Runtime Overlay UI font '{}'; "
+            "falling back to ASCII bitmap text",
+            font_path.string());
+        return false;
+    }
+
+    auto* info = new stbtt_fontinfo();
+    const int font_offset =
+        stbtt_GetFontOffsetForIndex(data.data(), 0);
+    if (font_offset < 0 ||
+        !stbtt_InitFont(info, data.data(), font_offset)) {
+        LOG_WARN(
+            "Failed to initialize Runtime Overlay UI font '{}'; "
+            "falling back to ASCII bitmap text",
+            font_path.string());
+        delete info;
+        return false;
+    }
+
+    int ascent = 0;
+    int descent = 0;
+    int line_gap = 0;
+    stbtt_GetFontVMetrics(info, &ascent, &descent, &line_gap);
+    font_data_ = std::move(data);
+    font_info_ = info;
+    true_type_font_loaded_ = true;
+    font_scale_ = stbtt_ScaleForPixelHeight(font_info_, font_base_size_);
+    font_ascent_ = static_cast<float>(ascent) * font_scale_;
+    font_descent_ = static_cast<float>(descent) * font_scale_;
+    font_line_gap_ = static_cast<float>(line_gap) * font_scale_;
+    font_line_height_ =
+        std::max(1.0f, font_ascent_ - font_descent_ + font_line_gap_);
+    LOG_INFO(
+        "Runtime Overlay UI font loaded: {}",
+        font_path.string());
+    return true;
+}
+
+void OverlayRenderer::ResetDynamicFontAtlas() {
+    glyphs_.clear();
+    font_atlas_.assign(
+        kDynamicFontAtlasWidth * kDynamicFontAtlasHeight * 4, 0);
+    font_atlas_cursor_x_ = 1;
+    font_atlas_cursor_y_ = 1;
+    font_atlas_row_height_ = 0;
+    font_texture_dirty_ = true;
+}
+
+bool OverlayRenderer::EnsureGlyph(uint32_t codepoint) const {
+    if (glyphs_.find(codepoint) != glyphs_.end()) {
+        return true;
+    }
+
+    if (!true_type_font_loaded_ || !font_info_) {
+        if (codepoint != '?' && glyphs_.find('?') != glyphs_.end()) {
+            return true;
+        }
+        return false;
+    }
+
+    uint32_t resolved_codepoint = codepoint;
+    if (stbtt_FindGlyphIndex(font_info_, static_cast<int>(codepoint)) == 0 &&
+        codepoint != '?') {
+        resolved_codepoint = '?';
+    }
+
+    if (resolved_codepoint != codepoint) {
+        if (!EnsureGlyph(resolved_codepoint)) {
+            return false;
+        }
+        glyphs_[codepoint] = glyphs_.at(resolved_codepoint);
+        return true;
+    }
+
+    int advance_width = 0;
+    int left_side_bearing = 0;
+    stbtt_GetCodepointHMetrics(
+        font_info_, static_cast<int>(codepoint),
+        &advance_width, &left_side_bearing);
+
+    int x0 = 0;
+    int y0 = 0;
+    int x1 = 0;
+    int y1 = 0;
+    stbtt_GetCodepointBitmapBox(
+        font_info_, static_cast<int>(codepoint), font_scale_, font_scale_,
+        &x0, &y0, &x1, &y1);
+
+    const int glyph_width = std::max(0, x1 - x0);
+    const int glyph_height = std::max(0, y1 - y0);
+    const float advance =
+        std::max(1.0f, static_cast<float>(advance_width) * font_scale_);
+
+    Glyph glyph;
+    glyph.size = Vec2(
+        static_cast<float>(glyph_width),
+        static_cast<float>(glyph_height));
+    glyph.offset = Vec2(
+        static_cast<float>(x0),
+        font_ascent_ + static_cast<float>(y0));
+    glyph.advance = advance;
+    glyph.visible = glyph_width > 0 && glyph_height > 0;
+
+    if (!glyph.visible) {
+        glyphs_[codepoint] = glyph;
+        return true;
+    }
+
+    constexpr uint32_t kPadding = 1;
+    const uint32_t packed_width =
+        static_cast<uint32_t>(glyph_width) + kPadding * 2;
+    const uint32_t packed_height =
+        static_cast<uint32_t>(glyph_height) + kPadding * 2;
+    if (packed_width >= kDynamicFontAtlasWidth ||
+        packed_height >= kDynamicFontAtlasHeight) {
+        LOG_WARN(
+            "Runtime Overlay UI glyph U+{:04X} is too large for the atlas",
+            codepoint);
+        return codepoint == '?' ? false : EnsureGlyph('?');
+    }
+
+    if (font_atlas_cursor_x_ + packed_width > kDynamicFontAtlasWidth) {
+        font_atlas_cursor_x_ = 1;
+        font_atlas_cursor_y_ += font_atlas_row_height_ + kPadding;
+        font_atlas_row_height_ = 0;
+    }
+    if (font_atlas_cursor_y_ + packed_height > kDynamicFontAtlasHeight) {
+        LOG_WARN(
+            "Runtime Overlay UI font atlas is full; missing glyph U+{:04X}",
+            codepoint);
+        return codepoint == '?' ? false : EnsureGlyph('?');
+    }
+
+    const uint32_t atlas_x = font_atlas_cursor_x_ + kPadding;
+    const uint32_t atlas_y = font_atlas_cursor_y_ + kPadding;
+    std::vector<uint8_t> glyph_bitmap(
+        static_cast<size_t>(glyph_width) *
+        static_cast<size_t>(glyph_height));
+    stbtt_MakeCodepointBitmap(
+        font_info_, glyph_bitmap.data(), glyph_width, glyph_height,
+        glyph_width, font_scale_, font_scale_, static_cast<int>(codepoint));
+
+    for (int y = 0; y < glyph_height; ++y) {
+        for (int x = 0; x < glyph_width; ++x) {
+            const uint8_t alpha =
+                glyph_bitmap[static_cast<size_t>(y) *
+                             static_cast<size_t>(glyph_width) +
+                             static_cast<size_t>(x)];
+            const uint32_t pixel_x = atlas_x + static_cast<uint32_t>(x);
+            const uint32_t pixel_y = atlas_y + static_cast<uint32_t>(y);
+            const size_t offset =
+                (static_cast<size_t>(pixel_y) *
+                 static_cast<size_t>(kDynamicFontAtlasWidth) +
+                 static_cast<size_t>(pixel_x)) *
+                4u;
+            font_atlas_[offset + 0] = 255;
+            font_atlas_[offset + 1] = 255;
+            font_atlas_[offset + 2] = 255;
+            font_atlas_[offset + 3] = alpha;
+        }
+    }
+
+    glyph.uv_min = Vec2(
+        static_cast<float>(atlas_x) /
+            static_cast<float>(kDynamicFontAtlasWidth),
+        static_cast<float>(atlas_y) /
+            static_cast<float>(kDynamicFontAtlasHeight));
+    glyph.uv_max = Vec2(
+        static_cast<float>(atlas_x + static_cast<uint32_t>(glyph_width)) /
+            static_cast<float>(kDynamicFontAtlasWidth),
+        static_cast<float>(atlas_y + static_cast<uint32_t>(glyph_height)) /
+            static_cast<float>(kDynamicFontAtlasHeight));
+    glyphs_[codepoint] = glyph;
+
+    font_atlas_cursor_x_ += packed_width;
+    font_atlas_row_height_ =
+        std::max(font_atlas_row_height_, packed_height);
+    font_texture_dirty_ = true;
+    return true;
+}
+
+bool OverlayRenderer::UploadFontTextureIfNeeded() {
+    if (!font_texture_dirty_ && font_texture_handle_ != INVALID_TEXTURE) {
+        return true;
+    }
+    if (font_atlas_.empty() || !overlay_sampler_ || !renderer_) {
+        return false;
+    }
+
+    if (font_texture_handle_ != INVALID_TEXTURE) {
+        renderer_->WaitIdle();
+        renderer_->DestroyTexture(font_texture_handle_);
+        font_texture_handle_ = INVALID_TEXTURE;
+        font_texture_.reset();
+    }
+
+    font_texture_ = CreateRHITexture(
+        device_, kDynamicFontAtlasWidth, kDynamicFontAtlasHeight,
+        RHITextureFormat::R8G8B8A8_UNORM, RHITextureUsage::Sampled,
+        font_atlas_.data());
+    if (!font_texture_) {
+        return false;
+    }
+    font_texture_handle_ =
+        renderer_->RegisterTexture(
+            font_texture_.get(), overlay_sampler_.get());
+    font_texture_dirty_ = false;
+    return font_texture_handle_ != INVALID_TEXTURE;
 }
 
 bool OverlayRenderer::EnsureBuffers() {
@@ -752,23 +1139,29 @@ void OverlayRenderer::AddTextGeometry(
     Vec2 position, std::string_view text,
     const OverlayTextStyle& style, const UIColor& color) {
     const float size = std::max(1.0f, style.size * dpi_scale_);
-    const float scale = size / kGlyphBaseHeight;
-    const float line_height = size;
+    const float base_height =
+        true_type_font_loaded_ ? font_base_size_ : kGlyphBaseHeight;
+    const float scale = size / base_height;
+    const float line_height =
+        (true_type_font_loaded_ ? font_line_height_ : kGlyphBaseHeight) *
+        scale;
     const Vec2 origin = position;
     Vec2 cursor = origin;
 
-    for (char c : text) {
-        if (c == '\n') {
+    size_t index = 0;
+    while (index < text.size()) {
+        const uint32_t codepoint = NextCodepoint(text, &index);
+        if (codepoint == '\n') {
             cursor.x = origin.x;
             cursor.y += line_height;
             continue;
         }
-        const Glyph glyph = GetGlyph(c);
-        if (c != ' ') {
-            const Vec2 glyph_size(
-                static_cast<float>(kGlyphCellWidth) * scale,
-                static_cast<float>(kGlyphCellHeight) * scale);
-            const UIRect glyph_rect = {cursor, cursor + glyph_size};
+        EnsureGlyph(codepoint);
+        const Glyph& glyph = GetGlyph(codepoint);
+        if (glyph.visible) {
+            const Vec2 glyph_min = cursor + glyph.offset * scale;
+            const Vec2 glyph_size = glyph.size * scale;
+            const UIRect glyph_rect = {glyph_min, glyph_min + glyph_size};
             AddQuad(
                 font_texture_handle_, glyph_rect,
                 glyph.uv_min, glyph.uv_max, color);
@@ -785,15 +1178,26 @@ Vec2 OverlayRenderer::ToClipPosition(Vec2 pixel_position) const {
         1.0f - pixel_position.y / height * 2.0f);
 }
 
-OverlayRenderer::Glyph OverlayRenderer::GetGlyph(char character) const {
-    unsigned char value = static_cast<unsigned char>(character);
-    if (value >= 'a' && value <= 'z') {
-        value = static_cast<unsigned char>(value - 'a' + 'A');
+const OverlayRenderer::Glyph& OverlayRenderer::GetGlyph(
+    uint32_t codepoint) const {
+    auto it = glyphs_.find(codepoint);
+    if (it != glyphs_.end()) {
+        return it->second;
     }
-    if (value < kGlyphFirst || value >= kGlyphFirst + kGlyphCount) {
-        value = '?';
+    EnsureGlyph(codepoint);
+    it = glyphs_.find(codepoint);
+    if (it != glyphs_.end()) {
+        return it->second;
     }
-    return glyphs_[value - kGlyphFirst];
+    it = glyphs_.find('?');
+    if (it != glyphs_.end()) {
+        return it->second;
+    }
+    static const Glyph kMissingGlyph = {
+        .size = Vec2(kGlyphCellWidth, kGlyphCellHeight),
+        .advance = kGlyphAdvance,
+    };
+    return kMissingGlyph;
 }
 
 }  // namespace leisure

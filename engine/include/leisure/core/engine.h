@@ -1,6 +1,7 @@
 #pragma once
 
 #include "leisure/audio/audio_system.h"
+#include "leisure/core/localization.h"
 #include "leisure/core/window.h"
 #include "leisure/core/performance_stats.h"
 #include "leisure/events/event_bus.h"
@@ -47,6 +48,7 @@ namespace leisure {
         bool enable_audio = false;
         AudioSystemConfig audio;
         std::vector<std::string> asset_search_paths;
+        std::vector<std::string> ui_font_paths;
         
         /**
          * @brief Maximum number of frames that can be processed simultaneously.
@@ -153,6 +155,10 @@ namespace leisure {
         PerformanceStats* GetPerformanceStats() const {
             return performance_stats_.get();
         }
+        Localization* GetLocalization() { return &localization_; }
+        const Localization* GetLocalization() const {
+            return &localization_;
+        }
         ResourceManager* GetResourceManager() const {
             return resource_manager_.get();
         }
@@ -226,6 +232,7 @@ namespace leisure {
         RenderGraphCallback render_graph_callback_;
         std::unique_ptr<ToolUIBackend> tool_ui_backend_;
         std::unique_ptr<OverlayRenderer> overlay_renderer_;
+        Localization localization_;
         
         // Frame management (managed by Engine, not Swapchain)
         uint32_t current_frame_ = 0;

@@ -8,8 +8,10 @@
 
 #include <algorithm>
 #include <cstdarg>
+#include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <GLFW/glfw3.h>
 #include <backends/imgui_impl_glfw.h>
@@ -25,6 +27,64 @@ void CheckVkResult(VkResult result) {
     if (result != VK_SUCCESS) {
         LOG_ERROR("ImGui Vulkan error: {}", static_cast<int>(result));
     }
+}
+
+std::vector<std::filesystem::path> DefaultUIFontCandidates() {
+    return {
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simhei.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    };
+}
+
+std::filesystem::path ResolveUIFontPath(
+    const std::vector<std::string>& configured_paths) {
+    std::vector<std::filesystem::path> candidates;
+    for (const std::string& path : configured_paths) {
+        if (!path.empty()) {
+            candidates.emplace_back(path);
+        }
+    }
+    const auto defaults = DefaultUIFontCandidates();
+    candidates.insert(candidates.end(), defaults.begin(), defaults.end());
+
+    for (const std::filesystem::path& candidate : candidates) {
+        std::error_code error;
+        if (std::filesystem::exists(candidate, error) &&
+            std::filesystem::is_regular_file(candidate, error)) {
+            return candidate;
+        }
+    }
+    return {};
+}
+
+void LoadUIFont(ImGuiIO& io, const std::vector<std::string>& font_paths) {
+    const std::filesystem::path font_path = ResolveUIFontPath(font_paths);
+    if (font_path.empty()) {
+        io.Fonts->AddFontDefault();
+        LOG_WARN(
+            "ToolUI did not find a CJK-capable UI font; "
+            "falling back to Dear ImGui default font");
+        return;
+    }
+
+    ImFont* font = io.Fonts->AddFontFromFileTTF(
+        font_path.string().c_str(), 16.0f);
+    if (!font) {
+        io.Fonts->AddFontDefault();
+        LOG_WARN(
+            "Failed to load ToolUI font '{}'; "
+            "falling back to Dear ImGui default font",
+            font_path.string());
+        return;
+    }
+    LOG_INFO("ToolUI font loaded: {}", font_path.string());
 }
 
 void CountImGuiDraws(
@@ -52,7 +112,8 @@ void CountImGuiDraws(
 }  // namespace
 
 bool ImGuiLayer::Initialize(IWindow* window, IRHIDevice* device,
-                            IRHISwapchain* swapchain) {
+                            IRHISwapchain* swapchain,
+                            const std::vector<std::string>& font_paths) {
     if (!window || !device || !swapchain) return false;
 
     IMGUI_CHECKVERSION();
@@ -60,6 +121,7 @@ bool ImGuiLayer::Initialize(IWindow* window, IRHIDevice* device,
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.IniFilename = nullptr;
+    LoadUIFont(io, font_paths);
     ImGui::StyleColorsDark();
 
     auto* glfw_window = static_cast<GLFWwindow*>(window->GetNativeWindow());

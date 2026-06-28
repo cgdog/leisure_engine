@@ -209,6 +209,11 @@ Frame callback order is:
   text styles. There is no global runtime overlay scale setting yet.
 - Runtime overlay rows/columns should use `OverlayUI::LinearLayout` with
   measured item sizes instead of fixed x/y offsets when text or DPI can change.
+- Runtime overlay UI and ToolUI text are UTF-8. Use engine localization keys
+  for multilingual text, and use `EngineConfig::ui_font_paths` when an
+  application needs to ship or force a specific UI font. The engine may fall
+  back to system CJK-capable fonts during development and to the built-in ASCII
+  overlay bitmap font only when no usable TrueType/OpenType font is found.
 
 ## Physics Boundary Rules
 

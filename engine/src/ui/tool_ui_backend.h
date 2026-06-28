@@ -1,6 +1,8 @@
 #pragma once
 
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "leisure/ui/tool_ui.h"
 
@@ -17,7 +19,8 @@ public:
     ~ToolUIBackend() override = default;
 
     virtual bool Initialize(IWindow* window, IRHIDevice* device,
-                            IRHISwapchain* swapchain) = 0;
+                            IRHISwapchain* swapchain,
+                            const std::vector<std::string>& font_paths) = 0;
     virtual void Shutdown() = 0;
     virtual void BeginFrame() = 0;
     virtual void EndFrame() = 0;

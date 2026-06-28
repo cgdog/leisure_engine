@@ -7,7 +7,8 @@ namespace leisure {
 class ImGuiLayer final : public ToolUIBackend {
 public:
     bool Initialize(IWindow* window, IRHIDevice* device,
-                    IRHISwapchain* swapchain) override;
+                    IRHISwapchain* swapchain,
+                    const std::vector<std::string>& font_paths) override;
     void Shutdown() override;
     void BeginFrame() override;
     void EndFrame() override;

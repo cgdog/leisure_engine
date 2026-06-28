@@ -184,7 +184,8 @@ namespace leisure {
         if (config_.enable_tool_ui || config_.enable_performance_stats) {
             tool_ui_backend_ = CreateToolUIBackend();
             if (!tool_ui_backend_ || !tool_ui_backend_->Initialize(
-                    window_.get(), rhi_device_.get(), swapchain_.get())) {
+                    window_.get(), rhi_device_.get(), swapchain_.get(),
+                    config_.ui_font_paths)) {
                 LOG_ERROR("Failed to initialize the ToolUI backend");
                 return false;
             }
@@ -195,7 +196,7 @@ namespace leisure {
             overlay_renderer_ = std::make_unique<OverlayRenderer>();
             if (!overlay_renderer_->Initialize(
                     renderer_.get(), rhi_device_.get(),
-                    config_.shader_directory)) {
+                    config_.shader_directory, config_.ui_font_paths)) {
                 LOG_ERROR("Failed to initialize the Runtime Overlay UI");
                 return false;
             }

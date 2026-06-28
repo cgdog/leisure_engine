@@ -13,6 +13,7 @@ target_sources(${engine_name}
     src/core/camera.cpp
     src/core/transform.cpp
     src/core/performance_stats.cpp
+    src/core/localization.cpp
     src/audio/audio_system.cpp
     src/audio/backend/miniaudio/miniaudio_impl.cpp
     src/input/input_system.cpp
