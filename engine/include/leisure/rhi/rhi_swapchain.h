@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -19,6 +20,18 @@ namespace leisure {
         uint32_t height = 0;
         uint32_t max_frames_in_flight = 3;
         bool vsync = true;
+    };
+
+    /**
+     * @brief CPU-readable RGBA8 snapshot of a rendered swapchain image.
+     *
+     * This is intended for development tooling, screenshots, documentation
+     * generation, and automated visual checks. It may stall the GPU.
+     */
+    struct RHISwapchainCapture {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        std::vector<uint8_t> rgba8;
     };
 
     /**
@@ -95,6 +108,15 @@ namespace leisure {
          * @return void* Native image view handle (VkImageView for Vulkan).
          */
         virtual void* GetNativeImageView(uint32_t image_index) const = 0;
+
+        /**
+         * @brief Captures a rendered swapchain image into CPU-readable RGBA8.
+         *
+         * The image must have completed rendering and be in present layout.
+         * Implementations may perform a synchronous GPU readback.
+         */
+        virtual bool CaptureImage(uint32_t image_index,
+                                  RHISwapchainCapture* out_capture) = 0;
 
         /**
          * @brief Gets the number of images in the swapchain.

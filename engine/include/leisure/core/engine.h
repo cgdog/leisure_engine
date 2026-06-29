@@ -110,6 +110,14 @@ namespace leisure {
         void RequestShutdown();
 
         /**
+         * @brief Captures the next presented frame to an uncompressed BMP file.
+         *
+         * Intended for visual tests, screenshots, and documentation tooling.
+         * The capture stalls the GPU on the requested frame.
+         */
+        void RequestScreenshot(std::string output_path);
+
+        /**
          * @brief Returns true while the main loop is active.
          */
         bool IsRunning() const { return running_; }
@@ -239,6 +247,7 @@ namespace leisure {
         float elapsed_time_ = 0.0f;
         bool running_ = false;
         bool shutdown_requested_ = false;
+        std::string screenshot_request_path_;
         std::vector<std::unique_ptr<IRHICommandBuffer>> command_buffers_;
         std::vector<std::unique_ptr<IRHISemaphore>> image_available_semaphores_;
         std::vector<std::unique_ptr<IRHISemaphore>> render_finished_semaphores_;

@@ -700,10 +700,13 @@ namespace leisure {
         device_ = device;
         swapchain_ = swapchain;
 
-        // Create descriptor pool via RHI abstraction
+        // Transient per-frame descriptor sets are allocated per draw and freed
+        // when the frame slot fence completes. Multi-pass scenes need enough
+        // headroom for scene, shadow, post, and UI draws in the same slot.
+        constexpr uint32_t kTransientDescriptorSetPoolSize = 4096;
         descriptor_pool_ = CreateRHIDescriptorPool(
             device_,
-            256,
+            kTransientDescriptorSetPoolSize,
             {RHIDescriptorType::CombinedImageSampler,
              RHIDescriptorType::UniformBuffer,
              RHIDescriptorType::StorageBuffer}
@@ -1347,17 +1350,18 @@ namespace leisure {
             RHITextureFormat::R8G8B8A8_UNORM;
     }
 
-    void Renderer::BindMaterialResources(
+    bool Renderer::BindMaterialResources(
         IRHICommandBuffer* command_buffer,
         const MaterialParameters& material,
         const PipelineResource& pipeline_resource,
         IRHIPipeline* pipeline,
         bool use_environment_fallback) {
         if (!pipeline) {
-            return;
+            return false;
         }
         void* pipeline_layout = pipeline->GetNativePipelineLayout();
-        if (!pipeline_layout || pipeline_resource.layout.descriptor_bindings.empty()) return;
+        if (!pipeline_layout) return false;
+        if (pipeline_resource.layout.descriptor_bindings.empty()) return true;
 
         std::unordered_map<uint32_t, void*> descriptor_sets_by_set;
         std::unordered_set<uint32_t> bound_sets;
@@ -1414,11 +1418,9 @@ namespace leisure {
                             : fallback_texture_2d_.get();
                     sampler = fallback_sampler_.get();
                 }
-                if (!texture || !sampler) {
-                    continue;
-                }
+                if (!texture || !sampler) return false;
                 descriptor_set = allocate_set(binding.set);
-                if (!descriptor_set) continue;
+                if (!descriptor_set) return false;
                 descriptor_pool_->WriteImageSampler(
                     descriptor_set, binding.binding, texture, sampler);
             } else {
@@ -1442,12 +1444,20 @@ namespace leisure {
                     buffer_binding.buffer = forward_plus_indices_buffer_;
                     buffer_binding.range = forward_plus_indices_capacity_;
                 } else {
-                    continue;
+                    LOG_ERROR(
+                        "Missing required buffer descriptor '{}'",
+                        binding.name);
+                    return false;
                 }
                 auto buffer_it = buffers_.find(buffer_binding.buffer);
-                if (buffer_it == buffers_.end() || !buffer_it->second.buffer) continue;
+                if (buffer_it == buffers_.end() || !buffer_it->second.buffer) {
+                    LOG_ERROR(
+                        "Invalid buffer for descriptor '{}'",
+                        binding.name);
+                    return false;
+                }
                 descriptor_set = allocate_set(binding.set);
-                if (!descriptor_set) continue;
+                if (!descriptor_set) return false;
                 descriptor_pool_->WriteBuffer(
                     descriptor_set, binding.binding, buffer_it->second.buffer.get(),
                     buffer_binding.offset, buffer_binding.range,
@@ -1461,6 +1471,7 @@ namespace leisure {
                 pipeline_layout, descriptor_sets_by_set[set],
                 pipeline->GetBindPoint(), set);
         }
+        return true;
     }
 
     bool Renderer::DispatchCompute(IRHICommandBuffer* command_buffer,
@@ -1478,9 +1489,11 @@ namespace leisure {
         const auto& resource = it->second;
         command_buffer->BindPipeline(
             resource.pipeline->GetNativeHandle(), RHIPipelineBindPoint::Compute);
-        BindMaterialResources(
-            command_buffer, parameters, resource,
-            resource.pipeline.get(), false);
+        if (!BindMaterialResources(
+                command_buffer, parameters, resource,
+                resource.pipeline.get(), false)) {
+            return false;
+        }
         if (resource.layout.push_constant_size > 0) {
             std::vector<uint8_t> data(resource.layout.push_constant_size, 0);
             ApplyMaterialPushConstants(data, resource.layout, parameters);
@@ -1504,7 +1517,8 @@ namespace leisure {
         uint32_t width,
         uint32_t height,
         const std::vector<DrawCall>& draws,
-        const MaterialParameters& pass_parameters) {
+        const MaterialParameters& pass_parameters,
+        bool use_draw_pipelines) {
         if (!command_buffer || !depth_texture ||
             pipelines_.find(pipeline) == pipelines_.end() ||
             !command_buffer->BeginDepthRendering(
@@ -1513,7 +1527,9 @@ namespace leisure {
         }
         for (const DrawCall& source : draws) {
             DrawCall draw = source;
-            draw.pipeline = pipeline;
+            draw.pipeline =
+                use_draw_pipelines && source.pipeline != INVALID_PIPELINE ?
+                    source.pipeline : pipeline;
             draw.material.MergeFrom(pass_parameters);
             ExecuteDrawCall(
                 command_buffer, draw, width, height, RenderViewport{}, nullptr,
@@ -2074,8 +2090,13 @@ namespace leisure {
         command_buffer->SetScissor(0, 0, width, height);
         command_buffer->BindPipeline(
             pipeline->GetNativeHandle(), pipeline->GetBindPoint());
-        BindMaterialResources(
-            command_buffer, desc.material, resource, pipeline, false);
+        if (!BindMaterialResources(
+                command_buffer, desc.material, resource, pipeline, false)) {
+            EndColorPass(
+                command_buffer, image_index,
+                desc.color_target, INVALID_TEXTURE);
+            return false;
+        }
         if (resource.layout.push_constant_size > 0) {
             std::vector<uint8_t> push_data(
                 resource.layout.push_constant_size, 0);
@@ -2170,8 +2191,10 @@ namespace leisure {
             }
             MaterialParameters material;
             material.SetTexture("gTexture", texture);
-            BindMaterialResources(
-                command_buffer, material, resource, pipeline, false);
+            if (!BindMaterialResources(
+                    command_buffer, material, resource, pipeline, false)) {
+                continue;
+            }
             command_buffer->DrawIndexed(
                 batch.index_count, 1, batch.first_index, 0, 0);
             if (performance_stats_) {
@@ -2359,9 +2382,11 @@ namespace leisure {
                 draw_call.instance_count);
         }
 
-        BindMaterialResources(
-            command_buffer, draw_material, pipeline_resource,
-            pipeline, true);
+        if (!BindMaterialResources(
+                command_buffer, draw_material, pipeline_resource,
+                pipeline, true)) {
+            return;
+        }
 
         command_buffer->BindVertexBuffer(0, mesh_resource.vertex_buffer.get(), 0);
 

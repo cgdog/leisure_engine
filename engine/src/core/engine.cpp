@@ -10,8 +10,108 @@
 #include <leisure/core/logger.h>
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <utility>
+#include <vector>
 
 namespace leisure {
+    namespace {
+        void WriteLE16(std::ofstream& output, uint16_t value) {
+            const char bytes[2] = {
+                static_cast<char>(value & 0xff),
+                static_cast<char>((value >> 8) & 0xff),
+            };
+            output.write(bytes, sizeof(bytes));
+        }
+
+        void WriteLE32(std::ofstream& output, uint32_t value) {
+            const char bytes[4] = {
+                static_cast<char>(value & 0xff),
+                static_cast<char>((value >> 8) & 0xff),
+                static_cast<char>((value >> 16) & 0xff),
+                static_cast<char>((value >> 24) & 0xff),
+            };
+            output.write(bytes, sizeof(bytes));
+        }
+
+        bool SaveRGBA8AsBMP(const std::string& path,
+                            const RHISwapchainCapture& capture) {
+            if (path.empty() || capture.width == 0 || capture.height == 0 ||
+                capture.rgba8.size() !=
+                    static_cast<size_t>(capture.width) * capture.height * 4) {
+                return false;
+            }
+
+            std::error_code error;
+            const std::filesystem::path output_path(path);
+            if (output_path.has_parent_path()) {
+                std::filesystem::create_directories(
+                    output_path.parent_path(), error);
+                if (error) {
+                    LOG_ERROR("Failed to create screenshot directory '{}': {}",
+                              output_path.parent_path().string(),
+                              error.message());
+                    return false;
+                }
+            }
+
+            std::ofstream output(path, std::ios::binary);
+            if (!output) {
+                LOG_ERROR("Failed to open screenshot file '{}'", path);
+                return false;
+            }
+
+            const uint32_t row_bytes = capture.width * 4;
+            const uint32_t image_bytes = row_bytes * capture.height;
+            const uint32_t file_header_bytes = 14;
+            const uint32_t dib_header_bytes = 40;
+            const uint32_t pixel_offset =
+                file_header_bytes + dib_header_bytes;
+            const uint32_t file_bytes = pixel_offset + image_bytes;
+
+            output.put('B');
+            output.put('M');
+            WriteLE32(output, file_bytes);
+            WriteLE16(output, 0);
+            WriteLE16(output, 0);
+            WriteLE32(output, pixel_offset);
+
+            WriteLE32(output, dib_header_bytes);
+            WriteLE32(output, capture.width);
+            WriteLE32(output, capture.height);
+            WriteLE16(output, 1);
+            WriteLE16(output, 32);
+            WriteLE32(output, 0);
+            WriteLE32(output, image_bytes);
+            WriteLE32(output, 2835);
+            WriteLE32(output, 2835);
+            WriteLE32(output, 0);
+            WriteLE32(output, 0);
+
+            std::vector<uint8_t> row(row_bytes);
+            for (uint32_t y = 0; y < capture.height; ++y) {
+                const uint32_t src_y = capture.height - 1u - y;
+                const size_t src_offset =
+                    static_cast<size_t>(src_y) * row_bytes;
+                for (uint32_t x = 0; x < capture.width; ++x) {
+                    const size_t src = src_offset +
+                        static_cast<size_t>(x) * 4;
+                    const size_t dst = static_cast<size_t>(x) * 4;
+                    row[dst + 0] = capture.rgba8[src + 2];
+                    row[dst + 1] = capture.rgba8[src + 1];
+                    row[dst + 2] = capture.rgba8[src + 0];
+                    row[dst + 3] = 255;
+                }
+                output.write(reinterpret_cast<const char*>(row.data()),
+                             row.size());
+            }
+
+            return output.good();
+        }
+    }  // namespace
+
     Engine::Engine() {
     }
 
@@ -468,6 +568,20 @@ namespace leisure {
                 in_flight_fences_[current_frame_].get()
             );
 
+            if (!screenshot_request_path_.empty()) {
+                in_flight_fences_[current_frame_]->Wait(UINT64_MAX);
+                RHISwapchainCapture capture;
+                if (swapchain_->CaptureImage(image_index, &capture) &&
+                    SaveRGBA8AsBMP(screenshot_request_path_, capture)) {
+                    LOG_INFO("Saved screenshot '{}'",
+                             screenshot_request_path_);
+                } else {
+                    LOG_ERROR("Failed to save screenshot '{}'",
+                              screenshot_request_path_);
+                }
+                screenshot_request_path_.clear();
+            }
+
             // Present the frame
             if (!swapchain_->Present(image_index, render_finished_semaphores_[current_frame_].get())) {
                 LOG_WARN("Failed to present frame");
@@ -506,6 +620,10 @@ namespace leisure {
         if (window_) {
             window_->RequestClose();
         }
+    }
+
+    void Engine::RequestScreenshot(std::string output_path) {
+        screenshot_request_path_ = std::move(output_path);
     }
 
     void Engine::SetApplication(Application* application) {

@@ -99,7 +99,8 @@ bool CascadedShadowMap::Initialize(
     IRHIDevice* device, IRenderer* renderer,
     const std::string& depth_vertex_shader,
     const CascadedShadowConfig& config,
-    uint32_t frames_in_flight) {
+    uint32_t frames_in_flight,
+    const std::string& instanced_depth_vertex_shader) {
     Cleanup();
     if (!device || !renderer) return false;
     device_ = device;
@@ -149,11 +150,22 @@ bool CascadedShadowMap::Initialize(
     pipeline_desc.depth_write_enable = true;
     pipeline_desc.depth_compare_op = DepthCompareOp::LessOrEqual;
     depth_pipeline_ = renderer_->CreateGraphicsPipeline(pipeline_desc);
+    if (!instanced_depth_vertex_shader.empty()) {
+        instanced_depth_shader_ =
+            renderer_->LoadShader(instanced_depth_vertex_shader, "main");
+        GraphicsPipelineDesc instanced_pipeline_desc = pipeline_desc;
+        instanced_pipeline_desc.vertex_shader = instanced_depth_shader_;
+        instanced_depth_pipeline_ =
+            renderer_->CreateGraphicsPipeline(instanced_pipeline_desc);
+    }
 
     if (texture_handle_ == INVALID_TEXTURE ||
         !all_data_buffers_valid ||
         depth_shader_ == INVALID_SHADER ||
-        depth_pipeline_ == INVALID_PIPELINE) {
+        depth_pipeline_ == INVALID_PIPELINE ||
+        (!instanced_depth_vertex_shader.empty() &&
+         (instanced_depth_shader_ == INVALID_SHADER ||
+          instanced_depth_pipeline_ == INVALID_PIPELINE))) {
         LOG_ERROR("Failed to initialize cascaded shadow map");
         Cleanup();
         return false;
@@ -163,6 +175,12 @@ bool CascadedShadowMap::Initialize(
 
 void CascadedShadowMap::Cleanup() {
     if (renderer_) {
+        if (instanced_depth_pipeline_ != INVALID_PIPELINE) {
+            renderer_->DestroyPipeline(instanced_depth_pipeline_);
+        }
+        if (instanced_depth_shader_ != INVALID_SHADER) {
+            renderer_->DestroyShader(instanced_depth_shader_);
+        }
         if (depth_pipeline_ != INVALID_PIPELINE) {
             renderer_->DestroyPipeline(depth_pipeline_);
         }
@@ -177,7 +195,9 @@ void CascadedShadowMap::Cleanup() {
         }
     }
     depth_pipeline_ = INVALID_PIPELINE;
+    instanced_depth_pipeline_ = INVALID_PIPELINE;
     depth_shader_ = INVALID_SHADER;
+    instanced_depth_shader_ = INVALID_SHADER;
     texture_handle_ = INVALID_TEXTURE;
     data_buffer_handles_.clear();
     current_data_buffer_handle_ = INVALID_BUFFER;
@@ -261,6 +281,16 @@ bool CascadedShadowMap::Render(
         std::clamp(config_.cascade_count, 1u, kMaxShadowCascades);
     const uint32_t render_count =
         depth_layers_initialized_ ? cascade_count : kMaxShadowCascades;
+    std::vector<DrawCall> shadow_draws;
+    const bool has_instanced_pipeline =
+        instanced_depth_pipeline_ != INVALID_PIPELINE;
+    if (has_instanced_pipeline) {
+        shadow_draws = frame_data.draws;
+        for (DrawCall& draw : shadow_draws) {
+            draw.pipeline = draw.instance_buffer != INVALID_INSTANCE_BUFFER ?
+                instanced_depth_pipeline_ : depth_pipeline_;
+        }
+    }
     for (uint32_t cascade = 0; cascade < render_count; ++cascade) {
         MaterialParameters parameters;
         parameters.SetMatrix4(
@@ -268,7 +298,8 @@ bool CascadedShadowMap::Render(
         if (!renderer_->RenderDepthPass(
                 command_buffer, depth_pipeline_, depth_texture_.get(),
                 cascade, config_.resolution, config_.resolution,
-                frame_data.draws, parameters)) {
+                has_instanced_pipeline ? shadow_draws : frame_data.draws,
+                parameters, has_instanced_pipeline)) {
             return false;
         }
     }
@@ -290,13 +321,24 @@ bool CascadedShadowMap::AddRenderGraphPasses(
         std::clamp(config_.cascade_count, 1u, kMaxShadowCascades);
     const uint32_t render_count =
         depth_layers_initialized_ ? cascade_count : kMaxShadowCascades;
+    std::vector<DrawCall> shadow_draws;
+    const bool has_instanced_pipeline =
+        instanced_depth_pipeline_ != INVALID_PIPELINE;
+    if (has_instanced_pipeline) {
+        shadow_draws = frame_data.draws;
+        for (DrawCall& draw : shadow_draws) {
+            draw.pipeline = draw.instance_buffer != INVALID_INSTANCE_BUFFER ?
+                instanced_depth_pipeline_ : depth_pipeline_;
+        }
+    }
     for (uint32_t cascade = 0; cascade < render_count; ++cascade) {
         graph.AddPass(
             "Directional Shadow Cascade " + std::to_string(cascade),
             [this](RenderGraphPassBuilder& builder) {
                 builder.WriteDepth(texture_handle_);
             },
-            [this, cascade, render_count, &frame_data](
+            [this, cascade, render_count, &frame_data, shadow_draws,
+             has_instanced_pipeline](
                 const RenderGraphContext& context) {
                 MaterialParameters parameters;
                 parameters.SetMatrix4(
@@ -306,7 +348,8 @@ bool CascadedShadowMap::AddRenderGraphPasses(
                         context.command_buffer, depth_pipeline_,
                         depth_texture_.get(), cascade,
                         config_.resolution, config_.resolution,
-                        frame_data.draws, parameters)) {
+                        has_instanced_pipeline ? shadow_draws : frame_data.draws,
+                        parameters, has_instanced_pipeline)) {
                     return false;
                 }
                 if (cascade + 1 == render_count) {

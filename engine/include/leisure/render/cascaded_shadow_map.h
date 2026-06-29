@@ -44,7 +44,8 @@ public:
     bool Initialize(IRHIDevice* device, IRenderer* renderer,
                     const std::string& depth_vertex_shader,
                     const CascadedShadowConfig& config = {},
-                    uint32_t frames_in_flight = 3);
+                    uint32_t frames_in_flight = 3,
+                    const std::string& instanced_depth_vertex_shader = {});
     void Cleanup();
 
     void Update(const Mat4& view_matrix,
@@ -84,7 +85,9 @@ private:
     std::unique_ptr<IRHITexture> depth_texture_;
     std::unique_ptr<IRHISampler> depth_sampler_;
     ShaderHandle depth_shader_ = INVALID_SHADER;
+    ShaderHandle instanced_depth_shader_ = INVALID_SHADER;
     PipelineHandle depth_pipeline_ = INVALID_PIPELINE;
+    PipelineHandle instanced_depth_pipeline_ = INVALID_PIPELINE;
     TextureHandle texture_handle_ = INVALID_TEXTURE;
     std::vector<BufferHandle> data_buffer_handles_;
     BufferHandle current_data_buffer_handle_ = INVALID_BUFFER;

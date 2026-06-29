@@ -75,6 +75,8 @@ namespace leisure {
          * @return void* Native image view handle (VkImageView for Vulkan).
          */
         void* GetNativeImageView(uint32_t image_index) const override;
+        bool CaptureImage(uint32_t image_index,
+                          RHISwapchainCapture* out_capture) override;
 
         /**
          * @brief Gets the number of images in the swapchain.

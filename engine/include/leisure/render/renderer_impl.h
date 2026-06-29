@@ -82,7 +82,8 @@ namespace leisure {
                              uint32_t width,
                              uint32_t height,
                              const std::vector<DrawCall>& draws,
-                             const MaterialParameters& pass_parameters = {}) override;
+                             const MaterialParameters& pass_parameters = {},
+                             bool use_draw_pipelines = false) override;
         bool RenderScenePass(
             IRHICommandBuffer* command_buffer, uint32_t image_index,
             const SceneRenderPassDesc& desc) override;
@@ -182,7 +183,7 @@ namespace leisure {
                                       const FrameParams* frame_override) const;
         void ApplyMaterialPushConstants(std::vector<uint8_t>& push_data, const ShaderLayout& layout,
                                         const MaterialParameters& material) const;
-        void BindMaterialResources(IRHICommandBuffer* command_buffer,
+        bool BindMaterialResources(IRHICommandBuffer* command_buffer,
                                    const MaterialParameters& material,
                                    const PipelineResource& pipeline_resource,
                                    IRHIPipeline* pipeline,

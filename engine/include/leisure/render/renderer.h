@@ -246,7 +246,8 @@ namespace leisure {
                                      uint32_t width,
                                      uint32_t height,
                                      const std::vector<DrawCall>& draws,
-                                     const MaterialParameters& pass_parameters = {}) = 0;
+                                     const MaterialParameters& pass_parameters = {},
+                                     bool use_draw_pipelines = false) = 0;
         virtual bool RenderScenePass(
             IRHICommandBuffer* command_buffer, uint32_t image_index,
             const SceneRenderPassDesc& desc) = 0;

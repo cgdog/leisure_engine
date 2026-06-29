@@ -6,6 +6,10 @@
 #include <vulkan/vulkan.h>
 #include <vk_mem_alloc.h>
 
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+
 #ifdef LEISURE_PLATFORM_DESKTOP
     #include <GLFW/glfw3.h>
 #endif
@@ -234,6 +238,211 @@ namespace leisure {
         void* GetDepthImageView() const { return depth_image_view_; }
         RHITextureFormat GetColorFormat() const { return color_format_; }
 
+        bool CaptureImage(uint32_t image_index,
+                          RHISwapchainCapture* out_capture) {
+            if (!out_capture) {
+                LOG_ERROR("CaptureImage: output capture is null");
+                return false;
+            }
+            if (!capture_supported_) {
+                LOG_ERROR(
+                    "CaptureImage: swapchain was not created with transfer "
+                    "source usage");
+                return false;
+            }
+            if (image_index >= swapchain_images_.size()) {
+                LOG_ERROR("CaptureImage: image_index {} out of range (size={})",
+                          image_index, swapchain_images_.size());
+                return false;
+            }
+
+            const uint32_t width = std::max(1u, config_.width);
+            const uint32_t height = std::max(1u, config_.height);
+            const VkDeviceSize byte_size =
+                static_cast<VkDeviceSize>(width) *
+                static_cast<VkDeviceSize>(height) * 4;
+
+            VmaAllocator allocator =
+                static_cast<VmaAllocator>(vulkan_device_->GetVmaAllocator());
+            VkBuffer staging_buffer = VK_NULL_HANDLE;
+            VmaAllocation staging_allocation = VK_NULL_HANDLE;
+
+            VkBufferCreateInfo buffer_info{};
+            buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+            buffer_info.size = byte_size;
+            buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+            VmaAllocationCreateInfo alloc_info{};
+            alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+            alloc_info.flags =
+                VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
+
+            if (vmaCreateBuffer(allocator, &buffer_info, &alloc_info,
+                                &staging_buffer, &staging_allocation,
+                                nullptr) != VK_SUCCESS) {
+                LOG_ERROR("CaptureImage: failed to create staging buffer");
+                return false;
+            }
+
+            VkCommandBuffer command_buffer = VK_NULL_HANDLE;
+            VkCommandBufferAllocateInfo cmd_alloc_info{};
+            cmd_alloc_info.sType =
+                VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+            cmd_alloc_info.commandPool = static_cast<VkCommandPool>(
+                vulkan_device_->GetNativeCommandPool());
+            cmd_alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            cmd_alloc_info.commandBufferCount = 1;
+
+            bool ok = true;
+            if (vkAllocateCommandBuffers(logical_device_, &cmd_alloc_info,
+                                         &command_buffer) != VK_SUCCESS) {
+                LOG_ERROR("CaptureImage: failed to allocate command buffer");
+                ok = false;
+            }
+
+            if (ok) {
+                VkCommandBufferBeginInfo begin_info{};
+                begin_info.sType =
+                    VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+                begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+                if (vkBeginCommandBuffer(command_buffer, &begin_info) !=
+                    VK_SUCCESS) {
+                    LOG_ERROR("CaptureImage: failed to begin command buffer");
+                    ok = false;
+                }
+            }
+
+            VkImage image = swapchain_images_[image_index];
+            if (ok) {
+                VkImageMemoryBarrier to_transfer{};
+                to_transfer.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                to_transfer.srcAccessMask = 0;
+                to_transfer.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+                to_transfer.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+                to_transfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                to_transfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                to_transfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                to_transfer.image = image;
+                to_transfer.subresourceRange.aspectMask =
+                    VK_IMAGE_ASPECT_COLOR_BIT;
+                to_transfer.subresourceRange.baseMipLevel = 0;
+                to_transfer.subresourceRange.levelCount = 1;
+                to_transfer.subresourceRange.baseArrayLayer = 0;
+                to_transfer.subresourceRange.layerCount = 1;
+
+                vkCmdPipelineBarrier(
+                    command_buffer,
+                    VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                    nullptr, 1, &to_transfer);
+
+                VkBufferImageCopy region{};
+                region.bufferOffset = 0;
+                region.bufferRowLength = 0;
+                region.bufferImageHeight = 0;
+                region.imageSubresource.aspectMask =
+                    VK_IMAGE_ASPECT_COLOR_BIT;
+                region.imageSubresource.mipLevel = 0;
+                region.imageSubresource.baseArrayLayer = 0;
+                region.imageSubresource.layerCount = 1;
+                region.imageOffset = {0, 0, 0};
+                region.imageExtent = {width, height, 1};
+
+                vkCmdCopyImageToBuffer(
+                    command_buffer, image,
+                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, staging_buffer, 1,
+                    &region);
+
+                VkImageMemoryBarrier to_present = to_transfer;
+                to_present.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+                to_present.dstAccessMask = 0;
+                to_present.oldLayout =
+                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                to_present.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+
+                vkCmdPipelineBarrier(
+                    command_buffer,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0,
+                    nullptr, 1, &to_present);
+
+                if (vkEndCommandBuffer(command_buffer) != VK_SUCCESS) {
+                    LOG_ERROR("CaptureImage: failed to end command buffer");
+                    ok = false;
+                }
+            }
+
+            if (ok) {
+                VkSubmitInfo submit_info{};
+                submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+                submit_info.commandBufferCount = 1;
+                submit_info.pCommandBuffers = &command_buffer;
+                if (vkQueueSubmit(present_queue_, 1, &submit_info,
+                                  VK_NULL_HANDLE) != VK_SUCCESS) {
+                    LOG_ERROR("CaptureImage: failed to submit readback copy");
+                    ok = false;
+                } else {
+                    vkQueueWaitIdle(present_queue_);
+                }
+            }
+
+            if (ok) {
+                vmaInvalidateAllocation(allocator, staging_allocation, 0,
+                                        byte_size);
+                void* mapped = nullptr;
+                if (vmaMapMemory(allocator, staging_allocation, &mapped) !=
+                    VK_SUCCESS) {
+                    LOG_ERROR("CaptureImage: failed to map staging buffer");
+                    ok = false;
+                } else {
+                    const auto* src =
+                        static_cast<const uint8_t*>(mapped);
+                    out_capture->width = width;
+                    out_capture->height = height;
+                    out_capture->rgba8.resize(
+                        static_cast<size_t>(byte_size));
+
+                    const bool bgra =
+                        swapchain_format_ == VK_FORMAT_B8G8R8A8_SRGB ||
+                        swapchain_format_ == VK_FORMAT_B8G8R8A8_UNORM;
+                    for (uint32_t y = 0; y < height; ++y) {
+                        for (uint32_t x = 0; x < width; ++x) {
+                            const size_t offset =
+                                (static_cast<size_t>(y) * width + x) * 4;
+                            if (bgra) {
+                                out_capture->rgba8[offset + 0] =
+                                    src[offset + 2];
+                                out_capture->rgba8[offset + 1] =
+                                    src[offset + 1];
+                                out_capture->rgba8[offset + 2] =
+                                    src[offset + 0];
+                                out_capture->rgba8[offset + 3] =
+                                    src[offset + 3];
+                            } else {
+                                out_capture->rgba8[offset + 0] =
+                                    src[offset + 0];
+                                out_capture->rgba8[offset + 1] =
+                                    src[offset + 1];
+                                out_capture->rgba8[offset + 2] =
+                                    src[offset + 2];
+                                out_capture->rgba8[offset + 3] =
+                                    src[offset + 3];
+                            }
+                        }
+                    }
+                    vmaUnmapMemory(allocator, staging_allocation);
+                }
+            }
+
+            if (command_buffer != VK_NULL_HANDLE) {
+                vkFreeCommandBuffers(logical_device_, cmd_alloc_info.commandPool,
+                                     1, &command_buffer);
+            }
+            vmaDestroyBuffer(allocator, staging_buffer, staging_allocation);
+            return ok;
+        }
+
     private:
         /**
          * @brief Creates the surface from window.
@@ -274,6 +483,7 @@ namespace leisure {
 
             // Choose surface format
             VkSurfaceFormatKHR surface_format = ChooseSwapSurfaceFormat();
+            swapchain_format_ = surface_format.format;
             color_format_ = static_cast<RHITextureFormat>(surface_format.format);
             
             // Choose present mode
@@ -298,6 +508,16 @@ namespace leisure {
             create_info.imageExtent = extent;
             create_info.imageArrayLayers = 1;
             create_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            capture_supported_ =
+                (capabilities.supportedUsageFlags &
+                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+            if (capture_supported_) {
+                create_info.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+            } else {
+                LOG_WARN(
+                    "Swapchain capture is disabled: surface does not support "
+                    "TRANSFER_SRC usage");
+            }
             create_info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
             create_info.preTransform = capabilities.currentTransform;
             create_info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
@@ -553,6 +773,8 @@ namespace leisure {
         std::vector<VkImage> swapchain_images_;
         std::vector<VkImageView> image_views_;
         uint32_t swapchain_image_count_ = 0;
+        VkFormat swapchain_format_ = VK_FORMAT_B8G8R8A8_SRGB;
+        bool capture_supported_ = false;
 
         // Depth buffer
         VkImage depth_image_ = VK_NULL_HANDLE;
@@ -590,6 +812,11 @@ namespace leisure {
 
     void* VulkanRHISwapchain::GetNativeImageView(uint32_t image_index) const {
         return impl_->GetNativeImageView(image_index);
+    }
+
+    bool VulkanRHISwapchain::CaptureImage(
+        uint32_t image_index, RHISwapchainCapture* out_capture) {
+        return impl_->CaptureImage(image_index, out_capture);
     }
 
     uint32_t VulkanRHISwapchain::GetImageCount() const {
