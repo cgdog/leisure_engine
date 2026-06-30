@@ -28,6 +28,59 @@ bool HasUsage(RHITextureUsage usage, RHITextureUsage flag) {
     return (static_cast<uint32_t>(usage) & static_cast<uint32_t>(flag)) != 0;
 }
 
+bool IsBCTextureFormat(RHITextureFormat format) {
+    switch (format) {
+        case RHITextureFormat::BC1_RGB_UNORM_BLOCK:
+        case RHITextureFormat::BC1_RGB_SRGB_BLOCK:
+        case RHITextureFormat::BC1_RGBA_UNORM_BLOCK:
+        case RHITextureFormat::BC1_RGBA_SRGB_BLOCK:
+        case RHITextureFormat::BC2_UNORM_BLOCK:
+        case RHITextureFormat::BC2_SRGB_BLOCK:
+        case RHITextureFormat::BC3_UNORM_BLOCK:
+        case RHITextureFormat::BC3_SRGB_BLOCK:
+        case RHITextureFormat::BC4_UNORM_BLOCK:
+        case RHITextureFormat::BC5_UNORM_BLOCK:
+        case RHITextureFormat::BC6H_UFLOAT_BLOCK:
+        case RHITextureFormat::BC6H_SFLOAT_BLOCK:
+        case RHITextureFormat::BC7_UNORM_BLOCK:
+        case RHITextureFormat::BC7_SRGB_BLOCK:
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool IsETC2TextureFormat(RHITextureFormat format) {
+    switch (format) {
+        case RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK:
+        case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK:
+        case RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
+        case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool IsASTCTextureFormat(RHITextureFormat format) {
+    return format == RHITextureFormat::ASTC_4x4_UNORM_BLOCK ||
+           format == RHITextureFormat::ASTC_4x4_SRGB_BLOCK;
+}
+
+bool SupportsAppleTextureCompression(MTL::Device* device) {
+    return device &&
+           (device->supportsFamily(MTL::GPUFamilyApple1) ||
+            device->supportsFamily(MTL::GPUFamilyApple2) ||
+            device->supportsFamily(MTL::GPUFamilyApple3) ||
+            device->supportsFamily(MTL::GPUFamilyApple4) ||
+            device->supportsFamily(MTL::GPUFamilyApple5) ||
+            device->supportsFamily(MTL::GPUFamilyApple6) ||
+            device->supportsFamily(MTL::GPUFamilyApple7) ||
+            device->supportsFamily(MTL::GPUFamilyApple8) ||
+            device->supportsFamily(MTL::GPUFamilyApple9) ||
+            device->supportsFamily(MTL::GPUFamilyApple10));
+}
+
 std::string ToString(NS::String* value) {
     return value ? std::string(value->utf8String()) : std::string();
 }
@@ -257,9 +310,8 @@ MTL::Function* NewFunctionWithFallback(MTL::Library* library) {
     return library->newFunction(renamed_main);
 }
 
-}  // namespace
-
-MTL::PixelFormat ToMetalPixelFormat(RHITextureFormat format) {
+MTL::PixelFormat ToMetalPixelFormatImpl(RHITextureFormat format,
+                                         bool log_unsupported) {
     switch (format) {
         case RHITextureFormat::R8_UNORM:
             return MTL::PixelFormatR8Unorm;
@@ -277,12 +329,59 @@ MTL::PixelFormat ToMetalPixelFormat(RHITextureFormat format) {
             return MTL::PixelFormatRG16Float;
         case RHITextureFormat::R32G32B32A32_SFLOAT:
             return MTL::PixelFormatRGBA32Float;
+        case RHITextureFormat::BC1_RGB_UNORM_BLOCK:
+        case RHITextureFormat::BC1_RGBA_UNORM_BLOCK:
+            return MTL::PixelFormatBC1_RGBA;
+        case RHITextureFormat::BC1_RGB_SRGB_BLOCK:
+        case RHITextureFormat::BC1_RGBA_SRGB_BLOCK:
+            return MTL::PixelFormatBC1_RGBA_sRGB;
+        case RHITextureFormat::BC2_UNORM_BLOCK:
+            return MTL::PixelFormatBC2_RGBA;
+        case RHITextureFormat::BC2_SRGB_BLOCK:
+            return MTL::PixelFormatBC2_RGBA_sRGB;
+        case RHITextureFormat::BC3_UNORM_BLOCK:
+            return MTL::PixelFormatBC3_RGBA;
+        case RHITextureFormat::BC3_SRGB_BLOCK:
+            return MTL::PixelFormatBC3_RGBA_sRGB;
+        case RHITextureFormat::BC4_UNORM_BLOCK:
+            return MTL::PixelFormatBC4_RUnorm;
+        case RHITextureFormat::BC5_UNORM_BLOCK:
+            return MTL::PixelFormatBC5_RGUnorm;
+        case RHITextureFormat::BC6H_UFLOAT_BLOCK:
+            return MTL::PixelFormatBC6H_RGBUfloat;
+        case RHITextureFormat::BC6H_SFLOAT_BLOCK:
+            return MTL::PixelFormatBC6H_RGBFloat;
+        case RHITextureFormat::BC7_UNORM_BLOCK:
+            return MTL::PixelFormatBC7_RGBAUnorm;
+        case RHITextureFormat::BC7_SRGB_BLOCK:
+            return MTL::PixelFormatBC7_RGBAUnorm_sRGB;
+        case RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK:
+            return MTL::PixelFormatETC2_RGB8;
+        case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK:
+            return MTL::PixelFormatETC2_RGB8_sRGB;
+        case RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
+            return MTL::PixelFormatEAC_RGBA8;
+        case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
+            return MTL::PixelFormatEAC_RGBA8_sRGB;
+        case RHITextureFormat::ASTC_4x4_UNORM_BLOCK:
+            return MTL::PixelFormatASTC_4x4_LDR;
+        case RHITextureFormat::ASTC_4x4_SRGB_BLOCK:
+            return MTL::PixelFormatASTC_4x4_sRGB;
         case RHITextureFormat::D32_SFLOAT:
             return MTL::PixelFormatDepth32Float;
         default:
-            LOG_ERROR("Unsupported RHI texture format {}", static_cast<uint32_t>(format));
+            if (log_unsupported) {
+                LOG_ERROR("Unsupported RHI texture format {}",
+                          static_cast<uint32_t>(format));
+            }
             return MTL::PixelFormatInvalid;
     }
+}
+
+}  // namespace
+
+MTL::PixelFormat ToMetalPixelFormat(RHITextureFormat format) {
+    return ToMetalPixelFormatImpl(format, true);
 }
 
 MTL::PixelFormat ToMetalPixelFormat(uint32_t format) {
@@ -325,6 +424,57 @@ uint32_t BytesPerPixel(RHITextureFormat format) {
         default:
             return 4;
     }
+}
+
+struct TextureMemoryLayout {
+    uint32_t block_width = 1;
+    uint32_t block_height = 1;
+    uint32_t bytes_per_block = 4;
+};
+
+TextureMemoryLayout TextureLayoutForFormat(RHITextureFormat format) {
+    switch (format) {
+        case RHITextureFormat::BC1_RGB_UNORM_BLOCK:
+        case RHITextureFormat::BC1_RGB_SRGB_BLOCK:
+        case RHITextureFormat::BC1_RGBA_UNORM_BLOCK:
+        case RHITextureFormat::BC1_RGBA_SRGB_BLOCK:
+        case RHITextureFormat::BC4_UNORM_BLOCK:
+        case RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK:
+        case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK:
+            return {4, 4, 8};
+        case RHITextureFormat::BC2_UNORM_BLOCK:
+        case RHITextureFormat::BC2_SRGB_BLOCK:
+        case RHITextureFormat::BC3_UNORM_BLOCK:
+        case RHITextureFormat::BC3_SRGB_BLOCK:
+        case RHITextureFormat::BC5_UNORM_BLOCK:
+        case RHITextureFormat::BC6H_UFLOAT_BLOCK:
+        case RHITextureFormat::BC6H_SFLOAT_BLOCK:
+        case RHITextureFormat::BC7_UNORM_BLOCK:
+        case RHITextureFormat::BC7_SRGB_BLOCK:
+        case RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
+        case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
+        case RHITextureFormat::ASTC_4x4_UNORM_BLOCK:
+        case RHITextureFormat::ASTC_4x4_SRGB_BLOCK:
+            return {4, 4, 16};
+        default:
+            return {1, 1, BytesPerPixel(format)};
+    }
+}
+
+size_t TextureRowBytes(RHITextureFormat format, uint32_t width) {
+    const TextureMemoryLayout layout = TextureLayoutForFormat(format);
+    const uint32_t blocks =
+        (std::max(1u, width) + layout.block_width - 1) / layout.block_width;
+    return static_cast<size_t>(blocks) * layout.bytes_per_block;
+}
+
+size_t TextureImageBytes(RHITextureFormat format, uint32_t width,
+                         uint32_t height) {
+    const TextureMemoryLayout layout = TextureLayoutForFormat(format);
+    const uint32_t rows =
+        (std::max(1u, height) + layout.block_height - 1) /
+        layout.block_height;
+    return TextureRowBytes(format, width) * rows;
 }
 
 MetalRHIDevice::MetalRHIDevice(const RHIDeviceConfig& config)
@@ -389,7 +539,16 @@ uint32_t MetalRHIDevice::GetGraphicsQueueFamilyIndex() const {
 }
 
 bool MetalRHIDevice::SupportsTextureFormat(RHITextureFormat format) const {
-    return ToMetalPixelFormat(format) != MTL::PixelFormatInvalid;
+    if (ToMetalPixelFormatImpl(format, false) == MTL::PixelFormatInvalid) {
+        return false;
+    }
+    if (IsBCTextureFormat(format)) {
+        return device_ && device_->supportsBCTextureCompression();
+    }
+    if (IsASTCTextureFormat(format) || IsETC2TextureFormat(format)) {
+        return SupportsAppleTextureCompression(device_.get());
+    }
+    return true;
 }
 
 std::unique_ptr<IRHICommandBuffer> MetalRHIDevice::CreateCommandBuffer() {
@@ -677,6 +836,21 @@ MetalRHITexture::MetalRHITexture(IRHIDevice* device, uint32_t face_size,
     }
 }
 
+MetalRHITexture::MetalRHITexture(IRHIDevice* device,
+                                 const RHITextureDataDesc& desc)
+    : width_(desc.width),
+      height_(desc.height),
+      layer_count_(std::max(1u, desc.layers)),
+      mip_levels_(std::max(1u, desc.mip_levels)),
+      format_(desc.format) {
+    const bool cube = desc.cube_compatible && layer_count_ == 6;
+    CreateTexture(device, desc.usage, mip_levels_, cube);
+    if (texture_ && !desc.subresources.empty()) {
+        UploadSubresources(desc);
+        states_.assign(layer_count_, RHITextureState::ShaderRead);
+    }
+}
+
 MetalRHITexture::MetalRHITexture(IRHIDevice* device, uint32_t width,
                                  uint32_t height, uint32_t layers,
                                  RHITextureFormat format,
@@ -761,27 +935,61 @@ void MetalRHITexture::Upload2D(const void* data) {
     if (!texture_ || !data) {
         return;
     }
-    const uint32_t row_bytes = width_ * BytesPerPixel(format_);
+    const size_t row_bytes = TextureRowBytes(format_, width_);
     texture_->replaceRegion(
-        MTL::Region::Make2D(0, 0, width_, height_), 0, data, row_bytes);
+        MTL::Region::Make2D(0, 0, width_, height_), 0, data,
+        static_cast<NS::UInteger>(row_bytes));
 }
 
 void MetalRHITexture::UploadCubeFaces(const CubeMapFaceData* faces) {
     if (!texture_ || !faces) {
         return;
     }
-    const uint32_t bpp = BytesPerPixel(format_);
     for (uint32_t face = 0; face < 6; ++face) {
         if (!faces[face].data) {
             continue;
         }
-        const uint32_t row_bytes = faces[face].width * bpp;
-        const uint32_t image_bytes = row_bytes * faces[face].height;
+        const size_t row_bytes = TextureRowBytes(format_, faces[face].width);
+        const size_t image_bytes = TextureImageBytes(
+            format_, faces[face].width, faces[face].height);
         texture_->replaceRegion(
             MTL::Region::Make2D(0, 0, faces[face].width, faces[face].height),
-            0, face, faces[face].data, row_bytes, image_bytes);
+            0, face, faces[face].data,
+            static_cast<NS::UInteger>(row_bytes),
+            static_cast<NS::UInteger>(image_bytes));
     }
     GenerateMipmaps();
+}
+
+void MetalRHITexture::UploadSubresources(const RHITextureDataDesc& desc) {
+    if (!texture_) {
+        return;
+    }
+    for (const RHITextureSubresourceData& subresource :
+         desc.subresources) {
+        if (!subresource.data || subresource.data_size == 0 ||
+            subresource.mip_level >= mip_levels_ ||
+            subresource.array_layer >= layer_count_) {
+            continue;
+        }
+        const uint32_t width = std::max(1u, subresource.width);
+        const uint32_t height = std::max(1u, subresource.height);
+        const size_t row_bytes = TextureRowBytes(format_, width);
+        const size_t image_bytes = TextureImageBytes(format_, width, height);
+        if (subresource.data_size < image_bytes) {
+            LOG_ERROR(
+                "Metal texture subresource is too small: mip={}, layer={}, "
+                "data_size={}, expected_at_least={}",
+                subresource.mip_level, subresource.array_layer,
+                subresource.data_size, image_bytes);
+            continue;
+        }
+        texture_->replaceRegion(
+            MTL::Region::Make2D(0, 0, width, height),
+            subresource.mip_level, subresource.array_layer,
+            subresource.data, static_cast<NS::UInteger>(row_bytes),
+            static_cast<NS::UInteger>(image_bytes));
+    }
 }
 
 void MetalRHITexture::GenerateMipmaps() {

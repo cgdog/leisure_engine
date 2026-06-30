@@ -199,18 +199,7 @@ namespace leisure {
 #ifdef LEISURE_RHI_VULKAN
         return std::make_unique<VulkanRHITexture>(device, desc);
 #elif defined(LEISURE_RHI_METAL)
-        if (desc.subresources.empty()) {
-            return std::make_unique<MetalRHITexture>(
-                device, desc.width, desc.height, desc.format, desc.usage,
-                nullptr);
-        }
-        if (desc.layers == 1 && desc.mip_levels == 1 &&
-            !desc.cube_compatible) {
-            return std::make_unique<MetalRHITexture>(
-                device, desc.width, desc.height, desc.format, desc.usage,
-                desc.subresources.front().data);
-        }
-        return nullptr;
+        return std::make_unique<MetalRHITexture>(device, desc);
 #elif defined(LEISURE_RHI_D3D12)
         return nullptr;
 #else

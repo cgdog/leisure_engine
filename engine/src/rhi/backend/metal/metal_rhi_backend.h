@@ -184,6 +184,7 @@ public:
     MetalRHITexture(IRHIDevice* device, uint32_t face_size,
                     RHITextureFormat format, RHITextureUsage usage,
                     uint32_t mip_levels, const CubeMapFaceData* faces);
+    MetalRHITexture(IRHIDevice* device, const RHITextureDataDesc& desc);
     MetalRHITexture(IRHIDevice* device, uint32_t width, uint32_t height,
                     uint32_t layers, RHITextureFormat format,
                     RHITextureUsage usage);
@@ -205,6 +206,7 @@ private:
                        uint32_t mip_levels, bool cube);
     void Upload2D(const void* data);
     void UploadCubeFaces(const CubeMapFaceData* faces);
+    void UploadSubresources(const RHITextureDataDesc& desc);
     void GenerateMipmaps();
 
     MetalRHIDevice* device_ = nullptr;
