@@ -84,4 +84,47 @@ private:
     std::unordered_map<std::string, std::string> texture_paths_;
 };
 
+struct PBRMaterialDesc {
+    Vec4 base_color_factor = Vec4(1.0f);
+    float metallic_factor = 0.0f;
+    float roughness_factor = 0.5f;
+    float occlusion_strength = 1.0f;
+    float emissive_strength = 0.0f;
+    bool use_albedo_texture = false;
+    bool use_normal_texture = false;
+    bool use_metallic_roughness_texture = false;
+    bool use_occlusion_texture = false;
+    bool use_emissive_texture = false;
+    bool use_ibl = false;
+};
+
+inline Material CreatePBRMaterial(const PBRMaterialDesc& desc) {
+    Material material;
+    material.SetVector4("baseColorFactor", desc.base_color_factor);
+    material.SetFloat("metallicFactor", desc.metallic_factor);
+    material.SetFloat("roughnessFactor", desc.roughness_factor);
+    material.SetFloat("occlusionStrength", desc.occlusion_strength);
+    material.SetFloat("emissiveStrength", desc.emissive_strength);
+    material.SetInt("useAlbedoTexture", desc.use_albedo_texture ? 1 : 0);
+    material.SetInt("useNormalTexture", desc.use_normal_texture ? 1 : 0);
+    material.SetInt(
+        "useMetallicRoughnessTexture",
+        desc.use_metallic_roughness_texture ? 1 : 0);
+    material.SetInt("useOcclusionTexture", desc.use_occlusion_texture ? 1 : 0);
+    material.SetInt("useEmissiveTexture", desc.use_emissive_texture ? 1 : 0);
+    material.SetInt("useIBL", desc.use_ibl ? 1 : 0);
+    return material;
+}
+
+inline Material CreatePBRMaterial(
+    const Vec4& base_color_factor,
+    float roughness_factor = 0.5f,
+    float metallic_factor = 0.0f) {
+    PBRMaterialDesc desc;
+    desc.base_color_factor = base_color_factor;
+    desc.roughness_factor = roughness_factor;
+    desc.metallic_factor = metallic_factor;
+    return CreatePBRMaterial(desc);
+}
+
 } // namespace leisure

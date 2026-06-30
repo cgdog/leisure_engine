@@ -92,6 +92,10 @@ Scene / HDR / PostProcessing / ToneMapping
 -> Present
 ```
 
+PostProcessing 可以让 Bloom 中间 ping-pong 纹理使用低于主 scene color 的
+`BloomSettings::resolution_scale`。这不会改变 Runtime Overlay / Tool UI 的后置绘制顺序，
+也不会降低最终 backbuffer 或 tone mapping 输出分辨率。
+
 实现方式：
 
 - `Engine` 先让应用更新场景并构建 `RenderFrameData`。
@@ -140,9 +144,10 @@ engine/shaders/ui/overlay.frag.slang
 
 首版使用一个统一 shader：
 
-- rect 使用 1x1 white texture。
+- rect/line/panel 等纯色 primitive 采样字体 atlas 中保留的白色像素，和 text 共用同一张纹理，
+  减少 HUD 中“图形/文字/图形”交替造成的 batch 切换。
 - image 使用用户传入的 `TextureHandle`。
-- text 使用内置 bitmap font atlas。
+- text 使用 runtime 字体 atlas；加载 TrueType/OpenType 字体时也走同一条 atlas path。
 
 ## 面向游戏开发的 HUD 基础件
 
@@ -153,6 +158,9 @@ Runtime Overlay 已补齐第一批通用能力：
 - `Panel` / `Label`：资源栏、告警条、岛屿目标、选中建筑摘要。
 - `ProgressBar` / `SegmentedProgressBar`：昼夜进度、波次进度、血量、电池、电力、弹药和维修覆盖。
 - `MeasureLabel` / `LinearLayout`：按真实文本尺寸排布资源栏、按钮条和状态块，避免字号或 DPI 变化后重叠。
+- `Label` / `Text`：居中和底部锚点使用可见字形边界，中文和英文在同一 HUD 框中更容易视觉居中；
+  Runtime Overlay 提交前会对矩形、线条、图片和文字位置做像素对齐，降低相机移动时的亚像素闪烁。
+- `MeasureText` / `MeasureLineHeight`：前者用于可见文本尺寸，后者用于换行或多行排布的稳定行距。
 - `Line` / `Polyline`：2D 屏幕空间的资源流、波次路线、小地图连线和调试叠层。
 - `WorldLine` / `WorldPolyline`：世界空间物流线路、敌人进攻路线、连通性和路径调试。
 - `WorldLabel` / `WorldProgressBar`：头顶名称、建筑短缺提示、信标充能、塔/敌人状态条。

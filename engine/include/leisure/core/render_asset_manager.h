@@ -79,6 +79,7 @@ public:
                           const std::string& cache_key = {});
     MeshHandle UploadMeshData(const MeshData& mesh_data,
                               const std::string& cache_key = {});
+    MeshHandle FindMesh(const std::string& cache_key) const;
     MeshHandle LoadMesh(const std::string& path, uint32_t submesh_index = 0);
     MeshHandle CreateProceduralMesh(const std::string& name);
 

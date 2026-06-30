@@ -316,6 +316,7 @@ void OverlayRenderer::Cleanup() {
     fragment_shader_ = INVALID_SHADER;
     white_texture_handle_ = INVALID_TEXTURE;
     font_texture_handle_ = INVALID_TEXTURE;
+    solid_uv_ = Vec2(0.5f);
     vertex_buffer_capacity_ = 0;
     index_buffer_capacity_ = 0;
     vertices_.clear();
@@ -437,9 +438,10 @@ WorldToScreenResult OverlayRenderer::WorldToScreen(
 
 void OverlayRenderer::RectFilled(
     const UIRect& rect, const UIColor& color, float radius) {
+    const UIRect snapped_rect = SnapRect(rect);
     if (radius > 0.0f) {
         const RoundedRectGeometry geometry =
-            RoundedRectPoints(rect, radius);
+            RoundedRectPoints(snapped_rect, radius);
         AddConvexPolygon(
             white_texture_handle_,
             std::span<const Vec2>(geometry.points.data(), geometry.count),
@@ -448,16 +450,17 @@ void OverlayRenderer::RectFilled(
     }
 
     AddQuad(
-        white_texture_handle_, rect, Vec2(0.0f), Vec2(1.0f), color);
+        white_texture_handle_, snapped_rect, Vec2(0.0f), Vec2(1.0f), color);
 }
 
 void OverlayRenderer::RectOutline(
     const UIRect& rect, const UIColor& color,
     float thickness, float radius) {
     const float t = std::max(1.0f, thickness);
+    const UIRect snapped_rect = SnapRect(rect);
     if (radius > 0.0f) {
         const RoundedRectGeometry geometry =
-            RoundedRectPoints(rect, radius);
+            RoundedRectPoints(snapped_rect, radius);
         if (geometry.count < 2) {
             return;
         }
@@ -469,10 +472,14 @@ void OverlayRenderer::RectOutline(
         return;
     }
 
-    RectFilled({rect.min, Vec2(rect.max.x, rect.min.y + t)}, color);
-    RectFilled({Vec2(rect.min.x, rect.max.y - t), rect.max}, color);
-    RectFilled({rect.min, Vec2(rect.min.x + t, rect.max.y)}, color);
-    RectFilled({Vec2(rect.max.x - t, rect.min.y), rect.max}, color);
+    RectFilled({snapped_rect.min,
+                Vec2(snapped_rect.max.x, snapped_rect.min.y + t)}, color);
+    RectFilled({Vec2(snapped_rect.min.x, snapped_rect.max.y - t),
+                snapped_rect.max}, color);
+    RectFilled({snapped_rect.min,
+                Vec2(snapped_rect.min.x + t, snapped_rect.max.y)}, color);
+    RectFilled({Vec2(snapped_rect.max.x - t, snapped_rect.min.y),
+                snapped_rect.max}, color);
 }
 
 void OverlayRenderer::Line(
@@ -487,8 +494,17 @@ void OverlayRenderer::Line(
         return;
     }
 
+    start = SnapPixel(start);
+    end = SnapPixel(end);
+    const Vec2 snapped_delta = end - start;
+    const float snapped_length = Length(snapped_delta);
+    if (snapped_length <= 0.0001f) {
+        return;
+    }
+
     const Vec2 normal =
-        Vec2(-delta.y, delta.x) * (thickness * 0.5f / length);
+        Vec2(-snapped_delta.y, snapped_delta.x) *
+        (thickness * 0.5f / snapped_length);
     AddQuad(
         white_texture_handle_,
         {start + normal, end + normal, end - normal, start - normal},
@@ -500,7 +516,7 @@ void OverlayRenderer::Image(
     if (texture == INVALID_TEXTURE || texture == BACKBUFFER_TEXTURE) {
         return;
     }
-    AddQuad(texture, rect, Vec2(0.0f), Vec2(1.0f), tint);
+    AddQuad(texture, SnapRect(rect), Vec2(0.0f), Vec2(1.0f), tint);
 }
 
 void OverlayRenderer::Text(
@@ -509,32 +525,9 @@ void OverlayRenderer::Text(
     if (text.empty()) {
         return;
     }
-    const Vec2 size = MeasureText(text, style);
-    switch (anchor) {
-        case UIAnchor::TopCenter:
-            position.x -= size.x * 0.5f;
-            break;
-        case UIAnchor::TopRight:
-            position.x -= size.x;
-            break;
-        case UIAnchor::Center:
-            position -= size * 0.5f;
-            break;
-        case UIAnchor::BottomLeft:
-            position.y -= size.y;
-            break;
-        case UIAnchor::BottomCenter:
-            position.x -= size.x * 0.5f;
-            position.y -= size.y;
-            break;
-        case UIAnchor::BottomRight:
-            position.x -= size.x;
-            position.y -= size.y;
-            break;
-        case UIAnchor::TopLeft:
-        default:
-            break;
-    }
+    const TextMetrics metrics = MeasureTextMetrics(text, style);
+    position = SnapPixel(
+        ResolveAnchoredTextPosition(position, metrics, anchor));
 
     if (style.outline_width > 0.0f && style.outline_color.a > 0.0f) {
         const float o = style.outline_width;
@@ -553,16 +546,36 @@ void OverlayRenderer::Text(
 
 Vec2 OverlayRenderer::MeasureText(
     std::string_view text, const OverlayTextStyle& style) const {
-    const float size = std::max(1.0f, style.size * dpi_scale_);
+    const TextMetrics metrics = MeasureTextMetrics(text, style);
+    Vec2 visible_size = metrics.visible_max - metrics.visible_min;
+    visible_size.x = std::max(0.0f, visible_size.x);
+    visible_size.y = std::max(0.0f, visible_size.y);
+    return Vec2(metrics.layout_size.x, std::max(1.0f, visible_size.y));
+}
+
+float OverlayRenderer::MeasureLineHeight(
+    const OverlayTextStyle& style) const {
+    return ComputeLineHeight(style);
+}
+
+OverlayRenderer::TextMetrics OverlayRenderer::MeasureTextMetrics(
+    std::string_view text, const OverlayTextStyle& style) const {
+    const float size = std::max(1.0f, style.size);
     const float base_height =
         true_type_font_loaded_ ? font_base_size_ : kGlyphBaseHeight;
     const float scale = size / base_height;
-    const float line_height =
-        (true_type_font_loaded_ ? font_line_height_ : kGlyphBaseHeight) *
-        scale;
+    const float line_height = ComputeLineHeight(style);
     float line_width = 0.0f;
     float max_width = 0.0f;
     float total_height = line_height;
+    float line_y = 0.0f;
+    TextMetrics metrics;
+    metrics.visible_min = Vec2(
+        std::numeric_limits<float>::max(),
+        std::numeric_limits<float>::max());
+    metrics.visible_max = Vec2(
+        std::numeric_limits<float>::lowest(),
+        std::numeric_limits<float>::lowest());
 
     size_t index = 0;
     while (index < text.size()) {
@@ -571,13 +584,81 @@ Vec2 OverlayRenderer::MeasureText(
             max_width = std::max(max_width, line_width);
             line_width = 0.0f;
             total_height += line_height;
+            line_y += line_height;
             continue;
         }
         EnsureGlyph(codepoint);
-        line_width += GetGlyph(codepoint).advance * scale;
+        const Glyph& glyph = GetGlyph(codepoint);
+        if (glyph.visible) {
+            const Vec2 glyph_min =
+                Vec2(line_width, line_y) + glyph.offset * scale;
+            const Vec2 glyph_max = glyph_min + glyph.size * scale;
+            metrics.visible_min = Min(metrics.visible_min, glyph_min);
+            metrics.visible_max = Max(metrics.visible_max, glyph_max);
+            metrics.has_visible = true;
+        }
+        line_width += glyph.advance * scale;
     }
     max_width = std::max(max_width, line_width);
-    return Vec2(max_width, total_height);
+    metrics.layout_size = Vec2(max_width, total_height);
+    if (!metrics.has_visible) {
+        metrics.visible_min = Vec2(0.0f);
+        metrics.visible_max = metrics.layout_size;
+    }
+    return metrics;
+}
+
+float OverlayRenderer::ComputeLineHeight(
+    const OverlayTextStyle& style) const {
+    const float size = std::max(1.0f, style.size);
+    const float base_height =
+        true_type_font_loaded_ ? font_base_size_ : kGlyphBaseHeight;
+    const float scale = size / base_height;
+    return (true_type_font_loaded_ ? font_line_height_ : kGlyphBaseHeight) *
+        scale;
+}
+
+Vec2 OverlayRenderer::ResolveAnchoredTextPosition(
+    Vec2 position, const TextMetrics& metrics, UIAnchor anchor) const {
+    const Vec2 visual_center =
+        (metrics.visible_min + metrics.visible_max) * 0.5f;
+    switch (anchor) {
+        case UIAnchor::TopCenter:
+            position.x -= metrics.layout_size.x * 0.5f;
+            position.y -= metrics.visible_min.y;
+            break;
+        case UIAnchor::TopRight:
+            position.x -= metrics.layout_size.x;
+            position.y -= metrics.visible_min.y;
+            break;
+        case UIAnchor::Center:
+            position -= visual_center;
+            break;
+        case UIAnchor::BottomLeft:
+            position.y -= metrics.visible_max.y;
+            break;
+        case UIAnchor::BottomCenter:
+            position.x -= metrics.layout_size.x * 0.5f;
+            position.y -= metrics.visible_max.y;
+            break;
+        case UIAnchor::BottomRight:
+            position.x -= metrics.layout_size.x;
+            position.y -= metrics.visible_max.y;
+            break;
+        case UIAnchor::TopLeft:
+        default:
+            position.y -= metrics.visible_min.y;
+            break;
+    }
+    return position;
+}
+
+Vec2 OverlayRenderer::SnapPixel(Vec2 position) const {
+    return Vec2(std::round(position.x), std::round(position.y));
+}
+
+UIRect OverlayRenderer::SnapRect(const UIRect& rect) const {
+    return {SnapPixel(rect.min), SnapPixel(rect.max)};
 }
 
 bool OverlayRenderer::CreatePipeline(
@@ -672,6 +753,9 @@ bool OverlayRenderer::CreateBuiltinTextures(
 
     if (loaded_true_type) {
         ResetDynamicFontAtlas();
+        solid_uv_ = Vec2(
+            0.5f / static_cast<float>(kDynamicFontAtlasWidth),
+            0.5f / static_cast<float>(kDynamicFontAtlasHeight));
         for (uint32_t codepoint = kGlyphFirst;
              codepoint < kGlyphFirst + kGlyphCount; ++codepoint) {
             EnsureGlyph(codepoint);
@@ -684,6 +768,13 @@ bool OverlayRenderer::CreateBuiltinTextures(
 
     std::vector<uint8_t> atlas(
         kGlyphAtlasWidth * kGlyphAtlasHeight * 4, 0);
+    atlas[0] = 255;
+    atlas[1] = 255;
+    atlas[2] = 255;
+    atlas[3] = 255;
+    solid_uv_ = Vec2(
+        0.5f / static_cast<float>(kGlyphAtlasWidth),
+        0.5f / static_cast<float>(kGlyphAtlasHeight));
     for (uint32_t glyph_index = 0; glyph_index < kGlyphCount; ++glyph_index) {
         const char character =
             static_cast<char>(kGlyphFirst + glyph_index);
@@ -805,6 +896,10 @@ void OverlayRenderer::ResetDynamicFontAtlas() {
     glyphs_.clear();
     font_atlas_.assign(
         kDynamicFontAtlasWidth * kDynamicFontAtlasHeight * 4, 0);
+    font_atlas_[0] = 255;
+    font_atlas_[1] = 255;
+    font_atlas_[2] = 255;
+    font_atlas_[3] = 255;
     font_atlas_cursor_x_ = 1;
     font_atlas_cursor_y_ = 1;
     font_atlas_row_height_ = 0;
@@ -1045,9 +1140,10 @@ void OverlayRenderer::AddQuad(
     if (color.a <= 0.0f) {
         return;
     }
-    if (texture == INVALID_TEXTURE) {
-        texture = white_texture_handle_;
-    }
+    Vec2 resolved_uv_min = uv_min;
+    Vec2 resolved_uv_max = uv_max;
+    texture = ResolveOverlayTexture(
+        texture, &resolved_uv_min, &resolved_uv_max);
 
     const uint32_t first_vertex =
         static_cast<uint32_t>(vertices_.size());
@@ -1056,22 +1152,22 @@ void OverlayRenderer::AddQuad(
     const Vec4 vertex_color = color.ToVec4();
     vertices_.push_back({
         .position = ToClipPosition(corners[0]),
-        .uv = uv_min,
+        .uv = resolved_uv_min,
         .color = vertex_color,
     });
     vertices_.push_back({
         .position = ToClipPosition(corners[1]),
-        .uv = Vec2(uv_max.x, uv_min.y),
+        .uv = Vec2(resolved_uv_max.x, resolved_uv_min.y),
         .color = vertex_color,
     });
     vertices_.push_back({
         .position = ToClipPosition(corners[2]),
-        .uv = uv_max,
+        .uv = resolved_uv_max,
         .color = vertex_color,
     });
     vertices_.push_back({
         .position = ToClipPosition(corners[3]),
-        .uv = Vec2(uv_min.x, uv_max.y),
+        .uv = Vec2(resolved_uv_min.x, resolved_uv_max.y),
         .color = vertex_color,
     });
 
@@ -1099,9 +1195,9 @@ void OverlayRenderer::AddConvexPolygon(
     if (color.a <= 0.0f || points.size() < 3) {
         return;
     }
-    if (texture == INVALID_TEXTURE) {
-        texture = white_texture_handle_;
-    }
+    Vec2 uv_min(0.5f);
+    Vec2 uv_max(0.5f);
+    texture = ResolveOverlayTexture(texture, &uv_min, &uv_max);
 
     const uint32_t first_vertex =
         static_cast<uint32_t>(vertices_.size());
@@ -1111,7 +1207,7 @@ void OverlayRenderer::AddConvexPolygon(
     for (const Vec2& point : points) {
         vertices_.push_back({
             .position = ToClipPosition(point),
-            .uv = Vec2(0.5f),
+            .uv = (uv_min + uv_max) * 0.5f,
             .color = vertex_color,
         });
     }
@@ -1135,10 +1231,23 @@ void OverlayRenderer::AddConvexPolygon(
     }
 }
 
+TextureHandle OverlayRenderer::ResolveOverlayTexture(
+    TextureHandle texture, Vec2* uv_min, Vec2* uv_max) const {
+    if (texture == INVALID_TEXTURE || texture == white_texture_handle_) {
+        if (font_texture_handle_ != INVALID_TEXTURE) {
+            if (uv_min) *uv_min = solid_uv_;
+            if (uv_max) *uv_max = solid_uv_;
+            return font_texture_handle_;
+        }
+        return white_texture_handle_;
+    }
+    return texture;
+}
+
 void OverlayRenderer::AddTextGeometry(
     Vec2 position, std::string_view text,
     const OverlayTextStyle& style, const UIColor& color) {
-    const float size = std::max(1.0f, style.size * dpi_scale_);
+    const float size = std::max(1.0f, style.size);
     const float base_height =
         true_type_font_loaded_ ? font_base_size_ : kGlyphBaseHeight;
     const float scale = size / base_height;

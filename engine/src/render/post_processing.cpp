@@ -129,6 +129,8 @@ void PostProcessing::Cleanup() {
     tone_mapping_pipeline_ = INVALID_PIPELINE;
     width_ = 0;
     height_ = 0;
+    bloom_width_ = 0;
+    bloom_height_ = 0;
 }
 
 PipelineHandle PostProcessing::CreateFullscreenPipeline(
@@ -150,7 +152,18 @@ PipelineHandle PostProcessing::CreateFullscreenPipeline(
 
 bool PostProcessing::EnsureRenderTextures(
     uint32_t width, uint32_t height) {
+    const float bloom_scale =
+        std::clamp(bloom_.resolution_scale, 0.25f, 1.0f);
+    const uint32_t bloom_width = std::max(
+        1u,
+        static_cast<uint32_t>(
+            static_cast<float>(width) * bloom_scale + 0.5f));
+    const uint32_t bloom_height = std::max(
+        1u,
+        static_cast<uint32_t>(
+            static_cast<float>(height) * bloom_scale + 0.5f));
     if (width_ == width && height_ == height &&
+        bloom_width_ == bloom_width && bloom_height_ == bloom_height &&
         scene_color_ != INVALID_TEXTURE) {
         return true;
     }
@@ -160,8 +173,12 @@ bool PostProcessing::EnsureRenderTextures(
         color_desc.height = height;
         color_desc.format = RHITextureFormat::R16G16B16A16_SFLOAT;
         scene_color_ = renderer_->CreateRenderTexture(color_desc);
-        ping_ = renderer_->CreateRenderTexture(color_desc);
-        pong_ = renderer_->CreateRenderTexture(color_desc);
+
+        RenderTextureDesc bloom_desc = color_desc;
+        bloom_desc.width = bloom_width;
+        bloom_desc.height = bloom_height;
+        ping_ = renderer_->CreateRenderTexture(bloom_desc);
+        pong_ = renderer_->CreateRenderTexture(bloom_desc);
 
         RenderTextureDesc depth_desc;
         depth_desc.width = width;
@@ -172,13 +189,15 @@ bool PostProcessing::EnsureRenderTextures(
     } else {
         if (!renderer_->ResizeRenderTexture(scene_color_, width, height) ||
             !renderer_->ResizeRenderTexture(scene_depth_, width, height) ||
-            !renderer_->ResizeRenderTexture(ping_, width, height) ||
-            !renderer_->ResizeRenderTexture(pong_, width, height)) {
+            !renderer_->ResizeRenderTexture(ping_, bloom_width, bloom_height) ||
+            !renderer_->ResizeRenderTexture(pong_, bloom_width, bloom_height)) {
             return false;
         }
     }
     width_ = width;
     height_ = height;
+    bloom_width_ = bloom_width;
+    bloom_height_ = bloom_height;
     return scene_color_ != INVALID_TEXTURE &&
         scene_depth_ != INVALID_TEXTURE &&
         ping_ != INVALID_TEXTURE && pong_ != INVALID_TEXTURE;
@@ -323,8 +342,8 @@ bool PostProcessing::AddRenderGraphPasses(
         MaterialParameters blur_horizontal;
         blur_horizontal.SetVector2(
             "texelSize", Vec2(
-                1.0f / static_cast<float>(width_),
-                1.0f / static_cast<float>(height_)));
+                1.0f / static_cast<float>(bloom_width_),
+                1.0f / static_cast<float>(bloom_height_)));
         blur_horizontal.SetVector2("direction", Vec2(1.0f, 0.0f));
         blur_horizontal.SetFloat("radius", bloom_.radius);
         AddFullscreenPass(
@@ -335,8 +354,8 @@ bool PostProcessing::AddRenderGraphPasses(
         MaterialParameters blur_vertical;
         blur_vertical.SetVector2(
             "texelSize", Vec2(
-                1.0f / static_cast<float>(width_),
-                1.0f / static_cast<float>(height_)));
+                1.0f / static_cast<float>(bloom_width_),
+                1.0f / static_cast<float>(bloom_height_)));
         blur_vertical.SetVector2("direction", Vec2(0.0f, 1.0f));
         blur_vertical.SetFloat("radius", bloom_.radius);
         AddFullscreenPass(

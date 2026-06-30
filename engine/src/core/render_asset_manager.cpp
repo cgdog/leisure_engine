@@ -250,6 +250,14 @@ MeshHandle RenderAssetManager::UploadMeshData(const MeshData& mesh_data,
     return handle;
 }
 
+MeshHandle RenderAssetManager::FindMesh(const std::string& cache_key) const {
+    if (cache_key.empty()) {
+        return INVALID_MESH;
+    }
+    auto it = meshes_.find(cache_key);
+    return it != meshes_.end() ? it->second : INVALID_MESH;
+}
+
 MeshHandle RenderAssetManager::LoadMesh(const std::string& path,
                                         uint32_t submesh_index) {
     if (!resources_) {

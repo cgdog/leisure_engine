@@ -142,6 +142,9 @@ int main(int argc, char* argv[]) {
             ui.SliderFloat(
                 "Bloom radius",
                 &post_processing.Bloom().radius, 0.25f, 4.0f);
+            ui.SliderFloat(
+                "Bloom resolution",
+                &post_processing.Bloom().resolution_scale, 0.25f, 1.0f);
             ui.Separator();
             ui.Checkbox("Vignette", &vignette_enabled);
             ui.SliderFloat(

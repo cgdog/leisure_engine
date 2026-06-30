@@ -160,6 +160,10 @@ renderer still owns and caches concrete backend pipeline variants internally.
 passes, render textures, compute dispatch, post processing, shadow helpers,
 and dynamic GPU buffers.
 
+For expensive generated meshes, use a stable cache key and query
+`RenderAssetManager::FindMesh(key)` before building the CPU `MeshData`; this
+avoids regenerating and reuploading unchanged terrain, water, or debug meshes.
+
 Scene-facing code should use `leisure::Material` for node materials. For a
 normal single-camera game, call `Scene::SetActiveCamera(&camera)` once and let
 the engine update that camera's aspect ratio and scene render view each frame.
@@ -327,6 +331,10 @@ available for application-level layout decisions; `GetDPIScale()` is derived
 from the framebuffer/content ratio for HiDPI text measurement and drawing.
 There is not yet a single global runtime HUD scale setting.
 
+The runtime overlay batches solid-color primitives and text through the active
+font atlas when possible; `Image(TextureHandle, ...)` remains a separate
+texture batch.
+
 For rows and columns, use `MeasureLabel`, `MeasureLinearLayout`, and
 `LinearLayout` with `OverlayLinearLayoutStyle`. The layout helper supports
 horizontal or vertical direction, container padding, item gaps, and
@@ -430,6 +438,7 @@ alive until rendering stops:
 leisure::PostProcessing post;
 post.Initialize(renderer, shader_directory);
 post.Bloom().intensity = 1.0f;
+post.Bloom().resolution_scale = 0.5f;  // Optional half-resolution bloom.
 post.Vignette().enabled = true;
 post.ToneMapping().operator_type =
     leisure::ToneMappingOperator::Aces;
@@ -438,8 +447,10 @@ post.ToneMapping().operator_type =
 The scene and every pre-tone-mapping effect render into linear
 `R16G16B16A16_SFLOAT` textures. The built-in order is bloom, custom effects,
 vignette, then tone mapping/presentation. Custom fragment shaders receive the
-previous stage as `gSource`. Call `post.Cleanup()` before destroying the
-renderer.
+previous stage as `gSource`. Bloom ping-pong targets can render at a lower
+resolution through `BloomSettings::resolution_scale`; this keeps the scene and
+final composite full resolution while reducing blur-pass cost. Call
+`post.Cleanup()` before destroying the renderer.
 
 ## Cascaded Directional Shadows
 

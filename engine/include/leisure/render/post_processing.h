@@ -19,6 +19,7 @@ struct BloomSettings {
     float soft_knee = 0.5f;
     float intensity = 0.8f;
     float radius = 1.0f;
+    float resolution_scale = 1.0f;
 };
 
 struct VignetteSettings {
@@ -103,6 +104,8 @@ private:
     bool enabled_ = true;
     uint32_t width_ = 0;
     uint32_t height_ = 0;
+    uint32_t bloom_width_ = 0;
+    uint32_t bloom_height_ = 0;
 
     TextureHandle scene_color_ = INVALID_TEXTURE;
     TextureHandle scene_depth_ = INVALID_TEXTURE;

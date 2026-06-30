@@ -282,7 +282,10 @@ namespace leisure {
         
         LOG_INFO("Renderer initialized successfully");
 
-        if (config_.enable_tool_ui || config_.enable_performance_stats) {
+        const bool needs_performance_overlay =
+            config_.enable_performance_stats &&
+            config_.performance_stats.show_overlay;
+        if (config_.enable_tool_ui || needs_performance_overlay) {
             tool_ui_backend_ = CreateToolUIBackend();
             if (!tool_ui_backend_ || !tool_ui_backend_->Initialize(
                     window_.get(), rhi_device_.get(), swapchain_.get(),

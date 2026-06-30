@@ -168,6 +168,8 @@ public:
     virtual Vec2 MeasureText(
         std::string_view text,
         const OverlayTextStyle& style = {}) const = 0;
+    virtual float MeasureLineHeight(
+        const OverlayTextStyle& style = {}) const = 0;
     OverlayTextStyle FitTextToWidth(
         std::string_view text, float max_width,
         const OverlayTextStyle& style = {},

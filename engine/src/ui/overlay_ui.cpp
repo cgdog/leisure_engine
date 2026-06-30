@@ -68,6 +68,26 @@ Vec2 AnchorMinInRect(const UIRect& rect, Vec2 size, UIAnchor anchor) {
     return min;
 }
 
+Vec2 AnchorPositionInRect(const UIRect& rect, UIAnchor anchor) {
+    switch (anchor) {
+        case UIAnchor::TopCenter:
+            return Vec2((rect.min.x + rect.max.x) * 0.5f, rect.min.y);
+        case UIAnchor::TopRight:
+            return Vec2(rect.max.x, rect.min.y);
+        case UIAnchor::Center:
+            return (rect.min + rect.max) * 0.5f;
+        case UIAnchor::BottomLeft:
+            return Vec2(rect.min.x, rect.max.y);
+        case UIAnchor::BottomCenter:
+            return Vec2((rect.min.x + rect.max.x) * 0.5f, rect.max.y);
+        case UIAnchor::BottomRight:
+            return rect.max;
+        case UIAnchor::TopLeft:
+        default:
+            return rect.min;
+    }
+}
+
 float Saturate(float value) {
     return std::clamp(value, 0.0f, 1.0f);
 }
@@ -159,7 +179,18 @@ size_t TrimTrailingBreakSpaces(
 
 float MeasuredLineHeight(
     const OverlayUI& ui, const OverlayTextStyle& style) {
-    return std::max(1.0f, ui.MeasureText("M", style).y);
+    return std::max(1.0f, ui.MeasureLineHeight(style));
+}
+
+Vec2 MeasureTextLineLayout(
+    const OverlayUI& ui, std::string_view text,
+    const OverlayTextStyle& style) {
+    if (text.empty()) {
+        return Vec2(0.0f);
+    }
+    return Vec2(
+        ui.MeasureText(text, style).x,
+        MeasuredLineHeight(ui, style));
 }
 
 OverlayTextStyle FitTextToRect(
@@ -170,7 +201,7 @@ OverlayTextStyle FitTextToRect(
         return fitted;
     }
 
-    const Vec2 measured = ui.MeasureText(text, style);
+    const Vec2 measured = MeasureTextLineLayout(ui, text, style);
     if (measured.x <= max_size.x && measured.y <= max_size.y) {
         return fitted;
     }
@@ -180,7 +211,7 @@ OverlayTextStyle FitTextToRect(
     for (uint32_t i = 0; i < 12; ++i) {
         const float mid = (low + high) * 0.5f;
         fitted.size = mid;
-        const Vec2 size = ui.MeasureText(text, fitted);
+        const Vec2 size = MeasureTextLineLayout(ui, text, fitted);
         if (size.x <= max_size.x && size.y <= max_size.y) {
             low = mid;
         } else {
@@ -267,6 +298,102 @@ std::vector<std::string_view> WrapTextLines(
     return lines;
 }
 
+Vec2 MeasureTextLinesLayout(
+    const OverlayUI& ui, std::span<const std::string_view> lines,
+    const OverlayTextStyle& style, float line_gap) {
+    if (lines.empty()) {
+        return Vec2(0.0f);
+    }
+
+    line_gap = std::max(0.0f, line_gap);
+    const float line_height = MeasuredLineHeight(ui, style);
+    float width = 0.0f;
+    for (std::string_view line : lines) {
+        width = std::max(width, ui.MeasureText(line, style).x);
+    }
+    const float height =
+        static_cast<float>(lines.size()) * line_height +
+        static_cast<float>(lines.size() - 1) * line_gap;
+    return Vec2(width, height);
+}
+
+Vec2 MeasureWrappedTextLayout(
+    const OverlayUI& ui, std::string_view text, float max_width,
+    const OverlayTextStyle& style, float line_gap) {
+    const std::vector<std::string_view> lines =
+        WrapTextLines(ui, text, max_width, style);
+    return MeasureTextLinesLayout(ui, lines, style, line_gap);
+}
+
+UIAnchor TopAlignedTextAnchor(UIAnchor anchor) {
+    switch (anchor) {
+        case UIAnchor::TopCenter:
+        case UIAnchor::Center:
+        case UIAnchor::BottomCenter:
+            return UIAnchor::TopCenter;
+        case UIAnchor::TopRight:
+        case UIAnchor::BottomRight:
+            return UIAnchor::TopRight;
+        case UIAnchor::TopLeft:
+        case UIAnchor::BottomLeft:
+        default:
+            return UIAnchor::TopLeft;
+    }
+}
+
+float HorizontalAnchorX(const UIRect& rect, UIAnchor anchor) {
+    switch (anchor) {
+        case UIAnchor::TopCenter:
+        case UIAnchor::Center:
+        case UIAnchor::BottomCenter:
+            return (rect.min.x + rect.max.x) * 0.5f;
+        case UIAnchor::TopRight:
+        case UIAnchor::BottomRight:
+            return rect.max.x;
+        case UIAnchor::TopLeft:
+        case UIAnchor::BottomLeft:
+        default:
+            return rect.min.x;
+    }
+}
+
+void DrawTextLineInLayoutBox(
+    OverlayUI& ui, const UIRect& line_rect, std::string_view text,
+    const OverlayTextStyle& style, UIAnchor anchor) {
+    if (text.empty()) {
+        return;
+    }
+
+    const float visible_height = ui.MeasureText(text, style).y;
+    const float line_height = RectSize(line_rect).y;
+    const float text_top =
+        line_rect.min.y + (line_height - visible_height) * 0.5f;
+    ui.Text(
+        Vec2(HorizontalAnchorX(line_rect, anchor), text_top),
+        text, style, TopAlignedTextAnchor(anchor));
+}
+
+void DrawWrappedTextInLayoutBox(
+    OverlayUI& ui, const UIRect& layout_rect,
+    std::span<const std::string_view> lines,
+    const OverlayTextStyle& style, UIAnchor anchor, float line_gap) {
+    if (lines.empty()) {
+        return;
+    }
+
+    line_gap = std::max(0.0f, line_gap);
+    const float line_height = MeasuredLineHeight(ui, style);
+    float cursor_y = layout_rect.min.y;
+    for (std::string_view line : lines) {
+        const UIRect line_rect = {
+            Vec2(layout_rect.min.x, cursor_y),
+            Vec2(layout_rect.max.x, cursor_y + line_height),
+        };
+        DrawTextLineInLayoutBox(ui, line_rect, line, style, anchor);
+        cursor_y += line_height + line_gap;
+    }
+}
+
 OverlayTextStyle FitWrappedTextToRect(
     const OverlayUI& ui, std::string_view text, Vec2 max_size,
     const OverlayTextStyle& style, float line_gap) {
@@ -276,7 +403,7 @@ OverlayTextStyle FitWrappedTextToRect(
     }
 
     const Vec2 measured =
-        ui.MeasureTextWrapped(text, max_size.x, style, line_gap);
+        MeasureWrappedTextLayout(ui, text, max_size.x, style, line_gap);
     if (measured.x <= max_size.x && measured.y <= max_size.y) {
         return fitted;
     }
@@ -287,7 +414,7 @@ OverlayTextStyle FitWrappedTextToRect(
         const float mid = (low + high) * 0.5f;
         fitted.size = mid;
         const Vec2 size =
-            ui.MeasureTextWrapped(text, max_size.x, fitted, line_gap);
+            MeasureWrappedTextLayout(ui, text, max_size.x, fitted, line_gap);
         if (size.x <= max_size.x && size.y <= max_size.y) {
             low = mid;
         } else {
@@ -630,16 +757,7 @@ Vec2 OverlayUI::MeasureTextWrapped(
         return Vec2(0.0f);
     }
 
-    line_gap = std::max(0.0f, line_gap);
-    const float line_height = MeasuredLineHeight(*this, style);
-    float width = 0.0f;
-    for (std::string_view line : lines) {
-        width = std::max(width, MeasureText(line, style).x);
-    }
-    const float height =
-        line_height * static_cast<float>(lines.size()) +
-        line_gap * static_cast<float>(lines.size() - 1);
-    return Vec2(width, height);
+    return MeasureTextLinesLayout(*this, lines, style, line_gap);
 }
 
 void OverlayUI::TextFitted(
@@ -682,7 +800,10 @@ Vec2 OverlayUI::MeasureLabel(
     if (text.empty()) {
         return Vec2(0.0f);
     }
-    return MeasureText(text, style.text) + style.padding * 2.0f;
+    const Vec2 text_inset =
+        style.padding + Vec2(std::max(0.0f, style.text.outline_width));
+    return MeasureTextLineLayout(*this, text, style.text) +
+        text_inset * 2.0f;
 }
 
 Vec2 OverlayUI::MeasureLabelWrapped(
@@ -691,8 +812,11 @@ Vec2 OverlayUI::MeasureLabelWrapped(
     if (text.empty()) {
         return Vec2(0.0f);
     }
-    return MeasureTextWrapped(text, max_text_width, style.text, line_gap) +
-        style.padding * 2.0f;
+    const Vec2 text_inset =
+        style.padding + Vec2(std::max(0.0f, style.text.outline_width));
+    return MeasureWrappedTextLayout(
+        *this, text, max_text_width, style.text, line_gap) +
+        text_inset * 2.0f;
 }
 
 void OverlayUI::Label(
@@ -704,7 +828,7 @@ void OverlayUI::Label(
 
     const Vec2 size = MeasureLabel(text, style);
     const UIRect rect = MakeAnchoredRect(position, size, anchor);
-    Label(rect, text, style, UIAnchor::TopLeft);
+    Label(rect, text, style, UIAnchor::Center);
 }
 
 void OverlayUI::Label(
@@ -721,9 +845,11 @@ void OverlayUI::Label(
             rect, style.border, style.border_thickness, style.radius);
     }
 
+    const Vec2 text_inset =
+        style.padding + Vec2(std::max(0.0f, style.text.outline_width));
     UIRect text_rect = {
-        rect.min + style.padding,
-        rect.max - style.padding,
+        rect.min + text_inset,
+        rect.max - text_inset,
     };
     if (text_rect.max.x <= text_rect.min.x ||
         text_rect.max.y <= text_rect.min.y) {
@@ -733,10 +859,12 @@ void OverlayUI::Label(
     const Vec2 available_size = RectSize(text_rect);
     const OverlayTextStyle text_style =
         FitTextToRect(*this, text, available_size, style.text);
-    const Vec2 text_size = MeasureText(text, text_style);
-    const Vec2 position =
-        AnchorMinInRect(text_rect, text_size, text_anchor);
-    Text(position, text, text_style);
+    const Vec2 layout_size = MeasureTextLineLayout(*this, text, text_style);
+    const UIRect layout_rect = MakeAnchoredRect(
+        AnchorPositionInRect(text_rect, text_anchor),
+        Min(layout_size, available_size), text_anchor);
+    DrawTextLineInLayoutBox(
+        *this, layout_rect, text, text_style, text_anchor);
 }
 
 void OverlayUI::LabelWrapped(
@@ -754,9 +882,11 @@ void OverlayUI::LabelWrapped(
             rect, style.border, style.border_thickness, style.radius);
     }
 
+    const Vec2 text_inset =
+        style.padding + Vec2(std::max(0.0f, style.text.outline_width));
     const UIRect text_rect = {
-        rect.min + style.padding,
-        rect.max - style.padding,
+        rect.min + text_inset,
+        rect.max - text_inset,
     };
     if (text_rect.max.x <= text_rect.min.x ||
         text_rect.max.y <= text_rect.min.y) {
@@ -768,13 +898,15 @@ void OverlayUI::LabelWrapped(
     const OverlayTextStyle text_style =
         FitWrappedTextToRect(
             *this, text, available_size, style.text, line_gap);
-    const Vec2 text_size =
-        MeasureTextWrapped(text, max_text_width, text_style, line_gap);
-    const Vec2 position =
-        AnchorMinInRect(text_rect, text_size, text_anchor);
-    TextWrapped(
-        position, text, max_text_width, text_style,
-        UIAnchor::TopLeft, line_gap);
+    const std::vector<std::string_view> lines =
+        WrapTextLines(*this, text, max_text_width, text_style);
+    const Vec2 layout_size =
+        MeasureTextLinesLayout(*this, lines, text_style, line_gap);
+    const UIRect layout_rect = MakeAnchoredRect(
+        AnchorPositionInRect(text_rect, text_anchor),
+        Min(layout_size, available_size), text_anchor);
+    DrawWrappedTextInLayoutBox(
+        *this, layout_rect, lines, text_style, text_anchor, line_gap);
 }
 
 OverlayLayoutResult OverlayUI::MeasureLinearLayout(

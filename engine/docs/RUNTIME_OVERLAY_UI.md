@@ -65,6 +65,16 @@ and status badges inside their borders across DPI and language changes. Prefer
 measuring labels and giving them enough room first; automatic fitting is a
 safety net, not a substitute for good layout.
 
+Centered and bottom-anchored text uses the visible glyph bounds rather than only
+the font line box. This keeps English and CJK labels visually centered inside
+HUD frames. Runtime overlay geometry is snapped to whole pixels before it is
+submitted, reducing subpixel shimmer in HUD borders and world-space labels.
+Use `MeasureText` when sizing a single visible text run, and
+`MeasureLineHeight` when advancing wrapped or multi-line rows.
+`Label` and `LabelWrapped` size and fit their text with full line boxes, then
+center each visible glyph run within its row so compact HUD chips remain
+vertically balanced across fonts and languages.
+
 Use `TextFitted` for short single-line labels that must remain inside a known
 width, such as clock text or wave counters.
 
@@ -91,6 +101,12 @@ Overlay text is UTF-8. Applications should pass localized strings from
 During development the engine attempts to find a system CJK-capable font. If no
 usable TrueType/OpenType font is found, the runtime overlay falls back to its
 built-in ASCII bitmap font.
+
+Solid-color overlay primitives use a reserved white pixel inside the active
+font atlas. This lets common HUD compositions draw panels, outlines, bars, and
+text through one texture batch while preserving command order. Explicit
+`Image(TextureHandle, ...)` calls still use their own texture and may create a
+separate batch.
 
 ## Example
 

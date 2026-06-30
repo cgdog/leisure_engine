@@ -204,19 +204,11 @@ float IslandHeight(float x, float z) {
 Material MakeMaterial(
     const Vec4& color, float roughness = 0.72f,
     float metallic = 0.0f) {
-    Material material;
-    material.SetVector4("baseColorFactor", color);
-    material.SetFloat("metallicFactor", metallic);
-    material.SetFloat("roughnessFactor", roughness);
-    material.SetFloat("occlusionStrength", 1.0f);
-    material.SetFloat("emissiveStrength", 0.0f);
-    material.SetInt("useAlbedoTexture", 0);
-    material.SetInt("useNormalTexture", 0);
-    material.SetInt("useMetallicRoughnessTexture", 0);
-    material.SetInt("useOcclusionTexture", 0);
-    material.SetInt("useEmissiveTexture", 0);
-    material.SetInt("useIBL", 0);
-    return material;
+    PBRMaterialDesc desc;
+    desc.base_color_factor = color;
+    desc.roughness_factor = roughness;
+    desc.metallic_factor = metallic;
+    return CreatePBRMaterial(desc);
 }
 
 std::shared_ptr<SceneNode> AddNode(
@@ -237,14 +229,7 @@ std::shared_ptr<SceneNode> AddNode(
 }
 
 Material MakeTerrainMaterial() {
-    Material material;
-    material.SetVector4("baseColorFactor", Vec4(0.72f, 0.82f, 0.68f, 1.0f));
-    material.SetFloat("metallicFactor", 0.0f);
-    material.SetFloat("roughnessFactor", 0.84f);
-    material.SetFloat("occlusionStrength", 1.0f);
-    material.SetFloat("emissiveStrength", 0.0f);
-    material.SetInt("useIBL", 0);
-    return material;
+    return CreatePBRMaterial(Vec4(0.72f, 0.82f, 0.68f, 1.0f), 0.84f);
 }
 
 CameraView MakeCameraView(

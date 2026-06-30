@@ -60,6 +60,8 @@ public:
     Vec2 MeasureText(
         std::string_view text,
         const OverlayTextStyle& style = {}) const override;
+    float MeasureLineHeight(
+        const OverlayTextStyle& style = {}) const override;
 
 private:
     struct Glyph {
@@ -69,6 +71,12 @@ private:
         Vec2 offset = Vec2(0.0f);
         float advance = 0.0f;
         bool visible = false;
+    };
+    struct TextMetrics {
+        Vec2 layout_size = Vec2(0.0f);
+        Vec2 visible_min = Vec2(0.0f);
+        Vec2 visible_max = Vec2(0.0f);
+        bool has_visible = false;
     };
 
     bool CreatePipeline(const std::filesystem::path& shader_directory);
@@ -86,9 +94,19 @@ private:
                  const UIColor& color);
     void AddConvexPolygon(TextureHandle texture, std::span<const Vec2> points,
                           const UIColor& color);
+    TextureHandle ResolveOverlayTexture(TextureHandle texture,
+                                        Vec2* uv_min, Vec2* uv_max) const;
     void AddTextGeometry(Vec2 position, std::string_view text,
                          const OverlayTextStyle& style,
                          const UIColor& color);
+    TextMetrics MeasureTextMetrics(
+        std::string_view text,
+        const OverlayTextStyle& style = {}) const;
+    float ComputeLineHeight(const OverlayTextStyle& style) const;
+    Vec2 ResolveAnchoredTextPosition(
+        Vec2 position, const TextMetrics& metrics, UIAnchor anchor) const;
+    Vec2 SnapPixel(Vec2 position) const;
+    UIRect SnapRect(const UIRect& rect) const;
     Vec2 ToClipPosition(Vec2 pixel_position) const;
     const Glyph& GetGlyph(uint32_t codepoint) const;
 
@@ -112,6 +130,7 @@ private:
     std::unique_ptr<IRHISampler> overlay_sampler_;
     TextureHandle white_texture_handle_ = INVALID_TEXTURE;
     TextureHandle font_texture_handle_ = INVALID_TEXTURE;
+    Vec2 solid_uv_ = Vec2(0.5f);
 
     mutable std::unordered_map<uint32_t, Glyph> glyphs_;
     mutable std::vector<uint8_t> font_atlas_;

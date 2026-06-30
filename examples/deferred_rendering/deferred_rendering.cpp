@@ -23,17 +23,6 @@ using namespace leisure;
 
 namespace {
 
-Material MakeMaterial(const Vec4& color, float roughness,
-                      float metallic = 0.0f) {
-    Material material;
-    material.SetVector4("baseColorFactor", color);
-    material.SetFloat("metallicFactor", metallic);
-    material.SetFloat("roughnessFactor", roughness);
-    material.SetFloat("occlusionStrength", 1.0f);
-    material.SetFloat("emissiveStrength", 0.0f);
-    return material;
-}
-
 struct PointLightControls {
     bool enabled = true;
     bool casts_shadow = true;
@@ -189,7 +178,7 @@ int main(int argc, char* argv[]) {
         node->SetLayer(kWorldLayer);
         node->GetTransform().SetPosition(position);
         node->GetTransform().SetScale(scale);
-        Material material = MakeMaterial(color, roughness, metallic);
+        Material material = CreatePBRMaterial(color, roughness, metallic);
         material.SetPipeline(geometry_pipeline);
         node->SetMaterial(material);
         nodes.push_back(node);

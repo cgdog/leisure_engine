@@ -1,5 +1,6 @@
 #include "../example_paths.h"
 
+#include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
 #include <leisure/core/window.h>
 #include <leisure/core/render_asset_manager.h>
@@ -37,37 +38,6 @@ using namespace leisure;
  * - +/- : Zoom in/out
  * - ESC: Exit
  */
-
-// Simple orbit camera state
-struct OrbitCamera {
-    float azimuth = 0.0f;
-    float elevation = 0.4f;
-    float distance = 3.0f;
-    Vec3 target = Vec3(0.0f, 0.0f, 0.0f);
-
-    float fov = Radians(60.0f);
-    float near_plane = 0.05f;
-    float far_plane = 100.0f;
-
-    Mat4 GetViewMatrix() const {
-        float x = distance * std::cos(elevation) * std::sin(azimuth);
-        float y = distance * std::sin(elevation);
-        float z = distance * std::cos(elevation) * std::cos(azimuth);
-        Vec3 eye = target + Vec3(x, y, z);
-        return LookAt(eye, target, Vec3(0.0f, 1.0f, 0.0f));
-    }
-
-    Mat4 GetProjectionMatrix(float aspect) const {
-        return Perspective(fov, aspect, near_plane, far_plane);
-    }
-
-    Vec3 GetPosition() const {
-        float x = distance * std::cos(elevation) * std::sin(azimuth);
-        float y = distance * std::sin(elevation);
-        float z = distance * std::cos(elevation) * std::cos(azimuth);
-        return target + Vec3(x, y, z);
-    }
-};
 
 int main(int argc, char* argv[]) {
     SetLogLevel(LogLevel::Debug);
@@ -340,9 +310,25 @@ int main(int argc, char* argv[]) {
     LOG_INFO("Created {} scene nodes from glTF model", model_nodes.size());
 
     // ========== Orbit camera & input state ==========
-    OrbitCamera orbit_camera;
-    orbit_camera.distance = 2.0f;
-    orbit_camera.elevation = 0.2f;
+    Camera::Config camera_config;
+    camera_config.fov = Radians(60.0f);
+    camera_config.near_plane = 0.05f;
+    camera_config.far_plane = 100.0f;
+    camera_config.position =
+        Vec3(0.0f, std::sin(0.2f) * 2.0f, std::cos(0.2f) * 2.0f);
+    Camera camera(camera_config);
+    scene->SetActiveCamera(&camera);
+
+    CameraController::Config camera_controller_config;
+    camera_controller_config.mode = CameraControlMode::Orbit;
+    camera_controller_config.look_sensitivity = 0.005f;
+    camera_controller_config.zoom_sensitivity = 0.75f;
+    camera_controller_config.min_distance = 0.5f;
+    camera_controller_config.max_distance = 20.0f;
+    camera_controller_config.min_pitch = Radians(-86.0f);
+    camera_controller_config.max_pitch = Radians(86.0f);
+    CameraController camera_controller(&camera, camera_controller_config);
+    camera_controller.SetTarget(Vec3(0.0f));
 
     float rotation_angle = 0.0f;
     bool auto_rotate = true;
@@ -384,23 +370,28 @@ int main(int argc, char* argv[]) {
         } else if (left_pressed && mouse_down) {
             const Vec2 delta = mouse_position - last_mouse_position;
 
-            orbit_camera.azimuth -= delta.x * 0.005f;
-            orbit_camera.elevation += delta.y * 0.005f;
-            orbit_camera.elevation = std::max(-1.5f, std::min(orbit_camera.elevation, 1.5f));
+            camera_controller.ProcessMouseMovement(-delta.x, -delta.y);
 
             last_mouse_position = mouse_position;
         } else if (!left_pressed) {
             mouse_down = false;
         }
 
+        const float scroll = mouse->GetScrollDelta().y;
+        if (std::abs(scroll) > 0.0001f) {
+            camera_controller.ProcessScroll(scroll);
+        }
+
         // +/- keys for zoom
         if (keyboard->IsKeyDown(KeyCode::Equal)) {
-            orbit_camera.distance -= 2.0f * delta_time;
+            camera_controller.SetDistance(
+                camera_controller.GetDistance() - 2.0f * delta_time);
         }
         if (keyboard->IsKeyDown(KeyCode::Minus)) {
-            orbit_camera.distance += 2.0f * delta_time;
+            camera_controller.SetDistance(
+                camera_controller.GetDistance() + 2.0f * delta_time);
         }
-        orbit_camera.distance = std::max(0.5f, std::min(orbit_camera.distance, 20.0f));
+        camera_controller.Update(delta_time);
 
         // Auto-rotation
         if (auto_rotate) {
@@ -415,11 +406,11 @@ int main(int argc, char* argv[]) {
         const int win_height = std::max(1, window->GetFramebufferHeight());
         float aspect = static_cast<float>(win_width) / static_cast<float>(win_height);
 
-        Mat4 view = orbit_camera.GetViewMatrix();
-        Mat4 proj = orbit_camera.GetProjectionMatrix(aspect);
+        camera.SetAspectRatio(aspect);
+        const Mat4& view = camera.GetViewMatrix();
+        const Mat4& proj = camera.GetProjectionMatrix();
 
-        Vec3 cam_pos = orbit_camera.GetPosition();
-        scene->SetRenderView(proj * view, cam_pos);
+        const Vec3 cam_pos = camera.GetPosition();
 
         if (skybox_node) {
             skybox_node->SetViewProjection(proj * Mat4(Mat3(view)), cam_pos);
