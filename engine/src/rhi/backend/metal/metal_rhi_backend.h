@@ -72,6 +72,7 @@ public:
     ~MetalRHIDevice() override;
 
     bool Initialize() override;
+    RHIBackend GetBackend() const override { return RHIBackend::Metal; }
     void WaitIdle() override;
     std::string GetDeviceName() const override;
     void* GetNativeInstance() const override;

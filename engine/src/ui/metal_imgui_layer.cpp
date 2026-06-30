@@ -395,7 +395,7 @@ bool MetalImGuiLayer::WantsMouseCapture() const {
     return initialized_ && ImGui::GetIO().WantCaptureMouse;
 }
 
-std::unique_ptr<ToolUIBackend> CreateToolUIBackend() {
+std::unique_ptr<ToolUIBackend> CreateMetalToolUIBackend() {
     return std::make_unique<MetalImGuiLayer>();
 }
 

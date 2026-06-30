@@ -50,7 +50,9 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It cu
 - CMake helper `leisure_copy_runtime_assets` for attaching engine shaders and
   game asset directories to external runtime targets.
 
-Vulkan is the only functional RHI backend. Metal and D3D12 are planned but are currently placeholders.
+Vulkan and Metal can be compiled into the same macOS build and selected at
+startup through `EngineConfig::graphics_backend`. D3D12 remains a future
+backend and is not supported on macOS.
 
 ## Requirements
 
@@ -104,6 +106,14 @@ cmake --build build
 ```
 
 Runtime binaries, shaders, and example assets are copied to `build/bin`.
+`LEISURE_RHI_BACKEND` selects the default backend for newly constructed engine
+configs. `LEISURE_RHI_BACKENDS` selects which backends are compiled in; macOS
+defaults to `VULKAN;METAL`.
+
+```cpp
+leisure::EngineConfig config;
+config.graphics_backend = leisure::RHIBackend::Metal;
+```
 
 After editing a Slang shader, regenerate checked-in SPIR-V files before rebuilding:
 

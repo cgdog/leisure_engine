@@ -4,10 +4,10 @@
 #include <memory>
 #include <vector>
 
+#include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_texture.h"
 
 namespace leisure {
-    class IRHIDevice;
     class IWindow;
     class IRHISemaphore;
     class IRHIFence;
@@ -160,5 +160,6 @@ namespace leisure {
      * 
      * @return std::unique_ptr<IRHISwapchain> Backend-specific swapchain implementation.
      */
+    std::unique_ptr<IRHISwapchain> CreateRHISwapchain(RHIBackend backend);
     std::unique_ptr<IRHISwapchain> CreateRHISwapchain();
 }

@@ -1026,15 +1026,4 @@ namespace leisure {
         return layer < layer_views_.size() ? layer_views_[layer] : nullptr;
     }
 
-    // ========== Factory functions ==========
-
-    std::unique_ptr<IRHITexture> CreateRHICubeMap(
-        IRHIDevice* device,
-        uint32_t face_size,
-        RHITextureFormat format,
-        RHITextureUsage usage,
-        uint32_t mip_levels,
-        const CubeMapFaceData* faces) {
-        return std::make_unique<VulkanRHITexture>(device, face_size, format, usage, mip_levels, faces);
-    }
 }

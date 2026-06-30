@@ -639,7 +639,6 @@ namespace leisure {
             return true;
         }
 
-#ifdef LEISURE_RHI_METAL
         std::unordered_set<std::string> CollectSlangPushConstantNames(
             const std::string& file_path,
             const std::string& entry_point,
@@ -723,10 +722,10 @@ namespace leisure {
 
             return names;
         }
-#endif
 
         bool ReflectShaderLayoutWithSlang(const std::string& file_path,
                                           const std::string& entry_point,
+                                          RHIBackend backend,
                                           ShaderLayout* out_layout,
                                           RHIShaderStage* out_stage) {
             if (!out_layout || !out_stage) {
@@ -746,15 +745,17 @@ namespace leisure {
             }
 
             slang::TargetDesc target_desc{};
-#ifdef LEISURE_RHI_METAL
-            target_desc.format = SLANG_METAL;
-            const std::unordered_set<std::string> push_constant_names =
-                CollectSlangPushConstantNames(file_path, entry_point, source);
-#else
-            target_desc.format = SLANG_SPIRV;
-            target_desc.profile = global_session->findProfile("spirv_1_5");
-            const std::unordered_set<std::string> push_constant_names;
-#endif
+            std::unordered_set<std::string> push_constant_names;
+            if (backend == RHIBackend::Metal) {
+                target_desc.format = SLANG_METAL;
+                push_constant_names =
+                    CollectSlangPushConstantNames(
+                        file_path, entry_point, source);
+            } else {
+                target_desc.format = SLANG_SPIRV;
+                target_desc.profile =
+                    global_session->findProfile("spirv_1_5");
+            }
 
             const std::filesystem::path shader_path(file_path);
             const std::string search_path = shader_path.parent_path().string();
@@ -2806,7 +2807,10 @@ namespace leisure {
 
     bool Renderer::ReflectShaderLayout(const std::string& file_path, const std::string& entry_point,
                                        ShaderLayout* out_layout, RHIShaderStage* out_stage) {
-        if (!ReflectShaderLayoutWithSlang(file_path, entry_point, out_layout, out_stage)) {
+        const RHIBackend backend = device_ ?
+            device_->GetBackend() : RHIBackend::Vulkan;
+        if (!ReflectShaderLayoutWithSlang(
+                file_path, entry_point, backend, out_layout, out_stage)) {
             return false;
         }
 

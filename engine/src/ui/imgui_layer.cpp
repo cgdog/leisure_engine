@@ -344,7 +344,7 @@ bool ImGuiLayer::WantsMouseCapture() const {
     return initialized_ && ImGui::GetIO().WantCaptureMouse;
 }
 
-std::unique_ptr<ToolUIBackend> CreateToolUIBackend() {
+std::unique_ptr<ToolUIBackend> CreateVulkanToolUIBackend() {
     return std::make_unique<ImGuiLayer>();
 }
 

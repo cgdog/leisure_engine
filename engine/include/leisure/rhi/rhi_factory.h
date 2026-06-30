@@ -9,7 +9,15 @@
 #include "leisure/rhi/rhi_texture.h"
 #include "leisure/rhi/rhi_descriptor.h"
 
+#include <string>
+#include <vector>
+
 namespace leisure {
+    const char* GetRHIBackendName(RHIBackend backend);
+    bool IsRHIBackendSupported(RHIBackend backend);
+    std::string GetRHIBackendSupportError(RHIBackend backend);
+    std::vector<RHIBackend> GetSupportedRHIBackends();
+
     /**
      * @brief Factory function to create a backend-specific RHI device instance.
      * 
@@ -23,5 +31,6 @@ namespace leisure {
      * 
      * @return std::unique_ptr<IRHISwapchain> Backend-specific swapchain implementation.
      */
+    std::unique_ptr<IRHISwapchain> CreateRHISwapchain(RHIBackend backend);
     std::unique_ptr<IRHISwapchain> CreateRHISwapchain();
 }

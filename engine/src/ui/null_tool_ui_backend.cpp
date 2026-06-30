@@ -1,5 +1,7 @@
 #include "ui/tool_ui_backend.h"
 
+#include "leisure/rhi/rhi_factory.h"
+
 #include <leisure/core/logger.h>
 
 #include <cstdarg>
@@ -59,8 +61,40 @@ private:
 
 }  // namespace
 
-std::unique_ptr<ToolUIBackend> CreateToolUIBackend() {
+std::unique_ptr<ToolUIBackend> CreateNullToolUIBackend() {
     return std::make_unique<NullToolUIBackend>();
+}
+
+std::unique_ptr<ToolUIBackend> CreateToolUIBackend(RHIBackend backend) {
+    switch (backend) {
+        case RHIBackend::Vulkan:
+#ifdef LEISURE_RHI_VULKAN
+            return CreateVulkanToolUIBackend();
+#else
+            break;
+#endif
+        case RHIBackend::Metal:
+#ifdef LEISURE_RHI_METAL
+            return CreateMetalToolUIBackend();
+#else
+            break;
+#endif
+        case RHIBackend::D3D12:
+            break;
+    }
+
+    LOG_WARN("Using null ToolUI backend for {}", GetRHIBackendName(backend));
+    return CreateNullToolUIBackend();
+}
+
+std::unique_ptr<ToolUIBackend> CreateToolUIBackend() {
+#if defined(LEISURE_DEFAULT_RHI_BACKEND_METAL)
+    return CreateToolUIBackend(RHIBackend::Metal);
+#elif defined(LEISURE_DEFAULT_RHI_BACKEND_D3D12)
+    return CreateToolUIBackend(RHIBackend::D3D12);
+#else
+    return CreateToolUIBackend(RHIBackend::Vulkan);
+#endif
 }
 
 }  // namespace leisure

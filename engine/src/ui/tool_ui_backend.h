@@ -8,6 +8,7 @@
 
 namespace leisure {
 
+enum class RHIBackend;
 class IRHICommandBuffer;
 class IRHIDevice;
 class IRHISwapchain;
@@ -29,6 +30,10 @@ public:
     virtual void OnSwapchainRecreated(IRHISwapchain* swapchain) = 0;
 };
 
+std::unique_ptr<ToolUIBackend> CreateToolUIBackend(RHIBackend backend);
 std::unique_ptr<ToolUIBackend> CreateToolUIBackend();
+std::unique_ptr<ToolUIBackend> CreateVulkanToolUIBackend();
+std::unique_ptr<ToolUIBackend> CreateMetalToolUIBackend();
+std::unique_ptr<ToolUIBackend> CreateNullToolUIBackend();
 
 }  // namespace leisure

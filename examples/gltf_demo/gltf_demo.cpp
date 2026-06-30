@@ -81,6 +81,7 @@ int main(int argc, char* argv[]) {
     config.window_width = 1280;
     config.window_height = 720;
     config.enable_performance_stats = true;
+    // config.graphics_backend = RHIBackend::D3D12;
 
     Engine engine;
     if (!engine.Initialize(config)) {

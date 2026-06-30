@@ -35,6 +35,7 @@ namespace leisure {
          * @return true if initialization succeeds, false otherwise.
          */
         bool Initialize() override;
+        RHIBackend GetBackend() const override { return RHIBackend::Vulkan; }
 
         /**
          * @brief Waits for all GPU operations to complete.

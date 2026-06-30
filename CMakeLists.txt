@@ -15,14 +15,9 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
 option(LEISURE_BUILD_EXAMPLES "Build Leisure Engine development examples" ON)
-set(LEISURE_RHI_BACKEND "VULKAN" CACHE STRING "RHI backend to use (VULKAN/METAL/D3D12)")
-set_property(CACHE LEISURE_RHI_BACKEND PROPERTY STRINGS VULKAN METAL D3D12)
 
+include(cmake/LeisureRHIBackends.cmake)
 include(cmake/LeisureRuntimeAssets.cmake)
-
-if(LEISURE_RHI_BACKEND STREQUAL "VULKAN")
-    find_package(Vulkan REQUIRED)
-endif()
 
 set(LEISURE_SLANG_ROOT "" CACHE PATH
     "Slang SDK root. Defaults to SLANG_ROOT, VULKAN_SDK, or a discoverable Slang package.")

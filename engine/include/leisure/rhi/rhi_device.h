@@ -1,11 +1,18 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
 #include "leisure/rhi/rhi_texture.h"
 
 namespace leisure {
+    enum class RHIBackend {
+        Vulkan,
+        Metal,
+        D3D12,
+    };
+
     class IRHICommandBuffer;
     class IRenderer;
 
@@ -13,6 +20,14 @@ namespace leisure {
      * @brief RHI Device configuration structure.
      */
     struct RHIDeviceConfig {
+        RHIBackend backend =
+#if defined(LEISURE_DEFAULT_RHI_BACKEND_METAL)
+            RHIBackend::Metal;
+#elif defined(LEISURE_DEFAULT_RHI_BACKEND_D3D12)
+            RHIBackend::D3D12;
+#else
+            RHIBackend::Vulkan;
+#endif
         std::string application_name = "Leisure Engine";
         uint32_t application_version = 1;
         bool validation_layers = true;
@@ -42,6 +57,8 @@ namespace leisure {
          * @return true if initialization succeeds, false otherwise.
          */
         virtual bool Initialize() = 0;
+
+        virtual RHIBackend GetBackend() const = 0;
 
         /**
          * @brief Waits for all GPU operations to complete.

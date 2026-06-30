@@ -53,7 +53,7 @@ install(
 
 set(_leisure_runtime_dependency_directories
     "$<TARGET_FILE_DIR:slang::slang>")
-if(LEISURE_RHI_BACKEND STREQUAL "VULKAN")
+if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
     list(APPEND _leisure_runtime_dependency_directories
         "$<TARGET_FILE_DIR:Vulkan::Vulkan>")
 endif()
@@ -124,7 +124,7 @@ install(
     DESTINATION "assets/audio")
 install(FILES "${PROJECT_SOURCE_DIR}/Readme.md" DESTINATION ".")
 
-if(APPLE AND LEISURE_RHI_BACKEND STREQUAL "VULKAN")
+if(APPLE AND "VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
     get_filename_component(_leisure_vulkan_library_dir
         "${Vulkan_LIBRARY}" DIRECTORY)
     find_file(LEISURE_MOLTENVK_DYLIB

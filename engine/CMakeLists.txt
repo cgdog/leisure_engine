@@ -1,6 +1,7 @@
 set(engine_name leisure_engine)
 get_filename_component(
     LEISURE_ENGINE_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+include("${LEISURE_ENGINE_ROOT_DIR}/cmake/LeisureRHIBackends.cmake")
 
 add_library(${engine_name} STATIC)
 target_sources(${engine_name}
@@ -36,6 +37,7 @@ target_sources(${engine_name}
     src/ui/overlay_renderer.cpp
     src/ui/audio_debug_ui.cpp
     src/ui/performance_stats_ui.cpp
+    src/ui/null_tool_ui_backend.cpp
     src/serialization/serialization_value.cpp
     src/serialization/save_system.cpp
 )
@@ -54,8 +56,16 @@ elseif(UNIX AND NOT APPLE)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
 endif()
 
-# RHI backend selection (default to Vulkan)
-if(LEISURE_RHI_BACKEND STREQUAL "VULKAN")
+# RHI backend compilation. Runtime selection is controlled by EngineConfig.
+if(LEISURE_RHI_BACKEND STREQUAL "METAL")
+    target_compile_definitions(${engine_name}
+        PUBLIC LEISURE_DEFAULT_RHI_BACKEND_METAL)
+elseif(LEISURE_RHI_BACKEND STREQUAL "D3D12")
+    target_compile_definitions(${engine_name}
+        PUBLIC LEISURE_DEFAULT_RHI_BACKEND_D3D12)
+endif()
+
+if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_RHI_VULKAN)
     target_sources(${engine_name}
         PRIVATE
@@ -72,13 +82,18 @@ if(LEISURE_RHI_BACKEND STREQUAL "VULKAN")
         src/render/vulkan_shader_module.cpp
         src/ui/imgui_layer.cpp
     )
-    message(STATUS "RHI Backend: Vulkan")
-elseif(LEISURE_RHI_BACKEND STREQUAL "METAL")
+endif()
+
+if("METAL" IN_LIST LEISURE_RHI_BACKENDS)
     if(NOT APPLE)
         message(FATAL_ERROR "Metal RHI backend is only available on Apple platforms")
     endif()
-    enable_language(OBJCXX)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_RHI_METAL)
+    set_source_files_properties(
+        src/platform/macos/macos_glfw_metal_surface_bridge.mm
+        PROPERTIES
+            LANGUAGE CXX
+            COMPILE_OPTIONS "-x;objective-c++")
     target_sources(${engine_name}
         PRIVATE
         src/rhi/backend/metal/metal_cpp_impl.cpp
@@ -87,14 +102,17 @@ elseif(LEISURE_RHI_BACKEND STREQUAL "METAL")
         src/platform/macos/macos_glfw_metal_surface_bridge.mm
         src/ui/metal_imgui_layer.cpp
     )
-    message(STATUS "RHI Backend: Metal")
-elseif(LEISURE_RHI_BACKEND STREQUAL "D3D12")
-    target_compile_definitions(${engine_name} PRIVATE LEISURE_RHI_D3D12)
-    target_sources(${engine_name} PRIVATE src/ui/null_tool_ui_backend.cpp)
-    message(STATUS "RHI Backend: D3D12")
-else()
-    message(FATAL_ERROR "Unknown RHI backend: ${LEISURE_RHI_BACKEND}")
 endif()
+
+if("D3D12" IN_LIST LEISURE_RHI_BACKENDS)
+    if(APPLE)
+        message(FATAL_ERROR "D3D12 RHI backend is not supported on macOS")
+    endif()
+    target_compile_definitions(${engine_name} PRIVATE LEISURE_RHI_D3D12)
+endif()
+
+message(STATUS "Compiled RHI backends: ${LEISURE_RHI_BACKENDS}")
+message(STATUS "Default RHI backend: ${LEISURE_RHI_BACKEND}")
 
 target_include_directories(${engine_name}
     PUBLIC
@@ -111,7 +129,7 @@ target_include_directories(${engine_name} SYSTEM PRIVATE
     ${LEISURE_ENGINE_ROOT_DIR}/third_party/miniaudio
 )
 
-if(LEISURE_RHI_BACKEND STREQUAL "VULKAN")
+if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
     target_include_directories(${engine_name} SYSTEM PRIVATE
         ${LEISURE_ENGINE_ROOT_DIR}/third_party/VulkanMemoryAllocator-3.3.0/include
     )
@@ -120,7 +138,8 @@ if(LEISURE_RHI_BACKEND STREQUAL "VULKAN")
     target_compile_definitions(${engine_name} PRIVATE
         VMA_STATIC_VULKAN_FUNCTIONS=1
         VMA_DYNAMIC_VULKAN_FUNCTIONS=1)
-elseif(LEISURE_RHI_BACKEND STREQUAL "METAL")
+endif()
+if("METAL" IN_LIST LEISURE_RHI_BACKENDS)
     target_include_directories(${engine_name} SYSTEM PRIVATE
         ${LEISURE_ENGINE_ROOT_DIR}/third_party/metal-cpp
     )
@@ -133,11 +152,17 @@ elseif(LEISURE_RHI_BACKEND STREQUAL "METAL")
         "-framework AppKit")
     target_compile_options(${engine_name} PRIVATE
         "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
-else()
+endif()
+set(_leisure_has_window_rhi_backend FALSE)
+if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS OR
+   "METAL" IN_LIST LEISURE_RHI_BACKENDS)
+    set(_leisure_has_window_rhi_backend TRUE)
+endif()
+if(NOT _leisure_has_window_rhi_backend)
     target_link_libraries(${engine_name} PRIVATE glfw)
 endif()
 target_link_libraries(${engine_name} PRIVATE Jolt)
-target_link_libraries(${engine_name} PRIVATE leisure_tinyexr ktx)
+target_link_libraries(${engine_name} PRIVATE leisure_tinyexr ktx_read)
 target_link_libraries(${engine_name} PRIVATE slang::slang)
 find_package(Threads REQUIRED)
 target_link_libraries(${engine_name} PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
@@ -149,7 +174,7 @@ set(LEISURE_STB_VORBIS_SOURCE
     "${LEISURE_ENGINE_ROOT_DIR}/third_party/stb_vorbis/stb_vorbis.c")
 target_compile_definitions(${engine_name} PRIVATE
     LEISURE_STB_VORBIS_SOURCE="${LEISURE_STB_VORBIS_SOURCE}")
-if(LEISURE_RHI_BACKEND STREQUAL "VULKAN")
+if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
     message(STATUS "Vulkan found: ${Vulkan_FOUND}")
     message(STATUS "Vulkan version: ${Vulkan_VERSION}")
 endif()

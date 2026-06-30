@@ -4,6 +4,7 @@
 #include "leisure/core/render_asset_manager.h"
 #include "leisure/core/resource_manager.h"
 #include "leisure/rhi/rhi_command_buffer.h"
+#include "leisure/rhi/rhi_factory.h"
 #include "leisure/ui/performance_stats_ui.h"
 #include "ui/overlay_renderer.h"
 #include "ui/tool_ui_backend.h"
@@ -18,18 +19,6 @@
 
 namespace leisure {
     namespace {
-        const char* GetCompiledRHIBackendName() {
-#if defined(LEISURE_RHI_VULKAN)
-            return "Vulkan";
-#elif defined(LEISURE_RHI_METAL)
-            return "Metal";
-#elif defined(LEISURE_RHI_D3D12)
-            return "D3D12";
-#else
-            return "Unknown";
-#endif
-        }
-
         void WriteLE16(std::ofstream& output, uint16_t value) {
             const char bytes[2] = {
                 static_cast<char>(value & 0xff),
@@ -137,6 +126,15 @@ namespace leisure {
         LOG_INFO("Engine Initialize()");
 
         config_ = config;
+        const std::string backend_error =
+            GetRHIBackendSupportError(config.graphics_backend);
+        if (!backend_error.empty()) {
+            LOG_ERROR("{}", backend_error);
+            return false;
+        }
+        LOG_INFO("Requested RHI backend: {}",
+                 GetRHIBackendName(config.graphics_backend));
+
         RegisterPerformanceStatsUILocalization(&localization_);
         running_ = false;
         shutdown_requested_ = false;
@@ -238,6 +236,7 @@ namespace leisure {
             });
 
         RHIDeviceConfig rhi_config;
+        rhi_config.backend = config.graphics_backend;
         rhi_config.application_name = config.application_name.empty() ?
             config.window_title : config.application_name;
         rhi_config.application_version = 1;
@@ -257,7 +256,7 @@ namespace leisure {
         LOG_INFO("RHI device: {}", rhi_device_->GetDeviceName());
         if (performance_stats_) {
             performance_stats_->SetRHIBackendName(
-                GetCompiledRHIBackendName());
+                GetRHIBackendName(rhi_device_->GetBackend()));
         }
 
         // Initialize swapchain
@@ -269,7 +268,7 @@ namespace leisure {
         swapchain_config.max_frames_in_flight = config.max_frames_in_flight;
         swapchain_config.vsync = window_config.vsync;
 
-        swapchain_ = CreateRHISwapchain();
+        swapchain_ = CreateRHISwapchain(config.graphics_backend);
         if (!swapchain_) {
             LOG_ERROR("Failed to create swapchain for the selected backend");
             return false;
@@ -302,7 +301,7 @@ namespace leisure {
             config_.enable_performance_stats &&
             config_.performance_stats.show_overlay;
         if (config_.enable_tool_ui || needs_performance_overlay) {
-            tool_ui_backend_ = CreateToolUIBackend();
+            tool_ui_backend_ = CreateToolUIBackend(config.graphics_backend);
             if (!tool_ui_backend_ || !tool_ui_backend_->Initialize(
                     window_.get(), rhi_device_.get(), swapchain_.get(),
                     config_.ui_font_paths)) {

@@ -75,6 +75,14 @@ cmake --build build
 
 The root `CMakeLists.txt` sets C++20, builds `engine`, `examples`, and `third_party`, and writes runtime binaries to `build/bin`.
 
+Third-party dependencies used by the normal build must be vendored as source
+under `third_party/` and built from local files. Do not use `FetchContent`,
+`ExternalProject`, configure-time downloads, or package-manager bootstrap steps
+for required dependencies. A developer must be able to delete `build/`, work
+offline, run `cmake -S . -B build`, and configure successfully without network
+access. When adding or updating a dependency, place the needed source and
+license files under `third_party/` and wire it into CMake from that local path.
+
 The RHI backend is selected with the `LEISURE_RHI_BACKEND` CMake cache variable:
 
 ```sh

@@ -35,6 +35,14 @@ namespace leisure {
     struct EngineConfig {
         std::string application_name = "Leisure Engine";
         std::string window_title = "Leisure Engine";
+        RHIBackend graphics_backend =
+#if defined(LEISURE_DEFAULT_RHI_BACKEND_METAL)
+            RHIBackend::Metal;
+#elif defined(LEISURE_DEFAULT_RHI_BACKEND_D3D12)
+            RHIBackend::D3D12;
+#else
+            RHIBackend::Vulkan;
+#endif
         uint32_t window_width = 1280;
         uint32_t window_height = 720;
         bool vsync = true;
