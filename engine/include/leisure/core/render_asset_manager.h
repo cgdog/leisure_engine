@@ -77,6 +77,10 @@ public:
     MeshHandle UploadMesh(const std::shared_ptr<Mesh>& mesh,
                           uint32_t submesh_index = 0,
                           const std::string& cache_key = {});
+    MeshHandle UploadMeshWithSubmeshes(const Mesh& mesh,
+                                       const std::string& cache_key = {});
+    MeshHandle UploadMeshWithSubmeshes(const std::shared_ptr<Mesh>& mesh,
+                                       const std::string& cache_key = {});
     MeshHandle UploadMeshData(const MeshData& mesh_data,
                               const std::string& cache_key = {});
     MeshHandle FindMesh(const std::string& cache_key) const;

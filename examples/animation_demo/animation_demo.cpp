@@ -17,6 +17,7 @@
 #include <leisure/core/window.h>
 #include <leisure/input/input_system.h>
 #include <leisure/render/renderer.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/tool_ui.h>
@@ -64,8 +65,6 @@ Material BuildPBRMaterial(
             material.SetInt(flag.flag_name, 1);
         }
     }
-    material.SetInt("useIBL", 0);
-    material.SetFloat("iblIntensity", 1.0f);
     return material;
 }
 
@@ -97,7 +96,7 @@ TextureHandle FindAlbedoTexture(
 }
 
 struct AnimatedSubmesh {
-    std::shared_ptr<SceneNode> node;
+    uint32_t slot = 0;
     Material pbr_material;
     Material blinn_phong_material;
 };
@@ -105,6 +104,8 @@ struct AnimatedSubmesh {
 struct SkinnedInstance {
     uint32_t node_index = 0;
     uint32_t skin_index = 0;
+    std::shared_ptr<SceneNode> node;
+    MeshRenderer* renderer = nullptr;
     std::vector<AnimatedSubmesh> submeshes;
     std::unique_ptr<GPUSkinningPalette> palette;
     std::vector<Mat4> joint_matrices;
@@ -255,19 +256,26 @@ int main(int argc, char* argv[]) {
         }
 
         const auto& mesh = fox->GetMeshes()[instance.mesh_index];
+        const MeshHandle mesh_handle =
+            assets->UploadMeshWithSubmeshes(
+                mesh,
+                "animation:" + fox_path + ":" +
+                    std::to_string(instance.mesh_index) + ":all");
+        if (mesh_handle == INVALID_MESH) {
+            LOG_ERROR("Failed to upload skinned mesh {}",
+                      instance.mesh_index);
+            return -1;
+        }
+
+        skinned_instance.node = scene->CreateNode(instance.name);
+        skinned_instance.renderer =
+            skinned_instance.node->AddComponent<MeshRenderer>();
+        skinned_instance.renderer->SetMesh(mesh_handle);
+        skinned_instance.renderer->SetSubmeshCount(mesh->GetSubMeshCount());
+
         for (uint32_t submesh_index = 0;
              submesh_index < mesh->GetSubMeshCount(); ++submesh_index) {
             const auto& submesh = mesh->GetSubMeshes()[submesh_index];
-            const MeshHandle mesh_handle =
-                assets->UploadMesh(
-                    mesh, submesh_index,
-                    "animation:" + fox_path + ":" +
-                        std::to_string(instance.mesh_index) + ":" +
-                        std::to_string(submesh_index));
-
-            auto node = scene->CreateNode(
-                instance.name + "/" + submesh.name);
-            node->SetMesh(mesh_handle);
 
             std::shared_ptr<Material> source_material;
             if (submesh.material_index >= 0 &&
@@ -277,7 +285,7 @@ int main(int argc, char* argv[]) {
                     fox->GetMaterials()[submesh.material_index];
             }
             AnimatedSubmesh animated_submesh;
-            animated_submesh.node = std::move(node);
+            animated_submesh.slot = submesh_index;
             animated_submesh.pbr_material =
                 BuildPBRMaterial(source_material, texture_handles);
             animated_submesh.pbr_material.SetPipeline(pbr_pipeline);
@@ -285,6 +293,13 @@ int main(int argc, char* argv[]) {
                 BuildBlinnPhongMaterial(
                     FindAlbedoTexture(source_material, texture_handles));
             animated_submesh.blinn_phong_material.SetPipeline(blinn_pipeline);
+            skinned_instance.renderer->SetSubmeshIndex(
+                submesh_index, submesh_index);
+            skinned_instance.renderer->SetSubmeshMaterial(
+                submesh_index,
+                start_with_blinn_phong ?
+                    animated_submesh.blinn_phong_material :
+                    animated_submesh.pbr_material);
             skinned_instance.submeshes.push_back(
                 std::move(animated_submesh));
         }
@@ -411,8 +426,10 @@ int main(int argc, char* argv[]) {
                                        : submesh.blinn_phong_material;
                 instance.palette->Bind(&material.GetParameters(), frame_index);
                 material.SetMatrix4("modelMatrix", model_matrix);
-                material.SetVector3("cameraPos", camera_position);
-                submesh.node->SetMaterial(material);
+                if (instance.renderer) {
+                    instance.renderer->SetSubmeshMaterial(
+                        submesh.slot, material);
+                }
             }
         }
     });

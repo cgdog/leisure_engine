@@ -113,6 +113,14 @@ struct AmbientLight {
     float intensity = 1.0f;
 };
 
+struct FogParams {
+    bool enabled = false;
+    Vec3 color = Vec3(0.55f, 0.62f, 0.72f);
+    float density = 0.02f;
+    float start = 10.0f;
+    float end = 100.0f;
+};
+
 struct RenderEnvironment {
     TextureHandle skybox = INVALID_TEXTURE;
     TextureHandle irradiance = INVALID_TEXTURE;
@@ -178,6 +186,7 @@ struct DrawCall {
 struct RenderFrameData {
     FrameParams frame;
     AmbientLight ambient;
+    FogParams fog;
     std::vector<DirectionalLight> directional_lights;
     std::vector<PointLight> point_lights;
     std::vector<SpotLight> spot_lights;

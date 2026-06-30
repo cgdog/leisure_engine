@@ -30,6 +30,7 @@ target_sources(${engine_name}
     src/physics/backend/jolt/jolt_physics_world.cpp
     src/scene/scene.cpp
     src/scene/node.cpp
+    src/scene/mesh_renderer.cpp
     src/terrain/terrain.cpp
     src/ui/overlay_ui.cpp
     src/ui/overlay_renderer.cpp

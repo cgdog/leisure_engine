@@ -229,6 +229,30 @@ MeshHandle RenderAssetManager::UploadMesh(const std::shared_ptr<Mesh>& mesh,
     return UploadMesh(*mesh, submesh_index, cache_key);
 }
 
+MeshHandle RenderAssetManager::UploadMeshWithSubmeshes(
+    const Mesh& mesh, const std::string& cache_key) {
+    std::string key = cache_key;
+    if (key.empty()) {
+        key = "mesh@" + std::to_string(
+            reinterpret_cast<uintptr_t>(&mesh)) + "#all";
+    }
+
+    auto it = meshes_.find(key);
+    if (it != meshes_.end()) {
+        return it->second;
+    }
+
+    return UploadMeshData(mesh.ToMeshDataWithSubmeshes(), key);
+}
+
+MeshHandle RenderAssetManager::UploadMeshWithSubmeshes(
+    const std::shared_ptr<Mesh>& mesh, const std::string& cache_key) {
+    if (!mesh) {
+        return INVALID_MESH;
+    }
+    return UploadMeshWithSubmeshes(*mesh, cache_key);
+}
+
 MeshHandle RenderAssetManager::UploadMeshData(const MeshData& mesh_data,
                                               const std::string& cache_key) {
     if (!renderer_) {

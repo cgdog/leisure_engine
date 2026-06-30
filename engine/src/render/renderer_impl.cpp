@@ -41,6 +41,24 @@ namespace leisure {
             }
         }
 
+        bool IsRendererOwnedTextureBinding(const std::string& name) {
+            return name == "gIrradianceMap" ||
+                   name == "gPrefilteredMap" ||
+                   name == "gBRDFLUT";
+        }
+
+        bool IsRendererOwnedPushConstant(const std::string& name) {
+            return name == "iblIntensity" ||
+                   name == "useIBL" ||
+                   name == "time" ||
+                   name == "fogColor" ||
+                   name == "fogDensity" ||
+                   name == "fogStart" ||
+                   name == "fogEnd" ||
+                   name == "useFog" ||
+                   name == "fogEnabled";
+        }
+
         void CopyBytes(std::vector<uint8_t>& data, uint32_t offset, uint32_t size, const void* source) {
             if (!source || offset >= data.size()) return;
             const uint32_t writable = static_cast<uint32_t>(data.size() - offset);
@@ -166,6 +184,119 @@ namespace leisure {
                 bounds.radius = std::max(
                     bounds.radius, Length(vertex.position - bounds.center));
             }
+            return bounds;
+        }
+
+        BoundingSphere ComputeBounds(
+            const MeshData& mesh_data,
+            const MeshSubmeshRange& range) {
+            BoundingSphere bounds;
+            if (mesh_data.vertices.empty()) {
+                return bounds;
+            }
+
+            Vec3 minimum(std::numeric_limits<float>::max());
+            Vec3 maximum(std::numeric_limits<float>::lowest());
+            bool has_vertices = false;
+
+            auto include_vertex = [&](uint32_t vertex_index) {
+                if (vertex_index >= mesh_data.vertices.size()) {
+                    return;
+                }
+                const Vec3& position = mesh_data.vertices[vertex_index].position;
+                minimum = Min(minimum, position);
+                maximum = Max(maximum, position);
+                has_vertices = true;
+            };
+
+            if (!mesh_data.indices.empty() && range.index_count > 0) {
+                const uint32_t first_index =
+                    std::min<uint32_t>(
+                        range.first_index,
+                        static_cast<uint32_t>(mesh_data.indices.size()));
+                const uint32_t index_end =
+                    std::min<uint32_t>(
+                        first_index + range.index_count,
+                        static_cast<uint32_t>(mesh_data.indices.size()));
+                for (uint32_t index = first_index; index < index_end; ++index) {
+                    const int64_t vertex_index =
+                        static_cast<int64_t>(mesh_data.indices[index]) +
+                        static_cast<int64_t>(range.vertex_offset);
+                    if (vertex_index >= 0) {
+                        include_vertex(static_cast<uint32_t>(vertex_index));
+                    }
+                }
+            } else {
+                const uint32_t first_vertex =
+                    std::min<uint32_t>(
+                        range.first_vertex,
+                        static_cast<uint32_t>(mesh_data.vertices.size()));
+                const uint32_t vertex_count = range.vertex_count > 0 ?
+                    range.vertex_count :
+                    static_cast<uint32_t>(mesh_data.vertices.size()) -
+                        first_vertex;
+                const uint32_t vertex_end =
+                    std::min<uint32_t>(
+                        first_vertex + vertex_count,
+                        static_cast<uint32_t>(mesh_data.vertices.size()));
+                for (uint32_t vertex = first_vertex;
+                     vertex < vertex_end; ++vertex) {
+                    include_vertex(vertex);
+                }
+            }
+
+            if (!has_vertices) {
+                return bounds;
+            }
+
+            bounds.center = (minimum + maximum) * 0.5f;
+
+            auto expand_radius = [&](uint32_t vertex_index) {
+                if (vertex_index >= mesh_data.vertices.size()) {
+                    return;
+                }
+                bounds.radius = std::max(
+                    bounds.radius,
+                    Length(mesh_data.vertices[vertex_index].position -
+                           bounds.center));
+            };
+
+            if (!mesh_data.indices.empty() && range.index_count > 0) {
+                const uint32_t first_index =
+                    std::min<uint32_t>(
+                        range.first_index,
+                        static_cast<uint32_t>(mesh_data.indices.size()));
+                const uint32_t index_end =
+                    std::min<uint32_t>(
+                        first_index + range.index_count,
+                        static_cast<uint32_t>(mesh_data.indices.size()));
+                for (uint32_t index = first_index; index < index_end; ++index) {
+                    const int64_t vertex_index =
+                        static_cast<int64_t>(mesh_data.indices[index]) +
+                        static_cast<int64_t>(range.vertex_offset);
+                    if (vertex_index >= 0) {
+                        expand_radius(static_cast<uint32_t>(vertex_index));
+                    }
+                }
+            } else {
+                const uint32_t first_vertex =
+                    std::min<uint32_t>(
+                        range.first_vertex,
+                        static_cast<uint32_t>(mesh_data.vertices.size()));
+                const uint32_t vertex_count = range.vertex_count > 0 ?
+                    range.vertex_count :
+                    static_cast<uint32_t>(mesh_data.vertices.size()) -
+                        first_vertex;
+                const uint32_t vertex_end =
+                    std::min<uint32_t>(
+                        first_vertex + vertex_count,
+                        static_cast<uint32_t>(mesh_data.vertices.size()));
+                for (uint32_t vertex = first_vertex;
+                     vertex < vertex_end; ++vertex) {
+                    expand_radius(vertex);
+                }
+            }
+
             return bounds;
         }
 
@@ -1020,17 +1151,20 @@ namespace leisure {
             }
         }
 
+        const BoundingSphere bounds = ComputeBounds(mesh_data);
         MeshHandle handle = next_mesh_id_++;
         meshes_[handle] = MeshResource{
             .vertex_buffer = std::move(vertex_buffer),
             .index_buffer = std::move(index_buffer),
             .vertex_count = static_cast<uint32_t>(mesh_data.vertices.size()),
             .index_count = index_count,
-            .bounds = ComputeBounds(mesh_data),
+            .bounds = bounds,
+            .submeshes = BuildSubmeshRanges(mesh_data, bounds),
         };
 
-        LOG_DEBUG("Mesh created: {} vertices, {} indices (handle={})",
-                     mesh_data.vertices.size(), index_count, handle);
+        LOG_DEBUG("Mesh created: {} vertices, {} indices, {} submeshes (handle={})",
+                  mesh_data.vertices.size(), index_count,
+                  meshes_[handle].submeshes.size(), handle);
         return handle;
     }
 
@@ -1478,6 +1612,17 @@ namespace leisure {
         std::unordered_set<uint32_t> bound_sets;
 
         auto resolve_texture = [&](const std::string& name) {
+            if (use_environment_fallback && IsRendererOwnedTextureBinding(name)) {
+                if (name == "gIrradianceMap") {
+                    return current_frame_data_.environment.irradiance;
+                }
+                if (name == "gPrefilteredMap") {
+                    return current_frame_data_.environment.prefiltered;
+                }
+                if (name == "gBRDFLUT") {
+                    return current_frame_data_.environment.brdf_lut;
+                }
+            }
             TextureHandle texture_handle = material.GetTexture(name);
             if (texture_handle != INVALID_TEXTURE) {
                 return texture_handle;
@@ -2035,9 +2180,55 @@ namespace leisure {
         if (!draw.frustum_culling || !MatrixLooksUsable(frame.view_proj)) {
             return true;
         }
+        const BoundingSphere& local_bounds =
+            ResolveDrawRange(mesh, draw.submesh_index).bounds;
         const BoundingSphere world_bounds =
-            TransformBounds(mesh.bounds, draw.transform.GetWorldMatrix());
+            TransformBounds(local_bounds, draw.transform.GetWorldMatrix());
         return SphereIntersectsFrustum(world_bounds, frame.view_proj);
+    }
+
+    std::vector<Renderer::MeshResource::SubmeshRange>
+    Renderer::BuildSubmeshRanges(
+        const MeshData& mesh_data,
+        const BoundingSphere& full_bounds) const {
+        std::vector<MeshSubmeshRange> source_ranges = mesh_data.submeshes;
+        if (source_ranges.empty()) {
+            MeshSubmeshRange range;
+            range.first_index = 0;
+            range.index_count =
+                static_cast<uint32_t>(mesh_data.indices.size());
+            range.first_vertex = 0;
+            range.vertex_count =
+                static_cast<uint32_t>(mesh_data.vertices.size());
+            range.vertex_offset = 0;
+            source_ranges.push_back(range);
+        }
+
+        std::vector<MeshResource::SubmeshRange> ranges;
+        ranges.reserve(source_ranges.size());
+        for (const MeshSubmeshRange& source : source_ranges) {
+            MeshResource::SubmeshRange range;
+            range.first_index = source.first_index;
+            range.index_count = source.index_count;
+            range.first_vertex = source.first_vertex;
+            range.vertex_count = source.vertex_count;
+            range.vertex_offset = source.vertex_offset;
+            range.bounds = ComputeBounds(mesh_data, source);
+            if (range.bounds.radius <= 0.0f) {
+                range.bounds = full_bounds;
+            }
+            ranges.push_back(range);
+        }
+        return ranges;
+    }
+
+    const Renderer::MeshResource::SubmeshRange& Renderer::ResolveDrawRange(
+        const MeshResource& mesh, uint32_t submesh_index) const {
+        if (!mesh.submeshes.empty() && submesh_index < mesh.submeshes.size()) {
+            return mesh.submeshes[submesh_index];
+        }
+        static const MeshResource::SubmeshRange kEmptyRange;
+        return mesh.submeshes.empty() ? kEmptyRange : mesh.submeshes.front();
     }
 
     bool Renderer::RenderScenePassInternal(
@@ -2520,24 +2711,38 @@ namespace leisure {
             );
         }
 
+        const MeshResource::SubmeshRange& draw_range =
+            ResolveDrawRange(mesh_resource, draw_call.submesh_index);
+
         if (mesh_resource.index_count > 0 && mesh_resource.index_buffer) {
+            const uint32_t index_count = draw_range.index_count > 0 ?
+                draw_range.index_count : mesh_resource.index_count;
+            if (index_count == 0) {
+                return;
+            }
             command_buffer->BindIndexBuffer(mesh_resource.index_buffer.get(), 0);
             command_buffer->DrawIndexed(
-                mesh_resource.index_count, instance_count, 0, 0, 0);
+                index_count, instance_count, draw_range.first_index,
+                draw_range.vertex_offset, 0);
             if (performance_stats_) {
                 const uint64_t triangles =
                     pipeline_resource.topology == Topology::TriangleList ?
-                    static_cast<uint64_t>(mesh_resource.index_count / 3) *
+                    static_cast<uint64_t>(index_count / 3) *
                         instance_count : 0;
                 performance_stats_->RecordDrawCall(triangles);
             }
         } else {
+            const uint32_t vertex_count = draw_range.vertex_count > 0 ?
+                draw_range.vertex_count : mesh_resource.vertex_count;
+            if (vertex_count == 0) {
+                return;
+            }
             command_buffer->Draw(
-                mesh_resource.vertex_count, instance_count, 0, 0);
+                vertex_count, instance_count, draw_range.first_vertex, 0);
             if (performance_stats_) {
                 const uint64_t triangles =
                     pipeline_resource.topology == Topology::TriangleList ?
-                    static_cast<uint64_t>(mesh_resource.vertex_count / 3) *
+                    static_cast<uint64_t>(vertex_count / 3) *
                         instance_count : 0;
                 performance_stats_->RecordDrawCall(triangles);
             }
@@ -2684,6 +2889,9 @@ namespace leisure {
             const Vec3& camera_pos = frame.camera_pos;
             CopyPropertyValue(push_data, property, camera_pos);
         }
+        if (const auto* property = FindProperty(layout, "time")) {
+            CopyPropertyValue(push_data, property, frame.time);
+        }
         if (!current_frame_data_.directional_lights.empty()) {
             const DirectionalLight& light = current_frame_data_.directional_lights.front();
             if (const auto* property = FindProperty(layout, "lightDir")) {
@@ -2709,11 +2917,34 @@ namespace leisure {
                 current_frame_data_.environment.brdf_lut != INVALID_TEXTURE ? 1 : 0;
             CopyPropertyValue(push_data, property, use_ibl);
         }
+        if (const auto* property = FindProperty(layout, "fogColor")) {
+            CopyPropertyValue(push_data, property, current_frame_data_.fog.color);
+        }
+        if (const auto* property = FindProperty(layout, "fogDensity")) {
+            CopyPropertyValue(
+                push_data, property, current_frame_data_.fog.density);
+        }
+        if (const auto* property = FindProperty(layout, "fogStart")) {
+            CopyPropertyValue(push_data, property, current_frame_data_.fog.start);
+        }
+        if (const auto* property = FindProperty(layout, "fogEnd")) {
+            CopyPropertyValue(push_data, property, current_frame_data_.fog.end);
+        }
+        const int32_t use_fog = current_frame_data_.fog.enabled ? 1 : 0;
+        if (const auto* property = FindProperty(layout, "useFog")) {
+            CopyPropertyValue(push_data, property, use_fog);
+        }
+        if (const auto* property = FindProperty(layout, "fogEnabled")) {
+            CopyPropertyValue(push_data, property, use_fog);
+        }
     }
 
     void Renderer::ApplyMaterialPushConstants(std::vector<uint8_t>& push_data, const ShaderLayout& layout,
                                               const MaterialParameters& material) const {
         for (const auto& property : layout.push_constant_properties) {
+            if (IsRendererOwnedPushConstant(property.name)) {
+                continue;
+            }
             const MaterialValue* value = material.GetValue(property.name);
             if (!value) continue;
 

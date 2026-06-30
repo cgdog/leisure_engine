@@ -150,6 +150,10 @@ namespace leisure {
         void SetAmbientLight(const AmbientLight& ambient) { ambient_ = ambient; }
         const AmbientLight& GetAmbientLight() const { return ambient_; }
 
+        void SetFog(const FogParams& fog) { fog_ = fog; }
+        const FogParams& GetFog() const { return fog_; }
+        void SetFogEnabled(bool enabled) { fog_.enabled = enabled; }
+
         void ClearDirectionalLights() { directional_lights_.clear(); }
         void AddDirectionalLight(const DirectionalLight& light) { directional_lights_.push_back(light); }
         const std::vector<DirectionalLight>& GetDirectionalLights() const { return directional_lights_; }
@@ -208,6 +212,10 @@ namespace leisure {
          * @param delta_time Time elapsed since last frame.
          */
         void UpdateNodeRecursive(SceneNode& node, float delta_time);
+        void CollectCameraComponentsRecursive(
+            const SceneNode& node, uint32_t render_width,
+            uint32_t render_height, float time,
+            std::vector<RenderView>* views) const;
 
         /**
          * @brief Recursively submits draw calls for a node and its children.
@@ -217,6 +225,8 @@ namespace leisure {
          */
         void SubmitDrawCallsRecursive(const SceneNode& node, IRenderer* renderer) const;
         void CollectDrawCallsRecursive(const SceneNode& node, std::vector<DrawCall>* draws) const;
+        void CollectLightComponentsRecursive(
+            const SceneNode& node, RenderFrameData* frame_data) const;
 
         /**
          * @brief Counts nodes recursively.
@@ -240,6 +250,7 @@ namespace leisure {
         std::function<bool(const SceneNode&)> traversal_filter_;
         FrameParams frame_;
         AmbientLight ambient_;
+        FogParams fog_;
         std::vector<DirectionalLight> directional_lights_;
         std::vector<PointLight> point_lights_;
         std::vector<SpotLight> spot_lights_;

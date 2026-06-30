@@ -7,6 +7,7 @@
 #include <leisure/input/input_system.h>
 #include <leisure/scene/scene.h>
 #include <leisure/scene/node.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/core/logger.h>
 #include <algorithm>
 #include <cmath>
@@ -128,29 +129,24 @@ int main(int argc, char* argv[]) {
 
     // ========== Load environment map and generate IBL textures ==========
     TextureHandle skybox_handle = INVALID_TEXTURE;
-    TextureHandle ibl_irradiance_handle = INVALID_TEXTURE;
-    TextureHandle ibl_prefiltered_handle = INVALID_TEXTURE;
-    TextureHandle ibl_brdf_lut_handle = INVALID_TEXTURE;
 
     EnvironmentTextureHandles environment_handles =
         assets->LoadEnvironmentMap(env_path, 512);
     if (environment_handles.IsValid()) {
         skybox_handle = environment_handles.skybox;
-        ibl_irradiance_handle = environment_handles.irradiance;
-        ibl_prefiltered_handle = environment_handles.prefiltered;
-        ibl_brdf_lut_handle = environment_handles.brdf_lut;
 
         LOG_INFO("Environment textures registered: skybox={}, irradiance={}, prefiltered={}, brdfLUT={}",
-                   skybox_handle, ibl_irradiance_handle, ibl_prefiltered_handle, ibl_brdf_lut_handle);
+                   environment_handles.skybox, environment_handles.irradiance,
+                   environment_handles.prefiltered, environment_handles.brdf_lut);
     } else {
         LOG_WARN("Failed to load environment map, IBL will be disabled");
     }
 
     RenderEnvironment environment;
-    environment.skybox = skybox_handle;
-    environment.irradiance = ibl_irradiance_handle;
-    environment.prefiltered = ibl_prefiltered_handle;
-    environment.brdf_lut = ibl_brdf_lut_handle;
+    environment.skybox = environment_handles.skybox;
+    environment.irradiance = environment_handles.irradiance;
+    environment.prefiltered = environment_handles.prefiltered;
+    environment.brdf_lut = environment_handles.brdf_lut;
     environment.intensity = 1.0f;
     scene->SetEnvironment(environment);
 
@@ -209,9 +205,10 @@ int main(int argc, char* argv[]) {
         render_skybox = false;
     }
 
-    // ========== Create scene nodes for each sub-mesh ==========
+    // ========== Create one render node per glTF mesh instance ==========
     struct ModelRenderNode {
         std::shared_ptr<SceneNode> node;
+        MeshRenderer* renderer = nullptr;
         Mat4 instance_transform = Mat4(1.0f);
     };
     std::vector<ModelRenderNode> model_nodes;
@@ -224,32 +221,25 @@ int main(int argc, char* argv[]) {
         }
         auto mesh = gltf_model->GetMeshes()[instance.mesh_index];
 
+        const MeshHandle mesh_handle = assets->UploadMeshWithSubmeshes(
+            mesh,
+            "gltf:" + model_path + ":" +
+                std::to_string(instance.mesh_index) + ":all");
+        if (mesh_handle == INVALID_MESH) {
+            LOG_ERROR("Failed to create mesh for glTF mesh {}",
+                      instance.mesh_index);
+            continue;
+        }
+
+        auto node = scene->CreateNode(instance.name);
+        auto* mesh_renderer = node->AddComponent<MeshRenderer>();
+        mesh_renderer->SetMesh(mesh_handle);
+        mesh_renderer->SetSubmeshCount(mesh->GetSubMeshCount());
+
         for (uint32_t si = 0; si < mesh->GetSubMeshCount(); ++si) {
             const auto& submesh = mesh->GetSubMeshes()[si];
-
-            MeshHandle mesh_handle = assets->UploadMesh(
-                mesh, si,
-                "gltf:" + model_path + ":" +
-                    std::to_string(instance.mesh_index) + ":" +
-                    std::to_string(si));
-            if (mesh_handle == INVALID_MESH) {
-                LOG_ERROR("Failed to create mesh for sub-mesh {}", si);
-                continue;
-            }
-
-            const std::string node_name = instance.name + "/" +
-                (submesh.name.empty() ?
-                    "prim_" + std::to_string(si) : submesh.name);
-            auto node = scene->CreateNode(node_name);
-
-            node->SetMesh(mesh_handle);
-            node->SetSubmeshIndex(si);
-
             Material material;
             material.SetPipeline(pbr_pipeline);
-            material.SetInt("useIBL", (ibl_irradiance_handle != INVALID_TEXTURE &&
-                                       ibl_prefiltered_handle != INVALID_TEXTURE &&
-                                       ibl_brdf_lut_handle != INVALID_TEXTURE) ? 1 : 0);
 
             if (submesh.material_index >= 0 &&
                 submesh.material_index < static_cast<int>(gltf_model->GetMaterials().size())) {
@@ -289,7 +279,6 @@ int main(int argc, char* argv[]) {
                 material.SetFloat("roughnessFactor", 0.8f);
                 material.SetFloat("occlusionStrength", 1.0f);
                 material.SetFloat("emissiveStrength", 0.0f);
-                material.SetFloat("iblIntensity", 1.0f);
                 material.SetInt("useAlbedoTexture", 0);
                 material.SetInt("useNormalTexture", 0);
                 material.SetInt("useMetallicRoughnessTexture", 0);
@@ -297,21 +286,12 @@ int main(int argc, char* argv[]) {
                 material.SetInt("useEmissiveTexture", 0);
             }
 
-            material.SetInt("useIBL", (ibl_irradiance_handle != INVALID_TEXTURE &&
-                                       ibl_prefiltered_handle != INVALID_TEXTURE &&
-                                       ibl_brdf_lut_handle != INVALID_TEXTURE) ? 1 : 0);
-            material.SetTexture("gIrradianceMap", ibl_irradiance_handle);
-            material.SetTexture("gPrefilteredMap", ibl_prefiltered_handle);
-            material.SetTexture("gBRDFLUT", ibl_brdf_lut_handle);
-            material.SetVector3("lightDir", Normalize(Vec3(1.0f, 2.0f, 1.5f)));
-            material.SetVector3("lightColor", Vec3(1.0f, 0.98f, 0.95f));
-            material.SetFloat("lightIntensity", 3.0f);
-            material.SetVector3("ambientColor", Vec3(0.15f, 0.15f, 0.2f));
             material.SetMatrix4("modelMatrix", instance.transform);
-            node->SetMaterial(material);
-
-            model_nodes.push_back({node, instance.transform});
+            mesh_renderer->SetSubmeshIndex(si, si);
+            mesh_renderer->SetSubmeshMaterial(si, material);
         }
+
+        model_nodes.push_back({node, mesh_renderer, instance.transform});
     }
 
     if (model_nodes.empty()) {
@@ -319,7 +299,8 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    LOG_INFO("Created {} scene nodes from glTF model", model_nodes.size());
+    LOG_INFO("Created {} component render nodes from glTF model",
+             model_nodes.size());
 
     // ========== Orbit camera & input state ==========
     Camera::Config camera_config;
@@ -428,11 +409,19 @@ int main(int argc, char* argv[]) {
         }
 
         for (auto& model_node : model_nodes) {
-            if (Material* material = model_node.node->GetMaterial()) {
+            if (!model_node.renderer) {
+                continue;
+            }
+            for (uint32_t slot = 0;
+                 slot < model_node.renderer->GetSubmeshCount(); ++slot) {
+                Material* material =
+                    model_node.renderer->GetSubmeshMaterial(slot);
+                if (!material) {
+                    continue;
+                }
                 material->SetMatrix4(
                     "modelMatrix",
                     animation_transform * model_node.instance_transform);
-                material->SetVector3("cameraPos", cam_pos);
             }
         }
     });

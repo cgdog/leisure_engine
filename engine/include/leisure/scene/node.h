@@ -4,6 +4,7 @@
 #include "leisure/core/material.h"
 #include "leisure/core/transform.h"
 #include "leisure/render/renderer.h"
+#include "leisure/scene/component.h"
 #include <string>
 #include <vector>
 #include <memory>
@@ -13,6 +14,7 @@
 
 namespace leisure {
     class SceneNode;
+    class MeshRenderer;
 
     /**
      * @brief Attach per-node game behavior with a small lifecycle.
@@ -44,26 +46,24 @@ namespace leisure {
         Transform& GetTransform() { return transform_; }
         const Transform& GetTransform() const { return transform_; }
 
-        void SetMesh(MeshHandle mesh) { mesh_ = mesh; }
-        MeshHandle GetMesh() const { return mesh_; }
+        void SetMesh(MeshHandle mesh);
+        MeshHandle GetMesh() const;
 
-        void SetPipeline(PipelineHandle pipeline) { pipeline_ = pipeline; }
-        PipelineHandle GetPipeline() const { return pipeline_; }
+        void SetPipeline(PipelineHandle pipeline);
+        PipelineHandle GetPipeline() const;
         PipelineHandle GetResolvedPipeline() const;
 
         void SetTexture(TextureHandle texture);
-        TextureHandle GetTexture() const { return texture_; }
+        TextureHandle GetTexture() const;
 
         void SetMaterial(std::shared_ptr<Material> material);
         void SetMaterial(const Material& material);
-        Material* GetMaterial() { return material_.get(); }
-        const Material* GetMaterial() const { return material_.get(); }
-        std::shared_ptr<Material> GetMaterialResource() const {
-            return material_;
-        }
+        Material* GetMaterial();
+        const Material* GetMaterial() const;
+        std::shared_ptr<Material> GetMaterialResource() const;
 
         void SetLighting(const LightingParams& lighting);
-        const LightingParams& GetLighting() const { return lighting_; }
+        const LightingParams& GetLighting() const;
 
         void SetViewProjection(const Mat4& view_projection,
                                const Vec3& camera_position = Vec3(0.0f),
@@ -87,6 +87,48 @@ namespace leisure {
             update_callback_ = std::move(callback);
         }
 
+        Component* AddComponent(std::unique_ptr<Component> component);
+
+        template <typename T, typename... Args>
+        T* AddComponent(Args&&... args) {
+            static_assert(std::is_base_of_v<Component, T>,
+                          "T must derive from Component");
+            if (auto* existing = GetComponent<T>()) {
+                return existing;
+            }
+            auto component = std::make_unique<T>(std::forward<Args>(args)...);
+            T* raw_component = component.get();
+            AddComponent(std::move(component));
+            return raw_component;
+        }
+
+        template <typename T>
+        T* GetComponent() {
+            static_assert(std::is_base_of_v<Component, T>,
+                          "T must derive from Component");
+            for (auto& component : components_) {
+                if (auto* typed = dynamic_cast<T*>(component.get())) {
+                    return typed;
+                }
+            }
+            return nullptr;
+        }
+
+        template <typename T>
+        const T* GetComponent() const {
+            static_assert(std::is_base_of_v<Component, T>,
+                          "T must derive from Component");
+            for (const auto& component : components_) {
+                if (auto* typed = dynamic_cast<const T*>(component.get())) {
+                    return typed;
+                }
+            }
+            return nullptr;
+        }
+
+        MeshRenderer* GetMeshRenderer();
+        const MeshRenderer* GetMeshRenderer() const;
+
         SceneScript* AddScript(std::unique_ptr<SceneScript> script);
 
         template <typename T, typename... Args>
@@ -99,25 +141,18 @@ namespace leisure {
             return raw_script;
         }
 
-        void SetSubmeshIndex(uint32_t index) { submesh_index_ = index; }
-        uint32_t GetSubmeshIndex() const { return submesh_index_; }
+        void SetSubmeshIndex(uint32_t index);
+        uint32_t GetSubmeshIndex() const;
 
         void SetInstanceBuffer(InstanceBufferHandle buffer,
-                               uint32_t instance_count) {
-            instance_buffer_ = buffer;
-            instance_count_ = instance_count;
-        }
-        InstanceBufferHandle GetInstanceBuffer() const {
-            return instance_buffer_;
-        }
-        uint32_t GetInstanceCount() const { return instance_count_; }
-        void ClearInstances() {
-            instance_buffer_ = INVALID_INSTANCE_BUFFER;
-            instance_count_ = 1;
-        }
+                               uint32_t instance_count);
+        InstanceBufferHandle GetInstanceBuffer() const;
+        uint32_t GetInstanceCount() const;
+        void ClearInstances();
 
         void Update(float delta_time);
         DrawCall CreateDrawCall() const;
+        void AppendDrawCalls(std::vector<DrawCall>* draws) const;
 
         void AddChild(std::shared_ptr<SceneNode> child);
         void RemoveChild(SceneNode* child);
@@ -126,26 +161,17 @@ namespace leisure {
         bool IsRoot() const { return parent_ == nullptr; }
 
     private:
+        MeshRenderer& GetOrCreateMeshRenderer();
+
         std::string name_;
         Transform transform_;
-        
-        // Rendering data
-        MeshHandle mesh_ = INVALID_MESH;
-        PipelineHandle pipeline_ = INVALID_PIPELINE;
-        TextureHandle texture_ = INVALID_TEXTURE;
-        std::shared_ptr<Material> material_;
-        MaterialParameters material_parameters_;
-        LightingParams lighting_;
-        FrameParams frame_;
         bool visible_ = true;
         bool frustum_culling_enabled_ = true;
         LayerMask layer_mask_ = kDefaultLayer;
-        uint32_t submesh_index_ = 0;
-        InstanceBufferHandle instance_buffer_ = INVALID_INSTANCE_BUFFER;
-        uint32_t instance_count_ = 1;
 
         // Update logic
         std::function<void(float delta_time)> update_callback_;
+        std::vector<std::unique_ptr<Component>> components_;
         std::vector<std::unique_ptr<SceneScript>> scripts_;
         
         // Hierarchy

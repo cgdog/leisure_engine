@@ -1,5 +1,7 @@
 #include "leisure/scene/scene.h"
 #include "leisure/render/renderer.h"
+#include "leisure/scene/camera_component.h"
+#include "leisure/scene/light_component.h"
 #include <algorithm>
 #include <utility>
 
@@ -88,6 +90,7 @@ namespace leisure {
 
         frame_data->frame = frame_;
         frame_data->ambient = ambient_;
+        frame_data->fog = fog_;
         frame_data->directional_lights = directional_lights_;
         frame_data->point_lights = point_lights_;
         frame_data->spot_lights = spot_lights_;
@@ -98,6 +101,9 @@ namespace leisure {
         frame_data->views = render_views_;
         frame_data->draws.clear();
 
+        for (const auto& root : root_nodes_) {
+            CollectLightComponentsRecursive(*root, frame_data);
+        }
         for (const auto& root : root_nodes_) {
             CollectDrawCallsRecursive(*root, &frame_data->draws);
         }
@@ -121,15 +127,29 @@ namespace leisure {
     void Scene::UpdateActiveCameraRenderView(uint32_t render_width,
                                              uint32_t render_height,
                                              float time) {
-        if (!auto_render_view_enabled_ || !active_camera_) {
+        if (!auto_render_view_enabled_) {
             return;
         }
 
         const uint32_t safe_width = std::max(1u, render_width);
         const uint32_t safe_height = std::max(1u, render_height);
-        active_camera_->SetAspectRatio(
-            static_cast<float>(safe_width) / static_cast<float>(safe_height));
-        SetRenderView(*active_camera_, time);
+        if (active_camera_) {
+            active_camera_->SetAspectRatio(
+                static_cast<float>(safe_width) /
+                static_cast<float>(safe_height));
+            SetRenderView(*active_camera_, time);
+            return;
+        }
+
+        std::vector<RenderView> views;
+        for (const auto& root : root_nodes_) {
+            CollectCameraComponentsRecursive(
+                *root, safe_width, safe_height, time, &views);
+        }
+        if (!views.empty()) {
+            frame_ = views.front().frame;
+            render_views_ = std::move(views);
+        }
     }
 
     void Scene::SetRenderView(const Camera& camera, float time) {
@@ -202,6 +222,29 @@ namespace leisure {
         }
     }
 
+    void Scene::CollectCameraComponentsRecursive(
+        const SceneNode& node, uint32_t render_width,
+        uint32_t render_height, float time,
+        std::vector<RenderView>* views) const {
+        if (!views || !traversal_filter_(node)) {
+            return;
+        }
+
+        if (const auto* camera = node.GetComponent<CameraComponent>()) {
+            if (camera->IsEnabled()) {
+                views->push_back(
+                    camera->CreateRenderView(
+                        node.GetTransform(), render_width,
+                        render_height, time));
+            }
+        }
+
+        for (const auto& child : node.GetChildren()) {
+            CollectCameraComponentsRecursive(
+                *child, render_width, render_height, time, views);
+        }
+    }
+
     void Scene::SubmitDrawCallsRecursive(const SceneNode& node, IRenderer* renderer) const {
         // Apply filter
         if (!traversal_filter_(node)) {
@@ -209,10 +252,12 @@ namespace leisure {
         }
         
         // Submit draw call if node is visible and has valid resources
-        if (node.IsVisible() && 
-            node.GetMesh() != INVALID_MESH && 
-            node.GetResolvedPipeline() != INVALID_PIPELINE) {
-            renderer->SubmitDraw(node.CreateDrawCall());
+        if (node.IsVisible()) {
+            std::vector<DrawCall> draws;
+            node.AppendDrawCalls(&draws);
+            for (const DrawCall& draw : draws) {
+                renderer->SubmitDraw(draw);
+            }
         }
         
         // Recursively submit children
@@ -226,18 +271,34 @@ namespace leisure {
             return;
         }
 
-        if (node.IsVisible() &&
-            node.GetMesh() != INVALID_MESH &&
-            node.GetResolvedPipeline() != INVALID_PIPELINE) {
-            DrawCall draw_call = node.CreateDrawCall();
-            if (draw_call.frame.view_proj == Mat4(1.0f)) {
-                draw_call.frame = frame_;
+        if (node.IsVisible()) {
+            const size_t old_size = draws->size();
+            node.AppendDrawCalls(draws);
+            for (size_t i = old_size; i < draws->size(); ++i) {
+                DrawCall& draw_call = (*draws)[i];
+                if (draw_call.frame.view_proj == Mat4(1.0f)) {
+                    draw_call.frame = frame_;
+                }
             }
-            draws->push_back(std::move(draw_call));
         }
 
         for (const auto& child : node.GetChildren()) {
             CollectDrawCallsRecursive(*child, draws);
+        }
+    }
+
+    void Scene::CollectLightComponentsRecursive(
+        const SceneNode& node, RenderFrameData* frame_data) const {
+        if (!frame_data || !traversal_filter_(node)) {
+            return;
+        }
+
+        if (const auto* light = node.GetComponent<LightComponent>()) {
+            light->AppendToFrameData(node.GetTransform(), frame_data);
+        }
+
+        for (const auto& child : node.GetChildren()) {
+            CollectLightComponentsRecursive(*child, frame_data);
         }
     }
 

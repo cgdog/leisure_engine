@@ -135,6 +135,49 @@ public:
         return data;
     }
 
+    MeshData ToMeshDataWithSubmeshes() const {
+        MeshData data;
+        data.vertices.reserve(vertices_.size());
+        for (const auto& v : vertices_) {
+            leisure::Vertex rhi_vertex;
+            rhi_vertex.position = Vec3(v.position[0], v.position[1], v.position[2]);
+            rhi_vertex.normal = Vec3(v.normal[0], v.normal[1], v.normal[2]);
+            rhi_vertex.texcoord = Vec2(v.uv[0], v.uv[1]);
+            rhi_vertex.color = Vec3(1.0f, 1.0f, 1.0f);
+            rhi_vertex.tangent = Vec4(v.tangent[0], v.tangent[1], v.tangent[2], v.tangent[3]);
+            rhi_vertex.joints = UVec4(
+                v.joints[0], v.joints[1], v.joints[2], v.joints[3]);
+            rhi_vertex.weights = Vec4(
+                v.weights[0], v.weights[1], v.weights[2], v.weights[3]);
+            data.vertices.push_back(rhi_vertex);
+        }
+        data.indices = indices_;
+
+        if (sub_meshes_.empty()) {
+            MeshSubmeshRange range;
+            range.first_index = 0;
+            range.index_count = static_cast<uint32_t>(data.indices.size());
+            range.first_vertex = 0;
+            range.vertex_count = static_cast<uint32_t>(data.vertices.size());
+            data.submeshes.push_back(range);
+        } else {
+            data.submeshes.reserve(sub_meshes_.size());
+            for (const SubMesh& submesh : sub_meshes_) {
+                MeshSubmeshRange range;
+                range.first_index = submesh.index_offset;
+                range.index_count = submesh.index_count;
+                range.first_vertex = submesh.vertex_offset;
+                range.vertex_count = 0;
+                // ResourceManager stores absolute indices, so no indexed draw
+                // vertex offset is needed for glTF submeshes.
+                range.vertex_offset = 0;
+                data.submeshes.push_back(range);
+            }
+        }
+
+        return data;
+    }
+
     uint32_t GetVertexCount() const { return static_cast<uint32_t>(vertices_.size()); }
     uint32_t GetIndexCount() const { return static_cast<uint32_t>(indices_.size()); }
     uint32_t GetSubMeshCount() const { return static_cast<uint32_t>(sub_meshes_.size()); }

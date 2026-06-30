@@ -127,11 +127,21 @@ namespace leisure {
         };
 
         struct MeshResource {
+            struct SubmeshRange {
+                uint32_t first_index = 0;
+                uint32_t index_count = 0;
+                uint32_t first_vertex = 0;
+                uint32_t vertex_count = 0;
+                int32_t vertex_offset = 0;
+                BoundingSphere bounds;
+            };
+
             std::unique_ptr<IRHIBuffer> vertex_buffer;
             std::unique_ptr<IRHIBuffer> index_buffer;
             uint32_t vertex_count = 0;
             uint32_t index_count = 0;
             BoundingSphere bounds;
+            std::vector<SubmeshRange> submeshes;
         };
 
         struct PipelineResource {
@@ -220,6 +230,11 @@ namespace leisure {
         bool IsDrawVisible(const DrawCall& draw,
                            const MeshResource& mesh,
                            const FrameParams& frame) const;
+        std::vector<MeshResource::SubmeshRange> BuildSubmeshRanges(
+            const MeshData& mesh_data,
+            const BoundingSphere& full_bounds) const;
+        const MeshResource::SubmeshRange& ResolveDrawRange(
+            const MeshResource& mesh, uint32_t submesh_index) const;
         bool BeginBackbufferLoadPass(
             IRHICommandBuffer* command_buffer, uint32_t image_index,
             uint32_t* width, uint32_t* height);

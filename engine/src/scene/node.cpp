@@ -1,6 +1,9 @@
 #include "leisure/scene/node.h"
 
+#include "leisure/scene/mesh_renderer.h"
+
 #include <algorithm>
+#include <utility>
 
 namespace leisure {
     SceneNode::SceneNode(const std::string& name)
@@ -14,46 +17,109 @@ namespace leisure {
                 script->started_ = false;
             }
         }
+        for (auto& component : components_) {
+            if (!component) {
+                continue;
+            }
+            if (component->started_) {
+                component->OnDestroy(*this);
+                component->started_ = false;
+            }
+            component->OnDetach(*this);
+            component->node_ = nullptr;
+        }
+    }
+
+    void SceneNode::SetMesh(MeshHandle mesh) {
+        GetOrCreateMeshRenderer().SetMesh(mesh);
+    }
+
+    MeshHandle SceneNode::GetMesh() const {
+        const MeshRenderer* renderer = GetMeshRenderer();
+        return renderer ? renderer->GetMesh() : INVALID_MESH;
+    }
+
+    void SceneNode::SetPipeline(PipelineHandle pipeline) {
+        GetOrCreateMeshRenderer().SetPipeline(pipeline);
+    }
+
+    PipelineHandle SceneNode::GetPipeline() const {
+        const MeshRenderer* renderer = GetMeshRenderer();
+        return renderer ? renderer->GetPipeline() : INVALID_PIPELINE;
     }
 
     void SceneNode::SetMaterial(std::shared_ptr<Material> material) {
-        material_ = std::move(material);
-        material_parameters_ = {};
+        GetOrCreateMeshRenderer().SetMaterial(std::move(material));
     }
 
     void SceneNode::SetMaterial(const Material& material) {
-        material_ = std::make_shared<Material>(material);
-        material_parameters_ = {};
+        GetOrCreateMeshRenderer().SetMaterial(material);
     }
 
     PipelineHandle SceneNode::GetResolvedPipeline() const {
-        if (material_ && material_->GetPipelineHandle() != INVALID_PIPELINE) {
-            return material_->GetPipelineHandle();
-        }
-        return pipeline_;
+        const MeshRenderer* renderer = GetMeshRenderer();
+        return renderer ? renderer->GetResolvedPipeline() : INVALID_PIPELINE;
     }
 
     void SceneNode::SetTexture(TextureHandle texture) {
-        texture_ = texture;
-        material_parameters_.SetTexture("gTexture", texture);
+        GetOrCreateMeshRenderer().SetTexture(texture);
+    }
+
+    TextureHandle SceneNode::GetTexture() const {
+        const MeshRenderer* renderer = GetMeshRenderer();
+        return renderer ? renderer->GetTexture() : INVALID_TEXTURE;
+    }
+
+    Material* SceneNode::GetMaterial() {
+        MeshRenderer* renderer = GetMeshRenderer();
+        return renderer ? renderer->GetMaterial() : nullptr;
+    }
+
+    const Material* SceneNode::GetMaterial() const {
+        const MeshRenderer* renderer = GetMeshRenderer();
+        return renderer ? renderer->GetMaterial() : nullptr;
+    }
+
+    std::shared_ptr<Material> SceneNode::GetMaterialResource() const {
+        const MeshRenderer* renderer = GetMeshRenderer();
+        return renderer ? renderer->GetMaterialResource() : nullptr;
     }
 
     void SceneNode::SetLighting(const LightingParams& lighting) {
-        lighting_ = lighting;
-        material_parameters_.SetVector3("lightDir", lighting.light_dir);
-        material_parameters_.SetVector3("lightColor", lighting.light_color);
-        material_parameters_.SetVector3("ambientColor", lighting.ambient_color);
-        material_parameters_.SetVector3("cameraPos", lighting.camera_pos);
-        material_parameters_.SetFloat("shininess", lighting.shininess);
-        material_parameters_.SetInt("useTexture", lighting.use_texture);
+        GetOrCreateMeshRenderer().SetLighting(lighting);
+    }
+
+    const LightingParams& SceneNode::GetLighting() const {
+        const MeshRenderer* renderer = GetMeshRenderer();
+        static const LightingParams kDefaultLighting;
+        return renderer ? renderer->GetLighting() : kDefaultLighting;
     }
 
     void SceneNode::SetViewProjection(const Mat4& view_projection,
                                       const Vec3& camera_position,
                                       float time) {
-        frame_.view_proj = view_projection;
-        frame_.camera_pos = camera_position;
-        frame_.time = time;
+        GetOrCreateMeshRenderer().SetViewProjection(
+            view_projection, camera_position, time);
+    }
+
+    Component* SceneNode::AddComponent(std::unique_ptr<Component> component) {
+        if (!component) {
+            return nullptr;
+        }
+
+        Component* raw_component = component.get();
+        raw_component->node_ = this;
+        components_.push_back(std::move(component));
+        raw_component->OnAttach(*this);
+        return raw_component;
+    }
+
+    MeshRenderer* SceneNode::GetMeshRenderer() {
+        return GetComponent<MeshRenderer>();
+    }
+
+    const MeshRenderer* SceneNode::GetMeshRenderer() const {
+        return GetComponent<MeshRenderer>();
     }
 
     SceneScript* SceneNode::AddScript(std::unique_ptr<SceneScript> script) {
@@ -69,6 +135,16 @@ namespace leisure {
     void SceneNode::Update(float delta_time) {
         transform_.Update();
 
+        for (auto& component : components_) {
+            if (!component || !component->IsEnabled()) {
+                continue;
+            }
+            if (!component->started_) {
+                component->OnStart(*this);
+                component->started_ = true;
+            }
+        }
+
         for (auto& script : scripts_) {
             if (!script) {
                 continue;
@@ -83,6 +159,12 @@ namespace leisure {
             update_callback_(delta_time);
         }
 
+        for (auto& component : components_) {
+            if (component && component->IsEnabled()) {
+                component->OnUpdate(*this, delta_time);
+            }
+        }
+
         for (auto& script : scripts_) {
             if (script) {
                 script->OnUpdate(*this, delta_time);
@@ -93,23 +175,51 @@ namespace leisure {
     }
 
     DrawCall SceneNode::CreateDrawCall() const {
-        DrawCall draw_call;
-        draw_call.pipeline = GetResolvedPipeline();
-        draw_call.mesh = mesh_;
-        draw_call.transform = transform_;
-        if (material_) {
-            draw_call.material = material_->GetParameters();
-            draw_call.material.MergeFrom(material_parameters_);
-        } else {
-            draw_call.material = material_parameters_;
+        const MeshRenderer* renderer = GetMeshRenderer();
+        if (!renderer) {
+            return {};
         }
-        draw_call.frame = frame_;
-        draw_call.layer_mask = layer_mask_;
-        draw_call.frustum_culling = frustum_culling_enabled_;
-        draw_call.submesh_index = submesh_index_;
-        draw_call.instance_buffer = instance_buffer_;
-        draw_call.instance_count = instance_count_;
-        return draw_call;
+        return renderer->CreateDrawCall(
+            transform_, layer_mask_, frustum_culling_enabled_);
+    }
+
+    void SceneNode::AppendDrawCalls(std::vector<DrawCall>* draws) const {
+        const MeshRenderer* renderer = GetMeshRenderer();
+        if (!renderer) {
+            return;
+        }
+        renderer->AppendDrawCalls(
+            transform_, layer_mask_, frustum_culling_enabled_, draws);
+    }
+
+    void SceneNode::SetSubmeshIndex(uint32_t index) {
+        GetOrCreateMeshRenderer().SetSubmeshIndex(index);
+    }
+
+    uint32_t SceneNode::GetSubmeshIndex() const {
+        const MeshRenderer* renderer = GetMeshRenderer();
+        return renderer ? renderer->GetSubmeshIndex() : 0;
+    }
+
+    void SceneNode::SetInstanceBuffer(InstanceBufferHandle buffer,
+                                      uint32_t instance_count) {
+        GetOrCreateMeshRenderer().SetInstanceBuffer(buffer, instance_count);
+    }
+
+    InstanceBufferHandle SceneNode::GetInstanceBuffer() const {
+        const MeshRenderer* renderer = GetMeshRenderer();
+        return renderer ? renderer->GetInstanceBuffer() : INVALID_INSTANCE_BUFFER;
+    }
+
+    uint32_t SceneNode::GetInstanceCount() const {
+        const MeshRenderer* renderer = GetMeshRenderer();
+        return renderer ? renderer->GetInstanceCount() : 1;
+    }
+
+    void SceneNode::ClearInstances() {
+        if (MeshRenderer* renderer = GetMeshRenderer()) {
+            renderer->ClearInstances();
+        }
     }
 
     void SceneNode::AddChild(std::shared_ptr<SceneNode> child) {
@@ -139,5 +249,9 @@ namespace leisure {
             (*it)->parent_ = nullptr;
             children_.erase(it);
         }
+    }
+
+    MeshRenderer& SceneNode::GetOrCreateMeshRenderer() {
+        return *AddComponent<MeshRenderer>();
     }
 }

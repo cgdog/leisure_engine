@@ -42,9 +42,18 @@ namespace leisure {
     /**
      * @brief Mesh creation data.
      */
+    struct MeshSubmeshRange {
+        uint32_t first_index = 0;
+        uint32_t index_count = 0;
+        uint32_t first_vertex = 0;
+        uint32_t vertex_count = 0;
+        int32_t vertex_offset = 0;
+    };
+
     struct MeshData {
         std::vector<Vertex> vertices;
         std::vector<uint32_t> indices;
+        std::vector<MeshSubmeshRange> submeshes;
     };
 
     enum class DepthCompareOp : uint32_t {
