@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace leisure {
 
@@ -10,6 +11,7 @@ struct PerformanceStatsConfig {
 };
 
 struct PerformanceSnapshot {
+    std::string rhi_backend_name;
     float fps = 0.0f;
     float frame_time_ms = 0.0f;
     float cpu_frame_time_ms = 0.0f;
@@ -41,6 +43,7 @@ public:
     void RecordDrawCalls(
         uint64_t draw_call_count, uint64_t triangle_count,
         PerformanceDrawCategory category);
+    void SetRHIBackendName(std::string name);
 
     const PerformanceSnapshot& GetSnapshot() const { return snapshot_; }
 

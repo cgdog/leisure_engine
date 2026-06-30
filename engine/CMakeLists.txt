@@ -19,22 +19,11 @@ target_sources(${engine_name}
     src/input/input_system.cpp
     src/animation/animation.cpp
     src/rhi/rhi_factory.cpp
-    src/rhi/backend/vulkan/vulkan_rhi_device.cpp
-    src/rhi/backend/vulkan/vulkan_rhi_swapchain.cpp
-    src/rhi/backend/vulkan/vulkan_rhi_command_buffer.cpp
-    src/rhi/backend/vulkan/vulkan_rhi_sync.cpp
-    src/rhi/backend/vulkan/vulkan_rhi_buffer.cpp
-    src/rhi/backend/vulkan/vulkan_rhi_shader.cpp
-    src/rhi/backend/vulkan/vulkan_rhi_pipeline.cpp
-    src/rhi/backend/vulkan/vulkan_rhi_texture.cpp
-    src/rhi/backend/vulkan/vulkan_rhi_descriptor.cpp
-    src/rhi/backend/vulkan/vulkan_ibl_baker.cpp
     src/render/renderer_impl.cpp
     src/render/render_graph.cpp
     src/render/post_processing.cpp
     src/render/deferred_rendering.cpp
     src/render/shader_compiler.cpp
-    src/render/vulkan_shader_module.cpp
     src/render/cascaded_shadow_map.cpp
     src/render/local_shadow_map.cpp
     src/physics/physics_types.cpp
@@ -44,7 +33,6 @@ target_sources(${engine_name}
     src/terrain/terrain.cpp
     src/ui/overlay_ui.cpp
     src/ui/overlay_renderer.cpp
-    src/ui/imgui_layer.cpp
     src/ui/audio_debug_ui.cpp
     src/ui/performance_stats_ui.cpp
     src/serialization/serialization_value.cpp
@@ -66,15 +54,42 @@ elseif(UNIX AND NOT APPLE)
 endif()
 
 # RHI backend selection (default to Vulkan)
-set(LEISURE_RHI_BACKEND "VULKAN" CACHE STRING "RHI backend to use (VULKAN/METAL/D3D12)")
-if(${LEISURE_RHI_BACKEND} STREQUAL "VULKAN")
+if(LEISURE_RHI_BACKEND STREQUAL "VULKAN")
     target_compile_definitions(${engine_name} PRIVATE LEISURE_RHI_VULKAN)
+    target_sources(${engine_name}
+        PRIVATE
+        src/rhi/backend/vulkan/vulkan_rhi_device.cpp
+        src/rhi/backend/vulkan/vulkan_rhi_swapchain.cpp
+        src/rhi/backend/vulkan/vulkan_rhi_command_buffer.cpp
+        src/rhi/backend/vulkan/vulkan_rhi_sync.cpp
+        src/rhi/backend/vulkan/vulkan_rhi_buffer.cpp
+        src/rhi/backend/vulkan/vulkan_rhi_shader.cpp
+        src/rhi/backend/vulkan/vulkan_rhi_pipeline.cpp
+        src/rhi/backend/vulkan/vulkan_rhi_texture.cpp
+        src/rhi/backend/vulkan/vulkan_rhi_descriptor.cpp
+        src/rhi/backend/vulkan/vulkan_ibl_baker.cpp
+        src/render/vulkan_shader_module.cpp
+        src/ui/imgui_layer.cpp
+    )
     message(STATUS "RHI Backend: Vulkan")
-elseif(${LEISURE_RHI_BACKEND} STREQUAL "METAL")
+elseif(LEISURE_RHI_BACKEND STREQUAL "METAL")
+    if(NOT APPLE)
+        message(FATAL_ERROR "Metal RHI backend is only available on Apple platforms")
+    endif()
+    enable_language(OBJCXX)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_RHI_METAL)
+    target_sources(${engine_name}
+        PRIVATE
+        src/rhi/backend/metal/metal_cpp_impl.cpp
+        src/rhi/backend/metal/metal_rhi_backend.cpp
+        src/rhi/backend/metal/metal_ibl_baker.cpp
+        src/platform/macos/macos_glfw_metal_surface_bridge.mm
+        src/ui/metal_imgui_layer.cpp
+    )
     message(STATUS "RHI Backend: Metal")
-elseif(${LEISURE_RHI_BACKEND} STREQUAL "D3D12")
+elseif(LEISURE_RHI_BACKEND STREQUAL "D3D12")
     target_compile_definitions(${engine_name} PRIVATE LEISURE_RHI_D3D12)
+    target_sources(${engine_name} PRIVATE src/ui/null_tool_ui_backend.cpp)
     message(STATUS "RHI Backend: D3D12")
 else()
     message(FATAL_ERROR "Unknown RHI backend: ${LEISURE_RHI_BACKEND}")
@@ -90,14 +105,38 @@ target_include_directories(${engine_name}
 
 # Mark third-party includes as SYSTEM to suppress warnings
 target_include_directories(${engine_name} SYSTEM PRIVATE
-    ${LEISURE_ENGINE_ROOT_DIR}/third_party/VulkanMemoryAllocator-3.3.0/include
     ${LEISURE_ENGINE_ROOT_DIR}/third_party/tinygltf-release
+    ${LEISURE_ENGINE_ROOT_DIR}/third_party/imgui-1.92.6
     ${LEISURE_ENGINE_ROOT_DIR}/third_party/miniaudio
 )
 
-target_link_libraries(${engine_name} PRIVATE Vulkan::Vulkan glfw)
-target_link_libraries(${engine_name} PRIVATE leisure_imgui)
+if(LEISURE_RHI_BACKEND STREQUAL "VULKAN")
+    target_include_directories(${engine_name} SYSTEM PRIVATE
+        ${LEISURE_ENGINE_ROOT_DIR}/third_party/VulkanMemoryAllocator-3.3.0/include
+    )
+    target_link_libraries(${engine_name} PRIVATE Vulkan::Vulkan glfw)
+    target_link_libraries(${engine_name} PRIVATE leisure_imgui)
+    target_compile_definitions(${engine_name} PRIVATE
+        VMA_STATIC_VULKAN_FUNCTIONS=1
+        VMA_DYNAMIC_VULKAN_FUNCTIONS=1)
+elseif(LEISURE_RHI_BACKEND STREQUAL "METAL")
+    target_include_directories(${engine_name} SYSTEM PRIVATE
+        ${LEISURE_ENGINE_ROOT_DIR}/third_party/metal-cpp
+    )
+    target_link_libraries(${engine_name} PRIVATE leisure_imgui)
+    target_link_libraries(${engine_name} PRIVATE
+        glfw
+        "-framework Foundation"
+        "-framework QuartzCore"
+        "-framework Metal"
+        "-framework AppKit")
+    target_compile_options(${engine_name} PRIVATE
+        "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
+else()
+    target_link_libraries(${engine_name} PRIVATE glfw)
+endif()
 target_link_libraries(${engine_name} PRIVATE Jolt)
+target_link_libraries(${engine_name} PRIVATE leisure_tinyexr ktx)
 target_link_libraries(${engine_name} PRIVATE slang::slang)
 find_package(Threads REQUIRED)
 target_link_libraries(${engine_name} PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
@@ -109,8 +148,10 @@ set(LEISURE_STB_VORBIS_SOURCE
     "${LEISURE_ENGINE_ROOT_DIR}/third_party/stb_vorbis/stb_vorbis.c")
 target_compile_definitions(${engine_name} PRIVATE
     LEISURE_STB_VORBIS_SOURCE="${LEISURE_STB_VORBIS_SOURCE}")
-message(STATUS "Vulkan found: ${Vulkan_FOUND}")
-message(STATUS "Vulkan version: ${Vulkan_VERSION}")
+if(LEISURE_RHI_BACKEND STREQUAL "VULKAN")
+    message(STATUS "Vulkan found: ${Vulkan_FOUND}")
+    message(STATUS "Vulkan version: ${Vulkan_VERSION}")
+endif()
 target_link_libraries(${engine_name} PUBLIC glm::glm)
 target_compile_definitions(${engine_name} PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE=1)
 
@@ -120,10 +161,6 @@ configure_file(
     src/render/shader_compiler_config.h.in
     generated/shader_compiler_config.h
     @ONLY)
-
-# VMA configuration
-target_compile_definitions(${engine_name} PRIVATE VMA_STATIC_VULKAN_FUNCTIONS=1)
-target_compile_definitions(${engine_name} PRIVATE VMA_DYNAMIC_VULKAN_FUNCTIONS=1)
 
 # Set log configs
 target_link_libraries(${engine_name} PUBLIC spdlog::spdlog_header_only)

@@ -1,6 +1,7 @@
 #include "leisure/core/performance_stats.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace leisure {
 
@@ -80,6 +81,10 @@ void PerformanceStats::RecordDrawCalls(
             current_other_triangles_ += triangle_count;
             break;
     }
+}
+
+void PerformanceStats::SetRHIBackendName(std::string name) {
+    snapshot_.rhi_backend_name = std::move(name);
 }
 
 }  // namespace leisure

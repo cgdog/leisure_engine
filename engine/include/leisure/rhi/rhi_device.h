@@ -3,6 +3,8 @@
 #include <memory>
 #include <string>
 
+#include "leisure/rhi/rhi_texture.h"
+
 namespace leisure {
     class IRHICommandBuffer;
     class IRenderer;
@@ -89,6 +91,11 @@ namespace leisure {
         virtual void* GetNativeCommandPool() const = 0;
 
         virtual uint32_t GetGraphicsQueueFamilyIndex() const = 0;
+
+        /**
+         * @brief Returns whether the backend can sample from this texture format.
+         */
+        virtual bool SupportsTextureFormat(RHITextureFormat format) const = 0;
 
         /**
          * @brief Creates a new command buffer.

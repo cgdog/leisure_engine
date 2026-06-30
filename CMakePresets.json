@@ -1,0 +1,83 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 26,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "vulkan-debug",
+      "displayName": "Vulkan Debug",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "LEISURE_RHI_BACKEND": "VULKAN"
+      }
+    },
+    {
+      "name": "vulkan-release",
+      "displayName": "Vulkan Release",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "LEISURE_RHI_BACKEND": "VULKAN"
+      }
+    },
+    {
+      "name": "metal-debug",
+      "displayName": "Metal Debug",
+      "inherits": "base",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "LEISURE_RHI_BACKEND": "METAL"
+      }
+    },
+    {
+      "name": "metal-release",
+      "displayName": "Metal Release",
+      "inherits": "base",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "LEISURE_RHI_BACKEND": "METAL"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "vulkan-debug",
+      "configurePreset": "vulkan-debug"
+    },
+    {
+      "name": "vulkan-release",
+      "configurePreset": "vulkan-release"
+    },
+    {
+      "name": "metal-debug",
+      "configurePreset": "metal-debug"
+    },
+    {
+      "name": "metal-release",
+      "configurePreset": "metal-release"
+    }
+  ]
+}

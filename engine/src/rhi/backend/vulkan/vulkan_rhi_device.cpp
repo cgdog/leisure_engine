@@ -172,6 +172,18 @@ namespace leisure {
             return graphics_queue_family_index_;
         }
 
+        bool SupportsTextureFormat(RHITextureFormat format) const {
+            if (physical_device_ == VK_NULL_HANDLE) {
+                return false;
+            }
+            VkFormatProperties properties{};
+            vkGetPhysicalDeviceFormatProperties(
+                physical_device_, static_cast<VkFormat>(format),
+                &properties);
+            return (properties.optimalTilingFeatures &
+                    VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0;
+        }
+
     private:
         /**
          * @brief Checks if validation layers are available.
@@ -663,6 +675,10 @@ namespace leisure {
 
     uint32_t VulkanRHIDevice::GetGraphicsQueueFamilyIndex() const {
         return impl_->GetGraphicsQueueFamilyIndex();
+    }
+
+    bool VulkanRHIDevice::SupportsTextureFormat(RHITextureFormat format) const {
+        return impl_->SupportsTextureFormat(format);
     }
 
     std::unique_ptr<IRHICommandBuffer> VulkanRHIDevice::CreateCommandBuffer() {

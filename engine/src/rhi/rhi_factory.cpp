@@ -19,6 +19,10 @@
     #include "backend/vulkan/vulkan_rhi_descriptor.h"
     #include "backend/vulkan/vulkan_ibl_baker.h"
 #endif
+#ifdef LEISURE_RHI_METAL
+    #include "backend/metal/metal_rhi_backend.h"
+    #include "backend/metal/metal_ibl_baker.h"
+#endif
 
 namespace leisure {
     /**
@@ -31,9 +35,7 @@ namespace leisure {
 #ifdef LEISURE_RHI_VULKAN
         return std::make_unique<VulkanRHIDevice>(config);
 #elif defined(LEISURE_RHI_METAL)
-        // TODO: Implement Metal backend
-        // return std::make_unique<MetalRHIDevice>(config);
-        return nullptr;
+        return std::make_unique<MetalRHIDevice>(config);
 #elif defined(LEISURE_RHI_D3D12)
         // TODO: Implement D3D12 backend
         // return std::make_unique<D3D12RHIDevice>(config);
@@ -52,9 +54,7 @@ namespace leisure {
 #ifdef LEISURE_RHI_VULKAN
         return std::make_unique<VulkanRHISwapchain>();
 #elif defined(LEISURE_RHI_METAL)
-        // TODO: Implement Metal backend
-        // return std::make_unique<MetalRHISwapchain>();
-        return nullptr;
+        return std::make_unique<MetalRHISwapchain>();
 #elif defined(LEISURE_RHI_D3D12)
         // TODO: Implement D3D12 backend
         // return std::make_unique<D3D12RHISwapchain>();
@@ -74,9 +74,7 @@ namespace leisure {
 #ifdef LEISURE_RHI_VULKAN
         return std::make_unique<VulkanRHISemaphore>(device);
 #elif defined(LEISURE_RHI_METAL)
-        // TODO: Implement Metal backend
-        // return std::make_unique<MetalRHISemaphore>(device);
-        return nullptr;
+        return std::make_unique<MetalRHISemaphore>(device);
 #elif defined(LEISURE_RHI_D3D12)
         // TODO: Implement D3D12 backend
         // return std::make_unique<D3D12RHISemaphore>(device);
@@ -97,9 +95,7 @@ namespace leisure {
 #ifdef LEISURE_RHI_VULKAN
         return std::make_unique<VulkanRHIFence>(device, signaled);
 #elif defined(LEISURE_RHI_METAL)
-        // TODO: Implement Metal backend
-        // return std::make_unique<MetalRHIFence>(device, signaled);
-        return nullptr;
+        return std::make_unique<MetalRHIFence>(device, signaled);
 #elif defined(LEISURE_RHI_D3D12)
         // TODO: Implement D3D12 backend
         // return std::make_unique<D3D12RHIFence>(device, signaled);
@@ -122,9 +118,7 @@ namespace leisure {
 #ifdef LEISURE_RHI_VULKAN
         return std::make_unique<VulkanRHIBuffer>(device, size, usage, data);
 #elif defined(LEISURE_RHI_METAL)
-        // TODO: Implement Metal backend
-        // return std::make_unique<MetalRHIBuffer>(device, size, usage, data);
-        return nullptr;
+        return std::make_unique<MetalRHIBuffer>(device, size, usage, data);
 #elif defined(LEISURE_RHI_D3D12)
         // TODO: Implement D3D12 backend
         // return std::make_unique<D3D12RHIBuffer>(device, size, usage, data);
@@ -146,9 +140,7 @@ namespace leisure {
 #ifdef LEISURE_RHI_VULKAN
         return std::make_unique<VulkanRHIShader>(device, file_path, stage);
 #elif defined(LEISURE_RHI_METAL)
-        // TODO: Implement Metal backend
-        // return std::make_unique<MetalRHIShader>(device, file_path, stage);
-        return nullptr;
+        return std::make_unique<MetalRHIShader>(device, file_path, stage);
 #elif defined(LEISURE_RHI_D3D12)
         // TODO: Implement D3D12 backend
         // return std::make_unique<D3D12RHIShader>(device, file_path, stage);
@@ -169,9 +161,7 @@ namespace leisure {
 #ifdef LEISURE_RHI_VULKAN
         return std::make_unique<VulkanRHIPipeline>(device, desc);
 #elif defined(LEISURE_RHI_METAL)
-        // TODO: Implement Metal backend
-        // return std::make_unique<MetalRHIPipeline>(device, desc);
-        return nullptr;
+        return std::make_unique<MetalRHIPipeline>(device, desc);
 #elif defined(LEISURE_RHI_D3D12)
         // TODO: Implement D3D12 backend
         // return std::make_unique<D3D12RHIPipeline>(device, desc);
@@ -194,6 +184,32 @@ namespace leisure {
 #ifdef LEISURE_RHI_VULKAN
         return std::make_unique<VulkanRHITexture>(device, width, height, format, usage, data);
 #elif defined(LEISURE_RHI_METAL)
+        return std::make_unique<MetalRHITexture>(
+            device, width, height, format, usage, data);
+#elif defined(LEISURE_RHI_D3D12)
+        return nullptr;
+#else
+        #error "No RHI backend selected"
+#endif
+    }
+
+    std::unique_ptr<IRHITexture> CreateRHITexture(
+        IRHIDevice* device,
+        const RHITextureDataDesc& desc) {
+#ifdef LEISURE_RHI_VULKAN
+        return std::make_unique<VulkanRHITexture>(device, desc);
+#elif defined(LEISURE_RHI_METAL)
+        if (desc.subresources.empty()) {
+            return std::make_unique<MetalRHITexture>(
+                device, desc.width, desc.height, desc.format, desc.usage,
+                nullptr);
+        }
+        if (desc.layers == 1 && desc.mip_levels == 1 &&
+            !desc.cube_compatible) {
+            return std::make_unique<MetalRHITexture>(
+                device, desc.width, desc.height, desc.format, desc.usage,
+                desc.subresources.front().data);
+        }
         return nullptr;
 #elif defined(LEISURE_RHI_D3D12)
         return nullptr;
@@ -213,7 +229,8 @@ namespace leisure {
         return std::make_unique<VulkanRHITexture>(
             device, width, height, layers, format, usage);
 #elif defined(LEISURE_RHI_METAL)
-        return nullptr;
+        return std::make_unique<MetalRHITexture>(
+            device, width, height, layers, format, usage);
 #elif defined(LEISURE_RHI_D3D12)
         return nullptr;
 #else
@@ -230,7 +247,7 @@ namespace leisure {
 #ifdef LEISURE_RHI_VULKAN
         return std::make_unique<VulkanRHISampler>(device, desc);
 #elif defined(LEISURE_RHI_METAL)
-        return nullptr;
+        return std::make_unique<MetalRHISampler>(device, desc);
 #elif defined(LEISURE_RHI_D3D12)
         return nullptr;
 #else
@@ -247,7 +264,8 @@ namespace leisure {
 #ifdef LEISURE_RHI_VULKAN
         return std::make_unique<VulkanRHIDescriptorSetLayout>(device, bindings);
 #elif defined(LEISURE_RHI_METAL)
-        return nullptr;
+        (void)device;
+        return std::make_unique<MetalRHIDescriptorSetLayout>(bindings);
 #elif defined(LEISURE_RHI_D3D12)
         return nullptr;
 #else
@@ -265,7 +283,8 @@ namespace leisure {
 #ifdef LEISURE_RHI_VULKAN
         return std::make_unique<VulkanRHIDescriptorPool>(device, max_sets, pool_types);
 #elif defined(LEISURE_RHI_METAL)
-        return nullptr;
+        return std::make_unique<MetalRHIDescriptorPool>(
+            device, max_sets, pool_types);
 #elif defined(LEISURE_RHI_D3D12)
         return nullptr;
 #else
@@ -305,7 +324,12 @@ namespace leisure {
         out_result->brdf_lut_size = vulkan_result.brdf_lut_size;
         return true;
 #elif defined(LEISURE_RHI_METAL)
-        return false;
+        if (!out_result) {
+            return false;
+        }
+        return BakeEnvironmentIBLWithMetal(
+            device, hdr_path, hdr_data, hdr_width, hdr_height, env_cube_size,
+            out_result);
 #elif defined(LEISURE_RHI_D3D12)
         return false;
 #else

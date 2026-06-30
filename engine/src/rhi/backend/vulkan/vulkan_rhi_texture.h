@@ -19,6 +19,8 @@ namespace leisure {
         VulkanRHITexture(IRHIDevice* device, uint32_t width, uint32_t height,
                         RHITextureFormat format, RHITextureUsage usage, const void* data);
 
+        VulkanRHITexture(IRHIDevice* device, const RHITextureDataDesc& desc);
+
         /**
          * @brief Constructs a Vulkan cube map texture.
          */
@@ -67,6 +69,7 @@ namespace leisure {
         void CreateImageView(VkFormat vk_format);
         void UploadData(const void* data);
         void UploadCubeFaces(const CubeMapFaceData* faces);
+        void UploadSubresources(const RHITextureDataDesc& desc);
 
         VkDevice logical_device_ = VK_NULL_HANDLE;
         VmaAllocator allocator_ = VK_NULL_HANDLE;

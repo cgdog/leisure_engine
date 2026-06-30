@@ -360,6 +360,8 @@ private:
 
     // Helper methods
     std::shared_ptr<Texture> LoadTextureFromFile(const std::string& path, bool srgb = true);
+    std::shared_ptr<Texture> LoadEXRTextureFromFile(const std::string& path);
+    std::shared_ptr<Texture> LoadKTX2TextureFromFile(const std::string& path);
     std::shared_ptr<Mesh> LoadMeshFromFile(const std::string& path);
     std::shared_ptr<Mesh> CreateCube();
     std::shared_ptr<Mesh> CreateSphere();

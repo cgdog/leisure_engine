@@ -1,0 +1,2 @@
+third_party/KTX-Software-4.4.2/external/basisu/OpenCL/lib/OpenCL.lib !text !filter !merge !diff
+third_party/KTX-Software-4.4.2/external/basisu/OpenCL/lib/OpenCL64.lib !text !filter !merge !diff

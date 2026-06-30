@@ -51,10 +51,16 @@ install(
     LIBRARY DESTINATION "."
     FRAMEWORK DESTINATION ".")
 
+set(_leisure_runtime_dependency_directories
+    "$<TARGET_FILE_DIR:slang::slang>")
+if(LEISURE_RHI_BACKEND STREQUAL "VULKAN")
+    list(APPEND _leisure_runtime_dependency_directories
+        "$<TARGET_FILE_DIR:Vulkan::Vulkan>")
+endif()
+
 set(_leisure_runtime_dependency_arguments
     DIRECTORIES
-        "$<TARGET_FILE_DIR:slang::slang>"
-        "$<TARGET_FILE_DIR:Vulkan::Vulkan>")
+        ${_leisure_runtime_dependency_directories})
 
 if(WIN32)
     list(APPEND _leisure_runtime_dependency_arguments
@@ -118,7 +124,7 @@ install(
     DESTINATION "assets/audio")
 install(FILES "${PROJECT_SOURCE_DIR}/Readme.md" DESTINATION ".")
 
-if(APPLE)
+if(APPLE AND LEISURE_RHI_BACKEND STREQUAL "VULKAN")
     get_filename_component(_leisure_vulkan_library_dir
         "${Vulkan_LIBRARY}" DIRECTORY)
     find_file(LEISURE_MOLTENVK_DYLIB

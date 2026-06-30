@@ -18,6 +18,18 @@
 
 namespace leisure {
     namespace {
+        const char* GetCompiledRHIBackendName() {
+#if defined(LEISURE_RHI_VULKAN)
+            return "Vulkan";
+#elif defined(LEISURE_RHI_METAL)
+            return "Metal";
+#elif defined(LEISURE_RHI_D3D12)
+            return "D3D12";
+#else
+            return "Unknown";
+#endif
+        }
+
         void WriteLE16(std::ofstream& output, uint16_t value) {
             const char bytes[2] = {
                 static_cast<char>(value & 0xff),
@@ -243,6 +255,10 @@ namespace leisure {
         }
 
         LOG_INFO("RHI device: {}", rhi_device_->GetDeviceName());
+        if (performance_stats_) {
+            performance_stats_->SetRHIBackendName(
+                GetCompiledRHIBackendName());
+        }
 
         // Initialize swapchain
         SwapchainConfig swapchain_config;

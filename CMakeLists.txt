@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.26.0)
-project(leisure_engine VERSION 0.0.1 LANGUAGES C CXX)
+if(APPLE)
+    project(leisure_engine VERSION 0.0.1 LANGUAGES C CXX OBJC OBJCXX)
+else()
+    project(leisure_engine VERSION 0.0.1 LANGUAGES C CXX)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -11,10 +15,14 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
 option(LEISURE_BUILD_EXAMPLES "Build Leisure Engine development examples" ON)
+set(LEISURE_RHI_BACKEND "VULKAN" CACHE STRING "RHI backend to use (VULKAN/METAL/D3D12)")
+set_property(CACHE LEISURE_RHI_BACKEND PROPERTY STRINGS VULKAN METAL D3D12)
 
 include(cmake/LeisureRuntimeAssets.cmake)
 
-find_package(Vulkan REQUIRED)
+if(LEISURE_RHI_BACKEND STREQUAL "VULKAN")
+    find_package(Vulkan REQUIRED)
+endif()
 
 set(LEISURE_SLANG_ROOT "" CACHE PATH
     "Slang SDK root. Defaults to SLANG_ROOT, VULKAN_SDK, or a discoverable Slang package.")
@@ -113,6 +121,19 @@ if(LEISURE_BUILD_EXAMPLES)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
                 "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/gltf_demo/environment.hdr"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROJECT_SOURCE_DIR}/examples/gltf_demo/quarry_01_1k.exr"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/gltf_demo/quarry_01_1k.exr"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROJECT_SOURCE_DIR}/examples/gltf_demo/ENVIRONMENT_ASSET_LICENSE.md"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/gltf_demo/ENVIRONMENT_ASSET_LICENSE.md"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/compressed_textures"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${PROJECT_SOURCE_DIR}/examples/compressed_textures/assets"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/compressed_textures"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROJECT_SOURCE_DIR}/examples/compressed_textures/ASSET_LICENSE.md"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/compressed_textures/ASSET_LICENSE.md"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/primitives"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/primitives/checkerboard.png"
@@ -144,7 +165,8 @@ if(LEISURE_BUILD_EXAMPLES)
 
     foreach(leisure_example_target IN ITEMS
             primitives resource_test gltf_demo custom_shader directional_shadow
-            animation_demo transparency split_screen events input_system
+            compressed_texture_quad compressed_skybox animation_demo
+            transparency split_screen events input_system
             physics_falling physics_character instancing render_texture
             post_processing runtime_overlay frustum_culling forward_plus_lights
             deferred_rendering terrain audio_demo serialization_demo)

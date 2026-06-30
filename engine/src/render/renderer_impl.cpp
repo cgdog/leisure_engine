@@ -42,8 +42,21 @@ namespace leisure {
         }
 
         void CopyBytes(std::vector<uint8_t>& data, uint32_t offset, uint32_t size, const void* source) {
-            if (offset + size > data.size() || !source) return;
-            std::memcpy(data.data() + offset, source, size);
+            if (!source || offset >= data.size()) return;
+            const uint32_t writable = static_cast<uint32_t>(data.size() - offset);
+            std::memcpy(data.data() + offset, source, std::min(size, writable));
+        }
+
+        template <typename T>
+        void CopyPropertyValue(std::vector<uint8_t>& data,
+                               const ShaderProperty* property,
+                               const T& value) {
+            if (!property) return;
+            CopyBytes(data, property->offset,
+                      std::min<uint32_t>(
+                          property->size,
+                          static_cast<uint32_t>(sizeof(T))),
+                      &value);
         }
 
         const ShaderProperty* FindProperty(const ShaderLayout& layout, const std::string& name) {
@@ -495,6 +508,92 @@ namespace leisure {
             return true;
         }
 
+#ifdef LEISURE_RHI_METAL
+        std::unordered_set<std::string> CollectSlangPushConstantNames(
+            const std::string& file_path,
+            const std::string& entry_point,
+            const std::string& source) {
+            std::unordered_set<std::string> names;
+
+            Slang::ComPtr<slang::IGlobalSession> global_session;
+            if (SLANG_FAILED(slang::createGlobalSession(global_session.writeRef())) ||
+                !global_session) {
+                return names;
+            }
+
+            slang::TargetDesc target_desc{};
+            target_desc.format = SLANG_SPIRV;
+            target_desc.profile = global_session->findProfile("spirv_1_5");
+
+            const std::filesystem::path shader_path(file_path);
+            const std::string search_path = shader_path.parent_path().string();
+            const char* search_paths[] = {search_path.c_str()};
+
+            slang::SessionDesc session_desc{};
+            session_desc.targets = &target_desc;
+            session_desc.targetCount = 1;
+            session_desc.searchPaths = search_paths;
+            session_desc.searchPathCount = 1;
+
+            Slang::ComPtr<slang::ISession> session;
+            if (SLANG_FAILED(global_session->createSession(
+                    session_desc, session.writeRef())) || !session) {
+                return names;
+            }
+
+            Slang::ComPtr<slang::IBlob> diagnostics;
+            std::string module_name = shader_path.stem().string();
+            std::replace(module_name.begin(), module_name.end(), '.', '_');
+            slang::IModule* module = session->loadModuleFromSourceString(
+                module_name.c_str(), file_path.c_str(), source.c_str(),
+                diagnostics.writeRef());
+            if (!module) {
+                return names;
+            }
+
+            Slang::ComPtr<slang::IEntryPoint> entry;
+            if (SLANG_FAILED(module->findEntryPointByName(
+                    entry_point.c_str(), entry.writeRef())) || !entry) {
+                return names;
+            }
+
+            slang::IComponentType* components[] = {module, entry.get()};
+            Slang::ComPtr<slang::IComponentType> composite;
+            diagnostics.setNull();
+            if (SLANG_FAILED(session->createCompositeComponentType(
+                    components, 2, composite.writeRef(),
+                    diagnostics.writeRef())) || !composite) {
+                return names;
+            }
+
+            Slang::ComPtr<slang::IComponentType> linked;
+            diagnostics.setNull();
+            if (SLANG_FAILED(composite->link(
+                    linked.writeRef(), diagnostics.writeRef())) || !linked) {
+                return names;
+            }
+
+            diagnostics.setNull();
+            slang::ProgramLayout* program_layout =
+                linked->getLayout(0, diagnostics.writeRef());
+            if (!program_layout) {
+                return names;
+            }
+
+            const unsigned parameter_count = program_layout->getParameterCount();
+            for (unsigned i = 0; i < parameter_count; ++i) {
+                auto* param = program_layout->getParameterByIndex(i);
+                if (param && param->getName() &&
+                    param->getCategory() ==
+                        slang::ParameterCategory::PushConstantBuffer) {
+                    names.insert(param->getName());
+                }
+            }
+
+            return names;
+        }
+#endif
+
         bool ReflectShaderLayoutWithSlang(const std::string& file_path,
                                           const std::string& entry_point,
                                           ShaderLayout* out_layout,
@@ -515,15 +614,22 @@ namespace leisure {
                 return false;
             }
 
-            slang::TargetDesc target_desc;
+            slang::TargetDesc target_desc{};
+#ifdef LEISURE_RHI_METAL
+            target_desc.format = SLANG_METAL;
+            const std::unordered_set<std::string> push_constant_names =
+                CollectSlangPushConstantNames(file_path, entry_point, source);
+#else
             target_desc.format = SLANG_SPIRV;
             target_desc.profile = global_session->findProfile("spirv_1_5");
+            const std::unordered_set<std::string> push_constant_names;
+#endif
 
             const std::filesystem::path shader_path(file_path);
             const std::string search_path = shader_path.parent_path().string();
             const char* search_paths[] = {search_path.c_str()};
 
-            slang::SessionDesc session_desc;
+            slang::SessionDesc session_desc{};
             session_desc.targets = &target_desc;
             session_desc.targetCount = 1;
             session_desc.searchPaths = search_paths;
@@ -614,7 +720,12 @@ namespace leisure {
                 }
 
                 const auto category = param->getCategory();
-                if (category == slang::ParameterCategory::PushConstantBuffer) {
+                const bool is_push_constant =
+                    category == slang::ParameterCategory::PushConstantBuffer ||
+                    (category == slang::ParameterCategory::ConstantBuffer &&
+                     push_constant_names.find(param->getName()) !=
+                         push_constant_names.end());
+                if (is_push_constant) {
                     ReflectSlangPushConstantFields(param, &layout);
                     continue;
                 }
@@ -2554,49 +2665,49 @@ namespace leisure {
             frame_override ? *frame_override : draw_call.frame;
         const Mat4& world_matrix = draw_call.transform.GetWorldMatrix();
         if (const auto* property = FindProperty(layout, "modelMatrix")) {
-            CopyBytes(push_data, property->offset, property->size, &world_matrix);
+            CopyPropertyValue(push_data, property, world_matrix);
         }
         if (const auto* property = FindProperty(layout, "viewProjMatrix")) {
-            CopyBytes(push_data, property->offset, property->size, &frame.view_proj);
+            CopyPropertyValue(push_data, property, frame.view_proj);
         }
         if (const auto* property = FindProperty(layout, "viewMatrix")) {
-            CopyBytes(push_data, property->offset, property->size, &frame.view);
+            CopyPropertyValue(push_data, property, frame.view);
         }
         if (const auto* property = FindProperty(layout, "projectionMatrix")) {
-            CopyBytes(push_data, property->offset, property->size, &frame.projection);
+            CopyPropertyValue(push_data, property, frame.projection);
         }
         if (const auto* property = FindProperty(layout, "inverseViewProjMatrix")) {
             const Mat4 inverse_view_proj = Inverse(frame.view_proj);
-            CopyBytes(push_data, property->offset, property->size, &inverse_view_proj);
+            CopyPropertyValue(push_data, property, inverse_view_proj);
         }
         if (const auto* property = FindProperty(layout, "cameraPos")) {
             const Vec3& camera_pos = frame.camera_pos;
-            CopyBytes(push_data, property->offset, property->size, &camera_pos);
+            CopyPropertyValue(push_data, property, camera_pos);
         }
         if (!current_frame_data_.directional_lights.empty()) {
             const DirectionalLight& light = current_frame_data_.directional_lights.front();
             if (const auto* property = FindProperty(layout, "lightDir")) {
-                CopyBytes(push_data, property->offset, property->size, &light.direction);
+                CopyPropertyValue(push_data, property, light.direction);
             }
             if (const auto* property = FindProperty(layout, "lightColor")) {
-                CopyBytes(push_data, property->offset, property->size, &light.color);
+                CopyPropertyValue(push_data, property, light.color);
             }
             if (const auto* property = FindProperty(layout, "lightIntensity")) {
-                CopyBytes(push_data, property->offset, property->size, &light.intensity);
+                CopyPropertyValue(push_data, property, light.intensity);
             }
         }
         if (const auto* property = FindProperty(layout, "ambientColor")) {
-            CopyBytes(push_data, property->offset, property->size, &current_frame_data_.ambient.color);
+            CopyPropertyValue(push_data, property, current_frame_data_.ambient.color);
         }
         if (const auto* property = FindProperty(layout, "iblIntensity")) {
-            CopyBytes(push_data, property->offset, property->size, &current_frame_data_.environment.intensity);
+            CopyPropertyValue(push_data, property, current_frame_data_.environment.intensity);
         }
         if (const auto* property = FindProperty(layout, "useIBL")) {
             const int32_t use_ibl =
                 current_frame_data_.environment.irradiance != INVALID_TEXTURE &&
                 current_frame_data_.environment.prefiltered != INVALID_TEXTURE &&
                 current_frame_data_.environment.brdf_lut != INVALID_TEXTURE ? 1 : 0;
-            CopyBytes(push_data, property->offset, property->size, &use_ibl);
+            CopyPropertyValue(push_data, property, use_ibl);
         }
     }
 

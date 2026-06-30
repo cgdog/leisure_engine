@@ -1,0 +1,5 @@
+add_executable(compressed_texture_quad compressed_texture_quad.cpp)
+target_link_libraries(compressed_texture_quad PRIVATE leisure_engine)
+
+add_executable(compressed_skybox compressed_skybox.cpp)
+target_link_libraries(compressed_skybox PRIVATE leisure_engine)

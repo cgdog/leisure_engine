@@ -6,9 +6,9 @@ struct PSInput {
     float3 color : COLOR;
     float2 texcoord : TEXCOORD;
     float3 world_pos : TEXCOORD1;
-    float3 world_normal : NORMAL;
-    float3 world_tangent : TANGENT;
-    float3 world_bitangent : BITANGENT;
+    float3 world_normal : TEXCOORD2;
+    float3 world_tangent : TEXCOORD3;
+    float tangent_w : TEXCOORD4;
 };
 
 // PBR textures
@@ -136,16 +136,16 @@ float GeometrySmith(float3 N, float3 V, float3 L, float roughness) {
 }
 
 // Perturb normal from normal map (tangent space -> world space)
-float3 PerturbNormal(float3 N, float3 T, float3 B, float3 texNormal) {
+float3 PerturbNormal(float3 N, float3 T, float tangent_w, float3 texNormal) {
     // Unpack from [0,1] to [-1,1]
     texNormal = normalize(texNormal * 2.0 - 1.0);
 
     // Re-orthogonalize TBN after interpolation
+    N = normalize(N);
     T = normalize(T - N * dot(N, T));
-    B = normalize(B - N * dot(N, B) - T * dot(T, B));
+    float3 B = normalize(cross(N, T)) * tangent_w;
 
-    float3x3 TBN = float3x3(T, B, N);
-    return normalize(mul(texNormal, TBN));
+    return normalize(T * texNormal.x + B * texNormal.y + N * texNormal.z);
 }
 
 // PBR direct lighting
@@ -230,7 +230,7 @@ float4 main(PSInput input) : SV_Target0 {
     float3 N = normalize(input.world_normal);
     if (useNormalTexture != 0) {
         float3 texNormal = gNormalMap.Sample(gNormalSampler, input.texcoord).rgb;
-        N = PerturbNormal(input.world_normal, input.world_tangent, input.world_bitangent, texNormal);
+        N = PerturbNormal(input.world_normal, input.world_tangent, input.tangent_w, texNormal);
     }
 
     // Sample occlusion

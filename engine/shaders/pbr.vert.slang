@@ -16,9 +16,9 @@ struct VSOutput {
     float3 color : COLOR;
     float2 texcoord : TEXCOORD;
     float3 world_pos : TEXCOORD1;
-    float3 world_normal : NORMAL;
-    float3 world_tangent : TANGENT;
-    float3 world_bitangent : BITANGENT;
+    float3 world_normal : TEXCOORD2;
+    float3 world_tangent : TEXCOORD3;
+    float tangent_w : TEXCOORD4;
 };
 
 [[vk::push_constant]]
@@ -28,7 +28,7 @@ cbuffer PushConstants {
 };
 
 [[vk::binding(8, 0)]]
-StructuredBuffer<float4x4> gJointMatrices;
+StructuredBuffer<float4x4> gJointMatrices : register(t8);
 
 [shader("vertex")]
 VSOutput main(VSInput input) {
@@ -60,9 +60,9 @@ VSOutput main(VSInput input) {
     // Transform normal to world space
     output.world_normal = normalize(mul((float3x3)modelMatrix, local_normal));
 
-    // Transform tangent and compute bitangent
+    // Transform tangent; reconstruct the bitangent after interpolation.
     output.world_tangent = normalize(mul((float3x3)modelMatrix, local_tangent));
-    output.world_bitangent = cross(output.world_normal, output.world_tangent) * input.tangent.w;
+    output.tangent_w = input.tangent.w;
 
     output.world_pos = worldPos.xyz;
 

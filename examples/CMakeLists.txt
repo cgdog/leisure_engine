@@ -1,6 +1,7 @@
 add_subdirectory(primitives)
 add_subdirectory(resource_test)
 add_subdirectory(gltf_demo)
+add_subdirectory(compressed_textures)
 add_subdirectory(custom_shader)
 add_subdirectory(directional_shadow)
 add_subdirectory(animation_demo)

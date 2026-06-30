@@ -14,6 +14,11 @@ public:
         const std::string& entry_point,
         const std::string& output_path = "");
 
+    static std::string CompileSlangToMSL(
+        const std::string& input_path,
+        const std::string& entry_point,
+        const std::string& output_path = "");
+
     static std::vector<uint32_t> ReadSPIRVFile(
         const std::string& filepath);
 

@@ -83,6 +83,7 @@ namespace leisure {
          */
         void* GetNativeCommandPool() const override;
         uint32_t GetGraphicsQueueFamilyIndex() const override;
+        bool SupportsTextureFormat(RHITextureFormat format) const override;
 
         /**
          * @brief Creates a new Vulkan command buffer.

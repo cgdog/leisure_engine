@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 #include <memory>
+#include <vector>
 
 namespace leisure {
     class IRHIDevice;
@@ -18,6 +20,26 @@ namespace leisure {
         R16G16B16A16_SFLOAT = 97,  // VK_FORMAT_R16G16B16A16_SFLOAT
         R16G16_SFLOAT = 83,        // VK_FORMAT_R16G16_SFLOAT
         R32G32B32A32_SFLOAT = 109, // VK_FORMAT_R32G32B32A32_SFLOAT
+        BC1_RGB_UNORM_BLOCK = 131,     // VK_FORMAT_BC1_RGB_UNORM_BLOCK
+        BC1_RGB_SRGB_BLOCK = 132,      // VK_FORMAT_BC1_RGB_SRGB_BLOCK
+        BC1_RGBA_UNORM_BLOCK = 133,    // VK_FORMAT_BC1_RGBA_UNORM_BLOCK
+        BC1_RGBA_SRGB_BLOCK = 134,     // VK_FORMAT_BC1_RGBA_SRGB_BLOCK
+        BC2_UNORM_BLOCK = 135,         // VK_FORMAT_BC2_UNORM_BLOCK
+        BC2_SRGB_BLOCK = 136,          // VK_FORMAT_BC2_SRGB_BLOCK
+        BC3_UNORM_BLOCK = 137,         // VK_FORMAT_BC3_UNORM_BLOCK
+        BC3_SRGB_BLOCK = 138,          // VK_FORMAT_BC3_SRGB_BLOCK
+        BC4_UNORM_BLOCK = 139,         // VK_FORMAT_BC4_UNORM_BLOCK
+        BC5_UNORM_BLOCK = 141,         // VK_FORMAT_BC5_UNORM_BLOCK
+        BC6H_UFLOAT_BLOCK = 143,       // VK_FORMAT_BC6H_UFLOAT_BLOCK
+        BC6H_SFLOAT_BLOCK = 144,       // VK_FORMAT_BC6H_SFLOAT_BLOCK
+        BC7_UNORM_BLOCK = 145,         // VK_FORMAT_BC7_UNORM_BLOCK
+        BC7_SRGB_BLOCK = 146,          // VK_FORMAT_BC7_SRGB_BLOCK
+        ETC2_R8G8B8_UNORM_BLOCK = 147, // VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK
+        ETC2_R8G8B8_SRGB_BLOCK = 148,  // VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK
+        ETC2_R8G8B8A8_UNORM_BLOCK = 151, // VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK
+        ETC2_R8G8B8A8_SRGB_BLOCK = 152,  // VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK
+        ASTC_4x4_UNORM_BLOCK = 157,    // VK_FORMAT_ASTC_4x4_UNORM_BLOCK
+        ASTC_4x4_SRGB_BLOCK = 158,     // VK_FORMAT_ASTC_4x4_SRGB_BLOCK
         D32_SFLOAT = 126,           // VK_FORMAT_D32_SFLOAT
     };
 
@@ -173,6 +195,37 @@ namespace leisure {
     };
 
     /**
+     * @brief Pixel data for a single mip/layer subresource.
+     */
+    struct RHITextureSubresourceData {
+        const void* data = nullptr;
+        size_t data_size = 0;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        uint32_t depth = 1;
+        uint32_t mip_level = 0;
+        uint32_t array_layer = 0;
+    };
+
+    /**
+     * @brief Backend-independent texture data description.
+     *
+     * This path is used for container formats such as KTX2 where data may
+     * already be block-compressed and arranged across explicit mip levels.
+     */
+    struct RHITextureDataDesc {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        uint32_t depth = 1;
+        uint32_t layers = 1;
+        uint32_t mip_levels = 1;
+        RHITextureFormat format = RHITextureFormat::R8G8B8A8_UNORM;
+        RHITextureUsage usage = RHITextureUsage::Sampled;
+        bool cube_compatible = false;
+        std::vector<RHITextureSubresourceData> subresources;
+    };
+
+    /**
      * @brief Factory function to create a cube map texture (6 faces, array layers).
      *
      * @param device RHI device for resource creation.
@@ -190,6 +243,13 @@ namespace leisure {
         RHITextureUsage usage,
         uint32_t mip_levels = 1,
         const CubeMapFaceData* faces = nullptr);
+
+    /**
+     * @brief Factory function to create a texture from explicit subresources.
+     */
+    std::unique_ptr<IRHITexture> CreateRHITexture(
+        IRHIDevice* device,
+        const RHITextureDataDesc& desc);
 
     /**
      * @brief Creates a 2D texture array.

@@ -29,6 +29,7 @@ void RegisterPerformanceStatsUILocalization(Localization* localization) {
 
     constexpr LT kEnglish[] = {
         {"engine.perf.title", "Performance"},
+        {"engine.perf.rhi_backend", "RHI backend"},
         {"engine.perf.fps", "FPS"},
         {"engine.perf.frame_time", "Frame time"},
         {"engine.perf.cpu_frame", "CPU frame"},
@@ -44,6 +45,7 @@ void RegisterPerformanceStatsUILocalization(Localization* localization) {
 
     constexpr LT kChinese[] = {
         {"engine.perf.title", "性能"},
+        {"engine.perf.rhi_backend", "RHI后端"},
         {"engine.perf.fps", "FPS"},
         {"engine.perf.frame_time", "帧时间"},
         {"engine.perf.cpu_frame", "CPU帧"},
@@ -72,6 +74,8 @@ void DrawPerformanceStatsUI(
     ui.SetNextWindowSize(kWindowWidth, 0.0f);
     if (ui.BeginWindow(T(localization, "engine.perf.title", "Performance"))) {
         const std::string fps = T(localization, "engine.perf.fps", "FPS");
+        const std::string rhi_backend =
+            T(localization, "engine.perf.rhi_backend", "RHI backend");
         const std::string frame_time =
             T(localization, "engine.perf.frame_time", "Frame time");
         const std::string cpu_frame =
@@ -93,6 +97,11 @@ void DrawPerformanceStatsUI(
         const std::string other_tris =
             T(localization, "engine.perf.other_tris", "Other tris");
 
+        if (!snapshot.rhi_backend_name.empty()) {
+            ui.TextFormat(
+                "%s: %s", rhi_backend.c_str(),
+                snapshot.rhi_backend_name.c_str());
+        }
         ui.TextFormat("%s: %.1f", fps.c_str(), snapshot.fps);
         ui.TextFormat(
             "%s: %.2f ms", frame_time.c_str(), snapshot.frame_time_ms);

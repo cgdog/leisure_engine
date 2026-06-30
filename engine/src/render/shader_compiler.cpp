@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <functional>
+#include <sstream>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -274,6 +275,71 @@ std::vector<uint32_t> ShaderCompiler::CompileSlangToSPIRV(
         if (uses_temporary_output) {
             std::error_code error;
             std::filesystem::remove(spv_output, error);
+        }
+        throw;
+    }
+}
+
+std::string ShaderCompiler::CompileSlangToMSL(
+    const std::string& input_path,
+    const std::string& entry_point,
+    const std::string& output_path) {
+    const std::filesystem::path slangc = GetSlangcPath();
+    const bool uses_temporary_output = output_path.empty();
+
+    std::filesystem::path msl_output = output_path;
+    if (uses_temporary_output) {
+        const auto timestamp =
+            std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto hash = std::hash<std::string>{}(
+            input_path + entry_point + std::to_string(timestamp));
+        msl_output = std::filesystem::temp_directory_path() /
+            ("leisure_shader_" + std::to_string(hash) + ".metal");
+    }
+
+    const std::vector<std::string> arguments = {
+        input_path,
+        "-target",
+        "metal",
+        "-entry",
+        entry_point,
+        "-DLE_SHADER_TARGET_METAL=1",
+        "-DLE_SHADER_TARGET_VULKAN=0",
+        "-o",
+        msl_output.string(),
+    };
+
+    LOG_INFO(
+        "Compiling Metal shader: {} -> {}", input_path,
+        msl_output.string());
+
+    try {
+        const int result = ExecuteCompiler(slangc, arguments);
+        if (result != 0) {
+            throw std::runtime_error(
+                "Metal shader compilation failed with exit code " +
+                std::to_string(result) + ": " + input_path);
+        }
+
+        std::ifstream file(msl_output);
+        if (!file) {
+            throw std::runtime_error(
+                "Cannot open generated Metal shader: " +
+                msl_output.string());
+        }
+        std::ostringstream stream;
+        stream << file.rdbuf();
+        std::string source = stream.str();
+
+        if (uses_temporary_output) {
+            std::error_code error;
+            std::filesystem::remove(msl_output, error);
+        }
+        return source;
+    } catch (...) {
+        if (uses_temporary_output) {
+            std::error_code error;
+            std::filesystem::remove(msl_output, error);
         }
         throw;
     }

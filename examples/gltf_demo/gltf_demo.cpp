@@ -27,7 +27,7 @@ using namespace leisure;
  * - Directional light with ambient
  * - Orbit camera with mouse interaction
  * - Auto-rotation toggle
- * - HDR environment map with IBL (irradiance, prefiltered specular, BRDF LUT)
+ * - HDR/EXR environment map with IBL (irradiance, prefiltered specular, BRDF LUT)
  * - Optional skybox rendering for the loaded environment
  *
  * Controls:
@@ -43,15 +43,27 @@ int main(int argc, char* argv[]) {
     SetLogLevel(LogLevel::Debug);
     LOG_INFO("=== glTF PBR Demo - DamagedHelmet ===");
 
-    std::string model_path = leisure::examples::AssetPath(argv[0], "gltf_demo", "DamagedHelmet.glb");
-    std::string env_path = leisure::examples::AssetPath(argv[0], "gltf_demo", "environment.hdr");
+    std::string model_path = leisure::examples::AssetPath(
+        argv[0], "gltf_demo", "DamagedHelmet.glb");
+    const std::string hdr_env_path = leisure::examples::AssetPath(
+        argv[0], "gltf_demo", "environment.hdr");
+    const std::string exr_env_path = leisure::examples::AssetPath(
+        argv[0], "gltf_demo", "quarry_01_1k.exr");
+    std::string env_path = hdr_env_path;
     bool render_skybox = true;
+    bool auto_rotate = true;
 
     std::vector<std::string> positional_args;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--no-skybox") {
             render_skybox = false;
+        } else if (arg == "--no-auto-rotate") {
+            auto_rotate = false;
+        } else if (arg == "--exr-env") {
+            env_path = exr_env_path;
+        } else if (arg == "--env" && i + 1 < argc) {
+            env_path = argv[++i];
         } else {
             positional_args.push_back(arg);
         }
@@ -331,7 +343,6 @@ int main(int argc, char* argv[]) {
     camera_controller.SetTarget(Vec3(0.0f));
 
     float rotation_angle = 0.0f;
-    bool auto_rotate = true;
 
     // Mouse state tracking
     bool mouse_down = false;

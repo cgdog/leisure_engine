@@ -15,6 +15,26 @@ namespace leisure {
             case RHITextureFormat::R16G16B16A16_SFLOAT: return VK_FORMAT_R16G16B16A16_SFLOAT;
             case RHITextureFormat::R16G16_SFLOAT:      return VK_FORMAT_R16G16_SFLOAT;
             case RHITextureFormat::R32G32B32A32_SFLOAT: return VK_FORMAT_R32G32B32A32_SFLOAT;
+            case RHITextureFormat::BC1_RGB_UNORM_BLOCK: return VK_FORMAT_BC1_RGB_UNORM_BLOCK;
+            case RHITextureFormat::BC1_RGB_SRGB_BLOCK: return VK_FORMAT_BC1_RGB_SRGB_BLOCK;
+            case RHITextureFormat::BC1_RGBA_UNORM_BLOCK: return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
+            case RHITextureFormat::BC1_RGBA_SRGB_BLOCK: return VK_FORMAT_BC1_RGBA_SRGB_BLOCK;
+            case RHITextureFormat::BC2_UNORM_BLOCK: return VK_FORMAT_BC2_UNORM_BLOCK;
+            case RHITextureFormat::BC2_SRGB_BLOCK: return VK_FORMAT_BC2_SRGB_BLOCK;
+            case RHITextureFormat::BC3_UNORM_BLOCK: return VK_FORMAT_BC3_UNORM_BLOCK;
+            case RHITextureFormat::BC3_SRGB_BLOCK: return VK_FORMAT_BC3_SRGB_BLOCK;
+            case RHITextureFormat::BC4_UNORM_BLOCK: return VK_FORMAT_BC4_UNORM_BLOCK;
+            case RHITextureFormat::BC5_UNORM_BLOCK: return VK_FORMAT_BC5_UNORM_BLOCK;
+            case RHITextureFormat::BC6H_UFLOAT_BLOCK: return VK_FORMAT_BC6H_UFLOAT_BLOCK;
+            case RHITextureFormat::BC6H_SFLOAT_BLOCK: return VK_FORMAT_BC6H_SFLOAT_BLOCK;
+            case RHITextureFormat::BC7_UNORM_BLOCK: return VK_FORMAT_BC7_UNORM_BLOCK;
+            case RHITextureFormat::BC7_SRGB_BLOCK: return VK_FORMAT_BC7_SRGB_BLOCK;
+            case RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK: return VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK;
+            case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK: return VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK;
+            case RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK: return VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
+            case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK: return VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK;
+            case RHITextureFormat::ASTC_4x4_UNORM_BLOCK: return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
+            case RHITextureFormat::ASTC_4x4_SRGB_BLOCK: return VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
             case RHITextureFormat::D32_SFLOAT:          return VK_FORMAT_D32_SFLOAT;
             default: return VK_FORMAT_R8G8B8A8_SRGB;
         }
@@ -32,6 +52,41 @@ namespace leisure {
             case RHISamplerAddressMode::ClampToBorder:  return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
             default: return VK_SAMPLER_ADDRESS_MODE_REPEAT;
         }
+    }
+
+    static VkImageUsageFlags ToVkUsage(RHITextureUsage usage) {
+        VkImageUsageFlags vk_usage = 0;
+        uint32_t usage_bits = static_cast<uint32_t>(usage);
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::Sampled)) {
+            vk_usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+        }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::ColorAttachment)) {
+            vk_usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::TransferSrc)) {
+            vk_usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::TransferDst)) {
+            vk_usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::Storage)) {
+            vk_usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+        }
+        if (usage_bits & static_cast<uint32_t>(RHITextureUsage::DepthAttachment)) {
+            vk_usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        }
+        return vk_usage;
+    }
+
+    static VkImageViewType ViewTypeForTexture(bool cube, uint32_t layers) {
+        if (cube && layers == 6) {
+            return VK_IMAGE_VIEW_TYPE_CUBE;
+        }
+        return layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    }
+
+    static size_t AlignUp(size_t value, size_t alignment) {
+        return (value + alignment - 1) & ~(alignment - 1);
     }
 
     VulkanRHITexture::VulkanRHITexture(IRHIDevice* device, uint32_t width, uint32_t height,
@@ -71,6 +126,77 @@ namespace leisure {
         CreateImageView(vk_format);
         if (data) {
             states_[0] = RHITextureState::ShaderRead;
+        }
+    }
+
+    VulkanRHITexture::VulkanRHITexture(IRHIDevice* device,
+                                       const RHITextureDataDesc& desc)
+        : width_(desc.width),
+          height_(desc.height),
+          format_(desc.format),
+          mip_levels_(std::max(1u, desc.mip_levels)),
+          layer_count_(std::max(1u, desc.layers)),
+          is_cube_map_(desc.cube_compatible && desc.layers == 6) {
+        logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
+        allocator_ = static_cast<VmaAllocator>(device->GetVmaAllocator());
+        graphics_queue_ = static_cast<VkQueue>(device->GetNativeGraphicsQueue());
+        command_pool_ = static_cast<VkCommandPool>(device->GetNativeCommandPool());
+        states_.assign(layer_count_, RHITextureState::Undefined);
+
+        const VkFormat vk_format = ToVkFormat(format_);
+        VkImageUsageFlags vk_usage = ToVkUsage(desc.usage);
+        if (!desc.subresources.empty()) {
+            vk_usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        }
+
+        VkImageCreateInfo image_info{};
+        image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        image_info.imageType = VK_IMAGE_TYPE_2D;
+        image_info.extent = {width_, height_, std::max(1u, desc.depth)};
+        image_info.mipLevels = mip_levels_;
+        image_info.arrayLayers = layer_count_;
+        image_info.format = vk_format;
+        image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+        image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        image_info.usage = vk_usage;
+        image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+        image_info.flags = is_cube_map_ ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
+
+        VmaAllocationCreateInfo alloc_info{};
+        alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        if (vmaCreateImage(allocator_, &image_info, &alloc_info, &image_,
+                           &allocation_, nullptr) != VK_SUCCESS) {
+            LOG_ERROR("Failed to create Vulkan texture data image ({}x{}x{}, {} mips)",
+                      width_, height_, layer_count_, mip_levels_);
+            image_ = VK_NULL_HANDLE;
+            allocation_ = VK_NULL_HANDLE;
+            return;
+        }
+
+        if (!desc.subresources.empty()) {
+            UploadSubresources(desc);
+            states_.assign(layer_count_, RHITextureState::ShaderRead);
+        }
+
+        VkImageViewCreateInfo view_info{};
+        view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        view_info.image = image_;
+        view_info.viewType = ViewTypeForTexture(is_cube_map_, layer_count_);
+        view_info.format = vk_format;
+        view_info.components.r = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.components.g = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
+        view_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        view_info.subresourceRange.baseMipLevel = 0;
+        view_info.subresourceRange.levelCount = mip_levels_;
+        view_info.subresourceRange.baseArrayLayer = 0;
+        view_info.subresourceRange.layerCount = layer_count_;
+        if (vkCreateImageView(logical_device_, &view_info, nullptr,
+                              &image_view_) != VK_SUCCESS) {
+            LOG_ERROR("Failed to create Vulkan texture data image view");
+            image_view_ = VK_NULL_HANDLE;
         }
     }
 
@@ -428,6 +554,150 @@ namespace leisure {
         vkFreeCommandBuffers(logical_device_, command_pool_, 1, &cmd_buffer);
 
         // Destroy staging buffer
+        vmaDestroyBuffer(allocator_, staging_buffer, staging_allocation);
+    }
+
+    void VulkanRHITexture::UploadSubresources(
+        const RHITextureDataDesc& desc) {
+        if (image_ == VK_NULL_HANDLE || desc.subresources.empty()) {
+            return;
+        }
+
+        struct PackedSubresource {
+            const RHITextureSubresourceData* source = nullptr;
+            size_t offset = 0;
+        };
+
+        std::vector<PackedSubresource> packed;
+        packed.reserve(desc.subresources.size());
+        size_t total_size = 0;
+        for (const RHITextureSubresourceData& subresource :
+             desc.subresources) {
+            if (!subresource.data || subresource.data_size == 0 ||
+                subresource.mip_level >= mip_levels_ ||
+                subresource.array_layer >= layer_count_) {
+                continue;
+            }
+            total_size = AlignUp(total_size, 4);
+            packed.push_back({&subresource, total_size});
+            total_size += subresource.data_size;
+        }
+
+        if (packed.empty() || total_size == 0) {
+            return;
+        }
+
+        VkBuffer staging_buffer = VK_NULL_HANDLE;
+        VmaAllocation staging_allocation = VK_NULL_HANDLE;
+        VkBufferCreateInfo buffer_info{};
+        buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        buffer_info.size = total_size;
+        buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+        VmaAllocationCreateInfo staging_alloc_info{};
+        staging_alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+        staging_alloc_info.flags =
+            VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+
+        if (vmaCreateBuffer(allocator_, &buffer_info, &staging_alloc_info,
+                            &staging_buffer, &staging_allocation,
+                            nullptr) != VK_SUCCESS) {
+            LOG_ERROR("Failed to create staging buffer for texture subresources");
+            return;
+        }
+
+        void* mapped_data = nullptr;
+        if (vmaMapMemory(allocator_, staging_allocation, &mapped_data) ==
+            VK_SUCCESS) {
+            uint8_t* dst = static_cast<uint8_t*>(mapped_data);
+            for (const PackedSubresource& item : packed) {
+                std::memcpy(dst + item.offset, item.source->data,
+                            item.source->data_size);
+            }
+            vmaUnmapMemory(allocator_, staging_allocation);
+        }
+
+        VkCommandBufferAllocateInfo cmd_alloc_info{};
+        cmd_alloc_info.sType =
+            VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        cmd_alloc_info.commandPool = command_pool_;
+        cmd_alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        cmd_alloc_info.commandBufferCount = 1;
+
+        VkCommandBuffer cmd_buffer = VK_NULL_HANDLE;
+        vkAllocateCommandBuffers(logical_device_, &cmd_alloc_info,
+                                 &cmd_buffer);
+
+        VkCommandBufferBeginInfo begin_info{};
+        begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(cmd_buffer, &begin_info);
+
+        VkImageMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = image_;
+        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        barrier.subresourceRange.baseMipLevel = 0;
+        barrier.subresourceRange.levelCount = mip_levels_;
+        barrier.subresourceRange.baseArrayLayer = 0;
+        barrier.subresourceRange.layerCount = layer_count_;
+        barrier.srcAccessMask = 0;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+
+        vkCmdPipelineBarrier(cmd_buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr,
+                             0, nullptr, 1, &barrier);
+
+        std::vector<VkBufferImageCopy> regions;
+        regions.reserve(packed.size());
+        for (const PackedSubresource& item : packed) {
+            const RHITextureSubresourceData& source = *item.source;
+            VkBufferImageCopy region{};
+            region.bufferOffset = item.offset;
+            region.bufferRowLength = 0;
+            region.bufferImageHeight = 0;
+            region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            region.imageSubresource.mipLevel = source.mip_level;
+            region.imageSubresource.baseArrayLayer = source.array_layer;
+            region.imageSubresource.layerCount = 1;
+            region.imageOffset = {0, 0, 0};
+            region.imageExtent = {
+                std::max(1u, source.width),
+                std::max(1u, source.height),
+                std::max(1u, source.depth),
+            };
+            regions.push_back(region);
+        }
+
+        vkCmdCopyBufferToImage(cmd_buffer, staging_buffer, image_,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               static_cast<uint32_t>(regions.size()),
+                               regions.data());
+
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+        vkCmdPipelineBarrier(cmd_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0,
+                             nullptr, 0, nullptr, 1, &barrier);
+
+        vkEndCommandBuffer(cmd_buffer);
+
+        VkSubmitInfo submit_info{};
+        submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submit_info.commandBufferCount = 1;
+        submit_info.pCommandBuffers = &cmd_buffer;
+        vkQueueSubmit(graphics_queue_, 1, &submit_info, VK_NULL_HANDLE);
+        vkQueueWaitIdle(graphics_queue_);
+
+        vkFreeCommandBuffers(logical_device_, command_pool_, 1, &cmd_buffer);
         vmaDestroyBuffer(allocator_, staging_buffer, staging_allocation);
     }
 

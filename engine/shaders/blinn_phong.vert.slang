@@ -25,7 +25,7 @@ cbuffer PushConstants {
 };
 
 [[vk::binding(8, 0)]]
-StructuredBuffer<float4x4> gJointMatrices;
+StructuredBuffer<float4x4> gJointMatrices : register(t8);
 
 [shader("vertex")]
 VSOutput main(VSInput input) {
