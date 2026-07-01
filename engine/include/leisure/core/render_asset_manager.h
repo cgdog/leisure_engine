@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "leisure/core/material.h"
 #include "leisure/core/resource_manager.h"
@@ -10,6 +11,9 @@
 #include "leisure/render/renderer.h"
 
 namespace leisure {
+
+class Scene;
+class SceneNode;
 
 /**
  * @brief Resource-layer description for a graphics/material pipeline.
@@ -26,6 +30,10 @@ struct MaterialPipelineDesc {
     GraphicsPipelineDesc pipeline_state;
 };
 
+// Preferred material-facing name. MaterialPipelineDesc remains available for
+// source compatibility with older examples and downstream projects.
+using ShaderDesc = MaterialPipelineDesc;
+
 struct EnvironmentTextureHandles {
     TextureHandle skybox = INVALID_TEXTURE;
     TextureHandle irradiance = INVALID_TEXTURE;
@@ -38,6 +46,33 @@ struct EnvironmentTextureHandles {
                prefiltered != INVALID_TEXTURE &&
                brdf_lut != INVALID_TEXTURE;
     }
+};
+
+struct GLTFSceneNode {
+    std::shared_ptr<SceneNode> node;
+    Mat4 local_transform = Mat4(1.0f);
+};
+
+class GLTFSceneInstance {
+public:
+    bool IsEmpty() const { return nodes_.empty(); }
+    size_t GetNodeCount() const { return nodes_.size(); }
+    const std::vector<GLTFSceneNode>& GetNodes() const { return nodes_; }
+
+    /**
+     * @brief Applies a root transform to all generated glTF node materials.
+     */
+    void SetModelMatrix(const Mat4& matrix) const;
+
+private:
+    friend class RenderAssetManager;
+    std::vector<GLTFSceneNode> nodes_;
+};
+
+struct GLTFSceneInstanceDesc {
+    std::shared_ptr<Shader> shader;
+    std::string mesh_cache_prefix;
+    bool bind_material_textures = true;
 };
 
 /**
@@ -60,6 +95,12 @@ public:
     std::shared_ptr<MaterialPipeline> LoadMaterialPipeline(
         const MaterialPipelineDesc& desc, const std::string& name = {});
     std::shared_ptr<MaterialPipeline> LoadMaterialPipeline(
+        const std::string& vertex_shader,
+        const std::string& fragment_shader,
+        const std::string& name = {});
+    std::shared_ptr<Shader> LoadMaterialShader(
+        const MaterialPipelineDesc& desc, const std::string& name = {});
+    std::shared_ptr<Shader> LoadMaterialShader(
         const std::string& vertex_shader,
         const std::string& fragment_shader,
         const std::string& name = {});
@@ -92,6 +133,13 @@ public:
     TextureHandle LoadTexture(const std::string& path);
     EnvironmentTextureHandles LoadEnvironmentMap(const std::string& path,
                                                  uint32_t cube_face_size);
+    GLTFSceneInstance CreateGLTFSceneInstance(
+        Scene* scene, const std::shared_ptr<GLTFModel>& model,
+        const GLTFSceneInstanceDesc& desc);
+    GLTFSceneInstance CreateGLTFSceneInstance(
+        Scene* scene, const std::shared_ptr<GLTFModel>& model,
+        const std::shared_ptr<Shader>& shader,
+        const std::string& mesh_cache_prefix = {});
 
     void ClearHandleCache();
 

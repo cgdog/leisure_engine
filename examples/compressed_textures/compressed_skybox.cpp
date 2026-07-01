@@ -49,7 +49,7 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    MaterialPipelineDesc skybox_desc;
+    ShaderDesc skybox_desc;
     skybox_desc.vertex_shader =
         leisure::examples::ShaderPath(argv[0], "skybox.vert.slang");
     skybox_desc.fragment_shader =
@@ -58,7 +58,7 @@ int main(int argc, char* argv[]) {
     skybox_desc.pipeline_state.depth_test_enable = false;
     skybox_desc.pipeline_state.depth_write_enable = false;
     skybox_desc.pipeline_state.depth_compare_op = DepthCompareOp::Always;
-    auto skybox_pipeline = assets->LoadMaterialPipeline(skybox_desc);
+    auto skybox_pipeline = assets->LoadMaterialShader(skybox_desc);
     if (!skybox_pipeline) {
         LOG_ERROR("Failed to create skybox pipeline");
         return -1;
@@ -79,7 +79,7 @@ int main(int argc, char* argv[]) {
     auto skybox_node = scene->CreateNode("ktx2_skybox");
     skybox_node->SetMesh(skybox_mesh_handle);
     Material skybox_material;
-    skybox_material.SetPipeline(skybox_pipeline);
+    skybox_material.SetShader(skybox_pipeline);
     skybox_material.SetTexture("gSkyboxMap", skybox);
     skybox_material.SetFloat("skyboxIntensity", 1.0f);
     skybox_node->SetMaterial(skybox_material);
@@ -102,7 +102,7 @@ int main(int argc, char* argv[]) {
     camera_controller.SetTarget(Vec3(0.0f));
 
     float yaw = 0.0f;
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         if (input->GetKeyboard()->IsKeyDown(KeyCode::Escape)) {
             window->RequestClose();
             return;

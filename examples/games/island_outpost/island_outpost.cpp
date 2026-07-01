@@ -5,6 +5,7 @@
 #include <leisure/core/window.h>
 #include <leisure/input/input_system.h>
 #include <leisure/render/renderer.h>
+#include <leisure/scene/light_component.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/terrain/terrain.h>
@@ -212,7 +213,7 @@ Material MakeMaterial(
 }
 
 std::shared_ptr<SceneNode> AddNode(
-    Scene* scene, const std::shared_ptr<MaterialPipeline>& pipeline,
+    Scene* scene, const std::shared_ptr<Shader>& pipeline,
     MeshHandle mesh,
     std::string name, const Vec3& position, const Vec3& scale,
     const Vec4& color,
@@ -223,7 +224,7 @@ std::shared_ptr<SceneNode> AddNode(
     node->GetTransform().SetScale(scale);
     node->GetTransform().SetRotation(rotation);
     Material material = MakeMaterial(color);
-    material.SetPipeline(pipeline);
+    material.SetShader(pipeline);
     node->SetMaterial(material);
     return node;
 }
@@ -304,7 +305,7 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadMaterialPipeline(
+    auto pipeline = assets->LoadMaterialShader(
         leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"));
     if (!pipeline) {
@@ -855,8 +856,12 @@ int main(int argc, char* argv[]) {
     bool previous_left_down = false;
     bool rotating_camera = false;
     Vec2 last_mouse_position(0.0f);
+    auto* sun_light =
+        scene->CreateLight("sun_light", LightComponentType::Directional);
+    sun_light->SetColor(Vec3(1.0f, 0.94f, 0.78f));
+    sun_light->SetIntensity(4.4f);
 
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
         if (keyboard->IsKeyDown(KeyCode::Escape)) {
@@ -1050,13 +1055,7 @@ int main(int argc, char* argv[]) {
 
         scene->SetRenderView(
             camera_view.view_projection, camera_view.position, sim_minutes);
-        scene->ClearDirectionalLights();
-        scene->ClearLocalLights();
-        DirectionalLight sun;
-        sun.direction = Normalize(Vec3(0.52f, 0.88f, 0.36f));
-        sun.color = Vec3(1.0f, 0.94f, 0.78f);
-        sun.intensity = 4.4f;
-        scene->AddDirectionalLight(sun);
+        sun_light->SetDirection(Vec3(0.52f, 0.88f, 0.36f));
     });
 
     engine.Run();

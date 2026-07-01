@@ -8,6 +8,7 @@
 #include <leisure/physics/physics_world.h>
 #include <leisure/render/cascaded_shadow_map.h>
 #include <leisure/render/renderer.h>
+#include <leisure/scene/light_component.h>
 #include <leisure/scene/scene.h>
 
 #include <leisure/math/math.h>
@@ -21,7 +22,7 @@ constexpr float kDynamicVisualInset = 0.01f;
 struct RenderResources {
     IRenderer* renderer = nullptr;
     RenderAssetManager* assets = nullptr;
-    std::shared_ptr<MaterialPipeline> pipeline;
+    std::shared_ptr<Shader> pipeline;
     CascadedShadowMap shadows;
     std::vector<std::shared_ptr<SceneNode>> nodes;
     Vec3 light_direction =
@@ -51,39 +52,29 @@ inline bool CreateRenderResources(
     RenderAssetManager* assets = engine->GetRenderAssets();
     resources->renderer = renderer;
     resources->assets = assets;
-    resources->pipeline = assets->LoadMaterialPipeline(
+    resources->pipeline = assets->LoadMaterialShader(
         ShaderPath(argv0, "pbr.vert.slang"),
         ShaderPath(argv0, "physics_pbr.frag.slang"));
     if (!resources->pipeline) {
         return false;
     }
 
-    EnvironmentTextureHandles environment_handles =
-        assets->LoadEnvironmentMap(
-            AssetPath(argv0, "physics", "environment.hdr"), 256);
-    if (!environment_handles.IsValid()) {
+    if (!engine->LoadEnvironmentMap(
+            AssetPath(argv0, "physics", "environment.hdr"), 256, 1.0f,
+            false)) {
         return false;
     }
 
-    RenderEnvironment environment;
-    environment.skybox = environment_handles.skybox;
-    environment.irradiance = environment_handles.irradiance;
-    environment.prefiltered = environment_handles.prefiltered;
-    environment.brdf_lut = environment_handles.brdf_lut;
-    environment.intensity = 1.0f;
-    scene->SetEnvironment(environment);
+    auto* ambient_light =
+        scene->CreateLight("ambient_light", LightComponentType::Ambient);
+    ambient_light->SetColor(Vec3(0.06f, 0.07f, 0.09f));
+    ambient_light->SetIntensity(1.0f);
 
-    AmbientLight ambient;
-    ambient.color = Vec3(0.06f, 0.07f, 0.09f);
-    ambient.intensity = 1.0f;
-    scene->SetAmbientLight(ambient);
-
-    scene->ClearDirectionalLights();
-    DirectionalLight light;
-    light.direction = resources->light_direction;
-    light.color = resources->light_color;
-    light.intensity = resources->light_intensity;
-    scene->AddDirectionalLight(light);
+    auto* key_light =
+        scene->CreateLight("key_light", LightComponentType::Directional);
+    key_light->SetDirection(resources->light_direction);
+    key_light->SetColor(resources->light_color);
+    key_light->SetIntensity(resources->light_intensity);
 
     CascadedShadowConfig shadow_config;
     shadow_config.resolution = 1024;
@@ -132,7 +123,7 @@ inline std::shared_ptr<SceneNode> CreateVisualNode(
     node->GetTransform().SetRotation(rotation);
     node->GetTransform().SetScale(scale);
     Material material;
-    material.SetPipeline(resources->pipeline);
+    material.SetShader(resources->pipeline);
     material.SetVector4("baseColorFactor", color);
     material.SetFloat("metallicFactor", 0.05f);
     material.SetFloat("roughnessFactor", 0.58f);

@@ -5,6 +5,7 @@
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/render/local_shadow_map.h>
 #include <leisure/render/renderer.h>
+#include <leisure/scene/light_component.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/tool_ui.h>
@@ -117,20 +118,20 @@ int main(int argc, char* argv[]) {
     RenderAssetManager* assets = engine.GetRenderAssets();
     Scene* scene = engine.GetScene();
 
-    auto pipeline = assets->LoadMaterialPipeline(
+    auto pipeline = assets->LoadMaterialShader(
         leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "forward_plus_pbr.frag.slang")
     );
     if (!pipeline) return -1;
 
-    MaterialPipelineDesc gizmo_desc;
+    ShaderDesc gizmo_desc;
     gizmo_desc.vertex_shader =
         leisure::examples::ShaderPath(argv[0], "gizmo.vert.slang");
     gizmo_desc.fragment_shader =
         leisure::examples::ShaderPath(argv[0], "gizmo.frag.slang");
     gizmo_desc.pipeline_state =
         example::MakeGizmoPipelineDesc(INVALID_SHADER, INVALID_SHADER);
-    auto gizmo_pipeline = assets->LoadMaterialPipeline(gizmo_desc);
+    auto gizmo_pipeline = assets->LoadMaterialShader(gizmo_desc);
     if (!gizmo_pipeline) return -1;
 
     LocalShadowMap local_shadows;
@@ -173,7 +174,7 @@ int main(int argc, char* argv[]) {
         node->GetTransform().SetScale(scale);
         node->SetLayer(kWorldLayer);
         Material material = CreatePBRMaterial(color, 0.55f);
-        material.SetPipeline(pipeline);
+        material.SetShader(pipeline);
         node->SetMaterial(material);
         nodes.push_back(node);
         return node;
@@ -207,10 +208,10 @@ int main(int argc, char* argv[]) {
         scene, "circle_area_light_gizmo", circle_gizmo, gizmo_pipeline,
         {0.45f, 1.0f, 0.7f, 0.9f}, LayerBit(kGizmoLayer));
 
-    AmbientLight ambient;
-    ambient.color = Vec3(0.08f, 0.09f, 0.11f);
-    ambient.intensity = 1.0f;
-    scene->SetAmbientLight(ambient);
+    auto* ambient_light =
+        scene->CreateLight("ambient_light", LightComponentType::Ambient);
+    ambient_light->SetColor(Vec3(0.08f, 0.09f, 0.11f));
+    ambient_light->SetIntensity(1.0f);
 
     bool forward_plus_enabled = true;
     bool shadows_enabled = true;
@@ -225,6 +226,14 @@ int main(int argc, char* argv[]) {
     circle_controls.color = Vec3(0.45f, 1.0f, 0.7f);
     circle_controls.intensity = 36.0f;
     circle_controls.range = 9.0f;
+    auto* point_light =
+        scene->CreateLight("point_light", LightComponentType::Point);
+    auto* spot_light =
+        scene->CreateLight("spot_light", LightComponentType::Spot);
+    auto* rectangle_light =
+        scene->CreateLight("rectangle_area_light", LightComponentType::Area);
+    auto* circle_light =
+        scene->CreateLight("circle_area_light", LightComponentType::Area);
     float rectangle_gizmo_range = rectangle_controls.range;
     float circle_gizmo_range = circle_controls.range;
 
@@ -249,7 +258,7 @@ int main(int argc, char* argv[]) {
     });
 
     float time = 0.0f;
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         time += delta_time;
         const float aspect =
             static_cast<float>(std::max(1u, renderer->GetRenderWidth())) /
@@ -264,8 +273,6 @@ int main(int argc, char* argv[]) {
 
         scene->SetRenderView(projection * view, camera_position, time);
 
-        scene->ClearDirectionalLights();
-        scene->ClearLocalLights();
         scene->GetForwardPlusConfig().enabled = forward_plus_enabled;
         scene->GetForwardPlusConfig().tile_size = 16;
         scene->GetForwardPlusConfig().max_lights = 128;
@@ -274,66 +281,67 @@ int main(int argc, char* argv[]) {
         spot_controls.outer_angle =
             std::max(spot_controls.outer_angle, spot_controls.inner_angle);
 
-        PointLight point;
-        point.position = Vec3(
-            std::sin(time) * 3.2f, 2.3f, -3.0f + std::cos(time) * 1.0f);
-        point.range = point_controls.range;
-        point.color = point_controls.color;
-        point.intensity = point_controls.intensity;
-        point.casts_shadow =
+        const Vec3 point_position(
+            std::sin(time) * 3.2f, 2.3f,
+            -3.0f + std::cos(time) * 1.0f);
+        const Vec3 spot_position(-4.0f, 5.0f, 2.0f);
+        const Vec3 spot_direction = Normalize(Vec3(0.6f, -1.0f, -0.7f));
+        const Vec3 rectangle_position(0.0f, 4.0f, -5.5f);
+        const Vec3 rectangle_direction =
+            Normalize(Vec3(0.0f, -1.0f, 0.15f));
+        const Vec3 rectangle_up(0.0f, 0.0f, 1.0f);
+        const float rectangle_width = 4.0f;
+        const float rectangle_height = 1.3f;
+        const Vec3 circle_position(3.4f, 3.0f, -0.5f);
+        const Vec3 circle_direction =
+            Normalize(Vec3(-0.6f, -0.8f, -0.3f));
+        const float circle_diameter = 2.2f;
+
+        point_light->SetEnabled(point_controls.enabled);
+        point_light->SetPosition(point_position);
+        point_light->SetRange(point_controls.range);
+        point_light->SetColor(point_controls.color);
+        point_light->SetIntensity(point_controls.intensity);
+        point_light->SetCastsShadow(
             shadows_enabled && point_controls.enabled &&
-            point_controls.casts_shadow;
-        if (point_controls.enabled) {
-            scene->AddPointLight(point);
-        }
+            point_controls.casts_shadow);
 
-        SpotLight spot;
-        spot.position = Vec3(-4.0f, 5.0f, 2.0f);
-        spot.direction = Normalize(Vec3(0.6f, -1.0f, -0.7f));
-        spot.range = spot_controls.range;
-        spot.inner_cone_angle = spot_controls.inner_angle;
-        spot.outer_cone_angle = spot_controls.outer_angle;
-        spot.color = spot_controls.color;
-        spot.intensity = spot_controls.intensity;
-        spot.casts_shadow =
+        spot_light->SetEnabled(spot_controls.enabled);
+        spot_light->SetPosition(spot_position);
+        spot_light->SetDirection(spot_direction);
+        spot_light->SetRange(spot_controls.range);
+        spot_light->SetSpotConeAngles(
+            spot_controls.inner_angle, spot_controls.outer_angle);
+        spot_light->SetColor(spot_controls.color);
+        spot_light->SetIntensity(spot_controls.intensity);
+        spot_light->SetCastsShadow(
             shadows_enabled && spot_controls.enabled &&
-            spot_controls.casts_shadow;
-        if (spot_controls.enabled) {
-            scene->AddSpotLight(spot);
-        }
+            spot_controls.casts_shadow);
 
-        AreaLight rectangle;
-        rectangle.shape = AreaLightShape::Rectangle;
-        rectangle.position = Vec3(0.0f, 4.0f, -5.5f);
-        rectangle.direction = Normalize(Vec3(0.0f, -1.0f, 0.15f));
-        rectangle.up = Vec3(0.0f, 0.0f, 1.0f);
-        rectangle.width = 4.0f;
-        rectangle.height = 1.3f;
-        rectangle.range = rectangle_controls.range;
-        rectangle.color = rectangle_controls.color;
-        rectangle.intensity = rectangle_controls.intensity;
-        rectangle.casts_shadow =
+        rectangle_light->SetEnabled(rectangle_controls.enabled);
+        rectangle_light->SetAreaShape(AreaLightShape::Rectangle);
+        rectangle_light->SetPosition(rectangle_position);
+        rectangle_light->SetDirection(rectangle_direction);
+        rectangle_light->SetAreaUp(rectangle_up);
+        rectangle_light->SetAreaSize(rectangle_width, rectangle_height);
+        rectangle_light->SetRange(rectangle_controls.range);
+        rectangle_light->SetColor(rectangle_controls.color);
+        rectangle_light->SetIntensity(rectangle_controls.intensity);
+        rectangle_light->SetCastsShadow(
             shadows_enabled && rectangle_controls.enabled &&
-            rectangle_controls.casts_shadow;
-        if (rectangle_controls.enabled) {
-            scene->AddAreaLight(rectangle);
-        }
+            rectangle_controls.casts_shadow);
 
-        AreaLight circle;
-        circle.shape = AreaLightShape::Circle;
-        circle.position = Vec3(3.4f, 3.0f, -0.5f);
-        circle.direction = Normalize(Vec3(-0.6f, -0.8f, -0.3f));
-        circle.width = 2.2f;
-        circle.height = 2.2f;
-        circle.range = circle_controls.range;
-        circle.color = circle_controls.color;
-        circle.intensity = circle_controls.intensity;
-        circle.casts_shadow =
+        circle_light->SetEnabled(circle_controls.enabled);
+        circle_light->SetAreaShape(AreaLightShape::Circle);
+        circle_light->SetPosition(circle_position);
+        circle_light->SetDirection(circle_direction);
+        circle_light->SetAreaSize(circle_diameter, circle_diameter);
+        circle_light->SetRange(circle_controls.range);
+        circle_light->SetColor(circle_controls.color);
+        circle_light->SetIntensity(circle_controls.intensity);
+        circle_light->SetCastsShadow(
             shadows_enabled && circle_controls.enabled &&
-            circle_controls.casts_shadow;
-        if (circle_controls.enabled) {
-            scene->AddAreaLight(circle);
-        }
+            circle_controls.casts_shadow);
 
         auto rebuild_gizmo_mesh =
             [&](const std::shared_ptr<SceneNode>& node, MeshHandle* handle,
@@ -348,19 +356,20 @@ int main(int argc, char* argv[]) {
                 }
                 *handle = new_handle;
             };
-        if (std::abs(rectangle.range - rectangle_gizmo_range) > 0.001f) {
+        if (std::abs(rectangle_controls.range - rectangle_gizmo_range) > 0.001f) {
             rebuild_gizmo_mesh(
                 rectangle_light_gizmo, &rectangle_gizmo,
                 example::MakeRectangleAreaInfluenceLines(
-                    rectangle.width, rectangle.height, rectangle.range));
-            rectangle_gizmo_range = rectangle.range;
+                    rectangle_width, rectangle_height,
+                    rectangle_controls.range));
+            rectangle_gizmo_range = rectangle_controls.range;
         }
-        if (std::abs(circle.range - circle_gizmo_range) > 0.001f) {
+        if (std::abs(circle_controls.range - circle_gizmo_range) > 0.001f) {
             rebuild_gizmo_mesh(
                 circle_light_gizmo, &circle_gizmo,
                 example::MakeCircleAreaInfluenceLines(
-                    circle.width * 0.5f, circle.range));
-            circle_gizmo_range = circle.range;
+                    circle_diameter * 0.5f, circle_controls.range));
+            circle_gizmo_range = circle_controls.range;
         }
 
         auto update_gizmo =
@@ -374,34 +383,34 @@ int main(int argc, char* argv[]) {
                 Material material =
                     example::MakeGizmoMaterial(Vec4(color, 0.9f));
                 if (const Material* current = node->GetMaterial()) {
-                    material.SetPipeline(current->GetPipeline());
+                    material.SetShader(current->GetShader());
                 }
                 node->SetMaterial(material);
             };
         update_gizmo(
             point_gizmo, show_light_gizmos && point_controls.enabled,
-            point.position, Quat(1.0f, 0.0f, 0.0f, 0.0f),
-            Vec3(point.range), point.color);
+            point_position, Quat(1.0f, 0.0f, 0.0f, 0.0f),
+            Vec3(point_controls.range), point_controls.color);
         update_gizmo(
             spot_gizmo, show_light_gizmos && spot_controls.enabled,
-            spot.position, example::LookAtDirection(spot.direction),
+            spot_position, example::LookAtDirection(spot_direction),
             Vec3(
-                std::tan(spot.outer_cone_angle) * spot.range,
-                std::tan(spot.outer_cone_angle) * spot.range,
-                spot.range),
-            spot.color);
+                std::tan(spot_controls.outer_angle) * spot_controls.range,
+                std::tan(spot_controls.outer_angle) * spot_controls.range,
+                spot_controls.range),
+            spot_controls.color);
         update_gizmo(
             rectangle_light_gizmo,
             show_light_gizmos && rectangle_controls.enabled,
-            rectangle.position, QuatLookAtRH(
-                rectangle.direction, Normalize(rectangle.up)),
+            rectangle_position, QuatLookAtRH(
+                rectangle_direction, Normalize(rectangle_up)),
             Vec3(1.0f),
-            rectangle.color);
+            rectangle_controls.color);
         update_gizmo(
             circle_light_gizmo, show_light_gizmos && circle_controls.enabled,
-            circle.position, example::LookAtDirection(circle.direction),
+            circle_position, example::LookAtDirection(circle_direction),
             Vec3(1.0f),
-            circle.color);
+            circle_controls.color);
 
         RenderFrameData shadow_frame;
         scene->BuildRenderFrameData(&shadow_frame);

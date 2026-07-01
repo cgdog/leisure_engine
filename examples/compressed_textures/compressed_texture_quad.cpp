@@ -46,7 +46,7 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    MaterialPipelineDesc pipeline_desc;
+    ShaderDesc pipeline_desc;
     pipeline_desc.vertex_shader =
         leisure::examples::ShaderPath(argv[0], "textured_quad.vert.slang");
     pipeline_desc.fragment_shader =
@@ -54,7 +54,7 @@ int main(int argc, char* argv[]) {
     pipeline_desc.pipeline_state.cull_mode = CullMode::None;
     pipeline_desc.pipeline_state.depth_test_enable = false;
     pipeline_desc.pipeline_state.depth_write_enable = false;
-    auto pipeline = assets->LoadMaterialPipeline(pipeline_desc);
+    auto pipeline = assets->LoadMaterialShader(pipeline_desc);
     if (!pipeline) {
         LOG_ERROR("Failed to create textured quad pipeline");
         return -1;
@@ -82,7 +82,7 @@ int main(int argc, char* argv[]) {
     auto node = scene->CreateNode("ktx2_quad");
     node->SetMesh(quad_mesh);
     Material material;
-    material.SetPipeline(pipeline);
+    material.SetShader(pipeline);
     material.SetTexture("gTexture", texture);
     material.SetMatrix4("modelMatrix", Mat4(1.0f));
     node->SetMaterial(material);
@@ -92,7 +92,7 @@ int main(int argc, char* argv[]) {
     Camera camera(camera_config);
     scene->SetActiveCamera(&camera);
 
-    engine.SetUpdateCallback([&](float) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float) {
         if (input->GetKeyboard()->IsKeyDown(KeyCode::Escape)) {
             window->RequestClose();
         }

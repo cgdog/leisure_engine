@@ -41,10 +41,14 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It cu
 - Configurable resource search paths for textures, glTF models, meshes, and
   environment maps, with normalized cache keys for stable game asset loading.
 - Engine-owned `ResourceManager` and `RenderAssetManager` accessors for game
-  code that wants to load textures, glTF data, shaders, material pipelines,
-  and uploaded mesh handles without directly creating renderer resources.
+  code that wants to load textures, glTF data, material shaders, skyboxes, and
+  uploaded mesh handles without directly creating renderer resources.
 - `Application` and `SceneScript` lifecycle hooks for game logic updates,
+  including start, enable, update, disable, destroy, and shutdown phases
   alongside the lower-level callback APIs used by rendering examples.
+- Scene-owned `LightComponent` creation through `Scene::CreateLight` for
+  ordinary ambient, directional, point, spot, and area lights without touching
+  render-frame light containers.
 - Engine-level application naming and shutdown requests through
   `EngineConfig::application_name` and `Engine::RequestShutdown`.
 - CMake helper `leisure_copy_runtime_assets` for attaching engine shaders and
@@ -154,21 +158,35 @@ auto* resources = engine.GetResourceManager();
 auto* render_assets = engine.GetRenderAssets();
 
 auto model = resources->LoadGLTF("models/concept_kit/outpost.glb");
-auto material = render_assets->CreateMaterial(
+auto shader = render_assets->LoadMaterialShader(
     ShaderPath(argv[0], "pbr.vert.slang"),
     ShaderPath(argv[0], "pbr.frag.slang"),
-    "outpost_material");
+    "outpost_shader");
+auto instance = render_assets->CreateGLTFSceneInstance(
+    engine.GetScene(), model, shader);
+engine.LoadEnvironmentMap("environments/studio.hdr", 512);
 auto cube = render_assets->CreateProceduralMesh("cube");
 ```
 
 Ordinary game code should prefer `RenderAssetManager::CreateMaterial` for
 shader-backed materials and `RenderAssetManager` for mesh-upload,
-texture-registration, and environment-map handles. A `Material` references a
-`MaterialPipeline`, which represents shader/pass and fixed render state. The
-renderer still owns and caches concrete backend pipeline variants internally.
+texture-registration, glTF scene-node creation, and environment-map handles.
+`RenderAssetManager::LoadTexture` registers loaded textures automatically, and
+`RenderAssetManager::CreateGLTFSceneInstance` registers glTF textures before
+binding material texture paths. A `Material` references a material-facing
+`Shader`, which represents shader/pass and fixed render state. `ShaderDesc` is
+the preferred descriptor for loading or creating shader-backed materials.
+`MaterialPipeline` and `MaterialPipelineDesc` remain compatibility names for
+older source. The renderer still owns and caches concrete backend pipeline
+variants internally.
 `IRenderer` remains public for advanced rendering systems such as RenderGraph
 passes, render textures, compute dispatch, post processing, shadow helpers,
 and dynamic GPU buffers.
+
+Use `Engine::LoadEnvironmentMap(path, cube_face_size)` when game code wants to
+load an HDR/EXR environment, apply IBL textures to the active scene, and create
+the standard fullscreen skybox node in one call. Use `Engine::CreateSkybox`
+directly when a cube texture handle is already available.
 
 For expensive generated meshes, use a stable cache key and query
 `RenderAssetManager::FindMesh(key)` before building the CPU `MeshData`; this
@@ -177,6 +195,13 @@ avoids regenerating and reuploading unchanged terrain, water, or debug meshes.
 Scene-facing code should use `leisure::Material` for node materials. For a
 normal single-camera game, call `Scene::SetActiveCamera(&camera)` once and let
 the engine update that camera's aspect ratio and scene render view each frame.
+Create ordinary scene lighting with `Scene::CreateLight(...)` and configure the
+returned `LightComponent`; avoid constructing `AmbientLight`, `DirectionalLight`,
+or other frame-data light structs in gameplay code. Those structs remain
+renderer-facing data for low-level render systems and light-culling examples.
+For simple per-frame game logic, attach a `SceneScript` or use
+`Scene::CreateUpdateScript(...)`; `Engine::SetUpdateCallback` is retained as a
+low-level compatibility callback.
 Use `Scene::SetRenderView`, `Scene::AddRenderView`, or `Scene::ClearRenderViews`
 only for custom camera routing such as split screen, render textures, or
 manual RenderGraph passes. `FrameParams` and `MaterialParameters` remain
@@ -467,7 +492,8 @@ final composite full resolution while reducing blur-pass cost. Call
 `leisure::CascadedShadowMap` owns a depth texture array, one uniform buffer per frame in flight, and the depth-only shadow pipeline. A typical frame performs:
 
 1. Update directional light, scene transforms, and any camera movement in
-   `SetUpdateCallback`, an `Application::OnUpdate`, or scene-node scripts.
+   `Application::OnUpdate`, `Scene::CreateUpdateScript(...)`, or scene-node
+   scripts.
    Ordinary single-camera scenes can rely on `Scene::SetActiveCamera` for
    aspect-ratio and render-view submission.
 2. Call `CascadedShadowMap::Update`.

@@ -23,13 +23,53 @@ namespace leisure {
     public:
         virtual ~SceneScript() = default;
 
+        void SetEnabled(bool enabled) {
+            if (enabled_ == enabled) {
+                return;
+            }
+            enabled_ = enabled;
+            if (!started_ || !node_) {
+                return;
+            }
+            if (enabled_) {
+                OnEnable(*node_);
+            } else {
+                OnDisable(*node_);
+            }
+        }
+        bool IsEnabled() const { return enabled_; }
+
         virtual void OnStart(SceneNode&) {}
+        virtual void OnEnable(SceneNode&) {}
+        virtual void OnDisable(SceneNode&) {}
         virtual void OnUpdate(SceneNode&, float) {}
         virtual void OnDestroy(SceneNode&) {}
 
     private:
         friend class SceneNode;
+        SceneNode* node_ = nullptr;
+        bool enabled_ = true;
         bool started_ = false;
+    };
+
+    /**
+     * @brief Small adapter for examples and simple gameplay controllers.
+     */
+    class SceneUpdateScript final : public SceneScript {
+    public:
+        using Callback = std::function<void(SceneNode&, float delta_time)>;
+
+        explicit SceneUpdateScript(Callback callback)
+            : callback_(std::move(callback)) {}
+
+        void OnUpdate(SceneNode& node, float delta_time) override {
+            if (callback_) {
+                callback_(node, delta_time);
+            }
+        }
+
+    private:
+        Callback callback_;
     };
 
     /**

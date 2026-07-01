@@ -1,6 +1,7 @@
 #include <leisure/core/engine.h>
 #include <leisure/events/event_bus.h>
 #include <leisure/input/input_system.h>
+#include <leisure/scene/scene.h>
 #include <leisure/ui/tool_ui.h>
 
 #include <leisure/core/logger.h>
@@ -22,6 +23,7 @@ int main() {
 
     InputSystem* input = engine.GetInputSystem();
     EventBus* events = engine.GetEventBus();
+    Scene* scene = engine.GetScene();
 
     InputActionMap& gameplay = input->CreateActionMap("Gameplay");
     InputAction& move =
@@ -103,9 +105,9 @@ int main() {
         ui.EndWindow();
     });
 
-    engine.SetUpdateCallback([&](float) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float) {
         if (quit.WasPressedThisFrame()) {
-            engine.GetWindow()->RequestClose();
+            engine.RequestShutdown();
         }
     });
 

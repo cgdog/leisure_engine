@@ -107,6 +107,11 @@ Suggested direction:
 - `EnvironmentMapLoader`
 - shared `ResourcePathResolver`
 
+Render-handle registration should stay in `RenderAssetManager`, not in the
+file-loading layer. `RenderAssetManager::LoadTexture` already registers loaded
+textures with the active renderer, and `CreateGLTFSceneInstance` registers
+glTF textures before binding material texture paths to scene nodes.
+
 ## P2 Recommended Next: Automated Non-Rendering Tests
 
 Rendering examples are valuable, but game development needs fast checks for

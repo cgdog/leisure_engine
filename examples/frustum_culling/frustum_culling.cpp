@@ -49,19 +49,19 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadMaterialPipeline(
+    auto pipeline = assets->LoadMaterialShader(
         leisure::examples::ShaderPath(argv[0], "simple_color.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang"));
     if (!pipeline) return -1;
 
-    MaterialPipelineDesc gizmo_desc;
+    ShaderDesc gizmo_desc;
     gizmo_desc.vertex_shader =
         leisure::examples::ShaderPath(argv[0], "gizmo.vert.slang");
     gizmo_desc.fragment_shader =
         leisure::examples::ShaderPath(argv[0], "gizmo.frag.slang");
     gizmo_desc.pipeline_state =
         example::MakeGizmoPipelineDesc(INVALID_SHADER, INVALID_SHADER);
-    auto gizmo_pipeline = assets->LoadMaterialPipeline(gizmo_desc);
+    auto gizmo_pipeline = assets->LoadMaterialShader(gizmo_desc);
     if (!gizmo_pipeline) return -1;
 
     const MeshHandle cube = assets->CreateProceduralMesh("cube");
@@ -99,7 +99,7 @@ int main(int argc, char* argv[]) {
                 use_sphere ? 0.88f : 0.42f,
                 1.0f);
             Material material = MakeMaterial(color);
-            material.SetPipeline(pipeline);
+            material.SetShader(pipeline);
             node->SetMaterial(material);
             objects.push_back(node);
         }
@@ -112,7 +112,7 @@ int main(int argc, char* argv[]) {
     ground->SetLayer(kWorldLayer);
     Material ground_material =
         MakeMaterial(Vec4(0.22f, 0.24f, 0.26f, 1.0f));
-    ground_material.SetPipeline(pipeline);
+    ground_material.SetShader(pipeline);
     ground->SetMaterial(ground_material);
     ground->GetTransform().SetPosition(Vec3(0.0f, -1.05f, -48.0f));
     ground->GetTransform().SetRotation(
@@ -180,7 +180,7 @@ int main(int argc, char* argv[]) {
     bool rotating_camera = false;
     Vec2 last_mouse_position(0.0f);
     MeshHandle current_frustum_mesh = camera_frustum_mesh;
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
         if (keyboard->IsKeyDown(KeyCode::Escape)) {

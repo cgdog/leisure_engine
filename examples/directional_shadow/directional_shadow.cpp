@@ -6,6 +6,7 @@
 #include <leisure/input/input_system.h>
 #include <leisure/render/cascaded_shadow_map.h>
 #include <leisure/render/renderer.h>
+#include <leisure/scene/light_component.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/tool_ui.h>
@@ -53,7 +54,7 @@ int main(int argc, char* argv[]) {
     IWindow* window = engine.GetWindow();
     InputSystem* input = engine.GetInputSystem();
 
-    auto scene_pipeline = assets->LoadMaterialPipeline(
+    auto scene_pipeline = assets->LoadMaterialShader(
         leisure::examples::ShaderPath(argv[0], "csm_scene.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "csm_scene.frag.slang"));
     if (!scene_pipeline) return -1;
@@ -97,7 +98,7 @@ int main(int argc, char* argv[]) {
         node->GetTransform().SetPosition(position);
         node->GetTransform().SetScale(scale);
         Material material;
-        material.SetPipeline(scene_pipeline);
+        material.SetShader(scene_pipeline);
         material.SetVector4("baseColor", color);
         shadows.ApplyToMaterial(&material);
         node->SetMaterial(material);
@@ -124,13 +125,17 @@ int main(int argc, char* argv[]) {
                   Vec3(3.0f, 7.0f, 3.0f),
                   Vec4(0.58f, 0.38f, 0.72f, 1.0f));
 
-    AmbientLight ambient;
-    ambient.color = Vec3(0.12f, 0.14f, 0.18f);
-    scene->SetAmbientLight(ambient);
+    const Vec3 ambient_color(0.12f, 0.14f, 0.18f);
+    auto* ambient_light =
+        scene->CreateLight("ambient_light", LightComponentType::Ambient);
+    ambient_light->SetColor(ambient_color);
 
     float light_azimuth = Radians(35.0f);
     float light_elevation = Radians(55.0f);
     float light_intensity = 1.25f;
+    auto* key_light =
+        scene->CreateLight("key_light", LightComponentType::Directional);
+    key_light->SetColor(Vec3(1.0f, 0.94f, 0.82f));
     float camera_distance = 20.0f;
     float camera_azimuth = 0.35f;
     float camera_elevation = 0.32f;
@@ -175,7 +180,7 @@ int main(int argc, char* argv[]) {
     });
 
     ToolUI* tool_ui = engine.GetToolUI();
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         if (!tool_ui || !tool_ui->WantsKeyboardCapture()) {
             if (keyboard->IsKeyDown(KeyCode::Left)) {
@@ -210,18 +215,14 @@ int main(int argc, char* argv[]) {
 
         current_light_direction =
             DirectionFromAngles(light_azimuth, light_elevation);
-        scene->ClearDirectionalLights();
-        DirectionalLight light;
-        light.direction = current_light_direction;
-        light.color = Vec3(1.0f, 0.94f, 0.82f);
-        light.intensity = light_intensity;
-        scene->AddDirectionalLight(light);
+        key_light->SetDirection(current_light_direction);
+        key_light->SetIntensity(light_intensity);
 
         for (auto& node : render_nodes) {
             if (Material* material = node->GetMaterial()) {
                 material->SetVector3("lightDir", current_light_direction);
                 material->SetFloat("lightIntensity", light_intensity);
-                material->SetVector3("ambientColor", ambient.color);
+                material->SetVector3("ambientColor", ambient_color);
             }
         }
 

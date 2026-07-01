@@ -13,8 +13,12 @@ namespace leisure {
     SceneNode::~SceneNode() {
         for (auto& script : scripts_) {
             if (script && script->started_) {
+                if (script->enabled_) {
+                    script->OnDisable(*this);
+                }
                 script->OnDestroy(*this);
                 script->started_ = false;
+                script->node_ = nullptr;
             }
         }
         for (auto& component : components_) {
@@ -22,6 +26,9 @@ namespace leisure {
                 continue;
             }
             if (component->started_) {
+                if (component->enabled_) {
+                    component->OnDisable(*this);
+                }
                 component->OnDestroy(*this);
                 component->started_ = false;
             }
@@ -128,6 +135,7 @@ namespace leisure {
         }
 
         SceneScript* raw_script = script.get();
+        raw_script->node_ = this;
         scripts_.push_back(std::move(script));
         return raw_script;
     }
@@ -142,16 +150,22 @@ namespace leisure {
             if (!component->started_) {
                 component->OnStart(*this);
                 component->started_ = true;
+                if (component->enabled_) {
+                    component->OnEnable(*this);
+                }
             }
         }
 
         for (auto& script : scripts_) {
-            if (!script) {
+            if (!script || !script->IsEnabled()) {
                 continue;
             }
             if (!script->started_) {
                 script->OnStart(*this);
                 script->started_ = true;
+                if (script->enabled_) {
+                    script->OnEnable(*this);
+                }
             }
         }
         
@@ -166,7 +180,7 @@ namespace leisure {
         }
 
         for (auto& script : scripts_) {
-            if (script) {
+            if (script && script->IsEnabled()) {
                 script->OnUpdate(*this, delta_time);
             }
         }

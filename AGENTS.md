@@ -62,7 +62,9 @@ Do not use C++20 modules.
 - `engine/shaders/post_processing/`: shared fullscreen, bloom, vignette,
   tone-mapping, and post-process example shaders.
 - `third_party/`: vendored dependencies.
-- `editor/`: present but not currently enabled from the root CMake file.
+- `editor/`: planned standalone editor application. It is present but not
+  currently enabled from the root CMake file.
+- `editor/docs/`: editor architecture and implementation planning documents.
 
 ## Build And Run
 
@@ -197,6 +199,35 @@ Frame callback order is:
    post-processing chain.
 7. Append late backbuffer overlay passes: runtime `OverlayUI` first, then `ToolUI`.
 8. Present and finalize the performance sample.
+
+## Editor Notes
+
+The editor implementation plan is documented in
+`editor/docs/EDITOR_IMPLEMENTATION_PLAN.md`. Treat it as the starting point
+when implementing editor work.
+
+Planned editor direction:
+
+- Build a standalone `leisure_editor` executable under `editor/`, gated by a
+  future `LEISURE_BUILD_EDITOR` CMake option.
+- Keep the first editor milestones small and runnable: application shell,
+  fixed ToolUI panels, document model, hierarchy, inspector, save/load, then
+  viewport, picking, gizmos, assets, and play mode.
+- Use an editor-owned `EditorDocument` with stable entity IDs as the source of
+  saved scene data. Do not serialize runtime `SceneNode*`, renderer handles, RHI
+  objects, or backend-native handles.
+- Synchronize editor documents into the runtime `Scene` through an explicit
+  bridge layer. Runtime `Scene` remains the preview/execution representation,
+  not the authoritative on-disk document.
+- Store project and scene asset references as normalized paths relative to the
+  editor project root until an asset GUID manifest exists.
+- Route editor UI through `leisure::ToolUI`. If editor work needs generic
+  widgets such as menus, tree nodes, selectables, input text, popups, drag/drop,
+  tables, or image display, extend the backend-independent `ToolUI` API instead
+  of including Dear ImGui in editor panels.
+- Keep editor-only services under `editor/` unless they are clearly reusable
+  engine features. Promote capabilities to `engine/include/leisure/...` only
+  when the API is runtime-safe and backend-agnostic.
 
 ## UI Boundary Rules
 

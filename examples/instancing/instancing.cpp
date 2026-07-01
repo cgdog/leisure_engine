@@ -27,7 +27,7 @@ int main(int argc, char* argv[]) {
     auto* assets = engine.GetRenderAssets();
     auto* scene = engine.GetScene();
 
-    auto pipeline = assets->LoadMaterialPipeline(
+    auto pipeline = assets->LoadMaterialShader(
         examples::ShaderPath(argv[0], "instanced_color.vert.slang"),
         examples::ShaderPath(argv[0], "instanced_color.frag.slang"));
 
@@ -84,7 +84,7 @@ int main(int argc, char* argv[]) {
     node->SetInstanceBuffer(
         instance_buffers.front(), static_cast<uint32_t>(instances.size()));
     Material material;
-    material.SetPipeline(pipeline);
+    material.SetShader(pipeline);
     material.SetVector4("baseColor", Vec4(1.0f));
     node->SetMaterial(material);
 
@@ -96,7 +96,7 @@ int main(int argc, char* argv[]) {
     camera.LookAt(Vec3(0.0f));
 
     float elapsed_time = 0.0f;
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         elapsed_time += delta_time;
         update_instances(elapsed_time);
         const uint32_t frame_index = engine.GetCurrentFrameIndex();

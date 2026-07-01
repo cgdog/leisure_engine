@@ -5,6 +5,7 @@
 #include <leisure/input/input_system.h>
 #include <leisure/render/cascaded_shadow_map.h>
 #include <leisure/render/renderer.h>
+#include <leisure/scene/light_component.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/terrain/terrain.h>
@@ -63,7 +64,7 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadMaterialPipeline(
+    auto pipeline = assets->LoadMaterialShader(
         leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "physics_pbr.frag.slang")
     );
@@ -125,7 +126,7 @@ int main(int argc, char* argv[]) {
         node->GetTransform().SetPosition(position);
         node->GetTransform().SetScale(scale);
         Material material = MakeObjectMaterial(color);
-        material.SetPipeline(pipeline);
+        material.SetShader(pipeline);
         node->SetMaterial(material);
         nodes.push_back(node);
         return node;
@@ -156,10 +157,10 @@ int main(int argc, char* argv[]) {
         Vec3(kCharacterRadius * 2.0f),
         {0.95f, 0.72f, 0.18f, 1.0f});
 
-    AmbientLight ambient;
-    ambient.color = Vec3(0.10f, 0.12f, 0.13f);
-    ambient.intensity = 1.0f;
-    scene->SetAmbientLight(ambient);
+    auto* ambient_light =
+        scene->CreateLight("ambient_light", LightComponentType::Ambient);
+    ambient_light->SetColor(Vec3(0.10f, 0.12f, 0.13f));
+    ambient_light->SetIntensity(1.0f);
 
     CascadedShadowMap shadows;
     CascadedShadowConfig shadow_config;
@@ -184,6 +185,8 @@ int main(int argc, char* argv[]) {
         Normalize(Vec3(0.75f, 0.48f, 0.35f));
     Vec3 light_color = Vec3(1.0f, 0.92f, 0.78f);
     float light_intensity = 4.2f;
+    auto* sun_light =
+        scene->CreateLight("sun_light", LightComponentType::Directional);
     engine.SetToolUICallback([&](ToolUI& ui) {
         ui.SetNextWindowSize(320.0f, 0.0f);
         if (ui.BeginWindow("Terrain")) {
@@ -212,7 +215,7 @@ int main(int argc, char* argv[]) {
     float camera_pitch = Radians(28.0f);
     bool rotating_camera = false;
     Vec2 last_mouse_position(0.0f);
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
         time += delta_time;
@@ -331,13 +334,9 @@ int main(int argc, char* argv[]) {
 
         scene->SetRenderView(projection * view, camera_position, time);
 
-        scene->ClearDirectionalLights();
-        scene->ClearLocalLights();
-        DirectionalLight sun;
-        sun.direction = light_direction;
-        sun.color = light_color;
-        sun.intensity = light_intensity;
-        scene->AddDirectionalLight(sun);
+        sun_light->SetDirection(light_direction);
+        sun_light->SetColor(light_color);
+        sun_light->SetIntensity(light_intensity);
 
         shadows.GetConfig().enabled = shadows_enabled;
         shadows.Update(

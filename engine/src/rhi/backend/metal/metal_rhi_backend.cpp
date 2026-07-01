@@ -1163,6 +1163,9 @@ MetalRHIPipeline::MetalRHIPipeline(IRHIDevice* device,
     if (!metal_device) {
         return;
     }
+    vertex_push_constant_binding_ = desc.vertex_push_constant_binding;
+    fragment_push_constant_binding_ = desc.fragment_push_constant_binding;
+    compute_push_constant_binding_ = desc.compute_push_constant_binding;
 
     std::unordered_map<uint32_t, std::vector<RHIDescriptorSetLayoutBinding>>
         bindings_by_set;
@@ -1460,13 +1463,19 @@ bool MetalRHICommandBuffer::PushConstants(void*, uint32_t stage_flags,
     }
     if (render_encoder_) {
         if (stage_flags & ShaderStage::Vertex) {
-            render_encoder_->setVertexBytes(data, size, 0);
+            const uint32_t binding = current_pipeline_ ?
+                current_pipeline_->VertexPushConstantBinding() : 0;
+            render_encoder_->setVertexBytes(data, size, binding);
         }
         if (stage_flags & ShaderStage::Fragment) {
-            render_encoder_->setFragmentBytes(data, size, 0);
+            const uint32_t binding = current_pipeline_ ?
+                current_pipeline_->FragmentPushConstantBinding() : 0;
+            render_encoder_->setFragmentBytes(data, size, binding);
         }
     } else if (compute_encoder_) {
-        compute_encoder_->setBytes(data, size, 0);
+        const uint32_t binding = current_pipeline_ ?
+            current_pipeline_->ComputePushConstantBinding() : 0;
+        compute_encoder_->setBytes(data, size, binding);
     }
     return true;
 }

@@ -17,6 +17,7 @@
 #include <leisure/core/window.h>
 #include <leisure/input/input_system.h>
 #include <leisure/render/renderer.h>
+#include <leisure/scene/light_component.h>
 #include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
@@ -172,11 +173,11 @@ int main(int argc, char* argv[]) {
     }
 
     auto pbr_pipeline =
-        assets->LoadMaterialPipeline(
+        assets->LoadMaterialShader(
             leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
             leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"));
     auto blinn_pipeline =
-        assets->LoadMaterialPipeline(
+        assets->LoadMaterialShader(
             leisure::examples::ShaderPath(argv[0], "blinn_phong.vert.slang"),
             leisure::examples::ShaderPath(argv[0], "blinn_phong.frag.slang"));
     if (!pbr_pipeline || !blinn_pipeline) {
@@ -184,14 +185,15 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    AmbientLight ambient;
-    ambient.color = Vec3(0.16f, 0.18f, 0.24f);
-    scene->SetAmbientLight(ambient);
-    DirectionalLight light;
-    light.direction = Normalize(Vec3(1.0f, 2.0f, 1.5f));
-    light.color = Vec3(1.0f, 0.96f, 0.9f);
-    light.intensity = 2.5f;
-    scene->AddDirectionalLight(light);
+    auto* ambient_light =
+        scene->CreateLight("ambient_light", LightComponentType::Ambient);
+    ambient_light->SetColor(Vec3(0.16f, 0.18f, 0.24f));
+
+    auto* key_light =
+        scene->CreateLight("key_light", LightComponentType::Directional);
+    key_light->SetDirection(Vec3(1.0f, 2.0f, 1.5f));
+    key_light->SetColor(Vec3(1.0f, 0.96f, 0.9f));
+    key_light->SetIntensity(2.5f);
 
     // CPU property animation: a procedural cube animates position, scale, and
     // a material property through callback-backed keyframe tracks.
@@ -204,7 +206,7 @@ int main(int argc, char* argv[]) {
     auto property_node = scene->CreateNode("CPU property animation");
     property_node->SetMesh(cube_mesh_handle);
     Material property_material = BuildBlinnPhongMaterial(checkerboard_handle);
-    property_material.SetPipeline(blinn_pipeline);
+    property_material.SetShader(blinn_pipeline);
     property_node->SetMaterial(property_material);
 
     PropertyAnimator property_animator;
@@ -288,11 +290,11 @@ int main(int argc, char* argv[]) {
             animated_submesh.slot = submesh_index;
             animated_submesh.pbr_material =
                 BuildPBRMaterial(source_material, texture_handles);
-            animated_submesh.pbr_material.SetPipeline(pbr_pipeline);
+            animated_submesh.pbr_material.SetShader(pbr_pipeline);
             animated_submesh.blinn_phong_material =
                 BuildBlinnPhongMaterial(
                     FindAlbedoTexture(source_material, texture_handles));
-            animated_submesh.blinn_phong_material.SetPipeline(blinn_pipeline);
+            animated_submesh.blinn_phong_material.SetShader(blinn_pipeline);
             skinned_instance.renderer->SetSubmeshIndex(
                 submesh_index, submesh_index);
             skinned_instance.renderer->SetSubmeshMaterial(
@@ -373,7 +375,7 @@ int main(int argc, char* argv[]) {
         ui.EndWindow();
     });
 
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         if (input->GetKeyboard()->IsKeyDown(KeyCode::Escape)) {
             window->RequestClose();
             return;

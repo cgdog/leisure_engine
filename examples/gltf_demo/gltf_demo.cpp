@@ -5,19 +5,114 @@
 #include <leisure/core/window.h>
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/input/input_system.h>
+#include <leisure/scene/light_component.h>
 #include <leisure/scene/scene.h>
 #include <leisure/scene/node.h>
-#include <leisure/scene/mesh_renderer.h>
 #include <leisure/core/logger.h>
-#include <algorithm>
 #include <cmath>
 #include <leisure/math/math.h>
 #include <memory>
 #include <string>
-#include <unordered_map>
+#include <utility>
 #include <vector>
 
 using namespace leisure;
+
+namespace {
+
+class GLTFDemoController final : public SceneScript {
+public:
+    GLTFDemoController(IWindow* window, InputSystem* input,
+                       CameraController* camera_controller,
+                       GLTFSceneInstance model_instance,
+                       std::shared_ptr<SceneNode> skybox_node,
+                       bool render_skybox, bool auto_rotate)
+        : window_(window),
+          input_(input),
+          camera_controller_(camera_controller),
+          model_instance_(std::move(model_instance)),
+          skybox_node_(std::move(skybox_node)),
+          render_skybox_(render_skybox),
+          auto_rotate_(auto_rotate) {}
+
+    void OnUpdate(SceneNode&, float delta_time) override {
+        if (!window_ || !input_ || !camera_controller_) {
+            return;
+        }
+
+        const IKeyboardDevice* keyboard = input_->GetKeyboard();
+        const IMouseDevice* mouse = input_->GetMouse();
+        if (!keyboard || !mouse) {
+            return;
+        }
+
+        if (keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
+            auto_rotate_ = !auto_rotate_;
+            LOG_INFO("Auto-rotation: {}", auto_rotate_ ? "ON" : "OFF");
+        }
+
+        if (skybox_node_ && keyboard->WasKeyPressedThisFrame(KeyCode::B)) {
+            render_skybox_ = !render_skybox_;
+            skybox_node_->SetVisible(render_skybox_);
+            LOG_INFO("Skybox: {}", render_skybox_ ? "ON" : "OFF");
+        }
+
+        if (keyboard->IsKeyDown(KeyCode::Escape)) {
+            window_->RequestClose();
+            return;
+        }
+
+        const bool left_pressed = mouse->IsButtonDown(MouseButton::Left);
+        const Vec2 mouse_position = mouse->GetPosition();
+        if (left_pressed && !mouse_down_) {
+            mouse_down_ = true;
+            last_mouse_position_ = mouse_position;
+        } else if (left_pressed && mouse_down_) {
+            const Vec2 delta = mouse_position - last_mouse_position_;
+            camera_controller_->ProcessMouseMovement(-delta.x, -delta.y);
+            last_mouse_position_ = mouse_position;
+        } else if (!left_pressed) {
+            mouse_down_ = false;
+        }
+
+        const float scroll = mouse->GetScrollDelta().y;
+        if (std::abs(scroll) > 0.0001f) {
+            camera_controller_->ProcessScroll(scroll);
+        }
+
+        if (keyboard->IsKeyDown(KeyCode::Equal)) {
+            camera_controller_->SetDistance(
+                camera_controller_->GetDistance() - 2.0f * delta_time);
+        }
+        if (keyboard->IsKeyDown(KeyCode::Minus)) {
+            camera_controller_->SetDistance(
+                camera_controller_->GetDistance() + 2.0f * delta_time);
+        }
+
+        camera_controller_->Update(delta_time);
+
+        if (auto_rotate_) {
+            rotation_angle_ += Radians(30.0f) * delta_time;
+        }
+        const Mat4 animation_transform = Rotate(
+            Mat4(1.0f), rotation_angle_, Vec3(0.0f, 1.0f, 0.0f));
+        model_instance_.SetModelMatrix(animation_transform);
+    }
+
+private:
+    IWindow* window_ = nullptr;
+    InputSystem* input_ = nullptr;
+    CameraController* camera_controller_ = nullptr;
+    GLTFSceneInstance model_instance_;
+    std::shared_ptr<SceneNode> skybox_node_;
+    bool render_skybox_ = true;
+    bool auto_rotate_ = true;
+    bool mouse_down_ = false;
+    float rotation_angle_ = 0.0f;
+    Vec2 last_mouse_position_ = Vec2(0.0f);
+};
+
+}  // namespace
 
 /**
  * @brief glTF PBR Demo - Renders DamagedHelmet with PBR lighting.
@@ -109,199 +204,48 @@ int main(int argc, char* argv[]) {
                gltf_model->GetMaterials().size(),
                gltf_model->GetTextures().size());
 
-    // ========== Register textures with render assets ==========
-    std::unordered_map<std::string, TextureHandle> texture_handles;
-    for (const auto& tex : gltf_model->GetTextures()) {
-        TextureHandle handle = assets->RegisterTexture(tex, tex->GetPath());
-        if (handle != INVALID_TEXTURE) {
-            texture_handles[tex->GetPath()] = handle;
-            LOG_DEBUG("Registered texture: {} -> handle={}", tex->GetPath(), handle);
-        }
-    }
-
-    // ========== Create PBR pipeline ==========
-    auto pbr_pipeline = assets->LoadMaterialPipeline(
+    // ========== Create PBR shader ==========
+    auto pbr_shader = assets->LoadMaterialShader(
         leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"));
-    if (!pbr_pipeline) {
-        LOG_ERROR("Failed to create PBR pipeline");
+    if (!pbr_shader) {
+        LOG_ERROR("Failed to create PBR shader");
         return -1;
     }
 
-    // ========== Load environment map and generate IBL textures ==========
-    TextureHandle skybox_handle = INVALID_TEXTURE;
-
-    EnvironmentTextureHandles environment_handles =
-        assets->LoadEnvironmentMap(env_path, 512);
-    if (environment_handles.IsValid()) {
-        skybox_handle = environment_handles.skybox;
-
-        LOG_INFO("Environment textures registered: skybox={}, irradiance={}, prefiltered={}, brdfLUT={}",
-                   environment_handles.skybox, environment_handles.irradiance,
-                   environment_handles.prefiltered, environment_handles.brdf_lut);
-    } else {
-        LOG_WARN("Failed to load environment map, IBL will be disabled");
-    }
-
-    RenderEnvironment environment;
-    environment.skybox = environment_handles.skybox;
-    environment.irradiance = environment_handles.irradiance;
-    environment.prefiltered = environment_handles.prefiltered;
-    environment.brdf_lut = environment_handles.brdf_lut;
-    environment.intensity = 1.0f;
-    scene->SetEnvironment(environment);
-
-    AmbientLight ambient;
-    ambient.color = Vec3(0.15f, 0.15f, 0.2f);
-    ambient.intensity = 1.0f;
-    scene->SetAmbientLight(ambient);
-
-    scene->ClearDirectionalLights();
-    DirectionalLight key_light;
-    key_light.direction = Normalize(Vec3(1.0f, 2.0f, 1.5f));
-    key_light.color = Vec3(1.0f, 0.98f, 0.95f);
-    key_light.intensity = 3.0f;
-    scene->AddDirectionalLight(key_light);
-
+    // ========== Load environment map, apply IBL, and optionally add skybox ==========
     std::shared_ptr<SceneNode> skybox_node;
-    if (render_skybox && skybox_handle != INVALID_TEXTURE) {
-        MaterialPipelineDesc skybox_desc;
-        skybox_desc.vertex_shader =
-            leisure::examples::ShaderPath(argv[0], "skybox.vert.slang");
-        skybox_desc.fragment_shader =
-            leisure::examples::ShaderPath(argv[0], "skybox.frag.slang");
-        skybox_desc.pipeline_state.cull_mode = CullMode::None;
-        skybox_desc.pipeline_state.depth_test_enable = false;
-        skybox_desc.pipeline_state.depth_write_enable = false;
-        skybox_desc.pipeline_state.depth_compare_op = DepthCompareOp::Always;
-
-        auto skybox_pipeline = assets->LoadMaterialPipeline(skybox_desc);
-        if (!skybox_pipeline) {
-            LOG_ERROR("Failed to create skybox pipeline");
-            return -1;
-        }
-
-        MeshData skybox_mesh;
-        skybox_mesh.vertices.resize(3);
-        skybox_mesh.vertices[0].position = Vec3(-1.0f, -1.0f, 0.0f);
-        skybox_mesh.vertices[1].position = Vec3( 3.0f, -1.0f, 0.0f);
-        skybox_mesh.vertices[2].position = Vec3(-1.0f,  3.0f, 0.0f);
-        MeshHandle skybox_mesh_handle = assets->UploadMeshData(
-            skybox_mesh, "gltf_demo:skybox_triangle");
-        if (skybox_mesh_handle == INVALID_MESH) {
-            LOG_ERROR("Failed to upload skybox mesh");
-            return -1;
-        }
-
-        skybox_node = scene->CreateNode("skybox");
-        skybox_node->SetMesh(skybox_mesh_handle);
-
-        Material skybox_material;
-        skybox_material.SetPipeline(skybox_pipeline);
-        skybox_material.SetTexture("gSkyboxMap", skybox_handle);
-        skybox_material.SetFloat("skyboxIntensity", environment.intensity);
-        skybox_node->SetMaterial(skybox_material);
-    } else if (render_skybox) {
-        LOG_WARN("Skybox requested but no environment skybox texture is available");
+    if (!engine.LoadEnvironmentMap(
+            env_path, 512, 1.0f, render_skybox, &skybox_node)) {
+        LOG_WARN("Failed to load environment map, IBL will be disabled");
+        render_skybox = false;
+    } else if (render_skybox && !skybox_node) {
+        LOG_WARN("Skybox requested but could not be created");
         render_skybox = false;
     }
 
-    // ========== Create one render node per glTF mesh instance ==========
-    struct ModelRenderNode {
-        std::shared_ptr<SceneNode> node;
-        MeshRenderer* renderer = nullptr;
-        Mat4 instance_transform = Mat4(1.0f);
-    };
-    std::vector<ModelRenderNode> model_nodes;
+    auto* ambient_light =
+        scene->CreateLight("ambient_light", LightComponentType::Ambient);
+    ambient_light->SetColor(Vec3(0.15f, 0.15f, 0.2f));
+    ambient_light->SetIntensity(1.0f);
 
-    for (const auto& instance : gltf_model->GetMeshInstances()) {
-        if (instance.mesh_index >= gltf_model->GetMeshes().size()) {
-            LOG_WARN("Skipping glTF instance '{}' with invalid mesh index {}",
-                        instance.name, instance.mesh_index);
-            continue;
-        }
-        auto mesh = gltf_model->GetMeshes()[instance.mesh_index];
+    auto* key_light =
+        scene->CreateLight("key_light", LightComponentType::Directional);
+    key_light->SetDirection(Vec3(1.0f, 2.0f, 1.5f));
+    key_light->SetColor(Vec3(1.0f, 0.98f, 0.95f));
+    key_light->SetIntensity(3.0f);
 
-        const MeshHandle mesh_handle = assets->UploadMeshWithSubmeshes(
-            mesh,
-            "gltf:" + model_path + ":" +
-                std::to_string(instance.mesh_index) + ":all");
-        if (mesh_handle == INVALID_MESH) {
-            LOG_ERROR("Failed to create mesh for glTF mesh {}",
-                      instance.mesh_index);
-            continue;
-        }
-
-        auto node = scene->CreateNode(instance.name);
-        auto* mesh_renderer = node->AddComponent<MeshRenderer>();
-        mesh_renderer->SetMesh(mesh_handle);
-        mesh_renderer->SetSubmeshCount(mesh->GetSubMeshCount());
-
-        for (uint32_t si = 0; si < mesh->GetSubMeshCount(); ++si) {
-            const auto& submesh = mesh->GetSubMeshes()[si];
-            Material material;
-            material.SetPipeline(pbr_pipeline);
-
-            if (submesh.material_index >= 0 &&
-                submesh.material_index < static_cast<int>(gltf_model->GetMaterials().size())) {
-                const auto& mat = gltf_model->GetMaterials()[submesh.material_index];
-                material = *mat;
-                material.SetPipeline(pbr_pipeline);
-
-                struct TextureUseFlag {
-                    const char* texture_name;
-                    const char* use_flag_name;
-                };
-                const TextureUseFlag texture_use_flags[] = {
-                    {"gAlbedoMap", "useAlbedoTexture"},
-                    {"gNormalMap", "useNormalTexture"},
-                    {"gMetallicRoughnessMap", "useMetallicRoughnessTexture"},
-                    {"gOcclusionMap", "useOcclusionTexture"},
-                    {"gEmissiveMap", "useEmissiveTexture"},
-                };
-
-                for (const auto& flag : texture_use_flags) {
-                    material.SetInt(flag.use_flag_name, 0);
-                    const std::string& texture_path = mat->GetTexturePath(flag.texture_name);
-                    if (texture_path.empty()) continue;
-
-                    auto it = texture_handles.find(texture_path);
-                    if (it != texture_handles.end()) {
-                        material.SetTexture(flag.texture_name, it->second);
-                        material.SetInt(flag.use_flag_name, 1);
-                    }
-                }
-
-                LOG_DEBUG("Material '{}': {} texture path(s)",
-                             mat->GetName(), mat->GetTexturePaths().size());
-            } else {
-                material.SetVector4("baseColorFactor", Vec4(0.8f, 0.8f, 0.8f, 1.0f));
-                material.SetFloat("metallicFactor", 0.0f);
-                material.SetFloat("roughnessFactor", 0.8f);
-                material.SetFloat("occlusionStrength", 1.0f);
-                material.SetFloat("emissiveStrength", 0.0f);
-                material.SetInt("useAlbedoTexture", 0);
-                material.SetInt("useNormalTexture", 0);
-                material.SetInt("useMetallicRoughnessTexture", 0);
-                material.SetInt("useOcclusionTexture", 0);
-                material.SetInt("useEmissiveTexture", 0);
-            }
-
-            material.SetMatrix4("modelMatrix", instance.transform);
-            mesh_renderer->SetSubmeshIndex(si, si);
-            mesh_renderer->SetSubmeshMaterial(si, material);
-        }
-
-        model_nodes.push_back({node, mesh_renderer, instance.transform});
-    }
-
-    if (model_nodes.empty()) {
+    // ========== Create render nodes for the glTF scene ==========
+    GLTFSceneInstance model_instance =
+        assets->CreateGLTFSceneInstance(scene, gltf_model, pbr_shader,
+                                        model_path);
+    if (model_instance.IsEmpty()) {
         LOG_ERROR("No meshes created from glTF model");
         return -1;
     }
 
-    LOG_INFO("Created {} component render nodes from glTF model",
-             model_nodes.size());
+    LOG_INFO("Created {} render nodes from glTF model",
+             model_instance.GetNodeCount());
 
     // ========== Orbit camera & input state ==========
     Camera::Config camera_config;
@@ -324,108 +268,10 @@ int main(int argc, char* argv[]) {
     CameraController camera_controller(&camera, camera_controller_config);
     camera_controller.SetTarget(Vec3(0.0f));
 
-    float rotation_angle = 0.0f;
-
-    // Mouse state tracking
-    bool mouse_down = false;
-    Vec2 last_mouse_position(0.0f);
-
-    engine.SetUpdateCallback([&](float delta_time) {
-        const IKeyboardDevice* keyboard = input->GetKeyboard();
-        const IMouseDevice* mouse = input->GetMouse();
-        // Handle spacebar toggle
-        if (keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
-            auto_rotate = !auto_rotate;
-            LOG_INFO("Auto-rotation: {}", auto_rotate ? "ON" : "OFF");
-        }
-
-        if (skybox_node) {
-            if (keyboard->WasKeyPressedThisFrame(KeyCode::B)) {
-                render_skybox = !render_skybox;
-                skybox_node->SetVisible(render_skybox);
-                LOG_INFO("Skybox: {}", render_skybox ? "ON" : "OFF");
-            }
-        }
-
-        // Handle ESC to close
-        if (keyboard->IsKeyDown(KeyCode::Escape)) {
-            window->RequestClose();
-            return;
-        }
-
-        // Mouse orbit via engine input.
-        bool left_pressed = mouse->IsButtonDown(MouseButton::Left);
-        const Vec2 mouse_position = mouse->GetPosition();
-
-        if (left_pressed && !mouse_down) {
-            mouse_down = true;
-            last_mouse_position = mouse_position;
-        } else if (left_pressed && mouse_down) {
-            const Vec2 delta = mouse_position - last_mouse_position;
-
-            camera_controller.ProcessMouseMovement(-delta.x, -delta.y);
-
-            last_mouse_position = mouse_position;
-        } else if (!left_pressed) {
-            mouse_down = false;
-        }
-
-        const float scroll = mouse->GetScrollDelta().y;
-        if (std::abs(scroll) > 0.0001f) {
-            camera_controller.ProcessScroll(scroll);
-        }
-
-        // +/- keys for zoom
-        if (keyboard->IsKeyDown(KeyCode::Equal)) {
-            camera_controller.SetDistance(
-                camera_controller.GetDistance() - 2.0f * delta_time);
-        }
-        if (keyboard->IsKeyDown(KeyCode::Minus)) {
-            camera_controller.SetDistance(
-                camera_controller.GetDistance() + 2.0f * delta_time);
-        }
-        camera_controller.Update(delta_time);
-
-        // Auto-rotation
-        if (auto_rotate) {
-            rotation_angle += Radians(30.0f) * delta_time;
-        }
-
-        const Mat4 animation_transform = Rotate(
-            Mat4(1.0f), rotation_angle, Vec3(0.0f, 1.0f, 0.0f));
-
-        // Compute view-projection
-        const int win_width = std::max(1, window->GetFramebufferWidth());
-        const int win_height = std::max(1, window->GetFramebufferHeight());
-        float aspect = static_cast<float>(win_width) / static_cast<float>(win_height);
-
-        camera.SetAspectRatio(aspect);
-        const Mat4& view = camera.GetViewMatrix();
-        const Mat4& proj = camera.GetProjectionMatrix();
-
-        const Vec3 cam_pos = camera.GetPosition();
-
-        if (skybox_node) {
-            skybox_node->SetViewProjection(proj * Mat4(Mat3(view)), cam_pos);
-        }
-
-        for (auto& model_node : model_nodes) {
-            if (!model_node.renderer) {
-                continue;
-            }
-            for (uint32_t slot = 0;
-                 slot < model_node.renderer->GetSubmeshCount(); ++slot) {
-                Material* material =
-                    model_node.renderer->GetSubmeshMaterial(slot);
-                if (!material) {
-                    continue;
-                }
-                material->SetMatrix4(
-                    "modelMatrix",
-                    animation_transform * model_node.instance_transform);
-            }
-        }
-    });
+    auto controller_node = scene->CreateNode("gltf_demo_controller");
+    controller_node->AddScript<GLTFDemoController>(
+        window, input, &camera_controller, model_instance, skybox_node,
+        render_skybox, auto_rotate);
 
     // Run
     engine.Run();

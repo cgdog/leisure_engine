@@ -187,6 +187,22 @@ namespace leisure {
         uint32_t GetFramesInFlight() const {
             return static_cast<uint32_t>(command_buffers_.size());
         }
+
+        /**
+         * @brief Loads an HDR/EXR environment, applies it to the scene, and
+         * optionally creates a renderable skybox node.
+         */
+        bool LoadEnvironmentMap(
+            const std::string& path, uint32_t cube_face_size = 512,
+            float intensity = 1.0f, bool create_skybox = true,
+            std::shared_ptr<SceneNode>* out_skybox = nullptr);
+
+        /**
+         * @brief Creates a fullscreen-triangle skybox node for a cube texture.
+         */
+        std::shared_ptr<SceneNode> CreateSkybox(
+            TextureHandle skybox, float intensity = 1.0f,
+            const std::string& name = "skybox");
         
         /**
          * @brief Sets a game update callback to be called each frame.

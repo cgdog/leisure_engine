@@ -18,7 +18,7 @@ namespace {
 std::shared_ptr<SceneNode> CreateNode(
     Scene* scene, RenderAssetManager* assets,
     const char* name, const char* mesh_name,
-    const std::shared_ptr<MaterialPipeline>& pipeline,
+    const std::shared_ptr<Shader>& pipeline,
     uint32_t layer, const Vec3& position, const Vec3& scale,
     const Vec4& color) {
     const MeshHandle mesh_handle = assets->CreateProceduralMesh(mesh_name);
@@ -32,7 +32,7 @@ std::shared_ptr<SceneNode> CreateNode(
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetScale(scale);
     Material material;
-    material.SetPipeline(pipeline);
+    material.SetShader(pipeline);
     material.SetVector4("baseColor", color);
     node->SetMaterial(material);
     return node;
@@ -59,7 +59,7 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadMaterialPipeline(
+    auto pipeline = assets->LoadMaterialShader(
         leisure::examples::ShaderPath(argv[0], "simple_color.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang"));
     if (!pipeline) {
@@ -110,7 +110,7 @@ int main(int argc, char* argv[]) {
     right_camera.LookAt(Vec3(0.0f, -0.1f, 0.0f));
 
     float elapsed = 0.0f;
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         elapsed += delta_time;
         if (input->GetKeyboard()->IsKeyDown(KeyCode::Escape)) {
             window->RequestClose();

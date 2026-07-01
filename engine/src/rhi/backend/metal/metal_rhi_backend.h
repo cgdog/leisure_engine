@@ -333,6 +333,15 @@ public:
     MTL::PrimitiveType PrimitiveType() const { return primitive_type_; }
     MTL::CullMode CullMode() const { return cull_mode_; }
     MTL::Winding FrontFacingWinding() const { return front_facing_winding_; }
+    uint32_t VertexPushConstantBinding() const {
+        return vertex_push_constant_binding_;
+    }
+    uint32_t FragmentPushConstantBinding() const {
+        return fragment_push_constant_binding_;
+    }
+    uint32_t ComputePushConstantBinding() const {
+        return compute_push_constant_binding_;
+    }
 
 private:
     MetalPtr<MTL::RenderPipelineState> render_pipeline_;
@@ -344,6 +353,9 @@ private:
     MTL::PrimitiveType primitive_type_ = MTL::PrimitiveTypeTriangle;
     MTL::CullMode cull_mode_ = MTL::CullModeBack;
     MTL::Winding front_facing_winding_ = MTL::WindingClockwise;
+    uint32_t vertex_push_constant_binding_ = 0;
+    uint32_t fragment_push_constant_binding_ = 0;
+    uint32_t compute_push_constant_binding_ = 0;
 };
 
 class MetalRHICommandBuffer final : public IRHICommandBuffer {

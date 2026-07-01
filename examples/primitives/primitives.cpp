@@ -57,23 +57,23 @@ int main(int argc, char* argv[]) {
     }
 
     // ========== Create Blinn-Phong pipelines ==========
-    MaterialPipelineDesc bp_desc;
+    ShaderDesc bp_desc;
     bp_desc.vertex_shader =
         leisure::examples::ShaderPath(argv[0], "blinn_phong.vert.slang");
     bp_desc.fragment_shader =
         leisure::examples::ShaderPath(argv[0], "blinn_phong.frag.slang");
 
-    auto fill_pipeline = assets->LoadMaterialPipeline(bp_desc);
+    auto fill_pipeline = assets->LoadMaterialShader(bp_desc);
     if (!fill_pipeline) {
         LOG_ERROR("Failed to create Blinn-Phong fill pipeline");
         return -1;
     }
 
-    MaterialPipelineDesc wireframe_desc = bp_desc;
+    ShaderDesc wireframe_desc = bp_desc;
     wireframe_desc.pipeline_state.polygon_mode = PolygonMode::Line;
     wireframe_desc.pipeline_state.cull_mode = CullMode::None;
     auto wireframe_pipeline =
-        assets->LoadMaterialPipeline(wireframe_desc);
+        assets->LoadMaterialShader(wireframe_desc);
     if (!wireframe_pipeline) {
         LOG_ERROR("Failed to create Blinn-Phong wireframe pipeline");
         return -1;
@@ -126,7 +126,7 @@ int main(int argc, char* argv[]) {
         auto node = scene->CreateNode(std::string(info.name));
         node->SetMesh(mesh_handle);
         Material material;
-        material.SetPipeline(fill_pipeline);
+        material.SetShader(fill_pipeline);
         material.SetTexture("gTexture", tex_handle);
         node->SetMaterial(material);
         node->GetTransform().SetPosition(info.position);
@@ -168,11 +168,11 @@ int main(int argc, char* argv[]) {
 
     bool wireframe_enabled = false;
     auto apply_render_mode = [&]() {
-        std::shared_ptr<MaterialPipeline> active_pipeline =
+        std::shared_ptr<Shader> active_pipeline =
             wireframe_enabled ? wireframe_pipeline : fill_pipeline;
         for (auto& node : primitive_nodes) {
             if (Material* material = node->GetMaterial()) {
-                material->SetPipeline(active_pipeline);
+                material->SetShader(active_pipeline);
             }
         }
     };
@@ -194,7 +194,7 @@ int main(int argc, char* argv[]) {
     });
 
     ToolUI* tool_ui = engine.GetToolUI();
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
         const bool wants_keyboard =

@@ -111,6 +111,34 @@ namespace leisure {
 
             return output.good();
         }
+
+        std::string ResolveRuntimeShaderPath(
+            const std::string& shader_directory,
+            const char* shader_name) {
+            std::vector<std::filesystem::path> candidates;
+            const std::filesystem::path configured_dir(shader_directory);
+            candidates.push_back(configured_dir / shader_name);
+            candidates.push_back(
+                std::filesystem::current_path() / configured_dir /
+                shader_name);
+            candidates.push_back(
+                std::filesystem::current_path() / "shaders" / shader_name);
+
+            for (const auto& candidate : candidates) {
+                std::error_code exists_error;
+                if (!std::filesystem::exists(candidate, exists_error)) {
+                    continue;
+                }
+                std::error_code canonical_error;
+                const std::filesystem::path canonical =
+                    std::filesystem::weakly_canonical(
+                        candidate, canonical_error);
+                return canonical_error ? candidate.string()
+                                       : canonical.string();
+            }
+
+            return candidates.front().string();
+        }
     }  // namespace
 
     Engine::Engine() {
@@ -642,6 +670,115 @@ namespace leisure {
 
     void Engine::RequestScreenshot(std::string output_path) {
         screenshot_request_path_ = std::move(output_path);
+    }
+
+    bool Engine::LoadEnvironmentMap(
+        const std::string& path, uint32_t cube_face_size, float intensity,
+        bool create_skybox, std::shared_ptr<SceneNode>* out_skybox) {
+        if (out_skybox) {
+            out_skybox->reset();
+        }
+        if (!render_assets_ || !scene_) {
+            LOG_ERROR("Cannot load environment map before engine initialization");
+            return false;
+        }
+
+        EnvironmentTextureHandles handles =
+            render_assets_->LoadEnvironmentMap(path, cube_face_size);
+        if (!handles.IsValid()) {
+            LOG_WARN("Failed to load environment map: {}", path);
+            return false;
+        }
+
+        RenderEnvironment environment = scene_->GetEnvironment();
+        environment.skybox = handles.skybox;
+        environment.irradiance = handles.irradiance;
+        environment.prefiltered = handles.prefiltered;
+        environment.brdf_lut = handles.brdf_lut;
+        environment.intensity = intensity;
+        scene_->SetEnvironment(environment);
+
+        if (!create_skybox) {
+            return true;
+        }
+
+        std::shared_ptr<SceneNode> skybox =
+            CreateSkybox(handles.skybox, intensity);
+        if (out_skybox) {
+            *out_skybox = skybox;
+        }
+        if (!skybox) {
+            LOG_WARN("Environment map was applied, but skybox creation failed");
+        }
+        return true;
+    }
+
+    std::shared_ptr<SceneNode> Engine::CreateSkybox(
+        TextureHandle skybox, float intensity, const std::string& name) {
+        if (!scene_ || !render_assets_ || skybox == INVALID_TEXTURE) {
+            LOG_ERROR("Cannot create skybox: missing scene, render assets, or texture");
+            return nullptr;
+        }
+
+        MaterialPipelineDesc skybox_desc;
+        skybox_desc.vertex_shader =
+            ResolveRuntimeShaderPath(config_.shader_directory,
+                                     "skybox.vert.slang");
+        skybox_desc.fragment_shader =
+            ResolveRuntimeShaderPath(config_.shader_directory,
+                                     "skybox.frag.slang");
+        skybox_desc.pipeline_state.cull_mode = CullMode::None;
+        skybox_desc.pipeline_state.depth_test_enable = false;
+        skybox_desc.pipeline_state.depth_write_enable = false;
+        skybox_desc.pipeline_state.depth_compare_op = DepthCompareOp::Always;
+
+        auto skybox_shader =
+            render_assets_->LoadMaterialShader(skybox_desc, name + "_shader");
+        if (!skybox_shader) {
+            LOG_ERROR("Failed to create skybox shader");
+            return nullptr;
+        }
+
+        MeshData skybox_mesh;
+        skybox_mesh.vertices.resize(3);
+        skybox_mesh.vertices[0].position = Vec3(-1.0f, -1.0f, 0.0f);
+        skybox_mesh.vertices[1].position = Vec3(3.0f, -1.0f, 0.0f);
+        skybox_mesh.vertices[2].position = Vec3(-1.0f, 3.0f, 0.0f);
+        const MeshHandle skybox_mesh_handle =
+            render_assets_->UploadMeshData(
+                skybox_mesh, "engine:skybox_triangle");
+        if (skybox_mesh_handle == INVALID_MESH) {
+            LOG_ERROR("Failed to upload skybox mesh");
+            return nullptr;
+        }
+
+        auto skybox_node = scene_->CreateNode(name);
+        skybox_node->SetFrustumCullingEnabled(false);
+        skybox_node->SetMesh(skybox_mesh_handle);
+
+        Material skybox_material;
+        skybox_material.SetShader(skybox_shader);
+        skybox_material.SetTexture("gSkyboxMap", skybox);
+        skybox_material.SetFloat("skyboxIntensity", intensity);
+        skybox_node->SetMaterial(skybox_material);
+
+        SceneNode* raw_skybox = skybox_node.get();
+        skybox_node->SetUpdateCallback([this, raw_skybox](float) {
+            if (!scene_ || !raw_skybox) {
+                return;
+            }
+            Camera* camera = scene_->GetActiveCamera();
+            if (!camera) {
+                return;
+            }
+            const Mat4 view_without_translation =
+                Mat4(Mat3(camera->GetViewMatrix()));
+            raw_skybox->SetViewProjection(
+                camera->GetProjectionMatrix() * view_without_translation,
+                camera->GetPosition());
+        });
+
+        return skybox_node;
     }
 
     void Engine::SetApplication(Application* application) {

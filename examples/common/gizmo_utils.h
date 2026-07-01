@@ -331,12 +331,12 @@ inline MeshData MakeFrustumLines(float vertical_fov_radians, float aspect,
 
 inline std::shared_ptr<SceneNode> CreateGizmoNode(
     Scene* scene, const std::string& name, MeshHandle mesh,
-    const std::shared_ptr<MaterialPipeline>& pipeline, const Vec4& color,
+    const std::shared_ptr<Shader>& pipeline, const Vec4& color,
     LayerMask layer_mask = kAllLayers) {
     auto node = scene->CreateNode(name);
     node->SetMesh(mesh);
     Material material = MakeGizmoMaterial(color);
-    material.SetPipeline(pipeline);
+    material.SetShader(pipeline);
     node->SetMaterial(material);
     node->SetLayerMask(layer_mask);
     node->SetFrustumCullingEnabled(false);

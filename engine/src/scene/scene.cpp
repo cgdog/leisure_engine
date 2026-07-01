@@ -21,6 +21,18 @@ namespace leisure {
         return node;
     }
 
+    LightComponent* Scene::CreateLight(
+        const std::string& name, LightComponentType type) {
+        auto node = CreateNode(name);
+        return node->AddComponent<LightComponent>(type);
+    }
+
+    SceneUpdateScript* Scene::CreateUpdateScript(
+        const std::string& name, SceneUpdateScript::Callback callback) {
+        auto node = CreateNode(name);
+        return node->AddScript<SceneUpdateScript>(std::move(callback));
+    }
+
     bool Scene::RemoveNode(SceneNode* node) {
         if (!node) {
             return false;

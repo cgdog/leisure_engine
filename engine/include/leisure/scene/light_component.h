@@ -7,6 +7,7 @@
 namespace leisure {
 
 enum class LightComponentType {
+    Ambient,
     Directional,
     Point,
     Spot,
@@ -30,6 +31,9 @@ public:
     }
     bool UsesNodeTransform() const { return use_node_transform_; }
 
+    AmbientLight& Ambient() { return ambient_; }
+    const AmbientLight& Ambient() const { return ambient_; }
+
     DirectionalLight& Directional() { return directional_; }
     const DirectionalLight& Directional() const { return directional_; }
 
@@ -43,6 +47,7 @@ public:
     const AreaLight& Area() const { return area_; }
 
     void SetColor(const Vec3& color) {
+        ambient_.color = color;
         directional_.color = color;
         point_.color = color;
         spot_.color = color;
@@ -50,10 +55,66 @@ public:
     }
 
     void SetIntensity(float intensity) {
+        ambient_.intensity = intensity;
         directional_.intensity = intensity;
         point_.intensity = intensity;
         spot_.intensity = intensity;
         area_.intensity = intensity;
+    }
+
+    void SetDirection(const Vec3& direction) {
+        Vec3 normalized_direction = direction;
+        if (Length(normalized_direction) > 0.0001f) {
+            normalized_direction = Normalize(normalized_direction);
+        }
+        directional_.direction = normalized_direction;
+        spot_.direction = normalized_direction;
+        area_.direction = normalized_direction;
+        use_node_transform_ = false;
+    }
+
+    void SetPosition(const Vec3& position) {
+        point_.position = position;
+        spot_.position = position;
+        area_.position = position;
+        use_node_transform_ = false;
+    }
+
+    void SetRange(float range) {
+        point_.range = range;
+        spot_.range = range;
+        area_.range = range;
+    }
+
+    void SetSpotConeAngles(float inner_angle, float outer_angle) {
+        spot_.inner_cone_angle = inner_angle;
+        spot_.outer_cone_angle = outer_angle;
+    }
+
+    void SetAreaShape(AreaLightShape shape) { area_.shape = shape; }
+
+    void SetAreaSize(float width, float height) {
+        area_.width = width;
+        area_.height = height;
+    }
+
+    void SetAreaUp(const Vec3& up) {
+        if (Length(up) > 0.0001f) {
+            area_.up = Normalize(up);
+        }
+        use_node_transform_ = false;
+    }
+
+    void SetCastsShadow(bool casts_shadow) {
+        point_.casts_shadow = casts_shadow;
+        spot_.casts_shadow = casts_shadow;
+        area_.casts_shadow = casts_shadow;
+    }
+
+    void SetShadowBias(float bias) {
+        point_.shadow_bias = bias;
+        spot_.shadow_bias = bias;
+        area_.shadow_bias = bias;
     }
 
     void AppendToFrameData(
@@ -69,6 +130,9 @@ public:
         const Vec3 up = Normalize(rotation * Vec3(0.0f, 1.0f, 0.0f));
 
         switch (type_) {
+        case LightComponentType::Ambient:
+            frame_data->ambient = ambient_;
+            break;
         case LightComponentType::Directional: {
             DirectionalLight light = directional_;
             if (use_node_transform_) {
@@ -110,6 +174,7 @@ public:
 private:
     LightComponentType type_ = LightComponentType::Point;
     bool use_node_transform_ = true;
+    AmbientLight ambient_;
     DirectionalLight directional_;
     PointLight point_;
     SpotLight spot_;

@@ -10,6 +10,8 @@
 
 namespace leisure {
     class IRenderer;
+    class LightComponent;
+    enum class LightComponentType;
 
     /**
      * @brief Scene manager that organizes and renders scene hierarchies.
@@ -36,6 +38,21 @@ namespace leisure {
          * @return std::shared_ptr<SceneNode> Created node.
          */
         std::shared_ptr<SceneNode> CreateNode(const std::string& name = "");
+
+        /**
+         * @brief Creates a scene node with a LightComponent attached.
+         *
+         * The scene owns the node; the returned component can be configured by
+         * game code.
+         */
+        LightComponent* CreateLight(
+            const std::string& name, LightComponentType type);
+
+        /**
+         * @brief Creates a node with a simple SceneUpdateScript attached.
+         */
+        SceneUpdateScript* CreateUpdateScript(
+            const std::string& name, SceneUpdateScript::Callback callback);
 
         /**
          * @brief Removes a node from the scene.

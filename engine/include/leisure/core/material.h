@@ -13,11 +13,10 @@
 namespace leisure {
 
 /**
- * @brief Shader/pass pipeline resource referenced by materials.
+ * @brief Material-facing shader/pass resource referenced by materials.
  *
- * This is the material-facing pipeline concept. Renderer backends may still
- * create concrete RHI pipeline variants for render-target formats and other
- * fixed state behind this handle.
+ * Renderer backends may still create concrete RHI pipeline variants for
+ * render-target formats and other fixed state behind this handle.
  */
 class MaterialPipeline : public Resource {
 public:
@@ -40,6 +39,10 @@ private:
     PipelineHandle handle_ = INVALID_PIPELINE;
 };
 
+// Backward-compatible name kept while examples and downstream code migrate to
+// the material-facing Shader terminology.
+using Shader = MaterialPipeline;
+
 /**
  * @brief Generic material resource with shader-addressable parameters.
  */
@@ -47,14 +50,20 @@ class Material : public Resource {
 public:
     const std::string& GetName() const { return name_; }
     void SetName(const std::string& name) { name_ = name; }
+    void SetShader(std::shared_ptr<Shader> shader) {
+        shader_ = std::move(shader);
+    }
+    std::shared_ptr<Shader> GetShader() const {
+        return shader_;
+    }
     void SetPipeline(std::shared_ptr<MaterialPipeline> pipeline) {
-        pipeline_ = std::move(pipeline);
+        SetShader(std::move(pipeline));
     }
     std::shared_ptr<MaterialPipeline> GetPipeline() const {
-        return pipeline_;
+        return shader_;
     }
     PipelineHandle GetPipelineHandle() const {
-        return pipeline_ ? pipeline_->GetHandle() : INVALID_PIPELINE;
+        return shader_ ? shader_->GetHandle() : INVALID_PIPELINE;
     }
     const MaterialParameters& GetParameters() const { return parameters_; }
     MaterialParameters& GetParameters() { return parameters_; }
@@ -79,7 +88,7 @@ public:
 
 private:
     std::string name_;
-    std::shared_ptr<MaterialPipeline> pipeline_;
+    std::shared_ptr<Shader> shader_;
     MaterialParameters parameters_;
     std::unordered_map<std::string, std::string> texture_paths_;
 };

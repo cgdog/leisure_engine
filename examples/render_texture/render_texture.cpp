@@ -38,13 +38,13 @@ int main(int argc, char* argv[]) {
     RenderAssetManager* assets = engine.GetRenderAssets();
     Scene* scene = engine.GetScene();
 
-    auto scene_pipeline = assets->LoadMaterialPipeline(
+    auto scene_pipeline = assets->LoadMaterialShader(
         leisure::examples::ShaderPath(
             argv[0], "simple_color.vert.slang"),
         leisure::examples::ShaderPath(
             argv[0], "simple_color.frag.slang"));
 
-    auto quad_pipeline = assets->LoadMaterialPipeline(
+    auto quad_pipeline = assets->LoadMaterialShader(
         leisure::examples::ShaderPath(
             argv[0], "textured_quad.vert.slang"),
         leisure::examples::ShaderPath(
@@ -81,7 +81,7 @@ int main(int argc, char* argv[]) {
     cube_node->SetLayer(kOffscreenLayer);
     cube_node->GetTransform().SetPosition(Vec3(-0.8f, 0.0f, 0.0f));
     Material cube_material;
-    cube_material.SetPipeline(scene_pipeline);
+    cube_material.SetShader(scene_pipeline);
     cube_material.SetVector4(
         "baseColor", Vec4(0.15f, 0.8f, 1.0f, 1.0f));
     cube_node->SetMaterial(cube_material);
@@ -91,7 +91,7 @@ int main(int argc, char* argv[]) {
     sphere_node->SetLayer(kOffscreenLayer);
     sphere_node->GetTransform().SetPosition(Vec3(0.9f, 0.0f, 0.0f));
     Material sphere_material;
-    sphere_material.SetPipeline(scene_pipeline);
+    sphere_material.SetShader(scene_pipeline);
     sphere_material.SetVector4(
         "baseColor", Vec4(1.0f, 0.25f, 0.12f, 1.0f));
     sphere_node->SetMaterial(sphere_material);
@@ -101,7 +101,7 @@ int main(int argc, char* argv[]) {
     display->SetLayer(kDisplayLayer);
     display->GetTransform().SetScale(Vec3(1.75f, 1.75f, 1.0f));
     Material display_material;
-    display_material.SetPipeline(quad_pipeline);
+    display_material.SetShader(quad_pipeline);
     // Render textures and loaded textures use the same material API.
     display_material.SetTexture("gTexture", color_target);
     display->SetMaterial(display_material);
@@ -118,7 +118,7 @@ int main(int argc, char* argv[]) {
     const Vec3 offscreen_camera_position(0.0f, 1.2f, 4.5f);
 
     float time = 0.0f;
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         time += delta_time;
         cube_node->GetTransform().SetRotation(
             Vec3(time * 0.7f, time, 0.0f));

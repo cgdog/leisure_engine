@@ -107,7 +107,7 @@ int main(int argc, char* argv[]) {
     Scene* scene = engine.GetScene();
     IWindow* window = engine.GetWindow();
 
-    auto pipeline = assets->LoadMaterialPipeline(
+    auto pipeline = assets->LoadMaterialShader(
         leisure::examples::ShaderPath(argv[0], "simple_color.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang"));
     if (!pipeline) {
@@ -144,7 +144,7 @@ int main(int argc, char* argv[]) {
         actor.node = scene->CreateNode(actor.name);
         actor.node->SetMesh(sphere_handle);
         Material material = MakeMaterial(actor.color);
-        material.SetPipeline(pipeline);
+        material.SetShader(pipeline);
         actor.node->SetMaterial(material);
         actor.node->GetTransform().SetScale(Vec3(0.45f));
         actors.push_back(std::move(actor));
@@ -167,7 +167,7 @@ int main(int argc, char* argv[]) {
         "en",
         "zh-Hans",
     };
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         elapsed += delta_time;
         for (size_t i = 0; i < actors.size(); ++i) {
             Actor& actor = actors[i];

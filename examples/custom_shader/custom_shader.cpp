@@ -40,7 +40,7 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    auto pipeline = assets->LoadMaterialPipeline(
+    auto pipeline = assets->LoadMaterialShader(
         leisure::examples::ShaderPath(argv[0], "custom_wave.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "custom_wave.frag.slang"));
     if (!pipeline) {
@@ -53,7 +53,7 @@ int main(int argc, char* argv[]) {
     node->GetTransform().SetScale(Vec3(1.1f));
 
     Material material;
-    material.SetPipeline(pipeline);
+    material.SetShader(pipeline);
     material.SetVector4("tint", Vec4(0.15f, 0.85f, 1.0f, 1.0f));
     material.SetFloat("time", 0.0f);
     material.SetFloat("waveStrength", 0.05f);
@@ -61,7 +61,7 @@ int main(int argc, char* argv[]) {
 
     float elapsed = 0.0f;
 
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         elapsed += delta_time;
         if (input->GetKeyboard()->IsKeyDown(KeyCode::Escape)) {
             window->RequestClose();

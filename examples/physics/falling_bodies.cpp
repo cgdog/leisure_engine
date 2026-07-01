@@ -100,7 +100,7 @@ int main(int argc, char* argv[]) {
     Camera camera(camera_config);
     camera.LookAt(Vec3(0.0f, 3.0f, 0.0f));
 
-    engine.SetUpdateCallback([&](float) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float) {
         const int width = engine.GetWindow()->GetWidth();
         const int height = engine.GetWindow()->GetHeight();
         if (height > 0) {

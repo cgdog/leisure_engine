@@ -37,7 +37,7 @@ int main(int argc, char* argv[]) {
     RenderAssetManager* assets = engine.GetRenderAssets();
     Scene* scene = engine.GetScene();
 
-    auto pipeline = assets->LoadMaterialPipeline(
+    auto pipeline = assets->LoadMaterialShader(
         leisure::examples::ShaderPath(
             argv[0], "simple_color.vert.slang"),
         leisure::examples::ShaderPath(
@@ -81,7 +81,7 @@ int main(int argc, char* argv[]) {
         node->GetTransform().SetPosition(object.position);
         node->GetTransform().SetScale(object.scale);
         Material material;
-        material.SetPipeline(pipeline);
+        material.SetShader(pipeline);
         material.SetVector4("baseColor", object.color);
         node->SetMaterial(material);
         nodes.push_back(node);
@@ -174,7 +174,7 @@ int main(int argc, char* argv[]) {
     });
 
     float time = 0.0f;
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         time += delta_time;
         for (size_t i = 0; i < nodes.size(); ++i) {
             if (i == 4) {

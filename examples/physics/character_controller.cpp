@@ -137,7 +137,7 @@ int main(int argc, char* argv[]) {
     camera_controller.SetTarget(character_desc.position);
     camera_controller.SetDistance(9.0f);
 
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
 
@@ -173,7 +173,7 @@ int main(int argc, char* argv[]) {
         camera_controller.ProcessScroll(mouse->GetScrollDelta().y);
     });
 
-    character_node->SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("camera_controller", [&](SceneNode&, float delta_time) {
         camera_controller.SetTarget(character->GetPosition());
         camera_controller.Update(delta_time);
 

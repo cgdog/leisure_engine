@@ -5,6 +5,7 @@
 #include <leisure/core/window.h>
 #include <leisure/input/input_system.h>
 #include <leisure/render/renderer.h>
+#include <leisure/scene/light_component.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/tool_ui.h>
@@ -144,7 +145,7 @@ Material MakeMaterial(
 }
 
 std::shared_ptr<SceneNode> AddNode(
-    Scene* scene, const std::shared_ptr<MaterialPipeline>& pipeline,
+    Scene* scene, const std::shared_ptr<Shader>& pipeline,
     MeshHandle mesh,
     std::string name, const Vec3& position, const Vec3& scale,
     const Vec4& color,
@@ -155,7 +156,7 @@ std::shared_ptr<SceneNode> AddNode(
     node->GetTransform().SetScale(scale);
     node->GetTransform().SetRotation(rotation);
     Material material = MakeMaterial(color);
-    material.SetPipeline(pipeline);
+    material.SetShader(pipeline);
     node->SetMaterial(material);
     return node;
 }
@@ -318,7 +319,7 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadMaterialPipeline(
+    auto pipeline = assets->LoadMaterialShader(
         leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"));
     if (!pipeline) {
@@ -445,10 +446,14 @@ int main(int argc, char* argv[]) {
             {1.75f, 0.18f, 1.75f}, {0.20f, 0.26f, 0.27f, 1.0f});
     }
 
-    AmbientLight ambient;
-    ambient.color = Vec3(0.16f, 0.20f, 0.22f);
-    ambient.intensity = 1.0f;
-    scene->SetAmbientLight(ambient);
+    auto* ambient_light =
+        scene->CreateLight("ambient_light", LightComponentType::Ambient);
+    ambient_light->SetColor(Vec3(0.16f, 0.20f, 0.22f));
+    ambient_light->SetIntensity(1.0f);
+    auto* sun_light =
+        scene->CreateLight("sun_light", LightComponentType::Directional);
+    sun_light->SetColor(Vec3(1.0f, 0.93f, 0.78f));
+    sun_light->SetIntensity(4.6f);
 
     std::vector<Enemy> enemies;
     std::vector<Tower> towers;
@@ -610,7 +615,7 @@ int main(int argc, char* argv[]) {
     bool rotating_camera = false;
     Vec2 last_mouse_position(0.0f);
 
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
         if (keyboard->IsKeyDown(KeyCode::Escape)) {
@@ -874,13 +879,7 @@ int main(int argc, char* argv[]) {
 
         scene->SetRenderView(
             camera_view.view_projection, camera_view.position, game_time);
-        scene->ClearDirectionalLights();
-        scene->ClearLocalLights();
-        DirectionalLight sun;
-        sun.direction = Normalize(Vec3(0.55f, 0.90f, 0.40f));
-        sun.color = Vec3(1.0f, 0.93f, 0.78f);
-        sun.intensity = 4.6f;
-        scene->AddDirectionalLight(sun);
+        sun_light->SetDirection(Vec3(0.55f, 0.90f, 0.40f));
     });
 
     engine.Run();

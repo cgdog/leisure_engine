@@ -54,6 +54,9 @@ struct ShaderLayout {
     std::vector<ShaderDescriptorBinding> descriptor_bindings;
     uint32_t push_constant_size = 0;
     uint32_t push_constant_stage_flags = 0;
+    uint32_t vertex_push_constant_binding = 0;
+    uint32_t fragment_push_constant_binding = 0;
+    uint32_t compute_push_constant_binding = 0;
 };
 
 } // namespace leisure

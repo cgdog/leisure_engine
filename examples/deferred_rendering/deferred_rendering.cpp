@@ -6,6 +6,7 @@
 #include <leisure/render/deferred_rendering.h>
 #include <leisure/render/local_shadow_map.h>
 #include <leisure/render/renderer.h>
+#include <leisure/scene/light_component.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/tool_ui.h>
@@ -123,7 +124,7 @@ int main(int argc, char* argv[]) {
         return -1;
     }
     renderer->SetDeferredRendering(&deferred);
-    auto geometry_pipeline = std::make_shared<MaterialPipeline>(
+    auto geometry_pipeline = std::make_shared<Shader>(
         deferred.GetGeometryPipeline(), "deferred_geometry");
 
     constexpr uint32_t kWorldLayer = 0;
@@ -138,7 +139,7 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    MaterialPipelineDesc gizmo_desc;
+    ShaderDesc gizmo_desc;
     gizmo_desc.vertex_shader =
         leisure::examples::ShaderPath(argv[0], "gizmo.vert.slang");
     gizmo_desc.fragment_shader =
@@ -151,7 +152,7 @@ int main(int argc, char* argv[]) {
     gizmo_desc.pipeline_state.depth_attachment_format = Format::D32_SFLOAT;
     gizmo_desc.pipeline_state.depth_write_enable = true;
     gizmo_desc.pipeline_state.blend_enable = false;
-    auto gizmo_pipeline = assets->LoadMaterialPipeline(gizmo_desc);
+    auto gizmo_pipeline = assets->LoadMaterialShader(gizmo_desc);
     if (!gizmo_pipeline) return -1;
 
     const MeshHandle cube = assets->CreateProceduralMesh("cube");
@@ -179,7 +180,7 @@ int main(int argc, char* argv[]) {
         node->GetTransform().SetPosition(position);
         node->GetTransform().SetScale(scale);
         Material material = CreatePBRMaterial(color, roughness, metallic);
-        material.SetPipeline(geometry_pipeline);
+        material.SetShader(geometry_pipeline);
         node->SetMaterial(material);
         nodes.push_back(node);
         return node;
@@ -220,16 +221,22 @@ int main(int argc, char* argv[]) {
         scene, "panel_area_gizmo", rectangle_gizmo, gizmo_pipeline,
         {0.95f, 0.82f, 0.5f, 1.0f}, LayerBit(kGizmoLayer));
 
-    AmbientLight ambient;
-    ambient.color = Vec3(0.08f, 0.09f, 0.11f);
-    ambient.intensity = 0.9f;
-    scene->SetAmbientLight(ambient);
+    auto* ambient_light =
+        scene->CreateLight("ambient_light", LightComponentType::Ambient);
+    ambient_light->SetColor(Vec3(0.08f, 0.09f, 0.11f));
+    ambient_light->SetIntensity(0.9f);
 
     bool shadows_enabled = true;
     bool show_light_gizmos = true;
     PointLightControls warm_controls;
     SpotLightControls spot_controls;
     AreaLightControls panel_controls;
+    auto* warm_light =
+        scene->CreateLight("warm_point_light", LightComponentType::Point);
+    auto* spot_light =
+        scene->CreateLight("blue_spot_light", LightComponentType::Spot);
+    auto* panel_light =
+        scene->CreateLight("panel_area_light", LightComponentType::Area);
     float panel_gizmo_range = panel_controls.range;
     engine.SetToolUICallback([&](ToolUI& ui) {
         ui.SetNextWindowSize(410.0f, 0.0f);
@@ -250,7 +257,7 @@ int main(int argc, char* argv[]) {
     });
 
     float time = 0.0f;
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         time += delta_time;
         const float aspect =
             static_cast<float>(std::max(1u, renderer->GetRenderWidth())) /
@@ -264,8 +271,6 @@ int main(int argc, char* argv[]) {
 
         scene->SetRenderView(projection * view, camera_position, time);
 
-        scene->ClearDirectionalLights();
-        scene->ClearLocalLights();
         scene->GetForwardPlusConfig().enabled = true;
         scene->GetForwardPlusConfig().tile_size = 16;
         scene->GetForwardPlusConfig().max_lights = 128;
@@ -274,56 +279,55 @@ int main(int argc, char* argv[]) {
         spot_controls.outer_angle =
             std::max(spot_controls.outer_angle, spot_controls.inner_angle);
 
-        PointLight warm;
-        warm.position = Vec3(
+        const Vec3 warm_position(
             std::sin(time * 0.9f) * 4.5f, 3.2f,
             -4.0f + std::cos(time * 0.7f) * 2.0f);
-        warm.range = warm_controls.range;
-        warm.color = warm_controls.color;
-        warm.intensity = warm_controls.intensity;
-        warm.casts_shadow =
+        const Vec3 spot_position(-5.0f, 6.0f, 2.0f);
+        const Vec3 spot_direction = Normalize(Vec3(0.7f, -1.0f, -0.8f));
+        const Vec3 panel_position(1.0f, 5.0f, -7.5f);
+        const Vec3 panel_direction = Normalize(Vec3(0.0f, -1.0f, 0.2f));
+        const Vec3 panel_up(0.0f, 0.0f, 1.0f);
+        const float panel_width = 5.5f;
+        const float panel_height = 1.6f;
+
+        warm_light->SetEnabled(warm_controls.enabled);
+        warm_light->SetPosition(warm_position);
+        warm_light->SetRange(warm_controls.range);
+        warm_light->SetColor(warm_controls.color);
+        warm_light->SetIntensity(warm_controls.intensity);
+        warm_light->SetCastsShadow(
             shadows_enabled && warm_controls.enabled &&
-            warm_controls.casts_shadow;
-        if (warm_controls.enabled) {
-            scene->AddPointLight(warm);
-        }
+            warm_controls.casts_shadow);
 
-        SpotLight spot;
-        spot.position = Vec3(-5.0f, 6.0f, 2.0f);
-        spot.direction = Normalize(Vec3(0.7f, -1.0f, -0.8f));
-        spot.range = spot_controls.range;
-        spot.color = spot_controls.color;
-        spot.intensity = spot_controls.intensity;
-        spot.inner_cone_angle = spot_controls.inner_angle;
-        spot.outer_cone_angle = spot_controls.outer_angle;
-        spot.casts_shadow =
+        spot_light->SetEnabled(spot_controls.enabled);
+        spot_light->SetPosition(spot_position);
+        spot_light->SetDirection(spot_direction);
+        spot_light->SetRange(spot_controls.range);
+        spot_light->SetColor(spot_controls.color);
+        spot_light->SetIntensity(spot_controls.intensity);
+        spot_light->SetSpotConeAngles(
+            spot_controls.inner_angle, spot_controls.outer_angle);
+        spot_light->SetCastsShadow(
             shadows_enabled && spot_controls.enabled &&
-            spot_controls.casts_shadow;
-        if (spot_controls.enabled) {
-            scene->AddSpotLight(spot);
-        }
+            spot_controls.casts_shadow);
 
-        AreaLight panel;
-        panel.shape = AreaLightShape::Rectangle;
-        panel.position = Vec3(1.0f, 5.0f, -7.5f);
-        panel.direction = Normalize(Vec3(0.0f, -1.0f, 0.2f));
-        panel.up = Vec3(0.0f, 0.0f, 1.0f);
-        panel.width = 5.5f;
-        panel.height = 1.6f;
-        panel.range = panel_controls.range;
-        panel.color = panel_controls.color;
-        panel.intensity = panel_controls.intensity;
-        panel.casts_shadow =
+        panel_light->SetEnabled(panel_controls.enabled);
+        panel_light->SetAreaShape(AreaLightShape::Rectangle);
+        panel_light->SetPosition(panel_position);
+        panel_light->SetDirection(panel_direction);
+        panel_light->SetAreaUp(panel_up);
+        panel_light->SetAreaSize(panel_width, panel_height);
+        panel_light->SetRange(panel_controls.range);
+        panel_light->SetColor(panel_controls.color);
+        panel_light->SetIntensity(panel_controls.intensity);
+        panel_light->SetCastsShadow(
             shadows_enabled && panel_controls.enabled &&
-            panel_controls.casts_shadow;
-        if (panel_controls.enabled) {
-            scene->AddAreaLight(panel);
-        }
+            panel_controls.casts_shadow);
 
-        if (std::abs(panel.range - panel_gizmo_range) > 0.001f) {
+        if (std::abs(panel_controls.range - panel_gizmo_range) > 0.001f) {
             const MeshHandle new_gizmo = assets->UploadMeshData(
                 example::MakeRectangleAreaInfluenceLines(
-                    panel.width, panel.height, panel.range));
+                    5.5f, 1.6f, panel_controls.range));
             if (new_gizmo != INVALID_MESH) {
                 panel_gizmo->SetMesh(new_gizmo);
                 if (rectangle_gizmo != INVALID_MESH) {
@@ -331,7 +335,7 @@ int main(int argc, char* argv[]) {
                 }
                 rectangle_gizmo = new_gizmo;
             }
-            panel_gizmo_range = panel.range;
+            panel_gizmo_range = panel_controls.range;
         }
 
         auto update_gizmo =
@@ -345,28 +349,28 @@ int main(int argc, char* argv[]) {
                 Material material =
                     example::MakeGizmoMaterial(Vec4(color, 1.0f));
                 if (const Material* current = node->GetMaterial()) {
-                    material.SetPipeline(current->GetPipeline());
+                    material.SetShader(current->GetShader());
                 }
                 node->SetMaterial(material);
             };
         update_gizmo(
             warm_gizmo, show_light_gizmos && warm_controls.enabled,
-            warm.position, Quat(1.0f, 0.0f, 0.0f, 0.0f),
-            Vec3(warm.range), warm.color);
+            warm_position, Quat(1.0f, 0.0f, 0.0f, 0.0f),
+            Vec3(warm_controls.range), warm_controls.color);
         update_gizmo(
             spot_gizmo, show_light_gizmos && spot_controls.enabled,
-            spot.position, example::LookAtDirection(spot.direction),
+            spot_position, example::LookAtDirection(spot_direction),
             Vec3(
-                std::tan(spot.outer_cone_angle) * spot.range,
-                std::tan(spot.outer_cone_angle) * spot.range,
-                spot.range),
-            spot.color);
+                std::tan(spot_controls.outer_angle) * spot_controls.range,
+                std::tan(spot_controls.outer_angle) * spot_controls.range,
+                spot_controls.range),
+            spot_controls.color);
         update_gizmo(
             panel_gizmo, show_light_gizmos && panel_controls.enabled,
-            panel.position,
-            QuatLookAtRH(panel.direction, Normalize(panel.up)),
+            panel_position,
+            QuatLookAtRH(panel_direction, Normalize(panel_up)),
             Vec3(1.0f),
-            panel.color);
+            panel_controls.color);
 
         RenderFrameData shadow_frame;
         scene->BuildRenderFrameData(&shadow_frame);

@@ -17,7 +17,7 @@ namespace {
 std::shared_ptr<SceneNode> CreateColoredNode(
     Scene* scene, RenderAssetManager* assets,
     const char* name, const char* mesh_name,
-    const std::shared_ptr<MaterialPipeline>& pipeline,
+    const std::shared_ptr<Shader>& pipeline,
     const Vec3& position, const Vec3& scale,
     const Vec4& color) {
     const MeshHandle mesh_handle = assets->CreateProceduralMesh(mesh_name);
@@ -30,7 +30,7 @@ std::shared_ptr<SceneNode> CreateColoredNode(
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetScale(scale);
     Material material;
-    material.SetPipeline(pipeline);
+    material.SetShader(pipeline);
     material.SetVector4("baseColor", color);
     node->SetMaterial(material);
     return node;
@@ -57,20 +57,20 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    MaterialPipelineDesc opaque_desc;
+    ShaderDesc opaque_desc;
     opaque_desc.vertex_shader =
         leisure::examples::ShaderPath(argv[0], "simple_color.vert.slang");
     opaque_desc.fragment_shader =
         leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang");
     auto opaque_pipeline =
-        assets->LoadMaterialPipeline(opaque_desc);
+        assets->LoadMaterialShader(opaque_desc);
 
-    MaterialPipelineDesc transparent_desc = opaque_desc;
+    ShaderDesc transparent_desc = opaque_desc;
     transparent_desc.pipeline_state.blend_enable = true;
     transparent_desc.pipeline_state.depth_write_enable = false;
     transparent_desc.pipeline_state.cull_mode = CullMode::None;
     auto transparent_pipeline =
-        assets->LoadMaterialPipeline(transparent_desc);
+        assets->LoadMaterialShader(transparent_desc);
     if (!opaque_pipeline || !transparent_pipeline) {
         return -1;
     }
@@ -103,7 +103,7 @@ int main(int argc, char* argv[]) {
     camera.LookAt(Vec3(0.0f, -0.2f, 0.0f));
 
     float elapsed = 0.0f;
-    engine.SetUpdateCallback([&](float delta_time) {
+    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         elapsed += delta_time;
         if (input->GetKeyboard()->IsKeyDown(KeyCode::Escape)) {
             window->RequestClose();

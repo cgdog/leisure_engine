@@ -858,6 +858,14 @@ namespace leisure {
                      push_constant_names.find(param->getName()) !=
                          push_constant_names.end());
                 if (is_push_constant) {
+                    const uint32_t binding = param->getBindingIndex();
+                    if (stage == RHIShaderStage::Vertex) {
+                        layout.vertex_push_constant_binding = binding;
+                    } else if (stage == RHIShaderStage::Fragment) {
+                        layout.fragment_push_constant_binding = binding;
+                    } else if (stage == RHIShaderStage::Compute) {
+                        layout.compute_push_constant_binding = binding;
+                    }
                     ReflectSlangPushConstantFields(param, &layout);
                     continue;
                 }
@@ -1219,6 +1227,12 @@ namespace leisure {
         desc.push_constant_size = pipeline_layout.push_constant_size;
         desc.push_constant_stage_flags =
             pipeline_layout.push_constant_stage_flags;
+        desc.vertex_push_constant_binding =
+            pipeline_layout.vertex_push_constant_binding;
+        desc.fragment_push_constant_binding =
+            pipeline_layout.fragment_push_constant_binding;
+        desc.compute_push_constant_binding =
+            pipeline_layout.compute_push_constant_binding;
         desc.color_attachment_format =
             pipeline_desc.color_attachment_format;
         desc.color_attachment_count = pipeline_desc.color_attachment_count;
@@ -1363,6 +1377,12 @@ namespace leisure {
         desc.push_constant_size = shader_it->second.layout.push_constant_size;
         desc.push_constant_stage_flags =
             shader_it->second.layout.push_constant_stage_flags;
+        desc.vertex_push_constant_binding =
+            shader_it->second.layout.vertex_push_constant_binding;
+        desc.fragment_push_constant_binding =
+            shader_it->second.layout.fragment_push_constant_binding;
+        desc.compute_push_constant_binding =
+            shader_it->second.layout.compute_push_constant_binding;
         for (const auto& binding : shader_it->second.layout.descriptor_bindings) {
             desc.descriptor_bindings.push_back({
                 .set = binding.set,
@@ -2826,6 +2846,12 @@ namespace leisure {
         merged.push_constant_properties = vertex_layout.push_constant_properties;
         merged.push_constant_size = vertex_layout.push_constant_size;
         merged.push_constant_stage_flags = vertex_layout.push_constant_stage_flags;
+        merged.vertex_push_constant_binding =
+            vertex_layout.vertex_push_constant_binding;
+        merged.fragment_push_constant_binding =
+            fragment_layout.fragment_push_constant_binding;
+        merged.compute_push_constant_binding =
+            vertex_layout.compute_push_constant_binding;
 
         std::unordered_set<std::string> property_names;
         for (const auto& property : merged.push_constant_properties) {

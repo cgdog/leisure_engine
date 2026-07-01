@@ -108,6 +108,9 @@ namespace leisure {
         // Push constant size (0 = no push constants)
         uint32_t push_constant_size = 0;
         uint32_t push_constant_stage_flags = 0;
+        uint32_t vertex_push_constant_binding = 0;
+        uint32_t fragment_push_constant_binding = 0;
+        uint32_t compute_push_constant_binding = 0;
         
         // Render pass attachment format (backend-specific)
         uint32_t color_attachment_format = 0;
