@@ -238,11 +238,16 @@ namespace leisure {
         });
 
         window_->SetCloseCallback([this]() {
+            if (close_request_callback_ && !close_request_callback_()) {
+                LOG_INFO("Window close canceled by application");
+                return false;
+            }
             shutdown_requested_ = true;
             if (event_bus_) {
                 event_bus_->Publish(WindowCloseEvent{});
             }
             LOG_INFO("Window close requested");
+            return true;
         });
         window_->SetKeyCallback([this](const KeyEvent& event) {
             if (input_system_) input_system_->ProcessEvent(event);
@@ -337,6 +342,7 @@ namespace leisure {
                 return false;
             }
             tool_ui_backend_->SetPerformanceStats(performance_stats_.get());
+            tool_ui_backend_->SetRenderer(renderer_.get());
         }
 
         if (config_.enable_overlay_ui) {
@@ -361,7 +367,12 @@ namespace leisure {
                     if (tool_ui_backend_) {
                         graph.AddPass(
                             "Tool UI",
-                            [](RenderGraphPassBuilder& builder) {
+                            [this](RenderGraphPassBuilder& builder) {
+                                for (TextureHandle texture :
+                                     tool_ui_backend_
+                                         ->GetFrameTextureReads()) {
+                                    builder.ReadTexture(texture);
+                                }
                                 builder.WriteBackbuffer();
                             },
                             [this, image_index](

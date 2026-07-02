@@ -78,10 +78,11 @@ namespace leisure {
 
         /**
          * @brief Sets the callback for window close events.
-         * 
-         * @param callback Function called when window is closed.
+         *
+         * @param callback Function called when close is requested. Return true
+         * to accept the close request, or false to keep the window open.
          */
-        void SetCloseCallback(std::function<void()> callback) override;
+        void SetCloseCallback(std::function<bool()> callback) override;
         void SetKeyCallback(
             std::function<void(const KeyEvent&)> callback) override;
         void SetMouseButtonCallback(

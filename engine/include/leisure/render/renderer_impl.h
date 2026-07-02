@@ -112,6 +112,8 @@ namespace leisure {
             TextureHandle texture, uint32_t width, uint32_t height) override;
         bool GetTextureInfo(
             TextureHandle texture, TextureInfo* info) const override;
+        bool GetTextureBinding(
+            TextureHandle texture, TextureBindingInfo* binding) const override;
         void DestroyTexture(TextureHandle texture) override;
         uint32_t GetRenderWidth() const override;
         uint32_t GetRenderHeight() const override;

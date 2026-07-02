@@ -62,8 +62,8 @@ Do not use C++20 modules.
 - `engine/shaders/post_processing/`: shared fullscreen, bloom, vignette,
   tone-mapping, and post-process example shaders.
 - `third_party/`: vendored dependencies.
-- `editor/`: planned standalone editor application. It is present but not
-  currently enabled from the root CMake file.
+- `editor/`: standalone editor application, built only when
+  `LEISURE_BUILD_EDITOR=ON`.
 - `editor/docs/`: editor architecture and implementation planning documents.
 
 ## Build And Run
@@ -208,11 +208,184 @@ when implementing editor work.
 
 Planned editor direction:
 
-- Build a standalone `leisure_editor` executable under `editor/`, gated by a
-  future `LEISURE_BUILD_EDITOR` CMake option.
+- Build and iterate on the standalone `leisure_editor` executable under
+  `editor/`, gated by `LEISURE_BUILD_EDITOR`.
 - Keep the first editor milestones small and runnable: application shell,
   fixed ToolUI panels, document model, hierarchy, inspector, save/load, then
   viewport, picking, gizmos, assets, and play mode.
+- The initial M1 shell is implemented: it creates a default edit scene and
+  draws ToolUI menu, hierarchy, inspector, viewport, console, and performance
+  panels.
+- The first M2 slice is implemented: `EditorDocument` is the scene edit/save
+  source, `.lescene` files use `SaveSystem`, and `SceneRuntimeBridge` rebuilds
+  the runtime `Scene` from document data.
+- The editor has a snapshot-based undo/redo command stack. Creation, deletion,
+  duplicate selection, Inspector property edits, `Parent Id` reparenting, and
+  Hierarchy drag/drop reparenting should flow through commands.
+- The first M3 asset slice is implemented: `AssetDatabase` scans the editor
+  `assets/` root, Asset Browser can refresh/search/select assets, and glTF/glb
+  assets can create document entities saved by relative path and previewed
+  through `SceneRuntimeBridge`. `leisure_editor_asset_database_tests` covers
+  extension classification, scan results, directory parent recording,
+  search/type/directory filtering, missing-root empty scans, and non-directory
+  root errors.
+- The second M3 render-component slice is implemented: the Create menu can add
+  procedural Cube, Sphere, and Plane entities, and the MeshRenderer inspector
+  edits procedural base color, roughness, and metallic values saved in
+  `.lescene` and reflected into the runtime simple-color material preview.
+- The third M3 texture slice is implemented: Texture assets selected in Asset
+  Browser can be applied to the selected procedural MeshRenderer as an albedo
+  texture, saved as a relative `albedo_texture_path`, loaded through
+  `RenderAssetManager::LoadTexture`, and sampled by `simple_color`.
+- The fourth M3 environment slice is implemented: Environment assets selected
+  in Asset Browser can be saved as scene-level environment settings, adjusted
+  from the Viewport panel, and applied during runtime rebuild through
+  `Engine::LoadEnvironmentMap` for IBL and optional skybox.
+- The fifth M3 asset-browser slice is implemented: asset scanning records
+  directories and parent directories, and Asset Browser can filter the asset
+  list recursively through a ToolUI directory tree.
+- The sixth M3 glTF-material slice is implemented: the glTF MeshRenderer
+  inspector can enable Override Material and edit base color, roughness, and
+  metallic values; `SceneRuntimeBridge` applies those factors to every generated
+  glTF submesh material and disables albedo/metallic-roughness texture flags
+  for that override.
+- The seventh M3 asset-drag slice is implemented: `ToolUI` has backend-neutral
+  drag/drop helpers, Asset Browser rows can start asset payload drags, and the
+  Viewport window accepts those drops to create glTF entities, apply textures to
+  the selected procedural mesh, or apply scene environments. `ToolUI` also has
+  an item-level drag/drop target helper used by Hierarchy entity reparenting.
+- The eighth M3 scene-asset slice is implemented: `.lescene` assets selected in
+  Asset Browser or dropped on the Viewport request Load Scene through the M6
+  dirty-scene Save First/Discard/Cancel flow.
+- The ninth M3 resource-diagnostics slice is implemented: runtime rebuild
+  failures for glTF assets, albedo textures, environment maps, and editor
+  shaders now include requested paths, resolved paths, and ResourceManager
+  search paths, with missing-file cases separated from loader/bake failures.
+- The tenth M3 asset-details slice is implemented: `AssetDatabase` records
+  size and last-write-time metadata, and Asset Browser selected-asset details
+  show file status, size, modified time, folder, and absolute path.
+- The eleventh M3 asset-reference diagnostics slice is implemented: Asset
+  Browser collects current scene environment, glTF, and albedo texture
+  references, shows missing-reference counts, and displays reference source,
+  usage, status, and resolved path details.
+- The first M4 viewport slice is implemented: `ToolUI` can display renderer
+  `TextureHandle` images and reports content-region availability, ToolUI late
+  graph passes declare those texture reads, and the editor Viewport panel
+  renders the scene into resizable color/depth render textures before drawing
+  the color texture in the panel.
+- The second M4 viewport-input slice is implemented: `ToolUI` exposes current
+  window focus, item hover/rect, and mouse-position queries; the editor tracks
+  the viewport image rect/UV and supports editor-camera orbit, pan, zoom, and
+  keyboard movement through `InputSystem` while avoiding unrelated ToolUI
+  capture.
+- The third M4 picking slice is implemented: viewport left-click builds a
+  world-space ray from the editor camera and viewport UV, intersects visible
+  editor mesh entities against document-side approximate bounding spheres, and
+  updates `selected_entity_id_` so Hierarchy and Inspector follow the pick.
+- The fourth M4 picking slice is implemented: editor-side mesh local bounds
+  now drive viewport CPU picking through ray/AABB tests; procedural meshes use
+  generator-matched AABBs, and glTF entities use ResourceManager-computed model
+  AABBs when available before falling back to the conservative glTF box.
+- The fifth M4 viewport-navigation slice is implemented: the View menu and
+  Viewport panel expose `Frame Selection`, which fits the editor orbit camera
+  to the selected mesh world bounds using current viewport aspect and camera
+  FOV.
+- The sixth M4 translate-gizmo interaction slice is implemented: editor-only
+  transform/gizmo helpers support X/Y/Z axis picking from viewport rays;
+  dragging a selected entity moves it along world axes, refreshes the runtime
+  preview during the drag, and commits one undoable `Translate Gizmo` command
+  on mouse release.
+- The seventh M4 translate-gizmo visual slice is implemented: `ToolUI` exposes
+  backend-neutral 2D line/circle drawing, and the Viewport overlays projected
+  translate gizmo axes and endpoint handles on the render texture image with
+  hover/drag highlighting.
+- The eighth M4 translate-gizmo picking slice is implemented: hover and
+  mouse-down hit testing now use pixel distances against the same projected
+  screen-space axis segments that the Viewport draws, so picking matches the
+  visible fixed-size axis and endpoint handles.
+- The ninth M4 translate-gizmo clipping slice is implemented: projected
+  translate axes can extend beyond the Viewport image, then get clipped to the
+  image rect before both drawing and hit testing so partially offscreen axes
+  remain visible and clickable.
+- The tenth M4 translate-gizmo threshold slice is implemented: mouse-down on a
+  translate axis creates a pending gizmo action, but Transform edits and undo
+  capture only begin after the mouse moves past a small screen-space drag
+  threshold.
+- The eleventh M4 viewport item-state slice is implemented: `ToolUI` exposes
+  backend-neutral item active/clicked queries, and the editor Viewport image
+  registers a stable interactive item id so selection, gizmo starts, and
+  camera drag starts are owned by the Viewport image instead of raw window
+  hover alone.
+- The second M6 editor-interaction slice is implemented: keyboard shortcuts
+  now invoke New/Load/Save Scene, Undo/Redo, Duplicate/Delete Selection, and
+  Frame Selection when ToolUI is not capturing text; Ctrl/Cmd also suppresses
+  viewport WASD camera navigation for that frame.
+- The first M5 lights/camera inspector slice is implemented: the Create menu
+  can add Ambient, Directional, Point, Spot, and Area Light entities;
+  LightComponent inspector edits type, color, intensity, and type-specific
+  position/direction/range fields; CameraComponent inspector edits FOV,
+  near plane, and far plane, and `Use As Preview Camera` can sync a camera
+  entity's world position/direction and camera parameters into the editor
+  viewport camera.
+- The second M5 physics-preview slice is implemented: `EditorDocument` has a
+  serializable PhysicsBody component, the procedural MeshRenderer inspector can
+  add/remove/edit rigid-body shape and material parameters, and the Viewport
+  `Physics Preview` toggle asks `SceneRuntimeBridge` to create/destroy runtime
+  `PhysicsWorld` bodies while preserving document transforms as the edit source.
+  The first version is intended for procedural mesh validation; glTF physics
+  preview should wait until scene-node transform parenting is tightened.
+- The third M5 scene-camera slice is implemented: `EditorDocument` persists an
+  `active_camera` scene-camera slot, CameraComponent inspector can set or clear
+  it, Hierarchy marks the active scene camera, and the Viewport can lock preview
+  to that camera while keeping picking enabled and editor camera movement
+  paused.
+- The fourth M5 camera-authoring slice is implemented: CameraComponent
+  inspector can `Match To Viewport Camera`, writing the current viewport/editor
+  camera position, orientation, FOV, near plane, and far plane back to the
+  selected camera entity through the command stack.
+- The fifth M5 camera-visualization slice is implemented: the editor Viewport
+  overlays editor-only frustum lines and origin handles for visible
+  CameraComponent entities, highlighting the active scene camera and the
+  selected camera.
+- The sixth M5 camera-picking slice is implemented: Viewport clicks can select
+  visible CameraComponent entities through the same screen-space frustum lines
+  and origin handles used by the camera overlay, with hover highlighting.
+- The seventh M5 light-visualization slice is implemented: the editor Viewport
+  overlays editor-only light origin markers plus directional/range hints for
+  visible LightComponent entities, supports hover and click selection for those
+  overlays, and tests camera overlays before light overlays before mesh picking.
+- The eighth M5 light-transform slice is implemented: point, spot, and area
+  light positions are derived from the entity world Transform; Light Position
+  Inspector edits write back to Transform, translate gizmo/reparent operations
+  refresh serialized `light.position`, and runtime light submission uses the
+  node world position.
+- The ninth M5 preview-stats slice is implemented: the Performance panel shows
+  editor entity/component counts, runtime bridge node count, and physics body
+  count in addition to RHI/FPS/frame/draw/triangle/UI stats.
+- The first M6 project-workflow slice is implemented: the Project panel edits
+  project root and scene path, supports New/Open Project, Save Scene As, Load
+  Scene Path, and a persistent recent projects list stored in the user config
+  `editor_settings.json`. `.leisureproject` files are implemented via
+  `SaveSystem`; New Project writes one, and Open Project accepts either a
+  project root or the `.leisureproject` file path. Project root plus
+  `.leisureproject` `asset_root`, `startup_scene`, and `editor.last_open_scene`
+  update the editor asset root, ResourceManager search paths,
+  RenderAssetManager cache, asset scan, and current scene path. New Scene, Load
+  Scene, New/Open Project, menu Exit, and OS window close now run through a dirty-scene
+  Save First/Discard/Cancel flow backed by `ProjectActionGuard`. OS close uses
+  `Engine::SetCloseRequestCallback` so the editor can cancel the close request.
+  `LEISURE_BUILD_TESTS` adds `leisure_editor_serialization_tests` for
+  `.leisureproject` and `.lescene` roundtrips plus project path utility
+  coverage, and `leisure_editor_project_action_tests` for dirty action
+  deferral, cancel, and save-failure restoration. `leisure_editor_document_tests`
+  covers default document entities, parent validation, reparent cycle
+  prevention, subtree deletion, duplicate subtree ID/parent remapping, and
+  command-stack undo/redo snapshot restoration. `leisure_editor_asset_database_tests`
+  covers Asset Browser scan and filter behavior. The Project panel shows the
+  latest project/scene file operation status, including save/load errors and
+  backup recovery. First-pass resource path diagnostics are implemented; finer
+  loader warn/error surfacing and broader non-rendering editor tests are still
+  pending.
 - Use an editor-owned `EditorDocument` with stable entity IDs as the source of
   saved scene data. Do not serialize runtime `SceneNode*`, renderer handles, RHI
   objects, or backend-native handles.

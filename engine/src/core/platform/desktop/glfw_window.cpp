@@ -298,7 +298,7 @@ namespace leisure {
          * 
          * @param callback Close event handler.
          */
-        void SetCloseCallback(std::function<void()> callback) {
+        void SetCloseCallback(std::function<bool()> callback) {
             close_callback_ = std::move(callback);
         }
 
@@ -370,8 +370,12 @@ namespace leisure {
 
         static void WindowCloseCallback(GLFWwindow* window) {
             auto* self = static_cast<Impl*>(glfwGetWindowUserPointer(window));
-            if (self && self->close_callback_) {
-                self->close_callback_();
+            if (!self || !self->close_callback_) {
+                return;
+            }
+
+            if (!self->close_callback_()) {
+                glfwSetWindowShouldClose(window, GLFW_FALSE);
             }
         }
 
@@ -430,7 +434,7 @@ namespace leisure {
         int framebuffer_width_ = 0;
         int framebuffer_height_ = 0;
         std::function<void(int, int)> resize_callback_;
-        std::function<void()> close_callback_;
+        std::function<bool()> close_callback_;
         std::function<void(const KeyEvent&)> key_callback_;
         std::function<void(const MouseButtonEvent&)> mouse_button_callback_;
         std::function<void(const MouseMoveEvent&)> mouse_move_callback_;
@@ -491,7 +495,7 @@ namespace leisure {
         impl_->SetResizeCallback(std::move(callback));
     }
 
-    void GLFWWindow::SetCloseCallback(std::function<void()> callback) {
+    void GLFWWindow::SetCloseCallback(std::function<bool()> callback) {
         impl_->SetCloseCallback(std::move(callback));
     }
 

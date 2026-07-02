@@ -3,6 +3,7 @@
 #include "leisure/rhi/rhi_environment.h"
 #include "leisure/rhi/rhi_device.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -61,6 +62,44 @@ std::string LowercaseExtension(const std::string& path) {
                        return static_cast<char>(std::tolower(c));
                    });
     return extension;
+}
+
+void ExpandBounds(ResourceBounds* bounds, const Vec3& point) {
+    if (!bounds) {
+        return;
+    }
+    if (!bounds->valid) {
+        bounds->min = point;
+        bounds->max = point;
+        bounds->valid = true;
+        return;
+    }
+    bounds->min = Min(bounds->min, point);
+    bounds->max = Max(bounds->max, point);
+}
+
+std::array<Vec3, 8> BoundsCorners(const ResourceBounds& bounds) {
+    return {
+        Vec3(bounds.min.x, bounds.min.y, bounds.min.z),
+        Vec3(bounds.max.x, bounds.min.y, bounds.min.z),
+        Vec3(bounds.min.x, bounds.max.y, bounds.min.z),
+        Vec3(bounds.max.x, bounds.max.y, bounds.min.z),
+        Vec3(bounds.min.x, bounds.min.y, bounds.max.z),
+        Vec3(bounds.max.x, bounds.min.y, bounds.max.z),
+        Vec3(bounds.min.x, bounds.max.y, bounds.max.z),
+        Vec3(bounds.max.x, bounds.max.y, bounds.max.z),
+    };
+}
+
+void MergeTransformedBounds(ResourceBounds* bounds,
+                            const ResourceBounds& source,
+                            const Mat4& transform) {
+    if (!bounds || !source.valid) {
+        return;
+    }
+    for (const Vec3& corner : BoundsCorners(source)) {
+        ExpandBounds(bounds, Vec3(transform * Vec4(corner, 1.0f)));
+    }
 }
 
 bool LoadFloatImageRGBA(const std::string& path,
@@ -886,6 +925,9 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                     vertex.position[0] = position[0];
                     vertex.position[1] = position[1];
                     vertex.position[2] = position[2];
+                    ExpandBounds(
+                        &mesh->bounds_,
+                        Vec3(position[0], position[1], position[2]));
                 }
 
                 // Normal
@@ -1328,6 +1370,18 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             instance.mesh_index = static_cast<uint32_t>(mesh_index);
             instance.name = "mesh_" + std::to_string(mesh_index);
             model->mesh_instances_.push_back(std::move(instance));
+        }
+    }
+
+    for (const GLTFMeshInstance& instance : model->mesh_instances_) {
+        if (instance.mesh_index >= model->meshes_.size()) {
+            continue;
+        }
+        const std::shared_ptr<Mesh>& mesh =
+            model->meshes_[instance.mesh_index];
+        if (mesh) {
+            MergeTransformedBounds(
+                &model->bounds_, mesh->GetBounds(), instance.transform);
         }
     }
 

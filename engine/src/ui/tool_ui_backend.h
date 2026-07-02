@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,7 @@ namespace leisure {
 enum class RHIBackend;
 class IRHICommandBuffer;
 class IRHIDevice;
+class IRenderer;
 class IRHISwapchain;
 class IWindow;
 class PerformanceStats;
@@ -27,6 +29,10 @@ public:
     virtual void EndFrame() = 0;
     virtual void Render(IRHICommandBuffer* command_buffer) = 0;
     virtual void SetPerformanceStats(PerformanceStats*) {}
+    virtual void SetRenderer(IRenderer*) {}
+    virtual std::span<const TextureHandle> GetFrameTextureReads() const {
+        return {};
+    }
     virtual void OnSwapchainRecreated(IRHISwapchain* swapchain) = 0;
 };
 

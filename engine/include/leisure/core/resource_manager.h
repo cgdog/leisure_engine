@@ -14,6 +14,12 @@
 
 namespace leisure {
 
+struct ResourceBounds {
+    Vec3 min = Vec3(0.0f);
+    Vec3 max = Vec3(0.0f);
+    bool valid = false;
+};
+
 /**
  * @brief Texture resource with both CPU and GPU data.
  */
@@ -182,6 +188,8 @@ public:
     uint32_t GetIndexCount() const { return static_cast<uint32_t>(indices_.size()); }
     uint32_t GetSubMeshCount() const { return static_cast<uint32_t>(sub_meshes_.size()); }
     const std::vector<SubMesh>& GetSubMeshes() const { return sub_meshes_; }
+    bool HasBounds() const { return bounds_.valid; }
+    const ResourceBounds& GetBounds() const { return bounds_; }
 
     // Allow ResourceManager to access private members
     friend class ResourceManager;
@@ -190,6 +198,7 @@ private:
     std::vector<Vertex> vertices_;
     std::vector<uint32_t> indices_;
     std::vector<SubMesh> sub_meshes_;
+    ResourceBounds bounds_;
 };
 
 /**
@@ -224,6 +233,8 @@ public:
     const std::vector<GLTFAnimationClip>& GetAnimations() const {
         return animations_;
     }
+    bool HasBounds() const { return bounds_.valid; }
+    const ResourceBounds& GetBounds() const { return bounds_; }
 
     friend class ResourceManager;
 
@@ -236,6 +247,7 @@ private:
     std::vector<uint32_t> scene_root_nodes_;
     std::vector<GLTFSkin> skins_;
     std::vector<GLTFAnimationClip> animations_;
+    ResourceBounds bounds_;
 };
 
 /**

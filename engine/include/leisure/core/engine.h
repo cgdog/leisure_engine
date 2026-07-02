@@ -88,6 +88,7 @@ namespace leisure {
             std::function<void(IRHICommandBuffer*, const RenderFrameData&)>;
         using RenderGraphCallback =
             std::function<void(RenderGraph&, const RenderFrameData&)>;
+        using CloseRequestCallback = std::function<bool()>;
         
         /**
          * @brief Constructs an Engine object.
@@ -229,6 +230,9 @@ namespace leisure {
         void SetRenderGraphCallback(RenderGraphCallback callback) {
             render_graph_callback_ = std::move(callback);
         }
+        void SetCloseRequestCallback(CloseRequestCallback callback) {
+            close_request_callback_ = std::move(callback);
+        }
 
     private:
         /**
@@ -262,6 +266,7 @@ namespace leisure {
         OverlayUICallback overlay_ui_callback_;
         PreRenderCallback pre_render_callback_;
         RenderGraphCallback render_graph_callback_;
+        CloseRequestCallback close_request_callback_;
         std::unique_ptr<ToolUIBackend> tool_ui_backend_;
         std::unique_ptr<OverlayRenderer> overlay_renderer_;
         Localization localization_;

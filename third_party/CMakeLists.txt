@@ -77,6 +77,7 @@ if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS OR
         imgui-1.92.6/imgui_tables.cpp
         imgui-1.92.6/imgui_widgets.cpp
         imgui-1.92.6/backends/imgui_impl_glfw.cpp
+        imgui-1.92.6/misc/cpp/imgui_stdlib.cpp
     )
     if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
         target_sources(leisure_imgui PRIVATE

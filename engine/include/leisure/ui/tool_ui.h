@@ -1,9 +1,12 @@
 #pragma once
 
 #include <span>
+#include <string>
 #include <string_view>
 
+#include <leisure/input/input_types.h>
 #include <leisure/math/math.h>
+#include <leisure/render/handles.h>
 
 namespace leisure {
 
@@ -31,13 +34,33 @@ public:
         ToolUICondition condition = ToolUICondition::FirstUse) = 0;
     virtual float GetDisplayWidth() const = 0;
     virtual float GetDisplayHeight() const = 0;
+    virtual float GetContentRegionAvailableWidth() const = 0;
+    virtual float GetContentRegionAvailableHeight() const = 0;
     virtual bool BeginWindow(std::string_view title) = 0;
     virtual void EndWindow() = 0;
+    virtual bool IsWindowFocused() const = 0;
+
+    virtual bool BeginMainMenuBar() = 0;
+    virtual void EndMainMenuBar() = 0;
+    virtual bool BeginMenu(std::string_view label, bool enabled = true) = 0;
+    virtual void EndMenu() = 0;
+    virtual bool MenuItem(std::string_view label,
+                          std::string_view shortcut = {},
+                          bool selected = false,
+                          bool enabled = true) = 0;
 
     virtual void Text(std::string_view text) = 0;
     virtual void TextFormat(const char* format, ...) = 0;
     virtual void Separator() = 0;
+    virtual void SameLine() = 0;
     virtual bool Checkbox(std::string_view label, bool* value) = 0;
+    virtual bool InputText(std::string_view label, std::string* value) = 0;
+    virtual bool InputFloat(std::string_view label, float* value,
+                            float step = 0.0f,
+                            float step_fast = 0.0f,
+                            std::string_view format = "%.3f") = 0;
+    virtual bool InputFloat3(std::string_view label, Vec3* value,
+                             std::string_view format = "%.3f") = 0;
     virtual bool SliderInt(std::string_view label, int* value,
                            int minimum, int maximum) = 0;
     virtual bool SliderFloat(std::string_view label, float* value,
@@ -51,6 +74,33 @@ public:
     virtual bool Combo(std::string_view label, int* selected_index,
                        std::span<const std::string_view> items) = 0;
     virtual bool Button(std::string_view label) = 0;
+    virtual bool Selectable(std::string_view label,
+                            bool selected = false) = 0;
+    virtual bool TreeNode(std::string_view label,
+                          bool default_open = false) = 0;
+    virtual void TreePop() = 0;
+    virtual bool Image(TextureHandle texture, float width, float height,
+                       std::string_view item_id = {}) = 0;
+    virtual void DrawLine(const Vec2& from, const Vec2& to,
+                          const Vec4& color,
+                          float thickness = 1.0f) = 0;
+    virtual void DrawCircleFilled(const Vec2& center, float radius,
+                                  const Vec4& color) = 0;
+    virtual bool IsItemHovered() const = 0;
+    virtual bool IsItemActive() const = 0;
+    virtual bool IsItemClicked(MouseButton button = MouseButton::Left)
+        const = 0;
+    virtual Vec2 GetItemRectMin() const = 0;
+    virtual Vec2 GetItemRectMax() const = 0;
+    virtual Vec2 GetMousePosition() const = 0;
+    virtual bool BeginDragDropSource(std::string_view payload_type,
+                                     std::string_view payload) = 0;
+    virtual void EndDragDropSource() = 0;
+    virtual bool BeginDragDropTarget() = 0;
+    virtual bool BeginWindowDragDropTarget() = 0;
+    virtual bool AcceptDragDropPayload(std::string_view payload_type,
+                                       std::string* payload) = 0;
+    virtual void EndDragDropTarget() = 0;
 
     virtual bool WantsKeyboardCapture() const = 0;
     virtual bool WantsMouseCapture() const = 0;

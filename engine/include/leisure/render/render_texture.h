@@ -23,4 +23,11 @@ struct TextureInfo {
     bool depth = false;
 };
 
+struct TextureBindingInfo {
+    IRHITexture* texture = nullptr;
+    IRHISampler* sampler = nullptr;
+    bool render_texture = false;
+    bool depth = false;
+};
+
 }  // namespace leisure

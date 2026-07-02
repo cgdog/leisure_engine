@@ -1575,6 +1575,26 @@ namespace leisure {
         return true;
     }
 
+    bool Renderer::GetTextureBinding(
+        TextureHandle texture, TextureBindingInfo* binding) const {
+        if (!binding) {
+            return false;
+        }
+        const auto it = textures_.find(texture);
+        if (it == textures_.end() || !it->second.rhi_texture ||
+            !it->second.rhi_sampler) {
+            return false;
+        }
+
+        binding->texture = it->second.rhi_texture;
+        binding->sampler = it->second.rhi_sampler;
+        binding->render_texture = it->second.render_texture;
+        binding->depth =
+            it->second.rhi_texture->GetFormat() ==
+            RHITextureFormat::D32_SFLOAT;
+        return true;
+    }
+
     void Renderer::DestroyTexture(TextureHandle texture) {
         auto it = textures_.find(texture);
         if (it != textures_.end()) {

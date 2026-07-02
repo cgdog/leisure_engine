@@ -15,6 +15,13 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
 option(LEISURE_BUILD_EXAMPLES "Build Leisure Engine development examples" ON)
+option(LEISURE_BUILD_EDITOR "Build Leisure Engine editor" OFF)
+option(LEISURE_BUILD_TESTS "Build Leisure Engine tests" OFF)
+
+if(LEISURE_BUILD_TESTS)
+    include(CTest)
+    enable_testing()
+endif()
 
 include(cmake/LeisureRHIBackends.cmake)
 include(cmake/LeisureRuntimeAssets.cmake)
@@ -97,7 +104,9 @@ add_subdirectory(engine)
 if(LEISURE_BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif()
-# add_subdirectory(editor)
+if(LEISURE_BUILD_EDITOR)
+    add_subdirectory(editor)
+endif()
 
 add_custom_target(leisure_runtime_assets ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders"

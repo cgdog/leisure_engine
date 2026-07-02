@@ -281,6 +281,8 @@ namespace leisure {
             TextureHandle texture, uint32_t width, uint32_t height) = 0;
         virtual bool GetTextureInfo(
             TextureHandle texture, TextureInfo* info) const = 0;
+        virtual bool GetTextureBinding(
+            TextureHandle texture, TextureBindingInfo* binding) const = 0;
         virtual void DestroyTexture(TextureHandle texture) = 0;
         virtual uint32_t GetRenderWidth() const = 0;
         virtual uint32_t GetRenderHeight() const = 0;
