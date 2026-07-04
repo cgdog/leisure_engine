@@ -38,6 +38,12 @@ public:
         released_.fill(false);
     }
 
+    void ClearState() {
+        down_.fill(false);
+        pressed_.fill(false);
+        released_.fill(false);
+    }
+
     void Process(const KeyEvent& event) {
         if (event.key == KeyCode::Unknown ||
             event.key == KeyCode::Count) {
@@ -94,6 +100,14 @@ public:
         scroll_delta_ = Vec2(0.0f);
     }
 
+    void ClearState() {
+        down_.fill(false);
+        pressed_.fill(false);
+        released_.fill(false);
+        delta_ = Vec2(0.0f);
+        scroll_delta_ = Vec2(0.0f);
+    }
+
     void Process(const MouseButtonEvent& event) {
         if (event.button == MouseButton::Count) {
             return;
@@ -113,6 +127,11 @@ public:
             delta_ += event.position - position_;
         }
         position_ = event.position;
+        has_position_ = true;
+    }
+
+    void SetPositionSilently(const Vec2& position) {
+        position_ = position;
         has_position_ = true;
     }
 
@@ -413,6 +432,7 @@ class InputSystem::Impl {
 public:
     KeyboardDevice keyboard;
     MouseDevice mouse;
+    InputCaptureState capture_state;
     std::vector<std::unique_ptr<InputActionMap>> action_maps;
 };
 
@@ -428,25 +448,64 @@ void InputSystem::BeginFrame() {
 }
 
 void InputSystem::Update() {
+    const IKeyboardDevice* keyboard =
+        impl_->capture_state.keyboard ? nullptr : &impl_->keyboard;
+    const IMouseDevice* mouse =
+        impl_->capture_state.mouse ? nullptr : &impl_->mouse;
     for (const auto& action_map : impl_->action_maps) {
-        action_map->Evaluate(&impl_->keyboard, &impl_->mouse);
+        action_map->Evaluate(keyboard, mouse);
     }
 }
 
 void InputSystem::ProcessEvent(const KeyEvent& event) {
+    if (impl_->capture_state.keyboard) {
+        return;
+    }
     impl_->keyboard.Process(event);
 }
 
 void InputSystem::ProcessEvent(const MouseButtonEvent& event) {
+    if (impl_->capture_state.mouse) {
+        return;
+    }
     impl_->mouse.Process(event);
 }
 
 void InputSystem::ProcessEvent(const MouseMoveEvent& event) {
+    if (impl_->capture_state.mouse) {
+        impl_->mouse.SetPositionSilently(event.position);
+        return;
+    }
     impl_->mouse.Process(event);
 }
 
 void InputSystem::ProcessEvent(const MouseScrollEvent& event) {
+    if (impl_->capture_state.mouse) {
+        return;
+    }
     impl_->mouse.Process(event);
+}
+
+void InputSystem::SetCaptureState(InputCaptureState capture_state) {
+    if (capture_state.keyboard && !impl_->capture_state.keyboard) {
+        impl_->keyboard.ClearState();
+    }
+    if (capture_state.mouse && !impl_->capture_state.mouse) {
+        impl_->mouse.ClearState();
+    }
+    impl_->capture_state = capture_state;
+}
+
+InputCaptureState InputSystem::GetCaptureState() const {
+    return impl_->capture_state;
+}
+
+bool InputSystem::IsKeyboardCaptured() const {
+    return impl_->capture_state.keyboard;
+}
+
+bool InputSystem::IsMouseCaptured() const {
+    return impl_->capture_state.mouse;
 }
 
 const IKeyboardDevice* InputSystem::GetKeyboard() const {

@@ -10,6 +10,11 @@
 
 namespace leisure {
 
+struct InputCaptureState {
+    bool keyboard = false;
+    bool mouse = false;
+};
+
 /**
  * @brief Central input hub for device state and device-independent actions.
  */
@@ -28,6 +33,11 @@ public:
     void ProcessEvent(const MouseButtonEvent& event);
     void ProcessEvent(const MouseMoveEvent& event);
     void ProcessEvent(const MouseScrollEvent& event);
+
+    void SetCaptureState(InputCaptureState capture_state);
+    InputCaptureState GetCaptureState() const;
+    bool IsKeyboardCaptured() const;
+    bool IsMouseCaptured() const;
 
     const IKeyboardDevice* GetKeyboard() const;
     const IMouseDevice* GetMouse() const;

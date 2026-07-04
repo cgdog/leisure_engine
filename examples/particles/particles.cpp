@@ -223,38 +223,29 @@ int main(int argc, char* argv[]) {
             particles.AddRenderGraphPass(graph);
         });
 
-    ToolUI* tool_ui = engine.GetToolUI();
     scene->CreateUpdateScript(
         "update_particles",
         [&](SceneNode&, float delta_time) {
             const float update_delta_time = runtime.DeltaTime(delta_time);
             const IKeyboardDevice* keyboard = input->GetKeyboard();
             const IMouseDevice* mouse = input->GetMouse();
-            const bool wants_keyboard =
-                tool_ui && tool_ui->WantsKeyboardCapture();
-            const bool wants_mouse =
-                tool_ui && tool_ui->WantsMouseCapture();
 
-            if (!wants_keyboard &&
-                keyboard->WasKeyPressedThisFrame(KeyCode::Escape)) {
+            if (keyboard->WasKeyPressedThisFrame(KeyCode::Escape)) {
                 window->RequestClose();
             }
-            if (!wants_keyboard &&
-                keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
+            if (keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
                 paused = !paused;
             }
-            if (!wants_keyboard &&
-                keyboard->WasKeyPressedThisFrame(KeyCode::B)) {
+            if (keyboard->WasKeyPressedThisFrame(KeyCode::B)) {
                 particles.Emit(160);
             }
 
-            if (!wants_mouse && mouse->IsButtonDown(MouseButton::Right)) {
+            if (mouse->IsButtonDown(MouseButton::Right)) {
                 const Vec2 mouse_delta = mouse->GetDelta();
                 camera_controller.ProcessMouseMovement(
                     mouse_delta.x, -mouse_delta.y);
             }
-            const float zoom_input =
-                wants_mouse ? 0.0f : mouse->GetScrollDelta().y;
+            const float zoom_input = mouse->GetScrollDelta().y;
             camera_controller.ProcessScroll(zoom_input);
             camera_controller.Update(update_delta_time);
 

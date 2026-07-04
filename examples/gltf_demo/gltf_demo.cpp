@@ -24,14 +24,13 @@ namespace {
 
 class GLTFDemoController final : public SceneScript {
 public:
-    GLTFDemoController(Engine* engine, IWindow* window, InputSystem* input,
+    GLTFDemoController(IWindow* window, InputSystem* input,
                        CameraController* camera_controller,
                        GLTFSceneInstance model_instance,
                        std::shared_ptr<SceneNode> skybox_node,
                        bool render_skybox, bool auto_rotate,
                        leisure::examples::ExampleRuntime* runtime)
-        : engine_(engine),
-          window_(window),
+        : window_(window),
           input_(input),
           camera_controller_(camera_controller),
           model_instance_(std::move(model_instance)),
@@ -51,59 +50,49 @@ public:
             return;
         }
 
-        ToolUI* tool_ui = engine_ ? engine_->GetToolUI() : nullptr;
-        const bool keyboard_captured =
-            tool_ui && tool_ui->WantsKeyboardCapture();
-        const bool mouse_captured = tool_ui && tool_ui->WantsMouseCapture();
-
-        if (!keyboard_captured &&
-            keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
+        if (keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
             auto_rotate_ = !auto_rotate_;
             LOG_INFO("Auto-rotation: {}", auto_rotate_ ? "ON" : "OFF");
         }
 
-        if (!keyboard_captured && skybox_node_ &&
+        if (skybox_node_ &&
             keyboard->WasKeyPressedThisFrame(KeyCode::B)) {
             render_skybox_ = !render_skybox_;
             skybox_node_->SetVisible(render_skybox_);
             LOG_INFO("Skybox: {}", render_skybox_ ? "ON" : "OFF");
         }
 
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::Escape)) {
+        if (keyboard->IsKeyDown(KeyCode::Escape)) {
             window_->RequestClose();
             return;
         }
 
         const float update_delta_time =
             runtime_ ? runtime_->DeltaTime(delta_time) : delta_time;
-        if (mouse_captured) {
+        const bool left_pressed = mouse->IsButtonDown(MouseButton::Left);
+        const Vec2 mouse_position = mouse->GetPosition();
+        if (left_pressed && !mouse_down_) {
+            mouse_down_ = true;
+            last_mouse_position_ = mouse_position;
+        } else if (left_pressed && mouse_down_) {
+            const Vec2 delta = mouse_position - last_mouse_position_;
+            camera_controller_->ProcessMouseMovement(-delta.x, -delta.y);
+            last_mouse_position_ = mouse_position;
+        } else if (!left_pressed) {
             mouse_down_ = false;
-        } else {
-            const bool left_pressed = mouse->IsButtonDown(MouseButton::Left);
-            const Vec2 mouse_position = mouse->GetPosition();
-            if (left_pressed && !mouse_down_) {
-                mouse_down_ = true;
-                last_mouse_position_ = mouse_position;
-            } else if (left_pressed && mouse_down_) {
-                const Vec2 delta = mouse_position - last_mouse_position_;
-                camera_controller_->ProcessMouseMovement(-delta.x, -delta.y);
-                last_mouse_position_ = mouse_position;
-            } else if (!left_pressed) {
-                mouse_down_ = false;
-            }
-
-            const float scroll = mouse->GetScrollDelta().y;
-            if (std::abs(scroll) > 0.0001f) {
-                camera_controller_->ProcessScroll(scroll);
-            }
         }
 
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::Equal)) {
+        const float scroll = mouse->GetScrollDelta().y;
+        if (std::abs(scroll) > 0.0001f) {
+            camera_controller_->ProcessScroll(scroll);
+        }
+
+        if (keyboard->IsKeyDown(KeyCode::Equal)) {
             camera_controller_->SetDistance(
                 camera_controller_->GetDistance() -
                     2.0f * update_delta_time);
         }
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::Minus)) {
+        if (keyboard->IsKeyDown(KeyCode::Minus)) {
             camera_controller_->SetDistance(
                 camera_controller_->GetDistance() +
                     2.0f * update_delta_time);
@@ -120,7 +109,6 @@ public:
     }
 
 private:
-    Engine* engine_ = nullptr;
     IWindow* window_ = nullptr;
     InputSystem* input_ = nullptr;
     CameraController* camera_controller_ = nullptr;
@@ -307,7 +295,7 @@ int main(int argc, char* argv[]) {
 
     auto controller_node = scene->CreateNode("gltf_demo_controller");
     controller_node->AddScript<GLTFDemoController>(
-        &engine, window, input, &camera_controller, model_instance, skybox_node,
+        window, input, &camera_controller, model_instance, skybox_node,
         render_skybox, auto_rotate, &runtime);
 
     engine.SetUpdateCallback([&](float) {

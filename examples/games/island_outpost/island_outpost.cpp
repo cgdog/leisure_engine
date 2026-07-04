@@ -868,28 +868,20 @@ int main(int argc, char* argv[]) {
             window->RequestClose();
         }
 
-        ToolUI* tool_ui = engine.GetToolUI();
-        const bool keyboard_captured =
-            tool_ui && tool_ui->WantsKeyboardCapture();
-        const bool mouse_captured = tool_ui && tool_ui->WantsMouseCapture();
-
-        if (!keyboard_captured) {
-            constexpr std::array<KeyCode,
-                                 static_cast<size_t>(BuildOption::Count)>
-                kBuildKeys = {
-                    KeyCode::Number1, KeyCode::Number2, KeyCode::Number3,
-                    KeyCode::Number4, KeyCode::Number5, KeyCode::Number6,
-                    KeyCode::Number7, KeyCode::Number8, KeyCode::Number9};
-            for (int i = 0; i < static_cast<int>(BuildOption::Count); ++i) {
-                if (keyboard->IsKeyDown(kBuildKeys[static_cast<size_t>(i)])) {
-                    selected_build = i;
-                }
+        constexpr std::array<KeyCode, static_cast<size_t>(BuildOption::Count)>
+            kBuildKeys = {
+                KeyCode::Number1, KeyCode::Number2, KeyCode::Number3,
+                KeyCode::Number4, KeyCode::Number5, KeyCode::Number6,
+                KeyCode::Number7, KeyCode::Number8, KeyCode::Number9};
+        for (int i = 0; i < static_cast<int>(BuildOption::Count); ++i) {
+            if (keyboard->IsKeyDown(kBuildKeys[static_cast<size_t>(i)])) {
+                selected_build = i;
             }
         }
 
         const Vec2 mouse_position = mouse->GetPosition();
         const bool right_down = mouse->IsButtonDown(MouseButton::Right);
-        if (right_down && !mouse_captured) {
+        if (right_down) {
             if (!rotating_camera) {
                 rotating_camera = true;
                 last_mouse_position = mouse_position;
@@ -907,7 +899,7 @@ int main(int argc, char* argv[]) {
         }
 
         const float scroll = mouse->GetScrollDelta().y;
-        if (!mouse_captured && std::abs(scroll) > 0.001f) {
+        if (std::abs(scroll) > 0.001f) {
             camera.distance =
                 Clamp(camera.distance - scroll * 2.0f, 25.0f, 65.0f);
         }
@@ -917,12 +909,10 @@ int main(int argc, char* argv[]) {
         const Vec3 camera_right(
             std::cos(camera.yaw), 0.0f, -std::sin(camera.yaw));
         Vec3 pan(0.0f);
-        if (!keyboard_captured) {
-            if (keyboard->IsKeyDown(KeyCode::W)) pan -= camera_forward;
-            if (keyboard->IsKeyDown(KeyCode::S)) pan += camera_forward;
-            if (keyboard->IsKeyDown(KeyCode::A)) pan -= camera_right;
-            if (keyboard->IsKeyDown(KeyCode::D)) pan += camera_right;
-        }
+        if (keyboard->IsKeyDown(KeyCode::W)) pan -= camera_forward;
+        if (keyboard->IsKeyDown(KeyCode::S)) pan += camera_forward;
+        if (keyboard->IsKeyDown(KeyCode::A)) pan -= camera_right;
+        if (keyboard->IsKeyDown(KeyCode::D)) pan += camera_right;
         if (Dot(pan, pan) > 0.0001f) {
             camera.target += Normalize(pan) * delta_time * 14.0f;
             camera.target.x = Clamp(camera.target.x, -19.0f, 19.0f);
@@ -934,8 +924,7 @@ int main(int argc, char* argv[]) {
         hover_x = -1;
         hover_z = -1;
         Vec3 hit;
-        if (!mouse_captured &&
-            ScreenToPlane(
+        if (ScreenToPlane(
                 window, mouse, camera_view.view_projection, 0.0f, &hit) &&
             WorldToCell(hit, &hover_x, &hover_z)) {
             const Cell& cell = cell_at(hover_x, hover_z);
@@ -956,8 +945,8 @@ int main(int argc, char* argv[]) {
         }
 
         const bool left_down = mouse->IsButtonDown(MouseButton::Left);
-        if (left_down && !previous_left_down && !mouse_captured &&
-            !victory && !defeat && hover_x >= 0 && hover_z >= 0) {
+        if (left_down && !previous_left_down && !victory && !defeat &&
+            hover_x >= 0 && hover_z >= 0) {
             const BuildOptionSpec& option =
                 build_options[static_cast<size_t>(selected_build)];
             if (option.is_road) {

@@ -204,42 +204,35 @@ int main(int argc, char* argv[]) {
         ui.EndWindow();
     });
 
-    ToolUI* tool_ui = engine.GetToolUI();
     scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         const float update_delta_time = runtime.DeltaTime(delta_time);
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
-        const bool wants_keyboard =
-            tool_ui && tool_ui->WantsKeyboardCapture();
-        const bool wants_mouse = tool_ui && tool_ui->WantsMouseCapture();
 
-        if (!wants_keyboard &&
-            keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
+        if (keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
             rotating = !rotating;
             LOG_INFO("Rotation: {}", rotating ? "ON" : "OFF");
         }
 
-        if (!wants_keyboard) {
-            camera_controller.ProcessKeyboard(
-                keyboard->IsKeyDown(KeyCode::W),
-                keyboard->IsKeyDown(KeyCode::S),
-                keyboard->IsKeyDown(KeyCode::A),
-                keyboard->IsKeyDown(KeyCode::D),
-                keyboard->IsKeyDown(KeyCode::Q),
-                keyboard->IsKeyDown(KeyCode::E));
-        }
+        camera_controller.ProcessKeyboard(
+            keyboard->IsKeyDown(KeyCode::W),
+            keyboard->IsKeyDown(KeyCode::S),
+            keyboard->IsKeyDown(KeyCode::A),
+            keyboard->IsKeyDown(KeyCode::D),
+            keyboard->IsKeyDown(KeyCode::Q),
+            keyboard->IsKeyDown(KeyCode::E));
 
-        if (!wants_mouse && mouse->IsButtonDown(MouseButton::Left)) {
+        if (mouse->IsButtonDown(MouseButton::Left)) {
             const Vec2 mouse_delta = mouse->GetDelta();
             camera_controller.ProcessMouseMovement(
                 mouse_delta.x, -mouse_delta.y);
         }
 
-        float zoom_input = wants_mouse ? 0.0f : mouse->GetScrollDelta().y;
-        if (!wants_keyboard && keyboard->IsKeyDown(KeyCode::Equal)) {
+        float zoom_input = mouse->GetScrollDelta().y;
+        if (keyboard->IsKeyDown(KeyCode::Equal)) {
             zoom_input += update_delta_time * 4.0f;
         }
-        if (!wants_keyboard && keyboard->IsKeyDown(KeyCode::Minus)) {
+        if (keyboard->IsKeyDown(KeyCode::Minus)) {
             zoom_input -= update_delta_time * 4.0f;
         }
         camera_controller.ProcessScroll(zoom_input);

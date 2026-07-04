@@ -219,6 +219,9 @@ namespace leisure {
         }
         ToolUI* GetToolUI() const;
         OverlayUI* GetOverlayUI() const;
+        InputCaptureState GetInputCaptureState() const;
+        bool IsKeyboardInputCaptured() const;
+        bool IsMouseInputCaptured() const;
         uint32_t GetCurrentFrameIndex() const { return current_frame_; }
         uint32_t GetFramesInFlight() const {
             return static_cast<uint32_t>(command_buffers_.size());

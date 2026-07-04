@@ -186,8 +186,6 @@ namespace leisure {
                 FramePhaseStep{FramePhase::PlatformEvents,
                                &FrameRunContext::PlatformEventsCallback,
                                this, false},
-                FramePhaseStep{FramePhase::InputUpdate,
-                               &FrameRunContext::InputUpdateCallback, this},
                 FramePhaseStep{FramePhase::FrameTiming,
                                &FrameRunContext::FrameTimingCallback, this},
                 FramePhaseStep{FramePhase::BeginFrameStats,
@@ -206,6 +204,8 @@ namespace leisure {
                                this},
                 FramePhaseStep{FramePhase::ToolUI,
                                &FrameRunContext::ToolUICallback, this},
+                FramePhaseStep{FramePhase::InputUpdate,
+                               &FrameRunContext::InputUpdateCallback, this},
                 FramePhaseStep{FramePhase::ApplicationUpdate,
                                &FrameRunContext::ApplicationUpdateCallback,
                                this},
@@ -440,6 +440,7 @@ namespace leisure {
         }
 
         bool ToolUI() {
+            InputCaptureState capture_state;
             if (engine->tool_ui_backend_) {
                 engine->tool_ui_backend_->BeginFrame();
                 if (engine->performance_stats_ &&
@@ -453,6 +454,13 @@ namespace leisure {
                     engine->tool_ui_callback_(*engine->tool_ui_backend_);
                 }
                 engine->tool_ui_backend_->EndFrame();
+                capture_state.keyboard =
+                    engine->tool_ui_backend_->WantsKeyboardCapture();
+                capture_state.mouse =
+                    engine->tool_ui_backend_->WantsMouseCapture();
+            }
+            if (engine->input_system_) {
+                engine->input_system_->SetCaptureState(capture_state);
             }
             return true;
         }
@@ -1252,5 +1260,18 @@ namespace leisure {
 
     OverlayUI* Engine::GetOverlayUI() const {
         return overlay_renderer_ ? &overlay_renderer_->GetUI() : nullptr;
+    }
+
+    InputCaptureState Engine::GetInputCaptureState() const {
+        return input_system_ ? input_system_->GetCaptureState()
+                             : InputCaptureState{};
+    }
+
+    bool Engine::IsKeyboardInputCaptured() const {
+        return input_system_ && input_system_->IsKeyboardCaptured();
+    }
+
+    bool Engine::IsMouseInputCaptured() const {
+        return input_system_ && input_system_->IsMouseCaptured();
     }
 }

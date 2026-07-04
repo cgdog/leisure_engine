@@ -622,23 +622,16 @@ int main(int argc, char* argv[]) {
             window->RequestClose();
         }
 
-        ToolUI* tool_ui = engine.GetToolUI();
-        const bool keyboard_captured =
-            tool_ui && tool_ui->WantsKeyboardCapture();
-        const bool mouse_captured = tool_ui && tool_ui->WantsMouseCapture();
-
-        if (!keyboard_captured) {
-            if (keyboard->IsKeyDown(KeyCode::Number1)) selected_tower = 0;
-            if (keyboard->IsKeyDown(KeyCode::Number2)) selected_tower = 1;
-            if (keyboard->IsKeyDown(KeyCode::Number3)) selected_tower = 2;
-            if (keyboard->IsKeyDown(KeyCode::Space)) {
-                start_next_wave();
-            }
+        if (keyboard->IsKeyDown(KeyCode::Number1)) selected_tower = 0;
+        if (keyboard->IsKeyDown(KeyCode::Number2)) selected_tower = 1;
+        if (keyboard->IsKeyDown(KeyCode::Number3)) selected_tower = 2;
+        if (keyboard->IsKeyDown(KeyCode::Space)) {
+            start_next_wave();
         }
 
         const Vec2 mouse_position = mouse->GetPosition();
         const bool right_down = mouse->IsButtonDown(MouseButton::Right);
-        if (right_down && !mouse_captured) {
+        if (right_down) {
             if (!rotating_camera) {
                 rotating_camera = true;
                 last_mouse_position = mouse_position;
@@ -656,7 +649,7 @@ int main(int argc, char* argv[]) {
         }
 
         const float scroll = mouse->GetScrollDelta().y;
-        if (!mouse_captured && std::abs(scroll) > 0.001f) {
+        if (std::abs(scroll) > 0.001f) {
             camera.distance =
                 Clamp(camera.distance - scroll * 1.8f, 18.0f, 48.0f);
         }
@@ -666,12 +659,10 @@ int main(int argc, char* argv[]) {
         const Vec3 camera_right(
             std::cos(camera.yaw), 0.0f, -std::sin(camera.yaw));
         Vec3 pan(0.0f);
-        if (!keyboard_captured) {
-            if (keyboard->IsKeyDown(KeyCode::W)) pan -= camera_forward;
-            if (keyboard->IsKeyDown(KeyCode::S)) pan += camera_forward;
-            if (keyboard->IsKeyDown(KeyCode::A)) pan -= camera_right;
-            if (keyboard->IsKeyDown(KeyCode::D)) pan += camera_right;
-        }
+        if (keyboard->IsKeyDown(KeyCode::W)) pan -= camera_forward;
+        if (keyboard->IsKeyDown(KeyCode::S)) pan += camera_forward;
+        if (keyboard->IsKeyDown(KeyCode::A)) pan -= camera_right;
+        if (keyboard->IsKeyDown(KeyCode::D)) pan += camera_right;
         if (Dot(pan, pan) > 0.0001f) {
             camera.target += Normalize(pan) * delta_time * 12.0f;
             camera.target.x = Clamp(camera.target.x, -8.0f, 8.0f);
@@ -682,8 +673,7 @@ int main(int argc, char* argv[]) {
             MakeCameraView(camera, renderer, game_time);
 
         const bool left_down = mouse->IsButtonDown(MouseButton::Left);
-        if (left_down && !previous_left_down && !mouse_captured &&
-            !defeat && !victory) {
+        if (left_down && !previous_left_down && !defeat && !victory) {
             Vec3 hit;
             if (ScreenToGround(
                     window, mouse, camera_view.view_projection, kGroundY,

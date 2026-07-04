@@ -215,14 +215,9 @@ int main(int argc, char* argv[]) {
             window->RequestClose();
         }
 
-        ToolUI* tool_ui = engine.GetToolUI();
-        const bool mouse_captured =
-            tool_ui && tool_ui->WantsMouseCapture();
-        const bool keyboard_captured =
-            tool_ui && tool_ui->WantsKeyboardCapture();
         const Vec2 mouse_position = mouse->GetPosition();
         const bool right_mouse_down = mouse->IsButtonDown(MouseButton::Right);
-        if (right_mouse_down && !mouse_captured) {
+        if (right_mouse_down) {
             if (!rotating_camera) {
                 rotating_camera = true;
                 last_mouse_position = mouse_position;
@@ -238,16 +233,16 @@ int main(int argc, char* argv[]) {
         }
 
         const float camera_turn_speed = 1.6f;
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::Left)) {
+        if (keyboard->IsKeyDown(KeyCode::Left)) {
             camera_yaw += camera_turn_speed * delta_time;
         }
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::Right)) {
+        if (keyboard->IsKeyDown(KeyCode::Right)) {
             camera_yaw -= camera_turn_speed * delta_time;
         }
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::Up)) {
+        if (keyboard->IsKeyDown(KeyCode::Up)) {
             camera_pitch += camera_turn_speed * 0.6f * delta_time;
         }
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::Down)) {
+        if (keyboard->IsKeyDown(KeyCode::Down)) {
             camera_pitch -= camera_turn_speed * 0.6f * delta_time;
         }
         camera_pitch = Clamp(
@@ -258,24 +253,23 @@ int main(int argc, char* argv[]) {
         const Vec3 move_right(
             std::cos(camera_yaw), 0.0f, std::sin(camera_yaw));
         Vec3 move(0.0f);
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::W)) {
+        if (keyboard->IsKeyDown(KeyCode::W)) {
             move += move_forward;
         }
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::S)) {
+        if (keyboard->IsKeyDown(KeyCode::S)) {
             move -= move_forward;
         }
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::D)) {
+        if (keyboard->IsKeyDown(KeyCode::D)) {
             move += move_right;
         }
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::A)) {
+        if (keyboard->IsKeyDown(KeyCode::A)) {
             move -= move_right;
         }
         if (Dot(move, move) > 0.0001f) {
             move = Normalize(move);
         }
 
-        const bool jump_pressed =
-            !keyboard_captured && keyboard->IsKeyDown(KeyCode::Space);
+        const bool jump_pressed = keyboard->IsKeyDown(KeyCode::Space);
         if (jump_pressed && !previous_jump_pressed && character_grounded) {
             character_velocity.y = 7.0f;
             character_grounded = false;

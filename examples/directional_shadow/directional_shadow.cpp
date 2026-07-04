@@ -179,22 +179,19 @@ int main(int argc, char* argv[]) {
         ui.EndWindow();
     });
 
-    ToolUI* tool_ui = engine.GetToolUI();
     scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
-        if (!tool_ui || !tool_ui->WantsKeyboardCapture()) {
-            if (keyboard->IsKeyDown(KeyCode::Left)) {
-                camera_azimuth -= delta_time;
-            }
-            if (keyboard->IsKeyDown(KeyCode::Right)) {
-                camera_azimuth += delta_time;
-            }
-            if (keyboard->IsKeyDown(KeyCode::Up)) {
-                camera_elevation = std::min(1.25f, camera_elevation + delta_time);
-            }
-            if (keyboard->IsKeyDown(KeyCode::Down)) {
-                camera_elevation = std::max(0.08f, camera_elevation - delta_time);
-            }
+        if (keyboard->IsKeyDown(KeyCode::Left)) {
+            camera_azimuth -= delta_time;
+        }
+        if (keyboard->IsKeyDown(KeyCode::Right)) {
+            camera_azimuth += delta_time;
+        }
+        if (keyboard->IsKeyDown(KeyCode::Up)) {
+            camera_elevation = std::min(1.25f, camera_elevation + delta_time);
+        }
+        if (keyboard->IsKeyDown(KeyCode::Down)) {
+            camera_elevation = std::max(0.08f, camera_elevation - delta_time);
         }
 
         const int width = std::max(1, window->GetFramebufferWidth());

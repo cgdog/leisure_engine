@@ -187,14 +187,9 @@ int main(int argc, char* argv[]) {
             window->RequestClose();
         }
 
-        ToolUI* tool_ui = engine.GetToolUI();
-        const bool mouse_captured =
-            tool_ui && tool_ui->WantsMouseCapture();
-        const bool keyboard_captured =
-            tool_ui && tool_ui->WantsKeyboardCapture();
         const Vec2 mouse_position = mouse->GetPosition();
         const bool right_mouse_down = mouse->IsButtonDown(MouseButton::Right);
-        if (right_mouse_down && !mouse_captured) {
+        if (right_mouse_down) {
             if (!rotating_camera) {
                 rotating_camera = true;
                 last_mouse_position = mouse_position;
@@ -216,22 +211,22 @@ int main(int argc, char* argv[]) {
         const Vec3 forward = target_camera.GetForward();
         const Vec3 right = target_camera.GetRight();
         Vec3 movement(0.0f);
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::W)) {
+        if (keyboard->IsKeyDown(KeyCode::W)) {
             movement += forward;
         }
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::S)) {
+        if (keyboard->IsKeyDown(KeyCode::S)) {
             movement -= forward;
         }
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::D)) {
+        if (keyboard->IsKeyDown(KeyCode::D)) {
             movement += right;
         }
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::A)) {
+        if (keyboard->IsKeyDown(KeyCode::A)) {
             movement -= right;
         }
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::E)) {
+        if (keyboard->IsKeyDown(KeyCode::E)) {
             movement += Vec3(0.0f, 1.0f, 0.0f);
         }
-        if (!keyboard_captured && keyboard->IsKeyDown(KeyCode::Q)) {
+        if (keyboard->IsKeyDown(KeyCode::Q)) {
             movement -= Vec3(0.0f, 1.0f, 0.0f);
         }
         if (Dot(movement, movement) > 0.0001f) {

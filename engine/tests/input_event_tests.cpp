@@ -429,5 +429,102 @@ TEST(InputSystemTest, MouseDeltaActionResetsEachFrame) {
     EXPECT_FLOAT_EQ(value.y, 0.0f);
 }
 
+TEST(InputSystemTest, KeyboardCaptureCancelsAndSuppressesActions) {
+    InputSystem input;
+    InputActionMap& gameplay = input.CreateActionMap("Gameplay");
+    InputAction& jump =
+        gameplay.AddAction("Jump", InputActionValueType::Button);
+    jump.AddBinding(InputBinding::CreateKey(KeyCode::Space));
+    gameplay.Enable();
+
+    input.BeginFrame();
+    input.ProcessEvent(
+        KeyEvent{.key = KeyCode::Space,
+                 .action = InputButtonAction::Press});
+    input.Update();
+    ASSERT_TRUE(jump.IsPressed());
+
+    input.BeginFrame();
+    input.SetCaptureState(InputCaptureState{.keyboard = true});
+    input.Update();
+
+    EXPECT_TRUE(input.IsKeyboardCaptured());
+    EXPECT_FALSE(jump.IsPressed());
+    EXPECT_TRUE(jump.WasReleasedThisFrame());
+    EXPECT_EQ(jump.GetPhase(), InputActionPhase::Canceled);
+
+    input.BeginFrame();
+    input.ProcessEvent(
+        KeyEvent{.key = KeyCode::Space,
+                 .action = InputButtonAction::Press});
+    input.Update();
+
+    EXPECT_FALSE(jump.IsPressed());
+    EXPECT_FALSE(jump.WasPressedThisFrame());
+
+    input.BeginFrame();
+    input.SetCaptureState(InputCaptureState{});
+    input.ProcessEvent(
+        KeyEvent{.key = KeyCode::Space,
+                 .action = InputButtonAction::Press});
+    input.Update();
+
+    EXPECT_FALSE(input.IsKeyboardCaptured());
+    EXPECT_TRUE(jump.IsPressed());
+    EXPECT_TRUE(jump.WasPressedThisFrame());
+}
+
+TEST(InputSystemTest, MouseCaptureFiltersGameplayButPreservesPosition) {
+    InputSystem input;
+    InputActionMap& gameplay = input.CreateActionMap("Gameplay");
+    InputAction& look =
+        gameplay.AddAction("Look", InputActionValueType::Axis2D);
+    look.AddBinding(InputBinding::CreateMouseDelta());
+    InputAction& zoom =
+        gameplay.AddAction("Zoom", InputActionValueType::Axis2D);
+    zoom.AddBinding(InputBinding::CreateMouseScroll());
+    InputAction& fire =
+        gameplay.AddAction("Fire", InputActionValueType::Button);
+    fire.AddBinding(InputBinding::CreateMouseButton(MouseButton::Left));
+    gameplay.Enable();
+
+    input.BeginFrame();
+    input.ProcessEvent(MouseMoveEvent{.position = Vec2(10.0f, 10.0f)});
+    input.Update();
+
+    input.BeginFrame();
+    input.SetCaptureState(InputCaptureState{.mouse = true});
+    input.ProcessEvent(MouseMoveEvent{.position = Vec2(20.0f, 15.0f)});
+    input.ProcessEvent(
+        MouseButtonEvent{.button = MouseButton::Left,
+                         .action = InputButtonAction::Press});
+    input.ProcessEvent(MouseScrollEvent{.offset = Vec2(0.0f, 3.0f)});
+    input.Update();
+
+    EXPECT_TRUE(input.IsMouseCaptured());
+    EXPECT_FALSE(fire.IsPressed());
+    EXPECT_FALSE(fire.WasPressedThisFrame());
+    Vec2 value = look.ReadValue().AsVector2();
+    EXPECT_FLOAT_EQ(value.x, 0.0f);
+    EXPECT_FLOAT_EQ(value.y, 0.0f);
+    value = zoom.ReadValue().AsVector2();
+    EXPECT_FLOAT_EQ(value.x, 0.0f);
+    EXPECT_FLOAT_EQ(value.y, 0.0f);
+    const IMouseDevice* mouse = input.GetMouse();
+    ASSERT_NE(mouse, nullptr);
+    EXPECT_FLOAT_EQ(mouse->GetPosition().x, 20.0f);
+    EXPECT_FLOAT_EQ(mouse->GetPosition().y, 15.0f);
+
+    input.BeginFrame();
+    input.SetCaptureState(InputCaptureState{});
+    input.ProcessEvent(MouseMoveEvent{.position = Vec2(23.0f, 13.0f)});
+    input.Update();
+
+    EXPECT_FALSE(input.IsMouseCaptured());
+    value = look.ReadValue().AsVector2();
+    EXPECT_FLOAT_EQ(value.x, 3.0f);
+    EXPECT_FLOAT_EQ(value.y, -2.0f);
+}
+
 }  // namespace
 }  // namespace leisure
