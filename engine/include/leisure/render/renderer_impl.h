@@ -65,6 +65,18 @@ namespace leisure {
         }
         RenderGraphTransientPoolTelemetry
         GetRenderGraphTransientPoolTelemetry() const override;
+        void SetRenderThreadingConfig(
+            RenderThreadingConfig config) override;
+        RenderThreadingConfig GetRenderThreadingConfig() const override {
+            return render_threading_config_;
+        }
+        void SetMultithreadedRenderingEnabled(bool enabled) override;
+        bool IsMultithreadedRenderingEnabled() const override {
+            return render_threading_config_.enabled;
+        }
+        RenderThreadingStats GetRenderThreadingStats() const override {
+            return render_threading_stats_;
+        }
 
 	        // ========== Resource Management (IRenderer interface) ==========
 
@@ -240,6 +252,10 @@ namespace leisure {
             bool pending = false;
         };
 
+        struct PreparedDrawChunk;
+        struct PrepareDrawContext;
+        class RenderWorkerPool;
+
     private:
         void CreateDefaultVertexLayout(RHIVertexBinding& binding, std::vector<RHIVertexAttribute>& attributes);
         void ExecuteDrawCall(IRHICommandBuffer* command_buffer, const DrawCall& draw_call,
@@ -315,6 +331,22 @@ namespace leisure {
         bool IsDrawVisible(const DrawCall& draw,
                            const MeshResource& mesh,
                            const FrameParams& frame) const;
+        void PrepareVisibleDrawsSerial(
+            LayerMask view_layer_mask,
+            LayerMask pass_layer_mask,
+            const FrameParams* view_frame,
+            bool frustum_culling,
+            std::vector<const DrawCall*>* visible_draws,
+            size_t* visible_count);
+        bool PrepareVisibleDrawsParallel(
+            LayerMask view_layer_mask,
+            LayerMask pass_layer_mask,
+            const FrameParams* view_frame,
+            bool frustum_culling,
+            std::vector<const DrawCall*>* visible_draws,
+            size_t* visible_count);
+        bool ExecutePrepareDrawJob(
+            PrepareDrawContext* context, uint32_t job_index);
         std::vector<MeshResource::SubmeshRange> BuildSubmeshRanges(
             const MeshData& mesh_data,
             const BoundingSphere& full_bounds) const;
@@ -352,6 +384,8 @@ namespace leisure {
             const RenderGraphGpuTimestampSample& sample);
         void CollectFrameGpuTimestamps(uint32_t frame_index);
         void DestroyGpuTimestampResources();
+        void EnsureRenderWorkerPool();
+        void DestroyRenderWorkerPool();
 
     private:
         IRHIDevice* device_ = nullptr;
@@ -401,6 +435,9 @@ namespace leisure {
         std::vector<PooledTransientTexture> free_transient_textures_;
         std::vector<PooledTransientBuffer> free_transient_buffers_;
         RenderGraphTransientPoolPolicy transient_pool_policy_;
+        RenderThreadingConfig render_threading_config_;
+        RenderThreadingStats render_threading_stats_;
+        std::unique_ptr<RenderWorkerPool> render_worker_pool_;
         size_t free_transient_texture_bytes_ = 0;
         size_t free_transient_buffer_bytes_ = 0;
         uint64_t transient_pool_release_serial_ = 0;

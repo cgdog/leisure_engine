@@ -842,6 +842,7 @@ namespace leisure {
             return false;
         }
         renderer_->SetPerformanceStats(performance_stats_.get());
+        renderer_->SetRenderThreadingConfig(config_.render_threading);
 
         ResourceManager::Config resource_config;
         resource_config.search_paths = config_.asset_search_paths;

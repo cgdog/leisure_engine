@@ -398,6 +398,21 @@ if(LEISURE_BUILD_TESTS)
         COMMAND leisure_performance_stats_tests
     )
 
+    add_executable(leisure_lock_free_queue_tests)
+    target_sources(leisure_lock_free_queue_tests
+        PRIVATE
+            tests/lock_free_queue_tests.cpp
+    )
+    target_link_libraries(leisure_lock_free_queue_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_lock_free_queue_tests
+        COMMAND leisure_lock_free_queue_tests
+    )
+
     add_executable(leisure_rhi_capabilities_tests)
     target_sources(leisure_rhi_capabilities_tests
         PRIVATE

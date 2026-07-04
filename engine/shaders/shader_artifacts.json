@@ -281,6 +281,16 @@
       "target": "spirv"
     },
     {
+      "artifact": "multithreaded_color.frag.spv",
+      "artifact_sha256": "14946eb450b28e97e42f3554b2c70a484080f43019239938c6a296f1d7129ac3",
+      "artifact_size_bytes": 1324,
+      "entry_point": "main",
+      "source": "multithreaded_color.frag.slang",
+      "source_sha256": "4e8db72a7d7bbe544934af845fa2873e020d6e471ec29aa8f279d49c68cc9b1f",
+      "source_size_bytes": 625,
+      "target": "spirv"
+    },
+    {
       "artifact": "particle_billboard.frag.spv",
       "artifact_sha256": "f5f7c3e09b0ce39ba0138a6d5095b6fda624ccf794408af9c48bc62ce715fe21",
       "artifact_size_bytes": 2180,

@@ -55,6 +55,7 @@ namespace leisure {
         PhysicsWorldConfig physics;
         bool enable_audio = false;
         AudioSystemConfig audio;
+        RenderThreadingConfig render_threading;
         std::vector<std::string> asset_search_paths;
         std::vector<std::string> ui_font_paths;
         
@@ -190,6 +191,31 @@ namespace leisure {
         }
         RenderAssetManager* GetRenderAssets() const {
             return render_assets_.get();
+        }
+        void SetRenderThreadingConfig(RenderThreadingConfig config) {
+            config_.render_threading = config;
+            if (renderer_) {
+                renderer_->SetRenderThreadingConfig(std::move(config));
+            }
+        }
+        RenderThreadingConfig GetRenderThreadingConfig() const {
+            return renderer_ ? renderer_->GetRenderThreadingConfig()
+                             : config_.render_threading;
+        }
+        void SetMultithreadedRenderingEnabled(bool enabled) {
+            config_.render_threading.enabled = enabled;
+            if (renderer_) {
+                renderer_->SetMultithreadedRenderingEnabled(enabled);
+            }
+        }
+        bool IsMultithreadedRenderingEnabled() const {
+            return renderer_ ?
+                renderer_->IsMultithreadedRenderingEnabled() :
+                config_.render_threading.enabled;
+        }
+        RenderThreadingStats GetRenderThreadingStats() const {
+            return renderer_ ? renderer_->GetRenderThreadingStats()
+                             : RenderThreadingStats{};
         }
         ToolUI* GetToolUI() const;
         OverlayUI* GetOverlayUI() const;

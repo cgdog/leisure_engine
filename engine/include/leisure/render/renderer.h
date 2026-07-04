@@ -244,6 +244,28 @@ namespace leisure {
         uint64_t buffer_evictions = 0;
     };
 
+    struct RenderThreadingConfig {
+        bool enabled = false;
+        uint32_t worker_count = 0;
+        uint32_t min_draws_per_job = 128;
+        uint32_t max_jobs_per_pass = 64;
+        bool record_secondary_command_buffers = false;
+    };
+
+    struct RenderThreadingStats {
+        bool requested_enabled = false;
+        bool active = false;
+        bool fallback = false;
+        std::string fallback_reason;
+        uint32_t worker_count = 0;
+        uint32_t job_count = 0;
+        size_t source_draw_count = 0;
+        size_t visible_draw_count = 0;
+        size_t queue_high_watermark = 0;
+        double prepare_cpu_time_ms = 0.0;
+        double worker_wait_time_ms = 0.0;
+    };
+
     /**
      * @brief Abstract interface for renderer management.
      */
@@ -278,6 +300,12 @@ namespace leisure {
         GetRenderGraphTransientPoolPolicy() const = 0;
         virtual RenderGraphTransientPoolTelemetry
         GetRenderGraphTransientPoolTelemetry() const = 0;
+        virtual void SetRenderThreadingConfig(
+            RenderThreadingConfig config) = 0;
+        virtual RenderThreadingConfig GetRenderThreadingConfig() const = 0;
+        virtual void SetMultithreadedRenderingEnabled(bool enabled) = 0;
+        virtual bool IsMultithreadedRenderingEnabled() const = 0;
+        virtual RenderThreadingStats GetRenderThreadingStats() const = 0;
 
     protected:
         IRenderer() = default;

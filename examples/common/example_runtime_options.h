@@ -496,6 +496,36 @@ public:
                << transient_pool.buffer_oversized_reuses << ",\n";
         output << "    \"buffer_evictions\": "
                << transient_pool.buffer_evictions << "\n";
+        output << "  },\n";
+        const RenderThreadingStats render_threading =
+            engine.GetRenderer() ?
+                engine.GetRenderer()->GetRenderThreadingStats() :
+                RenderThreadingStats{};
+        output << "  \"render_threading\": {\n";
+        output << "    \"requested_enabled\": "
+               << (render_threading.requested_enabled ? "true" : "false")
+               << ",\n";
+        output << "    \"active\": "
+               << (render_threading.active ? "true" : "false") << ",\n";
+        output << "    \"fallback\": "
+               << (render_threading.fallback ? "true" : "false") << ",\n";
+        output << "    \"fallback_reason\": \""
+               << detail::JsonEscape(render_threading.fallback_reason)
+               << "\",\n";
+        output << "    \"worker_count\": "
+               << render_threading.worker_count << ",\n";
+        output << "    \"job_count\": "
+               << render_threading.job_count << ",\n";
+        output << "    \"source_draw_count\": "
+               << render_threading.source_draw_count << ",\n";
+        output << "    \"visible_draw_count\": "
+               << render_threading.visible_draw_count << ",\n";
+        output << "    \"queue_high_watermark\": "
+               << render_threading.queue_high_watermark << ",\n";
+        output << "    \"prepare_cpu_time_ms\": "
+               << render_threading.prepare_cpu_time_ms << ",\n";
+        output << "    \"worker_wait_time_ms\": "
+               << render_threading.worker_wait_time_ms << "\n";
         output << "  }\n";
         output << "}\n";
 

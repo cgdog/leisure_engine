@@ -1,5 +1,6 @@
 #include "leisure/render/renderer_impl.h"
 #include "leisure/core/performance_stats.h"
+#include "leisure/core/lock_free_queue.h"
 #include "leisure/render/deferred_rendering.h"
 #include "leisure/render/post_processing.h"
 #include "leisure/render/render_graph.h"
@@ -10,6 +11,7 @@
 #include "ui/overlay_draw_data.h"
 #include <leisure/core/logger.h>
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -20,6 +22,7 @@
 #include <limits>
 #include <sstream>
 #include <system_error>
+#include <thread>
 #include <unordered_set>
 
 #include <slang/slang-com-ptr.h>
@@ -1158,6 +1161,143 @@ namespace leisure {
         }
     }
 
+    struct Renderer::PreparedDrawChunk {
+        struct TransparentDraw {
+            const DrawCall* draw = nullptr;
+            float distance_sq = 0.0f;
+            size_t source_index = 0;
+        };
+
+        std::vector<const DrawCall*> opaque_draws;
+        std::vector<TransparentDraw> transparent_draws;
+        size_t visible_count = 0;
+    };
+
+    struct Renderer::PrepareDrawContext {
+        struct JobRange {
+            size_t begin = 0;
+            size_t end = 0;
+            uint32_t chunk_index = 0;
+        };
+
+        Renderer* renderer = nullptr;
+        LayerMask view_layer_mask = kAllLayers;
+        LayerMask pass_layer_mask = kAllLayers;
+        const FrameParams* view_frame = nullptr;
+        bool frustum_culling = true;
+        std::vector<JobRange> jobs;
+        std::vector<PreparedDrawChunk> chunks;
+        std::atomic<bool> failed{false};
+    };
+
+    class Renderer::RenderWorkerPool {
+    public:
+        struct WorkItem {
+            Renderer* renderer = nullptr;
+            PrepareDrawContext* context = nullptr;
+            uint32_t job_index = 0;
+        };
+
+        struct Completion {
+            PrepareDrawContext* context = nullptr;
+            uint32_t job_index = 0;
+            bool success = false;
+        };
+
+        explicit RenderWorkerPool(uint32_t worker_count)
+            : worker_count_(worker_count) {
+            workers_.reserve(worker_count_);
+            for (uint32_t i = 0; i < worker_count_; ++i) {
+                workers_.emplace_back([this]() { WorkerLoop(); });
+            }
+        }
+
+        ~RenderWorkerPool() { Stop(); }
+
+        RenderWorkerPool(const RenderWorkerPool&) = delete;
+        RenderWorkerPool& operator=(const RenderWorkerPool&) = delete;
+
+        uint32_t WorkerCount() const { return worker_count_; }
+
+        bool Enqueue(const WorkItem& item) {
+            return work_queue_.TryPush(item);
+        }
+
+        bool TryPopCompletion(Completion* completion) {
+            return completion_queue_.TryPop(completion);
+        }
+
+        bool TryExecuteOneOnCallingThread() {
+            WorkItem item;
+            if (!work_queue_.TryPop(&item)) {
+                return false;
+            }
+            Execute(item);
+            return true;
+        }
+
+        size_t QueueApproxSize() const {
+            return work_queue_.ApproxSize();
+        }
+
+        void Stop() {
+            const bool was_stopped =
+                stop_.exchange(true, std::memory_order_release);
+            if (was_stopped) {
+                return;
+            }
+            for (std::thread& worker : workers_) {
+                if (worker.joinable()) {
+                    worker.join();
+                }
+            }
+            workers_.clear();
+        }
+
+    private:
+        void WorkerLoop() {
+            uint32_t idle_iterations = 0;
+            while (!stop_.load(std::memory_order_acquire)) {
+                WorkItem item;
+                if (work_queue_.TryPop(&item)) {
+                    idle_iterations = 0;
+                    Execute(item);
+                    continue;
+                }
+
+                ++idle_iterations;
+                if (idle_iterations < 64) {
+                    std::this_thread::yield();
+                } else {
+                    idle_iterations = 64;
+                    std::this_thread::sleep_for(
+                        std::chrono::microseconds(50));
+                }
+            }
+        }
+
+        void Execute(const WorkItem& item) {
+            const bool success = item.renderer && item.context &&
+                item.renderer->ExecutePrepareDrawJob(
+                    item.context, item.job_index);
+            Completion completion{
+                .context = item.context,
+                .job_index = item.job_index,
+                .success = success,
+            };
+            while (!completion_queue_.TryPush(completion)) {
+                std::this_thread::yield();
+            }
+        }
+
+        static constexpr size_t kQueueCapacity = 8192;
+        LockFreeQueue<WorkItem, kQueueCapacity> work_queue_;
+        LockFreeQueue<Completion, kQueueCapacity> completion_queue_;
+        std::vector<std::thread> workers_;
+        std::atomic<bool> stop_{false};
+        uint32_t worker_count_ = 0;
+    };
+
     Renderer::Renderer() {
         LOG_INFO("Renderer constructed");
     }
@@ -1283,7 +1423,32 @@ namespace leisure {
         return telemetry;
     }
 
+    void Renderer::SetRenderThreadingConfig(RenderThreadingConfig config) {
+        if (config.min_draws_per_job == 0) {
+            config.min_draws_per_job = 1;
+        }
+        if (config.max_jobs_per_pass == 0) {
+            config.max_jobs_per_pass = 1;
+        }
+        const bool worker_shape_changed =
+            render_threading_config_.worker_count != config.worker_count ||
+            render_threading_config_.enabled != config.enabled;
+        render_threading_config_ = config;
+        if (!render_threading_config_.enabled) {
+            DestroyRenderWorkerPool();
+        } else if (worker_shape_changed) {
+            DestroyRenderWorkerPool();
+        }
+    }
+
+    void Renderer::SetMultithreadedRenderingEnabled(bool enabled) {
+        RenderThreadingConfig config = render_threading_config_;
+        config.enabled = enabled;
+        SetRenderThreadingConfig(config);
+    }
+
     void Renderer::Cleanup() {
+        DestroyRenderWorkerPool();
         bind_group_pool_.reset();
         fallback_sampler_.reset();
         fallback_texture_cube_.reset();
@@ -1350,6 +1515,33 @@ namespace leisure {
     void Renderer::WaitIdle() {
         if (device_) {
             device_->WaitIdle();
+        }
+    }
+
+    void Renderer::EnsureRenderWorkerPool() {
+        if (!render_threading_config_.enabled) {
+            return;
+        }
+        uint32_t desired_workers = render_threading_config_.worker_count;
+        if (desired_workers == 0) {
+            const uint32_t hardware_threads =
+                std::thread::hardware_concurrency();
+            desired_workers = hardware_threads > 2 ? hardware_threads - 2 : 1;
+        }
+        desired_workers = std::max(1u, desired_workers);
+        if (render_worker_pool_ &&
+            render_worker_pool_->WorkerCount() == desired_workers) {
+            return;
+        }
+        DestroyRenderWorkerPool();
+        render_worker_pool_ =
+            std::make_unique<RenderWorkerPool>(desired_workers);
+    }
+
+    void Renderer::DestroyRenderWorkerPool() {
+        if (render_worker_pool_) {
+            render_worker_pool_->Stop();
+            render_worker_pool_.reset();
         }
     }
 
@@ -3270,6 +3462,327 @@ namespace leisure {
         return mesh.submeshes.empty() ? kEmptyRange : mesh.submeshes.front();
     }
 
+    void Renderer::PrepareVisibleDrawsSerial(
+        LayerMask view_layer_mask,
+        LayerMask pass_layer_mask,
+        const FrameParams* view_frame,
+        bool frustum_culling,
+        std::vector<const DrawCall*>* visible_draws,
+        size_t* visible_count) {
+        if (!visible_draws) {
+            return;
+        }
+        visible_draws->clear();
+        visible_draws->reserve(pending_draws_.size());
+        if (visible_count) {
+            *visible_count = 0;
+        }
+
+        std::vector<PreparedDrawChunk::TransparentDraw> transparent_draws;
+        for (size_t i = 0; i < pending_draws_.size(); ++i) {
+            const DrawCall& draw = pending_draws_[i];
+            if ((draw.layer_mask & view_layer_mask & pass_layer_mask) == 0) {
+                continue;
+            }
+            auto mesh_it = meshes_.find(draw.mesh);
+            if (mesh_it == meshes_.end()) {
+                continue;
+            }
+            const FrameParams& culling_frame =
+                view_frame ? *view_frame : draw.frame;
+            if (frustum_culling &&
+                current_frame_data_.frustum_culling_enabled &&
+                !IsDrawVisible(draw, mesh_it->second, culling_frame)) {
+                continue;
+            }
+
+            if (visible_count) {
+                ++(*visible_count);
+            }
+            const auto pipeline = pipelines_.find(draw.pipeline);
+            const bool transparent = pipeline != pipelines_.end() &&
+                pipeline->second.blend_enable;
+            if (!transparent) {
+                visible_draws->push_back(&draw);
+                continue;
+            }
+
+            const Vec3& camera_position =
+                view_frame ? view_frame->camera_pos : draw.frame.camera_pos;
+            const Vec3 delta =
+                draw.transform.GetWorldPosition() - camera_position;
+            transparent_draws.push_back({
+                .draw = &draw,
+                .distance_sq = Dot(delta, delta),
+                .source_index = i,
+            });
+        }
+
+        std::stable_sort(
+            transparent_draws.begin(), transparent_draws.end(),
+            [](const PreparedDrawChunk::TransparentDraw& lhs,
+               const PreparedDrawChunk::TransparentDraw& rhs) {
+                if (lhs.distance_sq != rhs.distance_sq) {
+                    return lhs.distance_sq > rhs.distance_sq;
+                }
+                return lhs.source_index < rhs.source_index;
+            });
+        visible_draws->reserve(
+            visible_draws->size() + transparent_draws.size());
+        for (const auto& transparent : transparent_draws) {
+            visible_draws->push_back(transparent.draw);
+        }
+    }
+
+    bool Renderer::ExecutePrepareDrawJob(
+        PrepareDrawContext* context, uint32_t job_index) {
+        if (!context || !context->renderer ||
+            job_index >= context->jobs.size() ||
+            job_index >= context->chunks.size()) {
+            return false;
+        }
+
+        const PrepareDrawContext::JobRange& job = context->jobs[job_index];
+        PreparedDrawChunk& chunk = context->chunks[job.chunk_index];
+        chunk.opaque_draws.reserve(job.end - job.begin);
+
+        for (size_t i = job.begin; i < job.end; ++i) {
+            const DrawCall& draw = pending_draws_[i];
+            if ((draw.layer_mask & context->view_layer_mask &
+                 context->pass_layer_mask) == 0) {
+                continue;
+            }
+            auto mesh_it = meshes_.find(draw.mesh);
+            if (mesh_it == meshes_.end()) {
+                continue;
+            }
+            const FrameParams& culling_frame =
+                context->view_frame ? *context->view_frame : draw.frame;
+            if (context->frustum_culling &&
+                current_frame_data_.frustum_culling_enabled &&
+                !IsDrawVisible(draw, mesh_it->second, culling_frame)) {
+                continue;
+            }
+
+            ++chunk.visible_count;
+            const auto pipeline = pipelines_.find(draw.pipeline);
+            const bool transparent = pipeline != pipelines_.end() &&
+                pipeline->second.blend_enable;
+            if (!transparent) {
+                chunk.opaque_draws.push_back(&draw);
+                continue;
+            }
+
+            const Vec3& camera_position = context->view_frame ?
+                context->view_frame->camera_pos : draw.frame.camera_pos;
+            const Vec3 delta =
+                draw.transform.GetWorldPosition() - camera_position;
+            chunk.transparent_draws.push_back({
+                .draw = &draw,
+                .distance_sq = Dot(delta, delta),
+                .source_index = i,
+            });
+        }
+
+        return true;
+    }
+
+    bool Renderer::PrepareVisibleDrawsParallel(
+        LayerMask view_layer_mask,
+        LayerMask pass_layer_mask,
+        const FrameParams* view_frame,
+        bool frustum_culling,
+        std::vector<const DrawCall*>* visible_draws,
+        size_t* visible_count) {
+        if (!visible_draws || !render_threading_config_.enabled) {
+            return false;
+        }
+
+        render_threading_stats_.requested_enabled = true;
+        const size_t source_draw_count = pending_draws_.size();
+        const size_t minimum_parallel_draws =
+            static_cast<size_t>(
+                std::max(1u, render_threading_config_.min_draws_per_job)) *
+            2u;
+        if (source_draw_count < minimum_parallel_draws) {
+            render_threading_stats_.fallback = true;
+            if (render_threading_stats_.fallback_reason.empty()) {
+                render_threading_stats_.fallback_reason =
+                    "draw count below multithreaded threshold";
+            }
+            return false;
+        }
+
+        EnsureRenderWorkerPool();
+        if (!render_worker_pool_ || render_worker_pool_->WorkerCount() == 0) {
+            render_threading_stats_.fallback = true;
+            render_threading_stats_.fallback_reason =
+                "render worker pool unavailable";
+            return false;
+        }
+
+        const auto prepare_start =
+            std::chrono::high_resolution_clock::now();
+        const uint32_t max_jobs = std::max(
+            1u, render_threading_config_.max_jobs_per_pass);
+        const uint32_t desired_jobs = std::min<uint32_t>(
+            max_jobs,
+            std::max<uint32_t>(
+                2u,
+                static_cast<uint32_t>(
+                    (source_draw_count +
+                     render_threading_config_.min_draws_per_job - 1u) /
+                    render_threading_config_.min_draws_per_job)));
+        const uint32_t job_count =
+            std::min<uint32_t>(desired_jobs,
+                               static_cast<uint32_t>(source_draw_count));
+        if (job_count < 2) {
+            render_threading_stats_.fallback = true;
+            if (render_threading_stats_.fallback_reason.empty()) {
+                render_threading_stats_.fallback_reason =
+                    "not enough render jobs";
+            }
+            return false;
+        }
+
+        PrepareDrawContext context;
+        context.renderer = this;
+        context.view_layer_mask = view_layer_mask;
+        context.pass_layer_mask = pass_layer_mask;
+        context.view_frame = view_frame;
+        context.frustum_culling = frustum_culling;
+        context.jobs.resize(job_count);
+        context.chunks.resize(job_count);
+
+        const size_t chunk_size =
+            (source_draw_count + job_count - 1u) / job_count;
+        for (uint32_t i = 0; i < job_count; ++i) {
+            const size_t begin = static_cast<size_t>(i) * chunk_size;
+            const size_t end = std::min(source_draw_count, begin + chunk_size);
+            context.jobs[i] = PrepareDrawContext::JobRange{
+                .begin = begin,
+                .end = end,
+                .chunk_index = i,
+            };
+        }
+
+        uint32_t enqueued_jobs = 0;
+        size_t queue_high_watermark = 0;
+        for (uint32_t i = 0; i < job_count; ++i) {
+            RenderWorkerPool::WorkItem item{
+                .renderer = this,
+                .context = &context,
+                .job_index = i,
+            };
+            while (!render_worker_pool_->Enqueue(item)) {
+                render_worker_pool_->TryExecuteOneOnCallingThread();
+                std::this_thread::yield();
+            }
+            ++enqueued_jobs;
+            queue_high_watermark = std::max(
+                queue_high_watermark,
+                render_worker_pool_->QueueApproxSize());
+        }
+
+        const auto wait_start = std::chrono::high_resolution_clock::now();
+        uint32_t completed_jobs = 0;
+        while (completed_jobs < enqueued_jobs) {
+            RenderWorkerPool::Completion completion;
+            if (render_worker_pool_->TryPopCompletion(&completion)) {
+                if (completion.context == &context) {
+                    ++completed_jobs;
+                    if (!completion.success) {
+                        context.failed.store(
+                            true, std::memory_order_relaxed);
+                    }
+                }
+                continue;
+            }
+            if (render_worker_pool_->TryExecuteOneOnCallingThread()) {
+                continue;
+            }
+            std::this_thread::yield();
+        }
+        const auto wait_end = std::chrono::high_resolution_clock::now();
+
+        if (context.failed.load(std::memory_order_relaxed)) {
+            render_threading_stats_.fallback = true;
+            render_threading_stats_.fallback_reason =
+                "render worker job failed";
+            return false;
+        }
+
+        visible_draws->clear();
+        size_t total_visible = 0;
+        size_t transparent_count = 0;
+        for (const PreparedDrawChunk& chunk : context.chunks) {
+            total_visible += chunk.visible_count;
+            transparent_count += chunk.transparent_draws.size();
+        }
+        visible_draws->reserve(total_visible);
+
+        std::vector<PreparedDrawChunk::TransparentDraw> transparent_draws;
+        transparent_draws.reserve(transparent_count);
+        for (PreparedDrawChunk& chunk : context.chunks) {
+            visible_draws->insert(
+                visible_draws->end(),
+                chunk.opaque_draws.begin(), chunk.opaque_draws.end());
+            transparent_draws.insert(
+                transparent_draws.end(),
+                chunk.transparent_draws.begin(),
+                chunk.transparent_draws.end());
+        }
+        std::stable_sort(
+            transparent_draws.begin(), transparent_draws.end(),
+            [](const PreparedDrawChunk::TransparentDraw& lhs,
+               const PreparedDrawChunk::TransparentDraw& rhs) {
+                if (lhs.distance_sq != rhs.distance_sq) {
+                    return lhs.distance_sq > rhs.distance_sq;
+                }
+                return lhs.source_index < rhs.source_index;
+            });
+        for (const auto& transparent : transparent_draws) {
+            visible_draws->push_back(transparent.draw);
+        }
+        if (visible_count) {
+            *visible_count = total_visible;
+        }
+
+        const auto prepare_end =
+            std::chrono::high_resolution_clock::now();
+        const double prepare_ms =
+            std::chrono::duration<double, std::milli>(
+                prepare_end - prepare_start).count();
+        const double wait_ms =
+            std::chrono::duration<double, std::milli>(
+                wait_end - wait_start).count();
+
+        render_threading_stats_.requested_enabled = true;
+        render_threading_stats_.active = true;
+        render_threading_stats_.fallback = false;
+        render_threading_stats_.fallback_reason.clear();
+        render_threading_stats_.worker_count =
+            render_worker_pool_->WorkerCount();
+        render_threading_stats_.job_count += enqueued_jobs;
+        render_threading_stats_.source_draw_count += source_draw_count;
+        render_threading_stats_.visible_draw_count += total_visible;
+        render_threading_stats_.queue_high_watermark =
+            std::max(render_threading_stats_.queue_high_watermark,
+                     queue_high_watermark);
+        render_threading_stats_.prepare_cpu_time_ms += prepare_ms;
+        render_threading_stats_.worker_wait_time_ms += wait_ms;
+
+        if (performance_stats_) {
+            performance_stats_->RecordCpuScope(
+                "render.threading.prepare", "render.threading", 0,
+                prepare_ms);
+            performance_stats_->RecordCpuScope(
+                "render.threading.wait", "render.threading", 1, wait_ms);
+        }
+
+        return true;
+    }
+
     bool Renderer::RenderScenePassInternal(
         IRHICommandBuffer* command_buffer, uint32_t image_index,
         const std::vector<TextureHandle>& color_targets,
@@ -3310,51 +3823,22 @@ namespace leisure {
                                LayerMask view_layer_mask,
                                const FrameParams* view_frame) {
             std::vector<const DrawCall*> visible_draws;
-            visible_draws.reserve(pending_draws_.size());
-            for (const DrawCall& draw : pending_draws_) {
-                if ((draw.layer_mask & view_layer_mask & layer_mask) == 0) {
-                    continue;
-                }
-                auto mesh_it = meshes_.find(draw.mesh);
-                if (mesh_it == meshes_.end()) {
-                    continue;
-                }
-                const FrameParams& culling_frame =
-                    view_frame ? *view_frame : draw.frame;
-                if (!frustum_culling ||
-                    !current_frame_data_.frustum_culling_enabled ||
-                    IsDrawVisible(draw, mesh_it->second, culling_frame)) {
-                    visible_draws.push_back(&draw);
+            size_t visible_count = 0;
+            const bool prepared_parallel = PrepareVisibleDrawsParallel(
+                view_layer_mask, layer_mask, view_frame, frustum_culling,
+                &visible_draws, &visible_count);
+            if (!prepared_parallel) {
+                PrepareVisibleDrawsSerial(
+                    view_layer_mask, layer_mask, view_frame,
+                    frustum_culling, &visible_draws, &visible_count);
+                if (render_threading_config_.enabled &&
+                    !render_threading_stats_.active) {
+                    render_threading_stats_.source_draw_count +=
+                        pending_draws_.size();
+                    render_threading_stats_.visible_draw_count +=
+                        visible_count;
                 }
             }
-
-            auto is_transparent = [this](const DrawCall& draw) {
-                const auto pipeline = pipelines_.find(draw.pipeline);
-                return pipeline != pipelines_.end() &&
-                    pipeline->second.blend_enable;
-            };
-            std::stable_sort(
-                visible_draws.begin(), visible_draws.end(),
-                [&](const DrawCall* lhs, const DrawCall* rhs) {
-                    const bool lhs_transparent = is_transparent(*lhs);
-                    const bool rhs_transparent = is_transparent(*rhs);
-                    if (lhs_transparent != rhs_transparent) {
-                        return !lhs_transparent;
-                    }
-                    if (!lhs_transparent) {
-                        return false;
-                    }
-                    const Vec3& lhs_camera = view_frame ?
-                        view_frame->camera_pos : lhs->frame.camera_pos;
-                    const Vec3& rhs_camera = view_frame ?
-                        view_frame->camera_pos : rhs->frame.camera_pos;
-                    const Vec3 lhs_delta =
-                        lhs->transform.GetWorldPosition() - lhs_camera;
-                    const Vec3 rhs_delta =
-                        rhs->transform.GetWorldPosition() - rhs_camera;
-                    return Dot(lhs_delta, lhs_delta) >
-                        Dot(rhs_delta, rhs_delta);
-                });
 
             for (const DrawCall* draw : visible_draws) {
                 ExecuteDrawCall(
@@ -3622,6 +4106,13 @@ namespace leisure {
 
         // Store the frame slot so transient bind groups/resources can be freed safely.
         current_frame_slot_ = frame_index;
+        render_threading_stats_ = RenderThreadingStats{};
+        render_threading_stats_.requested_enabled =
+            render_threading_config_.enabled;
+        if (render_worker_pool_) {
+            render_threading_stats_.worker_count =
+                render_worker_pool_->WorkerCount();
+        }
 
         // Ensure per-frame bind-group tracking is sized correctly.
         if (frame_index >= frame_bind_groups_.size()) {
