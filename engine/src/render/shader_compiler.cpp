@@ -532,6 +532,7 @@ std::vector<std::string> ShaderCompiler::BuildSlangCompileArguments(
     if (target == RHIShaderTarget::MetalMSL) {
         arguments.push_back("-DLE_SHADER_TARGET_METAL=1");
         arguments.push_back("-DLE_SHADER_TARGET_VULKAN=0");
+        arguments.push_back("-Wno-40100");
     }
     AppendDefineArguments(&arguments, options.defines);
     arguments.push_back("-o");

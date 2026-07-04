@@ -36,7 +36,7 @@ std::string ToString(NS::String* value) {
     return value ? std::string(value->utf8String()) : std::string();
 }
 
-std::string ToString(NS::Error* error) {
+[[maybe_unused]] std::string ToString(NS::Error* error) {
     return error ? ToString(error->localizedDescription()) : std::string();
 }
 
@@ -56,15 +56,16 @@ MTL::Function* NewFunctionWithFallback(MTL::Library* library) {
     if (!library) {
         return nullptr;
     }
-    NS::String* main_name =
-        NS::String::string("main", NS::UTF8StringEncoding);
-    MTL::Function* function = library->newFunction(main_name);
-    if (function) {
-        return function;
+    constexpr const char* kCandidates[] = {"main_0", "main"};
+    for (const char* candidate : kCandidates) {
+        NS::String* name =
+            NS::String::string(candidate, NS::UTF8StringEncoding);
+        MTL::Function* function = library->newFunction(name);
+        if (function) {
+            return function;
+        }
     }
-    NS::String* renamed_main =
-        NS::String::string("main_0", NS::UTF8StringEncoding);
-    return library->newFunction(renamed_main);
+    return nullptr;
 }
 
 std::filesystem::path FindShaderPath(const std::string& hdr_path,

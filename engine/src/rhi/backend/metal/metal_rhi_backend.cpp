@@ -16,6 +16,7 @@
 #include <limits>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace leisure {
 namespace {
@@ -113,7 +114,7 @@ std::string ToString(NS::String* value) {
     return value ? std::string(value->utf8String()) : std::string();
 }
 
-std::string ToString(NS::Error* error) {
+[[maybe_unused]] std::string ToString(NS::Error* error) {
     if (!error) {
         return {};
     }
@@ -328,23 +329,37 @@ MetalRHISampler* AsMetalSampler(IRHISampler* sampler) {
     return source_path;
 }
 
-        MTL::Function* NewFunctionWithFallback(MTL::Library* library,
-                                               const std::string& entry_point) {
+std::vector<std::string> MetalEntryPointCandidates(
+    const std::string& entry_point) {
+    const std::string entry =
+        entry_point.empty() ? std::string("main") : entry_point;
+    std::vector<std::string> candidates;
+    if (entry == "main") {
+        candidates.push_back("main_0");
+    }
+    candidates.push_back(entry);
+    const std::string renamed_entry = entry + "_0";
+    if (renamed_entry != candidates.front()) {
+        candidates.push_back(renamed_entry);
+    }
+    return candidates;
+}
+
+MTL::Function* NewFunctionWithFallback(MTL::Library* library,
+                                       const std::string& entry_point) {
     if (!library) {
         return nullptr;
     }
-            const std::string entry =
-                entry_point.empty() ? std::string("main") : entry_point;
-    NS::String* main_name =
-                NS::String::string(entry.c_str(), NS::UTF8StringEncoding);
-    MTL::Function* function = library->newFunction(main_name);
-    if (function) {
-        return function;
+    for (const std::string& candidate :
+         MetalEntryPointCandidates(entry_point)) {
+        NS::String* name =
+            NS::String::string(candidate.c_str(), NS::UTF8StringEncoding);
+        MTL::Function* function = library->newFunction(name);
+        if (function) {
+            return function;
+        }
     }
-            const std::string renamed_entry = entry + "_0";
-    NS::String* renamed_main =
-                NS::String::string(renamed_entry.c_str(), NS::UTF8StringEncoding);
-    return library->newFunction(renamed_main);
+    return nullptr;
 }
 
 MTL::PixelFormat ToMetalPixelFormatImpl(RHITextureFormat format,
