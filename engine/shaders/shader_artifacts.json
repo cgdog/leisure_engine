@@ -231,6 +231,16 @@
       "target": "spirv"
     },
     {
+      "artifact": "gpu_particles_update.comp.spv",
+      "artifact_sha256": "6e864f845ed767b9fa5c15041584dfe0bace912c8b9a2eab6f2f127a66a96af9",
+      "artifact_size_bytes": 17816,
+      "entry_point": "main",
+      "source": "gpu_particles_update.comp.slang",
+      "source_sha256": "0ae85a02ff6a5981c9068391349134fb4dc4c191cef1dcdd7907ce0551b62c40",
+      "source_size_bytes": 9062,
+      "target": "spirv"
+    },
+    {
       "artifact": "instanced_color.frag.spv",
       "artifact_sha256": "2fdb35041fcc44032f887daff336245b936efae90625a416dd9abe431a91811a",
       "artifact_size_bytes": 1344,
@@ -268,6 +278,26 @@
       "source": "irradiance_convolution.vert.slang",
       "source_sha256": "1dc2afd3e2abafb1dbe8028a87709a0290085de3ae9bb54e9e3924e22376b9f1",
       "source_size_bytes": 426,
+      "target": "spirv"
+    },
+    {
+      "artifact": "particle_billboard.frag.spv",
+      "artifact_sha256": "f5f7c3e09b0ce39ba0138a6d5095b6fda624ccf794408af9c48bc62ce715fe21",
+      "artifact_size_bytes": 2180,
+      "entry_point": "main",
+      "source": "particle_billboard.frag.slang",
+      "source_sha256": "d783d7c20f50d1004faacc1cfa5d54184db5d89dd81dd4ada48a18c387e40df1",
+      "source_size_bytes": 952,
+      "target": "spirv"
+    },
+    {
+      "artifact": "particle_billboard.vert.spv",
+      "artifact_sha256": "dc43bbc8ead54bc9fb4c15f995a54e678918805bff336f3ed79480675ecaf70e",
+      "artifact_size_bytes": 2120,
+      "entry_point": "main",
+      "source": "particle_billboard.vert.slang",
+      "source_sha256": "6a194cf53959dcf62af9ab7f0cecdad1131065b8bad626dc53ea4897ee14efbc",
+      "source_size_bytes": 1015,
       "target": "spirv"
     },
     {

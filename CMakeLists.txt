@@ -381,7 +381,7 @@ if(LEISURE_BUILD_EXAMPLES)
             primitives resource_test gltf_demo custom_shader directional_shadow
             compressed_texture_quad compressed_skybox animation_demo
             transparency split_screen events input_system
-            physics_falling physics_character instancing render_texture
+            physics_falling physics_character instancing particles render_texture
             post_processing runtime_overlay frustum_culling forward_plus_lights
             deferred_rendering terrain audio_demo serialization_demo)
         if(TARGET ${leisure_example_target})

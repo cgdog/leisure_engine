@@ -27,6 +27,7 @@ target_sources(${engine_name}
     src/render/render_graph.cpp
     src/render/post_processing.cpp
     src/render/deferred_rendering.cpp
+    src/render/particle_system.cpp
     src/render/shader_compiler.cpp
     src/render/cascaded_shadow_map.cpp
     src/render/local_shadow_map.cpp
