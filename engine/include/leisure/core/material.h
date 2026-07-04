@@ -107,6 +107,26 @@ struct PBRMaterialDesc {
     bool use_ibl = false;
 };
 
+struct PBRRefractionMaterialDesc {
+    PBRMaterialDesc base;
+    Vec3 refraction_tint = Vec3(0.78f, 0.92f, 1.0f);
+    float refraction_strength = 0.0f;
+    float index_of_refraction = 1.45f;
+    float thickness = 0.35f;
+    float attenuation_distance = 1.5f;
+    float refraction_lod_bias = 0.0f;
+};
+
+struct PBRScatteringMaterialDesc {
+    PBRMaterialDesc base;
+    Vec3 scattering_color = Vec3(1.0f, 0.42f, 0.24f);
+    float scattering_strength = 0.0f;
+    float scattering_power = 3.0f;
+    float scattering_distortion = 0.35f;
+    float scattering_wrap = 0.45f;
+    float scattering_thickness = 0.65f;
+};
+
 inline Material CreatePBRMaterial(const PBRMaterialDesc& desc) {
     Material material;
     material.SetVector4("baseColorFactor", desc.base_color_factor);
@@ -134,6 +154,32 @@ inline Material CreatePBRMaterial(
     desc.roughness_factor = roughness_factor;
     desc.metallic_factor = metallic_factor;
     return CreatePBRMaterial(desc);
+}
+
+inline Material CreatePBRRefractionMaterial(
+    const PBRRefractionMaterialDesc& desc) {
+    Material material = CreatePBRMaterial(desc.base);
+    material.SetVector4(
+        "refractionTintStrength",
+        Vec4(desc.refraction_tint, desc.refraction_strength));
+    material.SetVector4(
+        "refractionParams",
+        Vec4(desc.index_of_refraction, desc.thickness,
+             desc.attenuation_distance, desc.refraction_lod_bias));
+    return material;
+}
+
+inline Material CreatePBRScatteringMaterial(
+    const PBRScatteringMaterialDesc& desc) {
+    Material material = CreatePBRMaterial(desc.base);
+    material.SetVector4(
+        "scatteringColorStrength",
+        Vec4(desc.scattering_color, desc.scattering_strength));
+    material.SetVector4(
+        "scatteringParams",
+        Vec4(desc.scattering_power, desc.scattering_distortion,
+             desc.scattering_wrap, desc.scattering_thickness));
+    return material;
 }
 
 } // namespace leisure

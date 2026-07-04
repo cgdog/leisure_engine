@@ -33,6 +33,8 @@ EXAMPLES: dict[str, ExampleSpec] = {
     "primitives": ExampleSpec("primitives", "primitives"),
     "gltf_demo": ExampleSpec("gltf_demo", "gltf_demo"),
     "post_processing": ExampleSpec("post_processing", "post_processing"),
+    "pbr_refraction": ExampleSpec("pbr_refraction", "pbr_refraction"),
+    "pbr_scattering": ExampleSpec("pbr_scattering", "pbr_scattering"),
 }
 BASELINE_MANIFEST_VERSION = 1
 

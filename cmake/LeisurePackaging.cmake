@@ -14,6 +14,8 @@ set(LEISURE_PACKAGE_TARGETS
     instancing
     render_texture
     post_processing
+    pbr_refraction
+    pbr_scattering
     audio_demo
     serialization_demo)
 
@@ -116,6 +118,12 @@ install(
 install(
     FILES "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
     DESTINATION "assets/physics")
+install(
+    FILES "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
+    DESTINATION "assets/pbr_refraction")
+install(
+    FILES "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
+    DESTINATION "assets/pbr_scattering")
 install(
     FILES
         "${PROJECT_SOURCE_DIR}/examples/audio/bgm.ogg"

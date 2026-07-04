@@ -363,6 +363,14 @@ if(LEISURE_BUILD_EXAMPLES)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
                 "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/physics/environment.hdr"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/pbr_refraction"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/pbr_refraction/environment.hdr"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/pbr_scattering"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/pbr_scattering/environment.hdr"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets/audio"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/audio/bgm.ogg"
@@ -383,7 +391,8 @@ if(LEISURE_BUILD_EXAMPLES)
             transparency split_screen events input_system
             physics_falling physics_character instancing particles render_texture
             post_processing runtime_overlay frustum_culling forward_plus_lights
-            deferred_rendering terrain audio_demo serialization_demo)
+            deferred_rendering terrain pbr_refraction pbr_scattering
+            audio_demo serialization_demo)
         if(TARGET ${leisure_example_target})
             add_dependencies(${leisure_example_target} leisure_example_assets)
         endif()
