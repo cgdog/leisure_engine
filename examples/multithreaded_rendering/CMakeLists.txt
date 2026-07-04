@@ -5,6 +5,12 @@ add_custom_command(TARGET ${example_name} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory
             "$<TARGET_FILE_DIR:${example_name}>/shaders"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${PROJECT_SOURCE_DIR}/engine/shaders/instanced_color.vert.slang"
+            "$<TARGET_FILE_DIR:${example_name}>/shaders/instanced_color.vert.slang"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${PROJECT_SOURCE_DIR}/engine/shaders/instanced_color.vert.spv"
+            "$<TARGET_FILE_DIR:${example_name}>/shaders/instanced_color.vert.spv"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${PROJECT_SOURCE_DIR}/engine/shaders/multithreaded_color.frag.slang"
             "$<TARGET_FILE_DIR:${example_name}>/shaders/multithreaded_color.frag.slang"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different

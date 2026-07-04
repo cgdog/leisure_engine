@@ -520,6 +520,14 @@ public:
                << render_threading.source_draw_count << ",\n";
         output << "    \"visible_draw_count\": "
                << render_threading.visible_draw_count << ",\n";
+        output << "    \"submitted_draw_count\": "
+               << render_threading.submitted_draw_count << ",\n";
+        output << "    \"instanced_batch_count\": "
+               << render_threading.instanced_batch_count << ",\n";
+        output << "    \"instanced_instance_count\": "
+               << render_threading.instanced_instance_count << ",\n";
+        output << "    \"draw_reduction_count\": "
+               << render_threading.draw_reduction_count << ",\n";
         output << "    \"queue_high_watermark\": "
                << render_threading.queue_high_watermark << ",\n";
         output << "    \"prepare_cpu_time_ms\": "

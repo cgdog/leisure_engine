@@ -261,6 +261,10 @@ namespace leisure {
         uint32_t job_count = 0;
         size_t source_draw_count = 0;
         size_t visible_draw_count = 0;
+        size_t submitted_draw_count = 0;
+        size_t instanced_batch_count = 0;
+        size_t instanced_instance_count = 0;
+        size_t draw_reduction_count = 0;
         size_t queue_high_watermark = 0;
         double prepare_cpu_time_ms = 0.0;
         double worker_wait_time_ms = 0.0;

@@ -66,6 +66,138 @@ namespace leisure {
                    name == "fogEnabled";
         }
 
+        void HashCombine(size_t* seed, size_t value) {
+            *seed ^= value + 0x9e3779b97f4a7c15ull + (*seed << 6) +
+                (*seed >> 2);
+        }
+
+        size_t HashBytes(const std::vector<uint8_t>& bytes) {
+            size_t hash = bytes.size();
+            for (uint8_t byte : bytes) {
+                HashCombine(&hash, static_cast<size_t>(byte));
+            }
+            return hash;
+        }
+
+        bool MaterialValueEqual(
+            const MaterialValue& lhs, const MaterialValue& rhs) {
+            return lhs.type == rhs.type && lhs.data == rhs.data;
+        }
+
+        bool MaterialBufferBindingEqual(
+            const MaterialBufferBinding& lhs,
+            const MaterialBufferBinding& rhs) {
+            return lhs.buffer == rhs.buffer &&
+                lhs.offset == rhs.offset &&
+                lhs.range == rhs.range;
+        }
+
+        bool MaterialParametersEqual(
+            const MaterialParameters& lhs,
+            const MaterialParameters& rhs) {
+            if (lhs.GetValues().size() != rhs.GetValues().size() ||
+                lhs.GetTextures().size() != rhs.GetTextures().size() ||
+                lhs.GetBuffers().size() != rhs.GetBuffers().size()) {
+                return false;
+            }
+
+            for (const auto& [name, value] : lhs.GetValues()) {
+                const auto it = rhs.GetValues().find(name);
+                if (it == rhs.GetValues().end() ||
+                    !MaterialValueEqual(value, it->second)) {
+                    return false;
+                }
+            }
+            for (const auto& [name, texture] : lhs.GetTextures()) {
+                const auto it = rhs.GetTextures().find(name);
+                if (it == rhs.GetTextures().end() ||
+                    it->second != texture) {
+                    return false;
+                }
+            }
+            for (const auto& [name, buffer] : lhs.GetBuffers()) {
+                const auto it = rhs.GetBuffers().find(name);
+                if (it == rhs.GetBuffers().end() ||
+                    !MaterialBufferBindingEqual(buffer, it->second)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        size_t HashMaterialParameters(const MaterialParameters& material) {
+            size_t hash = 0;
+            HashCombine(&hash, material.GetValues().size());
+            std::vector<std::string> value_names;
+            value_names.reserve(material.GetValues().size());
+            for (const auto& [name, value] : material.GetValues()) {
+                (void)value;
+                value_names.push_back(name);
+            }
+            std::sort(value_names.begin(), value_names.end());
+            for (const std::string& name : value_names) {
+                const MaterialValue& value = material.GetValues().at(name);
+                HashCombine(&hash, std::hash<std::string>{}(name));
+                HashCombine(&hash, static_cast<size_t>(value.type));
+                HashCombine(&hash, HashBytes(value.data));
+            }
+            HashCombine(&hash, material.GetTextures().size());
+            std::vector<std::string> texture_names;
+            texture_names.reserve(material.GetTextures().size());
+            for (const auto& [name, texture] : material.GetTextures()) {
+                (void)texture;
+                texture_names.push_back(name);
+            }
+            std::sort(texture_names.begin(), texture_names.end());
+            for (const std::string& name : texture_names) {
+                const TextureHandle texture = material.GetTextures().at(name);
+                HashCombine(&hash, std::hash<std::string>{}(name));
+                HashCombine(&hash, static_cast<size_t>(texture));
+            }
+            HashCombine(&hash, material.GetBuffers().size());
+            std::vector<std::string> buffer_names;
+            buffer_names.reserve(material.GetBuffers().size());
+            for (const auto& [name, buffer] : material.GetBuffers()) {
+                (void)buffer;
+                buffer_names.push_back(name);
+            }
+            std::sort(buffer_names.begin(), buffer_names.end());
+            for (const std::string& name : buffer_names) {
+                const MaterialBufferBinding& buffer =
+                    material.GetBuffers().at(name);
+                HashCombine(&hash, std::hash<std::string>{}(name));
+                HashCombine(&hash, static_cast<size_t>(buffer.buffer));
+                HashCombine(&hash, buffer.offset);
+                HashCombine(&hash, buffer.range);
+            }
+            return hash;
+        }
+
+        struct AutoInstanceBatchKey {
+            PipelineHandle pipeline = INVALID_PIPELINE;
+            MeshHandle mesh = INVALID_MESH;
+            uint32_t submesh_index = 0;
+            size_t material_hash = 0;
+
+            bool operator==(const AutoInstanceBatchKey& other) const {
+                return pipeline == other.pipeline &&
+                    mesh == other.mesh &&
+                    submesh_index == other.submesh_index &&
+                    material_hash == other.material_hash;
+            }
+        };
+
+        struct AutoInstanceBatchKeyHash {
+            size_t operator()(const AutoInstanceBatchKey& key) const {
+                size_t hash = 0;
+                HashCombine(&hash, static_cast<size_t>(key.pipeline));
+                HashCombine(&hash, static_cast<size_t>(key.mesh));
+                HashCombine(&hash, static_cast<size_t>(key.submesh_index));
+                HashCombine(&hash, key.material_hash);
+                return hash;
+            }
+        };
+
         bool ToRHITextureState(RenderGraphResourceState state,
                                RHITextureState* out_state) {
             if (!out_state) {
@@ -1318,7 +1450,7 @@ namespace leisure {
         // Transient per-frame bind groups are allocated per draw and freed
         // when the frame slot fence completes. Multi-pass scenes need enough
         // headroom for scene, shadow, post, and UI draws in the same slot.
-        constexpr uint32_t kTransientBindGroupPoolSize = 4096;
+        constexpr uint32_t kTransientBindGroupPoolSize = 65536;
         bind_group_pool_ = CreateRHIBindGroupPool(
             device_,
             kTransientBindGroupPoolSize,
@@ -1340,6 +1472,15 @@ namespace leisure {
             sizeof(identity_joint), RHIBufferUsage::Storage, &identity_joint);
         if (default_skinning_buffer_ == INVALID_BUFFER) {
             LOG_ERROR("Failed to create default skinning buffer");
+            return false;
+        }
+
+        const InstanceData identity_instance{};
+        default_instance_buffer_ = CreateBuffer(
+            sizeof(identity_instance), RHIBufferUsage::Storage,
+            &identity_instance);
+        if (default_instance_buffer_ == INVALID_BUFFER) {
+            LOG_ERROR("Failed to create default instance buffer");
             return false;
         }
 
@@ -1477,6 +1618,7 @@ namespace leisure {
         textures_.clear();
         buffers_.clear();
         default_skinning_buffer_ = INVALID_BUFFER;
+        default_instance_buffer_ = INVALID_BUFFER;
         forward_plus_frame_buffer_ = INVALID_BUFFER;
         forward_plus_lights_buffer_ = INVALID_BUFFER;
         forward_plus_tiles_buffer_ = INVALID_BUFFER;
@@ -2851,6 +2993,9 @@ namespace leisure {
                 } else if (binding.name == "gJointMatrices") {
                     buffer_binding.buffer = default_skinning_buffer_;
                     buffer_binding.range = sizeof(Mat4);
+                } else if (binding.name == "gInstanceData") {
+                    buffer_binding.buffer = default_instance_buffer_;
+                    buffer_binding.range = sizeof(InstanceData);
                 } else if (binding.name == "gForwardPlusFrame") {
                     buffer_binding.buffer = forward_plus_frame_buffer_;
                     buffer_binding.range = sizeof(GPUForwardPlusFrame);
@@ -3783,6 +3928,154 @@ namespace leisure {
         return true;
     }
 
+    bool Renderer::CanAutoInstanceDraw(const DrawCall& draw) const {
+        if (draw.instance_buffer != INVALID_INSTANCE_BUFFER ||
+            draw.instance_count != 1 ||
+            !draw.material.GetBuffers().empty()) {
+            return false;
+        }
+
+        const auto pipeline_it = pipelines_.find(draw.pipeline);
+        if (pipeline_it == pipelines_.end() ||
+            pipeline_it->second.blend_enable) {
+            return false;
+        }
+
+        for (const ShaderDescriptorBinding& binding :
+             pipeline_it->second.layout.descriptor_bindings) {
+            if (binding.name == "gInstanceData" &&
+                binding.descriptor_type !=
+                    RHIDescriptorType::CombinedImageSampler) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
+        const std::vector<const DrawCall*>& visible_draws,
+        std::vector<DrawCall>* render_draws) {
+        AutoInstanceBatchResult result;
+        if (!render_draws) {
+            return result;
+        }
+
+        render_draws->clear();
+        render_draws->reserve(visible_draws.size());
+
+        struct Batch {
+            DrawCall representative;
+            std::vector<const DrawCall*> source_draws;
+            std::vector<InstanceData> instances;
+            bool active = false;
+            bool emitted = false;
+        };
+
+        std::vector<Batch> batches;
+        std::unordered_map<
+            AutoInstanceBatchKey, std::vector<size_t>,
+            AutoInstanceBatchKeyHash>
+            batch_candidates;
+        std::unordered_map<const DrawCall*, size_t> batch_by_draw;
+
+        for (const DrawCall* draw : visible_draws) {
+            if (!draw || !CanAutoInstanceDraw(*draw)) {
+                continue;
+            }
+
+            const AutoInstanceBatchKey key{
+                .pipeline = draw->pipeline,
+                .mesh = draw->mesh,
+                .submesh_index = draw->submesh_index,
+                .material_hash = HashMaterialParameters(draw->material),
+            };
+
+            size_t batch_index = batches.size();
+            bool found_batch = false;
+            auto candidates_it = batch_candidates.find(key);
+            if (candidates_it != batch_candidates.end()) {
+                for (size_t candidate : candidates_it->second) {
+                    if (candidate < batches.size() &&
+                        MaterialParametersEqual(
+                            batches[candidate].representative.material,
+                            draw->material)) {
+                        batch_index = candidate;
+                        found_batch = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!found_batch) {
+                Batch batch;
+                batch.representative = *draw;
+                batches.push_back(std::move(batch));
+                batch_candidates[key].push_back(batch_index);
+            }
+
+            Batch& batch = batches[batch_index];
+            batch.source_draws.push_back(draw);
+            InstanceData instance;
+            instance.transform = draw->transform.GetWorldMatrix();
+            instance.color = Vec4(1.0f);
+            batch.instances.push_back(instance);
+            batch_by_draw[draw] = batch_index;
+        }
+
+        for (Batch& batch : batches) {
+            if (batch.instances.size() < 2) {
+                continue;
+            }
+
+            const RenderGraphBufferDesc desc{
+                .size = sizeof(InstanceData) * batch.instances.size(),
+                .usage = RHIBufferUsage::Storage,
+            };
+            const BufferHandle instance_buffer =
+                AllocateRenderGraphTransientBuffer(desc);
+            if (instance_buffer == INVALID_BUFFER ||
+                !UpdateBuffer(
+                    instance_buffer, batch.instances.data(), desc.size)) {
+                continue;
+            }
+
+            batch.active = true;
+            batch.representative.transform = Transform{};
+            batch.representative.instance_buffer = instance_buffer;
+            batch.representative.instance_count =
+                static_cast<uint32_t>(batch.instances.size());
+            ++result.instanced_batch_count;
+            result.instanced_instance_count += batch.instances.size();
+            result.draw_reduction_count += batch.instances.size() - 1;
+        }
+
+        for (const DrawCall* draw : visible_draws) {
+            if (!draw) {
+                continue;
+            }
+
+            const auto batch_it = batch_by_draw.find(draw);
+            if (batch_it == batch_by_draw.end() ||
+                batch_it->second >= batches.size()) {
+                render_draws->push_back(*draw);
+                continue;
+            }
+
+            Batch& batch = batches[batch_it->second];
+            if (!batch.active) {
+                render_draws->push_back(*draw);
+                continue;
+            }
+            if (batch.emitted) {
+                continue;
+            }
+            render_draws->push_back(batch.representative);
+            batch.emitted = true;
+        }
+
+        return result;
+    }
+
     bool Renderer::RenderScenePassInternal(
         IRHICommandBuffer* command_buffer, uint32_t image_index,
         const std::vector<TextureHandle>& color_targets,
@@ -3837,12 +4130,35 @@ namespace leisure {
                         pending_draws_.size();
                     render_threading_stats_.visible_draw_count +=
                         visible_count;
+                    render_threading_stats_.submitted_draw_count +=
+                        visible_draws.size();
                 }
             }
 
-            for (const DrawCall* draw : visible_draws) {
+            std::vector<DrawCall> render_draws;
+            if (prepared_parallel) {
+                const AutoInstanceBatchResult batch_result =
+                    BuildAutoInstancedDraws(visible_draws, &render_draws);
+                render_threading_stats_.submitted_draw_count +=
+                    render_draws.size();
+                render_threading_stats_.instanced_batch_count +=
+                    batch_result.instanced_batch_count;
+                render_threading_stats_.instanced_instance_count +=
+                    batch_result.instanced_instance_count;
+                render_threading_stats_.draw_reduction_count +=
+                    batch_result.draw_reduction_count;
+            } else {
+                render_draws.reserve(visible_draws.size());
+                for (const DrawCall* draw : visible_draws) {
+                    if (draw) {
+                        render_draws.push_back(*draw);
+                    }
+                }
+            }
+
+            for (const DrawCall& draw : render_draws) {
                 ExecuteDrawCall(
-                    command_buffer, *draw, width, height, viewport,
+                    command_buffer, draw, width, height, viewport,
                     view_frame, color_format, color_attachment_count,
                     has_depth);
             }

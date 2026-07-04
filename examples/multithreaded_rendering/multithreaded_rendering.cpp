@@ -32,12 +32,15 @@ Material MakeMaterial(const std::shared_ptr<Shader>& shader,
 }
 
 Vec4 MakeObjectColor(int index, int columns, int rows) {
+    (void)rows;
     const int x = index % columns;
     const int z = index / columns;
-    const float u = columns > 1 ?
-        static_cast<float>(x) / static_cast<float>(columns - 1) : 0.0f;
-    const float v = rows > 1 ?
-        static_cast<float>(z) / static_cast<float>(rows - 1) : 0.0f;
+    constexpr int kPaletteColumns = 4;
+    constexpr int kPaletteRows = 4;
+    const float u = static_cast<float>(x % kPaletteColumns) /
+        static_cast<float>(kPaletteColumns - 1);
+    const float v = static_cast<float>(z % kPaletteRows) /
+        static_cast<float>(kPaletteRows - 1);
     return Vec4(0.20f + 0.65f * u,
                 0.35f + 0.45f * v,
                 0.82f - 0.35f * u + 0.18f * v,
@@ -115,7 +118,7 @@ int main(int argc, char* argv[]) {
     InputSystem* input = engine.GetInputSystem();
 
     auto shader = assets->LoadMaterialShader(
-        examples::ShaderPath(argv[0], "simple_color.vert.slang"),
+        examples::ShaderPath(argv[0], "instanced_color.vert.slang"),
         examples::ShaderPath(argv[0], "multithreaded_color.frag.slang"));
     if (!shader) {
         return -1;
@@ -236,6 +239,11 @@ int main(int argc, char* argv[]) {
             ui.TextFormat("Jobs: %u", stats.job_count);
             ui.TextFormat("Source draws: %zu", stats.source_draw_count);
             ui.TextFormat("Visible draws: %zu", stats.visible_draw_count);
+            ui.TextFormat("Submitted draws: %zu", stats.submitted_draw_count);
+            ui.TextFormat("Instanced batches: %zu", stats.instanced_batch_count);
+            ui.TextFormat(
+                "Instanced objects: %zu", stats.instanced_instance_count);
+            ui.TextFormat("Draw reduction: %zu", stats.draw_reduction_count);
             ui.TextFormat(
                 "Prepare CPU: %.3f ms", stats.prepare_cpu_time_ms);
             ui.TextFormat(

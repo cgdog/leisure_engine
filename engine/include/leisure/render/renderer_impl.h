@@ -252,6 +252,12 @@ namespace leisure {
             bool pending = false;
         };
 
+        struct AutoInstanceBatchResult {
+            size_t instanced_batch_count = 0;
+            size_t instanced_instance_count = 0;
+            size_t draw_reduction_count = 0;
+        };
+
         struct PreparedDrawChunk;
         struct PrepareDrawContext;
         class RenderWorkerPool;
@@ -347,6 +353,10 @@ namespace leisure {
             size_t* visible_count);
         bool ExecutePrepareDrawJob(
             PrepareDrawContext* context, uint32_t job_index);
+        bool CanAutoInstanceDraw(const DrawCall& draw) const;
+        AutoInstanceBatchResult BuildAutoInstancedDraws(
+            const std::vector<const DrawCall*>& visible_draws,
+            std::vector<DrawCall>* render_draws);
         std::vector<MeshResource::SubmeshRange> BuildSubmeshRanges(
             const MeshData& mesh_data,
             const BoundingSphere& full_bounds) const;
@@ -414,6 +424,7 @@ namespace leisure {
         TextureHandle next_texture_id_ = 1;
         BufferHandle next_buffer_id_ = 1;
         BufferHandle default_skinning_buffer_ = INVALID_BUFFER;
+        BufferHandle default_instance_buffer_ = INVALID_BUFFER;
         BufferHandle forward_plus_frame_buffer_ = INVALID_BUFFER;
         BufferHandle forward_plus_lights_buffer_ = INVALID_BUFFER;
         BufferHandle forward_plus_tiles_buffer_ = INVALID_BUFFER;

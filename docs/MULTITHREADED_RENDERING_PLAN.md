@@ -16,18 +16,25 @@ leisure_engine 在本方案落地前还不支持真正的多线程渲染。
 
 ## 当前实现状态
 
-本仓库当前已落地第一阶段的 backend-neutral 多线程渲染准备路径：
+本仓库当前已落地 backend-neutral 多线程渲染准备与自动实例化批处理路径：
 
 - `EngineConfig::render_threading.enabled` 默认关闭。
 - `Engine::SetMultithreadedRenderingEnabled` 可在运行时打开或关闭。
 - 开启后，scene pass 的 draw 可见性过滤、透明物排序准备和结果合并会
   通过 `RenderWorkerPool` 分发到 worker 线程。
+- 对于支持 `gInstanceData` 的非透明 draw，开启多线程后会按
+  pipeline、mesh、submesh 和完整 material 参数分组，自动生成 per-frame
+  transient instance buffer，并把同组 draw 合成 instanced draw。
+- 不支持实例数据、透明、已有手动 instance buffer 或带额外 material
+  buffer 的 draw 会保持原逐 draw 路径。
 - worker 调度使用 bounded MPMC `LockFreeQueue`，任务队列和完成队列均
   为无锁队列。
-- GPU command buffer 录制仍在主线程执行，因此 Vulkan、Metal，以及未来
-  增加的 D3D12 backend 都能沿用同一条安全路径运行。
-- `examples/multithreaded_rendering` 提供大量非实例化物体和 ToolUI 开关，
-  可对比默认单线程与开启多线程后的 CPU 准备路径。
+- GPU command buffer 录制仍在主线程执行，实例化走现有 backend-neutral
+  RHI `Draw/DrawIndexed(..., instance_count)` 和 storage buffer 绑定。因此
+  Vulkan、Metal，以及未来增加的 D3D12 backend 都能沿用同一条安全路径。
+- `examples/multithreaded_rendering` 提供大量独立 scene nodes 和 ToolUI
+  开关。默认关闭时保留逐 draw 渲染；开启后通过 worker 准备和自动实例
+  化批处理展示多线程路径优势。
 
 Vulkan secondary command buffer、Metal parallel command encoder 和 D3D12
 command list 并行录制仍保留为后续阶段。这些后端专用优化可以在当前
@@ -48,8 +55,9 @@ command list 并行录制仍保留为后续阶段。这些后端专用优化可�
   以有任意副作用，先保持主线程执行。
 - 不把所有 pass 一次性改成并行。先覆盖主场景几何 pass 和深度 pass，
   再扩展到 deferred、local shadow、Forward+ 相关 pass。
-- 不要求 Metal 和 D3D12 占位 backend 立即支持。非 Vulkan 或未声明支
-  持的 backend 在开启后应打印 warning 并回退单线程路径。
+- 不在本阶段实现 backend-specific 并行命令录制。Vulkan secondary
+  command buffer、Metal parallel command encoder 和 D3D12 command list
+  可以在当前跨后端批处理路径之上继续扩展。
 
 ## 多线程渲染的优势
 
@@ -174,22 +182,41 @@ public:
   持有 secondary command buffer；fallback backend 中可持有排序后的
   draw command packet。
 
-多线程一帧流程：
+当前 backend-neutral 多线程一帧流程：
 
 1. 主线程照常更新 scene 并构建不可变 `RenderFrameData`。
 2. `RenderGraph` 照常在主线程 compile，得到稳定 pass 顺序和资源 barrier。
-3. 对标记为 `ParallelRecordable` 的 pass，主线程按 draw range 切分 job。
-4. worker 从无锁队列取 job，执行剔除、draw 排序、descriptor/bind group
-   准备和 secondary command buffer 录制。
-5. worker 把 `RecordedPassChunk` 推入 completion queue。
-6. 主线程按 pass id 和 chunk order 收集结果，录制 RenderGraph barrier、
-   begin/end rendering，并按确定性顺序执行 secondary command buffers。
-7. ToolUI、OverlayUI、legacy pre-render、用户自定义 callback 保持主线
+3. 对 scene pass，主线程按 draw range 切分 job 并推入无锁队列。
+4. worker 从无锁队列取 job，执行 layer mask 过滤、视锥剔除、透明物
+   距离排序准备，并把结果写入 chunk。
+5. worker 把 completion 推入无锁完成队列。
+6. 主线程收集 chunk，稳定合并 opaque draw 和透明 draw。
+7. 主线程对 eligible opaque draw 做 material/mesh/pipeline 分组，生成
+   transient instance buffer，把同组 draw 合成 instanced draw。
+8. 主线程照常录制 RenderGraph barrier、begin/end rendering 和最终 draw。
+9. ToolUI、OverlayUI、legacy pre-render、用户自定义 callback 保持主线
    程录制。
 
-## Vulkan 实现要点
+后续 backend-specific 并行命令录制可复用第 1 到第 6 步产生的 chunk。
+Vulkan secondary command buffer 或 Metal parallel encoder 应作为可选
+backend acceleration，而不是替代当前跨后端路径。
 
-Vulkan 是第一阶段唯一需要支持的 backend。
+## Vulkan / Metal 实现要点
+
+当前已落地路径不依赖 Vulkan-only API，也不依赖 Metal-only API：
+
+- worker 只读 renderer resource table，并只生成 draw 指针、排序结果和
+  `InstanceData` 数组。
+- instance buffer 通过 renderer transient buffer pool 创建，绑定方式是
+  `MaterialParameters::SetBuffer("gInstanceData", ...)`，由现有 RHI 后端处理。
+- 最终命令录制仍由主线程调用 `ExecuteDrawCall`，Metal 和 Vulkan 的命令
+  buffer ownership 不发生跨线程转移。
+- `gInstanceData` 具有默认 identity instance buffer，因此支持 instancing
+  的 shader 在单 draw 路径也能正常运行。
+- Vulkan 的 transient bind-group pool 需要覆盖 draw-heavy 单线程基线；
+  当前容量可覆盖 20,000 级别 draw 压力场景。
+
+未来 Vulkan secondary command buffer 阶段需要额外满足：
 
 - 每个 worker、每个 frame slot 拥有自己的 `VkCommandPool`，避免跨线程
   共享 command pool。
@@ -199,8 +226,8 @@ Vulkan 是第一阶段唯一需要支持的 backend。
 - 使用 dynamic rendering 时，primary begin rendering 需要包含
   `VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT`；secondary command
   buffer 需要匹配的 inheritance rendering info。
-- descriptor/bind group 分配必须线程本地化。现有 `bind_group_pool_` 不
-  能在 worker 中共享写入，应改成 per-worker/per-frame pool 或 lock-free
+- descriptor/bind group 分配必须线程本地化。当前路径仍在主线程分配，
+  若未来移到 worker，应改成 per-worker/per-frame pool 或 lock-free
   free-list 回收的 chunk allocator。
 - pipeline、mesh、texture、buffer table 在录制期间视作只读快照。资源销
   毁延迟到 frame fence 后，避免 worker 看到悬空 handle。
@@ -242,6 +269,8 @@ Vulkan 是第一阶段唯一需要支持的 backend。
   draw 入队。
 - pass 内先按 pipeline/material/mesh 粗排序，再切块，减少 worker 录制中
   的状态切换。
+- 对支持 `gInstanceData` 的重复 opaque draw 自动实例化，减少主线程
+  bind/draw 调用和 backend descriptor 压力。
 - 每个 frame slot 预分配 job 数组、结果数组、temporary arena、secondary
   command buffer wrapper 和 descriptor chunk。
 - 多线程路径只处理足够大的 pass；小 pass 自动走单线程。
@@ -264,11 +293,12 @@ examples/multithreaded_rendering/
 
 example 目标：
 
-- 渲染很多非实例化物体，例如 5,000 到 20,000 个 cube 或 sphere。
-- 故意避免用 instancing 合并 draw call，因为该 example 要展示 CPU draw
-  录制和剔除并行化的收益。
-- 每个物体有独立 transform、颜色/粗糙度参数和可选旋转动画，形成大量
-  `DrawCall`。
+- 渲染很多独立 scene nodes，例如 5,000 到 20,000 个 cube 或 sphere。
+- 默认关闭多线程时，每个 visible node 仍产生独立 draw，用作传统路径基线。
+- 开启多线程后，worker 先并行准备可见 draw，再把重复 mesh/material 的
+  opaque draw 合并为 instanced draw。
+- 每个物体有独立 transform 和可选旋转动画；材质使用小调色板重复分布，
+  让批处理能形成稳定的大 batch。
 - 摄像机俯视大规模网格，支持 frustum culling 开关，以观察不同瓶颈。
 
 ToolUI 控件：
@@ -287,6 +317,8 @@ UI 指标：
 - 当前路径：`Single-threaded`、`Multithreaded` 或 `Fallback`。
 - frame CPU ms、RenderFrame CPU ms、worker record ms、main-thread wait ms。
 - draw count、visible draw count、job count、worker count。
+- submitted draw count、instanced batch count、instanced object count、
+  draw reduction count。
 - queue high-water mark 和 fallback reason。
 - speedup：以最近 N 帧单线程均值和多线程均值估算。
 
@@ -295,8 +327,9 @@ UI 指标：
 1. 默认启动为单线程，视觉输出正确。
 2. UI 勾选多线程后，下一帧或下一个 frame boundary 生效。
 3. 关闭多线程后回到原单线程路径。
-4. 在 draw-heavy 场景中，RenderFrame CPU 时间应下降；低 draw 数时不应
-   明显变慢。
+4. 在 draw-heavy 场景中，开启多线程后 submitted scene draws 应明显少于
+   visible draws，FPS 或 RenderGraph scene-pass CPU 时间应改善；低 draw
+   数时不应明显变慢。
 5. example 加入 `examples/CMakeLists.txt`，并纳入 smoke runner 的可选
    GPU example 列表。
 
