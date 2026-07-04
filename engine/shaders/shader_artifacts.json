@@ -492,22 +492,22 @@
     },
     {
       "artifact": "textured_quad.frag.spv",
-      "artifact_sha256": "6dae209a6603025834bd4e76cb2b531c52982007dd8a545d370d2f76db5bfa6b",
-      "artifact_size_bytes": 1292,
+      "artifact_sha256": "4ac97f8544c9ae538de753ff19aacc3bb6a663e087e6a04510bf405c2f30d923",
+      "artifact_size_bytes": 1392,
       "entry_point": "main",
       "source": "textured_quad.frag.slang",
-      "source_sha256": "9fb6163bedbe44945934f1e1938d24662d5ece32851d2ab2f148ac830f681795",
-      "source_size_bytes": 746,
+      "source_sha256": "2430f6fcadae75c62367f59d36c6a72c82510e022ba8484a0171b6733cee36db",
+      "source_size_bytes": 772,
       "target": "spirv"
     },
     {
       "artifact": "textured_quad.vert.spv",
-      "artifact_sha256": "5479bade97c9cfd73413734d27ce9c4bc33c35c9237d6d0dee822344b8bdcba1",
-      "artifact_size_bytes": 1100,
+      "artifact_sha256": "743ee92c5cd57998b8f8a2b763ac77cacac57be80cd8b28af54752ea14fbd075",
+      "artifact_size_bytes": 1156,
       "entry_point": "main",
       "source": "textured_quad.vert.slang",
-      "source_sha256": "cdbdd111c66f1eec69503aecc67801e3ae5e8bb0badabfb1337df332a864e22c",
-      "source_size_bytes": 689,
+      "source_sha256": "adfbc101c755d278dd6d0c95963c5eb859f535ea21ad3d8315b43bad55ba6419",
+      "source_size_bytes": 721,
       "target": "spirv"
     },
     {

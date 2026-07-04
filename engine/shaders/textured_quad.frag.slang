@@ -15,6 +15,7 @@ SamplerState gSampler;
 
 [[vk::push_constant]]
 cbuffer PushConstants {
+    float4x4 modelMatrix;
     float4 gTextureUvTransform;
 };
 

@@ -1,4 +1,5 @@
 #include "../example_paths.h"
+#include "../common/example_runtime_options.h"
 
 #include <leisure/core/engine.h>
 #include <leisure/core/render_asset_manager.h>
@@ -17,11 +18,34 @@ using namespace leisure;
 namespace {
 
 constexpr uint32_t kOffscreenLayer = 1;
-constexpr uint32_t kDisplayLayer = 2;
+
+MeshData MakeDisplayQuad() {
+    MeshData quad;
+    quad.vertices = {
+        {Vec3(-0.85f, -0.85f, 0.5f), Vec3(1.0f), Vec2(0.0f, 1.0f),
+         Vec3(0.0f, 0.0f, 1.0f)},
+        {Vec3(0.85f, -0.85f, 0.5f), Vec3(1.0f), Vec2(1.0f, 1.0f),
+         Vec3(0.0f, 0.0f, 1.0f)},
+        {Vec3(0.85f, 0.85f, 0.5f), Vec3(1.0f), Vec2(1.0f, 0.0f),
+         Vec3(0.0f, 0.0f, 1.0f)},
+        {Vec3(-0.85f, 0.85f, 0.5f), Vec3(1.0f), Vec2(0.0f, 0.0f),
+         Vec3(0.0f, 0.0f, 1.0f)},
+    };
+    quad.indices = {0, 1, 2, 2, 3, 0};
+    return quad;
+}
 
 }  // namespace
 
 int main(int argc, char* argv[]) {
+    auto runtime_options =
+        leisure::examples::ParseExampleRuntimeOptions(argc, argv);
+    if (!runtime_options.valid) {
+        LOG_ERROR("{}", runtime_options.error_message);
+        return -1;
+    }
+    leisure::examples::ExampleRuntime runtime(std::move(runtime_options));
+
     SetLogLevel(LogLevel::Debug);
     EngineConfig config;
     config.window_title = "Leisure Engine - Render Texture";
@@ -52,7 +76,8 @@ int main(int argc, char* argv[]) {
 
     const MeshHandle cube = assets->CreateProceduralMesh("cube");
     const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
-    const MeshHandle quad = assets->CreateProceduralMesh("quad");
+    const MeshHandle quad =
+        assets->UploadMeshData(MakeDisplayQuad(), "render_texture:display_quad");
     if (!scene_pipeline ||
         !quad_pipeline ||
         cube == INVALID_MESH || sphere == INVALID_MESH ||
@@ -98,16 +123,16 @@ int main(int argc, char* argv[]) {
 
     auto display = scene->CreateNode("render_texture_display");
     display->SetMesh(quad);
-    display->SetLayer(kDisplayLayer);
-    display->GetTransform().SetScale(Vec3(1.75f, 1.75f, 1.0f));
+    display->SetFrustumCullingEnabled(false);
     Material display_material;
     display_material.SetShader(quad_pipeline);
     // Render textures and loaded textures use the same material API.
     display_material.SetTexture("gTexture", color_target);
+    display_material.SetMatrix4("modelMatrix", Mat4(1.0f));
     display->SetMaterial(display_material);
 
     scene->SetRenderView(
-        Mat4(1.0f), Vec3(0.0f), 0.0f, {}, LayerBit(kDisplayLayer));
+        Mat4(1.0f), Vec3(0.0f), 0.0f, {}, kDefaultLayer);
 
     const Mat4 projection = PerspectiveRH_ZO(
         Radians(50.0f), 1.0f, 0.1f, 20.0f);
@@ -119,7 +144,7 @@ int main(int argc, char* argv[]) {
 
     float time = 0.0f;
     scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
-        time += delta_time;
+        time += runtime.DeltaTime(delta_time);
         cube_node->GetTransform().SetRotation(
             Vec3(time * 0.7f, time, 0.0f));
         sphere_node->GetTransform().SetPosition(Vec3(
@@ -177,7 +202,18 @@ int main(int argc, char* argv[]) {
                 });
         });
 
+    engine.SetUpdateCallback([&](float) {
+        runtime.Update(engine);
+    });
+
     engine.Run();
+    std::string perf_report_error;
+    if (!runtime.WritePerformanceReport(engine, &perf_report_error)) {
+        LOG_ERROR("{}", perf_report_error);
+        renderer->DestroyTexture(depth_target);
+        renderer->DestroyTexture(color_target);
+        return -1;
+    }
     renderer->DestroyTexture(depth_target);
     renderer->DestroyTexture(color_target);
     return 0;
