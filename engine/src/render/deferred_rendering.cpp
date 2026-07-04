@@ -222,7 +222,7 @@ bool DeferredRendering::AddRenderGraphPasses(
                 (void)name;
                 builder.ReadTexture(texture);
             }
-            builder.WriteBackbuffer(RenderGraphAttachmentOps::DontCare());
+            builder.WriteBackbuffer(RenderGraphAttachmentOps::DontCareStore());
         },
         [this, image_index, &frame_data](
             const RenderGraphContext& context) {
@@ -247,7 +247,7 @@ bool DeferredRendering::AddRenderGraphPasses(
             desc.color_attachment_ops = context.GetAttachmentOps(
                 RenderGraphResource::Backbuffer(),
                 RenderGraphTextureAccess::ColorAttachment,
-                RenderGraphAttachmentOps::DontCare());
+                RenderGraphAttachmentOps::DontCareStore());
             desc.render_overlay = true;
             return renderer_->RenderFullscreenPass(
                 context.command_buffer, image_index, desc);

@@ -288,7 +288,7 @@ void PostProcessing::AddFullscreenPass(
                 builder.ReadTexture(texture);
             }
             const RenderGraphAttachmentOps target_ops =
-                RenderGraphAttachmentOps::DontCare();
+                RenderGraphAttachmentOps::DontCareStore();
             if (present) {
                 builder.WriteBackbuffer(target_ops);
             } else {
@@ -306,7 +306,7 @@ void PostProcessing::AddFullscreenPass(
                 present ? RenderGraphResource::Backbuffer() :
                     RenderGraphResource::Texture(output),
                 RenderGraphTextureAccess::ColorAttachment,
-                RenderGraphAttachmentOps::DontCare());
+                RenderGraphAttachmentOps::DontCareStore());
             desc.render_overlay = present;
             return renderer_->RenderFullscreenPass(
                 context.command_buffer, image_index, desc);

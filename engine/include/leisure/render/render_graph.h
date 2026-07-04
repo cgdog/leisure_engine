@@ -120,6 +120,13 @@ struct RenderGraphAttachmentOps {
         ops.store_op = RenderGraphStoreOp::DontCare;
         return ops;
     }
+
+    static RenderGraphAttachmentOps DontCareStore() {
+        RenderGraphAttachmentOps ops;
+        ops.load_op = RenderGraphLoadOp::DontCare;
+        ops.store_op = RenderGraphStoreOp::Store;
+        return ops;
+    }
 };
 
 struct RenderGraphTextureHandle {
