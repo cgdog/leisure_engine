@@ -30,6 +30,32 @@ void EditorCommandStack::Push(
     EditorStateSnapshot after) {
     undo_stack_.push_back(Command{
         .name = std::move(name),
+        .merge_key = {},
+        .before = std::move(before),
+        .after = std::move(after),
+    });
+    redo_stack_.clear();
+}
+
+void EditorCommandStack::PushOrMerge(
+    std::string name, std::string merge_key,
+    EditorStateSnapshot before, EditorStateSnapshot after) {
+    if (merge_key.empty()) {
+        Push(std::move(name), std::move(before), std::move(after));
+        return;
+    }
+
+    if (!undo_stack_.empty() &&
+        undo_stack_.back().merge_key == merge_key) {
+        undo_stack_.back().name = std::move(name);
+        undo_stack_.back().after = std::move(after);
+        redo_stack_.clear();
+        return;
+    }
+
+    undo_stack_.push_back(Command{
+        .name = std::move(name),
+        .merge_key = std::move(merge_key),
         .before = std::move(before),
         .after = std::move(after),
     });

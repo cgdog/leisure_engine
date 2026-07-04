@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <sstream>
 #include <unordered_map>
 #include <utility>
 
@@ -33,27 +34,6 @@
 namespace leisure {
 namespace {
 
-std::filesystem::path NormalizePath(const std::filesystem::path& path) {
-    std::error_code error;
-    std::filesystem::path normalized =
-        std::filesystem::weakly_canonical(path, error);
-    if (error) {
-        normalized = path;
-        if (!normalized.is_absolute()) {
-            normalized = std::filesystem::absolute(normalized, error);
-            if (error) {
-                normalized = path;
-            }
-        }
-        normalized = normalized.lexically_normal();
-    }
-    return normalized;
-}
-
-std::string NormalizePathString(const std::filesystem::path& path) {
-    return NormalizePath(path).string();
-}
-
 std::string LowercaseExtension(const std::string& path) {
     const std::filesystem::path fs_path(path);
     std::string extension = fs_path.extension().string();
@@ -62,6 +42,37 @@ std::string LowercaseExtension(const std::string& path) {
                        return static_cast<char>(std::tolower(c));
                    });
     return extension;
+}
+
+std::string BoolText(bool value) {
+    return value ? "true" : "false";
+}
+
+std::string JoinQuotedPaths(const std::vector<std::string>& paths) {
+    std::ostringstream stream;
+    for (size_t i = 0; i < paths.size(); ++i) {
+        if (i > 0) {
+            stream << ", ";
+        }
+        stream << '\'' << paths[i] << '\'';
+    }
+    return stream.str();
+}
+
+std::string AppendResourcePathDiagnostics(
+    const std::string& message,
+    const ResourcePathResolution& resolution,
+    const std::vector<std::string>& search_paths) {
+    std::ostringstream stream;
+    stream << message << " (requested '" << resolution.input_path
+           << "', resolved '" << resolution.resolved_path
+           << "', search_paths [" << JoinQuotedPaths(search_paths)
+           << "], exists " << BoolText(resolution.exists)
+           << ", inside_search_path "
+           << BoolText(resolution.inside_search_path)
+           << ", escaped_search_path "
+           << BoolText(resolution.escaped_search_path) << ")";
+    return stream.str();
 }
 
 void ExpandBounds(ResourceBounds* bounds, const Vec3& point) {
@@ -157,73 +168,294 @@ bool TextureFormatFromVkFormat(uint32_t vk_format, RHITextureFormat* out) {
         return false;
     }
 
+    // KTX2 stores texture format identifiers using VkFormat numbers.
+    // Keep those file-format values explicit instead of coupling
+    // RHITextureFormat's public enum values to Vulkan.
+    constexpr uint32_t kVkFormatR8Unorm = 9;
+    constexpr uint32_t kVkFormatR8G8B8A8Unorm = 37;
+    constexpr uint32_t kVkFormatR8G8B8A8Srgb = 43;
+    constexpr uint32_t kVkFormatB8G8R8A8Unorm = 44;
+    constexpr uint32_t kVkFormatB8G8R8A8Srgb = 50;
+    constexpr uint32_t kVkFormatR16G16Sfloat = 83;
+    constexpr uint32_t kVkFormatR16G16B16A16Sfloat = 97;
+    constexpr uint32_t kVkFormatR32G32B32A32Sfloat = 109;
+    constexpr uint32_t kVkFormatBc1RgbUnormBlock = 131;
+    constexpr uint32_t kVkFormatBc1RgbSrgbBlock = 132;
+    constexpr uint32_t kVkFormatBc1RgbaUnormBlock = 133;
+    constexpr uint32_t kVkFormatBc1RgbaSrgbBlock = 134;
+    constexpr uint32_t kVkFormatBc2UnormBlock = 135;
+    constexpr uint32_t kVkFormatBc2SrgbBlock = 136;
+    constexpr uint32_t kVkFormatBc3UnormBlock = 137;
+    constexpr uint32_t kVkFormatBc3SrgbBlock = 138;
+    constexpr uint32_t kVkFormatBc4UnormBlock = 139;
+    constexpr uint32_t kVkFormatBc5UnormBlock = 141;
+    constexpr uint32_t kVkFormatBc6hUfloatBlock = 143;
+    constexpr uint32_t kVkFormatBc6hSfloatBlock = 144;
+    constexpr uint32_t kVkFormatBc7UnormBlock = 145;
+    constexpr uint32_t kVkFormatBc7SrgbBlock = 146;
+    constexpr uint32_t kVkFormatEtc2R8G8B8UnormBlock = 147;
+    constexpr uint32_t kVkFormatEtc2R8G8B8SrgbBlock = 148;
+    constexpr uint32_t kVkFormatEtc2R8G8B8A8UnormBlock = 151;
+    constexpr uint32_t kVkFormatEtc2R8G8B8A8SrgbBlock = 152;
+    constexpr uint32_t kVkFormatAstc4x4UnormBlock = 157;
+    constexpr uint32_t kVkFormatAstc4x4SrgbBlock = 158;
+
     switch (vk_format) {
-        case static_cast<uint32_t>(RHITextureFormat::R8_UNORM):
-        case static_cast<uint32_t>(RHITextureFormat::R8G8B8A8_UNORM):
-        case static_cast<uint32_t>(RHITextureFormat::R8G8B8A8_SRGB):
-        case static_cast<uint32_t>(RHITextureFormat::B8G8R8A8_UNORM):
-        case static_cast<uint32_t>(RHITextureFormat::B8G8R8A8_SRGB):
-        case static_cast<uint32_t>(RHITextureFormat::R16G16B16A16_SFLOAT):
-        case static_cast<uint32_t>(RHITextureFormat::R16G16_SFLOAT):
-        case static_cast<uint32_t>(RHITextureFormat::R32G32B32A32_SFLOAT):
-        case static_cast<uint32_t>(RHITextureFormat::BC1_RGB_UNORM_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::BC1_RGB_SRGB_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::BC1_RGBA_UNORM_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::BC1_RGBA_SRGB_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::BC2_UNORM_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::BC2_SRGB_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::BC3_UNORM_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::BC3_SRGB_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::BC4_UNORM_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::BC5_UNORM_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::BC6H_UFLOAT_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::BC6H_SFLOAT_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::BC7_UNORM_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::BC7_SRGB_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::ASTC_4x4_UNORM_BLOCK):
-        case static_cast<uint32_t>(RHITextureFormat::ASTC_4x4_SRGB_BLOCK):
-            *out = static_cast<RHITextureFormat>(vk_format);
+        case kVkFormatR8Unorm:
+            *out = RHITextureFormat::R8_UNORM;
+            return true;
+        case kVkFormatR8G8B8A8Unorm:
+            *out = RHITextureFormat::R8G8B8A8_UNORM;
+            return true;
+        case kVkFormatR8G8B8A8Srgb:
+            *out = RHITextureFormat::R8G8B8A8_SRGB;
+            return true;
+        case kVkFormatB8G8R8A8Unorm:
+            *out = RHITextureFormat::B8G8R8A8_UNORM;
+            return true;
+        case kVkFormatB8G8R8A8Srgb:
+            *out = RHITextureFormat::B8G8R8A8_SRGB;
+            return true;
+        case kVkFormatR16G16B16A16Sfloat:
+            *out = RHITextureFormat::R16G16B16A16_SFLOAT;
+            return true;
+        case kVkFormatR16G16Sfloat:
+            *out = RHITextureFormat::R16G16_SFLOAT;
+            return true;
+        case kVkFormatR32G32B32A32Sfloat:
+            *out = RHITextureFormat::R32G32B32A32_SFLOAT;
+            return true;
+        case kVkFormatBc1RgbUnormBlock:
+            *out = RHITextureFormat::BC1_RGB_UNORM_BLOCK;
+            return true;
+        case kVkFormatBc1RgbSrgbBlock:
+            *out = RHITextureFormat::BC1_RGB_SRGB_BLOCK;
+            return true;
+        case kVkFormatBc1RgbaUnormBlock:
+            *out = RHITextureFormat::BC1_RGBA_UNORM_BLOCK;
+            return true;
+        case kVkFormatBc1RgbaSrgbBlock:
+            *out = RHITextureFormat::BC1_RGBA_SRGB_BLOCK;
+            return true;
+        case kVkFormatBc2UnormBlock:
+            *out = RHITextureFormat::BC2_UNORM_BLOCK;
+            return true;
+        case kVkFormatBc2SrgbBlock:
+            *out = RHITextureFormat::BC2_SRGB_BLOCK;
+            return true;
+        case kVkFormatBc3UnormBlock:
+            *out = RHITextureFormat::BC3_UNORM_BLOCK;
+            return true;
+        case kVkFormatBc3SrgbBlock:
+            *out = RHITextureFormat::BC3_SRGB_BLOCK;
+            return true;
+        case kVkFormatBc4UnormBlock:
+            *out = RHITextureFormat::BC4_UNORM_BLOCK;
+            return true;
+        case kVkFormatBc5UnormBlock:
+            *out = RHITextureFormat::BC5_UNORM_BLOCK;
+            return true;
+        case kVkFormatBc6hUfloatBlock:
+            *out = RHITextureFormat::BC6H_UFLOAT_BLOCK;
+            return true;
+        case kVkFormatBc6hSfloatBlock:
+            *out = RHITextureFormat::BC6H_SFLOAT_BLOCK;
+            return true;
+        case kVkFormatBc7UnormBlock:
+            *out = RHITextureFormat::BC7_UNORM_BLOCK;
+            return true;
+        case kVkFormatBc7SrgbBlock:
+            *out = RHITextureFormat::BC7_SRGB_BLOCK;
+            return true;
+        case kVkFormatEtc2R8G8B8UnormBlock:
+            *out = RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK;
+            return true;
+        case kVkFormatEtc2R8G8B8SrgbBlock:
+            *out = RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK;
+            return true;
+        case kVkFormatEtc2R8G8B8A8UnormBlock:
+            *out = RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK;
+            return true;
+        case kVkFormatEtc2R8G8B8A8SrgbBlock:
+            *out = RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK;
+            return true;
+        case kVkFormatAstc4x4UnormBlock:
+            *out = RHITextureFormat::ASTC_4x4_UNORM_BLOCK;
+            return true;
+        case kVkFormatAstc4x4SrgbBlock:
+            *out = RHITextureFormat::ASTC_4x4_SRGB_BLOCK;
             return true;
         default:
             return false;
     }
 }
 
-struct KTXTranscodeTarget {
-    ktx_transcode_fmt_e format = KTX_TTF_RGBA32;
-    const char* name = "RGBA32";
-};
-
-bool SupportsEitherFormat(IRHIDevice* device,
-                          RHITextureFormat linear,
-                          RHITextureFormat srgb) {
-    return device && (device->SupportsTextureFormat(linear) ||
-                      device->SupportsTextureFormat(srgb));
+bool LinearEquivalentTextureFormat(RHITextureFormat format,
+                                   RHITextureFormat* out) {
+    if (!out) {
+        return false;
+    }
+    switch (format) {
+        case RHITextureFormat::R8G8B8A8_SRGB:
+            *out = RHITextureFormat::R8G8B8A8_UNORM;
+            return true;
+        case RHITextureFormat::B8G8R8A8_SRGB:
+            *out = RHITextureFormat::B8G8R8A8_UNORM;
+            return true;
+        case RHITextureFormat::BC1_RGB_SRGB_BLOCK:
+            *out = RHITextureFormat::BC1_RGB_UNORM_BLOCK;
+            return true;
+        case RHITextureFormat::BC1_RGBA_SRGB_BLOCK:
+            *out = RHITextureFormat::BC1_RGBA_UNORM_BLOCK;
+            return true;
+        case RHITextureFormat::BC2_SRGB_BLOCK:
+            *out = RHITextureFormat::BC2_UNORM_BLOCK;
+            return true;
+        case RHITextureFormat::BC3_SRGB_BLOCK:
+            *out = RHITextureFormat::BC3_UNORM_BLOCK;
+            return true;
+        case RHITextureFormat::BC7_SRGB_BLOCK:
+            *out = RHITextureFormat::BC7_UNORM_BLOCK;
+            return true;
+        case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK:
+            *out = RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK;
+            return true;
+        case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
+            *out = RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK;
+            return true;
+        case RHITextureFormat::ASTC_4x4_SRGB_BLOCK:
+            *out = RHITextureFormat::ASTC_4x4_UNORM_BLOCK;
+            return true;
+        default:
+            return false;
+    }
 }
 
-KTXTranscodeTarget ChooseKTXTranscodeTarget(IRHIDevice* device) {
-    if (SupportsEitherFormat(device, RHITextureFormat::ASTC_4x4_UNORM_BLOCK,
-                             RHITextureFormat::ASTC_4x4_SRGB_BLOCK)) {
-        return {KTX_TTF_ASTC_4x4_RGBA, "ASTC_4x4_RGBA"};
+bool SupportsKTX2TranscodeOutput(const IRHIDevice* device,
+                                 RHITextureFormat linear,
+                                 RHITextureFormat srgb) {
+    if (!device) {
+        return false;
     }
-    if (SupportsEitherFormat(device,
-                             RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK,
-                             RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK)) {
-        return {KTX_TTF_ETC2_RGBA, "ETC2_RGBA"};
+    return ResourceManager::ChooseKTX2UploadFormat(device, linear).supported &&
+           ResourceManager::ChooseKTX2UploadFormat(device, srgb).supported;
+}
+
+constexpr RHITextureFormatFeatureFlags RequiredTextureUploadFeatures() {
+    return TextureFormatFeature(RHITextureFormatFeature::Sampled) |
+           TextureFormatFeature(RHITextureFormatFeature::TransferDst);
+}
+
+std::string DescribeTextureFormatFeatureState(
+    const IRHIDevice* device,
+    RHITextureFormat format) {
+    const RHITextureFormatFeatureFlags features =
+        device ? device->GetTextureFormatFeatures(format) : 0u;
+    return std::string(RHITextureFormatName(format)) + "=" +
+           RHITextureFormatFeatureFlagsToString(features);
+}
+
+std::string DescribeTextureUploadFormatChoice(
+    const IRHIDevice* device,
+    const ResourceManager::TextureUploadFormatChoice& choice) {
+    return "requested format " +
+           std::string(RHITextureFormatName(choice.requested_format)) +
+           ", selected format " +
+           RHITextureFormatName(choice.selected_format) +
+           ", required features " +
+           RHITextureFormatFeatureFlagsToString(
+               RequiredTextureUploadFeatures()) +
+           ", selected features " +
+           RHITextureFormatFeatureFlagsToString(
+               device ? device->GetTextureFormatFeatures(
+                            choice.selected_format) :
+                        0u);
+}
+
+std::string DescribeRGBA32KTXFallbackFeatureState(
+    const IRHIDevice* device) {
+    return "required features " +
+           RHITextureFormatFeatureFlagsToString(
+               RequiredTextureUploadFeatures()) +
+           ", " +
+           DescribeTextureFormatFeatureState(
+               device, RHITextureFormat::R8G8B8A8_UNORM) +
+           ", " +
+           DescribeTextureFormatFeatureState(
+               device, RHITextureFormat::R8G8B8A8_SRGB);
+}
+
+ktx_transcode_fmt_e ToKTXTranscodeFormat(
+    ResourceManager::KTX2TranscodeTarget target) {
+    switch (target) {
+        case ResourceManager::KTX2TranscodeTarget::ASTC_4x4_RGBA:
+            return KTX_TTF_ASTC_4x4_RGBA;
+        case ResourceManager::KTX2TranscodeTarget::ETC2_RGBA:
+            return KTX_TTF_ETC2_RGBA;
+        case ResourceManager::KTX2TranscodeTarget::BC7_RGBA:
+            return KTX_TTF_BC7_RGBA;
+        case ResourceManager::KTX2TranscodeTarget::BC3_RGBA:
+            return KTX_TTF_BC3_RGBA;
+        case ResourceManager::KTX2TranscodeTarget::RGBA32:
+        default:
+            return KTX_TTF_RGBA32;
     }
-    if (SupportsEitherFormat(device, RHITextureFormat::BC7_UNORM_BLOCK,
-                             RHITextureFormat::BC7_SRGB_BLOCK)) {
-        return {KTX_TTF_BC7_RGBA, "BC7_RGBA"};
+}
+
+uint16_t Float32ToFloat16Bits(float value) {
+    uint32_t bits = 0;
+    static_assert(sizeof(bits) == sizeof(value));
+    std::memcpy(&bits, &value, sizeof(bits));
+
+    const uint32_t sign = (bits >> 16u) & 0x8000u;
+    const uint32_t exponent = (bits >> 23u) & 0xffu;
+    uint32_t mantissa = bits & 0x7fffffu;
+
+    if (exponent == 0xffu) {
+        return static_cast<uint16_t>(
+            sign | (mantissa == 0u ? 0x7c00u : 0x7e00u));
     }
-    if (SupportsEitherFormat(device, RHITextureFormat::BC3_UNORM_BLOCK,
-                             RHITextureFormat::BC3_SRGB_BLOCK)) {
-        return {KTX_TTF_BC3_RGBA, "BC3_RGBA"};
+
+    int32_t half_exponent =
+        static_cast<int32_t>(exponent) - 127 + 15;
+    if (half_exponent >= 31) {
+        return static_cast<uint16_t>(sign | 0x7c00u);
     }
-    return {KTX_TTF_RGBA32, "RGBA32"};
+    if (half_exponent <= 0) {
+        if (half_exponent < -10) {
+            return static_cast<uint16_t>(sign);
+        }
+        mantissa |= 0x800000u;
+        const uint32_t shift = static_cast<uint32_t>(14 - half_exponent);
+        uint32_t rounded = mantissa >> shift;
+        if (((mantissa >> (shift - 1u)) & 1u) != 0u) {
+            ++rounded;
+        }
+        return static_cast<uint16_t>(sign | rounded);
+    }
+
+    mantissa += 0x1000u;
+    if ((mantissa & 0x800000u) != 0u) {
+        mantissa = 0u;
+        ++half_exponent;
+        if (half_exponent >= 31) {
+            return static_cast<uint16_t>(sign | 0x7c00u);
+        }
+    }
+
+    return static_cast<uint16_t>(
+        sign | (static_cast<uint32_t>(half_exponent) << 10u) |
+        (mantissa >> 13u));
+}
+
+std::vector<uint16_t> ConvertFloatRGBA32ToFloatRGBA16(
+    const std::vector<float>& pixels) {
+    std::vector<uint16_t> result;
+    result.reserve(pixels.size());
+    for (float value : pixels) {
+        result.push_back(Float32ToFloat16Bits(value));
+    }
+    return result;
 }
 
 size_t ComponentSize(int component_type) {
@@ -454,23 +686,163 @@ ResourceManager::~ResourceManager() {
 }
 
 std::shared_ptr<Texture> ResourceManager::LoadTexture(const std::string& path) {
-    const std::string resolved_path = ResolvePath(path);
+    return LoadTexture(path, true);
+}
+
+std::string ResourceManager::BuildTextureCacheKey(
+    const std::string& resolved_path, bool srgb) {
+    return resolved_path + (srgb ? "#srgb" : "#linear");
+}
+
+ResourceManager::TextureUploadFormatChoice
+ResourceManager::ChooseTextureUploadFormat(
+    const IRHIDevice* device, bool srgb) {
+    TextureUploadFormatChoice choice;
+    choice.requested_format = srgb ? RHITextureFormat::R8G8B8A8_SRGB :
+                                     RHITextureFormat::R8G8B8A8_UNORM;
+    choice.selected_format = choice.requested_format;
+    if (!device) {
+        return choice;
+    }
+
+    const RHITextureFormatFeatureFlags required =
+        RequiredTextureUploadFeatures();
+    std::vector<RHITextureFormat> candidates{choice.requested_format};
+    if (srgb) {
+        candidates.push_back(RHITextureFormat::R8G8B8A8_UNORM);
+    }
+
+    const RHITextureFormat selected = ChooseSupportedTextureFormat(
+        *device, candidates, required, choice.requested_format);
+    choice.selected_format = selected;
+    choice.supported = HasTextureFormatFeatures(
+        device->GetTextureFormatFeatures(selected), required);
+    choice.used_fallback = choice.supported &&
+        choice.selected_format != choice.requested_format;
+    return choice;
+}
+
+ResourceManager::TextureUploadFormatChoice
+ResourceManager::ChooseFloatTextureUploadFormat(const IRHIDevice* device) {
+    TextureUploadFormatChoice choice;
+    choice.requested_format = RHITextureFormat::R32G32B32A32_SFLOAT;
+    choice.selected_format = choice.requested_format;
+    if (!device) {
+        return choice;
+    }
+
+    const RHITextureFormatFeatureFlags required =
+        RequiredTextureUploadFeatures();
+    const RHITextureFormat selected = ChooseSupportedTextureFormat(
+        *device,
+        {RHITextureFormat::R32G32B32A32_SFLOAT,
+         RHITextureFormat::R16G16B16A16_SFLOAT},
+        required,
+        choice.requested_format);
+    choice.selected_format = selected;
+    choice.supported = HasTextureFormatFeatures(
+        device->GetTextureFormatFeatures(selected), required);
+    choice.used_fallback = choice.supported &&
+        choice.selected_format != choice.requested_format;
+    return choice;
+}
+
+ResourceManager::TextureUploadFormatChoice
+ResourceManager::ChooseKTX2UploadFormat(const IRHIDevice* device,
+                                        RHITextureFormat file_format) {
+    TextureUploadFormatChoice choice;
+    choice.requested_format = file_format;
+    choice.selected_format = file_format;
+    if (!device) {
+        return choice;
+    }
+
+    const RHITextureFormatFeatureFlags required =
+        RequiredTextureUploadFeatures();
+    std::vector<RHITextureFormat> candidates{file_format};
+    RHITextureFormat linear_fallback = file_format;
+    if (LinearEquivalentTextureFormat(file_format, &linear_fallback)) {
+        candidates.push_back(linear_fallback);
+    }
+
+    const RHITextureFormat selected = ChooseSupportedTextureFormat(
+        *device, candidates, required, file_format);
+    choice.selected_format = selected;
+    choice.supported = HasTextureFormatFeatures(
+        device->GetTextureFormatFeatures(selected), required);
+    choice.used_fallback = choice.supported &&
+        choice.selected_format != choice.requested_format;
+    return choice;
+}
+
+ResourceManager::KTX2TranscodeTargetChoice
+ResourceManager::ChooseKTX2TranscodeTarget(const IRHIDevice* device) {
+    if (SupportsKTX2TranscodeOutput(
+            device,
+            RHITextureFormat::ASTC_4x4_UNORM_BLOCK,
+            RHITextureFormat::ASTC_4x4_SRGB_BLOCK)) {
+        return {KTX2TranscodeTarget::ASTC_4x4_RGBA,
+                "ASTC_4x4_RGBA",
+                true,
+                true};
+    }
+    if (SupportsKTX2TranscodeOutput(
+            device,
+            RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK,
+            RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK)) {
+        return {KTX2TranscodeTarget::ETC2_RGBA, "ETC2_RGBA", true, true};
+    }
+    if (SupportsKTX2TranscodeOutput(
+            device,
+            RHITextureFormat::BC7_UNORM_BLOCK,
+            RHITextureFormat::BC7_SRGB_BLOCK)) {
+        return {KTX2TranscodeTarget::BC7_RGBA, "BC7_RGBA", true, true};
+    }
+    if (SupportsKTX2TranscodeOutput(
+            device,
+            RHITextureFormat::BC3_UNORM_BLOCK,
+            RHITextureFormat::BC3_SRGB_BLOCK)) {
+        return {KTX2TranscodeTarget::BC3_RGBA, "BC3_RGBA", true, true};
+    }
+    if (SupportsKTX2TranscodeOutput(
+            device,
+            RHITextureFormat::R8G8B8A8_UNORM,
+            RHITextureFormat::R8G8B8A8_SRGB)) {
+        return {KTX2TranscodeTarget::RGBA32, "RGBA32", false, true};
+    }
+    return {};
+}
+
+std::shared_ptr<Texture> ResourceManager::LoadTexture(
+    const std::string& path, bool srgb) {
+    ClearLastError();
+    const ResourcePathResolution resolution =
+        ResolvePathWithDiagnostics(path);
+    const std::string& resolved_path = resolution.resolved_path;
+    const std::string cache_key = BuildTextureCacheKey(resolved_path, srgb);
 
     // Check cache first
-    auto it = textures_.find(resolved_path);
+    auto it = textures_.find(cache_key);
     if (it != textures_.end()) {
-        LOG_DEBUG("Texture cache hit: {}", resolved_path);
+        LOG_DEBUG("Texture cache hit: {}", cache_key);
         return it->second;
     }
 
     // Load from file
-    auto texture = LoadTextureFromFile(resolved_path);
+    auto texture = LoadTextureFromFile(resolved_path, srgb);
     if (texture) {
-        textures_[resolved_path] = texture;
-        LOG_INFO("Texture loaded and cached: {} ({}x{}, {} channels)",
+        textures_[cache_key] = texture;
+        LOG_INFO("Texture loaded and cached: {} ({}x{}, {} channels, {})",
                  resolved_path, texture->GetInfo().width,
-                 texture->GetInfo().height, texture->GetInfo().channels);
+                 texture->GetInfo().height, texture->GetInfo().channels,
+                 srgb ? "sRGB" : "linear");
     } else {
+        if (last_error_.empty()) {
+            SetLastError("Failed to load texture: " + resolved_path);
+        }
+        SetLastError(
+            AppendResourcePathDiagnostics(
+                last_error_, resolution, path_resolver_.GetSearchPaths()));
         LOG_ERROR("Failed to load texture: {}", resolved_path);
     }
 
@@ -478,7 +850,10 @@ std::shared_ptr<Texture> ResourceManager::LoadTexture(const std::string& path) {
 }
 
 std::shared_ptr<Mesh> ResourceManager::LoadMesh(const std::string& path) {
-    const std::string resolved_path = ResolvePath(path);
+    ClearLastError();
+    const ResourcePathResolution resolution =
+        ResolvePathWithDiagnostics(path);
+    const std::string& resolved_path = resolution.resolved_path;
 
     // Check cache first
     auto it = meshes_.find(resolved_path);
@@ -489,20 +864,30 @@ std::shared_ptr<Mesh> ResourceManager::LoadMesh(const std::string& path) {
 
     // Load from file
     auto mesh = LoadMeshFromFile(resolved_path);
-    if (mesh) {
+    if (mesh && mesh->IsLoaded()) {
         meshes_[resolved_path] = mesh;
         LOG_INFO("Mesh loaded and cached: {} ({} vertices, {} indices)",
                  resolved_path, mesh->GetVertexCount(),
                  mesh->GetIndexCount());
     } else {
+        if (last_error_.empty()) {
+            SetLastError("Failed to load mesh: " + resolved_path);
+        }
+        SetLastError(
+            AppendResourcePathDiagnostics(
+                last_error_, resolution, path_resolver_.GetSearchPaths()));
         LOG_ERROR("Failed to load mesh: {}", resolved_path);
+        return nullptr;
     }
 
     return mesh;
 }
 
 std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
-    const std::string resolved_path = ResolvePath(path);
+    ClearLastError();
+    const ResourcePathResolution resolution =
+        ResolvePathWithDiagnostics(path);
+    const std::string& resolved_path = resolution.resolved_path;
 
     // Check cache first
     auto it = gltf_models_.find(resolved_path);
@@ -513,6 +898,18 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
 
     auto model = std::make_shared<GLTFModel>();
     model->path_ = resolved_path;
+    auto add_subresource_diagnostic =
+        [&](std::string kind, int32_t source_index, std::string uri,
+            std::string resolved_subresource_path, std::string detail) {
+            model->subresource_diagnostics_.push_back(
+                GLTFSubresourceDiagnostic{
+                    .kind = std::move(kind),
+                    .source_index = source_index,
+                    .uri = std::move(uri),
+                    .resolved_path = std::move(resolved_subresource_path),
+                    .detail = std::move(detail),
+                });
+        };
 
     // Load glTF file
     tinygltf::TinyGLTF loader;
@@ -566,6 +963,17 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
     }
 
     if (!success) {
+        std::string detail =
+            "glTF parse failed for '" + resolved_path + "'";
+        if (!err.empty()) {
+            detail += ": " + err;
+        }
+        if (!warn.empty()) {
+            detail += " Warning: " + warn;
+        }
+        SetLastError(
+            AppendResourcePathDiagnostics(
+                detail, resolution, path_resolver_.GetSearchPaths()));
         LOG_ERROR("Failed to load glTF: {}", resolved_path);
         return nullptr;
     }
@@ -604,7 +1012,12 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         int image_idx = gltf_tex.source;
 
         if (image_idx < 0 || image_idx >= static_cast<int>(gltf.images.size())) {
-            LOG_WARN("glTF texture {} has invalid image source", i);
+            std::string detail =
+                "glTF texture " + std::to_string(i) +
+                " has invalid image source " + std::to_string(image_idx);
+            add_subresource_diagnostic(
+                "texture", static_cast<int32_t>(i), "", "", detail);
+            LOG_WARN("{}", detail);
             continue;
         }
 
@@ -646,12 +1059,40 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
 
             // Base-color and emissive textures are sRGB. Normal, metallic-roughness,
             // and occlusion textures store linear data and must not be decoded.
-            RHITextureFormat format = texture_is_srgb[i] ?
-                RHITextureFormat::R8G8B8A8_SRGB : RHITextureFormat::R8G8B8A8_UNORM;
+            const TextureUploadFormatChoice upload_format =
+                ChooseTextureUploadFormat(device_, texture_is_srgb[i]);
+            if (!upload_format.supported) {
+                const std::string detail =
+                    "No sampled uploadable R8G8B8A8 texture format is "
+                    "supported for embedded glTF image '" + texture->path_ +
+                    "' (" +
+                    DescribeTextureUploadFormatChoice(
+                        device_, upload_format) +
+                    ")";
+                SetLastError(detail);
+                add_subresource_diagnostic(
+                    "image", image_idx, image.uri, texture->path_, detail);
+                LOG_ERROR(
+                    "No sampled uploadable R8G8B8A8 texture format is "
+                    "supported for embedded glTF image {} ({})",
+                    texture->path_,
+                    DescribeTextureUploadFormatChoice(
+                        device_, upload_format));
+                continue;
+            }
+            if (upload_format.used_fallback) {
+                LOG_WARN(
+                    "Falling back embedded glTF texture upload format for {} "
+                    "from {} to {}",
+                    texture->path_,
+                    RHITextureFormatName(upload_format.requested_format),
+                    RHITextureFormatName(upload_format.selected_format));
+            }
 
             texture->rhi_texture_ = CreateRHITexture(
                 device_, texture->info_.width, texture->info_.height,
-                format, RHITextureUsage::Sampled, pixel_data.data());
+                upload_format.selected_format, RHITextureUsage::Sampled,
+                pixel_data.data());
 
             RHISamplerDesc sampler_desc;
             sampler_desc.min_filter = RHISamplerFilter::Linear;
@@ -661,11 +1102,39 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             sampler_desc.max_anisotropy = 1.0f;
             texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
 
-            texture->loaded_ = true;
+            texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
+            if (!texture->loaded_) {
+                const std::string detail =
+                    "Failed to create GPU texture for embedded glTF image: " +
+                    texture->path_;
+                SetLastError(detail);
+                add_subresource_diagnostic(
+                    "image", image_idx, image.uri, texture->path_, detail);
+                LOG_ERROR(
+                    "Failed to create GPU texture for embedded glTF image: {}",
+                    texture->path_);
+            }
         } else if (!image.uri.empty()) {
             // External image file
-            std::string tex_path = NormalizePathString(base_dir + image.uri);
+            std::string tex_path =
+                ResourcePathResolver::NormalizePathString(base_dir + image.uri);
             texture = LoadTextureFromFile(tex_path, texture_is_srgb[i]);
+            if (!texture || !texture->IsLoaded()) {
+                const std::string detail = last_error_.empty() ?
+                    "Failed to load external glTF image: " + tex_path :
+                    last_error_;
+                add_subresource_diagnostic(
+                    "image", image_idx, image.uri, tex_path, detail);
+                LOG_WARN("glTF image {} failed to load: {}",
+                         image_idx, detail);
+            }
+        } else {
+            const std::string detail =
+                "glTF image " + std::to_string(image_idx) +
+                " has no URI or embedded data";
+            add_subresource_diagnostic(
+                "image", image_idx, "", "", detail);
+            LOG_WARN("{}", detail);
         }
 
         if (texture && texture->IsLoaded()) {
@@ -1386,6 +1855,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
     }
 
     model->loaded_ = true;
+    ClearLastError();
     gltf_models_[resolved_path] = model;
     LOG_INFO(
         "glTF model loaded: {} ({} meshes, {} instances, {} materials, "
@@ -1436,52 +1906,24 @@ std::shared_ptr<Mesh> ResourceManager::CreateProceduralMesh(const std::string& n
 }
 
 void ResourceManager::AddSearchPath(const std::string& path) {
-    if (path.empty()) {
-        return;
-    }
-    search_paths_.push_back(NormalizePathString(path));
+    path_resolver_.AddSearchPath(path);
 }
 
 void ResourceManager::SetSearchPaths(std::vector<std::string> paths) {
-    search_paths_.clear();
-    for (const std::string& path : paths) {
-        AddSearchPath(path);
-    }
+    path_resolver_.SetSearchPaths(std::move(paths));
 }
 
 void ResourceManager::ClearSearchPaths() {
-    search_paths_.clear();
+    path_resolver_.ClearSearchPaths();
 }
 
 std::string ResourceManager::ResolvePath(const std::string& path) const {
-    if (path.empty()) {
-        return {};
-    }
+    return path_resolver_.ResolvePath(path);
+}
 
-    const std::filesystem::path input(path);
-    if (input.is_absolute()) {
-        return NormalizePathString(input);
-    }
-
-    for (const std::string& root : search_paths_) {
-        const std::filesystem::path candidate =
-            std::filesystem::path(root) / input;
-        if (std::filesystem::exists(candidate)) {
-            return NormalizePathString(candidate);
-        }
-    }
-
-    if (std::filesystem::exists(input)) {
-        return NormalizePathString(input);
-    }
-
-    if (!search_paths_.empty()) {
-        return (std::filesystem::path(search_paths_.front()) / input)
-            .lexically_normal()
-            .string();
-    }
-
-    return input.lexically_normal().string();
+ResourcePathResolution ResourceManager::ResolvePathWithDiagnostics(
+    const std::string& path) const {
+    return path_resolver_.ResolvePathWithDiagnostics(path);
 }
 
 void ResourceManager::ClearCache() {
@@ -1511,7 +1953,10 @@ bool ResourceManager::LoadEnvironmentMap(const std::string& path, uint32_t cube_
 
 std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::string& path,
                                                                     uint32_t cube_face_size) {
-    const std::string resolved_path = ResolvePath(path);
+    ClearLastError();
+    const ResourcePathResolution resolution =
+        ResolvePathWithDiagnostics(path);
+    const std::string& resolved_path = resolution.resolved_path;
     const std::string cache_key =
         resolved_path + "::" + std::to_string(cube_face_size);
     auto cached = environment_maps_.find(cache_key);
@@ -1528,6 +1973,13 @@ std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::s
     std::vector<float> hdr_pixels;
     if (!LoadFloatImageRGBA(resolved_path, &hdr_pixels, &hdr_width,
                             &hdr_height)) {
+        if (last_error_.empty()) {
+            SetLastError("Failed to load HDR/EXR environment map: " +
+                         resolved_path);
+        }
+        SetLastError(
+            AppendResourcePathDiagnostics(
+                last_error_, resolution, path_resolver_.GetSearchPaths()));
         LOG_ERROR("Failed to load HDR/EXR environment map: {}", resolved_path);
         return nullptr;
     }
@@ -1539,6 +1991,11 @@ std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::s
         device_, resolved_path, hdr_pixels.data(), hdr_width, hdr_height,
         cube_face_size, &bake_result);
     if (!baked) {
+        SetLastError(
+            AppendResourcePathDiagnostics(
+                "Failed to bake IBL textures for environment map: " +
+                    resolved_path,
+                resolution, path_resolver_.GetSearchPaths()));
         LOG_ERROR("Failed to bake IBL textures: {}", resolved_path);
         return nullptr;
     }
@@ -1610,6 +2067,10 @@ std::shared_ptr<Texture> ResourceManager::LoadTextureFromFile(const std::string&
     // Load image using stb_image
     stbi_uc* pixels = stbi_load(path.c_str(), &width, &height, &channels, 4);  // Force RGBA
     if (!pixels) {
+        SetLastError(
+            "Failed to load image '" + path + "': " +
+            (stbi_failure_reason() ? stbi_failure_reason() :
+                                     "unknown stb_image error"));
         LOG_ERROR("Failed to load image: {} - {}", path, stbi_failure_reason());
         return nullptr;
     }
@@ -1620,12 +2081,36 @@ std::shared_ptr<Texture> ResourceManager::LoadTextureFromFile(const std::string&
     texture->info_.height = static_cast<uint32_t>(height);
     texture->info_.channels = 4;  // We forced RGBA
 
+    const TextureUploadFormatChoice upload_format =
+        ChooseTextureUploadFormat(device_, srgb);
+    if (!upload_format.supported) {
+        stbi_image_free(pixels);
+        SetLastError(
+            "No sampled uploadable R8G8B8A8 texture format is supported for "
+            "image '" + path + "' (" +
+            DescribeTextureUploadFormatChoice(device_, upload_format) +
+            ")");
+        LOG_ERROR(
+            "No sampled uploadable R8G8B8A8 texture format is supported for "
+            "{} ({})",
+            path,
+            DescribeTextureUploadFormatChoice(device_, upload_format));
+        return nullptr;
+    }
+    if (upload_format.used_fallback) {
+        LOG_WARN(
+            "Falling back texture upload format for {} from {} to {}",
+            path,
+            RHITextureFormatName(upload_format.requested_format),
+            RHITextureFormatName(upload_format.selected_format));
+    }
+
     // Create GPU texture
     texture->rhi_texture_ = CreateRHITexture(
         device_,
         texture->info_.width,
         texture->info_.height,
-        srgb ? RHITextureFormat::R8G8B8A8_SRGB : RHITextureFormat::R8G8B8A8_UNORM,
+        upload_format.selected_format,
         RHITextureUsage::Sampled,
         pixels
     );
@@ -1640,7 +2125,11 @@ std::shared_ptr<Texture> ResourceManager::LoadTextureFromFile(const std::string&
     texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
 
     stbi_image_free(pixels);
-    texture->loaded_ = true;
+    texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
+    if (!texture->loaded_) {
+        SetLastError("Failed to create GPU texture for image: " + path);
+        return nullptr;
+    }
 
     return texture;
 }
@@ -1651,6 +2140,9 @@ std::shared_ptr<Texture> ResourceManager::LoadEXRTextureFromFile(
     int height = 0;
     std::vector<float> pixels;
     if (!LoadFloatImageRGBA(path, &pixels, &width, &height)) {
+        if (last_error_.empty()) {
+            SetLastError("Failed to load EXR/HDR image: " + path);
+        }
         return nullptr;
     }
 
@@ -1659,13 +2151,45 @@ std::shared_ptr<Texture> ResourceManager::LoadEXRTextureFromFile(
     texture->info_.width = static_cast<uint32_t>(width);
     texture->info_.height = static_cast<uint32_t>(height);
     texture->info_.channels = 4;
+
+    const TextureUploadFormatChoice upload_format =
+        ChooseFloatTextureUploadFormat(device_);
+    if (!upload_format.supported) {
+        SetLastError(
+            "No sampled uploadable floating-point RGBA texture format is "
+            "supported for EXR/HDR image '" + path + "' (" +
+            DescribeTextureUploadFormatChoice(device_, upload_format) +
+            ")");
+        LOG_ERROR(
+            "No sampled uploadable floating-point RGBA texture format is "
+            "supported for EXR/HDR image {} ({})",
+            path,
+            DescribeTextureUploadFormatChoice(device_, upload_format));
+        return nullptr;
+    }
+    if (upload_format.used_fallback) {
+        LOG_WARN(
+            "Falling back EXR/HDR texture upload format for {} from {} to {}",
+            path,
+            RHITextureFormatName(upload_format.requested_format),
+            RHITextureFormatName(upload_format.selected_format));
+    }
+
+    std::vector<uint16_t> half_pixels;
+    const void* upload_pixels = pixels.data();
+    if (upload_format.selected_format ==
+        RHITextureFormat::R16G16B16A16_SFLOAT) {
+        half_pixels = ConvertFloatRGBA32ToFloatRGBA16(pixels);
+        upload_pixels = half_pixels.data();
+    }
+
     texture->rhi_texture_ = CreateRHITexture(
         device_,
         texture->info_.width,
         texture->info_.height,
-        RHITextureFormat::R32G32B32A32_SFLOAT,
+        upload_format.selected_format,
         RHITextureUsage::Sampled,
-        pixels.data());
+        upload_pixels);
 
     RHISamplerDesc sampler_desc;
     sampler_desc.min_filter = RHISamplerFilter::Linear;
@@ -1676,7 +2200,12 @@ std::shared_ptr<Texture> ResourceManager::LoadEXRTextureFromFile(
     texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
 
     texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
-    return texture->loaded_ ? texture : nullptr;
+    if (!texture->loaded_) {
+        SetLastError("Failed to create GPU texture for EXR/HDR image: " +
+                     path);
+        return nullptr;
+    }
+    return texture;
 }
 
 std::shared_ptr<Texture> ResourceManager::LoadKTX2TextureFromFile(
@@ -1685,6 +2214,9 @@ std::shared_ptr<Texture> ResourceManager::LoadKTX2TextureFromFile(
     KTX_error_code result = ktxTexture2_CreateFromNamedFile(
         path.c_str(), KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &raw_texture);
     if (result != KTX_SUCCESS || !raw_texture) {
+        SetLastError(
+            "Failed to load KTX2 '" + path + "': " +
+            ktxErrorString(result));
         LOG_ERROR("Failed to load KTX2: {} - {}",
                   path, ktxErrorString(result));
         return nullptr;
@@ -1699,11 +2231,27 @@ std::shared_ptr<Texture> ResourceManager::LoadKTX2TextureFromFile(
         raw_texture, destroy_ktx_texture);
 
     if (ktxTexture2_NeedsTranscoding(ktx_texture.get())) {
-        const KTXTranscodeTarget target = ChooseKTXTranscodeTarget(device_);
+        const KTX2TranscodeTargetChoice target =
+            ChooseKTX2TranscodeTarget(device_);
+        if (!target.supported) {
+            SetLastError(
+                "No sampled uploadable KTX2 transcode target is supported "
+                "for " + path + " (" +
+                DescribeRGBA32KTXFallbackFeatureState(device_) + ")");
+            LOG_ERROR(
+                "No sampled uploadable KTX2 transcode target is supported "
+                "for {} ({})",
+                path,
+                DescribeRGBA32KTXFallbackFeatureState(device_));
+            return nullptr;
+        }
         LOG_INFO("Transcoding KTX2 texture {} to {}", path, target.name);
         result = ktxTexture2_TranscodeBasis(
-            ktx_texture.get(), target.format, 0);
+            ktx_texture.get(), ToKTXTranscodeFormat(target.target), 0);
         if (result != KTX_SUCCESS) {
+            SetLastError(
+                "Failed to transcode KTX2 '" + path + "': " +
+                ktxErrorString(result));
             LOG_ERROR("Failed to transcode KTX2: {} - {}",
                       path, ktxErrorString(result));
             return nullptr;
@@ -1712,20 +2260,48 @@ std::shared_ptr<Texture> ResourceManager::LoadKTX2TextureFromFile(
 
     RHITextureFormat format = RHITextureFormat::R8G8B8A8_UNORM;
     if (!TextureFormatFromVkFormat(ktx_texture->vkFormat, &format)) {
+        SetLastError(
+            "Unsupported KTX2 vkFormat " +
+            std::to_string(ktx_texture->vkFormat) + " in " + path);
         LOG_ERROR("Unsupported KTX2 vkFormat {} in {}",
                   ktx_texture->vkFormat, path);
         return nullptr;
     }
-    if (device_ && !device_->SupportsTextureFormat(format)) {
-        LOG_ERROR("KTX2 format {} is not supported by this RHI device for {}",
-                  static_cast<uint32_t>(format), path);
+    const TextureUploadFormatChoice upload_format =
+        ChooseKTX2UploadFormat(device_, format);
+    if (!upload_format.supported) {
+        SetLastError(
+            "KTX2 format " +
+            std::string(RHITextureFormatName(
+                upload_format.requested_format)) +
+            " is not supported for sampled uploads by this RHI device for " +
+            path + " (" +
+            DescribeTextureUploadFormatChoice(device_, upload_format) + ")");
+        LOG_ERROR(
+            "KTX2 format {} is not supported for sampled uploads by this RHI "
+            "device for {} ({})",
+            RHITextureFormatName(upload_format.requested_format),
+            path,
+            DescribeTextureUploadFormatChoice(device_, upload_format));
         return nullptr;
     }
+    if (upload_format.used_fallback) {
+        LOG_WARN(
+            "Falling back KTX2 texture upload format for {} from {} to {}",
+            path,
+            RHITextureFormatName(upload_format.requested_format),
+            RHITextureFormatName(upload_format.selected_format));
+        format = upload_format.selected_format;
+    }
     if (ktx_texture->baseDepth > 1) {
+        SetLastError("3D KTX2 textures are not supported yet: " + path);
         LOG_ERROR("3D KTX2 textures are not supported yet: {}", path);
         return nullptr;
     }
     if (ktx_texture->numFaces != 1 && ktx_texture->numFaces != 6) {
+        SetLastError(
+            "Unsupported KTX2 face count " +
+            std::to_string(ktx_texture->numFaces) + " in " + path);
         LOG_ERROR("Unsupported KTX2 face count {} in {}",
                   ktx_texture->numFaces, path);
         return nullptr;
@@ -1733,6 +2309,8 @@ std::shared_ptr<Texture> ResourceManager::LoadKTX2TextureFromFile(
 
     const uint32_t layer_count = std::max(1u, ktx_texture->numLayers);
     if (ktx_texture->numFaces == 6 && layer_count != 1) {
+        SetLastError("Cube-map array KTX2 textures are not supported yet: " +
+                     path);
         LOG_ERROR("Cube-map array KTX2 textures are not supported yet: {}",
                   path);
         return nullptr;
@@ -1741,6 +2319,7 @@ std::shared_ptr<Texture> ResourceManager::LoadKTX2TextureFromFile(
     ktxTexture* base_texture = ktxTexture(ktx_texture.get());
     uint8_t* data = ktxTexture_GetData(base_texture);
     if (!data) {
+        SetLastError("KTX2 texture has no image data: " + path);
         LOG_ERROR("KTX2 texture has no image data: {}", path);
         return nullptr;
     }
@@ -1767,6 +2346,9 @@ std::shared_ptr<Texture> ResourceManager::LoadKTX2TextureFromFile(
                 result = ktxTexture_GetImageOffset(
                     base_texture, level, layer, face, &offset);
                 if (result != KTX_SUCCESS) {
+                    SetLastError(
+                        "Failed to get KTX2 image offset for '" + path +
+                        "': " + ktxErrorString(result));
                     LOG_ERROR("Failed to get KTX2 image offset: {} - {}",
                               path, ktxErrorString(result));
                     return nullptr;
@@ -1804,6 +2386,7 @@ std::shared_ptr<Texture> ResourceManager::LoadKTX2TextureFromFile(
     texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
     texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
     if (!texture->loaded_) {
+        SetLastError("Failed to create GPU texture for KTX2: " + path);
         LOG_ERROR("Failed to create GPU texture for KTX2: {}", path);
         return nullptr;
     }

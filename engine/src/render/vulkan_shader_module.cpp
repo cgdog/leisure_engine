@@ -1,6 +1,8 @@
 #include "vulkan_shader_module.h"
 #include "shader_compiler.h"
 #include "leisure/rhi/rhi_device.h"
+#include "leisure/rhi/rhi_shader.h"
+#include "rhi/backend/vulkan/vulkan_rhi_device.h"
 #include <leisure/core/logger.h>
 #include <vulkan/vulkan.h>
 
@@ -13,8 +15,7 @@ namespace leisure {
          * @param device RHI device for resource creation.
          */
         Impl(IRHIDevice* device)
-            : rhi_device_(device)
-            , logical_device_(static_cast<VkDevice>(device->GetNativeDevice()))
+            : logical_device_(static_cast<VulkanRHIDevice*>(device)->NativeDevice())
             , shader_module_(VK_NULL_HANDLE)
             , stage_(0) {
         }
@@ -37,21 +38,34 @@ namespace leisure {
             entry_point_ = entry_point;
             
             try {
-                // Compile Slang to SPIR-V
-                bytecode_ = ShaderCompiler::CompileSlangToSPIRV(filepath, entry_point);
-                
                 // Determine shader stage from filename or extension
+                RHIShaderStage artifact_stage = RHIShaderStage::Vertex;
                 if (filepath.find(".vert") != std::string::npos || 
                     filepath.find("vertex") != std::string::npos) {
                     stage_ = VK_SHADER_STAGE_VERTEX_BIT;
+                    artifact_stage = RHIShaderStage::Vertex;
                 } else if (filepath.find(".frag") != std::string::npos ||
                           filepath.find("fragment") != std::string::npos ||
                           filepath.find("pixel") != std::string::npos) {
                     stage_ = VK_SHADER_STAGE_FRAGMENT_BIT;
+                    artifact_stage = RHIShaderStage::Fragment;
                 } else {
                     LOG_WARN("Cannot determine shader stage from filename: {}", filepath);
                     stage_ = VK_SHADER_STAGE_VERTEX_BIT; // Default to vertex
                 }
+
+                RHIShaderArtifact artifact;
+                artifact.stage = artifact_stage;
+                artifact.target = RHIShaderTarget::SPIRV;
+                artifact.source_path = filepath;
+                artifact.entry_point = entry_point;
+
+                const std::filesystem::path cached_spv_path =
+                    ShaderCompiler::BuildArtifactCachePath(artifact, ".spv");
+
+                // Compile Slang to SPIR-V
+                bytecode_ = ShaderCompiler::CompileSlangToSPIRV(
+                    filepath, entry_point, cached_spv_path.string());
                 
                 // Create Vulkan shader module
                 VkShaderModuleCreateInfo create_info{};
@@ -101,12 +115,7 @@ namespace leisure {
             return entry_point_;
         }
 
-        /**
-         * @brief Gets the native Vulkan shader module handle.
-         * 
-         * @return void* VkShaderModule pointer.
-         */
-        void* GetNativeHandle() const {
+        VkShaderModule NativeShaderModule() const {
             return shader_module_;
         }
 
@@ -125,7 +134,6 @@ namespace leisure {
         }
 
     private:
-        IRHIDevice* rhi_device_ = nullptr;
         VkDevice logical_device_ = VK_NULL_HANDLE;
         VkShaderModule shader_module_ = VK_NULL_HANDLE;
         std::vector<uint32_t> bytecode_;
@@ -155,7 +163,7 @@ namespace leisure {
         return impl_->GetEntryPoint();
     }
 
-    void* VulkanShaderModule::GetNativeHandle() const {
-        return impl_->GetNativeHandle();
+    VkShaderModule VulkanShaderModule::NativeShaderModule() const {
+        return impl_->NativeShaderModule();
     }
 }

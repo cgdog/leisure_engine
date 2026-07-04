@@ -70,18 +70,10 @@ int main(int argc, char* argv[]) {
     );
     if (!pipeline) return -1;
 
-    EnvironmentTextureHandles environment_handles = assets->LoadEnvironmentMap(
-        leisure::examples::AssetPath(argv[0], "physics", "environment.hdr"),
-        256);
-    if (environment_handles.IsValid()) {
-        RenderEnvironment environment;
-        environment.skybox = environment_handles.skybox;
-        environment.irradiance = environment_handles.irradiance;
-        environment.prefiltered = environment_handles.prefiltered;
-        environment.brdf_lut = environment_handles.brdf_lut;
-        environment.intensity = 0.65f;
-        scene->SetEnvironment(environment);
-    } else {
+    if (!engine.LoadEnvironmentMap(
+            leisure::examples::AssetPath(
+                argv[0], "physics", "environment.hdr"),
+            256, 0.65f, false)) {
         LOG_WARN("Terrain example could not load environment.hdr");
     }
 

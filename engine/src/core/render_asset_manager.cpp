@@ -18,6 +18,10 @@ void AppendValue(std::ostringstream& stream, const T& value) {
     stream << value << '|';
 }
 
+void AppendValue(std::ostringstream& stream, RHIFormat value) {
+    stream << static_cast<uint32_t>(value) << '|';
+}
+
 void AppendPipelineState(std::ostringstream& stream,
                          const GraphicsPipelineDesc& state) {
     AppendValue(stream, state.topology);
@@ -438,18 +442,25 @@ TextureHandle RenderAssetManager::RegisterTexture(
 }
 
 TextureHandle RenderAssetManager::LoadTexture(const std::string& path) {
+    return LoadTexture(path, true);
+}
+
+TextureHandle RenderAssetManager::LoadTexture(
+    const std::string& path, bool srgb) {
     if (!resources_) {
         LOG_ERROR("RenderAssetManager has no resource manager");
         return INVALID_TEXTURE;
     }
 
-    const std::string key = "file:" + resources_->ResolvePath(path);
+    const std::string key =
+        "file:" + resources_->ResolvePath(path) +
+        (srgb ? "#srgb" : "#linear");
     auto it = textures_.find(key);
     if (it != textures_.end()) {
         return it->second;
     }
 
-    return RegisterTexture(resources_->LoadTexture(path), key);
+    return RegisterTexture(resources_->LoadTexture(path, srgb), key);
 }
 
 EnvironmentTextureHandles RenderAssetManager::LoadEnvironmentMap(

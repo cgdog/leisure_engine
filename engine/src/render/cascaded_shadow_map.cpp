@@ -335,7 +335,9 @@ bool CascadedShadowMap::AddRenderGraphPasses(
         graph.AddPass(
             "Directional Shadow Cascade " + std::to_string(cascade),
             [this](RenderGraphPassBuilder& builder) {
-                builder.WriteDepth(texture_handle_);
+                builder.WriteDepth(
+                    texture_handle_,
+                    RenderGraphAttachmentOps::ClearDepthStore(1.0f));
             },
             [this, cascade, render_count, &frame_data, shadow_draws,
              has_instanced_pipeline](
@@ -344,12 +346,22 @@ bool CascadedShadowMap::AddRenderGraphPasses(
                 parameters.SetMatrix4(
                     "lightViewProjMatrix",
                     light_view_proj_[cascade]);
-                if (!renderer_->RenderDepthPass(
-                        context.command_buffer, depth_pipeline_,
-                        depth_texture_.get(), cascade,
-                        config_.resolution, config_.resolution,
-                        has_instanced_pipeline ? shadow_draws : frame_data.draws,
-                        parameters, has_instanced_pipeline)) {
+                const std::vector<DrawCall>& draws =
+                    has_instanced_pipeline ? shadow_draws : frame_data.draws;
+                DepthRenderPassDesc desc;
+                desc.pipeline = depth_pipeline_;
+                desc.depth_texture = depth_texture_.get();
+                desc.layer = cascade;
+                desc.width = config_.resolution;
+                desc.height = config_.resolution;
+                desc.draws = &draws;
+                desc.pass_parameters = parameters;
+                desc.use_draw_pipelines = has_instanced_pipeline;
+                desc.depth_attachment_ops = context.GetAttachmentOps(
+                    RenderGraphResource::Texture(texture_handle_),
+                    RenderGraphTextureAccess::DepthAttachment,
+                    RenderGraphAttachmentOps::ClearDepthStore(1.0f));
+                if (!renderer_->RenderDepthPass(context.command_buffer, desc)) {
                     return false;
                 }
                 if (cascade + 1 == render_count) {

@@ -43,8 +43,8 @@ std::vector<std::filesystem::path> DefaultUIFontCandidates() {
     };
 }
 
-std::filesystem::path ResolveUIFontPath(
-    const std::vector<std::string>& configured_paths) {
+        std::filesystem::path
+        ResolveUIFontPath(const std::vector<std::string>& configured_paths) {
     std::vector<std::filesystem::path> candidates;
     for (const std::string& path : configured_paths) {
         if (!path.empty()) {
@@ -68,18 +68,16 @@ void LoadUIFont(ImGuiIO& io, const std::vector<std::string>& font_paths) {
     const std::filesystem::path font_path = ResolveUIFontPath(font_paths);
     if (font_path.empty()) {
         io.Fonts->AddFontDefault();
-        LOG_WARN(
-            "ToolUI did not find a CJK-capable UI font; "
+                LOG_WARN("ToolUI did not find a CJK-capable UI font; "
             "falling back to Dear ImGui default font");
         return;
     }
 
-    ImFont* font = io.Fonts->AddFontFromFileTTF(
-        font_path.string().c_str(), 16.0f);
+            ImFont* font =
+                io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 16.0f);
     if (!font) {
         io.Fonts->AddFontDefault();
-        LOG_WARN(
-            "Failed to load ToolUI font '{}'; "
+                LOG_WARN("Failed to load ToolUI font '{}'; "
             "falling back to Dear ImGui default font",
             font_path.string());
         return;
@@ -87,8 +85,7 @@ void LoadUIFont(ImGuiIO& io, const std::vector<std::string>& font_paths) {
     LOG_INFO("ToolUI font loaded: {}", font_path.string());
 }
 
-void CountImGuiDraws(
-    const ImDrawData* draw_data, uint64_t* draw_calls,
+        void CountImGuiDraws(const ImDrawData* draw_data, uint64_t* draw_calls,
     uint64_t* triangles) {
     if (!draw_data || !draw_calls || !triangles) {
         return;
@@ -158,22 +155,38 @@ public:
     void EndMenu() override;
     bool MenuItem(std::string_view label, std::string_view shortcut = {},
                   bool selected = false, bool enabled = true) override;
+    bool BeginPopupContextItem(std::string_view popup_id = {}) override;
+    bool BeginPopupContextWindow(std::string_view popup_id = {}) override;
+    void OpenPopup(std::string_view popup_id) override;
+    bool BeginPopupModal(std::string_view popup_id) override;
+    void CloseCurrentPopup() override;
+    void EndPopup() override;
     void Text(std::string_view text) override;
     void TextFormat(const char* format, ...) override;
     void Separator() override;
     void SameLine() override;
+    void BeginDisabled(bool disabled = true) override;
+    void EndDisabled() override;
+    void SetItemTooltip(std::string_view text) override;
     bool Checkbox(std::string_view label, bool* value) override;
     bool InputText(std::string_view label, std::string* value) override;
-    bool InputFloat(std::string_view label, float* value,
-                    float step = 0.0f, float step_fast = 0.0f,
+            bool InputFloat(std::string_view label, float* value, float step = 0.0f,
+                            float step_fast = 0.0f,
                     std::string_view format = "%.3f") override;
     bool InputFloat3(std::string_view label, Vec3* value,
                      std::string_view format = "%.3f") override;
-    bool SliderInt(std::string_view label, int* value,
-                   int minimum, int maximum) override;
-    bool SliderFloat(std::string_view label, float* value,
-                     float minimum, float maximum,
+            bool DragFloat(std::string_view label, float* value, float speed = 1.0f,
+                           float minimum = 0.0f, float maximum = 0.0f,
+                   std::string_view format = "%.3f") override;
+            bool DragFloat3(std::string_view label, Vec3* value, float speed = 1.0f,
+                            float minimum = 0.0f, float maximum = 0.0f,
                      std::string_view format = "%.3f") override;
+            bool InputInt(std::string_view label, int* value, int step = 1,
+                          int step_fast = 100) override;
+            bool SliderInt(std::string_view label, int* value, int minimum,
+                           int maximum) override;
+            bool SliderFloat(std::string_view label, float* value, float minimum,
+                             float maximum, std::string_view format = "%.3f") override;
     bool SliderAngle(std::string_view label, float* radians,
                      float minimum_degrees = -360.0f,
                      float maximum_degrees = 360.0f) override;
@@ -183,12 +196,23 @@ public:
                std::span<const std::string_view> items) override;
     bool Button(std::string_view label) override;
     bool Selectable(std::string_view label, bool selected = false) override;
+    bool CollapsingHeader(std::string_view label,
+                          bool default_open = false) override;
     bool TreeNode(std::string_view label, bool default_open = false) override;
     void TreePop() override;
+    bool BeginChild(std::string_view child_id, float width, float height,
+                    bool border = true) override;
+    void EndChild() override;
+    bool BeginTable(std::string_view table_id, int column_count) override;
+    void TableSetupColumn(std::string_view label) override;
+    void TableHeadersRow() override;
+    void TableNextRow() override;
+    bool TableNextColumn() override;
+    void EndTable() override;
     bool Image(TextureHandle texture, float width, float height,
                std::string_view item_id = {}) override;
-    void DrawLine(const Vec2& from, const Vec2& to,
-                  const Vec4& color,
+            bool Canvas(std::string_view item_id, float width, float height) override;
+            void DrawLine(const Vec2& from, const Vec2& to, const Vec4& color,
                   float thickness = 1.0f) override;
     void DrawCircleFilled(const Vec2& center, float radius,
                           const Vec4& color) override;
@@ -225,7 +249,8 @@ private:
 bool MetalImGuiLayer::Initialize(IWindow* window, IRHIDevice* device,
                                  IRHISwapchain* swapchain,
                                  const std::vector<std::string>& font_paths) {
-    if (!window || !device || !swapchain) return false;
+        if (!window || !device || !swapchain)
+            return false;
     auto* metal_device = dynamic_cast<MetalRHIDevice*>(device);
     if (!metal_device || !metal_device->NativeDevice()) {
         return false;
@@ -239,7 +264,13 @@ bool MetalImGuiLayer::Initialize(IWindow* window, IRHIDevice* device,
     LoadUIFont(io, font_paths);
     ImGui::StyleColorsDark();
 
-    auto* glfw_window = static_cast<GLFWwindow*>(window->GetNativeWindow());
+    const WindowNativeHandle native_window = window->GetNativeHandle();
+    if (native_window.type != WindowNativeHandleType::GLFW ||
+        !native_window.handle) {
+        ImGui::DestroyContext();
+        return false;
+    }
+    auto* glfw_window = static_cast<GLFWwindow*>(native_window.handle);
     if (!ImGui_ImplGlfw_InitForOther(glfw_window, true)) {
         ImGui::DestroyContext();
         return false;
@@ -256,7 +287,8 @@ bool MetalImGuiLayer::Initialize(IWindow* window, IRHIDevice* device,
 }
 
 void MetalImGuiLayer::Shutdown() {
-    if (!initialized_) return;
+        if (!initialized_)
+            return;
     frame_texture_reads_.clear();
     ImGui_ImplMetal_Shutdown();
     ImGui_ImplGlfw_Shutdown();
@@ -266,11 +298,16 @@ void MetalImGuiLayer::Shutdown() {
 }
 
 void MetalImGuiLayer::BeginFrame() {
-    if (!initialized_ || !swapchain_) return;
+        if (!initialized_ || !swapchain_)
+            return;
     frame_texture_reads_.clear();
 
+        auto* metal_swapchain = dynamic_cast<MetalRHISwapchain*>(swapchain_);
+        if (!metal_swapchain || !metal_swapchain->IsValid()) {
+            return;
+        }
     auto* color_texture =
-        static_cast<MTL::Texture*>(swapchain_->GetNativeImageView(0));
+            static_cast<MTL::Texture*>(metal_swapchain->NativeImageView(0));
     if (!color_texture) {
         return;
     }
@@ -281,8 +318,8 @@ void MetalImGuiLayer::BeginFrame() {
     color_attachment->setTexture(color_texture);
     color_attachment->setLoadAction(MTL::LoadActionLoad);
     color_attachment->setStoreAction(MTL::StoreActionStore);
-    if (auto* depth_texture =
-            static_cast<MTL::Texture*>(swapchain_->GetDepthImageView())) {
+        if (auto* depth_texture = static_cast<MTL::Texture*>(
+                metal_swapchain->NativeDepthImageView())) {
         auto* depth_attachment = pass_desc->depthAttachment();
         depth_attachment->setTexture(depth_texture);
         depth_attachment->setLoadAction(MTL::LoadActionLoad);
@@ -295,11 +332,13 @@ void MetalImGuiLayer::BeginFrame() {
 }
 
 void MetalImGuiLayer::EndFrame() {
-    if (initialized_) ImGui::Render();
+        if (initialized_)
+            ImGui::Render();
 }
 
 void MetalImGuiLayer::Render(IRHICommandBuffer* command_buffer) {
-    if (!initialized_ || !command_buffer) return;
+        if (!initialized_ || !command_buffer)
+            return;
     auto* metal_command_buffer =
         dynamic_cast<MetalRHICommandBuffer*>(command_buffer);
     if (!metal_command_buffer || !metal_command_buffer->NativeCommandBuffer() ||
@@ -311,26 +350,26 @@ void MetalImGuiLayer::Render(IRHICommandBuffer* command_buffer) {
         uint64_t draw_calls = 0;
         uint64_t triangles = 0;
         CountImGuiDraws(draw_data, &draw_calls, &triangles);
-        performance_stats_->RecordDrawCalls(
-            draw_calls, triangles, PerformanceDrawCategory::UI);
+            performance_stats_->RecordDrawCalls(draw_calls, triangles,
+                                                PerformanceDrawCategory::UI);
     }
-    ImGui_ImplMetal_RenderDrawData(
-        draw_data, metal_command_buffer->NativeCommandBuffer(),
+        ImGui_ImplMetal_RenderDrawData(draw_data,
+                                       metal_command_buffer->NativeCommandBuffer(),
         metal_command_buffer->NativeRenderEncoder());
 }
 
 void MetalImGuiLayer::SetNextWindowSize(float width, float height,
                                         ToolUICondition condition) {
-    const ImGuiCond imgui_condition =
-        condition == ToolUICondition::Always ? ImGuiCond_Always
+        const ImGuiCond imgui_condition = condition == ToolUICondition::Always
+                                              ? ImGuiCond_Always
                                              : ImGuiCond_FirstUseEver;
     ImGui::SetNextWindowSize(ImVec2(width, height), imgui_condition);
 }
 
-void MetalImGuiLayer::SetNextWindowPosition(
-    float x, float y, ToolUICondition condition) {
-    const ImGuiCond imgui_condition =
-        condition == ToolUICondition::Always ? ImGuiCond_Always
+    void MetalImGuiLayer::SetNextWindowPosition(float x, float y,
+                                                ToolUICondition condition) {
+        const ImGuiCond imgui_condition = condition == ToolUICondition::Always
+                                              ? ImGuiCond_Always
                                              : ImGuiCond_FirstUseEver;
     ImGui::SetNextWindowPos(ImVec2(x, y), imgui_condition);
 }
@@ -390,6 +429,49 @@ bool MetalImGuiLayer::MenuItem(std::string_view label,
                            selected, enabled);
 }
 
+bool MetalImGuiLayer::BeginPopupContextItem(std::string_view popup_id) {
+    const std::string id_string(popup_id);
+    return initialized_ && ImGui::BeginPopupContextItem(
+        popup_id.empty() ? nullptr : id_string.c_str());
+}
+
+bool MetalImGuiLayer::BeginPopupContextWindow(std::string_view popup_id) {
+    const std::string id_string(popup_id);
+    return initialized_ && ImGui::BeginPopupContextWindow(
+        popup_id.empty() ? nullptr : id_string.c_str());
+}
+
+void MetalImGuiLayer::OpenPopup(std::string_view popup_id) {
+    if (!initialized_ || popup_id.empty()) {
+        return;
+    }
+
+    const std::string id_string(popup_id);
+    ImGui::OpenPopup(id_string.c_str());
+}
+
+bool MetalImGuiLayer::BeginPopupModal(std::string_view popup_id) {
+    if (!initialized_ || popup_id.empty()) {
+        return false;
+    }
+
+    const std::string id_string(popup_id);
+        return ImGui::BeginPopupModal(id_string.c_str(), nullptr,
+                                      ImGuiWindowFlags_AlwaysAutoResize);
+}
+
+void MetalImGuiLayer::CloseCurrentPopup() {
+    if (!initialized_) {
+        return;
+    }
+
+    ImGui::CloseCurrentPopup();
+}
+
+void MetalImGuiLayer::EndPopup() {
+    ImGui::EndPopup();
+}
+
 void MetalImGuiLayer::Text(std::string_view text) {
     if (text.empty()) {
         ImGui::TextUnformatted("");
@@ -411,6 +493,19 @@ void MetalImGuiLayer::Separator() {
 
 void MetalImGuiLayer::SameLine() {
     ImGui::SameLine();
+}
+
+void MetalImGuiLayer::BeginDisabled(bool disabled) {
+    ImGui::BeginDisabled(disabled);
+}
+
+void MetalImGuiLayer::EndDisabled() {
+    ImGui::EndDisabled();
+}
+
+void MetalImGuiLayer::SetItemTooltip(std::string_view text) {
+    const std::string text_string(text);
+    ImGui::SetItemTooltip("%s", text_string.c_str());
 }
 
 bool MetalImGuiLayer::Checkbox(std::string_view label, bool* value) {
@@ -449,8 +544,41 @@ bool MetalImGuiLayer::InputFloat3(std::string_view label, Vec3* value,
                               format_string.c_str());
 }
 
-bool MetalImGuiLayer::SliderInt(std::string_view label, int* value,
-                                int minimum, int maximum) {
+bool MetalImGuiLayer::DragFloat(std::string_view label, float* value,
+                                float speed, float minimum, float maximum,
+                                std::string_view format) {
+    if (!value) {
+        return false;
+    }
+    const std::string label_string(label);
+    const std::string format_string(format);
+    return ImGui::DragFloat(label_string.c_str(), value, speed, minimum,
+                            maximum, format_string.c_str());
+}
+
+bool MetalImGuiLayer::DragFloat3(std::string_view label, Vec3* value,
+                                 float speed, float minimum, float maximum,
+                                 std::string_view format) {
+    if (!value) {
+        return false;
+    }
+    const std::string label_string(label);
+    const std::string format_string(format);
+    return ImGui::DragFloat3(label_string.c_str(), &value->x, speed, minimum,
+                             maximum, format_string.c_str());
+}
+
+    bool MetalImGuiLayer::InputInt(std::string_view label, int* value, int step,
+                                   int step_fast) {
+    if (!value) {
+        return false;
+    }
+    const std::string label_string(label);
+    return ImGui::InputInt(label_string.c_str(), value, step, step_fast);
+}
+
+    bool MetalImGuiLayer::SliderInt(std::string_view label, int* value, int minimum,
+                                    int maximum) {
     const std::string label_string(label);
     return ImGui::SliderInt(label_string.c_str(), value, minimum, maximum);
 }
@@ -529,6 +657,14 @@ bool MetalImGuiLayer::Selectable(std::string_view label, bool selected) {
     return ImGui::Selectable(label_string.c_str(), selected);
 }
 
+    bool MetalImGuiLayer::CollapsingHeader(std::string_view label,
+                                           bool default_open) {
+    const std::string label_string(label);
+    const ImGuiTreeNodeFlags flags =
+        default_open ? ImGuiTreeNodeFlags_DefaultOpen : 0;
+    return ImGui::CollapsingHeader(label_string.c_str(), flags);
+}
+
 bool MetalImGuiLayer::TreeNode(std::string_view label, bool default_open) {
     const std::string label_string(label);
     const ImGuiTreeNodeFlags flags =
@@ -540,43 +676,111 @@ void MetalImGuiLayer::TreePop() {
     ImGui::TreePop();
 }
 
+    bool MetalImGuiLayer::BeginChild(std::string_view child_id, float width,
+                                     float height, bool border) {
+    if (!initialized_) {
+        return false;
+    }
+
+    const std::string id_string(child_id);
+        return ImGui::BeginChild(id_string.c_str(), ImVec2(width, height),
+                                 border ? ImGuiChildFlags_Borders
+                                        : ImGuiChildFlags_None);
+}
+
+void MetalImGuiLayer::EndChild() {
+    ImGui::EndChild();
+}
+
+    bool MetalImGuiLayer::BeginTable(std::string_view table_id, int column_count) {
+    if (!initialized_ || column_count <= 0) {
+        return false;
+    }
+
+    const std::string id_string(table_id);
+        return ImGui::BeginTable(id_string.c_str(), column_count,
+                                 ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+            ImGuiTableFlags_Resizable);
+}
+
+void MetalImGuiLayer::TableSetupColumn(std::string_view label) {
+    const std::string label_string(label);
+    ImGui::TableSetupColumn(label_string.c_str());
+}
+
+void MetalImGuiLayer::TableHeadersRow() {
+    ImGui::TableHeadersRow();
+}
+
+void MetalImGuiLayer::TableNextRow() {
+    ImGui::TableNextRow();
+}
+
+bool MetalImGuiLayer::TableNextColumn() {
+    return ImGui::TableNextColumn();
+}
+
+void MetalImGuiLayer::EndTable() {
+    ImGui::EndTable();
+}
+
 bool MetalImGuiLayer::Image(TextureHandle texture, float width, float height,
                             std::string_view item_id) {
-    if (!renderer_ || texture == INVALID_TEXTURE ||
-        width <= 0.0f || height <= 0.0f) {
+        if (!renderer_ || texture == INVALID_TEXTURE || width <= 0.0f ||
+            height <= 0.0f) {
         return false;
     }
 
     TextureBindingInfo binding;
-    if (!renderer_->GetTextureBinding(texture, &binding) ||
-        !binding.texture || binding.depth) {
+        if (!renderer_->GetTextureBinding(texture, &binding) || !binding.texture ||
+            binding.depth) {
         return false;
     }
 
-    void* native_texture = binding.texture->GetNativeImage();
+        auto* metal_texture = dynamic_cast<MetalRHITexture*>(binding.texture);
+        MTL::Texture* native_texture = metal_texture && metal_texture->IsValid()
+                                           ? metal_texture->NativeTexture()
+                                           : nullptr;
     if (!native_texture) {
         return false;
     }
 
     RecordFrameTextureRead(texture);
     ImTextureID texture_id =
-        static_cast<ImTextureID>(
-            reinterpret_cast<uintptr_t>(native_texture));
+            static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(native_texture));
     const ImTextureRef texture_ref(texture_id);
+    const TextureSamplingRegion& region = binding.sampling_region;
+    const ImVec2 uv_min(region.u_offset, region.v_offset);
+    const ImVec2 uv_max(region.u_offset + region.u_scale,
+                       region.v_offset + region.v_scale);
     if (item_id.empty()) {
-        ImGui::Image(texture_ref, ImVec2(width, height));
+        ImGui::Image(texture_ref, ImVec2(width, height), uv_min, uv_max);
         return true;
     }
 
     const std::string id_string(item_id);
-    ImGui::InvisibleButton(
-        id_string.c_str(), ImVec2(width, height),
+        ImGui::InvisibleButton(id_string.c_str(), ImVec2(width, height),
         ImGuiButtonFlags_MouseButtonLeft |
             ImGuiButtonFlags_MouseButtonRight |
             ImGuiButtonFlags_MouseButtonMiddle);
     const ImVec2 min = ImGui::GetItemRectMin();
     const ImVec2 max = ImGui::GetItemRectMax();
-    ImGui::GetWindowDrawList()->AddImage(texture_ref, min, max);
+    ImGui::GetWindowDrawList()->AddImage(
+        texture_ref, min, max, uv_min, uv_max);
+    return true;
+}
+
+    bool MetalImGuiLayer::Canvas(std::string_view item_id, float width,
+                                 float height) {
+        if (!initialized_ || item_id.empty() || width <= 0.0f || height <= 0.0f) {
+        return false;
+    }
+
+    const std::string id_string(item_id);
+        ImGui::InvisibleButton(id_string.c_str(), ImVec2(width, height),
+        ImGuiButtonFlags_MouseButtonLeft |
+            ImGuiButtonFlags_MouseButtonRight |
+            ImGuiButtonFlags_MouseButtonMiddle);
     return true;
 }
 

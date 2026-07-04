@@ -3,7 +3,6 @@
 #include "leisure/core/camera.h"
 #include "leisure/core/transform.h"
 #include <leisure/core/logger.h>
-#include <iostream>
 
 using namespace leisure;
 
@@ -13,7 +12,6 @@ int main() {
     // Test 1: Resource Manager
     LOG_INFO("\n--- Test 1: Resource Manager ---");
     
-    // Create a temporary device for testing (we'll use Engine's device in real usage)
     EngineConfig config;
     config.window_title = "Resource Manager & Camera Test";
     config.window_width = 1280;
@@ -26,7 +24,7 @@ int main() {
         return -1;
     }
     
-    auto resource_manager = std::make_unique<ResourceManager>(engine.GetDevice());
+    ResourceManager* resource_manager = engine.GetResourceManager();
     
     // Create procedural cube
     auto cube_mesh = resource_manager->CreateProceduralMesh("cube");

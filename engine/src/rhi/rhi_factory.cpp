@@ -245,9 +245,8 @@ std::unique_ptr<IRHIBuffer> CreateRHIBuffer(IRHIDevice* device, size_t size,
     return nullptr;
 }
 
-std::unique_ptr<IRHIShader> CreateRHIShader(IRHIDevice* device,
-                                            const std::string& file_path,
-                                            RHIShaderStage stage) {
+std::unique_ptr<IRHIShader> CreateRHIShader(
+    IRHIDevice* device, const RHIShaderArtifact& artifact) {
     if (!ValidateDevice(device, "RHI shader")) {
         return nullptr;
     }
@@ -255,14 +254,14 @@ std::unique_ptr<IRHIShader> CreateRHIShader(IRHIDevice* device,
         case RHIBackend::Vulkan:
 #ifdef LEISURE_RHI_VULKAN
             return std::make_unique<VulkanRHIShader>(
-                device, file_path, stage);
+                device, artifact);
 #else
             break;
 #endif
         case RHIBackend::Metal:
 #ifdef LEISURE_RHI_METAL
             return std::make_unique<MetalRHIShader>(
-                device, file_path, stage);
+                device, artifact);
 #else
             break;
 #endif
@@ -270,6 +269,15 @@ std::unique_ptr<IRHIShader> CreateRHIShader(IRHIDevice* device,
             break;
     }
     return nullptr;
+}
+
+std::unique_ptr<IRHIShader> CreateRHIShader(IRHIDevice* device,
+                                            const std::string& file_path,
+                                            RHIShaderStage stage) {
+    RHIShaderArtifact artifact;
+    artifact.stage = stage;
+    artifact.compiled_path = file_path;
+    return CreateRHIShader(device, artifact);
 }
 
 std::unique_ptr<IRHIPipeline> CreateRHIPipeline(
@@ -438,16 +446,16 @@ std::unique_ptr<IRHISampler> CreateRHISampler(
     return nullptr;
 }
 
-std::unique_ptr<IRHIDescriptorSetLayout> CreateRHIDescriptorSetLayout(
+std::unique_ptr<IRHIBindGroupLayout> CreateRHIBindGroupLayout(
     IRHIDevice* device,
-    const std::vector<RHIDescriptorSetLayoutBinding>& bindings) {
-    if (!ValidateDevice(device, "RHI descriptor set layout")) {
+    const std::vector<RHIBindGroupLayoutBinding>& bindings) {
+    if (!ValidateDevice(device, "RHI bind group layout")) {
         return nullptr;
     }
     switch (device->GetBackend()) {
         case RHIBackend::Vulkan:
 #ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHIDescriptorSetLayout>(
+            return std::make_unique<VulkanRHIBindGroupLayout>(
                 device, bindings);
 #else
             break;
@@ -455,7 +463,7 @@ std::unique_ptr<IRHIDescriptorSetLayout> CreateRHIDescriptorSetLayout(
         case RHIBackend::Metal:
 #ifdef LEISURE_RHI_METAL
             (void)device;
-            return std::make_unique<MetalRHIDescriptorSetLayout>(bindings);
+            return std::make_unique<MetalRHIBindGroupLayout>(bindings);
 #else
             break;
 #endif
@@ -465,24 +473,24 @@ std::unique_ptr<IRHIDescriptorSetLayout> CreateRHIDescriptorSetLayout(
     return nullptr;
 }
 
-std::unique_ptr<IRHIDescriptorPool> CreateRHIDescriptorPool(
+std::unique_ptr<IRHIBindGroupPool> CreateRHIBindGroupPool(
     IRHIDevice* device,
     uint32_t max_sets,
     const std::vector<RHIDescriptorType>& pool_types) {
-    if (!ValidateDevice(device, "RHI descriptor pool")) {
+    if (!ValidateDevice(device, "RHI bind group pool")) {
         return nullptr;
     }
     switch (device->GetBackend()) {
         case RHIBackend::Vulkan:
 #ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHIDescriptorPool>(
+            return std::make_unique<VulkanRHIBindGroupPool>(
                 device, max_sets, pool_types);
 #else
             break;
 #endif
         case RHIBackend::Metal:
 #ifdef LEISURE_RHI_METAL
-            return std::make_unique<MetalRHIDescriptorPool>(
+            return std::make_unique<MetalRHIBindGroupPool>(
                 device, max_sets, pool_types);
 #else
             break;

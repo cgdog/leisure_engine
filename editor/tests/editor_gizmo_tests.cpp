@@ -121,6 +121,40 @@ TEST(EditorGizmoTest, ProjectsRayOntoTranslateAxis) {
     EXPECT_NEAR(axis_parameter, 2.0f, 0.0001f);
 }
 
+TEST(EditorGizmoTest, ProjectsRayOntoEditorPlane) {
+    EditorRay ray;
+    ray.origin = Vec3(1.0f, 2.0f, 5.0f);
+    ray.direction = Normalize(Vec3(0.0f, 0.0f, -1.0f));
+
+    Vec3 world_position;
+    ASSERT_TRUE(ProjectRayOnEditorPlane(
+        ray, Vec3(0.0f, 0.0f, 2.0f), Vec3(0.0f, 0.0f, 1.0f),
+        &world_position));
+    ExpectVec3Near(world_position, Vec3(1.0f, 2.0f, 2.0f));
+}
+
+TEST(EditorGizmoTest, RejectsRayParallelToEditorPlane) {
+    EditorRay ray;
+    ray.origin = Vec3(0.0f, 0.0f, 5.0f);
+    ray.direction = Normalize(Vec3(1.0f, 0.0f, 0.0f));
+
+    Vec3 world_position;
+    EXPECT_FALSE(ProjectRayOnEditorPlane(
+        ray, Vec3(0.0f), Vec3(0.0f, 0.0f, 1.0f),
+        &world_position));
+}
+
+TEST(EditorGizmoTest, RejectsPlaneBehindRay) {
+    EditorRay ray;
+    ray.origin = Vec3(0.0f, 0.0f, 5.0f);
+    ray.direction = Normalize(Vec3(0.0f, 0.0f, 1.0f));
+
+    Vec3 world_position;
+    EXPECT_FALSE(ProjectRayOnEditorPlane(
+        ray, Vec3(0.0f, 0.0f, 2.0f), Vec3(0.0f, 0.0f, 1.0f),
+        &world_position));
+}
+
 TEST(EditorGizmoTest, ConvertsWorldGizmoMovementToParentLocalPosition) {
     EditorDocument document;
     EditorEntity& parent = document.CreateEntity("Parent");

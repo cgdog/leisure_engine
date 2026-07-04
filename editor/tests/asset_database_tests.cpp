@@ -61,6 +61,8 @@ TEST(AssetDatabaseTest, ClassifiesSupportedExtensionsCaseInsensitively) {
               EditorAssetType::Environment);
     EXPECT_EQ(AssetDatabase::ClassifyExtension(".exr"),
               EditorAssetType::Environment);
+    EXPECT_EQ(AssetDatabase::ClassifyExtension(".LEMATERIAL"),
+              EditorAssetType::Material);
     EXPECT_EQ(AssetDatabase::ClassifyExtension(".SLANG"),
               EditorAssetType::Shader);
     EXPECT_EQ(AssetDatabase::ClassifyExtension(".txt"),
@@ -73,6 +75,7 @@ TEST(AssetDatabaseTest, ScansSupportedAssetsAndDirectoryParents) {
     WriteFile(root / "models/characters/Hero.GLB");
     WriteFile(root / "textures/ui/Button.PNG");
     WriteFile(root / "env/studio.exr");
+    WriteFile(root / "materials/default.lematerial");
     WriteFile(root / "shaders/editor.slang");
     WriteFile(root / "notes/readme.txt");
 
@@ -80,11 +83,12 @@ TEST(AssetDatabaseTest, ScansSupportedAssetsAndDirectoryParents) {
     std::string error;
     ASSERT_TRUE(database.Scan(root, &error)) << error;
 
-    EXPECT_EQ(database.GetAssets().size(), 5u);
+    EXPECT_EQ(database.GetAssets().size(), 6u);
     EXPECT_EQ(database.GetAssetRoot(), root);
     EXPECT_EQ(database.GetDirectories(),
               std::vector<std::string>({
                   "env",
+                  "materials",
                   "models",
                   "models/characters",
                   "scenes",
@@ -101,6 +105,7 @@ TEST(AssetDatabaseTest, ScansSupportedAssetsAndDirectoryParents) {
                   "models/characters/Hero.GLB",
                   "textures/ui/Button.PNG",
                   "env/studio.exr",
+                  "materials/default.lematerial",
                   "shaders/editor.slang",
               }));
 
@@ -149,8 +154,78 @@ TEST(AssetDatabaseTest, FiltersByTypeSearchAndDirectory) {
             "models/Hero.glb",
             "models/props/Crate.glb",
         }));
+    EXPECT_EQ(
+        RelativePaths(database.Filter("hero", EditorAssetType::Texture,
+                                      "textures", true)),
+        std::vector<std::string>({
+            "textures/hero_albedo.png",
+            "textures/ui/HeroIcon.png",
+        }));
 
     std::filesystem::remove_all(root);
+}
+
+TEST(AssetDatabaseTest, SortsAssetRecordsBySelectedMode) {
+    EditorAssetRecord scene;
+    scene.relative_path = "scenes/main.lescene";
+    scene.type = EditorAssetType::Scene;
+    scene.size_bytes = 30;
+    scene.modified_time_seconds = 100;
+    scene.has_modified_time = true;
+
+    EditorAssetRecord texture;
+    texture.relative_path = "textures/albedo.png";
+    texture.type = EditorAssetType::Texture;
+    texture.size_bytes = 90;
+    texture.modified_time_seconds = 300;
+    texture.has_modified_time = true;
+
+    EditorAssetRecord gltf;
+    gltf.relative_path = "models/hero.glb";
+    gltf.type = EditorAssetType::GLTF;
+    gltf.size_bytes = 60;
+    gltf.modified_time_seconds = 200;
+    gltf.has_modified_time = true;
+
+    const std::vector<const EditorAssetRecord*> records = {
+        &texture,
+        &scene,
+        &gltf,
+    };
+
+    EXPECT_EQ(RelativePaths(SortAssetRecords(
+                  records, EditorAssetSortMode::TypeThenPath)),
+              std::vector<std::string>({
+                  "scenes/main.lescene",
+                  "models/hero.glb",
+                  "textures/albedo.png",
+              }));
+    EXPECT_EQ(RelativePaths(SortAssetRecords(
+                  records, EditorAssetSortMode::Path)),
+              std::vector<std::string>({
+                  "models/hero.glb",
+                  "scenes/main.lescene",
+                  "textures/albedo.png",
+              }));
+    EXPECT_EQ(RelativePaths(SortAssetRecords(
+                  records, EditorAssetSortMode::ModifiedNewest)),
+              std::vector<std::string>({
+                  "textures/albedo.png",
+                  "models/hero.glb",
+                  "scenes/main.lescene",
+              }));
+    EXPECT_EQ(RelativePaths(SortAssetRecords(
+                  records, EditorAssetSortMode::SizeLargest)),
+              std::vector<std::string>({
+                  "textures/albedo.png",
+                  "models/hero.glb",
+                  "scenes/main.lescene",
+              }));
+
+    EXPECT_EQ(EditorAssetSortModeLabel(EditorAssetSortMode::TypeThenPath),
+              "Type/Path");
+    EXPECT_EQ(EditorAssetSortModeLabel(EditorAssetSortMode::ModifiedNewest),
+              "Newest");
 }
 
 TEST(AssetDatabaseTest, MissingRootScansAsEmptyDatabase) {

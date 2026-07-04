@@ -1,4 +1,5 @@
 #include "../example_paths.h"
+#include "../common/example_runtime_options.h"
 
 #include <leisure/core/engine.h>
 #include <leisure/core/render_asset_manager.h>
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <leisure/math/math.h>
@@ -21,6 +23,15 @@ using namespace leisure;
 
 int main(int argc, char* argv[]) {
     SetLogLevel(LogLevel::Debug);
+    auto runtime_options =
+        leisure::examples::ParseExampleRuntimeOptions(argc, argv);
+    if (!runtime_options.valid) {
+        LOG_ERROR("{}", runtime_options.error_message);
+        return -1;
+    }
+    leisure::examples::ExampleRuntime runtime(
+        std::move(runtime_options));
+
     EngineConfig config;
     config.window_title = "Leisure Engine - Post Processing";
     config.window_width = 1440;
@@ -108,8 +119,8 @@ int main(int argc, char* argv[]) {
     bool custom_enabled = true;
     float custom_strength = 1.5f;
     int tone_operator = 1;
-    if (argc > 1) {
-        const std::string preset = argv[1];
+    if (!runtime.Options().positional_args.empty()) {
+        const std::string& preset = runtime.Options().positional_args[0];
         if (preset == "none") {
             bloom_enabled = false;
             vignette_enabled = false;
@@ -175,7 +186,8 @@ int main(int argc, char* argv[]) {
 
     float time = 0.0f;
     scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
-        time += delta_time;
+        const float update_delta_time = runtime.DeltaTime(delta_time);
+        time += update_delta_time;
         for (size_t i = 0; i < nodes.size(); ++i) {
             if (i == 4) {
                 continue;
@@ -210,7 +222,19 @@ int main(int argc, char* argv[]) {
         }
     });
 
+    engine.SetUpdateCallback([&](float) {
+        runtime.Update(engine);
+    });
+
     engine.Run();
+
+    std::string perf_report_error;
+    const bool wrote_perf_report =
+        runtime.WritePerformanceReport(engine, &perf_report_error);
     post_processing.Cleanup();
+    if (!wrote_perf_report) {
+        LOG_ERROR("{}", perf_report_error);
+        return -1;
+    }
     return 0;
 }

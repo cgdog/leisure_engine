@@ -168,6 +168,15 @@ namespace leisure {
         EventBus* GetEventBus() const { return event_bus_.get(); }
         InputSystem* GetInputSystem() const { return input_system_.get(); }
         PhysicsWorld* GetPhysicsWorld() const { return physics_world_.get(); }
+        /**
+         * @brief Pauses or resumes automatic per-frame physics simulation.
+         */
+        void SetPhysicsPaused(bool paused);
+        bool IsPhysicsPaused() const { return physics_paused_; }
+        /**
+         * @brief Runs one fixed physics step on the next frame.
+         */
+        void StepPhysicsOnce();
         AudioSystem* GetAudioSystem() const { return audio_system_.get(); }
         PerformanceStats* GetPerformanceStats() const {
             return performance_stats_.get();
@@ -235,6 +244,8 @@ namespace leisure {
         }
 
     private:
+        struct FrameRunContext;
+
         /**
          * @brief Creates synchronization objects for frame management.
          */
@@ -276,6 +287,9 @@ namespace leisure {
         float elapsed_time_ = 0.0f;
         bool running_ = false;
         bool shutdown_requested_ = false;
+        bool physics_paused_ = false;
+        uint32_t physics_step_requests_ = 0;
+        float physics_fixed_step_accumulator_ = 0.0f;
         std::string screenshot_request_path_;
         std::vector<std::unique_ptr<IRHICommandBuffer>> command_buffers_;
         std::vector<std::unique_ptr<IRHISemaphore>> image_available_semaphores_;

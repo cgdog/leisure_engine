@@ -399,11 +399,15 @@ void OverlayRenderer::AddRenderGraphPass(
             for (TextureHandle texture : reads) {
                 builder.ReadTexture(texture);
             }
-            builder.WriteBackbuffer();
+            builder.WriteBackbuffer(RenderGraphAttachmentOps::LoadStore());
         },
         [this, image_index](const RenderGraphContext& context) {
             return renderer_impl_->RenderRuntimeOverlay(
-                context.command_buffer, image_index, draw_data_);
+                context.command_buffer, image_index, draw_data_,
+                context.GetAttachmentOps(
+                    RenderGraphResource::Backbuffer(),
+                    RenderGraphTextureAccess::ColorAttachment,
+                    RenderGraphAttachmentOps::LoadStore()));
         });
 }
 

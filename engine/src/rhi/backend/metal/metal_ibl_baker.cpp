@@ -1,5 +1,6 @@
 #include "rhi/backend/metal/metal_ibl_baker.h"
 
+#include "leisure/rhi/rhi_shader.h"
 #include "leisure/rhi/rhi_texture.h"
 #include "rhi/backend/metal/metal_rhi_backend.h"
 #include "render/shader_compiler.h"
@@ -92,6 +93,16 @@ std::filesystem::path FindShaderPath(const std::string& hdr_path,
     return candidates.front();
 }
 
+RHIShaderStage StageForShaderPath(const std::filesystem::path& path) {
+    const std::string name = path.filename().string();
+    if (name.find(".frag") != std::string::npos ||
+        name.find("fragment") != std::string::npos ||
+        name.find("pixel") != std::string::npos) {
+        return RHIShaderStage::Fragment;
+    }
+    return RHIShaderStage::Vertex;
+}
+
 MetalPtr<MTL::Library> CreateLibrary(MetalRHIDevice* device,
                                      const std::filesystem::path& path) {
     if (!device || !device->NativeDevice()) {
@@ -100,7 +111,16 @@ MetalPtr<MTL::Library> CreateLibrary(MetalRHIDevice* device,
 
     std::string msl_source;
     try {
-        msl_source = ShaderCompiler::CompileSlangToMSL(path.string(), "main");
+        RHIShaderArtifact artifact;
+        artifact.stage = StageForShaderPath(path);
+        artifact.target = RHIShaderTarget::MetalMSL;
+        artifact.source_path = path.string();
+        artifact.entry_point = "main";
+
+        const std::filesystem::path cached_msl_path =
+            ShaderCompiler::BuildArtifactCachePath(artifact, ".metal");
+        msl_source = ShaderCompiler::CompileSlangToMSL(
+            path.string(), "main", cached_msl_path.string());
     } catch (const std::exception& error) {
         LOG_ERROR("Failed to compile Metal IBL shader '{}': {}",
                   path.string(), error.what());

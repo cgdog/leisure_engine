@@ -2,14 +2,16 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <utility>
 
+#include <leisure/editor/editor_project.h>
 #include <leisure/serialization/save_system.h>
 
 namespace leisure::editor {
 namespace {
 
-constexpr uint32_t kSceneSchemaVersion = 1;
+constexpr uint32_t kSceneSchemaVersion = 2;
 
 SerializationValue Vec3ToValue(const Vec3& value) {
     SerializationValue array = SerializationValue::MakeArray();
@@ -91,6 +93,23 @@ EditorLightType LightTypeFromString(const std::string& value) {
     return EditorLightType::Directional;
 }
 
+std::string CameraProjectionToString(EditorCameraProjection projection) {
+    switch (projection) {
+        case EditorCameraProjection::Perspective:
+            return "Perspective";
+        case EditorCameraProjection::Orthographic:
+            return "Orthographic";
+    }
+    return "Perspective";
+}
+
+EditorCameraProjection CameraProjectionFromString(const std::string& value) {
+    if (value == "Orthographic") {
+        return EditorCameraProjection::Orthographic;
+    }
+    return EditorCameraProjection::Perspective;
+}
+
 std::string PhysicsMotionTypeToString(PhysicsMotionType type) {
     switch (type) {
         case PhysicsMotionType::Static:
@@ -168,12 +187,77 @@ EditorTransformData TransformFromValue(
     return transform;
 }
 
+bool MigrateSceneV1ToV2(
+    SerializationValue& payload, SaveMetadata& metadata,
+    std::string* error) {
+    (void)metadata;
+    if (!payload.IsObject()) {
+        if (error) {
+            *error = "Scene payload is not an object";
+        }
+        return false;
+    }
+
+    SerializationValue* entities = payload.Find("entities");
+    if (!entities || !entities->IsArray()) {
+        return true;
+    }
+
+    for (SerializationValue& entity : entities->AsArray()) {
+        if (!entity.IsObject()) {
+            continue;
+        }
+        SerializationValue* transform = entity.Find("transform");
+        if (!transform || !transform->IsObject() ||
+            transform->Contains("rotation_euler")) {
+            continue;
+        }
+        if (const SerializationValue* legacy_rotation =
+                transform->Find("rotation")) {
+            transform->Set("rotation_euler", *legacy_rotation);
+        }
+    }
+    return true;
+}
+
+void RegisterSceneMigrations(SaveSystem& save_system) {
+    save_system.RegisterMigration(1, MigrateSceneV1ToV2);
+}
+
+SerializationValue EditorMetadataToValue(
+    const std::map<std::string, std::string>& metadata) {
+    SerializationValue value = SerializationValue::MakeObject();
+    for (const auto& [key, entry_value] : metadata) {
+        if (!key.empty()) {
+            value.Set(key, entry_value);
+        }
+    }
+    return value;
+}
+
+std::map<std::string, std::string> EditorMetadataFromValue(
+    const SerializationValue* value) {
+    std::map<std::string, std::string> metadata;
+    if (!value || !value->IsObject()) {
+        return metadata;
+    }
+    for (const auto& [key, entry_value] : value->AsObject()) {
+        if (key.empty() ||
+            entry_value.GetType() != SerializationValue::Type::String) {
+            continue;
+        }
+        metadata[key] = entry_value.GetString();
+    }
+    return metadata;
+}
+
 SerializationValue MeshToValue(const EditorMeshComponentData& mesh) {
     SerializationValue value = SerializationValue::MakeObject();
     value.Set("kind", mesh.kind);
     value.Set("name", mesh.name);
     value.Set("path", mesh.path);
     value.Set("albedo_texture_path", mesh.albedo_texture_path);
+    value.Set("material_asset_path", mesh.material_asset_path);
     value.Set("submesh", mesh.submesh);
     value.Set("override_material", mesh.override_material);
     value.Set("base_color", Vec4ToValue(mesh.base_color));
@@ -192,6 +276,8 @@ EditorMeshComponentData MeshFromValue(const SerializationValue* value) {
     mesh.path = value->GetString("path", mesh.path);
     mesh.albedo_texture_path =
         value->GetString("albedo_texture_path", mesh.albedo_texture_path);
+    mesh.material_asset_path =
+        value->GetString("material_asset_path", mesh.material_asset_path);
     mesh.submesh = static_cast<uint32_t>(
         std::max<int64_t>(0, value->GetInteger("submesh", mesh.submesh)));
     mesh.override_material =
@@ -233,7 +319,9 @@ EditorLightComponentData LightFromValue(const SerializationValue* value) {
 
 SerializationValue CameraToValue(const EditorCameraComponentData& camera) {
     SerializationValue value = SerializationValue::MakeObject();
+    value.Set("projection", CameraProjectionToString(camera.projection));
     value.Set("fov", camera.fov);
+    value.Set("orthographic_size", camera.orthographic_size);
     value.Set("near_plane", camera.near_plane);
     value.Set("far_plane", camera.far_plane);
     return value;
@@ -244,7 +332,11 @@ EditorCameraComponentData CameraFromValue(const SerializationValue* value) {
     if (!value || !value->IsObject()) {
         return camera;
     }
+    camera.projection = CameraProjectionFromString(
+        value->GetString("projection", "Perspective"));
     camera.fov = static_cast<float>(value->GetNumber("fov", camera.fov));
+    camera.orthographic_size = static_cast<float>(
+        value->GetNumber("orthographic_size", camera.orthographic_size));
     camera.near_plane =
         static_cast<float>(value->GetNumber("near_plane", camera.near_plane));
     camera.far_plane =
@@ -354,6 +446,10 @@ SceneSaveResult SceneSerializer::Save(
         .keep_backup = true,
     });
     SaveOperationResult result = save_system.Save(path, ToValue(document));
+    if (!result.success) {
+        result.error = BuildEditorFileOperationDiagnostic(
+            EditorFileOperation::Save, path, result.error);
+    }
     return {
         .success = result.success,
         .error = std::move(result.error),
@@ -367,6 +463,7 @@ SceneLoadResult SceneSerializer::Load(
         .engine_version = "0.0.1",
         .keep_backup = true,
     });
+    RegisterSceneMigrations(save_system);
 
     SaveLoadResult result = save_system.Load(path);
     SceneLoadResult scene_result;
@@ -374,13 +471,16 @@ SceneLoadResult SceneSerializer::Load(
     scene_result.used_backup = result.used_backup;
     scene_result.error = std::move(result.error);
     if (!result.success) {
+        scene_result.error = BuildEditorFileOperationDiagnostic(
+            EditorFileOperation::Load, path, scene_result.error);
         return scene_result;
     }
 
     std::string error;
     if (!FromValue(result.payload, &scene_result.document, &error)) {
         scene_result.success = false;
-        scene_result.error = std::move(error);
+        scene_result.error = BuildEditorFileOperationDiagnostic(
+            EditorFileOperation::Load, path, error);
         return scene_result;
     }
     scene_result.document.SetDirty(false);
@@ -402,6 +502,10 @@ SerializationValue SceneSerializer::ToValue(
         value.Set("parent", entity.parent_id);
         value.Set("visible", entity.visible);
         value.Set("layer_mask", entity.layer_mask);
+        if (!entity.editor_metadata.empty()) {
+            value.Set("editor_metadata",
+                      EditorMetadataToValue(entity.editor_metadata));
+        }
         value.Set("transform", TransformToValue(entity.transform));
 
         SerializationValue components = SerializationValue::MakeObject();
@@ -469,6 +573,8 @@ bool SceneSerializer::FromValue(
         entity.layer_mask = static_cast<uint32_t>(
             std::max<int64_t>(
                 0, entity_value.GetInteger("layer_mask", 1)));
+        entity.editor_metadata =
+            EditorMetadataFromValue(entity_value.Find("editor_metadata"));
         entity.transform =
             TransformFromValue(entity_value.Find("transform"));
 

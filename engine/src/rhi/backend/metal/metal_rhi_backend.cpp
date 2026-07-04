@@ -1,8 +1,7 @@
 #include "metal_rhi_backend.h"
 
-#include "leisure/core/window.h"
-#include "leisure/rhi/rhi_constants.h"
 #include "leisure/render/renderer_impl.h"
+#include "leisure/rhi/rhi_constants.h"
 #include "platform/macos/macos_glfw_metal_surface_bridge.h"
 #include "render/shader_compiler.h"
 
@@ -23,6 +22,36 @@ namespace {
 
 constexpr uint32_t kMetalSwapchainImageCount = 3;
 constexpr uint32_t kMetalVertexBufferSlotBase = 16;
+
+MTL::LoadAction ToMetalLoadAction(RHIAttachmentLoadOp op) {
+    switch (op) {
+        case RHIAttachmentLoadOp::Load:
+            return MTL::LoadActionLoad;
+        case RHIAttachmentLoadOp::Clear:
+            return MTL::LoadActionClear;
+        case RHIAttachmentLoadOp::DontCare:
+            return MTL::LoadActionDontCare;
+    }
+    return MTL::LoadActionLoad;
+}
+
+MTL::StoreAction ToMetalStoreAction(RHIAttachmentStoreOp op) {
+    switch (op) {
+        case RHIAttachmentStoreOp::Store:
+            return MTL::StoreActionStore;
+        case RHIAttachmentStoreOp::DontCare:
+            return MTL::StoreActionDontCare;
+    }
+    return MTL::StoreActionStore;
+}
+
+RHIAttachmentOps ColorOpsFromClear(const float clear_color[4]) {
+    return clear_color ?
+        RHIAttachmentOps::ClearColorStore(
+            clear_color[0], clear_color[1],
+            clear_color[2], clear_color[3]) :
+        RHIAttachmentOps::LoadStore();
+}
 
 bool HasUsage(RHITextureUsage usage, RHITextureUsage flag) {
     return (static_cast<uint32_t>(usage) & static_cast<uint32_t>(flag)) != 0;
@@ -68,8 +97,7 @@ bool IsASTCTextureFormat(RHITextureFormat format) {
 }
 
 bool SupportsAppleTextureCompression(MTL::Device* device) {
-    return device &&
-           (device->supportsFamily(MTL::GPUFamilyApple1) ||
+            return device && (device->supportsFamily(MTL::GPUFamilyApple1) ||
             device->supportsFamily(MTL::GPUFamilyApple2) ||
             device->supportsFamily(MTL::GPUFamilyApple3) ||
             device->supportsFamily(MTL::GPUFamilyApple4) ||
@@ -92,7 +120,7 @@ std::string ToString(NS::Error* error) {
     return ToString(error->localizedDescription());
 }
 
-MTL::VertexFormat ToMetalAttributeFormat(uint32_t format) {
+        MTL::VertexFormat ToMetalAttributeFormat(RHIFormat format) {
     switch (format) {
         case Format::R32G32B32A32_SFLOAT:
             return MTL::VertexFormatFloat4;
@@ -106,7 +134,7 @@ MTL::VertexFormat ToMetalAttributeFormat(uint32_t format) {
             return MTL::VertexFormatFloat;
         default:
             LOG_WARN("Unsupported Metal attribute format {}, using Float4",
-                     format);
+                         static_cast<uint32_t>(format));
             return MTL::VertexFormatFloat4;
     }
 }
@@ -136,8 +164,9 @@ MTL::CullMode ToMetalCullMode(uint32_t cull_mode) {
 }
 
 MTL::Winding ToMetalWinding(uint32_t front_face) {
-    return front_face == FrontFace::CounterClockwise ?
-        MTL::WindingCounterClockwise : MTL::WindingClockwise;
+            return front_face == FrontFace::CounterClockwise
+                       ? MTL::WindingCounterClockwise
+                       : MTL::WindingClockwise;
 }
 
 MTL::CompareFunction ToMetalCompareFunction(RHIDepthCompareOp op) {
@@ -207,21 +236,25 @@ MTL::BlendOperation ToMetalBlendOperation(RHIBlendOp op) {
 
 MTL::ColorWriteMask ToMetalColorWriteMask(uint32_t mask) {
     NS::UInteger metal_mask = 0;
-    if (mask & ColorComponent::R) metal_mask |= MTL::ColorWriteMaskRed;
-    if (mask & ColorComponent::G) metal_mask |= MTL::ColorWriteMaskGreen;
-    if (mask & ColorComponent::B) metal_mask |= MTL::ColorWriteMaskBlue;
-    if (mask & ColorComponent::A) metal_mask |= MTL::ColorWriteMaskAlpha;
+            if (mask & ColorComponent::R)
+                metal_mask |= MTL::ColorWriteMaskRed;
+            if (mask & ColorComponent::G)
+                metal_mask |= MTL::ColorWriteMaskGreen;
+            if (mask & ColorComponent::B)
+                metal_mask |= MTL::ColorWriteMaskBlue;
+            if (mask & ColorComponent::A)
+                metal_mask |= MTL::ColorWriteMaskAlpha;
     return static_cast<MTL::ColorWriteMask>(metal_mask);
 }
 
 MTL::SamplerMinMagFilter ToMetalMinMagFilter(RHISamplerFilter filter) {
-    return filter == RHISamplerFilter::Nearest ?
-        MTL::SamplerMinMagFilterNearest : MTL::SamplerMinMagFilterLinear;
+            return filter == RHISamplerFilter::Nearest ? MTL::SamplerMinMagFilterNearest
+                                                       : MTL::SamplerMinMagFilterLinear;
 }
 
 MTL::SamplerMipFilter ToMetalMipFilter(RHISamplerFilter filter) {
-    return filter == RHISamplerFilter::Nearest ?
-        MTL::SamplerMipFilterNearest : MTL::SamplerMipFilterLinear;
+            return filter == RHISamplerFilter::Nearest ? MTL::SamplerMipFilterNearest
+                                                       : MTL::SamplerMipFilterLinear;
 }
 
 MTL::SamplerAddressMode ToMetalAddressMode(RHISamplerAddressMode mode) {
@@ -245,8 +278,8 @@ MTL::TextureUsage ToMetalTextureUsage(RHITextureUsage usage) {
         metal_usage |= MTL::TextureUsageShaderRead;
     }
     if (bits & static_cast<uint32_t>(RHITextureUsage::Storage)) {
-        metal_usage |= MTL::TextureUsageShaderRead |
-                       MTL::TextureUsageShaderWrite;
+                metal_usage |=
+                    MTL::TextureUsageShaderRead | MTL::TextureUsageShaderWrite;
     }
     if (bits & static_cast<uint32_t>(RHITextureUsage::ColorAttachment)) {
         metal_usage |= MTL::TextureUsageRenderTarget;
@@ -286,8 +319,8 @@ MetalRHISampler* AsMetalSampler(IRHISampler* sampler) {
     return dynamic_cast<MetalRHISampler*>(sampler);
 }
 
-std::filesystem::path SlangSourceForCompiledPath(
-    const std::string& compiled_path) {
+        std::filesystem::path
+        SlangSourceForCompiledPath(const std::string& compiled_path) {
     std::filesystem::path source_path = compiled_path;
     if (source_path.extension() == ".spv") {
         source_path.replace_extension(".slang");
@@ -295,18 +328,22 @@ std::filesystem::path SlangSourceForCompiledPath(
     return source_path;
 }
 
-MTL::Function* NewFunctionWithFallback(MTL::Library* library) {
+        MTL::Function* NewFunctionWithFallback(MTL::Library* library,
+                                               const std::string& entry_point) {
     if (!library) {
         return nullptr;
     }
+            const std::string entry =
+                entry_point.empty() ? std::string("main") : entry_point;
     NS::String* main_name =
-        NS::String::string("main", NS::UTF8StringEncoding);
+                NS::String::string(entry.c_str(), NS::UTF8StringEncoding);
     MTL::Function* function = library->newFunction(main_name);
     if (function) {
         return function;
     }
+            const std::string renamed_entry = entry + "_0";
     NS::String* renamed_main =
-        NS::String::string("main_0", NS::UTF8StringEncoding);
+                NS::String::string(renamed_entry.c_str(), NS::UTF8StringEncoding);
     return library->newFunction(renamed_main);
 }
 
@@ -384,9 +421,9 @@ MTL::PixelFormat ToMetalPixelFormat(RHITextureFormat format) {
     return ToMetalPixelFormatImpl(format, true);
 }
 
-MTL::PixelFormat ToMetalPixelFormat(uint32_t format) {
+    MTL::PixelFormat ToMetalPixelFormat(RHIFormat format) {
     switch (format) {
-        case 0:
+        case RHIFormat::Undefined:
             return MTL::PixelFormatInvalid;
         case Format::R8G8B8A8_UNORM:
             return MTL::PixelFormatRGBA8Unorm;
@@ -401,7 +438,7 @@ MTL::PixelFormat ToMetalPixelFormat(uint32_t format) {
         case Format::D32_SFLOAT:
             return MTL::PixelFormatDepth32Float;
         default:
-            return ToMetalPixelFormat(static_cast<RHITextureFormat>(format));
+            return MTL::PixelFormatInvalid;
     }
 }
 
@@ -472,13 +509,13 @@ size_t TextureImageBytes(RHITextureFormat format, uint32_t width,
                          uint32_t height) {
     const TextureMemoryLayout layout = TextureLayoutForFormat(format);
     const uint32_t rows =
-        (std::max(1u, height) + layout.block_height - 1) /
-        layout.block_height;
+            (std::max(1u, height) + layout.block_height - 1) / layout.block_height;
     return TextureRowBytes(format, width) * rows;
 }
 
 MetalRHIDevice::MetalRHIDevice(const RHIDeviceConfig& config)
-    : config_(config) {}
+        : config_(config) {
+    }
 
 MetalRHIDevice::~MetalRHIDevice() {
     WaitIdle();
@@ -514,41 +551,110 @@ std::string MetalRHIDevice::GetDeviceName() const {
     return device_name_;
 }
 
-void* MetalRHIDevice::GetNativeInstance() const {
-    return nullptr;
+    uint32_t MetalRHIDevice::GetGraphicsQueueFamilyIndex() const {
+        return 0;
 }
 
-void* MetalRHIDevice::GetNativeDevice() const {
-    return device_.get();
+    bool MetalRHIDevice::SupportsTextureFormat(RHITextureFormat format) const {
+        return HasTextureFormatFeatures(
+            GetTextureFormatFeatures(format),
+            TextureFormatFeature(RHITextureFormatFeature::Sampled));
 }
 
-void* MetalRHIDevice::GetNativeGraphicsQueue() const {
-    return command_queue_.get();
+    RHITextureFormatFeatureFlags
+    MetalRHIDevice::GetTextureFormatFeatures(RHITextureFormat format) const {
+        if (ToMetalPixelFormatImpl(format, false) == MTL::PixelFormatInvalid) {
+            return 0;
+        }
+        if (IsBCTextureFormat(format)) {
+            if (!device_ || !device_->supportsBCTextureCompression()) {
+                return 0;
+            }
+        } else if (IsASTCTextureFormat(format) || IsETC2TextureFormat(format)) {
+            if (!SupportsAppleTextureCompression(device_.get())) {
+                return 0;
+}
 }
 
-void* MetalRHIDevice::GetNativePhysicalDevice() const {
-    return device_.get();
+        RHITextureFormatFeatureFlags features =
+            TextureFormatFeature(RHITextureFormatFeature::Sampled) |
+            TextureFormatFeature(RHITextureFormatFeature::TransferSrc) |
+            TextureFormatFeature(RHITextureFormatFeature::TransferDst) |
+            TextureFormatFeature(RHITextureFormatFeature::BlitSrc) |
+            TextureFormatFeature(RHITextureFormatFeature::BlitDst);
+
+        if (format == RHITextureFormat::D32_SFLOAT) {
+            return features |
+                   TextureFormatFeature(RHITextureFormatFeature::DepthAttachment);
 }
 
-void* MetalRHIDevice::GetNativeCommandPool() const {
-    return nullptr;
+        const bool compressed = IsBCTextureFormat(format) ||
+                                IsASTCTextureFormat(format) ||
+                                IsETC2TextureFormat(format);
+        if (!compressed) {
+            features |=
+                TextureFormatFeature(RHITextureFormatFeature::LinearFiltering);
+            switch (format) {
+            case RHITextureFormat::R8_UNORM:
+            case RHITextureFormat::R8G8B8A8_UNORM:
+            case RHITextureFormat::R8G8B8A8_SRGB:
+            case RHITextureFormat::B8G8R8A8_UNORM:
+            case RHITextureFormat::B8G8R8A8_SRGB:
+            case RHITextureFormat::R16G16_SFLOAT:
+            case RHITextureFormat::R16G16B16A16_SFLOAT:
+                features |=
+                    TextureFormatFeature(RHITextureFormatFeature::ColorAttachment);
+                break;
+            default:
+                break;
 }
 
-uint32_t MetalRHIDevice::GetGraphicsQueueFamilyIndex() const {
-    return 0;
-}
-
-bool MetalRHIDevice::SupportsTextureFormat(RHITextureFormat format) const {
-    if (ToMetalPixelFormatImpl(format, false) == MTL::PixelFormatInvalid) {
-        return false;
+            switch (format) {
+            case RHITextureFormat::R8_UNORM:
+            case RHITextureFormat::R8G8B8A8_UNORM:
+            case RHITextureFormat::B8G8R8A8_UNORM:
+            case RHITextureFormat::R16G16_SFLOAT:
+            case RHITextureFormat::R16G16B16A16_SFLOAT:
+            case RHITextureFormat::R32G32B32A32_SFLOAT:
+                features |= TextureFormatFeature(RHITextureFormatFeature::Storage);
+                break;
+            default:
+                break;
     }
-    if (IsBCTextureFormat(format)) {
-        return device_ && device_->supportsBCTextureCompression();
     }
-    if (IsASTCTextureFormat(format) || IsETC2TextureFormat(format)) {
-        return SupportsAppleTextureCompression(device_.get());
+        return features;
     }
-    return true;
+
+    RHIBackendCapabilities MetalRHIDevice::GetCapabilities() const {
+        RHIBackendCapabilities capabilities{};
+        if (!device_) {
+            return capabilities;
+        }
+
+        capabilities.supports_compute = true;
+        capabilities.supports_buffer_readback = true;
+        capabilities.supports_texture_readback = true;
+        capabilities.supports_depth_sampling =
+            SupportsTextureFormat(RHITextureFormat::D32_SFLOAT);
+        capabilities.supports_mrt = true;
+        capabilities.supports_swapchain_capture = true;
+        capabilities.supports_compressed_texture_family_bc =
+            device_->supportsBCTextureCompression();
+        capabilities.supports_compressed_texture_family_etc2 =
+            SupportsTextureFormat(RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK);
+        capabilities.supports_compressed_texture_family_astc =
+            SupportsTextureFormat(RHITextureFormat::ASTC_4x4_UNORM_BLOCK);
+        capabilities.max_color_attachments = 8;
+        capabilities.max_texture_dimension_2d =
+            device_->supportsFamily(MTL::GPUFamilyMac1) ||
+                    device_->supportsFamily(MTL::GPUFamilyMac2) ||
+                    device_->supportsFamily(MTL::GPUFamilyMetal3) ||
+                    device_->supportsFamily(MTL::GPUFamilyMetal4)
+                ? 16384
+                : 8192;
+        capabilities.max_storage_buffer_range =
+            static_cast<uint64_t>(device_->maxBufferLength());
+        return capabilities;
 }
 
 std::unique_ptr<IRHICommandBuffer> MetalRHIDevice::CreateCommandBuffer() {
@@ -557,10 +663,6 @@ std::unique_ptr<IRHICommandBuffer> MetalRHIDevice::CreateCommandBuffer() {
 
 std::unique_ptr<IRenderer> MetalRHIDevice::CreateRenderer() {
     return std::make_unique<Renderer>();
-}
-
-void* MetalRHIDevice::GetVmaAllocator() const {
-    return nullptr;
 }
 
 void MetalRHIDevice::TrackSubmittedCommandBuffer(
@@ -592,17 +694,21 @@ MetalRHISwapchain::~MetalRHISwapchain() {
     }
 }
 
-bool MetalRHISwapchain::Initialize(IRHIDevice* device, IWindow* window,
+bool MetalRHISwapchain::Initialize(IRHIDevice* device,
+                                   const RHINativeSurface& surface,
                                    const SwapchainConfig& config) {
     device_ = AsMetalDevice(device);
-    window_ = window;
-    if (!device_ || !window_) {
+    if (!device_ || !surface.IsValid()) {
         return false;
     }
     width_ = std::max(1u, config.width);
     height_ = std::max(1u, config.height);
     vsync_ = config.vsync;
-    glfw_window_ = window_->GetNativeWindow();
+    if (surface.type != RHINativeSurfaceType::GLFW || !surface.handle) {
+        LOG_ERROR("Metal swapchain requires a valid GLFW window handle");
+        return false;
+    }
+    glfw_window_ = surface.handle;
     auto* glfw_window = static_cast<GLFWwindow*>(glfw_window_);
     platform::GLFWMetalLayerDesc layer_desc;
     layer_desc.mtl_device = device_->NativeDevice();
@@ -612,8 +718,7 @@ bool MetalRHISwapchain::Initialize(IRHIDevice* device, IWindow* window,
     layer_desc.framebuffer_only = false;
     layer_desc.vsync = vsync_;
     layer_ = static_cast<CA::MetalLayer*>(
-        platform::CreateOrGetMetalLayerFromGLFWWindow(
-            glfw_window, layer_desc));
+            platform::CreateOrGetMetalLayerFromGLFWWindow(glfw_window, layer_desc));
     if (!layer_) {
         LOG_ERROR("Failed to create CAMetalLayer for GLFW window");
         return false;
@@ -634,8 +739,7 @@ bool MetalRHISwapchain::Recreate(uint32_t new_width, uint32_t new_height) {
     return CreateDepthTexture();
 }
 
-bool MetalRHISwapchain::AcquireNextImage(uint32_t& image_index,
-                                         IRHISemaphore*,
+    bool MetalRHISwapchain::AcquireNextImage(uint32_t& image_index, IRHISemaphore*,
                                          IRHIFence* fence_to_signal) {
     if (!layer_ || !device_) {
         return false;
@@ -664,11 +768,15 @@ bool MetalRHISwapchain::Present(uint32_t, IRHISemaphore*) {
     return true;
 }
 
-void* MetalRHISwapchain::GetNativeImage(uint32_t) const {
+    bool MetalRHISwapchain::IsValid() const {
+        return layer_ != nullptr && width_ > 0 && height_ > 0;
+    }
+
+    void* MetalRHISwapchain::NativeImage(uint32_t) const {
     return current_drawable_ ? current_drawable_->texture() : nullptr;
 }
 
-void* MetalRHISwapchain::GetNativeImageView(uint32_t) const {
+    void* MetalRHISwapchain::NativeImageView(uint32_t) const {
     return current_drawable_ ? current_drawable_->texture() : nullptr;
 }
 
@@ -683,12 +791,10 @@ bool MetalRHISwapchain::CaptureImage(uint32_t,
     }
     out_capture->width = width_;
     out_capture->height = height_;
-    out_capture->rgba8.assign(
-        static_cast<size_t>(width_) * height_ * 4, 0);
+        out_capture->rgba8.assign(static_cast<size_t>(width_) * height_ * 4, 0);
 
     std::vector<uint8_t> bgra(out_capture->rgba8.size());
-    texture->getBytes(
-        bgra.data(), static_cast<NS::UInteger>(width_ * 4),
+        texture->getBytes(bgra.data(), static_cast<NS::UInteger>(width_ * 4),
         MTL::Region::Make2D(0, 0, width_, height_), 0);
     for (size_t i = 0; i + 3 < bgra.size(); i += 4) {
         out_capture->rgba8[i + 0] = bgra[i + 2];
@@ -711,11 +817,11 @@ uint32_t MetalRHISwapchain::GetHeight() const {
     return height_;
 }
 
-void* MetalRHISwapchain::GetDepthImage() const {
+    void* MetalRHISwapchain::NativeDepthImage() const {
     return depth_texture_.get();
 }
 
-void* MetalRHISwapchain::GetDepthImageView() const {
+    void* MetalRHISwapchain::NativeDepthImageView() const {
     return depth_texture_.get();
 }
 
@@ -727,8 +833,7 @@ bool MetalRHISwapchain::CreateDepthTexture() {
     if (!device_) {
         return false;
     }
-    MTL::TextureDescriptor* desc =
-        MTL::TextureDescriptor::texture2DDescriptor(
+        MTL::TextureDescriptor* desc = MTL::TextureDescriptor::texture2DDescriptor(
             MTL::PixelFormatDepth32Float, width_, height_, false);
     desc->setUsage(MTL::TextureUsageRenderTarget);
     desc->setStorageMode(MTL::StorageModePrivate);
@@ -744,20 +849,19 @@ void MetalRHISwapchain::ReleaseCurrentDrawable() {
 }
 
 void MetalRHISwapchain::ResizeLayerDrawable() {
-    if (!window_ || !glfw_window_ || !layer_) {
+    if (!glfw_window_ || !layer_) {
         return;
     }
-    width_ = static_cast<uint32_t>(std::max(1, window_->GetFramebufferWidth()));
-    height_ =
-        static_cast<uint32_t>(std::max(1, window_->GetFramebufferHeight()));
     platform::ResizeMetalLayerForGLFWWindow(
         static_cast<GLFWwindow*>(glfw_window_), layer_);
 }
 
-MetalRHISemaphore::MetalRHISemaphore(IRHIDevice*) {}
+    MetalRHISemaphore::MetalRHISemaphore(IRHIDevice*) {
+    }
 
 MetalRHIFence::MetalRHIFence(IRHIDevice*, bool signaled)
-    : signaled_(signaled) {}
+        : signaled_(signaled) {
+    }
 
 MetalRHIFence::~MetalRHIFence() = default;
 
@@ -784,8 +888,8 @@ void MetalRHIFence::Track(MTL::CommandBuffer* command_buffer) {
     }
 }
 
-MetalRHIBuffer::MetalRHIBuffer(IRHIDevice* device, size_t size,
-                               RHIBufferUsage, const void* data)
+    MetalRHIBuffer::MetalRHIBuffer(IRHIDevice* device, size_t size, RHIBufferUsage,
+                                   const void* data)
     : size_(size) {
     auto* metal_device = AsMetalDevice(device);
     if (!metal_device || size == 0) {
@@ -806,15 +910,28 @@ bool MetalRHIBuffer::UpdateData(const void* data, size_t size, size_t offset) {
     if (!data || !buffer_ || offset > size_ || size > size_ - offset) {
         return false;
     }
-    std::memcpy(static_cast<uint8_t*>(buffer_->contents()) + offset, data, size);
+        std::memcpy(static_cast<uint8_t*>(buffer_->contents()) + offset, data,
+                    size);
     buffer_->didModifyRange(NS::Range::Make(offset, size));
     return true;
 }
 
+    bool MetalRHIBuffer::ReadData(void* out_data, size_t size,
+                                  size_t offset) const {
+        if (!out_data || !buffer_ || offset > size_ || size > size_ - offset) {
+            return false;
+        }
+        std::memcpy(out_data,
+                    static_cast<const uint8_t*>(buffer_->contents()) + offset,
+                    size);
+        return true;
+    }
+
 MetalRHITexture::MetalRHITexture(IRHIDevice* device, uint32_t width,
                                  uint32_t height, RHITextureFormat format,
                                  RHITextureUsage usage, const void* data)
-    : width_(width), height_(height), layer_count_(1), format_(format) {
+        : width_(width), height_(height), layer_count_(1), format_(format),
+          usage_(usage) {
     CreateTexture(device, usage, 1, false);
     if (data) {
         Upload2D(data);
@@ -822,14 +939,11 @@ MetalRHITexture::MetalRHITexture(IRHIDevice* device, uint32_t width,
 }
 
 MetalRHITexture::MetalRHITexture(IRHIDevice* device, uint32_t face_size,
-                                 RHITextureFormat format,
-                                 RHITextureUsage usage, uint32_t mip_levels,
+                                     RHITextureFormat format, RHITextureUsage usage,
+                                     uint32_t mip_levels,
                                  const CubeMapFaceData* faces)
-    : width_(face_size),
-      height_(face_size),
-      layer_count_(6),
-      mip_levels_(std::max(1u, mip_levels)),
-      format_(format) {
+        : width_(face_size), height_(face_size), layer_count_(6),
+          mip_levels_(std::max(1u, mip_levels)), format_(format), usage_(usage) {
     CreateTexture(device, usage, mip_levels_, true);
     if (faces) {
         UploadCubeFaces(faces);
@@ -838,11 +952,10 @@ MetalRHITexture::MetalRHITexture(IRHIDevice* device, uint32_t face_size,
 
 MetalRHITexture::MetalRHITexture(IRHIDevice* device,
                                  const RHITextureDataDesc& desc)
-    : width_(desc.width),
-      height_(desc.height),
+        : width_(desc.width), height_(desc.height),
       layer_count_(std::max(1u, desc.layers)),
-      mip_levels_(std::max(1u, desc.mip_levels)),
-      format_(desc.format) {
+          mip_levels_(std::max(1u, desc.mip_levels)), format_(desc.format),
+          usage_(desc.usage) {
     const bool cube = desc.cube_compatible && layer_count_ == 6;
     CreateTexture(device, desc.usage, mip_levels_, cube);
     if (texture_ && !desc.subresources.empty()) {
@@ -853,18 +966,15 @@ MetalRHITexture::MetalRHITexture(IRHIDevice* device,
 
 MetalRHITexture::MetalRHITexture(IRHIDevice* device, uint32_t width,
                                  uint32_t height, uint32_t layers,
-                                 RHITextureFormat format,
-                                 RHITextureUsage usage)
-    : width_(width),
-      height_(height),
-      layer_count_(std::max(1u, layers)),
-      format_(format) {
+                                     RHITextureFormat format, RHITextureUsage usage)
+        : width_(width), height_(height), layer_count_(std::max(1u, layers)),
+          format_(format), usage_(usage) {
     CreateTexture(device, usage, 1, false);
 }
 
 MetalRHITexture::~MetalRHITexture() = default;
 
-void* MetalRHITexture::GetNativeLayerView(uint32_t layer) const {
+    MTL::Texture* MetalRHITexture::NativeLayerTexture(uint32_t layer) const {
     if (layer >= layer_views_.size()) {
         return texture_.get();
     }
@@ -885,6 +995,76 @@ void MetalRHITexture::SetState(RHITextureState state, uint32_t layer) {
     states_[layer] = state;
 }
 
+    bool MetalRHITexture::ReadData(void* out_data, size_t data_size,
+                                   size_t row_bytes, uint32_t layer,
+                                   uint32_t mip_level) const {
+        if (!out_data || !texture_ || layer >= layer_count_ ||
+            mip_level >= mip_levels_ ||
+            !HasUsage(usage_, RHITextureUsage::TransferSrc)) {
+            return false;
+        }
+        const uint32_t mip_width = std::max(1u, width_ >> mip_level);
+        const uint32_t mip_height = std::max(1u, height_ >> mip_level);
+        const size_t tight_row_bytes = TextureRowBytes(format_, mip_width);
+        if (row_bytes == 0) {
+            row_bytes = tight_row_bytes;
+        }
+        if (row_bytes < tight_row_bytes) {
+            return false;
+        }
+
+        const size_t image_bytes =
+            row_bytes * ((TextureImageBytes(format_, mip_width, mip_height) +
+                          tight_row_bytes - 1) /
+                         tight_row_bytes);
+        if (data_size < image_bytes) {
+            return false;
+        }
+
+        if (texture_->storageMode() == MTL::StorageModePrivate) {
+            if (!device_ || !device_->NativeDevice() || !device_->NativeQueue()) {
+                return false;
+            }
+            MetalPtr<MTL::Buffer> staging(device_->NativeDevice()->newBuffer(
+                static_cast<NS::UInteger>(image_bytes),
+                MTL::ResourceStorageModeShared));
+            if (!staging) {
+                return false;
+            }
+
+            MTL::CommandBuffer* command_buffer =
+                device_->NativeQueue()->commandBuffer();
+            if (!command_buffer) {
+                return false;
+            }
+            command_buffer->retain();
+            MTL::BlitCommandEncoder* blit_encoder =
+                command_buffer->blitCommandEncoder();
+            if (!blit_encoder) {
+                command_buffer->release();
+                return false;
+            }
+            blit_encoder->copyFromTexture(
+                texture_.get(), layer, mip_level, MTL::Origin::Make(0, 0, 0),
+                MTL::Size::Make(mip_width, mip_height, 1), staging.get(), 0,
+                static_cast<NS::UInteger>(row_bytes),
+                static_cast<NS::UInteger>(image_bytes));
+            blit_encoder->endEncoding();
+            command_buffer->commit();
+            command_buffer->waitUntilCompleted();
+            command_buffer->release();
+
+            std::memcpy(out_data, staging->contents(), image_bytes);
+            return true;
+        }
+
+        texture_->getBytes(out_data, static_cast<NS::UInteger>(row_bytes),
+                           static_cast<NS::UInteger>(image_bytes),
+                           MTL::Region::Make2D(0, 0, mip_width, mip_height),
+                           mip_level, layer);
+        return true;
+    }
+
 void MetalRHITexture::CreateTexture(IRHIDevice* device, RHITextureUsage usage,
                                     uint32_t mip_levels, bool cube) {
     auto* metal_device = AsMetalDevice(device);
@@ -897,19 +1077,18 @@ void MetalRHITexture::CreateTexture(IRHIDevice* device, RHITextureUsage usage,
         return;
     }
 
-    MTL::TextureDescriptor* desc = cube ?
-        MTL::TextureDescriptor::textureCubeDescriptor(
-            metal_format, width_, mip_levels > 1) :
-        MTL::TextureDescriptor::texture2DDescriptor(
+        MTL::TextureDescriptor* desc =
+            cube ? MTL::TextureDescriptor::textureCubeDescriptor(
+                       metal_format, width_, mip_levels > 1)
+                 : MTL::TextureDescriptor::texture2DDescriptor(
             metal_format, width_, height_, mip_levels > 1);
     desc->setMipmapLevelCount(mip_levels);
     desc->setUsage(ToMetalTextureUsage(usage));
-    const bool gpu_only =
-        HasUsage(usage, RHITextureUsage::ColorAttachment) ||
+        const bool gpu_only = HasUsage(usage, RHITextureUsage::ColorAttachment) ||
         HasUsage(usage, RHITextureUsage::DepthAttachment) ||
         HasUsage(usage, RHITextureUsage::Storage);
-    desc->setStorageMode(gpu_only ? MTL::StorageModePrivate :
-                                    MTL::StorageModeManaged);
+        desc->setStorageMode(gpu_only ? MTL::StorageModePrivate
+                                      : MTL::StorageModeManaged);
     if (!cube && layer_count_ > 1) {
         desc->setTextureType(MTL::TextureType2DArray);
         desc->setArrayLength(layer_count_);
@@ -936,8 +1115,7 @@ void MetalRHITexture::Upload2D(const void* data) {
         return;
     }
     const size_t row_bytes = TextureRowBytes(format_, width_);
-    texture_->replaceRegion(
-        MTL::Region::Make2D(0, 0, width_, height_), 0, data,
+        texture_->replaceRegion(MTL::Region::Make2D(0, 0, width_, height_), 0, data,
         static_cast<NS::UInteger>(row_bytes));
 }
 
@@ -950,12 +1128,11 @@ void MetalRHITexture::UploadCubeFaces(const CubeMapFaceData* faces) {
             continue;
         }
         const size_t row_bytes = TextureRowBytes(format_, faces[face].width);
-        const size_t image_bytes = TextureImageBytes(
-            format_, faces[face].width, faces[face].height);
+            const size_t image_bytes =
+                TextureImageBytes(format_, faces[face].width, faces[face].height);
         texture_->replaceRegion(
-            MTL::Region::Make2D(0, 0, faces[face].width, faces[face].height),
-            0, face, faces[face].data,
-            static_cast<NS::UInteger>(row_bytes),
+                MTL::Region::Make2D(0, 0, faces[face].width, faces[face].height), 0,
+                face, faces[face].data, static_cast<NS::UInteger>(row_bytes),
             static_cast<NS::UInteger>(image_bytes));
     }
     GenerateMipmaps();
@@ -965,8 +1142,7 @@ void MetalRHITexture::UploadSubresources(const RHITextureDataDesc& desc) {
     if (!texture_) {
         return;
     }
-    for (const RHITextureSubresourceData& subresource :
-         desc.subresources) {
+        for (const RHITextureSubresourceData& subresource : desc.subresources) {
         if (!subresource.data || subresource.data_size == 0 ||
             subresource.mip_level >= mip_levels_ ||
             subresource.array_layer >= layer_count_) {
@@ -984,10 +1160,10 @@ void MetalRHITexture::UploadSubresources(const RHITextureDataDesc& desc) {
                 subresource.data_size, image_bytes);
             continue;
         }
-        texture_->replaceRegion(
-            MTL::Region::Make2D(0, 0, width, height),
+            texture_->replaceRegion(MTL::Region::Make2D(0, 0, width, height),
             subresource.mip_level, subresource.array_layer,
-            subresource.data, static_cast<NS::UInteger>(row_bytes),
+                                    subresource.data,
+                                    static_cast<NS::UInteger>(row_bytes),
             static_cast<NS::UInteger>(image_bytes));
     }
 }
@@ -996,7 +1172,8 @@ void MetalRHITexture::GenerateMipmaps() {
     if (!device_ || !device_->NativeQueue() || !texture_ || mip_levels_ <= 1) {
         return;
     }
-    MTL::CommandBuffer* command_buffer = device_->NativeQueue()->commandBuffer();
+        MTL::CommandBuffer* command_buffer =
+            device_->NativeQueue()->commandBuffer();
     if (!command_buffer) {
         return;
     }
@@ -1034,106 +1211,178 @@ MetalRHISampler::MetalRHISampler(IRHIDevice* device,
         sampler_desc->setMipFilter(ToMetalMipFilter(desc.min_filter));
         sampler_desc->setLodMaxClamp(desc.max_lod);
     }
-    sampler_.reset(metal_device->NativeDevice()->newSamplerState(
-        sampler_desc.get()));
+        sampler_.reset(
+            metal_device->NativeDevice()->newSamplerState(sampler_desc.get()));
 }
 
 MetalRHIShader::MetalRHIShader(IRHIDevice* device,
-                               const std::string& file_path,
-                               RHIShaderStage stage)
-    : stage_(stage) {
+                                   const RHIShaderArtifact& artifact)
+        : stage_(artifact.stage) {
     auto* metal_device = AsMetalDevice(device);
     if (!metal_device) {
         return;
     }
 
-    const std::filesystem::path source_path =
-        SlangSourceForCompiledPath(file_path);
-    if (!std::filesystem::exists(source_path)) {
-        LOG_ERROR(
-            "Metal shader source '{}' not found for compiled path '{}'",
-            source_path.string(), file_path);
+        const std::string entry_point = artifact.entry_point.empty()
+                                            ? std::string("main")
+                                            : artifact.entry_point;
+
+        std::filesystem::path source_path = artifact.source_path;
+        if (source_path.empty() && !artifact.compiled_path.empty()) {
+            source_path = SlangSourceForCompiledPath(artifact.compiled_path);
+        }
+
+        std::string msl_source = artifact.target_source;
+        if (msl_source.empty()) {
+            if (source_path.empty() || !std::filesystem::exists(source_path)) {
+                LOG_ERROR("Metal shader source '{}' not found for artifact '{}'",
+                          source_path.string(), artifact.compiled_path);
         return;
     }
 
-    std::string msl_source;
     try {
-        msl_source =
-            ShaderCompiler::CompileSlangToMSL(source_path.string(), "main");
+                const std::filesystem::path cached_msl_path =
+                    ShaderCompiler::BuildArtifactCachePath(
+                        BuildRHIShaderArtifactCacheKey(artifact), ".metal");
+                ShaderCompileOptions compile_options;
+                compile_options.defines = artifact.defines;
+                compile_options.enable_debug_info =
+                    artifact.enable_debug_info;
+                msl_source = ShaderCompiler::CompileSlangToMSL(
+                    source_path.string(),
+                    entry_point,
+                    cached_msl_path.string(),
+                    compile_options);
     } catch (const std::exception& error) {
-        LOG_ERROR("Failed to compile Slang shader to MSL: {}", error.what());
+                LOG_ERROR("Failed to compile Slang shader to MSL: {}",
+                          error.what());
         return;
     }
+        }
 
     NS::Error* compile_error = nullptr;
     NS::String* source =
         NS::String::string(msl_source.c_str(), NS::UTF8StringEncoding);
-    library_.reset(metal_device->NativeDevice()->newLibrary(
-        source, nullptr, &compile_error));
+        library_.reset(metal_device->NativeDevice()->newLibrary(source, nullptr,
+                                                                &compile_error));
     if (!library_) {
         LOG_ERROR("Failed to create Metal shader library '{}': {}",
                   source_path.string(), ToString(compile_error));
         return;
     }
-    function_.reset(NewFunctionWithFallback(library_.get()));
+        function_.reset(NewFunctionWithFallback(library_.get(), entry_point));
     if (!function_) {
-        LOG_ERROR("Failed to find Metal shader entry function in '{}'",
-                  source_path.string());
+            LOG_ERROR("Failed to find Metal shader entry function '{}' in '{}'",
+                      entry_point, source_path.string());
     }
 }
 
-MetalRHIDescriptorSetLayout::MetalRHIDescriptorSetLayout(
-    std::vector<RHIDescriptorSetLayoutBinding> bindings)
-    : bindings_(std::move(bindings)) {}
+    MetalRHIShader::MetalRHIShader(IRHIDevice* device, const std::string& file_path,
+                                   RHIShaderStage stage)
+        : MetalRHIShader(device,
+                         RHIShaderArtifact{.stage = stage,
+                                           .target = RHIShaderTarget::MetalMSL,
+                                           .compiled_path = file_path}) {
+    }
 
-MetalRHIDescriptorPool::MetalRHIDescriptorPool(
-    IRHIDevice*, uint32_t, const std::vector<RHIDescriptorType>&) {}
+    MetalRHIBindGroupLayout::MetalRHIBindGroupLayout(
+        std::vector<RHIBindGroupLayoutBinding> bindings)
+        : bindings_(std::move(bindings)) {
+    }
 
-MetalRHIDescriptorPool::~MetalRHIDescriptorPool() = default;
+    MetalRHIBindGroupPool::MetalRHIBindGroupPool(
+        IRHIDevice*, uint32_t, const std::vector<RHIDescriptorType>&) {
+    }
 
-void* MetalRHIDescriptorPool::AllocateDescriptorSet(
-    IRHIDescriptorSetLayout* layout) {
-    auto* metal_layout = dynamic_cast<MetalRHIDescriptorSetLayout*>(layout);
-    if (!metal_layout) {
+    MetalRHIBindGroupPool::~MetalRHIBindGroupPool() = default;
+
+    MetalDescriptorSet*
+    MetalRHIBindGroupPool::AllocateDescriptorSet(MetalRHIBindGroupLayout* layout) {
+        if (!layout) {
         return nullptr;
     }
-    allocated_sets_.push_back(std::make_unique<MetalDescriptorSet>(
-        metal_layout));
+        allocated_sets_.push_back(std::make_unique<MetalDescriptorSet>(layout));
     return allocated_sets_.back().get();
 }
 
-void* MetalRHIDescriptorPool::AllocateDescriptorSetWithRawLayout(
-    void* raw_layout) {
-    auto* layout = static_cast<MetalRHIDescriptorSetLayout*>(raw_layout);
-    if (!layout) {
+    std::unique_ptr<IRHIBindGroup>
+    MetalRHIBindGroupPool::AllocateBindGroupWithNativeLayout(
+        MetalRHIBindGroupLayout* layout) {
+        MetalDescriptorSet* descriptor_set = AllocateDescriptorSet(layout);
+        if (!descriptor_set) {
         return nullptr;
     }
-    allocated_sets_.push_back(std::make_unique<MetalDescriptorSet>(layout));
-    return allocated_sets_.back().get();
+        return std::make_unique<MetalRHIBindGroup>(descriptor_set);
+    }
+
+    std::unique_ptr<IRHIBindGroup>
+    MetalRHIBindGroupPool::AllocateBindGroup(IRHIBindGroupLayout* layout) {
+        auto* metal_layout = dynamic_cast<MetalRHIBindGroupLayout*>(layout);
+        if (!metal_layout || !metal_layout->IsValid()) {
+            return nullptr;
+        }
+        return AllocateBindGroupWithNativeLayout(metal_layout->NativeLayout());
 }
 
-void MetalRHIDescriptorPool::WriteImageSampler(
-    void* descriptor_set, uint32_t binding, IRHITexture* texture,
+    std::unique_ptr<IRHIBindGroup>
+    MetalRHIBindGroupPool::AllocateBindGroup(IRHIPipeline* pipeline,
+                                             uint32_t set_index) {
+        if (!pipeline) {
+            return nullptr;
+        }
+        auto* metal_pipeline = dynamic_cast<MetalRHIPipeline*>(pipeline);
+        if (!metal_pipeline) {
+            return nullptr;
+        }
+        return AllocateBindGroupWithNativeLayout(
+            metal_pipeline->NativeBindGroupLayout(set_index));
+    }
+
+    void MetalRHIBindGroupPool::WriteImageSampler(IRHIBindGroup* bind_group,
+                                                  uint32_t binding,
+                                                  IRHITexture* texture,
     IRHISampler* sampler) {
-    auto* set = static_cast<MetalDescriptorSet*>(descriptor_set);
-    if (!set) {
+        auto* metal_bind_group = dynamic_cast<MetalRHIBindGroup*>(bind_group);
+        if (!metal_bind_group || !metal_bind_group->IsValid()) {
+            return;
+        }
+        WriteImageSampler(metal_bind_group->NativeDescriptorSet(), binding, texture,
+                          sampler);
+    }
+
+    void MetalRHIBindGroupPool::WriteImageSampler(
+        MetalDescriptorSet* descriptor_set, uint32_t binding, IRHITexture* texture,
+        IRHISampler* sampler) {
+        if (!descriptor_set) {
         return;
     }
-    set->resources()[binding] = MetalDescriptorResource{
+        descriptor_set->resources()[binding] = MetalDescriptorResource{
         .type = RHIDescriptorType::CombinedImageSampler,
         .texture = texture,
         .sampler = sampler,
     };
 }
 
-void MetalRHIDescriptorPool::WriteBuffer(
-    void* descriptor_set, uint32_t binding, IRHIBuffer* buffer, size_t offset,
-    size_t range, RHIDescriptorType descriptor_type) {
-    auto* set = static_cast<MetalDescriptorSet*>(descriptor_set);
-    if (!set) {
+    void MetalRHIBindGroupPool::WriteBuffer(IRHIBindGroup* bind_group,
+                                            uint32_t binding, IRHIBuffer* buffer,
+                                            size_t offset, size_t range,
+                                            RHIDescriptorType descriptor_type) {
+        auto* metal_bind_group = dynamic_cast<MetalRHIBindGroup*>(bind_group);
+        if (!metal_bind_group || !metal_bind_group->IsValid()) {
         return;
     }
-    set->resources()[binding] = MetalDescriptorResource{
+        WriteBuffer(metal_bind_group->NativeDescriptorSet(), binding, buffer,
+                    offset, range, descriptor_type);
+    }
+
+    void MetalRHIBindGroupPool::WriteBuffer(MetalDescriptorSet* descriptor_set,
+                                            uint32_t binding, IRHIBuffer* buffer,
+                                            size_t offset, size_t range,
+                                            RHIDescriptorType descriptor_type) {
+        if (!descriptor_set) {
+            return;
+        }
+        descriptor_set->resources()[binding] = MetalDescriptorResource{
         .type = descriptor_type,
         .buffer = buffer,
         .offset = offset,
@@ -1141,12 +1390,19 @@ void MetalRHIDescriptorPool::WriteBuffer(
     };
 }
 
-void MetalRHIDescriptorPool::Reset() {
+    void MetalRHIBindGroupPool::Reset() {
     allocated_sets_.clear();
 }
 
-void MetalRHIDescriptorPool::FreeDescriptorSet(void* descriptor_set) {
-    auto* set = static_cast<MetalDescriptorSet*>(descriptor_set);
+    void MetalRHIBindGroupPool::FreeBindGroup(IRHIBindGroup* bind_group) {
+        auto* metal_bind_group = dynamic_cast<MetalRHIBindGroup*>(bind_group);
+        if (!metal_bind_group) {
+            return;
+        }
+        FreeDescriptorSet(metal_bind_group->ReleaseNativeDescriptorSet());
+    }
+
+    void MetalRHIBindGroupPool::FreeDescriptorSet(MetalDescriptorSet* set) {
     auto it = std::find_if(
         allocated_sets_.begin(), allocated_sets_.end(),
         [set](const std::unique_ptr<MetalDescriptorSet>& candidate) {
@@ -1167,9 +1423,9 @@ MetalRHIPipeline::MetalRHIPipeline(IRHIDevice* device,
     fragment_push_constant_binding_ = desc.fragment_push_constant_binding;
     compute_push_constant_binding_ = desc.compute_push_constant_binding;
 
-    std::unordered_map<uint32_t, std::vector<RHIDescriptorSetLayoutBinding>>
+        std::unordered_map<uint32_t, std::vector<RHIBindGroupLayoutBinding>>
         bindings_by_set;
-    for (const auto& binding : desc.descriptor_bindings) {
+        for (const auto& binding : desc.bind_group_bindings) {
         bindings_by_set[binding.set].push_back(binding);
     }
     for (auto& [set, bindings] : bindings_by_set) {
@@ -1177,8 +1433,7 @@ MetalRHIPipeline::MetalRHIPipeline(IRHIDevice* device,
             descriptor_layouts_.resize(set + 1);
         }
         descriptor_layouts_[set] =
-            std::make_unique<MetalRHIDescriptorSetLayout>(
-                std::move(bindings));
+                std::make_unique<MetalRHIBindGroupLayout>(std::move(bindings));
     }
 
     if (desc.compute_shader) {
@@ -1217,8 +1472,7 @@ MetalRHIPipeline::MetalRHIPipeline(IRHIDevice* device,
 
     const uint32_t color_count = desc.color_attachment_count;
     for (uint32_t i = 0; i < color_count; ++i) {
-        auto* color_attachment =
-            pipeline_desc->colorAttachments()->object(i);
+            auto* color_attachment = pipeline_desc->colorAttachments()->object(i);
         color_attachment->setPixelFormat(
             ToMetalPixelFormat(desc.color_attachment_format));
         color_attachment->setWriteMask(
@@ -1248,10 +1502,9 @@ MetalRHIPipeline::MetalRHIPipeline(IRHIDevice* device,
         auto* layout = vertex_desc->layouts()->object(metal_slot);
         layout->setStride(binding.stride);
         layout->setStepRate(1);
-        layout->setStepFunction(
-            binding.input_rate == InputRate::Instance ?
-                MTL::VertexStepFunctionPerInstance :
-                MTL::VertexStepFunctionPerVertex);
+            layout->setStepFunction(binding.input_rate == InputRate::Instance
+                                        ? MTL::VertexStepFunctionPerInstance
+                                        : MTL::VertexStepFunctionPerVertex);
     }
     for (const RHIVertexAttribute& attribute : desc.vertex_attributes) {
         auto* attr = vertex_desc->attributes()->object(attribute.location);
@@ -1262,8 +1515,7 @@ MetalRHIPipeline::MetalRHIPipeline(IRHIDevice* device,
     pipeline_desc->setVertexDescriptor(vertex_desc.get());
 
     NS::Error* error = nullptr;
-    render_pipeline_.reset(
-        metal_device->NativeDevice()->newRenderPipelineState(
+        render_pipeline_.reset(metal_device->NativeDevice()->newRenderPipelineState(
             pipeline_desc.get(), &error));
     if (!render_pipeline_) {
         LOG_ERROR("Failed to create Metal render pipeline: {}",
@@ -1273,9 +1525,8 @@ MetalRHIPipeline::MetalRHIPipeline(IRHIDevice* device,
     MetalPtr<MTL::DepthStencilDescriptor> depth_desc(
         MTL::DepthStencilDescriptor::alloc()->init());
     depth_desc->setDepthCompareFunction(
-        desc.depth_test_enable ?
-            ToMetalCompareFunction(desc.depth_compare_op) :
-            MTL::CompareFunctionAlways);
+            desc.depth_test_enable ? ToMetalCompareFunction(desc.depth_compare_op)
+                                   : MTL::CompareFunctionAlways);
     depth_desc->setDepthWriteEnabled(desc.depth_write_enable);
     depth_stencil_state_.reset(
         metal_device->NativeDevice()->newDepthStencilState(depth_desc.get()));
@@ -1286,17 +1537,19 @@ MetalRHIPipeline::MetalRHIPipeline(IRHIDevice* device,
 
 MetalRHIPipeline::~MetalRHIPipeline() = default;
 
-void* MetalRHIPipeline::GetNativeHandle() const {
-    const bool has_pipeline = bind_point_ == RHIPipelineBindPoint::Compute ?
-        compute_pipeline_.get() != nullptr : render_pipeline_.get() != nullptr;
-    return has_pipeline ? const_cast<MetalRHIPipeline*>(this) : nullptr;
+    bool MetalRHIPipeline::IsValid() const {
+        return NativePipelineHandle() != nullptr;
 }
 
-void* MetalRHIPipeline::GetNativeDescriptorSetLayout() const {
-    return GetNativeDescriptorSetLayout(0);
+    void* MetalRHIPipeline::NativePipelineHandle() const {
+        const bool has_pipeline = bind_point_ == RHIPipelineBindPoint::Compute
+                                      ? compute_pipeline_.get() != nullptr
+                                      : render_pipeline_.get() != nullptr;
+        return has_pipeline ? const_cast<MetalRHIPipeline*>(this) : nullptr;
 }
 
-void* MetalRHIPipeline::GetNativeDescriptorSetLayout(uint32_t set_index) const {
+    MetalRHIBindGroupLayout*
+    MetalRHIPipeline::NativeBindGroupLayout(uint32_t set_index) const {
     if (set_index >= descriptor_layouts_.size() ||
         !descriptor_layouts_[set_index]) {
         return nullptr;
@@ -1305,7 +1558,8 @@ void* MetalRHIPipeline::GetNativeDescriptorSetLayout(uint32_t set_index) const {
 }
 
 MetalRHICommandBuffer::MetalRHICommandBuffer(MetalRHIDevice* device)
-    : device_(device) {}
+        : device_(device) {
+    }
 
 MetalRHICommandBuffer::~MetalRHICommandBuffer() = default;
 
@@ -1332,37 +1586,47 @@ bool MetalRHICommandBuffer::End() {
 }
 
 bool MetalRHICommandBuffer::Clear(const float clear_color[4]) {
-    MTL::Texture* texture = device_ ? device_->CurrentDrawableTexture() :
-        nullptr;
+        MTL::Texture* texture =
+            device_ ? device_->CurrentDrawableTexture() : nullptr;
     if (!texture) {
         return false;
     }
-    return BeginRendering(texture, texture,
-                          static_cast<uint32_t>(texture->width()),
-                          static_cast<uint32_t>(texture->height()),
-                          clear_color) &&
-           EndRendering(texture);
+        return BeginNativeRendering(
+                   texture, texture, static_cast<uint32_t>(texture->width()),
+                   static_cast<uint32_t>(texture->height()), clear_color) &&
+               EndNativeRendering(texture);
 }
 
-bool MetalRHICommandBuffer::ClearImageView(void* image_view, uint32_t width,
+bool MetalRHICommandBuffer::BeginDebugLabel(std::string_view) {
+    return true;
+}
+
+bool MetalRHICommandBuffer::EndDebugLabel() {
+    return true;
+}
+
+    bool MetalRHICommandBuffer::BeginNativeRendering(void* image_view, void*,
+                                                     uint32_t width,
                                            uint32_t height,
                                            const float clear_color[4]) {
-    return BeginRendering(image_view, image_view, width, height,
-                          clear_color) &&
-           EndRendering(image_view);
+    return BeginNativeRendering(
+        image_view, nullptr, width, height,
+        ColorOpsFromClear(clear_color),
+        RHIAttachmentOps::ClearDepthStore(1.0f));
 }
 
-bool MetalRHICommandBuffer::BeginRendering(void* image_view, void*,
-                                           uint32_t width, uint32_t height,
-                                           const float clear_color[4]) {
+    bool MetalRHICommandBuffer::BeginNativeRendering(
+        void* image_view, void*, uint32_t width, uint32_t height,
+        const RHIAttachmentOps& color_ops,
+        const RHIAttachmentOps& depth_ops) {
     std::vector<MTL::Texture*> colors = {TextureFromImageView(image_view)};
     return BeginRenderPassWithTextures(colors,
                                        TextureFromImageView(depth_image_view_),
-                                       width, height, clear_color, 1.0f,
+                                       width, height, color_ops, depth_ops,
                                        false);
 }
 
-bool MetalRHICommandBuffer::EndRendering(void* image) {
+    bool MetalRHICommandBuffer::EndNativeRendering(void* image) {
     EndCurrentEncoder();
     if (device_ && image == device_->CurrentDrawableTexture()) {
         should_present_current_drawable_ = true;
@@ -1370,8 +1634,42 @@ bool MetalRHICommandBuffer::EndRendering(void* image) {
     return true;
 }
 
-bool MetalRHICommandBuffer::BindPipeline(void* pipeline,
-                                         RHIPipelineBindPoint bind_point) {
+    bool MetalRHICommandBuffer::BeginSwapchainRendering(IRHISwapchain* swapchain,
+                                                        uint32_t image_index,
+                                                        const float clear_color[4],
+                                                        bool use_depth_attachment) {
+        return BeginSwapchainRendering(
+            swapchain, image_index, ColorOpsFromClear(clear_color),
+            use_depth_attachment,
+            RHIAttachmentOps::ClearDepthStore(1.0f));
+    }
+
+    bool MetalRHICommandBuffer::BeginSwapchainRendering(
+        IRHISwapchain* swapchain, uint32_t image_index,
+        const RHIAttachmentOps& color_ops, bool use_depth_attachment,
+        const RHIAttachmentOps& depth_ops) {
+        auto* metal_swapchain = dynamic_cast<MetalRHISwapchain*>(swapchain);
+        if (!metal_swapchain || !metal_swapchain->IsValid()) {
+            return false;
+        }
+        SetSwapchainDepthAttachment(swapchain, use_depth_attachment);
+        return BeginNativeRendering(metal_swapchain->NativeImageView(image_index),
+                                    metal_swapchain->NativeImage(image_index),
+                                    swapchain->GetWidth(), swapchain->GetHeight(),
+                                    color_ops, depth_ops);
+    }
+
+    bool MetalRHICommandBuffer::EndSwapchainRendering(IRHISwapchain* swapchain,
+                                                      uint32_t image_index) {
+        auto* metal_swapchain = dynamic_cast<MetalRHISwapchain*>(swapchain);
+        if (!metal_swapchain || !metal_swapchain->IsValid()) {
+            return false;
+        }
+        return EndNativeRendering(metal_swapchain->NativeImage(image_index));
+    }
+
+    bool MetalRHICommandBuffer::BindNativePipeline(
+        void* pipeline, RHIPipelineBindPoint bind_point) {
     current_pipeline_ = static_cast<MetalRHIPipeline*>(pipeline);
     if (!current_pipeline_) {
         return false;
@@ -1399,6 +1697,15 @@ bool MetalRHICommandBuffer::BindPipeline(void* pipeline,
     return true;
 }
 
+    bool MetalRHICommandBuffer::BindPipeline(IRHIPipeline* pipeline) {
+        auto* metal_pipeline = dynamic_cast<MetalRHIPipeline*>(pipeline);
+        if (!metal_pipeline) {
+            return false;
+        }
+        return BindNativePipeline(metal_pipeline->NativePipelineHandle(),
+                                  metal_pipeline->GetBindPoint());
+    }
+
 bool MetalRHICommandBuffer::BindVertexBuffer(uint32_t binding,
                                              IRHIBuffer* buffer,
                                              uint64_t offset) {
@@ -1409,8 +1716,7 @@ bool MetalRHICommandBuffer::BindVertexBuffer(uint32_t binding,
     if (!metal_buffer || !metal_buffer->NativeBuffer()) {
         return false;
     }
-    render_encoder_->setVertexBuffer(
-        metal_buffer->NativeBuffer(), offset,
+        render_encoder_->setVertexBuffer(metal_buffer->NativeBuffer(), offset,
         kMetalVertexBufferSlotBase + binding);
     return true;
 }
@@ -1455,7 +1761,7 @@ bool MetalRHICommandBuffer::SetScissor(int32_t x, int32_t y, uint32_t width,
     return true;
 }
 
-bool MetalRHICommandBuffer::PushConstants(void*, uint32_t stage_flags,
+    bool MetalRHICommandBuffer::PushNativeConstants(uint32_t stage_flags,
                                           uint32_t offset, uint32_t size,
                                           const void* data) {
     if (!data || offset != 0 || size == 0) {
@@ -1463,33 +1769,46 @@ bool MetalRHICommandBuffer::PushConstants(void*, uint32_t stage_flags,
     }
     if (render_encoder_) {
         if (stage_flags & ShaderStage::Vertex) {
-            const uint32_t binding = current_pipeline_ ?
-                current_pipeline_->VertexPushConstantBinding() : 0;
+                const uint32_t binding =
+                    current_pipeline_
+                        ? current_pipeline_->VertexPushConstantBinding()
+                        : 0;
             render_encoder_->setVertexBytes(data, size, binding);
         }
         if (stage_flags & ShaderStage::Fragment) {
-            const uint32_t binding = current_pipeline_ ?
-                current_pipeline_->FragmentPushConstantBinding() : 0;
+                const uint32_t binding =
+                    current_pipeline_
+                        ? current_pipeline_->FragmentPushConstantBinding()
+                        : 0;
             render_encoder_->setFragmentBytes(data, size, binding);
         }
     } else if (compute_encoder_) {
-        const uint32_t binding = current_pipeline_ ?
-            current_pipeline_->ComputePushConstantBinding() : 0;
+            const uint32_t binding =
+                current_pipeline_ ? current_pipeline_->ComputePushConstantBinding()
+                                  : 0;
         compute_encoder_->setBytes(data, size, binding);
     }
     return true;
 }
 
-bool MetalRHICommandBuffer::Draw(uint32_t vertex_count,
-                                 uint32_t instance_count,
+    bool MetalRHICommandBuffer::PushConstants(IRHIPipeline* pipeline,
+                                              uint32_t stage_flags, uint32_t offset,
+                                              uint32_t size, const void* data) {
+        if (!pipeline) {
+            return false;
+        }
+        return PushNativeConstants(stage_flags, offset, size, data);
+    }
+
+    bool MetalRHICommandBuffer::Draw(uint32_t vertex_count, uint32_t instance_count,
                                  uint32_t first_vertex,
                                  uint32_t first_instance) {
     if (!render_encoder_ || !current_pipeline_) {
         return false;
     }
-    render_encoder_->drawPrimitives(
-        current_pipeline_->PrimitiveType(), first_vertex, vertex_count,
-        instance_count, first_instance);
+        render_encoder_->drawPrimitives(current_pipeline_->PrimitiveType(),
+                                        first_vertex, vertex_count, instance_count,
+                                        first_instance);
     return true;
 }
 
@@ -1502,7 +1821,8 @@ bool MetalRHICommandBuffer::DrawIndexed(uint32_t index_count,
         !index_buffer_->NativeBuffer()) {
         return false;
     }
-    const uint64_t offset = index_buffer_offset_ +
+        const uint64_t offset =
+            index_buffer_offset_ +
         static_cast<uint64_t>(first_index) * sizeof(uint32_t);
     render_encoder_->drawIndexedPrimitives(
         current_pipeline_->PrimitiveType(), index_count, MTL::IndexTypeUInt32,
@@ -1511,11 +1831,14 @@ bool MetalRHICommandBuffer::DrawIndexed(uint32_t index_count,
     return true;
 }
 
-bool MetalRHICommandBuffer::BindDescriptorSet(
-    void*, void* descriptor_set, RHIPipelineBindPoint bind_point,
-    uint32_t) {
-    ApplyDescriptorSet(static_cast<MetalDescriptorSet*>(descriptor_set),
-                       bind_point);
+    bool MetalRHICommandBuffer::BindBindGroup(IRHIPipeline* pipeline,
+                                              IRHIBindGroup* bind_group, uint32_t) {
+        auto* metal_bind_group = dynamic_cast<MetalRHIBindGroup*>(bind_group);
+        if (!pipeline || !metal_bind_group || !metal_bind_group->IsValid()) {
+            return false;
+        }
+        ApplyDescriptorSet(metal_bind_group->NativeDescriptorSet(),
+                           pipeline->GetBindPoint());
     return true;
 }
 
@@ -1539,19 +1862,69 @@ bool MetalRHICommandBuffer::ComputeMemoryBarrier() {
     return true;
 }
 
+bool MetalRHICommandBuffer::ResourceBarrier(
+    const std::vector<RHITextureBarrier>& texture_barriers,
+    const std::vector<RHIBufferBarrier>& buffer_barriers,
+    const std::vector<RHIBackbufferBarrier>& backbuffer_barriers) {
+    if (compute_encoder_ &&
+        (!texture_barriers.empty() || !buffer_barriers.empty() ||
+         !backbuffer_barriers.empty())) {
+        compute_encoder_->memoryBarrier(MTL::BarrierScopeBuffers |
+                                        MTL::BarrierScopeTextures);
+    }
+    for (const RHITextureBarrier& barrier : texture_barriers) {
+        if (!barrier.texture) {
+            return false;
+        }
+        if (barrier.base_layer >= barrier.texture->GetLayerCount()) {
+            return false;
+        }
+        const uint32_t layer_count = barrier.layer_count == 0 ?
+            barrier.texture->GetLayerCount() - barrier.base_layer :
+            barrier.layer_count;
+        if (barrier.base_layer + layer_count >
+                barrier.texture->GetLayerCount()) {
+            return false;
+        }
+        for (uint32_t layer = barrier.base_layer;
+             layer < barrier.base_layer + layer_count; ++layer) {
+            barrier.texture->SetState(barrier.after_state, layer);
+        }
+    }
+    for (const RHIBufferBarrier& barrier : buffer_barriers) {
+        if (!barrier.buffer || !barrier.buffer->IsValid()) {
+            return false;
+        }
+    }
+    for (const RHIBackbufferBarrier& barrier : backbuffer_barriers) {
+        if (!barrier.swapchain ||
+            barrier.image_index >= barrier.swapchain->GetImageCount()) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool MetalRHICommandBuffer::BeginDepthRendering(IRHITexture* texture,
-                                                uint32_t layer,
-                                                uint32_t width,
+                                                    uint32_t layer, uint32_t width,
                                                 uint32_t height,
                                                 float clear_depth) {
+    return BeginDepthRendering(
+        texture, layer, width, height,
+        RHIAttachmentOps::ClearDepthStore(clear_depth));
+}
+
+bool MetalRHICommandBuffer::BeginDepthRendering(
+    IRHITexture* texture, uint32_t layer, uint32_t width,
+    uint32_t height, const RHIAttachmentOps& depth_ops) {
     auto* metal_texture = AsMetalTexture(texture);
     if (!metal_texture) {
         return false;
     }
-    auto* depth_texture = static_cast<MTL::Texture*>(
-        metal_texture->GetNativeLayerView(layer));
+    auto* depth_texture = metal_texture->NativeLayerTexture(layer);
     return BeginRenderPassWithTextures({}, depth_texture, width, height,
-                                       nullptr, clear_depth, true);
+                                       RHIAttachmentOps::DontCare(),
+                                       depth_ops, true);
 }
 
 bool MetalRHICommandBuffer::EndDepthRendering(IRHITexture* texture,
@@ -1566,18 +1939,39 @@ bool MetalRHICommandBuffer::EndDepthRendering(IRHITexture* texture,
 bool MetalRHICommandBuffer::BeginTextureRendering(
     IRHITexture* color_texture, IRHITexture* depth_texture, uint32_t width,
     uint32_t height, const float clear_color[4], float clear_depth) {
+    return BeginTextureRendering(
+        color_texture, depth_texture, width, height,
+        ColorOpsFromClear(clear_color),
+        RHIAttachmentOps::ClearDepthStore(clear_depth));
+}
+
+bool MetalRHICommandBuffer::BeginTextureRendering(
+    IRHITexture* color_texture, IRHITexture* depth_texture, uint32_t width,
+    uint32_t height, const RHIAttachmentOps& color_ops,
+    const RHIAttachmentOps& depth_ops) {
     std::vector<IRHITexture*> color_textures;
     if (color_texture) {
         color_textures.push_back(color_texture);
     }
     return BeginTextureRendering(color_textures, depth_texture, width, height,
-                                 clear_color, clear_depth);
+                                 color_ops, depth_ops);
 }
 
 bool MetalRHICommandBuffer::BeginTextureRendering(
-    const std::vector<IRHITexture*>& color_textures,
-    IRHITexture* depth_texture, uint32_t width, uint32_t height,
-    const float clear_color[4], float clear_depth) {
+        const std::vector<IRHITexture*>& color_textures, IRHITexture* depth_texture,
+        uint32_t width, uint32_t height, const float clear_color[4],
+        float clear_depth) {
+    return BeginTextureRendering(
+        color_textures, depth_texture, width, height,
+        ColorOpsFromClear(clear_color),
+        RHIAttachmentOps::ClearDepthStore(clear_depth));
+}
+
+bool MetalRHICommandBuffer::BeginTextureRendering(
+        const std::vector<IRHITexture*>& color_textures, IRHITexture* depth_texture,
+        uint32_t width, uint32_t height,
+        const RHIAttachmentOps& color_ops,
+        const RHIAttachmentOps& depth_ops) {
     std::vector<MTL::Texture*> metal_colors;
     metal_colors.reserve(color_textures.size());
     for (IRHITexture* texture : color_textures) {
@@ -1590,9 +1984,9 @@ bool MetalRHICommandBuffer::BeginTextureRendering(
     if (auto* depth = AsMetalTexture(depth_texture)) {
         metal_depth = depth->NativeTexture();
     }
-    return BeginRenderPassWithTextures(metal_colors, metal_depth, width,
-                                       height, clear_color, clear_depth,
-                                       metal_colors.empty());
+        return BeginRenderPassWithTextures(metal_colors, metal_depth, width, height,
+                                           color_ops, depth_ops,
+                                           metal_colors.empty());
 }
 
 bool MetalRHICommandBuffer::EndTextureRendering(IRHITexture* color_texture,
@@ -1632,11 +2026,21 @@ bool MetalRHICommandBuffer::Submit(IRHISemaphore*, IRHISemaphore*,
     return true;
 }
 
-void MetalRHICommandBuffer::SetDepthAttachment(void* depth_image,
+    void MetalRHICommandBuffer::SetNativeDepthAttachment(void* depth_image,
                                                void* depth_image_view) {
     depth_image_ = depth_image;
     depth_image_view_ = depth_image_view;
 }
+
+    void MetalRHICommandBuffer::SetSwapchainDepthAttachment(
+        IRHISwapchain* swapchain, bool enabled) {
+        auto* metal_swapchain = dynamic_cast<MetalRHISwapchain*>(swapchain);
+        SetNativeDepthAttachment(
+            enabled && metal_swapchain ? metal_swapchain->NativeDepthImage()
+                                       : nullptr,
+            enabled && metal_swapchain ? metal_swapchain->NativeDepthImageView()
+                                       : nullptr);
+    }
 
 void MetalRHICommandBuffer::Reset() {
     EndCurrentEncoder();
@@ -1651,6 +2055,17 @@ bool MetalRHICommandBuffer::BeginRenderPassWithTextures(
     const std::vector<MTL::Texture*>& color_textures,
     MTL::Texture* depth_texture, uint32_t width, uint32_t height,
     const float clear_color[4], float clear_depth, bool depth_only) {
+    return BeginRenderPassWithTextures(
+        color_textures, depth_texture, width, height,
+        ColorOpsFromClear(clear_color),
+        RHIAttachmentOps::ClearDepthStore(clear_depth), depth_only);
+}
+
+bool MetalRHICommandBuffer::BeginRenderPassWithTextures(
+    const std::vector<MTL::Texture*>& color_textures,
+    MTL::Texture* depth_texture, uint32_t width, uint32_t height,
+    const RHIAttachmentOps& color_ops,
+    const RHIAttachmentOps& depth_ops, bool depth_only) {
     if (!command_buffer_) {
         return false;
     }
@@ -1666,21 +2081,23 @@ bool MetalRHICommandBuffer::BeginRenderPassWithTextures(
         }
         auto* attachment = desc->colorAttachments()->object(i);
         attachment->setTexture(color_textures[i]);
-        attachment->setLoadAction(
-            clear_color ? MTL::LoadActionClear : MTL::LoadActionLoad);
-        attachment->setStoreAction(MTL::StoreActionStore);
-        if (clear_color) {
-            attachment->setClearColor(MTL::ClearColor::Make(
-                clear_color[0], clear_color[1], clear_color[2],
-                clear_color[3]));
+        attachment->setLoadAction(ToMetalLoadAction(color_ops.load_op));
+        attachment->setStoreAction(ToMetalStoreAction(color_ops.store_op));
+        if (color_ops.load_op == RHIAttachmentLoadOp::Clear) {
+                attachment->setClearColor(
+                    MTL::ClearColor::Make(
+                        color_ops.clear_value.color[0],
+                        color_ops.clear_value.color[1],
+                        color_ops.clear_value.color[2],
+                        color_ops.clear_value.color[3]));
         }
     }
     if (depth_texture) {
         auto* attachment = desc->depthAttachment();
         attachment->setTexture(depth_texture);
-        attachment->setLoadAction(MTL::LoadActionClear);
-        attachment->setStoreAction(MTL::StoreActionStore);
-        attachment->setClearDepth(clear_depth);
+        attachment->setLoadAction(ToMetalLoadAction(depth_ops.load_op));
+        attachment->setStoreAction(ToMetalStoreAction(depth_ops.store_op));
+        attachment->setClearDepth(depth_ops.clear_value.depth);
     }
     render_encoder_ = command_buffer_->renderCommandEncoder(desc);
     if (!render_encoder_) {
@@ -1738,16 +2155,16 @@ void MetalRHICommandBuffer::ApplyDescriptorSet(
             auto* buffer = AsMetalBuffer(resource.buffer);
             if (bind_point == RHIPipelineBindPoint::Graphics &&
                 render_encoder_) {
-                render_encoder_->setVertexBuffer(
-                    buffer ? buffer->NativeBuffer() : nullptr,
+                    render_encoder_->setVertexBuffer(buffer ? buffer->NativeBuffer()
+                                                            : nullptr,
                     resource.offset, binding);
                 render_encoder_->setFragmentBuffer(
-                    buffer ? buffer->NativeBuffer() : nullptr,
-                    resource.offset, binding);
+                        buffer ? buffer->NativeBuffer() : nullptr, resource.offset,
+                        binding);
             } else if (bind_point == RHIPipelineBindPoint::Compute &&
                        compute_encoder_) {
-                compute_encoder_->setBuffer(
-                    buffer ? buffer->NativeBuffer() : nullptr,
+                    compute_encoder_->setBuffer(buffer ? buffer->NativeBuffer()
+                                                       : nullptr,
                     resource.offset, binding);
             }
         }

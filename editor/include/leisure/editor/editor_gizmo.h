@@ -57,6 +57,10 @@ bool ProjectRayOnEditorGizmoAxis(const EditorRay& ray,
                                  const Vec3& origin,
                                  EditorGizmoAxis axis,
                                  float* axis_parameter);
+bool ProjectRayOnEditorPlane(const EditorRay& ray,
+                             const Vec3& plane_origin,
+                             const Vec3& plane_normal,
+                             Vec3* world_position);
 
 float ComputeEditorGizmoLength(const Vec3& origin,
                                const Vec3& camera_position);

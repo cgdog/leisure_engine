@@ -12,11 +12,17 @@ struct PSInput {
 cbuffer BloomCompositeConstants {
     float intensity;
     float3 padding;
+    float4 gSourceUvTransform;
+    float4 gBloomUvTransform;
 };
 
 [shader("fragment")]
 float4 main(PSInput input) : SV_Target0 {
-    float3 scene = gSource.Sample(gSourceSampler, input.texcoord).rgb;
-    float3 bloom = gBloom.Sample(gBloomSampler, input.texcoord).rgb;
+    float2 sourceUv = input.texcoord * gSourceUvTransform.zw +
+        gSourceUvTransform.xy;
+    float2 bloomUv = input.texcoord * gBloomUvTransform.zw +
+        gBloomUvTransform.xy;
+    float3 scene = gSource.Sample(gSourceSampler, sourceUv).rgb;
+    float3 bloom = gBloom.Sample(gBloomSampler, bloomUv).rgb;
     return float4(scene + bloom * max(intensity, 0.0), 1.0);
 }

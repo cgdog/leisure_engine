@@ -72,22 +72,42 @@ namespace leisure {
     }
 
     /**
-     * @brief Cross-platform format constants (Vulkan formats as base).
-     * 
-     * Note: These are Vulkan VkFormat values. Other backends should map their
-     * native formats to these constants or provide conversion functions.
+     * @brief Cross-platform pipeline and vertex format constants.
+     *
+     * These values are owned by the engine. Backends must translate them to
+     * their native attachment and vertex-attribute formats explicitly.
      */
+    enum class RHIFormat : uint32_t {
+        Undefined = 0,
+        R32G32B32A32_SFLOAT = 1,
+        R32G32B32A32_UINT = 2,
+        R32G32B32_SFLOAT = 3,
+        R32G32_SFLOAT = 4,
+        R32_SFLOAT = 5,
+        B8G8R8A8_SRGB = 6,
+        B8G8R8A8_UNORM = 7,
+        R8G8B8A8_UNORM = 8,
+        R8G8B8A8_SRGB = 9,
+        R16G16B16A16_SFLOAT = 10,
+        D32_SFLOAT = 11,
+    };
+
     namespace Format {
-        constexpr uint32_t R32G32B32A32_SFLOAT = 106; // VK_FORMAT_R32G32B32A32_SFLOAT
-        constexpr uint32_t R32G32B32A32_UINT = 107;
-        constexpr uint32_t R32G32B32_SFLOAT = 100;   // VK_FORMAT_R32G32B32_SFLOAT
-        constexpr uint32_t R32G32_SFLOAT = 97;        // VK_FORMAT_R32G32_SFLOAT
-        constexpr uint32_t R32_SFLOAT = 96;           // VK_FORMAT_R32_SFLOAT
-        constexpr uint32_t B8G8R8A8_SRGB = 44;        // VK_FORMAT_B8G8R8A8_SRGB
-        constexpr uint32_t B8G8R8A8_UNORM = 43;       // VK_FORMAT_B8G8R8A8_UNORM
-        constexpr uint32_t R8G8B8A8_UNORM = 37;       // VK_FORMAT_R8G8B8A8_UNORM
-        constexpr uint32_t R8G8B8A8_SRGB = 1001;
-        constexpr uint32_t R16G16B16A16_SFLOAT = 1002;
-        constexpr uint32_t D32_SFLOAT = 126;           // VK_FORMAT_D32_SFLOAT
+        constexpr RHIFormat Undefined = RHIFormat::Undefined;
+        constexpr RHIFormat R32G32B32A32_SFLOAT =
+            RHIFormat::R32G32B32A32_SFLOAT;
+        constexpr RHIFormat R32G32B32A32_UINT =
+            RHIFormat::R32G32B32A32_UINT;
+        constexpr RHIFormat R32G32B32_SFLOAT =
+            RHIFormat::R32G32B32_SFLOAT;
+        constexpr RHIFormat R32G32_SFLOAT = RHIFormat::R32G32_SFLOAT;
+        constexpr RHIFormat R32_SFLOAT = RHIFormat::R32_SFLOAT;
+        constexpr RHIFormat B8G8R8A8_SRGB = RHIFormat::B8G8R8A8_SRGB;
+        constexpr RHIFormat B8G8R8A8_UNORM = RHIFormat::B8G8R8A8_UNORM;
+        constexpr RHIFormat R8G8B8A8_UNORM = RHIFormat::R8G8B8A8_UNORM;
+        constexpr RHIFormat R8G8B8A8_SRGB = RHIFormat::R8G8B8A8_SRGB;
+        constexpr RHIFormat R16G16B16A16_SFLOAT =
+            RHIFormat::R16G16B16A16_SFLOAT;
+        constexpr RHIFormat D32_SFLOAT = RHIFormat::D32_SFLOAT;
     }
 }

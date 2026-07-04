@@ -6,6 +6,9 @@
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_swapchain.h"
 #include "rhi/backend/vulkan/vulkan_rhi_command_buffer.h"
+#include "rhi/backend/vulkan/vulkan_rhi_device.h"
+#include "rhi/backend/vulkan/vulkan_rhi_format.h"
+#include "rhi/backend/vulkan/vulkan_rhi_texture.h"
 
 #include <algorithm>
 #include <cstdarg>
@@ -46,8 +49,8 @@ std::vector<std::filesystem::path> DefaultUIFontCandidates() {
     };
 }
 
-std::filesystem::path ResolveUIFontPath(
-    const std::vector<std::string>& configured_paths) {
+        std::filesystem::path
+        ResolveUIFontPath(const std::vector<std::string>& configured_paths) {
     std::vector<std::filesystem::path> candidates;
     for (const std::string& path : configured_paths) {
         if (!path.empty()) {
@@ -71,18 +74,16 @@ void LoadUIFont(ImGuiIO& io, const std::vector<std::string>& font_paths) {
     const std::filesystem::path font_path = ResolveUIFontPath(font_paths);
     if (font_path.empty()) {
         io.Fonts->AddFontDefault();
-        LOG_WARN(
-            "ToolUI did not find a CJK-capable UI font; "
+                LOG_WARN("ToolUI did not find a CJK-capable UI font; "
             "falling back to Dear ImGui default font");
         return;
     }
 
-    ImFont* font = io.Fonts->AddFontFromFileTTF(
-        font_path.string().c_str(), 16.0f);
+            ImFont* font =
+                io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 16.0f);
     if (!font) {
         io.Fonts->AddFontDefault();
-        LOG_WARN(
-            "Failed to load ToolUI font '{}'; "
+                LOG_WARN("Failed to load ToolUI font '{}'; "
             "falling back to Dear ImGui default font",
             font_path.string());
         return;
@@ -90,8 +91,7 @@ void LoadUIFont(ImGuiIO& io, const std::vector<std::string>& font_paths) {
     LOG_INFO("ToolUI font loaded: {}", font_path.string());
 }
 
-void CountImGuiDraws(
-    const ImDrawData* draw_data, uint64_t* draw_calls,
+        void CountImGuiDraws(const ImDrawData* draw_data, uint64_t* draw_calls,
     uint64_t* triangles) {
     if (!draw_data || !draw_calls || !triangles) {
         return;
@@ -125,7 +125,12 @@ ImGuiMouseButton ToImGuiMouseButton(MouseButton button) {
 bool ImGuiLayer::Initialize(IWindow* window, IRHIDevice* device,
                             IRHISwapchain* swapchain,
                             const std::vector<std::string>& font_paths) {
-    if (!window || !device || !swapchain) return false;
+        if (!window || !device || !swapchain)
+            return false;
+        auto* vulkan_device = dynamic_cast<VulkanRHIDevice*>(device);
+        if (!vulkan_device) {
+            return false;
+        }
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -135,13 +140,19 @@ bool ImGuiLayer::Initialize(IWindow* window, IRHIDevice* device,
     LoadUIFont(io, font_paths);
     ImGui::StyleColorsDark();
 
-    auto* glfw_window = static_cast<GLFWwindow*>(window->GetNativeWindow());
+    const WindowNativeHandle native_window = window->GetNativeHandle();
+    if (native_window.type != WindowNativeHandleType::GLFW ||
+        !native_window.handle) {
+        ImGui::DestroyContext();
+        return false;
+    }
+    auto* glfw_window = static_cast<GLFWwindow*>(native_window.handle);
     if (!ImGui_ImplGlfw_InitForVulkan(glfw_window, true)) {
         ImGui::DestroyContext();
         return false;
     }
 
-    VkFormat color_format = static_cast<VkFormat>(swapchain->GetColorFormat());
+    VkFormat color_format = ToVulkanFormat(swapchain->GetColorFormat());
     VkPipelineRenderingCreateInfo rendering_info{};
     rendering_info.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     rendering_info.colorAttachmentCount = 1;
@@ -150,12 +161,11 @@ bool ImGuiLayer::Initialize(IWindow* window, IRHIDevice* device,
 
     ImGui_ImplVulkan_InitInfo init_info{};
     init_info.ApiVersion = VK_API_VERSION_1_3;
-    init_info.Instance = static_cast<VkInstance>(device->GetNativeInstance());
-    init_info.PhysicalDevice =
-        static_cast<VkPhysicalDevice>(device->GetNativePhysicalDevice());
-    init_info.Device = static_cast<VkDevice>(device->GetNativeDevice());
+        init_info.Instance = vulkan_device->NativeInstance();
+        init_info.PhysicalDevice = vulkan_device->NativePhysicalDevice();
+        init_info.Device = vulkan_device->NativeDevice();
     init_info.QueueFamily = device->GetGraphicsQueueFamilyIndex();
-    init_info.Queue = static_cast<VkQueue>(device->GetNativeGraphicsQueue());
+        init_info.Queue = vulkan_device->NativeGraphicsQueue();
     init_info.DescriptorPoolSize = 64;
     init_info.MinImageCount = std::max(2u, swapchain->GetImageCount());
     init_info.ImageCount = swapchain->GetImageCount();
@@ -174,12 +184,12 @@ bool ImGuiLayer::Initialize(IWindow* window, IRHIDevice* device,
 }
 
 void ImGuiLayer::Shutdown() {
-    if (!initialized_) return;
+        if (!initialized_)
+            return;
     for (const auto& [handle, binding] : image_textures_) {
         (void)handle;
         if (binding.texture_id != ImTextureID_Invalid) {
-            ImGui_ImplVulkan_RemoveTexture(
-                (VkDescriptorSet)binding.texture_id);
+                ImGui_ImplVulkan_RemoveTexture((VkDescriptorSet)binding.texture_id);
         }
     }
     image_textures_.clear();
@@ -191,7 +201,8 @@ void ImGuiLayer::Shutdown() {
 }
 
 void ImGuiLayer::BeginFrame() {
-    if (!initialized_) return;
+        if (!initialized_)
+            return;
     frame_texture_reads_.clear();
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplGlfw_NewFrame();
@@ -199,24 +210,27 @@ void ImGuiLayer::BeginFrame() {
 }
 
 void ImGuiLayer::EndFrame() {
-    if (initialized_) ImGui::Render();
+        if (initialized_)
+            ImGui::Render();
 }
 
 void ImGuiLayer::Render(IRHICommandBuffer* command_buffer) {
-    if (!initialized_ || !command_buffer) return;
+        if (!initialized_ || !command_buffer)
+            return;
     auto* vk_command_buffer =
         dynamic_cast<VulkanRHICommandBuffer*>(command_buffer);
-    if (!vk_command_buffer) return;
+        if (!vk_command_buffer)
+            return;
     ImDrawData* draw_data = ImGui::GetDrawData();
     if (performance_stats_) {
         uint64_t draw_calls = 0;
         uint64_t triangles = 0;
         CountImGuiDraws(draw_data, &draw_calls, &triangles);
-        performance_stats_->RecordDrawCalls(
-            draw_calls, triangles, PerformanceDrawCategory::UI);
+            performance_stats_->RecordDrawCalls(draw_calls, triangles,
+                                                PerformanceDrawCategory::UI);
     }
-    ImGui_ImplVulkan_RenderDrawData(
-        draw_data, vk_command_buffer->NativeHandle());
+        ImGui_ImplVulkan_RenderDrawData(draw_data,
+                                        vk_command_buffer->NativeHandle());
 }
 
 void ImGuiLayer::OnSwapchainRecreated(IRHISwapchain* swapchain) {
@@ -228,16 +242,16 @@ void ImGuiLayer::OnSwapchainRecreated(IRHISwapchain* swapchain) {
 
 void ImGuiLayer::SetNextWindowSize(float width, float height,
                                    ToolUICondition condition) {
-    const ImGuiCond imgui_condition =
-        condition == ToolUICondition::Always ? ImGuiCond_Always
+        const ImGuiCond imgui_condition = condition == ToolUICondition::Always
+                                              ? ImGuiCond_Always
                                              : ImGuiCond_FirstUseEver;
     ImGui::SetNextWindowSize(ImVec2(width, height), imgui_condition);
 }
 
-void ImGuiLayer::SetNextWindowPosition(
-    float x, float y, ToolUICondition condition) {
-    const ImGuiCond imgui_condition =
-        condition == ToolUICondition::Always ? ImGuiCond_Always
+    void ImGuiLayer::SetNextWindowPosition(float x, float y,
+                                           ToolUICondition condition) {
+        const ImGuiCond imgui_condition = condition == ToolUICondition::Always
+                                              ? ImGuiCond_Always
                                              : ImGuiCond_FirstUseEver;
     ImGui::SetNextWindowPos(ImVec2(x, y), imgui_condition);
 }
@@ -296,6 +310,49 @@ bool ImGuiLayer::MenuItem(std::string_view label, std::string_view shortcut,
                            selected, enabled);
 }
 
+bool ImGuiLayer::BeginPopupContextItem(std::string_view popup_id) {
+    const std::string id_string(popup_id);
+    return initialized_ && ImGui::BeginPopupContextItem(
+        popup_id.empty() ? nullptr : id_string.c_str());
+}
+
+bool ImGuiLayer::BeginPopupContextWindow(std::string_view popup_id) {
+    const std::string id_string(popup_id);
+    return initialized_ && ImGui::BeginPopupContextWindow(
+        popup_id.empty() ? nullptr : id_string.c_str());
+}
+
+void ImGuiLayer::OpenPopup(std::string_view popup_id) {
+    if (!initialized_ || popup_id.empty()) {
+        return;
+    }
+
+    const std::string id_string(popup_id);
+    ImGui::OpenPopup(id_string.c_str());
+}
+
+bool ImGuiLayer::BeginPopupModal(std::string_view popup_id) {
+    if (!initialized_ || popup_id.empty()) {
+        return false;
+    }
+
+    const std::string id_string(popup_id);
+        return ImGui::BeginPopupModal(id_string.c_str(), nullptr,
+                                      ImGuiWindowFlags_AlwaysAutoResize);
+}
+
+void ImGuiLayer::CloseCurrentPopup() {
+    if (!initialized_) {
+        return;
+    }
+
+    ImGui::CloseCurrentPopup();
+}
+
+void ImGuiLayer::EndPopup() {
+    ImGui::EndPopup();
+}
+
 void ImGuiLayer::Text(std::string_view text) {
     if (text.empty()) {
         ImGui::TextUnformatted("");
@@ -319,6 +376,19 @@ void ImGuiLayer::SameLine() {
     ImGui::SameLine();
 }
 
+void ImGuiLayer::BeginDisabled(bool disabled) {
+    ImGui::BeginDisabled(disabled);
+}
+
+void ImGuiLayer::EndDisabled() {
+    ImGui::EndDisabled();
+}
+
+void ImGuiLayer::SetItemTooltip(std::string_view text) {
+    const std::string text_string(text);
+    ImGui::SetItemTooltip("%s", text_string.c_str());
+}
+
 bool ImGuiLayer::Checkbox(std::string_view label, bool* value) {
     const std::string label_string(label);
     return ImGui::Checkbox(label_string.c_str(), value);
@@ -332,9 +402,8 @@ bool ImGuiLayer::InputText(std::string_view label, std::string* value) {
     return ImGui::InputText(label_string.c_str(), value);
 }
 
-bool ImGuiLayer::InputFloat(std::string_view label, float* value,
-                            float step, float step_fast,
-                            std::string_view format) {
+    bool ImGuiLayer::InputFloat(std::string_view label, float* value, float step,
+                                float step_fast, std::string_view format) {
     if (!value) {
         return false;
     }
@@ -355,8 +424,41 @@ bool ImGuiLayer::InputFloat3(std::string_view label, Vec3* value,
                               format_string.c_str());
 }
 
-bool ImGuiLayer::SliderInt(std::string_view label, int* value,
-                           int minimum, int maximum) {
+    bool ImGuiLayer::DragFloat(std::string_view label, float* value, float speed,
+                               float minimum, float maximum,
+                           std::string_view format) {
+    if (!value) {
+        return false;
+    }
+    const std::string label_string(label);
+    const std::string format_string(format);
+    return ImGui::DragFloat(label_string.c_str(), value, speed, minimum,
+                            maximum, format_string.c_str());
+}
+
+    bool ImGuiLayer::DragFloat3(std::string_view label, Vec3* value, float speed,
+                                float minimum, float maximum,
+                            std::string_view format) {
+    if (!value) {
+        return false;
+    }
+    const std::string label_string(label);
+    const std::string format_string(format);
+    return ImGui::DragFloat3(label_string.c_str(), &value->x, speed, minimum,
+                             maximum, format_string.c_str());
+}
+
+    bool ImGuiLayer::InputInt(std::string_view label, int* value, int step,
+                              int step_fast) {
+    if (!value) {
+        return false;
+    }
+    const std::string label_string(label);
+    return ImGui::InputInt(label_string.c_str(), value, step, step_fast);
+}
+
+    bool ImGuiLayer::SliderInt(std::string_view label, int* value, int minimum,
+                               int maximum) {
     const std::string label_string(label);
     return ImGui::SliderInt(label_string.c_str(), value, minimum, maximum);
 }
@@ -434,6 +536,13 @@ bool ImGuiLayer::Selectable(std::string_view label, bool selected) {
     return ImGui::Selectable(label_string.c_str(), selected);
 }
 
+    bool ImGuiLayer::CollapsingHeader(std::string_view label, bool default_open) {
+    const std::string label_string(label);
+    const ImGuiTreeNodeFlags flags =
+        default_open ? ImGuiTreeNodeFlags_DefaultOpen : 0;
+    return ImGui::CollapsingHeader(label_string.c_str(), flags);
+}
+
 bool ImGuiLayer::TreeNode(std::string_view label, bool default_open) {
     const std::string label_string(label);
     const ImGuiTreeNodeFlags flags =
@@ -445,9 +554,65 @@ void ImGuiLayer::TreePop() {
     ImGui::TreePop();
 }
 
+    bool ImGuiLayer::BeginChild(std::string_view child_id, float width,
+                                float height, bool border) {
+    if (!initialized_) {
+        return false;
+    }
+
+    const std::string id_string(child_id);
+        return ImGui::BeginChild(id_string.c_str(), ImVec2(width, height),
+                                 border ? ImGuiChildFlags_Borders
+                                        : ImGuiChildFlags_None);
+}
+
+void ImGuiLayer::EndChild() {
+    ImGui::EndChild();
+}
+
+bool ImGuiLayer::BeginTable(std::string_view table_id, int column_count) {
+    if (!initialized_ || column_count <= 0) {
+        return false;
+    }
+
+    const std::string id_string(table_id);
+        return ImGui::BeginTable(id_string.c_str(), column_count,
+                                 ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+            ImGuiTableFlags_Resizable);
+}
+
+void ImGuiLayer::TableSetupColumn(std::string_view label) {
+    const std::string label_string(label);
+    ImGui::TableSetupColumn(label_string.c_str());
+}
+
+void ImGuiLayer::TableHeadersRow() {
+    ImGui::TableHeadersRow();
+}
+
+void ImGuiLayer::TableNextRow() {
+    ImGui::TableNextRow();
+}
+
+bool ImGuiLayer::TableNextColumn() {
+    return ImGui::TableNextColumn();
+}
+
+void ImGuiLayer::EndTable() {
+    ImGui::EndTable();
+}
+
 bool ImGuiLayer::Image(TextureHandle texture, float width, float height,
                        std::string_view item_id) {
-    if (texture == INVALID_TEXTURE || width <= 0.0f || height <= 0.0f) {
+    if (!renderer_ || texture == INVALID_TEXTURE || width <= 0.0f ||
+        height <= 0.0f) {
+        return false;
+    }
+
+    TextureBindingInfo binding_info;
+    if (!renderer_->GetTextureBinding(texture, &binding_info) ||
+        !binding_info.texture || !binding_info.sampler ||
+        binding_info.depth) {
         return false;
     }
 
@@ -458,25 +623,42 @@ bool ImGuiLayer::Image(TextureHandle texture, float width, float height,
 
     RecordFrameTextureRead(texture);
     const ImTextureRef texture_ref(texture_id);
+    const TextureSamplingRegion& region = binding_info.sampling_region;
+    const ImVec2 uv_min(region.u_offset, region.v_offset);
+    const ImVec2 uv_max(region.u_offset + region.u_scale,
+                       region.v_offset + region.v_scale);
     if (item_id.empty()) {
-        ImGui::Image(texture_ref, ImVec2(width, height));
+        ImGui::Image(texture_ref, ImVec2(width, height), uv_min, uv_max);
         return true;
     }
 
     const std::string id_string(item_id);
-    ImGui::InvisibleButton(
-        id_string.c_str(), ImVec2(width, height),
+        ImGui::InvisibleButton(id_string.c_str(), ImVec2(width, height),
         ImGuiButtonFlags_MouseButtonLeft |
             ImGuiButtonFlags_MouseButtonRight |
             ImGuiButtonFlags_MouseButtonMiddle);
     const ImVec2 min = ImGui::GetItemRectMin();
     const ImVec2 max = ImGui::GetItemRectMax();
-    ImGui::GetWindowDrawList()->AddImage(texture_ref, min, max);
+    ImGui::GetWindowDrawList()->AddImage(
+        texture_ref, min, max, uv_min, uv_max);
     return true;
 }
 
-void ImGuiLayer::DrawLine(const Vec2& from, const Vec2& to,
-                          const Vec4& color, float thickness) {
+    bool ImGuiLayer::Canvas(std::string_view item_id, float width, float height) {
+        if (!initialized_ || item_id.empty() || width <= 0.0f || height <= 0.0f) {
+        return false;
+    }
+
+    const std::string id_string(item_id);
+        ImGui::InvisibleButton(id_string.c_str(), ImVec2(width, height),
+        ImGuiButtonFlags_MouseButtonLeft |
+            ImGuiButtonFlags_MouseButtonRight |
+            ImGuiButtonFlags_MouseButtonMiddle);
+    return true;
+}
+
+    void ImGuiLayer::DrawLine(const Vec2& from, const Vec2& to, const Vec4& color,
+                              float thickness) {
     if (!initialized_) {
         return;
     }
@@ -587,20 +769,30 @@ ImTextureID ImGuiLayer::ResolveImageTexture(TextureHandle texture) {
 
     TextureBindingInfo binding_info;
     if (!renderer_->GetTextureBinding(texture, &binding_info) ||
-        !binding_info.texture || !binding_info.sampler ||
-        binding_info.depth) {
+            !binding_info.texture || !binding_info.sampler || binding_info.depth) {
         return ImTextureID_Invalid;
     }
 
-    void* image_view = binding_info.texture->GetNativeImageView();
-    void* sampler = binding_info.sampler->GetNativeHandle();
-    if (!image_view || !sampler) {
+        auto* vulkan_texture =
+            dynamic_cast<VulkanRHITexture*>(binding_info.texture);
+        VkImageView native_image_view = vulkan_texture && vulkan_texture->IsValid()
+                                            ? vulkan_texture->NativeImageView()
+                                            : VK_NULL_HANDLE;
+        void* image_view = reinterpret_cast<void*>(native_image_view);
+        auto* vulkan_sampler =
+            dynamic_cast<VulkanRHISampler*>(binding_info.sampler);
+        VkSampler native_sampler = vulkan_sampler && vulkan_sampler->IsValid()
+                                       ? vulkan_sampler->NativeSampler()
+                                       : VK_NULL_HANDLE;
+        void* sampler_key = reinterpret_cast<void*>(native_sampler);
+        if (native_image_view == VK_NULL_HANDLE ||
+            native_sampler == VK_NULL_HANDLE) {
         return ImTextureID_Invalid;
     }
 
     TextureBinding& binding = image_textures_[texture];
     if (binding.texture_id != ImTextureID_Invalid &&
-        binding.image_view == image_view && binding.sampler == sampler) {
+            binding.image_view == image_view && binding.sampler == sampler_key) {
         return binding.texture_id;
     }
 
@@ -608,13 +800,12 @@ ImTextureID ImGuiLayer::ResolveImageTexture(TextureHandle texture) {
         ImGui_ImplVulkan_RemoveTexture((VkDescriptorSet)binding.texture_id);
     }
 
-    VkDescriptorSet descriptor = ImGui_ImplVulkan_AddTexture(
-        static_cast<VkSampler>(sampler),
-        static_cast<VkImageView>(image_view),
+        VkDescriptorSet descriptor =
+            ImGui_ImplVulkan_AddTexture(native_sampler, native_image_view,
         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     binding.texture_id = (ImTextureID)descriptor;
     binding.image_view = image_view;
-    binding.sampler = sampler;
+        binding.sampler = sampler_key;
     return binding.texture_id;
 }
 

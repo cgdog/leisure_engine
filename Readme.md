@@ -126,6 +126,29 @@ engine/shaders/compile_shaders.sh
 cmake --build build
 ```
 
+## Editor Preview
+
+The editor is integrated as an optional standalone executable. It is meant as a
+usable development preview rather than a finished production editor, so it is
+not built by default:
+
+```sh
+cmake --preset editor-vulkan-debug
+cmake --build --preset editor-vulkan-debug
+./build/editor-vulkan-debug/bin/leisure_editor
+```
+
+The current editor can create/open projects, save/load `.lescene` files, edit
+hierarchy and core components, preview the scene in a render-texture viewport,
+use basic picking and transform/camera/light gizmos, scan assets, preview and
+validate common asset types, author simple `.lematerial` files, and exercise a
+first Play Mode with document snapshot/restore.
+
+See `editor/docs/EDITOR_USER_GUIDE.md` for the practical workflow and
+`editor/docs/EDITOR_IMPLEMENTATION_PLAN.md` for implementation notes and known
+limitations. Further editor feature work is intentionally deferred while core
+engine refactoring continues.
+
 ## Using From A Game Project
 
 When a game target consumes the engine with `add_subdirectory` or

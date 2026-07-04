@@ -1,0 +1,433 @@
+#include <leisure/events/event_bus.h>
+#include <leisure/input/input_system.h>
+
+#include <atomic>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+namespace leisure {
+namespace {
+
+struct ScoreEvent {
+    int value = 0;
+};
+
+struct MessageEvent {
+    int value = 0;
+};
+
+TEST(EventBusTest, PublishesOnlyMatchingEventType) {
+    EventBus events;
+    int score_total = 0;
+    int message_total = 0;
+
+    auto score_subscription =
+        events.Subscribe<ScoreEvent>([&](const ScoreEvent& event) {
+            score_total += event.value;
+        });
+    auto message_subscription =
+        events.Subscribe<MessageEvent>([&](const MessageEvent& event) {
+            message_total += event.value;
+        });
+
+    events.Publish(ScoreEvent{.value = 3});
+    events.Publish(MessageEvent{.value = 7});
+
+    EXPECT_EQ(score_total, 3);
+    EXPECT_EQ(message_total, 7);
+}
+
+TEST(EventBusTest, SubscriptionResetUnsubscribesListener) {
+    EventBus events;
+    int call_count = 0;
+
+    auto subscription =
+        events.Subscribe<ScoreEvent>([&](const ScoreEvent&) {
+            ++call_count;
+        });
+
+    events.Publish(ScoreEvent{});
+    subscription.Reset();
+    events.Publish(ScoreEvent{});
+
+    EXPECT_EQ(call_count, 1);
+}
+
+TEST(EventBusTest, UnsubscribeDuringPublishAffectsNextPublish) {
+    EventBus events;
+    int call_count = 0;
+    EventSubscription subscription;
+    subscription = events.Subscribe<ScoreEvent>([&](const ScoreEvent&) {
+        ++call_count;
+        subscription.Reset();
+    });
+
+    events.Publish(ScoreEvent{});
+    events.Publish(ScoreEvent{});
+
+    EXPECT_EQ(call_count, 1);
+}
+
+TEST(EventBusTest, PublishesListenersInSubscriptionOrder) {
+    EventBus events;
+    std::vector<int> calls;
+
+    auto first =
+        events.Subscribe<ScoreEvent>([&](const ScoreEvent&) {
+            calls.push_back(1);
+        });
+    auto second =
+        events.Subscribe<ScoreEvent>([&](const ScoreEvent&) {
+            calls.push_back(2);
+        });
+
+    events.Publish(ScoreEvent{});
+
+    EXPECT_EQ(calls, (std::vector<int>{1, 2}));
+}
+
+TEST(EventBusTest, ClearDuringPublishAffectsNextPublish) {
+    EventBus events;
+    std::vector<int> calls;
+
+    auto first =
+        events.Subscribe<ScoreEvent>([&](const ScoreEvent&) {
+            calls.push_back(1);
+            events.Clear();
+        });
+    auto second =
+        events.Subscribe<ScoreEvent>([&](const ScoreEvent&) {
+            calls.push_back(2);
+        });
+
+    events.Publish(ScoreEvent{});
+    events.Publish(ScoreEvent{});
+
+    EXPECT_EQ(calls, (std::vector<int>{1, 2}));
+}
+
+TEST(EventBusTest, ClearRemovesAllListeners) {
+    EventBus events;
+    int call_count = 0;
+
+    auto subscription =
+        events.Subscribe<ScoreEvent>([&](const ScoreEvent&) {
+            ++call_count;
+        });
+    events.Clear();
+
+    events.Publish(ScoreEvent{});
+
+    EXPECT_EQ(call_count, 0);
+}
+
+TEST(EventBusTest, MovedSubscriptionOwnsUnsubscribe) {
+    EventBus events;
+    int call_count = 0;
+
+    auto subscription =
+        events.Subscribe<ScoreEvent>([&](const ScoreEvent&) {
+            ++call_count;
+        });
+    EventSubscription moved_subscription = std::move(subscription);
+    EXPECT_FALSE(subscription);
+    moved_subscription.Reset();
+
+    events.Publish(ScoreEvent{});
+
+    EXPECT_EQ(call_count, 0);
+}
+
+TEST(EventBusTest, PublishesFromMultipleThreads) {
+    EventBus events;
+    std::atomic<int> total = 0;
+    auto subscription =
+        events.Subscribe<ScoreEvent>([&](const ScoreEvent& event) {
+            total.fetch_add(event.value, std::memory_order_relaxed);
+        });
+
+    constexpr int kThreadCount = 4;
+    constexpr int kEventsPerThread = 64;
+    std::vector<std::thread> threads;
+    threads.reserve(kThreadCount);
+    for (int thread_index = 0; thread_index < kThreadCount; ++thread_index) {
+        threads.emplace_back([&events]() {
+            for (int event_index = 0; event_index < kEventsPerThread;
+                 ++event_index) {
+                events.Publish(ScoreEvent{.value = 1});
+            }
+        });
+    }
+    for (std::thread& thread : threads) {
+        thread.join();
+    }
+
+    EXPECT_EQ(total.load(std::memory_order_relaxed),
+              kThreadCount * kEventsPerThread);
+}
+
+TEST(InputSystemTest, ButtonActionReportsPressHoldAndReleasePhases) {
+    InputSystem input;
+    InputActionMap& gameplay = input.CreateActionMap("Gameplay");
+    InputAction& jump =
+        gameplay.AddAction("Jump", InputActionValueType::Button);
+    jump.AddBinding(InputBinding::CreateKey(KeyCode::Space));
+    gameplay.Enable();
+
+    std::vector<InputActionPhase> phases;
+    jump.AddCallback([&](const InputActionContext& context) {
+        phases.push_back(context.phase);
+    });
+
+    input.BeginFrame();
+    input.ProcessEvent(
+        KeyEvent{.key = KeyCode::Space,
+                 .action = InputButtonAction::Press});
+    input.Update();
+
+    EXPECT_TRUE(jump.IsPressed());
+    EXPECT_TRUE(jump.WasPressedThisFrame());
+    EXPECT_FALSE(jump.WasReleasedThisFrame());
+    EXPECT_EQ(jump.GetPhase(), InputActionPhase::Performed);
+    ASSERT_EQ(phases.size(), 2u);
+    EXPECT_EQ(phases[0], InputActionPhase::Started);
+    EXPECT_EQ(phases[1], InputActionPhase::Performed);
+
+    input.BeginFrame();
+    input.Update();
+
+    EXPECT_TRUE(jump.IsPressed());
+    EXPECT_FALSE(jump.WasPressedThisFrame());
+    EXPECT_FALSE(jump.WasReleasedThisFrame());
+    EXPECT_EQ(jump.GetPhase(), InputActionPhase::Performed);
+    EXPECT_EQ(phases.size(), 2u);
+
+    input.BeginFrame();
+    input.ProcessEvent(
+        KeyEvent{.key = KeyCode::Space,
+                 .action = InputButtonAction::Release});
+    input.Update();
+
+    EXPECT_FALSE(jump.IsPressed());
+    EXPECT_FALSE(jump.WasPressedThisFrame());
+    EXPECT_TRUE(jump.WasReleasedThisFrame());
+    EXPECT_EQ(jump.GetPhase(), InputActionPhase::Canceled);
+    ASSERT_EQ(phases.size(), 3u);
+    EXPECT_EQ(phases[2], InputActionPhase::Canceled);
+}
+
+TEST(InputSystemTest, DisabledActionMapCancelsActiveActionsAndClearsState) {
+    InputSystem input;
+    InputActionMap& gameplay = input.CreateActionMap("Gameplay");
+    InputAction& jump =
+        gameplay.AddAction("Jump", InputActionValueType::Button);
+    jump.AddBinding(InputBinding::CreateKey(KeyCode::Space));
+    gameplay.Enable();
+
+    std::vector<InputActionPhase> phases;
+    jump.AddCallback([&](const InputActionContext& context) {
+        phases.push_back(context.phase);
+    });
+
+    input.BeginFrame();
+    input.ProcessEvent(
+        KeyEvent{.key = KeyCode::Space,
+                 .action = InputButtonAction::Press});
+    input.Update();
+    ASSERT_TRUE(jump.IsPressed());
+
+    gameplay.Disable();
+
+    EXPECT_FALSE(gameplay.IsEnabled());
+    EXPECT_FALSE(jump.IsPressed());
+    EXPECT_FALSE(jump.WasPressedThisFrame());
+    EXPECT_TRUE(jump.WasReleasedThisFrame());
+    EXPECT_EQ(jump.GetPhase(), InputActionPhase::Canceled);
+    ASSERT_EQ(phases.size(), 3u);
+    EXPECT_EQ(phases[2], InputActionPhase::Canceled);
+
+    gameplay.Disable();
+
+    EXPECT_FALSE(jump.IsPressed());
+    EXPECT_FALSE(jump.WasPressedThisFrame());
+    EXPECT_TRUE(jump.WasReleasedThisFrame());
+    EXPECT_EQ(jump.GetPhase(), InputActionPhase::Canceled);
+    EXPECT_EQ(phases.size(), 3u);
+
+    input.BeginFrame();
+    input.ProcessEvent(
+        KeyEvent{.key = KeyCode::Space,
+                 .action = InputButtonAction::Release});
+    input.Update();
+
+    EXPECT_FALSE(jump.IsPressed());
+    EXPECT_FALSE(jump.WasReleasedThisFrame());
+    EXPECT_EQ(jump.GetPhase(), InputActionPhase::Waiting);
+
+    gameplay.Enable();
+    input.BeginFrame();
+    input.Update();
+
+    EXPECT_FALSE(jump.IsPressed());
+    EXPECT_EQ(jump.GetPhase(), InputActionPhase::Waiting);
+}
+
+TEST(InputSystemTest, RebindingActiveActionCancelsOldBindingAndUsesNewOne) {
+    InputSystem input;
+    InputActionMap& gameplay = input.CreateActionMap("Gameplay");
+    InputAction& jump =
+        gameplay.AddAction("Jump", InputActionValueType::Button);
+    jump.AddBinding(InputBinding::CreateKey(KeyCode::Space));
+    gameplay.Enable();
+
+    std::vector<InputActionPhase> phases;
+    jump.AddCallback([&](const InputActionContext& context) {
+        phases.push_back(context.phase);
+    });
+
+    input.BeginFrame();
+    input.ProcessEvent(
+        KeyEvent{.key = KeyCode::Space,
+                 .action = InputButtonAction::Press});
+    input.Update();
+    ASSERT_TRUE(jump.IsPressed());
+
+    jump.SetBindings({InputBinding::CreateKey(KeyCode::Enter)});
+
+    EXPECT_FALSE(jump.IsPressed());
+    EXPECT_FALSE(jump.WasPressedThisFrame());
+    EXPECT_TRUE(jump.WasReleasedThisFrame());
+    EXPECT_EQ(jump.GetPhase(), InputActionPhase::Canceled);
+    ASSERT_EQ(jump.GetBindings().size(), 1u);
+    EXPECT_EQ(jump.GetBindings()[0].key, KeyCode::Enter);
+    ASSERT_EQ(phases.size(), 3u);
+    EXPECT_EQ(phases[2], InputActionPhase::Canceled);
+
+    input.BeginFrame();
+    input.ProcessEvent(
+        KeyEvent{.key = KeyCode::Space,
+                 .action = InputButtonAction::Release});
+    input.ProcessEvent(
+        KeyEvent{.key = KeyCode::Space,
+                 .action = InputButtonAction::Press});
+    input.Update();
+
+    EXPECT_FALSE(jump.IsPressed());
+    EXPECT_FALSE(jump.WasPressedThisFrame());
+    EXPECT_EQ(jump.GetPhase(), InputActionPhase::Waiting);
+
+    input.BeginFrame();
+    input.ProcessEvent(
+        KeyEvent{.key = KeyCode::Enter,
+                 .action = InputButtonAction::Press});
+    input.Update();
+
+    EXPECT_TRUE(jump.IsPressed());
+    EXPECT_TRUE(jump.WasPressedThisFrame());
+    EXPECT_EQ(jump.GetPhase(), InputActionPhase::Performed);
+}
+
+TEST(InputSystemTest, ButtonActionCanUseKeyboardAndMouseBindings) {
+    InputSystem input;
+    InputActionMap& gameplay = input.CreateActionMap("Gameplay");
+    InputAction& fire =
+        gameplay.AddAction("Fire", InputActionValueType::Button);
+    fire.AddBinding(InputBinding::CreateKey(KeyCode::Space));
+    fire.AddBinding(InputBinding::CreateMouseButton(MouseButton::Left));
+    gameplay.Enable();
+
+    const std::vector<const IInputDevice*> devices = input.GetDevices();
+    ASSERT_EQ(devices.size(), 2u);
+    EXPECT_EQ(devices[0]->GetType(), InputDeviceType::Keyboard);
+    EXPECT_EQ(devices[1]->GetType(), InputDeviceType::Mouse);
+
+    input.BeginFrame();
+    input.ProcessEvent(
+        MouseButtonEvent{.button = MouseButton::Left,
+                         .action = InputButtonAction::Press});
+    input.Update();
+
+    EXPECT_TRUE(fire.IsPressed());
+    EXPECT_TRUE(fire.WasPressedThisFrame());
+    EXPECT_FLOAT_EQ(fire.ReadValue().AsFloat(), 1.0f);
+
+    input.BeginFrame();
+    input.ProcessEvent(
+        MouseButtonEvent{.button = MouseButton::Left,
+                         .action = InputButtonAction::Release});
+    input.Update();
+
+    EXPECT_FALSE(fire.IsPressed());
+    EXPECT_TRUE(fire.WasReleasedThisFrame());
+
+    input.BeginFrame();
+    input.ProcessEvent(
+        KeyEvent{.key = KeyCode::Space,
+                 .action = InputButtonAction::Press});
+    input.Update();
+
+    EXPECT_TRUE(fire.IsPressed());
+    EXPECT_TRUE(fire.WasPressedThisFrame());
+    EXPECT_FLOAT_EQ(fire.ReadValue().AsFloat(), 1.0f);
+}
+
+TEST(InputSystemTest, KeyboardVector2NormalizesDigitalDiagonal) {
+    InputSystem input;
+    InputActionMap& gameplay = input.CreateActionMap("Gameplay");
+    InputAction& move =
+        gameplay.AddAction("Move", InputActionValueType::Axis2D);
+    move.AddBinding(InputBinding::CreateKeyboardVector2(
+        KeyCode::W, KeyCode::S, KeyCode::A, KeyCode::D));
+    gameplay.Enable();
+
+    input.BeginFrame();
+    input.ProcessEvent(
+        KeyEvent{.key = KeyCode::W,
+                 .action = InputButtonAction::Press});
+    input.ProcessEvent(
+        KeyEvent{.key = KeyCode::D,
+                 .action = InputButtonAction::Press});
+    input.Update();
+
+    const Vec2 value = move.ReadValue().AsVector2();
+    EXPECT_NEAR(value.x, 0.70710677f, 0.00001f);
+    EXPECT_NEAR(value.y, 0.70710677f, 0.00001f);
+}
+
+TEST(InputSystemTest, MouseDeltaActionResetsEachFrame) {
+    InputSystem input;
+    InputActionMap& gameplay = input.CreateActionMap("Gameplay");
+    InputAction& look =
+        gameplay.AddAction("Look", InputActionValueType::Axis2D);
+    look.AddBinding(InputBinding::CreateMouseDelta());
+    gameplay.Enable();
+
+    input.BeginFrame();
+    input.ProcessEvent(MouseMoveEvent{.position = Vec2(10.0f, 10.0f)});
+    input.Update();
+
+    Vec2 value = look.ReadValue().AsVector2();
+    EXPECT_FLOAT_EQ(value.x, 0.0f);
+    EXPECT_FLOAT_EQ(value.y, 0.0f);
+
+    input.BeginFrame();
+    input.ProcessEvent(MouseMoveEvent{.position = Vec2(13.0f, 8.0f)});
+    input.Update();
+
+    value = look.ReadValue().AsVector2();
+    EXPECT_FLOAT_EQ(value.x, 3.0f);
+    EXPECT_FLOAT_EQ(value.y, -2.0f);
+
+    input.BeginFrame();
+    input.Update();
+
+    value = look.ReadValue().AsVector2();
+    EXPECT_FLOAT_EQ(value.x, 0.0f);
+    EXPECT_FLOAT_EQ(value.y, 0.0f);
+}
+
+}  // namespace
+}  // namespace leisure

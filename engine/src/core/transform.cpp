@@ -1,6 +1,8 @@
 #include "leisure/core/transform.h"
 #include <leisure/core/logger.h>
 
+#include <algorithm>
+
 namespace leisure {
 
 Transform::Transform() {
@@ -59,17 +61,49 @@ void Transform::SetParent(Transform* parent) {
 }
 
 void Transform::AddChild(std::shared_ptr<Transform> child) {
+    if (!child || child.get() == this) {
+        return;
+    }
+
+    const auto existing = std::find_if(
+        children_.begin(), children_.end(),
+        [&child](const std::shared_ptr<Transform>& existing_child) {
+            return existing_child.get() == child.get();
+        });
+    if (existing != children_.end()) {
+        child->parent_ = this;
+        child->MarkDirty();
+        return;
+    }
+
+    if (child->parent_) {
+        child->parent_->RemoveChild(child.get());
+    }
+
     children_.push_back(child);
     child->parent_ = this;
     child->MarkDirty();
 }
 
 void Transform::RemoveChild(Transform* child) {
-    auto it = std::remove_if(children_.begin(), children_.end(),
-                            [child](const std::shared_ptr<Transform>& c) {
-                                return c.get() == child;
-                            });
+    if (!child) {
+        return;
+    }
+
+    auto it = std::remove_if(
+        children_.begin(), children_.end(),
+        [child](const std::shared_ptr<Transform>& c) {
+            return c.get() == child;
+        });
+    if (it == children_.end()) {
+        return;
+    }
+
     children_.erase(it, children_.end());
+    if (child->parent_ == this) {
+        child->parent_ = nullptr;
+        child->MarkDirty();
+    }
 }
 
 Vec3 Transform::GetWorldPosition() const {

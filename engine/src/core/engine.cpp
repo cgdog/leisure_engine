@@ -6,14 +6,17 @@
 #include "leisure/rhi/rhi_command_buffer.h"
 #include "leisure/rhi/rhi_factory.h"
 #include "leisure/ui/performance_stats_ui.h"
+#include "core/frame_scheduler.h"
 #include "ui/overlay_renderer.h"
 #include "ui/tool_ui_backend.h"
 #include <leisure/core/logger.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -112,6 +115,22 @@ namespace leisure {
             return output.good();
         }
 
+        RHINativeSurface ToRHINativeSurface(
+            const WindowNativeHandle& window_handle) {
+            RHINativeSurface surface;
+            surface.handle = window_handle.handle;
+            switch (window_handle.type) {
+                case WindowNativeHandleType::GLFW:
+                    surface.type = RHINativeSurfaceType::GLFW;
+                    break;
+                case WindowNativeHandleType::Unknown:
+                default:
+                    surface.type = RHINativeSurfaceType::Unknown;
+                    break;
+            }
+            return surface;
+        }
+
         std::string ResolveRuntimeShaderPath(
             const std::string& shader_directory,
             const char* shader_name) {
@@ -141,6 +160,499 @@ namespace leisure {
         }
     }  // namespace
 
+    struct Engine::FrameRunContext {
+        struct PhaseTiming {
+            FramePhase phase = FramePhase::ToolUI;
+            double cpu_time_ms = 0.0;
+        };
+
+        Engine* engine = nullptr;
+        std::chrono::high_resolution_clock::time_point* last_time = nullptr;
+        float delta_time = 0.0f;
+        uint32_t max_frames = 0;
+        uint32_t* image_index = nullptr;
+        IRHICommandBuffer* command_buffer = nullptr;
+        std::chrono::high_resolution_clock::time_point cpu_frame_start;
+        RenderFrameData* frame_data = nullptr;
+        RenderGraph* render_graph = nullptr;
+        std::vector<PhaseTiming> phase_timings;
+
+        bool Execute() {
+            const FrameScheduler frame_scheduler;
+            const std::array<FramePhaseStep, 23> frame_steps = {
+                FramePhaseStep{FramePhase::InputBeginFrame,
+                               &FrameRunContext::InputBeginFrameCallback,
+                               this},
+                FramePhaseStep{FramePhase::PlatformEvents,
+                               &FrameRunContext::PlatformEventsCallback,
+                               this, false},
+                FramePhaseStep{FramePhase::InputUpdate,
+                               &FrameRunContext::InputUpdateCallback, this},
+                FramePhaseStep{FramePhase::FrameTiming,
+                               &FrameRunContext::FrameTimingCallback, this},
+                FramePhaseStep{FramePhase::BeginFrameStats,
+                               &FrameRunContext::BeginFrameStatsCallback,
+                               this},
+                FramePhaseStep{FramePhase::AudioUpdate,
+                               &FrameRunContext::AudioUpdateCallback, this},
+                FramePhaseStep{FramePhase::WaitForFrameSlot,
+                               &FrameRunContext::WaitForFrameSlotCallback,
+                               this},
+                FramePhaseStep{FramePhase::AcquireSwapchainImage,
+                               &FrameRunContext::AcquireSwapchainImageCallback,
+                               this},
+                FramePhaseStep{FramePhase::BeginCommandRecording,
+                               &FrameRunContext::BeginCommandRecordingCallback,
+                               this},
+                FramePhaseStep{FramePhase::ToolUI,
+                               &FrameRunContext::ToolUICallback, this},
+                FramePhaseStep{FramePhase::ApplicationUpdate,
+                               &FrameRunContext::ApplicationUpdateCallback,
+                               this},
+                FramePhaseStep{FramePhase::UserUpdate,
+                               &FrameRunContext::UserUpdateCallback, this},
+                FramePhaseStep{FramePhase::Physics,
+                               &FrameRunContext::PhysicsCallback, this},
+                FramePhaseStep{
+                    FramePhase::SceneUpdateAndExtraction,
+                    &FrameRunContext::SceneUpdateAndExtractionCallback, this},
+                FramePhaseStep{FramePhase::OverlayBuild,
+                               &FrameRunContext::OverlayBuildCallback, this},
+                FramePhaseStep{FramePhase::RenderGraphSetup,
+                               &FrameRunContext::RenderGraphSetupCallback,
+                               this},
+                FramePhaseStep{FramePhase::RenderFrame,
+                               &FrameRunContext::RenderFrameCallback, this},
+                FramePhaseStep{FramePhase::EndCommandRecording,
+                               &FrameRunContext::EndCommandRecordingCallback,
+                               this},
+                FramePhaseStep{FramePhase::SubmitFrame,
+                               &FrameRunContext::SubmitFrameCallback, this},
+                FramePhaseStep{FramePhase::CaptureScreenshot,
+                               &FrameRunContext::CaptureScreenshotCallback,
+                               this},
+                FramePhaseStep{FramePhase::PresentFrame,
+                               &FrameRunContext::PresentFrameCallback, this},
+                FramePhaseStep{FramePhase::EndFrameStats,
+                               &FrameRunContext::EndFrameStatsCallback, this},
+                FramePhaseStep{FramePhase::AdvanceFrame,
+                               &FrameRunContext::AdvanceFrameCallback, this},
+            };
+            if (!engine->performance_stats_) {
+                return frame_scheduler.Execute(frame_steps);
+            }
+            phase_timings.clear();
+            phase_timings.reserve(frame_steps.size());
+            return frame_scheduler.Execute(
+                frame_steps,
+                FramePhaseProfileSink{
+                    .record = &FrameRunContext::RecordPhaseProfile,
+                    .context = this,
+                });
+        }
+
+        static FrameRunContext& From(void* user_data) {
+            return *static_cast<FrameRunContext*>(user_data);
+        }
+
+        static void RecordPhaseProfile(
+            FramePhase phase, double cpu_time_ms, void* user_data) {
+            From(user_data).phase_timings.push_back(PhaseTiming{
+                .phase = phase,
+                .cpu_time_ms = cpu_time_ms,
+            });
+        }
+
+        static bool InputBeginFrameCallback(void* user_data) {
+            return From(user_data).InputBeginFrame();
+        }
+
+        static bool PlatformEventsCallback(void* user_data) {
+            return From(user_data).PlatformEvents();
+        }
+
+        static bool InputUpdateCallback(void* user_data) {
+            return From(user_data).InputUpdate();
+        }
+
+        static bool FrameTimingCallback(void* user_data) {
+            return From(user_data).FrameTiming();
+        }
+
+        static bool BeginFrameStatsCallback(void* user_data) {
+            return From(user_data).BeginFrameStats();
+        }
+
+        static bool AudioUpdateCallback(void* user_data) {
+            return From(user_data).AudioUpdate();
+        }
+
+        static bool WaitForFrameSlotCallback(void* user_data) {
+            return From(user_data).WaitForFrameSlot();
+        }
+
+        static bool AcquireSwapchainImageCallback(void* user_data) {
+            return From(user_data).AcquireSwapchainImage();
+        }
+
+        static bool BeginCommandRecordingCallback(void* user_data) {
+            return From(user_data).BeginCommandRecording();
+        }
+
+        static bool ToolUICallback(void* user_data) {
+            return From(user_data).ToolUI();
+        }
+
+        static bool ApplicationUpdateCallback(void* user_data) {
+            return From(user_data).ApplicationUpdate();
+        }
+
+        static bool UserUpdateCallback(void* user_data) {
+            return From(user_data).UserUpdate();
+        }
+
+        static bool PhysicsCallback(void* user_data) {
+            return From(user_data).Physics();
+        }
+
+        static bool SceneUpdateAndExtractionCallback(void* user_data) {
+            return From(user_data).SceneUpdateAndExtraction();
+        }
+
+        static bool OverlayBuildCallback(void* user_data) {
+            return From(user_data).OverlayBuild();
+        }
+
+        static bool RenderGraphSetupCallback(void* user_data) {
+            return From(user_data).RenderGraphSetup();
+        }
+
+        static bool RenderFrameCallback(void* user_data) {
+            return From(user_data).RenderFrame();
+        }
+
+        static bool EndCommandRecordingCallback(void* user_data) {
+            return From(user_data).EndCommandRecording();
+        }
+
+        static bool SubmitFrameCallback(void* user_data) {
+            return From(user_data).SubmitFrame();
+        }
+
+        static bool CaptureScreenshotCallback(void* user_data) {
+            return From(user_data).CaptureScreenshot();
+        }
+
+        static bool PresentFrameCallback(void* user_data) {
+            return From(user_data).PresentFrame();
+        }
+
+        static bool EndFrameStatsCallback(void* user_data) {
+            return From(user_data).EndFrameStats();
+        }
+
+        static bool AdvanceFrameCallback(void* user_data) {
+            return From(user_data).AdvanceFrame();
+        }
+
+        bool InputBeginFrame() {
+            if (engine->input_system_) {
+                engine->input_system_->BeginFrame();
+            }
+            return true;
+        }
+
+        bool PlatformEvents() {
+            if (!engine->window_->Update()) {
+                engine->shutdown_requested_ = true;
+                return false;
+            }
+            return true;
+        }
+
+        bool InputUpdate() {
+            if (engine->input_system_) {
+                engine->input_system_->Update();
+            }
+            return true;
+        }
+
+        bool FrameTiming() {
+            const auto current_time =
+                std::chrono::high_resolution_clock::now();
+            delta_time =
+                std::chrono::duration<float>(current_time - *last_time)
+                    .count();
+            *last_time = current_time;
+            engine->elapsed_time_ += delta_time;
+            cpu_frame_start = std::chrono::high_resolution_clock::now();
+            return true;
+        }
+
+        bool BeginFrameStats() {
+            if (engine->performance_stats_) {
+                engine->performance_stats_->BeginFrame(delta_time);
+            }
+            return true;
+        }
+
+        bool AudioUpdate() {
+            if (engine->audio_system_) {
+                engine->audio_system_->Update();
+            }
+            return true;
+        }
+
+        bool WaitForFrameSlot() {
+            engine->in_flight_fences_[engine->current_frame_]->Wait(
+                UINT64_MAX);
+            if (engine->renderer_) {
+                engine->renderer_->ResetBindGroupPool(
+                    engine->current_frame_);
+            }
+            return true;
+        }
+
+        bool AcquireSwapchainImage() {
+            if (!engine->swapchain_->AcquireNextImage(
+                    *image_index,
+                    engine->image_available_semaphores_[
+                        engine->current_frame_].get(),
+                    nullptr)) {
+                LOG_WARN("Failed to acquire swapchain image");
+                return false;
+            }
+            return true;
+        }
+
+        bool BeginCommandRecording() {
+            engine->in_flight_fences_[engine->current_frame_]->Reset();
+            command_buffer->Reset();
+            if (!command_buffer->Begin()) {
+                LOG_ERROR("Failed to begin command buffer");
+                return false;
+            }
+            if (engine->swapchain_) {
+                command_buffer->SetSwapchainDepthAttachment(
+                    engine->swapchain_.get());
+            }
+            return true;
+        }
+
+        bool ToolUI() {
+            if (engine->tool_ui_backend_) {
+                engine->tool_ui_backend_->BeginFrame();
+                if (engine->performance_stats_ &&
+                    engine->performance_stats_->IsOverlayVisible()) {
+                    DrawPerformanceStatsUI(
+                        *engine->tool_ui_backend_,
+                        engine->performance_stats_->GetSnapshot(),
+                        &engine->localization_);
+                }
+                if (engine->tool_ui_callback_) {
+                    engine->tool_ui_callback_(*engine->tool_ui_backend_);
+                }
+                engine->tool_ui_backend_->EndFrame();
+            }
+            return true;
+        }
+
+        bool ApplicationUpdate() {
+            if (engine->application_) {
+                engine->application_->OnUpdate(*engine, delta_time);
+            }
+            return true;
+        }
+
+        bool UserUpdate() {
+            if (engine->update_callback_) {
+                engine->update_callback_(delta_time);
+            }
+            return true;
+        }
+
+        bool Physics() {
+            if (engine->physics_world_) {
+                FrameFixedStepPolicy policy;
+                policy.fixed_time_step =
+                    engine->config_.physics.fixed_time_step;
+                policy.max_steps_per_frame =
+                    engine->config_.physics.max_sub_steps;
+
+                FrameFixedStepState fixed_step_state{
+                    engine->physics_fixed_step_accumulator_};
+                const FrameFixedStepPlan plan = PlanFixedSteps(
+                    &fixed_step_state,
+                    FrameFixedStepPlanRequest{
+                        .delta_time = delta_time,
+                        .manual_step_requests =
+                            engine->physics_step_requests_,
+                        .automatic_enabled = !engine->physics_paused_,
+                        .policy = policy,
+                    });
+                engine->physics_fixed_step_accumulator_ =
+                    fixed_step_state.accumulator;
+                engine->physics_step_requests_ =
+                    plan.remaining_manual_step_requests;
+                for (uint32_t step = 0; step < plan.step_count; ++step) {
+                    engine->physics_world_->Step(plan.fixed_delta_time);
+                }
+            }
+            return true;
+        }
+
+        bool SceneUpdateAndExtraction() {
+            if (engine->scene_) {
+                engine->scene_->Update(delta_time);
+                if (engine->renderer_) {
+                    engine->scene_->UpdateActiveCameraRenderView(
+                        engine->renderer_->GetRenderWidth(),
+                        engine->renderer_->GetRenderHeight(),
+                        engine->elapsed_time_);
+                }
+                engine->scene_->BuildRenderFrameData(frame_data);
+            }
+            engine->renderer_->SubmitFrameData(*frame_data);
+            return true;
+        }
+
+        bool OverlayBuild() {
+            if (engine->overlay_renderer_) {
+                float dpi_scale = 1.0f;
+                if (engine->window_) {
+                    const int content_width =
+                        std::max(1, engine->window_->GetContentWidth());
+                    const int content_height =
+                        std::max(1, engine->window_->GetContentHeight());
+                    const float scale_x =
+                        static_cast<float>(std::max(
+                            1u, engine->renderer_->GetRenderWidth())) /
+                        static_cast<float>(content_width);
+                    const float scale_y =
+                        static_cast<float>(std::max(
+                            1u, engine->renderer_->GetRenderHeight())) /
+                        static_cast<float>(content_height);
+                    dpi_scale = std::max(
+                        0.01f, (scale_x + scale_y) * 0.5f);
+                }
+                engine->overlay_renderer_->BeginFrame(
+                    std::max(1u, engine->renderer_->GetRenderWidth()),
+                    std::max(1u, engine->renderer_->GetRenderHeight()),
+                    dpi_scale);
+                if (engine->overlay_ui_callback_) {
+                    engine->overlay_ui_callback_(
+                        engine->overlay_renderer_->GetUI(), *frame_data);
+                }
+            }
+            return true;
+        }
+
+        bool RenderGraphSetup() {
+            if (engine->pre_render_callback_) {
+                render_graph->AddPass(
+                    "Legacy Pre-Render",
+                    nullptr,
+                    [engine_ptr = engine,
+                     command_buffer_ptr = command_buffer,
+                     frame_data_ptr = frame_data](
+                        const RenderGraphContext&) {
+                        engine_ptr->pre_render_callback_(
+                            command_buffer_ptr, *frame_data_ptr);
+                        return true;
+                    });
+            }
+            if (engine->render_graph_callback_) {
+                engine->render_graph_callback_(*render_graph, *frame_data);
+            }
+            return true;
+        }
+
+        bool RenderFrame() {
+            if (!engine->renderer_->RenderFrame(
+                    command_buffer, *image_index, engine->current_frame_,
+                    render_graph)) {
+                LOG_ERROR("Failed to render frame");
+                return false;
+            }
+            return true;
+        }
+
+        bool EndCommandRecording() {
+            if (!command_buffer->End()) {
+                LOG_ERROR("Failed to end command buffer");
+                return false;
+            }
+            return true;
+        }
+
+        bool SubmitFrame() {
+            command_buffer->Submit(
+                engine->image_available_semaphores_[
+                    engine->current_frame_].get(),
+                engine->render_finished_semaphores_[
+                    engine->current_frame_].get(),
+                engine->in_flight_fences_[engine->current_frame_].get());
+            return true;
+        }
+
+        bool CaptureScreenshot() {
+            if (!engine->screenshot_request_path_.empty()) {
+                engine->in_flight_fences_[engine->current_frame_]->Wait(
+                    UINT64_MAX);
+                RHISwapchainCapture capture;
+                if (engine->swapchain_->CaptureImage(
+                        *image_index, &capture) &&
+                    SaveRGBA8AsBMP(engine->screenshot_request_path_,
+                                   capture)) {
+                    LOG_INFO("Saved screenshot '{}'",
+                             engine->screenshot_request_path_);
+                } else {
+                    LOG_ERROR("Failed to save screenshot '{}'",
+                              engine->screenshot_request_path_);
+                }
+                engine->screenshot_request_path_.clear();
+            }
+            return true;
+        }
+
+        bool PresentFrame() {
+            if (!engine->swapchain_->Present(
+                    *image_index,
+                    engine->render_finished_semaphores_[
+                        engine->current_frame_].get())) {
+                LOG_WARN("Failed to present frame");
+            }
+            return true;
+        }
+
+        bool EndFrameStats() {
+            if (engine->performance_stats_) {
+                for (const PhaseTiming& timing : phase_timings) {
+                    if (timing.phase == FramePhase::EndFrameStats ||
+                        timing.phase == FramePhase::AdvanceFrame) {
+                        continue;
+                    }
+                    engine->performance_stats_->RecordCpuScope(
+                        std::string(FramePhaseName(timing.phase)),
+                        "engine.frame_phase", 0, timing.cpu_time_ms);
+                }
+                const auto cpu_frame_end =
+                    std::chrono::high_resolution_clock::now();
+                const float cpu_frame_time_ms =
+                    std::chrono::duration<float, std::milli>(
+                        cpu_frame_end - cpu_frame_start).count();
+                engine->performance_stats_->EndFrame(cpu_frame_time_ms);
+            }
+            return true;
+        }
+
+        bool AdvanceFrame() {
+            engine->current_frame_ =
+                (engine->current_frame_ + 1) % max_frames;
+            return true;
+        }
+    };
+
     Engine::Engine() {
     }
 
@@ -166,6 +678,9 @@ namespace leisure {
         RegisterPerformanceStatsUILocalization(&localization_);
         running_ = false;
         shutdown_requested_ = false;
+        physics_paused_ = false;
+        physics_step_requests_ = 0;
+        physics_fixed_step_accumulator_ = 0.0f;
         event_bus_ = std::make_unique<EventBus>();
         input_system_ = std::make_unique<InputSystem>();
         if (config.enable_audio) {
@@ -306,8 +821,16 @@ namespace leisure {
             LOG_ERROR("Failed to create swapchain for the selected backend");
             return false;
         }
-        
-        if (!swapchain_->Initialize(rhi_device_.get(), window_.get(), swapchain_config)) {
+
+        const RHINativeSurface native_surface =
+            ToRHINativeSurface(window_->GetNativeHandle());
+        if (!native_surface.IsValid()) {
+            LOG_ERROR("Window did not provide a valid native surface");
+            return false;
+        }
+
+        if (!swapchain_->Initialize(
+                rhi_device_.get(), native_surface, swapchain_config)) {
             LOG_ERROR("Failed to initialize swapchain");
             return false;
         }
@@ -373,10 +896,16 @@ namespace leisure {
                                          ->GetFrameTextureReads()) {
                                     builder.ReadTexture(texture);
                                 }
-                                builder.WriteBackbuffer();
+                                builder.WriteBackbuffer(
+                                    RenderGraphAttachmentOps::LoadStore());
                             },
                             [this, image_index](
                                 const RenderGraphContext& context) {
+                                const RenderGraphAttachmentOps color_ops =
+                                    context.GetAttachmentOps(
+                                        RenderGraphResource::Backbuffer(),
+                                        RenderGraphTextureAccess::ColorAttachment,
+                                        RenderGraphAttachmentOps::LoadStore());
                                 return context.renderer
                                     ->RenderBackbufferOverlayPass(
                                         context.command_buffer, image_index,
@@ -384,7 +913,8 @@ namespace leisure {
                                                    command_buffer) {
                                             tool_ui_backend_->Render(
                                                 command_buffer);
-                                        });
+                                        },
+                                        color_ops);
                             });
                     }
                 });
@@ -457,204 +987,27 @@ namespace leisure {
         }
 
         while (!shutdown_requested_) {
-            if (input_system_) {
-                input_system_->BeginFrame();
-            }
-            if (!window_->Update()) {
-                shutdown_requested_ = true;
-                break;
-            }
-            if (input_system_) {
-                input_system_->Update();
-            }
-
-            // Calculate delta time
-            auto current_time = std::chrono::high_resolution_clock::now();
-            float delta_time = std::chrono::duration<float>(current_time - last_time).count();
-            last_time = current_time;
-            elapsed_time_ += delta_time;
-            const auto cpu_frame_start =
-                std::chrono::high_resolution_clock::now();
-
-            if (performance_stats_) {
-                performance_stats_->BeginFrame(delta_time);
-            }
-            if (audio_system_) {
-                audio_system_->Update();
-            }
-            
-            uint32_t max_frames = static_cast<uint32_t>(command_buffers_.size());
-
-            // Wait for the previous frame to finish
-            in_flight_fences_[current_frame_]->Wait(UINT64_MAX);
-
-            // Free descriptor sets from the frame slot whose fence just completed.
-            if (renderer_) {
-                renderer_->ResetDescriptorPool(current_frame_);
-            }
-
-            // Acquire next image from swapchain (signal semaphore when ready)
+            const uint32_t max_frames =
+                static_cast<uint32_t>(command_buffers_.size());
             uint32_t image_index = 0;
-            if (!swapchain_->AcquireNextImage(image_index, image_available_semaphores_[current_frame_].get(), nullptr)) {
-                LOG_WARN("Failed to acquire swapchain image");
-                continue;
-            }
-
-            // Reset fence before using it
-            in_flight_fences_[current_frame_]->Reset();
-
-            // Get the command buffer for this frame
-            auto& command_buffer = command_buffers_[current_frame_];
-
-            // Reset command buffer before recording new commands
-            command_buffer->Reset();
-
-            // Begin command buffer recording
-            if (!command_buffer->Begin()) {
-                LOG_ERROR("Failed to begin command buffer");
-                continue;
-            }
-
-            // Set depth attachment on the command buffer
-            if (swapchain_) {
-                command_buffer->SetDepthAttachment(
-                    swapchain_->GetDepthImage(),
-                    swapchain_->GetDepthImageView()
-                );
-            }
-
-            if (tool_ui_backend_) {
-                tool_ui_backend_->BeginFrame();
-                if (performance_stats_ &&
-                    performance_stats_->IsOverlayVisible()) {
-                    DrawPerformanceStatsUI(
-                        *tool_ui_backend_,
-                        performance_stats_->GetSnapshot(),
-                        &localization_);
-                }
-                if (tool_ui_callback_) tool_ui_callback_(*tool_ui_backend_);
-                tool_ui_backend_->EndFrame();
-            }
-
-            if (application_) {
-                application_->OnUpdate(*this, delta_time);
-            }
-            if (update_callback_) {
-                update_callback_(delta_time);
-            }
-
-            if (physics_world_) {
-                physics_world_->Update(delta_time);
-            }
-            
-            // Update scene (call update callbacks on all nodes)
-            if (scene_) {
-                scene_->Update(delta_time);
-                if (renderer_) {
-                    scene_->UpdateActiveCameraRenderView(
-                        renderer_->GetRenderWidth(),
-                        renderer_->GetRenderHeight(),
-                        elapsed_time_);
-                }
-            }
-
+            IRHICommandBuffer* command_buffer =
+                command_buffers_[current_frame_].get();
             RenderFrameData frame_data;
-            if (scene_) {
-                scene_->BuildRenderFrameData(&frame_data);
-            }
-            renderer_->SubmitFrameData(frame_data);
-            if (overlay_renderer_) {
-                float dpi_scale = 1.0f;
-                if (window_) {
-                    const int content_width =
-                        std::max(1, window_->GetContentWidth());
-                    const int content_height =
-                        std::max(1, window_->GetContentHeight());
-                    const float scale_x =
-                        static_cast<float>(std::max(
-                            1u, renderer_->GetRenderWidth())) /
-                        static_cast<float>(content_width);
-                    const float scale_y =
-                        static_cast<float>(std::max(
-                            1u, renderer_->GetRenderHeight())) /
-                        static_cast<float>(content_height);
-                    dpi_scale = std::max(0.01f, (scale_x + scale_y) * 0.5f);
-                }
-                overlay_renderer_->BeginFrame(
-                    std::max(1u, renderer_->GetRenderWidth()),
-                    std::max(1u, renderer_->GetRenderHeight()),
-                    dpi_scale);
-                if (overlay_ui_callback_) {
-                    overlay_ui_callback_(
-                        overlay_renderer_->GetUI(), frame_data);
-                }
-            }
             RenderGraph render_graph;
-            if (pre_render_callback_) {
-                render_graph.AddPass(
-                    "Legacy Pre-Render",
-                    nullptr,
-                    [&](const RenderGraphContext&) {
-                        pre_render_callback_(
-                            command_buffer.get(), frame_data);
-                        return true;
-                    });
-            }
-            if (render_graph_callback_) {
-                render_graph_callback_(render_graph, frame_data);
-            }
-
-            // Render the frame (process all pending draw calls)
-            if (!renderer_->RenderFrame(
-                    command_buffer.get(), image_index, current_frame_,
-                    &render_graph)) {
-                LOG_ERROR("Failed to render frame");
-                continue;
-            }
-
-            // End command buffer recording
-            if (!command_buffer->End()) {
-                LOG_ERROR("Failed to end command buffer");
-                continue;
-            }
-
-            // Submit command buffer with proper synchronization
-            command_buffer->Submit(
-                image_available_semaphores_[current_frame_].get(),
-                render_finished_semaphores_[current_frame_].get(),
-                in_flight_fences_[current_frame_].get()
-            );
-
-            if (!screenshot_request_path_.empty()) {
-                in_flight_fences_[current_frame_]->Wait(UINT64_MAX);
-                RHISwapchainCapture capture;
-                if (swapchain_->CaptureImage(image_index, &capture) &&
-                    SaveRGBA8AsBMP(screenshot_request_path_, capture)) {
-                    LOG_INFO("Saved screenshot '{}'",
-                             screenshot_request_path_);
-                } else {
-                    LOG_ERROR("Failed to save screenshot '{}'",
-                              screenshot_request_path_);
+            FrameRunContext phase_context;
+            phase_context.engine = this;
+            phase_context.last_time = &last_time;
+            phase_context.max_frames = max_frames;
+            phase_context.image_index = &image_index;
+            phase_context.command_buffer = command_buffer;
+            phase_context.frame_data = &frame_data;
+            phase_context.render_graph = &render_graph;
+            if (!phase_context.Execute()) {
+                if (shutdown_requested_) {
+                    break;
                 }
-                screenshot_request_path_.clear();
+                continue;
             }
-
-            // Present the frame
-            if (!swapchain_->Present(image_index, render_finished_semaphores_[current_frame_].get())) {
-                LOG_WARN("Failed to present frame");
-            }
-
-            if (performance_stats_) {
-                const auto cpu_frame_end =
-                    std::chrono::high_resolution_clock::now();
-                const float cpu_frame_time_ms =
-                    std::chrono::duration<float, std::milli>(
-                        cpu_frame_end - cpu_frame_start).count();
-                performance_stats_->EndFrame(cpu_frame_time_ms);
-            }
-
-            // Move to next frame
-            current_frame_ = (current_frame_ + 1) % max_frames;
         }
 
         running_ = false;
@@ -681,6 +1034,19 @@ namespace leisure {
 
     void Engine::RequestScreenshot(std::string output_path) {
         screenshot_request_path_ = std::move(output_path);
+    }
+
+    void Engine::SetPhysicsPaused(bool paused) {
+        physics_paused_ = paused;
+        if (!physics_paused_) {
+            physics_step_requests_ = 0;
+        }
+    }
+
+    void Engine::StepPhysicsOnce() {
+        if (physics_world_) {
+            ++physics_step_requests_;
+        }
     }
 
     bool Engine::LoadEnvironmentMap(
@@ -804,6 +1170,9 @@ namespace leisure {
         LOG_INFO("Engine Shutdown()");
         shutdown_requested_ = true;
         running_ = false;
+        physics_paused_ = false;
+        physics_step_requests_ = 0;
+        physics_fixed_step_accumulator_ = 0.0f;
 
         if (application_ && application_started_) {
             application_->OnShutdown(*this);

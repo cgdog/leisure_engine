@@ -56,4 +56,19 @@ bool PickEditorLightOverlayScreen(
     float origin_pick_radius,
     EditorLightOverlayScreenHit* hit);
 
+bool PickEditorLightOverlayOriginScreen(
+    const Vec2& mouse_position,
+    const Vec2& origin_position,
+    bool origin_visible,
+    std::span<const EditorLightOverlayScreenLine> lines,
+    float line_pick_radius,
+    float origin_pick_radius,
+    EditorLightOverlayScreenHit* hit);
+
+bool PickEditorLightOverlayDirectionHandleScreen(
+    const Vec2& mouse_position,
+    std::span<const EditorLightOverlayScreenLine> lines,
+    float handle_pick_radius,
+    EditorLightOverlayScreenHit* hit);
+
 }  // namespace leisure::editor

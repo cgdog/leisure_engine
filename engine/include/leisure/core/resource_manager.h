@@ -1,13 +1,16 @@
 #pragma once
 
+#include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
-#include <memory>
+#include <utility>
 #include <vector>
 #include <leisure/math/math.h>
 #include "leisure/animation/animation.h"
 #include "leisure/core/material.h"
 #include "leisure/core/resource.h"
+#include "leisure/core/resource_path_resolver.h"
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_texture.h"
 #include "leisure/render/renderer.h"
@@ -73,6 +76,14 @@ struct GLTFMeshInstance {
     int32_t skin_index = -1;
     Mat4 transform = Mat4(1.0f);
     std::string name;
+};
+
+struct GLTFSubresourceDiagnostic {
+    std::string kind;
+    int32_t source_index = -1;
+    std::string uri;
+    std::string resolved_path;
+    std::string detail;
 };
 
 /**
@@ -233,6 +244,13 @@ public:
     const std::vector<GLTFAnimationClip>& GetAnimations() const {
         return animations_;
     }
+    const std::vector<GLTFSubresourceDiagnostic>&
+    GetSubresourceDiagnostics() const {
+        return subresource_diagnostics_;
+    }
+    bool HasSubresourceDiagnostics() const {
+        return !subresource_diagnostics_.empty();
+    }
     bool HasBounds() const { return bounds_.valid; }
     const ResourceBounds& GetBounds() const { return bounds_; }
 
@@ -247,6 +265,7 @@ private:
     std::vector<uint32_t> scene_root_nodes_;
     std::vector<GLTFSkin> skins_;
     std::vector<GLTFAnimationClip> animations_;
+    std::vector<GLTFSubresourceDiagnostic> subresource_diagnostics_;
     ResourceBounds bounds_;
 };
 
@@ -304,6 +323,67 @@ public:
      * @return Shared pointer to texture resource.
      */
     std::shared_ptr<Texture> LoadTexture(const std::string& path);
+    /**
+     * @brief Load or get cached texture from an image file with color-space
+     * selection for ordinary 8-bit images.
+     */
+    std::shared_ptr<Texture> LoadTexture(const std::string& path, bool srgb);
+
+    struct TextureUploadFormatChoice {
+        RHITextureFormat requested_format = RHITextureFormat::R8G8B8A8_UNORM;
+        RHITextureFormat selected_format = RHITextureFormat::R8G8B8A8_UNORM;
+        bool supported = false;
+        bool used_fallback = false;
+    };
+
+    enum class KTX2TranscodeTarget {
+        RGBA32,
+        ASTC_4x4_RGBA,
+        ETC2_RGBA,
+        BC7_RGBA,
+        BC3_RGBA,
+    };
+
+    struct KTX2TranscodeTargetChoice {
+        KTX2TranscodeTarget target = KTX2TranscodeTarget::RGBA32;
+        const char* name = "RGBA32";
+        bool compressed = false;
+        bool supported = false;
+    };
+
+    /**
+     * @brief Builds the cache key used for ordinary texture loads.
+     *
+     * The path should already be resolved through ResolvePath. The color-space
+     * suffix intentionally keeps sRGB and linear views of the same file
+     * distinct because they require different GPU formats.
+     */
+    static std::string BuildTextureCacheKey(
+        const std::string& resolved_path, bool srgb);
+
+    /**
+     * @brief Selects the GPU format for ordinary 8-bit RGBA texture uploads.
+     */
+    static TextureUploadFormatChoice ChooseTextureUploadFormat(
+        const IRHIDevice* device, bool srgb);
+
+    /**
+     * @brief Selects the GPU format for floating-point RGBA texture uploads.
+     */
+    static TextureUploadFormatChoice ChooseFloatTextureUploadFormat(
+        const IRHIDevice* device);
+
+    /**
+     * @brief Selects the GPU upload format for a decoded KTX2 file format.
+     */
+    static TextureUploadFormatChoice ChooseKTX2UploadFormat(
+        const IRHIDevice* device, RHITextureFormat file_format);
+
+    /**
+     * @brief Selects a BasisU KTX2 transcode target from typed RHI features.
+     */
+    static KTX2TranscodeTargetChoice ChooseKTX2TranscodeTarget(
+        const IRHIDevice* device);
 
     /**
      * @brief Load or get cached mesh from file (e.g., OBJ, glTF).
@@ -370,7 +450,11 @@ public:
      * @brief Gets the normalized asset search path list.
      */
     const std::vector<std::string>& GetSearchPaths() const {
-        return search_paths_;
+        return path_resolver_.GetSearchPaths();
+    }
+
+    const ResourcePathResolver& GetPathResolver() const {
+        return path_resolver_;
     }
 
     /**
@@ -381,6 +465,17 @@ public:
      * or the original normalized relative path otherwise.
      */
     std::string ResolvePath(const std::string& path) const;
+
+    /**
+     * @brief Resolves an asset path and returns structured diagnostics.
+     */
+    ResourcePathResolution ResolvePathWithDiagnostics(
+        const std::string& path) const;
+
+    /**
+     * @brief Returns details from the most recent failed load operation.
+     */
+    const std::string& GetLastError() const { return last_error_; }
 
     /**
      * @brief Clear all cached resources.
@@ -402,7 +497,8 @@ public:
 
 private:
     IRHIDevice* device_;
-    std::vector<std::string> search_paths_;
+    ResourcePathResolver path_resolver_;
+    std::string last_error_;
 
     // Resource caches
     std::unordered_map<std::string, std::shared_ptr<Texture>> textures_;
@@ -418,6 +514,8 @@ private:
     std::shared_ptr<Texture> LoadEXRTextureFromFile(const std::string& path);
     std::shared_ptr<Texture> LoadKTX2TextureFromFile(const std::string& path);
     std::shared_ptr<Mesh> LoadMeshFromFile(const std::string& path);
+    void ClearLastError() { last_error_.clear(); }
+    void SetLastError(std::string message) { last_error_ = std::move(message); }
     std::shared_ptr<Mesh> CreateCube();
     std::shared_ptr<Mesh> CreateSphere();
     std::shared_ptr<Mesh> CreateIcosphere();

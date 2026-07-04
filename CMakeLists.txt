@@ -17,10 +17,25 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 option(LEISURE_BUILD_EXAMPLES "Build Leisure Engine development examples" ON)
 option(LEISURE_BUILD_EDITOR "Build Leisure Engine editor" OFF)
 option(LEISURE_BUILD_TESTS "Build Leisure Engine tests" OFF)
+option(LEISURE_ENABLE_DISPLAY_SMOKE_TESTS
+    "Register display-enabled fixed-frame example smoke tests" OFF)
+option(LEISURE_ENABLE_RHI_WINDOW_CONFORMANCE
+    "Register display-enabled RHI window/swapchain conformance tests" OFF)
+option(LEISURE_REQUIRE_DISPLAY_SMOKE_BASELINE
+    "Require display smoke screenshot baselines when a baseline dir is set" OFF)
+option(LEISURE_REQUIRE_DISPLAY_SMOKE_REVIEWED_BASELINE
+    "Require display smoke baseline manifest entries to match screenshots" OFF)
+option(LEISURE_REQUIRE_DISPLAY_SMOKE_SCREENSHOT_VARIATION
+    "Require display smoke screenshots to contain RGB variation" OFF)
+set(LEISURE_DISPLAY_SMOKE_EXAMPLES "primitives" CACHE STRING
+    "Comma-separated examples for the display-enabled fixed-frame smoke CTest")
+set(LEISURE_DISPLAY_SMOKE_BASELINE_DIR "" CACHE STRING
+    "Optional baseline directory for display-enabled fixed-frame smoke tests")
 
 if(LEISURE_BUILD_TESTS)
     include(CTest)
     enable_testing()
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
 endif()
 
 include(cmake/LeisureRHIBackends.cmake)
@@ -106,6 +121,201 @@ if(LEISURE_BUILD_EXAMPLES)
 endif()
 if(LEISURE_BUILD_EDITOR)
     add_subdirectory(editor)
+endif()
+
+if(LEISURE_BUILD_TESTS)
+    add_test(
+        NAME leisure_screenshot_diff_self_test
+        COMMAND
+            ${Python3_EXECUTABLE}
+            "${PROJECT_SOURCE_DIR}/tools/screenshot_diff.py"
+            --self-test
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(
+        leisure_screenshot_diff_self_test
+        PROPERTIES
+            LABELS "example_smoke_no_window"
+    )
+    add_test(
+        NAME leisure_example_smoke_runner_self_test
+        COMMAND
+            ${Python3_EXECUTABLE}
+            "${PROJECT_SOURCE_DIR}/tools/example_smoke_runner.py"
+            --self-test
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(
+        leisure_example_smoke_runner_self_test
+        PROPERTIES
+            LABELS "example_smoke_no_window"
+    )
+    add_test(
+        NAME leisure_example_smoke_runner_dry_run
+        COMMAND
+            ${Python3_EXECUTABLE}
+            "${PROJECT_SOURCE_DIR}/tools/example_smoke_runner.py"
+            --dry-run
+            --artifact-dir
+            "${CMAKE_BINARY_DIR}/test_artifacts/example_smoke_dry_run"
+            --summary
+            "${CMAKE_BINARY_DIR}/test_artifacts/example_smoke_dry_run/summary.json"
+            --validate-command-contract
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(
+        leisure_example_smoke_runner_dry_run
+        PROPERTIES
+            LABELS "example_smoke_no_window"
+    )
+    add_test(
+        NAME leisure_example_smoke_runner_display_dry_run
+        COMMAND
+            ${Python3_EXECUTABLE}
+            "${PROJECT_SOURCE_DIR}/tools/example_smoke_runner.py"
+            --dry-run
+            --bin-dir
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+            --artifact-dir
+            "${CMAKE_BINARY_DIR}/test_artifacts/example_smoke_display_dry_run"
+            --summary
+            "${CMAKE_BINARY_DIR}/test_artifacts/example_smoke_display_dry_run/summary.json"
+            --examples
+            "${LEISURE_DISPLAY_SMOKE_EXAMPLES}"
+            --baseline-dir
+            "${CMAKE_BINARY_DIR}/test_artifacts/example_smoke_display_baseline"
+            --require-baseline
+            --require-reviewed-baseline
+            --require-screenshot-variation
+            --validate-command-contract
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(
+        leisure_example_smoke_runner_display_dry_run
+        PROPERTIES
+            LABELS "example_smoke_no_window;rhi_conformance_window_config"
+    )
+    add_test(
+        NAME leisure_rhi_conformance_summary_check_self_test
+        COMMAND
+            ${Python3_EXECUTABLE}
+            "${PROJECT_SOURCE_DIR}/tools/rhi_conformance_summary_check.py"
+            --self-test
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(
+        leisure_rhi_conformance_summary_check_self_test
+        PROPERTIES
+            LABELS "rhi_conformance_artifacts"
+    )
+    add_test(
+        NAME leisure_rhi_window_conformance_summary_check_self_test
+        COMMAND
+            ${Python3_EXECUTABLE}
+            "${PROJECT_SOURCE_DIR}/tools/rhi_window_conformance_summary_check.py"
+            --self-test
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(
+        leisure_rhi_window_conformance_summary_check_self_test
+        PROPERTIES
+            LABELS "rhi_conformance_window_config"
+    )
+    add_test(
+        NAME leisure_shader_artifact_manifest_self_test
+        COMMAND
+            ${Python3_EXECUTABLE}
+            "${PROJECT_SOURCE_DIR}/tools/shader_artifact_manifest.py"
+            --self-test
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(
+        leisure_shader_artifact_manifest_self_test
+        PROPERTIES
+            LABELS "shader_artifacts"
+    )
+    add_test(
+        NAME leisure_shader_artifact_manifest_check
+        COMMAND
+            ${Python3_EXECUTABLE}
+            "${PROJECT_SOURCE_DIR}/tools/shader_artifact_manifest.py"
+            --shader-root
+            "${PROJECT_SOURCE_DIR}/engine/shaders"
+            --manifest
+            "${PROJECT_SOURCE_DIR}/engine/shaders/shader_artifacts.json"
+            --validate
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(
+        leisure_shader_artifact_manifest_check
+        PROPERTIES
+            LABELS "shader_artifacts"
+    )
+
+    if(LEISURE_ENABLE_DISPLAY_SMOKE_TESTS)
+        if(NOT LEISURE_BUILD_EXAMPLES)
+            message(FATAL_ERROR
+                "LEISURE_ENABLE_DISPLAY_SMOKE_TESTS requires "
+                "LEISURE_BUILD_EXAMPLES=ON")
+        endif()
+        if(LEISURE_REQUIRE_DISPLAY_SMOKE_BASELINE AND
+           NOT LEISURE_DISPLAY_SMOKE_BASELINE_DIR)
+            message(FATAL_ERROR
+                "LEISURE_REQUIRE_DISPLAY_SMOKE_BASELINE requires "
+                "LEISURE_DISPLAY_SMOKE_BASELINE_DIR")
+        endif()
+        if(LEISURE_REQUIRE_DISPLAY_SMOKE_REVIEWED_BASELINE AND
+           NOT LEISURE_DISPLAY_SMOKE_BASELINE_DIR)
+            message(FATAL_ERROR
+                "LEISURE_REQUIRE_DISPLAY_SMOKE_REVIEWED_BASELINE requires "
+                "LEISURE_DISPLAY_SMOKE_BASELINE_DIR")
+        endif()
+
+        set(_leisure_display_smoke_args
+            --bin-dir
+            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+            --artifact-dir
+            "${CMAKE_BINARY_DIR}/test_artifacts/example_smoke_display"
+            --summary
+            "${CMAKE_BINARY_DIR}/test_artifacts/example_smoke_display/summary.json"
+            --examples
+            "${LEISURE_DISPLAY_SMOKE_EXAMPLES}"
+        )
+        if(LEISURE_DISPLAY_SMOKE_BASELINE_DIR)
+            list(APPEND _leisure_display_smoke_args
+                --baseline-dir
+                "${LEISURE_DISPLAY_SMOKE_BASELINE_DIR}"
+            )
+            if(LEISURE_REQUIRE_DISPLAY_SMOKE_BASELINE)
+                list(APPEND _leisure_display_smoke_args
+                    --require-baseline)
+            endif()
+            if(LEISURE_REQUIRE_DISPLAY_SMOKE_REVIEWED_BASELINE)
+                list(APPEND _leisure_display_smoke_args
+                    --require-reviewed-baseline)
+            endif()
+        endif()
+        if(LEISURE_REQUIRE_DISPLAY_SMOKE_SCREENSHOT_VARIATION)
+            list(APPEND _leisure_display_smoke_args
+                --require-screenshot-variation)
+        endif()
+
+        add_test(
+            NAME leisure_example_smoke_runner_display
+            COMMAND
+                ${Python3_EXECUTABLE}
+                "${PROJECT_SOURCE_DIR}/tools/example_smoke_runner.py"
+                ${_leisure_display_smoke_args}
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        )
+        set_tests_properties(
+            leisure_example_smoke_runner_display
+            PROPERTIES
+                LABELS "example_smoke_display;rhi_conformance_window"
+                TIMEOUT 180
+        )
+        unset(_leisure_display_smoke_args)
+    endif()
 endif()
 
 add_custom_target(leisure_runtime_assets ALL

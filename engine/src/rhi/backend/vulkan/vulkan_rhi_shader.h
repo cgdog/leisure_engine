@@ -18,7 +18,10 @@ namespace leisure {
          * @param file_path Path to compiled SPIRV file (.spv).
          * @param stage Shader stage.
          */
-        VulkanRHIShader(IRHIDevice* device, const std::string& file_path, RHIShaderStage stage);
+        VulkanRHIShader(IRHIDevice* device,
+                        const RHIShaderArtifact& artifact);
+        VulkanRHIShader(IRHIDevice* device, const std::string& file_path,
+                        RHIShaderStage stage);
 
         /**
          * @brief Destroys the shader module.
@@ -30,10 +33,8 @@ namespace leisure {
          */
         RHIShaderStage GetStage() const override { return stage_; }
 
-        /**
-         * @brief Gets the native Vulkan shader module handle.
-         */
-        void* GetNativeHandle() const override { return shader_module_; }
+        bool IsValid() const override { return shader_module_ != VK_NULL_HANDLE; }
+        VkShaderModule NativeShaderModule() const { return shader_module_; }
 
     private:
         VkDevice logical_device_ = VK_NULL_HANDLE;

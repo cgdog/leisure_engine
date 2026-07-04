@@ -42,9 +42,9 @@ struct RenderResources {
 };
 
 inline bool CreateRenderResources(
-    const char* argv0, Engine* engine, ResourceManager* resource_manager,
-    Scene* scene, RenderResources* resources) {
-    if (!engine || !resource_manager || !scene || !resources) {
+    const char* argv0, Engine* engine, Scene* scene,
+    RenderResources* resources) {
+    if (!engine || !scene || !resources) {
         return false;
     }
 
@@ -101,13 +101,11 @@ inline void UpdateRenderResources(
 }
 
 inline std::shared_ptr<SceneNode> CreateVisualNode(
-    Scene* scene, IRenderer* renderer, ResourceManager* resource_manager,
-    RenderResources* resources, const char* name, const char* mesh_name,
+    Scene* scene, RenderResources* resources, const char* name,
+    const char* mesh_name,
     const Vec3& position, const Vec3& scale,
     const Vec4& color,
     const Quat& rotation = Quat(1.0f, 0.0f, 0.0f, 0.0f)) {
-    (void)renderer;
-    (void)resource_manager;
     if (!resources || !resources->assets) {
         return nullptr;
     }
@@ -143,8 +141,7 @@ inline std::shared_ptr<SceneNode> CreateVisualNode(
 }
 
 inline PhysicsBodyHandle CreateBox(
-    PhysicsWorld* physics_world, Scene* scene, IRenderer* renderer,
-    ResourceManager* resource_manager, RenderResources* resources,
+    PhysicsWorld* physics_world, Scene* scene, RenderResources* resources,
     const char* name, const Vec3& position, const Vec3& size,
     const Vec4& color, PhysicsMotionType motion_type,
     const Quat& rotation = Quat(1.0f, 0.0f, 0.0f, 0.0f),
@@ -155,8 +152,8 @@ inline PhysicsBodyHandle CreateBox(
     const Vec3 visual_size =
         Max(size - Vec3(2.0f * inset), Vec3(0.001f));
     auto node = CreateVisualNode(
-        scene, renderer, resource_manager, resources, name, "cube",
-        position, visual_size, color, rotation);
+        scene, resources, name, "cube", position, visual_size, color,
+        rotation);
     if (!node) {
         return kInvalidPhysicsBody;
     }
@@ -172,8 +169,7 @@ inline PhysicsBodyHandle CreateBox(
 }
 
 inline PhysicsBodyHandle CreateSphere(
-    PhysicsWorld* physics_world, Scene* scene, IRenderer* renderer,
-    ResourceManager* resource_manager, RenderResources* resources,
+    PhysicsWorld* physics_world, Scene* scene, RenderResources* resources,
     const char* name, const Vec3& position, float radius,
     const Vec4& color, PhysicsMotionType motion_type,
     float restitution = 0.35f) {
@@ -182,8 +178,8 @@ inline PhysicsBodyHandle CreateSphere(
         kDynamicVisualInset : 0.0f;
     const float visual_radius = std::max(radius - inset, 0.001f);
     auto node = CreateVisualNode(
-        scene, renderer, resource_manager, resources, name, "sphere",
-        position, Vec3(visual_radius * 2.0f), color);
+        scene, resources, name, "sphere", position,
+        Vec3(visual_radius * 2.0f), color);
     if (!node) {
         return kInvalidPhysicsBody;
     }
@@ -199,8 +195,7 @@ inline PhysicsBodyHandle CreateSphere(
 }
 
 inline PhysicsBodyHandle CreateCylinder(
-    PhysicsWorld* physics_world, Scene* scene, IRenderer* renderer,
-    ResourceManager* resource_manager, RenderResources* resources,
+    PhysicsWorld* physics_world, Scene* scene, RenderResources* resources,
     const char* name, const Vec3& position, float radius, float height,
     const Vec4& color, PhysicsMotionType motion_type) {
     const float inset =
@@ -209,8 +204,7 @@ inline PhysicsBodyHandle CreateCylinder(
     const float visual_radius = std::max(radius - inset, 0.001f);
     const float visual_height = std::max(height - 2.0f * inset, 0.001f);
     auto node = CreateVisualNode(
-        scene, renderer, resource_manager, resources, name, "cylinder",
-        position,
+        scene, resources, name, "cylinder", position,
         Vec3(
             visual_radius * 2.0f, visual_height, visual_radius * 2.0f),
         color);
@@ -227,8 +221,7 @@ inline PhysicsBodyHandle CreateCylinder(
 }
 
 inline PhysicsBodyHandle CreateCone(
-    PhysicsWorld* physics_world, Scene* scene, IRenderer* renderer,
-    ResourceManager* resource_manager, RenderResources* resources,
+    PhysicsWorld* physics_world, Scene* scene, RenderResources* resources,
     const char* name, const Vec3& position, float radius, float height,
     const Vec4& color, PhysicsMotionType motion_type) {
     const float inset =
@@ -237,8 +230,7 @@ inline PhysicsBodyHandle CreateCone(
     const float visual_radius = std::max(radius - inset, 0.001f);
     const float visual_height = std::max(height - 2.0f * inset, 0.001f);
     auto node = CreateVisualNode(
-        scene, renderer, resource_manager, resources, name, "cone",
-        position,
+        scene, resources, name, "cone", position,
         Vec3(
             visual_radius * 2.0f, visual_height, visual_radius * 2.0f),
         color);

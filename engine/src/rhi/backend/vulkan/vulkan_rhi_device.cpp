@@ -1,5 +1,6 @@
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_command_buffer.h"
+#include "vulkan_rhi_format.h"
 #include "leisure/render/renderer.h"
 #include <GLFW/glfw3.h>
 #include <leisure/core/logger.h>
@@ -144,27 +145,27 @@ namespace leisure {
             return device_properties.deviceName;
         }
 
-        void* GetNativeInstance() const {
+        VkInstance NativeInstance() const {
             return instance_;
         }
 
-        void* GetNativeDevice() const {
+        VkDevice NativeDevice() const {
             return device_;
         }
 
-        void* GetNativeGraphicsQueue() const {
+        VkQueue NativeGraphicsQueue() const {
             return graphics_queue_;
         }
 
-        VmaAllocator GetVmaAllocator() const {
+        VmaAllocator NativeVmaAllocator() const {
             return allocator_;
         }
 
-        void* GetNativePhysicalDevice() const {
+        VkPhysicalDevice NativePhysicalDevice() const {
             return physical_device_;
         }
 
-        void* GetNativeCommandPool() const {
+        VkCommandPool NativeCommandPool() const {
             return command_pool_;
         }
 
@@ -173,15 +174,131 @@ namespace leisure {
         }
 
         bool SupportsTextureFormat(RHITextureFormat format) const {
+            return HasTextureFormatFeatures(
+                GetTextureFormatFeatures(format),
+                TextureFormatFeature(RHITextureFormatFeature::Sampled));
+        }
+
+        RHITextureFormatFeatureFlags GetTextureFormatFeatures(
+            RHITextureFormat format) const {
             if (physical_device_ == VK_NULL_HANDLE) {
-                return false;
+                return 0;
+            }
+            const VkFormat vk_format = ToVulkanFormat(format);
+            if (vk_format == VK_FORMAT_UNDEFINED) {
+                return 0;
             }
             VkFormatProperties properties{};
             vkGetPhysicalDeviceFormatProperties(
-                physical_device_, static_cast<VkFormat>(format),
-                &properties);
-            return (properties.optimalTilingFeatures &
-                    VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0;
+                physical_device_, vk_format, &properties);
+            const VkFormatFeatureFlags features =
+                properties.optimalTilingFeatures;
+
+            RHITextureFormatFeatureFlags result = 0;
+            if ((features & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0) {
+                result |=
+                    TextureFormatFeature(RHITextureFormatFeature::Sampled);
+            }
+            if ((features & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) != 0) {
+                result |= TextureFormatFeature(
+                    RHITextureFormatFeature::ColorAttachment);
+            }
+            if ((features &
+                 VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) {
+                result |= TextureFormatFeature(
+                    RHITextureFormatFeature::DepthAttachment);
+            }
+            if ((features & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0) {
+                result |=
+                    TextureFormatFeature(RHITextureFormatFeature::Storage);
+            }
+            if ((features & VK_FORMAT_FEATURE_TRANSFER_SRC_BIT) != 0) {
+                result |=
+                    TextureFormatFeature(RHITextureFormatFeature::TransferSrc);
+            }
+            if ((features & VK_FORMAT_FEATURE_TRANSFER_DST_BIT) != 0) {
+                result |=
+                    TextureFormatFeature(RHITextureFormatFeature::TransferDst);
+            }
+            if ((features &
+                 VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0) {
+                result |= TextureFormatFeature(
+                    RHITextureFormatFeature::LinearFiltering);
+            }
+            if ((features & VK_FORMAT_FEATURE_BLIT_SRC_BIT) != 0) {
+                result |=
+                    TextureFormatFeature(RHITextureFormatFeature::BlitSrc);
+            }
+            if ((features & VK_FORMAT_FEATURE_BLIT_DST_BIT) != 0) {
+                result |=
+                    TextureFormatFeature(RHITextureFormatFeature::BlitDst);
+            }
+            return result;
+        }
+
+        RHIBackendCapabilities GetCapabilities() const {
+            RHIBackendCapabilities capabilities{};
+            if (physical_device_ == VK_NULL_HANDLE) {
+                return capabilities;
+            }
+
+            VkPhysicalDeviceProperties properties{};
+            vkGetPhysicalDeviceProperties(physical_device_, &properties);
+
+            VkPhysicalDeviceVulkan12Features vulkan12_features{};
+            vulkan12_features.sType =
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+            VkPhysicalDeviceFeatures2 features{};
+            features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+            features.pNext = &vulkan12_features;
+            vkGetPhysicalDeviceFeatures2(physical_device_, &features);
+
+            uint32_t queue_family_count = 0;
+            vkGetPhysicalDeviceQueueFamilyProperties(
+                physical_device_, &queue_family_count, nullptr);
+            std::vector<VkQueueFamilyProperties> queue_families(
+                queue_family_count);
+            vkGetPhysicalDeviceQueueFamilyProperties(
+                physical_device_, &queue_family_count, queue_families.data());
+            if (graphics_queue_family_index_ < queue_families.size()) {
+                capabilities.supports_compute =
+                    (queue_families[graphics_queue_family_index_].queueFlags &
+                     VK_QUEUE_COMPUTE_BIT) != 0;
+            }
+
+            capabilities.supports_depth_sampling =
+                SupportsTextureFormat(RHITextureFormat::D32_SFLOAT);
+            capabilities.supports_buffer_readback = true;
+            capabilities.supports_texture_readback = true;
+            capabilities.supports_mrt =
+                properties.limits.maxColorAttachments >= 2;
+            capabilities.supports_timestamp_queries =
+                properties.limits.timestampComputeAndGraphics == VK_TRUE;
+            capabilities.supports_descriptor_indexing =
+                vulkan12_features.descriptorIndexing == VK_TRUE;
+            capabilities.supports_bindless_resources =
+                vulkan12_features.descriptorBindingVariableDescriptorCount ==
+                    VK_TRUE &&
+                vulkan12_features.runtimeDescriptorArray == VK_TRUE &&
+                vulkan12_features.descriptorBindingPartiallyBound == VK_TRUE;
+            capabilities.supports_swapchain_capture =
+                config_.enable_presentation;
+            capabilities.supports_compressed_texture_family_bc =
+                SupportsTextureFormat(
+                    RHITextureFormat::BC1_RGBA_UNORM_BLOCK);
+            capabilities.supports_compressed_texture_family_etc2 =
+                SupportsTextureFormat(
+                    RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK);
+            capabilities.supports_compressed_texture_family_astc =
+                SupportsTextureFormat(
+                    RHITextureFormat::ASTC_4x4_UNORM_BLOCK);
+            capabilities.max_color_attachments =
+                properties.limits.maxColorAttachments;
+            capabilities.max_texture_dimension_2d =
+                properties.limits.maxImageDimension2D;
+            capabilities.max_storage_buffer_range =
+                properties.limits.maxStorageBufferRange;
+            return capabilities;
         }
 
     private:
@@ -224,27 +341,36 @@ namespace leisure {
          * 
          * @return std::vector<const char*> list of required extension names.
          */
-        std::vector<const char*> GetRequiredExtensions() {
-            uint32_t glfw_extension_count = 0;
-            const char** glfw_extensions = nullptr;
-            glfw_extensions = glfwGetRequiredInstanceExtensions(&glfw_extension_count);
+        bool GetRequiredExtensions(std::vector<const char*>* extensions) {
+            if (!extensions) {
+                return false;
+            }
+            extensions->clear();
 
-            if (!glfw_extensions) {
-                LOG_ERROR("Failed to get GLFW required instance extensions");
-                return {};
+            if (config_.enable_presentation) {
+                uint32_t glfw_extension_count = 0;
+                const char** glfw_extensions =
+                    glfwGetRequiredInstanceExtensions(&glfw_extension_count);
+
+                if (!glfw_extensions) {
+                    LOG_ERROR("Failed to get GLFW required instance extensions");
+                    return false;
+                }
+
+                extensions->insert(
+                    extensions->end(), glfw_extensions,
+                    glfw_extensions + glfw_extension_count);
             }
 
-            std::vector<const char*> extensions(glfw_extensions, glfw_extensions + glfw_extension_count);
-
 #ifdef __APPLE__
-            extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+            extensions->push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
 #endif
 
             if (config_.validation_layers) {
-                extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+                extensions->push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             }
 
-            return extensions;
+            return true;
         }
 
         /**
@@ -274,14 +400,15 @@ namespace leisure {
             create_info.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
 #endif
 
-            auto extensions = GetRequiredExtensions();
-            if (extensions.empty()) {
+            std::vector<const char*> extensions;
+            if (!GetRequiredExtensions(&extensions)) {
                 LOG_ERROR("Failed to get required instance extensions");
                 return false;
             }
 
             create_info.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
-            create_info.ppEnabledExtensionNames = extensions.data();
+            create_info.ppEnabledExtensionNames =
+                extensions.empty() ? nullptr : extensions.data();
 
             if (config_.validation_layers) {
                 create_info.enabledLayerCount = static_cast<uint32_t>(validation_layers_.size());
@@ -453,8 +580,9 @@ namespace leisure {
             extensions.push_back("VK_KHR_portability_subset");
 #endif
 
-            // Swapchain extension is required for presentation
-            extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+            if (config_.enable_presentation) {
+                extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+            }
 
             return extensions;
         }
@@ -653,26 +781,6 @@ namespace leisure {
         return impl_->GetDeviceName();
     }
 
-    void* VulkanRHIDevice::GetNativeInstance() const {
-        return impl_->GetNativeInstance();
-    }
-
-    void* VulkanRHIDevice::GetNativeDevice() const {
-        return impl_->GetNativeDevice();
-    }
-
-    void* VulkanRHIDevice::GetNativeGraphicsQueue() const {
-        return impl_->GetNativeGraphicsQueue();
-    }
-
-    void* VulkanRHIDevice::GetNativePhysicalDevice() const {
-        return impl_->GetNativePhysicalDevice();
-    }
-
-    void* VulkanRHIDevice::GetNativeCommandPool() const {
-        return impl_->GetNativeCommandPool();
-    }
-
     uint32_t VulkanRHIDevice::GetGraphicsQueueFamilyIndex() const {
         return impl_->GetGraphicsQueueFamilyIndex();
     }
@@ -681,19 +789,115 @@ namespace leisure {
         return impl_->SupportsTextureFormat(format);
     }
 
+    RHITextureFormatFeatureFlags VulkanRHIDevice::GetTextureFormatFeatures(
+        RHITextureFormat format) const {
+        return impl_->GetTextureFormatFeatures(format);
+    }
+
+    RHIBackendCapabilities VulkanRHIDevice::GetCapabilities() const {
+        return impl_->GetCapabilities();
+    }
+
+    VulkanRHITimestampQueryPool::VulkanRHITimestampQueryPool(
+        VkDevice device, double timestamp_period_nanoseconds,
+        uint32_t query_count)
+        : device_(device),
+          timestamp_period_nanoseconds_(timestamp_period_nanoseconds),
+          query_count_(query_count) {
+        if (device_ == VK_NULL_HANDLE || query_count_ == 0) {
+            return;
+        }
+
+        VkQueryPoolCreateInfo create_info{};
+        create_info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        create_info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        create_info.queryCount = query_count_;
+        if (vkCreateQueryPool(
+                device_, &create_info, nullptr, &query_pool_) !=
+            VK_SUCCESS) {
+            query_pool_ = VK_NULL_HANDLE;
+        }
+    }
+
+    VulkanRHITimestampQueryPool::~VulkanRHITimestampQueryPool() {
+        if (device_ != VK_NULL_HANDLE && query_pool_ != VK_NULL_HANDLE) {
+            vkDestroyQueryPool(device_, query_pool_, nullptr);
+            query_pool_ = VK_NULL_HANDLE;
+        }
+    }
+
+    bool VulkanRHITimestampQueryPool::GetResults(
+        std::vector<uint64_t>* out_ticks,
+        uint32_t first_query, uint32_t query_count) {
+        if (!out_ticks || query_pool_ == VK_NULL_HANDLE ||
+            first_query >= query_count_) {
+            return false;
+        }
+        const uint32_t resolved_count =
+            query_count == 0 ? query_count_ - first_query : query_count;
+        if (resolved_count == 0 ||
+            first_query + resolved_count > query_count_) {
+            return false;
+        }
+
+        out_ticks->assign(resolved_count, 0);
+        const VkResult result = vkGetQueryPoolResults(
+            device_, query_pool_, first_query, resolved_count,
+            sizeof(uint64_t) * out_ticks->size(), out_ticks->data(),
+            sizeof(uint64_t),
+            VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+        return result == VK_SUCCESS;
+    }
+
     std::unique_ptr<IRHICommandBuffer> VulkanRHIDevice::CreateCommandBuffer() {
-        return std::make_unique<VulkanRHICommandBuffer>(this, impl_->GetNativeCommandPool());
+        return std::make_unique<VulkanRHICommandBuffer>(this, NativeCommandPool());
+    }
+
+    std::unique_ptr<IRHITimestampQueryPool>
+    VulkanRHIDevice::CreateTimestampQueryPool(uint32_t query_count) {
+        if (query_count == 0) {
+            return nullptr;
+        }
+        const RHIBackendCapabilities capabilities = GetCapabilities();
+        if (!capabilities.supports_timestamp_queries) {
+            return nullptr;
+        }
+
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(NativePhysicalDevice(), &properties);
+        auto query_pool = std::make_unique<VulkanRHITimestampQueryPool>(
+            NativeDevice(), properties.limits.timestampPeriod, query_count);
+        if (!query_pool->IsValid()) {
+            return nullptr;
+        }
+        return query_pool;
     }
 
     std::unique_ptr<IRenderer> VulkanRHIDevice::CreateRenderer() {
         return std::make_unique<Renderer>();
     }
 
-    void* VulkanRHIDevice::GetVmaAllocator() const {
-        return static_cast<void*>(impl_->GetVmaAllocator());
+    VkInstance VulkanRHIDevice::NativeInstance() const {
+        return impl_->NativeInstance();
     }
 
-    VmaAllocator VulkanRHIDevice::GetVmaAllocatorInternal() const {
-        return impl_->GetVmaAllocator();
+    VkDevice VulkanRHIDevice::NativeDevice() const {
+        return impl_->NativeDevice();
+    }
+
+    VkQueue VulkanRHIDevice::NativeGraphicsQueue() const {
+        return impl_->NativeGraphicsQueue();
+    }
+
+    VkPhysicalDevice VulkanRHIDevice::NativePhysicalDevice() const {
+        return impl_->NativePhysicalDevice();
+    }
+
+    VkCommandPool VulkanRHIDevice::NativeCommandPool() const {
+        return impl_->NativeCommandPool();
+    }
+
+    VmaAllocator VulkanRHIDevice::NativeVmaAllocator() const {
+        return impl_->NativeVmaAllocator();
     }
 }

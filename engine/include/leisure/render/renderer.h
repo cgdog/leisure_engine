@@ -1,6 +1,7 @@
 #ifndef LEISURE_RENDER_RENDERER_H
 #define LEISURE_RENDER_RENDERER_H
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -10,11 +11,13 @@
 #include "leisure/render/frame_data.h"
 #include "leisure/render/handles.h"
 #include "leisure/render/material.h"
+#include "leisure/render/render_graph.h"
 #include "leisure/render/render_texture.h"
 #include "leisure/render/shader.h"
 #include "leisure/rhi/rhi_constants.h"
 #include "leisure/rhi/rhi_buffer.h"
 #include "leisure/rhi/rhi_pipeline.h"
+#include "leisure/rhi/rhi_shader.h"
 #include "leisure/rhi/rhi_texture.h"
 
 namespace leisure {
@@ -98,9 +101,9 @@ namespace leisure {
         uint32_t front_face = FrontFace::CounterClockwise;
         uint32_t color_write_mask = ColorComponent::RGBA;
         uint32_t dynamic_states = DynamicState::Viewport | DynamicState::Scissor;
-        uint32_t color_attachment_format = Format::B8G8R8A8_SRGB;
+        RHIFormat color_attachment_format = Format::B8G8R8A8_SRGB;
         uint32_t color_attachment_count = 1;
-        uint32_t depth_attachment_format = Format::D32_SFLOAT;
+        RHIFormat depth_attachment_format = Format::D32_SFLOAT;
         std::vector<RHIVertexBinding> vertex_bindings;
         std::vector<RHIVertexAttribute> vertex_attributes;
 
@@ -129,6 +132,8 @@ namespace leisure {
         RenderView render_view_override;
         bool use_render_view_override = false;
         Vec4 clear_color = Vec4(0.1f, 0.1f, 0.2f, 1.0f);
+        RenderGraphAttachmentOps color_attachment_ops;
+        RenderGraphAttachmentOps depth_attachment_ops;
         bool render_overlay = false;
         bool frustum_culling = true;
 
@@ -162,6 +167,8 @@ namespace leisure {
         RenderView render_view_override;
         bool use_render_view_override = false;
         Vec4 clear_color = Vec4(0.0f);
+        RenderGraphAttachmentOps color_attachment_ops;
+        RenderGraphAttachmentOps depth_attachment_ops;
         bool frustum_culling = true;
 
         void SetRenderView(const RenderView& view) {
@@ -189,7 +196,52 @@ namespace leisure {
         TextureHandle color_target = BACKBUFFER_TEXTURE;
         MaterialParameters material;
         Vec4 clear_color = Vec4(0.0f);
+        RenderGraphAttachmentOps color_attachment_ops;
         bool render_overlay = false;
+    };
+
+    struct DepthRenderPassDesc {
+        PipelineHandle pipeline = INVALID_PIPELINE;
+        IRHITexture* depth_texture = nullptr;
+        uint32_t layer = 0;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        const std::vector<DrawCall>* draws = nullptr;
+        MaterialParameters pass_parameters;
+        bool use_draw_pipelines = false;
+        RenderGraphAttachmentOps depth_attachment_ops =
+            RenderGraphAttachmentOps::ClearDepthStore(1.0f);
+    };
+
+    struct RenderGraphTransientPoolPolicy {
+        size_t texture_budget_bytes = size_t{64} * 1024 * 1024;
+        size_t buffer_budget_bytes = size_t{16} * 1024 * 1024;
+        uint64_t max_idle_releases = 120;
+        bool enable_oversized_texture_reuse = false;
+        size_t max_texture_reuse_waste_pixels = 0;
+        size_t max_buffer_reuse_waste_bytes = size_t{1} * 1024 * 1024;
+    };
+
+    struct RenderGraphTransientPoolTelemetry {
+        RenderGraphTransientPoolPolicy policy;
+        size_t free_texture_count = 0;
+        size_t free_texture_bytes = 0;
+        size_t free_buffer_count = 0;
+        size_t free_buffer_bytes = 0;
+        size_t in_flight_texture_count = 0;
+        size_t in_flight_texture_bytes = 0;
+        size_t in_flight_buffer_count = 0;
+        size_t in_flight_buffer_bytes = 0;
+        uint64_t release_serial = 0;
+        uint64_t texture_allocations = 0;
+        uint64_t texture_reuses = 0;
+        uint64_t texture_oversized_reuses = 0;
+        uint64_t texture_sampled_oversized_reuse_rejections = 0;
+        uint64_t texture_evictions = 0;
+        uint64_t buffer_allocations = 0;
+        uint64_t buffer_reuses = 0;
+        uint64_t buffer_oversized_reuses = 0;
+        uint64_t buffer_evictions = 0;
     };
 
     /**
@@ -210,7 +262,7 @@ namespace leisure {
                                  RenderGraph* graph = nullptr) = 0;
         virtual void FlushDrawCalls(IRHICommandBuffer* command_buffer, uint32_t image_index) = 0;
         virtual void SubmitFrameData(const RenderFrameData& frame_data) = 0;
-        virtual void ResetDescriptorPool(uint32_t frame_index) = 0;
+        virtual void ResetBindGroupPool(uint32_t frame_index) = 0;
         virtual void WaitIdle() = 0;
         virtual void Cleanup() = 0;
         virtual void SetOverlayCallback(
@@ -220,6 +272,12 @@ namespace leisure {
         virtual void SetPerformanceStats(PerformanceStats* stats) = 0;
         virtual void SetPostProcessing(PostProcessing* post_processing) = 0;
         virtual void SetDeferredRendering(DeferredRendering* deferred_rendering) = 0;
+        virtual void SetRenderGraphTransientPoolPolicy(
+            RenderGraphTransientPoolPolicy policy) = 0;
+        virtual RenderGraphTransientPoolPolicy
+        GetRenderGraphTransientPoolPolicy() const = 0;
+        virtual RenderGraphTransientPoolTelemetry
+        GetRenderGraphTransientPoolTelemetry() const = 0;
 
     protected:
         IRenderer() = default;
@@ -227,8 +285,13 @@ namespace leisure {
     public:
         // ========== Resource Management ==========
 
-        virtual ShaderHandle LoadShader(const std::string& file_path, const std::string& entry_point) = 0;
-        virtual MeshHandle CreateMesh(const MeshData& mesh_data) = 0;
+	        virtual ShaderHandle LoadShader(const std::string& file_path, const std::string& entry_point) = 0;
+	        virtual bool ReflectShaderLayout(
+	            const std::string& file_path,
+	            const std::string& entry_point,
+	            ShaderLayout* out_layout,
+	            RHIShaderStage* out_stage) = 0;
+	        virtual MeshHandle CreateMesh(const MeshData& mesh_data) = 0;
         virtual PipelineHandle CreateGraphicsPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) = 0;
         virtual PipelineHandle CreateGraphicsPipeline(const GraphicsPipelineDesc& desc) = 0;
         virtual PipelineHandle CreateComputePipeline(ShaderHandle compute_shader) = 0;
@@ -236,6 +299,8 @@ namespace leisure {
                                           const void* data = nullptr) = 0;
         virtual bool UpdateBuffer(BufferHandle buffer, const void* data, size_t size,
                                   size_t offset = 0) = 0;
+        virtual bool ReadBuffer(BufferHandle buffer, void* out_data,
+                                size_t size, size_t offset = 0) const = 0;
         virtual InstanceBufferHandle CreateInstanceBuffer(
             const std::vector<InstanceData>& instances) = 0;
         virtual bool UpdateInstanceBuffer(
@@ -257,6 +322,9 @@ namespace leisure {
                                      const std::vector<DrawCall>& draws,
                                      const MaterialParameters& pass_parameters = {},
                                      bool use_draw_pipelines = false) = 0;
+        virtual bool RenderDepthPass(
+            IRHICommandBuffer* command_buffer,
+            const DepthRenderPassDesc& desc) = 0;
         virtual bool RenderScenePass(
             IRHICommandBuffer* command_buffer, uint32_t image_index,
             const SceneRenderPassDesc& desc) = 0;
@@ -268,7 +336,9 @@ namespace leisure {
             const FullscreenPassDesc& desc) = 0;
         virtual bool RenderBackbufferOverlayPass(
             IRHICommandBuffer* command_buffer, uint32_t image_index,
-            BackbufferOverlayCallback callback) = 0;
+            BackbufferOverlayCallback callback,
+            RenderGraphAttachmentOps color_attachment_ops =
+                RenderGraphAttachmentOps::LoadStore()) = 0;
         virtual void SubmitDraw(const DrawCall& draw_call) = 0;
         virtual void DestroyShader(ShaderHandle shader) = 0;
         virtual void DestroyMesh(MeshHandle mesh) = 0;

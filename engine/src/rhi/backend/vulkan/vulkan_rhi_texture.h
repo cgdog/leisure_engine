@@ -39,12 +39,18 @@ namespace leisure {
         uint32_t GetWidth() const override { return width_; }
         uint32_t GetHeight() const override { return height_; }
         RHITextureFormat GetFormat() const override { return format_; }
-        void* GetNativeImage() const override { return image_; }
-        void* GetNativeImageView() const override { return image_view_; }
-        void* GetNativeLayerView(uint32_t layer) const override;
+        bool IsValid() const override {
+            return image_ != VK_NULL_HANDLE && image_view_ != VK_NULL_HANDLE;
+        }
+        VkImage NativeImage() const { return image_; }
+        VkImageView NativeImageView() const { return image_view_; }
+        VkImageView NativeLayerView(uint32_t layer) const;
         uint32_t GetLayerCount() const override { return layer_count_; }
         RHITextureState GetState(uint32_t layer = 0) const override;
         void SetState(RHITextureState state, uint32_t layer = 0) override;
+        bool ReadData(void* out_data, size_t data_size,
+                      size_t row_bytes = 0, uint32_t layer = 0,
+                      uint32_t mip_level = 0) const override;
 
         /**
          * @brief Gets the number of mip levels.
@@ -79,6 +85,7 @@ namespace leisure {
         uint32_t width_ = 0;
         uint32_t height_ = 0;
         RHITextureFormat format_;
+        RHITextureUsage usage_ = RHITextureUsage::Sampled;
         VkQueue graphics_queue_ = VK_NULL_HANDLE;
         VkCommandPool command_pool_ = VK_NULL_HANDLE;
         uint32_t mip_levels_ = 1;
@@ -106,7 +113,8 @@ namespace leisure {
          */
         ~VulkanRHISampler() override;
 
-        void* GetNativeHandle() const override { return sampler_; }
+        bool IsValid() const override { return sampler_ != VK_NULL_HANDLE; }
+        VkSampler NativeSampler() const { return sampler_; }
 
     private:
         VkDevice logical_device_ = VK_NULL_HANDLE;

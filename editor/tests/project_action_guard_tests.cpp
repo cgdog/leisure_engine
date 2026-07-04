@@ -90,4 +90,35 @@ TEST(ProjectActionGuardTest, NoneRequestIsIgnored) {
     EXPECT_FALSE(guard.HasPendingAction());
 }
 
+TEST(ProjectActionGuardTest, CloseActionStopsPlayModeBeforeDirtyGuard) {
+    EXPECT_EQ(DecideEditorCloseAction(true, false, false, false),
+              EditorCloseAction::StopPlayMode);
+    EXPECT_EQ(DecideEditorCloseAction(true, true, true, true),
+              EditorCloseAction::StopPlayMode);
+}
+
+TEST(ProjectActionGuardTest, CloseActionShowsExistingPendingAction) {
+    EXPECT_EQ(DecideEditorCloseAction(false, true, false, false),
+              EditorCloseAction::ShowPendingAction);
+    EXPECT_EQ(DecideEditorCloseAction(false, true, true, true),
+              EditorCloseAction::ShowPendingAction);
+}
+
+TEST(ProjectActionGuardTest, CloseActionShowsDirtyMaterialBeforeDirtyScene) {
+    EXPECT_EQ(DecideEditorCloseAction(false, false, true, false),
+              EditorCloseAction::ShowDirtyMaterialDraft);
+    EXPECT_EQ(DecideEditorCloseAction(false, false, true, true),
+              EditorCloseAction::ShowDirtyMaterialDraft);
+}
+
+TEST(ProjectActionGuardTest, CloseActionRequestsDirtyExit) {
+    EXPECT_EQ(DecideEditorCloseAction(false, false, false, true),
+              EditorCloseAction::RequestDirtyExit);
+}
+
+TEST(ProjectActionGuardTest, CloseActionAllowsCleanClose) {
+    EXPECT_EQ(DecideEditorCloseAction(false, false, false, false),
+              EditorCloseAction::CloseNow);
+}
+
 }  // namespace leisure::editor

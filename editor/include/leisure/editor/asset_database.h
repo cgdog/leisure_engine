@@ -14,7 +14,15 @@ enum class EditorAssetType {
     GLTF,
     Texture,
     Environment,
+    Material,
     Shader,
+};
+
+enum class EditorAssetSortMode {
+    TypeThenPath,
+    Path,
+    ModifiedNewest,
+    SizeLargest,
 };
 
 struct EditorAssetRecord {
@@ -58,5 +66,11 @@ private:
     std::vector<EditorAssetRecord> assets_;
     std::vector<std::string> directories_;
 };
+
+std::vector<const EditorAssetRecord*> SortAssetRecords(
+    std::vector<const EditorAssetRecord*> assets,
+    EditorAssetSortMode mode);
+
+std::string_view EditorAssetSortModeLabel(EditorAssetSortMode mode);
 
 }  // namespace leisure::editor

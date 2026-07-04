@@ -12,20 +12,24 @@ cbuffer BloomBlurConstants {
     float2 direction;
     float radius;
     float3 padding;
+    float4 gSourceUvTransform;
 };
 
 [shader("fragment")]
 float4 main(PSInput input) : SV_Target0 {
     float2 offset = texelSize * direction * max(radius, 0.1);
+    float2 sourceUv = input.texcoord * gSourceUvTransform.zw +
+        gSourceUvTransform.xy;
+    float2 sourceOffset = offset * gSourceUvTransform.zw;
     float3 color =
-        gSource.Sample(gSourceSampler, input.texcoord).rgb * 0.227027;
+        gSource.Sample(gSourceSampler, sourceUv).rgb * 0.227027;
     color += gSource.Sample(
-        gSourceSampler, input.texcoord + offset * 1.384615).rgb * 0.316216;
+        gSourceSampler, sourceUv + sourceOffset * 1.384615).rgb * 0.316216;
     color += gSource.Sample(
-        gSourceSampler, input.texcoord - offset * 1.384615).rgb * 0.316216;
+        gSourceSampler, sourceUv - sourceOffset * 1.384615).rgb * 0.316216;
     color += gSource.Sample(
-        gSourceSampler, input.texcoord + offset * 3.230769).rgb * 0.070270;
+        gSourceSampler, sourceUv + sourceOffset * 3.230769).rgb * 0.070270;
     color += gSource.Sample(
-        gSourceSampler, input.texcoord - offset * 3.230769).rgb * 0.070270;
+        gSourceSampler, sourceUv - sourceOffset * 3.230769).rgb * 0.070270;
     return float4(color, 1.0);
 }

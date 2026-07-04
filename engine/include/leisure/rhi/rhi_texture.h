@@ -9,39 +9,104 @@ namespace leisure {
     class IRHIDevice;
 
     /**
-     * @brief Texture format enumeration (maps to Vulkan VkFormat).
+     * @brief Backend-independent texture format enumeration.
      */
     enum class RHITextureFormat : uint32_t {
-        R8G8B8A8_UNORM = 37,    // VK_FORMAT_R8G8B8A8_UNORM
-        R8G8B8A8_SRGB = 43,     // VK_FORMAT_R8G8B8A8_SRGB
-        B8G8R8A8_UNORM = 44,    // VK_FORMAT_B8G8R8A8_UNORM
-        B8G8R8A8_SRGB = 50,     // VK_FORMAT_B8G8R8A8_SRGB
-        R8_UNORM = 9,           // VK_FORMAT_R8_UNORM
-        R16G16B16A16_SFLOAT = 97,  // VK_FORMAT_R16G16B16A16_SFLOAT
-        R16G16_SFLOAT = 83,        // VK_FORMAT_R16G16_SFLOAT
-        R32G32B32A32_SFLOAT = 109, // VK_FORMAT_R32G32B32A32_SFLOAT
-        BC1_RGB_UNORM_BLOCK = 131,     // VK_FORMAT_BC1_RGB_UNORM_BLOCK
-        BC1_RGB_SRGB_BLOCK = 132,      // VK_FORMAT_BC1_RGB_SRGB_BLOCK
-        BC1_RGBA_UNORM_BLOCK = 133,    // VK_FORMAT_BC1_RGBA_UNORM_BLOCK
-        BC1_RGBA_SRGB_BLOCK = 134,     // VK_FORMAT_BC1_RGBA_SRGB_BLOCK
-        BC2_UNORM_BLOCK = 135,         // VK_FORMAT_BC2_UNORM_BLOCK
-        BC2_SRGB_BLOCK = 136,          // VK_FORMAT_BC2_SRGB_BLOCK
-        BC3_UNORM_BLOCK = 137,         // VK_FORMAT_BC3_UNORM_BLOCK
-        BC3_SRGB_BLOCK = 138,          // VK_FORMAT_BC3_SRGB_BLOCK
-        BC4_UNORM_BLOCK = 139,         // VK_FORMAT_BC4_UNORM_BLOCK
-        BC5_UNORM_BLOCK = 141,         // VK_FORMAT_BC5_UNORM_BLOCK
-        BC6H_UFLOAT_BLOCK = 143,       // VK_FORMAT_BC6H_UFLOAT_BLOCK
-        BC6H_SFLOAT_BLOCK = 144,       // VK_FORMAT_BC6H_SFLOAT_BLOCK
-        BC7_UNORM_BLOCK = 145,         // VK_FORMAT_BC7_UNORM_BLOCK
-        BC7_SRGB_BLOCK = 146,          // VK_FORMAT_BC7_SRGB_BLOCK
-        ETC2_R8G8B8_UNORM_BLOCK = 147, // VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK
-        ETC2_R8G8B8_SRGB_BLOCK = 148,  // VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK
-        ETC2_R8G8B8A8_UNORM_BLOCK = 151, // VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK
-        ETC2_R8G8B8A8_SRGB_BLOCK = 152,  // VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK
-        ASTC_4x4_UNORM_BLOCK = 157,    // VK_FORMAT_ASTC_4x4_UNORM_BLOCK
-        ASTC_4x4_SRGB_BLOCK = 158,     // VK_FORMAT_ASTC_4x4_SRGB_BLOCK
-        D32_SFLOAT = 126,           // VK_FORMAT_D32_SFLOAT
+        R8G8B8A8_UNORM = 1,
+        R8G8B8A8_SRGB = 2,
+        B8G8R8A8_UNORM = 3,
+        B8G8R8A8_SRGB = 4,
+        R8_UNORM = 5,
+        R16G16B16A16_SFLOAT = 6,
+        R16G16_SFLOAT = 7,
+        R32G32B32A32_SFLOAT = 8,
+        BC1_RGB_UNORM_BLOCK = 9,
+        BC1_RGB_SRGB_BLOCK = 10,
+        BC1_RGBA_UNORM_BLOCK = 11,
+        BC1_RGBA_SRGB_BLOCK = 12,
+        BC2_UNORM_BLOCK = 13,
+        BC2_SRGB_BLOCK = 14,
+        BC3_UNORM_BLOCK = 15,
+        BC3_SRGB_BLOCK = 16,
+        BC4_UNORM_BLOCK = 17,
+        BC5_UNORM_BLOCK = 18,
+        BC6H_UFLOAT_BLOCK = 19,
+        BC6H_SFLOAT_BLOCK = 20,
+        BC7_UNORM_BLOCK = 21,
+        BC7_SRGB_BLOCK = 22,
+        ETC2_R8G8B8_UNORM_BLOCK = 23,
+        ETC2_R8G8B8_SRGB_BLOCK = 24,
+        ETC2_R8G8B8A8_UNORM_BLOCK = 25,
+        ETC2_R8G8B8A8_SRGB_BLOCK = 26,
+        ASTC_4x4_UNORM_BLOCK = 27,
+        ASTC_4x4_SRGB_BLOCK = 28,
+        D32_SFLOAT = 29,
     };
+
+    inline const char* RHITextureFormatName(RHITextureFormat format) {
+        switch (format) {
+            case RHITextureFormat::R8G8B8A8_UNORM:
+                return "R8G8B8A8_UNORM";
+            case RHITextureFormat::R8G8B8A8_SRGB:
+                return "R8G8B8A8_SRGB";
+            case RHITextureFormat::B8G8R8A8_UNORM:
+                return "B8G8R8A8_UNORM";
+            case RHITextureFormat::B8G8R8A8_SRGB:
+                return "B8G8R8A8_SRGB";
+            case RHITextureFormat::R8_UNORM:
+                return "R8_UNORM";
+            case RHITextureFormat::R16G16B16A16_SFLOAT:
+                return "R16G16B16A16_SFLOAT";
+            case RHITextureFormat::R16G16_SFLOAT:
+                return "R16G16_SFLOAT";
+            case RHITextureFormat::R32G32B32A32_SFLOAT:
+                return "R32G32B32A32_SFLOAT";
+            case RHITextureFormat::BC1_RGB_UNORM_BLOCK:
+                return "BC1_RGB_UNORM_BLOCK";
+            case RHITextureFormat::BC1_RGB_SRGB_BLOCK:
+                return "BC1_RGB_SRGB_BLOCK";
+            case RHITextureFormat::BC1_RGBA_UNORM_BLOCK:
+                return "BC1_RGBA_UNORM_BLOCK";
+            case RHITextureFormat::BC1_RGBA_SRGB_BLOCK:
+                return "BC1_RGBA_SRGB_BLOCK";
+            case RHITextureFormat::BC2_UNORM_BLOCK:
+                return "BC2_UNORM_BLOCK";
+            case RHITextureFormat::BC2_SRGB_BLOCK:
+                return "BC2_SRGB_BLOCK";
+            case RHITextureFormat::BC3_UNORM_BLOCK:
+                return "BC3_UNORM_BLOCK";
+            case RHITextureFormat::BC3_SRGB_BLOCK:
+                return "BC3_SRGB_BLOCK";
+            case RHITextureFormat::BC4_UNORM_BLOCK:
+                return "BC4_UNORM_BLOCK";
+            case RHITextureFormat::BC5_UNORM_BLOCK:
+                return "BC5_UNORM_BLOCK";
+            case RHITextureFormat::BC6H_UFLOAT_BLOCK:
+                return "BC6H_UFLOAT_BLOCK";
+            case RHITextureFormat::BC6H_SFLOAT_BLOCK:
+                return "BC6H_SFLOAT_BLOCK";
+            case RHITextureFormat::BC7_UNORM_BLOCK:
+                return "BC7_UNORM_BLOCK";
+            case RHITextureFormat::BC7_SRGB_BLOCK:
+                return "BC7_SRGB_BLOCK";
+            case RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK:
+                return "ETC2_R8G8B8_UNORM_BLOCK";
+            case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK:
+                return "ETC2_R8G8B8_SRGB_BLOCK";
+            case RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
+                return "ETC2_R8G8B8A8_UNORM_BLOCK";
+            case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
+                return "ETC2_R8G8B8A8_SRGB_BLOCK";
+            case RHITextureFormat::ASTC_4x4_UNORM_BLOCK:
+                return "ASTC_4x4_UNORM_BLOCK";
+            case RHITextureFormat::ASTC_4x4_SRGB_BLOCK:
+                return "ASTC_4x4_SRGB_BLOCK";
+            case RHITextureFormat::D32_SFLOAT:
+                return "D32_SFLOAT";
+            default:
+                return "Unknown";
+        }
+    }
 
     /**
      * @brief Texture usage flags.
@@ -60,6 +125,7 @@ namespace leisure {
         ShaderRead,
         ColorAttachment,
         DepthAttachment,
+        Present,
     };
 
     inline RHITextureUsage operator|(RHITextureUsage a, RHITextureUsage b) {
@@ -129,19 +195,25 @@ namespace leisure {
         virtual RHITextureFormat GetFormat() const = 0;
 
         /**
-         * @brief Gets the native image handle (VkImage for Vulkan).
+         * @brief Returns whether the backend texture was created successfully.
          */
-        virtual void* GetNativeImage() const = 0;
-
-        /**
-         * @brief Gets the native image view handle (VkImageView for Vulkan).
-         */
-        virtual void* GetNativeImageView() const = 0;
-
-        virtual void* GetNativeLayerView(uint32_t layer) const = 0;
+        virtual bool IsValid() const = 0;
         virtual uint32_t GetLayerCount() const = 0;
         virtual RHITextureState GetState(uint32_t layer = 0) const = 0;
         virtual void SetState(RHITextureState state, uint32_t layer = 0) = 0;
+
+        /**
+         * @brief Reads texture contents into CPU memory.
+         *
+         * The texture must be created with RHITextureUsage::TransferSrc.
+         * The output buffer receives tightly packed rows when row_bytes is 0;
+         * otherwise row_bytes must be at least the source row size. The caller
+         * is responsible for synchronizing GPU writes before reading.
+         */
+        virtual bool ReadData(void* out_data, size_t data_size,
+                              size_t row_bytes = 0,
+                              uint32_t layer = 0,
+                              uint32_t mip_level = 0) const = 0;
 
     protected:
         IRHITexture() = default;
@@ -158,9 +230,9 @@ namespace leisure {
         virtual ~IRHISampler() = default;
 
         /**
-         * @brief Gets the native sampler handle (VkSampler for Vulkan).
+         * @brief Returns whether the backend sampler was created successfully.
          */
-        virtual void* GetNativeHandle() const = 0;
+        virtual bool IsValid() const = 0;
 
     protected:
         IRHISampler() = default;

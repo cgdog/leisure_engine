@@ -5,10 +5,13 @@
 #include "leisure/render/render_graph.h"
 #include "leisure/rhi/rhi_factory.h"
 #include "leisure/rhi/rhi_command_buffer.h"
+#include "render/transient_pool_policy.h"
+#include "render/texture_sampling_transform.h"
 #include "ui/overlay_draw_data.h"
 #include <leisure/core/logger.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -16,6 +19,7 @@
 #include <leisure/math/math.h>
 #include <limits>
 #include <sstream>
+#include <system_error>
 #include <unordered_set>
 
 #include <slang/slang-com-ptr.h>
@@ -59,6 +63,175 @@ namespace leisure {
                    name == "fogEnabled";
         }
 
+        bool ToRHITextureState(RenderGraphResourceState state,
+                               RHITextureState* out_state) {
+            if (!out_state) {
+                return false;
+            }
+            switch (state) {
+                case RenderGraphResourceState::ShaderRead:
+                    *out_state = RHITextureState::ShaderRead;
+                    return true;
+                case RenderGraphResourceState::ColorAttachment:
+                    *out_state = RHITextureState::ColorAttachment;
+                    return true;
+                case RenderGraphResourceState::DepthAttachment:
+                    *out_state = RHITextureState::DepthAttachment;
+                    return true;
+                case RenderGraphResourceState::Present:
+                    *out_state = RHITextureState::Present;
+                    return true;
+                case RenderGraphResourceState::Unknown:
+                case RenderGraphResourceState::BufferRead:
+                case RenderGraphResourceState::BufferWrite:
+                    return false;
+            }
+            return false;
+        }
+
+        bool ToRHIBufferState(RenderGraphResourceState state,
+                              RHIBufferState* out_state) {
+            if (!out_state) {
+                return false;
+            }
+            switch (state) {
+                case RenderGraphResourceState::BufferRead:
+                    *out_state = RHIBufferState::Read;
+                    return true;
+                case RenderGraphResourceState::BufferWrite:
+                    *out_state = RHIBufferState::Write;
+                    return true;
+                case RenderGraphResourceState::Unknown:
+                case RenderGraphResourceState::ShaderRead:
+                case RenderGraphResourceState::ColorAttachment:
+                case RenderGraphResourceState::DepthAttachment:
+                case RenderGraphResourceState::Present:
+                    return false;
+            }
+            return false;
+        }
+
+        RHIAttachmentOps ClearColorOps(const Vec4& color) {
+            return RHIAttachmentOps::ClearColorStore(
+                color.r, color.g, color.b, color.a);
+        }
+
+        RHIAttachmentLoadOp ToRHILoadOp(RenderGraphLoadOp op,
+                                        RHIAttachmentLoadOp fallback) {
+            switch (op) {
+                case RenderGraphLoadOp::Load:
+                    return RHIAttachmentLoadOp::Load;
+                case RenderGraphLoadOp::Clear:
+                    return RHIAttachmentLoadOp::Clear;
+                case RenderGraphLoadOp::DontCare:
+                    return RHIAttachmentLoadOp::DontCare;
+                case RenderGraphLoadOp::Unspecified:
+                    return fallback;
+            }
+            return fallback;
+        }
+
+        RHIAttachmentStoreOp ToRHIStoreOp(RenderGraphStoreOp op,
+                                          RHIAttachmentStoreOp fallback) {
+            switch (op) {
+                case RenderGraphStoreOp::Store:
+                    return RHIAttachmentStoreOp::Store;
+                case RenderGraphStoreOp::DontCare:
+                    return RHIAttachmentStoreOp::DontCare;
+                case RenderGraphStoreOp::Unspecified:
+                    return fallback;
+            }
+            return fallback;
+        }
+
+        RHIAttachmentOps ToRHIColorOps(
+            const RenderGraphAttachmentOps& graph_ops,
+            const Vec4& fallback_clear_color) {
+            if (graph_ops.load_op == RenderGraphLoadOp::Unspecified &&
+                graph_ops.store_op == RenderGraphStoreOp::Unspecified) {
+                return ClearColorOps(fallback_clear_color);
+            }
+
+            RHIAttachmentOps ops;
+            ops.load_op = ToRHILoadOp(
+                graph_ops.load_op, RHIAttachmentLoadOp::Clear);
+            ops.store_op = ToRHIStoreOp(
+                graph_ops.store_op, RHIAttachmentStoreOp::Store);
+            ops.clear_value.color = graph_ops.clear_value.color;
+            ops.clear_value.depth = graph_ops.clear_value.depth;
+            ops.clear_value.stencil = graph_ops.clear_value.stencil;
+            return ops;
+        }
+
+        RHIAttachmentOps ToRHIDepthOps(
+            const RenderGraphAttachmentOps& graph_ops,
+            float fallback_clear_depth = 1.0f) {
+            if (graph_ops.load_op == RenderGraphLoadOp::Unspecified &&
+                graph_ops.store_op == RenderGraphStoreOp::Unspecified) {
+                return RHIAttachmentOps::ClearDepthStore(
+                    fallback_clear_depth);
+            }
+
+            RHIAttachmentOps ops;
+            ops.load_op = ToRHILoadOp(
+                graph_ops.load_op, RHIAttachmentLoadOp::Clear);
+            ops.store_op = ToRHIStoreOp(
+                graph_ops.store_op, RHIAttachmentStoreOp::Store);
+            ops.clear_value.color = graph_ops.clear_value.color;
+            ops.clear_value.depth = graph_ops.clear_value.depth;
+            ops.clear_value.stencil = graph_ops.clear_value.stencil;
+            return ops;
+        }
+
+        size_t EstimateTextureFormatBytesPerPixel(RHITextureFormat format) {
+            switch (format) {
+                case RHITextureFormat::R8_UNORM:
+                    return 1;
+                case RHITextureFormat::R16G16_SFLOAT:
+                case RHITextureFormat::D32_SFLOAT:
+                    return 4;
+                case RHITextureFormat::R8G8B8A8_UNORM:
+                case RHITextureFormat::R8G8B8A8_SRGB:
+                case RHITextureFormat::B8G8R8A8_UNORM:
+                case RHITextureFormat::B8G8R8A8_SRGB:
+                    return 4;
+                case RHITextureFormat::R16G16B16A16_SFLOAT:
+                    return 8;
+                case RHITextureFormat::R32G32B32A32_SFLOAT:
+                    return 16;
+                case RHITextureFormat::BC1_RGB_UNORM_BLOCK:
+                case RHITextureFormat::BC1_RGB_SRGB_BLOCK:
+                case RHITextureFormat::BC1_RGBA_UNORM_BLOCK:
+                case RHITextureFormat::BC1_RGBA_SRGB_BLOCK:
+                case RHITextureFormat::BC4_UNORM_BLOCK:
+                    return 1;
+                case RHITextureFormat::BC2_UNORM_BLOCK:
+                case RHITextureFormat::BC2_SRGB_BLOCK:
+                case RHITextureFormat::BC3_UNORM_BLOCK:
+                case RHITextureFormat::BC3_SRGB_BLOCK:
+                case RHITextureFormat::BC5_UNORM_BLOCK:
+                case RHITextureFormat::BC6H_UFLOAT_BLOCK:
+                case RHITextureFormat::BC6H_SFLOAT_BLOCK:
+                case RHITextureFormat::BC7_UNORM_BLOCK:
+                case RHITextureFormat::BC7_SRGB_BLOCK:
+                case RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK:
+                case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK:
+                case RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
+                case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
+                case RHITextureFormat::ASTC_4x4_UNORM_BLOCK:
+                case RHITextureFormat::ASTC_4x4_SRGB_BLOCK:
+                    return 2;
+            }
+            return 4;
+        }
+
+        size_t EstimateRenderTextureBytes(const RenderTextureDesc& desc) {
+            const size_t width = std::max<size_t>(desc.width, 1);
+            const size_t height = std::max<size_t>(desc.height, 1);
+            return width * height *
+                EstimateTextureFormatBytesPerPixel(desc.format);
+        }
+
         void CopyBytes(std::vector<uint8_t>& data, uint32_t offset, uint32_t size, const void* source) {
             if (!source || offset >= data.size()) return;
             const uint32_t writable = static_cast<uint32_t>(data.size() - offset);
@@ -97,6 +270,57 @@ namespace leisure {
             }
         }
 
+        std::string CompiledSPIRVPathForSource(const std::string& source_path) {
+            std::string spv_path = source_path;
+            const size_t ext_pos = spv_path.find_last_of('.');
+            if (ext_pos != std::string::npos) {
+                spv_path.replace(ext_pos, std::string::npos, ".spv");
+            } else {
+                spv_path += ".spv";
+            }
+            return spv_path;
+        }
+
+        std::string BuildShaderReflectionCacheKey(
+            const std::string& file_path,
+            const std::string& entry_point,
+            RHIBackend backend) {
+            std::ostringstream key;
+            key << static_cast<uint32_t>(backend) << '|'
+                << file_path << '|'
+                << entry_point;
+
+            std::error_code error;
+            const auto size = std::filesystem::file_size(file_path, error);
+            if (!error) {
+                key << "|size=" << size;
+            }
+
+            error.clear();
+            const auto write_time =
+                std::filesystem::last_write_time(file_path, error);
+            if (!error) {
+                key << "|mtime="
+                    << std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           write_time.time_since_epoch())
+                           .count();
+            }
+            return key.str();
+        }
+
+        RHIShaderTarget ShaderTargetForBackend(RHIBackend backend) {
+            switch (backend) {
+                case RHIBackend::Metal:
+                    return RHIShaderTarget::MetalMSL;
+                case RHIBackend::Vulkan:
+                    return RHIShaderTarget::SPIRV;
+                case RHIBackend::D3D12:
+                    return RHIShaderTarget::DXIL;
+                default:
+                    return RHIShaderTarget::BackendDefault;
+            }
+        }
+
         RHIDepthCompareOp ToRHIDepthCompareOp(DepthCompareOp op) {
             return static_cast<RHIDepthCompareOp>(static_cast<uint32_t>(op));
         }
@@ -109,7 +333,7 @@ namespace leisure {
             return static_cast<RHIBlendOp>(static_cast<uint32_t>(op));
         }
 
-        uint32_t ToRenderFormat(RHITextureFormat format) {
+        RHIFormat ToRenderFormat(RHITextureFormat format) {
             switch (format) {
                 case RHITextureFormat::R8G8B8A8_UNORM:
                     return Format::R8G8B8A8_UNORM;
@@ -447,9 +671,9 @@ namespace leisure {
                 << desc.front_face << '|'
                 << desc.color_write_mask << '|'
                 << desc.dynamic_states << '|'
-                << desc.color_attachment_format << '|'
+                << static_cast<uint32_t>(desc.color_attachment_format) << '|'
                 << desc.color_attachment_count << '|'
-                << desc.depth_attachment_format << '|'
+                << static_cast<uint32_t>(desc.depth_attachment_format) << '|'
                 << desc.depth_test_enable << '|'
                 << desc.depth_write_enable << '|'
                 << static_cast<uint32_t>(desc.depth_compare_op) << '|'
@@ -472,7 +696,7 @@ namespace leisure {
                 key << '|' << attribute.location << ':'
                     << attribute.binding << ':'
                     << attribute.offset << ':'
-                    << attribute.format;
+                    << static_cast<uint32_t>(attribute.format);
             }
             return key.str();
         }
@@ -951,19 +1175,19 @@ namespace leisure {
         device_ = device;
         swapchain_ = swapchain;
 
-        // Transient per-frame descriptor sets are allocated per draw and freed
+        // Transient per-frame bind groups are allocated per draw and freed
         // when the frame slot fence completes. Multi-pass scenes need enough
         // headroom for scene, shadow, post, and UI draws in the same slot.
-        constexpr uint32_t kTransientDescriptorSetPoolSize = 4096;
-        descriptor_pool_ = CreateRHIDescriptorPool(
+        constexpr uint32_t kTransientBindGroupPoolSize = 4096;
+        bind_group_pool_ = CreateRHIBindGroupPool(
             device_,
-            kTransientDescriptorSetPoolSize,
+            kTransientBindGroupPoolSize,
             {RHIDescriptorType::CombinedImageSampler,
              RHIDescriptorType::UniformBuffer,
              RHIDescriptorType::StorageBuffer}
         );
-        if (!descriptor_pool_) {
-            LOG_ERROR("Failed to create descriptor pool");
+        if (!bind_group_pool_) {
+            LOG_ERROR("Failed to create bind-group pool");
             return false;
         }
 
@@ -1012,8 +1236,55 @@ namespace leisure {
         return true;
     }
 
+    void Renderer::SetRenderGraphTransientPoolPolicy(
+        RenderGraphTransientPoolPolicy policy) {
+        transient_pool_policy_ = policy;
+        PruneTransientResourcePool();
+    }
+
+    RenderGraphTransientPoolTelemetry
+    Renderer::GetRenderGraphTransientPoolTelemetry() const {
+        RenderGraphTransientPoolTelemetry telemetry;
+        telemetry.policy = transient_pool_policy_;
+        telemetry.free_texture_count = free_transient_textures_.size();
+        telemetry.free_texture_bytes = free_transient_texture_bytes_;
+        telemetry.free_buffer_count = free_transient_buffers_.size();
+        telemetry.free_buffer_bytes = free_transient_buffer_bytes_;
+        telemetry.release_serial = transient_pool_release_serial_;
+        telemetry.texture_allocations = transient_texture_allocations_;
+        telemetry.texture_reuses = transient_texture_reuses_;
+        telemetry.texture_oversized_reuses =
+            transient_texture_oversized_reuses_;
+        telemetry.texture_sampled_oversized_reuse_rejections =
+            transient_texture_sampled_oversized_reuse_rejections_;
+        telemetry.texture_evictions = transient_texture_evictions_;
+        telemetry.buffer_allocations = transient_buffer_allocations_;
+        telemetry.buffer_reuses = transient_buffer_reuses_;
+        telemetry.buffer_oversized_reuses =
+            transient_buffer_oversized_reuses_;
+        telemetry.buffer_evictions = transient_buffer_evictions_;
+
+        for (const FrameTransientResources& resources :
+             frame_transient_resources_) {
+            telemetry.in_flight_texture_count += resources.textures.size();
+            for (const PooledTransientTexture& texture :
+                 resources.textures) {
+                telemetry.in_flight_texture_bytes +=
+                    texture.estimated_bytes;
+            }
+            telemetry.in_flight_buffer_count += resources.buffers.size();
+            for (const PooledTransientBuffer& buffer :
+                 resources.buffers) {
+                telemetry.in_flight_buffer_bytes +=
+                    buffer.estimated_bytes;
+            }
+        }
+
+        return telemetry;
+    }
+
     void Renderer::Cleanup() {
-        descriptor_pool_.reset();
+        bind_group_pool_.reset();
         fallback_sampler_.reset();
         fallback_texture_cube_.reset();
         fallback_texture_2d_.reset();
@@ -1034,7 +1305,10 @@ namespace leisure {
             resource.shader.reset();
         }
         shaders_.clear();
+        shader_reflection_cache_.clear();
 
+        DestroyTransientResourcePool();
+        DestroyGpuTimestampResources();
         textures_.clear();
         buffers_.clear();
         default_skinning_buffer_ = INVALID_BUFFER;
@@ -1047,7 +1321,7 @@ namespace leisure {
         forward_plus_tiles_capacity_ = 0;
         forward_plus_indices_capacity_ = 0;
         pending_draws_.clear();
-        frame_descriptor_sets_.clear();
+        frame_bind_groups_.clear();
 
         device_ = nullptr;
         swapchain_ = nullptr;
@@ -1056,19 +1330,21 @@ namespace leisure {
         LOG_DEBUG("Renderer resources cleaned up");
     }
 
-    void Renderer::ResetDescriptorPool(uint32_t frame_index) {
+    void Renderer::ResetBindGroupPool(uint32_t frame_index) {
         current_frame_slot_ = frame_index;
-        // Free all descriptor sets that were allocated for the given frame slot.
+        // Free all bind groups that were allocated for the given frame slot.
         // By the time this is called (after fence wait), the GPU has finished
-        // executing the command buffer that used these sets.
-        if (frame_index < frame_descriptor_sets_.size()) {
-            if (descriptor_pool_) {
-                for (void* ds : frame_descriptor_sets_[frame_index]) {
-                    descriptor_pool_->FreeDescriptorSet(ds);
+        // executing the command buffer that used these groups.
+        if (frame_index < frame_bind_groups_.size()) {
+            if (bind_group_pool_) {
+                for (const auto& bind_group : frame_bind_groups_[frame_index]) {
+                    bind_group_pool_->FreeBindGroup(bind_group.get());
                 }
             }
-            frame_descriptor_sets_[frame_index].clear();
+            frame_bind_groups_[frame_index].clear();
         }
+        CollectFrameGpuTimestamps(frame_index);
+        ReleaseFrameTransientResources(frame_index);
     }
 
     void Renderer::WaitIdle() {
@@ -1083,14 +1359,6 @@ namespace leisure {
             return INVALID_SHADER;
         }
 
-        std::string spv_path = file_path;
-        size_t ext_pos = spv_path.find_last_of('.');
-        if (ext_pos != std::string::npos) {
-            spv_path.replace(ext_pos, std::string::npos, ".spv");
-        } else {
-            spv_path += ".spv";
-        }
-
         ShaderLayout layout;
         RHIShaderStage stage = RHIShaderStage::Vertex;
         if (!ReflectShaderLayout(file_path, entry_point, &layout, &stage)) {
@@ -1098,9 +1366,19 @@ namespace leisure {
             return INVALID_SHADER;
         }
 
-        auto shader = CreateRHIShader(device_, spv_path, stage);
-        if (!shader) {
-            LOG_ERROR("Failed to load shader: {}", spv_path);
+        RHIShaderArtifact artifact;
+        artifact.stage = stage;
+        artifact.target = ShaderTargetForBackend(device_->GetBackend());
+        artifact.source_path = file_path;
+        artifact.compiled_path = CompiledSPIRVPathForSource(file_path);
+        artifact.entry_point = entry_point;
+        const std::string artifact_cache_key =
+            BuildRHIShaderArtifactCacheKey(artifact);
+
+        auto shader = CreateRHIShader(device_, artifact);
+        if (!shader || !shader->IsValid()) {
+            LOG_ERROR("Failed to load shader artifact: source={}, compiled={}",
+                      artifact.source_path, artifact.compiled_path);
             return INVALID_SHADER;
         }
 
@@ -1109,10 +1387,12 @@ namespace leisure {
             .shader = std::move(shader),
             .source_path = file_path,
             .entry_point = entry_point,
+            .artifact_cache_key = artifact_cache_key,
             .layout = std::move(layout)
         };
 
-        LOG_DEBUG("Shader loaded: {} (handle={})", file_path, handle);
+        LOG_DEBUG("Shader loaded: {} (handle={}, artifact_key={})",
+                  file_path, handle, artifact_cache_key);
         return handle;
     }
 
@@ -1254,7 +1534,7 @@ namespace leisure {
             ToRHIBlendFactor(pipeline_desc.destination_alpha_blend_factor);
         desc.alpha_blend_op = ToRHIBlendOp(pipeline_desc.alpha_blend_op);
         for (const auto& binding : pipeline_layout.descriptor_bindings) {
-            desc.descriptor_bindings.push_back({
+            desc.bind_group_bindings.push_back({
                 .set = binding.set,
                 .binding = binding.binding,
                 .descriptor_type = binding.descriptor_type,
@@ -1302,7 +1582,7 @@ namespace leisure {
             vs_it->second.layout;
         auto pipeline =
             CreateGraphicsRHIPipeline(pipeline_desc, pipeline_layout);
-        if (!pipeline || !pipeline->GetNativeHandle()) {
+        if (!pipeline || !pipeline->IsValid()) {
             LOG_ERROR("Failed to create graphics pipeline");
             return INVALID_PIPELINE;
         }
@@ -1334,7 +1614,7 @@ namespace leisure {
         desc.color_attachment_format = ToRenderFormat(color_format);
         desc.color_attachment_count = color_attachment_count;
         if (!has_depth) {
-            desc.depth_attachment_format = 0;
+            desc.depth_attachment_format = RHIFormat::Undefined;
             desc.depth_test_enable = false;
             desc.depth_write_enable = false;
         }
@@ -1347,15 +1627,17 @@ namespace leisure {
             return resource->pipeline.get();
         }
         const uint64_t key =
-            (static_cast<uint64_t>(desc.color_attachment_format) << 32) |
+            (static_cast<uint64_t>(
+                 static_cast<uint32_t>(desc.color_attachment_format)) << 32) |
             (static_cast<uint64_t>(desc.color_attachment_count) << 24) |
-            desc.depth_attachment_format;
+            static_cast<uint64_t>(
+                static_cast<uint32_t>(desc.depth_attachment_format));
         auto variant = resource->variants.find(key);
         if (variant != resource->variants.end()) {
             return variant->second.get();
         }
         auto pipeline = CreateGraphicsRHIPipeline(desc, resource->layout);
-        if (!pipeline || !pipeline->GetNativeHandle()) {
+        if (!pipeline || !pipeline->IsValid()) {
             return nullptr;
         }
         IRHIPipeline* result = pipeline.get();
@@ -1384,7 +1666,7 @@ namespace leisure {
         desc.compute_push_constant_binding =
             shader_it->second.layout.compute_push_constant_binding;
         for (const auto& binding : shader_it->second.layout.descriptor_bindings) {
-            desc.descriptor_bindings.push_back({
+            desc.bind_group_bindings.push_back({
                 .set = binding.set,
                 .binding = binding.binding,
                 .descriptor_type = binding.descriptor_type,
@@ -1394,7 +1676,7 @@ namespace leisure {
         }
 
         auto pipeline = CreateRHIPipeline(device_, desc);
-        if (!pipeline || !pipeline->GetNativeHandle()) {
+        if (!pipeline || !pipeline->IsValid()) {
             LOG_ERROR("Failed to create compute pipeline");
             return INVALID_PIPELINE;
         }
@@ -1414,7 +1696,7 @@ namespace leisure {
     BufferHandle Renderer::CreateBuffer(size_t size, RHIBufferUsage usage,
                                         const void* data) {
         auto buffer = CreateRHIBuffer(device_, size, usage, data);
-        if (!buffer || !buffer->GetNativeHandle()) return INVALID_BUFFER;
+        if (!buffer || !buffer->IsValid()) return INVALID_BUFFER;
         const BufferHandle handle = next_buffer_id_++;
         buffers_[handle] = {.buffer = std::move(buffer)};
         return handle;
@@ -1425,6 +1707,13 @@ namespace leisure {
         auto it = buffers_.find(buffer);
         return it != buffers_.end() && it->second.buffer &&
             it->second.buffer->UpdateData(data, size, offset);
+    }
+
+    bool Renderer::ReadBuffer(BufferHandle buffer, void* out_data,
+                              size_t size, size_t offset) const {
+        auto it = buffers_.find(buffer);
+        return it != buffers_.end() && it->second.buffer &&
+            it->second.buffer->ReadData(out_data, size, offset);
     }
 
     InstanceBufferHandle Renderer::CreateInstanceBuffer(
@@ -1495,7 +1784,23 @@ namespace leisure {
         if (!device_ || desc.width == 0 || desc.height == 0) {
             return INVALID_TEXTURE;
         }
-        const bool depth = desc.format == RHITextureFormat::D32_SFLOAT;
+        const RenderTextureFormatChoice format_choice =
+            ChooseRenderTextureFormat(device_, desc);
+        if (!format_choice.supported) {
+            LOG_ERROR(
+                "Render texture format unsupported: requested={} sampled={}",
+                static_cast<uint32_t>(desc.format), desc.sampled);
+            return INVALID_TEXTURE;
+        }
+        if (format_choice.selected_format != desc.format) {
+            LOG_WARN(
+                "Render texture format fallback: requested={} selected={} sampled={}",
+                static_cast<uint32_t>(desc.format),
+                static_cast<uint32_t>(format_choice.selected_format),
+                desc.sampled);
+        }
+        const bool depth =
+            format_choice.selected_format == RHITextureFormat::D32_SFLOAT;
         RHITextureUsage usage = depth ?
             RHITextureUsage::DepthAttachment :
             RHITextureUsage::ColorAttachment;
@@ -1503,7 +1808,8 @@ namespace leisure {
             usage = usage | RHITextureUsage::Sampled;
         }
         auto texture = CreateRHITexture(
-            device_, desc.width, desc.height, desc.format, usage);
+            device_, desc.width, desc.height,
+            format_choice.selected_format, usage);
         RHISamplerDesc sampler_desc;
         sampler_desc.min_filter = desc.filter;
         sampler_desc.mag_filter = desc.filter;
@@ -1540,7 +1846,23 @@ namespace leisure {
         }
         desc.width = width;
         desc.height = height;
-        const bool depth = desc.format == RHITextureFormat::D32_SFLOAT;
+        const RenderTextureFormatChoice format_choice =
+            ChooseRenderTextureFormat(device_, desc);
+        if (!format_choice.supported) {
+            LOG_ERROR(
+                "Render texture resize format unsupported: requested={} sampled={}",
+                static_cast<uint32_t>(desc.format), desc.sampled);
+            return false;
+        }
+        if (format_choice.selected_format != desc.format) {
+            LOG_WARN(
+                "Render texture resize format fallback: requested={} selected={} sampled={}",
+                static_cast<uint32_t>(desc.format),
+                static_cast<uint32_t>(format_choice.selected_format),
+                desc.sampled);
+        }
+        const bool depth =
+            format_choice.selected_format == RHITextureFormat::D32_SFLOAT;
         RHITextureUsage usage = depth ?
             RHITextureUsage::DepthAttachment :
             RHITextureUsage::ColorAttachment;
@@ -1548,7 +1870,7 @@ namespace leisure {
             usage = usage | RHITextureUsage::Sampled;
         }
         auto replacement = CreateRHITexture(
-            device_, width, height, desc.format, usage);
+            device_, width, height, format_choice.selected_format, usage);
         if (!replacement) {
             return false;
         }
@@ -1567,8 +1889,16 @@ namespace leisure {
         if (it == textures_.end() || !it->second.rhi_texture) {
             return false;
         }
-        info->width = it->second.rhi_texture->GetWidth();
-        info->height = it->second.rhi_texture->GetHeight();
+        TextureSamplingRegion sampling_region;
+        if (!render_detail::ResolveTextureSamplingRegion(
+                it->second.render_texture, it->second.render_desc,
+                it->second.rhi_texture->GetWidth(),
+                it->second.rhi_texture->GetHeight(), &sampling_region)) {
+            return false;
+        }
+        info->width = sampling_region.width;
+        info->height = sampling_region.height;
+        info->sampling_region = sampling_region;
         info->format = it->second.rhi_texture->GetFormat();
         info->render_texture = it->second.render_texture;
         info->depth = info->format == RHITextureFormat::D32_SFLOAT;
@@ -1586,12 +1916,21 @@ namespace leisure {
             return false;
         }
 
+        TextureSamplingRegion sampling_region;
+        if (!render_detail::ResolveTextureSamplingRegion(
+                it->second.render_texture, it->second.render_desc,
+                it->second.rhi_texture->GetWidth(),
+                it->second.rhi_texture->GetHeight(), &sampling_region)) {
+            return false;
+        }
+
         binding->texture = it->second.rhi_texture;
         binding->sampler = it->second.rhi_sampler;
         binding->render_texture = it->second.render_texture;
         binding->depth =
             it->second.rhi_texture->GetFormat() ==
             RHITextureFormat::D32_SFLOAT;
+        binding->sampling_region = sampling_region;
         return true;
     }
 
@@ -1601,6 +1940,403 @@ namespace leisure {
             textures_.erase(it);
             LOG_DEBUG("Texture destroyed: handle={}", texture);
         }
+    }
+
+    TextureHandle Renderer::AllocateRenderGraphTransientTexture(
+        const RenderTextureDesc& desc) {
+        if (current_frame_slot_ >= frame_transient_resources_.size()) {
+            frame_transient_resources_.resize(current_frame_slot_ + 1);
+        }
+        FrameTransientResources& frame_resources =
+            frame_transient_resources_[current_frame_slot_];
+
+        for (auto it = free_transient_textures_.begin();
+             it != free_transient_textures_.end(); ++it) {
+            const render_detail::TransientTextureReuseDecision decision =
+                render_detail::EvaluateTransientTextureReuse(
+                    it->desc, desc, transient_pool_policy_);
+            if (decision ==
+                render_detail::TransientTextureReuseDecision::
+                    RejectSampledOversizedRequiresView) {
+                ++transient_texture_sampled_oversized_reuse_rejections_;
+            }
+            bool oversized_reuse = false;
+            if (decision ==
+                render_detail::TransientTextureReuseDecision::ReuseOversized) {
+                oversized_reuse = true;
+            } else if (
+                decision !=
+                render_detail::TransientTextureReuseDecision::ReuseExact) {
+                continue;
+            }
+            const TextureHandle texture = it->texture;
+            auto texture_it = textures_.find(texture);
+            if (texture_it != textures_.end() &&
+                texture_it->second.render_texture) {
+                texture_it->second.render_desc = desc;
+            }
+            free_transient_texture_bytes_ -=
+                std::min(free_transient_texture_bytes_, it->estimated_bytes);
+            frame_resources.textures.push_back(*it);
+            free_transient_textures_.erase(it);
+            ++transient_texture_reuses_;
+            if (oversized_reuse) {
+                ++transient_texture_oversized_reuses_;
+            }
+            return texture;
+        }
+
+        PooledTransientTexture pooled;
+        pooled.texture = CreateRenderTexture(desc);
+        pooled.desc = desc;
+        pooled.estimated_bytes = EstimateRenderTextureBytes(desc);
+        if (pooled.texture != INVALID_TEXTURE) {
+            frame_resources.textures.push_back(pooled);
+            ++transient_texture_allocations_;
+        }
+        return pooled.texture;
+    }
+
+    BufferHandle Renderer::AllocateRenderGraphTransientBuffer(
+        const RenderGraphBufferDesc& desc) {
+        if (current_frame_slot_ >= frame_transient_resources_.size()) {
+            frame_transient_resources_.resize(current_frame_slot_ + 1);
+        }
+        FrameTransientResources& frame_resources =
+            frame_transient_resources_[current_frame_slot_];
+
+        for (auto it = free_transient_buffers_.begin();
+             it != free_transient_buffers_.end(); ++it) {
+            bool oversized_reuse = false;
+            if (!render_detail::CanReuseTransientBuffer(
+                    it->desc, desc, transient_pool_policy_,
+                    &oversized_reuse)) {
+                continue;
+            }
+            const BufferHandle buffer = it->buffer;
+            free_transient_buffer_bytes_ -=
+                std::min(free_transient_buffer_bytes_, it->estimated_bytes);
+            frame_resources.buffers.push_back(*it);
+            free_transient_buffers_.erase(it);
+            ++transient_buffer_reuses_;
+            if (oversized_reuse) {
+                ++transient_buffer_oversized_reuses_;
+            }
+            return buffer;
+        }
+
+        PooledTransientBuffer pooled;
+        pooled.buffer = CreateBuffer(desc.size, desc.usage);
+        pooled.desc = desc;
+        pooled.estimated_bytes = desc.size;
+        if (pooled.buffer != INVALID_BUFFER) {
+            frame_resources.buffers.push_back(pooled);
+            ++transient_buffer_allocations_;
+        }
+        return pooled.buffer;
+    }
+
+    void Renderer::DiscardRenderGraphTransientTexture(TextureHandle texture) {
+        if (texture == INVALID_TEXTURE) {
+            return;
+        }
+        if (current_frame_slot_ < frame_transient_resources_.size()) {
+            auto& textures =
+                frame_transient_resources_[current_frame_slot_].textures;
+            for (auto it = textures.begin(); it != textures.end(); ++it) {
+                if (it->texture == texture) {
+                    textures.erase(it);
+                    break;
+                }
+            }
+        }
+        DestroyTexture(texture);
+    }
+
+    void Renderer::DiscardRenderGraphTransientBuffer(BufferHandle buffer) {
+        if (buffer == INVALID_BUFFER) {
+            return;
+        }
+        if (current_frame_slot_ < frame_transient_resources_.size()) {
+            auto& buffers =
+                frame_transient_resources_[current_frame_slot_].buffers;
+            for (auto it = buffers.begin(); it != buffers.end(); ++it) {
+                if (it->buffer == buffer) {
+                    buffers.erase(it);
+                    break;
+                }
+            }
+        }
+        DestroyBuffer(buffer);
+    }
+
+    void Renderer::ReleaseFrameTransientResources(uint32_t frame_index) {
+        if (frame_index >= frame_transient_resources_.size()) {
+            return;
+        }
+        ++transient_pool_release_serial_;
+        FrameTransientResources& resources =
+            frame_transient_resources_[frame_index];
+        for (PooledTransientTexture texture : resources.textures) {
+            if (texture.texture != INVALID_TEXTURE) {
+                texture.last_used_serial = transient_pool_release_serial_;
+                free_transient_texture_bytes_ += texture.estimated_bytes;
+                free_transient_textures_.push_back(texture);
+            }
+        }
+        for (PooledTransientBuffer buffer : resources.buffers) {
+            if (buffer.buffer != INVALID_BUFFER) {
+                buffer.last_used_serial = transient_pool_release_serial_;
+                free_transient_buffer_bytes_ += buffer.estimated_bytes;
+                free_transient_buffers_.push_back(buffer);
+            }
+        }
+        resources.textures.clear();
+        resources.buffers.clear();
+        PruneTransientResourcePool();
+    }
+
+    void Renderer::PruneTransientResourcePool() {
+        auto destroy_texture_it =
+            [this](std::vector<PooledTransientTexture>::iterator it)
+                -> std::vector<PooledTransientTexture>::iterator {
+                free_transient_texture_bytes_ -= std::min(
+                    free_transient_texture_bytes_, it->estimated_bytes);
+                DestroyTexture(it->texture);
+                ++transient_texture_evictions_;
+                return free_transient_textures_.erase(it);
+            };
+        auto destroy_buffer_it =
+            [this](std::vector<PooledTransientBuffer>::iterator it)
+                -> std::vector<PooledTransientBuffer>::iterator {
+                free_transient_buffer_bytes_ -= std::min(
+                    free_transient_buffer_bytes_, it->estimated_bytes);
+                DestroyBuffer(it->buffer);
+                ++transient_buffer_evictions_;
+                return free_transient_buffers_.erase(it);
+            };
+
+        for (auto it = free_transient_textures_.begin();
+             it != free_transient_textures_.end();) {
+            const uint64_t idle_releases =
+                transient_pool_release_serial_ >= it->last_used_serial ?
+                    transient_pool_release_serial_ - it->last_used_serial : 0;
+            if (idle_releases >
+                transient_pool_policy_.max_idle_releases) {
+                it = destroy_texture_it(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto it = free_transient_buffers_.begin();
+             it != free_transient_buffers_.end();) {
+            const uint64_t idle_releases =
+                transient_pool_release_serial_ >= it->last_used_serial ?
+                    transient_pool_release_serial_ - it->last_used_serial : 0;
+            if (idle_releases >
+                transient_pool_policy_.max_idle_releases) {
+                it = destroy_buffer_it(it);
+            } else {
+                ++it;
+            }
+        }
+
+        while (free_transient_texture_bytes_ >
+                   transient_pool_policy_.texture_budget_bytes &&
+               !free_transient_textures_.empty()) {
+            auto oldest = std::min_element(
+                free_transient_textures_.begin(),
+                free_transient_textures_.end(),
+                [](const PooledTransientTexture& a,
+                   const PooledTransientTexture& b) {
+                    return a.last_used_serial < b.last_used_serial;
+                });
+            destroy_texture_it(oldest);
+        }
+        while (free_transient_buffer_bytes_ >
+                   transient_pool_policy_.buffer_budget_bytes &&
+               !free_transient_buffers_.empty()) {
+            auto oldest = std::min_element(
+                free_transient_buffers_.begin(),
+                free_transient_buffers_.end(),
+                [](const PooledTransientBuffer& a,
+                   const PooledTransientBuffer& b) {
+                    return a.last_used_serial < b.last_used_serial;
+                });
+            destroy_buffer_it(oldest);
+        }
+    }
+
+    void Renderer::DestroyTransientResourcePool() {
+        for (FrameTransientResources& resources :
+             frame_transient_resources_) {
+            for (const PooledTransientTexture& texture :
+                 resources.textures) {
+                DestroyTexture(texture.texture);
+            }
+            for (const PooledTransientBuffer& buffer :
+                 resources.buffers) {
+                DestroyBuffer(buffer.buffer);
+            }
+            resources.textures.clear();
+            resources.buffers.clear();
+        }
+        for (const PooledTransientTexture& texture :
+             free_transient_textures_) {
+            DestroyTexture(texture.texture);
+        }
+        for (const PooledTransientBuffer& buffer :
+             free_transient_buffers_) {
+            DestroyBuffer(buffer.buffer);
+        }
+        free_transient_textures_.clear();
+        free_transient_buffers_.clear();
+        free_transient_texture_bytes_ = 0;
+        free_transient_buffer_bytes_ = 0;
+        transient_pool_release_serial_ = 0;
+        transient_texture_allocations_ = 0;
+        transient_texture_reuses_ = 0;
+        transient_texture_oversized_reuses_ = 0;
+        transient_texture_sampled_oversized_reuse_rejections_ = 0;
+        transient_texture_evictions_ = 0;
+        transient_buffer_allocations_ = 0;
+        transient_buffer_reuses_ = 0;
+        transient_buffer_oversized_reuses_ = 0;
+        transient_buffer_evictions_ = 0;
+    }
+
+    IRHITimestampQueryPool* Renderer::PrepareFrameGpuTimestamps(
+        RenderGraph& graph, uint32_t frame_index) {
+        if (!performance_stats_ || !device_) {
+            return nullptr;
+        }
+        const RHIBackendCapabilities capabilities = device_->GetCapabilities();
+        if (!capabilities.supports_timestamp_queries) {
+            return nullptr;
+        }
+        if (frame_index >= frame_gpu_timestamps_.size()) {
+            frame_gpu_timestamps_.resize(frame_index + 1);
+        }
+
+        FrameGpuTimestampResources& resources =
+            frame_gpu_timestamps_[frame_index];
+        resources.pending = false;
+        resources.passes.clear();
+        resources.query_count = 0;
+
+        const RenderGraphCompileResult compiled = graph.Compile();
+        if (!compiled.valid || compiled.passes.empty()) {
+            return nullptr;
+        }
+        if (compiled.passes.size() >
+            static_cast<size_t>(std::numeric_limits<uint32_t>::max() / 2u)) {
+            LOG_WARN("RenderGraph has too many passes for timestamp queries");
+            return nullptr;
+        }
+
+        const uint32_t query_count =
+            static_cast<uint32_t>(compiled.passes.size() * 2u);
+        if (!resources.query_pool ||
+            resources.query_pool->GetQueryCount() < query_count) {
+            resources.query_pool =
+                device_->CreateTimestampQueryPool(query_count);
+            if (!resources.query_pool) {
+                LOG_WARN("Failed to create RenderGraph timestamp query pool");
+                return nullptr;
+            }
+        }
+
+        resources.query_count = query_count;
+        resources.passes.reserve(compiled.passes.size());
+        return resources.query_pool.get();
+    }
+
+    void Renderer::RecordFrameGpuTimestampSample(
+        uint32_t frame_index,
+        const RenderGraphGpuTimestampSample& sample) {
+        if (frame_index >= frame_gpu_timestamps_.size()) {
+            return;
+        }
+        frame_gpu_timestamps_[frame_index].passes.push_back({
+            .pass_name = sample.pass_name,
+            .profiling_label = sample.profiling_label,
+            .pass_order = sample.pass_order,
+            .pass_index = sample.pass_index,
+            .begin_query_index = sample.begin_query_index,
+            .end_query_index = sample.end_query_index,
+        });
+    }
+
+    void Renderer::CollectFrameGpuTimestamps(uint32_t frame_index) {
+        if (frame_index >= frame_gpu_timestamps_.size()) {
+            return;
+        }
+        FrameGpuTimestampResources& resources =
+            frame_gpu_timestamps_[frame_index];
+        if (!resources.pending) {
+            return;
+        }
+
+        auto clear_pending = [&resources]() {
+            resources.pending = false;
+            resources.passes.clear();
+            resources.query_count = 0;
+        };
+
+        if (!performance_stats_ || !resources.query_pool ||
+            resources.query_count == 0 || resources.passes.empty()) {
+            clear_pending();
+            return;
+        }
+
+        std::vector<uint64_t> ticks;
+        if (!resources.query_pool->GetResults(
+                &ticks, 0, resources.query_count)) {
+            LOG_WARN(
+                "Failed to read RenderGraph timestamp query results for "
+                "frame slot {}",
+                frame_index);
+            clear_pending();
+            return;
+        }
+
+        const double timestamp_period =
+            resources.query_pool->GetTimestampPeriodNanoseconds();
+        if (timestamp_period <= 0.0) {
+            clear_pending();
+            return;
+        }
+
+        for (const RenderGraphGpuTimestampPass& pass : resources.passes) {
+            if (pass.begin_query_index >= ticks.size() ||
+                pass.end_query_index >= ticks.size()) {
+                continue;
+            }
+            const uint64_t begin_tick = ticks[pass.begin_query_index];
+            const uint64_t end_tick = ticks[pass.end_query_index];
+            if (end_tick < begin_tick) {
+                continue;
+            }
+            const double gpu_time_ms =
+                static_cast<double>(end_tick - begin_tick) *
+                timestamp_period / 1000000.0;
+            performance_stats_->RecordRenderGraphGpuPass(
+                pass.pass_name, pass.profiling_label, pass.pass_order,
+                pass.pass_index, gpu_time_ms);
+        }
+
+        clear_pending();
+    }
+
+    void Renderer::DestroyGpuTimestampResources() {
+        for (FrameGpuTimestampResources& resources :
+             frame_gpu_timestamps_) {
+            resources.pending = false;
+            resources.passes.clear();
+            resources.query_count = 0;
+            resources.query_pool.reset();
+        }
+        frame_gpu_timestamps_.clear();
     }
 
     uint32_t Renderer::GetRenderWidth() const {
@@ -1621,9 +2357,158 @@ namespace leisure {
         return it != textures_.end() ? it->second.rhi_texture : nullptr;
     }
 
+    bool Renderer::GetTextureLogicalExtent(TextureHandle texture,
+                                           uint32_t* width,
+                                           uint32_t* height) const {
+        const auto it = textures_.find(texture);
+        if (it == textures_.end() || !it->second.rhi_texture) {
+            return false;
+        }
+        const bool resolved = render_detail::ResolveTextureLogicalExtent(
+            it->second.render_texture, it->second.render_desc,
+            it->second.rhi_texture->GetWidth(),
+            it->second.rhi_texture->GetHeight(), width, height);
+        if (!resolved && it->second.render_texture) {
+            LOG_ERROR(
+                "Invalid render texture logical extent: handle={}, logical={}x{}, physical={}x{}",
+                texture, it->second.render_desc.width,
+                it->second.render_desc.height,
+                it->second.rhi_texture->GetWidth(),
+                it->second.rhi_texture->GetHeight());
+        }
+        return resolved;
+    }
+
     IRHIBuffer* Renderer::ResolveBuffer(BufferHandle buffer) const {
         const auto it = buffers_.find(buffer);
         return it != buffers_.end() ? it->second.buffer.get() : nullptr;
+    }
+
+    bool Renderer::EmitRenderGraphBarriers(
+        IRHICommandBuffer* command_buffer, uint32_t image_index,
+        const RenderGraphBarrierBatch& batch) {
+        if (!command_buffer) {
+            return false;
+        }
+
+        std::vector<RHITextureBarrier> texture_barriers;
+        std::vector<RHIBufferBarrier> buffer_barriers;
+        std::vector<RHIBackbufferBarrier> backbuffer_barriers;
+        texture_barriers.reserve(batch.barriers.size());
+        buffer_barriers.reserve(batch.barriers.size());
+        backbuffer_barriers.reserve(batch.barriers.size());
+
+        for (const RenderGraphResourceBarrier& barrier : batch.barriers) {
+            switch (barrier.resource.type) {
+                case RenderGraphResourceType::Texture: {
+                    if (barrier.resource.texture == BACKBUFFER_TEXTURE ||
+                        barrier.resource.texture == INVALID_TEXTURE) {
+                        break;
+                    }
+                    RHITextureState before_state;
+                    RHITextureState after_state;
+                    if (!ToRHITextureState(
+                            barrier.before_state, &before_state) ||
+                        !ToRHITextureState(
+                            barrier.after_state, &after_state)) {
+                        break;
+                    }
+                    IRHITexture* texture =
+                        ResolveTexture(barrier.resource.texture);
+                    if (!texture) {
+                        LOG_ERROR(
+                            "RenderGraph barrier references missing texture "
+                            "handle {} before pass '{}'",
+                            barrier.resource.texture,
+                            batch.before_pass_name);
+                        return false;
+                    }
+                    texture_barriers.push_back({
+                        .texture = texture,
+                        .before_state = before_state,
+                        .after_state = after_state,
+                        .base_layer = 0,
+                        .layer_count = 0,
+                    });
+                    break;
+                }
+                case RenderGraphResourceType::Buffer: {
+                    if (barrier.resource.buffer == INVALID_BUFFER) {
+                        break;
+                    }
+                    RHIBufferState before_state;
+                    RHIBufferState after_state;
+                    if (!ToRHIBufferState(
+                            barrier.before_state, &before_state) ||
+                        !ToRHIBufferState(
+                            barrier.after_state, &after_state)) {
+                        break;
+                    }
+                    IRHIBuffer* buffer = ResolveBuffer(barrier.resource.buffer);
+                    if (!buffer) {
+                        LOG_ERROR(
+                            "RenderGraph barrier references missing buffer "
+                            "handle {} before pass '{}'",
+                            barrier.resource.buffer,
+                            batch.before_pass_name);
+                        return false;
+                    }
+                    buffer_barriers.push_back({
+                        .buffer = buffer,
+                        .before_state = before_state,
+                        .after_state = after_state,
+                    });
+                    break;
+                }
+                case RenderGraphResourceType::TransientTexture:
+                case RenderGraphResourceType::TransientBuffer:
+                    break;
+                case RenderGraphResourceType::Backbuffer:
+                    if (!swapchain_) {
+                        return false;
+                    }
+                    RHITextureState before_state;
+                    RHITextureState after_state;
+                    if (!ToRHITextureState(
+                            barrier.before_state, &before_state) ||
+                        !ToRHITextureState(
+                            barrier.after_state, &after_state) ||
+                        before_state == after_state) {
+                        break;
+                    }
+                    backbuffer_barriers.push_back({
+                        .swapchain = swapchain_,
+                        .image_index = image_index,
+                        .before_state = before_state,
+                        .after_state = after_state,
+                    });
+                    break;
+            }
+        }
+
+        if (texture_barriers.empty() && buffer_barriers.empty() &&
+            backbuffer_barriers.empty()) {
+            return true;
+        }
+        return command_buffer->ResourceBarrier(
+            texture_barriers, buffer_barriers, backbuffer_barriers);
+    }
+
+    bool Renderer::EmitBackbufferBarrier(
+        IRHICommandBuffer* command_buffer, uint32_t image_index,
+        RHITextureState before_state, RHITextureState after_state) {
+        if (!command_buffer || !swapchain_ || before_state == after_state) {
+            return true;
+        }
+        const std::vector<RHIBackbufferBarrier> barriers = {
+            RHIBackbufferBarrier{
+                .swapchain = swapchain_,
+                .image_index = image_index,
+                .before_state = before_state,
+                .after_state = after_state,
+            },
+        };
+        return command_buffer->ResourceBarrier({}, {}, barriers);
     }
 
     RHITextureFormat Renderer::ResolveTargetFormat(
@@ -1636,6 +2521,79 @@ namespace leisure {
             RHITextureFormat::R8G8B8A8_UNORM;
     }
 
+    TextureHandle Renderer::ResolveMaterialTextureBinding(
+        const MaterialParameters& material, const std::string& name,
+        bool use_environment_fallback) const {
+        if (use_environment_fallback && IsRendererOwnedTextureBinding(name)) {
+            if (name == "gIrradianceMap") {
+                return current_frame_data_.environment.irradiance;
+            }
+            if (name == "gPrefilteredMap") {
+                return current_frame_data_.environment.prefiltered;
+            }
+            if (name == "gBRDFLUT") {
+                return current_frame_data_.environment.brdf_lut;
+            }
+        }
+
+        TextureHandle texture_handle = material.GetTexture(name);
+        if (texture_handle != INVALID_TEXTURE) {
+            return texture_handle;
+        }
+        if (!use_environment_fallback) return INVALID_TEXTURE;
+        if (name == "gIrradianceMap") return current_frame_data_.environment.irradiance;
+        if (name == "gPrefilteredMap") return current_frame_data_.environment.prefiltered;
+        if (name == "gBRDFLUT") return current_frame_data_.environment.brdf_lut;
+        if (name == "gSkybox" || name == "gSkyboxMap" || name == "gEnvironmentMap") {
+            return current_frame_data_.environment.skybox;
+        }
+        return INVALID_TEXTURE;
+    }
+
+    MaterialParameters Renderer::BuildMaterialParametersWithTextureSamplingTransforms(
+        MaterialParameters material,
+        const PipelineResource& pipeline_resource,
+        bool use_environment_fallback) const {
+        for (const auto& binding : pipeline_resource.layout.descriptor_bindings) {
+            if (binding.descriptor_type != RHIDescriptorType::CombinedImageSampler) {
+                continue;
+            }
+
+            const std::string parameter_name =
+                render_detail::TextureSamplingUvTransformParameterName(
+                    binding.name);
+            const ShaderProperty* property =
+                FindProperty(pipeline_resource.layout, parameter_name);
+            if (!property || property->type != ShaderPropertyType::Vector4) {
+                continue;
+            }
+
+            Vec4 uv_transform =
+                render_detail::IdentityTextureSamplingUvTransform();
+            const TextureHandle texture_handle = ResolveMaterialTextureBinding(
+                material, binding.name, use_environment_fallback);
+            const auto texture_it = textures_.find(texture_handle);
+            if (texture_handle != INVALID_TEXTURE &&
+                texture_it != textures_.end() &&
+                texture_it->second.rhi_texture) {
+                TextureSamplingRegion sampling_region;
+                if (render_detail::ResolveTextureSamplingRegion(
+                        texture_it->second.render_texture,
+                        texture_it->second.render_desc,
+                        texture_it->second.rhi_texture->GetWidth(),
+                        texture_it->second.rhi_texture->GetHeight(),
+                        &sampling_region)) {
+                    uv_transform =
+                        render_detail::TextureSamplingRegionToUvTransform(
+                            sampling_region);
+                }
+            }
+            material.SetVector4(parameter_name, uv_transform);
+        }
+
+        return material;
+    }
+
     bool Renderer::BindMaterialResources(
         IRHICommandBuffer* command_buffer,
         const MaterialParameters& material,
@@ -1645,60 +2603,33 @@ namespace leisure {
         if (!pipeline) {
             return false;
         }
-        void* pipeline_layout = pipeline->GetNativePipelineLayout();
-        if (!pipeline_layout) return false;
         if (pipeline_resource.layout.descriptor_bindings.empty()) return true;
 
-        std::unordered_map<uint32_t, void*> descriptor_sets_by_set;
+        std::unordered_map<uint32_t, IRHIBindGroup*> bind_groups_by_set;
         std::unordered_set<uint32_t> bound_sets;
 
-        auto resolve_texture = [&](const std::string& name) {
-            if (use_environment_fallback && IsRendererOwnedTextureBinding(name)) {
-                if (name == "gIrradianceMap") {
-                    return current_frame_data_.environment.irradiance;
+        auto allocate_bind_group = [&](uint32_t set) -> IRHIBindGroup* {
+            IRHIBindGroup*& bind_group = bind_groups_by_set[set];
+            if (bind_group) return bind_group;
+            auto allocated_group =
+                bind_group_pool_->AllocateBindGroup(pipeline, set);
+            bind_group = allocated_group.get();
+            if (bind_group) {
+                if (current_frame_slot_ >= frame_bind_groups_.size()) {
+                    frame_bind_groups_.resize(current_frame_slot_ + 1);
                 }
-                if (name == "gPrefilteredMap") {
-                    return current_frame_data_.environment.prefiltered;
-                }
-                if (name == "gBRDFLUT") {
-                    return current_frame_data_.environment.brdf_lut;
-                }
+                frame_bind_groups_[current_frame_slot_].push_back(
+                    std::move(allocated_group));
             }
-            TextureHandle texture_handle = material.GetTexture(name);
-            if (texture_handle != INVALID_TEXTURE) {
-                return texture_handle;
-            }
-            if (!use_environment_fallback) return INVALID_TEXTURE;
-            if (name == "gIrradianceMap") return current_frame_data_.environment.irradiance;
-            if (name == "gPrefilteredMap") return current_frame_data_.environment.prefiltered;
-            if (name == "gBRDFLUT") return current_frame_data_.environment.brdf_lut;
-            if (name == "gSkybox" || name == "gSkyboxMap" || name == "gEnvironmentMap") {
-                return current_frame_data_.environment.skybox;
-            }
-            return INVALID_TEXTURE;
-        };
-
-        auto allocate_set = [&](uint32_t set) -> void* {
-            void*& descriptor_set = descriptor_sets_by_set[set];
-            if (descriptor_set) return descriptor_set;
-            void* layout =
-                pipeline->GetNativeDescriptorSetLayout(set);
-            if (!layout) return nullptr;
-            descriptor_set =
-                descriptor_pool_->AllocateDescriptorSetWithRawLayout(layout);
-            if (descriptor_set) {
-                if (current_frame_slot_ >= frame_descriptor_sets_.size()) {
-                    frame_descriptor_sets_.resize(current_frame_slot_ + 1);
-                }
-                frame_descriptor_sets_[current_frame_slot_].push_back(descriptor_set);
-            }
-            return descriptor_set;
+            return bind_group;
         };
 
         for (const auto& binding : pipeline_resource.layout.descriptor_bindings) {
-            void* descriptor_set = nullptr;
+            IRHIBindGroup* bind_group = nullptr;
             if (binding.descriptor_type == RHIDescriptorType::CombinedImageSampler) {
-                const TextureHandle texture_handle = resolve_texture(binding.name);
+                const TextureHandle texture_handle =
+                    ResolveMaterialTextureBinding(
+                        material, binding.name, use_environment_fallback);
                 auto texture_it = textures_.find(texture_handle);
                 IRHITexture* texture = nullptr;
                 IRHISampler* sampler = nullptr;
@@ -1716,10 +2647,10 @@ namespace leisure {
                     sampler = fallback_sampler_.get();
                 }
                 if (!texture || !sampler) return false;
-                descriptor_set = allocate_set(binding.set);
-                if (!descriptor_set) return false;
-                descriptor_pool_->WriteImageSampler(
-                    descriptor_set, binding.binding, texture, sampler);
+                bind_group = allocate_bind_group(binding.set);
+                if (!bind_group) return false;
+                bind_group_pool_->WriteImageSampler(
+                    bind_group, binding.binding, texture, sampler);
             } else {
                 auto material_buffer = material.GetBuffers().find(binding.name);
                 MaterialBufferBinding buffer_binding;
@@ -1753,20 +2684,19 @@ namespace leisure {
                         binding.name);
                     return false;
                 }
-                descriptor_set = allocate_set(binding.set);
-                if (!descriptor_set) return false;
-                descriptor_pool_->WriteBuffer(
-                    descriptor_set, binding.binding, buffer_it->second.buffer.get(),
+                bind_group = allocate_bind_group(binding.set);
+                if (!bind_group) return false;
+                bind_group_pool_->WriteBuffer(
+                    bind_group, binding.binding, buffer_it->second.buffer.get(),
                     buffer_binding.offset, buffer_binding.range,
                     binding.descriptor_type);
             }
-            if (descriptor_set) bound_sets.insert(binding.set);
+            if (bind_group) bound_sets.insert(binding.set);
         }
 
         for (uint32_t set : bound_sets) {
-            command_buffer->BindDescriptorSet(
-                pipeline_layout, descriptor_sets_by_set[set],
-                pipeline->GetBindPoint(), set);
+            command_buffer->BindBindGroup(
+                pipeline, bind_groups_by_set[set], set);
         }
         return true;
     }
@@ -1784,18 +2714,21 @@ namespace leisure {
             return false;
         }
         const auto& resource = it->second;
-        command_buffer->BindPipeline(
-            resource.pipeline->GetNativeHandle(), RHIPipelineBindPoint::Compute);
+        command_buffer->BindPipeline(resource.pipeline.get());
+        const MaterialParameters resolved_parameters =
+            BuildMaterialParametersWithTextureSamplingTransforms(
+                parameters, resource, false);
         if (!BindMaterialResources(
-                command_buffer, parameters, resource,
+                command_buffer, resolved_parameters, resource,
                 resource.pipeline.get(), false)) {
             return false;
         }
         if (resource.layout.push_constant_size > 0) {
             std::vector<uint8_t> data(resource.layout.push_constant_size, 0);
-            ApplyMaterialPushConstants(data, resource.layout, parameters);
+            ApplyMaterialPushConstants(
+                data, resource.layout, resolved_parameters);
             command_buffer->PushConstants(
-                resource.pipeline->GetNativePipelineLayout(),
+                resource.pipeline.get(),
                 resource.layout.push_constant_stage_flags,
                 0, static_cast<uint32_t>(data.size()), data.data());
         }
@@ -1816,23 +2749,42 @@ namespace leisure {
         const std::vector<DrawCall>& draws,
         const MaterialParameters& pass_parameters,
         bool use_draw_pipelines) {
-        if (!command_buffer || !depth_texture ||
-            pipelines_.find(pipeline) == pipelines_.end() ||
+        DepthRenderPassDesc desc;
+        desc.pipeline = pipeline;
+        desc.depth_texture = depth_texture;
+        desc.layer = layer;
+        desc.width = width;
+        desc.height = height;
+        desc.draws = &draws;
+        desc.pass_parameters = pass_parameters;
+        desc.use_draw_pipelines = use_draw_pipelines;
+        return RenderDepthPass(command_buffer, desc);
+    }
+
+    bool Renderer::RenderDepthPass(
+        IRHICommandBuffer* command_buffer,
+        const DepthRenderPassDesc& desc) {
+        if (!command_buffer || !desc.depth_texture || !desc.draws ||
+            pipelines_.find(desc.pipeline) == pipelines_.end() ||
             !command_buffer->BeginDepthRendering(
-                depth_texture, layer, width, height, 1.0f)) {
+                desc.depth_texture, desc.layer, desc.width, desc.height,
+                ToRHIDepthOps(desc.depth_attachment_ops))) {
             return false;
         }
-        for (const DrawCall& source : draws) {
+        for (const DrawCall& source : *desc.draws) {
             DrawCall draw = source;
             draw.pipeline =
-                use_draw_pipelines && source.pipeline != INVALID_PIPELINE ?
-                    source.pipeline : pipeline;
-            draw.material.MergeFrom(pass_parameters);
+                desc.use_draw_pipelines &&
+                    source.pipeline != INVALID_PIPELINE ?
+                    source.pipeline : desc.pipeline;
+            draw.material.MergeFrom(desc.pass_parameters);
             ExecuteDrawCall(
-                command_buffer, draw, width, height, RenderViewport{}, nullptr,
+                command_buffer, draw, desc.width, desc.height,
+                RenderViewport{}, nullptr,
                 RHITextureFormat::B8G8R8A8_SRGB, 0, true);
         }
-        return command_buffer->EndDepthRendering(depth_texture, layer);
+        return command_buffer->EndDepthRendering(
+            desc.depth_texture, desc.layer);
     }
 
     void Renderer::SubmitFrameData(const RenderFrameData& frame_data) {
@@ -2079,27 +3031,29 @@ namespace leisure {
     bool Renderer::BeginColorPass(
         IRHICommandBuffer* command_buffer, uint32_t image_index,
         TextureHandle color_target, TextureHandle depth_target,
-        const Vec4& clear_color, uint32_t* width, uint32_t* height) {
+        const Vec4& clear_color,
+        const RenderGraphAttachmentOps& color_attachment_ops,
+        const RenderGraphAttachmentOps& depth_attachment_ops,
+        uint32_t* width, uint32_t* height) {
         if (!command_buffer || !width || !height) {
             return false;
         }
-        const float clear[4] = {
-            clear_color.r, clear_color.g, clear_color.b, clear_color.a,
-        };
+        const RHIAttachmentOps rhi_color_ops =
+            ToRHIColorOps(color_attachment_ops, clear_color);
+        const RHIAttachmentOps rhi_depth_ops =
+            ToRHIDepthOps(depth_attachment_ops);
         if (color_target == BACKBUFFER_TEXTURE) {
             *width = swapchain_->GetWidth();
             *height = swapchain_->GetHeight();
-            if (depth_target == BACKBUFFER_TEXTURE) {
-                command_buffer->SetDepthAttachment(
-                    swapchain_->GetDepthImage(),
-                    swapchain_->GetDepthImageView());
-            } else {
-                command_buffer->SetDepthAttachment(nullptr, nullptr);
+            if (!render_graph_backbuffer_barriers_active_ &&
+                !EmitBackbufferBarrier(
+                    command_buffer, image_index, RHITextureState::Present,
+                    RHITextureState::ColorAttachment)) {
+                return false;
             }
-            return command_buffer->BeginRendering(
-                swapchain_->GetNativeImageView(image_index),
-                swapchain_->GetNativeImage(image_index),
-                *width, *height, clear);
+            return command_buffer->BeginSwapchainRendering(
+                swapchain_, image_index, rhi_color_ops,
+                depth_target == BACKBUFFER_TEXTURE, rhi_depth_ops);
         }
 
         IRHITexture* color = ResolveTexture(color_target);
@@ -2108,23 +3062,39 @@ namespace leisure {
         if (!color || (depth_target != INVALID_TEXTURE && !depth)) {
             return false;
         }
-        *width = color->GetWidth();
-        *height = color->GetHeight();
-        if (depth &&
-            (depth->GetWidth() != *width || depth->GetHeight() != *height)) {
-            LOG_ERROR("Render texture color/depth sizes do not match");
+        if (!GetTextureLogicalExtent(color_target, width, height)) {
             return false;
         }
+        if (depth) {
+            uint32_t depth_width = 0;
+            uint32_t depth_height = 0;
+            if (!GetTextureLogicalExtent(
+                    depth_target, &depth_width, &depth_height)) {
+                return false;
+            }
+            if (depth_width != *width || depth_height != *height) {
+                LOG_ERROR("Render texture color/depth sizes do not match");
+                return false;
+            }
+        }
         return command_buffer->BeginTextureRendering(
-            color, depth, *width, *height, clear);
+            color, depth, *width, *height, rhi_color_ops,
+            rhi_depth_ops);
     }
 
     bool Renderer::EndColorPass(
         IRHICommandBuffer* command_buffer, uint32_t image_index,
         TextureHandle color_target, TextureHandle depth_target) {
         if (color_target == BACKBUFFER_TEXTURE) {
-            return command_buffer->EndRendering(
-                swapchain_->GetNativeImage(image_index));
+            if (!command_buffer->EndSwapchainRendering(
+                    swapchain_, image_index)) {
+                return false;
+            }
+            return render_graph_backbuffer_barriers_active_ ||
+                EmitBackbufferBarrier(
+                    command_buffer, image_index,
+                    RHITextureState::ColorAttachment,
+                    RHITextureState::Present);
         }
         return command_buffer->EndTextureRendering(
             ResolveTexture(color_target),
@@ -2134,43 +3104,75 @@ namespace leisure {
 
     bool Renderer::BeginBackbufferLoadPass(
         IRHICommandBuffer* command_buffer, uint32_t image_index,
+        const RenderGraphAttachmentOps& color_attachment_ops,
         uint32_t* width, uint32_t* height) {
         if (!command_buffer || !swapchain_ || !width || !height) {
             return false;
         }
         *width = swapchain_->GetWidth();
         *height = swapchain_->GetHeight();
-        command_buffer->SetDepthAttachment(nullptr, nullptr);
-        return command_buffer->BeginRendering(
-            swapchain_->GetNativeImageView(image_index),
-            swapchain_->GetNativeImage(image_index),
-            *width, *height, nullptr);
+        if (!render_graph_backbuffer_barriers_active_ &&
+            !EmitBackbufferBarrier(
+                command_buffer, image_index, RHITextureState::Present,
+                RHITextureState::ColorAttachment)) {
+            return false;
+        }
+        return command_buffer->BeginSwapchainRendering(
+            swapchain_, image_index,
+            ToRHIColorOps(color_attachment_ops, Vec4(0.0f)),
+            false);
     }
 
     bool Renderer::EndBackbufferPass(
         IRHICommandBuffer* command_buffer, uint32_t image_index) {
-        return command_buffer && swapchain_ &&
-            command_buffer->EndRendering(
-                swapchain_->GetNativeImage(image_index));
+        if (!command_buffer || !swapchain_ ||
+            !command_buffer->EndSwapchainRendering(swapchain_, image_index)) {
+            return false;
+        }
+        return render_graph_backbuffer_barriers_active_ ||
+            EmitBackbufferBarrier(
+                command_buffer, image_index,
+                RHITextureState::ColorAttachment, RHITextureState::Present);
     }
 
     bool Renderer::BeginColorPassMRT(
         IRHICommandBuffer* command_buffer,
         const std::vector<TextureHandle>& color_targets,
         TextureHandle depth_target, const Vec4& clear_color,
+        const RenderGraphAttachmentOps& color_attachment_ops,
+        const RenderGraphAttachmentOps& depth_attachment_ops,
         uint32_t* width, uint32_t* height) {
         if (!command_buffer || !width || !height ||
             color_targets.empty()) {
             return false;
         }
+        const RHIAttachmentOps rhi_color_ops =
+            ToRHIColorOps(color_attachment_ops, clear_color);
+        const RHIAttachmentOps rhi_depth_ops =
+            ToRHIDepthOps(depth_attachment_ops);
         std::vector<IRHITexture*> colors;
         colors.reserve(color_targets.size());
+        bool first_color = true;
         for (TextureHandle target : color_targets) {
             if (target == BACKBUFFER_TEXTURE || target == INVALID_TEXTURE) {
                 return false;
             }
             IRHITexture* texture = ResolveTexture(target);
             if (!texture) {
+                return false;
+            }
+            uint32_t target_width = 0;
+            uint32_t target_height = 0;
+            if (!GetTextureLogicalExtent(
+                    target, &target_width, &target_height)) {
+                return false;
+            }
+            if (first_color) {
+                *width = target_width;
+                *height = target_height;
+                first_color = false;
+            } else if (target_width != *width || target_height != *height) {
+                LOG_ERROR("MRT color target sizes do not match");
                 return false;
             }
             colors.push_back(texture);
@@ -2180,25 +3182,21 @@ namespace leisure {
         if (depth_target != INVALID_TEXTURE && !depth) {
             return false;
         }
-        *width = colors.front()->GetWidth();
-        *height = colors.front()->GetHeight();
-        for (IRHITexture* color : colors) {
-            if (color->GetWidth() != *width ||
-                color->GetHeight() != *height) {
-                LOG_ERROR("MRT color target sizes do not match");
+        if (depth) {
+            uint32_t depth_width = 0;
+            uint32_t depth_height = 0;
+            if (!GetTextureLogicalExtent(
+                    depth_target, &depth_width, &depth_height)) {
+                return false;
+            }
+            if (depth_width != *width || depth_height != *height) {
+                LOG_ERROR("MRT color/depth target sizes do not match");
                 return false;
             }
         }
-        if (depth &&
-            (depth->GetWidth() != *width || depth->GetHeight() != *height)) {
-            LOG_ERROR("MRT color/depth target sizes do not match");
-            return false;
-        }
-        const float clear[4] = {
-            clear_color.r, clear_color.g, clear_color.b, clear_color.a,
-        };
         return command_buffer->BeginTextureRendering(
-            colors, depth, *width, *height, clear);
+            colors, depth, *width, *height, rhi_color_ops,
+            rhi_depth_ops);
     }
 
     bool Renderer::EndColorPassMRT(
@@ -2278,7 +3276,10 @@ namespace leisure {
         TextureHandle depth_target, LayerMask layer_mask,
         const FrameParams* frame_override,
         const RenderView* render_view_override,
-        const Vec4& clear_color, bool render_overlay,
+        const Vec4& clear_color,
+        const RenderGraphAttachmentOps& color_attachment_ops,
+        const RenderGraphAttachmentOps& depth_attachment_ops,
+        bool render_overlay,
         bool frustum_culling) {
         if (color_targets.empty()) {
             return false;
@@ -2290,10 +3291,12 @@ namespace leisure {
         const bool began = backbuffer ?
             BeginColorPass(
                 command_buffer, image_index, color_targets.front(),
-                depth_target, clear_color, &width, &height) :
+                depth_target, clear_color, color_attachment_ops,
+                depth_attachment_ops, &width, &height) :
             BeginColorPassMRT(
                 command_buffer, color_targets, depth_target,
-                clear_color, &width, &height);
+                clear_color, color_attachment_ops, depth_attachment_ops,
+                &width, &height);
         if (!began) {
             return false;
         }
@@ -2394,7 +3397,9 @@ namespace leisure {
             command_buffer, image_index, {desc.color_target},
             desc.depth_target, desc.layer_mask, desc.frame_override,
             desc.use_render_view_override ? &desc.render_view_override : nullptr,
-            desc.clear_color, desc.render_overlay, desc.frustum_culling);
+            desc.clear_color, desc.color_attachment_ops,
+            desc.depth_attachment_ops, desc.render_overlay,
+            desc.frustum_culling);
     }
 
     bool Renderer::RenderScenePassMRT(
@@ -2404,7 +3409,8 @@ namespace leisure {
             command_buffer, image_index, desc.color_targets,
             desc.depth_target, desc.layer_mask, desc.frame_override,
             desc.use_render_view_override ? &desc.render_view_override : nullptr,
-            desc.clear_color, false, desc.frustum_culling);
+            desc.clear_color, desc.color_attachment_ops,
+            desc.depth_attachment_ops, false, desc.frustum_culling);
     }
 
     bool Renderer::RenderFullscreenPass(
@@ -2424,17 +3430,20 @@ namespace leisure {
         uint32_t height = 0;
         if (!BeginColorPass(
                 command_buffer, image_index, desc.color_target,
-                INVALID_TEXTURE, desc.clear_color, &width, &height)) {
+                INVALID_TEXTURE, desc.clear_color,
+                desc.color_attachment_ops, {}, &width, &height)) {
             return false;
         }
         command_buffer->SetViewport(
             0.0f, 0.0f, static_cast<float>(width),
             static_cast<float>(height));
         command_buffer->SetScissor(0, 0, width, height);
-        command_buffer->BindPipeline(
-            pipeline->GetNativeHandle(), pipeline->GetBindPoint());
+        command_buffer->BindPipeline(pipeline);
+        const MaterialParameters resolved_material =
+            BuildMaterialParametersWithTextureSamplingTransforms(
+                desc.material, resource, false);
         if (!BindMaterialResources(
-                command_buffer, desc.material, resource, pipeline, false)) {
+                command_buffer, resolved_material, resource, pipeline, false)) {
             EndColorPass(
                 command_buffer, image_index,
                 desc.color_target, INVALID_TEXTURE);
@@ -2444,9 +3453,9 @@ namespace leisure {
             std::vector<uint8_t> push_data(
                 resource.layout.push_constant_size, 0);
             ApplyMaterialPushConstants(
-                push_data, resource.layout, desc.material);
+                push_data, resource.layout, resolved_material);
             command_buffer->PushConstants(
-                pipeline->GetNativePipelineLayout(),
+                pipeline,
                 resource.layout.push_constant_stage_flags,
                 0, static_cast<uint32_t>(push_data.size()),
                 push_data.data());
@@ -2466,14 +3475,16 @@ namespace leisure {
 
     bool Renderer::RenderBackbufferOverlayPass(
         IRHICommandBuffer* command_buffer, uint32_t image_index,
-        BackbufferOverlayCallback callback) {
+        BackbufferOverlayCallback callback,
+        RenderGraphAttachmentOps color_attachment_ops) {
         if (!command_buffer || !callback) {
             return false;
         }
         uint32_t width = 0;
         uint32_t height = 0;
         if (!BeginBackbufferLoadPass(
-                command_buffer, image_index, &width, &height)) {
+                command_buffer, image_index, color_attachment_ops,
+                &width, &height)) {
             return false;
         }
         command_buffer->SetViewport(
@@ -2486,7 +3497,8 @@ namespace leisure {
 
     bool Renderer::RenderRuntimeOverlay(
         IRHICommandBuffer* command_buffer, uint32_t image_index,
-        const RuntimeOverlayDrawData& draw_data) {
+        const RuntimeOverlayDrawData& draw_data,
+        RenderGraphAttachmentOps color_attachment_ops) {
         if (!command_buffer || draw_data.pipeline == INVALID_PIPELINE ||
             draw_data.vertex_buffer == INVALID_BUFFER ||
             draw_data.index_buffer == INVALID_BUFFER ||
@@ -2512,15 +3524,15 @@ namespace leisure {
         uint32_t width = 0;
         uint32_t height = 0;
         if (!BeginBackbufferLoadPass(
-                command_buffer, image_index, &width, &height)) {
+                command_buffer, image_index, color_attachment_ops,
+                &width, &height)) {
             return false;
         }
         command_buffer->SetViewport(
             0.0f, 0.0f, static_cast<float>(width),
             static_cast<float>(height));
         command_buffer->SetScissor(0, 0, width, height);
-        command_buffer->BindPipeline(
-            pipeline->GetNativeHandle(), pipeline->GetBindPoint());
+        command_buffer->BindPipeline(pipeline);
         command_buffer->BindVertexBuffer(0, vertex_buffer, 0);
         command_buffer->BindIndexBuffer(index_buffer, 0);
 
@@ -2578,11 +3590,22 @@ namespace leisure {
                     current_frame_data_.environment.prefiltered);
                 builder.ReadTexture(
                     current_frame_data_.environment.brdf_lut);
-                builder.WriteBackbuffer();
+                const Vec4& clear_color = current_frame_data_.clear_color;
+                builder.WriteBackbuffer(
+                    RenderGraphAttachmentOps::ClearColorStore(
+                        clear_color.r, clear_color.g, clear_color.b,
+                        clear_color.a));
             },
             [this, image_index](const RenderGraphContext& context) {
                 SceneRenderPassDesc desc;
                 desc.clear_color = current_frame_data_.clear_color;
+                const Vec4& clear_color = desc.clear_color;
+                desc.color_attachment_ops = context.GetAttachmentOps(
+                    RenderGraphResource::Backbuffer(),
+                    RenderGraphTextureAccess::ColorAttachment,
+                    RenderGraphAttachmentOps::ClearColorStore(
+                        clear_color.r, clear_color.g, clear_color.b,
+                        clear_color.a));
                 desc.render_overlay = true;
                 return RenderScenePass(
                     context.command_buffer, image_index, desc);
@@ -2597,17 +3620,21 @@ namespace leisure {
             return false;
         }
 
-        // Store the frame slot so transient descriptor sets can be freed safely.
+        // Store the frame slot so transient bind groups/resources can be freed safely.
         current_frame_slot_ = frame_index;
 
-        // Ensure per-frame descriptor set tracking is sized correctly
-        if (frame_index >= frame_descriptor_sets_.size()) {
-            frame_descriptor_sets_.resize(frame_index + 1);
+        // Ensure per-frame bind-group tracking is sized correctly.
+        if (frame_index >= frame_bind_groups_.size()) {
+            frame_bind_groups_.resize(frame_index + 1);
+        }
+        if (frame_index >= frame_transient_resources_.size()) {
+            frame_transient_resources_.resize(frame_index + 1);
         }
 
-        if (!swapchain_->GetNativeImage(image_index) ||
-            !swapchain_->GetNativeImageView(image_index)) {
-            LOG_ERROR("Invalid swapchain image or view at index {}", image_index);
+        if (image_index >= swapchain_->GetImageCount()) {
+            LOG_ERROR(
+                "Invalid swapchain image index {} (image count {})",
+                image_index, swapchain_->GetImageCount());
             return false;
         }
         RenderGraph local_graph;
@@ -2617,13 +3644,68 @@ namespace leisure {
             late_render_graph_callback_(
                 *active_graph, current_frame_data_, image_index);
         }
+        IRHITimestampQueryPool* timestamp_query_pool =
+            PrepareFrameGpuTimestamps(*active_graph, frame_index);
+        const bool previous_graph_backbuffer_barriers_active =
+            render_graph_backbuffer_barriers_active_;
+        render_graph_backbuffer_barriers_active_ = true;
         const bool success = active_graph->Execute({
             .command_buffer = command_buffer,
             .renderer = this,
             .frame_data = &current_frame_data_,
             .image_index = image_index,
             .frame_index = frame_index,
+            .timestamp_query_pool = timestamp_query_pool,
+            .emit_barriers =
+                [this, command_buffer, image_index](
+                    const RenderGraphBarrierBatch& batch) {
+                    return EmitRenderGraphBarriers(
+                        command_buffer, image_index, batch);
+                },
+            .record_profile_sample =
+                [this](const RenderGraphProfileSample& sample) {
+                    if (performance_stats_) {
+                        performance_stats_->RecordRenderGraphPass(
+                            sample.pass_name, sample.profiling_label,
+                            sample.pass_order, sample.pass_index,
+                            sample.cpu_time_ms);
+                    }
+                },
+            .record_gpu_timestamp_sample =
+                [this, frame_index](
+                    const RenderGraphGpuTimestampSample& sample) {
+                    RecordFrameGpuTimestampSample(frame_index, sample);
+                },
+            .allocate_transient_texture =
+                [this](const RenderTextureDesc& desc, uint32_t) {
+                    return AllocateRenderGraphTransientTexture(desc);
+                },
+            .allocate_transient_buffer =
+                [this](const RenderGraphBufferDesc& desc, uint32_t) {
+                    return AllocateRenderGraphTransientBuffer(desc);
+                },
+            .release_transient_texture =
+                [this](TextureHandle texture) {
+                    DiscardRenderGraphTransientTexture(texture);
+                },
+            .release_transient_buffer =
+                [this](BufferHandle buffer) {
+                    DiscardRenderGraphTransientBuffer(buffer);
+                },
         });
+        render_graph_backbuffer_barriers_active_ =
+            previous_graph_backbuffer_barriers_active;
+        if (frame_index < frame_gpu_timestamps_.size()) {
+            FrameGpuTimestampResources& timestamp_resources =
+                frame_gpu_timestamps_[frame_index];
+            timestamp_resources.pending =
+                success && timestamp_query_pool &&
+                !timestamp_resources.passes.empty();
+            if (!timestamp_resources.pending) {
+                timestamp_resources.passes.clear();
+                timestamp_resources.query_count = 0;
+            }
+        }
         pending_draws_.clear();
         return success;
     }
@@ -2659,7 +3741,7 @@ namespace leisure {
         IRHIPipeline* pipeline = ResolveGraphicsPipeline(
             &pipeline_resource, color_format, color_attachment_count,
             has_depth);
-        if (!pipeline || !pipeline->GetNativeHandle()) {
+        if (!pipeline || !pipeline->IsValid()) {
             LOG_ERROR("Pipeline has invalid native handle");
             return;
         }
@@ -2691,9 +3773,7 @@ namespace leisure {
             static_cast<int32_t>(viewport_x),
             static_cast<int32_t>(viewport_y),
             viewport_width, viewport_height);
-        command_buffer->BindPipeline(
-            pipeline->GetNativeHandle(),
-            pipeline->GetBindPoint());
+        command_buffer->BindPipeline(pipeline);
 
         MaterialParameters draw_material = draw_call.material;
         uint32_t instance_count = 1;
@@ -2725,25 +3805,26 @@ namespace leisure {
                 draw_call.instance_count);
         }
 
+        MaterialParameters resolved_draw_material =
+            BuildMaterialParametersWithTextureSamplingTransforms(
+                std::move(draw_material), pipeline_resource, true);
         if (!BindMaterialResources(
-                command_buffer, draw_material, pipeline_resource,
+                command_buffer, resolved_draw_material, pipeline_resource,
                 pipeline, true)) {
             return;
         }
 
         command_buffer->BindVertexBuffer(0, mesh_resource.vertex_buffer.get(), 0);
 
-        void* pipeline_layout = pipeline->GetNativePipelineLayout();
-
         if (pipeline_resource.layout.push_constant_size > 0) {
             std::vector<uint8_t> push_data(pipeline_resource.layout.push_constant_size, 0);
             FillBuiltinPushConstants(
                 push_data, pipeline_resource.layout, draw_call, frame_override);
             ApplyMaterialPushConstants(
-                push_data, pipeline_resource.layout, draw_material);
+                push_data, pipeline_resource.layout, resolved_draw_material);
 
             command_buffer->PushConstants(
-                pipeline_layout,
+                pipeline,
                 pipeline_resource.layout.push_constant_stage_flags != 0 ?
                     pipeline_resource.layout.push_constant_stage_flags : (0x1 | 0x2),
                 0,
@@ -2845,19 +3926,49 @@ namespace leisure {
         });
     }
 
-    bool Renderer::ReflectShaderLayout(const std::string& file_path, const std::string& entry_point,
-                                       ShaderLayout* out_layout, RHIShaderStage* out_stage) {
+    bool Renderer::ReflectShaderLayout(
+        const std::string& file_path, const std::string& entry_point,
+        ShaderLayout* out_layout, RHIShaderStage* out_stage) {
+        if (!out_layout || !out_stage) {
+            return false;
+        }
         const RHIBackend backend = device_ ?
             device_->GetBackend() : RHIBackend::Vulkan;
+        const std::string cache_key =
+            BuildShaderReflectionCacheKey(file_path, entry_point, backend);
+        auto cached = shader_reflection_cache_.find(cache_key);
+        if (cached != shader_reflection_cache_.end()) {
+            *out_layout = cached->second.layout;
+            *out_stage = cached->second.stage;
+            LOG_DEBUG(
+                "Shader reflection cache hit: {} (push={} bytes, descriptors={})",
+                file_path,
+                out_layout->push_constant_size,
+                out_layout->descriptor_bindings.size());
+            return true;
+        }
+
+        ShaderLayout reflected_layout;
+        RHIShaderStage reflected_stage = RHIShaderStage::Vertex;
         if (!ReflectShaderLayoutWithSlang(
-                file_path, entry_point, backend, out_layout, out_stage)) {
+                file_path, entry_point, backend,
+                &reflected_layout, &reflected_stage)) {
             return false;
         }
 
-        LOG_DEBUG("Shader reflected with Slang: {} (push={} bytes, descriptors={})",
-                     file_path,
-                     out_layout ? out_layout->push_constant_size : 0,
-                     out_layout ? out_layout->descriptor_bindings.size() : 0);
+        ShaderReflectionCacheEntry entry;
+        entry.layout = std::move(reflected_layout);
+        entry.stage = reflected_stage;
+        auto cache_result =
+            shader_reflection_cache_.emplace(cache_key, std::move(entry));
+        *out_layout = cache_result.first->second.layout;
+        *out_stage = cache_result.first->second.stage;
+
+        LOG_DEBUG(
+            "Shader reflected with Slang: {} (push={} bytes, descriptors={})",
+            file_path,
+            out_layout->push_constant_size,
+            out_layout->descriptor_bindings.size());
         return true;
     }
 

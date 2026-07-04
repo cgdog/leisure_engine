@@ -21,6 +21,9 @@ public:
 
     void Push(std::string name, EditorStateSnapshot before,
               EditorStateSnapshot after);
+    void PushOrMerge(std::string name, std::string merge_key,
+                     EditorStateSnapshot before,
+                     EditorStateSnapshot after);
     bool Undo(EditorDocument* document, EditorEntityId* selected_entity_id);
     bool Redo(EditorDocument* document, EditorEntityId* selected_entity_id);
 
@@ -30,6 +33,7 @@ public:
 private:
     struct Command {
         std::string name;
+        std::string merge_key;
         EditorStateSnapshot before;
         EditorStateSnapshot after;
     };

@@ -63,7 +63,8 @@ Do not use C++20 modules.
   tone-mapping, and post-process example shaders.
 - `third_party/`: vendored dependencies.
 - `editor/`: standalone editor application, built only when
-  `LEISURE_BUILD_EDITOR=ON`.
+  `LEISURE_BUILD_EDITOR=ON`. Use the `editor-vulkan-debug` CMake preset for a
+  quick local editor experience build.
 - `editor/docs/`: editor architecture and implementation planning documents.
 
 ## Build And Run
@@ -210,6 +211,11 @@ Planned editor direction:
 
 - Build and iterate on the standalone `leisure_editor` executable under
   `editor/`, gated by `LEISURE_BUILD_EDITOR`.
+- Current editor work is parked at a buildable preview baseline: keep it
+  compiling with `LEISURE_BUILD_EDITOR=ON` and the `editor-vulkan-debug` preset,
+  keep `editor/docs/EDITOR_USER_GUIDE.md` current for practical usage, and
+  avoid starting large editor feature slices while engine refactoring is the
+  priority.
 - Keep the first editor milestones small and runnable: application shell,
   fixed ToolUI panels, document model, hierarchy, inspector, save/load, then
   viewport, picking, gizmos, assets, and play mode.
@@ -222,6 +228,12 @@ Planned editor direction:
 - The editor has a snapshot-based undo/redo command stack. Creation, deletion,
   duplicate selection, Inspector property edits, `Parent Id` reparenting, and
   Hierarchy drag/drop reparenting should flow through commands.
+  `EditorCommandStack::PushOrMerge` coalesces consecutive commands with the
+  same merge key; the Transform Inspector uses it for Position/Rotation/Scale
+  and Inspector drag/color edits for material factors, PhysicsBody numbers,
+  Camera parameters, Light parameters, and Environment intensity use it so
+  repeated numeric changes become one undo step until another command
+  intervenes.
 - The first M3 asset slice is implemented: `AssetDatabase` scans the editor
   `assets/` root, Asset Browser can refresh/search/select assets, and glTF/glb
   assets can create document entities saved by relative path and previewed
@@ -229,10 +241,28 @@ Planned editor direction:
   extension classification, scan results, directory parent recording,
   search/type/directory filtering, missing-root empty scans, and non-directory
   root errors.
+- The first M3 asset-manifest slice is implemented: `EditorAssetManifest`
+  stores a `.leassetmanifest` data file with stable generated GUIDs per
+  scanned asset path, preserves existing GUIDs across rescans, removes missing
+  assets, and roundtrips through `SaveSystem`. Asset refresh now loads,
+  reconciles, and saves this manifest, and selected Asset Browser details show
+  the asset GUID. Scene and material references still remain path-based until a
+  later reference migration slice.
+- The first M3 asset-import-settings slice is implemented:
+  `EditorAssetImportSettingsCache` maintains a `.leimportsettings` file under
+  the asset root, reconciles it with the current scan, preserves per-asset
+  import settings across refreshes, and exposes editable Texture/glTF/
+  Environment settings plus a reset-to-defaults action in selected Asset Browser
+  details. Asset Browser preview/validation uses Texture sRGB settings and
+  Environment cube-face size, while mipmap and glTF import flags remain cached
+  metadata/validation summaries until a later import pipeline slice. Scene
+  runtime loading is still unchanged.
 - The second M3 render-component slice is implemented: the Create menu can add
   procedural Cube, Sphere, and Plane entities, and the MeshRenderer inspector
   edits procedural base color, roughness, and metallic values saved in
   `.lescene` and reflected into the runtime simple-color material preview.
+  These pure material factors are incrementally synced to existing runtime
+  materials when possible.
 - The third M3 texture slice is implemented: Texture assets selected in Asset
   Browser can be applied to the selected procedural MeshRenderer as an albedo
   texture, saved as a relative `albedo_texture_path`, loaded through
@@ -248,7 +278,9 @@ Planned editor direction:
   inspector can enable Override Material and edit base color, roughness, and
   metallic values; `SceneRuntimeBridge` applies those factors to every generated
   glTF submesh material and disables albedo/metallic-roughness texture flags
-  for that override.
+  for that override. Active override factor edits are incrementally synced to
+  existing runtime materials; toggling the override still rebuilds so original
+  glTF materials can be restored.
 - The seventh M3 asset-drag slice is implemented: `ToolUI` has backend-neutral
   drag/drop helpers, Asset Browser rows can start asset payload drags, and the
   Viewport window accepts those drops to create glTF entities, apply textures to
@@ -266,8 +298,241 @@ Planned editor direction:
   show file status, size, modified time, folder, and absolute path.
 - The eleventh M3 asset-reference diagnostics slice is implemented: Asset
   Browser collects current scene environment, glTF, and albedo texture
-  references, shows missing-reference counts, and displays reference source,
-  usage, status, and resolved path details.
+  references, shows reference issue counts, and displays reference source,
+  usage, status, diagnostic, asset-root boundary status, and resolved path
+  details. Reference statuses distinguish `available`, `missing`, and
+  `outside asset root`.
+- The twelfth M3 asset-reference indexing slice is implemented: scene asset
+  references are resolved against the current `AssetDatabase` scan, with
+  `indexed`, `not indexed`, and `type mismatch` diagnostics shown in Asset
+  Browser so stale scans and wrong reference types count as reference issues.
+- The thirteenth M3 asset-usage slice is implemented: selected assets in Asset
+  Browser show current scene usage counts, issue counts, and source/usage
+  details, providing a first lightweight dependency view from asset to scene
+  references.
+- The first M3 asset-dependency slice is implemented: asset refresh builds a
+  first lightweight asset dependency graph from saved Material assets to their
+  albedo Texture dependencies. Selected Material assets show dependency status
+  and selected Texture assets show Material dependents, with indexed/missing/
+  outside-root diagnostics and jump actions.
+- The fourteenth M3 asset-usage-filter slice is implemented: Asset Browser can
+  filter scanned assets by current scene usage (`All`, `Used`, `Unused`, and
+  `Issues`) on top of search and directory filters.
+- The M3 asset-sort slice is implemented: Asset Browser can sort the filtered
+  asset list by Type/Path, Path, newest modified time, or largest file size
+  through unit-tested `AssetDatabase` helpers.
+- The M3 asset-type-filter UI slice is implemented: Asset Browser exposes
+  All Types, Scene, glTF, Texture, Environment, Material, and Shader filters
+  that combine with search, directory, usage, and sort controls.
+- The M3 asset-directory-recursion slice is implemented: selecting a folder in
+  Asset Browser exposes `Include Subfolders`, letting directory filtering switch
+  between recursive results and direct children of the selected folder.
+- The M3 asset-reset-view slice is implemented: Asset Browser shows `Reset View`
+  when search, type, directory, recursion, usage, or sort state differs from the
+  default, restoring the asset list while keeping the current selection.
+- The fifteenth M3 asset-source-navigation slice is implemented: asset
+  references retain source entity IDs, and Asset Browser usage/reference
+  diagnostics can select the entity that owns a glTF or albedo texture
+  reference.
+- The sixteenth M3 scene-reference-filter slice is implemented: Asset Browser
+  can filter the Scene References diagnostics list by `All`, `Issues`,
+  `Missing`, `Outside Root`, `Not Indexed`, and `Type Mismatch`.
+- The seventeenth M3 asset-reference-suggestion slice is implemented: asset
+  reference diagnostics generate actionable suggestions for missing files,
+  references outside the asset root, stale/unindexed scans, and type
+  mismatches, and Asset Browser displays those suggestions in usage/reference
+  details.
+- The eighteenth M3 asset-reference-clear slice is implemented: Asset Browser
+  diagnostics can clear scene environment references and MeshRenderer albedo
+  texture references through undoable document edits; glTF model references are
+  replaced explicitly by applying a selected glTF asset to the selected
+  MeshRenderer.
+- The nineteenth M3 asset-preview slice is implemented: selecting a Texture
+  asset in Asset Browser loads a cached renderer texture handle through
+  `RenderAssetManager`, displays a fitted ToolUI image preview using the
+  texture's real size, and shows `ResourceManager` loader detail inline when
+  preview creation fails.
+- The twentieth M3 asset-validation slice is implemented: selected Texture,
+  glTF, Environment, and Scene assets can be manually validated from Asset
+  Browser; successful validation shows resource summaries, and loader or
+  serializer failures show details without requiring a runtime scene rebuild or
+  scene switch.
+- The twenty-first M3 glTF-replacement slice is implemented: selected glTF
+  assets can be applied to the currently selected MeshRenderer from Asset
+  Browser, preserving the entity, Transform, hierarchy, and undo/redo flow
+  while replacing the model reference and clearing procedural-only albedo
+  texture references.
+- The twenty-second M3 asset-table slice is implemented: `ToolUI` exposes a
+  backend-neutral table API, and Asset Browser renders scanned assets as
+  Type/Path/Size/Issues columns while preserving selection and drag/drop.
+- The twenty-third M3 asset-scroll slice is implemented: `ToolUI` exposes a
+  backend-neutral child-region API, and Asset Browser keeps the asset table and
+  Scene References list in bounded scrollable regions.
+- The twenty-fourth M3 asset-diagnostics-summary slice is implemented: Asset
+  Browser shows a scene reference diagnostics summary for total references,
+  total issues, missing files, outside-root paths, stale/unindexed files, and
+  type mismatches, backed by reusable `asset_reference` summary data.
+- The twenty-fifth M3 asset-diagnostics-repair slice is implemented: Asset
+  Browser can batch-clear broken, directly clearable references for the active
+  Scene References filter as one undoable document edit. The batch action only
+  clears missing/outside-root scene environment and MeshRenderer albedo texture
+  references; catalog-only not-indexed/type-mismatch issues are left for
+  refresh, replacement, or targeted edits.
+- The twenty-sixth M3 environment-preview slice is implemented: Asset Browser
+  previews Environment assets as fitted 2D equirectangular source images through
+  the same cached renderer texture path used for Texture assets, with
+  `ResourceManager::GetLastError()` surfaced when preview loading fails.
+- The twenty-seventh M3 glTF-preview slice is implemented: `ToolUI` exposes a
+  backend-neutral `Canvas` item, and Asset Browser previews selected glTF assets
+  by loading model metadata through `ResourceManager::LoadGLTF`, drawing a
+  first-pass bounds wireframe, and showing mesh-instance/material/texture/node/
+  animation counts plus bounds dimensions. Full shaded offscreen glTF thumbnails
+  remain future work.
+- The twenty-eighth M3 material-asset slice is implemented: `.lematerial` files
+  are indexed as Material assets, `EditorMaterialAssetSerializer` stores base
+  color, roughness, metallic, and an optional albedo texture path through
+  `SaveSystem`, Asset Browser can preview/validate them, and selected material
+  assets can be applied to the selected MeshRenderer as baked material factors.
+  Procedural mesh materials also receive the albedo texture path; glTF mesh
+  materials enable override and receive the scalar/color factors.
+- The twenty-ninth M3 material-reference slice is implemented: MeshRenderer
+  persists `material_asset_path` for applied material assets, Inspector shows
+  and can clear the reference, manual material edits clear the reference to
+  avoid stale live-link semantics, and Asset Browser usage/reference
+  diagnostics, filters, source navigation, clear reference, and batch broken
+  reference cleanup include Material asset references. Material assets remain
+  baked factors rather than live-reloaded renderer materials.
+- The thirtieth M3 material-reference action slice is implemented: Inspector
+  Material Asset references can select their source asset in Asset Browser and
+  manually reload the referenced `.lematerial` through an undoable scene edit.
+  `ApplyMaterialAssetToMesh` centralizes procedural/glTF material apply
+  semantics and is covered by editor material asset tests.
+- The thirty-first M3 material-authoring slice is implemented: Inspector can
+  save the selected MeshRenderer's current material factors as a new
+  `.lematerial` under the project asset root's `materials/` folder, choose a
+  unique safe filename, write the new `material_asset_path` through an
+  undoable scene edit, refresh the asset scan, and select the saved asset in
+  Asset Browser. `MaterialAssetFromMesh` and `BuildMaterialAssetFileName`
+  cover the testable data extraction and filename behavior.
+- The thirty-second M3 material-asset editing slice is implemented: Asset
+  Browser can edit selected `.lematerial` assets in the Preview panel, track
+  unsaved changes for name, base color, roughness, metallic, and albedo texture
+  path, save the asset file in place, refresh asset metadata, and discard local
+  edits by reloading the preview.
+- The thirty-third M3 material-reference reload slice is implemented: Asset
+  Browser can manually reload a selected `.lematerial` into every current-scene
+  MeshRenderer whose `material_asset_path` references it through one undoable
+  document edit. `ApplyMaterialAssetToDocumentMeshes` centralizes that batch
+  procedural/glTF apply behavior; this is explicit sync, not automatic file
+  watching/live reload.
+- The thirty-fourth M3 material-texture drag slice is implemented: the Material
+  asset Preview editor accepts Texture asset drag/drop on the albedo texture
+  field, writes the dropped texture's relative path into the material draft,
+  marks it dirty, and then relies on the existing save/reload actions.
+- The thirty-fifth M3 material-albedo preview slice is implemented: Material
+  asset Preview loads the current albedo texture path through
+  `RenderAssetManager`, shows a fitted texture image and dimensions, and
+  reports loader detail inline when the albedo preview fails.
+- The thirty-sixth M3 material-validation-albedo slice is implemented:
+  Material asset validation now loads referenced albedo textures, reports
+  texture dimensions/channels on success, and marks validation invalid with
+  loader detail when the referenced albedo cannot be loaded.
+- The thirty-seventh M3 material-albedo reference action slice is implemented:
+  Material asset Preview can clear the albedo texture draft and can jump-select
+  the referenced Texture asset in Asset Browser when the Material draft has no
+  unsaved edits.
+- The thirty-eighth M3 material-creation slice is implemented: Asset Browser
+  can create a default `.lematerial` directly in the selected asset folder, or
+  in `materials/` when no folder is selected. The action uses the shared unique
+  material filename helper, refreshes the asset scan, and selects the new
+  Material asset for immediate editing.
+- The thirty-ninth M3 texture-to-material slice is implemented: selected
+  Texture assets can create a new `.lematerial` under `materials/` with the
+  texture path prefilled as albedo, a material name derived from the texture
+  filename, shared unique filename handling, scan refresh, and automatic
+  selection of the new Material asset.
+- The fortieth M3 material-save-sync slice is implemented: dirty Material
+  asset Preview edits can use `Save and Reload Scene References` to save the
+  `.lematerial` file and then explicitly reapply it to current-scene
+  MeshRenderers that reference that material asset. Material references remain
+  baked/explicit rather than live-watched.
+- The forty-first M3 material-save-apply slice is implemented: dirty Material
+  asset Preview edits can use `Save and Apply to Selection` to persist the
+  `.lematerial` draft and apply the saved Material asset to the selected
+  MeshRenderer. The regular `Apply Material to Selection` action now asks for
+  save/discard first when the selected Material asset draft is dirty.
+- The forty-second M3 material-save-validate slice is implemented: dirty
+  Material asset Preview edits can use `Save and Validate Material` in the
+  Validation area to persist the `.lematerial` draft before running
+  material/albedo validation. Regular validation is blocked by a save/discard
+  prompt while the selected Material draft is dirty.
+- The forty-third M3 material-dirty-selection-guard slice is implemented:
+  Asset Browser table selection, Scene Reference selection, and programmatic
+  `SelectAssetInBrowser` jumps refuse to switch away from a dirty selected
+  Material asset draft until the user saves or discards it, preventing silent
+  loss of unsaved `.lematerial` edits.
+- The forty-fourth M3 material-dirty-refresh-guard slice is implemented:
+  Asset Browser manual `Refresh` refuses to rescan and reset previews while the
+  selected Material asset draft is dirty, preserving unsaved `.lematerial`
+  edits until the user saves or discards them. Internal refreshes after
+  successful save/create flows still run normally.
+- The forty-fifth M3 material-dirty-menu-refresh slice is implemented:
+  Main-menu `Assets > Refresh Assets` reuses the same dirty Material guard as
+  the Asset Browser toolbar refresh, so menu-driven rescans cannot silently
+  discard unsaved `.lematerial` edits.
+- The forty-sixth M3 asset-preview-cache slice is implemented: Asset Browser
+  selected-asset previews use a small file-stamped in-memory cache for Texture,
+  Environment, glTF, and Material preview load results. Successful preview
+  metadata, applicable renderer texture handles, and loader failures are reused
+  until the asset scan reports changed size or modified time.
+- The forty-seventh M3 asset-preview-cache-invalidation slice is implemented:
+  every editor path that writes a `.lematerial` file explicitly invalidates the
+  matching Material preview cache entry before refreshing assets, so immediate
+  same-second or same-size saves cannot keep stale material previews alive.
+- The forty-eighth M3 asset-preview-cache-project slice is implemented:
+  changing the current project or asset root clears the selected-asset preview
+  cache alongside `ResourceManager` and `RenderAssetManager` caches, preventing
+  identical relative asset paths in different projects from reusing old preview
+  handles or metadata.
+- The forty-ninth M3 asset-preview-cache-refresh slice is implemented:
+  successful Asset Browser toolbar refreshes and main-menu
+  `Assets > Refresh Assets` clear the selected-asset preview cache before
+  resetting preview/validation state, so manual refreshes force preview reloads
+  even when file size and timestamp are unchanged.
+- The fiftieth M3 scene-asset-preview slice is implemented: selecting a
+  `.lescene` asset in Asset Browser loads the scene document for preview only,
+  without switching the current edit scene, and shows scene name, entity and
+  visible counts, Mesh/Camera/Light/PhysicsBody counts, active camera,
+  environment status, and backup recovery status.
+- The latest M3 material-duplicate slice is implemented: selecting a Material
+  asset in Asset Browser exposes `Duplicate Material`, which loads the saved
+  `.lematerial`, derives a `Copy` material name, writes a unique file in the
+  same folder, refreshes the asset scan, and selects the duplicate. The action
+  is disabled in Play Mode and asks for save/discard while the selected
+  Material draft is dirty.
+- The latest M3 shader-asset-reflection slice is implemented: `IRenderer`
+  exposes backend-agnostic `ReflectShaderLayout`, and Asset Browser Shader
+  asset preview/validation uses the renderer's Slang reflection path for the
+  `main` entry to show stage, push constant size, editable property count,
+  texture count, and descriptor count. Editor code must not parse shader source
+  text or include Slang API types.
+- The latest M3 shader-layout-details slice is implemented: Shader asset
+  Preview shows reflected property names/types/offsets/sizes, texture
+  set/binding pairs, and descriptor type/dimension/set/binding/count details;
+  Validation detail summarizes key reflected property/texture names. The pure
+  preview/cache formatting path is covered by `leisure_editor_asset_preview_tests`.
+- The latest M3 material-property-description slice is implemented: Material
+  asset editable fields are described through backend-neutral descriptors for
+  Name, Base Color, Roughness, Metallic, and Albedo Texture, including schema
+  keys, property types, and numeric ranges. Asset Browser Material Preview
+  displays those descriptors, and `leisure_editor_material_asset_tests` covers
+  the descriptor helpers.
+- The latest M3 viewport-drop-decision slice is implemented: Viewport asset
+  drop routing now goes through the test-covered `editor_viewport_drop` helper
+  for glTF, Texture, Material, Environment, and Scene assets. Drops reuse the
+  dirty Material draft guard before changing the selected asset or applying
+  on-disk material data, preventing unsaved `.lematerial` edits from being
+  bypassed by drag/drop.
 - The first M4 viewport slice is implemented: `ToolUI` can display renderer
   `TextureHandle` images and reports content-region availability, ToolUI late
   graph passes declare those texture reads, and the editor Viewport panel
@@ -320,6 +585,79 @@ Planned editor direction:
   now invoke New/Load/Save Scene, Undo/Redo, Duplicate/Delete Selection, and
   Frame Selection when ToolUI is not capturing text; Ctrl/Cmd also suppresses
   viewport WASD camera navigation for that frame.
+- The third M6 hierarchy-context slice is implemented: `ToolUI` exposes
+  backend-neutral context-popup helpers, and Hierarchy `Scene Root` plus
+  entity rows have right-click menus that reuse the existing create,
+  duplicate, delete, frame-selection, and command-stack paths.
+- The fourth M6 dirty-action-modal slice is implemented: `ToolUI` exposes
+  backend-neutral modal popup helpers, and dirty-scene Save First/Discard/Cancel
+  decisions are shown in a global modal instead of relying on the Project panel
+  being visible.
+- The fifth M6 inspector-section slice is implemented: `ToolUI` exposes a
+  backend-neutral collapsible header API, and edit-mode Inspector fields are
+  grouped into Entity, Transform, MeshRenderer, PhysicsBody, CameraComponent,
+  and LightComponent collapsible sections.
+- The sixth M6 layer-mask inspector slice is implemented: `ToolUI` exposes a
+  backend-neutral integer input API, `EditorDocument` has a layer-mask setter,
+  and edit-mode Inspector can change selected entity layer masks through the
+  incremental runtime basics sync path.
+- The seventh M6 component-editing slice is implemented: `EditorDocument`
+  exposes Mesh/PhysicsBody/Camera/Light component add/remove and whole-component
+  setter helpers, and edit-mode Inspector can add/remove those components and
+  write their known fields through the document boundary; component structure
+  changes rebuild the runtime preview, deleting the active scene camera
+  component clears `active_camera`, Create menu procedural mesh/light/camera
+  paths use the add-component helpers, and Asset Browser glTF/texture
+  operations plus the light direction gizmo also use component helpers for
+  document writes.
+- The eighth M6 inspector-drag-control slice is implemented: `ToolUI` exposes
+  backend-neutral `DragFloat` and `DragFloat3`, and edit-mode Inspector plus
+  Material asset Preview/Editor use them for high-frequency Transform,
+  material, PhysicsBody, Camera, Light, and Environment intensity editing while
+  preserving existing clamp, undo/redo, incremental runtime sync, and rebuild
+  paths.
+- The ninth M6 inspector-drag-undo slice is implemented: Inspector drag/color
+  edits for MeshRenderer material factors, PhysicsBody numeric settings,
+  Camera parameters, Light color/intensity/position/direction/range, and
+  Environment intensity now pass stable merge keys to
+  `EditorCommandStack::PushOrMerge`, so one continuous field drag becomes one
+  undo step while structural edits remain separate commands.
+- The tenth M6 disabled-control slice is implemented: `ToolUI` exposes
+  backend-neutral disabled scopes, and the editor uses them to keep unavailable
+  Play Mode, dirty Material, and scene-camera-lock actions visible but
+  non-interactive while preserving the existing explanatory status text.
+- The eleventh M6 tooltip-control slice is implemented: `ToolUI` exposes a
+  backend-neutral item tooltip helper, and disabled editor controls use it to
+  explain Play Mode locks, dirty Material guards, clean Material no-op states,
+  and scene camera preview constraints on hover.
+- The twelfth M6 editor-user-guide slice is implemented:
+  `editor/docs/EDITOR_USER_GUIDE.md` documents build/run/test commands,
+  project and scene workflow, viewport interactions, asset and Material asset
+  authoring, Play Mode behavior, diagnostics, and current limitations.
+- The thirteenth M6 transform-test slice is implemented:
+  `leisure_editor_transform_tests` covers editor transform matrix composition,
+  parent/world-local position conversion, camera-to-local transform conversion,
+  and viewport picking-ray construction without requiring a graphics runtime.
+- The fourteenth M6 console-log slice is implemented: the editor Console uses
+  `EditorLogBuffer` for a capped log buffer, can search, filter Info/Warn/Error
+  levels, clear entries, and show filtered counts; `leisure_editor_log_tests`
+  covers capacity trimming, clear, level filters, and case-insensitive search.
+- The fifteenth M6 help-status slice is implemented: Help shows a current editor
+  status summary through `editor_status`, including project, scene, mode,
+  document dirty state, dirty Material draft path, entity/component counts,
+  active camera, and environment state; `leisure_editor_play_session_tests`
+  covers summary and fallback data.
+- The sixteenth M6 close-policy slice is implemented: OS window close routing
+  uses `DecideEditorCloseAction` so Play Mode stop, pending Save First modal
+  display, dirty Material draft protection, dirty Exit requests, and clean close
+  are covered by `leisure_editor_project_action_tests`.
+- The seventeenth M6 material-draft-action slice is implemented: Material asset
+  dirty-draft gates for apply, albedo selection, save/discard, reload
+  references, validation, and new-material creation share
+  `DecideMaterialAssetDraftAction`; `leisure_editor_material_asset_tests` covers
+  clean, dirty, save-only, Play Mode + dirty priority decisions, and dirty draft
+  messages. New/Open Project, New/Load Scene, Exit, pending Save First
+  confirmation, and OS close also block while a Material draft is dirty.
 - The first M5 lights/camera inspector slice is implemented: the Create menu
   can add Ambient, Directional, Point, Spot, and Area Light entities;
   LightComponent inspector edits type, color, intensity, and type-specific
@@ -332,6 +670,9 @@ Planned editor direction:
   add/remove/edit rigid-body shape and material parameters, and the Viewport
   `Physics Preview` toggle asks `SceneRuntimeBridge` to create/destroy runtime
   `PhysicsWorld` bodies while preserving document transforms as the edit source.
+  `SceneRuntimeBridge` maps editor entity IDs to runtime `PhysicsBodyHandle`s
+  so Play/Paused Inspector can show body validity, transform, and linear
+  velocity.
   The first version is intended for procedural mesh validation; glTF physics
   preview should wait until scene-node transform parenting is tightened.
 - The third M5 scene-camera slice is implemented: `EditorDocument` persists an
@@ -350,50 +691,159 @@ Planned editor direction:
 - The sixth M5 camera-picking slice is implemented: Viewport clicks can select
   visible CameraComponent entities through the same screen-space frustum lines
   and origin handles used by the camera overlay, with hover highlighting.
-- The seventh M5 light-visualization slice is implemented: the editor Viewport
+- The seventh M5 camera-gizmo drag slice is implemented: dragging a visible
+  camera origin handle moves the CameraComponent entity on the editor-camera
+  view plane, refreshes the runtime preview during the drag, and commits a
+  single `Move Camera Gizmo` undo command on mouse release.
+- The eighth M5 light-visualization slice is implemented: the editor Viewport
   overlays editor-only light origin markers plus directional/range hints for
   visible LightComponent entities, supports hover and click selection for those
   overlays, and tests camera overlays before light overlays before mesh picking.
-- The eighth M5 light-transform slice is implemented: point, spot, and area
+- The ninth M5 light-transform slice is implemented: point, spot, and area
   light positions are derived from the entity world Transform; Light Position
   Inspector edits write back to Transform, translate gizmo/reparent operations
   refresh serialized `light.position`, and runtime light submission uses the
   node world position.
-- The ninth M5 preview-stats slice is implemented: the Performance panel shows
+- The tenth M5 preview-stats slice is implemented: the Performance panel shows
   editor entity/component counts, runtime bridge node count, and physics body
   count in addition to RHI/FPS/frame/draw/triangle/UI stats.
+- The eleventh M5 light-gizmo drag slice is implemented: dragging a visible
+  point/spot/area light origin marker moves the LightComponent entity on the
+  editor-camera view plane, refreshes the runtime preview during the drag, and
+  commits a single `Move Light Gizmo` undo command on mouse release.
+- The twelfth M5 light-direction-gizmo slice is implemented: dragging the
+  direction handle on directional, spot, or area light overlays updates
+  `light.direction`, refreshes the runtime preview during the drag, and commits
+  a single `Aim Light Gizmo` undo command on mouse release.
+- The thirteenth M5 camera-aim-gizmo slice is implemented: dragging the camera
+  frustum aim handle rotates the CameraComponent entity toward the dragged
+  world point, refreshes the runtime preview during the drag, and commits a
+  single `Aim Camera Gizmo` undo command on mouse release.
+- The fourteenth M5 camera-projection slice is implemented: CameraComponent
+  authoring supports Perspective and Orthographic projection, persists
+  orthographic size, syncs projection settings into runtime CameraComponent
+  config, and draws orthographic camera overlays as view boxes.
 - The first M6 project-workflow slice is implemented: the Project panel edits
   project root and scene path, supports New/Open Project, Save Scene As, Load
   Scene Path, and a persistent recent projects list stored in the user config
   `editor_settings.json`. `.leisureproject` files are implemented via
   `SaveSystem`; New Project writes one, and Open Project accepts either a
-  project root or the `.leisureproject` file path. Project root plus
+  project root or the `.leisureproject` file path. Recent project entries are
+  normalized to project roots, de-duplicated, moved to the front when reopened,
+  removable through shared `editor_project` helpers, capped, and persisted
+  through `EditorSettingsSerializer`; settings save/load and invalid-payload
+  failures include target path, parent state, backup presence, and
+  settings-specific recovery suggestions. File menu project workflow entries
+  include New/Open Project, Open Recent, Load Scene Path, and Save Scene As, and
+  the Project panel can forget or clear recent project entries. Project root plus
   `.leisureproject` `asset_root`, `startup_scene`, and `editor.last_open_scene`
   update the editor asset root, ResourceManager search paths,
   RenderAssetManager cache, asset scan, and current scene path. New Scene, Load
-  Scene, New/Open Project, menu Exit, and OS window close now run through a dirty-scene
-  Save First/Discard/Cancel flow backed by `ProjectActionGuard`. OS close uses
+  Scene, New/Open Project, menu Exit, and OS window close now run through a
+  dirty-scene Save First/Discard/Cancel flow backed by `ProjectActionGuard` and
+  shown through a global ToolUI modal. OS close uses
   `Engine::SetCloseRequestCallback` so the editor can cancel the close request.
+  OS close priority is tested through `DecideEditorCloseAction`: Play Mode stops
+  first, an existing Save First modal is resurfaced, dirty Material drafts block
+  next, dirty scenes request Exit, and clean sessions close immediately.
+  Material asset dirty-draft action gating is centralized through
+  `DecideMaterialAssetDraftAction` and covered by material asset tests; project,
+  scene, and close flows also surface the dirty draft guard before clearing asset
+  preview state.
+  Help shows a current editor status summary through `editor_status` instead of
+  hard-coded milestone text, including dirty Material draft visibility.
   `LEISURE_BUILD_TESTS` adds `leisure_editor_serialization_tests` for
-  `.leisureproject` and `.lescene` roundtrips plus project path utility
-  coverage, and `leisure_editor_project_action_tests` for dirty action
+  `.leisureproject` and `.lescene` roundtrips plus project path utility,
+  Recent Projects/settings coverage, recent-entry removal, and settings
+  diagnostics. `leisure_editor_play_session_tests` also covers Help status
+  summary data, and `leisure_editor_project_action_tests` for dirty action
   deferral, cancel, and save-failure restoration. `leisure_editor_document_tests`
   covers default document entities, parent validation, reparent cycle
   prevention, subtree deletion, duplicate subtree ID/parent remapping, and
   command-stack undo/redo snapshot restoration. `leisure_editor_asset_database_tests`
-  covers Asset Browser scan and filter behavior. The Project panel shows the
+  covers Asset Browser scan and filter behavior, and
+  `leisure_editor_asset_manifest_tests` covers `.leassetmanifest` GUID
+  reconcile, disk sync, invalid-payload regeneration, and roundtrip behavior.
+  `leisure_editor_asset_import_settings_tests` covers `.leimportsettings`
+  defaults, edit preservation, disk sync, invalid-payload regeneration, and
+  effective-settings fallback plus reset-to-defaults behavior.
+  The Project panel shows the
   latest project/scene file operation status, including save/load errors and
-  backup recovery. First-pass resource path diagnostics are implemented; finer
-  loader warn/error surfacing and broader non-rendering editor tests are still
-  pending.
+  backup recovery. Project and Scene serializers enrich save/load failures with
+  target path, parent state, backup presence, and actionable suggestions.
+  First-pass resource path diagnostics are implemented; `ResourceManager` now
+  exposes the most recent loader error, and invalid glTF/albedo runtime rebuild
+  failures include that loader detail alongside requested/resolved path
+  diagnostics. Asset Browser now also shows a scene reference diagnostics
+  summary; broader non-rendering editor test coverage is still pending.
+- The first Play Mode slice is implemented: `EditorPlaySession` stores the
+  edit `EditorDocument` snapshot on Play and restores it on Stop; the Run menu
+  exposes Play/Stop; Play rebuilds runtime preview with physics bodies enabled;
+  Inspector becomes read-only and document mutation paths are blocked until
+  returning to Edit mode. `leisure_editor_play_session_tests` covers snapshot
+  begin/stop/cancel behavior.
+- The second Play Mode slice is implemented: Run > Pause/Resume toggles the
+  new backend-neutral Engine physics pause flag, and Run > Step Physics issues
+  one fixed physics step while paused. This currently pauses physics stepping,
+  not future script/audio/game-time systems.
+- The third Play Mode slice is implemented: Play/Paused Inspector remains
+  read-only but shows document Transform plus the selected runtime `SceneNode`
+  local/world Transform via `SceneRuntimeBridge::ResolveNode`, plus runtime
+  MeshRenderer, CameraComponent, LightComponent, and PhysicsBody summaries when
+  present.
+  This is inspection only and must not write runtime values back into
+  `EditorDocument`.
+- Runtime `SceneNode::AddChild` now syncs the child `Transform` parent,
+  `RemoveChild` clears it, and `DetachChild` / `Scene::DetachNode` preserve
+  node ownership for runtime reparenting. `leisure_scene_node_hierarchy_tests`
+  covers child world transform inheritance, removal, detach, and reparenting.
+- `SceneRuntimeBridge::SyncEntityBasics` incrementally syncs runtime node name,
+  visibility, layer, and Transform for Inspector basics and translate-gizmo
+  drags; when physics preview has created runtime bodies, Transform sync also
+  updates mapped `PhysicsBodyHandle` transforms recursively for the edited
+  subtree. Inspector MeshRenderer/PhysicsBody/Camera/Light field edits, Create
+  menu component creation, Asset Browser MeshRenderer asset operations,
+  albedo-reference clears, and the light direction gizmo write through
+  `EditorDocument` component helpers before incremental sync or rebuild.
+  `SyncEntityCamera` and `SyncEntityLight` incrementally sync existing
+  CameraComponent and LightComponent parameters.
+  `SyncEntityMeshMaterial`
+  incrementally syncs procedural material factors and active glTF override
+  factors on existing runtime materials. `SyncEntityParent` incrementally
+  moves existing runtime nodes for Inspector `Parent Id` edits and Hierarchy
+  drag/drop reparenting, including recursive physics body transform refresh.
+  Transform Inspector Position/Rotation/Scale edits plus MeshRenderer material
+  factors, Camera/Light parameters, PhysicsBody numeric settings, and
+  Environment intensity use command-stack merge keys while retaining their
+  existing incremental runtime sync or rebuild paths.
+  Create/delete/duplicate edits, mesh resources, texture bindings, glTF
+  override toggles, PhysicsBody parameter changes, scene-level settings, and
+  assets still rebuild the runtime scene.
 - Use an editor-owned `EditorDocument` with stable entity IDs as the source of
   saved scene data. Do not serialize runtime `SceneNode*`, renderer handles, RHI
   objects, or backend-native handles.
+- `.lescene` files currently write scene schema v2 through `SceneSerializer`.
+  The registered v1-to-v2 migration maps legacy `transform.rotation` arrays to
+  `rotation_euler`; future serialized field changes should bump the schema and
+  register focused migrations in `SceneSerializer`.
+- `EditorEntity::editor_metadata` provides the first editor-only per-entity
+  string key/value metadata path. Mutate it through
+  `EditorDocument::SetEntityEditorMetadata` and
+  `ClearEntityEditorMetadata`; it roundtrips through `.lescene` but must not be
+  mirrored into runtime `SceneNode` state.
+- The Entity Inspector exposes `Editor Note`, stored as
+  `editor_metadata["editor.note"]`, and the Inspector `Metadata` section can
+  add, edit, and remove custom string metadata keys. Use
+  `ApplyEditorDocumentEdit` for editor-only document changes that should enter
+  undo/redo without syncing or rebuilding the runtime scene.
 - Synchronize editor documents into the runtime `Scene` through an explicit
   bridge layer. Runtime `Scene` remains the preview/execution representation,
   not the authoritative on-disk document.
 - Store project and scene asset references as normalized paths relative to the
-  editor project root until an asset GUID manifest exists.
+  editor project root for now. `EditorAssetManifest` maintains the
+  `.leassetmanifest` GUID data layer during asset refresh and exposes selected
+  asset GUIDs in Asset Browser details, but scene/material references have not
+  migrated to GUIDs yet.
 - Route editor UI through `leisure::ToolUI`. If editor work needs generic
   widgets such as menus, tree nodes, selectables, input text, popups, drag/drop,
   tables, or image display, extend the backend-independent `ToolUI` API instead

@@ -1,43 +1,14 @@
 #include "vulkan_rhi_texture.h"
 #include "vulkan_rhi_device.h"
+#include "vulkan_rhi_format.h"
 #include <leisure/core/logger.h>
 #include <cstring>
 
 namespace leisure {
 
-    static VkFormat ToVkFormat(RHITextureFormat format) {
-        switch (format) {
-            case RHITextureFormat::R8G8B8A8_UNORM:     return VK_FORMAT_R8G8B8A8_UNORM;
-            case RHITextureFormat::R8G8B8A8_SRGB:      return VK_FORMAT_R8G8B8A8_SRGB;
-            case RHITextureFormat::B8G8R8A8_UNORM:     return VK_FORMAT_B8G8R8A8_UNORM;
-            case RHITextureFormat::B8G8R8A8_SRGB:      return VK_FORMAT_B8G8R8A8_SRGB;
-            case RHITextureFormat::R8_UNORM:           return VK_FORMAT_R8_UNORM;
-            case RHITextureFormat::R16G16B16A16_SFLOAT: return VK_FORMAT_R16G16B16A16_SFLOAT;
-            case RHITextureFormat::R16G16_SFLOAT:      return VK_FORMAT_R16G16_SFLOAT;
-            case RHITextureFormat::R32G32B32A32_SFLOAT: return VK_FORMAT_R32G32B32A32_SFLOAT;
-            case RHITextureFormat::BC1_RGB_UNORM_BLOCK: return VK_FORMAT_BC1_RGB_UNORM_BLOCK;
-            case RHITextureFormat::BC1_RGB_SRGB_BLOCK: return VK_FORMAT_BC1_RGB_SRGB_BLOCK;
-            case RHITextureFormat::BC1_RGBA_UNORM_BLOCK: return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
-            case RHITextureFormat::BC1_RGBA_SRGB_BLOCK: return VK_FORMAT_BC1_RGBA_SRGB_BLOCK;
-            case RHITextureFormat::BC2_UNORM_BLOCK: return VK_FORMAT_BC2_UNORM_BLOCK;
-            case RHITextureFormat::BC2_SRGB_BLOCK: return VK_FORMAT_BC2_SRGB_BLOCK;
-            case RHITextureFormat::BC3_UNORM_BLOCK: return VK_FORMAT_BC3_UNORM_BLOCK;
-            case RHITextureFormat::BC3_SRGB_BLOCK: return VK_FORMAT_BC3_SRGB_BLOCK;
-            case RHITextureFormat::BC4_UNORM_BLOCK: return VK_FORMAT_BC4_UNORM_BLOCK;
-            case RHITextureFormat::BC5_UNORM_BLOCK: return VK_FORMAT_BC5_UNORM_BLOCK;
-            case RHITextureFormat::BC6H_UFLOAT_BLOCK: return VK_FORMAT_BC6H_UFLOAT_BLOCK;
-            case RHITextureFormat::BC6H_SFLOAT_BLOCK: return VK_FORMAT_BC6H_SFLOAT_BLOCK;
-            case RHITextureFormat::BC7_UNORM_BLOCK: return VK_FORMAT_BC7_UNORM_BLOCK;
-            case RHITextureFormat::BC7_SRGB_BLOCK: return VK_FORMAT_BC7_SRGB_BLOCK;
-            case RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK: return VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK;
-            case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK: return VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK;
-            case RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK: return VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
-            case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK: return VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK;
-            case RHITextureFormat::ASTC_4x4_UNORM_BLOCK: return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
-            case RHITextureFormat::ASTC_4x4_SRGB_BLOCK: return VK_FORMAT_ASTC_4x4_SRGB_BLOCK;
-            case RHITextureFormat::D32_SFLOAT:          return VK_FORMAT_D32_SFLOAT;
-            default: return VK_FORMAT_R8G8B8A8_SRGB;
-        }
+    static bool HasUsage(RHITextureUsage usage, RHITextureUsage flag) {
+        return (static_cast<uint32_t>(usage) &
+                static_cast<uint32_t>(flag)) != 0;
     }
 
     static VkFilter ToVkFilter(RHISamplerFilter filter) {
@@ -85,20 +56,48 @@ namespace leisure {
         return layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
     }
 
+    static bool IsBlockCompressedFormat(RHITextureFormat format) {
+        switch (format) {
+            case RHITextureFormat::BC1_RGB_UNORM_BLOCK:
+            case RHITextureFormat::BC1_RGB_SRGB_BLOCK:
+            case RHITextureFormat::BC1_RGBA_UNORM_BLOCK:
+            case RHITextureFormat::BC1_RGBA_SRGB_BLOCK:
+            case RHITextureFormat::BC2_UNORM_BLOCK:
+            case RHITextureFormat::BC2_SRGB_BLOCK:
+            case RHITextureFormat::BC3_UNORM_BLOCK:
+            case RHITextureFormat::BC3_SRGB_BLOCK:
+            case RHITextureFormat::BC4_UNORM_BLOCK:
+            case RHITextureFormat::BC5_UNORM_BLOCK:
+            case RHITextureFormat::BC6H_UFLOAT_BLOCK:
+            case RHITextureFormat::BC6H_SFLOAT_BLOCK:
+            case RHITextureFormat::BC7_UNORM_BLOCK:
+            case RHITextureFormat::BC7_SRGB_BLOCK:
+            case RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK:
+            case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK:
+            case RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
+            case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
+            case RHITextureFormat::ASTC_4x4_UNORM_BLOCK:
+            case RHITextureFormat::ASTC_4x4_SRGB_BLOCK:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     static size_t AlignUp(size_t value, size_t alignment) {
         return (value + alignment - 1) & ~(alignment - 1);
     }
 
     VulkanRHITexture::VulkanRHITexture(IRHIDevice* device, uint32_t width, uint32_t height,
                                        RHITextureFormat format, RHITextureUsage usage, const void* data)
-        : width_(width), height_(height), format_(format) {
+        : width_(width), height_(height), format_(format), usage_(usage) {
 
-        logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
-        allocator_ = static_cast<VmaAllocator>(device->GetVmaAllocator());
-        graphics_queue_ = static_cast<VkQueue>(device->GetNativeGraphicsQueue());
-        command_pool_ = static_cast<VkCommandPool>(device->GetNativeCommandPool());
+        logical_device_ = static_cast<VulkanRHIDevice*>(device)->NativeDevice();
+        allocator_ = static_cast<VulkanRHIDevice*>(device)->NativeVmaAllocator();
+        graphics_queue_ = static_cast<VulkanRHIDevice*>(device)->NativeGraphicsQueue();
+        command_pool_ = static_cast<VulkanRHIDevice*>(device)->NativeCommandPool();
 
-        VkFormat vk_format = ToVkFormat(format);
+        VkFormat vk_format = ToVulkanFormat(format);
 
         // Convert RHI usage to Vulkan usage
         VkImageUsageFlags vk_usage = 0;
@@ -134,16 +133,17 @@ namespace leisure {
         : width_(desc.width),
           height_(desc.height),
           format_(desc.format),
+          usage_(desc.usage),
           mip_levels_(std::max(1u, desc.mip_levels)),
           layer_count_(std::max(1u, desc.layers)),
           is_cube_map_(desc.cube_compatible && desc.layers == 6) {
-        logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
-        allocator_ = static_cast<VmaAllocator>(device->GetVmaAllocator());
-        graphics_queue_ = static_cast<VkQueue>(device->GetNativeGraphicsQueue());
-        command_pool_ = static_cast<VkCommandPool>(device->GetNativeCommandPool());
+        logical_device_ = static_cast<VulkanRHIDevice*>(device)->NativeDevice();
+        allocator_ = static_cast<VulkanRHIDevice*>(device)->NativeVmaAllocator();
+        graphics_queue_ = static_cast<VulkanRHIDevice*>(device)->NativeGraphicsQueue();
+        command_pool_ = static_cast<VulkanRHIDevice*>(device)->NativeCommandPool();
         states_.assign(layer_count_, RHITextureState::Undefined);
 
-        const VkFormat vk_format = ToVkFormat(format_);
+        const VkFormat vk_format = ToVulkanFormat(format_);
         VkImageUsageFlags vk_usage = ToVkUsage(desc.usage);
         if (!desc.subresources.empty()) {
             vk_usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -202,16 +202,17 @@ namespace leisure {
 
     VulkanRHITexture::VulkanRHITexture(IRHIDevice* device, uint32_t face_size, RHITextureFormat format,
                                        RHITextureUsage usage, uint32_t mip_levels, const CubeMapFaceData* faces)
-        : width_(face_size), height_(face_size), format_(format), mip_levels_(mip_levels > 0 ? mip_levels : 1),
+        : width_(face_size), height_(face_size), format_(format),
+          usage_(usage), mip_levels_(mip_levels > 0 ? mip_levels : 1),
           is_cube_map_(true) {
         layer_count_ = 6;
 
-        logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
-        allocator_ = static_cast<VmaAllocator>(device->GetVmaAllocator());
-        graphics_queue_ = static_cast<VkQueue>(device->GetNativeGraphicsQueue());
-        command_pool_ = static_cast<VkCommandPool>(device->GetNativeCommandPool());
+        logical_device_ = static_cast<VulkanRHIDevice*>(device)->NativeDevice();
+        allocator_ = static_cast<VulkanRHIDevice*>(device)->NativeVmaAllocator();
+        graphics_queue_ = static_cast<VulkanRHIDevice*>(device)->NativeGraphicsQueue();
+        command_pool_ = static_cast<VulkanRHIDevice*>(device)->NativeCommandPool();
 
-        VkFormat vk_format = ToVkFormat(format);
+        VkFormat vk_format = ToVulkanFormat(format);
 
         VkImageUsageFlags vk_usage = 0;
         uint32_t usage_bits = static_cast<uint32_t>(usage);
@@ -296,14 +297,14 @@ namespace leisure {
                                        RHITextureFormat format,
                                        RHITextureUsage usage)
         : width_(width), height_(height), format_(format),
-          layer_count_(std::max(1u, layers)) {
+          usage_(usage), layer_count_(std::max(1u, layers)) {
         states_.assign(layer_count_, RHITextureState::Undefined);
-        logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
-        allocator_ = static_cast<VmaAllocator>(device->GetVmaAllocator());
-        graphics_queue_ = static_cast<VkQueue>(device->GetNativeGraphicsQueue());
-        command_pool_ = static_cast<VkCommandPool>(device->GetNativeCommandPool());
+        logical_device_ = static_cast<VulkanRHIDevice*>(device)->NativeDevice();
+        allocator_ = static_cast<VulkanRHIDevice*>(device)->NativeVmaAllocator();
+        graphics_queue_ = static_cast<VulkanRHIDevice*>(device)->NativeGraphicsQueue();
+        command_pool_ = static_cast<VulkanRHIDevice*>(device)->NativeCommandPool();
 
-        const VkFormat vk_format = ToVkFormat(format);
+        const VkFormat vk_format = ToVulkanFormat(format);
         const bool is_depth = format == RHITextureFormat::D32_SFLOAT;
         VkImageUsageFlags vk_usage = 0;
         const uint32_t usage_bits = static_cast<uint32_t>(usage);
@@ -445,6 +446,230 @@ namespace leisure {
             case RHITextureFormat::R32G32B32A32_SFLOAT: return 16;
             default: return 4;
         }
+    }
+
+    static VkImageLayout LayoutForState(RHITextureState state, bool depth) {
+        switch (state) {
+            case RHITextureState::ShaderRead:
+                return depth ?
+                    VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL :
+                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            case RHITextureState::ColorAttachment:
+                return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            case RHITextureState::DepthAttachment:
+                return VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+            case RHITextureState::Present:
+                return VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+            case RHITextureState::Undefined:
+            default:
+                return VK_IMAGE_LAYOUT_UNDEFINED;
+        }
+    }
+
+    static VkAccessFlags AccessForState(RHITextureState state) {
+        switch (state) {
+            case RHITextureState::ShaderRead:
+                return VK_ACCESS_SHADER_READ_BIT;
+            case RHITextureState::ColorAttachment:
+                return VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            case RHITextureState::DepthAttachment:
+                return VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            case RHITextureState::Present:
+                return 0;
+            case RHITextureState::Undefined:
+            default:
+                return 0;
+        }
+    }
+
+    static VkPipelineStageFlags StageForState(RHITextureState state) {
+        switch (state) {
+            case RHITextureState::ShaderRead:
+                return VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+            case RHITextureState::ColorAttachment:
+                return VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+            case RHITextureState::DepthAttachment:
+                return VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                       VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+            case RHITextureState::Present:
+                return VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+            case RHITextureState::Undefined:
+            default:
+                return VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+        }
+    }
+
+    bool VulkanRHITexture::ReadData(void* out_data, size_t data_size,
+                                    size_t row_bytes, uint32_t layer,
+                                    uint32_t mip_level) const {
+        if (!out_data || image_ == VK_NULL_HANDLE ||
+            layer >= layer_count_ || mip_level >= mip_levels_) {
+            return false;
+        }
+        if (!HasUsage(usage_, RHITextureUsage::TransferSrc) ||
+            IsBlockCompressedFormat(format_)) {
+            return false;
+        }
+        const RHITextureState source_state = GetState(layer);
+        if (source_state == RHITextureState::Undefined) {
+            return false;
+        }
+
+        const uint32_t mip_width = std::max(1u, width_ >> mip_level);
+        const uint32_t mip_height = std::max(1u, height_ >> mip_level);
+        const size_t bytes_per_pixel = BytesPerPixel(format_);
+        const size_t tight_row_bytes =
+            static_cast<size_t>(mip_width) * bytes_per_pixel;
+        if (row_bytes == 0) {
+            row_bytes = tight_row_bytes;
+        }
+        if (row_bytes < tight_row_bytes ||
+            row_bytes % bytes_per_pixel != 0) {
+            return false;
+        }
+        const size_t required_size =
+            row_bytes * static_cast<size_t>(mip_height);
+        if (data_size < required_size) {
+            return false;
+        }
+
+        VkBuffer staging_buffer = VK_NULL_HANDLE;
+        VmaAllocation staging_allocation = VK_NULL_HANDLE;
+        VkBufferCreateInfo buffer_info{};
+        buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+        buffer_info.size = static_cast<VkDeviceSize>(required_size);
+        buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+        VmaAllocationCreateInfo alloc_info{};
+        alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+        alloc_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
+
+        if (vmaCreateBuffer(allocator_, &buffer_info, &alloc_info,
+                            &staging_buffer, &staging_allocation,
+                            nullptr) != VK_SUCCESS) {
+            LOG_ERROR("Failed to create staging buffer for texture readback");
+            return false;
+        }
+
+        VkCommandBuffer command_buffer = VK_NULL_HANDLE;
+        VkCommandBufferAllocateInfo cmd_alloc_info{};
+        cmd_alloc_info.sType =
+            VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        cmd_alloc_info.commandPool = command_pool_;
+        cmd_alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        cmd_alloc_info.commandBufferCount = 1;
+
+        bool ok = vkAllocateCommandBuffers(
+            logical_device_, &cmd_alloc_info, &command_buffer) == VK_SUCCESS;
+        if (!ok) {
+            LOG_ERROR("Failed to allocate command buffer for texture readback");
+        }
+
+        const bool depth = format_ == RHITextureFormat::D32_SFLOAT;
+        const VkImageAspectFlags aspect =
+            depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+        const VkImageLayout old_layout = LayoutForState(source_state, depth);
+
+        if (ok) {
+            VkCommandBufferBeginInfo begin_info{};
+            begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+            begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            ok = vkBeginCommandBuffer(command_buffer, &begin_info) ==
+                 VK_SUCCESS;
+            if (!ok) {
+                LOG_ERROR("Failed to begin texture readback command buffer");
+            }
+        }
+
+        if (ok) {
+            VkImageMemoryBarrier to_transfer{};
+            to_transfer.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            to_transfer.srcAccessMask = AccessForState(source_state);
+            to_transfer.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+            to_transfer.oldLayout = old_layout;
+            to_transfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            to_transfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            to_transfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            to_transfer.image = image_;
+            to_transfer.subresourceRange.aspectMask = aspect;
+            to_transfer.subresourceRange.baseMipLevel = mip_level;
+            to_transfer.subresourceRange.levelCount = 1;
+            to_transfer.subresourceRange.baseArrayLayer = layer;
+            to_transfer.subresourceRange.layerCount = 1;
+
+            vkCmdPipelineBarrier(
+                command_buffer, StageForState(source_state),
+                VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr,
+                1, &to_transfer);
+
+            VkBufferImageCopy region{};
+            region.bufferOffset = 0;
+            region.bufferRowLength =
+                static_cast<uint32_t>(row_bytes / bytes_per_pixel);
+            region.bufferImageHeight = 0;
+            region.imageSubresource.aspectMask = aspect;
+            region.imageSubresource.mipLevel = mip_level;
+            region.imageSubresource.baseArrayLayer = layer;
+            region.imageSubresource.layerCount = 1;
+            region.imageOffset = {0, 0, 0};
+            region.imageExtent = {mip_width, mip_height, 1};
+
+            vkCmdCopyImageToBuffer(
+                command_buffer, image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                staging_buffer, 1, &region);
+
+            VkImageMemoryBarrier restore = to_transfer;
+            restore.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+            restore.dstAccessMask = AccessForState(source_state);
+            restore.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            restore.newLayout = old_layout;
+
+            vkCmdPipelineBarrier(
+                command_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                StageForState(source_state), 0, 0, nullptr, 0, nullptr, 1,
+                &restore);
+
+            ok = vkEndCommandBuffer(command_buffer) == VK_SUCCESS;
+            if (!ok) {
+                LOG_ERROR("Failed to end texture readback command buffer");
+            }
+        }
+
+        if (ok) {
+            VkSubmitInfo submit_info{};
+            submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+            submit_info.commandBufferCount = 1;
+            submit_info.pCommandBuffers = &command_buffer;
+            ok = vkQueueSubmit(graphics_queue_, 1, &submit_info,
+                               VK_NULL_HANDLE) == VK_SUCCESS;
+            if (!ok) {
+                LOG_ERROR("Failed to submit texture readback copy");
+            } else {
+                vkQueueWaitIdle(graphics_queue_);
+            }
+        }
+
+        if (ok) {
+            vmaInvalidateAllocation(allocator_, staging_allocation, 0,
+                                    static_cast<VkDeviceSize>(required_size));
+            void* mapped = nullptr;
+            ok = vmaMapMemory(allocator_, staging_allocation, &mapped) ==
+                 VK_SUCCESS;
+            if (!ok) {
+                LOG_ERROR("Failed to map texture readback staging buffer");
+            } else {
+                std::memcpy(out_data, mapped, required_size);
+                vmaUnmapMemory(allocator_, staging_allocation);
+            }
+        }
+
+        if (command_buffer != VK_NULL_HANDLE) {
+            vkFreeCommandBuffers(logical_device_, command_pool_, 1,
+                                 &command_buffer);
+        }
+        vmaDestroyBuffer(allocator_, staging_buffer, staging_allocation);
+        return ok;
     }
 
     void VulkanRHITexture::UploadData(const void* data) {
@@ -955,7 +1180,7 @@ namespace leisure {
     }
 
     VulkanRHISampler::VulkanRHISampler(IRHIDevice* device, const RHISamplerDesc& desc) {
-        logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
+        logical_device_ = static_cast<VulkanRHIDevice*>(device)->NativeDevice();
 
         VkSamplerCreateInfo sampler_info{};
         sampler_info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -993,7 +1218,7 @@ namespace leisure {
             return VK_NULL_HANDLE;
         }
 
-        VkFormat vk_format = ToVkFormat(format_);
+        VkFormat vk_format = ToVulkanFormat(format_);
 
         VkImageViewCreateInfo view_info{};
         view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -1019,11 +1244,12 @@ namespace leisure {
         return face_view;
     }
 
-    void* VulkanRHITexture::GetNativeLayerView(uint32_t layer) const {
+    VkImageView VulkanRHITexture::NativeLayerView(uint32_t layer) const {
         if (layer_count_ == 1) {
-            return layer == 0 ? image_view_ : nullptr;
+            return layer == 0 ? image_view_ : VK_NULL_HANDLE;
         }
-        return layer < layer_views_.size() ? layer_views_[layer] : nullptr;
+        return layer < layer_views_.size() ? layer_views_[layer] :
+            VK_NULL_HANDLE;
     }
 
 }

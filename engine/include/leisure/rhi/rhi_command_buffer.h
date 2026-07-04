@@ -1,15 +1,101 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <string_view>
 #include <vector>
+
+#include "leisure/rhi/rhi_buffer.h"
+#include "leisure/rhi/rhi_texture.h"
 
 namespace leisure {
 
     class IRHISemaphore;
     class IRHIFence;
-    class IRHIBuffer;
-    class IRHITexture;
+    class IRHIPipeline;
+    class IRHIBindGroup;
+    class IRHISwapchain;
+    class IRHITimestampQueryPool;
     enum class RHIPipelineBindPoint : uint32_t;
+
+    enum class RHIBufferState : uint8_t {
+        Read,
+        Write,
+    };
+
+    enum class RHIAttachmentLoadOp : uint8_t {
+        Load,
+        Clear,
+        DontCare,
+    };
+
+    enum class RHIAttachmentStoreOp : uint8_t {
+        Store,
+        DontCare,
+    };
+
+    struct RHIAttachmentClearValue {
+        std::array<float, 4> color = {0.0f, 0.0f, 0.0f, 0.0f};
+        float depth = 1.0f;
+        uint32_t stencil = 0;
+    };
+
+    struct RHIAttachmentOps {
+        RHIAttachmentLoadOp load_op = RHIAttachmentLoadOp::Load;
+        RHIAttachmentStoreOp store_op = RHIAttachmentStoreOp::Store;
+        RHIAttachmentClearValue clear_value;
+
+        static RHIAttachmentOps LoadStore() {
+            return {};
+        }
+
+        static RHIAttachmentOps ClearColorStore(
+            float r, float g, float b, float a) {
+            RHIAttachmentOps ops;
+            ops.load_op = RHIAttachmentLoadOp::Clear;
+            ops.store_op = RHIAttachmentStoreOp::Store;
+            ops.clear_value.color = {r, g, b, a};
+            return ops;
+        }
+
+        static RHIAttachmentOps ClearDepthStore(
+            float depth, uint32_t stencil = 0) {
+            RHIAttachmentOps ops;
+            ops.load_op = RHIAttachmentLoadOp::Clear;
+            ops.store_op = RHIAttachmentStoreOp::Store;
+            ops.clear_value.depth = depth;
+            ops.clear_value.stencil = stencil;
+            return ops;
+        }
+
+        static RHIAttachmentOps DontCare() {
+            RHIAttachmentOps ops;
+            ops.load_op = RHIAttachmentLoadOp::DontCare;
+            ops.store_op = RHIAttachmentStoreOp::DontCare;
+            return ops;
+        }
+    };
+
+    struct RHITextureBarrier {
+        IRHITexture* texture = nullptr;
+        RHITextureState before_state = RHITextureState::Undefined;
+        RHITextureState after_state = RHITextureState::Undefined;
+        uint32_t base_layer = 0;
+        uint32_t layer_count = 1;
+    };
+
+    struct RHIBackbufferBarrier {
+        IRHISwapchain* swapchain = nullptr;
+        uint32_t image_index = 0;
+        RHITextureState before_state = RHITextureState::Present;
+        RHITextureState after_state = RHITextureState::Present;
+    };
+
+    struct RHIBufferBarrier {
+        IRHIBuffer* buffer = nullptr;
+        RHIBufferState before_state = RHIBufferState::Read;
+        RHIBufferState after_state = RHIBufferState::Read;
+    };
 
     /**
      * @brief Abstract interface for command buffer management.
@@ -50,51 +136,62 @@ namespace leisure {
         virtual bool Clear(const float clear_color[4]) = 0;
 
         /**
-         * @brief Clears a specific image view with specified color and render area.
-         * 
-         * This should be called inside an active render pass (between BeginRendering and EndRendering).
-         * 
-         * @param image_view Native image view handle (VkImageView for Vulkan).
-         * @param width Render area width.
-         * @param height Render area height.
-         * @param clear_color RGBA color values (0.0 - 1.0).
-         * @return true if clear command is recorded successfully.
+         * @brief Begins a backend debug/profiling label scope.
+         *
+         * Implementations should treat unsupported debug marker extensions as
+         * a successful no-op so instrumentation does not change rendering
+         * behavior.
          */
-        virtual bool ClearImageView(void* image_view, uint32_t width, uint32_t height, const float clear_color[4]) = 0;
+        virtual bool BeginDebugLabel(std::string_view label) = 0;
 
         /**
-         * @brief Begins a dynamic rendering pass.
-         * 
-         * @param image_view Native image view handle (VkImageView for Vulkan).
-         * @param image Native image handle (VkImage for Vulkan, for layout transitions).
-         * @param width Render area width.
-         * @param height Render area height.
-         * @param clear_color Optional clear color (nullptr to load existing content).
-         * @return true if begin succeeds.
+         * @brief Ends the current backend debug/profiling label scope.
          */
-        virtual bool BeginRendering(void* image_view, void* image, uint32_t width, uint32_t height, const float clear_color[4] = nullptr) = 0;
+        virtual bool EndDebugLabel() = 0;
 
         /**
-         * @brief Ends the current dynamic rendering pass and transitions image layout to PRESENT_SRC_KHR.
-         * 
-         * @param image Native image handle (VkImage for Vulkan) to transition to PRESENT_SRC_KHR.
-         * @return true if end succeeds.
+         * @brief Begins rendering into a swapchain image.
+         *
+         * This is the preferred backend-neutral path for backbuffer passes.
          */
-        virtual bool EndRendering(void* image) = 0;
+        virtual bool BeginSwapchainRendering(
+            IRHISwapchain* swapchain, uint32_t image_index,
+            const float clear_color[4] = nullptr,
+            bool use_depth_attachment = false) = 0;
+        virtual bool BeginSwapchainRendering(
+            IRHISwapchain* swapchain, uint32_t image_index,
+            const RHIAttachmentOps& color_ops,
+            bool use_depth_attachment = false,
+            const RHIAttachmentOps& depth_ops =
+                RHIAttachmentOps::ClearDepthStore(1.0f)) = 0;
 
         /**
-         * @brief Binds a graphics pipeline.
-         * 
-         * @param pipeline Native pipeline handle (VkPipeline for Vulkan).
-         * @return true if binding succeeds.
+         * @brief Ends rendering into a swapchain image.
          */
-        virtual bool BindPipeline(void* pipeline, RHIPipelineBindPoint bind_point) = 0;
+        virtual bool EndSwapchainRendering(
+            IRHISwapchain* swapchain, uint32_t image_index) = 0;
+
+        /**
+         * @brief Sets or clears the active swapchain depth attachment.
+         *
+         * This keeps ordinary engine code on the typed swapchain path.
+         */
+        virtual void SetSwapchainDepthAttachment(
+            IRHISwapchain* swapchain, bool enabled = true) = 0;
+
+        /**
+         * @brief Binds a backend-owned pipeline object.
+         *
+         * This is the preferred backend-neutral path for ordinary rendering
+         * and conformance code.
+         */
+        virtual bool BindPipeline(IRHIPipeline* pipeline) = 0;
 
         /**
          * @brief Binds a vertex buffer.
          * 
          * @param binding Binding index.
-         * @param buffer Native buffer handle (VkBuffer for Vulkan).
+         * @param buffer Backend-neutral RHI buffer.
          * @param offset Offset in bytes from the start of the buffer.
          * @return true if binding succeeds.
          */
@@ -103,7 +200,7 @@ namespace leisure {
         /**
          * @brief Binds an index buffer.
          * 
-         * @param buffer Native buffer handle (VkBuffer for Vulkan).
+         * @param buffer Backend-neutral RHI buffer.
          * @param offset Offset in bytes from the start of the buffer.
          * @return true if binding succeeds.
          */
@@ -134,16 +231,16 @@ namespace leisure {
         virtual bool SetScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) = 0;
 
         /**
-         * @brief Pushes constant data to the pipeline.
-         * 
-         * @param pipeline_layout Native pipeline layout handle (VkPipelineLayout for Vulkan).
-         * @param stage_flags Shader stage flags where constants are accessible.
-         * @param offset Offset in bytes within the push constants range.
-         * @param size Size of data in bytes.
-         * @param data Pointer to the data.
-         * @return true if pushing succeeds.
+         * @brief Pushes constant data using the pipeline object's layout.
+         *
+         * This is the preferred backend-neutral path for ordinary renderer and
+         * conformance code.
          */
-        virtual bool PushConstants(void* pipeline_layout, uint32_t stage_flags, uint32_t offset, uint32_t size, const void* data) = 0;
+        virtual bool PushConstants(IRHIPipeline* pipeline,
+                                   uint32_t stage_flags,
+                                   uint32_t offset,
+                                   uint32_t size,
+                                   const void* data) = 0;
 
         /**
          * @brief Executes a draw command.
@@ -172,15 +269,11 @@ namespace leisure {
                                 uint32_t first_instance = 0) = 0;
 
         /**
-         * @brief Binds descriptor sets to the pipeline.
-         *
-         * @param pipeline_layout Native pipeline layout handle.
-         * @param descriptor_set Native descriptor set handle.
-         * @return true if binding succeeds.
+         * @brief Binds a typed bind group using the pipeline object's layout.
          */
-        virtual bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set,
-                                       RHIPipelineBindPoint bind_point,
-                                       uint32_t set_index = 0) = 0;
+        virtual bool BindBindGroup(IRHIPipeline* pipeline,
+                                   IRHIBindGroup* bind_group,
+                                   uint32_t set_index = 0) = 0;
 
         /**
          * @brief Dispatches compute workgroups.
@@ -194,11 +287,51 @@ namespace leisure {
         virtual bool ComputeMemoryBarrier() = 0;
 
         /**
+         * @brief Applies explicit backend-neutral resource barriers.
+         *
+         * This is the RenderGraph-facing synchronization path. Texture and
+         * backbuffer barriers transition backend image state, while buffer
+         * barriers make read/write memory dependencies visible to later
+         * commands.
+         */
+        virtual bool ResourceBarrier(
+            const std::vector<RHITextureBarrier>& texture_barriers,
+            const std::vector<RHIBufferBarrier>& buffer_barriers,
+            const std::vector<RHIBackbufferBarrier>& backbuffer_barriers =
+                {}) = 0;
+
+        /**
+         * @brief Resets a timestamp query range before writing timestamps.
+         */
+        virtual bool ResetTimestampQueries(
+            IRHITimestampQueryPool* query_pool,
+            uint32_t first_query = 0, uint32_t query_count = 0) {
+            (void)query_pool;
+            (void)first_query;
+            (void)query_count;
+            return false;
+        }
+
+        /**
+         * @brief Writes a timestamp at the current point in command execution.
+         */
+        virtual bool WriteTimestamp(
+            IRHITimestampQueryPool* query_pool, uint32_t query_index) {
+            (void)query_pool;
+            (void)query_index;
+            return false;
+        }
+
+        /**
          * @brief Begins a depth-only rendering pass targeting one texture layer.
          */
         virtual bool BeginDepthRendering(IRHITexture* texture, uint32_t layer,
                                          uint32_t width, uint32_t height,
                                          float clear_depth = 1.0f) = 0;
+        virtual bool BeginDepthRendering(
+            IRHITexture* texture, uint32_t layer,
+            uint32_t width, uint32_t height,
+            const RHIAttachmentOps& depth_ops) = 0;
 
         /**
          * @brief Ends a depth-only pass and makes the layer shader-readable.
@@ -214,10 +347,22 @@ namespace leisure {
             const float clear_color[4] = nullptr,
             float clear_depth = 1.0f) = 0;
         virtual bool BeginTextureRendering(
+            IRHITexture* color_texture, IRHITexture* depth_texture,
+            uint32_t width, uint32_t height,
+            const RHIAttachmentOps& color_ops,
+            const RHIAttachmentOps& depth_ops =
+                RHIAttachmentOps::ClearDepthStore(1.0f)) = 0;
+        virtual bool BeginTextureRendering(
             const std::vector<IRHITexture*>& color_textures,
             IRHITexture* depth_texture, uint32_t width, uint32_t height,
             const float clear_color[4] = nullptr,
             float clear_depth = 1.0f) = 0;
+        virtual bool BeginTextureRendering(
+            const std::vector<IRHITexture*>& color_textures,
+            IRHITexture* depth_texture, uint32_t width, uint32_t height,
+            const RHIAttachmentOps& color_ops,
+            const RHIAttachmentOps& depth_ops =
+                RHIAttachmentOps::ClearDepthStore(1.0f)) = 0;
 
         /**
          * @brief Ends texture rendering and makes written attachments readable.
@@ -237,14 +382,6 @@ namespace leisure {
          * @return true if submission succeeds.
          */
         virtual bool Submit(IRHISemaphore* wait_semaphore, IRHISemaphore* semaphore_to_signal, IRHIFence* fence_to_signal) = 0;
-
-        /**
-         * @brief Sets the depth attachment for dynamic rendering.
-         *
-         * @param depth_image Native depth image handle (VkImage for Vulkan).
-         * @param depth_image_view Native depth image view handle (VkImageView for Vulkan).
-         */
-        virtual void SetDepthAttachment(void* depth_image, void* depth_image_view) = 0;
 
         /**
          * @brief Resets the command buffer to initial state.

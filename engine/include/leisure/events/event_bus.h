@@ -20,12 +20,14 @@ public:
 
     EventSubscription(EventSubscription&& other) noexcept
         : unsubscribe_(std::move(other.unsubscribe_)) {
+        other.unsubscribe_ = {};
     }
 
     EventSubscription& operator=(EventSubscription&& other) noexcept {
         if (this != &other) {
             Reset();
             unsubscribe_ = std::move(other.unsubscribe_);
+            other.unsubscribe_ = {};
         }
         return *this;
     }

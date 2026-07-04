@@ -5,8 +5,10 @@
 #include "leisure/ui/tool_ui.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace leisure {
 namespace {
@@ -19,6 +21,48 @@ std::string T(
     }
     const std::string_view translated = localization->Translate(key);
     return translated == key ? std::string(fallback) : std::string(translated);
+}
+
+struct TimingSummary {
+    std::size_t count = 0;
+    double total_time_ms = 0.0;
+    double max_time_ms = 0.0;
+};
+
+TimingSummary SummarizeCpuPassTimings(
+    const std::vector<PerformancePassTiming>& timings) {
+    TimingSummary summary;
+    summary.count = timings.size();
+    for (const PerformancePassTiming& timing : timings) {
+        summary.total_time_ms += timing.cpu_time_ms;
+        summary.max_time_ms =
+            std::max(summary.max_time_ms, timing.cpu_time_ms);
+    }
+    return summary;
+}
+
+TimingSummary SummarizeGpuPassTimings(
+    const std::vector<PerformanceGpuPassTiming>& timings) {
+    TimingSummary summary;
+    summary.count = timings.size();
+    for (const PerformanceGpuPassTiming& timing : timings) {
+        summary.total_time_ms += timing.gpu_time_ms;
+        summary.max_time_ms =
+            std::max(summary.max_time_ms, timing.gpu_time_ms);
+    }
+    return summary;
+}
+
+TimingSummary SummarizeCpuScopes(
+    const std::vector<PerformanceCpuScopeTiming>& timings) {
+    TimingSummary summary;
+    summary.count = timings.size();
+    for (const PerformanceCpuScopeTiming& timing : timings) {
+        summary.total_time_ms += timing.cpu_time_ms;
+        summary.max_time_ms =
+            std::max(summary.max_time_ms, timing.cpu_time_ms);
+    }
+    return summary;
 }
 
 }  // namespace
@@ -41,6 +85,10 @@ void RegisterPerformanceStatsUILocalization(Localization* localization) {
         {"engine.perf.ui_tris", "UI tris"},
         {"engine.perf.other_draws", "Other draws"},
         {"engine.perf.other_tris", "Other tris"},
+        {"engine.perf.render_graph_cpu", "RenderGraph CPU"},
+        {"engine.perf.render_graph_gpu", "RenderGraph GPU"},
+        {"engine.perf.cpu_scopes", "CPU scopes"},
+        {"engine.perf.timings_unavailable", "unavailable"},
     };
 
     constexpr LT kChinese[] = {
@@ -57,6 +105,10 @@ void RegisterPerformanceStatsUILocalization(Localization* localization) {
         {"engine.perf.ui_tris", "UI三角形"},
         {"engine.perf.other_draws", "其他绘制"},
         {"engine.perf.other_tris", "其他三角形"},
+        {"engine.perf.render_graph_cpu", "RenderGraph CPU"},
+        {"engine.perf.render_graph_gpu", "RenderGraph GPU"},
+        {"engine.perf.cpu_scopes", "CPU scope"},
+        {"engine.perf.timings_unavailable", "不可用"},
     };
 
     localization->AddTranslations("en", kEnglish);
@@ -66,7 +118,7 @@ void RegisterPerformanceStatsUILocalization(Localization* localization) {
 void DrawPerformanceStatsUI(
     ToolUI& ui, const PerformanceSnapshot& snapshot,
     const Localization* localization) {
-    constexpr float kWindowWidth = 250.0f;
+    constexpr float kWindowWidth = 300.0f;
     constexpr float kMargin = 10.0f;
     ui.SetNextWindowPosition(
         std::max(kMargin, ui.GetDisplayWidth() - kWindowWidth - kMargin),
@@ -96,6 +148,24 @@ void DrawPerformanceStatsUI(
             T(localization, "engine.perf.other_draws", "Other draws");
         const std::string other_tris =
             T(localization, "engine.perf.other_tris", "Other tris");
+        const std::string render_graph_cpu =
+            T(localization, "engine.perf.render_graph_cpu",
+              "RenderGraph CPU");
+        const std::string render_graph_gpu =
+            T(localization, "engine.perf.render_graph_gpu",
+              "RenderGraph GPU");
+        const std::string cpu_scopes =
+            T(localization, "engine.perf.cpu_scopes", "CPU scopes");
+        const std::string timings_unavailable =
+            T(localization, "engine.perf.timings_unavailable",
+              "unavailable");
+
+        const TimingSummary render_graph_cpu_summary =
+            SummarizeCpuPassTimings(snapshot.render_graph_pass_timings);
+        const TimingSummary render_graph_gpu_summary =
+            SummarizeGpuPassTimings(snapshot.render_graph_gpu_pass_timings);
+        const TimingSummary cpu_scope_summary =
+            SummarizeCpuScopes(snapshot.cpu_scope_timings);
 
         if (!snapshot.rhi_backend_name.empty()) {
             ui.TextFormat(
@@ -133,6 +203,34 @@ void DrawPerformanceStatsUI(
         ui.TextFormat(
             "%s: %llu", other_tris.c_str(),
             static_cast<unsigned long long>(snapshot.other_triangles));
+        ui.Separator();
+        ui.TextFormat(
+            "%s: %zu passes",
+            render_graph_cpu.c_str(), render_graph_cpu_summary.count);
+        ui.TextFormat(
+            "  %.2f ms total, %.2f ms max",
+            render_graph_cpu_summary.total_time_ms,
+            render_graph_cpu_summary.max_time_ms);
+        if (render_graph_gpu_summary.count > 0) {
+            ui.TextFormat(
+                "%s: %zu passes",
+                render_graph_gpu.c_str(), render_graph_gpu_summary.count);
+            ui.TextFormat(
+                "  %.2f ms total, %.2f ms max",
+                render_graph_gpu_summary.total_time_ms,
+                render_graph_gpu_summary.max_time_ms);
+        } else {
+            ui.TextFormat(
+                "%s: %s", render_graph_gpu.c_str(),
+                timings_unavailable.c_str());
+        }
+        ui.TextFormat(
+            "%s: %zu scopes",
+            cpu_scopes.c_str(), cpu_scope_summary.count);
+        ui.TextFormat(
+            "  %.2f ms total, %.2f ms max",
+            cpu_scope_summary.total_time_ms,
+            cpu_scope_summary.max_time_ms);
     }
     ui.EndWindow();
 }

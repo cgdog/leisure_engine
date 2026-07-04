@@ -2,12 +2,15 @@
 
 #include "leisure/render/renderer.h"
 #include "leisure/rhi/rhi_buffer.h"
+#include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_shader.h"
 #include "leisure/rhi/rhi_pipeline.h"
 #include "leisure/rhi/rhi_texture.h"
 #include "leisure/rhi/rhi_descriptor.h"
 #include "leisure/rhi/rhi_vertex_layout.h"
 #include "leisure/rhi/rhi_constants.h"
+#include <cstddef>
+#include <cstdint>
 #include <unordered_map>
 #include <vector>
 #include <memory>
@@ -15,7 +18,10 @@
 
 namespace leisure {
     class IRHICommandBuffer;
+    class IRHITimestampQueryPool;
     class DeferredRendering;
+    struct RenderGraphBarrierBatch;
+    struct RenderGraphGpuTimestampSample;
     struct RuntimeOverlayDrawData;
 
     /**
@@ -31,7 +37,7 @@ namespace leisure {
                          uint32_t image_index, uint32_t frame_index,
                          RenderGraph* graph = nullptr) override;
         void FlushDrawCalls(IRHICommandBuffer* command_buffer, uint32_t image_index) override;
-        void ResetDescriptorPool(uint32_t frame_index) override;
+        void ResetBindGroupPool(uint32_t frame_index) override;
         void WaitIdle() override;
         void Cleanup() override;
         void SetOverlayCallback(
@@ -51,11 +57,23 @@ namespace leisure {
         void SetDeferredRendering(DeferredRendering* deferred_rendering) override {
             deferred_rendering_ = deferred_rendering;
         }
+        void SetRenderGraphTransientPoolPolicy(
+            RenderGraphTransientPoolPolicy policy) override;
+        RenderGraphTransientPoolPolicy
+        GetRenderGraphTransientPoolPolicy() const override {
+            return transient_pool_policy_;
+        }
+        RenderGraphTransientPoolTelemetry
+        GetRenderGraphTransientPoolTelemetry() const override;
 
-        // ========== Resource Management (IRenderer interface) ==========
+	        // ========== Resource Management (IRenderer interface) ==========
 
-        ShaderHandle LoadShader(const std::string& file_path, const std::string& entry_point) override;
-        MeshHandle CreateMesh(const MeshData& mesh_data) override;
+	        ShaderHandle LoadShader(const std::string& file_path, const std::string& entry_point) override;
+	        bool ReflectShaderLayout(const std::string& file_path,
+	                                 const std::string& entry_point,
+	                                 ShaderLayout* out_layout,
+	                                 RHIShaderStage* out_stage) override;
+	        MeshHandle CreateMesh(const MeshData& mesh_data) override;
         PipelineHandle CreateGraphicsPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) override;
         PipelineHandle CreateGraphicsPipeline(const GraphicsPipelineDesc& desc) override;
         PipelineHandle CreateComputePipeline(ShaderHandle compute_shader) override;
@@ -63,6 +81,8 @@ namespace leisure {
                                   const void* data = nullptr) override;
         bool UpdateBuffer(BufferHandle buffer, const void* data, size_t size,
                           size_t offset = 0) override;
+        bool ReadBuffer(BufferHandle buffer, void* out_data, size_t size,
+                        size_t offset = 0) const override;
         InstanceBufferHandle CreateInstanceBuffer(
             const std::vector<InstanceData>& instances) override;
         bool UpdateInstanceBuffer(
@@ -84,6 +104,9 @@ namespace leisure {
                              const std::vector<DrawCall>& draws,
                              const MaterialParameters& pass_parameters = {},
                              bool use_draw_pipelines = false) override;
+        bool RenderDepthPass(
+            IRHICommandBuffer* command_buffer,
+            const DepthRenderPassDesc& desc) override;
         bool RenderScenePass(
             IRHICommandBuffer* command_buffer, uint32_t image_index,
             const SceneRenderPassDesc& desc) override;
@@ -95,10 +118,14 @@ namespace leisure {
             const FullscreenPassDesc& desc) override;
         bool RenderBackbufferOverlayPass(
             IRHICommandBuffer* command_buffer, uint32_t image_index,
-            BackbufferOverlayCallback callback) override;
+            BackbufferOverlayCallback callback,
+            RenderGraphAttachmentOps color_attachment_ops =
+                RenderGraphAttachmentOps::LoadStore()) override;
         bool RenderRuntimeOverlay(
             IRHICommandBuffer* command_buffer, uint32_t image_index,
-            const RuntimeOverlayDrawData& draw_data);
+            const RuntimeOverlayDrawData& draw_data,
+            RenderGraphAttachmentOps color_attachment_ops =
+                RenderGraphAttachmentOps::LoadStore());
         void SubmitFrameData(const RenderFrameData& frame_data) override;
         void SubmitDraw(const DrawCall& draw_call) override;
         void DestroyShader(ShaderHandle shader) override;
@@ -125,7 +152,13 @@ namespace leisure {
             std::unique_ptr<IRHIShader> shader;
             std::string source_path;
             std::string entry_point;
+            std::string artifact_cache_key;
             ShaderLayout layout;
+        };
+
+        struct ShaderReflectionCacheEntry {
+            ShaderLayout layout;
+            RHIShaderStage stage = RHIShaderStage::Vertex;
         };
 
         struct MeshResource {
@@ -172,6 +205,41 @@ namespace leisure {
             std::unique_ptr<IRHIBuffer> buffer;
         };
 
+        struct PooledTransientTexture {
+            TextureHandle texture = INVALID_TEXTURE;
+            RenderTextureDesc desc;
+            size_t estimated_bytes = 0;
+            uint64_t last_used_serial = 0;
+        };
+
+        struct PooledTransientBuffer {
+            BufferHandle buffer = INVALID_BUFFER;
+            RenderGraphBufferDesc desc;
+            size_t estimated_bytes = 0;
+            uint64_t last_used_serial = 0;
+        };
+
+        struct FrameTransientResources {
+            std::vector<PooledTransientTexture> textures;
+            std::vector<PooledTransientBuffer> buffers;
+        };
+
+        struct RenderGraphGpuTimestampPass {
+            std::string pass_name;
+            std::string profiling_label;
+            uint32_t pass_order = 0;
+            uint32_t pass_index = 0;
+            uint32_t begin_query_index = 0;
+            uint32_t end_query_index = 0;
+        };
+
+        struct FrameGpuTimestampResources {
+            std::unique_ptr<IRHITimestampQueryPool> query_pool;
+            std::vector<RenderGraphGpuTimestampPass> passes;
+            uint32_t query_count = 0;
+            bool pending = false;
+        };
+
     private:
         void CreateDefaultVertexLayout(RHIVertexBinding& binding, std::vector<RHIVertexAttribute>& attributes);
         void ExecuteDrawCall(IRHICommandBuffer* command_buffer, const DrawCall& draw_call,
@@ -187,20 +255,28 @@ namespace leisure {
         IRHIPipeline* ResolveGraphicsPipeline(
             PipelineResource* resource, RHITextureFormat color_format,
             uint32_t color_attachment_count, bool has_depth);
-        bool ReflectShaderLayout(const std::string& file_path, const std::string& entry_point,
-                                 ShaderLayout* out_layout, RHIShaderStage* out_stage);
-        ShaderLayout MergeShaderLayouts(const ShaderLayout& vertex_layout, const ShaderLayout& fragment_layout);
+	        ShaderLayout MergeShaderLayouts(const ShaderLayout& vertex_layout, const ShaderLayout& fragment_layout);
         void FillBuiltinPushConstants(std::vector<uint8_t>& push_data, const ShaderLayout& layout,
                                       const DrawCall& draw_call,
                                       const FrameParams* frame_override) const;
         void ApplyMaterialPushConstants(std::vector<uint8_t>& push_data, const ShaderLayout& layout,
                                         const MaterialParameters& material) const;
+        TextureHandle ResolveMaterialTextureBinding(
+            const MaterialParameters& material, const std::string& name,
+            bool use_environment_fallback) const;
+        MaterialParameters BuildMaterialParametersWithTextureSamplingTransforms(
+            MaterialParameters material,
+            const PipelineResource& pipeline_resource,
+            bool use_environment_fallback) const;
         bool BindMaterialResources(IRHICommandBuffer* command_buffer,
                                    const MaterialParameters& material,
                                    const PipelineResource& pipeline_resource,
                                    IRHIPipeline* pipeline,
                                    bool use_environment_fallback);
         IRHITexture* ResolveTexture(TextureHandle texture) const;
+        bool GetTextureLogicalExtent(TextureHandle texture,
+                                     uint32_t* width,
+                                     uint32_t* height) const;
         IRHIBuffer* ResolveBuffer(BufferHandle buffer) const;
         RHITextureFormat ResolveTargetFormat(TextureHandle texture) const;
         bool BeginColorPass(IRHICommandBuffer* command_buffer,
@@ -208,11 +284,15 @@ namespace leisure {
                             TextureHandle color_target,
                             TextureHandle depth_target,
                             const Vec4& clear_color,
+                            const RenderGraphAttachmentOps& color_ops,
+                            const RenderGraphAttachmentOps& depth_ops,
                             uint32_t* width, uint32_t* height);
         bool BeginColorPassMRT(IRHICommandBuffer* command_buffer,
                                const std::vector<TextureHandle>& color_targets,
                                TextureHandle depth_target,
                                const Vec4& clear_color,
+                               const RenderGraphAttachmentOps& color_ops,
+                               const RenderGraphAttachmentOps& depth_ops,
                                uint32_t* width, uint32_t* height);
         bool EndColorPass(IRHICommandBuffer* command_buffer,
                           uint32_t image_index,
@@ -227,7 +307,10 @@ namespace leisure {
             TextureHandle depth_target, LayerMask layer_mask,
             const FrameParams* frame_override,
             const RenderView* render_view_override,
-            const Vec4& clear_color, bool render_overlay,
+            const Vec4& clear_color,
+            const RenderGraphAttachmentOps& color_ops,
+            const RenderGraphAttachmentOps& depth_ops,
+            bool render_overlay,
             bool frustum_culling);
         bool IsDrawVisible(const DrawCall& draw,
                            const MeshResource& mesh,
@@ -239,12 +322,36 @@ namespace leisure {
             const MeshResource& mesh, uint32_t submesh_index) const;
         bool BeginBackbufferLoadPass(
             IRHICommandBuffer* command_buffer, uint32_t image_index,
+            const RenderGraphAttachmentOps& color_attachment_ops,
             uint32_t* width, uint32_t* height);
         bool EndBackbufferPass(
             IRHICommandBuffer* command_buffer, uint32_t image_index);
         void UpdateForwardPlusBuffers();
         void AddDefaultFramePasses(
             RenderGraph* graph, uint32_t image_index);
+        bool EmitRenderGraphBarriers(
+            IRHICommandBuffer* command_buffer, uint32_t image_index,
+            const RenderGraphBarrierBatch& batch);
+        bool EmitBackbufferBarrier(IRHICommandBuffer* command_buffer,
+                                   uint32_t image_index,
+                                   RHITextureState before_state,
+                                   RHITextureState after_state);
+        TextureHandle AllocateRenderGraphTransientTexture(
+            const RenderTextureDesc& desc);
+        BufferHandle AllocateRenderGraphTransientBuffer(
+            const RenderGraphBufferDesc& desc);
+        void DiscardRenderGraphTransientTexture(TextureHandle texture);
+        void DiscardRenderGraphTransientBuffer(BufferHandle buffer);
+        void ReleaseFrameTransientResources(uint32_t frame_index);
+        void PruneTransientResourcePool();
+        void DestroyTransientResourcePool();
+        IRHITimestampQueryPool* PrepareFrameGpuTimestamps(
+            RenderGraph& graph, uint32_t frame_index);
+        void RecordFrameGpuTimestampSample(
+            uint32_t frame_index,
+            const RenderGraphGpuTimestampSample& sample);
+        void CollectFrameGpuTimestamps(uint32_t frame_index);
+        void DestroyGpuTimestampResources();
 
     private:
         IRHIDevice* device_ = nullptr;
@@ -257,9 +364,11 @@ namespace leisure {
         std::unordered_map<TextureHandle, TextureResource> textures_;
         std::unordered_map<BufferHandle, BufferResource> buffers_;
         std::unordered_map<std::string, PipelineHandle> pipeline_cache_;
+        std::unordered_map<std::string, ShaderReflectionCacheEntry>
+            shader_reflection_cache_;
 
-        // RHI-level descriptor pool (backend-independent)
-        std::unique_ptr<IRHIDescriptorPool> descriptor_pool_;
+        // RHI-level bind-group pool (backend-independent)
+        std::unique_ptr<IRHIBindGroupPool> bind_group_pool_;
         std::unique_ptr<IRHITexture> fallback_texture_2d_;
         std::unique_ptr<IRHITexture> fallback_texture_cube_;
         std::unique_ptr<IRHISampler> fallback_sampler_;
@@ -284,9 +393,27 @@ namespace leisure {
         std::vector<DrawCall> pending_draws_;
         RenderFrameData current_frame_data_;
 
-        // Per-frame descriptor set tracking (for deferred freeing)
+        // Per-frame bind-group tracking (for deferred freeing)
         // Indexed by frame-in-flight slot; freed when fence for that slot completes.
-        std::vector<std::vector<void*>> frame_descriptor_sets_;
+        std::vector<std::vector<std::unique_ptr<IRHIBindGroup>>> frame_bind_groups_;
+        std::vector<FrameTransientResources> frame_transient_resources_;
+        std::vector<FrameGpuTimestampResources> frame_gpu_timestamps_;
+        std::vector<PooledTransientTexture> free_transient_textures_;
+        std::vector<PooledTransientBuffer> free_transient_buffers_;
+        RenderGraphTransientPoolPolicy transient_pool_policy_;
+        size_t free_transient_texture_bytes_ = 0;
+        size_t free_transient_buffer_bytes_ = 0;
+        uint64_t transient_pool_release_serial_ = 0;
+        uint64_t transient_texture_allocations_ = 0;
+        uint64_t transient_texture_reuses_ = 0;
+        uint64_t transient_texture_oversized_reuses_ = 0;
+        uint64_t transient_texture_sampled_oversized_reuse_rejections_ = 0;
+        uint64_t transient_texture_evictions_ = 0;
+        uint64_t transient_buffer_allocations_ = 0;
+        uint64_t transient_buffer_reuses_ = 0;
+        uint64_t transient_buffer_oversized_reuses_ = 0;
+        uint64_t transient_buffer_evictions_ = 0;
+        bool render_graph_backbuffer_barriers_active_ = false;
         uint32_t current_frame_slot_ = 0;
 
         // Default vertex layout cache

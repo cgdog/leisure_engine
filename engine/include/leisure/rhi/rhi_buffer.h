@@ -51,9 +51,19 @@ namespace leisure {
         virtual bool UpdateData(const void* data, size_t size, size_t offset = 0) = 0;
 
         /**
-         * @brief Gets the backend-native buffer handle as an opaque pointer.
+         * @brief Reads buffer contents into CPU memory.
+         *
+         * The caller is responsible for synchronizing GPU writes before
+         * reading. This method only copies bytes from the backend-visible
+         * buffer storage.
          */
-        virtual void* GetNativeHandle() const = 0;
+        virtual bool ReadData(void* out_data, size_t size,
+                              size_t offset = 0) const = 0;
+
+        /**
+         * @brief Returns whether the backend buffer was created successfully.
+         */
+        virtual bool IsValid() const = 0;
 
     protected:
         IRHIBuffer() = default;

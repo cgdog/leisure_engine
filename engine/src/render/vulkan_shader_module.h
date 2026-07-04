@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include <cstdint>
+#include <vulkan/vulkan.h>
 
 namespace leisure {
     class IRHIDevice;
@@ -59,12 +60,7 @@ namespace leisure {
          */
         const std::string& GetEntryPoint() const override;
 
-        /**
-         * @brief Gets the native Vulkan shader module handle.
-         * 
-         * @return void* VkShaderModule pointer.
-         */
-        void* GetNativeHandle() const;
+        VkShaderModule NativeShaderModule() const;
 
     private:
         class Impl;

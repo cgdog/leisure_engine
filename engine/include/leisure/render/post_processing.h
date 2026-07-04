@@ -6,6 +6,7 @@
 
 #include "leisure/render/handles.h"
 #include "leisure/render/material.h"
+#include "leisure/rhi/rhi_constants.h"
 
 namespace leisure {
 
@@ -106,6 +107,7 @@ private:
     uint32_t height_ = 0;
     uint32_t bloom_width_ = 0;
     uint32_t bloom_height_ = 0;
+    RHIFormat color_attachment_format_ = Format::R16G16B16A16_SFLOAT;
 
     TextureHandle scene_color_ = INVALID_TEXTURE;
     TextureHandle scene_depth_ = INVALID_TEXTURE;

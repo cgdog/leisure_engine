@@ -40,6 +40,11 @@ namespace leisure {
         std::shared_ptr<SceneNode> CreateNode(const std::string& name = "");
 
         /**
+         * @brief Adds an existing node to the scene root level.
+         */
+        void AddNode(std::shared_ptr<SceneNode> node);
+
+        /**
          * @brief Creates a scene node with a LightComponent attached.
          *
          * The scene owns the node; the returned component can be configured by
@@ -61,6 +66,12 @@ namespace leisure {
          * @return true if node was found and removed, false otherwise.
          */
         bool RemoveNode(SceneNode* node);
+
+        /**
+         * @brief Detaches a node from its parent or scene root without
+         * destroying it.
+         */
+        std::shared_ptr<SceneNode> DetachNode(SceneNode* node);
 
         /**
          * @brief Gets all root-level nodes.

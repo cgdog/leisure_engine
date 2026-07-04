@@ -2,12 +2,16 @@
 # Compile all Slang shaders to SPIR-V
 # Requires slangc (comes with Vulkan SDK)
 
+set -u
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 # Find slangc
-SLANGC="slangc"
-if [ -n "$VULKAN_SDK" ]; then
+SLANGC="${SLANGC:-slangc}"
+if [ -n "${LEISURE_SLANGC_EXECUTABLE:-}" ]; then
+    SLANGC="$LEISURE_SLANGC_EXECUTABLE"
+elif [ -n "${VULKAN_SDK:-}" ] && [ -x "$VULKAN_SDK/bin/slangc" ]; then
     SLANGC="$VULKAN_SDK/bin/slangc"
 fi
 
@@ -16,6 +20,7 @@ echo "Compiling shaders in: $SCRIPT_DIR"
 echo ""
 
 # Compile every .slang file, including organized subdirectories.
+failure_count=0
 while IFS= read -r slang_file; do
     if [ -f "$slang_file" ]; then
         spv_file="${slang_file%.slang}.spv"
@@ -30,9 +35,25 @@ while IFS= read -r slang_file; do
             echo "  OK: $spv_file"
         else
             echo "  FAILED: $slang_file"
+            failure_count=$((failure_count + 1))
         fi
         echo ""
     fi
 done < <(find . -type f -name '*.slang' | sort)
+
+if [ "$failure_count" -ne 0 ]; then
+    echo "Failed to compile $failure_count shader(s)"
+    exit 1
+fi
+
+MANIFEST_TOOL="$SCRIPT_DIR/../../tools/shader_artifact_manifest.py"
+if [ -f "$MANIFEST_TOOL" ]; then
+    PYTHON="${PYTHON:-python3}"
+    "$PYTHON" "$MANIFEST_TOOL" \
+        --shader-root "$SCRIPT_DIR" \
+        --manifest "$SCRIPT_DIR/shader_artifacts.json" \
+        --write \
+        --validate
+fi
 
 echo "Done!"

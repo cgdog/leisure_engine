@@ -1,0 +1,1690 @@
+#include <leisure/render/render_graph.h>
+#include <leisure/rhi/rhi_command_buffer.h>
+#include <leisure/rhi/rhi_device.h>
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+namespace leisure {
+namespace {
+
+using PassSetup = RenderGraph::SetupCallback;
+
+void AddTrackedPass(RenderGraph* graph,
+                    const std::string& name,
+                    std::vector<std::string>* executed,
+                    PassSetup setup = {}) {
+    graph->AddPass(
+        name,
+        std::move(setup),
+        [name, executed](const RenderGraphContext&) {
+            executed->push_back(name);
+            return true;
+        });
+}
+
+class RecordingCommandBuffer final : public IRHICommandBuffer {
+public:
+    explicit RecordingCommandBuffer(std::vector<std::string>* events)
+        : events_(events) {}
+
+    bool Begin() override { return true; }
+    bool End() override { return true; }
+    bool Clear(const float[4]) override { return true; }
+    bool BeginDebugLabel(std::string_view label) override {
+        if (events_) {
+            events_->push_back("begin:" + std::string(label));
+        }
+        return true;
+    }
+    bool EndDebugLabel() override {
+        if (events_) {
+            events_->push_back("end");
+        }
+        return true;
+    }
+    bool BeginSwapchainRendering(
+        IRHISwapchain*, uint32_t, const float[4], bool) override {
+        return true;
+    }
+    bool BeginSwapchainRendering(
+        IRHISwapchain*, uint32_t, const RHIAttachmentOps&, bool,
+        const RHIAttachmentOps&) override {
+        return true;
+    }
+    bool EndSwapchainRendering(IRHISwapchain*, uint32_t) override {
+        return true;
+    }
+    void SetSwapchainDepthAttachment(IRHISwapchain*, bool) override {}
+    bool BindPipeline(IRHIPipeline*) override { return true; }
+    bool BindVertexBuffer(uint32_t, IRHIBuffer*, uint64_t) override {
+        return true;
+    }
+    bool BindIndexBuffer(IRHIBuffer*, uint64_t) override { return true; }
+    bool SetViewport(float, float, float, float, float, float) override {
+        return true;
+    }
+    bool SetScissor(int32_t, int32_t, uint32_t, uint32_t) override {
+        return true;
+    }
+    bool PushConstants(
+        IRHIPipeline*, uint32_t, uint32_t, uint32_t,
+        const void*) override {
+        return true;
+    }
+    bool Draw(uint32_t, uint32_t, uint32_t, uint32_t) override {
+        return true;
+    }
+    bool DrawIndexed(
+        uint32_t, uint32_t, uint32_t, int32_t, uint32_t) override {
+        return true;
+    }
+    bool BindBindGroup(IRHIPipeline*, IRHIBindGroup*, uint32_t) override {
+        return true;
+    }
+    bool Dispatch(uint32_t, uint32_t, uint32_t) override { return true; }
+    bool ComputeMemoryBarrier() override { return true; }
+    bool ResourceBarrier(
+        const std::vector<RHITextureBarrier>&,
+        const std::vector<RHIBufferBarrier>&,
+        const std::vector<RHIBackbufferBarrier>&) override {
+        return true;
+    }
+    bool ResetTimestampQueries(
+        IRHITimestampQueryPool*, uint32_t first_query,
+        uint32_t query_count) override {
+        if (events_) {
+            events_->push_back(
+                "reset-timestamps:" + std::to_string(first_query) +
+                ":" + std::to_string(query_count));
+        }
+        return true;
+    }
+    bool WriteTimestamp(
+        IRHITimestampQueryPool*, uint32_t query_index) override {
+        if (events_) {
+            events_->push_back(
+                "timestamp:" + std::to_string(query_index));
+        }
+        return true;
+    }
+    bool BeginDepthRendering(
+        IRHITexture*, uint32_t, uint32_t, uint32_t, float) override {
+        return true;
+    }
+    bool BeginDepthRendering(
+        IRHITexture*, uint32_t, uint32_t, uint32_t,
+        const RHIAttachmentOps&) override {
+        return true;
+    }
+    bool EndDepthRendering(IRHITexture*, uint32_t) override {
+        return true;
+    }
+    bool BeginTextureRendering(
+        IRHITexture*, IRHITexture*, uint32_t, uint32_t, const float[4],
+        float) override {
+        return true;
+    }
+    bool BeginTextureRendering(
+        IRHITexture*, IRHITexture*, uint32_t, uint32_t,
+        const RHIAttachmentOps&, const RHIAttachmentOps&) override {
+        return true;
+    }
+    bool BeginTextureRendering(
+        const std::vector<IRHITexture*>&, IRHITexture*, uint32_t, uint32_t,
+        const float[4], float) override {
+        return true;
+    }
+    bool BeginTextureRendering(
+        const std::vector<IRHITexture*>&, IRHITexture*, uint32_t, uint32_t,
+        const RHIAttachmentOps&, const RHIAttachmentOps&) override {
+        return true;
+    }
+    bool EndTextureRendering(IRHITexture*, IRHITexture*) override {
+        return true;
+    }
+    bool EndTextureRendering(
+        const std::vector<IRHITexture*>&, IRHITexture*) override {
+        return true;
+    }
+    bool Submit(IRHISemaphore*, IRHISemaphore*, IRHIFence*) override {
+        return true;
+    }
+    void Reset() override {}
+
+private:
+    std::vector<std::string>* events_ = nullptr;
+};
+
+class FakeTimestampQueryPool final : public IRHITimestampQueryPool {
+public:
+    explicit FakeTimestampQueryPool(uint32_t query_count)
+        : query_count_(query_count) {}
+
+    uint32_t GetQueryCount() const override { return query_count_; }
+    double GetTimestampPeriodNanoseconds() const override { return 1.0; }
+    bool GetResults(
+        std::vector<uint64_t>* out_ticks, uint32_t first_query = 0,
+        uint32_t query_count = 0) override {
+        if (!out_ticks || first_query >= query_count_) {
+            return false;
+        }
+        const uint32_t resolved_count =
+            query_count == 0 ? query_count_ - first_query : query_count;
+        if (resolved_count == 0 ||
+            first_query + resolved_count > query_count_) {
+            return false;
+        }
+        out_ticks->clear();
+        out_ticks->reserve(resolved_count);
+        for (uint32_t i = 0; i < resolved_count; ++i) {
+            out_ticks->push_back(first_query + i);
+        }
+        return true;
+    }
+
+private:
+    uint32_t query_count_ = 0;
+};
+
+}  // namespace
+
+TEST(RenderGraphTest, ExecutePreservesStableOrderForIndependentPasses) {
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    AddTrackedPass(&graph, "first", &executed);
+    AddTrackedPass(&graph, "second", &executed);
+    AddTrackedPass(&graph, "third", &executed);
+
+    EXPECT_TRUE(graph.Execute({}));
+    EXPECT_EQ(executed, (std::vector<std::string>{"first", "second", "third"}));
+}
+
+TEST(RenderGraphTest, ExecuteHonorsWriterBeforeLaterReader) {
+    constexpr TextureHandle kColor = 42;
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    AddTrackedPass(&graph, "write color", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.WriteColor(kColor);
+                   });
+    AddTrackedPass(&graph, "independent", &executed);
+    AddTrackedPass(&graph, "read color", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.ReadTexture(kColor);
+                   });
+
+    EXPECT_TRUE(graph.Execute({}));
+    EXPECT_EQ(executed,
+              (std::vector<std::string>{
+                  "write color", "independent", "read color"}));
+}
+
+TEST(RenderGraphTest, CompileReportsPassOrderAndTextureLifetimeSpans) {
+    constexpr TextureHandle kColor = 42;
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    AddTrackedPass(&graph, "write color", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.WriteColor(kColor);
+                   });
+    AddTrackedPass(&graph, "independent", &executed);
+    AddTrackedPass(&graph, "read color", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.ReadTexture(kColor);
+                   });
+
+    const RenderGraphCompileResult compiled = graph.Compile();
+
+    ASSERT_TRUE(compiled.valid);
+    ASSERT_EQ(compiled.passes.size(), 3u);
+    EXPECT_EQ(compiled.passes[0].name, "write color");
+    EXPECT_EQ(compiled.passes[0].profiling_label, "write color");
+    EXPECT_EQ(compiled.passes[0].pass_index, 0u);
+    EXPECT_EQ(compiled.passes[1].name, "independent");
+    EXPECT_EQ(compiled.passes[1].profiling_label, "independent");
+    EXPECT_EQ(compiled.passes[1].pass_index, 1u);
+    EXPECT_EQ(compiled.passes[2].name, "read color");
+    EXPECT_EQ(compiled.passes[2].profiling_label, "read color");
+    EXPECT_EQ(compiled.passes[2].pass_index, 2u);
+
+    ASSERT_EQ(compiled.resource_lifetimes.size(), 1u);
+    const RenderGraphResourceLifetime& lifetime =
+        compiled.resource_lifetimes.front();
+    EXPECT_EQ(lifetime.resource, RenderGraphResource::Texture(kColor));
+    EXPECT_EQ(lifetime.first_use_order, 0u);
+    EXPECT_EQ(lifetime.last_use_order, 2u);
+    EXPECT_EQ(lifetime.write_count, 1u);
+    EXPECT_EQ(lifetime.read_count, 1u);
+    EXPECT_EQ(lifetime.initial_state,
+              RenderGraphResourceState::ColorAttachment);
+    EXPECT_EQ(lifetime.final_state, RenderGraphResourceState::ShaderRead);
+
+    ASSERT_EQ(compiled.resource_transitions.size(), 1u);
+    const RenderGraphResourceTransition& transition =
+        compiled.resource_transitions.front();
+    EXPECT_EQ(transition.resource, RenderGraphResource::Texture(kColor));
+    EXPECT_EQ(transition.from_order, 0u);
+    EXPECT_EQ(transition.to_order, 2u);
+    EXPECT_EQ(transition.before_access,
+              RenderGraphTextureAccess::ColorAttachment);
+    EXPECT_EQ(transition.after_access, RenderGraphTextureAccess::Read);
+
+    ASSERT_EQ(compiled.resource_barriers.size(), 1u);
+    const RenderGraphResourceBarrier& barrier =
+        compiled.resource_barriers.front();
+    EXPECT_EQ(barrier.resource, RenderGraphResource::Texture(kColor));
+    EXPECT_EQ(barrier.from_order, 0u);
+    EXPECT_EQ(barrier.to_order, 2u);
+    EXPECT_EQ(barrier.before_state, RenderGraphResourceState::ColorAttachment);
+    EXPECT_EQ(barrier.after_state, RenderGraphResourceState::ShaderRead);
+}
+
+TEST(RenderGraphTest, CompileAndExecuteExposeProfilingLabels) {
+    RenderGraph graph;
+    std::vector<std::string> observed_labels;
+
+    graph.AddPass(
+        "shadow graph pass",
+        [](RenderGraphPassBuilder& builder) {
+            builder.SetProfilingLabel("Shadow/CSM Depth");
+        },
+        [&observed_labels](const RenderGraphContext& context) {
+            observed_labels.push_back(context.profiling_label);
+            return true;
+        });
+
+    const RenderGraphCompileResult compiled = graph.Compile();
+
+    ASSERT_TRUE(compiled.valid);
+    ASSERT_EQ(compiled.passes.size(), 1u);
+    EXPECT_EQ(compiled.passes[0].name, "shadow graph pass");
+    EXPECT_EQ(compiled.passes[0].profiling_label, "Shadow/CSM Depth");
+    EXPECT_NE(
+        compiled.DebugDump().find(
+            "profiling_label=\"Shadow/CSM Depth\""),
+        std::string::npos);
+
+    EXPECT_TRUE(graph.Execute({}));
+    EXPECT_EQ(
+        observed_labels,
+        (std::vector<std::string>{"Shadow/CSM Depth"}));
+}
+
+TEST(RenderGraphTest, ExecuteRecordsProfileSamplesWithLabels) {
+    constexpr TextureHandle kColor = 42;
+    RenderGraph graph;
+    std::vector<RenderGraphProfileSample> samples;
+
+    graph.AddPass(
+        "gbuffer pass",
+        [kColor](RenderGraphPassBuilder& builder) {
+            builder.SetProfilingLabel("Render/GBuffer");
+            builder.WriteColor(kColor);
+        },
+        [](const RenderGraphContext&) {
+            return true;
+        });
+    graph.AddPass(
+        "lighting pass",
+        [kColor](RenderGraphPassBuilder& builder) {
+            builder.SetProfilingLabel("Render/Lighting");
+            builder.ReadTexture(kColor);
+        },
+        [](const RenderGraphContext&) {
+            return true;
+        });
+
+    EXPECT_TRUE(graph.Execute({
+        .record_profile_sample =
+            [&samples](const RenderGraphProfileSample& sample) {
+                samples.push_back(sample);
+            },
+    }));
+
+    ASSERT_EQ(samples.size(), 2u);
+    EXPECT_EQ(samples[0].pass_name, "gbuffer pass");
+    EXPECT_EQ(samples[0].profiling_label, "Render/GBuffer");
+    EXPECT_EQ(samples[0].pass_order, 0u);
+    EXPECT_EQ(samples[0].pass_index, 0u);
+    EXPECT_GE(samples[0].cpu_time_ms, 0.0);
+    EXPECT_EQ(samples[1].pass_name, "lighting pass");
+    EXPECT_EQ(samples[1].profiling_label, "Render/Lighting");
+    EXPECT_EQ(samples[1].pass_order, 1u);
+    EXPECT_EQ(samples[1].pass_index, 1u);
+    EXPECT_GE(samples[1].cpu_time_ms, 0.0);
+}
+
+TEST(RenderGraphTest, ExecuteRecordsProfileSampleForFailedPass) {
+    RenderGraph graph;
+    std::vector<RenderGraphProfileSample> samples;
+
+    graph.AddPass(
+        "failing pass",
+        [](RenderGraphPassBuilder& builder) {
+            builder.SetProfilingLabel("Diagnostics/FailingPass");
+        },
+        [](const RenderGraphContext&) {
+            return false;
+        });
+
+    EXPECT_FALSE(graph.Execute({
+        .record_profile_sample =
+            [&samples](const RenderGraphProfileSample& sample) {
+                samples.push_back(sample);
+            },
+    }));
+
+    ASSERT_EQ(samples.size(), 1u);
+    EXPECT_EQ(samples[0].pass_name, "failing pass");
+    EXPECT_EQ(samples[0].profiling_label, "Diagnostics/FailingPass");
+    EXPECT_EQ(samples[0].pass_order, 0u);
+    EXPECT_EQ(samples[0].pass_index, 0u);
+    EXPECT_GE(samples[0].cpu_time_ms, 0.0);
+}
+
+TEST(RenderGraphTest, ExecuteWrapsPassesInDebugLabels) {
+    RenderGraph graph;
+    std::vector<std::string> events;
+    RecordingCommandBuffer command_buffer(&events);
+
+    graph.AddPass(
+        "shadow pass",
+        [](RenderGraphPassBuilder& builder) {
+            builder.SetProfilingLabel("GPU/Shadow");
+        },
+        [&events](const RenderGraphContext&) {
+            events.push_back("execute:shadow");
+            return true;
+        });
+    graph.AddPass(
+        "lighting pass",
+        [](RenderGraphPassBuilder& builder) {
+            builder.SetProfilingLabel("GPU/Lighting");
+        },
+        [&events](const RenderGraphContext&) {
+            events.push_back("execute:lighting");
+            return true;
+        });
+
+    EXPECT_TRUE(graph.Execute({.command_buffer = &command_buffer}));
+
+    EXPECT_EQ(
+        events,
+        (std::vector<std::string>{
+            "begin:GPU/Shadow", "execute:shadow", "end",
+            "begin:GPU/Lighting", "execute:lighting", "end"}));
+}
+
+TEST(RenderGraphTest, ExecuteClosesDebugLabelForFailedPass) {
+    RenderGraph graph;
+    std::vector<std::string> events;
+    RecordingCommandBuffer command_buffer(&events);
+
+    graph.AddPass(
+        "failing pass",
+        [](RenderGraphPassBuilder& builder) {
+            builder.SetProfilingLabel("GPU/Failing");
+        },
+        [&events](const RenderGraphContext&) {
+            events.push_back("execute:failing");
+            return false;
+        });
+
+    EXPECT_FALSE(graph.Execute({.command_buffer = &command_buffer}));
+
+    EXPECT_EQ(
+        events,
+        (std::vector<std::string>{
+            "begin:GPU/Failing", "execute:failing", "end"}));
+}
+
+TEST(RenderGraphTest, ExecuteWritesGpuTimestampQueriesAroundPasses) {
+    RenderGraph graph;
+    std::vector<std::string> events;
+    std::vector<RenderGraphGpuTimestampSample> samples;
+    RecordingCommandBuffer command_buffer(&events);
+    FakeTimestampQueryPool query_pool(4);
+
+    graph.AddPass(
+        "shadow pass",
+        [](RenderGraphPassBuilder& builder) {
+            builder.SetProfilingLabel("GPU/Shadow");
+        },
+        [&events](const RenderGraphContext&) {
+            events.push_back("execute:shadow");
+            return true;
+        });
+    graph.AddPass(
+        "lighting pass",
+        [](RenderGraphPassBuilder& builder) {
+            builder.SetProfilingLabel("GPU/Lighting");
+        },
+        [&events](const RenderGraphContext&) {
+            events.push_back("execute:lighting");
+            return true;
+        });
+
+    EXPECT_TRUE(graph.Execute({
+        .command_buffer = &command_buffer,
+        .timestamp_query_pool = &query_pool,
+        .record_gpu_timestamp_sample =
+            [&samples](const RenderGraphGpuTimestampSample& sample) {
+                samples.push_back(sample);
+            },
+    }));
+
+    EXPECT_EQ(
+        events,
+        (std::vector<std::string>{
+            "reset-timestamps:0:4",
+            "begin:GPU/Shadow", "timestamp:0", "execute:shadow",
+            "timestamp:1", "end",
+            "begin:GPU/Lighting", "timestamp:2", "execute:lighting",
+            "timestamp:3", "end"}));
+    ASSERT_EQ(samples.size(), 2u);
+    EXPECT_EQ(samples[0].pass_name, "shadow pass");
+    EXPECT_EQ(samples[0].profiling_label, "GPU/Shadow");
+    EXPECT_EQ(samples[0].pass_order, 0u);
+    EXPECT_EQ(samples[0].pass_index, 0u);
+    EXPECT_EQ(samples[0].begin_query_index, 0u);
+    EXPECT_EQ(samples[0].end_query_index, 1u);
+    EXPECT_EQ(samples[1].pass_name, "lighting pass");
+    EXPECT_EQ(samples[1].profiling_label, "GPU/Lighting");
+    EXPECT_EQ(samples[1].pass_order, 1u);
+    EXPECT_EQ(samples[1].pass_index, 1u);
+    EXPECT_EQ(samples[1].begin_query_index, 2u);
+    EXPECT_EQ(samples[1].end_query_index, 3u);
+}
+
+TEST(RenderGraphTest, ExecuteRecordsGpuTimestampSampleForFailedPass) {
+    RenderGraph graph;
+    std::vector<std::string> events;
+    std::vector<RenderGraphGpuTimestampSample> samples;
+    RecordingCommandBuffer command_buffer(&events);
+    FakeTimestampQueryPool query_pool(2);
+
+    graph.AddPass(
+        "failing pass",
+        [](RenderGraphPassBuilder& builder) {
+            builder.SetProfilingLabel("GPU/Failing");
+        },
+        [&events](const RenderGraphContext&) {
+            events.push_back("execute:failing");
+            return false;
+        });
+
+    EXPECT_FALSE(graph.Execute({
+        .command_buffer = &command_buffer,
+        .timestamp_query_pool = &query_pool,
+        .record_gpu_timestamp_sample =
+            [&samples](const RenderGraphGpuTimestampSample& sample) {
+                samples.push_back(sample);
+            },
+    }));
+
+    EXPECT_EQ(
+        events,
+        (std::vector<std::string>{
+            "reset-timestamps:0:2",
+            "begin:GPU/Failing", "timestamp:0", "execute:failing",
+            "timestamp:1", "end"}));
+    ASSERT_EQ(samples.size(), 1u);
+    EXPECT_EQ(samples[0].pass_name, "failing pass");
+    EXPECT_EQ(samples[0].profiling_label, "GPU/Failing");
+    EXPECT_EQ(samples[0].begin_query_index, 0u);
+    EXPECT_EQ(samples[0].end_query_index, 1u);
+}
+
+TEST(RenderGraphTest, CompileReportsTransientTextureDescriptorAndLifetime) {
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    RenderTextureDesc desc;
+    desc.width = 640;
+    desc.height = 360;
+    desc.format = RHITextureFormat::R8G8B8A8_UNORM;
+    desc.sampled = true;
+    desc.filter = RHISamplerFilter::Nearest;
+    desc.address_mode = RHISamplerAddressMode::Repeat;
+
+    const RenderGraphTextureHandle color = graph.CreateTexture(desc);
+    ASSERT_TRUE(color.IsValid());
+
+    AddTrackedPass(&graph, "write transient", &executed,
+                   [color](RenderGraphPassBuilder& builder) {
+                       builder.WriteColor(color);
+                   });
+    AddTrackedPass(&graph, "read transient", &executed,
+                   [color](RenderGraphPassBuilder& builder) {
+                       builder.ReadTexture(color);
+                   });
+
+    const RenderGraphCompileResult compiled = graph.Compile();
+
+    ASSERT_TRUE(compiled.valid);
+    ASSERT_EQ(compiled.transient_textures.size(), 1u);
+    const RenderGraphTransientTexture& transient =
+        compiled.transient_textures.front();
+    EXPECT_EQ(transient.handle, color);
+    EXPECT_EQ(transient.resource, RenderGraphResource::TransientTexture(color));
+    EXPECT_EQ(transient.desc.width, 640u);
+    EXPECT_EQ(transient.desc.height, 360u);
+    EXPECT_EQ(transient.desc.format, RHITextureFormat::R8G8B8A8_UNORM);
+    EXPECT_TRUE(transient.desc.sampled);
+    EXPECT_EQ(transient.desc.filter, RHISamplerFilter::Nearest);
+    EXPECT_EQ(transient.desc.address_mode, RHISamplerAddressMode::Repeat);
+    EXPECT_TRUE(compiled.imported_textures.empty());
+
+    ASSERT_EQ(compiled.resource_lifetimes.size(), 1u);
+    const RenderGraphResourceLifetime& lifetime =
+        compiled.resource_lifetimes.front();
+    EXPECT_EQ(lifetime.resource, RenderGraphResource::TransientTexture(color));
+    EXPECT_EQ(lifetime.first_use_order, 0u);
+    EXPECT_EQ(lifetime.last_use_order, 1u);
+    EXPECT_EQ(lifetime.write_count, 1u);
+    EXPECT_EQ(lifetime.read_count, 1u);
+    EXPECT_EQ(lifetime.initial_state,
+              RenderGraphResourceState::ColorAttachment);
+    EXPECT_EQ(lifetime.final_state, RenderGraphResourceState::ShaderRead);
+
+    ASSERT_EQ(compiled.resource_transitions.size(), 1u);
+    EXPECT_EQ(compiled.resource_transitions.front().resource,
+              RenderGraphResource::TransientTexture(color));
+    EXPECT_EQ(compiled.resource_transitions.front().before_access,
+              RenderGraphTextureAccess::ColorAttachment);
+    EXPECT_EQ(compiled.resource_transitions.front().after_access,
+              RenderGraphTextureAccess::Read);
+
+    ASSERT_EQ(compiled.resource_barriers.size(), 1u);
+    EXPECT_EQ(compiled.resource_barriers.front().resource,
+              RenderGraphResource::TransientTexture(color));
+    EXPECT_EQ(compiled.resource_barriers.front().before_state,
+              RenderGraphResourceState::ColorAttachment);
+    EXPECT_EQ(compiled.resource_barriers.front().after_state,
+              RenderGraphResourceState::ShaderRead);
+}
+
+TEST(RenderGraphTest, CompileReportsImportedTextureUsesOnce) {
+    constexpr TextureHandle kColor = 42;
+    constexpr TextureHandle kHistory = 7;
+    RenderGraph graph;
+    std::vector<std::string> executed;
+    RenderTextureDesc history_desc;
+    history_desc.width = 128;
+    history_desc.height = 64;
+    history_desc.format = RHITextureFormat::R16G16B16A16_SFLOAT;
+    history_desc.sampled = true;
+
+    graph.ImportTexture(kHistory, history_desc);
+
+    AddTrackedPass(&graph, "write color", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.WriteColor(kColor);
+                   });
+    AddTrackedPass(&graph, "read color", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.ReadTexture(kColor);
+                   });
+    AddTrackedPass(&graph, "read history", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.ReadTexture(kHistory);
+                   });
+
+    const RenderGraphCompileResult compiled = graph.Compile();
+
+    ASSERT_TRUE(compiled.valid);
+    EXPECT_TRUE(compiled.transient_textures.empty());
+    ASSERT_EQ(compiled.imported_textures.size(), 2u);
+    EXPECT_EQ(compiled.imported_textures[0].texture, kColor);
+    EXPECT_EQ(compiled.imported_textures[0].resource,
+              RenderGraphResource::Texture(kColor));
+    EXPECT_FALSE(compiled.imported_textures[0].has_desc);
+    EXPECT_EQ(compiled.imported_textures[1].texture, kHistory);
+    EXPECT_EQ(compiled.imported_textures[1].resource,
+              RenderGraphResource::Texture(kHistory));
+    EXPECT_TRUE(compiled.imported_textures[1].has_desc);
+    EXPECT_EQ(compiled.imported_textures[1].desc.width, 128u);
+    EXPECT_EQ(compiled.imported_textures[1].desc.height, 64u);
+    EXPECT_EQ(compiled.imported_textures[1].desc.format,
+              RHITextureFormat::R16G16B16A16_SFLOAT);
+}
+
+TEST(RenderGraphTest, CompileReportsAttachmentLoadStoreClearOps) {
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    RenderTextureDesc color_desc;
+    color_desc.width = 320;
+    color_desc.height = 180;
+    color_desc.format = RHITextureFormat::R8G8B8A8_UNORM;
+    const RenderGraphTextureHandle color = graph.CreateTexture(color_desc);
+
+    RenderTextureDesc depth_desc;
+    depth_desc.width = 320;
+    depth_desc.height = 180;
+    depth_desc.format = RHITextureFormat::D32_SFLOAT;
+    depth_desc.sampled = false;
+    const RenderGraphTextureHandle depth = graph.CreateTexture(depth_desc);
+
+    RenderGraphAttachmentOps color_ops =
+        RenderGraphAttachmentOps::ClearStore(
+            RenderGraphClearValue::Color(0.25f, 0.5f, 0.75f, 1.0f));
+    RenderGraphAttachmentOps depth_ops;
+    depth_ops.load_op = RenderGraphLoadOp::Clear;
+    depth_ops.store_op = RenderGraphStoreOp::DontCare;
+    depth_ops.clear_value = RenderGraphClearValue::Depth(0.125f, 3);
+    const RenderGraphAttachmentOps backbuffer_ops =
+        RenderGraphAttachmentOps::LoadStore();
+
+    AddTrackedPass(&graph, "attachments", &executed,
+                   [color, depth, color_ops, depth_ops, backbuffer_ops](
+                       RenderGraphPassBuilder& builder) {
+                       builder.WriteColor(color, color_ops);
+                       builder.WriteDepth(depth, depth_ops);
+                       builder.WriteBackbuffer(backbuffer_ops);
+                   });
+
+    const RenderGraphCompileResult compiled = graph.Compile();
+
+    ASSERT_TRUE(compiled.valid);
+    ASSERT_EQ(compiled.attachment_uses.size(), 3u);
+
+    const RenderGraphAttachmentUse& color_use =
+        compiled.attachment_uses[0];
+    EXPECT_EQ(color_use.resource, RenderGraphResource::TransientTexture(color));
+    EXPECT_EQ(color_use.pass_order, 0u);
+    EXPECT_EQ(color_use.pass_index, 0u);
+    EXPECT_EQ(color_use.access, RenderGraphTextureAccess::ColorAttachment);
+    EXPECT_EQ(color_use.ops.load_op, RenderGraphLoadOp::Clear);
+    EXPECT_EQ(color_use.ops.store_op, RenderGraphStoreOp::Store);
+    EXPECT_FLOAT_EQ(color_use.ops.clear_value.color[0], 0.25f);
+    EXPECT_FLOAT_EQ(color_use.ops.clear_value.color[1], 0.5f);
+    EXPECT_FLOAT_EQ(color_use.ops.clear_value.color[2], 0.75f);
+    EXPECT_FLOAT_EQ(color_use.ops.clear_value.color[3], 1.0f);
+
+    const RenderGraphAttachmentUse& depth_use =
+        compiled.attachment_uses[1];
+    EXPECT_EQ(depth_use.resource, RenderGraphResource::TransientTexture(depth));
+    EXPECT_EQ(depth_use.access, RenderGraphTextureAccess::DepthAttachment);
+    EXPECT_EQ(depth_use.ops.load_op, RenderGraphLoadOp::Clear);
+    EXPECT_EQ(depth_use.ops.store_op, RenderGraphStoreOp::DontCare);
+    EXPECT_FLOAT_EQ(depth_use.ops.clear_value.depth, 0.125f);
+    EXPECT_EQ(depth_use.ops.clear_value.stencil, 3u);
+
+    const RenderGraphAttachmentUse& backbuffer_use =
+        compiled.attachment_uses[2];
+    EXPECT_EQ(backbuffer_use.resource, RenderGraphResource::Backbuffer());
+    EXPECT_EQ(backbuffer_use.access,
+              RenderGraphTextureAccess::ColorAttachment);
+    EXPECT_EQ(backbuffer_use.ops.load_op, RenderGraphLoadOp::Load);
+    EXPECT_EQ(backbuffer_use.ops.store_op, RenderGraphStoreOp::Store);
+}
+
+TEST(RenderGraphTest, ExecuteContextExposesCurrentPassAttachmentOps) {
+    RenderGraph graph;
+    std::vector<RenderGraphLoadOp> observed_loads;
+    std::vector<uint32_t> observed_orders;
+    constexpr TextureHandle kColor = 42;
+
+    graph.AddPass(
+        "clear color",
+        [](RenderGraphPassBuilder& builder) {
+            builder.WriteColor(
+                kColor,
+                RenderGraphAttachmentOps::ClearColorStore(
+                    0.1f, 0.2f, 0.3f, 1.0f));
+        },
+        [&observed_loads, &observed_orders](
+            const RenderGraphContext& context) {
+            const RenderGraphAttachmentOps ops =
+                context.GetAttachmentOps(
+                    RenderGraphResource::Texture(kColor),
+                    RenderGraphTextureAccess::ColorAttachment);
+            observed_loads.push_back(ops.load_op);
+            observed_orders.push_back(context.pass_order);
+            return true;
+        });
+    graph.AddPass(
+        "load color",
+        [](RenderGraphPassBuilder& builder) {
+            builder.WriteColor(
+                kColor, RenderGraphAttachmentOps::LoadStore());
+        },
+        [&observed_loads, &observed_orders](
+            const RenderGraphContext& context) {
+            const RenderGraphAttachmentOps ops =
+                context.GetAttachmentOps(
+                    RenderGraphResource::Texture(kColor),
+                    RenderGraphTextureAccess::ColorAttachment);
+            observed_loads.push_back(ops.load_op);
+            observed_orders.push_back(context.pass_order);
+            return true;
+        });
+
+    EXPECT_TRUE(graph.Execute({}));
+    EXPECT_EQ(observed_loads,
+              (std::vector<RenderGraphLoadOp>{
+                  RenderGraphLoadOp::Clear,
+                  RenderGraphLoadOp::Load}));
+    EXPECT_EQ(observed_orders, (std::vector<uint32_t>{0u, 1u}));
+}
+
+TEST(RenderGraphTest, CompileReportsTransientBufferDescriptorAndLifetime) {
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    RenderGraphBufferDesc desc;
+    desc.size = 4096;
+    desc.usage = RHIBufferUsage::Storage | RHIBufferUsage::Uniform;
+    const RenderGraphBufferHandle buffer = graph.CreateBuffer(desc);
+    ASSERT_TRUE(buffer.IsValid());
+
+    AddTrackedPass(&graph, "write buffer", &executed,
+                   [buffer](RenderGraphPassBuilder& builder) {
+                       builder.WriteBuffer(buffer);
+                   });
+    AddTrackedPass(&graph, "read buffer", &executed,
+                   [buffer](RenderGraphPassBuilder& builder) {
+                       builder.ReadBuffer(buffer);
+                   });
+
+    const RenderGraphCompileResult compiled = graph.Compile();
+
+    ASSERT_TRUE(compiled.valid);
+    ASSERT_EQ(compiled.transient_buffers.size(), 1u);
+    const RenderGraphTransientBuffer& transient =
+        compiled.transient_buffers.front();
+    EXPECT_EQ(transient.handle, buffer);
+    EXPECT_EQ(transient.resource, RenderGraphResource::TransientBuffer(buffer));
+    EXPECT_EQ(transient.desc.size, 4096u);
+    EXPECT_EQ(static_cast<uint32_t>(transient.desc.usage),
+              static_cast<uint32_t>(RHIBufferUsage::Storage |
+                                    RHIBufferUsage::Uniform));
+    EXPECT_TRUE(compiled.imported_buffers.empty());
+
+    ASSERT_EQ(compiled.resource_lifetimes.size(), 1u);
+    const RenderGraphResourceLifetime& lifetime =
+        compiled.resource_lifetimes.front();
+    EXPECT_EQ(lifetime.resource, RenderGraphResource::TransientBuffer(buffer));
+    EXPECT_EQ(lifetime.first_use_order, 0u);
+    EXPECT_EQ(lifetime.last_use_order, 1u);
+    EXPECT_EQ(lifetime.write_count, 1u);
+    EXPECT_EQ(lifetime.read_count, 1u);
+    EXPECT_EQ(lifetime.initial_state, RenderGraphResourceState::BufferWrite);
+    EXPECT_EQ(lifetime.final_state, RenderGraphResourceState::BufferRead);
+
+    ASSERT_EQ(compiled.resource_transitions.size(), 1u);
+    const RenderGraphResourceTransition& transition =
+        compiled.resource_transitions.front();
+    EXPECT_EQ(transition.resource, RenderGraphResource::TransientBuffer(buffer));
+    EXPECT_EQ(transition.from_order, 0u);
+    EXPECT_EQ(transition.to_order, 1u);
+    EXPECT_EQ(transition.before_buffer_access, RenderGraphBufferAccess::Write);
+    EXPECT_EQ(transition.after_buffer_access, RenderGraphBufferAccess::Read);
+
+    ASSERT_EQ(compiled.resource_barriers.size(), 1u);
+    const RenderGraphResourceBarrier& barrier =
+        compiled.resource_barriers.front();
+    EXPECT_EQ(barrier.resource, RenderGraphResource::TransientBuffer(buffer));
+    EXPECT_EQ(barrier.before_state, RenderGraphResourceState::BufferWrite);
+    EXPECT_EQ(barrier.after_state, RenderGraphResourceState::BufferRead);
+    EXPECT_TRUE(compiled.attachment_uses.empty());
+}
+
+TEST(RenderGraphTest, CompileBuildsBarrierPlanFromLifetimesAndBarriers) {
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    RenderTextureDesc color_desc;
+    color_desc.width = 64;
+    color_desc.height = 64;
+    const RenderGraphTextureHandle color = graph.CreateTexture(color_desc);
+
+    RenderGraphBufferDesc buffer_desc;
+    buffer_desc.size = 512;
+    const RenderGraphBufferHandle buffer = graph.CreateBuffer(buffer_desc);
+
+    AddTrackedPass(&graph, "write resources", &executed,
+                   [color, buffer](RenderGraphPassBuilder& builder) {
+                       builder.WriteColor(color);
+                       builder.WriteBuffer(buffer);
+                   });
+    AddTrackedPass(&graph, "read resources", &executed,
+                   [color, buffer](RenderGraphPassBuilder& builder) {
+                       builder.ReadTexture(color);
+                       builder.ReadBuffer(buffer);
+                   });
+
+    const RenderGraphCompileResult compiled = graph.Compile();
+
+    ASSERT_TRUE(compiled.valid);
+    ASSERT_EQ(compiled.barrier_plan.resource_states.size(), 2u);
+    EXPECT_EQ(compiled.barrier_plan.resource_states[0].resource,
+              RenderGraphResource::TransientTexture(color));
+    EXPECT_EQ(compiled.barrier_plan.resource_states[0].first_use_order, 0u);
+    EXPECT_EQ(compiled.barrier_plan.resource_states[0].last_use_order, 1u);
+    EXPECT_EQ(compiled.barrier_plan.resource_states[0].initial_state,
+              RenderGraphResourceState::ColorAttachment);
+    EXPECT_EQ(compiled.barrier_plan.resource_states[0].final_state,
+              RenderGraphResourceState::ShaderRead);
+    EXPECT_EQ(compiled.barrier_plan.resource_states[1].resource,
+              RenderGraphResource::TransientBuffer(buffer));
+    EXPECT_EQ(compiled.barrier_plan.resource_states[1].initial_state,
+              RenderGraphResourceState::BufferWrite);
+    EXPECT_EQ(compiled.barrier_plan.resource_states[1].final_state,
+              RenderGraphResourceState::BufferRead);
+
+    ASSERT_EQ(compiled.barrier_plan.pass_barriers.size(), 2u);
+    EXPECT_EQ(compiled.barrier_plan.pass_barriers[0].resource,
+              RenderGraphResource::TransientTexture(color));
+    EXPECT_EQ(compiled.barrier_plan.pass_barriers[0].before_state,
+              RenderGraphResourceState::ColorAttachment);
+    EXPECT_EQ(compiled.barrier_plan.pass_barriers[0].after_state,
+              RenderGraphResourceState::ShaderRead);
+    EXPECT_EQ(compiled.barrier_plan.pass_barriers[1].resource,
+              RenderGraphResource::TransientBuffer(buffer));
+    EXPECT_EQ(compiled.barrier_plan.pass_barriers[1].before_state,
+              RenderGraphResourceState::BufferWrite);
+    EXPECT_EQ(compiled.barrier_plan.pass_barriers[1].after_state,
+              RenderGraphResourceState::BufferRead);
+
+    ASSERT_EQ(compiled.barrier_plan.pass_barrier_batches.size(), 1u);
+    const RenderGraphBarrierBatch& batch =
+        compiled.barrier_plan.pass_barrier_batches.front();
+    EXPECT_EQ(batch.before_pass_order, 1u);
+    EXPECT_EQ(batch.before_pass_index, 1u);
+    EXPECT_EQ(batch.before_pass_name, "read resources");
+    ASSERT_EQ(batch.barriers.size(), 2u);
+    EXPECT_EQ(batch.barriers[0].resource,
+              RenderGraphResource::TransientTexture(color));
+    EXPECT_EQ(batch.barriers[1].resource,
+              RenderGraphResource::TransientBuffer(buffer));
+}
+
+TEST(RenderGraphTest, CompileBuildsAliasingPlanForNonOverlappingTransients) {
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    RenderTextureDesc texture_desc;
+    texture_desc.width = 128;
+    texture_desc.height = 64;
+    texture_desc.format = RHITextureFormat::R8G8B8A8_UNORM;
+    const RenderGraphTextureHandle texture_a =
+        graph.CreateTexture(texture_desc);
+    const RenderGraphTextureHandle texture_b =
+        graph.CreateTexture(texture_desc);
+
+    RenderGraphBufferDesc buffer_desc;
+    buffer_desc.size = 256;
+    buffer_desc.usage = RHIBufferUsage::Storage;
+    const RenderGraphBufferHandle buffer_a =
+        graph.CreateBuffer(buffer_desc);
+    const RenderGraphBufferHandle buffer_b =
+        graph.CreateBuffer(buffer_desc);
+
+    AddTrackedPass(&graph, "write texture a", &executed,
+                   [texture_a](RenderGraphPassBuilder& builder) {
+                       builder.WriteColor(texture_a);
+                   });
+    AddTrackedPass(&graph, "read texture a", &executed,
+                   [texture_a](RenderGraphPassBuilder& builder) {
+                       builder.ReadTexture(texture_a);
+                   });
+    AddTrackedPass(&graph, "write texture b", &executed,
+                   [texture_b](RenderGraphPassBuilder& builder) {
+                       builder.WriteColor(texture_b);
+                   });
+    AddTrackedPass(&graph, "read texture b", &executed,
+                   [texture_b](RenderGraphPassBuilder& builder) {
+                       builder.ReadTexture(texture_b);
+                   });
+    AddTrackedPass(&graph, "write buffer a", &executed,
+                   [buffer_a](RenderGraphPassBuilder& builder) {
+                       builder.WriteBuffer(buffer_a);
+                   });
+    AddTrackedPass(&graph, "read buffer a", &executed,
+                   [buffer_a](RenderGraphPassBuilder& builder) {
+                       builder.ReadBuffer(buffer_a);
+                   });
+    AddTrackedPass(&graph, "write buffer b", &executed,
+                   [buffer_b](RenderGraphPassBuilder& builder) {
+                       builder.WriteBuffer(buffer_b);
+                   });
+    AddTrackedPass(&graph, "read buffer b", &executed,
+                   [buffer_b](RenderGraphPassBuilder& builder) {
+                       builder.ReadBuffer(buffer_b);
+                   });
+
+    const RenderGraphCompileResult compiled = graph.Compile();
+
+    ASSERT_TRUE(compiled.valid);
+    ASSERT_EQ(compiled.aliasing_plan.allocations.size(), 2u);
+    const RenderGraphTransientAllocation& texture_allocation =
+        compiled.aliasing_plan.allocations[0];
+    EXPECT_EQ(texture_allocation.allocation_index, 0u);
+    EXPECT_EQ(texture_allocation.resource_type,
+              RenderGraphResourceType::TransientTexture);
+    EXPECT_EQ(texture_allocation.first_use_order, 0u);
+    EXPECT_EQ(texture_allocation.last_use_order, 3u);
+    ASSERT_EQ(texture_allocation.resources.size(), 2u);
+    EXPECT_EQ(texture_allocation.resources[0],
+              RenderGraphResource::TransientTexture(texture_a));
+    EXPECT_EQ(texture_allocation.resources[1],
+              RenderGraphResource::TransientTexture(texture_b));
+
+    const RenderGraphTransientAllocation& buffer_allocation =
+        compiled.aliasing_plan.allocations[1];
+    EXPECT_EQ(buffer_allocation.allocation_index, 1u);
+    EXPECT_EQ(buffer_allocation.resource_type,
+              RenderGraphResourceType::TransientBuffer);
+    EXPECT_EQ(buffer_allocation.first_use_order, 4u);
+    EXPECT_EQ(buffer_allocation.last_use_order, 7u);
+    ASSERT_EQ(buffer_allocation.resources.size(), 2u);
+    EXPECT_EQ(buffer_allocation.resources[0],
+              RenderGraphResource::TransientBuffer(buffer_a));
+    EXPECT_EQ(buffer_allocation.resources[1],
+              RenderGraphResource::TransientBuffer(buffer_b));
+
+    ASSERT_EQ(compiled.aliasing_plan.resource_allocations.size(), 4u);
+    EXPECT_EQ(compiled.aliasing_plan.resource_allocations[0].allocation_index,
+              0u);
+    EXPECT_FALSE(compiled.aliasing_plan.resource_allocations[0]
+                     .aliases_existing_allocation);
+    EXPECT_EQ(compiled.aliasing_plan.resource_allocations[1].allocation_index,
+              0u);
+    EXPECT_TRUE(compiled.aliasing_plan.resource_allocations[1]
+                    .aliases_existing_allocation);
+    EXPECT_EQ(compiled.aliasing_plan.resource_allocations[2].allocation_index,
+              1u);
+    EXPECT_FALSE(compiled.aliasing_plan.resource_allocations[2]
+                     .aliases_existing_allocation);
+    EXPECT_EQ(compiled.aliasing_plan.resource_allocations[3].allocation_index,
+              1u);
+    EXPECT_TRUE(compiled.aliasing_plan.resource_allocations[3]
+                    .aliases_existing_allocation);
+}
+
+TEST(RenderGraphTest, ExecuteAllocatesAndResolvesTransientResources) {
+    RenderGraph graph;
+    RenderTextureDesc texture_desc;
+    texture_desc.width = 128;
+    texture_desc.height = 64;
+    texture_desc.format = RHITextureFormat::R8G8B8A8_UNORM;
+    const RenderGraphTextureHandle texture_a =
+        graph.CreateTexture(texture_desc);
+    const RenderGraphTextureHandle texture_b =
+        graph.CreateTexture(texture_desc);
+
+    RenderGraphBufferDesc buffer_desc;
+    buffer_desc.size = 256;
+    buffer_desc.usage = RHIBufferUsage::Storage;
+    const RenderGraphBufferHandle buffer_a =
+        graph.CreateBuffer(buffer_desc);
+    const RenderGraphBufferHandle buffer_b =
+        graph.CreateBuffer(buffer_desc);
+
+    std::vector<TextureHandle> resolved_textures;
+    std::vector<BufferHandle> resolved_buffers;
+    auto observe_texture =
+        [&resolved_textures](RenderGraphTextureHandle handle,
+                             const RenderGraphContext& context) {
+            resolved_textures.push_back(context.ResolveTexture(handle));
+            return true;
+        };
+    auto observe_buffer =
+        [&resolved_buffers](RenderGraphBufferHandle handle,
+                            const RenderGraphContext& context) {
+            resolved_buffers.push_back(context.ResolveBuffer(handle));
+            return true;
+        };
+
+    graph.AddPass(
+        "write texture a",
+        [texture_a](RenderGraphPassBuilder& builder) {
+            builder.WriteColor(texture_a);
+        },
+        [texture_a, observe_texture](const RenderGraphContext& context) {
+            return observe_texture(texture_a, context);
+        });
+    graph.AddPass(
+        "read texture a",
+        [texture_a](RenderGraphPassBuilder& builder) {
+            builder.ReadTexture(texture_a);
+        },
+        [texture_a, observe_texture](const RenderGraphContext& context) {
+            return observe_texture(texture_a, context);
+        });
+    graph.AddPass(
+        "write texture b",
+        [texture_b](RenderGraphPassBuilder& builder) {
+            builder.WriteColor(texture_b);
+        },
+        [texture_b, observe_texture](const RenderGraphContext& context) {
+            return observe_texture(texture_b, context);
+        });
+    graph.AddPass(
+        "read texture b",
+        [texture_b](RenderGraphPassBuilder& builder) {
+            builder.ReadTexture(texture_b);
+        },
+        [texture_b, observe_texture](const RenderGraphContext& context) {
+            return observe_texture(texture_b, context);
+        });
+    graph.AddPass(
+        "write buffer a",
+        [buffer_a](RenderGraphPassBuilder& builder) {
+            builder.WriteBuffer(buffer_a);
+        },
+        [buffer_a, observe_buffer](const RenderGraphContext& context) {
+            return observe_buffer(buffer_a, context);
+        });
+    graph.AddPass(
+        "read buffer a",
+        [buffer_a](RenderGraphPassBuilder& builder) {
+            builder.ReadBuffer(buffer_a);
+        },
+        [buffer_a, observe_buffer](const RenderGraphContext& context) {
+            return observe_buffer(buffer_a, context);
+        });
+    graph.AddPass(
+        "write buffer b",
+        [buffer_b](RenderGraphPassBuilder& builder) {
+            builder.WriteBuffer(buffer_b);
+        },
+        [buffer_b, observe_buffer](const RenderGraphContext& context) {
+            return observe_buffer(buffer_b, context);
+        });
+    graph.AddPass(
+        "read buffer b",
+        [buffer_b](RenderGraphPassBuilder& builder) {
+            builder.ReadBuffer(buffer_b);
+        },
+        [buffer_b, observe_buffer](const RenderGraphContext& context) {
+            return observe_buffer(buffer_b, context);
+        });
+
+    std::vector<uint32_t> texture_allocations;
+    std::vector<uint32_t> buffer_allocations;
+    std::vector<RenderGraphResource> barrier_resources;
+
+    EXPECT_TRUE(graph.Execute({
+        .emit_barriers =
+            [&barrier_resources](const RenderGraphBarrierBatch& batch) {
+                for (const RenderGraphResourceBarrier& barrier :
+                     batch.barriers) {
+                    barrier_resources.push_back(barrier.resource);
+                }
+                return true;
+            },
+        .allocate_transient_texture =
+            [&texture_allocations](
+                const RenderTextureDesc&, uint32_t allocation_index) {
+                texture_allocations.push_back(allocation_index);
+                return static_cast<TextureHandle>(1000 + allocation_index);
+            },
+        .allocate_transient_buffer =
+            [&buffer_allocations](
+                const RenderGraphBufferDesc&, uint32_t allocation_index) {
+                buffer_allocations.push_back(allocation_index);
+                return static_cast<BufferHandle>(2000 + allocation_index);
+            },
+    }));
+
+    ASSERT_EQ(texture_allocations.size(), 1u);
+    ASSERT_EQ(buffer_allocations.size(), 1u);
+    EXPECT_EQ(texture_allocations.front(), 0u);
+    EXPECT_EQ(buffer_allocations.front(), 1u);
+    EXPECT_EQ(resolved_textures,
+              (std::vector<TextureHandle>{1000, 1000, 1000, 1000}));
+    EXPECT_EQ(resolved_buffers,
+              (std::vector<BufferHandle>{2001, 2001, 2001, 2001}));
+    ASSERT_EQ(barrier_resources.size(), 4u);
+    EXPECT_EQ(barrier_resources[0], RenderGraphResource::Texture(1000));
+    EXPECT_EQ(barrier_resources[1], RenderGraphResource::Texture(1000));
+    EXPECT_EQ(barrier_resources[2], RenderGraphResource::Buffer(2001));
+    EXPECT_EQ(barrier_resources[3], RenderGraphResource::Buffer(2001));
+}
+
+TEST(RenderGraphTest, CompileDoesNotAliasOverlappingTransientLifetimes) {
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    RenderTextureDesc texture_desc;
+    texture_desc.width = 64;
+    texture_desc.height = 64;
+    const RenderGraphTextureHandle texture_a =
+        graph.CreateTexture(texture_desc);
+    const RenderGraphTextureHandle texture_b =
+        graph.CreateTexture(texture_desc);
+
+    AddTrackedPass(&graph, "write texture a", &executed,
+                   [texture_a](RenderGraphPassBuilder& builder) {
+                       builder.WriteColor(texture_a);
+                   });
+    AddTrackedPass(&graph, "write texture b", &executed,
+                   [texture_b](RenderGraphPassBuilder& builder) {
+                       builder.WriteColor(texture_b);
+                   });
+    AddTrackedPass(&graph, "read texture a", &executed,
+                   [texture_a](RenderGraphPassBuilder& builder) {
+                       builder.ReadTexture(texture_a);
+                   });
+    AddTrackedPass(&graph, "read texture b", &executed,
+                   [texture_b](RenderGraphPassBuilder& builder) {
+                       builder.ReadTexture(texture_b);
+                   });
+
+    const RenderGraphCompileResult compiled = graph.Compile();
+
+    ASSERT_TRUE(compiled.valid);
+    ASSERT_EQ(compiled.aliasing_plan.allocations.size(), 2u);
+    EXPECT_EQ(compiled.aliasing_plan.allocations[0].resources.size(), 1u);
+    EXPECT_EQ(compiled.aliasing_plan.allocations[1].resources.size(), 1u);
+    ASSERT_EQ(compiled.aliasing_plan.resource_allocations.size(), 2u);
+    EXPECT_FALSE(compiled.aliasing_plan.resource_allocations[0]
+                     .aliases_existing_allocation);
+    EXPECT_FALSE(compiled.aliasing_plan.resource_allocations[1]
+                     .aliases_existing_allocation);
+    EXPECT_NE(compiled.aliasing_plan.resource_allocations[0].allocation_index,
+              compiled.aliasing_plan.resource_allocations[1].allocation_index);
+}
+
+TEST(RenderGraphTest, CompileReportsImportedBufferUsesOnce) {
+    constexpr BufferHandle kOutput = 99;
+    constexpr BufferHandle kHistory = 11;
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    RenderGraphBufferDesc history_desc;
+    history_desc.size = 1024;
+    history_desc.usage = RHIBufferUsage::Storage;
+    graph.ImportBuffer(kHistory, history_desc);
+
+    AddTrackedPass(&graph, "write output", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.WriteBuffer(kOutput);
+                   });
+    AddTrackedPass(&graph, "read output", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.ReadBuffer(kOutput);
+                   });
+    AddTrackedPass(&graph, "read history", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.ReadBuffer(kHistory);
+                   });
+
+    const RenderGraphCompileResult compiled = graph.Compile();
+
+    ASSERT_TRUE(compiled.valid);
+    EXPECT_TRUE(compiled.transient_buffers.empty());
+    ASSERT_EQ(compiled.imported_buffers.size(), 2u);
+    EXPECT_EQ(compiled.imported_buffers[0].buffer, kOutput);
+    EXPECT_EQ(compiled.imported_buffers[0].resource,
+              RenderGraphResource::Buffer(kOutput));
+    EXPECT_FALSE(compiled.imported_buffers[0].has_desc);
+    EXPECT_EQ(compiled.imported_buffers[1].buffer, kHistory);
+    EXPECT_EQ(compiled.imported_buffers[1].resource,
+              RenderGraphResource::Buffer(kHistory));
+    EXPECT_TRUE(compiled.imported_buffers[1].has_desc);
+    EXPECT_EQ(compiled.imported_buffers[1].desc.size, 1024u);
+    EXPECT_EQ(compiled.imported_buffers[1].desc.usage,
+              RHIBufferUsage::Storage);
+}
+
+TEST(RenderGraphTest, DebugDumpIncludesCompiledGraphSections) {
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    RenderTextureDesc color_desc;
+    color_desc.width = 64;
+    color_desc.height = 32;
+    color_desc.format = RHITextureFormat::R8G8B8A8_UNORM;
+    const RenderGraphTextureHandle color = graph.CreateTexture(color_desc);
+
+    RenderGraphBufferDesc buffer_desc;
+    buffer_desc.size = 256;
+    buffer_desc.usage = RHIBufferUsage::Storage;
+    const RenderGraphBufferHandle buffer = graph.CreateBuffer(buffer_desc);
+
+    const RenderGraphAttachmentOps clear_ops =
+        RenderGraphAttachmentOps::ClearStore(
+            RenderGraphClearValue::Color(1.0f, 0.5f, 0.25f, 1.0f));
+
+    AddTrackedPass(&graph, "write resources", &executed,
+                   [color, buffer, clear_ops](
+                       RenderGraphPassBuilder& builder) {
+                       builder.WriteColor(color, clear_ops);
+                       builder.WriteBuffer(buffer);
+                   });
+    AddTrackedPass(&graph, "read resources", &executed,
+                   [color, buffer](RenderGraphPassBuilder& builder) {
+                       builder.ReadTexture(color);
+                       builder.ReadBuffer(buffer);
+                   });
+
+    const std::string dump = graph.Compile().DebugDump();
+
+    EXPECT_NE(dump.find("RenderGraphCompileResult valid=true"),
+              std::string::npos);
+    EXPECT_NE(dump.find("passes (2):"), std::string::npos);
+    EXPECT_NE(dump.find("name=\"write resources\""), std::string::npos);
+    EXPECT_NE(dump.find("profiling_label=\"write resources\""),
+              std::string::npos);
+    EXPECT_NE(dump.find("TransientTexture(1) size=64x32"),
+              std::string::npos);
+    EXPECT_NE(dump.find("TransientBuffer(1) size=256"), std::string::npos);
+    EXPECT_NE(dump.find("resource_lifetimes (2):"), std::string::npos);
+    EXPECT_NE(dump.find("initial=ColorAttachment final=ShaderRead"),
+              std::string::npos);
+    EXPECT_NE(dump.find("BufferWrite->BufferRead"), std::string::npos);
+    EXPECT_NE(dump.find("resource_barriers (2):"), std::string::npos);
+    EXPECT_NE(dump.find("barrier_plan resources (2):"), std::string::npos);
+    EXPECT_NE(dump.find("barrier_plan entry_barriers (0):"),
+              std::string::npos);
+    EXPECT_NE(dump.find("barrier_plan barriers (2):"), std::string::npos);
+    EXPECT_NE(dump.find("barrier_plan exit_barriers (0):"),
+              std::string::npos);
+    EXPECT_NE(dump.find("barrier_plan batches (1):"), std::string::npos);
+    EXPECT_NE(dump.find("before_order=1 before_pass=1 "
+                        "name=\"read resources\" barriers=2"),
+              std::string::npos);
+    EXPECT_NE(dump.find("aliasing_plan allocations (2):"),
+              std::string::npos);
+    EXPECT_NE(dump.find("[0] type=TransientTexture"),
+              std::string::npos);
+    EXPECT_NE(dump.find("[1] type=TransientBuffer"), std::string::npos);
+    EXPECT_NE(dump.find("aliasing_plan resource_allocations (2):"),
+              std::string::npos);
+    EXPECT_NE(dump.find("attachment_uses (1):"), std::string::npos);
+    EXPECT_NE(dump.find("load=Clear store=Store"), std::string::npos);
+}
+
+TEST(RenderGraphTest, ExecuteEmitsBarrierBatchesBeforeTargetPass) {
+    RenderGraph graph;
+    std::vector<std::string> events;
+
+    RenderTextureDesc color_desc;
+    const RenderGraphTextureHandle color = graph.CreateTexture(color_desc);
+
+    graph.AddPass(
+        "write color",
+        [color](RenderGraphPassBuilder& builder) {
+            builder.WriteColor(color);
+        },
+        [&events](const RenderGraphContext&) {
+            events.push_back("write color");
+            return true;
+        });
+    graph.AddPass(
+        "read color",
+        [color](RenderGraphPassBuilder& builder) {
+            builder.ReadTexture(color);
+        },
+        [&events](const RenderGraphContext&) {
+            events.push_back("read color");
+            return true;
+        });
+
+    EXPECT_TRUE(graph.Execute({
+        .emit_barriers =
+            [&events](const RenderGraphBarrierBatch& batch) {
+                events.push_back("barriers before " +
+                                 batch.before_pass_name);
+                EXPECT_EQ(batch.before_pass_order, 1u);
+                EXPECT_EQ(batch.barriers.size(), 1u);
+                if (batch.barriers.size() != 1u) {
+                    return false;
+                }
+                EXPECT_EQ(batch.barriers.front().before_state,
+                          RenderGraphResourceState::ColorAttachment);
+                EXPECT_EQ(batch.barriers.front().after_state,
+                          RenderGraphResourceState::ShaderRead);
+                return true;
+            },
+    }));
+    EXPECT_EQ(events,
+              (std::vector<std::string>{
+                  "write color", "barriers before read color",
+                  "read color"}));
+}
+
+TEST(RenderGraphTest, ExecuteEmitsBackbufferEntryAndExitBarriers) {
+    RenderGraph graph;
+    std::vector<std::string> events;
+
+    graph.AddPass(
+        "main scene",
+        [](RenderGraphPassBuilder& builder) {
+            builder.WriteBackbuffer();
+        },
+        [&events](const RenderGraphContext&) {
+            events.push_back("main scene");
+            return true;
+        });
+
+    EXPECT_TRUE(graph.Execute({
+        .emit_barriers =
+            [&events](const RenderGraphBarrierBatch& batch) {
+                EXPECT_EQ(batch.barriers.size(), 1u);
+                if (batch.barriers.size() != 1u) {
+                    return false;
+                }
+                const RenderGraphResourceBarrier& barrier =
+                    batch.barriers.front();
+                EXPECT_EQ(barrier.resource, RenderGraphResource::Backbuffer());
+                if (batch.timing ==
+                    RenderGraphBarrierBatchTiming::BeforePass) {
+                    events.push_back("entry " + batch.before_pass_name);
+                    EXPECT_EQ(barrier.before_state,
+                              RenderGraphResourceState::Present);
+                    EXPECT_EQ(barrier.after_state,
+                              RenderGraphResourceState::ColorAttachment);
+                } else {
+                    events.push_back("exit " + batch.before_pass_name);
+                    EXPECT_EQ(barrier.before_state,
+                              RenderGraphResourceState::ColorAttachment);
+                    EXPECT_EQ(barrier.after_state,
+                              RenderGraphResourceState::Present);
+                }
+                return true;
+            },
+    }));
+    EXPECT_EQ(events,
+              (std::vector<std::string>{
+                  "entry main scene", "main scene", "exit main scene"}));
+}
+
+TEST(RenderGraphTest, ExecuteStopsWhenBarrierEmissionFails) {
+    RenderGraph graph;
+    std::vector<std::string> events;
+
+    RenderTextureDesc color_desc;
+    const RenderGraphTextureHandle color = graph.CreateTexture(color_desc);
+
+    graph.AddPass(
+        "write color",
+        [color](RenderGraphPassBuilder& builder) {
+            builder.WriteColor(color);
+        },
+        [&events](const RenderGraphContext&) {
+            events.push_back("write color");
+            return true;
+        });
+    graph.AddPass(
+        "read color",
+        [color](RenderGraphPassBuilder& builder) {
+            builder.ReadTexture(color);
+        },
+        [&events](const RenderGraphContext&) {
+            events.push_back("read color");
+            return true;
+        });
+
+    EXPECT_FALSE(graph.Execute({
+        .emit_barriers =
+            [&events](const RenderGraphBarrierBatch& batch) {
+                events.push_back("failed barriers before " +
+                                 batch.before_pass_name);
+                return false;
+            },
+    }));
+    EXPECT_EQ(events,
+              (std::vector<std::string>{
+                  "write color", "failed barriers before read color"}));
+}
+
+TEST(RenderGraphTest, ExecuteHonorsEarlierReaderBeforeLaterWriter) {
+    constexpr TextureHandle kHistory = 7;
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    AddTrackedPass(&graph, "read history", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.ReadTexture(kHistory);
+                   });
+    AddTrackedPass(&graph, "write history", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.WriteColor(kHistory);
+                   });
+
+    EXPECT_TRUE(graph.Execute({}));
+    EXPECT_EQ(executed,
+              (std::vector<std::string>{"read history", "write history"}));
+}
+
+TEST(RenderGraphTest, CompileReportsReadBeforeWriteTransition) {
+    constexpr TextureHandle kHistory = 7;
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    AddTrackedPass(&graph, "read history", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.ReadTexture(kHistory);
+                   });
+    AddTrackedPass(&graph, "write history", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.WriteColor(kHistory);
+                   });
+
+    const RenderGraphCompileResult compiled = graph.Compile();
+
+    ASSERT_TRUE(compiled.valid);
+    ASSERT_EQ(compiled.resource_transitions.size(), 1u);
+    const RenderGraphResourceTransition& transition =
+        compiled.resource_transitions.front();
+    EXPECT_EQ(transition.resource, RenderGraphResource::Texture(kHistory));
+    EXPECT_EQ(transition.from_order, 0u);
+    EXPECT_EQ(transition.to_order, 1u);
+    EXPECT_EQ(transition.before_access, RenderGraphTextureAccess::Read);
+    EXPECT_EQ(transition.after_access,
+              RenderGraphTextureAccess::ColorAttachment);
+
+    ASSERT_EQ(compiled.resource_barriers.size(), 1u);
+    const RenderGraphResourceBarrier& barrier =
+        compiled.resource_barriers.front();
+    EXPECT_EQ(barrier.resource, RenderGraphResource::Texture(kHistory));
+    EXPECT_EQ(barrier.from_order, 0u);
+    EXPECT_EQ(barrier.to_order, 1u);
+    EXPECT_EQ(barrier.before_state, RenderGraphResourceState::ShaderRead);
+    EXPECT_EQ(barrier.after_state, RenderGraphResourceState::ColorAttachment);
+}
+
+TEST(RenderGraphTest, CompileDoesNotReportReadOnlyTransitions) {
+    constexpr TextureHandle kHistory = 7;
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    AddTrackedPass(&graph, "read history a", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.ReadTexture(kHistory);
+                   });
+    AddTrackedPass(&graph, "read history b", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.ReadTexture(kHistory);
+                   });
+
+    const RenderGraphCompileResult compiled = graph.Compile();
+
+    ASSERT_TRUE(compiled.valid);
+    EXPECT_TRUE(compiled.resource_transitions.empty());
+    EXPECT_TRUE(compiled.resource_barriers.empty());
+    EXPECT_TRUE(compiled.attachment_uses.empty());
+}
+
+TEST(RenderGraphTest, ExecuteSerializesBackbufferWriters) {
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    AddTrackedPass(&graph, "main scene", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.WriteBackbuffer();
+                   });
+    AddTrackedPass(&graph, "overlay", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.WriteBackbuffer();
+                   });
+    AddTrackedPass(&graph, "tool ui", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.WriteBackbuffer();
+                   });
+
+    EXPECT_TRUE(graph.Execute({}));
+    EXPECT_EQ(executed,
+              (std::vector<std::string>{"main scene", "overlay", "tool ui"}));
+}
+
+TEST(RenderGraphTest, CompileTracksBackbufferLifetime) {
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    AddTrackedPass(&graph, "main scene", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.WriteBackbuffer();
+                   });
+    AddTrackedPass(&graph, "overlay", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.WriteBackbuffer();
+                   });
+    AddTrackedPass(&graph, "tool ui", &executed,
+                   [](RenderGraphPassBuilder& builder) {
+                       builder.WriteBackbuffer();
+                   });
+
+    const RenderGraphCompileResult compiled = graph.Compile();
+
+    ASSERT_TRUE(compiled.valid);
+    ASSERT_EQ(compiled.resource_lifetimes.size(), 1u);
+    const RenderGraphResourceLifetime& lifetime =
+        compiled.resource_lifetimes.front();
+    EXPECT_EQ(lifetime.resource, RenderGraphResource::Backbuffer());
+    EXPECT_EQ(lifetime.first_use_order, 0u);
+    EXPECT_EQ(lifetime.last_use_order, 2u);
+    EXPECT_EQ(lifetime.write_count, 3u);
+    EXPECT_EQ(lifetime.read_count, 0u);
+    EXPECT_EQ(lifetime.initial_state, RenderGraphResourceState::Present);
+    EXPECT_EQ(lifetime.final_state, RenderGraphResourceState::Present);
+    EXPECT_EQ(lifetime.first_use_state,
+              RenderGraphResourceState::ColorAttachment);
+    EXPECT_EQ(lifetime.last_use_state,
+              RenderGraphResourceState::ColorAttachment);
+
+    ASSERT_EQ(compiled.barrier_plan.entry_barriers.size(), 1u);
+    EXPECT_EQ(compiled.barrier_plan.entry_barriers[0].resource,
+              RenderGraphResource::Backbuffer());
+    EXPECT_EQ(compiled.barrier_plan.entry_barriers[0].from_order, 0u);
+    EXPECT_EQ(compiled.barrier_plan.entry_barriers[0].to_order, 0u);
+    EXPECT_EQ(compiled.barrier_plan.entry_barriers[0].before_state,
+              RenderGraphResourceState::Present);
+    EXPECT_EQ(compiled.barrier_plan.entry_barriers[0].after_state,
+              RenderGraphResourceState::ColorAttachment);
+
+    ASSERT_EQ(compiled.resource_transitions.size(), 2u);
+    EXPECT_EQ(compiled.resource_transitions[0].resource,
+              RenderGraphResource::Backbuffer());
+    EXPECT_EQ(compiled.resource_transitions[0].from_order, 0u);
+    EXPECT_EQ(compiled.resource_transitions[0].to_order, 1u);
+    EXPECT_EQ(compiled.resource_transitions[0].before_access,
+              RenderGraphTextureAccess::ColorAttachment);
+    EXPECT_EQ(compiled.resource_transitions[0].after_access,
+              RenderGraphTextureAccess::ColorAttachment);
+    EXPECT_EQ(compiled.resource_transitions[1].resource,
+              RenderGraphResource::Backbuffer());
+    EXPECT_EQ(compiled.resource_transitions[1].from_order, 1u);
+    EXPECT_EQ(compiled.resource_transitions[1].to_order, 2u);
+    EXPECT_EQ(compiled.resource_transitions[1].before_access,
+              RenderGraphTextureAccess::ColorAttachment);
+    EXPECT_EQ(compiled.resource_transitions[1].after_access,
+              RenderGraphTextureAccess::ColorAttachment);
+
+    ASSERT_EQ(compiled.resource_barriers.size(), 2u);
+    EXPECT_EQ(compiled.resource_barriers[0].resource,
+              RenderGraphResource::Backbuffer());
+    EXPECT_EQ(compiled.resource_barriers[0].from_order, 0u);
+    EXPECT_EQ(compiled.resource_barriers[0].to_order, 1u);
+    EXPECT_EQ(compiled.resource_barriers[0].before_state,
+              RenderGraphResourceState::ColorAttachment);
+    EXPECT_EQ(compiled.resource_barriers[0].after_state,
+              RenderGraphResourceState::ColorAttachment);
+    EXPECT_EQ(compiled.resource_barriers[1].resource,
+              RenderGraphResource::Backbuffer());
+    EXPECT_EQ(compiled.resource_barriers[1].from_order, 1u);
+    EXPECT_EQ(compiled.resource_barriers[1].to_order, 2u);
+    EXPECT_EQ(compiled.resource_barriers[1].before_state,
+              RenderGraphResourceState::ColorAttachment);
+    EXPECT_EQ(compiled.resource_barriers[1].after_state,
+              RenderGraphResourceState::ColorAttachment);
+
+    ASSERT_EQ(compiled.barrier_plan.exit_barriers.size(), 1u);
+    EXPECT_EQ(compiled.barrier_plan.exit_barriers[0].resource,
+              RenderGraphResource::Backbuffer());
+    EXPECT_EQ(compiled.barrier_plan.exit_barriers[0].from_order, 2u);
+    EXPECT_EQ(compiled.barrier_plan.exit_barriers[0].to_order, 2u);
+    EXPECT_EQ(compiled.barrier_plan.exit_barriers[0].before_state,
+              RenderGraphResourceState::ColorAttachment);
+    EXPECT_EQ(compiled.barrier_plan.exit_barriers[0].after_state,
+              RenderGraphResourceState::Present);
+}
+
+TEST(RenderGraphTest, ExecuteStopsOnPassFailure) {
+    RenderGraph graph;
+    std::vector<std::string> executed;
+
+    AddTrackedPass(&graph, "before", &executed);
+    graph.AddPass(
+        "fail",
+        {},
+        [&executed](const RenderGraphContext&) {
+            executed.push_back("fail");
+            return false;
+        });
+    AddTrackedPass(&graph, "after", &executed);
+
+    EXPECT_FALSE(graph.Execute({}));
+    EXPECT_EQ(executed, (std::vector<std::string>{"before", "fail"}));
+}
+
+TEST(RenderGraphTest, ClearRemovesAllPasses) {
+    RenderGraph graph;
+    std::vector<std::string> executed;
+    RenderTextureDesc desc;
+    const RenderGraphTextureHandle before_clear = graph.CreateTexture(desc);
+    RenderGraphBufferDesc buffer_desc;
+    const RenderGraphBufferHandle before_buffer_clear =
+        graph.CreateBuffer(buffer_desc);
+    ASSERT_TRUE(before_buffer_clear.IsValid());
+
+    AddTrackedPass(&graph, "before clear", &executed,
+                   [before_clear](RenderGraphPassBuilder& builder) {
+                       builder.WriteColor(before_clear);
+                   });
+    graph.Clear();
+
+    EXPECT_TRUE(graph.Empty());
+    const RenderGraphCompileResult compiled = graph.Compile();
+    ASSERT_TRUE(compiled.valid);
+    EXPECT_TRUE(compiled.transient_textures.empty());
+    EXPECT_TRUE(compiled.imported_textures.empty());
+    EXPECT_TRUE(compiled.transient_buffers.empty());
+    EXPECT_TRUE(compiled.imported_buffers.empty());
+    EXPECT_TRUE(compiled.resource_lifetimes.empty());
+    EXPECT_TRUE(compiled.attachment_uses.empty());
+    EXPECT_TRUE(compiled.aliasing_plan.allocations.empty());
+    EXPECT_TRUE(compiled.aliasing_plan.resource_allocations.empty());
+    EXPECT_TRUE(graph.Execute({}));
+    EXPECT_TRUE(executed.empty());
+
+    const RenderGraphTextureHandle after_clear = graph.CreateTexture(desc);
+    EXPECT_EQ(after_clear.id, 1u);
+    const RenderGraphBufferHandle after_buffer_clear =
+        graph.CreateBuffer(buffer_desc);
+    EXPECT_EQ(after_buffer_clear.id, 1u);
+}
+
+}  // namespace leisure

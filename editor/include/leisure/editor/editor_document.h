@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,6 +24,7 @@ struct EditorMeshComponentData {
     std::string name = "cube";
     std::string path;
     std::string albedo_texture_path;
+    std::string material_asset_path;
     uint32_t submesh = 0;
     bool override_material = false;
     Vec4 base_color = Vec4(0.35f, 0.62f, 0.95f, 1.0f);
@@ -49,8 +51,15 @@ struct EditorLightComponentData {
     float range = 10.0f;
 };
 
+enum class EditorCameraProjection {
+    Perspective,
+    Orthographic,
+};
+
 struct EditorCameraComponentData {
+    EditorCameraProjection projection = EditorCameraProjection::Perspective;
     float fov = Radians(60.0f);
+    float orthographic_size = 10.0f;
     float near_plane = 0.05f;
     float far_plane = 500.0f;
 };
@@ -83,6 +92,7 @@ struct EditorEntity {
     EditorEntityId parent_id;
     bool visible = true;
     uint32_t layer_mask = 1;
+    std::map<std::string, std::string> editor_metadata;
     EditorTransformData transform;
 
     bool has_mesh = false;
@@ -131,9 +141,33 @@ public:
     bool DeleteEntity(std::string_view id);
     bool SetEntityName(std::string_view id, std::string name);
     bool SetEntityVisible(std::string_view id, bool visible);
+    bool SetEntityLayerMask(std::string_view id, uint32_t layer_mask);
+    bool SetEntityEditorMetadata(
+        std::string_view id, std::string key, std::string value);
+    bool ClearEntityEditorMetadata(std::string_view id,
+                                   std::string_view key);
     bool SetEntityTransform(std::string_view id,
                             const EditorTransformData& transform);
     bool SetEntityParent(std::string_view id, std::string parent_id);
+    bool AddMeshComponent(std::string_view id,
+                          EditorMeshComponentData mesh = {});
+    bool SetMeshComponent(std::string_view id, EditorMeshComponentData mesh);
+    bool RemoveMeshComponent(std::string_view id);
+    bool AddPhysicsBodyComponent(
+        std::string_view id, EditorPhysicsBodyComponentData body = {});
+    bool SetPhysicsBodyComponent(
+        std::string_view id, EditorPhysicsBodyComponentData body);
+    bool RemovePhysicsBodyComponent(std::string_view id);
+    bool AddCameraComponent(std::string_view id,
+                            EditorCameraComponentData camera = {});
+    bool SetCameraComponent(
+        std::string_view id, EditorCameraComponentData camera);
+    bool RemoveCameraComponent(std::string_view id);
+    bool AddLightComponent(std::string_view id,
+                           EditorLightComponentData light = {});
+    bool SetLightComponent(std::string_view id,
+                           EditorLightComponentData light);
+    bool RemoveLightComponent(std::string_view id);
     bool IsDescendantOf(std::string_view id,
                         std::string_view possible_parent_id) const;
 

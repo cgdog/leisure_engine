@@ -38,6 +38,45 @@ TEST(EditorCameraVisualizationTest, BuildsPerspectiveFrustumLines) {
     ExpectVec3Near(lines[3].to, Vec3(-2.0f, -2.0f, -2.0f));
     ExpectVec3Near(lines[4].from, Vec3(-2.0f, 2.0f, -2.0f));
     ExpectVec3Near(lines[4].to, Vec3(2.0f, 2.0f, -2.0f));
+    ExpectVec3Near(lines[8].from, Vec3(-0.1f, 0.1f, -0.1f));
+    ExpectVec3Near(lines[8].to, Vec3(0.1f, 0.1f, -0.1f));
+}
+
+TEST(EditorCameraVisualizationTest, BuildsOrthographicFrustumBox) {
+    EditorCameraFrustumDesc desc;
+    desc.orthographic = true;
+    desc.origin = Vec3(0.0f);
+    desc.forward = Vec3(0.0f, 0.0f, -1.0f);
+    desc.right = Vec3(1.0f, 0.0f, 0.0f);
+    desc.up = Vec3(0.0f, 1.0f, 0.0f);
+    desc.orthographic_size = 4.0f;
+    desc.aspect_ratio = 2.0f;
+    desc.near_plane = 0.5f;
+    desc.far_plane = 100.0f;
+    desc.visual_far_plane = 3.0f;
+
+    const auto lines = BuildEditorCameraFrustumLines(desc);
+    ASSERT_EQ(lines.size(), kEditorCameraFrustumLineCount);
+
+    ExpectVec3Near(lines[0].from, Vec3(-4.0f, 2.0f, -0.5f));
+    ExpectVec3Near(lines[0].to, Vec3(-4.0f, 2.0f, -3.0f));
+    ExpectVec3Near(lines[4].from, Vec3(-4.0f, 2.0f, -3.0f));
+    ExpectVec3Near(lines[4].to, Vec3(4.0f, 2.0f, -3.0f));
+    ExpectVec3Near(lines[8].from, Vec3(-4.0f, 2.0f, -0.5f));
+    ExpectVec3Near(lines[8].to, Vec3(4.0f, 2.0f, -0.5f));
+}
+
+TEST(EditorCameraVisualizationTest, BuildsAimHandleAtVisualFarCenter) {
+    EditorCameraFrustumDesc desc;
+    desc.origin = Vec3(1.0f, 2.0f, 3.0f);
+    desc.forward = Vec3(0.0f, 0.0f, -2.0f);
+    desc.near_plane = 0.1f;
+    desc.far_plane = 100.0f;
+    desc.visual_far_plane = 4.0f;
+
+    ExpectVec3Near(
+        BuildEditorCameraFrustumAimHandle(desc),
+        Vec3(1.0f, 2.0f, -1.0f));
 }
 
 TEST(EditorCameraVisualizationTest, ClampsVisualFarPlane) {
@@ -109,6 +148,19 @@ TEST(EditorCameraVisualizationTest, PicksScreenSpaceOriginHandle) {
         5.0f, 8.0f, &hit));
     EXPECT_TRUE(hit.origin);
     EXPECT_NEAR(hit.distance_pixels, 5.0f, 0.0001f);
+}
+
+TEST(EditorCameraVisualizationTest, PicksScreenSpaceAimHandleOnly) {
+    EditorCameraFrustumScreenHit hit;
+    ASSERT_TRUE(PickEditorCameraFrustumAimHandleScreen(
+        Vec2(106.0f, 24.0f), Vec2(110.0f, 20.0f), true,
+        8.0f, &hit));
+    EXPECT_FALSE(hit.origin);
+    EXPECT_NEAR(hit.distance_pixels, 5.6568f, 0.0001f);
+
+    EXPECT_FALSE(PickEditorCameraFrustumAimHandleScreen(
+        Vec2(50.0f, 22.0f), Vec2(110.0f, 20.0f), true,
+        8.0f, &hit));
 }
 
 TEST(EditorCameraVisualizationTest, RejectsScreenSpaceMiss) {

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "leisure/rhi/rhi_texture.h"
 
@@ -13,8 +14,144 @@ namespace leisure {
         D3D12,
     };
 
+    enum class RHITextureFormatFeature : uint32_t {
+        Sampled = 1u << 0u,
+        ColorAttachment = 1u << 1u,
+        DepthAttachment = 1u << 2u,
+        Storage = 1u << 3u,
+        TransferSrc = 1u << 4u,
+        TransferDst = 1u << 5u,
+        LinearFiltering = 1u << 6u,
+        BlitSrc = 1u << 7u,
+        BlitDst = 1u << 8u,
+    };
+
+    using RHITextureFormatFeatureFlags = uint32_t;
+
+    constexpr RHITextureFormatFeatureFlags TextureFormatFeature(
+        RHITextureFormatFeature feature) {
+        return static_cast<RHITextureFormatFeatureFlags>(feature);
+    }
+
+    constexpr bool HasTextureFormatFeatures(
+        RHITextureFormatFeatureFlags features,
+        RHITextureFormatFeatureFlags required) {
+        return (features & required) == required;
+    }
+
+    inline const char* RHITextureFormatFeatureName(
+        RHITextureFormatFeature feature) {
+        switch (feature) {
+            case RHITextureFormatFeature::Sampled:
+                return "Sampled";
+            case RHITextureFormatFeature::ColorAttachment:
+                return "ColorAttachment";
+            case RHITextureFormatFeature::DepthAttachment:
+                return "DepthAttachment";
+            case RHITextureFormatFeature::Storage:
+                return "Storage";
+            case RHITextureFormatFeature::TransferSrc:
+                return "TransferSrc";
+            case RHITextureFormatFeature::TransferDst:
+                return "TransferDst";
+            case RHITextureFormatFeature::LinearFiltering:
+                return "LinearFiltering";
+            case RHITextureFormatFeature::BlitSrc:
+                return "BlitSrc";
+            case RHITextureFormatFeature::BlitDst:
+                return "BlitDst";
+            default:
+                return "Unknown";
+        }
+    }
+
+    inline std::string RHITextureFormatFeatureFlagsToString(
+        RHITextureFormatFeatureFlags features) {
+        if (features == 0u) {
+            return "None";
+        }
+
+        std::string result;
+        auto append_feature = [&](RHITextureFormatFeature feature) {
+            const RHITextureFormatFeatureFlags flag =
+                TextureFormatFeature(feature);
+            if ((features & flag) == 0u) {
+                return;
+            }
+            if (!result.empty()) {
+                result += "|";
+            }
+            result += RHITextureFormatFeatureName(feature);
+        };
+
+        append_feature(RHITextureFormatFeature::Sampled);
+        append_feature(RHITextureFormatFeature::ColorAttachment);
+        append_feature(RHITextureFormatFeature::DepthAttachment);
+        append_feature(RHITextureFormatFeature::Storage);
+        append_feature(RHITextureFormatFeature::TransferSrc);
+        append_feature(RHITextureFormatFeature::TransferDst);
+        append_feature(RHITextureFormatFeature::LinearFiltering);
+        append_feature(RHITextureFormatFeature::BlitSrc);
+        append_feature(RHITextureFormatFeature::BlitDst);
+
+        const RHITextureFormatFeatureFlags known =
+            TextureFormatFeature(RHITextureFormatFeature::Sampled) |
+            TextureFormatFeature(RHITextureFormatFeature::ColorAttachment) |
+            TextureFormatFeature(RHITextureFormatFeature::DepthAttachment) |
+            TextureFormatFeature(RHITextureFormatFeature::Storage) |
+            TextureFormatFeature(RHITextureFormatFeature::TransferSrc) |
+            TextureFormatFeature(RHITextureFormatFeature::TransferDst) |
+            TextureFormatFeature(RHITextureFormatFeature::LinearFiltering) |
+            TextureFormatFeature(RHITextureFormatFeature::BlitSrc) |
+            TextureFormatFeature(RHITextureFormatFeature::BlitDst);
+        const RHITextureFormatFeatureFlags unknown = features & ~known;
+        if (unknown != 0u) {
+            if (!result.empty()) {
+                result += "|";
+            }
+            result += "Unknown(" + std::to_string(unknown) + ")";
+        }
+        return result.empty() ? "None" : result;
+    }
+
     class IRHICommandBuffer;
     class IRenderer;
+
+    class IRHITimestampQueryPool {
+    public:
+        virtual ~IRHITimestampQueryPool() = default;
+
+        virtual uint32_t GetQueryCount() const = 0;
+        virtual double GetTimestampPeriodNanoseconds() const = 0;
+        virtual bool GetResults(std::vector<uint64_t>* out_ticks,
+                                uint32_t first_query = 0,
+                                uint32_t query_count = 0) = 0;
+
+    protected:
+        IRHITimestampQueryPool() = default;
+    };
+
+    /**
+     * @brief Backend capability snapshot used by tests, tooling, and
+     * cross-backend feature gates.
+     */
+    struct RHIBackendCapabilities {
+        bool supports_compute = false;
+        bool supports_buffer_readback = false;
+        bool supports_texture_readback = false;
+        bool supports_depth_sampling = false;
+        bool supports_mrt = false;
+        bool supports_timestamp_queries = false;
+        bool supports_descriptor_indexing = false;
+        bool supports_bindless_resources = false;
+        bool supports_swapchain_capture = false;
+        bool supports_compressed_texture_family_bc = false;
+        bool supports_compressed_texture_family_etc2 = false;
+        bool supports_compressed_texture_family_astc = false;
+        uint32_t max_color_attachments = 1;
+        uint32_t max_texture_dimension_2d = 0;
+        uint64_t max_storage_buffer_range = 0;
+    };
 
     /**
      * @brief RHI Device configuration structure.
@@ -31,17 +168,20 @@ namespace leisure {
         std::string application_name = "Leisure Engine";
         uint32_t application_version = 1;
         bool validation_layers = true;
+        // Request platform surface and swapchain support. Disable for
+        // headless/offscreen tests and tools.
+        bool enable_presentation = true;
     };
 
     /**
      * @brief Abstract interface for RHI device management.
-     * 
+     *
      * Provides a backend-independent abstraction for:
      * - Graphics API instance creation (Vulkan/Metal/D3D12)
      * - Physical/adapter device selection
      * - Logical device creation
      * - Queue/command queue management
-     * 
+     *
      * Backend-specific implementations should inherit from this interface.
      */
     class IRHIDevice {
@@ -53,7 +193,7 @@ namespace leisure {
 
         /**
          * @brief Initializes the graphics API instance and device.
-         * 
+         *
          * @return true if initialization succeeds, false otherwise.
          */
         virtual bool Initialize() = 0;
@@ -67,45 +207,10 @@ namespace leisure {
 
         /**
          * @brief Gets the name of the selected physical/adapter device.
-         * 
+         *
          * @return std::string device name.
          */
         virtual std::string GetDeviceName() const = 0;
-
-        /**
-         * @brief Gets the native graphics API instance handle (backend-specific).
-         * 
-         * @return void* Native instance handle (VkInstance for Vulkan, MTLDevice for Metal, etc.).
-         */
-        virtual void* GetNativeInstance() const = 0;
-
-        /**
-         * @brief Gets the native logical device handle (backend-specific).
-         * 
-         * @return void* Native device handle (VkDevice for Vulkan, id<MTLDevice> for Metal, etc.).
-         */
-        virtual void* GetNativeDevice() const = 0;
-
-        /**
-         * @brief Gets the native graphics queue handle (backend-specific).
-         * 
-         * @return void* Native queue handle (VkQueue for Vulkan, id<MTLCommandQueue> for Metal, etc.).
-         */
-        virtual void* GetNativeGraphicsQueue() const = 0;
-
-        /**
-         * @brief Gets the native physical device/adapter handle (backend-specific).
-         * 
-         * @return void* Native physical device handle (VkPhysicalDevice for Vulkan, MTLDevice for Metal, etc.).
-         */
-        virtual void* GetNativePhysicalDevice() const = 0;
-
-        /**
-         * @brief Gets the native command pool handle (backend-specific).
-         * 
-         * @return void* Native command pool handle (VkCommandPool for Vulkan, etc.).
-         */
-        virtual void* GetNativeCommandPool() const = 0;
 
         virtual uint32_t GetGraphicsQueueFamilyIndex() const = 0;
 
@@ -115,25 +220,40 @@ namespace leisure {
         virtual bool SupportsTextureFormat(RHITextureFormat format) const = 0;
 
         /**
+         * @brief Returns backend-supported features for a texture format.
+         */
+        virtual RHITextureFormatFeatureFlags GetTextureFormatFeatures(
+            RHITextureFormat format) const = 0;
+
+        /**
+         * @brief Returns a conservative snapshot of backend feature support.
+         */
+        virtual RHIBackendCapabilities GetCapabilities() const = 0;
+
+        /**
          * @brief Creates a new command buffer.
-         * 
+         *
          * @return std::unique_ptr<IRHICommandBuffer> New command buffer instance.
          */
         virtual std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer() = 0;
 
         /**
+         * @brief Creates a timestamp query pool when supported.
+         *
+         * Returns nullptr when timestamp queries are unsupported or unavailable.
+         */
+        virtual std::unique_ptr<IRHITimestampQueryPool>
+        CreateTimestampQueryPool(uint32_t query_count) {
+            (void)query_count;
+            return nullptr;
+        }
+
+        /**
          * @brief Creates a new renderer.
-         * 
+         *
          * @return std::unique_ptr<IRenderer> New renderer instance.
          */
         virtual std::unique_ptr<IRenderer> CreateRenderer() = 0;
-
-        /**
-         * @brief Gets the VMA allocator handle (backend-specific).
-         * 
-         * @return void* VMA allocator pointer (VmaAllocator for Vulkan).
-         */
-        virtual void* GetVmaAllocator() const = 0;
 
     protected:
         IRHIDevice() = default;
@@ -141,9 +261,24 @@ namespace leisure {
 
     /**
      * @brief Factory function to create a backend-specific RHI device instance.
-     * 
+     *
      * @param config Device configuration parameters.
      * @return std::unique_ptr<IRHIDevice> Backend-specific device implementation.
      */
     std::unique_ptr<IRHIDevice> CreateRHIDevice(const RHIDeviceConfig& config);
+
+    inline RHITextureFormat ChooseSupportedTextureFormat(
+        const IRHIDevice& device,
+        const std::vector<RHITextureFormat>& candidates,
+        RHITextureFormatFeatureFlags required_features,
+        RHITextureFormat fallback) {
+        for (RHITextureFormat format : candidates) {
+            if (HasTextureFormatFeatures(
+                    device.GetTextureFormatFeatures(format),
+                    required_features)) {
+                return format;
+            }
+        }
+        return fallback;
+    }
 }

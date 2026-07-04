@@ -8,6 +8,7 @@
 
 #include "leisure/render/frame_data.h"
 #include "leisure/render/render_graph.h"
+#include "leisure/render/render_texture.h"
 #include "leisure/render/renderer.h"
 #include "leisure/rhi/rhi_constants.h"
 
@@ -47,6 +48,15 @@ bool PostProcessing::Initialize(
     tone_mapping_fragment_ = renderer_->LoadShader(
         ShaderPath(shader_directory_, "tone_mapping.frag.slang"), "main");
 
+    if (fullscreen_vertex_ == INVALID_SHADER ||
+        !EnsureRenderTextures(
+            std::max(1u, renderer_->GetRenderWidth()),
+            std::max(1u, renderer_->GetRenderHeight()))) {
+        LOG_ERROR("Failed to initialize post processing");
+        Cleanup();
+        return false;
+    }
+
     bloom_extract_pipeline_ =
         CreateFullscreenPipeline(bloom_extract_fragment_);
     bloom_blur_pipeline_ =
@@ -58,15 +68,11 @@ bool PostProcessing::Initialize(
     tone_mapping_pipeline_ =
         CreateFullscreenPipeline(tone_mapping_fragment_);
 
-    if (fullscreen_vertex_ == INVALID_SHADER ||
-        bloom_extract_pipeline_ == INVALID_PIPELINE ||
+    if (bloom_extract_pipeline_ == INVALID_PIPELINE ||
         bloom_blur_pipeline_ == INVALID_PIPELINE ||
         bloom_composite_pipeline_ == INVALID_PIPELINE ||
         vignette_pipeline_ == INVALID_PIPELINE ||
-        tone_mapping_pipeline_ == INVALID_PIPELINE ||
-        !EnsureRenderTextures(
-            std::max(1u, renderer_->GetRenderWidth()),
-            std::max(1u, renderer_->GetRenderHeight()))) {
+        tone_mapping_pipeline_ == INVALID_PIPELINE) {
         LOG_ERROR("Failed to initialize post processing");
         Cleanup();
         return false;
@@ -131,6 +137,7 @@ void PostProcessing::Cleanup() {
     height_ = 0;
     bloom_width_ = 0;
     bloom_height_ = 0;
+    color_attachment_format_ = Format::R16G16B16A16_SFLOAT;
 }
 
 PipelineHandle PostProcessing::CreateFullscreenPipeline(
@@ -143,8 +150,8 @@ PipelineHandle PostProcessing::CreateFullscreenPipeline(
     desc.vertex_shader = fullscreen_vertex_;
     desc.fragment_shader = fragment_shader;
     desc.cull_mode = CullMode::None;
-    desc.color_attachment_format = Format::R16G16B16A16_SFLOAT;
-    desc.depth_attachment_format = 0;
+    desc.color_attachment_format = color_attachment_format_;
+    desc.depth_attachment_format = RHIFormat::Undefined;
     desc.depth_test_enable = false;
     desc.depth_write_enable = false;
     return renderer_->CreateGraphicsPipeline(desc);
@@ -198,6 +205,12 @@ bool PostProcessing::EnsureRenderTextures(
     height_ = height;
     bloom_width_ = bloom_width;
     bloom_height_ = bloom_height;
+    TextureInfo color_info;
+    if (!renderer_->GetTextureInfo(scene_color_, &color_info)) {
+        return false;
+    }
+    color_attachment_format_ =
+        ToPipelineAttachmentFormat(color_info.format);
     return scene_color_ != INVALID_TEXTURE &&
         scene_depth_ != INVALID_TEXTURE &&
         ping_ != INVALID_TEXTURE && pong_ != INVALID_TEXTURE;
@@ -274,10 +287,12 @@ void PostProcessing::AddFullscreenPass(
             for (TextureHandle texture : reads) {
                 builder.ReadTexture(texture);
             }
+            const RenderGraphAttachmentOps target_ops =
+                RenderGraphAttachmentOps::DontCare();
             if (present) {
-                builder.WriteBackbuffer();
+                builder.WriteBackbuffer(target_ops);
             } else {
-                builder.WriteColor(output);
+                builder.WriteColor(output, target_ops);
             }
         },
         [this, pipeline, output, parameters = std::move(parameters),
@@ -287,6 +302,11 @@ void PostProcessing::AddFullscreenPass(
             desc.color_target = present ?
                 BACKBUFFER_TEXTURE : output;
             desc.material = parameters;
+            desc.color_attachment_ops = context.GetAttachmentOps(
+                present ? RenderGraphResource::Backbuffer() :
+                    RenderGraphResource::Texture(output),
+                RenderGraphTextureAccess::ColorAttachment,
+                RenderGraphAttachmentOps::DontCare());
             desc.render_overlay = present;
             return renderer_->RenderFullscreenPass(
                 context.command_buffer, image_index, desc);
@@ -317,8 +337,14 @@ bool PostProcessing::AddRenderGraphPasses(
             builder.ReadTexture(frame_data.environment.irradiance);
             builder.ReadTexture(frame_data.environment.prefiltered);
             builder.ReadTexture(frame_data.environment.brdf_lut);
-            builder.WriteColor(scene_color_);
-            builder.WriteDepth(scene_depth_);
+            builder.WriteColor(
+                scene_color_,
+                RenderGraphAttachmentOps::ClearColorStore(
+                    frame_data.clear_color.r, frame_data.clear_color.g,
+                    frame_data.clear_color.b, frame_data.clear_color.a));
+            builder.WriteDepth(
+                scene_depth_,
+                RenderGraphAttachmentOps::ClearDepthStore(1.0f));
         },
         [this, image_index, &frame_data](
             const RenderGraphContext& context) {
@@ -326,6 +352,16 @@ bool PostProcessing::AddRenderGraphPasses(
             desc.color_target = scene_color_;
             desc.depth_target = scene_depth_;
             desc.clear_color = frame_data.clear_color;
+            desc.color_attachment_ops = context.GetAttachmentOps(
+                RenderGraphResource::Texture(scene_color_),
+                RenderGraphTextureAccess::ColorAttachment,
+                RenderGraphAttachmentOps::ClearColorStore(
+                    frame_data.clear_color.r, frame_data.clear_color.g,
+                    frame_data.clear_color.b, frame_data.clear_color.a));
+            desc.depth_attachment_ops = context.GetAttachmentOps(
+                RenderGraphResource::Texture(scene_depth_),
+                RenderGraphTextureAccess::DepthAttachment,
+                RenderGraphAttachmentOps::ClearDepthStore(1.0f));
             return renderer_->RenderScenePass(
                 context.command_buffer, image_index, desc);
         });

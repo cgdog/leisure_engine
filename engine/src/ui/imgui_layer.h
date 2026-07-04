@@ -48,10 +48,19 @@ public:
     void EndMenu() override;
     bool MenuItem(std::string_view label, std::string_view shortcut = {},
                   bool selected = false, bool enabled = true) override;
+    bool BeginPopupContextItem(std::string_view popup_id = {}) override;
+    bool BeginPopupContextWindow(std::string_view popup_id = {}) override;
+    void OpenPopup(std::string_view popup_id) override;
+    bool BeginPopupModal(std::string_view popup_id) override;
+    void CloseCurrentPopup() override;
+    void EndPopup() override;
     void Text(std::string_view text) override;
     void TextFormat(const char* format, ...) override;
     void Separator() override;
     void SameLine() override;
+    void BeginDisabled(bool disabled = true) override;
+    void EndDisabled() override;
+    void SetItemTooltip(std::string_view text) override;
     bool Checkbox(std::string_view label, bool* value) override;
     bool InputText(std::string_view label, std::string* value) override;
     bool InputFloat(std::string_view label, float* value,
@@ -59,6 +68,18 @@ public:
                     std::string_view format = "%.3f") override;
     bool InputFloat3(std::string_view label, Vec3* value,
                      std::string_view format = "%.3f") override;
+    bool DragFloat(std::string_view label, float* value,
+                   float speed = 1.0f,
+                   float minimum = 0.0f,
+                   float maximum = 0.0f,
+                   std::string_view format = "%.3f") override;
+    bool DragFloat3(std::string_view label, Vec3* value,
+                    float speed = 1.0f,
+                    float minimum = 0.0f,
+                    float maximum = 0.0f,
+                    std::string_view format = "%.3f") override;
+    bool InputInt(std::string_view label, int* value,
+                  int step = 1, int step_fast = 100) override;
     bool SliderInt(std::string_view label, int* value,
                    int minimum, int maximum) override;
     bool SliderFloat(std::string_view label, float* value,
@@ -73,10 +94,23 @@ public:
                std::span<const std::string_view> items) override;
     bool Button(std::string_view label) override;
     bool Selectable(std::string_view label, bool selected = false) override;
+    bool CollapsingHeader(std::string_view label,
+                          bool default_open = false) override;
     bool TreeNode(std::string_view label, bool default_open = false) override;
     void TreePop() override;
+    bool BeginChild(std::string_view child_id, float width, float height,
+                    bool border = true) override;
+    void EndChild() override;
+    bool BeginTable(std::string_view table_id, int column_count) override;
+    void TableSetupColumn(std::string_view label) override;
+    void TableHeadersRow() override;
+    void TableNextRow() override;
+    bool TableNextColumn() override;
+    void EndTable() override;
     bool Image(TextureHandle texture, float width, float height,
                std::string_view item_id = {}) override;
+    bool Canvas(std::string_view item_id,
+                float width, float height) override;
     void DrawLine(const Vec2& from, const Vec2& to,
                   const Vec4& color,
                   float thickness = 1.0f) override;

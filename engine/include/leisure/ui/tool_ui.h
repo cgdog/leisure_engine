@@ -48,11 +48,22 @@ public:
                           std::string_view shortcut = {},
                           bool selected = false,
                           bool enabled = true) = 0;
+    virtual bool BeginPopupContextItem(
+        std::string_view popup_id = {}) = 0;
+    virtual bool BeginPopupContextWindow(
+        std::string_view popup_id = {}) = 0;
+    virtual void OpenPopup(std::string_view popup_id) = 0;
+    virtual bool BeginPopupModal(std::string_view popup_id) = 0;
+    virtual void CloseCurrentPopup() = 0;
+    virtual void EndPopup() = 0;
 
     virtual void Text(std::string_view text) = 0;
     virtual void TextFormat(const char* format, ...) = 0;
     virtual void Separator() = 0;
     virtual void SameLine() = 0;
+    virtual void BeginDisabled(bool disabled = true) = 0;
+    virtual void EndDisabled() = 0;
+    virtual void SetItemTooltip(std::string_view text) = 0;
     virtual bool Checkbox(std::string_view label, bool* value) = 0;
     virtual bool InputText(std::string_view label, std::string* value) = 0;
     virtual bool InputFloat(std::string_view label, float* value,
@@ -61,6 +72,19 @@ public:
                             std::string_view format = "%.3f") = 0;
     virtual bool InputFloat3(std::string_view label, Vec3* value,
                              std::string_view format = "%.3f") = 0;
+    virtual bool DragFloat(std::string_view label, float* value,
+                           float speed = 1.0f,
+                           float minimum = 0.0f,
+                           float maximum = 0.0f,
+                           std::string_view format = "%.3f") = 0;
+    virtual bool DragFloat3(std::string_view label, Vec3* value,
+                            float speed = 1.0f,
+                            float minimum = 0.0f,
+                            float maximum = 0.0f,
+                            std::string_view format = "%.3f") = 0;
+    virtual bool InputInt(std::string_view label, int* value,
+                          int step = 1,
+                          int step_fast = 100) = 0;
     virtual bool SliderInt(std::string_view label, int* value,
                            int minimum, int maximum) = 0;
     virtual bool SliderFloat(std::string_view label, float* value,
@@ -76,11 +100,26 @@ public:
     virtual bool Button(std::string_view label) = 0;
     virtual bool Selectable(std::string_view label,
                             bool selected = false) = 0;
+    virtual bool CollapsingHeader(std::string_view label,
+                                  bool default_open = false) = 0;
     virtual bool TreeNode(std::string_view label,
                           bool default_open = false) = 0;
     virtual void TreePop() = 0;
+    virtual bool BeginChild(std::string_view child_id,
+                            float width, float height,
+                            bool border = true) = 0;
+    virtual void EndChild() = 0;
+    virtual bool BeginTable(std::string_view table_id,
+                            int column_count) = 0;
+    virtual void TableSetupColumn(std::string_view label) = 0;
+    virtual void TableHeadersRow() = 0;
+    virtual void TableNextRow() = 0;
+    virtual bool TableNextColumn() = 0;
+    virtual void EndTable() = 0;
     virtual bool Image(TextureHandle texture, float width, float height,
                        std::string_view item_id = {}) = 0;
+    virtual bool Canvas(std::string_view item_id,
+                        float width, float height) = 0;
     virtual void DrawLine(const Vec2& from, const Vec2& to,
                           const Vec4& color,
                           float thickness = 1.0f) = 0;

@@ -9,6 +9,8 @@ target_sources(${engine_name}
     src/core/engine.cpp
     src/core/window_factory.cpp
     src/core/platform/desktop/glfw_window.cpp
+    src/core/frame_scheduler.cpp
+    src/core/resource_path_resolver.cpp
     src/core/render_asset_manager.cpp
     src/core/resource_manager.cpp
     src/core/camera.cpp
@@ -21,6 +23,7 @@ target_sources(${engine_name}
     src/animation/animation.cpp
     src/rhi/rhi_factory.cpp
     src/render/renderer_impl.cpp
+    src/render/render_texture.cpp
     src/render/render_graph.cpp
     src/render/post_processing.cpp
     src/render/deferred_rendering.cpp
@@ -204,3 +207,433 @@ target_compile_options(${engine_name} PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/W4>
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wpedantic>
 )
+
+if(LEISURE_BUILD_TESTS)
+    add_executable(leisure_resource_path_resolver_tests)
+    target_sources(leisure_resource_path_resolver_tests
+        PRIVATE
+            tests/resource_path_resolver_tests.cpp
+    )
+    target_link_libraries(leisure_resource_path_resolver_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_resource_path_resolver_tests
+        COMMAND leisure_resource_path_resolver_tests
+    )
+
+    add_executable(leisure_scene_hierarchy_tests)
+    target_sources(leisure_scene_hierarchy_tests
+        PRIVATE
+            tests/scene_hierarchy_tests.cpp
+    )
+    target_link_libraries(leisure_scene_hierarchy_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_scene_hierarchy_tests
+        COMMAND leisure_scene_hierarchy_tests
+    )
+
+    add_executable(leisure_render_graph_tests)
+    target_sources(leisure_render_graph_tests
+        PRIVATE
+            tests/render_graph_tests.cpp
+    )
+    target_link_libraries(leisure_render_graph_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_render_graph_tests
+        COMMAND leisure_render_graph_tests
+    )
+
+    add_executable(leisure_render_texture_tests)
+    target_sources(leisure_render_texture_tests
+        PRIVATE
+            tests/render_texture_tests.cpp
+    )
+    target_link_libraries(leisure_render_texture_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_render_texture_tests
+        COMMAND leisure_render_texture_tests
+    )
+
+    add_executable(leisure_renderer_transient_pool_tests)
+    target_sources(leisure_renderer_transient_pool_tests
+        PRIVATE
+            tests/renderer_transient_pool_tests.cpp
+    )
+    target_link_libraries(leisure_renderer_transient_pool_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_renderer_transient_pool_tests
+        COMMAND leisure_renderer_transient_pool_tests
+    )
+
+    add_executable(leisure_shader_reflection_tests)
+    target_sources(leisure_shader_reflection_tests
+        PRIVATE
+            tests/shader_reflection_tests.cpp
+    )
+    target_compile_definitions(leisure_shader_reflection_tests
+        PRIVATE
+            LEISURE_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    target_include_directories(leisure_shader_reflection_tests
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(leisure_shader_reflection_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_shader_reflection_tests
+        COMMAND leisure_shader_reflection_tests
+    )
+
+    add_executable(leisure_window_native_handle_tests)
+    target_sources(leisure_window_native_handle_tests
+        PRIVATE
+            tests/window_native_handle_tests.cpp
+    )
+    target_link_libraries(leisure_window_native_handle_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_window_native_handle_tests
+        COMMAND leisure_window_native_handle_tests
+    )
+
+    add_executable(leisure_transform_tests)
+    target_sources(leisure_transform_tests
+        PRIVATE
+            tests/transform_tests.cpp
+    )
+    target_link_libraries(leisure_transform_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_transform_tests
+        COMMAND leisure_transform_tests
+    )
+
+    add_executable(leisure_resource_manager_tests)
+    target_sources(leisure_resource_manager_tests
+        PRIVATE
+            tests/resource_manager_tests.cpp
+    )
+    target_link_libraries(leisure_resource_manager_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_resource_manager_tests
+        COMMAND leisure_resource_manager_tests
+    )
+
+    add_executable(leisure_serialization_tests)
+    target_sources(leisure_serialization_tests
+        PRIVATE
+            tests/serialization_tests.cpp
+    )
+    target_link_libraries(leisure_serialization_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_serialization_tests
+        COMMAND leisure_serialization_tests
+    )
+
+    add_executable(leisure_input_event_tests)
+    target_sources(leisure_input_event_tests
+        PRIVATE
+            tests/input_event_tests.cpp
+    )
+    target_link_libraries(leisure_input_event_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_input_event_tests
+        COMMAND leisure_input_event_tests
+    )
+
+    add_executable(leisure_performance_stats_tests)
+    target_sources(leisure_performance_stats_tests
+        PRIVATE
+            tests/performance_stats_tests.cpp
+    )
+    target_link_libraries(leisure_performance_stats_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_performance_stats_tests
+        COMMAND leisure_performance_stats_tests
+    )
+
+    add_executable(leisure_rhi_capabilities_tests)
+    target_sources(leisure_rhi_capabilities_tests
+        PRIVATE
+            tests/rhi_capabilities_tests.cpp
+    )
+    target_link_libraries(leisure_rhi_capabilities_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_rhi_capabilities_tests
+        COMMAND leisure_rhi_capabilities_tests
+    )
+
+    add_executable(leisure_rhi_texture_format_tests)
+    target_sources(leisure_rhi_texture_format_tests
+        PRIVATE
+            tests/rhi_texture_format_tests.cpp
+    )
+    target_link_libraries(leisure_rhi_texture_format_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
+        target_compile_definitions(leisure_rhi_texture_format_tests
+            PRIVATE LEISURE_RHI_FORMAT_TESTS_WITH_VULKAN)
+        target_include_directories(leisure_rhi_texture_format_tests
+            PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/src
+        )
+        target_link_libraries(leisure_rhi_texture_format_tests
+            PRIVATE Vulkan::Vulkan)
+    endif()
+    add_test(
+        NAME leisure_rhi_texture_format_tests
+        COMMAND leisure_rhi_texture_format_tests
+    )
+
+    add_executable(leisure_rhi_buffer_readback_tests)
+    target_sources(leisure_rhi_buffer_readback_tests
+        PRIVATE
+            tests/rhi_buffer_readback_tests.cpp
+    )
+    target_link_libraries(leisure_rhi_buffer_readback_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_rhi_buffer_readback_tests
+        COMMAND leisure_rhi_buffer_readback_tests
+    )
+
+    add_executable(leisure_rhi_texture_readback_tests)
+    target_sources(leisure_rhi_texture_readback_tests
+        PRIVATE
+            tests/rhi_texture_readback_tests.cpp
+    )
+    target_link_libraries(leisure_rhi_texture_readback_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_rhi_texture_readback_tests
+        COMMAND leisure_rhi_texture_readback_tests
+    )
+
+    add_executable(leisure_rhi_conformance_tests)
+    target_sources(leisure_rhi_conformance_tests
+        PRIVATE
+            tests/rhi_conformance_tests.cpp
+    )
+    target_link_libraries(leisure_rhi_conformance_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest
+    )
+    add_test(
+        NAME leisure_rhi_conformance_tests
+        COMMAND leisure_rhi_conformance_tests
+            --artifact-dir
+            ${CMAKE_BINARY_DIR}/test_artifacts/rhi_conformance
+    )
+    set_tests_properties(
+        leisure_rhi_conformance_tests
+        PROPERTIES
+            LABELS "rhi_conformance_offscreen"
+            FIXTURES_SETUP leisure_rhi_conformance_artifacts
+    )
+    add_test(
+        NAME leisure_rhi_conformance_summary_check
+        COMMAND
+            ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tools/rhi_conformance_summary_check.py
+            --summary
+            ${CMAKE_BINARY_DIR}/test_artifacts/rhi_conformance/summary.json
+    )
+    set_tests_properties(
+        leisure_rhi_conformance_summary_check
+        PROPERTIES
+            LABELS "rhi_conformance_offscreen;rhi_conformance_artifacts"
+            FIXTURES_REQUIRED leisure_rhi_conformance_artifacts
+    )
+    if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
+        add_test(
+            NAME leisure_rhi_conformance_vulkan
+            COMMAND leisure_rhi_conformance_tests
+                --artifact-dir
+                ${CMAKE_BINARY_DIR}/test_artifacts/rhi_conformance/vulkan
+                --gtest_filter=CompiledBackends/RHIConformanceTest.*/*Vulkan
+        )
+        set_tests_properties(
+            leisure_rhi_conformance_vulkan
+            PROPERTIES
+                LABELS
+                    "rhi_conformance_offscreen;rhi_conformance_backend_vulkan"
+        )
+    endif()
+    if("METAL" IN_LIST LEISURE_RHI_BACKENDS)
+        add_test(
+            NAME leisure_rhi_conformance_metal
+            COMMAND leisure_rhi_conformance_tests
+                --artifact-dir
+                ${CMAKE_BINARY_DIR}/test_artifacts/rhi_conformance/metal
+                --gtest_filter=CompiledBackends/RHIConformanceTest.*/*Metal
+        )
+        set_tests_properties(
+            leisure_rhi_conformance_metal
+            PROPERTIES
+                LABELS
+                    "rhi_conformance_offscreen;rhi_conformance_backend_metal"
+        )
+    endif()
+
+    add_executable(leisure_rhi_window_conformance)
+    target_sources(leisure_rhi_window_conformance
+        PRIVATE
+            tests/rhi_window_conformance.cpp
+    )
+    target_link_libraries(leisure_rhi_window_conformance
+        PRIVATE
+            leisure_engine
+    )
+    add_test(
+        NAME leisure_rhi_window_conformance_self_test
+        COMMAND leisure_rhi_window_conformance --self-test
+    )
+    set_tests_properties(
+        leisure_rhi_window_conformance_self_test
+        PROPERTIES
+            LABELS "rhi_conformance_window_config"
+    )
+    add_test(
+        NAME leisure_rhi_window_conformance_dry_run
+        COMMAND leisure_rhi_window_conformance
+            --dry-run
+            --artifact-dir
+            ${CMAKE_BINARY_DIR}/test_artifacts/rhi_window_conformance_dry_run
+            --backend
+            all
+    )
+    set_tests_properties(
+        leisure_rhi_window_conformance_dry_run
+        PROPERTIES
+            LABELS "rhi_conformance_window_config"
+            FIXTURES_SETUP leisure_rhi_window_conformance_dry_run_artifacts
+    )
+    add_test(
+        NAME leisure_rhi_window_conformance_dry_run_summary_check
+        COMMAND
+            ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/tools/rhi_window_conformance_summary_check.py
+            --summary
+            ${CMAKE_BINARY_DIR}/test_artifacts/rhi_window_conformance_dry_run/summary.json
+            --expected-mode
+            dry-run
+    )
+    set_tests_properties(
+        leisure_rhi_window_conformance_dry_run_summary_check
+        PROPERTIES
+            LABELS "rhi_conformance_window_config"
+            FIXTURES_REQUIRED
+                leisure_rhi_window_conformance_dry_run_artifacts
+    )
+    if(LEISURE_ENABLE_RHI_WINDOW_CONFORMANCE)
+        add_test(
+            NAME leisure_rhi_window_conformance
+            COMMAND leisure_rhi_window_conformance
+                --artifact-dir
+                ${CMAKE_BINARY_DIR}/test_artifacts/rhi_window_conformance
+                --backend
+                all
+        )
+        set_tests_properties(
+            leisure_rhi_window_conformance
+            PROPERTIES
+                LABELS "rhi_conformance_window"
+                FIXTURES_SETUP leisure_rhi_window_conformance_artifacts
+        )
+        add_test(
+            NAME leisure_rhi_window_conformance_summary_check
+            COMMAND
+                ${Python3_EXECUTABLE}
+                ${CMAKE_SOURCE_DIR}/tools/rhi_window_conformance_summary_check.py
+                --summary
+                ${CMAKE_BINARY_DIR}/test_artifacts/rhi_window_conformance/summary.json
+                --expected-mode
+                window
+                --require-passed
+        )
+        set_tests_properties(
+            leisure_rhi_window_conformance_summary_check
+            PROPERTIES
+                LABELS "rhi_conformance_window"
+                FIXTURES_REQUIRED leisure_rhi_window_conformance_artifacts
+        )
+    endif()
+
+    add_executable(leisure_frame_scheduler_tests)
+    target_sources(leisure_frame_scheduler_tests
+        PRIVATE
+            tests/frame_scheduler_tests.cpp
+    )
+    target_include_directories(leisure_frame_scheduler_tests
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(leisure_frame_scheduler_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_frame_scheduler_tests
+        COMMAND leisure_frame_scheduler_tests
+    )
+endif()

@@ -47,10 +47,19 @@ public:
     bool MenuItem(std::string_view, std::string_view, bool, bool) override {
         return false;
     }
+    bool BeginPopupContextItem(std::string_view) override { return false; }
+    bool BeginPopupContextWindow(std::string_view) override { return false; }
+    void OpenPopup(std::string_view) override {}
+    bool BeginPopupModal(std::string_view) override { return false; }
+    void CloseCurrentPopup() override {}
+    void EndPopup() override {}
     void Text(std::string_view) override {}
     void TextFormat(const char*, ...) override {}
     void Separator() override {}
     void SameLine() override {}
+    void BeginDisabled(bool = true) override {}
+    void EndDisabled() override {}
+    void SetItemTooltip(std::string_view) override {}
     bool Checkbox(std::string_view, bool*) override { return false; }
     bool InputText(std::string_view, std::string*) override { return false; }
     bool InputFloat(std::string_view, float*, float, float,
@@ -58,6 +67,17 @@ public:
         return false;
     }
     bool InputFloat3(std::string_view, Vec3*, std::string_view) override {
+        return false;
+    }
+    bool DragFloat(std::string_view, float*, float, float, float,
+                   std::string_view) override {
+        return false;
+    }
+    bool DragFloat3(std::string_view, Vec3*, float, float, float,
+                    std::string_view) override {
+        return false;
+    }
+    bool InputInt(std::string_view, int*, int, int) override {
         return false;
     }
     bool SliderInt(std::string_view, int*, int, int) override { return false; }
@@ -76,11 +96,23 @@ public:
     }
     bool Button(std::string_view) override { return false; }
     bool Selectable(std::string_view, bool) override { return false; }
+    bool CollapsingHeader(std::string_view, bool) override { return false; }
     bool TreeNode(std::string_view, bool) override { return false; }
     void TreePop() override {}
+    bool BeginChild(std::string_view, float, float, bool) override {
+        return false;
+    }
+    void EndChild() override {}
+    bool BeginTable(std::string_view, int) override { return false; }
+    void TableSetupColumn(std::string_view) override {}
+    void TableHeadersRow() override {}
+    void TableNextRow() override {}
+    bool TableNextColumn() override { return false; }
+    void EndTable() override {}
     bool Image(TextureHandle, float, float, std::string_view) override {
         return false;
     }
+    bool Canvas(std::string_view, float, float) override { return false; }
     void DrawLine(const Vec2&, const Vec2&, const Vec4&, float) override {}
     void DrawCircleFilled(const Vec2&, float, const Vec4&) override {}
     bool IsItemHovered() const override { return false; }

@@ -3,6 +3,7 @@
 #include "leisure/rhi/rhi_command_buffer.h"
 #include <vulkan/vulkan.h>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 namespace leisure {
@@ -50,45 +51,25 @@ namespace leisure {
          * @return true if clear command is recorded successfully.
          */
         bool Clear(const float clear_color[4]) override;
+        bool BeginDebugLabel(std::string_view label) override;
+        bool EndDebugLabel() override;
 
-        /**
-         * @brief Clears a specific image view with specified color and render area.
-         * 
-         * @param image_view Native image view handle (VkImageView for Vulkan).
-         * @param width Render area width.
-         * @param height Render area height.
-         * @param clear_color RGBA color values (0.0 - 1.0).
-         * @return true if clear command is recorded successfully.
-         */
-        bool ClearImageView(void* image_view, uint32_t width, uint32_t height, const float clear_color[4]) override;
+        bool BeginSwapchainRendering(
+            IRHISwapchain* swapchain, uint32_t image_index,
+            const float clear_color[4] = nullptr,
+            bool use_depth_attachment = false) override;
+        bool BeginSwapchainRendering(
+            IRHISwapchain* swapchain, uint32_t image_index,
+            const RHIAttachmentOps& color_ops,
+            bool use_depth_attachment = false,
+            const RHIAttachmentOps& depth_ops =
+                RHIAttachmentOps::ClearDepthStore(1.0f)) override;
+        bool EndSwapchainRendering(
+            IRHISwapchain* swapchain, uint32_t image_index) override;
+        void SetSwapchainDepthAttachment(
+            IRHISwapchain* swapchain, bool enabled = true) override;
 
-        /**
-         * @brief Begins a dynamic rendering pass.
-         * 
-         * @param image_view Native image view handle (VkImageView for Vulkan).
-         * @param image Native image handle (VkImage for Vulkan, for layout transitions).
-         * @param width Render area width.
-         * @param height Render area height.
-         * @param clear_color Optional clear color (nullptr to load existing content).
-         * @return true if begin succeeds.
-         */
-        bool BeginRendering(void* image_view, void* image, uint32_t width, uint32_t height, const float clear_color[4] = nullptr) override;
-
-        /**
-         * @brief Ends the current dynamic rendering pass.
-         * 
-         * @param image Native image handle (VkImage for Vulkan) to transition to PRESENT_SRC_KHR.
-         * @return true if end succeeds.
-         */
-        bool EndRendering(void* image) override;
-
-        /**
-         * @brief Binds a graphics pipeline.
-         * 
-         * @param pipeline Native pipeline handle (VkPipeline for Vulkan).
-         * @return true if binding succeeds.
-         */
-        bool BindPipeline(void* pipeline, RHIPipelineBindPoint bind_point) override;
+        bool BindPipeline(IRHIPipeline* pipeline) override;
 
         /**
          * @brief Binds a vertex buffer.
@@ -143,7 +124,9 @@ namespace leisure {
          * @param data Pointer to the data.
          * @return true if pushing succeeds.
          */
-        bool PushConstants(void* pipeline_layout, uint32_t stage_flags, uint32_t offset, uint32_t size, const void* data) override;
+        bool PushConstants(IRHIPipeline* pipeline, uint32_t stage_flags,
+                           uint32_t offset, uint32_t size,
+                           const void* data) override;
 
         /**
          * @brief Executes a draw command.
@@ -171,18 +154,29 @@ namespace leisure {
                         uint32_t first_index = 0, int32_t vertex_offset = 0, 
                         uint32_t first_instance = 0) override;
 
-        /**
-         * @brief Binds descriptor sets to the pipeline.
-         */
-        bool BindDescriptorSet(void* pipeline_layout, void* descriptor_set,
-                               RHIPipelineBindPoint bind_point,
-                               uint32_t set_index = 0) override;
+        bool BindBindGroup(IRHIPipeline* pipeline, IRHIBindGroup* bind_group,
+                           uint32_t set_index = 0) override;
         bool Dispatch(uint32_t group_count_x, uint32_t group_count_y,
                       uint32_t group_count_z) override;
         bool ComputeMemoryBarrier() override;
+        bool ResourceBarrier(
+            const std::vector<RHITextureBarrier>& texture_barriers,
+            const std::vector<RHIBufferBarrier>& buffer_barriers,
+            const std::vector<RHIBackbufferBarrier>& backbuffer_barriers)
+            override;
+        bool ResetTimestampQueries(
+            IRHITimestampQueryPool* query_pool,
+            uint32_t first_query = 0, uint32_t query_count = 0) override;
+        bool WriteTimestamp(
+            IRHITimestampQueryPool* query_pool,
+            uint32_t query_index) override;
         bool BeginDepthRendering(IRHITexture* texture, uint32_t layer,
                                  uint32_t width, uint32_t height,
                                  float clear_depth = 1.0f) override;
+        bool BeginDepthRendering(
+            IRHITexture* texture, uint32_t layer,
+            uint32_t width, uint32_t height,
+            const RHIAttachmentOps& depth_ops) override;
         bool EndDepthRendering(IRHITexture* texture, uint32_t layer) override;
         bool BeginTextureRendering(
             IRHITexture* color_texture, IRHITexture* depth_texture,
@@ -190,10 +184,22 @@ namespace leisure {
             const float clear_color[4] = nullptr,
             float clear_depth = 1.0f) override;
         bool BeginTextureRendering(
+            IRHITexture* color_texture, IRHITexture* depth_texture,
+            uint32_t width, uint32_t height,
+            const RHIAttachmentOps& color_ops,
+            const RHIAttachmentOps& depth_ops =
+                RHIAttachmentOps::ClearDepthStore(1.0f)) override;
+        bool BeginTextureRendering(
             const std::vector<IRHITexture*>& color_textures,
             IRHITexture* depth_texture, uint32_t width, uint32_t height,
             const float clear_color[4] = nullptr,
             float clear_depth = 1.0f) override;
+        bool BeginTextureRendering(
+            const std::vector<IRHITexture*>& color_textures,
+            IRHITexture* depth_texture, uint32_t width, uint32_t height,
+            const RHIAttachmentOps& color_ops,
+            const RHIAttachmentOps& depth_ops =
+                RHIAttachmentOps::ClearDepthStore(1.0f)) override;
         bool EndTextureRendering(
             IRHITexture* color_texture, IRHITexture* depth_texture) override;
         bool EndTextureRendering(
@@ -209,11 +215,6 @@ namespace leisure {
          * @return true if submission succeeds.
          */
         bool Submit(IRHISemaphore* wait_semaphore, IRHISemaphore* semaphore_to_signal, IRHIFence* fence_to_signal) override;
-
-        /**
-         * @brief Sets the depth attachment for dynamic rendering.
-         */
-        void SetDepthAttachment(void* depth_image, void* depth_image_view) override;
 
         /**
          * @brief Resets the command buffer for reuse.

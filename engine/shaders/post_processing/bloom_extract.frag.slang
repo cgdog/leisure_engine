@@ -11,11 +11,14 @@ cbuffer BloomExtractConstants {
     float threshold;
     float softKnee;
     float2 padding;
+    float4 gSourceUvTransform;
 };
 
 [shader("fragment")]
 float4 main(PSInput input) : SV_Target0 {
-    float3 color = gSource.Sample(gSourceSampler, input.texcoord).rgb;
+    float2 sourceUv = input.texcoord * gSourceUvTransform.zw +
+        gSourceUvTransform.xy;
+    float3 color = gSource.Sample(gSourceSampler, sourceUv).rgb;
     float brightness = max(color.r, max(color.g, color.b));
     float knee = max(threshold * softKnee, 0.0001);
     float soft = saturate((brightness - threshold + knee) / (2.0 * knee));

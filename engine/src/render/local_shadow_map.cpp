@@ -299,7 +299,9 @@ bool LocalShadowMap::AddRenderGraphPasses(
         graph.AddPass(
             "Local Shadow Layer " + std::to_string(layer),
             [this](RenderGraphPassBuilder& builder) {
-                builder.WriteDepth(texture_handle_);
+                builder.WriteDepth(
+                    texture_handle_,
+                    RenderGraphAttachmentOps::ClearDepthStore(1.0f));
             },
             [this, layer, shadow_draws](
                 const RenderGraphContext& context) {
@@ -307,11 +309,20 @@ bool LocalShadowMap::AddRenderGraphPasses(
                 parameters.SetMatrix4(
                     "lightViewProjMatrix",
                     gpu_data_.light_view_proj[layer]);
+                DepthRenderPassDesc desc;
+                desc.pipeline = depth_pipeline_;
+                desc.depth_texture = depth_texture_.get();
+                desc.layer = layer;
+                desc.width = config_.resolution;
+                desc.height = config_.resolution;
+                desc.draws = shadow_draws.get();
+                desc.pass_parameters = parameters;
+                desc.depth_attachment_ops = context.GetAttachmentOps(
+                    RenderGraphResource::Texture(texture_handle_),
+                    RenderGraphTextureAccess::DepthAttachment,
+                    RenderGraphAttachmentOps::ClearDepthStore(1.0f));
                 return renderer_->RenderDepthPass(
-                    context.command_buffer, depth_pipeline_,
-                    depth_texture_.get(), layer,
-                    config_.resolution, config_.resolution,
-                    *shadow_draws, parameters);
+                    context.command_buffer, desc);
             });
     }
     auto empty_draws = std::make_shared<std::vector<DrawCall>>();
@@ -323,15 +334,25 @@ bool LocalShadowMap::AddRenderGraphPasses(
         graph.AddPass(
             "Initialize Local Shadow Layer " + std::to_string(layer),
             [this](RenderGraphPassBuilder& builder) {
-                builder.WriteDepth(texture_handle_);
+                builder.WriteDepth(
+                    texture_handle_,
+                    RenderGraphAttachmentOps::ClearDepthStore(1.0f));
             },
             [this, layer, empty_draws](
                 const RenderGraphContext& context) {
+                DepthRenderPassDesc desc;
+                desc.pipeline = depth_pipeline_;
+                desc.depth_texture = depth_texture_.get();
+                desc.layer = layer;
+                desc.width = config_.resolution;
+                desc.height = config_.resolution;
+                desc.draws = empty_draws.get();
+                desc.depth_attachment_ops = context.GetAttachmentOps(
+                    RenderGraphResource::Texture(texture_handle_),
+                    RenderGraphTextureAccess::DepthAttachment,
+                    RenderGraphAttachmentOps::ClearDepthStore(1.0f));
                 return renderer_->RenderDepthPass(
-                    context.command_buffer, depth_pipeline_,
-                    depth_texture_.get(), layer,
-                    config_.resolution, config_.resolution,
-                    *empty_draws, {});
+                    context.command_buffer, desc);
             });
     }
     return true;

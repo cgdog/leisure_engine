@@ -35,9 +35,15 @@ public:
     bool Rebuild(const EditorDocument& document,
                  const SceneRuntimeBridgeContext& context,
                  std::string* error = nullptr);
+    bool SyncEntityBasics(const EditorEntity& entity);
+    bool SyncEntityParent(const EditorEntity& entity);
+    bool SyncEntityCamera(const EditorEntity& entity);
+    bool SyncEntityLight(const EditorEntity& entity);
+    bool SyncEntityMeshMaterial(const EditorEntity& entity);
 
     SceneNode* ResolveNode(const EditorEntityId& id) const;
     EditorEntityId ResolveEntity(const SceneNode* node) const;
+    PhysicsBodyHandle ResolvePhysicsBody(const EditorEntityId& id) const;
     size_t GetRuntimeNodeCount() const { return nodes_.size(); }
     size_t GetPhysicsBodyCount() const { return physics_bodies_.size(); }
 
@@ -50,10 +56,14 @@ private:
                          const std::shared_ptr<SceneNode>& node,
                          const SceneRuntimeBridgeContext& context,
                          std::string* error);
+    void SyncPhysicsBodyTransforms(SceneNode* node);
     void DestroyPhysicsBodies();
 
     std::unordered_map<EditorEntityId, SceneNode*> nodes_;
     std::unordered_map<const SceneNode*, EditorEntityId> entities_;
+    std::unordered_map<EditorEntityId, PhysicsBodyHandle>
+        physics_body_entities_;
+    Scene* scene_ = nullptr;
     PhysicsWorld* physics_world_ = nullptr;
     std::vector<PhysicsBodyHandle> physics_bodies_;
 };

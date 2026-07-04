@@ -34,10 +34,28 @@ bool DeferredRendering::Initialize(
     lighting_fragment_ = renderer_->LoadShader(
         (root / "deferred_lighting.frag.slang").string(), "main");
 
+    if (geometry_vertex_ == INVALID_SHADER ||
+        geometry_fragment_ == INVALID_SHADER ||
+        fullscreen_vertex_ == INVALID_SHADER ||
+        lighting_fragment_ == INVALID_SHADER ||
+        !EnsureRenderTextures(
+            std::max(1u, renderer_->GetRenderWidth()),
+            std::max(1u, renderer_->GetRenderHeight()))) {
+        Cleanup();
+        return false;
+    }
+
+    TextureInfo gbuffer_info;
+    if (!renderer_->GetTextureInfo(gbuffer_albedo_, &gbuffer_info)) {
+        Cleanup();
+        return false;
+    }
+
     GraphicsPipelineDesc geometry_desc;
     geometry_desc.vertex_shader = geometry_vertex_;
     geometry_desc.fragment_shader = geometry_fragment_;
-    geometry_desc.color_attachment_format = Format::R16G16B16A16_SFLOAT;
+    geometry_desc.color_attachment_format =
+        ToPipelineAttachmentFormat(gbuffer_info.format);
     geometry_desc.color_attachment_count = 3;
     geometry_desc.depth_attachment_format = Format::D32_SFLOAT;
     geometry_pipeline_ = renderer_->CreateGraphicsPipeline(geometry_desc);
@@ -49,11 +67,7 @@ bool DeferredRendering::Initialize(
     lighting_desc.depth_write_enable = false;
     lighting_pipeline_ = renderer_->CreateGraphicsPipeline(lighting_desc);
 
-    return geometry_vertex_ != INVALID_SHADER &&
-        geometry_fragment_ != INVALID_SHADER &&
-        fullscreen_vertex_ != INVALID_SHADER &&
-        lighting_fragment_ != INVALID_SHADER &&
-        geometry_pipeline_ != INVALID_PIPELINE &&
+    return geometry_pipeline_ != INVALID_PIPELINE &&
         lighting_pipeline_ != INVALID_PIPELINE;
 }
 
@@ -163,10 +177,16 @@ bool DeferredRendering::AddRenderGraphPasses(
                     builder.ReadTexture(texture);
                 }
             }
-            builder.WriteColor(gbuffer_albedo_);
-            builder.WriteColor(gbuffer_normal_);
-            builder.WriteColor(gbuffer_material_);
-            builder.WriteDepth(gbuffer_depth_);
+            const RenderGraphAttachmentOps clear_color_ops =
+                RenderGraphAttachmentOps::ClearColorStore(
+                    frame_data.clear_color.r, frame_data.clear_color.g,
+                    frame_data.clear_color.b, frame_data.clear_color.a);
+            builder.WriteColor(gbuffer_albedo_, clear_color_ops);
+            builder.WriteColor(gbuffer_normal_, clear_color_ops);
+            builder.WriteColor(gbuffer_material_, clear_color_ops);
+            builder.WriteDepth(
+                gbuffer_depth_,
+                RenderGraphAttachmentOps::ClearDepthStore(1.0f));
         },
         [this, image_index, &frame_data](
             const RenderGraphContext& context) {
@@ -176,6 +196,16 @@ bool DeferredRendering::AddRenderGraphPasses(
             };
             desc.depth_target = gbuffer_depth_;
             desc.clear_color = frame_data.clear_color;
+            desc.color_attachment_ops = context.GetAttachmentOps(
+                RenderGraphResource::Texture(gbuffer_albedo_),
+                RenderGraphTextureAccess::ColorAttachment,
+                RenderGraphAttachmentOps::ClearColorStore(
+                    frame_data.clear_color.r, frame_data.clear_color.g,
+                    frame_data.clear_color.b, frame_data.clear_color.a));
+            desc.depth_attachment_ops = context.GetAttachmentOps(
+                RenderGraphResource::Texture(gbuffer_depth_),
+                RenderGraphTextureAccess::DepthAttachment,
+                RenderGraphAttachmentOps::ClearDepthStore(1.0f));
             return renderer_->RenderScenePassMRT(
                 context.command_buffer, image_index, desc);
         });
@@ -192,7 +222,7 @@ bool DeferredRendering::AddRenderGraphPasses(
                 (void)name;
                 builder.ReadTexture(texture);
             }
-            builder.WriteBackbuffer();
+            builder.WriteBackbuffer(RenderGraphAttachmentOps::DontCare());
         },
         [this, image_index, &frame_data](
             const RenderGraphContext& context) {
@@ -214,6 +244,10 @@ bool DeferredRendering::AddRenderGraphPasses(
             desc.pipeline = lighting_pipeline_;
             desc.color_target = BACKBUFFER_TEXTURE;
             desc.material = std::move(parameters);
+            desc.color_attachment_ops = context.GetAttachmentOps(
+                RenderGraphResource::Backbuffer(),
+                RenderGraphTextureAccess::ColorAttachment,
+                RenderGraphAttachmentOps::DontCare());
             desc.render_overlay = true;
             return renderer_->RenderFullscreenPass(
                 context.command_buffer, image_index, desc);

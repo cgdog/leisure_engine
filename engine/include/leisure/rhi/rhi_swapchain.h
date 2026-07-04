@@ -8,9 +8,22 @@
 #include "leisure/rhi/rhi_texture.h"
 
 namespace leisure {
-    class IWindow;
     class IRHISemaphore;
     class IRHIFence;
+
+    enum class RHINativeSurfaceType {
+        Unknown,
+        GLFW,
+    };
+
+    struct RHINativeSurface {
+        RHINativeSurfaceType type = RHINativeSurfaceType::Unknown;
+        void* handle = nullptr;
+
+        bool IsValid() const {
+            return type != RHINativeSurfaceType::Unknown && handle != nullptr;
+        }
+    };
 
     /**
      * @brief Swapchain configuration structure.
@@ -56,14 +69,16 @@ namespace leisure {
         virtual ~IRHISwapchain() = default;
 
         /**
-         * @brief Initializes the swapchain with the given window surface.
+         * @brief Initializes the swapchain with the given native surface.
          * 
          * @param device RHI device instance.
-         * @param window Window instance providing the surface.
+         * @param surface Native surface descriptor.
          * @param config Swapchain configuration parameters.
          * @return true if initialization succeeds, false otherwise.
          */
-        virtual bool Initialize(IRHIDevice* device, IWindow* window, const SwapchainConfig& config) = 0;
+        virtual bool Initialize(IRHIDevice* device,
+                                const RHINativeSurface& surface,
+                                const SwapchainConfig& config) = 0;
 
         /**
          * @brief Recreates the swapchain (e.g., after window resize).
@@ -94,20 +109,9 @@ namespace leisure {
         virtual bool Present(uint32_t image_index, IRHISemaphore* wait_semaphore = nullptr) = 0;
 
         /**
-         * @brief Gets the native image handle for a specific image index.
-         * 
-         * @param image_index Index of the swapchain image.
-         * @return void* Native image handle (VkImage for Vulkan).
+         * @brief Returns whether the backend swapchain was created successfully.
          */
-        virtual void* GetNativeImage(uint32_t image_index) const = 0;
-
-        /**
-         * @brief Gets the native image view handle for a specific image index.
-         * 
-         * @param image_index Index of the swapchain image.
-         * @return void* Native image view handle (VkImageView for Vulkan).
-         */
-        virtual void* GetNativeImageView(uint32_t image_index) const = 0;
+        virtual bool IsValid() const = 0;
 
         /**
          * @brief Captures a rendered swapchain image into CPU-readable RGBA8.
@@ -138,16 +142,6 @@ namespace leisure {
          * @return uint32_t Current height in pixels.
          */
         virtual uint32_t GetHeight() const = 0;
-
-        /**
-         * @brief Gets the native depth image handle (VkImage for Vulkan).
-         */
-        virtual void* GetDepthImage() const = 0;
-
-        /**
-         * @brief Gets the native depth image view handle (VkImageView for Vulkan).
-         */
-        virtual void* GetDepthImageView() const = 0;
 
         virtual RHITextureFormat GetColorFormat() const = 0;
 

@@ -6,7 +6,7 @@ namespace leisure {
     // ========== VulkanRHISemaphore Implementation ==========
 
     VulkanRHISemaphore::VulkanRHISemaphore(IRHIDevice* device) {
-        logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
+        logical_device_ = static_cast<VulkanRHIDevice*>(device)->NativeDevice();
         
         VkSemaphoreCreateInfo create_info{};
         create_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
@@ -28,7 +28,7 @@ namespace leisure {
     // ========== VulkanRHIFence Implementation ==========
 
     VulkanRHIFence::VulkanRHIFence(IRHIDevice* device, bool signaled) {
-        logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
+        logical_device_ = static_cast<VulkanRHIDevice*>(device)->NativeDevice();
         
         VkFenceCreateInfo create_info{};
         create_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;

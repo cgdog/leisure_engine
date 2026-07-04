@@ -2,6 +2,7 @@
 
 #include "leisure/rhi/rhi_device.h"
 #include <memory>
+#include <vulkan/vulkan.h>
 
 // Forward declaration for VMA
 struct VmaAllocator_T;
@@ -49,42 +50,11 @@ namespace leisure {
          */
         std::string GetDeviceName() const override;
 
-        /**
-         * @brief Gets the native Vulkan instance handle.
-         * 
-         * @return void* VkInstance pointer.
-         */
-        void* GetNativeInstance() const override;
-
-        /**
-         * @brief Gets the native Vulkan logical device handle.
-         * 
-         * @return void* VkDevice pointer.
-         */
-        void* GetNativeDevice() const override;
-
-        /**
-         * @brief Gets the native Vulkan graphics queue handle.
-         * 
-         * @return void* VkQueue pointer.
-         */
-        void* GetNativeGraphicsQueue() const override;
-
-        /**
-         * @brief Gets the native Vulkan physical device handle.
-         * 
-         * @return void* VkPhysicalDevice pointer.
-         */
-        void* GetNativePhysicalDevice() const override;
-
-        /**
-         * @brief Gets the native Vulkan command pool handle.
-         * 
-         * @return void* VkCommandPool pointer.
-         */
-        void* GetNativeCommandPool() const override;
         uint32_t GetGraphicsQueueFamilyIndex() const override;
         bool SupportsTextureFormat(RHITextureFormat format) const override;
+        RHITextureFormatFeatureFlags GetTextureFormatFeatures(
+            RHITextureFormat format) const override;
+        RHIBackendCapabilities GetCapabilities() const override;
 
         /**
          * @brief Creates a new Vulkan command buffer.
@@ -92,6 +62,8 @@ namespace leisure {
          * @return std::unique_ptr<IRHICommandBuffer> New command buffer instance.
          */
         std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer() override;
+        std::unique_ptr<IRHITimestampQueryPool>
+        CreateTimestampQueryPool(uint32_t query_count) override;
 
         /**
          * @brief Creates a new Vulkan renderer.
@@ -100,23 +72,41 @@ namespace leisure {
          */
         std::unique_ptr<IRenderer> CreateRenderer() override;
 
-        /**
-         * @brief Gets the VMA allocator handle.
-         * 
-         * @return void* VmaAllocator pointer.
-         */
-        void* GetVmaAllocator() const override;
-
-        /**
-         * @brief Gets the VMA allocator handle (internal method).
-         * 
-         * @return VmaAllocator VMA allocator pointer.
-         */
-        VmaAllocator GetVmaAllocatorInternal() const;
+        VkInstance NativeInstance() const;
+        VkDevice NativeDevice() const;
+        VkQueue NativeGraphicsQueue() const;
+        VkPhysicalDevice NativePhysicalDevice() const;
+        VkCommandPool NativeCommandPool() const;
+        VmaAllocator NativeVmaAllocator() const;
 
     private:
 
         class Impl;
         std::unique_ptr<Impl> impl_;
+    };
+
+    class VulkanRHITimestampQueryPool final : public IRHITimestampQueryPool {
+    public:
+        VulkanRHITimestampQueryPool(
+            VkDevice device, double timestamp_period_nanoseconds,
+            uint32_t query_count);
+        ~VulkanRHITimestampQueryPool() override;
+
+        uint32_t GetQueryCount() const override { return query_count_; }
+        double GetTimestampPeriodNanoseconds() const override {
+            return timestamp_period_nanoseconds_;
+        }
+        bool GetResults(std::vector<uint64_t>* out_ticks,
+                        uint32_t first_query = 0,
+                        uint32_t query_count = 0) override;
+
+        bool IsValid() const { return query_pool_ != VK_NULL_HANDLE; }
+        VkQueryPool NativeHandle() const { return query_pool_; }
+
+    private:
+        VkDevice device_ = VK_NULL_HANDLE;
+        VkQueryPool query_pool_ = VK_NULL_HANDLE;
+        double timestamp_period_nanoseconds_ = 1.0;
+        uint32_t query_count_ = 0;
     };
 }

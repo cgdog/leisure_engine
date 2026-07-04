@@ -196,6 +196,7 @@ namespace leisure {
 
         void AddChild(std::shared_ptr<SceneNode> child);
         void RemoveChild(SceneNode* child);
+        std::shared_ptr<SceneNode> DetachChild(SceneNode* child);
         const std::vector<std::shared_ptr<SceneNode>>& GetChildren() const { return children_; }
         SceneNode* GetParent() const { return parent_; }
         bool IsRoot() const { return parent_ == nullptr; }

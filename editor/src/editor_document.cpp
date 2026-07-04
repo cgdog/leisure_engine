@@ -329,6 +329,46 @@ bool EditorDocument::SetEntityVisible(std::string_view id, bool visible) {
     return true;
 }
 
+bool EditorDocument::SetEntityLayerMask(
+    std::string_view id, uint32_t layer_mask) {
+    EditorEntity* entity = FindEntity(id);
+    if (!entity || entity->layer_mask == layer_mask) {
+        return false;
+    }
+    entity->layer_mask = layer_mask;
+    dirty_ = true;
+    return true;
+}
+
+bool EditorDocument::SetEntityEditorMetadata(
+    std::string_view id, std::string key, std::string value) {
+    EditorEntity* entity = FindEntity(id);
+    if (!entity || key.empty()) {
+        return false;
+    }
+    auto it = entity->editor_metadata.find(key);
+    if (it != entity->editor_metadata.end() && it->second == value) {
+        return false;
+    }
+
+    entity->editor_metadata[std::move(key)] = std::move(value);
+    dirty_ = true;
+    return true;
+}
+
+bool EditorDocument::ClearEntityEditorMetadata(
+    std::string_view id, std::string_view key) {
+    EditorEntity* entity = FindEntity(id);
+    if (!entity || key.empty()) {
+        return false;
+    }
+    if (entity->editor_metadata.erase(std::string(key)) == 0) {
+        return false;
+    }
+    dirty_ = true;
+    return true;
+}
+
 bool EditorDocument::SetEntityTransform(
     std::string_view id, const EditorTransformData& transform) {
     EditorEntity* entity = FindEntity(id);
@@ -362,6 +402,147 @@ bool EditorDocument::SetEntityParent(
 
     entity->parent_id = std::move(parent_id);
     SyncPositionLightsToTransforms(this);
+    dirty_ = true;
+    return true;
+}
+
+bool EditorDocument::AddMeshComponent(
+    std::string_view id, EditorMeshComponentData mesh) {
+    EditorEntity* entity = FindEntity(id);
+    if (!entity || entity->has_mesh) {
+        return false;
+    }
+    entity->has_mesh = true;
+    entity->mesh = std::move(mesh);
+    dirty_ = true;
+    return true;
+}
+
+bool EditorDocument::SetMeshComponent(
+    std::string_view id, EditorMeshComponentData mesh) {
+    EditorEntity* entity = FindEntity(id);
+    if (!entity || !entity->has_mesh) {
+        return false;
+    }
+    entity->mesh = std::move(mesh);
+    dirty_ = true;
+    return true;
+}
+
+bool EditorDocument::RemoveMeshComponent(std::string_view id) {
+    EditorEntity* entity = FindEntity(id);
+    if (!entity || !entity->has_mesh) {
+        return false;
+    }
+    entity->has_mesh = false;
+    entity->mesh = EditorMeshComponentData{};
+    dirty_ = true;
+    return true;
+}
+
+bool EditorDocument::AddPhysicsBodyComponent(
+    std::string_view id, EditorPhysicsBodyComponentData body) {
+    EditorEntity* entity = FindEntity(id);
+    if (!entity || entity->has_physics_body) {
+        return false;
+    }
+    entity->has_physics_body = true;
+    entity->physics_body = body;
+    dirty_ = true;
+    return true;
+}
+
+bool EditorDocument::SetPhysicsBodyComponent(
+    std::string_view id, EditorPhysicsBodyComponentData body) {
+    EditorEntity* entity = FindEntity(id);
+    if (!entity || !entity->has_physics_body) {
+        return false;
+    }
+    entity->physics_body = body;
+    dirty_ = true;
+    return true;
+}
+
+bool EditorDocument::RemovePhysicsBodyComponent(std::string_view id) {
+    EditorEntity* entity = FindEntity(id);
+    if (!entity || !entity->has_physics_body) {
+        return false;
+    }
+    entity->has_physics_body = false;
+    entity->physics_body = EditorPhysicsBodyComponentData{};
+    dirty_ = true;
+    return true;
+}
+
+bool EditorDocument::AddCameraComponent(
+    std::string_view id, EditorCameraComponentData camera) {
+    EditorEntity* entity = FindEntity(id);
+    if (!entity || entity->has_camera) {
+        return false;
+    }
+    entity->has_camera = true;
+    entity->camera = camera;
+    dirty_ = true;
+    return true;
+}
+
+bool EditorDocument::SetCameraComponent(
+    std::string_view id, EditorCameraComponentData camera) {
+    EditorEntity* entity = FindEntity(id);
+    if (!entity || !entity->has_camera) {
+        return false;
+    }
+    entity->camera = camera;
+    dirty_ = true;
+    return true;
+}
+
+bool EditorDocument::RemoveCameraComponent(std::string_view id) {
+    EditorEntity* entity = FindEntity(id);
+    if (!entity || !entity->has_camera) {
+        return false;
+    }
+    entity->has_camera = false;
+    entity->camera = EditorCameraComponentData{};
+    if (active_camera_id_ == id) {
+        active_camera_id_.clear();
+    }
+    dirty_ = true;
+    return true;
+}
+
+bool EditorDocument::AddLightComponent(
+    std::string_view id, EditorLightComponentData light) {
+    EditorEntity* entity = FindEntity(id);
+    if (!entity || entity->has_light) {
+        return false;
+    }
+    entity->has_light = true;
+    entity->light = light;
+    SyncPositionLightsToTransforms(this);
+    dirty_ = true;
+    return true;
+}
+
+bool EditorDocument::SetLightComponent(
+    std::string_view id, EditorLightComponentData light) {
+    EditorEntity* entity = FindEntity(id);
+    if (!entity || !entity->has_light) {
+        return false;
+    }
+    entity->light = light;
+    SyncPositionLightToTransform(*this, entity);
+    dirty_ = true;
+    return true;
+}
+
+bool EditorDocument::RemoveLightComponent(std::string_view id) {
+    EditorEntity* entity = FindEntity(id);
+    if (!entity || !entity->has_light) {
+        return false;
+    }
+    entity->has_light = false;
+    entity->light = EditorLightComponentData{};
     dirty_ = true;
     return true;
 }

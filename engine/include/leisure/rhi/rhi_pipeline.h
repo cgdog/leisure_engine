@@ -3,6 +3,7 @@
 #include <memory>
 #include <cstdint>
 #include <vector>
+#include "leisure/rhi/rhi_constants.h"
 #include "leisure/rhi/rhi_descriptor.h"
 
 namespace leisure {
@@ -21,7 +22,7 @@ namespace leisure {
         uint32_t location = 0;      // Shader input location
         uint32_t binding = 0;       // Vertex buffer binding
         uint32_t offset = 0;        // Offset in bytes
-        uint32_t format = 0;        // Format (backend-specific, e.g., VkFormat)
+        RHIFormat format = RHIFormat::Undefined;
     };
 
     /**
@@ -112,17 +113,17 @@ namespace leisure {
         uint32_t fragment_push_constant_binding = 0;
         uint32_t compute_push_constant_binding = 0;
         
-        // Render pass attachment format (backend-specific)
-        uint32_t color_attachment_format = 0;
+        // Render pass attachment format (Format::* value)
+        RHIFormat color_attachment_format = RHIFormat::Undefined;
         uint32_t color_attachment_count = 1;
-        uint32_t depth_attachment_format = 0;
+        RHIFormat depth_attachment_format = RHIFormat::Undefined;
 
         bool depth_test_enable = true;
         bool depth_write_enable = true;
         RHIDepthCompareOp depth_compare_op = RHIDepthCompareOp::Less;
 
-        // Descriptor set layout bindings
-        std::vector<RHIDescriptorSetLayoutBinding> descriptor_bindings;
+        // Bind-group layout bindings
+        std::vector<RHIBindGroupLayoutBinding> bind_group_bindings;
     };
 
     /**
@@ -139,28 +140,9 @@ namespace leisure {
         virtual ~IRHIPipeline() = default;
 
         /**
-         * @brief Gets the native pipeline handle.
+         * @brief Returns whether the backend pipeline was created successfully.
          */
-        virtual void* GetNativeHandle() const = 0;
-
-        /**
-         * @brief Gets the native pipeline layout handle (backend-specific).
-         * 
-         * @return void* Native pipeline layout handle (VkPipelineLayout for Vulkan).
-         */
-        virtual void* GetNativePipelineLayout() const = 0;
-
-        /**
-         * @brief Gets the native descriptor set layout handle (backend-specific).
-         *
-         * @return void* Native descriptor set layout handle (VkDescriptorSetLayout for Vulkan).
-         */
-        virtual void* GetNativeDescriptorSetLayout() const = 0;
-
-        /**
-         * @brief Gets the native descriptor set layout handle for a set index.
-         */
-        virtual void* GetNativeDescriptorSetLayout(uint32_t set_index) const = 0;
+        virtual bool IsValid() const = 0;
 
         virtual RHIPipelineBindPoint GetBindPoint() const = 0;
 

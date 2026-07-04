@@ -23,14 +23,16 @@ namespace leisure {
         ~VulkanRHISwapchain() override;
 
         /**
-         * @brief Initializes the swapchain with the given window surface.
+         * @brief Initializes the swapchain with the given native surface.
          * 
          * @param device RHI device instance.
-         * @param window Window instance providing the surface.
+         * @param surface Native surface descriptor.
          * @param config Swapchain configuration parameters.
          * @return true if initialization succeeds, false otherwise.
          */
-        bool Initialize(IRHIDevice* device, IWindow* window, const SwapchainConfig& config) override;
+        bool Initialize(IRHIDevice* device,
+                        const RHINativeSurface& surface,
+                        const SwapchainConfig& config) override;
 
         /**
          * @brief Recreates the swapchain (e.g., after window resize).
@@ -60,21 +62,11 @@ namespace leisure {
          */
         bool Present(uint32_t image_index, IRHISemaphore* wait_semaphore = nullptr) override;
 
-        /**
-         * @brief Gets the native image handle for a specific image index.
-         * 
-         * @param image_index Index of the swapchain image.
-         * @return void* Native image handle (VkImage for Vulkan).
-         */
-        void* GetNativeImage(uint32_t image_index) const override;
-
-        /**
-         * @brief Gets the native image view handle for a specific image index.
-         * 
-         * @param image_index Index of the swapchain image.
-         * @return void* Native image view handle (VkImageView for Vulkan).
-         */
-        void* GetNativeImageView(uint32_t image_index) const override;
+        bool IsValid() const override;
+        void* NativeImage(uint32_t image_index) const;
+        void* NativeImageView(uint32_t image_index) const;
+        RHITextureState GetImageState(uint32_t image_index) const;
+        void SetImageState(uint32_t image_index, RHITextureState state);
         bool CaptureImage(uint32_t image_index,
                           RHISwapchainCapture* out_capture) override;
 
@@ -102,12 +94,12 @@ namespace leisure {
         /**
          * @brief Gets the native depth image handle.
          */
-        void* GetDepthImage() const override;
+        void* NativeDepthImage() const;
 
         /**
          * @brief Gets the native depth image view handle.
          */
-        void* GetDepthImageView() const override;
+        void* NativeDepthImageView() const;
         RHITextureFormat GetColorFormat() const override;
 
     private:

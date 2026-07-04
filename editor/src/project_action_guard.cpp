@@ -22,6 +22,26 @@ std::string_view ProjectActionLabel(ProjectAction action) {
     return "Project Action";
 }
 
+EditorCloseAction DecideEditorCloseAction(
+    bool in_play_mode,
+    bool has_pending_project_action,
+    bool has_dirty_material_draft,
+    bool document_dirty) {
+    if (in_play_mode) {
+        return EditorCloseAction::StopPlayMode;
+    }
+    if (has_pending_project_action) {
+        return EditorCloseAction::ShowPendingAction;
+    }
+    if (has_dirty_material_draft) {
+        return EditorCloseAction::ShowDirtyMaterialDraft;
+    }
+    if (document_dirty) {
+        return EditorCloseAction::RequestDirtyExit;
+    }
+    return EditorCloseAction::CloseNow;
+}
+
 ProjectActionDecision ProjectActionGuard::Request(
     ProjectActionRequest request, bool document_dirty) {
     if (request.action == ProjectAction::None) {

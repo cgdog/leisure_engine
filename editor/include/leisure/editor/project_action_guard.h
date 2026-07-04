@@ -26,7 +26,19 @@ enum class ProjectActionDecision {
     Deferred,
 };
 
+enum class EditorCloseAction {
+    CloseNow,
+    StopPlayMode,
+    ShowPendingAction,
+    ShowDirtyMaterialDraft,
+    RequestDirtyExit,
+};
+
 std::string_view ProjectActionLabel(ProjectAction action);
+EditorCloseAction DecideEditorCloseAction(bool in_play_mode,
+                                          bool has_pending_project_action,
+                                          bool has_dirty_material_draft,
+                                          bool document_dirty);
 
 class ProjectActionGuard {
 public:

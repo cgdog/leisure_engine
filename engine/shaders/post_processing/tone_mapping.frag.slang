@@ -12,6 +12,7 @@ cbuffer ToneMappingConstants {
     int enabled;
     int operatorType;
     float padding;
+    float4 gSourceUvTransform;
 };
 
 float3 AcesFilm(float3 color) {
@@ -26,8 +27,10 @@ float3 AcesFilm(float3 color) {
 
 [shader("fragment")]
 float4 main(PSInput input) : SV_Target0 {
+    float2 sourceUv = input.texcoord * gSourceUvTransform.zw +
+        gSourceUvTransform.xy;
     float3 color =
-        gSource.Sample(gSourceSampler, input.texcoord).rgb *
+        gSource.Sample(gSourceSampler, sourceUv).rgb *
         max(exposure, 0.0);
     if (enabled != 0) {
         color = operatorType == 0 ?

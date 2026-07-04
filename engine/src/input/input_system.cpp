@@ -199,6 +199,18 @@ InputAction& InputAction::AddBinding(const InputBinding& binding) {
     return *this;
 }
 
+InputAction& InputAction::ClearBindings() {
+    CancelAndReset();
+    bindings_.clear();
+    return *this;
+}
+
+InputAction& InputAction::SetBindings(std::vector<InputBinding> bindings) {
+    CancelAndReset();
+    bindings_ = std::move(bindings);
+    return *this;
+}
+
 uint64_t InputAction::AddCallback(Callback callback) {
     if (!callback) {
         return 0;
@@ -218,6 +230,21 @@ void InputAction::BeginFrame() {
     pressed_this_frame_ = false;
     released_this_frame_ = false;
     if (phase_ == InputActionPhase::Canceled) {
+        phase_ = InputActionPhase::Waiting;
+    }
+}
+
+void InputAction::CancelAndReset() {
+    const bool was_actuated = value_.IsActuated();
+    value_ = {};
+    previous_value_ = {};
+    pressed_this_frame_ = false;
+    released_this_frame_ = was_actuated;
+    if (was_actuated || phase_ == InputActionPhase::Started ||
+        phase_ == InputActionPhase::Performed) {
+        phase_ = InputActionPhase::Canceled;
+        Notify(phase_);
+    } else {
         phase_ = InputActionPhase::Waiting;
     }
 }
@@ -359,6 +386,16 @@ const InputAction* InputActionMap::FindAction(std::string_view name) const {
 void InputActionMap::BeginFrame() {
     for (const auto& action : actions_) {
         action->BeginFrame();
+    }
+}
+
+void InputActionMap::Disable() {
+    if (!enabled_) {
+        return;
+    }
+    enabled_ = false;
+    for (const auto& action : actions_) {
+        action->CancelAndReset();
     }
 }
 

@@ -1,4 +1,5 @@
 #include "../example_paths.h"
+#include "../common/example_runtime_options.h"
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
@@ -10,6 +11,7 @@
 #include <leisure/scene/node.h>
 #include <leisure/core/logger.h>
 #include <cmath>
+#include <cstddef>
 #include <leisure/math/math.h>
 #include <memory>
 #include <string>
@@ -26,14 +28,16 @@ public:
                        CameraController* camera_controller,
                        GLTFSceneInstance model_instance,
                        std::shared_ptr<SceneNode> skybox_node,
-                       bool render_skybox, bool auto_rotate)
+                       bool render_skybox, bool auto_rotate,
+                       leisure::examples::ExampleRuntime* runtime)
         : window_(window),
           input_(input),
           camera_controller_(camera_controller),
           model_instance_(std::move(model_instance)),
           skybox_node_(std::move(skybox_node)),
           render_skybox_(render_skybox),
-          auto_rotate_(auto_rotate) {}
+          auto_rotate_(auto_rotate),
+          runtime_(runtime) {}
 
     void OnUpdate(SceneNode&, float delta_time) override {
         if (!window_ || !input_ || !camera_controller_) {
@@ -62,6 +66,8 @@ public:
             return;
         }
 
+        const float update_delta_time =
+            runtime_ ? runtime_->DeltaTime(delta_time) : delta_time;
         const bool left_pressed = mouse->IsButtonDown(MouseButton::Left);
         const Vec2 mouse_position = mouse->GetPosition();
         if (left_pressed && !mouse_down_) {
@@ -82,17 +88,19 @@ public:
 
         if (keyboard->IsKeyDown(KeyCode::Equal)) {
             camera_controller_->SetDistance(
-                camera_controller_->GetDistance() - 2.0f * delta_time);
+                camera_controller_->GetDistance() -
+                    2.0f * update_delta_time);
         }
         if (keyboard->IsKeyDown(KeyCode::Minus)) {
             camera_controller_->SetDistance(
-                camera_controller_->GetDistance() + 2.0f * delta_time);
+                camera_controller_->GetDistance() +
+                    2.0f * update_delta_time);
         }
 
-        camera_controller_->Update(delta_time);
+        camera_controller_->Update(update_delta_time);
 
         if (auto_rotate_) {
-            rotation_angle_ += Radians(30.0f) * delta_time;
+            rotation_angle_ += Radians(30.0f) * update_delta_time;
         }
         const Mat4 animation_transform = Rotate(
             Mat4(1.0f), rotation_angle_, Vec3(0.0f, 1.0f, 0.0f));
@@ -107,6 +115,7 @@ private:
     std::shared_ptr<SceneNode> skybox_node_;
     bool render_skybox_ = true;
     bool auto_rotate_ = true;
+    leisure::examples::ExampleRuntime* runtime_ = nullptr;
     bool mouse_down_ = false;
     float rotation_angle_ = 0.0f;
     Vec2 last_mouse_position_ = Vec2(0.0f);
@@ -139,6 +148,15 @@ int main(int argc, char* argv[]) {
     SetLogLevel(LogLevel::Debug);
     LOG_INFO("=== glTF PBR Demo - DamagedHelmet ===");
 
+    auto runtime_options =
+        leisure::examples::ParseExampleRuntimeOptions(argc, argv);
+    if (!runtime_options.valid) {
+        LOG_ERROR("{}", runtime_options.error_message);
+        return -1;
+    }
+    leisure::examples::ExampleRuntime runtime(
+        std::move(runtime_options));
+
     std::string model_path = leisure::examples::AssetPath(
         argv[0], "gltf_demo", "DamagedHelmet.glb");
     const std::string hdr_env_path = leisure::examples::AssetPath(
@@ -150,18 +168,24 @@ int main(int argc, char* argv[]) {
     bool auto_rotate = true;
 
     std::vector<std::string> positional_args;
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
+    for (const std::string& arg : runtime.Options().positional_args) {
         if (arg == "--no-skybox") {
             render_skybox = false;
         } else if (arg == "--no-auto-rotate") {
             auto_rotate = false;
         } else if (arg == "--exr-env") {
             env_path = exr_env_path;
-        } else if (arg == "--env" && i + 1 < argc) {
-            env_path = argv[++i];
         } else {
             positional_args.push_back(arg);
+        }
+    }
+    for (size_t i = 0; i < positional_args.size(); ++i) {
+        if (positional_args[i] == "--env" && i + 1 < positional_args.size()) {
+            env_path = positional_args[i + 1];
+            positional_args.erase(
+                positional_args.begin() + static_cast<std::ptrdiff_t>(i),
+                positional_args.begin() + static_cast<std::ptrdiff_t>(i + 2));
+            break;
         }
     }
     if (!positional_args.empty()) model_path = positional_args[0];
@@ -271,10 +295,20 @@ int main(int argc, char* argv[]) {
     auto controller_node = scene->CreateNode("gltf_demo_controller");
     controller_node->AddScript<GLTFDemoController>(
         window, input, &camera_controller, model_instance, skybox_node,
-        render_skybox, auto_rotate);
+        render_skybox, auto_rotate, &runtime);
+
+    engine.SetUpdateCallback([&](float) {
+        runtime.Update(engine);
+    });
 
     // Run
     engine.Run();
+
+    std::string perf_report_error;
+    if (!runtime.WritePerformanceReport(engine, &perf_report_error)) {
+        LOG_ERROR("{}", perf_report_error);
+        return -1;
+    }
 
     LOG_INFO("Application exited successfully");
     return 0;

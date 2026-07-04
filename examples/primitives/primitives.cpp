@@ -1,4 +1,5 @@
 #include "../example_paths.h"
+#include "../common/example_runtime_options.h"
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
@@ -11,6 +12,7 @@
 #include <leisure/core/logger.h>
 #include <leisure/math/math.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace leisure;
@@ -29,6 +31,15 @@ using namespace leisure;
 int main(int argc, char* argv[]) {
     SetLogLevel(LogLevel::Debug);
     LOG_INFO("=== Primitives Example: Blinn-Phong Lit ===");
+
+    auto runtime_options =
+        leisure::examples::ParseExampleRuntimeOptions(argc, argv);
+    if (!runtime_options.valid) {
+        LOG_ERROR("{}", runtime_options.error_message);
+        return -1;
+    }
+    leisure::examples::ExampleRuntime runtime(
+        std::move(runtime_options));
 
     EngineConfig config;
     config.window_title = "Leisure Engine - Blinn-Phong Primitives";
@@ -195,6 +206,7 @@ int main(int argc, char* argv[]) {
 
     ToolUI* tool_ui = engine.GetToolUI();
     scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
+        const float update_delta_time = runtime.DeltaTime(delta_time);
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
         const bool wants_keyboard =
@@ -225,16 +237,16 @@ int main(int argc, char* argv[]) {
 
         float zoom_input = wants_mouse ? 0.0f : mouse->GetScrollDelta().y;
         if (!wants_keyboard && keyboard->IsKeyDown(KeyCode::Equal)) {
-            zoom_input += delta_time * 4.0f;
+            zoom_input += update_delta_time * 4.0f;
         }
         if (!wants_keyboard && keyboard->IsKeyDown(KeyCode::Minus)) {
-            zoom_input -= delta_time * 4.0f;
+            zoom_input -= update_delta_time * 4.0f;
         }
         camera_controller.ProcessScroll(zoom_input);
-        camera_controller.Update(delta_time);
+        camera_controller.Update(update_delta_time);
 
         if (rotating) {
-            rotation_angle += Radians(60.0f) * delta_time;
+            rotation_angle += Radians(60.0f) * update_delta_time;
 
             for (size_t i = 0; i < primitive_nodes.size(); ++i) {
                 float speed_mult = 1.0f + static_cast<float>(i) * 0.15f;
@@ -258,8 +270,18 @@ int main(int argc, char* argv[]) {
         }
     });
 
+    engine.SetUpdateCallback([&](float) {
+        runtime.Update(engine);
+    });
+
     // Run engine loop
     engine.Run();
+
+    std::string perf_report_error;
+    if (!runtime.WritePerformanceReport(engine, &perf_report_error)) {
+        LOG_ERROR("{}", perf_report_error);
+        return -1;
+    }
 
     LOG_INFO("Application exited successfully");
     return 0;

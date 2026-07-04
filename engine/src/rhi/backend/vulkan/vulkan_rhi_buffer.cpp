@@ -7,8 +7,8 @@ namespace leisure {
     VulkanRHIBuffer::VulkanRHIBuffer(IRHIDevice* device, size_t size, RHIBufferUsage usage, const void* data)
         : size_(size) {
         
-        logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
-        allocator_ = static_cast<VmaAllocator>(device->GetVmaAllocator());
+        logical_device_ = static_cast<VulkanRHIDevice*>(device)->NativeDevice();
+        allocator_ = static_cast<VulkanRHIDevice*>(device)->NativeVmaAllocator();
         
         // Convert RHI usage to Vulkan usage
         VkBufferUsageFlags vk_usage = 0;
@@ -77,6 +77,37 @@ namespace leisure {
         vmaFlushAllocation(
             allocator_, allocation_, static_cast<VkDeviceSize>(offset),
             static_cast<VkDeviceSize>(size));
+        vmaUnmapMemory(allocator_, allocation_);
+        return true;
+    }
+
+    bool VulkanRHIBuffer::ReadData(void* out_data, size_t size,
+                                   size_t offset) const {
+        if (!out_data || buffer_ == VK_NULL_HANDLE ||
+            allocation_ == VK_NULL_HANDLE) {
+            return false;
+        }
+        if (offset > size_ || size > size_ - offset) {
+            LOG_ERROR("Buffer read out of range: offset={}, size={}, buffer={}",
+                      offset, size, size_);
+            return false;
+        }
+
+        if (vmaInvalidateAllocation(
+                allocator_, allocation_, static_cast<VkDeviceSize>(offset),
+                static_cast<VkDeviceSize>(size)) != VK_SUCCESS) {
+            LOG_WARN("Failed to invalidate buffer allocation for readback");
+            return false;
+        }
+
+        void* mapped_data = nullptr;
+        if (vmaMapMemory(allocator_, allocation_, &mapped_data) != VK_SUCCESS) {
+            LOG_WARN("Failed to map buffer for readback");
+            return false;
+        }
+
+        std::memcpy(out_data, static_cast<const uint8_t*>(mapped_data) + offset,
+                    size);
         vmaUnmapMemory(allocator_, allocation_);
         return true;
     }

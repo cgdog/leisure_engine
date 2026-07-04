@@ -82,6 +82,8 @@ public:
     InputActionPhase GetPhase() const { return phase_; }
 
     InputAction& AddBinding(const InputBinding& binding);
+    InputAction& ClearBindings();
+    InputAction& SetBindings(std::vector<InputBinding> bindings);
     const std::vector<InputBinding>& GetBindings() const { return bindings_; }
 
     const InputValue& ReadValue() const { return value_; }
@@ -96,6 +98,7 @@ private:
     friend class InputActionMap;
 
     void BeginFrame();
+    void CancelAndReset();
     void Evaluate(const IKeyboardDevice* keyboard, const IMouseDevice* mouse);
     InputValue ReadBinding(const InputBinding& binding,
                            const IKeyboardDevice* keyboard,
@@ -128,7 +131,7 @@ public:
     const InputAction* FindAction(std::string_view name) const;
 
     void Enable() { enabled_ = true; }
-    void Disable() { enabled_ = false; }
+    void Disable();
     bool IsEnabled() const { return enabled_; }
 
 private:

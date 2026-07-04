@@ -11,6 +11,7 @@
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/core/resource_manager.h>
 #include <leisure/core/transform.h>
+#include <leisure/editor/asset_diagnostics.h>
 #include <leisure/physics/physics_world.h>
 #include <leisure/render/handles.h>
 #include <leisure/scene/camera_component.h>
@@ -81,48 +82,40 @@ bool FileExists(const std::filesystem::path& path) {
     return std::filesystem::is_regular_file(path, error);
 }
 
-std::string JoinSearchPaths(const ResourceManager& resources) {
-    const std::vector<std::string>& search_paths = resources.GetSearchPaths();
-    if (search_paths.empty()) {
-        return "<none>";
-    }
-
-    std::ostringstream stream;
-    for (size_t index = 0; index < search_paths.size(); ++index) {
-        if (index > 0) {
-            stream << ", ";
-        }
-        stream << search_paths[index];
-    }
-    return stream.str();
-}
-
 std::string AssetDiagnostic(
     const ResourceManager& resources, std::string_view asset_type,
     std::string_view entity_name, std::string_view requested_path) {
-    const std::string requested(requested_path);
-    const std::string resolved = resources.ResolvePath(requested);
+    const ResourcePathResolution resolution =
+        resources.ResolvePathWithDiagnostics(std::string(requested_path));
     std::ostringstream stream;
     stream << asset_type << " for entity '" << entity_name
-           << "' (requested '" << requested
-           << "', resolved '" << resolved
-           << "', search paths: " << JoinSearchPaths(resources) << ")";
+           << "' (" << BuildAssetResolutionDetail(resources, resolution)
+           << ")";
     return stream.str();
+}
+
+std::string LoaderDetail(const ResourceManager& resources) {
+    const std::string& detail = resources.GetLastError();
+    return detail.empty() ? std::string{} :
+        " Loader detail: " + detail;
 }
 
 bool ValidateAssetFile(
     const ResourceManager& resources, std::string_view asset_type,
     std::string_view entity_name, std::string_view requested_path,
     std::string* error) {
-    const std::string resolved =
-        resources.ResolvePath(std::string(requested_path));
-    if (FileExists(resolved)) {
+    const ResourcePathResolution resolution =
+        resources.ResolvePathWithDiagnostics(std::string(requested_path));
+    if (resolution.exists || FileExists(resolution.resolved_path)) {
         return true;
     }
 
     if (error) {
-        *error = "Missing " + AssetDiagnostic(
-            resources, asset_type, entity_name, requested_path);
+        std::ostringstream stream;
+        stream << "Missing " << asset_type << " for entity '"
+               << entity_name << "' ("
+               << BuildAssetResolutionDetail(resources, resolution) << ")";
+        *error = stream.str();
     }
     return false;
 }
@@ -141,6 +134,95 @@ bool ValidateShaderFile(
     return false;
 }
 
+bool RuntimeLightUsesPosition(LightComponentType type) {
+    return type == LightComponentType::Point ||
+        type == LightComponentType::Spot ||
+        type == LightComponentType::Area;
+}
+
+void RefreshTransformDerivedComponents(SceneNode* node) {
+    if (!node) {
+        return;
+    }
+
+    node->GetTransform().Update();
+    if (LightComponent* light = node->GetComponent<LightComponent>()) {
+        if (RuntimeLightUsesPosition(light->GetType())) {
+            light->SetPosition(node->GetTransform().GetWorldPosition());
+        }
+    }
+
+    for (const std::shared_ptr<SceneNode>& child : node->GetChildren()) {
+        RefreshTransformDerivedComponents(child.get());
+    }
+}
+
+void ApplyCameraComponentData(const EditorCameraComponentData& source,
+                              CameraComponent* target) {
+    if (!target) {
+        return;
+    }
+
+    Camera::Config config = target->GetConfig();
+    config.type = source.projection == EditorCameraProjection::Orthographic ?
+        CameraType::Orthographic : CameraType::Perspective;
+    config.fov = source.fov;
+    config.ortho_size = std::max(source.orthographic_size, 0.001f);
+    config.near_plane = source.near_plane;
+    config.far_plane = source.far_plane;
+    target->SetConfig(config);
+}
+
+void ApplyLightComponentData(
+    const EditorLightComponentData& source, const Transform& transform,
+    LightComponent* target) {
+    if (!target) {
+        return;
+    }
+
+    target->SetType(ToRuntimeLightType(source.type));
+    target->SetColor(source.color);
+    target->SetIntensity(source.intensity);
+    target->SetDirection(source.direction);
+    const Vec3 light_position = EditorLightUsesPosition(source.type) ?
+        transform.GetWorldPosition() : source.position;
+    target->SetPosition(light_position);
+    target->SetRange(source.range);
+}
+
+void ApplyProceduralMaterialParameters(
+    const EditorMeshComponentData& mesh, Material* material) {
+    if (!material) {
+        return;
+    }
+
+    material->SetVector4("baseColor", mesh.base_color);
+    material->SetFloat("roughnessFactor", mesh.roughness);
+    material->SetFloat("metallicFactor", mesh.metallic);
+}
+
+bool ApplyGLTFMaterialOverrideToRenderer(
+    const EditorMeshComponentData& mesh, MeshRenderer* renderer) {
+    if (!renderer) {
+        return false;
+    }
+
+    bool updated = false;
+    for (size_t slot = 0; slot < renderer->GetSubmeshCount(); ++slot) {
+        Material* material = renderer->GetSubmeshMaterial(slot);
+        if (!material) {
+            continue;
+        }
+        material->SetVector4("baseColorFactor", mesh.base_color);
+        material->SetFloat("roughnessFactor", mesh.roughness);
+        material->SetFloat("metallicFactor", mesh.metallic);
+        material->SetInt("useAlbedoTexture", 0);
+        material->SetInt("useMetallicRoughnessTexture", 0);
+        updated = true;
+    }
+    return updated;
+}
+
 void ApplyGLTFMaterialOverride(
     const EditorMeshComponentData& mesh,
     const GLTFSceneInstance& instance) {
@@ -152,23 +234,35 @@ void ApplyGLTFMaterialOverride(
         if (!gltf_node.node) {
             continue;
         }
-        MeshRenderer* renderer = gltf_node.node->GetMeshRenderer();
-        if (!renderer) {
-            continue;
-        }
+        ApplyGLTFMaterialOverrideToRenderer(
+            mesh, gltf_node.node->GetMeshRenderer());
+    }
+}
 
-        for (size_t slot = 0; slot < renderer->GetSubmeshCount(); ++slot) {
-            Material* material = renderer->GetSubmeshMaterial(slot);
-            if (!material) {
-                continue;
-            }
-            material->SetVector4("baseColorFactor", mesh.base_color);
-            material->SetFloat("roughnessFactor", mesh.roughness);
-            material->SetFloat("metallicFactor", mesh.metallic);
-            material->SetInt("useAlbedoTexture", 0);
-            material->SetInt("useMetallicRoughnessTexture", 0);
+bool ApplyGLTFMaterialOverrideRecursive(
+    const EditorMeshComponentData& mesh, SceneNode* node) {
+    if (!node) {
+        return false;
+    }
+
+    bool updated = ApplyGLTFMaterialOverrideToRenderer(
+        mesh, node->GetMeshRenderer());
+    for (const std::shared_ptr<SceneNode>& child : node->GetChildren()) {
+        if (ApplyGLTFMaterialOverrideRecursive(mesh, child.get())) {
+            updated = true;
         }
     }
+    return updated;
+}
+
+bool IsRuntimeAncestor(const SceneNode* ancestor, const SceneNode* node) {
+    for (const SceneNode* current = node; current;
+         current = current->GetParent()) {
+        if (current == ancestor) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace
@@ -182,9 +276,11 @@ bool SceneRuntimeBridge::Rebuild(
     const SceneRuntimeBridgeContext& context,
     std::string* error) {
     DestroyPhysicsBodies();
+    scene_ = nullptr;
     physics_world_ = context.physics_world;
     nodes_.clear();
     entities_.clear();
+    physics_body_entities_.clear();
     if (!context.scene || !context.assets) {
         if (error) {
             *error = "SceneRuntimeBridge requires a scene and asset manager";
@@ -192,6 +288,7 @@ bool SceneRuntimeBridge::Rebuild(
         return false;
     }
 
+    scene_ = context.scene;
     context.scene->Clear();
     if (context.editor_camera) {
         context.scene->SetActiveCamera(context.editor_camera);
@@ -224,6 +321,115 @@ EditorEntityId SceneRuntimeBridge::ResolveEntity(
     const SceneNode* node) const {
     const auto it = entities_.find(node);
     return it == entities_.end() ? EditorEntityId{} : it->second;
+}
+
+PhysicsBodyHandle SceneRuntimeBridge::ResolvePhysicsBody(
+    const EditorEntityId& id) const {
+    const auto it = physics_body_entities_.find(id);
+    return it == physics_body_entities_.end() ? kInvalidPhysicsBody :
+        it->second;
+}
+
+bool SceneRuntimeBridge::SyncEntityBasics(const EditorEntity& entity) {
+    SceneNode* node = ResolveNode(entity.id);
+    if (!node) {
+        return false;
+    }
+
+    node->SetName(entity.name);
+    node->SetVisible(entity.visible);
+    node->SetLayerMask(entity.layer_mask);
+    ApplyTransform(entity.transform, &node->GetTransform());
+    RefreshTransformDerivedComponents(node);
+    SyncPhysicsBodyTransforms(node);
+    return true;
+}
+
+bool SceneRuntimeBridge::SyncEntityParent(const EditorEntity& entity) {
+    SceneNode* node = ResolveNode(entity.id);
+    if (!scene_ || !node) {
+        return false;
+    }
+
+    SceneNode* new_parent = nullptr;
+    if (!entity.parent_id.empty()) {
+        new_parent = ResolveNode(entity.parent_id);
+        if (!new_parent || IsRuntimeAncestor(node, new_parent)) {
+            return false;
+        }
+    }
+
+    std::shared_ptr<SceneNode> detached = scene_->DetachNode(node);
+    if (!detached) {
+        return false;
+    }
+
+    if (new_parent) {
+        new_parent->AddChild(detached);
+    } else {
+        scene_->AddNode(detached);
+    }
+
+    ApplyTransform(entity.transform, &detached->GetTransform());
+    RefreshTransformDerivedComponents(detached.get());
+    SyncPhysicsBodyTransforms(detached.get());
+    return true;
+}
+
+bool SceneRuntimeBridge::SyncEntityCamera(const EditorEntity& entity) {
+    SceneNode* node = ResolveNode(entity.id);
+    if (!node || !entity.has_camera) {
+        return false;
+    }
+
+    CameraComponent* camera = node->GetComponent<CameraComponent>();
+    if (!camera) {
+        return false;
+    }
+    ApplyCameraComponentData(entity.camera, camera);
+    return true;
+}
+
+bool SceneRuntimeBridge::SyncEntityLight(const EditorEntity& entity) {
+    SceneNode* node = ResolveNode(entity.id);
+    if (!node || !entity.has_light) {
+        return false;
+    }
+
+    LightComponent* light = node->GetComponent<LightComponent>();
+    if (!light) {
+        return false;
+    }
+    node->GetTransform().Update();
+    ApplyLightComponentData(entity.light, node->GetTransform(), light);
+    return true;
+}
+
+bool SceneRuntimeBridge::SyncEntityMeshMaterial(
+    const EditorEntity& entity) {
+    SceneNode* node = ResolveNode(entity.id);
+    if (!node || !entity.has_mesh) {
+        return false;
+    }
+
+    if (entity.mesh.kind == "procedural") {
+        MeshRenderer* renderer = node->GetMeshRenderer();
+        if (!renderer) {
+            return false;
+        }
+        Material* material = renderer->GetMaterial();
+        if (!material) {
+            return false;
+        }
+        ApplyProceduralMaterialParameters(entity.mesh, material);
+        return true;
+    }
+
+    if (entity.mesh.kind == "gltf" && entity.mesh.override_material) {
+        return ApplyGLTFMaterialOverrideRecursive(entity.mesh, node);
+    }
+
+    return false;
 }
 
 std::shared_ptr<SceneNode> SceneRuntimeBridge::CreateNodeRecursive(
@@ -275,28 +481,15 @@ bool SceneRuntimeBridge::ApplyComponents(
     }
 
     if (entity.has_camera) {
-        Camera::Config config;
-        config.fov = entity.camera.fov;
-        config.near_plane = entity.camera.near_plane;
-        config.far_plane = entity.camera.far_plane;
-        node->AddComponent<CameraComponent>(config);
+        CameraComponent* camera = node->AddComponent<CameraComponent>();
+        ApplyCameraComponentData(entity.camera, camera);
     }
 
     if (entity.has_light) {
         LightComponent* light =
             node->AddComponent<LightComponent>(
                 ToRuntimeLightType(entity.light.type));
-        if (light) {
-            light->SetColor(entity.light.color);
-            light->SetIntensity(entity.light.intensity);
-            light->SetDirection(entity.light.direction);
-            const Vec3 light_position =
-                EditorLightUsesPosition(entity.light.type) ?
-                    node->GetTransform().GetWorldPosition() :
-                    entity.light.position;
-            light->SetPosition(light_position);
-            light->SetRange(entity.light.range);
-        }
+        ApplyLightComponentData(entity.light, node->GetTransform(), light);
     }
 
     if (entity.has_physics_body && context.physics_world) {
@@ -326,6 +519,7 @@ bool SceneRuntimeBridge::ApplyComponents(
             return false;
         }
         physics_bodies_.push_back(body);
+        physics_body_entities_[entity.id] = body;
     }
 
     if (!entity.has_mesh) {
@@ -352,7 +546,7 @@ bool SceneRuntimeBridge::ApplyComponents(
             if (error) {
                 *error = "Failed to load " + AssetDiagnostic(
                     *resources, "glTF asset", entity.name,
-                    entity.mesh.path);
+                    entity.mesh.path) + LoaderDetail(*resources);
             }
             return false;
         }
@@ -440,9 +634,7 @@ bool SceneRuntimeBridge::ApplyComponents(
         Material material;
         material.SetName(entity.name + " Material");
         material.SetShader(std::move(shader));
-        material.SetVector4("baseColor", entity.mesh.base_color);
-        material.SetFloat("roughnessFactor", entity.mesh.roughness);
-        material.SetFloat("metallicFactor", entity.mesh.metallic);
+        ApplyProceduralMaterialParameters(entity.mesh, &material);
         material.SetInt("useAlbedoTexture", 0);
         if (!entity.mesh.albedo_texture_path.empty()) {
             ResourceManager* resources = context.assets->GetResourceManager();
@@ -464,7 +656,8 @@ bool SceneRuntimeBridge::ApplyComponents(
                 if (error) {
                     *error = "Failed to load " + AssetDiagnostic(
                         *resources, "albedo texture", entity.name,
-                        entity.mesh.albedo_texture_path);
+                        entity.mesh.albedo_texture_path) +
+                        LoaderDetail(*resources);
                 }
                 return false;
             }
@@ -483,6 +676,30 @@ bool SceneRuntimeBridge::ApplyComponents(
     return false;
 }
 
+void SceneRuntimeBridge::SyncPhysicsBodyTransforms(SceneNode* node) {
+    if (!node || !physics_world_) {
+        return;
+    }
+
+    node->GetTransform().Update();
+    const auto entity_it = entities_.find(node);
+    if (entity_it != entities_.end()) {
+        const auto body_it = physics_body_entities_.find(entity_it->second);
+        if (body_it != physics_body_entities_.end() &&
+            body_it->second != kInvalidPhysicsBody &&
+            physics_world_->IsBodyValid(body_it->second)) {
+            PhysicsTransform transform;
+            transform.position = node->GetTransform().GetWorldPosition();
+            transform.rotation = node->GetTransform().GetWorldRotation();
+            physics_world_->SetBodyTransform(body_it->second, transform);
+        }
+    }
+
+    for (const std::shared_ptr<SceneNode>& child : node->GetChildren()) {
+        SyncPhysicsBodyTransforms(child.get());
+    }
+}
+
 void SceneRuntimeBridge::DestroyPhysicsBodies() {
     if (physics_world_) {
         for (PhysicsBodyHandle body : physics_bodies_) {
@@ -493,6 +710,7 @@ void SceneRuntimeBridge::DestroyPhysicsBodies() {
         }
     }
     physics_bodies_.clear();
+    physics_body_entities_.clear();
 }
 
 }  // namespace leisure::editor

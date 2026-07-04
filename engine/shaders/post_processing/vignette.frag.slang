@@ -12,11 +12,14 @@ cbuffer VignetteConstants {
     float smoothness;
     float roundness;
     float padding;
+    float4 gSourceUvTransform;
 };
 
 [shader("fragment")]
 float4 main(PSInput input) : SV_Target0 {
-    float3 color = gSource.Sample(gSourceSampler, input.texcoord).rgb;
+    float2 sourceUv = input.texcoord * gSourceUvTransform.zw +
+        gSourceUvTransform.xy;
+    float3 color = gSource.Sample(gSourceSampler, sourceUv).rgb;
     float2 centered = input.texcoord * 2.0 - 1.0;
     centered.x *= lerp(1.0, 0.75, saturate(roundness));
     float distance_from_center = dot(centered, centered);

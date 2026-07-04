@@ -77,6 +77,51 @@ TEST(EditorLightVisualizationTest, PicksScreenSpaceLightOrigin) {
     EXPECT_NEAR(hit.distance_pixels, 5.0f, 0.0001f);
 }
 
+TEST(EditorLightVisualizationTest, PicksOnlyScreenSpaceLightOrigin) {
+    const std::array<EditorLightOverlayScreenLine, 1> lines = {
+        EditorLightOverlayScreenLine{
+            .from = Vec2(10.0f, 20.0f),
+            .to = Vec2(110.0f, 20.0f),
+            .visible = true,
+        },
+    };
+
+    EditorLightOverlayScreenHit hit;
+    ASSERT_TRUE(PickEditorLightOverlayOriginScreen(
+        Vec2(53.0f, 54.0f), Vec2(50.0f, 50.0f), true, lines,
+        5.0f, 8.0f, &hit));
+    EXPECT_TRUE(hit.origin);
+
+    ASSERT_TRUE(PickEditorLightOverlayOriginScreen(
+        Vec2(55.0f, 20.0f), Vec2(50.0f, 20.0f), true, lines,
+        5.0f, 8.0f, &hit));
+    EXPECT_TRUE(hit.origin);
+    EXPECT_NEAR(hit.distance_pixels, 5.0f, 0.0001f);
+
+    EXPECT_FALSE(PickEditorLightOverlayOriginScreen(
+        Vec2(50.0f, 23.0f), Vec2(50.0f, 50.0f), true, lines,
+        5.0f, 8.0f, &hit));
+}
+
+TEST(EditorLightVisualizationTest, PicksScreenSpaceLightDirectionHandle) {
+    const std::array<EditorLightOverlayScreenLine, 1> lines = {
+        EditorLightOverlayScreenLine{
+            .from = Vec2(10.0f, 20.0f),
+            .to = Vec2(110.0f, 20.0f),
+            .visible = true,
+        },
+    };
+
+    EditorLightOverlayScreenHit hit;
+    ASSERT_TRUE(PickEditorLightOverlayDirectionHandleScreen(
+        Vec2(106.0f, 24.0f), lines, 8.0f, &hit));
+    EXPECT_FALSE(hit.origin);
+    EXPECT_NEAR(hit.distance_pixels, 5.6568f, 0.0001f);
+
+    EXPECT_FALSE(PickEditorLightOverlayDirectionHandleScreen(
+        Vec2(50.0f, 22.0f), lines, 8.0f, &hit));
+}
+
 TEST(EditorLightVisualizationTest, RejectsScreenSpaceMiss) {
     const std::array<EditorLightOverlayScreenLine, 1> lines = {
         EditorLightOverlayScreenLine{

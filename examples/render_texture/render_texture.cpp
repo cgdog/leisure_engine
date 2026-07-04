@@ -132,13 +132,25 @@ int main(int argc, char* argv[]) {
 
     engine.SetRenderGraphCallback(
         [&](RenderGraph& graph, const RenderFrameData&) {
+            const Vec4 offscreen_clear_color =
+                Vec4(0.025f, 0.04f, 0.08f, 1.0f);
             graph.AddPass(
                 "Render Texture Scene",
-                [&](RenderGraphPassBuilder& builder) {
-                    builder.WriteColor(color_target);
-                    builder.WriteDepth(depth_target);
+                [&, offscreen_clear_color](
+                    RenderGraphPassBuilder& builder) {
+                    builder.WriteColor(
+                        color_target,
+                        RenderGraphAttachmentOps::ClearColorStore(
+                            offscreen_clear_color.r,
+                            offscreen_clear_color.g,
+                            offscreen_clear_color.b,
+                            offscreen_clear_color.a));
+                    builder.WriteDepth(
+                        depth_target,
+                        RenderGraphAttachmentOps::ClearDepthStore(1.0f));
                 },
-                [&](const RenderGraphContext& context) {
+                [&, offscreen_clear_color](
+                    const RenderGraphContext& context) {
                     SceneRenderPassDesc desc;
                     desc.color_target = color_target;
                     desc.depth_target = depth_target;
@@ -146,8 +158,19 @@ int main(int argc, char* argv[]) {
                     desc.SetViewProjection(
                         offscreen_view_projection,
                         offscreen_camera_position, time);
-                    desc.clear_color =
-                        Vec4(0.025f, 0.04f, 0.08f, 1.0f);
+                    desc.clear_color = offscreen_clear_color;
+                    desc.color_attachment_ops = context.GetAttachmentOps(
+                        RenderGraphResource::Texture(color_target),
+                        RenderGraphTextureAccess::ColorAttachment,
+                        RenderGraphAttachmentOps::ClearColorStore(
+                            offscreen_clear_color.r,
+                            offscreen_clear_color.g,
+                            offscreen_clear_color.b,
+                            offscreen_clear_color.a));
+                    desc.depth_attachment_ops = context.GetAttachmentOps(
+                        RenderGraphResource::Texture(depth_target),
+                        RenderGraphTextureAccess::DepthAttachment,
+                        RenderGraphAttachmentOps::ClearDepthStore(1.0f));
                     return renderer->RenderScenePass(
                         context.command_buffer,
                         context.image_index, desc);

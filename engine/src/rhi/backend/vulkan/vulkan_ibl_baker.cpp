@@ -2,6 +2,8 @@
 
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_factory.h"
+#include "rhi/backend/vulkan/vulkan_rhi_device.h"
+#include "rhi/backend/vulkan/vulkan_rhi_format.h"
 #include "rhi/backend/vulkan/vulkan_rhi_texture.h"
 
 #include <leisure/core/logger.h>
@@ -34,21 +36,20 @@ struct FullscreenVertex {
     float texcoord[2];
 };
 
-VkFormat ToVkFormat(RHITextureFormat format) {
-    switch (format) {
-        case RHITextureFormat::R16G16B16A16_SFLOAT:
-            return VK_FORMAT_R16G16B16A16_SFLOAT;
-        case RHITextureFormat::R16G16_SFLOAT:
-            return VK_FORMAT_R16G16_SFLOAT;
-        case RHITextureFormat::R32G32B32A32_SFLOAT:
-            return VK_FORMAT_R32G32B32A32_SFLOAT;
-        case RHITextureFormat::R8G8B8A8_UNORM:
-            return VK_FORMAT_R8G8B8A8_UNORM;
-        case RHITextureFormat::R8G8B8A8_SRGB:
-            return VK_FORMAT_R8G8B8A8_SRGB;
-        default:
-            return VK_FORMAT_R8G8B8A8_UNORM;
-    }
+VulkanRHITexture* AsVulkanTexture(IRHITexture* texture) {
+    return dynamic_cast<VulkanRHITexture*>(texture);
+}
+
+VkImage NativeImage(IRHITexture* texture) {
+    auto* vulkan_texture = AsVulkanTexture(texture);
+    return vulkan_texture && vulkan_texture->IsValid() ?
+        vulkan_texture->NativeImage() : VK_NULL_HANDLE;
+}
+
+VkImageView NativeImageView(IRHITexture* texture) {
+    auto* vulkan_texture = AsVulkanTexture(texture);
+    return vulkan_texture && vulkan_texture->IsValid() ?
+        vulkan_texture->NativeImageView() : VK_NULL_HANDLE;
 }
 
 std::vector<char> ReadBinaryFile(const std::filesystem::path& path) {
@@ -344,6 +345,12 @@ VkDescriptorSet AllocateAndWriteSourceSet(VkDevice device,
                                           VkDescriptorSetLayout layout,
                                           IRHITexture* texture,
                                           IRHISampler* sampler) {
+    auto* vulkan_sampler = dynamic_cast<VulkanRHISampler*>(sampler);
+    if (!vulkan_sampler || !vulkan_sampler->IsValid()) {
+        LOG_ERROR("IBL descriptor write received an invalid or non-Vulkan sampler");
+        return VK_NULL_HANDLE;
+    }
+
     VkDescriptorSetAllocateInfo alloc_info{};
     alloc_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
     alloc_info.descriptorPool = pool;
@@ -358,8 +365,12 @@ VkDescriptorSet AllocateAndWriteSourceSet(VkDevice device,
 
     VkDescriptorImageInfo image_info{};
     image_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    image_info.imageView = static_cast<VkImageView>(texture->GetNativeImageView());
-    image_info.sampler = static_cast<VkSampler>(sampler->GetNativeHandle());
+    image_info.imageView = NativeImageView(texture);
+    if (image_info.imageView == VK_NULL_HANDLE) {
+        LOG_ERROR("IBL descriptor write received an invalid or non-Vulkan texture");
+        return VK_NULL_HANDLE;
+    }
+    image_info.sampler = vulkan_sampler->NativeSampler();
 
     VkWriteDescriptorSet write{};
     write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -476,11 +487,11 @@ bool RenderCubeMapPass(VkCommandBuffer cmd,
                        VkDescriptorSet descriptor_set,
                        VkBuffer vertex_buffer,
                        std::vector<VkImageView>* views_to_destroy) {
-    if (!target || target->GetNativeImage() == nullptr) {
+    if (!target || !target->IsValid()) {
         return false;
     }
 
-    VkImage image = static_cast<VkImage>(target->GetNativeImage());
+    VkImage image = target->NativeImage();
     TransitionImage(cmd, image,
                     VK_IMAGE_LAYOUT_UNDEFINED,
                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -490,7 +501,7 @@ bool RenderCubeMapPass(VkCommandBuffer cmd,
                     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                     0, mip_levels, 0, 6);
 
-    VkFormat vk_format = ToVkFormat(target_format);
+    VkFormat vk_format = ToVulkanFormat(target_format);
     for (uint32_t mip = 0; mip < mip_levels; ++mip) {
         uint32_t size = std::max(1u, base_size >> mip);
         float roughness = mip_levels > 1 ?
@@ -520,6 +531,9 @@ bool RenderCubeMapPass(VkCommandBuffer cmd,
                     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                     VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                     0, mip_levels, 0, 6);
+    for (uint32_t layer = 0; layer < target->GetLayerCount(); ++layer) {
+        target->SetState(RHITextureState::ShaderRead, layer);
+    }
     return true;
 }
 
@@ -530,11 +544,12 @@ bool RenderTexture2DPass(VkCommandBuffer cmd,
                          uint32_t height,
                          const VulkanPipelineResource& pipeline,
                          VkBuffer vertex_buffer) {
-    if (!target || target->GetNativeImage() == nullptr || target->GetNativeImageView() == nullptr) {
+    VkImage image = NativeImage(target);
+    VkImageView image_view = NativeImageView(target);
+    if (image == VK_NULL_HANDLE || image_view == VK_NULL_HANDLE) {
         return false;
     }
 
-    VkImage image = static_cast<VkImage>(target->GetNativeImage());
     TransitionImage(cmd, image,
                     VK_IMAGE_LAYOUT_UNDEFINED,
                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -545,8 +560,8 @@ bool RenderTexture2DPass(VkCommandBuffer cmd,
                     0, 1, 0, 1);
 
     RenderFullscreen(cmd, pipeline, VK_NULL_HANDLE, vertex_buffer,
-                     static_cast<VkImageView>(target->GetNativeImageView()),
-                     ToVkFormat(target_format), width, height, nullptr);
+                     image_view,
+                     ToVulkanFormat(target_format), width, height, nullptr);
 
     TransitionImage(cmd, image,
                     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -556,6 +571,7 @@ bool RenderTexture2DPass(VkCommandBuffer cmd,
                     VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                     VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                     0, 1, 0, 1);
+    target->SetState(RHITextureState::ShaderRead);
     return true;
 }
 
@@ -572,10 +588,10 @@ bool BakeEnvironmentIBLWithVulkan(IRHIDevice* device,
         return false;
     }
 
-    VkDevice logical_device = static_cast<VkDevice>(device->GetNativeDevice());
-    VmaAllocator allocator = static_cast<VmaAllocator>(device->GetVmaAllocator());
-    VkQueue queue = static_cast<VkQueue>(device->GetNativeGraphicsQueue());
-    VkCommandPool command_pool = static_cast<VkCommandPool>(device->GetNativeCommandPool());
+    VkDevice logical_device = static_cast<VulkanRHIDevice*>(device)->NativeDevice();
+    VmaAllocator allocator = static_cast<VulkanRHIDevice*>(device)->NativeVmaAllocator();
+    VkQueue queue = static_cast<VulkanRHIDevice*>(device)->NativeGraphicsQueue();
+    VkCommandPool command_pool = static_cast<VulkanRHIDevice*>(device)->NativeCommandPool();
     if (logical_device == VK_NULL_HANDLE || allocator == VK_NULL_HANDLE ||
         queue == VK_NULL_HANDLE || command_pool == VK_NULL_HANDLE) {
         LOG_ERROR("Invalid Vulkan device handles for IBL baking");
@@ -668,16 +684,16 @@ bool BakeEnvironmentIBLWithVulkan(IRHIDevice* device,
     std::filesystem::path brdf_frag = FindShaderPath(hdr_path, "brdf_lut.frag.spv");
 
     VulkanPipelineResource equirect_pipeline = CreateFullscreenPipeline(
-        logical_device, equirect_vert, equirect_frag, ToVkFormat(env_format),
+        logical_device, equirect_vert, equirect_frag, ToVulkanFormat(env_format),
         source_layout, sizeof(BakePushConstants));
     VulkanPipelineResource irradiance_pipeline = CreateFullscreenPipeline(
-        logical_device, irradiance_vert, irradiance_frag, ToVkFormat(env_format),
+        logical_device, irradiance_vert, irradiance_frag, ToVulkanFormat(env_format),
         source_layout, sizeof(BakePushConstants));
     VulkanPipelineResource prefilter_pipeline = CreateFullscreenPipeline(
-        logical_device, prefilter_vert, prefilter_frag, ToVkFormat(env_format),
+        logical_device, prefilter_vert, prefilter_frag, ToVulkanFormat(env_format),
         source_layout, sizeof(BakePushConstants));
     VulkanPipelineResource brdf_pipeline = CreateFullscreenPipeline(
-        logical_device, brdf_vert, brdf_frag, ToVkFormat(lut_format),
+        logical_device, brdf_vert, brdf_frag, ToVulkanFormat(lut_format),
         VK_NULL_HANDLE, 0);
 
     if (equirect_pipeline.pipeline == VK_NULL_HANDLE ||

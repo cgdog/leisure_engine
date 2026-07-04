@@ -21,6 +21,26 @@ namespace leisure {
         return node;
     }
 
+    void Scene::AddNode(std::shared_ptr<SceneNode> node) {
+        if (!node) {
+            return;
+        }
+
+        const auto existing = std::find_if(
+            root_nodes_.begin(), root_nodes_.end(),
+            [&node](const std::shared_ptr<SceneNode>& root_node) {
+                return root_node.get() == node.get();
+            });
+        if (existing != root_nodes_.end()) {
+            return;
+        }
+
+        if (SceneNode* parent = node->GetParent()) {
+            parent->DetachChild(node.get());
+        }
+        root_nodes_.push_back(std::move(node));
+    }
+
     LightComponent* Scene::CreateLight(
         const std::string& name, LightComponentType type) {
         auto node = CreateNode(name);
@@ -34,28 +54,30 @@ namespace leisure {
     }
 
     bool Scene::RemoveNode(SceneNode* node) {
+        return DetachNode(node) != nullptr;
+    }
+
+    std::shared_ptr<SceneNode> Scene::DetachNode(SceneNode* node) {
         if (!node) {
-            return false;
+            return nullptr;
         }
-        
-        // If node has a parent, remove from parent instead
-        if (node->GetParent()) {
-            node->GetParent()->RemoveChild(node);
-            return true;
+
+        if (SceneNode* parent = node->GetParent()) {
+            return parent->DetachChild(node);
         }
-        
-        // Otherwise, remove from root nodes
+
         auto it = std::find_if(root_nodes_.begin(), root_nodes_.end(),
             [node](const std::shared_ptr<SceneNode>& root_node) {
                 return root_node.get() == node;
             });
-        
-        if (it != root_nodes_.end()) {
-            root_nodes_.erase(it);
-            return true;
+
+        if (it == root_nodes_.end()) {
+            return nullptr;
         }
-        
-        return false;
+
+        std::shared_ptr<SceneNode> detached = std::move(*it);
+        root_nodes_.erase(it);
+        return detached;
     }
 
     SceneNode* Scene::FindNodeByName(const std::string& name) {

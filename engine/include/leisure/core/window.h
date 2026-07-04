@@ -2,9 +2,9 @@
 
 #include "leisure/input/input_events.h"
 
-#include <string>
 #include <functional>
 #include <memory>
+#include <string>
 
 namespace leisure {
     /**
@@ -16,6 +16,20 @@ namespace leisure {
         int height = 720;
         bool resizable = true;
         bool vsync = true;
+    };
+
+    enum class WindowNativeHandleType {
+        Unknown,
+        GLFW,
+    };
+
+    struct WindowNativeHandle {
+        WindowNativeHandleType type = WindowNativeHandleType::Unknown;
+        void* handle = nullptr;
+
+        bool IsValid() const {
+            return type != WindowNativeHandleType::Unknown && handle != nullptr;
+        }
     };
 
     /**
@@ -114,8 +128,8 @@ namespace leisure {
          */
         virtual void SetCloseCallback(std::function<bool()> callback) = 0;
 
-        virtual void SetKeyCallback(
-            std::function<void(const KeyEvent&)> callback) = 0;
+        virtual void
+        SetKeyCallback(std::function<void(const KeyEvent&)> callback) = 0;
         virtual void SetMouseButtonCallback(
             std::function<void(const MouseButtonEvent&)> callback) = 0;
         virtual void SetMouseMoveCallback(
@@ -124,9 +138,19 @@ namespace leisure {
             std::function<void(const MouseScrollEvent&)> callback) = 0;
 
         /**
-         * @brief Gets the native window handle for engine backend integration.
+         * @brief Gets a typed native window handle for backend integration.
          */
-        virtual void* GetNativeWindow() const = 0;
+        virtual WindowNativeHandle GetNativeHandle() const = 0;
+
+        /**
+         * @brief Compatibility path for legacy callers.
+         *
+         * Prefer GetNativeHandle() so backend code can validate the platform
+         * handle kind before casting it.
+         */
+        virtual void* GetNativeWindow() const {
+            return GetNativeHandle().handle;
+        }
 
     protected:
         IWindow() = default;
@@ -139,4 +163,4 @@ namespace leisure {
      * @return std::unique_ptr<IWindow> Platform-specific window implementation.
      */
     std::unique_ptr<IWindow> CreateWindow(const WindowConfig& config);
-}
+} // namespace leisure

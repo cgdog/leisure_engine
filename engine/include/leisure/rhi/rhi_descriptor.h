@@ -10,6 +10,7 @@ namespace leisure {
     class IRHITexture;
     class IRHISampler;
     class IRHIBuffer;
+    class IRHIPipeline;
 
     /**
      * @brief Descriptor type enumeration (backend-agnostic).
@@ -21,9 +22,9 @@ namespace leisure {
     };
 
     /**
-     * @brief Descriptor set layout binding description.
+     * @brief Bind-group layout binding description.
      */
-    struct RHIDescriptorSetLayoutBinding {
+    struct RHIBindGroupLayoutBinding {
         uint32_t set = 0;
         uint32_t binding = 0;
         RHIDescriptorType descriptor_type = RHIDescriptorType::CombinedImageSampler;
@@ -32,85 +33,103 @@ namespace leisure {
     };
 
     /**
-     * @brief Abstract interface for a descriptor set layout.
+     * @brief Abstract interface for a typed bind-group layout.
      */
-    class IRHIDescriptorSetLayout {
+    class IRHIBindGroupLayout {
     public:
-        virtual ~IRHIDescriptorSetLayout() = default;
-        virtual void* GetNativeHandle() const = 0;
+        virtual ~IRHIBindGroupLayout() = default;
+        virtual bool IsValid() const = 0;
+        virtual const std::vector<RHIBindGroupLayoutBinding>& GetBindings() const = 0;
 
     protected:
-        IRHIDescriptorSetLayout() = default;
+        IRHIBindGroupLayout() = default;
     };
 
     /**
-     * @brief Abstract interface for a descriptor pool.
+     * @brief Typed descriptor binding object.
+     *
+     * Bind groups are the backend-neutral public handle for the resources that
+     * get bound to a pipeline set. The initial implementation wraps existing
+     * backend descriptor-set allocations; future backends can replace this with
+     * native argument buffers, descriptor tables, or root descriptor records.
      */
-    class IRHIDescriptorPool {
+    class IRHIBindGroup {
     public:
-        virtual ~IRHIDescriptorPool() = default;
+        virtual ~IRHIBindGroup() = default;
 
         /**
-         * @brief Allocates descriptor sets from the pool.
+         * @brief Returns whether the backend bind group was allocated successfully.
+         */
+        virtual bool IsValid() const = 0;
+
+    protected:
+        IRHIBindGroup() = default;
+    };
+
+    /**
+     * @brief Abstract interface for a typed bind-group pool.
+     */
+    class IRHIBindGroupPool {
+    public:
+        virtual ~IRHIBindGroupPool() = default;
+
+        /**
+         * @brief Allocates a typed bind group from the pool.
+         */
+        virtual std::unique_ptr<IRHIBindGroup> AllocateBindGroup(
+            IRHIBindGroupLayout* layout) = 0;
+
+        /**
+         * @brief Allocates a typed bind group from a pipeline-owned layout.
          *
-         * @param layout Descriptor set layout to allocate against.
-         * @param count Number of sets to allocate.
-         * @return std::vector<void*> Native descriptor set handles.
+         * This is the preferred allocation path for renderer and conformance
+         * code while pipeline layout ownership is being migrated toward typed
+         * bind-group layout objects.
          */
-        virtual void* AllocateDescriptorSet(IRHIDescriptorSetLayout* layout) = 0;
+        virtual std::unique_ptr<IRHIBindGroup> AllocateBindGroup(
+            IRHIPipeline* pipeline, uint32_t set_index) = 0;
 
         /**
-         * @brief Allocates a descriptor set using a raw native layout handle.
-         * Useful when the layout comes from a pipeline rather than a standalone
-         * IRHIDescriptorSetLayout object.
+         * @brief Writes a combined image sampler descriptor into a bind group.
          */
-        virtual void* AllocateDescriptorSetWithRawLayout(void* raw_layout) = 0;
+        virtual void WriteImageSampler(IRHIBindGroup* bind_group,
+                                       uint32_t binding,
+                                       IRHITexture* texture,
+                                       IRHISampler* sampler) = 0;
 
         /**
-         * @brief Writes a combined image sampler descriptor.
-         *
-         * @param descriptor_set Native descriptor set handle.
-         * @param binding Binding index.
-         * @param texture Texture to bind.
-         * @param sampler Sampler to bind.
+         * @brief Writes a buffer descriptor into a bind group.
          */
-        virtual void WriteImageSampler(void* descriptor_set, uint32_t binding,
-                                       IRHITexture* texture, IRHISampler* sampler) = 0;
-
-        /**
-         * @brief Writes a buffer descriptor.
-         */
-        virtual void WriteBuffer(void* descriptor_set, uint32_t binding,
-                                 IRHIBuffer* buffer, size_t offset, size_t range,
+        virtual void WriteBuffer(IRHIBindGroup* bind_group, uint32_t binding,
+                                 IRHIBuffer* buffer, size_t offset,
+                                 size_t range,
                                  RHIDescriptorType descriptor_type) = 0;
 
         /**
-         * @brief Resets the descriptor pool, freeing all allocated descriptor sets.
-         * Must be called between frames if descriptor sets are allocated per-frame.
+         * @brief Resets the bind-group pool.
          */
         virtual void Reset() = 0;
 
         /**
-         * @brief Frees a single descriptor set back to the pool.
-         * Requires the pool to have been created with FREE_DESCRIPTOR_SET_BIT.
+         * @brief Frees a bind group's native allocation back to the pool.
          */
-        virtual void FreeDescriptorSet(void* descriptor_set) = 0;
+        virtual void FreeBindGroup(IRHIBindGroup* bind_group) = 0;
 
     protected:
-        IRHIDescriptorPool() = default;
+        IRHIBindGroupPool() = default;
     };
 
     /**
-     * @brief Factory to create a descriptor set layout.
+     * @brief Factory to create a typed bind-group layout.
      */
-    std::unique_ptr<IRHIDescriptorSetLayout> CreateRHIDescriptorSetLayout(
+    std::unique_ptr<IRHIBindGroupLayout> CreateRHIBindGroupLayout(
         IRHIDevice* device,
-        const std::vector<RHIDescriptorSetLayoutBinding>& bindings);
+        const std::vector<RHIBindGroupLayoutBinding>& bindings);
 
     /**
-     * @brief Factory to create a descriptor pool.
+     * @brief Factory to create a typed bind-group pool.
      */
-    std::unique_ptr<IRHIDescriptorPool> CreateRHIDescriptorPool(
+    std::unique_ptr<IRHIBindGroupPool> CreateRHIBindGroupPool(
         IRHIDevice* device,
         uint32_t max_sets,
         const std::vector<RHIDescriptorType>& pool_types);

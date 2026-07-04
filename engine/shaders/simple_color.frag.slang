@@ -18,6 +18,7 @@ cbuffer PushConstants {
     float roughnessFactor;
     float metallicFactor;
     int useAlbedoTexture;
+    float4 gAlbedoMapUvTransform;
 };
 
 [shader("fragment")]
@@ -31,7 +32,9 @@ float4 main(PSInput input) : SV_Target0 {
     float metallic = clamp(metallicFactor, 0.0, 1.0);
     float4 albedo = baseColor;
     if (useAlbedoTexture != 0) {
-        albedo *= gAlbedoMap.Sample(gAlbedoSampler, input.texcoord);
+        float2 albedoUv = input.texcoord * gAlbedoMapUvTransform.zw +
+            gAlbedoMapUvTransform.xy;
+        albedo *= gAlbedoMap.Sample(gAlbedoSampler, albedoUv);
     }
     float diffuse = max(dot(normal, lightDirection), 0.0);
     float specularPower = lerp(96.0, 8.0, roughness);

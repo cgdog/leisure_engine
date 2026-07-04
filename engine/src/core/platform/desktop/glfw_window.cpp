@@ -1,122 +1,223 @@
 #include "glfw_window.h"
-#include <leisure/core/logger.h>
 #include <GLFW/glfw3.h>
+#include <leisure/core/logger.h>
 
 namespace leisure {
     namespace {
         KeyCode ToKeyCode(int key) {
             switch (key) {
-                case GLFW_KEY_SPACE: return KeyCode::Space;
-                case GLFW_KEY_APOSTROPHE: return KeyCode::Apostrophe;
-                case GLFW_KEY_COMMA: return KeyCode::Comma;
-                case GLFW_KEY_MINUS: return KeyCode::Minus;
-                case GLFW_KEY_PERIOD: return KeyCode::Period;
-                case GLFW_KEY_SLASH: return KeyCode::Slash;
-                case GLFW_KEY_0: return KeyCode::Number0;
-                case GLFW_KEY_1: return KeyCode::Number1;
-                case GLFW_KEY_2: return KeyCode::Number2;
-                case GLFW_KEY_3: return KeyCode::Number3;
-                case GLFW_KEY_4: return KeyCode::Number4;
-                case GLFW_KEY_5: return KeyCode::Number5;
-                case GLFW_KEY_6: return KeyCode::Number6;
-                case GLFW_KEY_7: return KeyCode::Number7;
-                case GLFW_KEY_8: return KeyCode::Number8;
-                case GLFW_KEY_9: return KeyCode::Number9;
-                case GLFW_KEY_SEMICOLON: return KeyCode::Semicolon;
-                case GLFW_KEY_EQUAL: return KeyCode::Equal;
-                case GLFW_KEY_A: return KeyCode::A;
-                case GLFW_KEY_B: return KeyCode::B;
-                case GLFW_KEY_C: return KeyCode::C;
-                case GLFW_KEY_D: return KeyCode::D;
-                case GLFW_KEY_E: return KeyCode::E;
-                case GLFW_KEY_F: return KeyCode::F;
-                case GLFW_KEY_G: return KeyCode::G;
-                case GLFW_KEY_H: return KeyCode::H;
-                case GLFW_KEY_I: return KeyCode::I;
-                case GLFW_KEY_J: return KeyCode::J;
-                case GLFW_KEY_K: return KeyCode::K;
-                case GLFW_KEY_L: return KeyCode::L;
-                case GLFW_KEY_M: return KeyCode::M;
-                case GLFW_KEY_N: return KeyCode::N;
-                case GLFW_KEY_O: return KeyCode::O;
-                case GLFW_KEY_P: return KeyCode::P;
-                case GLFW_KEY_Q: return KeyCode::Q;
-                case GLFW_KEY_R: return KeyCode::R;
-                case GLFW_KEY_S: return KeyCode::S;
-                case GLFW_KEY_T: return KeyCode::T;
-                case GLFW_KEY_U: return KeyCode::U;
-                case GLFW_KEY_V: return KeyCode::V;
-                case GLFW_KEY_W: return KeyCode::W;
-                case GLFW_KEY_X: return KeyCode::X;
-                case GLFW_KEY_Y: return KeyCode::Y;
-                case GLFW_KEY_Z: return KeyCode::Z;
-                case GLFW_KEY_LEFT_BRACKET: return KeyCode::LeftBracket;
-                case GLFW_KEY_BACKSLASH: return KeyCode::Backslash;
-                case GLFW_KEY_RIGHT_BRACKET: return KeyCode::RightBracket;
-                case GLFW_KEY_GRAVE_ACCENT: return KeyCode::GraveAccent;
-                case GLFW_KEY_ESCAPE: return KeyCode::Escape;
-                case GLFW_KEY_ENTER: return KeyCode::Enter;
-                case GLFW_KEY_TAB: return KeyCode::Tab;
-                case GLFW_KEY_BACKSPACE: return KeyCode::Backspace;
-                case GLFW_KEY_INSERT: return KeyCode::Insert;
-                case GLFW_KEY_DELETE: return KeyCode::Delete;
-                case GLFW_KEY_RIGHT: return KeyCode::Right;
-                case GLFW_KEY_LEFT: return KeyCode::Left;
-                case GLFW_KEY_DOWN: return KeyCode::Down;
-                case GLFW_KEY_UP: return KeyCode::Up;
-                case GLFW_KEY_PAGE_UP: return KeyCode::PageUp;
-                case GLFW_KEY_PAGE_DOWN: return KeyCode::PageDown;
-                case GLFW_KEY_HOME: return KeyCode::Home;
-                case GLFW_KEY_END: return KeyCode::End;
-                case GLFW_KEY_CAPS_LOCK: return KeyCode::CapsLock;
-                case GLFW_KEY_SCROLL_LOCK: return KeyCode::ScrollLock;
-                case GLFW_KEY_NUM_LOCK: return KeyCode::NumLock;
-                case GLFW_KEY_PRINT_SCREEN: return KeyCode::PrintScreen;
-                case GLFW_KEY_PAUSE: return KeyCode::Pause;
-                case GLFW_KEY_F1: return KeyCode::F1;
-                case GLFW_KEY_F2: return KeyCode::F2;
-                case GLFW_KEY_F3: return KeyCode::F3;
-                case GLFW_KEY_F4: return KeyCode::F4;
-                case GLFW_KEY_F5: return KeyCode::F5;
-                case GLFW_KEY_F6: return KeyCode::F6;
-                case GLFW_KEY_F7: return KeyCode::F7;
-                case GLFW_KEY_F8: return KeyCode::F8;
-                case GLFW_KEY_F9: return KeyCode::F9;
-                case GLFW_KEY_F10: return KeyCode::F10;
-                case GLFW_KEY_F11: return KeyCode::F11;
-                case GLFW_KEY_F12: return KeyCode::F12;
-                case GLFW_KEY_LEFT_SHIFT: return KeyCode::LeftShift;
-                case GLFW_KEY_LEFT_CONTROL: return KeyCode::LeftControl;
-                case GLFW_KEY_LEFT_ALT: return KeyCode::LeftAlt;
-                case GLFW_KEY_LEFT_SUPER: return KeyCode::LeftSuper;
-                case GLFW_KEY_RIGHT_SHIFT: return KeyCode::RightShift;
-                case GLFW_KEY_RIGHT_CONTROL: return KeyCode::RightControl;
-                case GLFW_KEY_RIGHT_ALT: return KeyCode::RightAlt;
-                case GLFW_KEY_RIGHT_SUPER: return KeyCode::RightSuper;
-                case GLFW_KEY_MENU: return KeyCode::Menu;
-                default: return KeyCode::Unknown;
+            case GLFW_KEY_SPACE:
+                return KeyCode::Space;
+            case GLFW_KEY_APOSTROPHE:
+                return KeyCode::Apostrophe;
+            case GLFW_KEY_COMMA:
+                return KeyCode::Comma;
+            case GLFW_KEY_MINUS:
+                return KeyCode::Minus;
+            case GLFW_KEY_PERIOD:
+                return KeyCode::Period;
+            case GLFW_KEY_SLASH:
+                return KeyCode::Slash;
+            case GLFW_KEY_0:
+                return KeyCode::Number0;
+            case GLFW_KEY_1:
+                return KeyCode::Number1;
+            case GLFW_KEY_2:
+                return KeyCode::Number2;
+            case GLFW_KEY_3:
+                return KeyCode::Number3;
+            case GLFW_KEY_4:
+                return KeyCode::Number4;
+            case GLFW_KEY_5:
+                return KeyCode::Number5;
+            case GLFW_KEY_6:
+                return KeyCode::Number6;
+            case GLFW_KEY_7:
+                return KeyCode::Number7;
+            case GLFW_KEY_8:
+                return KeyCode::Number8;
+            case GLFW_KEY_9:
+                return KeyCode::Number9;
+            case GLFW_KEY_SEMICOLON:
+                return KeyCode::Semicolon;
+            case GLFW_KEY_EQUAL:
+                return KeyCode::Equal;
+            case GLFW_KEY_A:
+                return KeyCode::A;
+            case GLFW_KEY_B:
+                return KeyCode::B;
+            case GLFW_KEY_C:
+                return KeyCode::C;
+            case GLFW_KEY_D:
+                return KeyCode::D;
+            case GLFW_KEY_E:
+                return KeyCode::E;
+            case GLFW_KEY_F:
+                return KeyCode::F;
+            case GLFW_KEY_G:
+                return KeyCode::G;
+            case GLFW_KEY_H:
+                return KeyCode::H;
+            case GLFW_KEY_I:
+                return KeyCode::I;
+            case GLFW_KEY_J:
+                return KeyCode::J;
+            case GLFW_KEY_K:
+                return KeyCode::K;
+            case GLFW_KEY_L:
+                return KeyCode::L;
+            case GLFW_KEY_M:
+                return KeyCode::M;
+            case GLFW_KEY_N:
+                return KeyCode::N;
+            case GLFW_KEY_O:
+                return KeyCode::O;
+            case GLFW_KEY_P:
+                return KeyCode::P;
+            case GLFW_KEY_Q:
+                return KeyCode::Q;
+            case GLFW_KEY_R:
+                return KeyCode::R;
+            case GLFW_KEY_S:
+                return KeyCode::S;
+            case GLFW_KEY_T:
+                return KeyCode::T;
+            case GLFW_KEY_U:
+                return KeyCode::U;
+            case GLFW_KEY_V:
+                return KeyCode::V;
+            case GLFW_KEY_W:
+                return KeyCode::W;
+            case GLFW_KEY_X:
+                return KeyCode::X;
+            case GLFW_KEY_Y:
+                return KeyCode::Y;
+            case GLFW_KEY_Z:
+                return KeyCode::Z;
+            case GLFW_KEY_LEFT_BRACKET:
+                return KeyCode::LeftBracket;
+            case GLFW_KEY_BACKSLASH:
+                return KeyCode::Backslash;
+            case GLFW_KEY_RIGHT_BRACKET:
+                return KeyCode::RightBracket;
+            case GLFW_KEY_GRAVE_ACCENT:
+                return KeyCode::GraveAccent;
+            case GLFW_KEY_ESCAPE:
+                return KeyCode::Escape;
+            case GLFW_KEY_ENTER:
+                return KeyCode::Enter;
+            case GLFW_KEY_TAB:
+                return KeyCode::Tab;
+            case GLFW_KEY_BACKSPACE:
+                return KeyCode::Backspace;
+            case GLFW_KEY_INSERT:
+                return KeyCode::Insert;
+            case GLFW_KEY_DELETE:
+                return KeyCode::Delete;
+            case GLFW_KEY_RIGHT:
+                return KeyCode::Right;
+            case GLFW_KEY_LEFT:
+                return KeyCode::Left;
+            case GLFW_KEY_DOWN:
+                return KeyCode::Down;
+            case GLFW_KEY_UP:
+                return KeyCode::Up;
+            case GLFW_KEY_PAGE_UP:
+                return KeyCode::PageUp;
+            case GLFW_KEY_PAGE_DOWN:
+                return KeyCode::PageDown;
+            case GLFW_KEY_HOME:
+                return KeyCode::Home;
+            case GLFW_KEY_END:
+                return KeyCode::End;
+            case GLFW_KEY_CAPS_LOCK:
+                return KeyCode::CapsLock;
+            case GLFW_KEY_SCROLL_LOCK:
+                return KeyCode::ScrollLock;
+            case GLFW_KEY_NUM_LOCK:
+                return KeyCode::NumLock;
+            case GLFW_KEY_PRINT_SCREEN:
+                return KeyCode::PrintScreen;
+            case GLFW_KEY_PAUSE:
+                return KeyCode::Pause;
+            case GLFW_KEY_F1:
+                return KeyCode::F1;
+            case GLFW_KEY_F2:
+                return KeyCode::F2;
+            case GLFW_KEY_F3:
+                return KeyCode::F3;
+            case GLFW_KEY_F4:
+                return KeyCode::F4;
+            case GLFW_KEY_F5:
+                return KeyCode::F5;
+            case GLFW_KEY_F6:
+                return KeyCode::F6;
+            case GLFW_KEY_F7:
+                return KeyCode::F7;
+            case GLFW_KEY_F8:
+                return KeyCode::F8;
+            case GLFW_KEY_F9:
+                return KeyCode::F9;
+            case GLFW_KEY_F10:
+                return KeyCode::F10;
+            case GLFW_KEY_F11:
+                return KeyCode::F11;
+            case GLFW_KEY_F12:
+                return KeyCode::F12;
+            case GLFW_KEY_LEFT_SHIFT:
+                return KeyCode::LeftShift;
+            case GLFW_KEY_LEFT_CONTROL:
+                return KeyCode::LeftControl;
+            case GLFW_KEY_LEFT_ALT:
+                return KeyCode::LeftAlt;
+            case GLFW_KEY_LEFT_SUPER:
+                return KeyCode::LeftSuper;
+            case GLFW_KEY_RIGHT_SHIFT:
+                return KeyCode::RightShift;
+            case GLFW_KEY_RIGHT_CONTROL:
+                return KeyCode::RightControl;
+            case GLFW_KEY_RIGHT_ALT:
+                return KeyCode::RightAlt;
+            case GLFW_KEY_RIGHT_SUPER:
+                return KeyCode::RightSuper;
+            case GLFW_KEY_MENU:
+                return KeyCode::Menu;
+            default:
+                return KeyCode::Unknown;
             }
         }
 
         MouseButton ToMouseButton(int button) {
             switch (button) {
-                case GLFW_MOUSE_BUTTON_LEFT: return MouseButton::Left;
-                case GLFW_MOUSE_BUTTON_RIGHT: return MouseButton::Right;
-                case GLFW_MOUSE_BUTTON_MIDDLE: return MouseButton::Middle;
-                case GLFW_MOUSE_BUTTON_4: return MouseButton::Button4;
-                case GLFW_MOUSE_BUTTON_5: return MouseButton::Button5;
-                case GLFW_MOUSE_BUTTON_6: return MouseButton::Button6;
-                case GLFW_MOUSE_BUTTON_7: return MouseButton::Button7;
-                case GLFW_MOUSE_BUTTON_8: return MouseButton::Button8;
-                default: return MouseButton::Count;
+            case GLFW_MOUSE_BUTTON_LEFT:
+                return MouseButton::Left;
+            case GLFW_MOUSE_BUTTON_RIGHT:
+                return MouseButton::Right;
+            case GLFW_MOUSE_BUTTON_MIDDLE:
+                return MouseButton::Middle;
+            case GLFW_MOUSE_BUTTON_4:
+                return MouseButton::Button4;
+            case GLFW_MOUSE_BUTTON_5:
+                return MouseButton::Button5;
+            case GLFW_MOUSE_BUTTON_6:
+                return MouseButton::Button6;
+            case GLFW_MOUSE_BUTTON_7:
+                return MouseButton::Button7;
+            case GLFW_MOUSE_BUTTON_8:
+                return MouseButton::Button8;
+            default:
+                return MouseButton::Count;
             }
         }
 
         InputButtonAction ToButtonAction(int action) {
             switch (action) {
-                case GLFW_PRESS: return InputButtonAction::Press;
-                case GLFW_REPEAT: return InputButtonAction::Repeat;
-                default: return InputButtonAction::Release;
+            case GLFW_PRESS:
+                return InputButtonAction::Press;
+            case GLFW_REPEAT:
+                return InputButtonAction::Repeat;
+            default:
+                return InputButtonAction::Release;
             }
         }
 
@@ -154,8 +255,7 @@ namespace leisure {
          * 
          * @param config Window configuration parameters.
          */
-        explicit Impl(const WindowConfig& config)
-            : config_(config) {
+        explicit Impl(const WindowConfig& config) : config_(config) {
         }
 
         /**
@@ -185,13 +285,8 @@ namespace leisure {
                 glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
             }
 
-            window_ = glfwCreateWindow(
-                config_.width,
-                config_.height,
-                config_.title.c_str(),
-                nullptr,
-                nullptr
-            );
+            window_ = glfwCreateWindow(config_.width, config_.height,
+                                       config_.title.c_str(), nullptr, nullptr);
 
             if (!window_) {
                 LOG_ERROR("Failed to create GLFW window");
@@ -201,8 +296,8 @@ namespace leisure {
 
             glfwSetWindowUserPointer(window_, this);
             glfwGetWindowSize(window_, &content_width_, &content_height_);
-            glfwGetFramebufferSize(
-                window_, &framebuffer_width_, &framebuffer_height_);
+            glfwGetFramebufferSize(window_, &framebuffer_width_,
+                                   &framebuffer_height_);
             glfwSetFramebufferSizeCallback(window_, FramebufferSizeCallback);
             glfwSetWindowSizeCallback(window_, WindowSizeCallback);
             glfwSetWindowCloseCallback(window_, WindowCloseCallback);
@@ -211,7 +306,8 @@ namespace leisure {
             glfwSetCursorPosCallback(window_, CursorPositionCallback);
             glfwSetScrollCallback(window_, ScrollCallback);
 
-            LOG_INFO("Window created: {}x{} - {}", config_.width, config_.height, config_.title);
+            LOG_INFO("Window created: {}x{} - {}", config_.width, config_.height,
+                     config_.title);
             
             return true;
         }
@@ -311,16 +407,15 @@ namespace leisure {
             mouse_button_callback_ = std::move(callback);
         }
 
-        void SetMouseMoveCallback(
-            std::function<void(const MouseMoveEvent&)> callback) {
+        void
+        SetMouseMoveCallback(std::function<void(const MouseMoveEvent&)> callback) {
             mouse_move_callback_ = std::move(callback);
             if (window_ && mouse_move_callback_) {
                 double x = 0.0;
                 double y = 0.0;
                 glfwGetCursorPos(window_, &x, &y);
                 mouse_move_callback_(MouseMoveEvent{
-                    .position = Vec2(
-                        static_cast<float>(x), static_cast<float>(y)),
+                    .position = Vec2(static_cast<float>(x), static_cast<float>(y)),
                 });
             }
         }
@@ -347,7 +442,8 @@ namespace leisure {
          * @param width New framebuffer width.
          * @param height New framebuffer height.
          */
-        static void FramebufferSizeCallback(GLFWwindow* window, int width, int height) {
+        static void FramebufferSizeCallback(GLFWwindow* window, int width,
+                                            int height) {
             auto* self = static_cast<Impl*>(glfwGetWindowUserPointer(window));
             if (self) {
                 self->framebuffer_width_ = width;
@@ -359,8 +455,7 @@ namespace leisure {
             }
         }
 
-        static void WindowSizeCallback(GLFWwindow* window, int width,
-                                       int height) {
+        static void WindowSizeCallback(GLFWwindow* window, int width, int height) {
             auto* self = static_cast<Impl*>(glfwGetWindowUserPointer(window));
             if (self) {
                 self->content_width_ = width;
@@ -392,8 +487,8 @@ namespace leisure {
             }
         }
 
-        static void MouseButtonCallback(GLFWwindow* window, int button,
-                                        int action, int modifiers) {
+        static void MouseButtonCallback(GLFWwindow* window, int button, int action,
+                                        int modifiers) {
             auto* self = static_cast<Impl*>(glfwGetWindowUserPointer(window));
             if (self && self->mouse_button_callback_) {
                 self->mouse_button_callback_(MouseButtonEvent{
@@ -404,13 +499,11 @@ namespace leisure {
             }
         }
 
-        static void CursorPositionCallback(GLFWwindow* window, double x,
-                                           double y) {
+        static void CursorPositionCallback(GLFWwindow* window, double x, double y) {
             auto* self = static_cast<Impl*>(glfwGetWindowUserPointer(window));
             if (self && self->mouse_move_callback_) {
                 self->mouse_move_callback_(MouseMoveEvent{
-                    .position = Vec2(
-                        static_cast<float>(x), static_cast<float>(y)),
+                    .position = Vec2(static_cast<float>(x), static_cast<float>(y)),
                 });
             }
         }
@@ -420,8 +513,7 @@ namespace leisure {
             auto* self = static_cast<Impl*>(glfwGetWindowUserPointer(window));
             if (self && self->mouse_scroll_callback_) {
                 self->mouse_scroll_callback_(MouseScrollEvent{
-                    .offset = Vec2(
-                        static_cast<float>(x_offset),
+                    .offset = Vec2(static_cast<float>(x_offset),
                         static_cast<float>(y_offset)),
                 });
             }
@@ -499,8 +591,7 @@ namespace leisure {
         impl_->SetCloseCallback(std::move(callback));
     }
 
-    void GLFWWindow::SetKeyCallback(
-        std::function<void(const KeyEvent&)> callback) {
+    void GLFWWindow::SetKeyCallback(std::function<void(const KeyEvent&)> callback) {
         impl_->SetKeyCallback(std::move(callback));
     }
 
@@ -519,7 +610,14 @@ namespace leisure {
         impl_->SetMouseScrollCallback(std::move(callback));
     }
 
-    void* GLFWWindow::GetNativeWindow() const {
-        return impl_->GetNativeWindow();
+    WindowNativeHandle GLFWWindow::GetNativeHandle() const {
+        return WindowNativeHandle{
+            .type = WindowNativeHandleType::GLFW,
+            .handle = impl_->GetNativeWindow(),
+        };
     }
-}
+
+    void* GLFWWindow::GetNativeWindow() const {
+        return GetNativeHandle().handle;
+    }
+} // namespace leisure

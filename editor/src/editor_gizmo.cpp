@@ -227,6 +227,32 @@ bool ProjectRayOnEditorGizmoAxis(
     return true;
 }
 
+bool ProjectRayOnEditorPlane(const EditorRay& ray,
+                             const Vec3& plane_origin,
+                             const Vec3& plane_normal,
+                             Vec3* world_position) {
+    if (!world_position || Length(ray.direction) <= kGizmoEpsilon ||
+        Length(plane_normal) <= kGizmoEpsilon) {
+        return false;
+    }
+
+    const Vec3 ray_direction = Normalize(ray.direction);
+    const Vec3 normal = Normalize(plane_normal);
+    const float denominator = Dot(ray_direction, normal);
+    if (std::abs(denominator) <= kGizmoEpsilon) {
+        return false;
+    }
+
+    const float ray_parameter =
+        Dot(plane_origin - ray.origin, normal) / denominator;
+    if (ray_parameter < 0.0f) {
+        return false;
+    }
+
+    *world_position = ray.origin + ray_direction * ray_parameter;
+    return true;
+}
+
 float ComputeEditorGizmoLength(
     const Vec3& origin, const Vec3& camera_position) {
     const float distance = Length(origin - camera_position);

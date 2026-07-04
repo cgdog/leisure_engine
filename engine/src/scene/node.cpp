@@ -242,10 +242,11 @@ namespace leisure {
         }
         
         if (child->parent_) {
-            child->parent_->RemoveChild(child.get());
+            child->parent_->DetachChild(child.get());
         }
         
         child->parent_ = this;
+        child->transform_.SetParent(&transform_);
         children_.push_back(std::move(child));
     }
 
@@ -253,16 +254,29 @@ namespace leisure {
         if (!child) {
             return;
         }
-        
+
+        DetachChild(child);
+    }
+
+    std::shared_ptr<SceneNode> SceneNode::DetachChild(SceneNode* child) {
+        if (!child) {
+            return nullptr;
+        }
+
         auto it = std::find_if(children_.begin(), children_.end(),
             [child](const std::shared_ptr<SceneNode>& node) {
                 return node.get() == child;
             });
-        
-        if (it != children_.end()) {
-            (*it)->parent_ = nullptr;
-            children_.erase(it);
+
+        if (it == children_.end()) {
+            return nullptr;
         }
+
+        std::shared_ptr<SceneNode> detached = std::move(*it);
+        detached->parent_ = nullptr;
+        detached->transform_.SetParent(nullptr);
+        children_.erase(it);
+        return detached;
     }
 
     MeshRenderer& SceneNode::GetOrCreateMeshRenderer() {

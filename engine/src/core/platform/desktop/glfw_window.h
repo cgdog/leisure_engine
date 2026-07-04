@@ -83,8 +83,7 @@ namespace leisure {
          * to accept the close request, or false to keep the window open.
          */
         void SetCloseCallback(std::function<bool()> callback) override;
-        void SetKeyCallback(
-            std::function<void(const KeyEvent&)> callback) override;
+        void SetKeyCallback(std::function<void(const KeyEvent&)> callback) override;
         void SetMouseButtonCallback(
             std::function<void(const MouseButtonEvent&)> callback) override;
         void SetMouseMoveCallback(
@@ -95,10 +94,11 @@ namespace leisure {
         /**
          * @brief Gets the native window handle for engine backend integration.
          */
+        WindowNativeHandle GetNativeHandle() const override;
         void* GetNativeWindow() const override;
 
     private:
         class Impl;
         std::unique_ptr<Impl> impl_;
     };
-}
+} // namespace leisure

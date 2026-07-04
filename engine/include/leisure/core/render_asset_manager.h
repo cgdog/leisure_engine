@@ -131,6 +131,7 @@ public:
     TextureHandle RegisterTexture(const std::shared_ptr<Texture>& texture,
                                   const std::string& cache_key = {});
     TextureHandle LoadTexture(const std::string& path);
+    TextureHandle LoadTexture(const std::string& path, bool srgb);
     EnvironmentTextureHandles LoadEnvironmentMap(const std::string& path,
                                                  uint32_t cube_face_size);
     GLTFSceneInstance CreateGLTFSceneInstance(

@@ -138,4 +138,58 @@ bool PickEditorLightOverlayScreen(
     return true;
 }
 
+bool PickEditorLightOverlayOriginScreen(
+    const Vec2& mouse_position,
+    const Vec2& origin_position,
+    bool origin_visible,
+    std::span<const EditorLightOverlayScreenLine>,
+    float,
+    float origin_pick_radius,
+    EditorLightOverlayScreenHit* hit) {
+    if (!hit || origin_pick_radius <= 0.0f || !origin_visible) {
+        return false;
+    }
+
+    const float origin_distance = Length(mouse_position - origin_position);
+    if (origin_distance > origin_pick_radius) {
+        return false;
+    }
+
+    hit->distance_pixels = origin_distance;
+    hit->origin = true;
+    return true;
+}
+
+bool PickEditorLightOverlayDirectionHandleScreen(
+    const Vec2& mouse_position,
+    std::span<const EditorLightOverlayScreenLine> lines,
+    float handle_pick_radius,
+    EditorLightOverlayScreenHit* hit) {
+    if (!hit || handle_pick_radius <= 0.0f) {
+        return false;
+    }
+
+    EditorLightOverlayScreenHit best_hit;
+    float best_distance = std::numeric_limits<float>::max();
+    for (const EditorLightOverlayScreenLine& line : lines) {
+        if (!line.visible) {
+            continue;
+        }
+
+        const float handle_distance = Length(mouse_position - line.to);
+        if (handle_distance <= handle_pick_radius &&
+            handle_distance < best_distance) {
+            best_distance = handle_distance;
+            best_hit.distance_pixels = handle_distance;
+            best_hit.origin = false;
+        }
+    }
+
+    if (best_distance == std::numeric_limits<float>::max()) {
+        return false;
+    }
+    *hit = best_hit;
+    return true;
+}
+
 }  // namespace leisure::editor

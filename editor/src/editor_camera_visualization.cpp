@@ -69,30 +69,82 @@ BuildEditorCameraFrustumLines(const EditorCameraFrustumDesc& desc) {
     const float aspect_ratio = std::max(desc.aspect_ratio, 0.001f);
     const float visual_far = ComputeEditorCameraFrustumVisualFarPlane(
         desc.near_plane, desc.far_plane, desc.visual_far_plane);
-    const float half_height =
-        std::tan(vertical_fov * 0.5f) * visual_far;
-    const float half_width = half_height * aspect_ratio;
-    const Vec3 center = desc.origin + forward * visual_far;
+    const float visual_near =
+        std::min(std::max(desc.near_plane, 0.001f), visual_far - 0.0005f);
 
-    const Vec3 top_left =
-        center - right * half_width + up * half_height;
-    const Vec3 top_right =
-        center + right * half_width + up * half_height;
-    const Vec3 bottom_right =
-        center + right * half_width - up * half_height;
-    const Vec3 bottom_left =
-        center - right * half_width - up * half_height;
+    float far_half_height = 0.0f;
+    float near_half_height = 0.0f;
+    if (desc.orthographic) {
+        far_half_height = std::max(desc.orthographic_size, 0.001f) * 0.5f;
+        near_half_height = far_half_height;
+    } else {
+        const float half_fov_tangent = std::tan(vertical_fov * 0.5f);
+        far_half_height = half_fov_tangent * visual_far;
+        near_half_height = half_fov_tangent * visual_near;
+    }
+    const float far_half_width = far_half_height * aspect_ratio;
+    const float near_half_width = near_half_height * aspect_ratio;
+
+    const Vec3 far_center = desc.origin + forward * visual_far;
+    const Vec3 far_top_left =
+        far_center - right * far_half_width + up * far_half_height;
+    const Vec3 far_top_right =
+        far_center + right * far_half_width + up * far_half_height;
+    const Vec3 far_bottom_right =
+        far_center + right * far_half_width - up * far_half_height;
+    const Vec3 far_bottom_left =
+        far_center - right * far_half_width - up * far_half_height;
+
+    const Vec3 near_center = desc.origin + forward * visual_near;
+    const Vec3 near_top_left =
+        near_center - right * near_half_width + up * near_half_height;
+    const Vec3 near_top_right =
+        near_center + right * near_half_width + up * near_half_height;
+    const Vec3 near_bottom_right =
+        near_center + right * near_half_width - up * near_half_height;
+    const Vec3 near_bottom_left =
+        near_center - right * near_half_width - up * near_half_height;
+
+    if (desc.orthographic) {
+        return {
+            EditorCameraFrustumLine{near_top_left, far_top_left},
+            EditorCameraFrustumLine{near_top_right, far_top_right},
+            EditorCameraFrustumLine{near_bottom_right, far_bottom_right},
+            EditorCameraFrustumLine{near_bottom_left, far_bottom_left},
+            EditorCameraFrustumLine{far_top_left, far_top_right},
+            EditorCameraFrustumLine{far_top_right, far_bottom_right},
+            EditorCameraFrustumLine{far_bottom_right, far_bottom_left},
+            EditorCameraFrustumLine{far_bottom_left, far_top_left},
+            EditorCameraFrustumLine{near_top_left, near_top_right},
+            EditorCameraFrustumLine{near_top_right, near_bottom_right},
+            EditorCameraFrustumLine{near_bottom_right, near_bottom_left},
+            EditorCameraFrustumLine{near_bottom_left, near_top_left},
+        };
+    }
 
     return {
-        EditorCameraFrustumLine{desc.origin, top_left},
-        EditorCameraFrustumLine{desc.origin, top_right},
-        EditorCameraFrustumLine{desc.origin, bottom_right},
-        EditorCameraFrustumLine{desc.origin, bottom_left},
-        EditorCameraFrustumLine{top_left, top_right},
-        EditorCameraFrustumLine{top_right, bottom_right},
-        EditorCameraFrustumLine{bottom_right, bottom_left},
-        EditorCameraFrustumLine{bottom_left, top_left},
+        EditorCameraFrustumLine{desc.origin, far_top_left},
+        EditorCameraFrustumLine{desc.origin, far_top_right},
+        EditorCameraFrustumLine{desc.origin, far_bottom_right},
+        EditorCameraFrustumLine{desc.origin, far_bottom_left},
+        EditorCameraFrustumLine{far_top_left, far_top_right},
+        EditorCameraFrustumLine{far_top_right, far_bottom_right},
+        EditorCameraFrustumLine{far_bottom_right, far_bottom_left},
+        EditorCameraFrustumLine{far_bottom_left, far_top_left},
+        EditorCameraFrustumLine{near_top_left, near_top_right},
+        EditorCameraFrustumLine{near_top_right, near_bottom_right},
+        EditorCameraFrustumLine{near_bottom_right, near_bottom_left},
+        EditorCameraFrustumLine{near_bottom_left, near_top_left},
     };
+}
+
+Vec3 BuildEditorCameraFrustumAimHandle(
+    const EditorCameraFrustumDesc& desc) {
+    const Vec3 forward =
+        NormalizeAxisOrDefault(desc.forward, Vec3(0.0f, 0.0f, -1.0f));
+    const float visual_far = ComputeEditorCameraFrustumVisualFarPlane(
+        desc.near_plane, desc.far_plane, desc.visual_far_plane);
+    return desc.origin + forward * visual_far;
 }
 
 bool PickEditorCameraFrustumScreen(
@@ -140,6 +192,26 @@ bool PickEditorCameraFrustumScreen(
         return false;
     }
     *hit = best_hit;
+    return true;
+}
+
+bool PickEditorCameraFrustumAimHandleScreen(
+    const Vec2& mouse_position,
+    const Vec2& handle_position,
+    bool handle_visible,
+    float handle_pick_radius,
+    EditorCameraFrustumScreenHit* hit) {
+    if (!hit || handle_pick_radius <= 0.0f || !handle_visible) {
+        return false;
+    }
+
+    const float handle_distance = Length(mouse_position - handle_position);
+    if (handle_distance > handle_pick_radius) {
+        return false;
+    }
+
+    hit->distance_pixels = handle_distance;
+    hit->origin = false;
     return true;
 }
 

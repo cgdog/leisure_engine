@@ -24,15 +24,12 @@ int main(int argc, char* argv[]) {
     }
 
     auto* scene = engine.GetScene();
-    auto* renderer = engine.GetRenderer();
     auto* physics_world = engine.GetPhysicsWorld();
     auto* input = engine.GetInputSystem();
-    auto* resource_manager = engine.GetResourceManager();
 
     examples::physics::RenderResources render_resources;
     if (!examples::physics::CreateRenderResources(
-            argv[0], &engine, resource_manager, scene,
-            &render_resources)) {
+            argv[0], &engine, scene, &render_resources)) {
         return -1;
     }
 
@@ -41,16 +38,14 @@ int main(int argc, char* argv[]) {
 
     const Vec4 ground_color(0.34f, 0.42f, 0.3f, 1.0f);
     CreateBox(
-        physics_world, scene, renderer, resource_manager,
-        &render_resources, "StartGround",
+        physics_world, scene, &render_resources, "StartGround",
         Vec3(0.0f, -0.5f, 2.0f), Vec3(10.0f, 1.0f, 12.0f),
         ground_color, PhysicsMotionType::Static);
 
     for (int i = 0; i < 5; ++i) {
         const float height = 0.25f + i * 0.22f;
         CreateBox(
-            physics_world, scene, renderer, resource_manager,
-            &render_resources, "UnevenStep",
+            physics_world, scene, &render_resources, "UnevenStep",
             Vec3(-3.0f + i * 1.4f, height * 0.5f, -5.0f),
             Vec3(1.4f, height, 3.0f),
             Vec4(0.45f, 0.5f, 0.38f, 1.0f),
@@ -60,23 +55,21 @@ int main(int argc, char* argv[]) {
     const Quat ramp_rotation =
         AngleAxis(Radians(-13.0f), Vec3(1.0f, 0.0f, 0.0f));
     CreateBox(
-        physics_world, scene, renderer, resource_manager,
-        &render_resources, "Ramp", Vec3(4.0f, 0.65f, -4.5f),
+        physics_world, scene, &render_resources, "Ramp",
+        Vec3(4.0f, 0.65f, -4.5f),
         Vec3(3.0f, 0.35f, 5.5f),
         Vec4(0.52f, 0.43f, 0.28f, 1.0f),
         PhysicsMotionType::Static, ramp_rotation);
 
     CreateBox(
-        physics_world, scene, renderer, resource_manager,
-        &render_resources, "FarGround",
+        physics_world, scene, &render_resources, "FarGround",
         Vec3(0.0f, -0.1f, -14.0f), Vec3(10.0f, 0.8f, 8.0f),
         ground_color, PhysicsMotionType::Static);
 
     for (int i = 0; i < 9; ++i) {
         const float x = (i - 4) * 1.15f;
         CreateBox(
-            physics_world, scene, renderer, resource_manager,
-            &render_resources, "BridgePlank",
+            physics_world, scene, &render_resources, "BridgePlank",
             Vec3(x, 0.3f + 0.08f * std::cos(i * 0.8f), -9.2f),
             Vec3(1.05f, 0.28f, 3.0f),
             Vec4(0.48f, 0.28f, 0.13f, 1.0f),
@@ -84,13 +77,13 @@ int main(int argc, char* argv[]) {
     }
 
     CreateBox(
-        physics_world, scene, renderer, resource_manager,
-        &render_resources, "ObstacleA", Vec3(-2.2f, 0.75f, 0.0f),
+        physics_world, scene, &render_resources, "ObstacleA",
+        Vec3(-2.2f, 0.75f, 0.0f),
         Vec3(1.5f), Vec4(0.85f, 0.25f, 0.18f, 1.0f),
         PhysicsMotionType::Static);
     CreateBox(
-        physics_world, scene, renderer, resource_manager,
-        &render_resources, "ObstacleB", Vec3(2.1f, 1.0f, -1.4f),
+        physics_world, scene, &render_resources, "ObstacleB",
+        Vec3(2.1f, 1.0f, -1.4f),
         Vec3(1.2f, 2.0f, 1.2f),
         Vec4(0.2f, 0.5f, 0.95f, 1.0f),
         PhysicsMotionType::Static);
@@ -106,8 +99,7 @@ int main(int argc, char* argv[]) {
         (character_desc.radius - kCharacterVisualInset) / 0.5f;
 
     auto character_node = CreateVisualNode(
-        scene, renderer, resource_manager, &render_resources,
-        "Character", "capsule",
+        scene, &render_resources, "Character", "capsule",
         character_desc.position +
             Vec3(0.0f,
                       0.5f * character_desc.height + character_desc.radius,

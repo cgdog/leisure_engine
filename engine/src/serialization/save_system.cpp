@@ -3,6 +3,7 @@
 #include <chrono>
 #include <fstream>
 #include <iomanip>
+#include <mutex>
 #include <sstream>
 #include <system_error>
 #include <utility>
@@ -136,6 +137,23 @@ SaveOperationResult WriteSafely(
             return result;
         }
     }
+    error.clear();
+    const bool target_exists = std::filesystem::exists(path, error);
+    if (error) {
+        result.error = "Failed to inspect save path: " + error.message();
+        return result;
+    }
+    if (target_exists) {
+        error.clear();
+        if (std::filesystem::is_directory(path, error)) {
+            result.error = "Save path points to a directory";
+            return result;
+        }
+        if (error) {
+            result.error = "Failed to inspect save path: " + error.message();
+            return result;
+        }
+    }
 
     const std::filesystem::path temporary =
         std::filesystem::path(path.string() + ".tmp");
@@ -249,6 +267,7 @@ SaveLoadResult LoadSingle(const std::filesystem::path& path) {
 struct SaveSystem::Impl {
     SaveSystemConfig config;
     std::map<uint32_t, Migration> migrations;
+    std::shared_ptr<std::mutex> write_mutex = std::make_shared<std::mutex>();
 };
 
 SaveSystem::SaveSystem(const SaveSystemConfig& config)
@@ -271,6 +290,7 @@ SaveOperationResult SaveSystem::Save(
     const std::filesystem::path& path,
     const SerializationValue& payload,
     const SaveCustomVersions& custom_versions) const {
+    std::scoped_lock lock(*impl_->write_mutex);
     return WriteSafely(
         impl_->config, path, payload, custom_versions);
 }
@@ -279,11 +299,14 @@ std::future<SaveOperationResult> SaveSystem::SaveAsync(
     std::filesystem::path path, SerializationValue payload,
     SaveCustomVersions custom_versions) const {
     const SaveSystemConfig config = impl_->config;
+    std::shared_ptr<std::mutex> write_mutex = impl_->write_mutex;
     return std::async(
         std::launch::async,
         [config, path = std::move(path),
          payload = std::move(payload),
-         custom_versions = std::move(custom_versions)]() {
+         custom_versions = std::move(custom_versions),
+         write_mutex = std::move(write_mutex)]() {
+            std::scoped_lock lock(*write_mutex);
             return WriteSafely(
                 config, path, payload, custom_versions);
         });

@@ -2,6 +2,7 @@
 
 #include "leisure/rhi/rhi_constants.h"
 #include "leisure/rhi/rhi_device.h"
+#include "vulkan_rhi_device.h"
 #include "vulkan_rhi_shader.h"
 
 #include <algorithm>
@@ -83,7 +84,7 @@ VkFrontFace ToVkFrontFace(uint32_t front_face) {
         VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
 }
 
-VkFormat ToVkAttachmentFormat(uint32_t format) {
+VkFormat ToVkAttachmentFormat(RHIFormat format) {
     switch (format) {
         case Format::B8G8R8A8_SRGB: return VK_FORMAT_B8G8R8A8_SRGB;
         case Format::B8G8R8A8_UNORM: return VK_FORMAT_B8G8R8A8_UNORM;
@@ -96,29 +97,46 @@ VkFormat ToVkAttachmentFormat(uint32_t format) {
     }
 }
 
+VkFormat ToVkAttributeFormat(RHIFormat format) {
+    switch (format) {
+        case Format::R32G32B32A32_UINT:
+            return VK_FORMAT_R32G32B32A32_UINT;
+        case Format::R32G32B32A32_SFLOAT:
+            return VK_FORMAT_R32G32B32A32_SFLOAT;
+        case Format::R32G32B32_SFLOAT:
+            return VK_FORMAT_R32G32B32_SFLOAT;
+        case Format::R32G32_SFLOAT:
+            return VK_FORMAT_R32G32_SFLOAT;
+        case Format::R32_SFLOAT:
+            return VK_FORMAT_R32_SFLOAT;
+        default:
+            return VK_FORMAT_UNDEFINED;
+    }
+}
+
 VkShaderModule GetShaderModule(IRHIShader* shader) {
     auto* vulkan_shader = dynamic_cast<VulkanRHIShader*>(shader);
-    return vulkan_shader ?
-        static_cast<VkShaderModule>(vulkan_shader->GetNativeHandle()) : VK_NULL_HANDLE;
+    return vulkan_shader && vulkan_shader->IsValid() ?
+        vulkan_shader->NativeShaderModule() : VK_NULL_HANDLE;
 }
 
 }  // namespace
 
 VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& desc) {
-    logical_device_ = static_cast<VkDevice>(device->GetNativeDevice());
+    logical_device_ = static_cast<VulkanRHIDevice*>(device)->NativeDevice();
     bind_point_ = desc.compute_shader ?
         RHIPipelineBindPoint::Compute : RHIPipelineBindPoint::Graphics;
 
     uint32_t max_set = 0;
-    const bool has_descriptors = !desc.descriptor_bindings.empty();
-    for (const auto& binding : desc.descriptor_bindings) {
+    const bool has_descriptors = !desc.bind_group_bindings.empty();
+    for (const auto& binding : desc.bind_group_bindings) {
         max_set = std::max(max_set, binding.set);
     }
 
     std::vector<VkDescriptorSetLayout> set_layouts;
     if (has_descriptors) {
         std::vector<std::vector<VkDescriptorSetLayoutBinding>> bindings_by_set(max_set + 1);
-        for (const auto& binding : desc.descriptor_bindings) {
+        for (const auto& binding : desc.bind_group_bindings) {
             VkDescriptorSetLayoutBinding vk_binding{};
             vk_binding.binding = binding.binding;
             vk_binding.descriptorType = ToVkDescriptorType(binding.descriptor_type);
@@ -143,7 +161,6 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
             }
             set_layouts[set] = descriptor_set_layouts_[set];
         }
-        descriptor_set_layout_ = descriptor_set_layouts_[0];
     }
 
     VkPushConstantRange push_range{};
@@ -238,25 +255,11 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
         vk_attribute.location = attribute.location;
         vk_attribute.binding = attribute.binding;
         vk_attribute.offset = attribute.offset;
-        switch (attribute.format) {
-            case Format::R32G32B32A32_UINT:
-                vk_attribute.format = VK_FORMAT_R32G32B32A32_UINT;
-                break;
-            case Format::R32G32B32A32_SFLOAT:
-                vk_attribute.format = VK_FORMAT_R32G32B32A32_SFLOAT;
-                break;
-            case Format::R32G32B32_SFLOAT:
-                vk_attribute.format = VK_FORMAT_R32G32B32_SFLOAT;
-                break;
-            case Format::R32G32_SFLOAT:
-                vk_attribute.format = VK_FORMAT_R32G32_SFLOAT;
-                break;
-            case Format::R32_SFLOAT:
-                vk_attribute.format = VK_FORMAT_R32_SFLOAT;
-                break;
-            default:
-                vk_attribute.format = VK_FORMAT_R32G32B32_SFLOAT;
-                break;
+        vk_attribute.format = ToVkAttributeFormat(attribute.format);
+        if (vk_attribute.format == VK_FORMAT_UNDEFINED) {
+            LOG_WARN("Unsupported Vulkan vertex attribute format {}, using Float3",
+                     static_cast<uint32_t>(attribute.format));
+            vk_attribute.format = VK_FORMAT_R32G32B32_SFLOAT;
         }
     }
 
@@ -386,9 +389,10 @@ VulkanRHIPipeline::~VulkanRHIPipeline() {
     }
 }
 
-void* VulkanRHIPipeline::GetNativeDescriptorSetLayout(uint32_t set_index) const {
+VkDescriptorSetLayout VulkanRHIPipeline::NativeDescriptorSetLayout(
+    uint32_t set_index) const {
     return set_index < descriptor_set_layouts_.size() ?
-        descriptor_set_layouts_[set_index] : nullptr;
+        descriptor_set_layouts_[set_index] : VK_NULL_HANDLE;
 }
 
 }  // namespace leisure

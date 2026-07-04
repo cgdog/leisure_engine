@@ -22,7 +22,7 @@ inline Material MakeGizmoMaterial(const Vec4& color) {
 
 inline GraphicsPipelineDesc MakeGizmoPipelineDesc(
     ShaderHandle vertex_shader, ShaderHandle fragment_shader,
-    uint32_t color_format = Format::B8G8R8A8_SRGB) {
+    RHIFormat color_format = Format::B8G8R8A8_SRGB) {
     GraphicsPipelineDesc desc;
     desc.vertex_shader = vertex_shader;
     desc.fragment_shader = fragment_shader;

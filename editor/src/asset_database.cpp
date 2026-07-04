@@ -70,6 +70,54 @@ bool DirectoryMatches(std::string_view asset_directory,
     return asset_directory[selected_directory.size()] == '/';
 }
 
+bool AssetPathLess(const EditorAssetRecord* lhs,
+                   const EditorAssetRecord* rhs) {
+    if (!lhs || !rhs) {
+        return lhs != nullptr;
+    }
+    if (lhs->relative_path != rhs->relative_path) {
+        return lhs->relative_path < rhs->relative_path;
+    }
+    return static_cast<int>(lhs->type) < static_cast<int>(rhs->type);
+}
+
+bool AssetTypeThenPathLess(const EditorAssetRecord* lhs,
+                           const EditorAssetRecord* rhs) {
+    if (!lhs || !rhs) {
+        return lhs != nullptr;
+    }
+    if (lhs->type != rhs->type) {
+        return static_cast<int>(lhs->type) < static_cast<int>(rhs->type);
+    }
+    return lhs->relative_path < rhs->relative_path;
+}
+
+bool AssetModifiedNewestLess(const EditorAssetRecord* lhs,
+                             const EditorAssetRecord* rhs) {
+    if (!lhs || !rhs) {
+        return lhs != nullptr;
+    }
+    if (lhs->has_modified_time != rhs->has_modified_time) {
+        return lhs->has_modified_time;
+    }
+    if (lhs->has_modified_time &&
+        lhs->modified_time_seconds != rhs->modified_time_seconds) {
+        return lhs->modified_time_seconds > rhs->modified_time_seconds;
+    }
+    return AssetPathLess(lhs, rhs);
+}
+
+bool AssetSizeLargestLess(const EditorAssetRecord* lhs,
+                          const EditorAssetRecord* rhs) {
+    if (!lhs || !rhs) {
+        return lhs != nullptr;
+    }
+    if (lhs->size_bytes != rhs->size_bytes) {
+        return lhs->size_bytes > rhs->size_bytes;
+    }
+    return AssetPathLess(lhs, rhs);
+}
+
 }  // namespace
 
 bool AssetDatabase::Scan(
@@ -207,6 +255,9 @@ EditorAssetType AssetDatabase::ClassifyExtension(std::string extension) {
     if (extension == ".hdr" || extension == ".exr") {
         return EditorAssetType::Environment;
     }
+    if (extension == ".lematerial") {
+        return EditorAssetType::Material;
+    }
     if (extension == ".slang") {
         return EditorAssetType::Shader;
     }
@@ -223,12 +274,49 @@ std::string AssetDatabase::TypeName(EditorAssetType type) {
             return "Texture";
         case EditorAssetType::Environment:
             return "Environment";
+        case EditorAssetType::Material:
+            return "Material";
         case EditorAssetType::Shader:
             return "Shader";
         case EditorAssetType::Unknown:
         default:
             return "Unknown";
     }
+}
+
+std::vector<const EditorAssetRecord*> SortAssetRecords(
+    std::vector<const EditorAssetRecord*> assets,
+    EditorAssetSortMode mode) {
+    switch (mode) {
+        case EditorAssetSortMode::Path:
+            std::sort(assets.begin(), assets.end(), AssetPathLess);
+            break;
+        case EditorAssetSortMode::ModifiedNewest:
+            std::sort(assets.begin(), assets.end(), AssetModifiedNewestLess);
+            break;
+        case EditorAssetSortMode::SizeLargest:
+            std::sort(assets.begin(), assets.end(), AssetSizeLargestLess);
+            break;
+        case EditorAssetSortMode::TypeThenPath:
+        default:
+            std::sort(assets.begin(), assets.end(), AssetTypeThenPathLess);
+            break;
+    }
+    return assets;
+}
+
+std::string_view EditorAssetSortModeLabel(EditorAssetSortMode mode) {
+    switch (mode) {
+        case EditorAssetSortMode::TypeThenPath:
+            return "Type/Path";
+        case EditorAssetSortMode::Path:
+            return "Path";
+        case EditorAssetSortMode::ModifiedNewest:
+            return "Newest";
+        case EditorAssetSortMode::SizeLargest:
+            return "Largest";
+    }
+    return "Type/Path";
 }
 
 }  // namespace leisure::editor
