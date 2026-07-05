@@ -2032,12 +2032,12 @@ void ApplyInlineStyle(ResolvedStyle& resolved, const UiStyle& style) {
 UIAnchor TextAnchorFromAlign(TextAlign align) {
     switch (align) {
         case TextAlign::Center:
-            return UIAnchor::TopCenter;
+            return UIAnchor::Center;
         case TextAlign::Right:
-            return UIAnchor::TopRight;
+            return UIAnchor::CenterRight;
         case TextAlign::Left:
         default:
-            return UIAnchor::TopLeft;
+            return UIAnchor::CenterLeft;
     }
 }
 
@@ -6920,7 +6920,7 @@ void UiInspector::DrawOverlay(
             (selected_node->border_box.min + selected_node->border_box.max) *
             0.5f;
         OverlayTextStyle navigation_style;
-        navigation_style.size = 10.0f;
+        navigation_style.size = 12.0f;
         navigation_style.color = UIColor{0.92f, 0.97f, 1.0f, 0.95f};
         for (const UiInspectorNavigationLink& link :
              selected_node->navigation_links) {
@@ -6941,13 +6941,13 @@ void UiInspector::DrawOverlay(
                 link.explicit_link ? 1.25f : 0.75f);
             const Vec2 midpoint = (selected_center + target_center) * 0.5f;
             out.AddText(
-                MakeRect(midpoint + Vec2(3.0f, -12.0f), Vec2(72.0f, 12.0f)),
+                MakeRect(midpoint + Vec2(3.0f, -14.0f), Vec2(90.0f, 14.0f)),
                 std::string(NavigationDirectionName(link.direction)),
                 navigation_style, UIAnchor::TopLeft, selected_node->id);
         }
         if (selected_node->type == WidgetType::ListView) {
             OverlayTextStyle row_style;
-            row_style.size = 10.0f;
+            row_style.size = 12.0f;
             row_style.color = UIColor{0.90f, 0.98f, 1.0f, 0.95f};
             for (const UiInspectorListItem& item :
                  selected_node->list_items) {
@@ -6959,7 +6959,7 @@ void UiInspector::DrawOverlay(
                     0.0f, item.node, 1.0f);
                 out.AddText(
                     MakeRect(item.rect.min + Vec2(3.0f, 2.0f),
-                             Vec2(70.0f, 12.0f)),
+                             Vec2(84.0f, 14.0f)),
                     "#" + std::to_string(item.item_index), row_style,
                     UIAnchor::TopLeft, item.node);
             }
@@ -6971,14 +6971,14 @@ void UiInspector::DrawOverlay(
     out.AddRect(panel, UIColor{0.38f, 0.72f, 0.86f, 0.55f}, 4.0f, {}, 1.0f);
 
     OverlayTextStyle text_style;
-    text_style.size = 12.0f;
+    text_style.size = 14.0f;
     text_style.color = UIColor{0.88f, 0.94f, 0.98f, 1.0f};
-    const float line_height = 15.0f;
-    float y = panel.min.y + 10.0f;
-    const float x = panel.min.x + 10.0f;
-    const float text_width = RectWidth(panel) - 20.0f;
+    const float line_height = 18.0f;
+    float y = panel.min.y + 12.0f;
+    const float x = panel.min.x + 12.0f;
+    const float text_width = RectWidth(panel) - 24.0f;
     auto line = [&](std::string text) {
-        if (y + line_height > panel.max.y - 6.0f) {
+        if (y + line_height > panel.max.y - 8.0f) {
             return;
         }
         out.AddText(

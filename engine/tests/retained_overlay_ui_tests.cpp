@@ -864,6 +864,39 @@ TEST(RetainedOverlayUiTest, DrawListContainsPanelAndTextCommands) {
     EXPECT_TRUE(saw_text);
 }
 
+TEST(RetainedOverlayUiTest, TextAlignUsesVerticallyCenteredAnchors) {
+    UiContext ui;
+
+    auto add_text = [&](std::string name, TextAlign align, float y) {
+        NodeId text = ui.CreateText(std::move(name), "Aligned");
+        UiStyle style;
+        style.layout = FixedLayout(0, y, 160, 32);
+        style.font_size = 16.0f;
+        style.text_align = align;
+        ui.SetStyle(text, style);
+        ui.Tree().AddChild(ui.Tree().GetRoot(), text);
+        return text;
+    };
+
+    const NodeId left = add_text("Left", TextAlign::Left, 0.0f);
+    const NodeId center = add_text("Center", TextAlign::Center, 40.0f);
+    const NodeId right = add_text("Right", TextAlign::Right, 80.0f);
+
+    UiDrawList draw_list;
+    ui.BuildDrawList(draw_list);
+
+    std::unordered_map<uint32_t, UIAnchor> anchors;
+    for (const UiDrawCommand& command : draw_list.Commands()) {
+        if (command.type == UiDrawCommandType::Text) {
+            anchors[command.source.index] = command.text_anchor;
+        }
+    }
+
+    EXPECT_EQ(anchors[left.index], UIAnchor::CenterLeft);
+    EXPECT_EQ(anchors[center.index], UIAnchor::Center);
+    EXPECT_EQ(anchors[right.index], UIAnchor::CenterRight);
+}
+
 TEST(RetainedOverlayUiTest, CleanFrameReusesCachedLayoutAndTextMeasure) {
     UiContext ui;
     NodeId panel = ui.CreatePanel("Panel");

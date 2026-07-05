@@ -17,8 +17,15 @@ UIRect MakeAnchoredRect(Vec2 position, Vec2 size, UIAnchor anchor) {
         case UIAnchor::TopRight:
             min.x -= size.x;
             break;
+        case UIAnchor::CenterLeft:
+            min.y -= size.y * 0.5f;
+            break;
         case UIAnchor::Center:
             min -= size * 0.5f;
+            break;
+        case UIAnchor::CenterRight:
+            min.x -= size.x;
+            min.y -= size.y * 0.5f;
             break;
         case UIAnchor::BottomLeft:
             min.y -= size.y;
@@ -48,8 +55,15 @@ Vec2 AnchorMinInRect(const UIRect& rect, Vec2 size, UIAnchor anchor) {
         case UIAnchor::TopRight:
             min.x += available.x - size.x;
             break;
+        case UIAnchor::CenterLeft:
+            min.y += (available.y - size.y) * 0.5f;
+            break;
         case UIAnchor::Center:
             min += (available - size) * 0.5f;
+            break;
+        case UIAnchor::CenterRight:
+            min.x += available.x - size.x;
+            min.y += (available.y - size.y) * 0.5f;
             break;
         case UIAnchor::BottomLeft:
             min.y += available.y - size.y;
@@ -74,8 +88,12 @@ Vec2 AnchorPositionInRect(const UIRect& rect, UIAnchor anchor) {
             return Vec2((rect.min.x + rect.max.x) * 0.5f, rect.min.y);
         case UIAnchor::TopRight:
             return Vec2(rect.max.x, rect.min.y);
+        case UIAnchor::CenterLeft:
+            return Vec2(rect.min.x, (rect.min.y + rect.max.y) * 0.5f);
         case UIAnchor::Center:
             return (rect.min + rect.max) * 0.5f;
+        case UIAnchor::CenterRight:
+            return Vec2(rect.max.x, (rect.min.y + rect.max.y) * 0.5f);
         case UIAnchor::BottomLeft:
             return Vec2(rect.min.x, rect.max.y);
         case UIAnchor::BottomCenter:
@@ -332,9 +350,11 @@ UIAnchor TopAlignedTextAnchor(UIAnchor anchor) {
         case UIAnchor::BottomCenter:
             return UIAnchor::TopCenter;
         case UIAnchor::TopRight:
+        case UIAnchor::CenterRight:
         case UIAnchor::BottomRight:
             return UIAnchor::TopRight;
         case UIAnchor::TopLeft:
+        case UIAnchor::CenterLeft:
         case UIAnchor::BottomLeft:
         default:
             return UIAnchor::TopLeft;
@@ -348,9 +368,11 @@ float HorizontalAnchorX(const UIRect& rect, UIAnchor anchor) {
         case UIAnchor::BottomCenter:
             return (rect.min.x + rect.max.x) * 0.5f;
         case UIAnchor::TopRight:
+        case UIAnchor::CenterRight:
         case UIAnchor::BottomRight:
             return rect.max.x;
         case UIAnchor::TopLeft:
+        case UIAnchor::CenterLeft:
         case UIAnchor::BottomLeft:
         default:
             return rect.min.x;

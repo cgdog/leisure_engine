@@ -37,7 +37,9 @@ enum class UIAnchor : uint8_t {
     TopLeft,
     TopCenter,
     TopRight,
+    CenterLeft,
     Center,
+    CenterRight,
     BottomLeft,
     BottomCenter,
     BottomRight,
@@ -1381,7 +1383,7 @@ public:
     void LabelWrapped(
         const UIRect& rect, std::string_view text,
         const OverlayLabelStyle& style = {},
-        UIAnchor text_anchor = UIAnchor::TopLeft,
+        UIAnchor text_anchor = UIAnchor::Center,
         float line_gap = 0.0f);
     OverlayLayoutResult MeasureLinearLayout(
         std::span<const OverlayLayoutItem> items,

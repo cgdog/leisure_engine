@@ -119,8 +119,12 @@ Vec2 ResolveTextPointForRect(const UIRect& rect, UIAnchor anchor) {
             return Vec2((rect.min.x + rect.max.x) * 0.5f, rect.min.y);
         case UIAnchor::TopRight:
             return Vec2(rect.max.x, rect.min.y);
+        case UIAnchor::CenterLeft:
+            return Vec2(rect.min.x, (rect.min.y + rect.max.y) * 0.5f);
         case UIAnchor::Center:
             return (rect.min + rect.max) * 0.5f;
+        case UIAnchor::CenterRight:
+            return Vec2(rect.max.x, (rect.min.y + rect.max.y) * 0.5f);
         case UIAnchor::BottomLeft:
             return Vec2(rect.min.x, rect.max.y);
         case UIAnchor::BottomCenter:
@@ -802,8 +806,17 @@ Vec2 OverlayRenderer::ResolveAnchoredTextPosition(
             position.x -= metrics.layout_size.x;
             position.y -= metrics.visible_min.y;
             break;
+        case UIAnchor::CenterLeft:
+            position.y -=
+                (metrics.visible_min.y + metrics.visible_max.y) * 0.5f;
+            break;
         case UIAnchor::Center:
             position -= visual_center;
+            break;
+        case UIAnchor::CenterRight:
+            position.x -= metrics.layout_size.x;
+            position.y -=
+                (metrics.visible_min.y + metrics.visible_max.y) * 0.5f;
             break;
         case UIAnchor::BottomLeft:
             position.y -= metrics.visible_max.y;
