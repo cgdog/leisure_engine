@@ -211,6 +211,13 @@ int main(int argc, char* argv[]) {
         ui.EndWindow();
     });
 
+    NodeId retained_panel;
+    NodeId retained_counter;
+    NodeId retained_list_scroll;
+    NodeId retained_list;
+    bool retained_ui_ready = false;
+    int retained_clicks = 0;
+
     engine.SetOverlayUICallback(
         [&](OverlayUI& ui, const RenderFrameData& frame_data) {
             Localization* localization = engine.GetLocalization();
@@ -221,6 +228,118 @@ int main(int argc, char* argv[]) {
             auto px = [hud_scale = kHudScale](float value) {
                 return value * hud_scale;
             };
+
+            UiContext& runtime_ui = ui.Retained();
+            if (!retained_ui_ready ||
+                !runtime_ui.Tree().IsAlive(retained_panel)) {
+                retained_panel =
+                    runtime_ui.CreatePanel("RetainedRuntimePanel");
+                UiStyle retained_panel_style;
+                retained_panel_style.layout.mode = LayoutMode::Vertical;
+                retained_panel_style.layout.width = UiLength::Px(px(300.0f));
+                retained_panel_style.layout.height = UiLength::Px(px(232.0f));
+                retained_panel_style.layout.padding =
+                    {px(12.0f), px(10.0f), px(12.0f), px(10.0f)};
+                retained_panel_style.layout.gap = px(8.0f);
+                retained_panel_style.layout.anchor.min = Vec2(1.0f, 0.0f);
+                retained_panel_style.layout.anchor.max = Vec2(1.0f, 0.0f);
+                retained_panel_style.layout.anchor.pivot = Vec2(1.0f, 0.0f);
+                retained_panel_style.layout.absolute_position =
+                    Vec2(-px(20.0f), px(104.0f));
+                retained_panel_style.background_color =
+                    {0.015f, 0.03f, 0.04f, 0.82f};
+                retained_panel_style.border_color =
+                    {0.35f, 0.78f, 1.0f, 0.28f};
+                retained_panel_style.border_width = px(1.0f);
+                retained_panel_style.border_radius = px(6.0f);
+                runtime_ui.SetStyle(retained_panel, retained_panel_style);
+                runtime_ui.Tree().AddChild(
+                    runtime_ui.Tree().GetRoot(), retained_panel);
+
+                NodeId title = runtime_ui.CreateText(
+                    "RetainedTitle", "Retained Runtime UI");
+                UiStyle title_style;
+                title_style.layout.height = UiLength::Px(px(20.0f));
+                title_style.font_size = px(13.0f);
+                title_style.text_color = {0.88f, 0.96f, 1.0f, 1.0f};
+                runtime_ui.SetStyle(title, title_style);
+                runtime_ui.Tree().AddChild(retained_panel, title);
+
+                retained_counter = runtime_ui.CreateText(
+                    "RetainedCounter", "Clicks: 0");
+                UiStyle counter_style;
+                counter_style.layout.height = UiLength::Px(px(18.0f));
+                counter_style.font_size = px(12.0f);
+                counter_style.text_color = {0.74f, 0.88f, 0.95f, 1.0f};
+                runtime_ui.SetStyle(retained_counter, counter_style);
+                runtime_ui.Tree().AddChild(retained_panel, retained_counter);
+
+                NodeId button = runtime_ui.CreateButton(
+                    "RetainedButton", "Click retained button");
+                UiStyle button_style =
+                    runtime_ui.Tree().GetChecked(button).style;
+                button_style.layout.width = UiLength::Stretch();
+                button_style.layout.height = UiLength::Px(px(34.0f));
+                button_style.background_color =
+                    {0.10f, 0.29f, 0.34f, 0.95f};
+                button_style.border_color = {0.55f, 0.90f, 1.0f, 0.36f};
+                button_style.border_width = px(1.0f);
+                button_style.border_radius = px(5.0f);
+                button_style.font_size = px(11.0f);
+                button_style.text_color = {0.95f, 1.0f, 1.0f, 1.0f};
+                runtime_ui.SetStyle(button, button_style);
+                runtime_ui.SetCommand(
+                    button, "runtime_overlay.retained_click");
+                runtime_ui.Tree().AddChild(retained_panel, button);
+
+                retained_list_scroll =
+                    runtime_ui.CreateScrollView("RetainedVirtualScroll");
+                UiStyle scroll_style;
+                scroll_style.layout.width = UiLength::Stretch();
+                scroll_style.layout.height = UiLength::Px(px(104.0f));
+                scroll_style.background_color =
+                    {0.03f, 0.06f, 0.07f, 0.74f};
+                scroll_style.border_color = {0.55f, 0.90f, 1.0f, 0.18f};
+                scroll_style.border_width = px(1.0f);
+                scroll_style.border_radius = px(4.0f);
+                runtime_ui.SetStyle(retained_list_scroll, scroll_style);
+                runtime_ui.Tree().AddChild(
+                    retained_panel, retained_list_scroll);
+
+                const float row_height = px(22.0f);
+                retained_list = runtime_ui.CreateListView(
+                    "RetainedVirtualList", 64, row_height);
+                UiStyle list_style;
+                list_style.layout.width = UiLength::Stretch();
+                runtime_ui.SetStyle(retained_list, list_style);
+                runtime_ui.Tree().AddChild(retained_list_scroll, retained_list);
+                UiContext* runtime_context = &runtime_ui;
+                runtime_ui.SetListViewBindCallback(
+                    retained_list,
+                    [runtime_context, row_height](NodeId item, uint32_t index) {
+                        runtime_context->SetText(
+                            item, "Virtual row " + std::to_string(index));
+                        UiStyle item_style =
+                            runtime_context->Tree().GetChecked(item).style;
+                        item_style.layout.width = UiLength::Stretch();
+                        item_style.layout.height = UiLength::Px(row_height);
+                        item_style.font_size = row_height * 0.52f;
+                        item_style.text_color =
+                            {0.78f, 0.92f, 0.98f, 1.0f};
+                        runtime_context->SetStyle(item, item_style);
+                    });
+
+                runtime_ui.Commands().Register(
+                    "runtime_overlay.retained_click",
+                    [&](const CommandContext&) {
+                        ++retained_clicks;
+                    });
+                retained_ui_ready = true;
+            }
+            runtime_ui.SetText(
+                retained_counter,
+                "Clicks: " + std::to_string(retained_clicks));
+
             UIRect available = ui.GetSafeArea(Vec2(px(18.0f)));
 
             OverlayPanelStyle panel_style;

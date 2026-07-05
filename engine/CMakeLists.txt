@@ -37,6 +37,7 @@ target_sources(${engine_name}
     src/scene/node.cpp
     src/scene/mesh_renderer.cpp
     src/terrain/terrain.cpp
+    src/ui/retained_overlay_ui.cpp
     src/ui/overlay_ui.cpp
     src/ui/overlay_renderer.cpp
     src/ui/audio_debug_ui.cpp
@@ -381,6 +382,21 @@ if(LEISURE_BUILD_TESTS)
     add_test(
         NAME leisure_input_event_tests
         COMMAND leisure_input_event_tests
+    )
+
+    add_executable(leisure_retained_overlay_ui_tests)
+    target_sources(leisure_retained_overlay_ui_tests
+        PRIVATE
+            tests/retained_overlay_ui_tests.cpp
+    )
+    target_link_libraries(leisure_retained_overlay_ui_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_retained_overlay_ui_tests
+        COMMAND leisure_retained_overlay_ui_tests
     )
 
     add_executable(leisure_performance_stats_tests)

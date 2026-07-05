@@ -12,6 +12,12 @@ The smoke runner currently covers:
 - `gltf_demo`
 - `post_processing`
 
+The `retained_runtime_ui` example has a dedicated screenshot validator because
+it checks UI layout regions rather than scene geometry or perf-report schema.
+Its no-window validator self-test is part of the `example_smoke_no_window`
+label, and its display-enabled screenshot test is registered with
+`LEISURE_ENABLE_DISPLAY_SMOKE_TESTS=ON`.
+
 Each example supports the shared runtime options from
 `examples/common/example_runtime_options.h`:
 
@@ -176,6 +182,15 @@ run the `rhi_conformance_window` label. That lane uses a minimal
 window/swapchain acquire-clear-capture-present path with a validated summary
 artifact, while this example smoke flow validates real example rendering
 behavior and reviewed screenshots.
+
+To validate the retained runtime UI example directly:
+
+```sh
+./build/bin/retained_runtime_ui \
+  --screenshot build/screenshots/retained_runtime_ui.bmp
+python3 examples/retained_runtime_ui/validate_screenshot.py \
+  --screenshot build/screenshots/retained_runtime_ui.bmp
+```
 
 Do not use this example smoke flow as the only backend portability gate. RHI
 conformance should move toward offscreen tests for buffer upload/readback,

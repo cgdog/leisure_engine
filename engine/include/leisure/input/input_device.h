@@ -32,6 +32,10 @@ public:
     virtual bool IsKeyDown(KeyCode key) const = 0;
     virtual bool WasKeyPressedThisFrame(KeyCode key) const = 0;
     virtual bool WasKeyReleasedThisFrame(KeyCode key) const = 0;
+    virtual InputModifierMask GetPressedModifiersThisFrame(KeyCode key)
+        const = 0;
+    virtual InputModifierMask GetReleasedModifiersThisFrame(KeyCode key)
+        const = 0;
 };
 
 class IMouseDevice : public IInputDevice {

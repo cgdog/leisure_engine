@@ -32,16 +32,28 @@ public:
     bool WasKeyReleasedThisFrame(KeyCode key) const override {
         return Read(released_, key);
     }
+    InputModifierMask GetPressedModifiersThisFrame(KeyCode key)
+        const override {
+        return ReadModifier(pressed_modifiers_, key);
+    }
+    InputModifierMask GetReleasedModifiersThisFrame(KeyCode key)
+        const override {
+        return ReadModifier(released_modifiers_, key);
+    }
 
     void BeginFrame() {
         pressed_.fill(false);
         released_.fill(false);
+        pressed_modifiers_.fill(0);
+        released_modifiers_.fill(0);
     }
 
     void ClearState() {
         down_.fill(false);
         pressed_.fill(false);
         released_.fill(false);
+        pressed_modifiers_.fill(0);
+        released_modifiers_.fill(0);
     }
 
     void Process(const KeyEvent& event) {
@@ -52,9 +64,15 @@ public:
         const size_t index = EnumIndex(event.key);
         if (event.action == InputButtonAction::Press) {
             pressed_[index] = !down_[index];
+            if (pressed_[index]) {
+                pressed_modifiers_[index] = event.modifiers;
+            }
             down_[index] = true;
         } else if (event.action == InputButtonAction::Release) {
             released_[index] = down_[index];
+            if (released_[index]) {
+                released_modifiers_[index] = event.modifiers;
+            }
             down_[index] = false;
         }
     }
@@ -66,10 +84,20 @@ private:
         const size_t index = EnumIndex(key);
         return index < values.size() && values[index];
     }
+    static InputModifierMask ReadModifier(
+        const std::array<InputModifierMask, EnumIndex(KeyCode::Count)>& values,
+        KeyCode key) {
+        const size_t index = EnumIndex(key);
+        return index < values.size() ? values[index] : 0;
+    }
 
     std::array<bool, EnumIndex(KeyCode::Count)> down_{};
     std::array<bool, EnumIndex(KeyCode::Count)> pressed_{};
     std::array<bool, EnumIndex(KeyCode::Count)> released_{};
+    std::array<InputModifierMask, EnumIndex(KeyCode::Count)>
+        pressed_modifiers_{};
+    std::array<InputModifierMask, EnumIndex(KeyCode::Count)>
+        released_modifiers_{};
 };
 
 class MouseDevice final : public IMouseDevice {
@@ -433,6 +461,8 @@ public:
     KeyboardDevice keyboard;
     MouseDevice mouse;
     InputCaptureState capture_state;
+    std::vector<std::string> text_input;
+    std::vector<TextCompositionEvent> text_composition;
     std::vector<std::unique_ptr<InputActionMap>> action_maps;
 };
 
@@ -442,6 +472,8 @@ InputSystem::~InputSystem() = default;
 void InputSystem::BeginFrame() {
     impl_->keyboard.BeginFrame();
     impl_->mouse.BeginFrame();
+    impl_->text_input.clear();
+    impl_->text_composition.clear();
     for (const auto& action_map : impl_->action_maps) {
         action_map->BeginFrame();
     }
@@ -458,39 +490,52 @@ void InputSystem::Update() {
 }
 
 void InputSystem::ProcessEvent(const KeyEvent& event) {
-    if (impl_->capture_state.keyboard) {
-        return;
-    }
     impl_->keyboard.Process(event);
 }
 
 void InputSystem::ProcessEvent(const MouseButtonEvent& event) {
-    if (impl_->capture_state.mouse) {
-        return;
-    }
     impl_->mouse.Process(event);
 }
 
 void InputSystem::ProcessEvent(const MouseMoveEvent& event) {
-    if (impl_->capture_state.mouse) {
-        impl_->mouse.SetPositionSilently(event.position);
-        return;
-    }
     impl_->mouse.Process(event);
 }
 
 void InputSystem::ProcessEvent(const MouseScrollEvent& event) {
-    if (impl_->capture_state.mouse) {
-        return;
-    }
     impl_->mouse.Process(event);
 }
 
+void InputSystem::ProcessEvent(const TextInputEvent& event) {
+    if (!event.utf8.empty()) {
+        impl_->text_input.push_back(event.utf8);
+    }
+}
+
+void InputSystem::ProcessEvent(const TextCompositionEvent& event) {
+    if (event.type == TextCompositionEventType::Update ||
+        event.type == TextCompositionEventType::Commit ||
+        event.type == TextCompositionEventType::Cancel) {
+        impl_->text_composition.push_back(event);
+    }
+}
+
+std::vector<std::string> InputSystem::ConsumeTextInput() {
+    std::vector<std::string> result;
+    result.swap(impl_->text_input);
+    return result;
+}
+
+std::vector<TextCompositionEvent> InputSystem::ConsumeTextComposition() {
+    std::vector<TextCompositionEvent> result;
+    result.swap(impl_->text_composition);
+    return result;
+}
+
 void InputSystem::SetCaptureState(InputCaptureState capture_state) {
-    if (capture_state.keyboard && !impl_->capture_state.keyboard) {
+    if (capture_state.keyboard != impl_->capture_state.keyboard) {
         impl_->keyboard.ClearState();
     }
-    if (capture_state.mouse && !impl_->capture_state.mouse) {
+    if (capture_state.mouse != impl_->capture_state.mouse) {
         impl_->mouse.ClearState();
     }
     impl_->capture_state = capture_state;

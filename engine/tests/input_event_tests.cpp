@@ -397,6 +397,42 @@ TEST(InputSystemTest, KeyboardVector2NormalizesDigitalDiagonal) {
     EXPECT_NEAR(value.y, 0.70710677f, 0.00001f);
 }
 
+TEST(InputSystemTest, KeyboardEventsRememberFrameModifiers) {
+    InputSystem input;
+
+    input.BeginFrame();
+    input.ProcessEvent(KeyEvent{
+        .key = KeyCode::Tab,
+        .action = InputButtonAction::Press,
+        .modifiers =
+            ToMask(InputModifier::Shift) | ToMask(InputModifier::Control),
+    });
+    input.Update();
+
+    const IKeyboardDevice* keyboard = input.GetKeyboard();
+    ASSERT_NE(keyboard, nullptr);
+    EXPECT_TRUE(keyboard->WasKeyPressedThisFrame(KeyCode::Tab));
+    EXPECT_EQ(
+        keyboard->GetPressedModifiersThisFrame(KeyCode::Tab),
+        ToMask(InputModifier::Shift) | ToMask(InputModifier::Control));
+
+    input.BeginFrame();
+    EXPECT_FALSE(keyboard->WasKeyPressedThisFrame(KeyCode::Tab));
+    EXPECT_EQ(keyboard->GetPressedModifiersThisFrame(KeyCode::Tab), 0u);
+
+    input.ProcessEvent(KeyEvent{
+        .key = KeyCode::Tab,
+        .action = InputButtonAction::Release,
+        .modifiers = ToMask(InputModifier::Alt),
+    });
+    input.Update();
+
+    EXPECT_TRUE(keyboard->WasKeyReleasedThisFrame(KeyCode::Tab));
+    EXPECT_EQ(
+        keyboard->GetReleasedModifiersThisFrame(KeyCode::Tab),
+        ToMask(InputModifier::Alt));
+}
+
 TEST(InputSystemTest, MouseDeltaActionResetsEachFrame) {
     InputSystem input;
     InputActionMap& gameplay = input.CreateActionMap("Gameplay");
@@ -461,17 +497,88 @@ TEST(InputSystemTest, KeyboardCaptureCancelsAndSuppressesActions) {
 
     EXPECT_FALSE(jump.IsPressed());
     EXPECT_FALSE(jump.WasPressedThisFrame());
+    const IKeyboardDevice* keyboard = input.GetKeyboard();
+    ASSERT_NE(keyboard, nullptr);
+    EXPECT_TRUE(keyboard->WasKeyPressedThisFrame(KeyCode::Space));
+    EXPECT_TRUE(keyboard->IsKeyDown(KeyCode::Space));
 
     input.BeginFrame();
     input.SetCaptureState(InputCaptureState{});
+    input.Update();
+
+    EXPECT_FALSE(input.IsKeyboardCaptured());
+    EXPECT_FALSE(jump.IsPressed());
+    EXPECT_FALSE(jump.WasPressedThisFrame());
+
+    input.BeginFrame();
     input.ProcessEvent(
         KeyEvent{.key = KeyCode::Space,
                  .action = InputButtonAction::Press});
     input.Update();
 
-    EXPECT_FALSE(input.IsKeyboardCaptured());
     EXPECT_TRUE(jump.IsPressed());
     EXPECT_TRUE(jump.WasPressedThisFrame());
+}
+
+TEST(InputSystemTest, TextInputEventsAreConsumedOncePerFrame) {
+    InputSystem input;
+
+    input.BeginFrame();
+    input.ProcessEvent(TextInputEvent{.utf8 = "A"});
+    input.ProcessEvent(TextInputEvent{.utf8 = "中"});
+
+    std::vector<std::string> text = input.ConsumeTextInput();
+    EXPECT_EQ(text, (std::vector<std::string>{"A", "中"}));
+    EXPECT_TRUE(input.ConsumeTextInput().empty());
+
+    input.BeginFrame();
+    EXPECT_TRUE(input.ConsumeTextInput().empty());
+}
+
+TEST(InputSystemTest, TextCompositionEventsAreConsumedOncePerFrame) {
+    InputSystem input;
+
+    input.BeginFrame();
+    input.ProcessEvent(TextCompositionEvent{
+        .type = TextCompositionEventType::Update,
+        .utf8 = "zhong",
+    });
+    input.ProcessEvent(TextCompositionEvent{
+        .type = TextCompositionEventType::Commit,
+        .utf8 = "中",
+    });
+
+    std::vector<TextCompositionEvent> composition =
+        input.ConsumeTextComposition();
+    ASSERT_EQ(composition.size(), 2u);
+    EXPECT_EQ(composition[0].type, TextCompositionEventType::Update);
+    EXPECT_EQ(composition[0].utf8, "zhong");
+    EXPECT_EQ(composition[1].type, TextCompositionEventType::Commit);
+    EXPECT_EQ(composition[1].utf8, "中");
+    EXPECT_TRUE(input.ConsumeTextComposition().empty());
+
+    input.BeginFrame();
+    EXPECT_TRUE(input.ConsumeTextComposition().empty());
+}
+
+TEST(InputSystemTest, TextInputIsPreservedWhileKeyboardCaptured) {
+    InputSystem input;
+
+    input.BeginFrame();
+    input.SetCaptureState(InputCaptureState{.keyboard = true});
+    input.ProcessEvent(TextInputEvent{.utf8 = "Ω"});
+    input.ProcessEvent(TextCompositionEvent{
+        .type = TextCompositionEventType::Update,
+        .utf8 = "omega",
+    });
+
+    std::vector<std::string> text = input.ConsumeTextInput();
+    EXPECT_EQ(text, (std::vector<std::string>{"Ω"}));
+    std::vector<TextCompositionEvent> composition =
+        input.ConsumeTextComposition();
+    ASSERT_EQ(composition.size(), 1u);
+    EXPECT_EQ(composition[0].type, TextCompositionEventType::Update);
+    EXPECT_EQ(composition[0].utf8, "omega");
 }
 
 TEST(InputSystemTest, MouseCaptureFiltersGameplayButPreservesPosition) {

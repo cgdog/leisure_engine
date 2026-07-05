@@ -27,6 +27,10 @@
 
 Runtime Overlay API 当前支持：
 
+- `Retained`
+- `UiContext` / `UiTree` / `UiDrawList`
+- `IViewModel` / `BindingDesc`
+- `TweenDesc`
 - `RectFilled`
 - `RectOutline`
 - `Line`
@@ -127,6 +131,7 @@ Runtime Overlay pass 对 backbuffer 使用 load，不清屏，不绑定 depth。
 ```text
 engine/include/leisure/ui/overlay_ui.h
 engine/src/ui/overlay_ui.cpp
+engine/src/ui/retained_overlay_ui.cpp
 engine/src/ui/overlay_renderer.h
 engine/src/ui/overlay_renderer.cpp
 engine/src/ui/overlay_draw_data.h
@@ -136,11 +141,13 @@ engine/shaders/ui/overlay.frag.slang
 
 数据流：
 
-1. `OverlayUI` API 收集 rect/image/text commands。
-2. `OverlayRenderer` 把 commands 展开为 `OverlayGpuVertex` 和 uint32 index buffer。
-3. 按 texture 合并为 `OverlayGpuBatch`。
-4. late RenderGraph pass 声明 texture reads 和 backbuffer write。
-5. `Renderer::RenderRuntimeOverlay` 绑定 overlay pipeline、vertex/index buffer、batch texture 并绘制。
+1. `OverlayUI::Retained()` 管理 runtime UI tree、dirty、layout、input、command、binding、tween、state transition 和 scroll/list runtime state。
+2. `UiContext::Update(dt)` 先按 `IViewModel::GetVersion(path)` 更新 binding，再推进显式 tween 和自动 style transition。
+3. retained tree 生成 `UiDrawList`；旧 immediate API 仍可直接提交 rect/image/text commands。
+4. `OverlayRenderer` 把 retained/immediate commands 展开为 `OverlayGpuVertex` 和 uint32 index buffer。
+5. 按 texture 合并为 `OverlayGpuBatch`。
+6. late RenderGraph pass 声明 texture reads 和 backbuffer write。
+7. `Renderer::RenderRuntimeOverlay` 绑定 overlay pipeline、vertex/index buffer、batch texture 并绘制。
 
 首版使用一个统一 shader：
 
@@ -165,8 +172,9 @@ Runtime Overlay 已补齐第一批通用能力：
 - `WorldLine` / `WorldPolyline`：世界空间物流线路、敌人进攻路线、连通性和路径调试。
 - `WorldLabel` / `WorldProgressBar`：头顶名称、建筑短缺提示、信标充能、塔/敌人状态条。
 - `RectFilled` / `RectOutline` 的 `radius` 现在会生成圆角几何，适合正式 HUD 面板早期打磨。
+- `UiContext` / `UiTree` / `NodeId` / `UiDrawList`：正式 runtime UI 的 retained-mode MVP，覆盖 Panel/Text/Image/Button/Toggle/Slider/InputField/ScrollView/ListView、absolute/anchor/stack layout、hover/pressed/focus/click、command、per-pointer capture、自动/显式 focus navigation、modifier-aware keyboard bridge、backend-neutral controller/gamepad navigation events、pointerEvents hit-test passthrough、modal hit-test/focus trap、OneWay 和基础 TwoWay ViewModel binding、显式 property tween、自动 state transition、wheel scrolling/scrollbar thumb dragging、InputField caret/selection/clipboard/composition 编辑、焦点滚动到可见、固定/变高行垂直 ListView 虚拟化和 retained tree inspector snapshot/debug overlay（含 navigation link 与 ListView range/pool 可视化）。
 
-Runtime Overlay 仍然是绘制 API，不处理鼠标命中、焦点、输入路由或菜单状态。存档/读档、设置、战役升级这类可交互界面在正式 UI 系统完成前，可以继续用 `ToolUI` 做内部版本，或由游戏层处理输入后用 Runtime Overlay 绘制外观。
+Runtime Overlay 的正式交互路径现在是 retained tree；旧绘制 API 作为轻量 HUD 和兼容层保留。存档/读档、设置、战役升级这类可交互界面应优先迁到 `OverlayUI::Retained()`，内部调试窗口仍适合继续使用 `ToolUI`。
 
 Runtime Overlay 的尺寸由调用方逐项控制：矩形范围、文本字号、label
 padding、progress bar 高度、线宽和圆角都会直接影响最终大小。

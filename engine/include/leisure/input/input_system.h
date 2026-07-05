@@ -33,6 +33,11 @@ public:
     void ProcessEvent(const MouseButtonEvent& event);
     void ProcessEvent(const MouseMoveEvent& event);
     void ProcessEvent(const MouseScrollEvent& event);
+    void ProcessEvent(const TextInputEvent& event);
+    void ProcessEvent(const TextCompositionEvent& event);
+
+    std::vector<std::string> ConsumeTextInput();
+    std::vector<TextCompositionEvent> ConsumeTextComposition();
 
     void SetCaptureState(InputCaptureState capture_state);
     InputCaptureState GetCaptureState() const;

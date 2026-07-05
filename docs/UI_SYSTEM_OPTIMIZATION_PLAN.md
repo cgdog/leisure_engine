@@ -56,9 +56,9 @@
 
 边界：
 
-- capture 从 ToolUI 反馈到 `InputSystem`，`OverlayUI` 当前仍是 draw-only，
-  因此不产生 capture。后续 OverlayUI 增加交互 hit region 后，可以复用同一
-  个 `InputCaptureState`。
+- capture 从 ToolUI 和 Runtime `OverlayUI::Retained()` 反馈到
+  `InputSystem`。Overlay immediate 绘制 API 仍是 draw-only；正式 runtime
+  交互走 retained tree，并复用同一个 `InputCaptureState`。
 - `EventBus` 仍发布 raw event，不作为 gameplay 输入门控。gameplay 应优先
   使用 `InputSystem` device/action API。
 
@@ -82,17 +82,23 @@
 
 现状：
 
-- `OverlayUI` 很适合 HUD 绘制，但没有 hit testing、focus、hover/active、
-  button、slider 或 capture 语义。
+- Runtime `OverlayUI` 已有 retained-mode MVP，覆盖 hit testing、focus、
+  hover/pressed、Button、per-pointer capture、OneWay ViewModel binding 和显式 property
+  tween、Toggle/Slider/InputField 基础交互、基础 TwoWay binding、
+  ScrollView clipping/wheel scrolling/scrollbar thumb dragging、焦点导航、
+  modifier-aware keyboard bridge、backend-neutral controller/gamepad
+  navigation events、pointerEvents hit-test passthrough、自动 state transition、InputField
+  caret/selection/clipboard/composition 编辑和固定/变高行垂直 ListView
+  虚拟化、modal hit-test/focus trap，并提供 retained tree inspector snapshot/debug overlay
+  与 navigation/ListView virtualization range 可视化；immediate HUD primitive
+  仍保持无交互。
 
 方案：
 
-- 添加 `OverlayInputRegion` / `OverlayInteractionState`，由应用在绘制 HUD
-  时注册可交互区域。
-- `OverlayRenderer` 在 frame build 阶段根据鼠标 position 计算 hover/active，
-  并把结果合并进 `InputCaptureState`。
-- 第一批控件只覆盖 runtime 常用能力：button、toggle、slider、world-space
-  label click target。
+- 在 retained tree 上继续扩展 world-space click target、InputField
+  平台 IME 候选窗定位、virtual keyboard 等文本编辑能力。
+- 保持 immediate HUD primitive 不处理状态，避免重新变成 ad hoc input
+  region API。
 
 ### P3：UI 回归验证
 

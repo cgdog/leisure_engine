@@ -11,6 +11,7 @@
 #include <imstb_truetype.h>
 
 #include <leisure/core/logger.h>
+#include <leisure/input/input_system.h>
 #include <leisure/render/render_graph.h>
 #include <leisure/render/renderer_impl.h>
 #include <leisure/rhi/rhi_constants.h>
@@ -110,6 +111,157 @@ bool ReadBinaryFile(
     out_data->resize(static_cast<size_t>(size));
     stream.read(reinterpret_cast<char*>(out_data->data()), size);
     return stream.good();
+}
+
+Vec2 ResolveTextPointForRect(const UIRect& rect, UIAnchor anchor) {
+    switch (anchor) {
+        case UIAnchor::TopCenter:
+            return Vec2((rect.min.x + rect.max.x) * 0.5f, rect.min.y);
+        case UIAnchor::TopRight:
+            return Vec2(rect.max.x, rect.min.y);
+        case UIAnchor::Center:
+            return (rect.min + rect.max) * 0.5f;
+        case UIAnchor::BottomLeft:
+            return Vec2(rect.min.x, rect.max.y);
+        case UIAnchor::BottomCenter:
+            return Vec2((rect.min.x + rect.max.x) * 0.5f, rect.max.y);
+        case UIAnchor::BottomRight:
+            return rect.max;
+        case UIAnchor::TopLeft:
+        default:
+            return rect.min;
+    }
+}
+
+bool IntersectRect(const UIRect& lhs, const UIRect& rhs, UIRect* out) {
+    UIRect result{
+        Max(lhs.min, rhs.min),
+        Min(lhs.max, rhs.max),
+    };
+    if (result.max.x <= result.min.x || result.max.y <= result.min.y) {
+        return false;
+    }
+    if (out) {
+        *out = result;
+    }
+    return true;
+}
+
+UIRect AdjustUvForClip(
+    const UIRect& original_rect, const UIRect& clipped_rect,
+    const UIRect& original_uv) {
+    const Vec2 rect_size = original_rect.max - original_rect.min;
+    const Vec2 uv_size = original_uv.max - original_uv.min;
+    const float left_t = rect_size.x <= 0.0f ?
+        0.0f : (clipped_rect.min.x - original_rect.min.x) / rect_size.x;
+    const float right_t = rect_size.x <= 0.0f ?
+        1.0f : (clipped_rect.max.x - original_rect.min.x) / rect_size.x;
+    const float top_t = rect_size.y <= 0.0f ?
+        0.0f : (clipped_rect.min.y - original_rect.min.y) / rect_size.y;
+    const float bottom_t = rect_size.y <= 0.0f ?
+        1.0f : (clipped_rect.max.y - original_rect.min.y) / rect_size.y;
+    return {
+        original_uv.min + Vec2(uv_size.x * left_t, uv_size.y * top_t),
+        original_uv.min + Vec2(uv_size.x * right_t, uv_size.y * bottom_t),
+    };
+}
+
+UiInputFrame BuildOverlayInputFrame(
+    InputSystem* input_system, float dpi_scale) {
+    UiInputFrame frame;
+    if (!input_system) {
+        return frame;
+    }
+
+    dpi_scale = std::max(0.01f, dpi_scale);
+    const IMouseDevice* mouse = input_system->GetMouse();
+    if (mouse) {
+        const Vec2 position = mouse->GetPosition() * dpi_scale;
+        const Vec2 delta = mouse->GetDelta() * dpi_scale;
+        frame.pointer_events.push_back(UiPointerEvent{
+            .type = UiPointerEventType::Move,
+            .position = position,
+            .delta = delta,
+        });
+
+        for (uint8_t button_index = 0;
+             button_index < static_cast<uint8_t>(MouseButton::Count);
+             ++button_index) {
+            const MouseButton button =
+                static_cast<MouseButton>(button_index);
+            if (mouse->WasButtonPressedThisFrame(button)) {
+                frame.pointer_events.push_back(UiPointerEvent{
+                    .type = UiPointerEventType::Down,
+                    .position = position,
+                    .button = button,
+                });
+            }
+            if (mouse->WasButtonReleasedThisFrame(button)) {
+                frame.pointer_events.push_back(UiPointerEvent{
+                    .type = UiPointerEventType::Up,
+                    .position = position,
+                    .button = button,
+                });
+            }
+        }
+
+        const Vec2 scroll = mouse->GetScrollDelta();
+        if (std::abs(scroll.x) > 0.0001f ||
+            std::abs(scroll.y) > 0.0001f) {
+            frame.pointer_events.push_back(UiPointerEvent{
+                .type = UiPointerEventType::Wheel,
+                .position = position,
+                .delta = scroll,
+                .wheel_delta = scroll.y,
+            });
+        }
+    }
+
+    const IKeyboardDevice* keyboard = input_system->GetKeyboard();
+    if (keyboard) {
+        for (uint16_t key_index = 0;
+             key_index < static_cast<uint16_t>(KeyCode::Count);
+             ++key_index) {
+            const KeyCode key = static_cast<KeyCode>(key_index);
+            if (keyboard->WasKeyPressedThisFrame(key)) {
+                frame.key_events.push_back(UiKeyEvent{
+                    .type = UiKeyEventType::Down,
+                    .key = key,
+                    .modifiers = keyboard->GetPressedModifiersThisFrame(key),
+                });
+            }
+            if (keyboard->WasKeyReleasedThisFrame(key)) {
+                frame.key_events.push_back(UiKeyEvent{
+                    .type = UiKeyEventType::Up,
+                    .key = key,
+                    .modifiers = keyboard->GetReleasedModifiersThisFrame(key),
+                });
+            }
+        }
+    }
+
+    frame.text_events = input_system->ConsumeTextInput();
+    for (const TextCompositionEvent& event :
+         input_system->ConsumeTextComposition()) {
+        UiTextCompositionEventType type =
+            UiTextCompositionEventType::Update;
+        switch (event.type) {
+            case TextCompositionEventType::Update:
+                type = UiTextCompositionEventType::Update;
+                break;
+            case TextCompositionEventType::Commit:
+                type = UiTextCompositionEventType::Commit;
+                break;
+            case TextCompositionEventType::Cancel:
+                type = UiTextCompositionEventType::Cancel;
+                break;
+        }
+        frame.text_composition_events.push_back(UiTextCompositionEvent{
+            .type = type,
+            .utf8 = event.utf8,
+        });
+    }
+    return frame;
 }
 
 uint32_t NextCodepoint(std::string_view text, size_t* index) {
@@ -281,6 +433,13 @@ bool OverlayRenderer::Initialize(
         Cleanup();
         return false;
     }
+    Retained().SetTextMeasureCallbacks(
+        [this](std::string_view text, const OverlayTextStyle& style) {
+            return MeasureText(text, style);
+        },
+        [this](const OverlayTextStyle& style) {
+            return MeasureLineHeight(style);
+        });
     return true;
 }
 
@@ -356,6 +515,14 @@ void OverlayRenderer::BeginFrame(
     indices_.clear();
     batches_.clear();
     draw_data_.batches.clear();
+    BeginRetainedFrame(display_size_, dpi_scale_);
+}
+
+void OverlayRenderer::BuildRetainedOverlay(
+    InputSystem* input_system, float dt) {
+    ProcessRetainedInput(BuildOverlayInputFrame(input_system, dpi_scale_));
+    BuildRetainedDrawList(dt);
+    SubmitRetainedDrawList();
 }
 
 void OverlayRenderer::AddRenderGraphPass(
@@ -1190,6 +1357,75 @@ void OverlayRenderer::AddQuad(
             .first_index = first_index,
             .index_count = 6,
         });
+    }
+}
+
+void OverlayRenderer::SubmitRetainedDrawList() {
+    std::vector<UIRect> clip_stack;
+    for (const UiDrawCommand& command : RetainedDrawList().Commands()) {
+        if (command.type == UiDrawCommandType::PushClip) {
+            UIRect clip = command.rect;
+            if (!clip_stack.empty() &&
+                !IntersectRect(clip_stack.back(), clip, &clip)) {
+                clip = {Vec2(0.0f), Vec2(0.0f)};
+            }
+            clip_stack.push_back(clip);
+            continue;
+        }
+        if (command.type == UiDrawCommandType::PopClip) {
+            if (!clip_stack.empty()) {
+                clip_stack.pop_back();
+            }
+            continue;
+        }
+
+        UIRect rect = command.rect;
+        if (!clip_stack.empty()) {
+            if (command.type == UiDrawCommandType::Line) {
+                UIRect bounds{
+                    Min(command.rect.min, command.rect.max),
+                    Max(command.rect.min, command.rect.max),
+                };
+                if (!IntersectRect(bounds, clip_stack.back(), nullptr)) {
+                    continue;
+                }
+            } else if (!IntersectRect(command.rect, clip_stack.back(), &rect)) {
+                continue;
+            }
+        }
+
+        switch (command.type) {
+            case UiDrawCommandType::Rect:
+                if (command.thickness > 0.0f) {
+                    RectOutline(
+                        rect, command.color, command.thickness,
+                        command.radius);
+                } else {
+                    RectFilled(rect, command.color, command.radius);
+                }
+                break;
+            case UiDrawCommandType::Image: {
+                const UIRect uv =
+                    AdjustUvForClip(command.rect, rect, command.uv);
+                AddQuad(command.texture, SnapRect(rect), uv.min, uv.max,
+                        command.color);
+                break;
+            }
+            case UiDrawCommandType::Text:
+                Text(
+                    ResolveTextPointForRect(rect, command.text_anchor),
+                    command.text, command.text_style,
+                    command.text_anchor);
+                break;
+            case UiDrawCommandType::Line:
+                Line(
+                    command.rect.min, command.rect.max, command.color,
+                    std::max(1.0f, command.thickness));
+                break;
+            case UiDrawCommandType::PushClip:
+            case UiDrawCommandType::PopClip:
+                break;
+        }
     }
 }
 

@@ -90,6 +90,8 @@ namespace leisure {
             std::function<void(const MouseMoveEvent&)> callback) override;
         void SetMouseScrollCallback(
             std::function<void(const MouseScrollEvent&)> callback) override;
+        void SetTextInputCallback(
+            std::function<void(const TextInputEvent&)> callback) override;
 
         /**
          * @brief Gets the native window handle for engine backend integration.

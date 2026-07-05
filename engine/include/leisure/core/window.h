@@ -136,6 +136,8 @@ namespace leisure {
             std::function<void(const MouseMoveEvent&)> callback) = 0;
         virtual void SetMouseScrollCallback(
             std::function<void(const MouseScrollEvent&)> callback) = 0;
+        virtual void SetTextInputCallback(
+            std::function<void(const TextInputEvent&)> callback) = 0;
 
         /**
          * @brief Gets a typed native window handle for backend integration.

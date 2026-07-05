@@ -4,6 +4,37 @@
 
 namespace leisure {
     namespace {
+        std::string CodepointToUtf8(uint32_t codepoint) {
+            std::string utf8;
+            if (codepoint <= 0x7Fu) {
+                utf8.push_back(static_cast<char>(codepoint));
+            } else if (codepoint <= 0x7FFu) {
+                utf8.push_back(static_cast<char>(
+                    0xC0u | ((codepoint >> 6u) & 0x1Fu)));
+                utf8.push_back(static_cast<char>(
+                    0x80u | (codepoint & 0x3Fu)));
+            } else if (codepoint >= 0xD800u && codepoint <= 0xDFFFu) {
+                return {};
+            } else if (codepoint <= 0xFFFFu) {
+                utf8.push_back(static_cast<char>(
+                    0xE0u | ((codepoint >> 12u) & 0x0Fu)));
+                utf8.push_back(static_cast<char>(
+                    0x80u | ((codepoint >> 6u) & 0x3Fu)));
+                utf8.push_back(static_cast<char>(
+                    0x80u | (codepoint & 0x3Fu)));
+            } else if (codepoint <= 0x10FFFFu) {
+                utf8.push_back(static_cast<char>(
+                    0xF0u | ((codepoint >> 18u) & 0x07u)));
+                utf8.push_back(static_cast<char>(
+                    0x80u | ((codepoint >> 12u) & 0x3Fu)));
+                utf8.push_back(static_cast<char>(
+                    0x80u | ((codepoint >> 6u) & 0x3Fu)));
+                utf8.push_back(static_cast<char>(
+                    0x80u | (codepoint & 0x3Fu)));
+            }
+            return utf8;
+        }
+
         KeyCode ToKeyCode(int key) {
             switch (key) {
             case GLFW_KEY_SPACE:
@@ -302,6 +333,7 @@ namespace leisure {
             glfwSetWindowSizeCallback(window_, WindowSizeCallback);
             glfwSetWindowCloseCallback(window_, WindowCloseCallback);
             glfwSetKeyCallback(window_, KeyCallback);
+            glfwSetCharCallback(window_, CharCallback);
             glfwSetMouseButtonCallback(window_, MouseButtonCallback);
             glfwSetCursorPosCallback(window_, CursorPositionCallback);
             glfwSetScrollCallback(window_, ScrollCallback);
@@ -425,6 +457,11 @@ namespace leisure {
             mouse_scroll_callback_ = std::move(callback);
         }
 
+        void SetTextInputCallback(
+            std::function<void(const TextInputEvent&)> callback) {
+            text_input_callback_ = std::move(callback);
+        }
+
         /**
          * @brief Gets the native GLFW window handle (for internal use only).
          * 
@@ -487,6 +524,19 @@ namespace leisure {
             }
         }
 
+        static void CharCallback(GLFWwindow* window, unsigned int codepoint) {
+            auto* self = static_cast<Impl*>(glfwGetWindowUserPointer(window));
+            if (!self || !self->text_input_callback_) {
+                return;
+            }
+            std::string utf8 = CodepointToUtf8(codepoint);
+            if (!utf8.empty()) {
+                self->text_input_callback_(TextInputEvent{
+                    .utf8 = std::move(utf8),
+                });
+            }
+        }
+
         static void MouseButtonCallback(GLFWwindow* window, int button, int action,
                                         int modifiers) {
             auto* self = static_cast<Impl*>(glfwGetWindowUserPointer(window));
@@ -531,6 +581,7 @@ namespace leisure {
         std::function<void(const MouseButtonEvent&)> mouse_button_callback_;
         std::function<void(const MouseMoveEvent&)> mouse_move_callback_;
         std::function<void(const MouseScrollEvent&)> mouse_scroll_callback_;
+        std::function<void(const TextInputEvent&)> text_input_callback_;
     };
 
     GLFWWindow::GLFWWindow(const WindowConfig& config)
@@ -608,6 +659,11 @@ namespace leisure {
     void GLFWWindow::SetMouseScrollCallback(
         std::function<void(const MouseScrollEvent&)> callback) {
         impl_->SetMouseScrollCallback(std::move(callback));
+    }
+
+    void GLFWWindow::SetTextInputCallback(
+        std::function<void(const TextInputEvent&)> callback) {
+        impl_->SetTextInputCallback(std::move(callback));
     }
 
     WindowNativeHandle GLFWWindow::GetNativeHandle() const {

@@ -19,6 +19,7 @@ struct stbtt_fontinfo;
 namespace leisure {
 
 class IRHIDevice;
+class InputSystem;
 class IRenderer;
 class Renderer;
 class RenderGraph;
@@ -33,6 +34,7 @@ public:
     void BeginFrame(uint32_t width, uint32_t height, float dpi_scale);
     bool HasDrawCommands() const { return !indices_.empty(); }
     OverlayUI& GetUI() { return *this; }
+    void BuildRetainedOverlay(InputSystem* input_system, float dt);
     void AddRenderGraphPass(RenderGraph& graph, uint32_t image_index);
 
     Vec2 GetDisplaySize() const override { return display_size_; }
@@ -105,6 +107,7 @@ private:
     float ComputeLineHeight(const OverlayTextStyle& style) const;
     Vec2 ResolveAnchoredTextPosition(
         Vec2 position, const TextMetrics& metrics, UIAnchor anchor) const;
+    void SubmitRetainedDrawList();
     Vec2 SnapPixel(Vec2 position) const;
     UIRect SnapRect(const UIRect& rect) const;
     Vec2 ToClipPosition(Vec2 pixel_position) const;

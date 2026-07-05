@@ -441,8 +441,8 @@ namespace leisure {
 
         bool ToolUI() {
             InputCaptureState capture_state;
-            if (engine->tool_ui_backend_) {
-                engine->tool_ui_backend_->BeginFrame();
+                if (engine->tool_ui_backend_) {
+                    engine->tool_ui_backend_->BeginFrame();
                 if (engine->performance_stats_ &&
                     engine->performance_stats_->IsOverlayVisible()) {
                     DrawPerformanceStatsUI(
@@ -458,6 +458,12 @@ namespace leisure {
                     engine->tool_ui_backend_->WantsKeyboardCapture();
                 capture_state.mouse =
                     engine->tool_ui_backend_->WantsMouseCapture();
+            }
+            if (engine->overlay_renderer_) {
+                capture_state.keyboard = capture_state.keyboard ||
+                    engine->overlay_renderer_->WantsKeyboardCapture();
+                capture_state.mouse = capture_state.mouse ||
+                    engine->overlay_renderer_->WantsPointerCapture();
             }
             if (engine->input_system_) {
                 engine->input_system_->SetCaptureState(capture_state);
@@ -551,6 +557,8 @@ namespace leisure {
                     engine->overlay_ui_callback_(
                         engine->overlay_renderer_->GetUI(), *frame_data);
                 }
+                engine->overlay_renderer_->BuildRetainedOverlay(
+                    engine->input_system_.get(), delta_time);
             }
             return true;
         }
@@ -787,6 +795,11 @@ namespace leisure {
         });
         window_->SetMouseScrollCallback(
             [this](const MouseScrollEvent& event) {
+                if (input_system_) input_system_->ProcessEvent(event);
+                if (event_bus_) event_bus_->Publish(event);
+            });
+        window_->SetTextInputCallback(
+            [this](const TextInputEvent& event) {
                 if (input_system_) input_system_->ProcessEvent(event);
                 if (event_bus_) event_bus_->Publish(event);
             });
