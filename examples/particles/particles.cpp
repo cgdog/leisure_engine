@@ -21,10 +21,10 @@ using namespace leisure;
 
 namespace {
 
-Material MakeColorMaterial(std::shared_ptr<Shader> shader,
+Material MakeColorMaterial(PipelineHandle pipeline,
                            const Vec4& color) {
     Material material;
-    material.SetShader(std::move(shader));
+    material.SetPipeline(pipeline);
     material.SetVector4("baseColor", color);
     material.SetFloat("roughnessFactor", 0.9f);
     material.SetFloat("metallicFactor", 0.0f);
@@ -64,18 +64,18 @@ int main(int argc, char* argv[]) {
     IWindow* window = engine.GetWindow();
     InputSystem* input = engine.GetInputSystem();
 
-    ShaderDesc scene_desc;
+    MaterialPipelineDesc scene_desc;
     scene_desc.vertex_shader =
         leisure::examples::ShaderPath(argv[0], "simple_color.vert.slang");
     scene_desc.fragment_shader =
         leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang");
-    auto scene_shader = assets->LoadMaterialShader(scene_desc);
-    if (!scene_shader) {
+    auto scene_shader = assets->LoadMaterialPipeline(scene_desc);
+    if (scene_shader == INVALID_PIPELINE) {
         LOG_ERROR("Failed to create scene shader");
         return -1;
     }
 
-    ShaderDesc particle_desc;
+    MaterialPipelineDesc particle_desc;
     particle_desc.vertex_shader =
         leisure::examples::ShaderPath(argv[0],
                                       "particle_billboard.vert.slang");
@@ -86,8 +86,8 @@ int main(int argc, char* argv[]) {
     particle_desc.pipeline_state.depth_write_enable = false;
     particle_desc.pipeline_state.cull_mode = CullMode::None;
     auto particle_shader =
-        assets->LoadMaterialShader(particle_desc, "particle_billboard");
-    if (!particle_shader) {
+        assets->LoadMaterialPipeline(particle_desc, "particle_billboard");
+    if (particle_shader == INVALID_PIPELINE) {
         LOG_ERROR("Failed to create particle shader");
         return -1;
     }
@@ -102,14 +102,14 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    auto floor = scene->CreateNode("Floor");
+    auto floor = scene->CreateNodeForSetup("Floor");
     floor->SetMesh(floor_mesh);
     floor->SetMaterial(MakeColorMaterial(
         scene_shader, Vec4(0.16f, 0.18f, 0.20f, 1.0f)));
     floor->GetTransform().SetPosition(Vec3(0.0f, -0.08f, 0.0f));
     floor->GetTransform().SetScale(Vec3(8.0f, 0.08f, 8.0f));
 
-    auto emitter_base = scene->CreateNode("EmitterBase");
+    auto emitter_base = scene->CreateNodeForSetup("EmitterBase");
     emitter_base->SetMesh(pillar_mesh);
     emitter_base->SetMaterial(MakeColorMaterial(
         scene_shader, Vec4(0.34f, 0.30f, 0.26f, 1.0f)));
@@ -145,11 +145,11 @@ int main(int argc, char* argv[]) {
     }
     particles.Emit(700);
 
-    auto particle_node = scene->CreateNode("ParticleSystem");
+    auto particle_node = scene->CreateNodeForSetup("ParticleSystem");
     particle_node->SetMesh(particle_mesh);
     particle_node->SetFrustumCullingEnabled(false);
     Material particle_material;
-    particle_material.SetShader(particle_shader);
+    particle_material.SetPipeline(particle_shader);
     particle_material.SetVector4("baseColor", Vec4(1.0f));
     particle_material.SetInt("useParticleTexture", 0);
     particle_material.SetFloat("softEdge", 0.42f);

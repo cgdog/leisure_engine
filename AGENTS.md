@@ -919,7 +919,9 @@ Current public RHI APIs still contain some `void*` native handles and some integ
 - Follow the existing namespace: `leisure`.
 - Keep public headers in `engine/include/leisure/...`.
 - Keep implementation-only headers in `engine/src/...`.
-- Prefer RAII ownership with `std::unique_ptr` and shared resources with `std::shared_ptr`, matching existing code.
+- The engine is in a rapid iteration period with no formal production users. Do not preserve API compatibility for its own sake; even public APIs may be deleted or changed when that produces the best long-term design.
+- Prefer explicit ownership: values, `std::unique_ptr`, manager-owned pools, handles, and non-owning `T*`/`T&`. Use `std::shared_ptr` only for true shared ownership or deliberate async lifetime pinning, not as the default resource model.
+- Run `python3 tools/check_shared_ptr_allowlist.py` after ownership-related changes; new `std::shared_ptr`/`std::weak_ptr` usage should be reviewed and added to the allowlist only with a concrete lifetime reason.
 - Use `spdlog` for logging.
 - Use `glm` for math. `GLM_FORCE_DEPTH_ZERO_TO_ONE=1` is defined by the engine target and propagated to examples.
 - Destroy renderer-owned handles and call helper cleanup methods before `Engine` is destroyed. `CascadedShadowMap::Cleanup` requires its renderer to still be alive.

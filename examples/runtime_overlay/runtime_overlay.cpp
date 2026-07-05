@@ -18,6 +18,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace leisure;
@@ -31,7 +32,7 @@ Material MakeMaterial(const Vec4& color) {
 }
 
 struct Actor {
-    std::shared_ptr<SceneNode> node;
+    SceneNodeHandle node;
     std::string name;
     Vec3 base_position = Vec3(0.0f);
     Vec4 color = Vec4(1.0f);
@@ -107,7 +108,7 @@ int main(int argc, char* argv[]) {
     Scene* scene = engine.GetScene();
     IWindow* window = engine.GetWindow();
 
-    auto pipeline = assets->LoadMaterialShader(
+    auto pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(argv[0], "simple_color.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang"));
     if (!pipeline) {
@@ -141,12 +142,13 @@ int main(int argc, char* argv[]) {
         actor.phase = static_cast<float>(i) * HalfPi<float>();
         actor.base_position =
             Vec3(static_cast<float>(i) * 1.7f - 2.55f, 0.0f, 0.0f);
-        actor.node = scene->CreateNode(actor.name);
-        actor.node->SetMesh(sphere_handle);
+        SceneNode* node = scene->CreateNodeForSetup(actor.name);
+        actor.node = node->GetHandle();
+        node->SetMesh(sphere_handle);
         Material material = MakeMaterial(actor.color);
-        material.SetShader(pipeline);
-        actor.node->SetMaterial(material);
-        actor.node->GetTransform().SetScale(Vec3(0.45f));
+        material.SetPipeline(pipeline);
+        node->SetMaterial(material);
+        node->GetTransform().SetScale(Vec3(0.45f));
         actors.push_back(std::move(actor));
     }
 
@@ -175,8 +177,12 @@ int main(int argc, char* argv[]) {
             const float bob = std::sin(elapsed * 2.0f + actor.phase) * 0.2f;
             const Vec3 position =
                 actor.base_position + Vec3(0.35f * wave, bob, 0.0f);
-            actor.node->GetTransform().SetPosition(position);
-            actor.node->GetTransform().SetRotation(
+            SceneNode* node = scene->GetNode(actor.node);
+            if (!node) {
+                continue;
+            }
+            node->GetTransform().SetPosition(position);
+            node->GetTransform().SetRotation(
                 Vec3(0.0f, elapsed + actor.phase, 0.0f));
             actor.health =
                 0.2f + 0.8f *
@@ -507,8 +513,12 @@ int main(int argc, char* argv[]) {
                 UIAnchor::TopRight, px(8.0f));
 
             for (const Actor& actor : actors) {
+                const SceneNode* node = scene->GetNode(actor.node);
+                if (!node) {
+                    continue;
+                }
                 const Vec3 world_position =
-                    actor.node->GetTransform().GetWorldPosition() +
+                    node->GetTransform().GetWorldPosition() +
                     Vec3(0.0f, 0.78f, 0.0f);
                 const float health =
                     Clamp(actor.health, 0.0f, 1.0f);
@@ -531,11 +541,18 @@ int main(int argc, char* argv[]) {
             }
 
             for (size_t i = 1; i < actors.size(); ++i) {
+                const SceneNode* previous_node =
+                    scene->GetNode(actors[i - 1].node);
+                const SceneNode* current_node =
+                    scene->GetNode(actors[i].node);
+                if (!previous_node || !current_node) {
+                    continue;
+                }
                 const Vec3 start =
-                    actors[i - 1].node->GetTransform().GetWorldPosition() +
+                    previous_node->GetTransform().GetWorldPosition() +
                     Vec3(0.0f, 0.35f, 0.0f);
                 const Vec3 end =
-                    actors[i].node->GetTransform().GetWorldPosition() +
+                    current_node->GetTransform().GetWorldPosition() +
                     Vec3(0.0f, 0.35f, 0.0f);
                 ui.WorldLine(
                     start, end, frame_data, {0.20f, 0.72f, 1.0f, 0.48f},

@@ -234,12 +234,12 @@ namespace leisure {
         bool LoadEnvironmentMap(
             const std::string& path, uint32_t cube_face_size = 512,
             float intensity = 1.0f, bool create_skybox = true,
-            std::shared_ptr<SceneNode>* out_skybox = nullptr);
+            SceneNode** out_skybox = nullptr);
 
         /**
          * @brief Creates a fullscreen-triangle skybox node for a cube texture.
          */
-        std::shared_ptr<SceneNode> CreateSkybox(
+        SceneNode* CreateSkybox(
             TextureHandle skybox, float intensity = 1.0f,
             const std::string& name = "skybox");
         

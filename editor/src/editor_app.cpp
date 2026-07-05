@@ -1514,8 +1514,10 @@ bool EditorApp::GetEntityMeshLocalBounds(
             const std::string resolved =
                 resources->ResolvePath(entity.mesh.path);
             if (RegularFileExists(resolved)) {
-                const std::shared_ptr<GLTFModel> model =
+                const GLTFModelResourceHandle model_handle =
                     resources->LoadGLTF(entity.mesh.path);
+                const GLTFModel* model =
+                    resources->GetGLTFModel(model_handle);
                 if (model && model->HasBounds()) {
                     const ResourceBounds& model_bounds =
                         model->GetBounds();
@@ -6933,8 +6935,9 @@ bool EditorApp::EnsureSelectedGLTFAssetPreview(
         return false;
     }
 
-    const std::shared_ptr<GLTFModel> model =
+    const GLTFModelResourceHandle model_handle =
         resources->LoadGLTF(asset.relative_path);
+    const GLTFModel* model = resources->GetGLTFModel(model_handle);
     if (!model) {
         asset_preview_.status = "glTF preview failed to load";
         const std::string detail =
@@ -7244,9 +7247,11 @@ void EditorApp::ValidateSelectedAsset(const EditorAssetRecord& asset) {
                                    asset.relative_path);
                 return;
             }
-            std::shared_ptr<Texture> texture =
+            const TextureResourceHandle texture_handle =
                 resources->LoadTexture(asset.relative_path,
                                        import_settings.texture_srgb);
+            const Texture* texture =
+                resources->GetTexture(texture_handle);
             if (!texture) {
                 set_loader_failure("Texture loader failed",
                                    asset.relative_path);
@@ -7273,8 +7278,10 @@ void EditorApp::ValidateSelectedAsset(const EditorAssetRecord& asset) {
                                    asset.relative_path);
                 return;
             }
-            std::shared_ptr<GLTFModel> model =
+            const GLTFModelResourceHandle model_handle =
                 resources->LoadGLTF(asset.relative_path);
+            const GLTFModel* model =
+                resources->GetGLTFModel(model_handle);
             if (!model) {
                 set_loader_failure("glTF loader failed",
                                    asset.relative_path);
@@ -7307,10 +7314,12 @@ void EditorApp::ValidateSelectedAsset(const EditorAssetRecord& asset) {
                                    asset.relative_path);
                 return;
             }
-            std::shared_ptr<EnvironmentMap> environment =
+            const EnvironmentMapResourceHandle environment_handle =
                 resources->LoadEnvironmentMap(
                     asset.relative_path,
                     import_settings.environment_cube_face_size);
+            const EnvironmentMap* environment =
+                resources->GetEnvironmentMap(environment_handle);
             if (!environment || !environment->IsLoaded()) {
                 set_loader_failure("Environment loader failed",
                                    asset.relative_path);
@@ -7322,14 +7331,10 @@ void EditorApp::ValidateSelectedAsset(const EditorAssetRecord& asset) {
             std::ostringstream detail;
             detail << "cube face size "
                    << import_settings.environment_cube_face_size;
-            const std::shared_ptr<Texture> skybox =
-                environment->GetSkybox();
-            const std::shared_ptr<Texture> irradiance =
-                environment->GetIrradiance();
-            const std::shared_ptr<Texture> prefiltered =
-                environment->GetPrefiltered();
-            const std::shared_ptr<Texture> brdf_lut =
-                environment->GetBRDFLUT();
+            const Texture* skybox = environment->GetSkybox();
+            const Texture* irradiance = environment->GetIrradiance();
+            const Texture* prefiltered = environment->GetPrefiltered();
+            const Texture* brdf_lut = environment->GetBRDFLUT();
             if (skybox) {
                 detail << "; skybox " << skybox->GetInfo().width << "x"
                        << skybox->GetInfo().height;
@@ -7399,8 +7404,10 @@ void EditorApp::ValidateSelectedAsset(const EditorAssetRecord& asset) {
                             .texture_srgb;
                 }
 
-                const std::shared_ptr<Texture> albedo =
+                const TextureResourceHandle albedo_handle =
                     resources->LoadTexture(albedo_path, albedo_srgb);
+                const Texture* albedo =
+                    resources->GetTexture(albedo_handle);
                 if (!albedo) {
                     asset_validation_.status =
                         "Material albedo loader failed";

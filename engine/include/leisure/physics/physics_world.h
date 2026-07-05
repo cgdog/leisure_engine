@@ -24,9 +24,10 @@ public:
     void Update(float delta_time);
     void Step(float fixed_delta_time);
 
+    // node is a non-owning Scene-owned sync target. The physics body stores a
+    // validated SceneNodeHandle instead of owning or pinning the node.
     PhysicsBodyHandle CreateBody(
-        const PhysicsBodyDesc& desc,
-        const std::shared_ptr<SceneNode>& node = nullptr);
+        const PhysicsBodyDesc& desc, SceneNode* node = nullptr);
     void DestroyBody(PhysicsBodyHandle body);
     bool IsBodyValid(PhysicsBodyHandle body) const;
 
@@ -43,9 +44,10 @@ public:
     Vec3 GetGravity() const;
     void OptimizeBroadPhase();
 
+    // node is a non-owning Scene-owned sync target. The controller stores a
+    // validated SceneNodeHandle instead of owning or pinning the node.
     std::unique_ptr<PhysicsCharacterController> CreateCharacterController(
-        const CharacterControllerDesc& desc,
-        const std::shared_ptr<SceneNode>& node = nullptr);
+        const CharacterControllerDesc& desc, SceneNode* node = nullptr);
 
 private:
     friend class PhysicsCharacterController;

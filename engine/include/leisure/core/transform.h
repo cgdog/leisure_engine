@@ -2,7 +2,6 @@
 
 #include <leisure/math/math.h>
 #include <vector>
-#include <memory>
 
 namespace leisure {
 
@@ -38,7 +37,7 @@ public:
     /**
      * @brief Add child transform.
      */
-    void AddChild(std::shared_ptr<Transform> child);
+    void AddChild(Transform* child);
     
     /**
      * @brief Remove child transform.
@@ -81,7 +80,7 @@ public:
     const Quat& GetLocalQuaternion() const { return local_rotation_quat_; }
     const Vec3& GetLocalScale() const { return local_scale_; }
     Transform* GetParent() const { return parent_; }
-    const std::vector<std::shared_ptr<Transform>>& GetChildren() const { return children_; }
+    const std::vector<Transform*>& GetChildren() const { return children_; }
     
 private:
     // Local transform
@@ -97,7 +96,7 @@ private:
     
     // Hierarchy
     Transform* parent_ = nullptr;
-    std::vector<std::shared_ptr<Transform>> children_;
+    std::vector<Transform*> children_;
     
     // Dirty flag
     bool dirty_ = true;

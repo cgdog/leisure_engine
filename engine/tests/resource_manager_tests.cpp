@@ -309,10 +309,11 @@ TEST(ResourceManagerTest, TextureLoadUnsupportedFormatReportsFeatureNames) {
     config.search_paths.push_back(root.string());
     ResourceManager resources(nullptr, std::move(config));
 
-    const std::shared_ptr<Texture> texture =
+    const TextureResourceHandle texture =
         resources.LoadTexture("textures/albedo.bmp", true);
 
-    ASSERT_EQ(texture, nullptr);
+    ASSERT_FALSE(texture.IsValid());
+    ASSERT_EQ(resources.GetTexture(texture), nullptr);
     const std::string& error = resources.GetLastError();
     EXPECT_NE(error.find("R8G8B8A8_SRGB"), std::string::npos);
     EXPECT_NE(error.find("Sampled|TransferDst"), std::string::npos);
@@ -339,10 +340,11 @@ TEST(ResourceManagerTest,
     config.search_paths.push_back(root.string());
     ResourceManager resources(&device, std::move(config));
 
-    const std::shared_ptr<Texture> texture =
+    const TextureResourceHandle texture =
         resources.LoadTexture("textures/albedo.bmp", true);
 
-    ASSERT_EQ(texture, nullptr);
+    ASSERT_FALSE(texture.IsValid());
+    ASSERT_EQ(resources.GetTexture(texture), nullptr);
     const std::string& error = resources.GetLastError();
     EXPECT_NE(error.find("Failed to create GPU texture for image"),
               std::string::npos);
@@ -363,10 +365,11 @@ TEST(ResourceManagerTest,
     config.search_paths.push_back(root.string());
     ResourceManager resources(nullptr, std::move(config));
 
-    const std::shared_ptr<Texture> texture =
+    const TextureResourceHandle texture =
         resources.LoadTexture("textures/missing.png", true);
 
-    ASSERT_EQ(texture, nullptr);
+    ASSERT_FALSE(texture.IsValid());
+    ASSERT_EQ(resources.GetTexture(texture), nullptr);
     ExpectMissingPathDiagnostics(
         resources.GetLastError(), root, "textures/missing.png");
 
@@ -384,14 +387,40 @@ TEST(ResourceManagerTest, MeshLoadMissingFileReportsPathResolutionContext) {
     config.search_paths.push_back(root.string());
     ResourceManager resources(nullptr, std::move(config));
 
-    const std::shared_ptr<Mesh> mesh =
+    const MeshResourceHandle mesh =
         resources.LoadMesh("meshes/missing.obj");
 
-    ASSERT_EQ(mesh, nullptr);
+    ASSERT_FALSE(mesh.IsValid());
+    ASSERT_EQ(resources.GetMesh(mesh), nullptr);
     ExpectMissingPathDiagnostics(
         resources.GetLastError(), root, "meshes/missing.obj");
 
     std::filesystem::remove_all(root);
+}
+
+TEST(ResourceManagerTest, MeshResourceHandlesCacheAndInvalidateOnClear) {
+    ResourceManager resources(nullptr);
+
+    const MeshResourceHandle cube = resources.CreateProceduralMesh("cube");
+    ASSERT_TRUE(cube.IsValid());
+    const Mesh* cube_mesh = resources.GetMesh(cube);
+    ASSERT_NE(cube_mesh, nullptr);
+    EXPECT_EQ(cube_mesh->GetVertexCount(), 24u);
+    EXPECT_EQ(cube_mesh->GetIndexCount(), 36u);
+
+    const MeshResourceHandle cached_cube =
+        resources.CreateProceduralMesh("cube");
+    EXPECT_EQ(cube, cached_cube);
+    EXPECT_EQ(resources.GetMesh(cached_cube), cube_mesh);
+
+    resources.ClearCache();
+    EXPECT_EQ(resources.GetMesh(cube), nullptr);
+
+    const MeshResourceHandle reloaded_cube =
+        resources.CreateProceduralMesh("cube");
+    ASSERT_TRUE(reloaded_cube.IsValid());
+    EXPECT_NE(reloaded_cube, cube);
+    EXPECT_NE(resources.GetMesh(reloaded_cube), nullptr);
 }
 
 TEST(ResourceManagerTest, GLTFLoadMissingFileReportsPathResolutionContext) {
@@ -405,10 +434,11 @@ TEST(ResourceManagerTest, GLTFLoadMissingFileReportsPathResolutionContext) {
     config.search_paths.push_back(root.string());
     ResourceManager resources(nullptr, std::move(config));
 
-    const std::shared_ptr<GLTFModel> model =
+    const GLTFModelResourceHandle model =
         resources.LoadGLTF("models/missing.glb");
 
-    ASSERT_EQ(model, nullptr);
+    ASSERT_FALSE(model.IsValid());
+    ASSERT_EQ(resources.GetGLTFModel(model), nullptr);
     ExpectMissingPathDiagnostics(
         resources.GetLastError(), root, "models/missing.glb");
 
@@ -429,10 +459,11 @@ TEST(ResourceManagerTest,
     config.search_paths.push_back(root.string());
     ResourceManager resources(nullptr, std::move(config));
 
-    const std::shared_ptr<GLTFModel> model =
+    const GLTFModelResourceHandle model =
         resources.LoadGLTF("models/broken.gltf");
 
-    ASSERT_EQ(model, nullptr);
+    ASSERT_FALSE(model.IsValid());
+    ASSERT_EQ(resources.GetGLTFModel(model), nullptr);
     const std::string& error = resources.GetLastError();
     EXPECT_NE(error.find("glTF parse failed"), std::string::npos);
     ExpectExistingPathDiagnostics(error, root, "models/broken.gltf");
@@ -454,8 +485,9 @@ TEST(ResourceManagerTest,
     config.search_paths.push_back(root.string());
     ResourceManager resources(nullptr, std::move(config));
 
-    const std::shared_ptr<GLTFModel> model =
+    const GLTFModelResourceHandle model_handle =
         resources.LoadGLTF("models/invalid_texture_source.gltf");
+    const GLTFModel* model = resources.GetGLTFModel(model_handle);
 
     ASSERT_NE(model, nullptr);
     EXPECT_TRUE(model->IsLoaded());
@@ -486,10 +518,11 @@ TEST(ResourceManagerTest,
     config.search_paths.push_back(root.string());
     ResourceManager resources(nullptr, std::move(config));
 
-    const std::shared_ptr<EnvironmentMap> environment =
+    const EnvironmentMapResourceHandle environment =
         resources.LoadEnvironmentMap("environments/missing.hdr", 32);
 
-    ASSERT_EQ(environment, nullptr);
+    ASSERT_FALSE(environment.IsValid());
+    ASSERT_EQ(resources.GetEnvironmentMap(environment), nullptr);
     ExpectMissingPathDiagnostics(
         resources.GetLastError(), root, "environments/missing.hdr");
 
@@ -510,10 +543,11 @@ TEST(ResourceManagerTest,
     config.search_paths.push_back(root.string());
     ResourceManager resources(nullptr, std::move(config));
 
-    const std::shared_ptr<EnvironmentMap> environment =
+    const EnvironmentMapResourceHandle environment =
         resources.LoadEnvironmentMap("environments/broken.hdr", 32);
 
-    ASSERT_EQ(environment, nullptr);
+    ASSERT_FALSE(environment.IsValid());
+    ASSERT_EQ(resources.GetEnvironmentMap(environment), nullptr);
     const std::string& error = resources.GetLastError();
     EXPECT_NE(error.find("Failed to load HDR/EXR environment map"),
               std::string::npos);
@@ -536,10 +570,11 @@ TEST(ResourceManagerTest,
     config.search_paths.push_back(root.string());
     ResourceManager resources(&device, std::move(config));
 
-    const std::shared_ptr<EnvironmentMap> environment =
+    const EnvironmentMapResourceHandle environment =
         resources.LoadEnvironmentMap("environments/valid.hdr", 32);
 
-    ASSERT_EQ(environment, nullptr);
+    ASSERT_FALSE(environment.IsValid());
+    ASSERT_EQ(resources.GetEnvironmentMap(environment), nullptr);
     const std::string& error = resources.GetLastError();
     EXPECT_NE(error.find("Failed to bake IBL textures for environment map"),
               std::string::npos);

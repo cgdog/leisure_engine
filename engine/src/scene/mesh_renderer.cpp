@@ -73,12 +73,8 @@ void MeshRenderer::SetSubmeshTexture(size_t slot, TextureHandle texture) {
     submesh.material_parameters.SetTexture("gTexture", texture);
 }
 
-void MeshRenderer::SetMaterial(std::shared_ptr<Material> material) {
+void MeshRenderer::SetMaterial(Material material) {
     SetSubmeshMaterial(0, std::move(material));
-}
-
-void MeshRenderer::SetMaterial(const Material& material) {
-    SetSubmeshMaterial(0, material);
 }
 
 Material* MeshRenderer::GetMaterial() {
@@ -89,12 +85,7 @@ const Material* MeshRenderer::GetMaterial() const {
     return GetSubmeshMaterial(0);
 }
 
-std::shared_ptr<Material> MeshRenderer::GetMaterialResource() const {
-    return GetSubmeshMaterialResource(0);
-}
-
-void MeshRenderer::SetSubmeshMaterial(
-    size_t slot, std::shared_ptr<Material> material) {
+void MeshRenderer::SetSubmeshMaterial(size_t slot, Material material) {
     SubmeshSlot& submesh = EnsureSubmeshSlot(slot);
     submesh.material = std::move(material);
     submesh.material_parameters = {};
@@ -103,24 +94,14 @@ void MeshRenderer::SetSubmeshMaterial(
     }
 }
 
-void MeshRenderer::SetSubmeshMaterial(size_t slot, const Material& material) {
-    SetSubmeshMaterial(slot, std::make_shared<Material>(material));
-}
-
 Material* MeshRenderer::GetSubmeshMaterial(size_t slot) {
     SubmeshSlot* submesh = GetSubmeshSlot(slot);
-    return submesh ? submesh->material.get() : nullptr;
+    return submesh && submesh->material ? &*submesh->material : nullptr;
 }
 
 const Material* MeshRenderer::GetSubmeshMaterial(size_t slot) const {
     const SubmeshSlot* submesh = GetSubmeshSlot(slot);
-    return submesh ? submesh->material.get() : nullptr;
-}
-
-std::shared_ptr<Material> MeshRenderer::GetSubmeshMaterialResource(
-    size_t slot) const {
-    const SubmeshSlot* submesh = GetSubmeshSlot(slot);
-    return submesh ? submesh->material : nullptr;
+    return submesh && submesh->material ? &*submesh->material : nullptr;
 }
 
 void MeshRenderer::SetLighting(const LightingParams& lighting) {

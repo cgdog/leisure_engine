@@ -27,7 +27,7 @@ int main(int argc, char* argv[]) {
     auto* assets = engine.GetRenderAssets();
     auto* scene = engine.GetScene();
 
-    auto pipeline = assets->LoadMaterialShader(
+    auto pipeline = assets->LoadMaterialPipeline(
         examples::ShaderPath(argv[0], "instanced_color.vert.slang"),
         examples::ShaderPath(argv[0], "instanced_color.frag.slang"));
 
@@ -79,12 +79,12 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    auto node = scene->CreateNode("InstancedCubes");
+    auto node = scene->CreateNodeForSetup("InstancedCubes");
     node->SetMesh(mesh);
     node->SetInstanceBuffer(
         instance_buffers.front(), static_cast<uint32_t>(instances.size()));
     Material material;
-    material.SetShader(pipeline);
+    material.SetPipeline(pipeline);
     material.SetVector4("baseColor", Vec4(1.0f));
     node->SetMaterial(material);
 

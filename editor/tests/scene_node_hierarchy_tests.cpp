@@ -17,12 +17,12 @@ void ExpectVec3Near(const Vec3& actual, const Vec3& expected) {
 }  // namespace
 
 TEST(SceneNodeHierarchyTest, AddChildSyncsTransformParent) {
-    auto parent = std::make_shared<SceneNode>("Parent");
-    auto child = std::make_shared<SceneNode>("Child");
+    auto parent = std::make_unique<SceneNode>("Parent");
+    auto child = std::make_unique<SceneNode>("Child");
 
     parent->GetTransform().SetPosition(Vec3(10.0f, 0.0f, 0.0f));
     child->GetTransform().SetPosition(Vec3(1.0f, 2.0f, 3.0f));
-    parent->AddChild(child);
+    parent->AddChild(child.get());
 
     parent->Update(0.0f);
 
@@ -33,12 +33,12 @@ TEST(SceneNodeHierarchyTest, AddChildSyncsTransformParent) {
 }
 
 TEST(SceneNodeHierarchyTest, RemoveChildClearsTransformParent) {
-    auto parent = std::make_shared<SceneNode>("Parent");
-    auto child = std::make_shared<SceneNode>("Child");
+    auto parent = std::make_unique<SceneNode>("Parent");
+    auto child = std::make_unique<SceneNode>("Child");
 
     parent->GetTransform().SetPosition(Vec3(10.0f, 0.0f, 0.0f));
     child->GetTransform().SetPosition(Vec3(1.0f, 2.0f, 3.0f));
-    parent->AddChild(child);
+    parent->AddChild(child.get());
     parent->Update(0.0f);
 
     parent->RemoveChild(child.get());
@@ -50,17 +50,16 @@ TEST(SceneNodeHierarchyTest, RemoveChildClearsTransformParent) {
                    Vec3(1.0f, 2.0f, 3.0f));
 }
 
-TEST(SceneNodeHierarchyTest, DetachChildPreservesNodeOwnership) {
-    auto parent = std::make_shared<SceneNode>("Parent");
-    auto child = std::make_shared<SceneNode>("Child");
+TEST(SceneNodeHierarchyTest, DetachChildClearsParentWithoutDestroyingNode) {
+    auto parent = std::make_unique<SceneNode>("Parent");
+    auto child = std::make_unique<SceneNode>("Child");
 
     parent->GetTransform().SetPosition(Vec3(3.0f, 0.0f, 0.0f));
     child->GetTransform().SetPosition(Vec3(1.0f, 2.0f, 3.0f));
-    parent->AddChild(child);
-    child.reset();
+    parent->AddChild(child.get());
 
-    std::shared_ptr<SceneNode> detached =
-        parent->DetachChild(parent->GetChildren().front().get());
+    SceneNode* detached =
+        parent->DetachChild(parent->GetChildren().front());
     ASSERT_NE(detached, nullptr);
     detached->GetTransform().Update();
 
@@ -72,16 +71,16 @@ TEST(SceneNodeHierarchyTest, DetachChildPreservesNodeOwnership) {
 }
 
 TEST(SceneNodeHierarchyTest, ReparentMovesTransformParent) {
-    auto first_parent = std::make_shared<SceneNode>("First Parent");
-    auto second_parent = std::make_shared<SceneNode>("Second Parent");
-    auto child = std::make_shared<SceneNode>("Child");
+    auto first_parent = std::make_unique<SceneNode>("First Parent");
+    auto second_parent = std::make_unique<SceneNode>("Second Parent");
+    auto child = std::make_unique<SceneNode>("Child");
 
     first_parent->GetTransform().SetPosition(Vec3(10.0f, 0.0f, 0.0f));
     second_parent->GetTransform().SetPosition(Vec3(-4.0f, 0.0f, 0.0f));
     child->GetTransform().SetPosition(Vec3(1.0f, 2.0f, 3.0f));
 
-    first_parent->AddChild(child);
-    second_parent->AddChild(child);
+    first_parent->AddChild(child.get());
+    second_parent->AddChild(child.get());
     second_parent->Update(0.0f);
 
     EXPECT_TRUE(first_parent->GetChildren().empty());
@@ -94,13 +93,11 @@ TEST(SceneNodeHierarchyTest, ReparentMovesTransformParent) {
 
 TEST(SceneNodeHierarchyTest, SceneDetachNodePreservesRootNodeOwnership) {
     Scene scene;
-    std::shared_ptr<SceneNode> node = scene.CreateNode("Root");
+    SceneNode* node = scene.CreateNodeForSetup("Root");
     node->GetTransform().SetPosition(Vec3(1.0f, 2.0f, 3.0f));
-    node.reset();
 
     ASSERT_EQ(scene.GetRootNodes().size(), 1u);
-    std::shared_ptr<SceneNode> detached =
-        scene.DetachNode(scene.GetRootNodes().front().get());
+    SceneNode* detached = scene.DetachNode(scene.GetRootNodes().front());
 
     ASSERT_NE(detached, nullptr);
     EXPECT_TRUE(scene.GetRootNodes().empty());
@@ -110,7 +107,7 @@ TEST(SceneNodeHierarchyTest, SceneDetachNodePreservesRootNodeOwnership) {
 
     scene.AddNode(detached);
     EXPECT_EQ(scene.GetRootNodes().size(), 1u);
-    EXPECT_EQ(scene.GetRootNodes().front().get(), detached.get());
+    EXPECT_EQ(scene.GetRootNodes().front(), detached);
 }
 
 }  // namespace leisure

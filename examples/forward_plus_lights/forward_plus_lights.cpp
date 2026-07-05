@@ -118,21 +118,21 @@ int main(int argc, char* argv[]) {
     RenderAssetManager* assets = engine.GetRenderAssets();
     Scene* scene = engine.GetScene();
 
-    auto pipeline = assets->LoadMaterialShader(
+    auto pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "forward_plus_pbr.frag.slang")
     );
     if (!pipeline) return -1;
 
-    ShaderDesc gizmo_desc;
+    MaterialPipelineDesc gizmo_desc;
     gizmo_desc.vertex_shader =
         leisure::examples::ShaderPath(argv[0], "gizmo.vert.slang");
     gizmo_desc.fragment_shader =
         leisure::examples::ShaderPath(argv[0], "gizmo.frag.slang");
     gizmo_desc.pipeline_state =
         example::MakeGizmoPipelineDesc(INVALID_SHADER, INVALID_SHADER);
-    auto gizmo_pipeline = assets->LoadMaterialShader(gizmo_desc);
-    if (!gizmo_pipeline) return -1;
+    auto gizmo_pipeline = assets->LoadMaterialPipeline(gizmo_desc);
+    if (gizmo_pipeline == INVALID_PIPELINE) return -1;
 
     LocalShadowMap local_shadows;
     LocalShadowConfig shadow_config;
@@ -163,20 +163,20 @@ int main(int argc, char* argv[]) {
     MeshHandle circle_gizmo = assets->UploadMeshData(
         example::MakeCircleAreaInfluenceLines(1.1f, 9.0f));
 
-    std::vector<std::shared_ptr<SceneNode>> nodes;
+    std::vector<SceneNodeHandle> nodes;
     auto add_node = [&](const std::string& name, MeshHandle mesh,
                         const Vec3& position,
                         const Vec3& scale,
                         const Vec4& color) {
-        auto node = scene->CreateNode(name);
+        auto node = scene->CreateNodeForSetup(name);
         node->SetMesh(mesh);
         node->GetTransform().SetPosition(position);
         node->GetTransform().SetScale(scale);
         node->SetLayer(kWorldLayer);
         Material material = CreatePBRMaterial(color, 0.55f);
-        material.SetShader(pipeline);
+        material.SetPipeline(pipeline);
         node->SetMaterial(material);
-        nodes.push_back(node);
+        nodes.push_back(node->GetHandle());
         return node;
     };
 
@@ -344,7 +344,7 @@ int main(int argc, char* argv[]) {
             circle_controls.casts_shadow);
 
         auto rebuild_gizmo_mesh =
-            [&](const std::shared_ptr<SceneNode>& node, MeshHandle* handle,
+            [&](SceneNode* node, MeshHandle* handle,
                 const MeshData& mesh_data) {
                 const MeshHandle new_handle = assets->UploadMeshData(mesh_data);
                 if (new_handle == INVALID_MESH) {
@@ -373,7 +373,7 @@ int main(int argc, char* argv[]) {
         }
 
         auto update_gizmo =
-            [](const std::shared_ptr<SceneNode>& node, bool visible,
+            [](SceneNode* node, bool visible,
                const Vec3& position, const Quat& rotation,
                const Vec3& scale, const Vec3& color) {
                 node->SetVisible(visible);
@@ -383,7 +383,7 @@ int main(int argc, char* argv[]) {
                 Material material =
                     example::MakeGizmoMaterial(Vec4(color, 0.9f));
                 if (const Material* current = node->GetMaterial()) {
-                    material.SetShader(current->GetShader());
+                    material.SetPipeline(current->GetPipelineHandle());
                 }
                 node->SetMaterial(material);
             };
@@ -416,8 +416,11 @@ int main(int argc, char* argv[]) {
         scene->BuildRenderFrameData(&shadow_frame);
         local_shadows.GetConfig().enabled = shadows_enabled;
         local_shadows.Update(shadow_frame, engine.GetCurrentFrameIndex());
-        for (auto& node : nodes) {
-            local_shadows.ApplyToMaterial(node->GetMaterial());
+        for (SceneNodeHandle node_handle : nodes) {
+            SceneNode* node = scene->GetNode(node_handle);
+            if (node) {
+                local_shadows.ApplyToMaterial(node->GetMaterial());
+            }
         }
     });
 

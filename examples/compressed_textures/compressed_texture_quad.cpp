@@ -46,7 +46,7 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    ShaderDesc pipeline_desc;
+    MaterialPipelineDesc pipeline_desc;
     pipeline_desc.vertex_shader =
         leisure::examples::ShaderPath(argv[0], "textured_quad.vert.slang");
     pipeline_desc.fragment_shader =
@@ -54,7 +54,7 @@ int main(int argc, char* argv[]) {
     pipeline_desc.pipeline_state.cull_mode = CullMode::None;
     pipeline_desc.pipeline_state.depth_test_enable = false;
     pipeline_desc.pipeline_state.depth_write_enable = false;
-    auto pipeline = assets->LoadMaterialShader(pipeline_desc);
+    auto pipeline = assets->LoadMaterialPipeline(pipeline_desc);
     if (!pipeline) {
         LOG_ERROR("Failed to create textured quad pipeline");
         return -1;
@@ -79,10 +79,10 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    auto node = scene->CreateNode("ktx2_quad");
+    auto node = scene->CreateNodeForSetup("ktx2_quad");
     node->SetMesh(quad_mesh);
     Material material;
-    material.SetShader(pipeline);
+    material.SetPipeline(pipeline);
     material.SetTexture("gTexture", texture);
     material.SetMatrix4("modelMatrix", Mat4(1.0f));
     node->SetMaterial(material);

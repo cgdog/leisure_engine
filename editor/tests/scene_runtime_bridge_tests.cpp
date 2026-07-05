@@ -234,7 +234,7 @@ TEST(SceneRuntimeBridgeTest, SyncEntityParentMovesExistingRuntimeNode) {
     EXPECT_EQ(scene.GetRootNodes().size(), 2u);
     EXPECT_TRUE(old_parent_node->GetChildren().empty());
     ASSERT_EQ(new_parent_node->GetChildren().size(), 1u);
-    EXPECT_EQ(new_parent_node->GetChildren().front().get(), child_node);
+    EXPECT_EQ(new_parent_node->GetChildren().front(), child_node);
     EXPECT_EQ(child_node->GetParent(), new_parent_node);
     EXPECT_EQ(child_node->GetTransform().GetParent(),
               &new_parent_node->GetTransform());
@@ -486,8 +486,8 @@ TEST(SceneRuntimeBridgeTest,
 
     SceneNode* wrapper = bridge.ResolveNode("gltf");
     ASSERT_NE(wrapper, nullptr);
-    auto group = std::make_shared<SceneNode>("Group");
-    auto mesh_node = std::make_shared<SceneNode>("Mesh");
+    SceneNode* group = scene.CreateNodeForSetup("Group");
+    SceneNode* mesh_node = scene.CreateNodeForSetup("Mesh");
     MeshRenderer* renderer = mesh_node->AddComponent<MeshRenderer>();
     ASSERT_NE(renderer, nullptr);
     renderer->SetSubmeshCount(2);

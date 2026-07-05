@@ -23,10 +23,10 @@ namespace {
 constexpr int kMinObjectCount = 1000;
 constexpr int kMaxObjectCount = 20000;
 
-Material MakeMaterial(const std::shared_ptr<Shader>& shader,
+Material MakeMaterial(PipelineHandle shader,
                       const Vec4& color) {
     Material material;
-    material.SetShader(shader);
+    material.SetPipeline(shader);
     material.SetVector4("baseColor", color);
     return material;
 }
@@ -70,12 +70,16 @@ std::vector<int> MakeCenteredGridOrder(int columns, int rows, int count) {
 }
 
 void ApplyObjectVisibility(
-    const std::vector<std::shared_ptr<SceneNode>>& objects,
+    Scene* scene,
+    const std::vector<SceneNodeHandle>& objects,
     int active_count) {
     const size_t visible_count =
         static_cast<size_t>(std::max(0, active_count));
     for (size_t i = 0; i < objects.size(); ++i) {
-        objects[i]->SetVisible(i < visible_count);
+        SceneNode* node = scene->GetNode(objects[i]);
+        if (node) {
+            node->SetVisible(i < visible_count);
+        }
     }
 }
 
@@ -117,7 +121,7 @@ int main(int argc, char* argv[]) {
     IWindow* window = engine.GetWindow();
     InputSystem* input = engine.GetInputSystem();
 
-    auto shader = assets->LoadMaterialShader(
+    auto shader = assets->LoadMaterialPipeline(
         examples::ShaderPath(argv[0], "instanced_color.vert.slang"),
         examples::ShaderPath(argv[0], "multithreaded_color.frag.slang"));
     if (!shader) {
@@ -134,7 +138,7 @@ int main(int argc, char* argv[]) {
     constexpr int kRows = (kMaxObjectCount + kColumns - 1) / kColumns;
     const std::vector<int> grid_order =
         MakeCenteredGridOrder(kColumns, kRows, kMaxObjectCount);
-    std::vector<std::shared_ptr<SceneNode>> objects;
+    std::vector<SceneNodeHandle> objects;
     objects.reserve(kMaxObjectCount);
     for (int i = 0; i < kMaxObjectCount; ++i) {
         const int grid_index = grid_order[static_cast<size_t>(i)];
@@ -146,7 +150,7 @@ int main(int argc, char* argv[]) {
             static_cast<float>(kRows - 1) * 0.5f;
         const bool use_sphere = (x + z) % 7 == 0;
 
-        auto node = scene->CreateNode("render_stress_object");
+        auto node = scene->CreateNodeForSetup("render_stress_object");
         node->SetMesh(use_sphere ? sphere : cube);
         const Vec4 color = MakeObjectColor(grid_index, kColumns, kRows);
         node->SetMaterial(MakeMaterial(shader, color));
@@ -156,7 +160,7 @@ int main(int argc, char* argv[]) {
                  fz * 1.15f));
         node->GetTransform().SetScale(
             Vec3(use_sphere ? 0.64f : 0.56f));
-        objects.push_back(std::move(node));
+        objects.push_back(node->GetHandle());
     }
 
     int active_object_count = 8000;
@@ -275,14 +279,17 @@ int main(int argc, char* argv[]) {
             elapsed_time += delta_time;
 
             if (applied_object_count != active_object_count) {
-                ApplyObjectVisibility(objects, active_object_count);
+                ApplyObjectVisibility(scene, objects, active_object_count);
                 applied_object_count = active_object_count;
             }
 
             if (applied_frustum_culling != frustum_culling) {
                 scene->SetFrustumCullingEnabled(frustum_culling);
-                for (std::shared_ptr<SceneNode>& object : objects) {
-                    object->SetFrustumCullingEnabled(frustum_culling);
+                for (SceneNodeHandle object_handle : objects) {
+                    SceneNode* object = scene->GetNode(object_handle);
+                    if (object) {
+                        object->SetFrustumCullingEnabled(frustum_culling);
+                    }
                 }
                 applied_frustum_culling = frustum_culling;
             }
@@ -292,10 +299,14 @@ int main(int argc, char* argv[]) {
                     active_object_count,
                     static_cast<int>(objects.size()));
                 for (int i = 0; i < count; ++i) {
-                    SceneNode& node = *objects[static_cast<size_t>(i)];
+                    SceneNode* node =
+                        scene->GetNode(objects[static_cast<size_t>(i)]);
+                    if (!node) {
+                        continue;
+                    }
                     const float spin =
                         elapsed_time * (0.35f + 0.0015f * (i % 97));
-                    node.GetTransform().SetRotation(
+                    node->GetTransform().SetRotation(
                         Vec3(0.15f * std::sin(spin), spin, 0.0f));
                 }
             }

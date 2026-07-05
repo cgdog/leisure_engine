@@ -18,6 +18,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <leisure/math/math.h>
@@ -90,8 +91,8 @@ struct Enemy {
     float slow_timer = 0.0f;
     bool alive = true;
     bool reached_core = false;
-    std::shared_ptr<SceneNode> body;
-    std::shared_ptr<SceneNode> health_bar;
+    SceneNodeHandle body;
+    SceneNodeHandle health_bar;
 };
 
 struct Tower {
@@ -99,8 +100,8 @@ struct Tower {
     Vec2 position = Vec2(0.0f);
     float cooldown = 0.0f;
     int pad_index = -1;
-    std::shared_ptr<SceneNode> base;
-    std::shared_ptr<SceneNode> head;
+    SceneNodeHandle base;
+    SceneNodeHandle head;
 };
 
 struct Projectile {
@@ -113,13 +114,13 @@ struct Projectile {
     float slow_seconds = 0.0f;
     size_t target_index = 0;
     bool active = true;
-    std::shared_ptr<SceneNode> node;
+    SceneNodeHandle node;
 };
 
 struct TowerPad {
     Vec2 position = Vec2(0.0f);
     int tower_index = -1;
-    std::shared_ptr<SceneNode> node;
+    SceneNodeHandle node;
 };
 
 struct OrbitCameraState {
@@ -144,21 +145,42 @@ Material MakeMaterial(
     return CreatePBRMaterial(desc);
 }
 
-std::shared_ptr<SceneNode> AddNode(
-    Scene* scene, const std::shared_ptr<Shader>& pipeline,
+SceneNode* AddNode(
+    Scene* scene, PipelineHandle pipeline,
     MeshHandle mesh,
     std::string name, const Vec3& position, const Vec3& scale,
     const Vec4& color,
     const Vec3& rotation = Vec3(0.0f)) {
-    auto node = scene->CreateNode(name);
+    auto node = scene->CreateNodeForSetup(name);
     node->SetMesh(mesh);
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetScale(scale);
     node->GetTransform().SetRotation(rotation);
     Material material = MakeMaterial(color);
-    material.SetShader(pipeline);
+    material.SetPipeline(pipeline);
     node->SetMaterial(material);
     return node;
+}
+
+SceneNodeHandle AddNodeHandle(
+    Scene* scene, PipelineHandle pipeline,
+    MeshHandle mesh,
+    std::string name, const Vec3& position, const Vec3& scale,
+    const Vec4& color,
+    const Vec3& rotation = Vec3(0.0f)) {
+    const SceneNodeHandle handle = scene->CreateNode(name);
+    SceneNode* node = scene->GetNode(handle);
+    if (!node) {
+        return SceneNodeHandle{};
+    }
+    node->SetMesh(mesh);
+    node->GetTransform().SetPosition(position);
+    node->GetTransform().SetScale(scale);
+    node->GetTransform().SetRotation(rotation);
+    Material material = MakeMaterial(color);
+    material.SetPipeline(pipeline);
+    node->SetMaterial(material);
+    return handle;
 }
 
 float Distance2D(const Vec2& a, const Vec2& b) {
@@ -319,7 +341,7 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadMaterialShader(
+    auto pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"));
     if (!pipeline) {
@@ -439,7 +461,7 @@ int main(int argc, char* argv[]) {
         {{0.5f, 9.8f}}, {{10.7f, 3.5f}}, {{16.7f, -4.6f}},
     };
     for (size_t i = 0; i < pads.size(); ++i) {
-        pads[i].node = AddNode(
+        pads[i].node = AddNodeHandle(
             scene, pipeline, meshes.cylinder,
             "tower_pad_" + std::to_string(i),
             {pads[i].position.x, 0.07f, pads[i].position.y},
@@ -486,14 +508,14 @@ int main(int argc, char* argv[]) {
         tower.position = pads[pad_index].position;
         tower.pad_index = pad_index;
         tower.cooldown = 0.2f;
-        tower.base = AddNode(
+        tower.base = AddNodeHandle(
             scene, pipeline, meshes.cylinder,
             "tower_base_" + std::to_string(towers.size()),
             {tower.position.x, 0.52f, tower.position.y},
             {0.95f, 1.05f, 0.95f}, {0.24f, 0.27f, 0.30f, 1.0f});
         const MeshHandle head_mesh = kind == TowerKind::Mortar ?
             meshes.cone : (kind == TowerKind::Frost ? meshes.icosphere : meshes.cube);
-        tower.head = AddNode(
+        tower.head = AddNodeHandle(
             scene, pipeline, head_mesh,
             "tower_head_" + std::to_string(towers.size()),
             {tower.position.x, 1.35f, tower.position.y},
@@ -501,8 +523,12 @@ int main(int argc, char* argv[]) {
                 Vec3(0.82f, 0.82f, 0.82f),
             spec.color);
         pads[pad_index].tower_index = static_cast<int>(towers.size());
-        pads[pad_index].node->SetMaterial(
-            MakeMaterial(Mix(spec.color, Vec4(0.18f, 0.20f, 0.20f, 1.0f), 0.45f)));
+        if (SceneNode* pad_node = scene->GetNode(pads[pad_index].node)) {
+            pad_node->SetMaterial(
+                MakeMaterial(Mix(
+                    spec.color, Vec4(0.18f, 0.20f, 0.20f, 1.0f),
+                    0.45f)));
+        }
         towers.push_back(std::move(tower));
         return true;
     };
@@ -515,11 +541,11 @@ int main(int argc, char* argv[]) {
         enemy.max_health = spec.health;
         enemy.path_distance = 0.0f;
         const Vec2 p = PositionOnPath(path, 0.0f);
-        enemy.body = AddNode(
+        enemy.body = AddNodeHandle(
             scene, pipeline, spec.mesh,
             "enemy_" + std::to_string(enemies.size()),
             {p.x, 0.62f, p.y}, spec.scale, spec.color);
-        enemy.health_bar = AddNode(
+        enemy.health_bar = AddNodeHandle(
             scene, pipeline, meshes.cube,
             "enemy_health_" + std::to_string(enemies.size()),
             {p.x, 1.45f, p.y}, {0.85f, 0.08f, 0.08f},
@@ -539,22 +565,35 @@ int main(int argc, char* argv[]) {
 
     auto reset_level = [&]() {
         for (auto& enemy : enemies) {
-            if (enemy.body) enemy.body->SetVisible(false);
-            if (enemy.health_bar) enemy.health_bar->SetVisible(false);
+            if (SceneNode* body = scene->GetNode(enemy.body)) {
+                body->SetVisible(false);
+            }
+            if (SceneNode* health_bar = scene->GetNode(enemy.health_bar)) {
+                health_bar->SetVisible(false);
+            }
         }
         for (auto& tower : towers) {
-            if (tower.base) tower.base->SetVisible(false);
-            if (tower.head) tower.head->SetVisible(false);
+            if (SceneNode* base = scene->GetNode(tower.base)) {
+                base->SetVisible(false);
+            }
+            if (SceneNode* head = scene->GetNode(tower.head)) {
+                head->SetVisible(false);
+            }
         }
         for (auto& projectile : projectiles) {
-            if (projectile.node) projectile.node->SetVisible(false);
+            if (SceneNode* node = scene->GetNode(projectile.node)) {
+                node->SetVisible(false);
+            }
         }
         enemies.clear();
         towers.clear();
         projectiles.clear();
         for (auto& pad : pads) {
             pad.tower_index = -1;
-            pad.node->SetMaterial(MakeMaterial({0.20f, 0.26f, 0.27f, 1.0f}));
+            if (SceneNode* pad_node = scene->GetNode(pad.node)) {
+                pad_node->SetMaterial(
+                    MakeMaterial({0.20f, 0.26f, 0.27f, 1.0f}));
+            }
         }
         selected_tower = 0;
         current_wave = 0;
@@ -721,22 +760,32 @@ int main(int argc, char* argv[]) {
                 enemy.alive = false;
                 enemy.reached_core = true;
                 lives -= spec.life_damage;
-                if (enemy.body) enemy.body->SetVisible(false);
-                if (enemy.health_bar) enemy.health_bar->SetVisible(false);
+                if (SceneNode* body = scene->GetNode(enemy.body)) {
+                    body->SetVisible(false);
+                }
+                if (SceneNode* health_bar =
+                        scene->GetNode(enemy.health_bar)) {
+                    health_bar->SetVisible(false);
+                }
                 continue;
             }
 
             const Vec2 p = PositionOnPath(path, enemy.path_distance);
             const Vec2 dir = DirectionOnPath(path, enemy.path_distance);
             const float yaw = std::atan2(dir.x, dir.y);
-            enemy.body->GetTransform().SetPosition({p.x, 0.62f, p.y});
-            enemy.body->GetTransform().SetRotation({0.0f, yaw, 0.0f});
+            SceneNode* body = scene->GetNode(enemy.body);
+            SceneNode* health_bar = scene->GetNode(enemy.health_bar);
+            if (!body || !health_bar) {
+                continue;
+            }
+            body->GetTransform().SetPosition({p.x, 0.62f, p.y});
+            body->GetTransform().SetRotation({0.0f, yaw, 0.0f});
             const float health_ratio =
                 Clamp(enemy.health / enemy.max_health, 0.0f, 1.0f);
-            enemy.health_bar->GetTransform().SetPosition({p.x, 1.45f, p.y});
-            enemy.health_bar->GetTransform().SetScale(
+            health_bar->GetTransform().SetPosition({p.x, 1.45f, p.y});
+            health_bar->GetTransform().SetScale(
                 {0.90f * health_ratio, 0.08f, 0.08f});
-            enemy.health_bar->SetMaterial(
+            health_bar->SetMaterial(
                 MakeMaterial(Mix(
                     Vec4(0.96f, 0.18f, 0.12f, 1.0f),
                     Vec4(0.24f, 0.95f, 0.34f, 1.0f),
@@ -769,8 +818,10 @@ int main(int argc, char* argv[]) {
                     PositionOnPath(path, enemies[target_index].path_distance);
                 const Vec2 aim = enemy_pos - tower.position;
                 if (Dot(aim, aim) > 0.0001f) {
-                    tower.head->GetTransform().SetRotation(
-                        {0.0f, std::atan2(aim.x, aim.y), 0.0f});
+                    if (SceneNode* head = scene->GetNode(tower.head)) {
+                        head->GetTransform().SetRotation(
+                            {0.0f, std::atan2(aim.x, aim.y), 0.0f});
+                    }
                 }
             }
 
@@ -793,7 +844,7 @@ int main(int argc, char* argv[]) {
                 projectile.splash_radius = spec.splash_radius;
                 projectile.slow_seconds = spec.slow_seconds;
                 projectile.target_index = static_cast<size_t>(target_index);
-                projectile.node = AddNode(
+                projectile.node = AddNodeHandle(
                     scene, pipeline,
                     tower.kind == TowerKind::Mortar ? meshes.sphere : meshes.icosphere,
                     "projectile_" + std::to_string(projectiles.size()),
@@ -811,11 +862,16 @@ int main(int argc, char* argv[]) {
             if (!projectile.active) continue;
             projectile.time_to_impact -= step;
             projectile.position += projectile.velocity * step;
-            projectile.node->GetTransform().SetPosition(projectile.position);
+            SceneNode* projectile_node = scene->GetNode(projectile.node);
+            if (!projectile_node) {
+                projectile.active = false;
+                continue;
+            }
+            projectile_node->GetTransform().SetPosition(projectile.position);
             if (projectile.time_to_impact > 0.0f) continue;
 
             projectile.active = false;
-            projectile.node->SetVisible(false);
+            projectile_node->SetVisible(false);
             const Vec2 impact(projectile.impact_position.x,
                                    projectile.impact_position.z);
             if (projectile.splash_radius > 0.001f) {
@@ -846,8 +902,12 @@ int main(int argc, char* argv[]) {
             enemy.alive = false;
             credits += spec.reward;
             score += spec.reward * 10;
-            if (enemy.body) enemy.body->SetVisible(false);
-            if (enemy.health_bar) enemy.health_bar->SetVisible(false);
+            if (SceneNode* body = scene->GetNode(enemy.body)) {
+                body->SetVisible(false);
+            }
+            if (SceneNode* health_bar = scene->GetNode(enemy.health_bar)) {
+                health_bar->SetVisible(false);
+            }
         }
 
         const bool any_alive = std::any_of(

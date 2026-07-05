@@ -124,8 +124,7 @@ int main(int argc, char* argv[]) {
         return -1;
     }
     renderer->SetDeferredRendering(&deferred);
-    auto geometry_pipeline = std::make_shared<Shader>(
-        deferred.GetGeometryPipeline(), "deferred_geometry");
+    const PipelineHandle geometry_pipeline = deferred.GetGeometryPipeline();
 
     constexpr uint32_t kWorldLayer = 0;
     constexpr uint32_t kGizmoLayer = 1;
@@ -139,7 +138,7 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    ShaderDesc gizmo_desc;
+    MaterialPipelineDesc gizmo_desc;
     gizmo_desc.vertex_shader =
         leisure::examples::ShaderPath(argv[0], "gizmo.vert.slang");
     gizmo_desc.fragment_shader =
@@ -152,8 +151,8 @@ int main(int argc, char* argv[]) {
     gizmo_desc.pipeline_state.depth_attachment_format = Format::D32_SFLOAT;
     gizmo_desc.pipeline_state.depth_write_enable = true;
     gizmo_desc.pipeline_state.blend_enable = false;
-    auto gizmo_pipeline = assets->LoadMaterialShader(gizmo_desc);
-    if (!gizmo_pipeline) return -1;
+    auto gizmo_pipeline = assets->LoadMaterialPipeline(gizmo_desc);
+    if (gizmo_pipeline == INVALID_PIPELINE) return -1;
 
     const MeshHandle cube = assets->CreateProceduralMesh("cube");
     const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
@@ -169,20 +168,18 @@ int main(int argc, char* argv[]) {
     MeshHandle rectangle_gizmo = assets->UploadMeshData(
         example::MakeRectangleAreaInfluenceLines(5.5f, 1.6f, 13.0f));
 
-    std::vector<std::shared_ptr<SceneNode>> nodes;
     auto add_node = [&](const std::string& name, MeshHandle mesh,
                         const Vec3& position, const Vec3& scale,
                         const Vec4& color, float roughness = 0.5f,
                         float metallic = 0.0f) {
-        auto node = scene->CreateNode(name);
+        auto node = scene->CreateNodeForSetup(name);
         node->SetMesh(mesh);
         node->SetLayer(kWorldLayer);
         node->GetTransform().SetPosition(position);
         node->GetTransform().SetScale(scale);
         Material material = CreatePBRMaterial(color, roughness, metallic);
-        material.SetShader(geometry_pipeline);
+        material.SetPipeline(geometry_pipeline);
         node->SetMaterial(material);
-        nodes.push_back(node);
         return node;
     };
 
@@ -339,7 +336,7 @@ int main(int argc, char* argv[]) {
         }
 
         auto update_gizmo =
-            [](const std::shared_ptr<SceneNode>& node, bool visible,
+            [](SceneNode* node, bool visible,
                const Vec3& position, const Quat& rotation,
                const Vec3& scale, const Vec3& color) {
                 node->SetVisible(visible);
@@ -349,7 +346,7 @@ int main(int argc, char* argv[]) {
                 Material material =
                     example::MakeGizmoMaterial(Vec4(color, 1.0f));
                 if (const Material* current = node->GetMaterial()) {
-                    material.SetShader(current->GetShader());
+                    material.SetPipeline(current->GetPipelineHandle());
                 }
                 node->SetMaterial(material);
             };

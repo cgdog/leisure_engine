@@ -5,6 +5,7 @@
 #include "leisure/render/frame_data.h"
 #include <vector>
 #include <memory>
+#include <span>
 #include <string>
 #include <functional>
 
@@ -33,16 +34,29 @@ namespace leisure {
 
         /**
          * @brief Creates a new scene node and adds it to the root level.
-         * 
+         *
          * @param name Node name (optional).
-         * @return std::shared_ptr<SceneNode> Created node.
+         * @return Stable handle for the created node.
          */
-        std::shared_ptr<SceneNode> CreateNode(const std::string& name = "");
+        SceneNodeHandle CreateNode(const std::string& name = "");
 
         /**
-         * @brief Adds an existing node to the scene root level.
+         * @brief Creates a node and returns a short-lived setup observer.
+         *
+         * Prefer CreateNode for long-lived references. This helper exists for
+         * immediate configuration before storing or discarding the handle.
          */
-        void AddNode(std::shared_ptr<SceneNode> node);
+        SceneNode* CreateNodeForSetup(const std::string& name = "");
+        SceneNode* GetNode(SceneNodeHandle handle);
+        const SceneNode* GetNode(SceneNodeHandle handle) const;
+        SceneNodeHandle GetNodeHandle(const SceneNode* node) const;
+        bool IsNodeHandleValid(SceneNodeHandle handle) const;
+
+        /**
+         * @brief Moves an owned node to the scene root level.
+         */
+        void AddNode(SceneNode* node);
+        void AddNode(SceneNodeHandle handle);
 
         /**
          * @brief Creates a scene node with a LightComponent attached.
@@ -66,19 +80,41 @@ namespace leisure {
          * @return true if node was found and removed, false otherwise.
          */
         bool RemoveNode(SceneNode* node);
+        bool RemoveNode(SceneNodeHandle handle);
 
         /**
          * @brief Detaches a node from its parent or scene root without
          * destroying it.
          */
-        std::shared_ptr<SceneNode> DetachNode(SceneNode* node);
+        SceneNode* DetachNode(SceneNode* node);
+        SceneNodeHandle DetachNode(SceneNodeHandle handle);
 
         /**
          * @brief Gets all root-level nodes.
          * 
-         * @return const std::vector<std::shared_ptr<SceneNode>>& Root nodes list.
+         * @return Root nodes list. The Scene owns the nodes.
          */
-        const std::vector<std::shared_ptr<SceneNode>>& GetRootNodes() const { return root_nodes_; }
+        std::span<SceneNode* const> GetRootNodes() const {
+            return std::span<SceneNode* const>(
+                root_nodes_.data(), root_nodes_.size());
+        }
+        template <typename Visitor>
+        void ForEachRootNode(Visitor&& visitor) {
+            for (SceneNode* root : root_nodes_) {
+                if (root) {
+                    visitor(*root);
+                }
+            }
+        }
+
+        template <typename Visitor>
+        void ForEachRootNode(Visitor&& visitor) const {
+            for (const SceneNode* root : root_nodes_) {
+                if (root) {
+                    visitor(*root);
+                }
+            }
+        }
 
         /**
          * @brief Finds a node by name (depth-first search).
@@ -274,7 +310,24 @@ namespace leisure {
         SceneNode* FindNodeByNameRecursive(SceneNode& node, const std::string& name);
 
     private:
-        std::vector<std::shared_ptr<SceneNode>> root_nodes_;
+        friend class SceneNode;
+
+        struct NodeSlot {
+            std::unique_ptr<SceneNode> node;
+            uint32_t generation = 1;
+        };
+
+        bool OwnsNode(const SceneNode* node) const;
+        SceneNode* AllocateNode(const std::string& name);
+        void ReleaseNodeSlot(SceneNode* node);
+        bool IsRootNode(const SceneNode* node) const;
+        void DetachRootNode(SceneNode* node);
+        void CollectSubtree(SceneNode* node,
+                            std::vector<SceneNode*>* subtree) const;
+
+        std::vector<NodeSlot> nodes_;
+        std::vector<uint32_t> free_node_slots_;
+        std::vector<SceneNode*> root_nodes_;
         std::function<bool(const SceneNode&)> traversal_filter_;
         FrameParams frame_;
         AmbientLight ambient_;

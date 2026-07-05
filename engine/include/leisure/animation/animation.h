@@ -209,7 +209,9 @@ struct GLTFAnimationClip {
  */
 class SkeletalAnimator {
 public:
-    explicit SkeletalAnimator(std::shared_ptr<const GLTFModel> model);
+    explicit SkeletalAnimator(const GLTFModel* model);
+    explicit SkeletalAnimator(const GLTFModel& model)
+        : SkeletalAnimator(&model) {}
 
     bool SetAnimation(uint32_t animation_index);
     bool SetAnimation(const std::string& animation_name);
@@ -240,7 +242,7 @@ private:
     Vec4 SampleChannel(const GLTFAnimationChannel& channel,
                             float time) const;
 
-    std::shared_ptr<const GLTFModel> model_;
+    const GLTFModel* model_ = nullptr;
     std::vector<GLTFNodeTransform> local_pose_;
     std::vector<Mat4> node_world_transforms_;
     uint32_t animation_index_ = 0;

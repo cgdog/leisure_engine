@@ -125,6 +125,19 @@ endif()
 
 if(LEISURE_BUILD_TESTS)
     add_test(
+        NAME leisure_shared_ptr_allowlist_check
+        COMMAND
+            ${Python3_EXECUTABLE}
+            "${PROJECT_SOURCE_DIR}/tools/check_shared_ptr_allowlist.py"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(
+        leisure_shared_ptr_allowlist_check
+        PROPERTIES
+            LABELS "ownership_static_analysis"
+    )
+
+    add_test(
         NAME leisure_screenshot_diff_self_test
         COMMAND
             ${Python3_EXECUTABLE}

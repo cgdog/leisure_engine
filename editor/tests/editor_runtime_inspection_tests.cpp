@@ -123,7 +123,7 @@ TEST(EditorRuntimeInspectionTest, CapturesRuntimeComponentSnapshot) {
     renderer->SetSubmeshMaterial(1, second_material);
     renderer->SetSubmeshInstanceBuffer(1, 5, 6);
 
-    auto child = std::make_shared<SceneNode>("Child");
+    auto child = std::make_unique<SceneNode>("Child");
     MeshRenderer* child_renderer = child->AddComponent<MeshRenderer>();
     ASSERT_NE(child_renderer, nullptr);
     Material child_material;
@@ -131,7 +131,7 @@ TEST(EditorRuntimeInspectionTest, CapturesRuntimeComponentSnapshot) {
     child_renderer->SetSubmeshMesh(0, 7);
     child_renderer->SetSubmeshPipeline(0, 8);
     child_renderer->SetSubmeshMaterial(0, child_material);
-    node.AddChild(child);
+    node.AddChild(child.get());
 
     Camera::Config camera_config;
     camera_config.type = CameraType::Orthographic;

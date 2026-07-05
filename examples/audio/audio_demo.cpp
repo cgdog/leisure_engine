@@ -5,7 +5,6 @@
 #include <leisure/ui/audio_debug_ui.h>
 #include <leisure/ui/tool_ui.h>
 
-#include <memory>
 #include <string>
 
 using namespace leisure;
@@ -30,8 +29,8 @@ int main(int argc, char* argv[]) {
     const std::string ui_path =
         leisure::examples::AssetPath(argv[0], "audio", "ui.mp3");
 
-    auto listener = audio->CreateListener();
-    if (!listener) {
+    AudioListenerHandle listener = audio->CreateListener();
+    if (!listener.IsValid()) {
         return -1;
     }
 
@@ -43,21 +42,24 @@ int main(int argc, char* argv[]) {
     spatial_desc.loop = true;
     spatial_desc.min_distance = 1.0f;
     spatial_desc.max_distance = 12.0f;
-    auto spatial_source = audio->CreateSource(spatial_desc);
-    if (!spatial_source) {
+    AudioSourceHandle spatial_source = audio->CreateSource(spatial_desc);
+    if (!spatial_source.IsValid()) {
         return -1;
     }
     AudioSourceDesc mp3_probe_desc;
     mp3_probe_desc.path = ui_path;
     mp3_probe_desc.debug_name = "MP3 Decode Probe";
     mp3_probe_desc.bus = AudioBus::UI;
-    if (!audio->CreateSource(mp3_probe_desc)) {
+    const AudioSourceHandle mp3_probe =
+        audio->CreateSource(mp3_probe_desc);
+    if (!mp3_probe.IsValid()) {
         return -1;
     }
+    audio->DestroySource(mp3_probe);
 
-    std::shared_ptr<AudioSourceComponent> bgm =
+    AudioSourceHandle bgm =
         audio->PlayMusic(bgm_path, true, 1.0f);
-    if (!bgm) {
+    if (!bgm.IsValid()) {
         return -1;
     }
     float source_x = 3.0f;
@@ -73,18 +75,23 @@ int main(int argc, char* argv[]) {
             ui.Separator();
             if (ui.Button("Play OGG BGM (stream + fade in)")) {
                 bgm = audio->PlayMusic(bgm_path, true, 1.5f);
-                status = bgm ? "Streaming OGG BGM" : "BGM failed";
+                status = bgm.IsValid() ? "Streaming OGG BGM" : "BGM failed";
             }
-            if (ui.Button("Pause BGM") && bgm) {
-                bgm->Pause();
-                status = "BGM paused";
+            if (ui.Button("Pause BGM") && bgm.IsValid()) {
+                if (AudioSourceComponent* source = audio->GetSource(bgm)) {
+                    source->Pause();
+                    status = "BGM paused";
+                }
             }
-            if (ui.Button("Resume BGM") && bgm) {
-                bgm->Play(0.3f);
-                status = "BGM resumed";
+            if (ui.Button("Resume BGM") && bgm.IsValid()) {
+                if (AudioSourceComponent* source = audio->GetSource(bgm)) {
+                    source->Play(0.3f);
+                    status = "BGM resumed";
+                }
             }
             if (ui.Button("Fade out BGM")) {
                 audio->StopMusic(1.5f);
+                bgm = {};
                 status = "BGM fading out";
             }
 
@@ -94,7 +101,7 @@ int main(int argc, char* argv[]) {
                 desc.path = sfx_path;
                 desc.debug_name = "WAV One Shot";
                 desc.bus = AudioBus::Sfx;
-                status = audio->PlayOneShot(desc) ?
+                status = audio->PlayOneShot(desc).IsValid() ?
                     "Played WAV SFX" : "WAV failed";
             }
             if (ui.Button("Play MP3 UI one-shot")) {
@@ -102,28 +109,40 @@ int main(int argc, char* argv[]) {
                 desc.path = ui_path;
                 desc.debug_name = "MP3 UI";
                 desc.bus = AudioBus::UI;
-                status = audio->PlayOneShot(desc) ?
+                status = audio->PlayOneShot(desc).IsValid() ?
                     "Played MP3 UI sound" : "MP3 failed";
             }
 
             ui.Separator();
             ui.Checkbox("Loop 3D source", &spatial_loop);
-            spatial_source->SetLooping(spatial_loop);
+            AudioSourceComponent* spatial =
+                audio->GetSource(spatial_source);
+            AudioListenerComponent* active_listener =
+                audio->GetListener(listener);
+            if (spatial) {
+                spatial->SetLooping(spatial_loop);
+            }
             if (ui.Button("Play / resume 3D source")) {
-                spatial_source->Play(0.25f);
+                if (spatial) {
+                    spatial->Play(0.25f);
+                }
             }
             if (ui.Button("Fade out 3D source")) {
-                spatial_source->FadeOut(1.0f);
+                if (spatial) {
+                    spatial->FadeOut(1.0f);
+                }
             }
             ui.SliderFloat("3D source X", &source_x, -8.0f, 8.0f);
             ui.SliderFloat("Listener X", &listener_x, -4.0f, 4.0f);
-            spatial_source->SetPosition(
-                Vec3(source_x, 0.0f, -3.0f));
-            listener->SetPosition(
-                Vec3(listener_x, 0.0f, 0.0f));
-            listener->SetOrientation(
-                Vec3(0.0f, 0.0f, -1.0f),
-                Vec3(0.0f, 1.0f, 0.0f));
+            if (spatial) {
+                spatial->SetPosition(Vec3(source_x, 0.0f, -3.0f));
+            }
+            if (active_listener) {
+                active_listener->SetPosition(Vec3(listener_x, 0.0f, 0.0f));
+                active_listener->SetOrientation(
+                    Vec3(0.0f, 0.0f, -1.0f),
+                    Vec3(0.0f, 1.0f, 0.0f));
+            }
 
             ui.Separator();
             ui.Text(status);
@@ -133,8 +152,8 @@ int main(int argc, char* argv[]) {
     });
 
     engine.Run();
-    spatial_source.reset();
-    listener.reset();
-    bgm.reset();
+    audio->DestroySource(spatial_source);
+    audio->DestroySource(bgm);
+    audio->DestroyListener(listener);
     return 0;
 }

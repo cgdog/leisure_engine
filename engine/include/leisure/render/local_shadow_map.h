@@ -10,6 +10,7 @@
 
 #include "leisure/core/layer.h"
 #include "leisure/render/handles.h"
+#include "leisure/render/renderer.h"
 
 namespace leisure {
 
@@ -84,6 +85,8 @@ private:
     BufferHandle current_data_buffer_handle_ = INVALID_BUFFER;
     GPUData gpu_data_;
     uint32_t rendered_layer_count_ = 0;
+    std::vector<DrawCall> graph_shadow_draws_;
+    std::vector<DrawCall> graph_empty_draws_;
 };
 
 }  // namespace leisure

@@ -1,7 +1,6 @@
 #include <leisure/ui/overlay_ui.h>
 
 #include <algorithm>
-#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -1360,9 +1359,9 @@ TEST(RetainedOverlayUiTest, NavigationEventsMoveFocusAndSubmitButton) {
 
 TEST(RetainedOverlayUiTest, NavigationSubmitTogglesToggleAndUpdatesBinding) {
     UiContext ui;
-    auto view_model = std::make_shared<FakeViewModel>();
-    view_model->SetValue("settings.enabled", false);
-    ui.SetViewModel(view_model);
+    FakeViewModel view_model;
+    view_model.SetValue("settings.enabled", false);
+    ui.SetViewModel(&view_model);
 
     NodeId toggle = ui.CreateToggle("Enabled", false);
     ui.SetLayout(toggle, FixedLayout(0, 0, 32, 32));
@@ -1382,7 +1381,7 @@ TEST(RetainedOverlayUiTest, NavigationSubmitTogglesToggleAndUpdatesBinding) {
     EXPECT_TRUE(result.navigation_consumed);
     EXPECT_TRUE(ui.GetToggleChecked(toggle));
     VariantValue value;
-    ASSERT_TRUE(view_model->GetValue("settings.enabled", value));
+    ASSERT_TRUE(view_model.GetValue("settings.enabled", value));
     ASSERT_TRUE(std::holds_alternative<bool>(value));
     EXPECT_TRUE(std::get<bool>(value));
 }
@@ -2176,9 +2175,9 @@ TEST(RetainedOverlayUiTest, JsonLoaderParsesImageScaleModeAndSourceSize) {
 
 TEST(RetainedOverlayUiTest, OneWayBindingUpdatesTextFromViewModel) {
     UiContext ui;
-    auto view_model = std::make_shared<FakeViewModel>();
-    view_model->SetValue("player.gold", int64_t(10));
-    ui.SetViewModel(view_model);
+    FakeViewModel view_model;
+    view_model.SetValue("player.gold", int64_t(10));
+    ui.SetViewModel(&view_model);
     NodeId text = ui.CreateText("GoldText", "");
     BindingId binding = ui.AddBinding(BindingDesc{
         .node = text,
@@ -2191,16 +2190,16 @@ TEST(RetainedOverlayUiTest, OneWayBindingUpdatesTextFromViewModel) {
     ui.Update(0.0f);
     EXPECT_EQ(ui.GetText(text), "Gold: 10");
 
-    view_model->SetValue("player.gold", int64_t(42));
+    view_model.SetValue("player.gold", int64_t(42));
     ui.Update(0.0f);
     EXPECT_EQ(ui.GetText(text), "Gold: 42");
 }
 
 TEST(RetainedOverlayUiTest, OneWayBindingUpdatesProgressBarValue) {
     UiContext ui;
-    auto view_model = std::make_shared<FakeViewModel>();
-    view_model->SetValue("player.hp", 0.35);
-    ui.SetViewModel(view_model);
+    FakeViewModel view_model;
+    view_model.SetValue("player.hp", 0.35);
+    ui.SetViewModel(&view_model);
 
     NodeId progress = ui.CreateProgressBar("Health", 0.0f, 0.0f, 1.0f);
     BindingId binding = ui.AddBinding(BindingDesc{
@@ -2213,16 +2212,16 @@ TEST(RetainedOverlayUiTest, OneWayBindingUpdatesProgressBarValue) {
     ui.Update(0.0f);
     EXPECT_NEAR(ui.GetProgressBarValue(progress), 0.35f, 0.0001f);
 
-    view_model->SetValue("player.hp", 1.25);
+    view_model.SetValue("player.hp", 1.25);
     ui.Update(0.0f);
     EXPECT_NEAR(ui.GetProgressBarValue(progress), 1.0f, 0.0001f);
 }
 
 TEST(RetainedOverlayUiTest, ButtonCommandCanUpdateBoundViewModelValue) {
     UiContext ui;
-    auto view_model = std::make_shared<FakeViewModel>();
-    view_model->SetValue("menu.clicks", int64_t(0));
-    ui.SetViewModel(view_model);
+    FakeViewModel view_model;
+    view_model.SetValue("menu.clicks", int64_t(0));
+    ui.SetViewModel(&view_model);
 
     NodeId label = ui.CreateText("Clicks", "");
     ui.AddBinding(BindingDesc{
@@ -2237,8 +2236,8 @@ TEST(RetainedOverlayUiTest, ButtonCommandCanUpdateBoundViewModelValue) {
     ui.Tree().AddChild(ui.Tree().GetRoot(), button);
     ui.Commands().Register(
         "menu.increment",
-        [view_model](const CommandContext&) {
-            view_model->SetValue("menu.clicks", int64_t(1));
+        [&view_model](const CommandContext&) {
+            view_model.SetValue("menu.clicks", int64_t(1));
         });
 
     ui.Update(0.0f);
@@ -2316,9 +2315,9 @@ TEST(RetainedOverlayUiTest, DestroyedNodeStopsAnimations) {
 
 TEST(RetainedOverlayUiTest, DestroyingParentClearsDescendantRuntimeState) {
     UiContext ui;
-    auto view_model = std::make_shared<FakeViewModel>();
-    view_model->SetValue("menu.label", std::string("Before"));
-    ui.SetViewModel(view_model);
+    FakeViewModel view_model;
+    view_model.SetValue("menu.label", std::string("Before"));
+    ui.SetViewModel(&view_model);
 
     NodeId parent = ui.CreatePanel("Parent");
     ui.SetLayout(parent, FixedLayout(0, 0, 160, 80));
@@ -2351,15 +2350,15 @@ TEST(RetainedOverlayUiTest, DestroyingParentClearsDescendantRuntimeState) {
     EXPECT_FALSE(ui.WantsPointerCapture());
     EXPECT_FALSE(ui.HasAnimation(animation));
 
-    view_model->SetValue("menu.label", std::string("After"));
+    view_model.SetValue("menu.label", std::string("After"));
     ui.Update(0.0f);
 }
 
 TEST(RetainedOverlayUiTest, JsonLoaderRegistersBindings) {
     UiContext ui;
-    auto view_model = std::make_shared<FakeViewModel>();
-    view_model->SetValue("player.gold", int64_t(77));
-    ui.SetViewModel(view_model);
+    FakeViewModel view_model;
+    view_model.SetValue("player.gold", int64_t(77));
+    ui.SetViewModel(&view_model);
 
     UiDocumentLoadResult result = ui.LoadDocumentFromJson(R"json({
       "type": "Text",
@@ -2573,9 +2572,9 @@ TEST(RetainedOverlayUiTest, ListViewSupportsVariableItemHeights) {
 
 TEST(RetainedOverlayUiTest, ToggleClickUpdatesTwoWayBindingAndCommand) {
     UiContext ui;
-    auto view_model = std::make_shared<FakeViewModel>();
-    view_model->SetValue("settings.enabled", false);
-    ui.SetViewModel(view_model);
+    FakeViewModel view_model;
+    view_model.SetValue("settings.enabled", false);
+    ui.SetViewModel(&view_model);
 
     NodeId toggle = ui.CreateToggle("Enabled", false);
     ui.SetLayout(toggle, FixedLayout(0, 0, 32, 32));
@@ -2598,7 +2597,7 @@ TEST(RetainedOverlayUiTest, ToggleClickUpdatesTwoWayBindingAndCommand) {
     ui.ProcessInput(ClickFrame(Vec2(8, 8), UiPointerEventType::Up));
 
     VariantValue value;
-    ASSERT_TRUE(view_model->GetValue("settings.enabled", value));
+    ASSERT_TRUE(view_model.GetValue("settings.enabled", value));
     ASSERT_TRUE(std::holds_alternative<bool>(value));
     EXPECT_TRUE(std::get<bool>(value));
     EXPECT_TRUE(ui.GetToggleChecked(toggle));
@@ -2607,9 +2606,9 @@ TEST(RetainedOverlayUiTest, ToggleClickUpdatesTwoWayBindingAndCommand) {
 
 TEST(RetainedOverlayUiTest, SliderDragUpdatesTwoWayBinding) {
     UiContext ui;
-    auto view_model = std::make_shared<FakeViewModel>();
-    view_model->SetValue("settings.volume", 0.25);
-    ui.SetViewModel(view_model);
+    FakeViewModel view_model;
+    view_model.SetValue("settings.volume", 0.25);
+    ui.SetViewModel(&view_model);
 
     NodeId slider = ui.CreateSlider("Volume", 0.0f, 0.0f, 1.0f);
     ui.SetLayout(slider, FixedLayout(0, 0, 100, 24));
@@ -2635,7 +2634,7 @@ TEST(RetainedOverlayUiTest, SliderDragUpdatesTwoWayBinding) {
     ui.ProcessInput(ClickFrame(Vec2(75, 12), UiPointerEventType::Up));
 
     VariantValue value;
-    ASSERT_TRUE(view_model->GetValue("settings.volume", value));
+    ASSERT_TRUE(view_model.GetValue("settings.volume", value));
     ASSERT_TRUE(std::holds_alternative<double>(value));
     EXPECT_NEAR(std::get<double>(value), 0.75, 0.0001);
     EXPECT_NEAR(ui.GetSliderValue(slider), 0.75f, 0.0001f);
@@ -2643,9 +2642,9 @@ TEST(RetainedOverlayUiTest, SliderDragUpdatesTwoWayBinding) {
 
 TEST(RetainedOverlayUiTest, InputFieldTextEventsUpdateTwoWayBinding) {
     UiContext ui;
-    auto view_model = std::make_shared<FakeViewModel>();
-    view_model->SetValue("profile.name", std::string("A"));
-    ui.SetViewModel(view_model);
+    FakeViewModel view_model;
+    view_model.SetValue("profile.name", std::string("A"));
+    ui.SetViewModel(&view_model);
 
     NodeId input = ui.CreateInputField("Name");
     ui.SetLayout(input, FixedLayout(0, 0, 140, 28));
@@ -2662,13 +2661,13 @@ TEST(RetainedOverlayUiTest, InputFieldTextEventsUpdateTwoWayBinding) {
     ui.ProcessInput(ClickFrame(Vec2(8, 8), UiPointerEventType::Down));
     ui.ProcessInput(TextFrame("中"));
     VariantValue value;
-    ASSERT_TRUE(view_model->GetValue("profile.name", value));
+    ASSERT_TRUE(view_model.GetValue("profile.name", value));
     ASSERT_TRUE(std::holds_alternative<std::string>(value));
     EXPECT_EQ(std::get<std::string>(value), "A中");
     EXPECT_EQ(ui.GetText(input), "A中");
 
     ui.ProcessInput(KeyFrame(KeyCode::Backspace));
-    ASSERT_TRUE(view_model->GetValue("profile.name", value));
+    ASSERT_TRUE(view_model.GetValue("profile.name", value));
     ASSERT_TRUE(std::holds_alternative<std::string>(value));
     EXPECT_EQ(std::get<std::string>(value), "A");
     EXPECT_EQ(ui.GetText(input), "A");
@@ -2733,9 +2732,9 @@ TEST(RetainedOverlayUiTest, InputFieldCompositionPreviewsWithoutCommit) {
 
 TEST(RetainedOverlayUiTest, InputFieldCompositionCommitUpdatesBinding) {
     UiContext ui;
-    auto view_model = std::make_shared<FakeViewModel>();
-    view_model->SetValue("profile.name", std::string("A"));
-    ui.SetViewModel(view_model);
+    FakeViewModel view_model;
+    view_model.SetValue("profile.name", std::string("A"));
+    ui.SetViewModel(&view_model);
 
     NodeId input = ui.CreateInputField("Name");
     ui.SetLayout(input, FixedLayout(0, 0, 180, 28));
@@ -2752,14 +2751,14 @@ TEST(RetainedOverlayUiTest, InputFieldCompositionCommitUpdatesBinding) {
     ui.ProcessInput(CompositionFrame(
         UiTextCompositionEventType::Update, "中"));
     VariantValue value;
-    ASSERT_TRUE(view_model->GetValue("profile.name", value));
+    ASSERT_TRUE(view_model.GetValue("profile.name", value));
     ASSERT_TRUE(std::holds_alternative<std::string>(value));
     EXPECT_EQ(std::get<std::string>(value), "A");
 
     ui.ProcessInput(CompositionFrame(UiTextCompositionEventType::Commit));
 
     EXPECT_EQ(ui.GetText(input), "A中");
-    ASSERT_TRUE(view_model->GetValue("profile.name", value));
+    ASSERT_TRUE(view_model.GetValue("profile.name", value));
     ASSERT_TRUE(std::holds_alternative<std::string>(value));
     EXPECT_EQ(std::get<std::string>(value), "A中");
     const auto* data =
@@ -2899,9 +2898,9 @@ TEST(RetainedOverlayUiTest, InputFieldClipboardShortcutsUseFallbackClipboard) {
 
 TEST(RetainedOverlayUiTest, InputFieldClipboardCallbacksUpdateBinding) {
     UiContext ui;
-    auto view_model = std::make_shared<FakeViewModel>();
-    view_model->SetValue("profile.name", std::string("A"));
-    ui.SetViewModel(view_model);
+    FakeViewModel view_model;
+    view_model.SetValue("profile.name", std::string("A"));
+    ui.SetViewModel(&view_model);
 
     std::string clipboard = "中X";
     ui.SetClipboardCallbacks(
@@ -2927,7 +2926,7 @@ TEST(RetainedOverlayUiTest, InputFieldClipboardCallbacksUpdateBinding) {
     EXPECT_EQ(ui.GetText(input), "A中X");
 
     VariantValue value;
-    ASSERT_TRUE(view_model->GetValue("profile.name", value));
+    ASSERT_TRUE(view_model.GetValue("profile.name", value));
     ASSERT_TRUE(std::holds_alternative<std::string>(value));
     EXPECT_EQ(std::get<std::string>(value), "A中X");
 
@@ -2937,7 +2936,7 @@ TEST(RetainedOverlayUiTest, InputFieldClipboardCallbacksUpdateBinding) {
 
     ui.ProcessInput(KeyFrame(KeyCode::X, UiKeyEventType::Down, super));
     EXPECT_EQ(ui.GetText(input), "");
-    ASSERT_TRUE(view_model->GetValue("profile.name", value));
+    ASSERT_TRUE(view_model.GetValue("profile.name", value));
     ASSERT_TRUE(std::holds_alternative<std::string>(value));
     EXPECT_EQ(std::get<std::string>(value), "");
 }
@@ -2961,9 +2960,9 @@ TEST(RetainedOverlayUiTest, InputFieldArrowWithoutShiftCollapsesSelection) {
 
 TEST(RetainedOverlayUiTest, InputFieldOnCommitBindingWaitsForEnter) {
     UiContext ui;
-    auto view_model = std::make_shared<FakeViewModel>();
-    view_model->SetValue("profile.name", std::string("A"));
-    ui.SetViewModel(view_model);
+    FakeViewModel view_model;
+    view_model.SetValue("profile.name", std::string("A"));
+    ui.SetViewModel(&view_model);
 
     NodeId input = ui.CreateInputField("Name");
     ui.SetLayout(input, FixedLayout(0, 0, 140, 28));
@@ -2981,13 +2980,13 @@ TEST(RetainedOverlayUiTest, InputFieldOnCommitBindingWaitsForEnter) {
     ui.ProcessInput(TextFrame("B"));
 
     VariantValue value;
-    ASSERT_TRUE(view_model->GetValue("profile.name", value));
+    ASSERT_TRUE(view_model.GetValue("profile.name", value));
     ASSERT_TRUE(std::holds_alternative<std::string>(value));
     EXPECT_EQ(std::get<std::string>(value), "A");
     EXPECT_EQ(ui.GetText(input), "AB");
 
     ui.ProcessInput(KeyFrame(KeyCode::Enter));
-    ASSERT_TRUE(view_model->GetValue("profile.name", value));
+    ASSERT_TRUE(view_model.GetValue("profile.name", value));
     ASSERT_TRUE(std::holds_alternative<std::string>(value));
     EXPECT_EQ(std::get<std::string>(value), "AB");
 }

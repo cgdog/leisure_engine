@@ -22,9 +22,9 @@ constexpr float kDynamicVisualInset = 0.01f;
 struct RenderResources {
     IRenderer* renderer = nullptr;
     RenderAssetManager* assets = nullptr;
-    std::shared_ptr<Shader> pipeline;
+    PipelineHandle pipeline = INVALID_PIPELINE;
     CascadedShadowMap shadows;
-    std::vector<std::shared_ptr<SceneNode>> nodes;
+    std::vector<SceneNodeHandle> nodes;
     Vec3 light_direction =
         Normalize(Vec3(1.0f, 2.0f, 1.5f));
     Vec3 light_color = Vec3(1.0f, 0.96f, 0.9f);
@@ -35,7 +35,7 @@ struct RenderResources {
         if (!renderer) {
             return;
         }
-        pipeline.reset();
+        pipeline = INVALID_PIPELINE;
         assets = nullptr;
         renderer = nullptr;
     }
@@ -52,10 +52,10 @@ inline bool CreateRenderResources(
     RenderAssetManager* assets = engine->GetRenderAssets();
     resources->renderer = renderer;
     resources->assets = assets;
-    resources->pipeline = assets->LoadMaterialShader(
+    resources->pipeline = assets->LoadMaterialPipeline(
         ShaderPath(argv0, "pbr.vert.slang"),
         ShaderPath(argv0, "physics_pbr.frag.slang"));
-    if (!resources->pipeline) {
+    if (resources->pipeline == INVALID_PIPELINE) {
         return false;
     }
 
@@ -94,13 +94,16 @@ inline void UpdateRenderResources(
         camera.GetViewMatrix(), camera_config.fov,
         camera_config.aspect_ratio, camera_config.near_plane,
         camera_config.far_plane, resources->light_direction, frame_index);
-    for (const auto& node : resources->nodes) {
-        resources->shadows.ApplyToMaterial(node->GetMaterial());
+    for (SceneNodeHandle node_handle : resources->nodes) {
+        SceneNode* node = scene->GetNode(node_handle);
+        if (node) {
+            resources->shadows.ApplyToMaterial(node->GetMaterial());
+        }
     }
     scene->SetRenderView(camera);
 }
 
-inline std::shared_ptr<SceneNode> CreateVisualNode(
+inline SceneNode* CreateVisualNode(
     Scene* scene, RenderResources* resources, const char* name,
     const char* mesh_name,
     const Vec3& position, const Vec3& scale,
@@ -115,13 +118,13 @@ inline std::shared_ptr<SceneNode> CreateVisualNode(
         return nullptr;
     }
 
-    auto node = scene->CreateNode(name);
+    auto node = scene->CreateNodeForSetup(name);
     node->SetMesh(mesh_handle);
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetRotation(rotation);
     node->GetTransform().SetScale(scale);
     Material material;
-    material.SetShader(resources->pipeline);
+    material.SetPipeline(resources->pipeline);
     material.SetVector4("baseColorFactor", color);
     material.SetFloat("metallicFactor", 0.05f);
     material.SetFloat("roughnessFactor", 0.58f);
@@ -136,7 +139,7 @@ inline std::shared_ptr<SceneNode> CreateVisualNode(
     material.SetInt("useIBL", 1);
     resources->shadows.ApplyToMaterial(&material);
     node->SetMaterial(material);
-    resources->nodes.push_back(node);
+    resources->nodes.push_back(node->GetHandle());
     return node;
 }
 

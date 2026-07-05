@@ -125,10 +125,11 @@ void BindMaterialTexturePaths(
 
 void GLTFSceneInstance::SetModelMatrix(const Mat4& matrix) const {
     for (const GLTFSceneNode& scene_node : nodes_) {
-        if (!scene_node.node) {
+        SceneNode* node = ResolveNode(scene_node);
+        if (!node) {
             continue;
         }
-        MeshRenderer* renderer = scene_node.node->GetMeshRenderer();
+        MeshRenderer* renderer = node->GetMeshRenderer();
         if (!renderer) {
             continue;
         }
@@ -140,6 +141,11 @@ void GLTFSceneInstance::SetModelMatrix(const Mat4& matrix) const {
             }
         }
     }
+}
+
+SceneNode* GLTFSceneInstance::ResolveNode(
+    const GLTFSceneNode& node) const {
+    return scene_ ? scene_->GetNode(node.handle) : nullptr;
 }
 
 RenderAssetManager::RenderAssetManager(ResourceManager* resources,
@@ -210,25 +216,13 @@ PipelineHandle RenderAssetManager::LoadPipeline(
     return LoadPipeline(desc);
 }
 
-std::shared_ptr<MaterialPipeline> RenderAssetManager::LoadMaterialPipeline(
+PipelineHandle RenderAssetManager::LoadMaterialPipeline(
     const MaterialPipelineDesc& desc, const std::string& name) {
-    const std::string key = BuildPipelineKey(desc);
-    auto it = material_pipelines_.find(key);
-    if (it != material_pipelines_.end() && it->second) {
-        return it->second;
-    }
-
-    const PipelineHandle handle = LoadPipeline(desc);
-    if (handle == INVALID_PIPELINE) {
-        return nullptr;
-    }
-
-    auto pipeline = std::make_shared<MaterialPipeline>(handle, name);
-    material_pipelines_[key] = pipeline;
-    return pipeline;
+    (void)name;
+    return LoadPipeline(desc);
 }
 
-std::shared_ptr<MaterialPipeline> RenderAssetManager::LoadMaterialPipeline(
+PipelineHandle RenderAssetManager::LoadMaterialPipeline(
     const std::string& vertex_shader,
     const std::string& fragment_shader,
     const std::string& name) {
@@ -238,32 +232,20 @@ std::shared_ptr<MaterialPipeline> RenderAssetManager::LoadMaterialPipeline(
     return LoadMaterialPipeline(desc, name);
 }
 
-std::shared_ptr<Shader> RenderAssetManager::LoadMaterialShader(
+Material RenderAssetManager::CreateMaterial(
     const MaterialPipelineDesc& desc, const std::string& name) {
-    return LoadMaterialPipeline(desc, name);
-}
-
-std::shared_ptr<Shader> RenderAssetManager::LoadMaterialShader(
-    const std::string& vertex_shader,
-    const std::string& fragment_shader,
-    const std::string& name) {
-    return LoadMaterialPipeline(vertex_shader, fragment_shader, name);
-}
-
-std::shared_ptr<Material> RenderAssetManager::CreateMaterial(
-    const MaterialPipelineDesc& desc, const std::string& name) {
-    auto shader = LoadMaterialShader(desc, name);
-    if (!shader) {
-        return nullptr;
+    const PipelineHandle pipeline = LoadMaterialPipeline(desc, name);
+    Material material;
+    if (pipeline == INVALID_PIPELINE) {
+        return material;
     }
 
-    auto material = std::make_shared<Material>();
-    material->SetName(name);
-    material->SetShader(shader);
+    material.SetName(name);
+    material.SetPipeline(pipeline);
     return material;
 }
 
-std::shared_ptr<Material> RenderAssetManager::CreateMaterial(
+Material RenderAssetManager::CreateMaterial(
     const std::string& vertex_shader,
     const std::string& fragment_shader,
     const std::string& name) {
@@ -318,15 +300,6 @@ MeshHandle RenderAssetManager::UploadMesh(const Mesh& mesh,
     return UploadMeshData(mesh.ToMeshData(submesh_index), key);
 }
 
-MeshHandle RenderAssetManager::UploadMesh(const std::shared_ptr<Mesh>& mesh,
-                                          uint32_t submesh_index,
-                                          const std::string& cache_key) {
-    if (!mesh) {
-        return INVALID_MESH;
-    }
-    return UploadMesh(*mesh, submesh_index, cache_key);
-}
-
 MeshHandle RenderAssetManager::UploadMeshWithSubmeshes(
     const Mesh& mesh, const std::string& cache_key) {
     std::string key = cache_key;
@@ -341,14 +314,6 @@ MeshHandle RenderAssetManager::UploadMeshWithSubmeshes(
     }
 
     return UploadMeshData(mesh.ToMeshDataWithSubmeshes(), key);
-}
-
-MeshHandle RenderAssetManager::UploadMeshWithSubmeshes(
-    const std::shared_ptr<Mesh>& mesh, const std::string& cache_key) {
-    if (!mesh) {
-        return INVALID_MESH;
-    }
-    return UploadMeshWithSubmeshes(*mesh, cache_key);
 }
 
 MeshHandle RenderAssetManager::UploadMeshData(const MeshData& mesh_data,
@@ -395,7 +360,9 @@ MeshHandle RenderAssetManager::LoadMesh(const std::string& path,
         return it->second;
     }
 
-    return UploadMesh(resources_->LoadMesh(path), submesh_index, key);
+    const MeshResourceHandle mesh_handle = resources_->LoadMesh(path);
+    const Mesh* mesh = resources_->GetMesh(mesh_handle);
+    return mesh ? UploadMesh(*mesh, submesh_index, key) : INVALID_MESH;
 }
 
 MeshHandle RenderAssetManager::CreateProceduralMesh(const std::string& name) {
@@ -410,16 +377,16 @@ MeshHandle RenderAssetManager::CreateProceduralMesh(const std::string& name) {
         return it->second;
     }
 
-    return UploadMesh(resources_->CreateProceduralMesh(name), 0, key);
+    const MeshResourceHandle mesh_handle =
+        resources_->CreateProceduralMesh(name);
+    const Mesh* mesh = resources_->GetMesh(mesh_handle);
+    return mesh ? UploadMesh(*mesh, 0, key) : INVALID_MESH;
 }
 
 TextureHandle RenderAssetManager::RegisterTexture(
-    const std::shared_ptr<Texture>& texture, const std::string& cache_key) {
+    const Texture& texture, const std::string& cache_key) {
     if (!renderer_) {
         LOG_ERROR("RenderAssetManager has no renderer");
-        return INVALID_TEXTURE;
-    }
-    if (!texture) {
         return INVALID_TEXTURE;
     }
 
@@ -427,14 +394,14 @@ TextureHandle RenderAssetManager::RegisterTexture(
                                 ? cache_key
                                 : "texture@" + std::to_string(
                                       reinterpret_cast<uintptr_t>(
-                                          texture.get()));
+                                          &texture));
     auto it = textures_.find(key);
     if (it != textures_.end()) {
         return it->second;
     }
 
     const TextureHandle handle = renderer_->RegisterTexture(
-        texture->GetRHITexture(), texture->GetRHISampler());
+        texture.GetRHITexture(), texture.GetRHISampler());
     if (handle != INVALID_TEXTURE) {
         textures_[key] = handle;
     }
@@ -460,7 +427,10 @@ TextureHandle RenderAssetManager::LoadTexture(
         return it->second;
     }
 
-    return RegisterTexture(resources_->LoadTexture(path, srgb), key);
+    const TextureResourceHandle texture_handle =
+        resources_->LoadTexture(path, srgb);
+    const Texture* texture = resources_->GetTexture(texture_handle);
+    return texture ? RegisterTexture(*texture, key) : INVALID_TEXTURE;
 }
 
 EnvironmentTextureHandles RenderAssetManager::LoadEnvironmentMap(
@@ -478,20 +448,31 @@ EnvironmentTextureHandles RenderAssetManager::LoadEnvironmentMap(
         return it->second;
     }
 
-    std::shared_ptr<EnvironmentMap> environment =
+    const EnvironmentMapResourceHandle environment_handle =
         resources_->LoadEnvironmentMap(path, cube_face_size);
+    const EnvironmentMap* environment =
+        resources_->GetEnvironmentMap(environment_handle);
     if (!environment) {
         return {};
     }
 
     EnvironmentTextureHandles handles;
-    handles.skybox = RegisterTexture(environment->GetSkybox(), key + ":skybox");
-    handles.irradiance =
-        RegisterTexture(environment->GetIrradiance(), key + ":irradiance");
+    const Texture* skybox = environment->GetSkybox();
+    const Texture* irradiance = environment->GetIrradiance();
+    const Texture* prefiltered = environment->GetPrefiltered();
+    const Texture* brdf_lut = environment->GetBRDFLUT();
+
+    handles.skybox =
+        skybox ? RegisterTexture(*skybox, key + ":skybox") : INVALID_TEXTURE;
+    handles.irradiance = irradiance
+                             ? RegisterTexture(*irradiance, key + ":irradiance")
+                             : INVALID_TEXTURE;
     handles.prefiltered =
-        RegisterTexture(environment->GetPrefiltered(), key + ":prefiltered");
+        prefiltered ? RegisterTexture(*prefiltered, key + ":prefiltered")
+                    : INVALID_TEXTURE;
     handles.brdf_lut =
-        RegisterTexture(environment->GetBRDFLUT(), key + ":brdf_lut");
+        brdf_lut ? RegisterTexture(*brdf_lut, key + ":brdf_lut")
+                 : INVALID_TEXTURE;
     if (handles.IsValid()) {
         environments_[key] = handles;
     }
@@ -499,22 +480,24 @@ EnvironmentTextureHandles RenderAssetManager::LoadEnvironmentMap(
 }
 
 GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstance(
-    Scene* scene, const std::shared_ptr<GLTFModel>& model,
+    Scene* scene, const GLTFModel& model,
     const GLTFSceneInstanceDesc& desc) {
     GLTFSceneInstance instance;
-    if (!scene || !model || !model->IsLoaded() || !desc.shader) {
-        LOG_ERROR("Cannot create glTF scene instance: missing scene, model, or shader");
+    instance.scene_ = scene;
+    if (!scene || !model.IsLoaded() ||
+        desc.pipeline == INVALID_PIPELINE) {
+        LOG_ERROR("Cannot create glTF scene instance: missing scene, model, or pipeline");
         return instance;
     }
 
     std::unordered_map<std::string, TextureHandle> texture_handles;
     if (desc.bind_material_textures) {
-        for (const auto& texture : model->GetTextures()) {
+        for (const auto& texture : model.GetTextures()) {
             if (!texture || !texture->IsLoaded()) {
                 continue;
             }
             const TextureHandle handle =
-                RegisterTexture(texture, texture->GetPath());
+                RegisterTexture(*texture, texture->GetPath());
             if (handle != INVALID_TEXTURE) {
                 texture_handles[texture->GetPath()] = handle;
             }
@@ -522,19 +505,19 @@ GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstance(
     }
 
     const std::string mesh_cache_prefix =
-        desc.mesh_cache_prefix.empty() ? model->GetPath()
+        desc.mesh_cache_prefix.empty() ? model.GetPath()
                                        : desc.mesh_cache_prefix;
 
     for (const GLTFMeshInstance& mesh_instance :
-         model->GetMeshInstances()) {
-        if (mesh_instance.mesh_index >= model->GetMeshes().size()) {
+         model.GetMeshInstances()) {
+        if (mesh_instance.mesh_index >= model.GetMeshes().size()) {
             LOG_WARN("Skipping glTF instance '{}' with invalid mesh index {}",
                      mesh_instance.name, mesh_instance.mesh_index);
             continue;
         }
 
-        const std::shared_ptr<Mesh>& mesh =
-            model->GetMeshes()[mesh_instance.mesh_index];
+        const Mesh& mesh =
+            model.GetMeshes()[mesh_instance.mesh_index];
         const std::string mesh_key =
             "gltf:" + mesh_cache_prefix + ":" +
             std::to_string(mesh_instance.mesh_index) + ":all";
@@ -546,26 +529,26 @@ GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstance(
             continue;
         }
 
-        auto node = scene->CreateNode(mesh_instance.name);
+        auto node = scene->CreateNodeForSetup(mesh_instance.name);
         auto* renderer = node->AddComponent<MeshRenderer>();
         renderer->SetMesh(mesh_handle);
-        renderer->SetSubmeshCount(mesh->GetSubMeshCount());
+        renderer->SetSubmeshCount(mesh.GetSubMeshCount());
 
         for (uint32_t submesh_index = 0;
-             submesh_index < mesh->GetSubMeshCount(); ++submesh_index) {
-            const SubMesh& submesh = mesh->GetSubMeshes()[submesh_index];
+             submesh_index < mesh.GetSubMeshCount(); ++submesh_index) {
+            const SubMesh& submesh = mesh.GetSubMeshes()[submesh_index];
             Material material;
-            material.SetShader(desc.shader);
+            material.SetPipeline(desc.pipeline);
 
             bool copied_source_material = false;
             if (submesh.material_index >= 0 &&
                 submesh.material_index <
-                    static_cast<int>(model->GetMaterials().size())) {
-                const auto& source_material =
-                    model->GetMaterials()[submesh.material_index];
+                    static_cast<int>(model.GetMaterials().size())) {
+                const Material* source_material =
+                    &model.GetMaterials()[submesh.material_index];
                 if (source_material) {
                     material = *source_material;
-                    material.SetShader(desc.shader);
+                    material.SetPipeline(desc.pipeline);
                     if (desc.bind_material_textures) {
                         BindMaterialTexturePaths(&material, texture_handles);
                     }
@@ -581,18 +564,18 @@ GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstance(
             renderer->SetSubmeshMaterial(submesh_index, material);
         }
 
-        instance.nodes_.push_back({node, mesh_instance.transform});
+        instance.nodes_.push_back({node->GetHandle(), mesh_instance.transform});
     }
 
     return instance;
 }
 
 GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstance(
-    Scene* scene, const std::shared_ptr<GLTFModel>& model,
-    const std::shared_ptr<Shader>& shader,
+    Scene* scene, const GLTFModel& model,
+    PipelineHandle pipeline,
     const std::string& mesh_cache_prefix) {
     GLTFSceneInstanceDesc desc;
-    desc.shader = shader;
+    desc.pipeline = pipeline;
     desc.mesh_cache_prefix = mesh_cache_prefix;
     return CreateGLTFSceneInstance(scene, model, desc);
 }
@@ -600,7 +583,6 @@ GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstance(
 void RenderAssetManager::ClearHandleCache() {
     shaders_.clear();
     pipelines_.clear();
-    material_pipelines_.clear();
     compute_pipelines_.clear();
     meshes_.clear();
     textures_.clear();

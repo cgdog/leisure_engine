@@ -14,10 +14,10 @@ using namespace leisure;
 
 namespace {
 
-std::shared_ptr<SceneNode> CreateColoredNode(
+SceneNode* CreateColoredNode(
     Scene* scene, RenderAssetManager* assets,
     const char* name, const char* mesh_name,
-    const std::shared_ptr<Shader>& pipeline,
+    PipelineHandle pipeline,
     const Vec3& position, const Vec3& scale,
     const Vec4& color) {
     const MeshHandle mesh_handle = assets->CreateProceduralMesh(mesh_name);
@@ -25,12 +25,12 @@ std::shared_ptr<SceneNode> CreateColoredNode(
         return nullptr;
     }
 
-    auto node = scene->CreateNode(name);
+    auto node = scene->CreateNodeForSetup(name);
     node->SetMesh(mesh_handle);
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetScale(scale);
     Material material;
-    material.SetShader(pipeline);
+    material.SetPipeline(pipeline);
     material.SetVector4("baseColor", color);
     node->SetMaterial(material);
     return node;
@@ -57,21 +57,22 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    ShaderDesc opaque_desc;
+    MaterialPipelineDesc opaque_desc;
     opaque_desc.vertex_shader =
         leisure::examples::ShaderPath(argv[0], "simple_color.vert.slang");
     opaque_desc.fragment_shader =
         leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang");
     auto opaque_pipeline =
-        assets->LoadMaterialShader(opaque_desc);
+        assets->LoadMaterialPipeline(opaque_desc);
 
-    ShaderDesc transparent_desc = opaque_desc;
+    MaterialPipelineDesc transparent_desc = opaque_desc;
     transparent_desc.pipeline_state.blend_enable = true;
     transparent_desc.pipeline_state.depth_write_enable = false;
     transparent_desc.pipeline_state.cull_mode = CullMode::None;
     auto transparent_pipeline =
-        assets->LoadMaterialShader(transparent_desc);
-    if (!opaque_pipeline || !transparent_pipeline) {
+        assets->LoadMaterialPipeline(transparent_desc);
+    if (opaque_pipeline == INVALID_PIPELINE ||
+        transparent_pipeline == INVALID_PIPELINE) {
         return -1;
     }
 

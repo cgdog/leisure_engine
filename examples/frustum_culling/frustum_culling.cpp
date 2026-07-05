@@ -49,20 +49,20 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadMaterialShader(
+    auto pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(argv[0], "simple_color.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang"));
     if (!pipeline) return -1;
 
-    ShaderDesc gizmo_desc;
+    MaterialPipelineDesc gizmo_desc;
     gizmo_desc.vertex_shader =
         leisure::examples::ShaderPath(argv[0], "gizmo.vert.slang");
     gizmo_desc.fragment_shader =
         leisure::examples::ShaderPath(argv[0], "gizmo.frag.slang");
     gizmo_desc.pipeline_state =
         example::MakeGizmoPipelineDesc(INVALID_SHADER, INVALID_SHADER);
-    auto gizmo_pipeline = assets->LoadMaterialShader(gizmo_desc);
-    if (!gizmo_pipeline) return -1;
+    auto gizmo_pipeline = assets->LoadMaterialPipeline(gizmo_desc);
+    if (gizmo_pipeline == INVALID_PIPELINE) return -1;
 
     const MeshHandle cube = assets->CreateProceduralMesh("cube");
     const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
@@ -73,8 +73,7 @@ int main(int argc, char* argv[]) {
     constexpr int kColumns = 64;
     constexpr int kRows = 48;
 
-    std::vector<std::shared_ptr<SceneNode>> objects;
-    objects.reserve(kColumns * kRows);
+    int object_count = 0;
     for (int z = 0; z < kRows; ++z) {
         for (int x = 0; x < kColumns; ++x) {
             const bool use_sphere = (x + z) % 5 == 0;
@@ -83,7 +82,7 @@ int main(int argc, char* argv[]) {
             const float fz = static_cast<float>(z);
             const float height =
                 0.35f + 0.45f * (0.5f + 0.5f * std::sin(fx * 0.35f + fz));
-            auto node = scene->CreateNode("cull_object");
+            auto node = scene->CreateNodeForSetup("cull_object");
             node->SetMesh(use_sphere ? sphere : cube);
             node->SetLayer(kWorldLayer);
             node->GetTransform().SetPosition(
@@ -99,20 +98,20 @@ int main(int argc, char* argv[]) {
                 use_sphere ? 0.88f : 0.42f,
                 1.0f);
             Material material = MakeMaterial(color);
-            material.SetShader(pipeline);
+            material.SetPipeline(pipeline);
             node->SetMaterial(material);
-            objects.push_back(node);
+            ++object_count;
         }
     }
 
     const MeshHandle ground_handle = assets->CreateProceduralMesh("quad");
     if (ground_handle == INVALID_MESH) return -1;
-    auto ground = scene->CreateNode("ground");
+    auto ground = scene->CreateNodeForSetup("ground");
     ground->SetMesh(ground_handle);
     ground->SetLayer(kWorldLayer);
     Material ground_material =
         MakeMaterial(Vec4(0.22f, 0.24f, 0.26f, 1.0f));
-    ground_material.SetShader(pipeline);
+    ground_material.SetPipeline(pipeline);
     ground->SetMaterial(ground_material);
     ground->GetTransform().SetPosition(Vec3(0.0f, -1.05f, -48.0f));
     ground->GetTransform().SetRotation(
@@ -171,7 +170,7 @@ int main(int argc, char* argv[]) {
             frustum_mesh_dirty |= ui.SliderFloat(
                 "Frustum far", &target_far, 8.0f, 120.0f);
             ui.SliderFloat("Camera speed", &camera_speed, 2.0f, 40.0f);
-            ui.TextFormat("Objects: %zu", objects.size());
+            ui.TextFormat("Objects: %d", object_count);
             ui.Text("RMB look, WASD move, Q/E vertical.");
         }
         ui.EndWindow();

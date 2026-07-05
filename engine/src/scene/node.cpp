@@ -1,6 +1,7 @@
 #include "leisure/scene/node.h"
 
 #include "leisure/scene/mesh_renderer.h"
+#include "leisure/scene/scene.h"
 
 #include <algorithm>
 #include <utility>
@@ -55,12 +56,8 @@ namespace leisure {
         return renderer ? renderer->GetPipeline() : INVALID_PIPELINE;
     }
 
-    void SceneNode::SetMaterial(std::shared_ptr<Material> material) {
+    void SceneNode::SetMaterial(Material material) {
         GetOrCreateMeshRenderer().SetMaterial(std::move(material));
-    }
-
-    void SceneNode::SetMaterial(const Material& material) {
-        GetOrCreateMeshRenderer().SetMaterial(material);
     }
 
     PipelineHandle SceneNode::GetResolvedPipeline() const {
@@ -85,11 +82,6 @@ namespace leisure {
     const Material* SceneNode::GetMaterial() const {
         const MeshRenderer* renderer = GetMeshRenderer();
         return renderer ? renderer->GetMaterial() : nullptr;
-    }
-
-    std::shared_ptr<Material> SceneNode::GetMaterialResource() const {
-        const MeshRenderer* renderer = GetMeshRenderer();
-        return renderer ? renderer->GetMaterialResource() : nullptr;
     }
 
     void SceneNode::SetLighting(const LightingParams& lighting) {
@@ -236,18 +228,46 @@ namespace leisure {
         }
     }
 
-    void SceneNode::AddChild(std::shared_ptr<SceneNode> child) {
+    void SceneNode::AddChild(SceneNode* child) {
         if (!child) {
             return;
         }
-        
-        if (child->parent_) {
-            child->parent_->DetachChild(child.get());
+        if (child == this) {
+            return;
         }
-        
+        for (SceneNode* current = this; current; current = current->parent_) {
+            if (current == child) {
+                return;
+            }
+        }
+        if (scene_ && child->scene_ && child->scene_ != scene_) {
+            return;
+        }
+        if (scene_ && !child->scene_) {
+            return;
+        }
+        if (!scene_ && child->scene_) {
+            return;
+        }
+
+        if (child->parent_ == this) {
+            const auto existing = std::find(
+                children_.begin(), children_.end(), child);
+            if (existing != children_.end()) {
+                return;
+            }
+        }
+
+        if (child->parent_) {
+            child->parent_->DetachChild(child);
+        } else if (child->scene_) {
+            child->scene_->DetachRootNode(child);
+        }
+
         child->parent_ = this;
         child->transform_.SetParent(&transform_);
-        children_.push_back(std::move(child));
+        child->scene_ = scene_;
+        children_.push_back(child);
     }
 
     void SceneNode::RemoveChild(SceneNode* child) {
@@ -258,21 +278,18 @@ namespace leisure {
         DetachChild(child);
     }
 
-    std::shared_ptr<SceneNode> SceneNode::DetachChild(SceneNode* child) {
+    SceneNode* SceneNode::DetachChild(SceneNode* child) {
         if (!child) {
             return nullptr;
         }
 
-        auto it = std::find_if(children_.begin(), children_.end(),
-            [child](const std::shared_ptr<SceneNode>& node) {
-                return node.get() == child;
-            });
+        auto it = std::find(children_.begin(), children_.end(), child);
 
         if (it == children_.end()) {
             return nullptr;
         }
 
-        std::shared_ptr<SceneNode> detached = std::move(*it);
+        SceneNode* detached = *it;
         detached->parent_ = nullptr;
         detached->transform_.SetParent(nullptr);
         children_.erase(it);

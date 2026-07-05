@@ -98,8 +98,8 @@ Mat4 GLTFNodeTransform::ToMatrix() const {
            Scale(Mat4(1.0f), scale);
 }
 
-SkeletalAnimator::SkeletalAnimator(std::shared_ptr<const GLTFModel> model)
-    : model_(std::move(model)) {
+SkeletalAnimator::SkeletalAnimator(const GLTFModel* model)
+    : model_(model) {
     ResetPose();
     if (!model_ || model_->GetAnimations().empty()) {
         animation_index_ = kInvalidAnimation;

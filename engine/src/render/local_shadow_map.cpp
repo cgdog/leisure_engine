@@ -144,6 +144,8 @@ void LocalShadowMap::Cleanup() {
     depth_sampler_.reset();
     depth_texture_.reset();
     rendered_layer_count_ = 0;
+    graph_shadow_draws_.clear();
+    graph_empty_draws_.clear();
     renderer_ = nullptr;
     device_ = nullptr;
 }
@@ -293,8 +295,9 @@ bool LocalShadowMap::AddRenderGraphPasses(
         depth_pipeline_ == INVALID_PIPELINE || !config_.enabled) {
         return false;
     }
-    auto shadow_draws = std::make_shared<std::vector<DrawCall>>(
-        CollectShadowCasters(frame_data, config_.caster_layer_mask));
+    graph_shadow_draws_ =
+        CollectShadowCasters(frame_data, config_.caster_layer_mask);
+    graph_empty_draws_.clear();
     for (uint32_t layer = 0; layer < rendered_layer_count_; ++layer) {
         graph.AddPass(
             "Local Shadow Layer " + std::to_string(layer),
@@ -303,7 +306,7 @@ bool LocalShadowMap::AddRenderGraphPasses(
                     texture_handle_,
                     RenderGraphAttachmentOps::ClearDepthStore(1.0f));
             },
-            [this, layer, shadow_draws](
+            [this, layer](
                 const RenderGraphContext& context) {
                 MaterialParameters parameters;
                 parameters.SetMatrix4(
@@ -315,7 +318,7 @@ bool LocalShadowMap::AddRenderGraphPasses(
                 desc.layer = layer;
                 desc.width = config_.resolution;
                 desc.height = config_.resolution;
-                desc.draws = shadow_draws.get();
+                desc.draws = &graph_shadow_draws_;
                 desc.pass_parameters = parameters;
                 desc.depth_attachment_ops = context.GetAttachmentOps(
                     RenderGraphResource::Texture(texture_handle_),
@@ -325,7 +328,6 @@ bool LocalShadowMap::AddRenderGraphPasses(
                     context.command_buffer, desc);
             });
     }
-    auto empty_draws = std::make_shared<std::vector<DrawCall>>();
     for (uint32_t layer = rendered_layer_count_; layer < config_.max_layers;
          ++layer) {
         if (depth_texture_->GetState(layer) == RHITextureState::ShaderRead) {
@@ -338,7 +340,7 @@ bool LocalShadowMap::AddRenderGraphPasses(
                     texture_handle_,
                     RenderGraphAttachmentOps::ClearDepthStore(1.0f));
             },
-            [this, layer, empty_draws](
+            [this, layer](
                 const RenderGraphContext& context) {
                 DepthRenderPassDesc desc;
                 desc.pipeline = depth_pipeline_;
@@ -346,7 +348,7 @@ bool LocalShadowMap::AddRenderGraphPasses(
                 desc.layer = layer;
                 desc.width = config_.resolution;
                 desc.height = config_.resolution;
-                desc.draws = empty_draws.get();
+                desc.draws = &graph_empty_draws_;
                 desc.depth_attachment_ops = context.GetAttachmentOps(
                     RenderGraphResource::Texture(texture_handle_),
                     RenderGraphTextureAccess::DepthAttachment,

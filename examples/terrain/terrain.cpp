@@ -64,7 +64,7 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadMaterialShader(
+    auto pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "physics_pbr.frag.slang")
     );
@@ -95,11 +95,11 @@ int main(int argc, char* argv[]) {
     Terrain terrain;
     if (!terrain.Initialize(renderer, terrain_desc)) return -1;
 
-    std::vector<std::shared_ptr<SceneNode>> nodes;
+    std::vector<SceneNodeHandle> nodes;
     auto terrain_node =
         terrain.CreateNode(scene, pipeline, MakeTerrainMaterial());
     if (!terrain_node) return -1;
-    nodes.push_back(terrain_node);
+    nodes.push_back(terrain_node->GetHandle());
 
     const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
     const MeshHandle cube = assets->CreateProceduralMesh("cube");
@@ -113,14 +113,14 @@ int main(int argc, char* argv[]) {
                           const Vec3& position,
                           const Vec3& scale,
                           const Vec4& color) {
-        auto node = scene->CreateNode(name);
+        auto node = scene->CreateNodeForSetup(name);
         node->SetMesh(mesh);
         node->GetTransform().SetPosition(position);
         node->GetTransform().SetScale(scale);
         Material material = MakeObjectMaterial(color);
-        material.SetShader(pipeline);
+        material.SetPipeline(pipeline);
         node->SetMaterial(material);
-        nodes.push_back(node);
+        nodes.push_back(node->GetHandle());
         return node;
     };
     add_marker(
@@ -328,8 +328,11 @@ int main(int argc, char* argv[]) {
         shadows.Update(
             view, Radians(58.0f), aspect, 0.1f, 180.0f,
             light_direction, engine.GetCurrentFrameIndex());
-        for (auto& node : nodes) {
-            shadows.ApplyToMaterial(node->GetMaterial());
+        for (SceneNodeHandle node_handle : nodes) {
+            SceneNode* node = scene->GetNode(node_handle);
+            if (node) {
+                shadows.ApplyToMaterial(node->GetMaterial());
+            }
         }
     });
 

@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <filesystem>
-#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -48,19 +47,20 @@ public:
     size_t GetPhysicsBodyCount() const { return physics_bodies_.size(); }
 
 private:
-    std::shared_ptr<SceneNode> CreateNodeRecursive(
+    SceneNode* CreateNodeRecursive(
         const EditorDocument& document, const EditorEntity& entity,
         const SceneRuntimeBridgeContext& context, SceneNode* parent,
         std::string* error);
     bool ApplyComponents(const EditorEntity& entity,
-                         const std::shared_ptr<SceneNode>& node,
+                         SceneNode* node,
                          const SceneRuntimeBridgeContext& context,
                          std::string* error);
     void SyncPhysicsBodyTransforms(SceneNode* node);
     void DestroyPhysicsBodies();
 
-    std::unordered_map<EditorEntityId, SceneNode*> nodes_;
-    std::unordered_map<const SceneNode*, EditorEntityId> entities_;
+    std::unordered_map<EditorEntityId, SceneNodeHandle> nodes_;
+    std::unordered_map<SceneNodeHandle, EditorEntityId, SceneNodeHandleHash>
+        entities_;
     std::unordered_map<EditorEntityId, PhysicsBodyHandle>
         physics_body_entities_;
     Scene* scene_ = nullptr;

@@ -1073,9 +1073,9 @@ namespace leisure {
 
     bool Engine::LoadEnvironmentMap(
         const std::string& path, uint32_t cube_face_size, float intensity,
-        bool create_skybox, std::shared_ptr<SceneNode>* out_skybox) {
+        bool create_skybox, SceneNode** out_skybox) {
         if (out_skybox) {
-            out_skybox->reset();
+            *out_skybox = nullptr;
         }
         if (!render_assets_ || !scene_) {
             LOG_ERROR("Cannot load environment map before engine initialization");
@@ -1101,8 +1101,7 @@ namespace leisure {
             return true;
         }
 
-        std::shared_ptr<SceneNode> skybox =
-            CreateSkybox(handles.skybox, intensity);
+        SceneNode* skybox = CreateSkybox(handles.skybox, intensity);
         if (out_skybox) {
             *out_skybox = skybox;
         }
@@ -1112,7 +1111,7 @@ namespace leisure {
         return true;
     }
 
-    std::shared_ptr<SceneNode> Engine::CreateSkybox(
+    SceneNode* Engine::CreateSkybox(
         TextureHandle skybox, float intensity, const std::string& name) {
         if (!scene_ || !render_assets_ || skybox == INVALID_TEXTURE) {
             LOG_ERROR("Cannot create skybox: missing scene, render assets, or texture");
@@ -1132,8 +1131,8 @@ namespace leisure {
         skybox_desc.pipeline_state.depth_compare_op = DepthCompareOp::Always;
 
         auto skybox_shader =
-            render_assets_->LoadMaterialShader(skybox_desc, name + "_shader");
-        if (!skybox_shader) {
+            render_assets_->LoadMaterialPipeline(skybox_desc, name + "_shader");
+        if (skybox_shader == INVALID_PIPELINE) {
             LOG_ERROR("Failed to create skybox shader");
             return nullptr;
         }
@@ -1151,17 +1150,17 @@ namespace leisure {
             return nullptr;
         }
 
-        auto skybox_node = scene_->CreateNode(name);
+        auto skybox_node = scene_->CreateNodeForSetup(name);
         skybox_node->SetFrustumCullingEnabled(false);
         skybox_node->SetMesh(skybox_mesh_handle);
 
         Material skybox_material;
-        skybox_material.SetShader(skybox_shader);
+        skybox_material.SetPipeline(skybox_shader);
         skybox_material.SetTexture("gSkyboxMap", skybox);
         skybox_material.SetFloat("skyboxIntensity", intensity);
         skybox_node->SetMaterial(skybox_material);
 
-        SceneNode* raw_skybox = skybox_node.get();
+        SceneNode* raw_skybox = skybox_node;
         skybox_node->SetUpdateCallback([this, raw_skybox](float) {
             if (!scene_ || !raw_skybox) {
                 return;

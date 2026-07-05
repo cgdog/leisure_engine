@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cstddef>
-#include <memory>
+#include <optional>
 #include <vector>
 
 #include "leisure/core/material.h"
@@ -23,7 +23,7 @@ public:
         MeshHandle mesh = INVALID_MESH;
         PipelineHandle pipeline = INVALID_PIPELINE;
         TextureHandle texture = INVALID_TEXTURE;
-        std::shared_ptr<Material> material;
+        std::optional<Material> material;
         MaterialParameters material_parameters;
         uint32_t submesh_index = 0;
         InstanceBufferHandle instance_buffer = INVALID_INSTANCE_BUFFER;
@@ -51,17 +51,13 @@ public:
     TextureHandle GetTexture() const;
     void SetSubmeshTexture(size_t slot, TextureHandle texture);
 
-    void SetMaterial(std::shared_ptr<Material> material);
-    void SetMaterial(const Material& material);
+    void SetMaterial(Material material);
     Material* GetMaterial();
     const Material* GetMaterial() const;
-    std::shared_ptr<Material> GetMaterialResource() const;
 
-    void SetSubmeshMaterial(size_t slot, std::shared_ptr<Material> material);
-    void SetSubmeshMaterial(size_t slot, const Material& material);
+    void SetSubmeshMaterial(size_t slot, Material material);
     Material* GetSubmeshMaterial(size_t slot);
     const Material* GetSubmeshMaterial(size_t slot) const;
-    std::shared_ptr<Material> GetSubmeshMaterialResource(size_t slot) const;
 
     void SetLighting(const LightingParams& lighting);
     const LightingParams& GetLighting() const { return lighting_; }

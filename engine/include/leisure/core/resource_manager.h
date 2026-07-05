@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -22,6 +23,90 @@ struct ResourceBounds {
     Vec3 max = Vec3(0.0f);
     bool valid = false;
 };
+
+inline constexpr uint32_t kInvalidResourceIndex =
+    std::numeric_limits<uint32_t>::max();
+
+struct ResourceId {
+    uint32_t index = kInvalidResourceIndex;
+    uint32_t generation = 0;
+
+    bool IsValid() const {
+        return index != kInvalidResourceIndex && generation != 0;
+    }
+};
+
+inline bool operator==(const ResourceId& lhs, const ResourceId& rhs) {
+    return lhs.index == rhs.index && lhs.generation == rhs.generation;
+}
+
+inline bool operator!=(const ResourceId& lhs, const ResourceId& rhs) {
+    return !(lhs == rhs);
+}
+
+struct TextureResourceHandle {
+    ResourceId id;
+
+    bool IsValid() const { return id.IsValid(); }
+};
+
+inline bool operator==(const TextureResourceHandle& lhs,
+                       const TextureResourceHandle& rhs) {
+    return lhs.id == rhs.id;
+}
+
+inline bool operator!=(const TextureResourceHandle& lhs,
+                       const TextureResourceHandle& rhs) {
+    return !(lhs == rhs);
+}
+
+struct MeshResourceHandle {
+    ResourceId id;
+
+    bool IsValid() const { return id.IsValid(); }
+};
+
+inline bool operator==(const MeshResourceHandle& lhs,
+                       const MeshResourceHandle& rhs) {
+    return lhs.id == rhs.id;
+}
+
+inline bool operator!=(const MeshResourceHandle& lhs,
+                       const MeshResourceHandle& rhs) {
+    return !(lhs == rhs);
+}
+
+struct GLTFModelResourceHandle {
+    ResourceId id;
+
+    bool IsValid() const { return id.IsValid(); }
+};
+
+inline bool operator==(const GLTFModelResourceHandle& lhs,
+                       const GLTFModelResourceHandle& rhs) {
+    return lhs.id == rhs.id;
+}
+
+inline bool operator!=(const GLTFModelResourceHandle& lhs,
+                       const GLTFModelResourceHandle& rhs) {
+    return !(lhs == rhs);
+}
+
+struct EnvironmentMapResourceHandle {
+    ResourceId id;
+
+    bool IsValid() const { return id.IsValid(); }
+};
+
+inline bool operator==(const EnvironmentMapResourceHandle& lhs,
+                       const EnvironmentMapResourceHandle& rhs) {
+    return lhs.id == rhs.id;
+}
+
+inline bool operator!=(const EnvironmentMapResourceHandle& lhs,
+                       const EnvironmentMapResourceHandle& rhs) {
+    return !(lhs == rhs);
+}
 
 /**
  * @brief Texture resource with both CPU and GPU data.
@@ -220,17 +305,19 @@ public:
     /**
      * @brief Gets the meshes loaded from the glTF file.
      */
-    const std::vector<std::shared_ptr<Mesh>>& GetMeshes() const { return meshes_; }
+    const std::vector<Mesh>& GetMeshes() const { return meshes_; }
 
     /**
      * @brief Gets the materials loaded from the glTF file.
      */
-    const std::vector<std::shared_ptr<Material>>& GetMaterials() const { return materials_; }
+    const std::vector<Material>& GetMaterials() const { return materials_; }
 
     /**
      * @brief Gets the textures loaded from the glTF file.
      */
-    const std::vector<std::shared_ptr<Texture>>& GetTextures() const { return textures_; }
+    const std::vector<std::unique_ptr<Texture>>& GetTextures() const {
+        return textures_;
+    }
 
     /**
      * @brief Gets mesh instances and their world transforms from the active scene.
@@ -257,9 +344,9 @@ public:
     friend class ResourceManager;
 
 private:
-    std::vector<std::shared_ptr<Mesh>> meshes_;
-    std::vector<std::shared_ptr<Material>> materials_;
-    std::vector<std::shared_ptr<Texture>> textures_;
+    std::vector<Mesh> meshes_;
+    std::vector<Material> materials_;
+    std::vector<std::unique_ptr<Texture>> textures_;
     std::vector<GLTFMeshInstance> mesh_instances_;
     std::vector<GLTFNodeData> nodes_;
     std::vector<uint32_t> scene_root_nodes_;
@@ -274,19 +361,19 @@ private:
  */
 class EnvironmentMap : public Resource {
 public:
-    std::shared_ptr<Texture> GetSkybox() const { return skybox_; }
-    std::shared_ptr<Texture> GetIrradiance() const { return irradiance_; }
-    std::shared_ptr<Texture> GetPrefiltered() const { return prefiltered_; }
-    std::shared_ptr<Texture> GetBRDFLUT() const { return brdf_lut_; }
+    const Texture* GetSkybox() const { return skybox_.get(); }
+    const Texture* GetIrradiance() const { return irradiance_.get(); }
+    const Texture* GetPrefiltered() const { return prefiltered_.get(); }
+    const Texture* GetBRDFLUT() const { return brdf_lut_.get(); }
 
     friend class ResourceManager;
 
 private:
     uint32_t cube_face_size_ = 0;
-    std::shared_ptr<Texture> skybox_;
-    std::shared_ptr<Texture> irradiance_;
-    std::shared_ptr<Texture> prefiltered_;
-    std::shared_ptr<Texture> brdf_lut_;
+    std::unique_ptr<Texture> skybox_;
+    std::unique_ptr<Texture> irradiance_;
+    std::unique_ptr<Texture> prefiltered_;
+    std::unique_ptr<Texture> brdf_lut_;
 };
 
 /**
@@ -320,14 +407,16 @@ public:
      * @brief Load or get cached texture from an image file.
      * @param path Path to texture file (PNG, JPEG, etc.). Relative paths are
      * resolved against configured search paths.
-     * @return Shared pointer to texture resource.
+     * @return Handle to the ResourceManager-owned texture resource.
      */
-    std::shared_ptr<Texture> LoadTexture(const std::string& path);
+    TextureResourceHandle LoadTexture(const std::string& path);
     /**
      * @brief Load or get cached texture from an image file with color-space
      * selection for ordinary 8-bit images.
      */
-    std::shared_ptr<Texture> LoadTexture(const std::string& path, bool srgb);
+    TextureResourceHandle LoadTexture(const std::string& path, bool srgb);
+    Texture* GetTexture(TextureResourceHandle handle);
+    const Texture* GetTexture(TextureResourceHandle handle) const;
 
     struct TextureUploadFormatChoice {
         RHITextureFormat requested_format = RHITextureFormat::R8G8B8A8_UNORM;
@@ -389,9 +478,9 @@ public:
      * @brief Load or get cached mesh from file (e.g., OBJ, glTF).
      * @param path Path to mesh file. Relative paths are resolved against
      * configured search paths.
-     * @return Shared pointer to mesh resource.
+     * @return Handle to the ResourceManager-owned mesh resource.
      */
-    std::shared_ptr<Mesh> LoadMesh(const std::string& path);
+    MeshResourceHandle LoadMesh(const std::string& path);
 
     /**
      * @brief Load a glTF model from file.
@@ -399,7 +488,9 @@ public:
      * resolved against configured search paths.
      * @return Shared pointer to GLTFModel resource.
      */
-    std::shared_ptr<GLTFModel> LoadGLTF(const std::string& path);
+    GLTFModelResourceHandle LoadGLTF(const std::string& path);
+    GLTFModel* GetGLTFModel(GLTFModelResourceHandle handle);
+    const GLTFModel* GetGLTFModel(GLTFModelResourceHandle handle) const;
 
     /**
      * @brief Create a procedural mesh.
@@ -407,9 +498,11 @@ public:
      * Supported names: cube, sphere, icosphere, capsule, quad, cylinder,
      * and cone.
      * @param name Name of the procedural mesh type.
-     * @return Shared pointer to mesh resource.
+     * @return Handle to the ResourceManager-owned mesh resource.
      */
-    std::shared_ptr<Mesh> CreateProceduralMesh(const std::string& name);
+    MeshResourceHandle CreateProceduralMesh(const std::string& name);
+    Mesh* GetMesh(MeshResourceHandle handle);
+    const Mesh* GetMesh(MeshResourceHandle handle) const;
 
     /**
      * @brief Load an HDR environment map and generate IBL cube maps.
@@ -418,18 +511,21 @@ public:
      *
      * @param path Path to the HDR file.
      * @param cube_face_size Size of each cube face (e.g. 256).
-     * @param out_irradiance Output irradiance cube map texture.
-     * @param out_prefiltered Output prefiltered environment cube map texture.
-     * @param out_brdf_lut Output BRDF LUT texture.
+     * @param out_irradiance Output non-owning irradiance cube map texture.
+     * @param out_prefiltered Output non-owning prefiltered environment cube map texture.
+     * @param out_brdf_lut Output non-owning BRDF LUT texture.
      * @return true if successful.
      */
     bool LoadEnvironmentMap(const std::string& path, uint32_t cube_face_size,
-                           std::shared_ptr<Texture>& out_irradiance,
-                           std::shared_ptr<Texture>& out_prefiltered,
-                           std::shared_ptr<Texture>& out_brdf_lut);
+                           const Texture*& out_irradiance,
+                           const Texture*& out_prefiltered,
+                           const Texture*& out_brdf_lut);
 
-    std::shared_ptr<EnvironmentMap> LoadEnvironmentMap(const std::string& path,
-                                                       uint32_t cube_face_size);
+    EnvironmentMapResourceHandle LoadEnvironmentMap(
+        const std::string& path, uint32_t cube_face_size);
+    EnvironmentMap* GetEnvironmentMap(EnvironmentMapResourceHandle handle);
+    const EnvironmentMap* GetEnvironmentMap(
+        EnvironmentMapResourceHandle handle) const;
 
     /**
      * @brief Adds an asset search path used by future relative loads.
@@ -496,33 +592,54 @@ public:
     IRHIDevice* GetDevice() const { return device_; }
 
 private:
+    template <typename T>
+    struct ResourceSlot {
+        std::unique_ptr<T> resource;
+        uint32_t generation = 0;
+    };
+
     IRHIDevice* device_;
     ResourcePathResolver path_resolver_;
     std::string last_error_;
 
     // Resource caches
-    std::unordered_map<std::string, std::shared_ptr<Texture>> textures_;
-    std::unordered_map<std::string, std::shared_ptr<Mesh>> meshes_;
-    std::unordered_map<std::string, std::shared_ptr<GLTFModel>> gltf_models_;
-    std::unordered_map<std::string, std::shared_ptr<EnvironmentMap>> environment_maps_;
+    std::unordered_map<std::string, TextureResourceHandle> textures_;
+    std::unordered_map<std::string, MeshResourceHandle> meshes_;
+    std::vector<ResourceSlot<Texture>> texture_slots_;
+    std::vector<ResourceSlot<Mesh>> mesh_slots_;
+    std::unordered_map<std::string, GLTFModelResourceHandle> gltf_models_;
+    std::unordered_map<std::string, EnvironmentMapResourceHandle> environment_maps_;
+    uint32_t next_resource_generation_ = 1;
+    std::vector<ResourceSlot<GLTFModel>> gltf_model_slots_;
+    std::vector<ResourceSlot<EnvironmentMap>> environment_map_slots_;
 
     // Default sampler
     std::unique_ptr<IRHISampler> default_sampler_;
 
     // Helper methods
-    std::shared_ptr<Texture> LoadTextureFromFile(const std::string& path, bool srgb = true);
-    std::shared_ptr<Texture> LoadEXRTextureFromFile(const std::string& path);
-    std::shared_ptr<Texture> LoadKTX2TextureFromFile(const std::string& path);
-    std::shared_ptr<Mesh> LoadMeshFromFile(const std::string& path);
+    uint32_t AllocateResourceGeneration();
+    TextureResourceHandle StoreTextureResource(
+        const std::string& cache_key, std::unique_ptr<Texture> texture);
+    MeshResourceHandle StoreMeshResource(
+        const std::string& cache_key, std::unique_ptr<Mesh> mesh);
+    GLTFModelResourceHandle StoreGLTFModelResource(
+        const std::string& cache_key, std::unique_ptr<GLTFModel> model);
+    EnvironmentMapResourceHandle StoreEnvironmentMapResource(
+        const std::string& cache_key,
+        std::unique_ptr<EnvironmentMap> environment);
+    std::unique_ptr<Texture> LoadTextureFromFile(const std::string& path, bool srgb = true);
+    std::unique_ptr<Texture> LoadEXRTextureFromFile(const std::string& path);
+    std::unique_ptr<Texture> LoadKTX2TextureFromFile(const std::string& path);
+    std::unique_ptr<Mesh> LoadMeshFromFile(const std::string& path);
     void ClearLastError() { last_error_.clear(); }
     void SetLastError(std::string message) { last_error_ = std::move(message); }
-    std::shared_ptr<Mesh> CreateCube();
-    std::shared_ptr<Mesh> CreateSphere();
-    std::shared_ptr<Mesh> CreateIcosphere();
-    std::shared_ptr<Mesh> CreateCapsule();
-    std::shared_ptr<Mesh> CreateQuad();
-    std::shared_ptr<Mesh> CreateCylinder();
-    std::shared_ptr<Mesh> CreateCone();
+    std::unique_ptr<Mesh> CreateCube();
+    std::unique_ptr<Mesh> CreateSphere();
+    std::unique_ptr<Mesh> CreateIcosphere();
+    std::unique_ptr<Mesh> CreateCapsule();
+    std::unique_ptr<Mesh> CreateQuad();
+    std::unique_ptr<Mesh> CreateCylinder();
+    std::unique_ptr<Mesh> CreateCone();
 };
 
 } // namespace leisure

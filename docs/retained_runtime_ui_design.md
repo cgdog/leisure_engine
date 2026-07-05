@@ -1442,7 +1442,7 @@ using VariantValue = std::variant<std::monostate, bool, int64_t, double, std::st
 ```cpp
 class BindingSystem {
 public:
-    void SetViewModel(std::shared_ptr<IViewModel> vm);
+    void SetViewModel(IViewModel* vm);
     BindingId AddBinding(const BindingDesc& desc);
     void RemoveBindings(NodeId node);
     void Update(UiTree& tree);
@@ -3364,4 +3364,3 @@ Retained Widget Tree
 6. 从 Milestone 0 到 9 逐步实现，每一步都配测试。
 
 只要这些边界守住，后续增加复杂控件、编辑器、动画系统和平台适配都会比较顺滑。
-

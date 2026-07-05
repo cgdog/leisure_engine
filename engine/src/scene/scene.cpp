@@ -3,9 +3,31 @@
 #include "leisure/scene/camera_component.h"
 #include "leisure/scene/light_component.h"
 #include <algorithm>
+#include <unordered_set>
 #include <utility>
 
 namespace leisure {
+namespace {
+
+uint32_t NextSceneNodeGeneration(uint32_t generation) {
+    ++generation;
+    if (generation == 0) {
+        generation = 1;
+    }
+    return generation;
+}
+
+size_t SceneNodeDepth(const SceneNode* node) {
+    size_t depth = 0;
+    for (const SceneNode* current = node ? node->GetParent() : nullptr;
+         current; current = current->GetParent()) {
+        ++depth;
+    }
+    return depth;
+}
+
+}  // namespace
+
     Scene::Scene() {
         // Default filter accepts all nodes
         traversal_filter_ = [](const SceneNode&) { return true; };
@@ -15,49 +37,105 @@ namespace leisure {
         Clear();
     }
 
-    std::shared_ptr<SceneNode> Scene::CreateNode(const std::string& name) {
-        auto node = std::make_shared<SceneNode>(name);
+    SceneNodeHandle Scene::CreateNode(const std::string& name) {
+        SceneNode* node = AllocateNode(name);
         root_nodes_.push_back(node);
-        return node;
+        return node ? node->GetHandle() : SceneNodeHandle{};
     }
 
-    void Scene::AddNode(std::shared_ptr<SceneNode> node) {
+    SceneNode* Scene::CreateNodeForSetup(const std::string& name) {
+        const SceneNodeHandle handle = CreateNode(name);
+        return GetNode(handle);
+    }
+
+    SceneNode* Scene::GetNode(SceneNodeHandle handle) {
+        return const_cast<SceneNode*>(
+            static_cast<const Scene*>(this)->GetNode(handle));
+    }
+
+    const SceneNode* Scene::GetNode(SceneNodeHandle handle) const {
+        if (!handle.IsValid() || handle.index >= nodes_.size()) {
+            return nullptr;
+        }
+        const NodeSlot& slot = nodes_[handle.index];
+        if (slot.generation != handle.generation || !slot.node) {
+            return nullptr;
+        }
+        return slot.node.get();
+    }
+
+    SceneNodeHandle Scene::GetNodeHandle(const SceneNode* node) const {
+        return OwnsNode(node) ? node->GetHandle() : SceneNodeHandle{};
+    }
+
+    bool Scene::IsNodeHandleValid(SceneNodeHandle handle) const {
+        return GetNode(handle) != nullptr;
+    }
+
+    void Scene::AddNode(SceneNode* node) {
         if (!node) {
             return;
         }
-
-        const auto existing = std::find_if(
-            root_nodes_.begin(), root_nodes_.end(),
-            [&node](const std::shared_ptr<SceneNode>& root_node) {
-                return root_node.get() == node.get();
-            });
-        if (existing != root_nodes_.end()) {
+        if (!OwnsNode(node) || IsRootNode(node)) {
             return;
         }
 
         if (SceneNode* parent = node->GetParent()) {
-            parent->DetachChild(node.get());
+            parent->DetachChild(node);
         }
-        root_nodes_.push_back(std::move(node));
+        node->parent_ = nullptr;
+        node->transform_.SetParent(nullptr);
+        root_nodes_.push_back(node);
+    }
+
+    void Scene::AddNode(SceneNodeHandle handle) {
+        AddNode(GetNode(handle));
     }
 
     LightComponent* Scene::CreateLight(
         const std::string& name, LightComponentType type) {
-        auto node = CreateNode(name);
+        auto node = CreateNodeForSetup(name);
         return node->AddComponent<LightComponent>(type);
     }
 
     SceneUpdateScript* Scene::CreateUpdateScript(
         const std::string& name, SceneUpdateScript::Callback callback) {
-        auto node = CreateNode(name);
+        SceneNode* node = CreateNodeForSetup(name);
         return node->AddScript<SceneUpdateScript>(std::move(callback));
     }
 
     bool Scene::RemoveNode(SceneNode* node) {
-        return DetachNode(node) != nullptr;
+        if (!OwnsNode(node)) {
+            return false;
+        }
+
+        DetachNode(node);
+
+        std::vector<SceneNode*> subtree;
+        CollectSubtree(node, &subtree);
+        std::unordered_set<SceneNode*> removed(
+            subtree.begin(), subtree.end());
+
+        root_nodes_.erase(
+            std::remove_if(root_nodes_.begin(), root_nodes_.end(),
+                           [&removed](SceneNode* root) {
+                               return removed.contains(root);
+                           }),
+            root_nodes_.end());
+
+        for (auto it = subtree.rbegin(); it != subtree.rend(); ++it) {
+            if (removed.contains(*it)) {
+                ReleaseNodeSlot(*it);
+            }
+        }
+        return true;
     }
 
-    std::shared_ptr<SceneNode> Scene::DetachNode(SceneNode* node) {
+    bool Scene::RemoveNode(SceneNodeHandle handle) {
+        return RemoveNode(GetNode(handle));
+    }
+
+    SceneNode* Scene::DetachNode(SceneNode* node) {
         if (!node) {
             return nullptr;
         }
@@ -66,18 +144,19 @@ namespace leisure {
             return parent->DetachChild(node);
         }
 
-        auto it = std::find_if(root_nodes_.begin(), root_nodes_.end(),
-            [node](const std::shared_ptr<SceneNode>& root_node) {
-                return root_node.get() == node;
-            });
-
-        if (it == root_nodes_.end()) {
+        if (!IsRootNode(node)) {
             return nullptr;
         }
 
-        std::shared_ptr<SceneNode> detached = std::move(*it);
-        root_nodes_.erase(it);
-        return detached;
+        DetachRootNode(node);
+        node->parent_ = nullptr;
+        node->transform_.SetParent(nullptr);
+        return node;
+    }
+
+    SceneNodeHandle Scene::DetachNode(SceneNodeHandle handle) {
+        SceneNode* detached = DetachNode(GetNode(handle));
+        return detached ? detached->GetHandle() : SceneNodeHandle{};
     }
 
     SceneNode* Scene::FindNodeByName(const std::string& name) {
@@ -90,7 +169,29 @@ namespace leisure {
     }
 
     void Scene::Clear() {
+        std::vector<SceneNode*> live_nodes;
+        live_nodes.reserve(nodes_.size());
+        for (const NodeSlot& slot : nodes_) {
+            if (slot.node) {
+                live_nodes.push_back(slot.node.get());
+            }
+        }
+        std::sort(
+            live_nodes.begin(), live_nodes.end(),
+            [](const SceneNode* lhs, const SceneNode* rhs) {
+                return SceneNodeDepth(lhs) > SceneNodeDepth(rhs);
+            });
+
         root_nodes_.clear();
+        free_node_slots_.clear();
+        for (uint32_t index = 0; index < nodes_.size(); ++index) {
+            if (!nodes_[index].node) {
+                free_node_slots_.push_back(index);
+            }
+        }
+        for (SceneNode* node : live_nodes) {
+            ReleaseNodeSlot(node);
+        }
     }
 
     size_t Scene::GetNodeCount() const {
@@ -251,9 +352,10 @@ namespace leisure {
         node.Update(delta_time);
         
         // Recursively update children
-        for (auto& child : node.GetChildren()) {
-            UpdateNodeRecursive(*child, delta_time);
-        }
+        node.ForEachChild(
+            [this, delta_time](SceneNode& child) {
+                UpdateNodeRecursive(child, delta_time);
+            });
     }
 
     void Scene::CollectCameraComponentsRecursive(
@@ -273,10 +375,12 @@ namespace leisure {
             }
         }
 
-        for (const auto& child : node.GetChildren()) {
-            CollectCameraComponentsRecursive(
-                *child, render_width, render_height, time, views);
-        }
+        node.ForEachChild(
+            [this, render_width, render_height, time, views](
+                const SceneNode& child) {
+                CollectCameraComponentsRecursive(
+                    child, render_width, render_height, time, views);
+            });
     }
 
     void Scene::SubmitDrawCallsRecursive(const SceneNode& node, IRenderer* renderer) const {
@@ -295,9 +399,10 @@ namespace leisure {
         }
         
         // Recursively submit children
-        for (const auto& child : node.GetChildren()) {
-            SubmitDrawCallsRecursive(*child, renderer);
-        }
+        node.ForEachChild(
+            [this, renderer](const SceneNode& child) {
+                SubmitDrawCallsRecursive(child, renderer);
+            });
     }
 
     void Scene::CollectDrawCallsRecursive(const SceneNode& node, std::vector<DrawCall>* draws) const {
@@ -316,9 +421,10 @@ namespace leisure {
             }
         }
 
-        for (const auto& child : node.GetChildren()) {
-            CollectDrawCallsRecursive(*child, draws);
-        }
+        node.ForEachChild(
+            [this, draws](const SceneNode& child) {
+                CollectDrawCallsRecursive(child, draws);
+            });
     }
 
     void Scene::CollectLightComponentsRecursive(
@@ -331,17 +437,19 @@ namespace leisure {
             light->AppendToFrameData(node.GetTransform(), frame_data);
         }
 
-        for (const auto& child : node.GetChildren()) {
-            CollectLightComponentsRecursive(*child, frame_data);
-        }
+        node.ForEachChild(
+            [this, frame_data](const SceneNode& child) {
+                CollectLightComponentsRecursive(child, frame_data);
+            });
     }
 
     size_t Scene::CountNodesRecursive(const SceneNode& node) const {
         size_t count = 1; // Count this node
         
-        for (const auto& child : node.GetChildren()) {
-            count += CountNodesRecursive(*child);
-        }
+        node.ForEachChild(
+            [this, &count](const SceneNode& child) {
+                count += CountNodesRecursive(child);
+            });
         
         return count;
     }
@@ -353,12 +461,79 @@ namespace leisure {
         }
         
         // Search children
-        for (auto& child : node.GetChildren()) {
-            if (auto* found = FindNodeByNameRecursive(*child, name)) {
-                return found;
-            }
+        SceneNode* found_node = nullptr;
+        node.ForEachChild(
+            [this, &name, &found_node](SceneNode& child) {
+                if (found_node) {
+                    return;
+                }
+                found_node = FindNodeByNameRecursive(child, name);
+            });
+        if (found_node) {
+            return found_node;
         }
         
         return nullptr;
+    }
+
+    bool Scene::OwnsNode(const SceneNode* node) const {
+        return node && node->scene_ == this &&
+            GetNode(node->GetHandle()) == node;
+    }
+
+    SceneNode* Scene::AllocateNode(const std::string& name) {
+        uint32_t index = 0;
+        if (!free_node_slots_.empty()) {
+            index = free_node_slots_.back();
+            free_node_slots_.pop_back();
+        } else {
+            index = static_cast<uint32_t>(nodes_.size());
+            nodes_.push_back({});
+        }
+
+        NodeSlot& slot = nodes_[index];
+        slot.node = std::make_unique<SceneNode>(name);
+        SceneNode* node = slot.node.get();
+        node->scene_ = this;
+        node->handle_ = SceneNodeHandle{
+            .index = index,
+            .generation = slot.generation,
+        };
+        return node;
+    }
+
+    void Scene::ReleaseNodeSlot(SceneNode* node) {
+        if (!OwnsNode(node)) {
+            return;
+        }
+
+        const SceneNodeHandle handle = node->GetHandle();
+        NodeSlot& slot = nodes_[handle.index];
+        slot.node.reset();
+        slot.generation = NextSceneNodeGeneration(slot.generation);
+        free_node_slots_.push_back(handle.index);
+    }
+
+    bool Scene::IsRootNode(const SceneNode* node) const {
+        return std::find(root_nodes_.begin(), root_nodes_.end(), node) !=
+            root_nodes_.end();
+    }
+
+    void Scene::DetachRootNode(SceneNode* node) {
+        root_nodes_.erase(
+            std::remove(root_nodes_.begin(), root_nodes_.end(), node),
+            root_nodes_.end());
+    }
+
+    void Scene::CollectSubtree(
+        SceneNode* node, std::vector<SceneNode*>* subtree) const {
+        if (!node || !subtree) {
+            return;
+        }
+        subtree->push_back(node);
+        node->ForEachChild(
+            [this, subtree](SceneNode& child) {
+                CollectSubtree(&child, subtree);
+            });
     }
 }

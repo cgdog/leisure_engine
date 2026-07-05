@@ -60,6 +60,12 @@ struct AudioListenerComponent::Impl {
 };
 
 struct AudioSystem::Impl {
+    template <typename T>
+    struct Slot {
+        std::unique_ptr<T> component;
+        uint32_t generation = 0;
+    };
+
     ma_engine engine{};
     bool initialized = false;
     ma_sound_group music_group{};
@@ -73,10 +79,13 @@ struct AudioSystem::Impl {
     float music_volume = 1.0f;
     float sfx_volume = 1.0f;
     float ui_volume = 1.0f;
-    std::vector<std::weak_ptr<AudioSourceComponent>> sources;
-    std::vector<std::shared_ptr<AudioSourceComponent>> one_shots;
-    std::vector<std::weak_ptr<AudioListenerComponent>> listeners;
-    std::shared_ptr<AudioSourceComponent> music;
+    std::vector<Slot<AudioSourceComponent>> sources;
+    std::vector<uint32_t> free_source_slots;
+    std::vector<AudioSourceHandle> one_shots;
+    AudioSourceHandle music;
+    std::vector<Slot<AudioListenerComponent>> listeners;
+    std::vector<uint32_t> free_listener_slots;
+    uint32_t next_generation = 1;
 
     ma_sound_group* GroupForBus(AudioBus bus) {
         switch (bus) {
@@ -88,6 +97,14 @@ struct AudioSystem::Impl {
             default:
                 return &sfx_group;
         }
+    }
+
+    uint32_t AllocateGeneration() {
+        const uint32_t generation = next_generation++;
+        if (next_generation == 0) {
+            next_generation = 1;
+        }
+        return generation == 0 ? AllocateGeneration() : generation;
     }
 };
 
@@ -451,20 +468,22 @@ void AudioSystem::Shutdown() {
     if (!impl_) {
         return;
     }
-    for (auto& weak_source : impl_->sources) {
-        if (auto source = weak_source.lock()) {
-            source->Invalidate();
+    for (auto& slot : impl_->sources) {
+        if (slot.component) {
+            slot.component->Invalidate();
         }
     }
-    for (auto& weak_listener : impl_->listeners) {
-        if (auto listener = weak_listener.lock()) {
-            listener->Invalidate();
+    for (auto& slot : impl_->listeners) {
+        if (slot.component) {
+            slot.component->Invalidate();
         }
     }
-    impl_->music.reset();
+    impl_->music = {};
     impl_->one_shots.clear();
     impl_->sources.clear();
+    impl_->free_source_slots.clear();
     impl_->listeners.clear();
+    impl_->free_listener_slots.clear();
 
     if (impl_->ui_group_initialized) {
         ma_sound_group_uninit(&impl_->ui_group);
@@ -488,29 +507,70 @@ void AudioSystem::Update() {
     if (!IsInitialized()) {
         return;
     }
-    for (auto it = impl_->sources.begin(); it != impl_->sources.end();) {
-        if (auto source = it->lock()) {
-            source->Update();
-            ++it;
-        } else {
-            it = impl_->sources.erase(it);
+    for (auto& slot : impl_->sources) {
+        if (slot.component) {
+            slot.component->Update();
         }
     }
-    std::erase_if(
-        impl_->one_shots,
-        [](const std::shared_ptr<AudioSourceComponent>& source) {
-            return !source || source->IsAtEnd();
-        });
+    for (auto it = impl_->one_shots.begin();
+         it != impl_->one_shots.end();) {
+        AudioSourceComponent* source = GetSource(*it);
+        if (!source || source->IsAtEnd() || !source->IsPlaying()) {
+            const AudioSourceHandle handle = *it;
+            it = impl_->one_shots.erase(it);
+            DestroySource(handle);
+        } else {
+            ++it;
+        }
+    }
 }
 
 bool AudioSystem::IsInitialized() const {
     return impl_ && impl_->initialized;
 }
 
-std::shared_ptr<AudioSourceComponent> AudioSystem::CreateSource(
-    const AudioSourceDesc& desc) {
-    if (!IsInitialized() || desc.path.empty()) {
+AudioSourceComponent* AudioSystem::GetSource(AudioSourceHandle handle) {
+    return const_cast<AudioSourceComponent*>(
+        std::as_const(*this).GetSource(handle));
+}
+
+const AudioSourceComponent* AudioSystem::GetSource(
+    AudioSourceHandle handle) const {
+    if (!impl_ || !handle.IsValid() ||
+        handle.id.index >= impl_->sources.size()) {
         return nullptr;
+    }
+    const auto& slot = impl_->sources[handle.id.index];
+    if (slot.generation != handle.id.generation) {
+        return nullptr;
+    }
+    return slot.component.get();
+}
+
+void AudioSystem::DestroySource(AudioSourceHandle handle) {
+    if (!impl_ || !handle.IsValid() ||
+        handle.id.index >= impl_->sources.size()) {
+        return;
+    }
+    auto& slot = impl_->sources[handle.id.index];
+    if (slot.generation != handle.id.generation || !slot.component) {
+        return;
+    }
+
+    slot.component->Invalidate();
+    slot.component.reset();
+    slot.generation = impl_->AllocateGeneration();
+    impl_->free_source_slots.push_back(handle.id.index);
+
+    std::erase(impl_->one_shots, handle);
+    if (impl_->music == handle) {
+        impl_->music = {};
+    }
+}
+
+AudioSourceHandle AudioSystem::CreateSource(const AudioSourceDesc& desc) {
+    if (!IsInitialized() || desc.path.empty()) {
+        return {};
     }
     auto source_impl = std::make_unique<AudioSourceComponent::Impl>();
     source_impl->desc = desc;
@@ -533,10 +593,10 @@ std::shared_ptr<AudioSourceComponent> AudioSystem::CreateSource(
         LOG_ERROR(
             "Failed to load audio '{}': {}",
             desc.path, ma_result_description(result));
-        return nullptr;
+        return {};
     }
     source_impl->initialized = true;
-    auto source = std::shared_ptr<AudioSourceComponent>(
+    std::unique_ptr<AudioSourceComponent> source(
         new AudioSourceComponent(std::move(source_impl)));
     source->SetVolume(desc.volume);
     source->SetPitch(desc.pitch);
@@ -546,26 +606,41 @@ std::shared_ptr<AudioSourceComponent> AudioSystem::CreateSource(
     source->SetVelocity(desc.velocity);
     source->SetDistanceRange(desc.min_distance, desc.max_distance);
     source->SetAttenuationModel(desc.attenuation);
-    impl_->sources.push_back(source);
     if (desc.play_on_create && !source->Play()) {
-        return nullptr;
+        return {};
     }
-    return source;
+
+    AudioSourceHandle handle;
+    if (!impl_->free_source_slots.empty()) {
+        handle.id.index = impl_->free_source_slots.back();
+        impl_->free_source_slots.pop_back();
+        auto& slot = impl_->sources[handle.id.index];
+        slot.component = std::move(source);
+        slot.generation = impl_->AllocateGeneration();
+        handle.id.generation = slot.generation;
+    } else {
+        handle.id.index = static_cast<uint32_t>(impl_->sources.size());
+        handle.id.generation = impl_->AllocateGeneration();
+        impl_->sources.push_back({
+            .component = std::move(source),
+            .generation = handle.id.generation,
+        });
+    }
+    return handle;
 }
 
-std::shared_ptr<AudioSourceComponent> AudioSystem::PlayOneShot(
-    const AudioSourceDesc& desc) {
+AudioSourceHandle AudioSystem::PlayOneShot(const AudioSourceDesc& desc) {
     AudioSourceDesc one_shot_desc = desc;
     one_shot_desc.loop = false;
     one_shot_desc.play_on_create = true;
-    auto source = CreateSource(one_shot_desc);
-    if (source) {
+    const AudioSourceHandle source = CreateSource(one_shot_desc);
+    if (source.IsValid()) {
         impl_->one_shots.push_back(source);
     }
     return source;
 }
 
-std::shared_ptr<AudioSourceComponent> AudioSystem::PlayMusic(
+AudioSourceHandle AudioSystem::PlayMusic(
     const std::string& path, bool loop, float fade_in_seconds) {
     StopMusic(0.0f);
     AudioSourceDesc desc;
@@ -574,43 +649,102 @@ std::shared_ptr<AudioSourceComponent> AudioSystem::PlayMusic(
     desc.bus = AudioBus::Music;
     desc.streaming = true;
     desc.loop = loop;
-    auto music = CreateSource(desc);
-    if (!music || !music->Play(fade_in_seconds)) {
-        return nullptr;
+    const AudioSourceHandle music = CreateSource(desc);
+    AudioSourceComponent* source = GetSource(music);
+    if (!source || !source->Play(fade_in_seconds)) {
+        DestroySource(music);
+        return {};
     }
     impl_->music = music;
     return music;
 }
 
 void AudioSystem::StopMusic(float fade_out_seconds) {
-    if (!impl_->music) {
+    AudioSourceComponent* music = GetSource(impl_->music);
+    if (!music) {
+        impl_->music = {};
         return;
     }
     if (fade_out_seconds > 0.0f) {
-        impl_->music->FadeOut(fade_out_seconds, true);
+        music->FadeOut(fade_out_seconds, true);
+        if (std::find(
+                impl_->one_shots.begin(), impl_->one_shots.end(),
+                impl_->music) == impl_->one_shots.end()) {
+            impl_->one_shots.push_back(impl_->music);
+        }
+        impl_->music = {};
     } else {
-        impl_->music->Stop();
-        impl_->music.reset();
+        music->Stop();
+        DestroySource(impl_->music);
     }
 }
 
-std::shared_ptr<AudioListenerComponent> AudioSystem::CreateListener(
-    uint32_t listener_index) {
+AudioListenerComponent* AudioSystem::GetListener(
+    AudioListenerHandle handle) {
+    return const_cast<AudioListenerComponent*>(
+        std::as_const(*this).GetListener(handle));
+}
+
+const AudioListenerComponent* AudioSystem::GetListener(
+    AudioListenerHandle handle) const {
+    if (!impl_ || !handle.IsValid() ||
+        handle.id.index >= impl_->listeners.size()) {
+        return nullptr;
+    }
+    const auto& slot = impl_->listeners[handle.id.index];
+    if (slot.generation != handle.id.generation) {
+        return nullptr;
+    }
+    return slot.component.get();
+}
+
+void AudioSystem::DestroyListener(AudioListenerHandle handle) {
+    if (!impl_ || !handle.IsValid() ||
+        handle.id.index >= impl_->listeners.size()) {
+        return;
+    }
+    auto& slot = impl_->listeners[handle.id.index];
+    if (slot.generation != handle.id.generation || !slot.component) {
+        return;
+    }
+    slot.component->Invalidate();
+    slot.component.reset();
+    slot.generation = impl_->AllocateGeneration();
+    impl_->free_listener_slots.push_back(handle.id.index);
+}
+
+AudioListenerHandle AudioSystem::CreateListener(uint32_t listener_index) {
     if (!IsInitialized() ||
         listener_index >= impl_->engine.listenerCount) {
-        return nullptr;
+        return {};
     }
     auto listener_impl = std::make_unique<AudioListenerComponent::Impl>();
     listener_impl->engine = &impl_->engine;
     listener_impl->index = listener_index;
-    auto listener = std::shared_ptr<AudioListenerComponent>(
+    std::unique_ptr<AudioListenerComponent> listener(
         new AudioListenerComponent(std::move(listener_impl)));
     listener->SetEnabled(true);
     listener->SetOrientation(
         Vec3(0.0f, 0.0f, -1.0f),
         Vec3(0.0f, 1.0f, 0.0f));
-    impl_->listeners.push_back(listener);
-    return listener;
+
+    AudioListenerHandle handle;
+    if (!impl_->free_listener_slots.empty()) {
+        handle.id.index = impl_->free_listener_slots.back();
+        impl_->free_listener_slots.pop_back();
+        auto& slot = impl_->listeners[handle.id.index];
+        slot.component = std::move(listener);
+        slot.generation = impl_->AllocateGeneration();
+        handle.id.generation = slot.generation;
+    } else {
+        handle.id.index = static_cast<uint32_t>(impl_->listeners.size());
+        handle.id.generation = impl_->AllocateGeneration();
+        impl_->listeners.push_back({
+            .component = std::move(listener),
+            .generation = handle.id.generation,
+        });
+    }
+    return handle;
 }
 
 void AudioSystem::SetMasterVolume(float volume) {
@@ -680,8 +814,8 @@ AudioDebugSnapshot AudioSystem::GetDebugSnapshot() const {
     snapshot.music_volume = impl_->music_volume;
     snapshot.sfx_volume = impl_->sfx_volume;
     snapshot.ui_volume = impl_->ui_volume;
-    for (const auto& weak_source : impl_->sources) {
-        auto source = weak_source.lock();
+    for (const auto& slot : impl_->sources) {
+        const AudioSourceComponent* source = slot.component.get();
         if (!source || !source->IsValid()) {
             continue;
         }

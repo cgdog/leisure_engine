@@ -685,7 +685,163 @@ ResourceManager::~ResourceManager() {
     LOG_INFO("ResourceManager destroyed");
 }
 
-std::shared_ptr<Texture> ResourceManager::LoadTexture(const std::string& path) {
+uint32_t ResourceManager::AllocateResourceGeneration() {
+    const uint32_t generation = next_resource_generation_++;
+    if (next_resource_generation_ == 0) {
+        next_resource_generation_ = 1;
+    }
+    return generation == 0 ? AllocateResourceGeneration() : generation;
+}
+
+TextureResourceHandle ResourceManager::StoreTextureResource(
+    const std::string& cache_key, std::unique_ptr<Texture> texture) {
+    if (!texture) {
+        return {};
+    }
+
+    ResourceSlot<Texture> slot;
+    slot.resource = std::move(texture);
+    slot.generation = AllocateResourceGeneration();
+
+    TextureResourceHandle handle;
+    handle.id.index = static_cast<uint32_t>(texture_slots_.size());
+    handle.id.generation = slot.generation;
+    texture_slots_.push_back(std::move(slot));
+    textures_[cache_key] = handle;
+    return handle;
+}
+
+MeshResourceHandle ResourceManager::StoreMeshResource(
+    const std::string& cache_key, std::unique_ptr<Mesh> mesh) {
+    if (!mesh) {
+        return {};
+    }
+
+    ResourceSlot<Mesh> slot;
+    slot.resource = std::move(mesh);
+    slot.generation = AllocateResourceGeneration();
+
+    MeshResourceHandle handle;
+    handle.id.index = static_cast<uint32_t>(mesh_slots_.size());
+    handle.id.generation = slot.generation;
+    mesh_slots_.push_back(std::move(slot));
+    meshes_[cache_key] = handle;
+    return handle;
+}
+
+GLTFModelResourceHandle ResourceManager::StoreGLTFModelResource(
+    const std::string& cache_key, std::unique_ptr<GLTFModel> model) {
+    if (!model) {
+        return {};
+    }
+
+    ResourceSlot<GLTFModel> slot;
+    slot.resource = std::move(model);
+    slot.generation = AllocateResourceGeneration();
+
+    GLTFModelResourceHandle handle;
+    handle.id.index = static_cast<uint32_t>(gltf_model_slots_.size());
+    handle.id.generation = slot.generation;
+    gltf_model_slots_.push_back(std::move(slot));
+    gltf_models_[cache_key] = handle;
+    return handle;
+}
+
+EnvironmentMapResourceHandle ResourceManager::StoreEnvironmentMapResource(
+    const std::string& cache_key,
+    std::unique_ptr<EnvironmentMap> environment) {
+    if (!environment) {
+        return {};
+    }
+
+    ResourceSlot<EnvironmentMap> slot;
+    slot.resource = std::move(environment);
+    slot.generation = AllocateResourceGeneration();
+
+    EnvironmentMapResourceHandle handle;
+    handle.id.index = static_cast<uint32_t>(environment_map_slots_.size());
+    handle.id.generation = slot.generation;
+    environment_map_slots_.push_back(std::move(slot));
+    environment_maps_[cache_key] = handle;
+    return handle;
+}
+
+Texture* ResourceManager::GetTexture(TextureResourceHandle handle) {
+    return const_cast<Texture*>(
+        std::as_const(*this).GetTexture(handle));
+}
+
+const Texture* ResourceManager::GetTexture(
+    TextureResourceHandle handle) const {
+    if (!handle.IsValid() ||
+        handle.id.index >= texture_slots_.size()) {
+        return nullptr;
+    }
+    const ResourceSlot<Texture>& slot =
+        texture_slots_[handle.id.index];
+    if (slot.generation != handle.id.generation) {
+        return nullptr;
+    }
+    return slot.resource.get();
+}
+
+Mesh* ResourceManager::GetMesh(MeshResourceHandle handle) {
+    return const_cast<Mesh*>(
+        std::as_const(*this).GetMesh(handle));
+}
+
+const Mesh* ResourceManager::GetMesh(MeshResourceHandle handle) const {
+    if (!handle.IsValid() || handle.id.index >= mesh_slots_.size()) {
+        return nullptr;
+    }
+    const ResourceSlot<Mesh>& slot = mesh_slots_[handle.id.index];
+    if (slot.generation != handle.id.generation) {
+        return nullptr;
+    }
+    return slot.resource.get();
+}
+
+GLTFModel* ResourceManager::GetGLTFModel(
+    GLTFModelResourceHandle handle) {
+    return const_cast<GLTFModel*>(
+        std::as_const(*this).GetGLTFModel(handle));
+}
+
+const GLTFModel* ResourceManager::GetGLTFModel(
+    GLTFModelResourceHandle handle) const {
+    if (!handle.IsValid() ||
+        handle.id.index >= gltf_model_slots_.size()) {
+        return nullptr;
+    }
+    const ResourceSlot<GLTFModel>& slot =
+        gltf_model_slots_[handle.id.index];
+    if (slot.generation != handle.id.generation) {
+        return nullptr;
+    }
+    return slot.resource.get();
+}
+
+EnvironmentMap* ResourceManager::GetEnvironmentMap(
+    EnvironmentMapResourceHandle handle) {
+    return const_cast<EnvironmentMap*>(
+        std::as_const(*this).GetEnvironmentMap(handle));
+}
+
+const EnvironmentMap* ResourceManager::GetEnvironmentMap(
+    EnvironmentMapResourceHandle handle) const {
+    if (!handle.IsValid() ||
+        handle.id.index >= environment_map_slots_.size()) {
+        return nullptr;
+    }
+    const ResourceSlot<EnvironmentMap>& slot =
+        environment_map_slots_[handle.id.index];
+    if (slot.generation != handle.id.generation) {
+        return nullptr;
+    }
+    return slot.resource.get();
+}
+
+TextureResourceHandle ResourceManager::LoadTexture(const std::string& path) {
     return LoadTexture(path, true);
 }
 
@@ -813,7 +969,7 @@ ResourceManager::ChooseKTX2TranscodeTarget(const IRHIDevice* device) {
     return {};
 }
 
-std::shared_ptr<Texture> ResourceManager::LoadTexture(
+TextureResourceHandle ResourceManager::LoadTexture(
     const std::string& path, bool srgb) {
     ClearLastError();
     const ResourcePathResolution resolution =
@@ -831,11 +987,11 @@ std::shared_ptr<Texture> ResourceManager::LoadTexture(
     // Load from file
     auto texture = LoadTextureFromFile(resolved_path, srgb);
     if (texture) {
-        textures_[cache_key] = texture;
         LOG_INFO("Texture loaded and cached: {} ({}x{}, {} channels, {})",
                  resolved_path, texture->GetInfo().width,
                  texture->GetInfo().height, texture->GetInfo().channels,
                  srgb ? "sRGB" : "linear");
+        return StoreTextureResource(cache_key, std::move(texture));
     } else {
         if (last_error_.empty()) {
             SetLastError("Failed to load texture: " + resolved_path);
@@ -846,10 +1002,10 @@ std::shared_ptr<Texture> ResourceManager::LoadTexture(
         LOG_ERROR("Failed to load texture: {}", resolved_path);
     }
 
-    return texture;
+    return {};
 }
 
-std::shared_ptr<Mesh> ResourceManager::LoadMesh(const std::string& path) {
+MeshResourceHandle ResourceManager::LoadMesh(const std::string& path) {
     ClearLastError();
     const ResourcePathResolution resolution =
         ResolvePathWithDiagnostics(path);
@@ -865,10 +1021,10 @@ std::shared_ptr<Mesh> ResourceManager::LoadMesh(const std::string& path) {
     // Load from file
     auto mesh = LoadMeshFromFile(resolved_path);
     if (mesh && mesh->IsLoaded()) {
-        meshes_[resolved_path] = mesh;
         LOG_INFO("Mesh loaded and cached: {} ({} vertices, {} indices)",
                  resolved_path, mesh->GetVertexCount(),
                  mesh->GetIndexCount());
+        return StoreMeshResource(resolved_path, std::move(mesh));
     } else {
         if (last_error_.empty()) {
             SetLastError("Failed to load mesh: " + resolved_path);
@@ -877,13 +1033,11 @@ std::shared_ptr<Mesh> ResourceManager::LoadMesh(const std::string& path) {
             AppendResourcePathDiagnostics(
                 last_error_, resolution, path_resolver_.GetSearchPaths()));
         LOG_ERROR("Failed to load mesh: {}", resolved_path);
-        return nullptr;
+        return {};
     }
-
-    return mesh;
 }
 
-std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
+GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string& path) {
     ClearLastError();
     const ResourcePathResolution resolution =
         ResolvePathWithDiagnostics(path);
@@ -896,7 +1050,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         return it->second;
     }
 
-    auto model = std::make_shared<GLTFModel>();
+    auto model = std::make_unique<GLTFModel>();
     model->path_ = resolved_path;
     auto add_subresource_diagnostic =
         [&](std::string kind, int32_t source_index, std::string uri,
@@ -975,7 +1129,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             AppendResourcePathDiagnostics(
                 detail, resolution, path_resolver_.GetSearchPaths()));
         LOG_ERROR("Failed to load glTF: {}", resolved_path);
-        return nullptr;
+        return {};
     }
 
     // Get base directory for resolving texture paths
@@ -1023,7 +1177,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
 
         const auto& image = gltf.images[image_idx];
 
-        std::shared_ptr<Texture> texture;
+        std::unique_ptr<Texture> texture;
         if (!image.uri.empty() && !image.image.empty()) {
             LOG_WARN("glTF image has both uri and embedded data, using embedded");
         }
@@ -1050,7 +1204,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                 }
             }
 
-            texture = std::make_shared<Texture>();
+            texture = std::make_unique<Texture>();
             texture->path_ =
                 resolved_path + "::image_" + std::to_string(image_idx);
             texture->info_.width = static_cast<uint32_t>(width);
@@ -1139,7 +1293,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
 
         if (texture && texture->IsLoaded()) {
             texture_indices[image_idx] = static_cast<int>(model->textures_.size());
-            model->textures_.push_back(texture);
+            model->textures_.push_back(std::move(texture));
             LOG_DEBUG("glTF texture loaded: image[{}] -> texture[{}]",
                         image_idx, model->textures_.size() - 1);
         }
@@ -1157,10 +1311,10 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
     // ========== Load materials ==========
     for (size_t i = 0; i < gltf.materials.size(); ++i) {
         const auto& gltf_mat = gltf.materials[i];
-        auto material = std::make_shared<Material>();
-        material->path_ =
+        Material material;
+        material.path_ =
             resolved_path + "::material_" + std::to_string(i);
-        material->name_ = gltf_mat.name.empty() ?
+        material.name_ = gltf_mat.name.empty() ?
             "material_" + std::to_string(i) : gltf_mat.name;
 
         Vec4 base_color = Vec4(1.0f);
@@ -1193,8 +1347,8 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             if (tex_idx >= 0 && tex_idx < static_cast<int>(gltf_tex_to_our_tex.size())) {
                 int our_idx = gltf_tex_to_our_tex[tex_idx];
                 if (our_idx >= 0 && our_idx < static_cast<int>(model->textures_.size())) {
-                    material->SetTexturePath("gAlbedoMap", model->textures_[our_idx]->GetPath());
-                    material->SetInt("useAlbedoTexture", 1);
+                    material.SetTexturePath("gAlbedoMap", model->textures_[our_idx]->GetPath());
+                    material.SetInt("useAlbedoTexture", 1);
                 }
             }
         }
@@ -1205,8 +1359,8 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             if (tex_idx >= 0 && tex_idx < static_cast<int>(gltf_tex_to_our_tex.size())) {
                 int our_idx = gltf_tex_to_our_tex[tex_idx];
                 if (our_idx >= 0 && our_idx < static_cast<int>(model->textures_.size())) {
-                    material->SetTexturePath("gMetallicRoughnessMap", model->textures_[our_idx]->GetPath());
-                    material->SetInt("useMetallicRoughnessTexture", 1);
+                    material.SetTexturePath("gMetallicRoughnessMap", model->textures_[our_idx]->GetPath());
+                    material.SetInt("useMetallicRoughnessTexture", 1);
                 }
             }
         }
@@ -1217,8 +1371,8 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             if (tex_idx >= 0 && tex_idx < static_cast<int>(gltf_tex_to_our_tex.size())) {
                 int our_idx = gltf_tex_to_our_tex[tex_idx];
                 if (our_idx >= 0 && our_idx < static_cast<int>(model->textures_.size())) {
-                    material->SetTexturePath("gNormalMap", model->textures_[our_idx]->GetPath());
-                    material->SetInt("useNormalTexture", 1);
+                    material.SetTexturePath("gNormalMap", model->textures_[our_idx]->GetPath());
+                    material.SetInt("useNormalTexture", 1);
                 }
             }
         }
@@ -1229,8 +1383,8 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             if (tex_idx >= 0 && tex_idx < static_cast<int>(gltf_tex_to_our_tex.size())) {
                 int our_idx = gltf_tex_to_our_tex[tex_idx];
                 if (our_idx >= 0 && our_idx < static_cast<int>(model->textures_.size())) {
-                    material->SetTexturePath("gOcclusionMap", model->textures_[our_idx]->GetPath());
-                    material->SetInt("useOcclusionTexture", 1);
+                    material.SetTexturePath("gOcclusionMap", model->textures_[our_idx]->GetPath());
+                    material.SetInt("useOcclusionTexture", 1);
                 }
             }
         }
@@ -1241,8 +1395,8 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             if (tex_idx >= 0 && tex_idx < static_cast<int>(gltf_tex_to_our_tex.size())) {
                 int our_idx = gltf_tex_to_our_tex[tex_idx];
                 if (our_idx >= 0 && our_idx < static_cast<int>(model->textures_.size())) {
-                    material->SetTexturePath("gEmissiveMap", model->textures_[our_idx]->GetPath());
-                    material->SetInt("useEmissiveTexture", 1);
+                    material.SetTexturePath("gEmissiveMap", model->textures_[our_idx]->GetPath());
+                    material.SetInt("useEmissiveTexture", 1);
                 }
             }
         }
@@ -1257,24 +1411,24 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             emissive_strength = std::max(emissive_factor.r, std::max(emissive_factor.g, emissive_factor.b));
         }
 
-        material->SetVector4("baseColorFactor", base_color);
-        material->SetFloat("metallicFactor", metallic);
-        material->SetFloat("roughnessFactor", roughness);
-        material->SetFloat("occlusionStrength", occlusion_strength);
-        material->SetFloat("emissiveStrength", emissive_strength);
-        material->SetFloat("iblIntensity", 1.0f);
-        material->SetInt("useIBL", 0);
+        material.SetVector4("baseColorFactor", base_color);
+        material.SetFloat("metallicFactor", metallic);
+        material.SetFloat("roughnessFactor", roughness);
+        material.SetFloat("occlusionStrength", occlusion_strength);
+        material.SetFloat("emissiveStrength", emissive_strength);
+        material.SetFloat("iblIntensity", 1.0f);
+        material.SetInt("useIBL", 0);
 
-        material->loaded_ = true;
-        model->materials_.push_back(material);
-        LOG_DEBUG("glTF material loaded: {}", material->name_);
+        material.loaded_ = true;
+        LOG_DEBUG("glTF material loaded: {}", material.name_);
+        model->materials_.push_back(std::move(material));
     }
 
     // ========== Load meshes ==========
     for (size_t mi = 0; mi < gltf.meshes.size(); ++mi) {
         const auto& gltf_mesh = gltf.meshes[mi];
-        auto mesh = std::make_shared<Mesh>();
-        mesh->path_ = resolved_path + "::mesh_" + std::to_string(mi);
+        Mesh mesh;
+        mesh.path_ = resolved_path + "::mesh_" + std::to_string(mi);
 
         // Collect all vertices and indices across primitives
         for (size_t pi = 0; pi < gltf_mesh.primitives.size(); ++pi) {
@@ -1283,7 +1437,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             SubMesh submesh;
             submesh.name = gltf_mesh.name.empty() ?
                 "prim_" + std::to_string(pi) : gltf_mesh.name + "_" + std::to_string(pi);
-            submesh.index_offset = static_cast<uint32_t>(mesh->indices_.size());
+            submesh.index_offset = static_cast<uint32_t>(mesh.indices_.size());
             submesh.material_index = prim.material;
 
             auto get_byte_stride = [](const tinygltf::Accessor& accessor,
@@ -1384,7 +1538,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             }
 
             // Build vertices
-            uint32_t base_vertex = static_cast<uint32_t>(mesh->vertices_.size());
+            uint32_t base_vertex = static_cast<uint32_t>(mesh.vertices_.size());
             for (uint32_t v = 0; v < vertex_count; ++v) {
                 Mesh::Vertex vertex{};
 
@@ -1395,7 +1549,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                     vertex.position[1] = position[1];
                     vertex.position[2] = position[2];
                     ExpandBounds(
-                        &mesh->bounds_,
+                        &mesh.bounds_,
                         Vec3(position[0], position[1], position[2]));
                 }
 
@@ -1465,7 +1619,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                     }
                 }
 
-                mesh->vertices_.push_back(vertex);
+                mesh.vertices_.push_back(vertex);
             }
 
             // Indices
@@ -1485,17 +1639,17 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                 if (idx_acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT) {
                     for (uint32_t i = 0; i < idx_count; ++i) {
                         const auto* idx_data = reinterpret_cast<const uint16_t*>(idx_base + i * idx_stride);
-                        mesh->indices_.push_back(static_cast<uint32_t>(*idx_data) + base_vertex);
+                        mesh.indices_.push_back(static_cast<uint32_t>(*idx_data) + base_vertex);
                     }
                 } else if (idx_acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT) {
                     for (uint32_t i = 0; i < idx_count; ++i) {
                         const auto* idx_data = reinterpret_cast<const uint32_t*>(idx_base + i * idx_stride);
-                        mesh->indices_.push_back(*idx_data + base_vertex);
+                        mesh.indices_.push_back(*idx_data + base_vertex);
                     }
                 } else if (idx_acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE) {
                     for (uint32_t i = 0; i < idx_count; ++i) {
                         const auto* idx_data = reinterpret_cast<const uint8_t*>(idx_base + i * idx_stride);
-                        mesh->indices_.push_back(static_cast<uint32_t>(*idx_data) + base_vertex);
+                        mesh.indices_.push_back(static_cast<uint32_t>(*idx_data) + base_vertex);
                     }
                 }
 
@@ -1504,7 +1658,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                 // Non-indexed: generate sequential indices
                 uint32_t count = vertex_count;
                 for (uint32_t i = 0; i < count; ++i) {
-                    mesh->indices_.push_back(base_vertex + i);
+                    mesh.indices_.push_back(base_vertex + i);
                 }
                 submesh.index_count = count;
             }
@@ -1513,16 +1667,16 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                 std::vector<Vec3> normal_accum(vertex_count,
                                                     Vec3(0.0f));
                 const uint32_t index_begin =
-                    static_cast<uint32_t>(mesh->indices_.size()) -
+                    static_cast<uint32_t>(mesh.indices_.size()) -
                     submesh.index_count;
                 for (uint32_t i = index_begin;
-                     i + 2 < mesh->indices_.size(); i += 3) {
-                    const uint32_t i0 = mesh->indices_[i] - base_vertex;
-                    const uint32_t i1 = mesh->indices_[i + 1] - base_vertex;
-                    const uint32_t i2 = mesh->indices_[i + 2] - base_vertex;
-                    const auto& v0 = mesh->vertices_[base_vertex + i0];
-                    const auto& v1 = mesh->vertices_[base_vertex + i1];
-                    const auto& v2 = mesh->vertices_[base_vertex + i2];
+                     i + 2 < mesh.indices_.size(); i += 3) {
+                    const uint32_t i0 = mesh.indices_[i] - base_vertex;
+                    const uint32_t i1 = mesh.indices_[i + 1] - base_vertex;
+                    const uint32_t i2 = mesh.indices_[i + 2] - base_vertex;
+                    const auto& v0 = mesh.vertices_[base_vertex + i0];
+                    const auto& v1 = mesh.vertices_[base_vertex + i1];
+                    const auto& v2 = mesh.vertices_[base_vertex + i2];
                     const Vec3 p0(v0.position[0], v0.position[1],
                                        v0.position[2]);
                     const Vec3 p1(v1.position[0], v1.position[1],
@@ -1542,7 +1696,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                     } else {
                         normal = Normalize(normal);
                     }
-                    auto& vertex = mesh->vertices_[base_vertex + v];
+                    auto& vertex = mesh.vertices_[base_vertex + v];
                     vertex.normal[0] = normal.x;
                     vertex.normal[1] = normal.y;
                     vertex.normal[2] = normal.z;
@@ -1556,15 +1710,15 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
                 std::vector<Vec3> btan_accum(vertex_count, Vec3(0.0f));
 
                 uint32_t idx_count = submesh.index_count;
-                uint32_t idx_begin = mesh->indices_.size() - idx_count;
-                for (uint32_t i = idx_begin; i < mesh->indices_.size(); i += 3) {
-                    uint32_t i0 = mesh->indices_[i] - base_vertex;
-                    uint32_t i1 = mesh->indices_[i + 1] - base_vertex;
-                    uint32_t i2 = mesh->indices_[i + 2] - base_vertex;
+                uint32_t idx_begin = mesh.indices_.size() - idx_count;
+                for (uint32_t i = idx_begin; i < mesh.indices_.size(); i += 3) {
+                    uint32_t i0 = mesh.indices_[i] - base_vertex;
+                    uint32_t i1 = mesh.indices_[i + 1] - base_vertex;
+                    uint32_t i2 = mesh.indices_[i + 2] - base_vertex;
 
-                    const auto& v0 = mesh->vertices_[base_vertex + i0];
-                    const auto& v1 = mesh->vertices_[base_vertex + i1];
-                    const auto& v2 = mesh->vertices_[base_vertex + i2];
+                    const auto& v0 = mesh.vertices_[base_vertex + i0];
+                    const auto& v1 = mesh.vertices_[base_vertex + i1];
+                    const auto& v2 = mesh.vertices_[base_vertex + i2];
 
                     Vec3 p0(v0.position[0], v0.position[1], v0.position[2]);
                     Vec3 p1(v1.position[0], v1.position[1], v1.position[2]);
@@ -1597,7 +1751,7 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
 
                 // Orthogonalize and store
                 for (uint32_t v = 0; v < vertex_count; ++v) {
-                    auto& vert = mesh->vertices_[base_vertex + v];
+                    auto& vert = mesh.vertices_[base_vertex + v];
                     Vec3 N(vert.normal[0], vert.normal[1], vert.normal[2]);
 
                     Vec3 T = tan_accum[v];
@@ -1620,19 +1774,19 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
             }
 
             submesh.vertex_offset = base_vertex;
-            mesh->sub_meshes_.push_back(submesh);
+            mesh.sub_meshes_.push_back(submesh);
         }
 
-        mesh->loaded_ = true;
-        model->meshes_.push_back(mesh);
+        mesh.loaded_ = true;
         LOG_INFO("glTF mesh loaded: {} ({} vertices, {} indices, {} primitives)",
                    gltf_mesh.name.empty() ? "mesh_" + std::to_string(mi) : gltf_mesh.name,
-                   mesh->GetVertexCount(), mesh->GetIndexCount(), mesh->sub_meshes_.size());
+                   mesh.GetVertexCount(), mesh.GetIndexCount(), mesh.sub_meshes_.size());
+        model->meshes_.push_back(std::move(mesh));
     }
 
     if (model->meshes_.empty()) {
         LOG_ERROR("glTF model has no meshes: {}", path);
-        return nullptr;
+        return {};
     }
 
     // ========== Load scene nodes ==========
@@ -1846,17 +2000,14 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         if (instance.mesh_index >= model->meshes_.size()) {
             continue;
         }
-        const std::shared_ptr<Mesh>& mesh =
+        const Mesh& mesh =
             model->meshes_[instance.mesh_index];
-        if (mesh) {
-            MergeTransformedBounds(
-                &model->bounds_, mesh->GetBounds(), instance.transform);
-        }
+        MergeTransformedBounds(
+            &model->bounds_, mesh.GetBounds(), instance.transform);
     }
 
     model->loaded_ = true;
     ClearLastError();
-    gltf_models_[resolved_path] = model;
     LOG_INFO(
         "glTF model loaded: {} ({} meshes, {} instances, {} materials, "
         "{} textures, {} skins, {} animations)",
@@ -1864,10 +2015,11 @@ std::shared_ptr<GLTFModel> ResourceManager::LoadGLTF(const std::string& path) {
         model->materials_.size(), model->textures_.size(),
         model->skins_.size(), model->animations_.size());
 
-    return model;
+    return StoreGLTFModelResource(resolved_path, std::move(model));
 }
 
-std::shared_ptr<Mesh> ResourceManager::CreateProceduralMesh(const std::string& name) {
+MeshResourceHandle ResourceManager::CreateProceduralMesh(
+    const std::string& name) {
     // Check cache first
     auto it = meshes_.find(name);
     if (it != meshes_.end()) {
@@ -1875,7 +2027,7 @@ std::shared_ptr<Mesh> ResourceManager::CreateProceduralMesh(const std::string& n
         return it->second;
     }
 
-    std::shared_ptr<Mesh> mesh;
+    std::unique_ptr<Mesh> mesh;
 
     if (name == "cube") {
         mesh = CreateCube();
@@ -1893,16 +2045,16 @@ std::shared_ptr<Mesh> ResourceManager::CreateProceduralMesh(const std::string& n
         mesh = CreateCone();
     } else {
         LOG_WARN("Unknown procedural mesh type: {}", name);
-        return nullptr;
+        return {};
     }
 
     if (mesh) {
-        meshes_[name] = mesh;
         LOG_INFO("Procedural mesh created: {} ({} vertices, {} indices)",
-                   name, mesh->GetVertexCount(), mesh->GetIndexCount());
+                 name, mesh->GetVertexCount(), mesh->GetIndexCount());
+        return StoreMeshResource(name, std::move(mesh));
     }
 
-    return mesh;
+    return {};
 }
 
 void ResourceManager::AddSearchPath(const std::string& path) {
@@ -1929,18 +2081,29 @@ ResourcePathResolution ResourceManager::ResolvePathWithDiagnostics(
 void ResourceManager::ClearCache() {
     textures_.clear();
     meshes_.clear();
+    texture_slots_.clear();
+    mesh_slots_.clear();
     gltf_models_.clear();
     environment_maps_.clear();
+    gltf_model_slots_.clear();
+    environment_map_slots_.clear();
     LOG_INFO("Resource cache cleared");
 }
 
 // ========== IBL Environment Map Loading ==========
 
 bool ResourceManager::LoadEnvironmentMap(const std::string& path, uint32_t cube_face_size,
-                                         std::shared_ptr<Texture>& out_irradiance,
-                                         std::shared_ptr<Texture>& out_prefiltered,
-                                         std::shared_ptr<Texture>& out_brdf_lut) {
-    auto environment = LoadEnvironmentMap(path, cube_face_size);
+                                         const Texture*& out_irradiance,
+                                         const Texture*& out_prefiltered,
+                                         const Texture*& out_brdf_lut) {
+    out_irradiance = nullptr;
+    out_prefiltered = nullptr;
+    out_brdf_lut = nullptr;
+
+    const EnvironmentMapResourceHandle environment_handle =
+        LoadEnvironmentMap(path, cube_face_size);
+    const EnvironmentMap* environment =
+        GetEnvironmentMap(environment_handle);
     if (!environment || !environment->IsLoaded()) {
         return false;
     }
@@ -1951,8 +2114,8 @@ bool ResourceManager::LoadEnvironmentMap(const std::string& path, uint32_t cube_
     return out_irradiance && out_prefiltered && out_brdf_lut;
 }
 
-std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::string& path,
-                                                                    uint32_t cube_face_size) {
+EnvironmentMapResourceHandle ResourceManager::LoadEnvironmentMap(
+    const std::string& path, uint32_t cube_face_size) {
     ClearLastError();
     const ResourcePathResolution resolution =
         ResolvePathWithDiagnostics(path);
@@ -1981,7 +2144,7 @@ std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::s
             AppendResourcePathDiagnostics(
                 last_error_, resolution, path_resolver_.GetSearchPaths()));
         LOG_ERROR("Failed to load HDR/EXR environment map: {}", resolved_path);
-        return nullptr;
+        return {};
     }
     LOG_INFO("HDR environment loaded: {}x{}, 4 channels",
              hdr_width, hdr_height);
@@ -1997,10 +2160,10 @@ std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::s
                     resolved_path,
                 resolution, path_resolver_.GetSearchPaths()));
         LOG_ERROR("Failed to bake IBL textures: {}", resolved_path);
-        return nullptr;
+        return {};
     }
 
-    auto skybox_texture = std::make_shared<Texture>();
+    auto skybox_texture = std::make_unique<Texture>();
     skybox_texture->path_ = resolved_path + "::skybox";
     skybox_texture->info_.width = bake_result.skybox_size;
     skybox_texture->info_.height = bake_result.skybox_size;
@@ -2009,7 +2172,7 @@ std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::s
     skybox_texture->rhi_sampler_ = std::move(bake_result.skybox_sampler);
     skybox_texture->loaded_ = true;
 
-    auto irradiance_texture = std::make_shared<Texture>();
+    auto irradiance_texture = std::make_unique<Texture>();
     irradiance_texture->path_ = resolved_path + "::irradiance";
     irradiance_texture->info_.width = bake_result.irradiance_size;
     irradiance_texture->info_.height = bake_result.irradiance_size;
@@ -2018,7 +2181,7 @@ std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::s
     irradiance_texture->rhi_sampler_ = std::move(bake_result.irradiance_sampler);
     irradiance_texture->loaded_ = true;
 
-    auto prefiltered_texture = std::make_shared<Texture>();
+    auto prefiltered_texture = std::make_unique<Texture>();
     prefiltered_texture->path_ = resolved_path + "::prefiltered";
     prefiltered_texture->info_.width = bake_result.prefiltered_size;
     prefiltered_texture->info_.height = bake_result.prefiltered_size;
@@ -2027,7 +2190,7 @@ std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::s
     prefiltered_texture->rhi_sampler_ = std::move(bake_result.prefiltered_sampler);
     prefiltered_texture->loaded_ = true;
 
-    auto lut_texture = std::make_shared<Texture>();
+    auto lut_texture = std::make_unique<Texture>();
     lut_texture->path_ = resolved_path + "::brdf_lut";
     lut_texture->info_.width = bake_result.brdf_lut_size;
     lut_texture->info_.height = bake_result.brdf_lut_size;
@@ -2036,24 +2199,23 @@ std::shared_ptr<EnvironmentMap> ResourceManager::LoadEnvironmentMap(const std::s
     lut_texture->rhi_sampler_ = std::move(bake_result.brdf_lut_sampler);
     lut_texture->loaded_ = true;
 
-    auto environment = std::make_shared<EnvironmentMap>();
+    auto environment = std::make_unique<EnvironmentMap>();
     environment->path_ = resolved_path;
     environment->cube_face_size_ = cube_face_size;
-    environment->skybox_ = skybox_texture;
-    environment->irradiance_ = irradiance_texture;
-    environment->prefiltered_ = prefiltered_texture;
-    environment->brdf_lut_ = lut_texture;
+    environment->skybox_ = std::move(skybox_texture);
+    environment->irradiance_ = std::move(irradiance_texture);
+    environment->prefiltered_ = std::move(prefiltered_texture);
+    environment->brdf_lut_ = std::move(lut_texture);
     environment->loaded_ = true;
 
-    environment_maps_[cache_key] = environment;
-
     LOG_INFO("Environment map loaded and IBL textures generated successfully");
-    return environment;
+    return StoreEnvironmentMapResource(cache_key, std::move(environment));
 }
 
 // Private implementation methods
 
-std::shared_ptr<Texture> ResourceManager::LoadTextureFromFile(const std::string& path, bool srgb) {
+std::unique_ptr<Texture> ResourceManager::LoadTextureFromFile(
+    const std::string& path, bool srgb) {
     const std::string extension = LowercaseExtension(path);
     if (extension == ".exr") {
         return LoadEXRTextureFromFile(path);
@@ -2075,7 +2237,7 @@ std::shared_ptr<Texture> ResourceManager::LoadTextureFromFile(const std::string&
         return nullptr;
     }
 
-    auto texture = std::make_shared<Texture>();
+    auto texture = std::make_unique<Texture>();
     texture->path_ = path;
     texture->info_.width = static_cast<uint32_t>(width);
     texture->info_.height = static_cast<uint32_t>(height);
@@ -2134,7 +2296,7 @@ std::shared_ptr<Texture> ResourceManager::LoadTextureFromFile(const std::string&
     return texture;
 }
 
-std::shared_ptr<Texture> ResourceManager::LoadEXRTextureFromFile(
+std::unique_ptr<Texture> ResourceManager::LoadEXRTextureFromFile(
     const std::string& path) {
     int width = 0;
     int height = 0;
@@ -2146,7 +2308,7 @@ std::shared_ptr<Texture> ResourceManager::LoadEXRTextureFromFile(
         return nullptr;
     }
 
-    auto texture = std::make_shared<Texture>();
+    auto texture = std::make_unique<Texture>();
     texture->path_ = path;
     texture->info_.width = static_cast<uint32_t>(width);
     texture->info_.height = static_cast<uint32_t>(height);
@@ -2208,7 +2370,7 @@ std::shared_ptr<Texture> ResourceManager::LoadEXRTextureFromFile(
     return texture;
 }
 
-std::shared_ptr<Texture> ResourceManager::LoadKTX2TextureFromFile(
+std::unique_ptr<Texture> ResourceManager::LoadKTX2TextureFromFile(
     const std::string& path) {
     ktxTexture2* raw_texture = nullptr;
     KTX_error_code result = ktxTexture2_CreateFromNamedFile(
@@ -2368,7 +2530,7 @@ std::shared_ptr<Texture> ResourceManager::LoadKTX2TextureFromFile(
         }
     }
 
-    auto texture = std::make_shared<Texture>();
+    auto texture = std::make_unique<Texture>();
     texture->path_ = path;
     texture->info_.width = desc.width;
     texture->info_.height = desc.height;
@@ -2397,25 +2559,27 @@ std::shared_ptr<Texture> ResourceManager::LoadKTX2TextureFromFile(
     return texture;
 }
 
-std::shared_ptr<Mesh> ResourceManager::LoadMeshFromFile(const std::string& path) {
+std::unique_ptr<Mesh> ResourceManager::LoadMeshFromFile(
+    const std::string& path) {
     // For OBJ/glTF files, we now delegate to LoadGLTF for .gltf/.glb files
     std::string ext = path.substr(path.find_last_of('.') + 1);
     if (ext == "gltf" || ext == "glb") {
-        auto model = LoadGLTF(path);
+        const GLTFModelResourceHandle model_handle = LoadGLTF(path);
+        const GLTFModel* model = GetGLTFModel(model_handle);
         if (model && !model->GetMeshes().empty()) {
-            return model->GetMeshes()[0];
+            return std::make_unique<Mesh>(model->GetMeshes()[0]);
         }
     }
 
-    auto mesh = std::make_shared<Mesh>();
+    auto mesh = std::make_unique<Mesh>();
     mesh->path_ = path;
     mesh->loaded_ = false;
     LOG_WARN("Mesh file loading not supported for: {}", path);
     return mesh;
 }
 
-std::shared_ptr<Mesh> ResourceManager::CreateCube() {
-    auto mesh = std::make_shared<Mesh>();
+std::unique_ptr<Mesh> ResourceManager::CreateCube() {
+    auto mesh = std::make_unique<Mesh>();
     mesh->path_ = "procedural:cube";
 
     mesh->vertices_ = {
@@ -2464,8 +2628,8 @@ std::shared_ptr<Mesh> ResourceManager::CreateCube() {
     return mesh;
 }
 
-std::shared_ptr<Mesh> ResourceManager::CreateSphere() {
-    auto mesh = std::make_shared<Mesh>();
+std::unique_ptr<Mesh> ResourceManager::CreateSphere() {
+    auto mesh = std::make_unique<Mesh>();
     mesh->path_ = "procedural:sphere";
 
     const uint32_t segments = 32;
@@ -2525,8 +2689,8 @@ std::shared_ptr<Mesh> ResourceManager::CreateSphere() {
     return mesh;
 }
 
-std::shared_ptr<Mesh> ResourceManager::CreateIcosphere() {
-    auto mesh = std::make_shared<Mesh>();
+std::unique_ptr<Mesh> ResourceManager::CreateIcosphere() {
+    auto mesh = std::make_unique<Mesh>();
     mesh->path_ = "procedural:icosphere";
 
     const uint32_t subdivisions = 3;
@@ -2610,8 +2774,8 @@ std::shared_ptr<Mesh> ResourceManager::CreateIcosphere() {
     return mesh;
 }
 
-std::shared_ptr<Mesh> ResourceManager::CreateCapsule() {
-    auto mesh = std::make_shared<Mesh>();
+std::unique_ptr<Mesh> ResourceManager::CreateCapsule() {
+    auto mesh = std::make_unique<Mesh>();
     mesh->path_ = "procedural:capsule";
 
     constexpr uint32_t kSegments = 32;
@@ -2696,8 +2860,8 @@ std::shared_ptr<Mesh> ResourceManager::CreateCapsule() {
     return mesh;
 }
 
-std::shared_ptr<Mesh> ResourceManager::CreateQuad() {
-    auto mesh = std::make_shared<Mesh>();
+std::unique_ptr<Mesh> ResourceManager::CreateQuad() {
+    auto mesh = std::make_unique<Mesh>();
     mesh->path_ = "procedural:quad";
 
     mesh->vertices_ = {
@@ -2713,8 +2877,8 @@ std::shared_ptr<Mesh> ResourceManager::CreateQuad() {
     return mesh;
 }
 
-std::shared_ptr<Mesh> ResourceManager::CreateCylinder() {
-    auto mesh = std::make_shared<Mesh>();
+std::unique_ptr<Mesh> ResourceManager::CreateCylinder() {
+    auto mesh = std::make_unique<Mesh>();
     mesh->path_ = "procedural:cylinder";
 
     const uint32_t segments = 32;
@@ -2839,8 +3003,8 @@ std::shared_ptr<Mesh> ResourceManager::CreateCylinder() {
     return mesh;
 }
 
-std::shared_ptr<Mesh> ResourceManager::CreateCone() {
-    auto mesh = std::make_shared<Mesh>();
+std::unique_ptr<Mesh> ResourceManager::CreateCone() {
+    auto mesh = std::make_unique<Mesh>();
     mesh->path_ = "procedural:cone";
 
     const uint32_t segments = 32;

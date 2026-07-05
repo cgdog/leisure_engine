@@ -15,10 +15,10 @@ using namespace leisure;
 
 namespace {
 
-std::shared_ptr<SceneNode> CreateNode(
+SceneNode* CreateLayeredNode(
     Scene* scene, RenderAssetManager* assets,
     const char* name, const char* mesh_name,
-    const std::shared_ptr<Shader>& pipeline,
+    PipelineHandle pipeline,
     uint32_t layer, const Vec3& position, const Vec3& scale,
     const Vec4& color) {
     const MeshHandle mesh_handle = assets->CreateProceduralMesh(mesh_name);
@@ -26,13 +26,13 @@ std::shared_ptr<SceneNode> CreateNode(
         return nullptr;
     }
 
-    auto node = scene->CreateNode(name);
+    auto node = scene->CreateNodeForSetup(name);
     node->SetMesh(mesh_handle);
     node->SetLayer(layer);
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetScale(scale);
     Material material;
-    material.SetShader(pipeline);
+    material.SetPipeline(pipeline);
     material.SetVector4("baseColor", color);
     node->SetMaterial(material);
     return node;
@@ -59,7 +59,7 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadMaterialShader(
+    auto pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(argv[0], "simple_color.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang"));
     if (!pipeline) {
@@ -70,20 +70,20 @@ int main(int argc, char* argv[]) {
     constexpr uint32_t kLeftLayer = 1;
     constexpr uint32_t kRightLayer = 2;
 
-    auto floor = CreateNode(
+    auto floor = CreateLayeredNode(
         scene, assets, "SharedFloor", "cube", pipeline,
         kSharedLayer, Vec3(0.0f, -1.2f, 0.0f),
         Vec3(5.0f, 0.15f, 5.0f),
         Vec4(0.35f, 0.38f, 0.42f, 1.0f));
-    auto shared = CreateNode(
+    auto shared = CreateLayeredNode(
         scene, assets, "SharedCylinder", "cylinder", pipeline,
         kSharedLayer, Vec3(0.0f, -0.15f, 0.0f), Vec3(0.8f),
         Vec4(0.9f, 0.75f, 0.18f, 1.0f));
-    auto left_only = CreateNode(
+    auto left_only = CreateLayeredNode(
         scene, assets, "LeftOnlyCube", "cube", pipeline,
         kLeftLayer, Vec3(-1.8f, -0.25f, 0.0f), Vec3(0.8f),
         Vec4(0.9f, 0.18f, 0.15f, 1.0f));
-    auto right_only = CreateNode(
+    auto right_only = CreateLayeredNode(
         scene, assets, "RightOnlySphere", "sphere", pipeline,
         kRightLayer, Vec3(1.8f, -0.25f, 0.0f), Vec3(0.9f),
         Vec4(0.15f, 0.45f, 1.0f, 1.0f));

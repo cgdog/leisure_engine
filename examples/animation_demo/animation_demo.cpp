@@ -29,7 +29,7 @@ using namespace leisure;
 namespace {
 
 Material BuildPBRMaterial(
-    const std::shared_ptr<Material>& source,
+    const Material* source,
     const std::unordered_map<std::string, TextureHandle>& textures) {
     Material material;
     if (source) {
@@ -86,7 +86,7 @@ Material BuildBlinnPhongMaterial(TextureHandle albedo) {
 }
 
 TextureHandle FindAlbedoTexture(
-    const std::shared_ptr<Material>& material,
+    const Material* material,
     const std::unordered_map<std::string, TextureHandle>& textures) {
     if (!material) {
         return INVALID_TEXTURE;
@@ -105,8 +105,7 @@ struct AnimatedSubmesh {
 struct SkinnedInstance {
     uint32_t node_index = 0;
     uint32_t skin_index = 0;
-    std::shared_ptr<SceneNode> node;
-    MeshRenderer* renderer = nullptr;
+    SceneNodeHandle node;
     std::vector<AnimatedSubmesh> submeshes;
     std::unique_ptr<GPUSkinningPalette> palette;
     std::vector<Mat4> joint_matrices;
@@ -147,7 +146,8 @@ int main(int argc, char* argv[]) {
 
     const std::string fox_path =
         leisure::examples::AssetPath(argv[0], "animation_demo", "Fox.glb");
-    auto fox = resources->LoadGLTF(fox_path);
+    const GLTFModelResourceHandle fox_handle = resources->LoadGLTF(fox_path);
+    const GLTFModel* fox = resources->GetGLTFModel(fox_handle);
     if (!fox || !fox->IsLoaded() || fox->GetSkins().empty() ||
         fox->GetAnimations().empty()) {
         LOG_ERROR("Failed to load animated Fox glTF: {}", fox_path);
@@ -156,8 +156,11 @@ int main(int argc, char* argv[]) {
 
     std::unordered_map<std::string, TextureHandle> texture_handles;
     for (const auto& texture : fox->GetTextures()) {
+        if (!texture || !texture->IsLoaded()) {
+            continue;
+        }
         const TextureHandle handle =
-            assets->RegisterTexture(texture, texture->GetPath());
+            assets->RegisterTexture(*texture, texture->GetPath());
         if (handle != INVALID_TEXTURE) {
             texture_handles[texture->GetPath()] = handle;
         }
@@ -173,14 +176,15 @@ int main(int argc, char* argv[]) {
     }
 
     auto pbr_pipeline =
-        assets->LoadMaterialShader(
+        assets->LoadMaterialPipeline(
             leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
             leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"));
     auto blinn_pipeline =
-        assets->LoadMaterialShader(
+        assets->LoadMaterialPipeline(
             leisure::examples::ShaderPath(argv[0], "blinn_phong.vert.slang"),
             leisure::examples::ShaderPath(argv[0], "blinn_phong.frag.slang"));
-    if (!pbr_pipeline || !blinn_pipeline) {
+    if (pbr_pipeline == INVALID_PIPELINE ||
+        blinn_pipeline == INVALID_PIPELINE) {
         LOG_ERROR("Failed to create animation demo pipelines");
         return -1;
     }
@@ -203,10 +207,10 @@ int main(int argc, char* argv[]) {
         LOG_ERROR("Failed to create animation demo cube mesh");
         return -1;
     }
-    auto property_node = scene->CreateNode("CPU property animation");
+    auto property_node = scene->CreateNodeForSetup("CPU property animation");
     property_node->SetMesh(cube_mesh_handle);
     Material property_material = BuildBlinnPhongMaterial(checkerboard_handle);
-    property_material.SetShader(blinn_pipeline);
+    property_material.SetPipeline(blinn_pipeline);
     property_node->SetMaterial(property_material);
 
     PropertyAnimator property_animator;
@@ -269,35 +273,36 @@ int main(int argc, char* argv[]) {
             return -1;
         }
 
-        skinned_instance.node = scene->CreateNode(instance.name);
-        skinned_instance.renderer =
-            skinned_instance.node->AddComponent<MeshRenderer>();
-        skinned_instance.renderer->SetMesh(mesh_handle);
-        skinned_instance.renderer->SetSubmeshCount(mesh->GetSubMeshCount());
+        SceneNode* skinned_node = scene->CreateNodeForSetup(instance.name);
+        skinned_instance.node = skinned_node->GetHandle();
+        MeshRenderer* skinned_renderer =
+            skinned_node->AddComponent<MeshRenderer>();
+        skinned_renderer->SetMesh(mesh_handle);
+        skinned_renderer->SetSubmeshCount(mesh.GetSubMeshCount());
 
         for (uint32_t submesh_index = 0;
-             submesh_index < mesh->GetSubMeshCount(); ++submesh_index) {
-            const auto& submesh = mesh->GetSubMeshes()[submesh_index];
+             submesh_index < mesh.GetSubMeshCount(); ++submesh_index) {
+            const auto& submesh = mesh.GetSubMeshes()[submesh_index];
 
-            std::shared_ptr<Material> source_material;
+            const Material* source_material = nullptr;
             if (submesh.material_index >= 0 &&
                 submesh.material_index <
                     static_cast<int32_t>(fox->GetMaterials().size())) {
                 source_material =
-                    fox->GetMaterials()[submesh.material_index];
+                    &fox->GetMaterials()[submesh.material_index];
             }
             AnimatedSubmesh animated_submesh;
             animated_submesh.slot = submesh_index;
             animated_submesh.pbr_material =
                 BuildPBRMaterial(source_material, texture_handles);
-            animated_submesh.pbr_material.SetShader(pbr_pipeline);
+            animated_submesh.pbr_material.SetPipeline(pbr_pipeline);
             animated_submesh.blinn_phong_material =
                 BuildBlinnPhongMaterial(
                     FindAlbedoTexture(source_material, texture_handles));
-            animated_submesh.blinn_phong_material.SetShader(blinn_pipeline);
-            skinned_instance.renderer->SetSubmeshIndex(
+            animated_submesh.blinn_phong_material.SetPipeline(blinn_pipeline);
+            skinned_renderer->SetSubmeshIndex(
                 submesh_index, submesh_index);
-            skinned_instance.renderer->SetSubmeshMaterial(
+            skinned_renderer->SetSubmeshMaterial(
                 submesh_index,
                 start_with_blinn_phong ?
                     animated_submesh.blinn_phong_material :
@@ -412,6 +417,10 @@ int main(int argc, char* argv[]) {
             Translate(Mat4(1.0f), Vec3(1.25f, 0.0f, 0.0f)) *
             Scale(Mat4(1.0f), Vec3(0.02f));
         for (auto& instance : skinned_instances) {
+            SceneNode* skinned_node = scene->GetNode(instance.node);
+            MeshRenderer* skinned_renderer =
+                skinned_node ? skinned_node->GetComponent<MeshRenderer>() :
+                               nullptr;
             skeletal_animator.BuildSkinMatrices(
                 instance.skin_index, instance.node_index,
                 &instance.joint_matrices);
@@ -428,8 +437,8 @@ int main(int argc, char* argv[]) {
                                        : submesh.blinn_phong_material;
                 instance.palette->Bind(&material.GetParameters(), frame_index);
                 material.SetMatrix4("modelMatrix", model_matrix);
-                if (instance.renderer) {
-                    instance.renderer->SetSubmeshMaterial(
+                if (skinned_renderer) {
+                    skinned_renderer->SetSubmeshMaterial(
                         submesh.slot, material);
                 }
             }

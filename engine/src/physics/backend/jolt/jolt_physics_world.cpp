@@ -1,6 +1,6 @@
 #include "leisure/physics/physics_world.h"
 
-#include "leisure/scene/node.h"
+#include "leisure/scene/scene.h"
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Core/Factory.h>
@@ -162,10 +162,29 @@ JPH::RefConst<JPH::Shape> CreateJoltShape(const PhysicsShape& shape) {
 }  // namespace
 
 struct PhysicsWorld::Impl {
+    struct SceneNodeTarget {
+        Scene* scene = nullptr;
+        SceneNodeHandle handle;
+
+        static SceneNodeTarget FromNode(SceneNode* node) {
+            if (!node || !node->GetScene()) {
+                return {};
+            }
+            return SceneNodeTarget{
+                .scene = node->GetScene(),
+                .handle = node->GetHandle(),
+            };
+        }
+
+        SceneNode* Resolve() const {
+            return scene ? scene->GetNode(handle) : nullptr;
+        }
+    };
+
     struct BodyRecord {
         JPH::BodyID body_id;
         PhysicsMotionType motion_type = PhysicsMotionType::Dynamic;
-        std::weak_ptr<SceneNode> node;
+        SceneNodeTarget node;
     };
 
     PhysicsWorldConfig config;
@@ -240,7 +259,7 @@ struct PhysicsWorld::Impl {
 struct PhysicsCharacterController::Impl {
     PhysicsWorld::Impl* world = nullptr;
     JPH::Ref<JPH::CharacterVirtual> character;
-    std::weak_ptr<SceneNode> node;
+    PhysicsWorld::Impl::SceneNodeTarget node;
     CharacterControllerDesc desc;
     Vec3 move_direction = Vec3(0.0f);
     bool jump_requested = false;
@@ -301,7 +320,7 @@ struct PhysicsCharacterController::Impl {
             {}, {}, *world->temp_allocator);
         jump_requested = false;
 
-        if (const auto scene_node = node.lock()) {
+        if (SceneNode* scene_node = node.Resolve()) {
             const Vec3 feet_position =
                 ToGlm(character->GetPosition());
             scene_node->GetTransform().SetPosition(
@@ -355,7 +374,7 @@ void PhysicsWorld::Impl::SyncKinematicBodies(float delta_time) {
         if (record.motion_type != PhysicsMotionType::Kinematic) {
             continue;
         }
-        if (const auto node = record.node.lock()) {
+        if (SceneNode* node = record.node.Resolve()) {
             node->GetTransform().Update();
             body_interface.MoveKinematic(
                 record.body_id,
@@ -374,7 +393,7 @@ void PhysicsWorld::Impl::SyncDynamicBodies() {
         if (record.motion_type != PhysicsMotionType::Dynamic) {
             continue;
         }
-        if (const auto node = record.node.lock()) {
+        if (SceneNode* node = record.node.Resolve()) {
             JPH::RVec3 position;
             JPH::Quat rotation;
             body_interface.GetPositionAndRotation(
@@ -439,7 +458,7 @@ void PhysicsWorld::Step(float fixed_delta_time) {
 }
 
 PhysicsBodyHandle PhysicsWorld::CreateBody(
-    const PhysicsBodyDesc& desc, const std::shared_ptr<SceneNode>& node) {
+    const PhysicsBodyDesc& desc, SceneNode* node) {
     if (!IsInitialized()) {
         return kInvalidPhysicsBody;
     }
@@ -487,7 +506,7 @@ PhysicsBodyHandle PhysicsWorld::CreateBody(
     impl_->bodies.emplace(handle, Impl::BodyRecord{
         .body_id = body_id,
         .motion_type = desc.motion_type,
-        .node = node,
+        .node = Impl::SceneNodeTarget::FromNode(node),
     });
     return handle;
 }
@@ -585,7 +604,7 @@ void PhysicsWorld::OptimizeBroadPhase() {
 std::unique_ptr<PhysicsCharacterController>
 PhysicsWorld::CreateCharacterController(
     const CharacterControllerDesc& desc,
-    const std::shared_ptr<SceneNode>& node) {
+    SceneNode* node) {
     if (!IsInitialized()) {
         return nullptr;
     }
@@ -615,7 +634,7 @@ PhysicsWorld::CreateCharacterController(
     auto controller_impl =
         std::make_unique<PhysicsCharacterController::Impl>();
     controller_impl->world = impl_.get();
-    controller_impl->node = node;
+    controller_impl->node = Impl::SceneNodeTarget::FromNode(node);
     controller_impl->desc = desc;
     controller_impl->character = new JPH::CharacterVirtual(
         settings, ToJoltPosition(desc.position), JPH::Quat::sIdentity(),

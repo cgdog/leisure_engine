@@ -96,9 +96,10 @@ void AccumulateRuntimeMeshRendererSnapshot(
         }
     }
 
-    for (const std::shared_ptr<SceneNode>& child : node->GetChildren()) {
-        AccumulateRuntimeMeshRendererSnapshot(child.get(), snapshot);
-    }
+    node->ForEachChild(
+        [snapshot](const SceneNode& child) {
+            AccumulateRuntimeMeshRendererSnapshot(&child, snapshot);
+        });
 }
 
 void CaptureRuntimeCameraSnapshot(

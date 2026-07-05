@@ -3258,11 +3258,11 @@ void UiContext::AddEventHandler(
     }
 }
 
-void UiContext::SetViewModel(std::shared_ptr<IViewModel> view_model) {
+void UiContext::SetViewModel(IViewModel* view_model) {
     if (view_model_ == view_model) {
         return;
     }
-    view_model_ = std::move(view_model);
+    view_model_ = view_model;
     for (RuntimeBinding& binding : bindings_) {
         binding.last_version = UINT64_MAX;
     }

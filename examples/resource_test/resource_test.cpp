@@ -27,7 +27,9 @@ int main() {
     ResourceManager* resource_manager = engine.GetResourceManager();
     
     // Create procedural cube
-    auto cube_mesh = resource_manager->CreateProceduralMesh("cube");
+    const MeshResourceHandle cube_mesh_handle =
+        resource_manager->CreateProceduralMesh("cube");
+    const Mesh* cube_mesh = resource_manager->GetMesh(cube_mesh_handle);
     if (cube_mesh) {
         LOG_INFO("✓ Cube mesh created: {} vertices, {} indices", 
                    cube_mesh->GetVertexCount(), cube_mesh->GetIndexCount());
@@ -41,8 +43,9 @@ int main() {
     }
     
     // Test caching
-    auto cube_mesh2 = resource_manager->CreateProceduralMesh("cube");
-    if (cube_mesh.get() == cube_mesh2.get()) {
+    const MeshResourceHandle cube_mesh_handle2 =
+        resource_manager->CreateProceduralMesh("cube");
+    if (cube_mesh_handle == cube_mesh_handle2) {
         LOG_INFO("✓ Resource caching works correctly");
     } else {
         LOG_ERROR("✗ Resource caching failed");
@@ -100,19 +103,19 @@ int main() {
     // Test 3: Transform Hierarchy
     LOG_INFO("\n--- Test 3: Transform Hierarchy ---");
     
-    auto parent_transform = std::make_shared<Transform>();
-    parent_transform->SetPosition(Vec3(1.0f, 0.0f, 0.0f));
-    parent_transform->SetScale(Vec3(2.0f, 2.0f, 2.0f));
+    Transform parent_transform;
+    parent_transform.SetPosition(Vec3(1.0f, 0.0f, 0.0f));
+    parent_transform.SetScale(Vec3(2.0f, 2.0f, 2.0f));
     
-    auto child_transform = std::make_shared<Transform>();
-    child_transform->SetPosition(Vec3(1.0f, 0.0f, 0.0f));
-    child_transform->SetScale(Vec3(0.5f, 0.5f, 0.5f));
+    Transform child_transform;
+    child_transform.SetPosition(Vec3(1.0f, 0.0f, 0.0f));
+    child_transform.SetScale(Vec3(0.5f, 0.5f, 0.5f));
     
-    parent_transform->AddChild(child_transform);
-    parent_transform->Update();
+    parent_transform.AddChild(&child_transform);
+    parent_transform.Update();
     
-    Vec3 parent_world_pos = parent_transform->GetWorldPosition();
-    Vec3 child_world_pos = child_transform->GetWorldPosition();
+    Vec3 parent_world_pos = parent_transform.GetWorldPosition();
+    Vec3 child_world_pos = child_transform.GetWorldPosition();
     
     LOG_INFO("Parent world position: ({:.2f}, {:.2f}, {:.2f})",
                parent_world_pos.x, parent_world_pos.y, parent_world_pos.z);
@@ -127,7 +130,7 @@ int main() {
         LOG_WARN("Expected child at x=3.0, got x={:.2f}", child_world_pos.x);
     }
     
-    Vec3 child_world_scale = child_transform->GetWorldScale();
+    Vec3 child_world_scale = child_transform.GetWorldScale();
     LOG_INFO("Child world scale: ({:.2f}, {:.2f}, {:.2f})",
                child_world_scale.x, child_world_scale.y, child_world_scale.z);
     

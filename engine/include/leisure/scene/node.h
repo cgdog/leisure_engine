@@ -5,14 +5,17 @@
 #include "leisure/core/transform.h"
 #include "leisure/render/renderer.h"
 #include "leisure/scene/component.h"
+#include "leisure/scene/scene_node_handle.h"
 #include <string>
 #include <vector>
 #include <memory>
+#include <span>
 #include <functional>
 #include <type_traits>
 #include <utility>
 
 namespace leisure {
+    class Scene;
     class SceneNode;
     class MeshRenderer;
 
@@ -96,11 +99,9 @@ namespace leisure {
         void SetTexture(TextureHandle texture);
         TextureHandle GetTexture() const;
 
-        void SetMaterial(std::shared_ptr<Material> material);
-        void SetMaterial(const Material& material);
+        void SetMaterial(Material material);
         Material* GetMaterial();
         const Material* GetMaterial() const;
-        std::shared_ptr<Material> GetMaterialResource() const;
 
         void SetLighting(const LightingParams& lighting);
         const LightingParams& GetLighting() const;
@@ -194,11 +195,33 @@ namespace leisure {
         DrawCall CreateDrawCall() const;
         void AppendDrawCalls(std::vector<DrawCall>* draws) const;
 
-        void AddChild(std::shared_ptr<SceneNode> child);
+        void AddChild(SceneNode* child);
         void RemoveChild(SceneNode* child);
-        std::shared_ptr<SceneNode> DetachChild(SceneNode* child);
-        const std::vector<std::shared_ptr<SceneNode>>& GetChildren() const { return children_; }
+        SceneNode* DetachChild(SceneNode* child);
+        std::span<SceneNode* const> GetChildren() const {
+            return std::span<SceneNode* const>(
+                children_.data(), children_.size());
+        }
+        template <typename Visitor>
+        void ForEachChild(Visitor&& visitor) {
+            for (SceneNode* child : children_) {
+                if (child) {
+                    visitor(*child);
+                }
+            }
+        }
+
+        template <typename Visitor>
+        void ForEachChild(Visitor&& visitor) const {
+            for (const SceneNode* child : children_) {
+                if (child) {
+                    visitor(*child);
+                }
+            }
+        }
         SceneNode* GetParent() const { return parent_; }
+        Scene* GetScene() const { return scene_; }
+        SceneNodeHandle GetHandle() const { return handle_; }
         bool IsRoot() const { return parent_ == nullptr; }
 
     private:
@@ -216,7 +239,10 @@ namespace leisure {
         std::vector<std::unique_ptr<SceneScript>> scripts_;
         
         // Hierarchy
+        friend class Scene;
+        Scene* scene_ = nullptr;
+        SceneNodeHandle handle_;
         SceneNode* parent_ = nullptr;
-        std::vector<std::shared_ptr<SceneNode>> children_;
+        std::vector<SceneNode*> children_;
     };
 }

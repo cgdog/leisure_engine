@@ -13,7 +13,6 @@
 #include <array>
 #include <charconv>
 #include <cmath>
-#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -109,8 +108,7 @@ struct ShowcaseNodes {
 };
 
 struct ShowcaseState {
-    std::shared_ptr<ShowcaseViewModel> view_model =
-        std::make_shared<ShowcaseViewModel>();
+    ShowcaseViewModel view_model;
     ShowcaseNodes nodes;
     std::string screenshot_path;
     TextureHandle checkerboard_texture = INVALID_TEXTURE;
@@ -351,11 +349,11 @@ void BuildShowcaseTree(UiContext& ui, ShowcaseState& state) {
     }
 
     AddStyleRules(ui);
-    ui.SetViewModel(state.view_model);
-    state.view_model->SetValue("showcase.clicks", int64_t(0));
-    state.view_model->SetValue("showcase.volume", 0.58);
-    state.view_model->SetValue("showcase.enabled", true);
-    state.view_model->SetValue("showcase.callsign", std::string("Operator Delta"));
+    ui.SetViewModel(&state.view_model);
+    state.view_model.SetValue("showcase.clicks", int64_t(0));
+    state.view_model.SetValue("showcase.volume", 0.58);
+    state.view_model.SetValue("showcase.enabled", true);
+    state.view_model.SetValue("showcase.callsign", std::string("Operator Delta"));
 
     NodeId root = ui.Tree().GetRoot();
     NodeId dashboard_shell = ui.CreatePanel("RuntimeDashboardShell");
@@ -675,8 +673,8 @@ void BuildShowcaseTree(UiContext& ui, ShowcaseState& state) {
         "showcase.reset",
         [&state](const CommandContext& context) {
             const int64_t next =
-                state.view_model->GetInt("showcase.clicks") + 1;
-            state.view_model->SetValue("showcase.clicks", next);
+                state.view_model.GetInt("showcase.clicks") + 1;
+            state.view_model.SetValue("showcase.clicks", next);
             if (context.ui && context.ui->Tree().IsAlive(state.nodes.pulse_panel)) {
                 context.ui->StopAnimations(state.nodes.pulse_panel);
                 context.ui->StartTween(TweenDesc{
@@ -693,8 +691,8 @@ void BuildShowcaseTree(UiContext& ui, ShowcaseState& state) {
         "showcase.toggle",
         [&state](const CommandContext&) {
             const int64_t next =
-                state.view_model->GetInt("showcase.clicks") + 1;
-            state.view_model->SetValue("showcase.clicks", next);
+                state.view_model.GetInt("showcase.clicks") + 1;
+            state.view_model.SetValue("showcase.clicks", next);
         });
 
     ui.SetFocused(state.nodes.open_modal_button);
@@ -719,8 +717,8 @@ void UpdateShowcase(UiContext& ui, ShowcaseState& state, float dt) {
 
     if (ui.Tree().IsAlive(state.nodes.inspector_text)) {
         const UiStats& stats = ui.GetStats();
-        const double volume = state.view_model->GetDouble("showcase.volume", 0.0);
-        const bool enabled = state.view_model->GetBool("showcase.enabled", false);
+        const double volume = state.view_model.GetDouble("showcase.volume", 0.0);
+        const bool enabled = state.view_model.GetBool("showcase.enabled", false);
         ui.SetText(
             state.nodes.inspector_text,
             "Stats: nodes " + std::to_string(stats.node_count) +

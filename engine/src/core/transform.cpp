@@ -15,6 +15,13 @@ Transform::~Transform() {
     if (parent_) {
         parent_->RemoveChild(this);
     }
+    for (Transform* child : children_) {
+        if (child && child->parent_ == this) {
+            child->parent_ = nullptr;
+            child->MarkDirty();
+        }
+    }
+    children_.clear();
 }
 
 void Transform::SetPosition(const Vec3& position) {
@@ -54,21 +61,21 @@ void Transform::SetParent(Transform* parent) {
     // Set new parent
     parent_ = parent;
     if (parent_) {
-        parent_->AddChild(std::shared_ptr<Transform>(this, [](Transform*) {}));
+        parent_->AddChild(this);
     }
     
     MarkDirty();
 }
 
-void Transform::AddChild(std::shared_ptr<Transform> child) {
-    if (!child || child.get() == this) {
+void Transform::AddChild(Transform* child) {
+    if (!child || child == this) {
         return;
     }
 
     const auto existing = std::find_if(
         children_.begin(), children_.end(),
-        [&child](const std::shared_ptr<Transform>& existing_child) {
-            return existing_child.get() == child.get();
+        [child](const Transform* existing_child) {
+            return existing_child == child;
         });
     if (existing != children_.end()) {
         child->parent_ = this;
@@ -77,7 +84,7 @@ void Transform::AddChild(std::shared_ptr<Transform> child) {
     }
 
     if (child->parent_) {
-        child->parent_->RemoveChild(child.get());
+        child->parent_->RemoveChild(child);
     }
 
     children_.push_back(child);
@@ -92,8 +99,8 @@ void Transform::RemoveChild(Transform* child) {
 
     auto it = std::remove_if(
         children_.begin(), children_.end(),
-        [child](const std::shared_ptr<Transform>& c) {
-            return c.get() == child;
+        [child](const Transform* c) {
+            return c == child;
         });
     if (it == children_.end()) {
         return;

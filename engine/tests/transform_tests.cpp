@@ -74,7 +74,7 @@ TEST(TransformTest, RemoveChildClearsChildParent) {
     auto child = std::make_shared<Transform>();
     parent.SetPosition(Vec3(10.0f, 0.0f, 0.0f));
     child->SetPosition(Vec3(1.0f, 2.0f, 3.0f));
-    parent.AddChild(child);
+    parent.AddChild(child.get());
     parent.Update();
 
     parent.RemoveChild(child.get());
@@ -90,13 +90,13 @@ TEST(TransformTest, AddChildReparentsFromOldParentAndAvoidsDuplicates) {
     Transform second_parent;
     auto child = std::make_shared<Transform>();
 
-    first_parent.AddChild(child);
-    second_parent.AddChild(child);
-    second_parent.AddChild(child);
+    first_parent.AddChild(child.get());
+    second_parent.AddChild(child.get());
+    second_parent.AddChild(child.get());
 
     EXPECT_TRUE(first_parent.GetChildren().empty());
     ASSERT_EQ(second_parent.GetChildren().size(), 1u);
-    EXPECT_EQ(second_parent.GetChildren().front().get(), child.get());
+    EXPECT_EQ(second_parent.GetChildren().front(), child.get());
     EXPECT_EQ(child->GetParent(), &second_parent);
 }
 

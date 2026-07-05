@@ -40,7 +40,7 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    auto pipeline = assets->LoadMaterialShader(
+    auto pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(argv[0], "custom_wave.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "custom_wave.frag.slang"));
     if (!pipeline) {
@@ -48,12 +48,12 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    auto node = scene->CreateNode("custom_wave_sphere");
+    auto node = scene->CreateNodeForSetup("custom_wave_sphere");
     node->SetMesh(mesh_handle);
     node->GetTransform().SetScale(Vec3(1.1f));
 
     Material material;
-    material.SetShader(pipeline);
+    material.SetPipeline(pipeline);
     material.SetVector4("tint", Vec4(0.15f, 0.85f, 1.0f, 1.0f));
     material.SetFloat("time", 0.0f);
     material.SetFloat("waveStrength", 0.05f);

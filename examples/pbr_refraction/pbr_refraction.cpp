@@ -20,9 +20,9 @@ using namespace leisure;
 
 namespace {
 
-std::shared_ptr<SceneNode> CreatePBRNode(
+SceneNode* CreatePBRNode(
     Scene* scene, RenderAssetManager* assets, const char* name,
-    const char* mesh_name, const std::shared_ptr<Shader>& shader,
+    const char* mesh_name, PipelineHandle shader,
     const Vec3& position, const Vec3& scale, const Material& material) {
     const MeshHandle mesh = assets->CreateProceduralMesh(mesh_name);
     if (mesh == INVALID_MESH) {
@@ -30,13 +30,13 @@ std::shared_ptr<SceneNode> CreatePBRNode(
         return nullptr;
     }
 
-    auto node = scene->CreateNode(name);
+    auto node = scene->CreateNodeForSetup(name);
     node->SetMesh(mesh);
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetScale(scale);
 
     Material instance_material = material;
-    instance_material.SetShader(shader);
+    instance_material.SetPipeline(shader);
     node->SetMaterial(instance_material);
     return node;
 }
@@ -81,11 +81,11 @@ int main(int argc, char* argv[]) {
     IWindow* window = engine.GetWindow();
     InputSystem* input = engine.GetInputSystem();
 
-    auto opaque_shader = assets->LoadMaterialShader(
+    auto opaque_shader = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"));
 
-    ShaderDesc refraction_desc;
+    MaterialPipelineDesc refraction_desc;
     refraction_desc.vertex_shader =
         leisure::examples::ShaderPath(argv[0], "pbr.vert.slang");
     refraction_desc.fragment_shader =
@@ -93,9 +93,10 @@ int main(int argc, char* argv[]) {
     refraction_desc.pipeline_state.blend_enable = true;
     refraction_desc.pipeline_state.depth_write_enable = false;
     refraction_desc.pipeline_state.cull_mode = CullMode::None;
-    auto refraction_shader = assets->LoadMaterialShader(refraction_desc);
+    auto refraction_shader = assets->LoadMaterialPipeline(refraction_desc);
 
-    if (!opaque_shader || !refraction_shader) {
+    if (opaque_shader == INVALID_PIPELINE ||
+        refraction_shader == INVALID_PIPELINE) {
         LOG_ERROR("Failed to create PBR refraction shaders");
         return -1;
     }

@@ -54,10 +54,10 @@ int main(int argc, char* argv[]) {
     IWindow* window = engine.GetWindow();
     InputSystem* input = engine.GetInputSystem();
 
-    auto scene_pipeline = assets->LoadMaterialShader(
+    auto scene_pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(argv[0], "csm_scene.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "csm_scene.frag.slang"));
-    if (!scene_pipeline) return -1;
+    if (scene_pipeline == INVALID_PIPELINE) return -1;
 
     CascadedShadowConfig shadow_config;
     CascadedShadowMap shadows;
@@ -88,21 +88,21 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    std::vector<std::shared_ptr<SceneNode>> render_nodes;
+    std::vector<SceneNodeHandle> render_nodes;
     auto create_object = [&](const std::string& name, MeshHandle mesh,
                              const Vec3& position,
                              const Vec3& scale,
                              const Vec4& color) {
-        auto node = scene->CreateNode(name);
+        auto node = scene->CreateNodeForSetup(name);
         node->SetMesh(mesh);
         node->GetTransform().SetPosition(position);
         node->GetTransform().SetScale(scale);
         Material material;
-        material.SetShader(scene_pipeline);
+        material.SetPipeline(scene_pipeline);
         material.SetVector4("baseColor", color);
         shadows.ApplyToMaterial(&material);
         node->SetMaterial(material);
-        render_nodes.push_back(node);
+        render_nodes.push_back(node->GetHandle());
         return node;
     };
 
@@ -215,7 +215,11 @@ int main(int argc, char* argv[]) {
         key_light->SetDirection(current_light_direction);
         key_light->SetIntensity(light_intensity);
 
-        for (auto& node : render_nodes) {
+        for (SceneNodeHandle node_handle : render_nodes) {
+            SceneNode* node = scene->GetNode(node_handle);
+            if (!node) {
+                continue;
+            }
             if (Material* material = node->GetMaterial()) {
                 material->SetVector3("lightDir", current_light_direction);
                 material->SetFloat("lightIntensity", light_intensity);
@@ -226,8 +230,11 @@ int main(int argc, char* argv[]) {
         shadows.Update(
             current_view, camera_fov, aspect, near_plane, far_plane,
             current_light_direction, engine.GetCurrentFrameIndex());
-        for (auto& node : render_nodes) {
-            shadows.ApplyToMaterial(node->GetMaterial());
+        for (SceneNodeHandle node_handle : render_nodes) {
+            SceneNode* node = scene->GetNode(node_handle);
+            if (node) {
+                shadows.ApplyToMaterial(node->GetMaterial());
+            }
         }
     });
 

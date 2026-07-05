@@ -27,14 +27,16 @@ public:
     GLTFDemoController(IWindow* window, InputSystem* input,
                        CameraController* camera_controller,
                        GLTFSceneInstance model_instance,
-                       std::shared_ptr<SceneNode> skybox_node,
+                       Scene* scene,
+                       SceneNodeHandle skybox_node,
                        bool render_skybox, bool auto_rotate,
                        leisure::examples::ExampleRuntime* runtime)
         : window_(window),
           input_(input),
           camera_controller_(camera_controller),
           model_instance_(std::move(model_instance)),
-          skybox_node_(std::move(skybox_node)),
+          scene_(scene),
+          skybox_node_(skybox_node),
           render_skybox_(render_skybox),
           auto_rotate_(auto_rotate),
           runtime_(runtime) {}
@@ -55,10 +57,12 @@ public:
             LOG_INFO("Auto-rotation: {}", auto_rotate_ ? "ON" : "OFF");
         }
 
-        if (skybox_node_ &&
+        SceneNode* skybox_node =
+            scene_ ? scene_->GetNode(skybox_node_) : nullptr;
+        if (skybox_node &&
             keyboard->WasKeyPressedThisFrame(KeyCode::B)) {
             render_skybox_ = !render_skybox_;
-            skybox_node_->SetVisible(render_skybox_);
+            skybox_node->SetVisible(render_skybox_);
             LOG_INFO("Skybox: {}", render_skybox_ ? "ON" : "OFF");
         }
 
@@ -113,7 +117,8 @@ private:
     InputSystem* input_ = nullptr;
     CameraController* camera_controller_ = nullptr;
     GLTFSceneInstance model_instance_;
-    std::shared_ptr<SceneNode> skybox_node_;
+    Scene* scene_ = nullptr;
+    SceneNodeHandle skybox_node_;
     bool render_skybox_ = true;
     bool auto_rotate_ = true;
     leisure::examples::ExampleRuntime* runtime_ = nullptr;
@@ -217,7 +222,10 @@ int main(int argc, char* argv[]) {
 
     // ========== Load glTF model ==========
     LOG_INFO("Loading glTF model: {}", model_path);
-    auto gltf_model = resources->LoadGLTF(model_path);
+    const GLTFModelResourceHandle gltf_model_handle =
+        resources->LoadGLTF(model_path);
+    const GLTFModel* gltf_model =
+        resources->GetGLTFModel(gltf_model_handle);
     if (!gltf_model || !gltf_model->IsLoaded()) {
         LOG_ERROR("Failed to load glTF model: {}", model_path);
         return -1;
@@ -230,16 +238,16 @@ int main(int argc, char* argv[]) {
                gltf_model->GetTextures().size());
 
     // ========== Create PBR shader ==========
-    auto pbr_shader = assets->LoadMaterialShader(
+    auto pbr_shader = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"));
-    if (!pbr_shader) {
+    if (pbr_shader == INVALID_PIPELINE) {
         LOG_ERROR("Failed to create PBR shader");
         return -1;
     }
 
     // ========== Load environment map, apply IBL, and optionally add skybox ==========
-    std::shared_ptr<SceneNode> skybox_node;
+    SceneNode* skybox_node = nullptr;
     if (!engine.LoadEnvironmentMap(
             env_path, 512, 1.0f, render_skybox, &skybox_node)) {
         LOG_WARN("Failed to load environment map, IBL will be disabled");
@@ -262,7 +270,7 @@ int main(int argc, char* argv[]) {
 
     // ========== Create render nodes for the glTF scene ==========
     GLTFSceneInstance model_instance =
-        assets->CreateGLTFSceneInstance(scene, gltf_model, pbr_shader,
+        assets->CreateGLTFSceneInstance(scene, *gltf_model, pbr_shader,
                                         model_path);
     if (model_instance.IsEmpty()) {
         LOG_ERROR("No meshes created from glTF model");
@@ -293,9 +301,12 @@ int main(int argc, char* argv[]) {
     CameraController camera_controller(&camera, camera_controller_config);
     camera_controller.SetTarget(Vec3(0.0f));
 
-    auto controller_node = scene->CreateNode("gltf_demo_controller");
+    auto controller_node = scene->CreateNodeForSetup("gltf_demo_controller");
+    const SceneNodeHandle skybox_handle =
+        skybox_node ? skybox_node->GetHandle() : SceneNodeHandle{};
     controller_node->AddScript<GLTFDemoController>(
-        window, input, &camera_controller, model_instance, skybox_node,
+        window, input, &camera_controller, model_instance, scene,
+        skybox_handle,
         render_skybox, auto_rotate, &runtime);
 
     engine.SetUpdateCallback([&](float) {

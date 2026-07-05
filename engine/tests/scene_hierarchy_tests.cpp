@@ -1,27 +1,14 @@
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 
-#include <memory>
-
 #include <gtest/gtest.h>
 
 namespace leisure {
-namespace {
-
-std::shared_ptr<SceneNode> AddChildAndDropExternalReference(
-    const std::shared_ptr<SceneNode>& parent,
-    const std::string& child_name) {
-    auto child = std::make_shared<SceneNode>(child_name);
-    parent->AddChild(child);
-    return child;
-}
-
-}  // namespace
 
 TEST(SceneHierarchyTest, AddNodeReparentsNestedNodeToSceneRoot) {
     Scene scene;
-    auto parent = scene.CreateNode("Parent");
-    auto child = std::make_shared<SceneNode>("Child");
+    SceneNode* parent = scene.CreateNodeForSetup("Parent");
+    SceneNode* child = scene.CreateNodeForSetup("Child");
     parent->AddChild(child);
 
     ASSERT_EQ(scene.GetRootNodes().size(), 1u);
@@ -33,23 +20,25 @@ TEST(SceneHierarchyTest, AddNodeReparentsNestedNodeToSceneRoot) {
     EXPECT_TRUE(parent->GetChildren().empty());
     EXPECT_EQ(child->GetParent(), nullptr);
     EXPECT_EQ(child->GetTransform().GetParent(), nullptr);
-    EXPECT_EQ(scene.FindNodeByName("Child"), child.get());
+    EXPECT_EQ(scene.FindNodeByName("Child"), child);
     EXPECT_EQ(scene.GetNodeCount(), 2u);
 }
 
 TEST(SceneHierarchyTest, DetachNodeCanDetachNestedNodeWithoutDestroyingIt) {
     Scene scene;
-    auto parent = scene.CreateNode("Parent");
-    auto child = AddChildAndDropExternalReference(parent, "Child");
-    child.reset();
+    SceneNode* parent = scene.CreateNodeForSetup("Parent");
+    SceneNode* child = scene.CreateNodeForSetup("Child");
+    const SceneNodeHandle child_handle = child->GetHandle();
+    parent->AddChild(child);
 
     ASSERT_EQ(scene.GetNodeCount(), 2u);
     ASSERT_EQ(parent->GetChildren().size(), 1u);
 
-    std::shared_ptr<SceneNode> detached =
-        scene.DetachNode(parent->GetChildren().front().get());
+    SceneNode* detached = scene.DetachNode(parent->GetChildren().front());
 
     ASSERT_NE(detached, nullptr);
+    EXPECT_TRUE(scene.IsNodeHandleValid(child_handle));
+    EXPECT_EQ(scene.GetNode(child_handle), detached);
     EXPECT_EQ(detached->GetName(), "Child");
     EXPECT_EQ(detached->GetParent(), nullptr);
     EXPECT_EQ(detached->GetTransform().GetParent(), nullptr);
@@ -61,47 +50,168 @@ TEST(SceneHierarchyTest, DetachNodeCanDetachNestedNodeWithoutDestroyingIt) {
 
     EXPECT_EQ(scene.GetRootNodes().size(), 2u);
     EXPECT_EQ(scene.GetNodeCount(), 2u);
-    EXPECT_EQ(scene.FindNodeByName("Child"), detached.get());
+    EXPECT_EQ(scene.FindNodeByName("Child"), detached);
+}
+
+TEST(SceneHierarchyTest, HandleApisCanDetachAddAndRemoveNodes) {
+    Scene scene;
+    const SceneNodeHandle parent_handle = scene.CreateNode("Parent");
+    const SceneNodeHandle child_handle = scene.CreateNode("Child");
+    SceneNode* parent = scene.GetNode(parent_handle);
+    SceneNode* child = scene.GetNode(child_handle);
+    ASSERT_NE(parent, nullptr);
+    ASSERT_NE(child, nullptr);
+
+    parent->AddChild(child);
+    ASSERT_EQ(scene.GetRootNodes().size(), 1u);
+    ASSERT_EQ(scene.GetNodeCount(), 2u);
+
+    const SceneNodeHandle detached_handle = scene.DetachNode(child_handle);
+
+    EXPECT_EQ(detached_handle, child_handle);
+    EXPECT_TRUE(scene.IsNodeHandleValid(child_handle));
+    EXPECT_EQ(scene.GetNodeCount(), 1u);
+    EXPECT_EQ(scene.FindNodeByName("Child"), nullptr);
+
+    scene.AddNode(detached_handle);
+
+    EXPECT_EQ(scene.GetRootNodes().size(), 2u);
+    EXPECT_EQ(scene.GetNodeCount(), 2u);
+    EXPECT_EQ(scene.FindNodeByName("Child"), child);
+
+    EXPECT_TRUE(scene.RemoveNode(child_handle));
+    EXPECT_FALSE(scene.IsNodeHandleValid(child_handle));
+    EXPECT_EQ(scene.GetNode(child_handle), nullptr);
+}
+
+TEST(SceneHierarchyTest, HandlesInvalidateOnRemoveAndDoNotReviveOnSlotReuse) {
+    Scene scene;
+    SceneNode* node = scene.CreateNodeForSetup("Node");
+    const SceneNodeHandle old_handle = node->GetHandle();
+
+    ASSERT_TRUE(scene.IsNodeHandleValid(old_handle));
+    ASSERT_EQ(scene.GetNode(old_handle), node);
+
+    EXPECT_TRUE(scene.RemoveNode(node));
+    EXPECT_FALSE(scene.IsNodeHandleValid(old_handle));
+    EXPECT_EQ(scene.GetNode(old_handle), nullptr);
+
+    SceneNode* replacement = scene.CreateNodeForSetup("Replacement");
+    const SceneNodeHandle new_handle = replacement->GetHandle();
+
+    EXPECT_EQ(new_handle.index, old_handle.index);
+    EXPECT_NE(new_handle.generation, old_handle.generation);
+    EXPECT_EQ(scene.GetNode(old_handle), nullptr);
+    EXPECT_EQ(scene.GetNode(new_handle), replacement);
+}
+
+TEST(SceneHierarchyTest, HandlesInvalidateOnClear) {
+    Scene scene;
+    const SceneNodeHandle first = scene.CreateNode("First");
+    const SceneNodeHandle second = scene.CreateNode("Second");
+
+    ASSERT_TRUE(scene.IsNodeHandleValid(first));
+    ASSERT_TRUE(scene.IsNodeHandleValid(second));
+
+    scene.Clear();
+
+    EXPECT_FALSE(scene.IsNodeHandleValid(first));
+    EXPECT_FALSE(scene.IsNodeHandleValid(second));
+    EXPECT_EQ(scene.GetNode(first), nullptr);
+    EXPECT_EQ(scene.GetNode(second), nullptr);
 }
 
 TEST(SceneHierarchyTest, RemoveNodeRemovesNestedSubtreeFromSceneTraversal) {
     Scene scene;
-    auto root = scene.CreateNode("Root");
-    auto child = std::make_shared<SceneNode>("Child");
-    auto grandchild = std::make_shared<SceneNode>("Grandchild");
+    SceneNode* root = scene.CreateNodeForSetup("Root");
+    SceneNode* child = scene.CreateNodeForSetup("Child");
+    SceneNode* grandchild = scene.CreateNodeForSetup("Grandchild");
     child->AddChild(grandchild);
     root->AddChild(child);
 
     ASSERT_EQ(scene.GetNodeCount(), 3u);
 
-    EXPECT_TRUE(scene.RemoveNode(child.get()));
+    EXPECT_TRUE(scene.RemoveNode(child));
 
     EXPECT_EQ(scene.GetNodeCount(), 1u);
     EXPECT_EQ(scene.FindNodeByName("Child"), nullptr);
     EXPECT_EQ(scene.FindNodeByName("Grandchild"), nullptr);
     EXPECT_TRUE(root->GetChildren().empty());
-    EXPECT_EQ(child->GetParent(), nullptr);
-    EXPECT_EQ(child->GetTransform().GetParent(), nullptr);
-    EXPECT_EQ(child->GetChildren().size(), 1u);
 }
 
 TEST(SceneHierarchyTest, AddNodeIgnoresDuplicateRootNode) {
     Scene scene;
-    auto root = scene.CreateNode("Root");
+    SceneNode* root = scene.CreateNodeForSetup("Root");
 
     scene.AddNode(root);
     scene.AddNode(root);
 
     EXPECT_EQ(scene.GetRootNodes().size(), 1u);
-    EXPECT_EQ(scene.GetRootNodes().front().get(), root.get());
+    EXPECT_EQ(scene.GetRootNodes().front(), root);
     EXPECT_EQ(scene.GetNodeCount(), 1u);
+}
+
+TEST(SceneHierarchyTest, AddChildRejectsAncestorCycles) {
+    Scene scene;
+    SceneNode* root = scene.CreateNodeForSetup("Root");
+    SceneNode* child = scene.CreateNodeForSetup("Child");
+    root->AddChild(child);
+
+    child->AddChild(root);
+
+    ASSERT_EQ(root->GetChildren().size(), 1u);
+    EXPECT_EQ(root->GetChildren().front(), child);
+    EXPECT_EQ(root->GetParent(), nullptr);
+    EXPECT_EQ(child->GetParent(), root);
+    EXPECT_EQ(scene.GetNodeCount(), 2u);
+}
+
+TEST(SceneHierarchyTest, VisitorsEnumerateRootsAndChildren) {
+    Scene scene;
+    SceneNode* root = scene.CreateNodeForSetup("Root");
+    SceneNode* child = scene.CreateNodeForSetup("Child");
+    root->AddChild(child);
+
+    size_t root_count = 0;
+    scene.ForEachRootNode([&root_count](SceneNode& node) {
+        ++root_count;
+        node.SetVisible(false);
+    });
+
+    size_t const_root_count = 0;
+    const Scene& const_scene = scene;
+    const_scene.ForEachRootNode([&const_root_count](const SceneNode& node) {
+        if (!node.IsVisible()) {
+            ++const_root_count;
+        }
+    });
+
+    size_t child_count = 0;
+    root->ForEachChild([&child_count](SceneNode& node) {
+        ++child_count;
+        node.SetVisible(false);
+    });
+
+    size_t const_child_count = 0;
+    const SceneNode* const_root = root;
+    const_root->ForEachChild(
+        [&const_child_count](const SceneNode& node) {
+            if (!node.IsVisible()) {
+                ++const_child_count;
+            }
+        });
+
+    EXPECT_EQ(root_count, 1u);
+    EXPECT_EQ(const_root_count, 1u);
+    EXPECT_EQ(child_count, 1u);
+    EXPECT_EQ(const_child_count, 1u);
 }
 
 TEST(SceneHierarchyTest, UpdateOnlyTraversesNodesStillAttachedToScene) {
     Scene scene;
-    auto root = scene.CreateNode("Root");
-    auto child = std::make_shared<SceneNode>("Child");
-    auto detached = std::make_shared<SceneNode>("Detached");
+    SceneNode* root = scene.CreateNodeForSetup("Root");
+    SceneNode* child = scene.CreateNodeForSetup("Child");
+    SceneNode* detached = scene.CreateNodeForSetup("Detached");
 
     int root_updates = 0;
     int child_updates = 0;
@@ -113,7 +223,7 @@ TEST(SceneHierarchyTest, UpdateOnlyTraversesNodesStillAttachedToScene) {
 
     root->AddChild(child);
     root->AddChild(detached);
-    std::shared_ptr<SceneNode> detached_owner = scene.DetachNode(detached.get());
+    SceneNode* detached_owner = scene.DetachNode(detached);
 
     ASSERT_NE(detached_owner, nullptr);
     scene.Update(1.0f / 60.0f);

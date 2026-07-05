@@ -1040,8 +1040,8 @@ public:
         UiEventCallback callback);
     void EnqueueMutation(std::function<void()> mutation);
     void FlushMutations();
-    void SetViewModel(std::shared_ptr<IViewModel> view_model);
-    std::shared_ptr<IViewModel> GetViewModel() const { return view_model_; }
+    void SetViewModel(IViewModel* view_model);
+    IViewModel* GetViewModel() const { return view_model_; }
     BindingId AddBinding(const BindingDesc& desc);
     void RemoveBinding(BindingId id);
     void RemoveBindings(NodeId node);
@@ -1209,7 +1209,7 @@ private:
         NodeId previous_focus = {};
     };
     std::vector<std::function<void()>> deferred_mutations_;
-    std::shared_ptr<IViewModel> view_model_;
+    IViewModel* view_model_ = nullptr;
     std::vector<RuntimeBinding> bindings_;
     BindingId next_binding_id_ = 1;
     std::vector<RuntimeTween> tweens_;

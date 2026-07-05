@@ -48,7 +48,7 @@ int main(int argc, char* argv[]) {
     RenderAssetManager* assets = engine.GetRenderAssets();
     Scene* scene = engine.GetScene();
 
-    auto pipeline = assets->LoadMaterialShader(
+    auto pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(
             argv[0], "simple_color.vert.slang"),
         leisure::examples::ShaderPath(
@@ -84,18 +84,18 @@ int main(int argc, char* argv[]) {
          {0.3f, 2.0f, 6.0f, 1.0f}},
     }};
 
-    std::vector<std::shared_ptr<SceneNode>> nodes;
+    std::vector<SceneNodeHandle> nodes;
     for (size_t i = 0; i < objects.size(); ++i) {
         const ObjectDesc& object = objects[i];
-        auto node = scene->CreateNode("post_object_" + std::to_string(i));
+        auto node = scene->CreateNodeForSetup("post_object_" + std::to_string(i));
         node->SetMesh(object.mesh);
         node->GetTransform().SetPosition(object.position);
         node->GetTransform().SetScale(object.scale);
         Material material;
-        material.SetShader(pipeline);
+        material.SetPipeline(pipeline);
         material.SetVector4("baseColor", object.color);
         node->SetMaterial(material);
-        nodes.push_back(node);
+        nodes.push_back(node->GetHandle());
     }
 
     PostProcessing post_processing;
@@ -192,7 +192,11 @@ int main(int argc, char* argv[]) {
             if (i == 4) {
                 continue;
             }
-            nodes[i]->GetTransform().SetRotation(Vec3(
+            SceneNode* node = scene->GetNode(nodes[i]);
+            if (!node) {
+                continue;
+            }
+            node->GetTransform().SetRotation(Vec3(
                 time * (0.18f + i * 0.03f),
                 time * (0.35f + i * 0.04f), 0.0f));
         }

@@ -68,24 +68,24 @@ int main(int argc, char* argv[]) {
     }
 
     // ========== Create Blinn-Phong pipelines ==========
-    ShaderDesc bp_desc;
+    MaterialPipelineDesc bp_desc;
     bp_desc.vertex_shader =
         leisure::examples::ShaderPath(argv[0], "blinn_phong.vert.slang");
     bp_desc.fragment_shader =
         leisure::examples::ShaderPath(argv[0], "blinn_phong.frag.slang");
 
-    auto fill_pipeline = assets->LoadMaterialShader(bp_desc);
-    if (!fill_pipeline) {
+    auto fill_pipeline = assets->LoadMaterialPipeline(bp_desc);
+    if (fill_pipeline == INVALID_PIPELINE) {
         LOG_ERROR("Failed to create Blinn-Phong fill pipeline");
         return -1;
     }
 
-    ShaderDesc wireframe_desc = bp_desc;
+    MaterialPipelineDesc wireframe_desc = bp_desc;
     wireframe_desc.pipeline_state.polygon_mode = PolygonMode::Line;
     wireframe_desc.pipeline_state.cull_mode = CullMode::None;
     auto wireframe_pipeline =
-        assets->LoadMaterialShader(wireframe_desc);
-    if (!wireframe_pipeline) {
+        assets->LoadMaterialPipeline(wireframe_desc);
+    if (wireframe_pipeline == INVALID_PIPELINE) {
         LOG_ERROR("Failed to create Blinn-Phong wireframe pipeline");
         return -1;
     }
@@ -112,11 +112,13 @@ int main(int argc, char* argv[]) {
         {"Cone",      "cone",      Vec3( 3.0f, 0.0f, 0.0f)},
     };
 
-    std::vector<std::shared_ptr<SceneNode>> primitive_nodes;
+    std::vector<SceneNodeHandle> primitive_nodes;
     std::vector<PrimitiveStats> primitive_stats;
 
     for (const auto& info : primitives_info) {
-        auto mesh = resources->CreateProceduralMesh(std::string(info.mesh_key));
+        const MeshResourceHandle mesh_resource =
+            resources->CreateProceduralMesh(std::string(info.mesh_key));
+        const Mesh* mesh = resources->GetMesh(mesh_resource);
         if (!mesh) {
             LOG_ERROR("Failed to create {} mesh", info.mesh_key);
             return -1;
@@ -128,22 +130,22 @@ int main(int argc, char* argv[]) {
         });
 
         MeshHandle mesh_handle = assets->UploadMesh(
-            mesh, 0, std::string("primitives:") + info.mesh_key);
+            *mesh, 0, std::string("primitives:") + info.mesh_key);
         if (mesh_handle == INVALID_MESH) {
             LOG_ERROR("Failed to upload {} mesh", info.mesh_key);
             return -1;
         }
 
-        auto node = scene->CreateNode(std::string(info.name));
+        auto node = scene->CreateNodeForSetup(std::string(info.name));
         node->SetMesh(mesh_handle);
         Material material;
-        material.SetShader(fill_pipeline);
+        material.SetPipeline(fill_pipeline);
         material.SetTexture("gTexture", tex_handle);
         node->SetMaterial(material);
         node->GetTransform().SetPosition(info.position);
         node->GetTransform().SetScale(Vec3(0.7f));
 
-        primitive_nodes.push_back(node);
+        primitive_nodes.push_back(node->GetHandle());
     }
 
     // ========== Directional light setup ==========
@@ -156,8 +158,11 @@ int main(int argc, char* argv[]) {
     lighting.shininess = 64.0f;
     lighting.use_texture = 1;
 
-    for (auto& node : primitive_nodes) {
-        node->SetLighting(lighting);
+    for (SceneNodeHandle node_handle : primitive_nodes) {
+        SceneNode* node = scene->GetNode(node_handle);
+        if (node) {
+            node->SetLighting(lighting);
+        }
     }
 
     // ========== Animation state ==========
@@ -179,11 +184,15 @@ int main(int argc, char* argv[]) {
 
     bool wireframe_enabled = false;
     auto apply_render_mode = [&]() {
-        std::shared_ptr<Shader> active_pipeline =
+        PipelineHandle active_pipeline =
             wireframe_enabled ? wireframe_pipeline : fill_pipeline;
-        for (auto& node : primitive_nodes) {
+        for (SceneNodeHandle node_handle : primitive_nodes) {
+            SceneNode* node = scene->GetNode(node_handle);
+            if (!node) {
+                continue;
+            }
             if (Material* material = node->GetMaterial()) {
-                material->SetShader(active_pipeline);
+                material->SetPipeline(active_pipeline);
             }
         }
     };
@@ -244,7 +253,12 @@ int main(int argc, char* argv[]) {
             for (size_t i = 0; i < primitive_nodes.size(); ++i) {
                 float speed_mult = 1.0f + static_cast<float>(i) * 0.15f;
                 float angle = rotation_angle * speed_mult;
-                primitive_nodes[i]->GetTransform().SetRotation(Vec3(0.0f, angle, 0.0f));
+                SceneNode* node = scene->GetNode(primitive_nodes[i]);
+                if (!node) {
+                    continue;
+                }
+                node->GetTransform().SetRotation(
+                    Vec3(0.0f, angle, 0.0f));
             }
         }
 
@@ -258,8 +272,11 @@ int main(int argc, char* argv[]) {
         scene->SetRenderView(camera);
 
         lighting.camera_pos = camera.GetPosition();
-        for (auto& node : primitive_nodes) {
-            node->SetLighting(lighting);
+        for (SceneNodeHandle node_handle : primitive_nodes) {
+            SceneNode* node = scene->GetNode(node_handle);
+            if (node) {
+                node->SetLighting(lighting);
+            }
         }
     });
 

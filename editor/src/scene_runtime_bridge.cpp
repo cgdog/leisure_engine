@@ -152,9 +152,10 @@ void RefreshTransformDerivedComponents(SceneNode* node) {
         }
     }
 
-    for (const std::shared_ptr<SceneNode>& child : node->GetChildren()) {
-        RefreshTransformDerivedComponents(child.get());
-    }
+    node->ForEachChild(
+        [](SceneNode& child) {
+            RefreshTransformDerivedComponents(&child);
+        });
 }
 
 void ApplyCameraComponentData(const EditorCameraComponentData& source,
@@ -231,11 +232,12 @@ void ApplyGLTFMaterialOverride(
     }
 
     for (const GLTFSceneNode& gltf_node : instance.GetNodes()) {
-        if (!gltf_node.node) {
+        SceneNode* scene_node = instance.ResolveNode(gltf_node);
+        if (!scene_node) {
             continue;
         }
         ApplyGLTFMaterialOverrideToRenderer(
-            mesh, gltf_node.node->GetMeshRenderer());
+            mesh, scene_node->GetMeshRenderer());
     }
 }
 
@@ -247,11 +249,12 @@ bool ApplyGLTFMaterialOverrideRecursive(
 
     bool updated = ApplyGLTFMaterialOverrideToRenderer(
         mesh, node->GetMeshRenderer());
-    for (const std::shared_ptr<SceneNode>& child : node->GetChildren()) {
-        if (ApplyGLTFMaterialOverrideRecursive(mesh, child.get())) {
-            updated = true;
-        }
-    }
+    node->ForEachChild(
+        [&mesh, &updated](SceneNode& child) {
+            if (ApplyGLTFMaterialOverrideRecursive(mesh, &child)) {
+                updated = true;
+            }
+        });
     return updated;
 }
 
@@ -314,12 +317,24 @@ bool SceneRuntimeBridge::Rebuild(
 SceneNode* SceneRuntimeBridge::ResolveNode(
     const EditorEntityId& id) const {
     const auto it = nodes_.find(id);
-    return it == nodes_.end() ? nullptr : it->second;
+    if (it == nodes_.end() || !scene_) {
+        return nullptr;
+    }
+    return scene_->GetNode(it->second);
 }
 
 EditorEntityId SceneRuntimeBridge::ResolveEntity(
     const SceneNode* node) const {
-    const auto it = entities_.find(node);
+    if (!scene_ || !node) {
+        return {};
+    }
+
+    const SceneNodeHandle handle = scene_->GetNodeHandle(node);
+    if (!handle) {
+        return {};
+    }
+
+    const auto it = entities_.find(handle);
     return it == entities_.end() ? EditorEntityId{} : it->second;
 }
 
@@ -359,7 +374,7 @@ bool SceneRuntimeBridge::SyncEntityParent(const EditorEntity& entity) {
         }
     }
 
-    std::shared_ptr<SceneNode> detached = scene_->DetachNode(node);
+    SceneNode* detached = scene_->DetachNode(node);
     if (!detached) {
         return false;
     }
@@ -371,8 +386,8 @@ bool SceneRuntimeBridge::SyncEntityParent(const EditorEntity& entity) {
     }
 
     ApplyTransform(entity.transform, &detached->GetTransform());
-    RefreshTransformDerivedComponents(detached.get());
-    SyncPhysicsBodyTransforms(detached.get());
+    RefreshTransformDerivedComponents(detached);
+    SyncPhysicsBodyTransforms(detached);
     return true;
 }
 
@@ -432,16 +447,13 @@ bool SceneRuntimeBridge::SyncEntityMeshMaterial(
     return false;
 }
 
-std::shared_ptr<SceneNode> SceneRuntimeBridge::CreateNodeRecursive(
+SceneNode* SceneRuntimeBridge::CreateNodeRecursive(
     const EditorDocument& document, const EditorEntity& entity,
     const SceneRuntimeBridgeContext& context, SceneNode* parent,
     std::string* error) {
-    std::shared_ptr<SceneNode> node;
-    if (parent) {
-        node = std::make_shared<SceneNode>(entity.name);
+    SceneNode* node = context.scene->CreateNodeForSetup(entity.name);
+    if (node && parent) {
         parent->AddChild(node);
-    } else {
-        node = context.scene->CreateNode(entity.name);
     }
     if (!node) {
         if (error) {
@@ -454,8 +466,9 @@ std::shared_ptr<SceneNode> SceneRuntimeBridge::CreateNodeRecursive(
     node->SetLayerMask(entity.layer_mask);
     ApplyTransform(entity.transform, &node->GetTransform());
     node->GetTransform().Update();
-    nodes_[entity.id] = node.get();
-    entities_[node.get()] = entity.id;
+    const SceneNodeHandle handle = node->GetHandle();
+    nodes_[entity.id] = handle;
+    entities_[handle] = entity.id;
 
     if (!ApplyComponents(entity, node, context, error)) {
         return nullptr;
@@ -466,7 +479,7 @@ std::shared_ptr<SceneNode> SceneRuntimeBridge::CreateNodeRecursive(
             continue;
         }
         if (!CreateNodeRecursive(
-                document, *child, context, node.get(), error)) {
+                document, *child, context, node, error)) {
             return nullptr;
         }
     }
@@ -474,7 +487,7 @@ std::shared_ptr<SceneNode> SceneRuntimeBridge::CreateNodeRecursive(
 }
 
 bool SceneRuntimeBridge::ApplyComponents(
-    const EditorEntity& entity, const std::shared_ptr<SceneNode>& node,
+    const EditorEntity& entity, SceneNode* node,
     const SceneRuntimeBridgeContext& context, std::string* error) {
     if (!node) {
         return false;
@@ -540,8 +553,10 @@ bool SceneRuntimeBridge::ApplyComponents(
             return false;
         }
 
-        std::shared_ptr<GLTFModel> model =
+        const GLTFModelResourceHandle model_handle =
             resources->LoadGLTF(entity.mesh.path);
+        const GLTFModel* model =
+            resources->GetGLTFModel(model_handle);
         if (!model || !model->IsLoaded()) {
             if (error) {
                 *error = "Failed to load " + AssetDiagnostic(
@@ -562,10 +577,10 @@ bool SceneRuntimeBridge::ApplyComponents(
                 desc.fragment_shader, "pbr.frag.slang", error)) {
             return false;
         }
-        std::shared_ptr<Shader> shader =
-            context.assets->LoadMaterialShader(
+        PipelineHandle shader =
+            context.assets->LoadMaterialPipeline(
                 desc, "editor_gltf_pbr");
-        if (!shader) {
+        if (shader == INVALID_PIPELINE) {
             if (error) {
                 *error = "Failed to load editor glTF PBR shader from '" +
                     desc.vertex_shader + "' and '" + desc.fragment_shader +
@@ -576,7 +591,7 @@ bool SceneRuntimeBridge::ApplyComponents(
 
         GLTFSceneInstance instance =
             context.assets->CreateGLTFSceneInstance(
-                context.scene, model, shader,
+                context.scene, *model, shader,
                 "editor:" + entity.mesh.path);
         if (instance.IsEmpty()) {
             if (error) {
@@ -589,11 +604,15 @@ bool SceneRuntimeBridge::ApplyComponents(
         instance.SetModelMatrix(BuildTransformMatrix(entity.transform));
         ApplyGLTFMaterialOverride(entity.mesh, instance);
         for (const GLTFSceneNode& gltf_node : instance.GetNodes()) {
-            if (!gltf_node.node) {
+            SceneNode* scene_node = instance.ResolveNode(gltf_node);
+            if (!scene_node) {
                 continue;
             }
-            context.scene->RemoveNode(gltf_node.node.get());
-            node->AddChild(gltf_node.node);
+            SceneNode* detached =
+                context.scene->DetachNode(scene_node);
+            if (detached) {
+                node->AddChild(detached);
+            }
         }
         return true;
     }
@@ -619,10 +638,10 @@ bool SceneRuntimeBridge::ApplyComponents(
                 fragment_shader, "simple_color.frag.slang", error)) {
             return false;
         }
-        std::shared_ptr<Shader> shader = context.assets->LoadMaterialShader(
+        PipelineHandle shader = context.assets->LoadMaterialPipeline(
             vertex_shader.string(), fragment_shader.string(),
             "editor_simple_color");
-        if (!shader) {
+        if (shader == INVALID_PIPELINE) {
             if (error) {
                 *error = "Failed to load editor simple_color shader from '" +
                     vertex_shader.string() + "' and '" +
@@ -633,7 +652,7 @@ bool SceneRuntimeBridge::ApplyComponents(
 
         Material material;
         material.SetName(entity.name + " Material");
-        material.SetShader(std::move(shader));
+        material.SetPipeline(shader);
         ApplyProceduralMaterialParameters(entity.mesh, &material);
         material.SetInt("useAlbedoTexture", 0);
         if (!entity.mesh.albedo_texture_path.empty()) {
@@ -682,7 +701,7 @@ void SceneRuntimeBridge::SyncPhysicsBodyTransforms(SceneNode* node) {
     }
 
     node->GetTransform().Update();
-    const auto entity_it = entities_.find(node);
+    const auto entity_it = entities_.find(node->GetHandle());
     if (entity_it != entities_.end()) {
         const auto body_it = physics_body_entities_.find(entity_it->second);
         if (body_it != physics_body_entities_.end() &&
@@ -695,9 +714,10 @@ void SceneRuntimeBridge::SyncPhysicsBodyTransforms(SceneNode* node) {
         }
     }
 
-    for (const std::shared_ptr<SceneNode>& child : node->GetChildren()) {
-        SyncPhysicsBodyTransforms(child.get());
-    }
+    node->ForEachChild(
+        [this](SceneNode& child) {
+            SyncPhysicsBodyTransforms(&child);
+        });
 }
 
 void SceneRuntimeBridge::DestroyPhysicsBodies() {

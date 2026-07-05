@@ -92,25 +92,13 @@ float Terrain::GetHeight(float x, float z) const {
     return 0.0f;
 }
 
-std::shared_ptr<SceneNode> Terrain::CreateNode(
+SceneNode* Terrain::CreateNode(
     Scene* scene, PipelineHandle pipeline,
     const Material& material) const {
-    if (pipeline == INVALID_PIPELINE) {
+    if (!scene || mesh_ == INVALID_MESH || pipeline == INVALID_PIPELINE) {
         return nullptr;
     }
-    return CreateNode(
-        scene, std::make_shared<MaterialPipeline>(pipeline, "terrain"),
-        material);
-}
-
-std::shared_ptr<SceneNode> Terrain::CreateNode(
-    Scene* scene, std::shared_ptr<MaterialPipeline> pipeline,
-    const Material& material) const {
-    if (!scene || mesh_ == INVALID_MESH || !pipeline ||
-        !pipeline->IsValid()) {
-        return nullptr;
-    }
-    auto node = scene->CreateNode("terrain");
+    auto node = scene->CreateNodeForSetup("terrain");
     node->SetMesh(mesh_);
     Material material_with_pipeline = material;
     material_with_pipeline.SetPipeline(pipeline);
@@ -118,20 +106,12 @@ std::shared_ptr<SceneNode> Terrain::CreateNode(
     return node;
 }
 
-std::shared_ptr<SceneNode> Terrain::CreateNode(
+SceneNode* Terrain::CreateNode(
     Scene* scene, PipelineHandle pipeline,
     const MaterialParameters& material) const {
     Material material_resource;
     material_resource.GetParameters() = material;
     return CreateNode(scene, pipeline, material_resource);
-}
-
-std::shared_ptr<SceneNode> Terrain::CreateNode(
-    Scene* scene, std::shared_ptr<MaterialPipeline> pipeline,
-    const MaterialParameters& material) const {
-    Material material_resource;
-    material_resource.GetParameters() = material;
-    return CreateNode(scene, std::move(pipeline), material_resource);
 }
 
 MeshData Terrain::BuildMeshData(const TerrainDesc& desc) {

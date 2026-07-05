@@ -274,7 +274,7 @@ tree owns presentation state. Register a view model with `SetViewModel`, then
 add one-way bindings through C++ or a JSON document:
 
 ```cpp
-ui.SetViewModel(menu_view_model);
+ui.SetViewModel(&menu_view_model);
 ui.AddBinding(BindingDesc{
     .node = gold_label,
     .property = UiProperty::Text,

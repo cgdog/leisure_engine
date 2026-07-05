@@ -62,13 +62,13 @@ int main(int argc, char* argv[]) {
     RenderAssetManager* assets = engine.GetRenderAssets();
     Scene* scene = engine.GetScene();
 
-    auto scene_pipeline = assets->LoadMaterialShader(
+    auto scene_pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(
             argv[0], "simple_color.vert.slang"),
         leisure::examples::ShaderPath(
             argv[0], "simple_color.frag.slang"));
 
-    auto quad_pipeline = assets->LoadMaterialShader(
+    auto quad_pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(
             argv[0], "textured_quad.vert.slang"),
         leisure::examples::ShaderPath(
@@ -78,8 +78,8 @@ int main(int argc, char* argv[]) {
     const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
     const MeshHandle quad =
         assets->UploadMeshData(MakeDisplayQuad(), "render_texture:display_quad");
-    if (!scene_pipeline ||
-        !quad_pipeline ||
+    if (scene_pipeline == INVALID_PIPELINE ||
+        quad_pipeline == INVALID_PIPELINE ||
         cube == INVALID_MESH || sphere == INVALID_MESH ||
         quad == INVALID_MESH) {
         return -1;
@@ -101,31 +101,31 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    auto cube_node = scene->CreateNode("offscreen_cube");
+    auto cube_node = scene->CreateNodeForSetup("offscreen_cube");
     cube_node->SetMesh(cube);
     cube_node->SetLayer(kOffscreenLayer);
     cube_node->GetTransform().SetPosition(Vec3(-0.8f, 0.0f, 0.0f));
     Material cube_material;
-    cube_material.SetShader(scene_pipeline);
+    cube_material.SetPipeline(scene_pipeline);
     cube_material.SetVector4(
         "baseColor", Vec4(0.15f, 0.8f, 1.0f, 1.0f));
     cube_node->SetMaterial(cube_material);
 
-    auto sphere_node = scene->CreateNode("offscreen_sphere");
+    auto sphere_node = scene->CreateNodeForSetup("offscreen_sphere");
     sphere_node->SetMesh(sphere);
     sphere_node->SetLayer(kOffscreenLayer);
     sphere_node->GetTransform().SetPosition(Vec3(0.9f, 0.0f, 0.0f));
     Material sphere_material;
-    sphere_material.SetShader(scene_pipeline);
+    sphere_material.SetPipeline(scene_pipeline);
     sphere_material.SetVector4(
         "baseColor", Vec4(1.0f, 0.25f, 0.12f, 1.0f));
     sphere_node->SetMaterial(sphere_material);
 
-    auto display = scene->CreateNode("render_texture_display");
+    auto display = scene->CreateNodeForSetup("render_texture_display");
     display->SetMesh(quad);
     display->SetFrustumCullingEnabled(false);
     Material display_material;
-    display_material.SetShader(quad_pipeline);
+    display_material.SetPipeline(quad_pipeline);
     // Render textures and loaded textures use the same material API.
     display_material.SetTexture("gTexture", color_target);
     display_material.SetMatrix4("modelMatrix", Mat4(1.0f));

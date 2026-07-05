@@ -19,6 +19,7 @@
 #include <queue>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <leisure/math/math.h>
@@ -91,7 +92,7 @@ struct Cell {
     bool road = false;
     bool road_connected = false;
     int building = -1;
-    std::shared_ptr<SceneNode> road_node;
+    SceneNodeHandle road_node;
 };
 
 struct Building {
@@ -100,8 +101,8 @@ struct Building {
     int z = 0;
     float efficiency = 1.0f;
     bool connected = false;
-    std::shared_ptr<SceneNode> base;
-    std::shared_ptr<SceneNode> top;
+    SceneNodeHandle base;
+    SceneNodeHandle top;
 };
 
 struct BuildOptionSpec {
@@ -212,21 +213,42 @@ Material MakeMaterial(
     return CreatePBRMaterial(desc);
 }
 
-std::shared_ptr<SceneNode> AddNode(
-    Scene* scene, const std::shared_ptr<Shader>& pipeline,
+SceneNode* AddNode(
+    Scene* scene, PipelineHandle pipeline,
     MeshHandle mesh,
     std::string name, const Vec3& position, const Vec3& scale,
     const Vec4& color,
     const Vec3& rotation = Vec3(0.0f)) {
-    auto node = scene->CreateNode(name);
+    auto node = scene->CreateNodeForSetup(name);
     node->SetMesh(mesh);
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetScale(scale);
     node->GetTransform().SetRotation(rotation);
     Material material = MakeMaterial(color);
-    material.SetShader(pipeline);
+    material.SetPipeline(pipeline);
     node->SetMaterial(material);
     return node;
+}
+
+SceneNodeHandle AddNodeHandle(
+    Scene* scene, PipelineHandle pipeline,
+    MeshHandle mesh,
+    std::string name, const Vec3& position, const Vec3& scale,
+    const Vec4& color,
+    const Vec3& rotation = Vec3(0.0f)) {
+    const SceneNodeHandle handle = scene->CreateNode(name);
+    SceneNode* node = scene->GetNode(handle);
+    if (!node) {
+        return SceneNodeHandle{};
+    }
+    node->SetMesh(mesh);
+    node->GetTransform().SetPosition(position);
+    node->GetTransform().SetScale(scale);
+    node->GetTransform().SetRotation(rotation);
+    Material material = MakeMaterial(color);
+    material.SetPipeline(pipeline);
+    node->SetMaterial(material);
+    return handle;
 }
 
 Material MakeTerrainMaterial() {
@@ -305,7 +327,7 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadMaterialShader(
+    auto pipeline = assets->LoadMaterialPipeline(
         leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"));
     if (!pipeline) {
@@ -648,12 +670,12 @@ int main(int argc, char* argv[]) {
                 break;
         }
 
-        building.base = AddNode(
+        building.base = AddNodeHandle(
             scene, pipeline, meshes.cube,
             "island_building_base_" + std::to_string(buildings.size()),
             {world.x, y + base_scale.y * 0.5f + 0.05f, world.y},
             base_scale, Mix(color, Vec4(0.18f, 0.18f, 0.16f, 1.0f), 0.38f));
-        building.top = AddNode(
+        building.top = AddNodeHandle(
             scene, pipeline, top_mesh,
             "island_building_top_" + std::to_string(buildings.size()),
             {world.x + top_offset.x, y + top_offset.y + 0.35f, world.y + top_offset.z},
@@ -679,12 +701,12 @@ int main(int argc, char* argv[]) {
                 Mix(color, Vec4(1.0f, 0.96f, 0.62f, 1.0f), pulse * 0.22f);
             const Vec4 dim_color =
                 Mix(active_color, Vec4(0.12f, 0.12f, 0.12f, 1.0f), 0.62f);
-            if (building.top) {
-                building.top->SetMaterial(MakeMaterial(
+            if (SceneNode* top = scene->GetNode(building.top)) {
+                top->SetMaterial(MakeMaterial(
                     building.connected ? active_color : dim_color));
             }
-            if (building.base) {
-                building.base->SetMaterial(MakeMaterial(
+            if (SceneNode* base = scene->GetNode(building.base)) {
+                base->SetMaterial(MakeMaterial(
                     building.connected ?
                         Mix(active_color, Vec4(0.20f, 0.20f, 0.18f, 1.0f), 0.42f) :
                         dim_color));
@@ -708,7 +730,7 @@ int main(int argc, char* argv[]) {
         }
         const Vec2 world = CellToWorld(x, z);
         cell.road = true;
-        cell.road_node = AddNode(
+        cell.road_node = AddNodeHandle(
             scene, pipeline, meshes.cube,
             "road_" + std::to_string(x) + "_" + std::to_string(z),
             {world.x, cell.height + 0.08f, world.y},
@@ -769,11 +791,17 @@ int main(int argc, char* argv[]) {
 
     auto reset_colony = [&]() {
         for (auto& cell : cells) {
-            if (cell.road_node) cell.road_node->SetVisible(false);
+            if (SceneNode* road_node = scene->GetNode(cell.road_node)) {
+                road_node->SetVisible(false);
+            }
         }
         for (auto& building : buildings) {
-            if (building.base) building.base->SetVisible(false);
-            if (building.top) building.top->SetVisible(false);
+            if (SceneNode* base = scene->GetNode(building.base)) {
+                base->SetVisible(false);
+            }
+            if (SceneNode* top = scene->GetNode(building.top)) {
+                top->SetVisible(false);
+            }
         }
         generate_cells();
         buildings.clear();
@@ -804,7 +832,7 @@ int main(int argc, char* argv[]) {
     };
     reset_colony();
 
-    std::shared_ptr<SceneNode> cursor = AddNode(
+    SceneNode* cursor = AddNode(
         scene, pipeline, meshes.cube, "cell_cursor",
         {0.0f, 2.0f, 0.0f}, {1.0f, 0.06f, 1.0f},
         {0.95f, 0.90f, 0.25f, 1.0f});
