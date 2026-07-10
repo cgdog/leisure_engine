@@ -502,7 +502,7 @@ std::unique_ptr<IRHIBindGroupPool> CreateRHIBindGroupPool(
 }
 
 bool BakeEnvironmentIBL(IRHIDevice* device,
-                        const std::string& hdr_path,
+                        const std::string& engine_shader_directory,
                         const float* hdr_data,
                         int hdr_width,
                         int hdr_height,
@@ -521,7 +521,8 @@ bool BakeEnvironmentIBL(IRHIDevice* device,
         {
             VulkanIBLBakeResult vulkan_result;
             if (!BakeEnvironmentIBLWithVulkan(
-                    device, hdr_path, hdr_data, hdr_width, hdr_height,
+                    device, engine_shader_directory, hdr_data,
+                    hdr_width, hdr_height,
                     env_cube_size, &vulkan_result)) {
                 return false;
             }
@@ -556,7 +557,8 @@ bool BakeEnvironmentIBL(IRHIDevice* device,
         case RHIBackend::Metal:
 #ifdef LEISURE_RHI_METAL
             return BakeEnvironmentIBLWithMetal(
-                device, hdr_path, hdr_data, hdr_width, hdr_height,
+                device, engine_shader_directory, hdr_data,
+                hdr_width, hdr_height,
                 env_cube_size, out_result);
 #else
             break;

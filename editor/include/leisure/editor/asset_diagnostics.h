@@ -2,24 +2,13 @@
 
 #include <string>
 #include <string_view>
-#include <vector>
-
 #include <leisure/core/resource_manager.h>
-#include <leisure/core/resource_path_resolver.h>
 #include <leisure/editor/asset_database.h>
 
 namespace leisure::editor {
 
-std::string JoinAssetSearchPaths(
-    const std::vector<std::string>& search_paths);
-
 std::string BuildAssetResolutionDetail(
-    const ResourcePathResolution& resolution,
-    std::string_view search_paths);
-
-std::string BuildAssetResolutionDetail(
-    const ResourceManager& resources,
-    const ResourcePathResolution& resolution);
+    const ResourceLocation& location);
 
 std::string BuildAssetLoaderFailureDetail(
     ResourceManager& resources,

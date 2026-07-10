@@ -38,8 +38,9 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It cu
 - Versioned JSON serialization and save files with tolerant field loading,
   ordered migrations, module-specific versions, checksums, asynchronous I/O,
   temporary-file commits, and `.bak` recovery.
-- Configurable resource search paths for textures, glTF models, meshes, and
-  environment maps, with normalized cache keys for stable game asset loading.
+- Engine-owned runtime path discovery and named `engine://` / `game://`
+  resource mounts for stable shader and asset loading independent of the
+  process working directory.
 - Engine-owned `ResourceManager` and `RenderAssetManager` accessors for game
   code that wants to load textures, glTF data, material shaders, skyboxes, and
   uploaded mesh handles without directly creating renderer resources.
@@ -165,14 +166,13 @@ leisure_copy_runtime_assets(
     ASSET_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/assets")
 ```
 
-Give the engine the executable's runtime asset directory as a search path so
-relative game loads stay independent from the current working directory:
+The engine discovers its executable and standard packaged resource roots.
+Game code uses logical resource identifiers and never derives paths from
+`argv[0]` or the current working directory:
 
 ```cpp
 leisure::EngineConfig config;
 config.application_name = "Leisure Game";
-config.asset_search_paths.push_back(
-    (ExecutableDir(argv[0]) / "assets").string());
 
 leisure::Engine engine;
 engine.Initialize(config);
@@ -180,10 +180,11 @@ engine.Initialize(config);
 auto* resources = engine.GetResourceManager();
 auto* render_assets = engine.GetRenderAssets();
 
-auto model = resources->LoadGLTF("models/concept_kit/outpost.glb");
+auto model = resources->LoadGLTF(
+    "game://models/concept_kit/outpost.glb");
 auto pipeline = render_assets->LoadMaterialPipeline(
-    ShaderPath(argv[0], "pbr.vert.slang"),
-    ShaderPath(argv[0], "pbr.frag.slang"),
+    "engine://shaders/pbr.vert.slang",
+    "engine://shaders/pbr.frag.slang",
     "outpost_pipeline");
 auto instance = render_assets->CreateGLTFSceneInstance(
     engine.GetScene(), model, pipeline);
@@ -491,12 +492,12 @@ intentionally not part of this initial implementation.
 
 ## Post Processing
 
-Initialize `PostProcessing` with the packaged shader directory and keep it
-alive until rendering stops:
+Initialize `PostProcessing` with the renderer; built-in shaders resolve through
+the engine resource mount. Keep it alive until rendering stops:
 
 ```cpp
 leisure::PostProcessing post;
-post.Initialize(renderer, shader_directory);
+post.Initialize(renderer);
 post.Bloom().intensity = 1.0f;
 post.Bloom().resolution_scale = 0.5f;  // Optional half-resolution bloom.
 post.Vignette().enabled = true;

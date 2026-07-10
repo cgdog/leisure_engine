@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-#include <leisure/core/resource_path_resolver.h>
+#include <leisure/core/resource_locator.h>
 #include <leisure/editor/editor_material_asset.h>
 
 namespace leisure::editor {
@@ -19,54 +19,29 @@ std::string NormalizeAssetReferencePath(std::string_view path) {
     if (path.empty()) {
         return {};
     }
-    return std::filesystem::path(std::string(path))
+    constexpr std::string_view game_prefix = "game://";
+    if (path.starts_with(game_prefix)) {
+        path.remove_prefix(game_prefix.size());
+    }
+    return std::filesystem::path(path)
         .lexically_normal()
         .generic_string();
 }
 
-std::string_view ResourceResolutionSourceLabel(
-    ResourcePathResolutionSource source) {
-    switch (source) {
-        case ResourcePathResolutionSource::Empty:
-            return "empty";
-        case ResourcePathResolutionSource::Absolute:
-            return "absolute";
-        case ResourcePathResolutionSource::SearchPath:
-            return "search path";
-        case ResourcePathResolutionSource::WorkingDirectory:
-            return "working directory";
-        case ResourcePathResolutionSource::MissingSearchPath:
-            return "missing under search path";
-        case ResourcePathResolutionSource::MissingRelative:
-            return "missing relative";
+std::string_view ResolutionSourceLabel(ResourceLocationError error) {
+    switch (error) {
+        case ResourceLocationError::None:
+            return "game mount";
+        case ResourceLocationError::EscapesMount:
+            return "mount escape";
+        case ResourceLocationError::UnknownScheme:
+            return "unknown scheme";
+        case ResourceLocationError::EmptyIdentifier:
+        case ResourceLocationError::InvalidIdentifier:
+        case ResourceLocationError::EmptyResourcePath:
+            return "invalid logical identifier";
     }
-    return "unknown";
-}
-
-bool IsAssetReferenceInsideAssetRoot(std::string_view normalized_path) {
-    if (normalized_path.empty()) {
-        return true;
-    }
-
-    const std::filesystem::path path{std::string(normalized_path)};
-    if (path.is_absolute()) {
-        return false;
-    }
-    for (const auto& part : path) {
-        if (part == "..") {
-            return false;
-        }
-    }
-    return true;
-}
-
-ResourcePathResolver BuildAssetReferenceResolver(
-    const std::filesystem::path& asset_root) {
-    ResourcePathResolver resolver;
-    if (!asset_root.empty()) {
-        resolver.AddSearchPath(asset_root.string());
-    }
-    return resolver;
+    return "invalid logical identifier";
 }
 
 std::string BuildReferenceDiagnostic(
@@ -111,30 +86,34 @@ EditorAssetReference BuildReference(
     reference.type = type;
     reference.relative_path = NormalizeAssetReferencePath(path);
 
-    const ResourcePathResolver resolver =
-        BuildAssetReferenceResolver(asset_root);
-    const ResourcePathResolution resolution =
-        resolver.ResolvePathWithDiagnostics(reference.relative_path);
-    reference.absolute_path = resolution.resolved_path.empty()
-                                  ? std::filesystem::path(reference.relative_path)
-                                        .lexically_normal()
-                                  : std::filesystem::path(resolution.resolved_path);
+    ResourceLocator locator;
+    if (!asset_root.empty() && asset_root.is_absolute()) {
+        locator.Mount(
+            {"game", asset_root, ResourceMountAccess::ReadOnly});
+    }
+    const std::string identifier =
+        path.find("://") == std::string_view::npos
+            ? "game://" + reference.relative_path
+            : std::string(path);
+    const ResourceLocation resolution = locator.Resolve(identifier);
+    reference.absolute_path = resolution.physical_path;
     reference.source_label = std::move(source_label);
     reference.source_entity_id = std::move(source_entity_id);
     reference.usage_label = std::move(usage_label);
     reference.resolution_source =
-        std::string(ResourceResolutionSourceLabel(resolution.source));
-    reference.matched_asset_root = resolution.matched_search_path;
-    reference.path_is_absolute = resolution.input_absolute;
-    if (!asset_root.empty()) {
-        reference.inside_asset_root =
-            !resolution.input_absolute && resolution.inside_search_path &&
-            !resolution.escaped_search_path;
-    } else {
-        reference.inside_asset_root =
-            IsAssetReferenceInsideAssetRoot(reference.relative_path);
+        std::string(ResolutionSourceLabel(resolution.error));
+    reference.matched_asset_root = resolution.mount_root.string();
+    reference.path_is_absolute =
+        std::filesystem::path(std::string(path)).is_absolute();
+    if (reference.path_is_absolute) {
+        reference.absolute_path =
+            std::filesystem::path(std::string(path)).lexically_normal();
     }
-    reference.escaped_asset_root = resolution.escaped_search_path;
+    reference.inside_asset_root = resolution.IsValid();
+    reference.escaped_asset_root =
+        resolution.error == ResourceLocationError::EscapesMount ||
+        reference.path_is_absolute ||
+        (!resolution.scheme.empty() && resolution.scheme != "game");
 
     std::error_code error;
     reference.exists =
@@ -143,8 +122,7 @@ EditorAssetReference BuildReference(
     if (!reference.inside_asset_root) {
         reference.status = EditorAssetReferenceStatus::OutsideAssetRoot;
         reference.diagnostic = BuildReferenceDiagnostic(
-            "Reference escapes asset root; store project asset paths "
-            "relative to the asset root.",
+            "Reference escapes asset root; store a game:// identifier.",
             reference);
     } else if (reference.exists) {
         reference.status = EditorAssetReferenceStatus::Available;

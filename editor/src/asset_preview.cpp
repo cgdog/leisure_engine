@@ -31,25 +31,6 @@ bool MatchesKey(const EditorAssetPreviewCacheEntry& entry,
     return type == EditorAssetType::Unknown || entry.type == type;
 }
 
-std::string_view AssetPathResolutionSourceLabel(
-    ResourcePathResolutionSource source) {
-    switch (source) {
-    case ResourcePathResolutionSource::Empty:
-        return "empty";
-    case ResourcePathResolutionSource::Absolute:
-        return "absolute";
-    case ResourcePathResolutionSource::SearchPath:
-        return "search path";
-    case ResourcePathResolutionSource::WorkingDirectory:
-        return "working directory";
-    case ResourcePathResolutionSource::MissingSearchPath:
-        return "missing under search path";
-    case ResourcePathResolutionSource::MissingRelative:
-        return "missing relative";
-    }
-    return "unknown";
-}
-
 }  // namespace
 
 EditorAssetPreviewCache::EditorAssetPreviewCache(size_t capacity)
@@ -186,26 +167,8 @@ bool CanPreviewAssetAsImage(EditorAssetType type) {
 }
 
 std::string BuildAssetPathResolutionDetail(
-    const ResourcePathResolution& resolution) {
-    std::ostringstream stream;
-    stream << "requested '" << resolution.input_path
-           << "', resolved '" << resolution.resolved_path
-           << "', source "
-           << AssetPathResolutionSourceLabel(resolution.source)
-           << ", exists " << (resolution.exists ? "yes" : "no")
-           << ", inside search path "
-           << (resolution.inside_search_path ? "yes" : "no");
-    if (!resolution.matched_search_path.empty()) {
-        stream << ", matched search path '"
-               << resolution.matched_search_path << "'";
-    }
-    if (resolution.input_absolute) {
-        stream << ", absolute reference yes";
-    }
-    if (resolution.escaped_search_path) {
-        stream << ", escaped search path yes";
-    }
-    return stream.str();
+    const ResourceLocation& location) {
+    return ResourceLocator::Describe(location);
 }
 
 std::string ShaderPropertyTypeName(ShaderPropertyType type) {

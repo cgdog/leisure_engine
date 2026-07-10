@@ -29,10 +29,18 @@ namespace leisure {
      */
     class Renderer : public IRenderer {
     public:
+        /** Creates a renderer whose runtime dependencies are not initialized. */
         Renderer();
+        /**
+         * Creates a renderer with logical-resource resolution for CPU-only
+         * shader reflection and tooling operations.
+         */
+        explicit Renderer(const ResourceLocator& resource_locator);
+        /** Releases renderer-owned resources. */
         ~Renderer() override;
 
-        bool Initialize(IRHIDevice* device, IRHISwapchain* swapchain) override;
+        bool Initialize(IRHIDevice* device, IRHISwapchain* swapchain,
+                        const ResourceLocator& resource_locator) override;
         bool RenderFrame(IRHICommandBuffer* command_buffer,
                          uint32_t image_index, uint32_t frame_index,
                          const RenderFrameData& frame_data,
@@ -398,6 +406,7 @@ namespace leisure {
     private:
         IRHIDevice* device_ = nullptr;
         IRHISwapchain* swapchain_ = nullptr;
+        const ResourceLocator* resource_locator_ = nullptr;
 
         // Resource management
         std::unordered_map<ShaderHandle, ShaderResource> shaders_;

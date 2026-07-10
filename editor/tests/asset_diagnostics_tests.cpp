@@ -19,32 +19,23 @@ EditorAssetRecord MakeShaderAssetRecord(std::filesystem::path path) {
 
 }  // namespace
 
-TEST(AssetDiagnosticsTest, JoinsSearchPaths) {
-    EXPECT_EQ(JoinAssetSearchPaths({}), "<none>");
-    EXPECT_EQ(
-        JoinAssetSearchPaths({"assets", "engine/shaders"}),
-        "assets, engine/shaders");
-}
+TEST(AssetDiagnosticsTest, BuildsLogicalResourceResolutionDetail) {
+    ResourceLocation resolution;
+    resolution.identifier = "game://textures/missing.png";
+    resolution.scheme = "game";
+    resolution.mount_root = "/project/assets";
+    resolution.physical_path = "/project/assets/textures/missing.png";
+    resolution.error = ResourceLocationError::None;
 
-TEST(AssetDiagnosticsTest, BuildsResolutionDetailWithSearchPaths) {
-    ResourcePathResolution resolution;
-    resolution.input_path = "textures/missing.png";
-    resolution.resolved_path = "/project/assets/textures/missing.png";
-    resolution.matched_search_path = "/project/assets";
-    resolution.source = ResourcePathResolutionSource::MissingSearchPath;
-    resolution.exists = false;
-    resolution.inside_search_path = true;
+    const std::string detail = BuildAssetResolutionDetail(resolution);
 
-    const std::string detail =
-        BuildAssetResolutionDetail(resolution, "/project/assets");
-
-    EXPECT_NE(detail.find("requested 'textures/missing.png'"),
+    EXPECT_NE(detail.find("resource 'game://textures/missing.png'"),
               std::string::npos);
-    EXPECT_NE(detail.find("source missing under search path"),
+    EXPECT_NE(detail.find("scheme 'game'"),
               std::string::npos);
-    EXPECT_NE(detail.find("exists no"), std::string::npos);
-    EXPECT_NE(detail.find("search paths: /project/assets"),
+    EXPECT_NE(detail.find("mount '/project/assets'"),
               std::string::npos);
+    EXPECT_NE(detail.find("(missing)"), std::string::npos);
 }
 
 TEST(AssetDiagnosticsTest, BuildsShaderReflectionFailureDetail) {

@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 
 #include <algorithm>
 #include <array>
@@ -145,7 +144,7 @@ int main(int argc, char* argv[]) {
     auto* input = engine.GetInputSystem();
 
     const std::string fox_path =
-        leisure::examples::AssetPath(argv[0], "animation_demo", "Fox.glb");
+        "game://animation_demo/Fox.glb";
     const GLTFModelResourceHandle fox_handle = resources->LoadGLTF(fox_path);
     const GLTFModel* fox = resources->GetGLTFModel(fox_handle);
     if (!fox || !fox->IsLoaded() || fox->GetSkins().empty() ||
@@ -167,8 +166,7 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    const std::string checkerboard_path = leisure::examples::AssetPath(
-        argv[0], "primitives", "checkerboard.png");
+    const std::string checkerboard_path = "game://primitives/checkerboard.png";
     const TextureHandle checkerboard_handle =
         assets->LoadTexture(checkerboard_path);
     if (checkerboard_handle == INVALID_TEXTURE) {
@@ -178,12 +176,12 @@ int main(int argc, char* argv[]) {
 
     auto pbr_pipeline =
         assets->LoadMaterialPipeline(
-            leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
-            leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"));
+            "engine://shaders/pbr.vert.slang",
+            "engine://shaders/pbr.frag.slang");
     auto blinn_pipeline =
         assets->LoadMaterialPipeline(
-            leisure::examples::ShaderPath(argv[0], "blinn_phong.vert.slang"),
-            leisure::examples::ShaderPath(argv[0], "blinn_phong.frag.slang"));
+            "engine://shaders/blinn_phong.vert.slang",
+            "engine://shaders/blinn_phong.frag.slang");
     if (pbr_pipeline == INVALID_PIPELINE ||
         blinn_pipeline == INVALID_PIPELINE) {
         LOG_ERROR("Failed to create animation demo pipelines");

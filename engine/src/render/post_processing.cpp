@@ -1,7 +1,6 @@
 #include "leisure/render/post_processing.h"
 
 #include <algorithm>
-#include <filesystem>
 
 #include <leisure/math/math.h>
 #include <leisure/core/logger.h>
@@ -13,40 +12,28 @@
 #include "leisure/rhi/rhi_constants.h"
 
 namespace leisure {
-namespace {
-
-std::string ShaderPath(
-    const std::string& directory, const std::string& filename) {
-    return (std::filesystem::path(directory) / filename).string();
-}
-
-}  // namespace
-
 PostProcessing::~PostProcessing() {
     Cleanup();
 }
 
-bool PostProcessing::Initialize(
-    IRenderer* renderer, const std::string& shader_directory) {
+bool PostProcessing::Initialize(IRenderer* renderer) {
     Cleanup();
     if (!renderer) {
         return false;
     }
     renderer_ = renderer;
-    shader_directory_ = shader_directory;
-
     fullscreen_vertex_ = renderer_->LoadShader(
-        ShaderPath(shader_directory_, "fullscreen.vert.slang"), "main");
+        "engine://shaders/post_processing/fullscreen.vert.slang", "main");
     bloom_extract_fragment_ = renderer_->LoadShader(
-        ShaderPath(shader_directory_, "bloom_extract.frag.slang"), "main");
+        "engine://shaders/post_processing/bloom_extract.frag.slang", "main");
     bloom_blur_fragment_ = renderer_->LoadShader(
-        ShaderPath(shader_directory_, "bloom_blur.frag.slang"), "main");
+        "engine://shaders/post_processing/bloom_blur.frag.slang", "main");
     bloom_composite_fragment_ = renderer_->LoadShader(
-        ShaderPath(shader_directory_, "bloom_composite.frag.slang"), "main");
+        "engine://shaders/post_processing/bloom_composite.frag.slang", "main");
     vignette_fragment_ = renderer_->LoadShader(
-        ShaderPath(shader_directory_, "vignette.frag.slang"), "main");
+        "engine://shaders/post_processing/vignette.frag.slang", "main");
     tone_mapping_fragment_ = renderer_->LoadShader(
-        ShaderPath(shader_directory_, "tone_mapping.frag.slang"), "main");
+        "engine://shaders/post_processing/tone_mapping.frag.slang", "main");
 
     if (fullscreen_vertex_ == INVALID_SHADER ||
         !EnsureRenderTextures(

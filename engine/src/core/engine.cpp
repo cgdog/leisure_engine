@@ -133,33 +133,6 @@ namespace leisure {
             return surface;
         }
 
-        std::string ResolveRuntimeShaderPath(
-            const std::string& shader_directory,
-            const char* shader_name) {
-            std::vector<std::filesystem::path> candidates;
-            const std::filesystem::path configured_dir(shader_directory);
-            candidates.push_back(configured_dir / shader_name);
-            candidates.push_back(
-                std::filesystem::current_path() / configured_dir /
-                shader_name);
-            candidates.push_back(
-                std::filesystem::current_path() / "shaders" / shader_name);
-
-            for (const auto& candidate : candidates) {
-                std::error_code exists_error;
-                if (!std::filesystem::exists(candidate, exists_error)) {
-                    continue;
-                }
-                std::error_code canonical_error;
-                const std::filesystem::path canonical =
-                    std::filesystem::weakly_canonical(
-                        candidate, canonical_error);
-                return canonical_error ? candidate.string()
-                                       : canonical.string();
-            }
-
-            return candidates.front().string();
-        }
     }  // namespace
 
     struct Engine::FrameRunContext {
@@ -710,6 +683,30 @@ namespace leisure {
         LOG_INFO("Engine Initialize()");
 
         config_ = config;
+        std::string runtime_path_error;
+        std::optional<RuntimePaths> discovered_paths = RuntimePaths::Discover(
+            config.application_name, config.runtime_path_overrides,
+            &runtime_path_error);
+        if (!discovered_paths) {
+            LOG_ERROR("Failed to discover runtime paths: {}",
+                      runtime_path_error);
+            return false;
+        }
+        runtime_paths_ = std::make_unique<RuntimePaths>(
+            std::move(*discovered_paths));
+        if (!runtime_paths_->EnsureWritableDirectories(&runtime_path_error)) {
+            LOG_ERROR("Failed to initialize writable runtime paths: {}",
+                      runtime_path_error);
+            runtime_paths_.reset();
+            return false;
+        }
+        resource_locator_ =
+            std::make_unique<ResourceLocator>(*runtime_paths_);
+        LOG_INFO("Runtime root: {}", runtime_paths_->RuntimeRoot().string());
+        for (const ResourceMount& mount : resource_locator_->GetMounts()) {
+            LOG_INFO("Resource mount {}:// -> {}", mount.scheme,
+                     mount.root.string());
+        }
         target_fps_.store(config.target_fps, std::memory_order_relaxed);
         const std::string backend_error =
             GetRHIBackendSupportError(config.graphics_backend);
@@ -730,7 +727,8 @@ namespace leisure {
         input_system_ = std::make_unique<InputSystem>(config.input);
         if (config.enable_audio) {
             audio_system_ = std::make_unique<AudioSystem>();
-            if (!audio_system_->Initialize(config.audio)) {
+            if (!audio_system_->Initialize(config.audio,
+                                           *resource_locator_)) {
                 LOG_ERROR("Failed to initialize audio system");
                 audio_system_.reset();
                 return false;
@@ -891,18 +889,17 @@ namespace leisure {
 
         // Initialize renderer
         renderer_ = rhi_device_->CreateRenderer();
-        if (!renderer_->Initialize(rhi_device_.get(), swapchain_.get())) {
+        if (!renderer_->Initialize(rhi_device_.get(), swapchain_.get(),
+                                   *resource_locator_)) {
             LOG_ERROR("Failed to initialize renderer");
             return false;
         }
         renderer_->SetPerformanceStats(performance_stats_.get());
         renderer_->SetRenderThreadingConfig(config_.render_threading);
 
-        ResourceManager::Config resource_config;
-        resource_config.search_paths = config_.asset_search_paths;
         resource_manager_ =
             std::make_unique<ResourceManager>(rhi_device_.get(),
-                                              std::move(resource_config));
+                                              *resource_locator_);
         render_assets_ = std::make_unique<RenderAssetManager>(
             resource_manager_.get(), renderer_.get());
         
@@ -927,7 +924,7 @@ namespace leisure {
             overlay_renderer_ = std::make_unique<OverlayRenderer>();
             if (!overlay_renderer_->Initialize(
                     renderer_.get(), rhi_device_.get(),
-                    config_.shader_directory, config_.ui_font_paths)) {
+                    config_.ui_font_paths)) {
                 LOG_ERROR("Failed to initialize the Runtime Overlay UI");
                 return false;
             }
@@ -1120,10 +1117,10 @@ namespace leisure {
             renderer_->WaitIdle();
         }
         cascaded_shadows_ = std::make_unique<CascadedShadowMap>();
-        const std::string depth_shader = ResolveRuntimeShaderPath(
-            config_.shader_directory, "csm_depth.vert.slang");
-        const std::string instanced_depth_shader = ResolveRuntimeShaderPath(
-            config_.shader_directory, "csm_instanced_depth.vert.slang");
+        const std::string depth_shader =
+            "engine://shaders/csm_depth.vert.slang";
+        const std::string instanced_depth_shader =
+            "engine://shaders/csm_instanced_depth.vert.slang";
         if (!cascaded_shadows_->Initialize(
                 rhi_device_.get(), renderer_.get(), depth_shader,
                 config_.cascaded_shadows, GetFramesInFlight(),
@@ -1226,12 +1223,8 @@ namespace leisure {
         }
 
         MaterialPipelineDesc skybox_desc;
-        skybox_desc.vertex_shader =
-            ResolveRuntimeShaderPath(config_.shader_directory,
-                                     "skybox.vert.slang");
-        skybox_desc.fragment_shader =
-            ResolveRuntimeShaderPath(config_.shader_directory,
-                                     "skybox.frag.slang");
+        skybox_desc.vertex_shader = "engine://shaders/skybox.vert.slang";
+        skybox_desc.fragment_shader = "engine://shaders/skybox.frag.slang";
         skybox_desc.pipeline_state.cull_mode = CullMode::None;
         skybox_desc.pipeline_state.depth_test_enable = false;
         skybox_desc.pipeline_state.depth_write_enable = false;
@@ -1347,6 +1340,8 @@ namespace leisure {
 
         render_assets_.reset();
         resource_manager_.reset();
+        resource_locator_.reset();
+        runtime_paths_.reset();
         
         // 3. Cleanup renderer resources (shaders, meshes, pipelines, etc.)
         if (renderer_) {

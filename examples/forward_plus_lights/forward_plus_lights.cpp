@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 #include "../common/gizmo_utils.h"
 
 #include <leisure/core/engine.h>
@@ -119,16 +118,16 @@ int main(int argc, char* argv[]) {
     Scene* scene = engine.GetScene();
 
     auto pipeline = assets->LoadMaterialPipeline(
-        leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
-        leisure::examples::ShaderPath(argv[0], "forward_plus_pbr.frag.slang")
+        "engine://shaders/pbr.vert.slang",
+        "engine://shaders/forward_plus_pbr.frag.slang"
     );
     if (!pipeline) return -1;
 
     MaterialPipelineDesc gizmo_desc;
     gizmo_desc.vertex_shader =
-        leisure::examples::ShaderPath(argv[0], "gizmo.vert.slang");
+        "engine://shaders/gizmo.vert.slang";
     gizmo_desc.fragment_shader =
-        leisure::examples::ShaderPath(argv[0], "gizmo.frag.slang");
+        "engine://shaders/gizmo.frag.slang";
     gizmo_desc.pipeline_state =
         example::MakeGizmoPipelineDesc(INVALID_SHADER, INVALID_SHADER);
     auto gizmo_pipeline = assets->LoadMaterialPipeline(gizmo_desc);
@@ -142,7 +141,7 @@ int main(int argc, char* argv[]) {
     shadow_config.caster_layer_mask = LayerBit(kWorldLayer);
     if (!local_shadows.Initialize(
             engine.GetDevice(), renderer,
-            leisure::examples::ShaderPath(argv[0], "csm_depth.vert.slang"),
+            "engine://shaders/csm_depth.vert.slang",
             shadow_config, engine.GetFramesInFlight())) {
         return -1;
     }

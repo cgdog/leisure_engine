@@ -3,6 +3,7 @@
 #include "shader_compiler_config.h"
 
 #include <leisure/core/logger.h>
+#include <leisure/core/runtime_paths.h>
 
 #include <algorithm>
 #include <chrono>
@@ -23,7 +24,6 @@
 #include <process.h>
 #include <windows.h>
 #elif defined(__APPLE__)
-#include <mach-o/dyld.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -39,37 +39,9 @@ namespace leisure {
 namespace {
 
 std::filesystem::path GetExecutableDirectory() {
-#ifdef _WIN32
-    std::wstring buffer(32768, L'\0');
-    const DWORD length = GetModuleFileNameW(
-        nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-    if (length > 0 && length < buffer.size()) {
-        buffer.resize(length);
-        return std::filesystem::path(buffer).parent_path();
-    }
-#elif defined(__APPLE__)
-    uint32_t size = 0;
-    _NSGetExecutablePath(nullptr, &size);
-    std::string buffer(size, '\0');
-    if (_NSGetExecutablePath(buffer.data(), &size) == 0) {
-        std::error_code error;
-        const auto executable =
-            std::filesystem::weakly_canonical(buffer.c_str(), error);
-        if (!error) {
-            return executable.parent_path();
-        }
-        return std::filesystem::path(buffer.c_str()).parent_path();
-    }
-#elif defined(__linux__)
-    std::string buffer(4096, '\0');
-    const ssize_t length =
-        readlink("/proc/self/exe", buffer.data(), buffer.size() - 1);
-    if (length > 0) {
-        buffer.resize(static_cast<size_t>(length));
-        return std::filesystem::path(buffer).parent_path();
-    }
-#endif
-    return {};
+    const auto paths = RuntimePaths::Discover(
+        "Leisure Shader Compiler", RuntimePathOverrides{});
+    return paths ? paths->ExecutableDirectory() : std::filesystem::path{};
 }
 
 bool IsExecutableFile(const std::filesystem::path& path) {

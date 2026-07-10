@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
@@ -15,9 +14,7 @@ using namespace leisure;
 int main(int argc, char* argv[]) {
     SetLogLevel(LogLevel::Debug);
 
-    std::string texture_path = leisure::examples::AssetPath(
-        argv[0], "compressed_textures",
-        "FlightHelmet_baseColor_basis.ktx2");
+    std::string texture_path = "game://compressed_textures/FlightHelmet_baseColor_basis.ktx2";
     if (argc > 1) {
         texture_path = argv[1];
     }
@@ -48,9 +45,9 @@ int main(int argc, char* argv[]) {
 
     MaterialPipelineDesc pipeline_desc;
     pipeline_desc.vertex_shader =
-        leisure::examples::ShaderPath(argv[0], "textured_quad.vert.slang");
+        "engine://shaders/textured_quad.vert.slang";
     pipeline_desc.fragment_shader =
-        leisure::examples::ShaderPath(argv[0], "textured_quad.frag.slang");
+        "engine://shaders/textured_quad.frag.slang";
     pipeline_desc.pipeline_state.cull_mode = CullMode::None;
     pipeline_desc.pipeline_state.depth_test_enable = false;
     pipeline_desc.pipeline_state.depth_write_enable = false;

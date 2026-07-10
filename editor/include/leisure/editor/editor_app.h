@@ -337,10 +337,8 @@ private:
 
     void SetProjectStatus(std::string level, std::string message);
     void AddLog(std::string level, std::string message);
-    std::filesystem::path ShaderPath(const std::string& shader_name) const;
-
     Engine engine_;
-    std::filesystem::path executable_dir_;
+    std::filesystem::path user_data_root_;
     std::filesystem::path project_root_;
     std::filesystem::path asset_root_;
     std::filesystem::path current_scene_path_;

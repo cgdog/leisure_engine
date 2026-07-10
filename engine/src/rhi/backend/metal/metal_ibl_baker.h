@@ -8,7 +8,7 @@
 namespace leisure {
 
 bool BakeEnvironmentIBLWithMetal(IRHIDevice* device,
-                                 const std::string& hdr_path,
+                                 const std::string& engine_shader_directory,
                                  const float* hdr_data,
                                  int hdr_width,
                                  int hdr_height,

@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
@@ -60,8 +59,8 @@ int main(int argc, char* argv[]) {
     auto* input = engine.GetInputSystem();
 
     auto pipeline = assets->LoadMaterialPipeline(
-        leisure::examples::ShaderPath(argv[0], "simple_color.vert.slang"),
-        leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang"));
+        "engine://shaders/simple_color.vert.slang",
+        "engine://shaders/simple_color.frag.slang");
     if (!pipeline) {
         return -1;
     }

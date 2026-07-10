@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
@@ -59,9 +58,9 @@ int main(int argc, char* argv[]) {
 
     MaterialPipelineDesc opaque_desc;
     opaque_desc.vertex_shader =
-        leisure::examples::ShaderPath(argv[0], "simple_color.vert.slang");
+        "engine://shaders/simple_color.vert.slang";
     opaque_desc.fragment_shader =
-        leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang");
+        "engine://shaders/simple_color.frag.slang";
     auto opaque_pipeline =
         assets->LoadMaterialPipeline(opaque_desc);
 

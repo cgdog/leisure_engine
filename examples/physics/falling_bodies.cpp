@@ -32,7 +32,7 @@ int main(int argc, char* argv[]) {
 
     examples::physics::RenderResources render_resources;
     if (!examples::physics::CreateRenderResources(
-            argv[0], &engine, scene, &render_resources)) {
+            &engine, scene, &render_resources)) {
         return -1;
     }
 

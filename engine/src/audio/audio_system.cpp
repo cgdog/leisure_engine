@@ -1,4 +1,5 @@
 #include "leisure/audio/audio_system.h"
+#include "leisure/core/resource_locator.h"
 
 #include <algorithm>
 #include <chrono>
@@ -75,6 +76,7 @@ struct AudioSystem::Impl {
     bool sfx_group_initialized = false;
     bool ui_group_initialized = false;
     AudioSystemConfig config;
+    const ResourceLocator* resource_locator = nullptr;
     float master_volume = 1.0f;
     float music_volume = 1.0f;
     float sfx_volume = 1.0f;
@@ -417,9 +419,12 @@ AudioSystem::~AudioSystem() {
     Shutdown();
 }
 
-bool AudioSystem::Initialize(const AudioSystemConfig& config) {
+bool AudioSystem::Initialize(
+    const AudioSystemConfig& config,
+    const ResourceLocator& resource_locator) {
     Shutdown();
     impl_->config = config;
+    impl_->resource_locator = &resource_locator;
     ma_engine_config engine_config = ma_engine_config_init();
     engine_config.sampleRate = config.sample_rate;
     engine_config.channels = config.channels;
@@ -569,7 +574,14 @@ void AudioSystem::DestroySource(AudioSourceHandle handle) {
 }
 
 AudioSourceHandle AudioSystem::CreateSource(const AudioSourceDesc& desc) {
-    if (!IsInitialized() || desc.path.empty()) {
+    if (!IsInitialized() || !impl_->resource_locator || desc.path.empty()) {
+        return {};
+    }
+    const ResourceLocation location =
+        impl_->resource_locator->Resolve(desc.path);
+    if (!location.IsValid()) {
+        LOG_ERROR("Unable to resolve audio resource: {}",
+                  ResourceLocator::Describe(location));
         return {};
     }
     auto source_impl = std::make_unique<AudioSourceComponent::Impl>();
@@ -587,12 +599,13 @@ AudioSourceHandle AudioSystem::CreateSource(const AudioSourceDesc& desc) {
         flags |= MA_SOUND_FLAG_NO_SPATIALIZATION;
     }
     const ma_result result = ma_sound_init_from_file(
-        &impl_->engine, desc.path.c_str(), flags,
+        &impl_->engine, location.physical_path.string().c_str(), flags,
         impl_->GroupForBus(desc.bus), nullptr, &source_impl->sound);
     if (result != MA_SUCCESS) {
         LOG_ERROR(
             "Failed to load audio '{}': {}",
-            desc.path, ma_result_description(result));
+            ResourceLocator::Describe(location),
+            ma_result_description(result));
         return {};
     }
     source_impl->initialized = true;

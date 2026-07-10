@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 
 #include <leisure/core/engine.h>
 #include <leisure/core/render_asset_manager.h>
@@ -41,8 +40,8 @@ int main(int argc, char* argv[]) {
     }
 
     auto pipeline = assets->LoadMaterialPipeline(
-        leisure::examples::ShaderPath(argv[0], "custom_wave.vert.slang"),
-        leisure::examples::ShaderPath(argv[0], "custom_wave.frag.slang"));
+        "engine://shaders/custom_wave.vert.slang",
+        "engine://shaders/custom_wave.frag.slang");
     if (!pipeline) {
         LOG_ERROR("Failed to create custom shader pipeline");
         return -1;

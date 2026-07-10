@@ -24,7 +24,6 @@ struct SceneRuntimeBridgeContext {
     RenderAssetManager* assets = nullptr;
     PhysicsWorld* physics_world = nullptr;
     Camera* editor_camera = nullptr;
-    std::filesystem::path shader_directory;
 };
 
 class SceneRuntimeBridge {

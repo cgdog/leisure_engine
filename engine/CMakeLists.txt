@@ -10,7 +10,8 @@ target_sources(${engine_name}
     src/core/window_factory.cpp
     src/core/platform/desktop/glfw_window.cpp
     src/core/frame_scheduler.cpp
-    src/core/resource_path_resolver.cpp
+    src/core/runtime_paths.cpp
+    src/core/resource_locator.cpp
     src/core/render_asset_manager.cpp
     src/core/resource_manager.cpp
     src/core/camera.cpp
@@ -223,19 +224,34 @@ if(LEISURE_BUILD_BENCHMARKS)
 endif()
 
 if(LEISURE_BUILD_TESTS)
-    add_executable(leisure_resource_path_resolver_tests)
-    target_sources(leisure_resource_path_resolver_tests
+    add_executable(leisure_resource_locator_tests)
+    target_sources(leisure_resource_locator_tests
         PRIVATE
-            tests/resource_path_resolver_tests.cpp
+            tests/resource_locator_tests.cpp
     )
-    target_link_libraries(leisure_resource_path_resolver_tests
+    target_link_libraries(leisure_resource_locator_tests
         PRIVATE
             leisure_engine
             GTest::gtest_main
     )
     add_test(
-        NAME leisure_resource_path_resolver_tests
-        COMMAND leisure_resource_path_resolver_tests
+        NAME leisure_resource_locator_tests
+        COMMAND leisure_resource_locator_tests
+    )
+
+    add_executable(leisure_runtime_paths_tests)
+    target_sources(leisure_runtime_paths_tests
+        PRIVATE
+            tests/runtime_paths_tests.cpp
+    )
+    target_link_libraries(leisure_runtime_paths_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_runtime_paths_tests
+        COMMAND leisure_runtime_paths_tests
     )
 
     add_executable(leisure_scene_hierarchy_tests)

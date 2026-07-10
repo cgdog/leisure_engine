@@ -54,7 +54,7 @@ constexpr PostProcessEffectHandle INVALID_POST_PROCESS_EFFECT = 0xFFFFFFFF;
 struct CustomPostProcessDesc {
     /** Human-readable RenderGraph pass name. */
     std::string name;
-    /** Slang fragment shader source path. */
+    /** Logical Slang fragment-shader resource identifier. */
     std::string fragment_shader;
     /** Initial effect enabled state. */
     bool enabled = true;
@@ -70,8 +70,8 @@ public:
     /** Releases owned render textures, shaders, and pipelines. */
     ~PostProcessing();
 
-    /** Loads built-in shaders and creates fullscreen pipelines. */
-    bool Initialize(IRenderer* renderer, const std::string& shader_directory);
+    /** Loads built-in `engine://` shaders and creates fullscreen pipelines. */
+    bool Initialize(IRenderer* renderer);
     /** Releases all renderer resources. */
     void Cleanup();
 
@@ -122,7 +122,6 @@ private:
         uint32_t image_index, bool present);
 
     IRenderer* renderer_ = nullptr;
-    std::string shader_directory_;
     bool enabled_ = true;
     uint32_t width_ = 0;
     uint32_t height_ = 0;

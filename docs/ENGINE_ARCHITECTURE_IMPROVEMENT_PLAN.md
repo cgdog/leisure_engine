@@ -62,7 +62,7 @@ Status: 2026-07-04
 - Vulkan 是可用主后端，Metal 已经有编译和 conformance 方向，D3D12 可作为后续 contract 验证目标。
 - RenderGraph 已经不是纯 immediate pass 调用，已经能做 dependency sort、compile inspection、resource lifetime、per-resource initial/final state、access/barrier state inspection、compiled barrier plan、entry/exit barrier inspection 与 execution emission、per-pass barrier emission batches、transient allocation/aliasing inspection，并能通过 `IRHICommandBuffer::ResourceBarrier` 消费已存在的 renderer texture/buffer barriers 和 backbuffer present/color-attachment barriers；RHI command buffer 也已经有显式 attachment load/store/clear ops contract；compile result 能列出 transient texture/buffer descriptors、实际使用的 imported texture/buffer handles、显式 imported texture/buffer metadata，以及 attachment load/store/clear ops；scene/MRT/fullscreen/backbuffer overlay pass setup 已开始从 compiled RenderGraph context 读取 attachment ops。
 - Editor 已经形成资产、场景、material、preview、validation、dirty guard 和 play session 的早期闭环。
-- RHI conformance 与 per-backend capability artifact/schema validator、example smoke、ResourcePathResolver、ResourceManager diagnostics、FrameScheduler、RenderGraph、PerformanceStats CPU scopes 与 overlay 摘要、Serialization tests 等护栏已经开始建立。
+- RHI conformance 与 per-backend capability artifact/schema validator、example smoke、ResourceLocator、ResourceManager diagnostics、FrameScheduler、RenderGraph、PerformanceStats CPU scopes 与 overlay 摘要、Serialization tests 等护栏已经开始建立。
 - Examples 覆盖渲染、动画、物理、audio、serialization、terrain、post-processing、overlay、forward+/deferred 等功能，是重构回归观测资产。
 
 ## 系统级改进方向
@@ -171,7 +171,7 @@ Status: 2026-07-04
 - 引入 `GPUUploadQueue`：staging buffer、mipmap、format fallback、transfer barriers、fence-deferred release。
 - `RenderAssetManager` 管 renderer handle cache、placeholder、async request 状态和 GPU lifetime。
 - IBL bake 拆到 `EnvironmentImporter` 或 `IBLBakeService`，支持离线缓存和 runtime fallback。
-- 资源失败信息统一使用 `ResourcePathResolver` 诊断结构，避免 editor/runtime 各写一套错误文案。
+- 资源失败信息统一使用 `ResourceLocator` / `ResourceLocation` 诊断结构，避免 editor/runtime 各写一套错误文案。
 
 完成标准：
 
@@ -233,7 +233,7 @@ Status: 2026-07-04
 交付：
 
 - 保持并扩展 `docs/ARCHITECTURE_DECISIONS/`，记录 FrameScheduler、RenderGraph、RHI、Asset pipeline、Scene/ECS 的关键决策。
-- 扩展 engine core tests：Transform、Scene hierarchy、RenderGraph、ResourcePathResolver、ResourceManager cache key、第一片 SaveSystem Serialization guard、第一片 EventBus/Input action guard 已落地，EventBus cross-thread publish、InputAction rebinding 和 keyboard/mouse multi-device binding 已有第一片覆盖。
+- 扩展 engine core tests：Transform、Scene hierarchy、RenderGraph、ResourceLocator、ResourceManager cache key、第一片 SaveSystem Serialization guard、第一片 EventBus/Input action guard 已落地，EventBus cross-thread publish、InputAction rebinding 和 keyboard/mouse multi-device binding 已有第一片覆盖。
 - 将 fixed-frame example smoke 接入有显示环境的 CI/job，保存 screenshot、diff、perf JSON 和 logs。
 - 继续完善 RHI conformance，确保 Vulkan/Metal 同一 contract。
 - `PerformanceStats` CPU scope 入口、Engine/FrameScheduler phase timing、perf artifact CPU-scope schema 和性能 overlay 摘要已有第一片 guard，后续接 Renderer 内部阶段 scope 和更完整 GPU profiler artifact。
@@ -371,7 +371,7 @@ P0，立即做或继续做：
 1. RenderGraph 从 transient/imported texture/buffer descriptor、load/store/clear、initial/final state、compiled barrier plan、entry/exit barrier execution emission、per-pass emission batch/hook、第一片 RHI command-buffer barrier consumption、第一片 RHI attachment-op contract、第一片 compiled attachment-op context consumption、第一片 depth-only pass descriptor/attachment-op consumption、第一片 transient allocation/aliasing inspection、第一片 transient GPU allocation/context resolve/barrier mapping、第一片 fence-safe transient resource pool、可配置 transient pool policy/telemetry、第一片 transient buffer bounded oversized reuse、第一片 transient texture oversized reuse opt-in policy、attachment logical extent guard 与 sampled oversized reuse guard/rejection telemetry、第一片 texture sampling subrect metadata/ToolUI consumer、普通材质与内建 post-processing 的 material/shader UV transform consumer、第一片 profiling label、第一片 CPU/GPU pass timing perf-report、第一片 fixed-frame smoke perf artifact schema/profile-summary guard、第一片 display-enabled smoke CTest lane、第一片 no-window display-smoke command-contract guard、第一片 reviewed display-baseline manifest guard、第一片 display-smoke screenshot variation guard、第一片 shader offline artifact manifest guard、第一片 KTX2 RGBA32 transcode fallback support guard、第一片 format/feature 可读诊断 guard、第一片 GPU debug marker scope、第一片 GPU timestamp query contract、第一片 RHI window/swapchain conformance harness/summary checker、第一片 backbuffer/present RHI consumption 和 debug dump 推到 display-capable CI 实跑、实际 reviewed display-smoke baselines、PBR/runtime overlay 或后端 texture view 消费 subrect metadata 与 sampled transient texture 复用执行。
 2. RHI conformance 继续覆盖 Vulkan/Metal ordinary paths，尤其是 shader artifact、format fallback、bind group、offscreen render/readback；capability artifact、case/backend log artifact contract 与 summary validator 已有第一片，后续让 CI 趋势和失败日志更容易定位 backend 差异。
 3. `Engine`/`FrameScheduler` 继续收缩，明确 fixed timestep 和 RuntimeWorld 入口；FrameScheduler fixed-step policy helper、manual-vs-automatic fixed-step planning、Engine physics phase consumption、phase profiling sink、Engine phase CPU scope 接入和性能 overlay 摘要已有第一片 guard。
-4. 扩展 Resource loader diagnostics、Serialization、Scene hierarchy、RenderGraph、EventBus、Input action 的 core tests；Texture/Mesh/glTF/Environment missing-file requested/resolved/search-path diagnostics、texture format unsupported、texture GPU-create failure、glTF parse failure、glTF subresource diagnostics、environment image failure、environment IBL bake failure diagnostics、SaveSystem 版本迁移、缺失迁移、未来 schema 拒绝、校验和、备份恢复、async roundtrip、empty-path failure、directory creation failure、directory target failure、same-path async serialization，以及 EventBus subscription lifecycle/event ordering/cross-thread publish、InputAction phase/map-disable cancel/rebinding/keyboard-mouse multi-device semantics 已有第一片 guard。
+4. 扩展 Resource loader diagnostics、Serialization、Scene hierarchy、RenderGraph、EventBus、Input action 的 core tests；Texture/Mesh/glTF/Environment missing-file logical identifier/mount/physical-candidate diagnostics、texture format unsupported、texture GPU-create failure、glTF parse failure、glTF subresource diagnostics、environment image failure、environment IBL bake failure diagnostics、SaveSystem 版本迁移、缺失迁移、未来 schema 拒绝、校验和、备份恢复、async roundtrip、empty-path failure、directory creation failure、directory target failure、same-path async serialization，以及 EventBus subscription lifecycle/event ordering/cross-thread publish、InputAction phase/map-disable cancel/rebinding/keyboard-mouse multi-device semantics 已有第一片 guard。
 5. 把 fixed-frame example smoke 放到有显示环境的 CI/job 中。
 
 P1，护栏稳定后做：

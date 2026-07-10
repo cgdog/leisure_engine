@@ -1,5 +1,4 @@
 #include "../common/example_runtime_options.h"
-#include "../example_paths.h"
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
@@ -64,9 +63,9 @@ int main(int argc, char* argv[]) {
 
     MaterialPipelineDesc scene_desc;
     scene_desc.vertex_shader =
-        leisure::examples::ShaderPath(argv[0], "simple_color.vert.slang");
+        "engine://shaders/simple_color.vert.slang";
     scene_desc.fragment_shader =
-        leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang");
+        "engine://shaders/simple_color.frag.slang";
     auto scene_shader = assets->LoadMaterialPipeline(scene_desc);
     if (scene_shader == INVALID_PIPELINE) {
         LOG_ERROR("Failed to create scene shader");
@@ -75,11 +74,9 @@ int main(int argc, char* argv[]) {
 
     MaterialPipelineDesc particle_desc;
     particle_desc.vertex_shader =
-        leisure::examples::ShaderPath(argv[0],
-                                      "particle_billboard.vert.slang");
+        "engine://shaders/particle_billboard.vert.slang";
     particle_desc.fragment_shader =
-        leisure::examples::ShaderPath(argv[0],
-                                      "particle_billboard.frag.slang");
+        "engine://shaders/particle_billboard.frag.slang";
     particle_desc.pipeline_state.blend_enable = true;
     particle_desc.pipeline_state.depth_write_enable = false;
     particle_desc.pipeline_state.cull_mode = CullMode::None;
@@ -135,8 +132,7 @@ int main(int argc, char* argv[]) {
     particles.SetSeed(1337);
     if (!particles.Initialize(
             renderer,
-            leisure::examples::ShaderPath(
-                argv[0], "gpu_particles_update.comp.slang"),
+            "engine://shaders/gpu_particles_update.comp.slang",
             engine.GetFramesInFlight())) {
         LOG_ERROR("Failed to initialize particle system");
         return -1;

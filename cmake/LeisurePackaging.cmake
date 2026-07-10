@@ -97,7 +97,7 @@ install(
 
 install(
     DIRECTORY "${PROJECT_SOURCE_DIR}/engine/shaders/"
-    DESTINATION "shaders"
+    DESTINATION "resources/engine/shaders"
     FILES_MATCHING
         PATTERN "*.slang"
         PATTERN "*.spv")
@@ -106,30 +106,30 @@ install(
     FILES
         "${PROJECT_SOURCE_DIR}/examples/gltf_demo/DamagedHelmet.glb"
         "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
-    DESTINATION "assets/gltf_demo")
+    DESTINATION "resources/game/gltf_demo")
 install(
     FILES "${PROJECT_SOURCE_DIR}/examples/primitives/checkerboard.png"
-    DESTINATION "assets/primitives")
+    DESTINATION "resources/game/primitives")
 install(
     FILES
         "${PROJECT_SOURCE_DIR}/examples/animation_demo/Fox.glb"
         "${PROJECT_SOURCE_DIR}/examples/animation_demo/ASSET_LICENSE.md"
-    DESTINATION "assets/animation_demo")
+    DESTINATION "resources/game/animation_demo")
 install(
     FILES "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
-    DESTINATION "assets/physics")
+    DESTINATION "resources/game/physics")
 install(
     FILES "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
-    DESTINATION "assets/pbr_refraction")
+    DESTINATION "resources/game/pbr_refraction")
 install(
     FILES "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
-    DESTINATION "assets/pbr_scattering")
+    DESTINATION "resources/game/pbr_scattering")
 install(
     FILES
         "${PROJECT_SOURCE_DIR}/examples/audio/bgm.ogg"
         "${PROJECT_SOURCE_DIR}/examples/audio/sfx.wav"
         "${PROJECT_SOURCE_DIR}/examples/audio/ui.mp3"
-    DESTINATION "assets/audio")
+    DESTINATION "resources/game/audio")
 install(FILES "${PROJECT_SOURCE_DIR}/Readme.md" DESTINATION ".")
 
 if(APPLE AND "VULKAN" IN_LIST LEISURE_RHI_BACKENDS)

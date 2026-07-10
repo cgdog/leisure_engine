@@ -160,7 +160,6 @@ public:
     IRenderer* GetRenderer() const { return renderer_; }
 
 private:
-    std::string NormalizePath(const std::string& path) const;
     std::string BuildShaderKey(const std::string& path,
                                const std::string& entry_point) const;
     std::string BuildPipelineKey(const MaterialPipelineDesc& desc) const;

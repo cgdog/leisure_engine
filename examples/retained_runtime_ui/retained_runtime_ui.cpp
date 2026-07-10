@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
@@ -766,9 +765,6 @@ int main(int argc, char* argv[]) {
     config.window_height = 720;
     config.enable_tool_ui = state.screenshot_path.empty();
     config.enable_overlay_ui = true;
-    config.shader_directory =
-        (leisure::examples::ExecutableDir(argv[0]) / "shaders").string();
-
     Engine engine;
     if (!engine.Initialize(config)) {
         LOG_ERROR("Failed to initialize engine");
@@ -776,8 +772,7 @@ int main(int argc, char* argv[]) {
     }
     if (auto* assets = engine.GetRenderAssets()) {
         const std::string checkerboard_path =
-            leisure::examples::AssetPath(
-                argv[0], "primitives", "checkerboard.png");
+            "game://primitives/checkerboard.png";
         state.checkerboard_texture = assets->LoadTexture(checkerboard_path);
         if (state.checkerboard_texture == INVALID_TEXTURE) {
             LOG_WARN("Retained UI image preview texture failed to load: {}",

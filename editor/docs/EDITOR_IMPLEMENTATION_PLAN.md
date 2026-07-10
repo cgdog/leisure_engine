@@ -606,7 +606,7 @@ editor/
   - `enable_tool_ui = true`
   - `enable_performance_stats = true`
   - `enable_physics = false`，Play Mode 再启用或单独配置
-  - `asset_search_paths` 来自当前项目
+  - 当前项目资产目录原子替换 `game` resource mount
 - 在 `OnStart` 或初始化阶段创建默认编辑场景、默认相机和基础灯光。
 - 每帧更新编辑相机、命令队列、文件监听和 runtime bridge。
 - 绘制所有 editor panels。
@@ -1113,7 +1113,7 @@ Status: partially implemented, with the document/save/undo path in place.
 - M3 的第八个切片已完成：Scene 资产可从 Asset Browser 按钮或 Viewport drop 触发 Load Scene，并复用 M6 的 dirty action guard。
 - M3 的第九个切片已完成：runtime rebuild 加载 glTF、albedo texture、
   environment map 和 editor shader 前会报告请求路径、解析路径和
-  ResourceManager search paths；缺失文件和 loader/烘焙失败会显示不同日志。
+  ResourceLocator mount 信息；缺失文件和 loader/烘焙失败会显示不同日志。
 - M3 的第十个切片已完成：AssetDatabase 记录资产 size 和 last-write-time；
   Asset Browser 选中资产时显示文件状态、大小、修改时间、目录和绝对路径。
 - M3 的第十一个切片已完成：新增 `EditorAssetReference` 收集当前场景引用的
@@ -1514,7 +1514,7 @@ Status: partially implemented, with the document/save/undo path in place.
   可读取项目根目录或 `.leisureproject` 文件路径，项目文件缺失时会回退到
   默认项目设置。
 - Project root、项目文件中的 `asset_root`、`startup_scene` 和
-  `editor.last_open_scene` 会驱动 ResourceManager search paths、
+  `editor.last_open_scene` 会驱动 `game` resource mount、
   RenderAssetManager handle cache、Asset Browser 扫描和当前 scene 路径。
 - 已实现 Recent Projects 列表，可从 File 菜单或 Project 面板重新打开最近项目；
   Project 面板可 Forget 单个项目或 Clear 全部最近项目；列表会持久化到用户配置

@@ -122,29 +122,6 @@ const char* TextureColorSpaceLabel(bool srgb) {
     return srgb ? "sRGB" : "linear";
 }
 
-std::filesystem::path ExecutableDir(int argc, char** argv) {
-    std::filesystem::path executable_path =
-        (argc > 0 && argv && argv[0] && argv[0][0] != '\0')
-            ? std::filesystem::path(argv[0])
-            : std::filesystem::current_path();
-
-    if (!executable_path.is_absolute()) {
-        executable_path = std::filesystem::current_path() / executable_path;
-    }
-
-    std::error_code error;
-    std::filesystem::path canonical_path =
-        std::filesystem::weakly_canonical(executable_path, error);
-    if (!error) {
-        executable_path = canonical_path;
-    }
-
-    if (executable_path.has_parent_path()) {
-        return executable_path.parent_path();
-    }
-    return std::filesystem::current_path();
-}
-
 std::filesystem::path NormalizeUserPath(std::string_view value) {
     if (value.empty()) {
         return {};
@@ -171,9 +148,23 @@ std::string NormalizeAssetReferenceString(std::string_view path) {
     if (path.empty()) {
         return {};
     }
-    return std::filesystem::path(std::string(path))
+    constexpr std::string_view game_prefix = "game://";
+    if (path.starts_with(game_prefix)) {
+        path.remove_prefix(game_prefix.size());
+    }
+    return std::filesystem::path(path)
         .lexically_normal()
         .generic_string();
+}
+
+std::string GameResourceIdentifier(std::string_view path) {
+    if (path.empty()) {
+        return {};
+    }
+    if (path.find("://") != std::string_view::npos) {
+        return std::string(path);
+    }
+    return "game://" + NormalizeAssetReferenceString(path);
 }
 
 std::string ProjectNameForRoot(const std::filesystem::path& root) {
@@ -302,33 +293,6 @@ std::string_view DirtyMaterialProjectActionText(ProjectAction action) {
         break;
     }
     return "project or scene actions";
-}
-
-std::filesystem::path UserConfigDirectory() {
-#if defined(_WIN32)
-    if (const char* app_data = std::getenv("APPDATA")) {
-        if (app_data[0] != '\0') {
-            return std::filesystem::path(app_data) / "Leisure Engine";
-        }
-    }
-    if (const char* profile = std::getenv("USERPROFILE")) {
-        if (profile[0] != '\0') {
-            return std::filesystem::path(profile) / ".leisure_engine";
-        }
-    }
-#else
-    if (const char* xdg_config_home = std::getenv("XDG_CONFIG_HOME")) {
-        if (xdg_config_home[0] != '\0') {
-            return std::filesystem::path(xdg_config_home) / "leisure_engine";
-        }
-    }
-    if (const char* home = std::getenv("HOME")) {
-        if (home[0] != '\0') {
-            return std::filesystem::path(home) / ".leisure_engine";
-        }
-    }
-#endif
-    return std::filesystem::current_path() / ".leisure_engine";
 }
 
 bool RegularFileExists(const std::filesystem::path& path) {
@@ -727,11 +691,23 @@ int EditorApp::Run(int argc, char** argv) {
 }
 
 bool EditorApp::Initialize(int argc, char** argv) {
-    executable_dir_ = ExecutableDir(argc, argv);
-    project_root_ = executable_dir_;
-    asset_root_ = project_root_ / "assets";
+    (void)argc;
+    (void)argv;
+    std::string runtime_path_error;
+    const auto runtime_paths = RuntimePaths::Discover(
+        "Leisure Editor", RuntimePathOverrides{}, &runtime_path_error);
+    if (!runtime_paths) {
+        LOG_ERROR("Failed to discover editor runtime paths: {}",
+                  runtime_path_error);
+        return false;
+    }
+    project_root_ = runtime_paths->RuntimeRoot();
+    asset_root_ = runtime_paths->GameResourceRoot();
+    user_data_root_ = runtime_paths->UserDataRoot();
     current_scene_path_ = project_root_ / "editor_scene.lescene";
     project_ = EditorProject::CreateDefault(project_root_);
+    project_.asset_root =
+        MakeProjectRelativePath(project_root_, asset_root_);
     project_name_ = project_.name;
     UpdateProjectInputs();
     LoadEditorSettings();
@@ -743,8 +719,6 @@ bool EditorApp::Initialize(int argc, char** argv) {
     config.window_height = 900;
     config.enable_tool_ui = true;
     config.enable_performance_stats = true;
-    config.shader_directory = (executable_dir_ / "shaders").string();
-    config.asset_search_paths.push_back(asset_root_.string());
     config.enable_physics = true;
 
     if (!engine_.Initialize(config)) {
@@ -817,7 +791,6 @@ bool EditorApp::RebuildRuntimeScene() {
         (physics_preview_enabled_ || play_session_.IsInPlayMode()) ?
             engine_.GetPhysicsWorld() : nullptr;
     context.editor_camera = &editor_camera_;
-    context.shader_directory = executable_dir_ / "shaders";
     if (!runtime_bridge_.Rebuild(document_, context, &error)) {
         AddLog("Error", error.empty() ? "Failed to rebuild runtime scene" :
             error);
@@ -830,10 +803,11 @@ bool EditorApp::RebuildRuntimeScene() {
     const EditorEnvironmentData& environment = document_.GetEnvironment();
     if (environment.enabled && !environment.path.empty()) {
         if (ResourceManager* resources = engine_.GetResourceManager()) {
-            const ResourcePathResolution resolution =
-                resources->ResolvePathWithDiagnostics(environment.path);
-            if (!resolution.exists &&
-                !RegularFileExists(resolution.resolved_path)) {
+            const ResourceLocation resolution =
+                resources->Locate(environment.path);
+            if (!resolution.IsValid() ||
+                (!resolution.exists &&
+                 !RegularFileExists(resolution.physical_path))) {
                 AddLog("Error", "Missing " +
                     BuildEnvironmentAssetDiagnostic(
                         *resources, environment.path));
@@ -1009,8 +983,17 @@ bool EditorApp::ConfigureProject(
     }
     UpdateProjectInputs();
 
+    if (ResourceLocator* locator = engine_.GetResourceLocator()) {
+        std::string mount_error;
+        if (!locator->SetMount(
+                {"game", asset_root_, ResourceMountAccess::ReadOnly},
+                &mount_error)) {
+            SetProjectStatus("Error", "Failed to mount project assets: " +
+                                          mount_error);
+            return false;
+        }
+    }
     if (ResourceManager* resources = engine_.GetResourceManager()) {
-        resources->SetSearchPaths({asset_root_.string()});
         resources->ClearCache();
     }
     if (RenderAssetManager* assets = engine_.GetRenderAssets()) {
@@ -1131,7 +1114,7 @@ void EditorApp::UpdateProjectInputs() {
 }
 
 std::filesystem::path EditorApp::EditorSettingsPath() const {
-    return UserConfigDirectory() / "editor_settings.json";
+    return user_data_root_ / "editor_settings.json";
 }
 
 void EditorApp::LoadEditorSettings() {
@@ -1511,8 +1494,8 @@ bool EditorApp::GetEntityMeshLocalBounds(
 
     if (entity.mesh.kind == "gltf" && !entity.mesh.path.empty()) {
         if (ResourceManager* resources = engine_.GetResourceManager()) {
-            const std::string resolved =
-                resources->ResolvePath(entity.mesh.path);
+            const std::filesystem::path resolved =
+                resources->ResolvePhysicalPath(entity.mesh.path);
             if (RegularFileExists(resolved)) {
                 const GLTFModelResourceHandle model_handle =
                     resources->LoadGLTF(entity.mesh.path);
@@ -6323,7 +6306,7 @@ void EditorApp::DrawSelectedMaterialAssetPreview(
                        "Only Texture assets can be assigned as material albedo");
             } else {
                 asset_preview_.material_albedo_texture_path =
-                    dropped_it->relative_path;
+                    GameResourceIdentifier(dropped_it->relative_path);
                 asset_preview_.material_dirty = true;
                 asset_preview_.material_edit_status =
                     "Assigned albedo texture: " + dropped_it->relative_path;
@@ -6879,7 +6862,7 @@ bool EditorApp::EnsureSelectedImageAssetPreview(
     const EditorAssetImportSettingsEntry import_settings =
         asset_import_settings_.GetEffectiveSettings(asset);
     const TextureHandle texture =
-        render_assets->LoadTexture(asset.relative_path,
+        render_assets->LoadTexture(GameResourceIdentifier(asset.relative_path),
                                    import_settings.texture_srgb);
     if (texture == INVALID_TEXTURE) {
         asset_preview_.status = "Preview failed to load source image";
@@ -6936,7 +6919,7 @@ bool EditorApp::EnsureSelectedGLTFAssetPreview(
     }
 
     const GLTFModelResourceHandle model_handle =
-        resources->LoadGLTF(asset.relative_path);
+        resources->LoadGLTF(GameResourceIdentifier(asset.relative_path));
     const GLTFModel* model = resources->GetGLTFModel(model_handle);
     if (!model) {
         asset_preview_.status = "glTF preview failed to load";
@@ -7101,7 +7084,8 @@ bool EditorApp::EnsureSelectedShaderAssetPreview(
     ShaderLayout layout;
     RHIShaderStage stage = RHIShaderStage::Vertex;
     if (!renderer->ReflectShaderLayout(
-            asset.absolute_path.string(), "main", &layout, &stage)) {
+            GameResourceIdentifier(asset.relative_path), "main", &layout,
+            &stage)) {
         asset_preview_.status = "Shader preview failed: " +
             BuildShaderReflectionFailureDetail(asset, "main");
         StoreAssetPreviewInCache(asset, false);
@@ -7186,14 +7170,16 @@ bool EditorApp::EnsureMaterialAlbedoTexturePreview() {
                 .GetEffectiveSettings(*albedo_asset)
                 .texture_srgb;
     }
+    const std::string albedo_identifier =
+        GameResourceIdentifier(albedo_path);
     const TextureHandle texture =
-        render_assets->LoadTexture(albedo_path, albedo_srgb);
+        render_assets->LoadTexture(albedo_identifier, albedo_srgb);
     if (texture == INVALID_TEXTURE) {
         asset_preview_.material_albedo_preview_status =
             "Albedo preview failed to load";
         if (ResourceManager* resources = render_assets->GetResourceManager()) {
             const std::string detail =
-                BuildAssetLoaderFailureDetail(*resources, albedo_path);
+                BuildAssetLoaderFailureDetail(*resources, albedo_identifier);
             if (!detail.empty()) {
                 asset_preview_.material_albedo_preview_status +=
                     ": " + detail;
@@ -7248,7 +7234,8 @@ void EditorApp::ValidateSelectedAsset(const EditorAssetRecord& asset) {
                 return;
             }
             const TextureResourceHandle texture_handle =
-                resources->LoadTexture(asset.relative_path,
+                resources->LoadTexture(
+                    GameResourceIdentifier(asset.relative_path),
                                        import_settings.texture_srgb);
             const Texture* texture =
                 resources->GetTexture(texture_handle);
@@ -7279,7 +7266,8 @@ void EditorApp::ValidateSelectedAsset(const EditorAssetRecord& asset) {
                 return;
             }
             const GLTFModelResourceHandle model_handle =
-                resources->LoadGLTF(asset.relative_path);
+                resources->LoadGLTF(
+                    GameResourceIdentifier(asset.relative_path));
             const GLTFModel* model =
                 resources->GetGLTFModel(model_handle);
             if (!model) {
@@ -7405,14 +7393,16 @@ void EditorApp::ValidateSelectedAsset(const EditorAssetRecord& asset) {
                 }
 
                 const TextureResourceHandle albedo_handle =
-                    resources->LoadTexture(albedo_path, albedo_srgb);
+                    resources->LoadTexture(
+                        GameResourceIdentifier(albedo_path), albedo_srgb);
                 const Texture* albedo =
                     resources->GetTexture(albedo_handle);
                 if (!albedo) {
                     asset_validation_.status =
                         "Material albedo loader failed";
                     const std::string loader_detail =
-                        BuildAssetLoaderFailureDetail(*resources, albedo_path);
+                        BuildAssetLoaderFailureDetail(
+                            *resources, GameResourceIdentifier(albedo_path));
                     asset_validation_.detail =
                         detail.str() + "; " +
                         (loader_detail.empty() ?
@@ -7470,7 +7460,8 @@ void EditorApp::ValidateSelectedAsset(const EditorAssetRecord& asset) {
             ShaderLayout layout;
             RHIShaderStage stage = RHIShaderStage::Vertex;
             if (!renderer->ReflectShaderLayout(
-                    asset.absolute_path.string(), "main", &layout, &stage)) {
+                    GameResourceIdentifier(asset.relative_path), "main",
+                    &layout, &stage)) {
                 asset_validation_.status = "Shader reflection failed";
                 asset_validation_.detail =
                     BuildShaderReflectionFailureDetail(asset, "main");
@@ -7952,7 +7943,7 @@ void EditorApp::CreateEntityFromAsset(const EditorAssetRecord& asset) {
             EditorMeshComponentData mesh;
             mesh.kind = "gltf";
             mesh.name = asset.filename;
-            mesh.path = asset.relative_path;
+            mesh.path = GameResourceIdentifier(asset.relative_path);
             if (!document_.AddMeshComponent(id, std::move(mesh))) {
                 return false;
             }
@@ -7992,7 +7983,7 @@ void EditorApp::ApplyGLTFAssetToSelection(const EditorAssetRecord& asset) {
             const bool was_gltf = mesh.kind == "gltf";
             mesh.kind = "gltf";
             mesh.name = asset.filename;
-            mesh.path = asset.relative_path;
+            mesh.path = GameResourceIdentifier(asset.relative_path);
             mesh.albedo_texture_path.clear();
             mesh.material_asset_path.clear();
             mesh.submesh = 0;
@@ -8037,7 +8028,8 @@ void EditorApp::ApplyTextureAssetToSelection(
                 return false;
             }
             EditorMeshComponentData mesh = entity->mesh;
-            mesh.albedo_texture_path = asset.relative_path;
+            mesh.albedo_texture_path =
+                GameResourceIdentifier(asset.relative_path);
             mesh.material_asset_path.clear();
             return document_.SetMeshComponent(id, std::move(mesh));
         });
@@ -8070,7 +8062,8 @@ void EditorApp::CreateMaterialAssetFromTexture(
     }
 
     const EditorMaterialAsset material =
-        MaterialAssetFromTexture(asset.relative_path);
+        MaterialAssetFromTexture(
+            GameResourceIdentifier(asset.relative_path));
     const std::filesystem::path material_path =
         BuildUniqueMaterialAssetPath(material_directory, material.name);
 
@@ -8173,7 +8166,7 @@ bool EditorApp::SaveSelectedMaterialAsset(
     material.base_color = asset_preview_.material_base_color;
     material.roughness = asset_preview_.material_roughness;
     material.metallic = asset_preview_.material_metallic;
-    material.albedo_texture_path = NormalizeAssetReferenceString(
+    material.albedo_texture_path = GameResourceIdentifier(
         asset_preview_.material_albedo_texture_path);
 
     EditorMaterialAssetSerializer serializer;
@@ -8388,7 +8381,7 @@ void EditorApp::ApplyEnvironmentAsset(const EditorAssetRecord& asset) {
         [this, asset]() {
             EditorEnvironmentData environment = document_.GetEnvironment();
             environment.enabled = true;
-            environment.path = asset.relative_path;
+            environment.path = GameResourceIdentifier(asset.relative_path);
             environment.intensity = std::max(0.0f, environment.intensity);
             environment.cube_face_size =
                 std::max<uint32_t>(16, environment.cube_face_size);
@@ -8648,11 +8641,6 @@ void EditorApp::SetProjectStatus(std::string level, std::string message) {
 
 void EditorApp::AddLog(std::string level, std::string message) {
     log_entries_.Add(std::move(level), std::move(message));
-}
-
-std::filesystem::path EditorApp::ShaderPath(
-    const std::string& shader_name) const {
-    return executable_dir_ / "shaders" / shader_name;
 }
 
 }  // namespace leisure::editor

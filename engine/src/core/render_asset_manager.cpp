@@ -1,7 +1,6 @@
 #include "leisure/core/render_asset_manager.h"
 
 #include <cstdint>
-#include <filesystem>
 #include <sstream>
 #include <unordered_map>
 
@@ -170,9 +169,8 @@ ShaderHandle RenderAssetManager::LoadShader(const std::string& path,
         return it->second;
     }
 
-    const std::string normalized_path = NormalizePath(path);
     const ShaderHandle shader =
-        renderer_->LoadShader(normalized_path, entry_point);
+        renderer_->LoadShader(path, entry_point);
     if (shader != INVALID_SHADER) {
         shaders_[key] = shader;
     }
@@ -395,7 +393,7 @@ MeshHandle RenderAssetManager::LoadMesh(const std::string& path,
     }
 
     const std::string key =
-        "file:" + resources_->ResolvePath(path) + "#" +
+        "file:" + resources_->ResolvePhysicalPath(path).string() + "#" +
         std::to_string(submesh_index);
     auto it = meshes_.find(key);
     if (it != meshes_.end()) {
@@ -478,7 +476,7 @@ TextureHandle RenderAssetManager::LoadTexture(
     }
 
     const std::string key =
-        "file:" + resources_->ResolvePath(path) +
+        "file:" + resources_->ResolvePhysicalPath(path).string() +
         (srgb ? "#srgb" : "#linear");
     auto it = textures_.find(key);
     if (it != textures_.end()) {
@@ -498,7 +496,7 @@ EnvironmentTextureHandles RenderAssetManager::LoadEnvironmentMap(
     }
 
     const std::string key =
-        "env:" + resources_->ResolvePath(path) + "#" +
+        "env:" + resources_->ResolvePhysicalPath(path).string() + "#" +
         std::to_string(cube_face_size);
     auto it = environments_.find(key);
     if (it != environments_.end()) {
@@ -666,30 +664,9 @@ void RenderAssetManager::ClearHandleCache() {
     environments_.clear();
 }
 
-std::string RenderAssetManager::NormalizePath(const std::string& path) const {
-    if (path.empty()) {
-        return path;
-    }
-
-    std::filesystem::path normalized(path);
-    if (!normalized.is_absolute()) {
-        normalized = std::filesystem::current_path() / normalized;
-    }
-
-    std::error_code error;
-    std::filesystem::path canonical =
-        std::filesystem::weakly_canonical(normalized, error);
-    if (!error) {
-        normalized = canonical;
-    } else {
-        normalized = normalized.lexically_normal();
-    }
-    return normalized.string();
-}
-
 std::string RenderAssetManager::BuildShaderKey(
     const std::string& path, const std::string& entry_point) const {
-    return NormalizePath(path) + "#" + entry_point;
+    return path + "#" + entry_point;
 }
 
 std::string RenderAssetManager::BuildPipelineKey(

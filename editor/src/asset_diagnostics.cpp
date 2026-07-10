@@ -7,49 +7,21 @@
 
 namespace leisure::editor {
 
-std::string JoinAssetSearchPaths(
-    const std::vector<std::string>& search_paths) {
-    if (search_paths.empty()) {
-        return "<none>";
-    }
-
-    std::ostringstream stream;
-    for (size_t index = 0; index < search_paths.size(); ++index) {
-        if (index > 0) {
-            stream << ", ";
-        }
-        stream << search_paths[index];
-    }
-    return stream.str();
-}
-
 std::string BuildAssetResolutionDetail(
-    const ResourcePathResolution& resolution,
-    std::string_view search_paths) {
-    std::ostringstream stream;
-    stream << BuildAssetPathResolutionDetail(resolution)
-           << ", search paths: " << search_paths;
-    return stream.str();
-}
-
-std::string BuildAssetResolutionDetail(
-    const ResourceManager& resources,
-    const ResourcePathResolution& resolution) {
-    return BuildAssetResolutionDetail(
-        resolution, JoinAssetSearchPaths(resources.GetSearchPaths()));
+    const ResourceLocation& location) {
+    return BuildAssetPathResolutionDetail(location);
 }
 
 std::string BuildAssetLoaderFailureDetail(
     ResourceManager& resources,
     std::string_view requested_path) {
-    const ResourcePathResolution resolution =
-        resources.ResolvePathWithDiagnostics(std::string(requested_path));
+    const ResourceLocation location = resources.Locate(requested_path);
     std::ostringstream stream;
     const std::string& loader_detail = resources.GetLastError();
     if (!loader_detail.empty()) {
         stream << loader_detail << "; ";
     }
-    stream << BuildAssetResolutionDetail(resources, resolution);
+    stream << BuildAssetResolutionDetail(location);
     return stream.str();
 }
 
@@ -68,11 +40,10 @@ std::string BuildShaderReflectionFailureDetail(
 std::string BuildEnvironmentAssetDiagnostic(
     const ResourceManager& resources,
     std::string_view requested_path) {
-    const ResourcePathResolution resolution =
-        resources.ResolvePathWithDiagnostics(std::string(requested_path));
+    const ResourceLocation location = resources.Locate(requested_path);
     std::ostringstream stream;
     stream << "environment map ("
-           << BuildAssetResolutionDetail(resources, resolution) << ")";
+           << BuildAssetResolutionDetail(location) << ")";
     return stream.str();
 }
 

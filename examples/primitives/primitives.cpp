@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 #include "../common/example_runtime_options.h"
 
 #include <leisure/core/camera.h>
@@ -60,7 +59,7 @@ int main(int argc, char* argv[]) {
     auto* input = engine.GetInputSystem();
 
     // ========== Load checkerboard texture ==========
-    std::string texture_path = leisure::examples::AssetPath(argv[0], "primitives", "checkerboard.png");
+    std::string texture_path = "game://primitives/checkerboard.png";
     TextureHandle tex_handle = assets->LoadTexture(texture_path);
     if (tex_handle == INVALID_TEXTURE) {
         LOG_ERROR("Failed to load texture: {}", texture_path);
@@ -70,9 +69,9 @@ int main(int argc, char* argv[]) {
     // ========== Create Blinn-Phong pipelines ==========
     MaterialPipelineDesc bp_desc;
     bp_desc.vertex_shader =
-        leisure::examples::ShaderPath(argv[0], "blinn_phong.vert.slang");
+        "engine://shaders/blinn_phong.vert.slang";
     bp_desc.fragment_shader =
-        leisure::examples::ShaderPath(argv[0], "blinn_phong.frag.slang");
+        "engine://shaders/blinn_phong.frag.slang";
 
     auto fill_pipeline = assets->LoadMaterialPipeline(bp_desc);
     if (fill_pipeline == INVALID_PIPELINE) {

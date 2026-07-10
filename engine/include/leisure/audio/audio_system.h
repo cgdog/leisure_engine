@@ -11,6 +11,8 @@
 
 namespace leisure {
 
+class ResourceLocator;
+
 /** Invalid slot index shared by all audio handles. */
 inline constexpr uint32_t kInvalidAudioHandleIndex =
     std::numeric_limits<uint32_t>::max();
@@ -85,8 +87,14 @@ public:
     AudioSystem(const AudioSystem&) = delete;
     AudioSystem& operator=(const AudioSystem&) = delete;
 
-    /** Opens the default output device using the requested settings. */
-    bool Initialize(const AudioSystemConfig& config = {});
+    /**
+     * Opens the default output device and binds logical audio resolution.
+     *
+     * @param config Output device and listener settings.
+     * @param resource_locator Locator that must outlive this audio system.
+     */
+    bool Initialize(const AudioSystemConfig& config,
+                    const ResourceLocator& resource_locator);
     /** Stops all sources and closes the output device. */
     void Shutdown();
     /** Advances fades, streaming state, and deferred destruction. */

@@ -41,7 +41,7 @@ struct AudioSystemConfig {
 
 /** Complete creation parameters for an audio source. */
 struct AudioSourceDesc {
-    /** Audio asset path resolved by the backend. */
+    /** Logical audio resource identifier resolved before backend loading. */
     std::string path;
     /** Human-readable name used by diagnostics. */
     std::string debug_name;
@@ -75,7 +75,7 @@ struct AudioSourceDesc {
 struct AudioSourceDebugInfo {
     /** Source debug name. */
     std::string name;
-    /** Resolved or requested asset path. */
+    /** Logical audio resource identifier. */
     std::string path;
     /** Current mixer bus. */
     AudioBus bus = AudioBus::Sfx;

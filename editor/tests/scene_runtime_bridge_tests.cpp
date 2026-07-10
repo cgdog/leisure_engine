@@ -683,12 +683,13 @@ TEST(SceneRuntimeBridgeTest, RebuildReportsGLTFLoaderDetails) {
     entity.name = "Broken Model";
     entity.has_mesh = true;
     entity.mesh.kind = "gltf";
-    entity.mesh.path = "broken.gltf";
+    entity.mesh.path = "game://broken.gltf";
     document.GetEntities().push_back(entity);
 
-    ResourceManager::Config config;
-    config.search_paths.push_back(root.string());
-    ResourceManager resources(nullptr, std::move(config));
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount(
+        {"game", root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
     RenderAssetManager assets(&resources, nullptr);
     Scene scene;
 
@@ -718,12 +719,13 @@ TEST(SceneRuntimeBridgeTest, RebuildReportsStructuredPathDiagnostics) {
     entity.name = "Missing Model";
     entity.has_mesh = true;
     entity.mesh.kind = "gltf";
-    entity.mesh.path = "models/missing.gltf";
+    entity.mesh.path = "game://models/missing.gltf";
     document.GetEntities().push_back(entity);
 
-    ResourceManager::Config config;
-    config.search_paths.push_back(root.string());
-    ResourceManager resources(nullptr, std::move(config));
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount(
+        {"game", root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
     RenderAssetManager assets(&resources, nullptr);
     Scene scene;
 
@@ -735,13 +737,11 @@ TEST(SceneRuntimeBridgeTest, RebuildReportsStructuredPathDiagnostics) {
     std::string error;
     EXPECT_FALSE(bridge.Rebuild(document, context, &error));
     EXPECT_NE(error.find("Missing glTF asset"), std::string::npos);
-    EXPECT_NE(error.find("requested 'models/missing.gltf'"),
+    EXPECT_NE(error.find("resource 'game://models/missing.gltf'"),
               std::string::npos);
-    EXPECT_NE(error.find("source missing under search path"),
-              std::string::npos);
-    EXPECT_NE(error.find("exists no"), std::string::npos);
-    EXPECT_NE(error.find("inside search path yes"), std::string::npos);
-    EXPECT_NE(error.find("matched search path"), std::string::npos);
+    EXPECT_NE(error.find("scheme 'game'"), std::string::npos);
+    EXPECT_NE(error.find("(missing)"), std::string::npos);
+    EXPECT_NE(error.find("mount '"), std::string::npos);
 
     std::filesystem::remove_all(root);
 }

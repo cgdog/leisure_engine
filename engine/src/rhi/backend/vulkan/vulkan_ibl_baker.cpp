@@ -70,26 +70,9 @@ std::vector<char> ReadBinaryFile(const std::filesystem::path& path) {
     return data;
 }
 
-std::filesystem::path FindShaderPath(const std::string& hdr_path, const char* shader_file) {
-    std::vector<std::filesystem::path> candidates;
-    candidates.push_back(std::filesystem::current_path() / "shaders" / shader_file);
-    candidates.push_back(std::filesystem::current_path() / "engine" / "shaders" / shader_file);
-
-    std::filesystem::path env_path(hdr_path);
-    if (env_path.has_parent_path()) {
-        std::filesystem::path runtime_or_repo_root =
-            env_path.parent_path().parent_path().parent_path();
-        candidates.push_back(runtime_or_repo_root / "shaders" / shader_file);
-        candidates.push_back(runtime_or_repo_root / "engine" / "shaders" / shader_file);
-    }
-
-    for (const auto& candidate : candidates) {
-        if (std::filesystem::exists(candidate)) {
-            return candidate;
-        }
-    }
-
-    return candidates.front();
+std::filesystem::path FindShaderPath(
+    const std::string& engine_shader_directory, const char* shader_file) {
+    return std::filesystem::path(engine_shader_directory) / shader_file;
 }
 
 VkShaderModule CreateShaderModule(VkDevice device, const std::filesystem::path& path) {
@@ -578,7 +561,7 @@ bool RenderTexture2DPass(VkCommandBuffer cmd,
 } // namespace
 
 bool BakeEnvironmentIBLWithVulkan(IRHIDevice* device,
-                                  const std::string& hdr_path,
+                                  const std::string& engine_shader_directory,
                                   const float* hdr_data,
                                   int hdr_width,
                                   int hdr_height,
@@ -674,14 +657,14 @@ bool BakeEnvironmentIBLWithVulkan(IRHIDevice* device,
         return false;
     }
 
-    std::filesystem::path equirect_vert = FindShaderPath(hdr_path, "equirect_to_cube.vert.spv");
-    std::filesystem::path equirect_frag = FindShaderPath(hdr_path, "equirect_to_cube.frag.spv");
-    std::filesystem::path irradiance_vert = FindShaderPath(hdr_path, "irradiance_convolution.vert.spv");
-    std::filesystem::path irradiance_frag = FindShaderPath(hdr_path, "irradiance_convolution.frag.spv");
-    std::filesystem::path prefilter_vert = FindShaderPath(hdr_path, "prefilter.vert.spv");
-    std::filesystem::path prefilter_frag = FindShaderPath(hdr_path, "prefilter.frag.spv");
-    std::filesystem::path brdf_vert = FindShaderPath(hdr_path, "brdf_lut.vert.spv");
-    std::filesystem::path brdf_frag = FindShaderPath(hdr_path, "brdf_lut.frag.spv");
+    std::filesystem::path equirect_vert = FindShaderPath(engine_shader_directory, "equirect_to_cube.vert.spv");
+    std::filesystem::path equirect_frag = FindShaderPath(engine_shader_directory, "equirect_to_cube.frag.spv");
+    std::filesystem::path irradiance_vert = FindShaderPath(engine_shader_directory, "irradiance_convolution.vert.spv");
+    std::filesystem::path irradiance_frag = FindShaderPath(engine_shader_directory, "irradiance_convolution.frag.spv");
+    std::filesystem::path prefilter_vert = FindShaderPath(engine_shader_directory, "prefilter.vert.spv");
+    std::filesystem::path prefilter_frag = FindShaderPath(engine_shader_directory, "prefilter.frag.spv");
+    std::filesystem::path brdf_vert = FindShaderPath(engine_shader_directory, "brdf_lut.vert.spv");
+    std::filesystem::path brdf_frag = FindShaderPath(engine_shader_directory, "brdf_lut.frag.spv");
 
     VulkanPipelineResource equirect_pipeline = CreateFullscreenPipeline(
         logical_device, equirect_vert, equirect_frag, ToVulkanFormat(env_format),

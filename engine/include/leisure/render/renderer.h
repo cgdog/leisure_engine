@@ -21,6 +21,7 @@
 #include "leisure/rhi/rhi_texture.h"
 
 namespace leisure {
+    class ResourceLocator;
     class IRHIDevice;
     class IRHISwapchain;
     class IRHICommandBuffer;
@@ -309,8 +310,15 @@ namespace leisure {
         /** Allows destruction through the renderer interface. */
         virtual ~IRenderer() = default;
 
-        /** Initializes renderer state for a device/swapchain pair. */
-        virtual bool Initialize(IRHIDevice* device, IRHISwapchain* swapchain) = 0;
+        /**
+         * Initializes renderer state and logical shader resolution.
+         *
+         * @param device Active rendering device.
+         * @param swapchain Active presentation swapchain.
+         * @param resource_locator Locator that must outlive the renderer.
+         */
+        virtual bool Initialize(IRHIDevice* device, IRHISwapchain* swapchain,
+                                const ResourceLocator& resource_locator) = 0;
         /** Records and submits rendering for one extracted frame. */
         virtual bool RenderFrame(IRHICommandBuffer* command_buffer,
                                  uint32_t image_index, uint32_t frame_index,
@@ -350,10 +358,11 @@ namespace leisure {
     public:
         // ========== Resource Management ==========
 
-	        /** Loads Slang shader source/artifact and reflects an entry point. */
-	        virtual ShaderHandle LoadShader(const std::string& file_path, const std::string& entry_point) = 0;
+	        /** Loads a logical Slang shader resource and reflects an entry point. */
+	        virtual ShaderHandle LoadShader(const std::string& resource_identifier, const std::string& entry_point) = 0;
+	        /** Reflects an entry point from a logical Slang shader resource. */
 	        virtual bool ReflectShaderLayout(
-	            const std::string& file_path,
+	            const std::string& resource_identifier,
 	            const std::string& entry_point,
 	            ShaderLayout* out_layout,
 	            RHIShaderStage* out_stage) = 0;

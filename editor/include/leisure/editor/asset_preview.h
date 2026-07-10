@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include <leisure/core/resource_path_resolver.h>
+#include <leisure/core/resource_locator.h>
 #include <leisure/editor/asset_database.h>
 #include <leisure/math/math.h>
 #include <leisure/render/handles.h>
@@ -155,7 +155,7 @@ EditorAssetPreviewSize FitAssetPreviewImage(
 bool CanPreviewAssetAsImage(EditorAssetType type);
 
 std::string BuildAssetPathResolutionDetail(
-    const ResourcePathResolution& resolution);
+    const ResourceLocation& location);
 
 std::string ShaderPropertyTypeName(ShaderPropertyType type);
 

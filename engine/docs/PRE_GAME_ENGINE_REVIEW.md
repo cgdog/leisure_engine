@@ -14,21 +14,20 @@ and could duplicate resources.
 
 Implemented:
 
-- `ResourceManager::Config::search_paths`
-- `ResourceManager::AddSearchPath`
-- `ResourceManager::SetSearchPaths`
-- `ResourceManager::ClearSearchPaths`
-- `ResourceManager::ResolvePath`
+- `RuntimePaths` executable and writable-directory discovery
+- `ResourceLocator` named mounts and structured resolution diagnostics
+- explicit `engine://`, `game://`, `user://`, and `cache://` identifiers
+- engine-owned resource and render-asset managers
 - normalized cache keys for textures, meshes, glTF models, and environment maps
 - normalized glTF external image paths and embedded resource paths
 
 Recommended game usage:
 
 ```cpp
-leisure::ResourceManager::Config resource_config;
-resource_config.search_paths.push_back(
-    (ExecutableDir(argv[0]) / "assets").string());
-leisure::ResourceManager resources(engine.GetDevice(), resource_config);
+leisure::Engine engine;
+engine.Initialize(config);
+auto model = engine.GetResourceManager()->LoadGLTF(
+    "game://models/player.glb");
 ```
 
 ## P0 Implemented: Runtime Asset CMake Helper
@@ -67,18 +66,12 @@ Implemented:
 Game code should request shutdown through `Engine`, not the window, unless it is
 directly testing platform behavior.
 
-## P1 Recommended Next: Engine-Owned Resource Context
+## P1 Implemented: Engine-Owned Resource Context
 
-`ResourceManager` is still application-owned. That keeps lifetime explicit, but
-as the game grows the engine should probably offer an optional resource context
-that also knows shader and asset roots. That would reduce repeated setup code
-around scenes, UI, post processing, and game systems.
-
-Suggested direction:
-
-- `EngineConfig::asset_search_paths`
-- `EngineConfig::shader_search_paths` or a shared runtime path service
-- optional `Engine::GetResourceManager`
+`Engine` owns `RuntimePaths`, `ResourceLocator`, `ResourceManager`, and
+`RenderAssetManager`. Subsystems and applications share the same logical
+resource namespace through documented accessors; physical paths are exposed
+only at explicit filesystem or backend boundaries.
 
 ## P1 Recommended Next: Input Routing Policy
 
@@ -105,7 +98,7 @@ Suggested direction:
 - `GLTFLoader`
 - `ProceduralMeshFactory`
 - `EnvironmentMapLoader`
-- shared `ResourcePathResolver`
+- shared `ResourceLocator`
 
 Render-handle registration should stay in `RenderAssetManager`, not in the
 file-loading layer. `RenderAssetManager::LoadTexture` already registers loaded

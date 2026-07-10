@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../example_paths.h"
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
@@ -38,8 +37,7 @@ struct RenderResources {
 };
 
 inline bool CreateRenderResources(
-    const char* argv0, Engine* engine, Scene* scene,
-    RenderResources* resources) {
+    Engine* engine, Scene* scene, RenderResources* resources) {
     if (!engine || !scene || !resources) {
         return false;
     }
@@ -49,14 +47,14 @@ inline bool CreateRenderResources(
     resources->renderer = renderer;
     resources->assets = assets;
     resources->pipeline = assets->LoadMaterialPipeline(
-        ShaderPath(argv0, "pbr.vert.slang"),
-        ShaderPath(argv0, "physics_pbr.frag.slang"));
+        "engine://shaders/pbr.vert.slang",
+        "engine://shaders/physics_pbr.frag.slang");
     if (resources->pipeline == INVALID_PIPELINE) {
         return false;
     }
 
     if (!engine->LoadEnvironmentMap(
-            AssetPath(argv0, "physics", "environment.hdr"), 256, 1.0f,
+            "game://physics/environment.hdr", 256, 1.0f,
             false)) {
         return false;
     }

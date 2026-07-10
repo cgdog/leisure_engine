@@ -115,7 +115,7 @@ TEST(AssetReferenceTest, CollectsDocumentReferencesAndMissingStatus) {
         AssetReferenceStatusLabel(references[0].status), "available");
     EXPECT_NE(references[0].diagnostic.find("Available"),
               std::string::npos);
-    EXPECT_EQ(references[0].resolution_source, "search path");
+    EXPECT_EQ(references[0].resolution_source, "game mount");
     EXPECT_EQ(references[0].matched_asset_root, root.string());
     EXPECT_TRUE(references[0].inside_asset_root);
     EXPECT_TRUE(references[0].exists);
@@ -128,7 +128,7 @@ TEST(AssetReferenceTest, CollectsDocumentReferencesAndMissingStatus) {
     EXPECT_EQ(references[1].source_entity_id, model.id);
     EXPECT_EQ(references[1].usage_label, "glTF Model");
     EXPECT_EQ(references[1].status, EditorAssetReferenceStatus::Available);
-    EXPECT_EQ(references[1].resolution_source, "search path");
+    EXPECT_EQ(references[1].resolution_source, "game mount");
     EXPECT_EQ(references[1].matched_asset_root, root.string());
     EXPECT_TRUE(references[1].inside_asset_root);
     EXPECT_TRUE(references[1].exists);
@@ -138,7 +138,7 @@ TEST(AssetReferenceTest, CollectsDocumentReferencesAndMissingStatus) {
     EXPECT_EQ(references[2].source_entity_id, model.id);
     EXPECT_EQ(references[2].usage_label, "Material Asset");
     EXPECT_EQ(references[2].status, EditorAssetReferenceStatus::Available);
-    EXPECT_EQ(references[2].resolution_source, "search path");
+    EXPECT_EQ(references[2].resolution_source, "game mount");
     EXPECT_EQ(references[2].matched_asset_root, root.string());
     EXPECT_TRUE(references[2].inside_asset_root);
     EXPECT_TRUE(references[2].exists);
@@ -154,7 +154,7 @@ TEST(AssetReferenceTest, CollectsDocumentReferencesAndMissingStatus) {
         AssetReferenceStatusLabel(references[3].status), "missing");
     EXPECT_NE(references[3].diagnostic.find("Missing file"),
               std::string::npos);
-    EXPECT_EQ(references[3].resolution_source, "missing under search path");
+    EXPECT_EQ(references[3].resolution_source, "game mount");
     EXPECT_EQ(references[3].matched_asset_root, root.string());
     EXPECT_NE(references[3].diagnostic.find("inside asset root yes"),
               std::string::npos);
@@ -599,15 +599,16 @@ TEST(AssetReferenceTest, FlagsReferencesOutsideAssetRoot) {
         EXPECT_NE(AssetReferenceSuggestion(reference).find("Move or copy"),
                   std::string::npos);
     }
-    EXPECT_EQ(references[0].resolution_source, "search path");
+    EXPECT_EQ(references[0].resolution_source, "mount escape");
     EXPECT_EQ(references[0].matched_asset_root, root.string());
     EXPECT_TRUE(references[0].escaped_asset_root);
     EXPECT_FALSE(references[0].path_is_absolute);
     EXPECT_NE(references[0].diagnostic.find("escaped asset root yes"),
               std::string::npos);
-    EXPECT_EQ(references[1].resolution_source, "absolute");
+    EXPECT_EQ(references[1].resolution_source,
+              "invalid logical identifier");
     EXPECT_TRUE(references[1].path_is_absolute);
-    EXPECT_TRUE(references[1].matched_asset_root.empty());
+    EXPECT_EQ(references[1].matched_asset_root, root.string());
     EXPECT_NE(references[1].diagnostic.find("absolute reference yes"),
               std::string::npos);
     EXPECT_EQ(CountMissingAssetReferences(references), 0u);

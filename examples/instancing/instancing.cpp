@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
@@ -28,8 +27,8 @@ int main(int argc, char* argv[]) {
     auto* scene = engine.GetScene();
 
     auto pipeline = assets->LoadMaterialPipeline(
-        examples::ShaderPath(argv[0], "instanced_color.vert.slang"),
-        examples::ShaderPath(argv[0], "instanced_color.frag.slang"));
+        "engine://shaders/instanced_color.vert.slang",
+        "engine://shaders/instanced_color.frag.slang");
 
     if (!pipeline) {
         return -1;

@@ -11,7 +11,7 @@
 #include "leisure/animation/animation.h"
 #include "leisure/core/material.h"
 #include "leisure/core/resource.h"
-#include "leisure/core/resource_path_resolver.h"
+#include "leisure/core/resource_locator.h"
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_texture.h"
 #include "leisure/render/renderer.h"
@@ -400,18 +400,13 @@ private:
  */
 class ResourceManager {
 public:
-    struct Config {
-        /**
-         * @brief Directories used to resolve relative asset paths.
-         *
-         * Paths are searched in insertion order before falling back to the
-         * current working directory. Absolute asset paths ignore this list.
-         */
-        std::vector<std::string> search_paths;
-    };
-
-    explicit ResourceManager(IRHIDevice* device,
-                             Config config = Config());
+    /**
+     * Creates a resource manager that resolves every file through locator.
+     *
+     * @param device RHI device used for uploads, or nullptr for CPU-only work.
+     * @param locator Logical resource locator that must outlive this manager.
+     */
+    ResourceManager(IRHIDevice* device, const ResourceLocator& locator);
     /** Clears caches and releases every owned resource. */
     ~ResourceManager();
 
@@ -421,8 +416,7 @@ public:
 
     /**
      * @brief Load or get cached texture from an image file.
-     * @param path Path to texture file (PNG, JPEG, etc.). Relative paths are
-     * resolved against configured search paths.
+     * @param path Logical texture identifier such as `game://textures/a.png`.
      * @return Handle to the ResourceManager-owned texture resource.
      */
     TextureResourceHandle LoadTexture(const std::string& path);
@@ -547,47 +541,24 @@ public:
     const EnvironmentMap* GetEnvironmentMap(
         EnvironmentMapResourceHandle handle) const;
 
-    /**
-     * @brief Adds an asset search path used by future relative loads.
-     */
-    void AddSearchPath(const std::string& path);
+    /** Returns the logical resource locator used by this manager. */
+    const ResourceLocator& GetResourceLocator() const { return *locator_; }
 
-    /**
-     * @brief Replaces the asset search path list.
-     */
-    void SetSearchPaths(std::vector<std::string> paths);
-
-    /**
-     * @brief Removes all configured asset search paths.
-     */
-    void ClearSearchPaths();
-
-    /**
-     * @brief Gets the normalized asset search path list.
-     */
-    const std::vector<std::string>& GetSearchPaths() const {
-        return path_resolver_.GetSearchPaths();
-    }
-
-    /** Returns the configured path resolver. */
-    const ResourcePathResolver& GetPathResolver() const {
-        return path_resolver_;
+    /** Resolves a logical identifier without loading its resource. */
+    ResourceLocation Locate(std::string_view identifier) const {
+        return locator_->Resolve(identifier);
     }
 
     /**
-     * @brief Resolves an asset path using the configured search paths.
-     *
-     * Existing files are returned as normalized absolute paths. Missing
-     * relative files return the first search-path candidate when one exists,
-     * or the original normalized relative path otherwise.
+     * Resolves a logical identifier to its physical filesystem candidate.
+     * Returns an empty path when the identifier is invalid.
      */
-    std::string ResolvePath(const std::string& path) const;
-
-    /**
-     * @brief Resolves an asset path and returns structured diagnostics.
-     */
-    ResourcePathResolution ResolvePathWithDiagnostics(
-        const std::string& path) const;
+    std::filesystem::path ResolvePhysicalPath(
+        std::string_view identifier) const {
+        const ResourceLocation location = Locate(identifier);
+        return location.IsValid() ? location.physical_path
+                                  : std::filesystem::path{};
+    }
 
     /**
      * @brief Returns details from the most recent failed load operation.
@@ -620,7 +591,7 @@ private:
     };
 
     IRHIDevice* device_;
-    ResourcePathResolver path_resolver_;
+    const ResourceLocator* locator_;
     std::string last_error_;
 
     // Resource caches

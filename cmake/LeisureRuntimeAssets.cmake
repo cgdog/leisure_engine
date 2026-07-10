@@ -29,10 +29,10 @@ function(leisure_copy_runtime_assets target_name)
         TARGET ${target_name}
         POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory
-                "${LEISURE_RUNTIME_ASSETS_DESTINATION}/shaders"
+                "${LEISURE_RUNTIME_ASSETS_DESTINATION}/resources/engine/shaders"
         COMMAND ${CMAKE_COMMAND} -E copy_directory
                 "${LEISURE_RUNTIME_ASSETS_ROOT_DIR}/engine/shaders"
-                "${LEISURE_RUNTIME_ASSETS_DESTINATION}/shaders"
+                "${LEISURE_RUNTIME_ASSETS_DESTINATION}/resources/engine/shaders"
         COMMENT "Copying Leisure Engine runtime shaders for ${target_name}")
 
     if(LEISURE_RUNTIME_ASSETS_ASSET_ROOT)
@@ -40,10 +40,10 @@ function(leisure_copy_runtime_assets target_name)
             TARGET ${target_name}
             POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E make_directory
-                    "${LEISURE_RUNTIME_ASSETS_DESTINATION}/assets"
+                    "${LEISURE_RUNTIME_ASSETS_DESTINATION}/resources/game"
             COMMAND ${CMAKE_COMMAND} -E copy_directory
                     "${LEISURE_RUNTIME_ASSETS_ASSET_ROOT}"
-                    "${LEISURE_RUNTIME_ASSETS_DESTINATION}/assets"
+                    "${LEISURE_RUNTIME_ASSETS_DESTINATION}/resources/game"
             COMMENT
                 "Copying Leisure runtime asset root from ${LEISURE_RUNTIME_ASSETS_ASSET_ROOT}")
     endif()
@@ -56,10 +56,10 @@ function(leisure_copy_runtime_assets target_name)
             TARGET ${target_name}
             POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E make_directory
-                    "${LEISURE_RUNTIME_ASSETS_DESTINATION}/assets"
+                    "${LEISURE_RUNTIME_ASSETS_DESTINATION}/resources/game"
             COMMAND ${CMAKE_COMMAND} -E copy_directory
                     "${_leisure_asset_directory}"
-                    "${LEISURE_RUNTIME_ASSETS_DESTINATION}/assets/${_leisure_asset_name}"
+                    "${LEISURE_RUNTIME_ASSETS_DESTINATION}/resources/game/${_leisure_asset_name}"
             COMMENT
                 "Copying Leisure runtime assets from ${_leisure_asset_directory}")
     endforeach()

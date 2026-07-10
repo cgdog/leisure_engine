@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 
 #include <leisure/audio/audio_system.h>
 #include <leisure/core/engine.h>
@@ -23,11 +22,11 @@ int main(int argc, char* argv[]) {
     }
     AudioSystem* audio = engine.GetAudioSystem();
     const std::string bgm_path =
-        leisure::examples::AssetPath(argv[0], "audio", "bgm.ogg");
+        "game://audio/bgm.ogg";
     const std::string sfx_path =
-        leisure::examples::AssetPath(argv[0], "audio", "sfx.wav");
+        "game://audio/sfx.wav";
     const std::string ui_path =
-        leisure::examples::AssetPath(argv[0], "audio", "ui.mp3");
+        "game://audio/ui.mp3";
 
     AudioListenerHandle listener = audio->CreateListener();
     if (!listener.IsValid()) {

@@ -34,9 +34,20 @@ struct RHIEnvironmentIBLBakeResult {
     uint32_t brdf_lut_size = 0;
 };
 
-/** Uploads an HDR equirectangular image and bakes all IBL textures. */
+/**
+ * Uploads an HDR equirectangular image and bakes all IBL textures.
+ *
+ * @param device Device that owns the generated textures.
+ * @param engine_shader_directory Physical engine shader directory resolved by
+ * the resource layer before entering the backend.
+ * @param hdr_data Decoded floating-point RGBA source pixels.
+ * @param hdr_width Source width in pixels.
+ * @param hdr_height Source height in pixels.
+ * @param env_cube_size Requested environment cube face size.
+ * @param out_result Receives all generated textures and samplers.
+ */
 bool BakeEnvironmentIBL(IRHIDevice* device,
-                        const std::string& hdr_path,
+                        const std::string& engine_shader_directory,
                         const float* hdr_data,
                         int hdr_width,
                         int hdr_height,

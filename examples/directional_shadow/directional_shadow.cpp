@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 
 #include <leisure/core/engine.h>
 #include <leisure/core/render_asset_manager.h>
@@ -55,12 +54,12 @@ int main(int argc, char* argv[]) {
     InputSystem* input = engine.GetInputSystem();
 
     auto scene_pipeline = assets->LoadMaterialPipeline(
-        leisure::examples::ShaderPath(argv[0], "csm_scene.vert.slang"),
-        leisure::examples::ShaderPath(argv[0], "csm_scene.frag.slang"));
+        "engine://shaders/csm_scene.vert.slang",
+        "engine://shaders/csm_scene.frag.slang");
     if (scene_pipeline == INVALID_PIPELINE) return -1;
 
     const PipelineHandle compute_pipeline = assets->LoadComputePipeline(
-        leisure::examples::ShaderPath(argv[0], "compute_scale.comp.slang"));
+        "engine://shaders/compute_scale.comp.slang");
     std::array<float, 64> compute_values{};
     compute_values.fill(1.0f);
     const BufferHandle compute_buffer = renderer->CreateBuffer(

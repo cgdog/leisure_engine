@@ -166,37 +166,37 @@ void WriteMinimalTriangleGLTFWithInvalidTextureSource(
 void ExpectMissingPathDiagnostics(const std::string& error,
                                   const std::filesystem::path& root,
                                   const std::string& requested_path) {
+    const std::string relative_path =
+        requested_path.substr(requested_path.find("://") + 3);
     const std::string normalized_root =
-        ResourcePathResolver::NormalizePathString(root);
+        std::filesystem::weakly_canonical(root).string();
     const std::string expected_resolved =
-        ResourcePathResolver::NormalizePathString(root / requested_path);
-    EXPECT_NE(error.find("requested '" + requested_path + "'"),
+        std::filesystem::weakly_canonical(root / relative_path).string();
+    EXPECT_NE(error.find("resource '" + requested_path + "'"),
               std::string::npos);
     EXPECT_NE(error.find("resolved '" + expected_resolved + "'"),
               std::string::npos);
-    EXPECT_NE(error.find("search_paths ['" + normalized_root + "']"),
+    EXPECT_NE(error.find("mount '" + normalized_root + "'"),
               std::string::npos);
-    EXPECT_NE(error.find("exists false"), std::string::npos);
-    EXPECT_NE(error.find("inside_search_path true"), std::string::npos);
-    EXPECT_NE(error.find("escaped_search_path false"), std::string::npos);
+    EXPECT_NE(error.find("(missing)"), std::string::npos);
 }
 
 void ExpectExistingPathDiagnostics(const std::string& error,
                                    const std::filesystem::path& root,
                                    const std::string& requested_path) {
+    const std::string relative_path =
+        requested_path.substr(requested_path.find("://") + 3);
     const std::string normalized_root =
-        ResourcePathResolver::NormalizePathString(root);
+        std::filesystem::weakly_canonical(root).string();
     const std::string expected_resolved =
-        ResourcePathResolver::NormalizePathString(root / requested_path);
-    EXPECT_NE(error.find("requested '" + requested_path + "'"),
+        std::filesystem::weakly_canonical(root / relative_path).string();
+    EXPECT_NE(error.find("resource '" + requested_path + "'"),
               std::string::npos);
     EXPECT_NE(error.find("resolved '" + expected_resolved + "'"),
               std::string::npos);
-    EXPECT_NE(error.find("search_paths ['" + normalized_root + "']"),
+    EXPECT_NE(error.find("mount '" + normalized_root + "'"),
               std::string::npos);
-    EXPECT_NE(error.find("exists true"), std::string::npos);
-    EXPECT_NE(error.find("inside_search_path true"), std::string::npos);
-    EXPECT_NE(error.find("escaped_search_path false"), std::string::npos);
+    EXPECT_NE(error.find("(exists)"), std::string::npos);
 }
 
 TEST(ResourceManagerTest, TextureCacheKeySeparatesSrgbAndLinearLoads) {
@@ -305,12 +305,12 @@ TEST(ResourceManagerTest, TextureLoadUnsupportedFormatReportsFeatureNames) {
     std::filesystem::create_directories(root / "textures");
     WriteTinyBmp(root / "textures" / "albedo.bmp");
 
-    ResourceManager::Config config;
-    config.search_paths.push_back(root.string());
-    ResourceManager resources(nullptr, std::move(config));
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
 
     const TextureResourceHandle texture =
-        resources.LoadTexture("textures/albedo.bmp", true);
+        resources.LoadTexture("game://textures/albedo.bmp", true);
 
     ASSERT_FALSE(texture.IsValid());
     ASSERT_EQ(resources.GetTexture(texture), nullptr);
@@ -318,7 +318,7 @@ TEST(ResourceManagerTest, TextureLoadUnsupportedFormatReportsFeatureNames) {
     EXPECT_NE(error.find("R8G8B8A8_SRGB"), std::string::npos);
     EXPECT_NE(error.find("Sampled|TransferDst"), std::string::npos);
     EXPECT_NE(error.find("selected features None"), std::string::npos);
-    ExpectExistingPathDiagnostics(error, root, "textures/albedo.bmp");
+    ExpectExistingPathDiagnostics(error, root, "game://textures/albedo.bmp");
 
     std::filesystem::remove_all(root);
 }
@@ -336,19 +336,19 @@ TEST(ResourceManagerTest,
     device.SetUploadable(RHITextureFormat::R8G8B8A8_SRGB);
     device.SetUploadable(RHITextureFormat::R8G8B8A8_UNORM);
 
-    ResourceManager::Config config;
-    config.search_paths.push_back(root.string());
-    ResourceManager resources(&device, std::move(config));
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(&device, locator);
 
     const TextureResourceHandle texture =
-        resources.LoadTexture("textures/albedo.bmp", true);
+        resources.LoadTexture("game://textures/albedo.bmp", true);
 
     ASSERT_FALSE(texture.IsValid());
     ASSERT_EQ(resources.GetTexture(texture), nullptr);
     const std::string& error = resources.GetLastError();
     EXPECT_NE(error.find("Failed to create GPU texture for image"),
               std::string::npos);
-    ExpectExistingPathDiagnostics(error, root, "textures/albedo.bmp");
+    ExpectExistingPathDiagnostics(error, root, "game://textures/albedo.bmp");
 
     std::filesystem::remove_all(root);
 }
@@ -361,17 +361,17 @@ TEST(ResourceManagerTest,
     std::filesystem::remove_all(root);
     std::filesystem::create_directories(root / "textures");
 
-    ResourceManager::Config config;
-    config.search_paths.push_back(root.string());
-    ResourceManager resources(nullptr, std::move(config));
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
 
     const TextureResourceHandle texture =
-        resources.LoadTexture("textures/missing.png", true);
+        resources.LoadTexture("game://textures/missing.png", true);
 
     ASSERT_FALSE(texture.IsValid());
     ASSERT_EQ(resources.GetTexture(texture), nullptr);
     ExpectMissingPathDiagnostics(
-        resources.GetLastError(), root, "textures/missing.png");
+        resources.GetLastError(), root, "game://textures/missing.png");
 
     std::filesystem::remove_all(root);
 }
@@ -383,23 +383,24 @@ TEST(ResourceManagerTest, MeshLoadMissingFileReportsPathResolutionContext) {
     std::filesystem::remove_all(root);
     std::filesystem::create_directories(root / "meshes");
 
-    ResourceManager::Config config;
-    config.search_paths.push_back(root.string());
-    ResourceManager resources(nullptr, std::move(config));
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
 
     const MeshResourceHandle mesh =
-        resources.LoadMesh("meshes/missing.obj");
+        resources.LoadMesh("game://meshes/missing.obj");
 
     ASSERT_FALSE(mesh.IsValid());
     ASSERT_EQ(resources.GetMesh(mesh), nullptr);
     ExpectMissingPathDiagnostics(
-        resources.GetLastError(), root, "meshes/missing.obj");
+        resources.GetLastError(), root, "game://meshes/missing.obj");
 
     std::filesystem::remove_all(root);
 }
 
 TEST(ResourceManagerTest, MeshResourceHandlesCacheAndInvalidateOnClear) {
-    ResourceManager resources(nullptr);
+    ResourceLocator locator;
+    ResourceManager resources(nullptr, locator);
 
     const MeshResourceHandle cube = resources.CreateProceduralMesh("cube");
     ASSERT_TRUE(cube.IsValid());
@@ -430,17 +431,17 @@ TEST(ResourceManagerTest, GLTFLoadMissingFileReportsPathResolutionContext) {
     std::filesystem::remove_all(root);
     std::filesystem::create_directories(root / "models");
 
-    ResourceManager::Config config;
-    config.search_paths.push_back(root.string());
-    ResourceManager resources(nullptr, std::move(config));
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
 
     const GLTFModelResourceHandle model =
-        resources.LoadGLTF("models/missing.glb");
+        resources.LoadGLTF("game://models/missing.glb");
 
     ASSERT_FALSE(model.IsValid());
     ASSERT_EQ(resources.GetGLTFModel(model), nullptr);
     ExpectMissingPathDiagnostics(
-        resources.GetLastError(), root, "models/missing.glb");
+        resources.GetLastError(), root, "game://models/missing.glb");
 
     std::filesystem::remove_all(root);
 }
@@ -455,18 +456,18 @@ TEST(ResourceManagerTest,
     std::ofstream(root / "models" / "broken.gltf")
         << "{ not valid gltf json";
 
-    ResourceManager::Config config;
-    config.search_paths.push_back(root.string());
-    ResourceManager resources(nullptr, std::move(config));
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
 
     const GLTFModelResourceHandle model =
-        resources.LoadGLTF("models/broken.gltf");
+        resources.LoadGLTF("game://models/broken.gltf");
 
     ASSERT_FALSE(model.IsValid());
     ASSERT_EQ(resources.GetGLTFModel(model), nullptr);
     const std::string& error = resources.GetLastError();
     EXPECT_NE(error.find("glTF parse failed"), std::string::npos);
-    ExpectExistingPathDiagnostics(error, root, "models/broken.gltf");
+    ExpectExistingPathDiagnostics(error, root, "game://models/broken.gltf");
 
     std::filesystem::remove_all(root);
 }
@@ -481,12 +482,12 @@ TEST(ResourceManagerTest,
     WriteMinimalTriangleGLTFWithInvalidTextureSource(
         root / "models" / "invalid_texture_source.gltf");
 
-    ResourceManager::Config config;
-    config.search_paths.push_back(root.string());
-    ResourceManager resources(nullptr, std::move(config));
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
 
     const GLTFModelResourceHandle model_handle =
-        resources.LoadGLTF("models/invalid_texture_source.gltf");
+        resources.LoadGLTF("game://models/invalid_texture_source.gltf");
     const GLTFModel* model = resources.GetGLTFModel(model_handle);
 
     ASSERT_NE(model, nullptr);
@@ -506,7 +507,7 @@ TEST(ResourceManagerTest,
               std::string::npos);
 
     const GLTFModelResourceHandle cached_handle =
-        resources.LoadGLTF("models/invalid_texture_source.gltf");
+        resources.LoadGLTF("game://models/invalid_texture_source.gltf");
     EXPECT_EQ(cached_handle, model_handle);
     EXPECT_EQ(resources.GetGLTFModel(cached_handle), model);
 
@@ -514,7 +515,7 @@ TEST(ResourceManagerTest,
     EXPECT_EQ(resources.GetGLTFModel(model_handle), nullptr);
 
     const GLTFModelResourceHandle reloaded_handle =
-        resources.LoadGLTF("models/invalid_texture_source.gltf");
+        resources.LoadGLTF("game://models/invalid_texture_source.gltf");
     ASSERT_TRUE(reloaded_handle.IsValid());
     EXPECT_NE(reloaded_handle, model_handle);
     const GLTFModel* reloaded_model =
@@ -534,17 +535,17 @@ TEST(ResourceManagerTest,
     std::filesystem::remove_all(root);
     std::filesystem::create_directories(root / "environments");
 
-    ResourceManager::Config config;
-    config.search_paths.push_back(root.string());
-    ResourceManager resources(nullptr, std::move(config));
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
 
     const EnvironmentMapResourceHandle environment =
-        resources.LoadEnvironmentMap("environments/missing.hdr", 32);
+        resources.LoadEnvironmentMap("game://environments/missing.hdr", 32);
 
     ASSERT_FALSE(environment.IsValid());
     ASSERT_EQ(resources.GetEnvironmentMap(environment), nullptr);
     ExpectMissingPathDiagnostics(
-        resources.GetLastError(), root, "environments/missing.hdr");
+        resources.GetLastError(), root, "game://environments/missing.hdr");
 
     std::filesystem::remove_all(root);
 }
@@ -559,19 +560,19 @@ TEST(ResourceManagerTest,
     std::ofstream(root / "environments" / "broken.hdr")
         << "not an hdr image";
 
-    ResourceManager::Config config;
-    config.search_paths.push_back(root.string());
-    ResourceManager resources(nullptr, std::move(config));
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
 
     const EnvironmentMapResourceHandle environment =
-        resources.LoadEnvironmentMap("environments/broken.hdr", 32);
+        resources.LoadEnvironmentMap("game://environments/broken.hdr", 32);
 
     ASSERT_FALSE(environment.IsValid());
     ASSERT_EQ(resources.GetEnvironmentMap(environment), nullptr);
     const std::string& error = resources.GetLastError();
     EXPECT_NE(error.find("Failed to load HDR/EXR environment map"),
               std::string::npos);
-    ExpectExistingPathDiagnostics(error, root, "environments/broken.hdr");
+    ExpectExistingPathDiagnostics(error, root, "game://environments/broken.hdr");
 
     std::filesystem::remove_all(root);
 }
@@ -586,19 +587,21 @@ TEST(ResourceManagerTest,
     WriteTinyHdr(root / "environments" / "valid.hdr");
 
     FakeRHIDevice device(RHIBackend::D3D12);
-    ResourceManager::Config config;
-    config.search_paths.push_back(root.string());
-    ResourceManager resources(&device, std::move(config));
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+    ASSERT_TRUE(locator.Mount(
+        {"engine", root / "engine", ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(&device, locator);
 
     const EnvironmentMapResourceHandle environment =
-        resources.LoadEnvironmentMap("environments/valid.hdr", 32);
+        resources.LoadEnvironmentMap("game://environments/valid.hdr", 32);
 
     ASSERT_FALSE(environment.IsValid());
     ASSERT_EQ(resources.GetEnvironmentMap(environment), nullptr);
     const std::string& error = resources.GetLastError();
     EXPECT_NE(error.find("Failed to bake IBL textures for environment map"),
               std::string::npos);
-    ExpectExistingPathDiagnostics(error, root, "environments/valid.hdr");
+    ExpectExistingPathDiagnostics(error, root, "game://environments/valid.hdr");
 
     std::filesystem::remove_all(root);
 }
@@ -794,7 +797,7 @@ TEST(ResourceManagerTest, KTX2TranscodeTargetRequiresUploadableRGBA32Fallback) {
     EXPECT_FALSE(choice.supported);
 }
 
-TEST(ResourceManagerTest, ResolvePathWithDiagnosticsDelegatesToResolver) {
+TEST(ResourceManagerTest, LocateDelegatesToLogicalResourceLocator) {
     const std::filesystem::path root =
         std::filesystem::temp_directory_path() /
         "leisure_resource_manager_diagnostics_tests";
@@ -803,19 +806,17 @@ TEST(ResourceManagerTest, ResolvePathWithDiagnosticsDelegatesToResolver) {
     const std::filesystem::path texture = root / "textures" / "albedo.png";
     std::ofstream(texture.string()).put('x');
 
-    ResourceManager::Config config;
-    config.search_paths.push_back(root.string());
-    ResourceManager resources(nullptr, std::move(config));
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
 
-    const ResourcePathResolution resolution =
-        resources.ResolvePathWithDiagnostics("textures/albedo.png");
+    const ResourceLocation resolution =
+        resources.Locate("game://textures/albedo.png");
 
-    EXPECT_EQ(resolution.source, ResourcePathResolutionSource::SearchPath);
+    EXPECT_TRUE(resolution.IsValid());
     EXPECT_TRUE(resolution.exists);
-    EXPECT_TRUE(resolution.inside_search_path);
-    EXPECT_FALSE(resolution.escaped_search_path);
-    EXPECT_EQ(resources.ResolvePath("textures/albedo.png"),
-              resolution.resolved_path);
+    EXPECT_EQ(resources.ResolvePhysicalPath("game://textures/albedo.png"),
+              resolution.physical_path);
 
     std::filesystem::remove_all(root);
 }

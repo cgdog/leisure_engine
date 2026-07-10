@@ -1,3 +1,4 @@
+#include <leisure/core/resource_locator.h>
 #include <leisure/render/renderer_impl.h>
 #include <leisure/rhi/rhi_shader.h>
 
@@ -14,9 +15,14 @@
 namespace leisure {
 namespace {
 
-std::filesystem::path ShaderPath(const char* relative_path) {
-    return std::filesystem::path(LEISURE_ENGINE_SOURCE_DIR) / "shaders" /
-           relative_path;
+ResourceLocator MakeShaderLocator() {
+    ResourceLocator locator;
+    EXPECT_TRUE(locator.Mount({
+        "engine",
+        std::filesystem::path(LEISURE_ENGINE_SOURCE_DIR),
+        ResourceMountAccess::ReadOnly,
+    }));
+    return locator;
 }
 
 void WriteSizedFile(const std::filesystem::path& path,
@@ -27,9 +33,10 @@ void WriteSizedFile(const std::filesystem::path& path,
 }
 
 TEST(ShaderReflectionTest, RepeatedReflectionReturnsCachedEquivalentLayout) {
-    Renderer renderer;
+    const ResourceLocator locator = MakeShaderLocator();
+    Renderer renderer(locator);
     const std::string shader_path =
-        ShaderPath("post_processing/bloom_extract.frag.slang").string();
+        "engine://shaders/post_processing/bloom_extract.frag.slang";
 
     ShaderLayout first_layout;
     RHIShaderStage first_stage = RHIShaderStage::Vertex;
@@ -56,9 +63,10 @@ TEST(ShaderReflectionTest, RepeatedReflectionReturnsCachedEquivalentLayout) {
 }
 
 TEST(ShaderReflectionTest, RejectsMissingEntryPoint) {
-    Renderer renderer;
+    const ResourceLocator locator = MakeShaderLocator();
+    Renderer renderer(locator);
     const std::string shader_path =
-        ShaderPath("post_processing/fullscreen.vert.slang").string();
+        "engine://shaders/post_processing/fullscreen.vert.slang";
 
     ShaderLayout layout;
     RHIShaderStage stage = RHIShaderStage::Vertex;

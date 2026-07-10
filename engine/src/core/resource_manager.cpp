@@ -44,35 +44,10 @@ std::string LowercaseExtension(const std::string& path) {
     return extension;
 }
 
-std::string BoolText(bool value) {
-    return value ? "true" : "false";
-}
-
-std::string JoinQuotedPaths(const std::vector<std::string>& paths) {
-    std::ostringstream stream;
-    for (size_t i = 0; i < paths.size(); ++i) {
-        if (i > 0) {
-            stream << ", ";
-        }
-        stream << '\'' << paths[i] << '\'';
-    }
-    return stream.str();
-}
-
 std::string AppendResourcePathDiagnostics(
     const std::string& message,
-    const ResourcePathResolution& resolution,
-    const std::vector<std::string>& search_paths) {
-    std::ostringstream stream;
-    stream << message << " (requested '" << resolution.input_path
-           << "', resolved '" << resolution.resolved_path
-           << "', search_paths [" << JoinQuotedPaths(search_paths)
-           << "], exists " << BoolText(resolution.exists)
-           << ", inside_search_path "
-           << BoolText(resolution.inside_search_path)
-           << ", escaped_search_path "
-           << BoolText(resolution.escaped_search_path) << ")";
-    return stream.str();
+    const ResourceLocation& location) {
+    return message + " (" + ResourceLocator::Describe(location) + ")";
 }
 
 void ExpandBounds(ResourceBounds* bounds, const Vec3& point) {
@@ -663,9 +638,9 @@ GLTFNodeTransform ReadNodeTransform(const tinygltf::Node& node) {
 
 }  // namespace
 
-ResourceManager::ResourceManager(IRHIDevice* device, Config config)
-    : device_(device) {
-    SetSearchPaths(std::move(config.search_paths));
+ResourceManager::ResourceManager(IRHIDevice* device,
+                                 const ResourceLocator& locator)
+    : device_(device), locator_(&locator) {
 
     // Create default sampler
     RHISamplerDesc sampler_desc;
@@ -972,9 +947,12 @@ ResourceManager::ChooseKTX2TranscodeTarget(const IRHIDevice* device) {
 TextureResourceHandle ResourceManager::LoadTexture(
     const std::string& path, bool srgb) {
     ClearLastError();
-    const ResourcePathResolution resolution =
-        ResolvePathWithDiagnostics(path);
-    const std::string& resolved_path = resolution.resolved_path;
+    const ResourceLocation resolution = Locate(path);
+    if (!resolution.IsValid()) {
+        SetLastError(ResourceLocator::Describe(resolution));
+        return {};
+    }
+    const std::string resolved_path = resolution.physical_path.string();
     const std::string cache_key = BuildTextureCacheKey(resolved_path, srgb);
 
     // Check cache first
@@ -996,9 +974,7 @@ TextureResourceHandle ResourceManager::LoadTexture(
         if (last_error_.empty()) {
             SetLastError("Failed to load texture: " + resolved_path);
         }
-        SetLastError(
-            AppendResourcePathDiagnostics(
-                last_error_, resolution, path_resolver_.GetSearchPaths()));
+        SetLastError(AppendResourcePathDiagnostics(last_error_, resolution));
         LOG_ERROR("Failed to load texture: {}", resolved_path);
     }
 
@@ -1007,9 +983,12 @@ TextureResourceHandle ResourceManager::LoadTexture(
 
 MeshResourceHandle ResourceManager::LoadMesh(const std::string& path) {
     ClearLastError();
-    const ResourcePathResolution resolution =
-        ResolvePathWithDiagnostics(path);
-    const std::string& resolved_path = resolution.resolved_path;
+    const ResourceLocation resolution = Locate(path);
+    if (!resolution.IsValid()) {
+        SetLastError(ResourceLocator::Describe(resolution));
+        return {};
+    }
+    const std::string resolved_path = resolution.physical_path.string();
 
     // Check cache first
     auto it = meshes_.find(resolved_path);
@@ -1029,9 +1008,7 @@ MeshResourceHandle ResourceManager::LoadMesh(const std::string& path) {
         if (last_error_.empty()) {
             SetLastError("Failed to load mesh: " + resolved_path);
         }
-        SetLastError(
-            AppendResourcePathDiagnostics(
-                last_error_, resolution, path_resolver_.GetSearchPaths()));
+        SetLastError(AppendResourcePathDiagnostics(last_error_, resolution));
         LOG_ERROR("Failed to load mesh: {}", resolved_path);
         return {};
     }
@@ -1039,9 +1016,12 @@ MeshResourceHandle ResourceManager::LoadMesh(const std::string& path) {
 
 GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string& path) {
     ClearLastError();
-    const ResourcePathResolution resolution =
-        ResolvePathWithDiagnostics(path);
-    const std::string& resolved_path = resolution.resolved_path;
+    const ResourceLocation resolution = Locate(path);
+    if (!resolution.IsValid()) {
+        SetLastError(ResourceLocator::Describe(resolution));
+        return {};
+    }
+    const std::string resolved_path = resolution.physical_path.string();
 
     // Check cache first
     auto it = gltf_models_.find(resolved_path);
@@ -1125,16 +1105,10 @@ GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string& path) {
         if (!warn.empty()) {
             detail += " Warning: " + warn;
         }
-        SetLastError(
-            AppendResourcePathDiagnostics(
-                detail, resolution, path_resolver_.GetSearchPaths()));
+        SetLastError(AppendResourcePathDiagnostics(detail, resolution));
         LOG_ERROR("Failed to load glTF: {}", resolved_path);
         return {};
     }
-
-    // Get base directory for resolving texture paths
-    std::string base_dir = resolved_path.substr(
-        0, resolved_path.find_last_of("/\\") + 1);
 
     // ========== Load textures ==========
     std::vector<bool> texture_is_srgb(gltf.textures.size(), false);
@@ -1272,8 +1246,23 @@ GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string& path) {
             }
         } else if (!image.uri.empty()) {
             // External image file
-            std::string tex_path =
-                ResourcePathResolver::NormalizePathString(base_dir + image.uri);
+            const std::filesystem::path texture_relative =
+                resolution.relative_path.parent_path() / image.uri;
+            const std::string texture_identifier = resolution.scheme + "://" +
+                texture_relative.generic_string();
+            const ResourceLocation texture_location =
+                Locate(texture_identifier);
+            if (!texture_location.IsValid()) {
+                const std::string detail = ResourceLocator::Describe(
+                    texture_location);
+                add_subresource_diagnostic(
+                    "image", image_idx, image.uri, {}, detail);
+                LOG_WARN("glTF image {} was rejected: {}", image_idx,
+                         detail);
+                continue;
+            }
+            const std::string tex_path =
+                texture_location.physical_path.string();
             texture = LoadTextureFromFile(tex_path, texture_is_srgb[i]);
             if (!texture || !texture->IsLoaded()) {
                 const std::string detail = last_error_.empty() ?
@@ -2084,27 +2073,6 @@ MeshResourceHandle ResourceManager::CreateProceduralMesh(
     return {};
 }
 
-void ResourceManager::AddSearchPath(const std::string& path) {
-    path_resolver_.AddSearchPath(path);
-}
-
-void ResourceManager::SetSearchPaths(std::vector<std::string> paths) {
-    path_resolver_.SetSearchPaths(std::move(paths));
-}
-
-void ResourceManager::ClearSearchPaths() {
-    path_resolver_.ClearSearchPaths();
-}
-
-std::string ResourceManager::ResolvePath(const std::string& path) const {
-    return path_resolver_.ResolvePath(path);
-}
-
-ResourcePathResolution ResourceManager::ResolvePathWithDiagnostics(
-    const std::string& path) const {
-    return path_resolver_.ResolvePathWithDiagnostics(path);
-}
-
 void ResourceManager::ClearCache() {
     textures_.clear();
     meshes_.clear();
@@ -2144,9 +2112,12 @@ bool ResourceManager::LoadEnvironmentMap(const std::string& path, uint32_t cube_
 EnvironmentMapResourceHandle ResourceManager::LoadEnvironmentMap(
     const std::string& path, uint32_t cube_face_size) {
     ClearLastError();
-    const ResourcePathResolution resolution =
-        ResolvePathWithDiagnostics(path);
-    const std::string& resolved_path = resolution.resolved_path;
+    const ResourceLocation resolution = Locate(path);
+    if (!resolution.IsValid()) {
+        SetLastError(ResourceLocator::Describe(resolution));
+        return {};
+    }
+    const std::string resolved_path = resolution.physical_path.string();
     const std::string cache_key =
         resolved_path + "::" + std::to_string(cube_face_size);
     auto cached = environment_maps_.find(cache_key);
@@ -2167,9 +2138,7 @@ EnvironmentMapResourceHandle ResourceManager::LoadEnvironmentMap(
             SetLastError("Failed to load HDR/EXR environment map: " +
                          resolved_path);
         }
-        SetLastError(
-            AppendResourcePathDiagnostics(
-                last_error_, resolution, path_resolver_.GetSearchPaths()));
+        SetLastError(AppendResourcePathDiagnostics(last_error_, resolution));
         LOG_ERROR("Failed to load HDR/EXR environment map: {}", resolved_path);
         return {};
     }
@@ -2177,15 +2146,21 @@ EnvironmentMapResourceHandle ResourceManager::LoadEnvironmentMap(
              hdr_width, hdr_height);
 
     RHIEnvironmentIBLBakeResult bake_result;
+    const ResourceMount* engine_mount = locator_->FindMount("engine");
+    if (!engine_mount) {
+        SetLastError("Required engine:// resource mount is unavailable");
+        return {};
+    }
+    const std::string engine_shader_directory =
+        (engine_mount->root / "shaders").string();
     bool baked = BakeEnvironmentIBL(
-        device_, resolved_path, hdr_pixels.data(), hdr_width, hdr_height,
-        cube_face_size, &bake_result);
+        device_, engine_shader_directory, hdr_pixels.data(),
+        hdr_width, hdr_height, cube_face_size, &bake_result);
     if (!baked) {
-        SetLastError(
-            AppendResourcePathDiagnostics(
-                "Failed to bake IBL textures for environment map: " +
-                    resolved_path,
-                resolution, path_resolver_.GetSearchPaths()));
+        SetLastError(AppendResourcePathDiagnostics(
+            "Failed to bake IBL textures for environment map: " +
+                resolved_path,
+            resolution));
         LOG_ERROR("Failed to bake IBL textures: {}", resolved_path);
         return {};
     }

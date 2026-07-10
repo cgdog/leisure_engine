@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 #include "../common/example_runtime_options.h"
 
 #include <leisure/core/engine.h>
@@ -63,16 +62,12 @@ int main(int argc, char* argv[]) {
     Scene* scene = engine.GetScene();
 
     auto scene_pipeline = assets->LoadMaterialPipeline(
-        leisure::examples::ShaderPath(
-            argv[0], "simple_color.vert.slang"),
-        leisure::examples::ShaderPath(
-            argv[0], "simple_color.frag.slang"));
+        "engine://shaders/simple_color.vert.slang",
+        "engine://shaders/simple_color.frag.slang");
 
     auto quad_pipeline = assets->LoadMaterialPipeline(
-        leisure::examples::ShaderPath(
-            argv[0], "textured_quad.vert.slang"),
-        leisure::examples::ShaderPath(
-            argv[0], "textured_quad.frag.slang"));
+        "engine://shaders/textured_quad.vert.slang",
+        "engine://shaders/textured_quad.frag.slang");
 
     const MeshHandle cube = assets->CreateProceduralMesh("cube");
     const MeshHandle sphere = assets->CreateProceduralMesh("sphere");

@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 #include "../common/example_runtime_options.h"
 
 #include <leisure/core/camera.h>
@@ -82,14 +81,14 @@ int main(int argc, char* argv[]) {
     InputSystem* input = engine.GetInputSystem();
 
     auto opaque_shader = assets->LoadMaterialPipeline(
-        leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
-        leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"));
+        "engine://shaders/pbr.vert.slang",
+        "engine://shaders/pbr.frag.slang");
 
     MaterialPipelineDesc refraction_desc;
     refraction_desc.vertex_shader =
-        leisure::examples::ShaderPath(argv[0], "pbr.vert.slang");
+        "engine://shaders/pbr.vert.slang";
     refraction_desc.fragment_shader =
-        leisure::examples::ShaderPath(argv[0], "pbr_refraction.frag.slang");
+        "engine://shaders/pbr_refraction.frag.slang";
     refraction_desc.pipeline_state.blend_enable = true;
     refraction_desc.pipeline_state.depth_write_enable = false;
     refraction_desc.pipeline_state.cull_mode = CullMode::None;
@@ -101,8 +100,7 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    const std::string environment_path = leisure::examples::AssetPath(
-        argv[0], "pbr_refraction", "environment.hdr");
+    const std::string environment_path = "game://pbr_refraction/environment.hdr";
     if (!engine.LoadEnvironmentMap(environment_path, 512, 1.15f, true)) {
         LOG_WARN("Could not load environment map '{}'", environment_path);
     }

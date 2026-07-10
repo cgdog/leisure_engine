@@ -20,8 +20,8 @@ public:
     /** Releases owned render textures, shaders, and pipelines. */
     ~DeferredRendering();
 
-    /** Loads built-in shaders and creates deferred pipelines. */
-    bool Initialize(IRenderer* renderer, const std::string& shader_directory);
+    /** Loads built-in `engine://` shaders and creates deferred pipelines. */
+    bool Initialize(IRenderer* renderer);
     /** Releases all renderer resources. */
     void Cleanup();
 
@@ -52,7 +52,6 @@ private:
     bool EnsureRenderTextures(uint32_t width, uint32_t height);
 
     IRenderer* renderer_ = nullptr;
-    std::string shader_directory_;
     bool enabled_ = true;
     uint32_t width_ = 0;
     uint32_t height_ = 0;

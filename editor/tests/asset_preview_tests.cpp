@@ -381,51 +381,33 @@ TEST(AssetPreviewTest, SupportsTextureAndEnvironmentImagePreviews) {
 }
 
 TEST(AssetPreviewTest, BuildsPathResolutionDetail) {
-    ResourcePathResolution resolution;
-    resolution.input_path = "textures/missing.png";
-    resolution.resolved_path = "/project/assets/textures/missing.png";
-    resolution.matched_search_path = "/project/assets";
-    resolution.source = ResourcePathResolutionSource::MissingSearchPath;
-    resolution.exists = false;
-    resolution.inside_search_path = true;
+    ResourceLocation resolution;
+    resolution.identifier = "game://textures/missing.png";
+    resolution.scheme = "game";
+    resolution.mount_root = "/project/assets";
+    resolution.physical_path = "/project/assets/textures/missing.png";
+    resolution.error = ResourceLocationError::None;
 
     const std::string detail = BuildAssetPathResolutionDetail(resolution);
 
-    EXPECT_NE(detail.find("requested 'textures/missing.png'"),
+    EXPECT_NE(detail.find("resource 'game://textures/missing.png'"),
               std::string::npos);
-    EXPECT_NE(detail.find("source missing under search path"),
+    EXPECT_NE(detail.find("mount '/project/assets'"),
               std::string::npos);
-    EXPECT_NE(detail.find("exists no"), std::string::npos);
-    EXPECT_NE(detail.find("inside search path yes"), std::string::npos);
-    EXPECT_NE(detail.find("matched search path '/project/assets'"),
-              std::string::npos);
+    EXPECT_NE(detail.find("(missing)"), std::string::npos);
 }
 
-TEST(AssetPreviewTest, PathResolutionDetailReportsAbsoluteAndEscapedPaths) {
-    ResourcePathResolution resolution;
-    resolution.input_path = "../outside.png";
-    resolution.resolved_path = "/project/outside.png";
-    resolution.matched_search_path = "/project/assets";
-    resolution.source = ResourcePathResolutionSource::SearchPath;
-    resolution.exists = true;
-    resolution.inside_search_path = false;
-    resolution.escaped_search_path = true;
+TEST(AssetPreviewTest, PathResolutionDetailReportsMountEscape) {
+    ResourceLocation resolution;
+    resolution.identifier = "game://../outside.png";
+    resolution.scheme = "game";
+    resolution.mount_root = "/project/assets";
+    resolution.physical_path = "/project/outside.png";
+    resolution.error = ResourceLocationError::EscapesMount;
 
-    std::string detail = BuildAssetPathResolutionDetail(resolution);
+    const std::string detail = BuildAssetPathResolutionDetail(resolution);
 
-    EXPECT_NE(detail.find("escaped search path yes"), std::string::npos);
-
-    resolution.input_path = "/tmp/outside.png";
-    resolution.resolved_path = "/tmp/outside.png";
-    resolution.matched_search_path.clear();
-    resolution.source = ResourcePathResolutionSource::Absolute;
-    resolution.input_absolute = true;
-    resolution.escaped_search_path = false;
-
-    detail = BuildAssetPathResolutionDetail(resolution);
-
-    EXPECT_NE(detail.find("source absolute"), std::string::npos);
-    EXPECT_NE(detail.find("absolute reference yes"), std::string::npos);
+    EXPECT_NE(detail.find("status: escapes mount"), std::string::npos);
 }
 
 TEST(AssetPreviewTest, ProjectsBoundsIntoPreviewCanvas) {

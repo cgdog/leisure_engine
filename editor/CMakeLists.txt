@@ -341,7 +341,7 @@ if(LEISURE_BUILD_TESTS)
     )
     target_link_libraries(leisure_editor_asset_preview_tests
         PRIVATE
-            glm::glm
+            leisure_engine
             GTest::gtest_main
     )
     add_test(

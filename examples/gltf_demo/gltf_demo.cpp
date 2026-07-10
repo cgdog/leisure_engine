@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 #include "../common/example_runtime_options.h"
 
 #include <leisure/core/camera.h>
@@ -129,12 +128,9 @@ int main(int argc, char* argv[]) {
     leisure::examples::ExampleRuntime runtime(
         std::move(runtime_options));
 
-    std::string model_path = leisure::examples::AssetPath(
-        argv[0], "gltf_demo", "DamagedHelmet.glb");
-    const std::string hdr_env_path = leisure::examples::AssetPath(
-        argv[0], "gltf_demo", "environment.hdr");
-    const std::string exr_env_path = leisure::examples::AssetPath(
-        argv[0], "gltf_demo", "quarry_01_1k.exr");
+    std::string model_path = "game://gltf_demo/DamagedHelmet.glb";
+    const std::string hdr_env_path = "game://gltf_demo/environment.hdr";
+    const std::string exr_env_path = "game://gltf_demo/quarry_01_1k.exr";
     std::string env_path = hdr_env_path;
     bool render_skybox = true;
     bool auto_rotate = true;
@@ -207,8 +203,8 @@ int main(int argc, char* argv[]) {
 
     // ========== Create PBR shader ==========
     auto pbr_shader = assets->LoadMaterialPipeline(
-        leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
-        leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"));
+        "engine://shaders/pbr.vert.slang",
+        "engine://shaders/pbr.frag.slang");
     if (pbr_shader == INVALID_PIPELINE) {
         LOG_ERROR("Failed to create PBR shader");
         return -1;

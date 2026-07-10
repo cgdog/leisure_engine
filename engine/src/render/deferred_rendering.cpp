@@ -6,7 +6,6 @@
 #include "leisure/render/renderer.h"
 
 #include <algorithm>
-#include <filesystem>
 #include <utility>
 
 #include <leisure/math/math.h>
@@ -17,22 +16,18 @@ DeferredRendering::~DeferredRendering() {
     Cleanup();
 }
 
-bool DeferredRendering::Initialize(
-    IRenderer* renderer, const std::string& shader_directory) {
+bool DeferredRendering::Initialize(IRenderer* renderer) {
     Cleanup();
     if (!renderer) return false;
     renderer_ = renderer;
-    shader_directory_ = shader_directory;
-
-    const std::filesystem::path root(shader_directory_);
     geometry_vertex_ = renderer_->LoadShader(
-        (root / "pbr.vert.slang").string(), "main");
+        "engine://shaders/pbr.vert.slang", "main");
     geometry_fragment_ = renderer_->LoadShader(
-        (root / "deferred_gbuffer.frag.slang").string(), "main");
+        "engine://shaders/deferred_gbuffer.frag.slang", "main");
     fullscreen_vertex_ = renderer_->LoadShader(
-        (root / "post_processing/fullscreen.vert.slang").string(), "main");
+        "engine://shaders/post_processing/fullscreen.vert.slang", "main");
     lighting_fragment_ = renderer_->LoadShader(
-        (root / "deferred_lighting.frag.slang").string(), "main");
+        "engine://shaders/deferred_lighting.frag.slang", "main");
 
     if (geometry_vertex_ == INVALID_SHADER ||
         geometry_fragment_ == INVALID_SHADER ||

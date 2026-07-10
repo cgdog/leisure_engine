@@ -27,7 +27,6 @@ class RenderGraph;
 class OverlayRenderer final : public OverlayUI {
 public:
     bool Initialize(IRenderer* renderer, IRHIDevice* device,
-                    const std::string& shader_directory,
                     const std::vector<std::string>& font_paths);
     void Cleanup();
 
@@ -81,7 +80,7 @@ private:
         bool has_visible = false;
     };
 
-    bool CreatePipeline(const std::filesystem::path& shader_directory);
+    bool CreatePipeline();
     bool CreateBuiltinTextures(const std::vector<std::string>& font_paths);
     bool LoadTrueTypeFont(const std::vector<std::string>& font_paths);
     void ResetDynamicFontAtlas();

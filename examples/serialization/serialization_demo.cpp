@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 
 #include <leisure/core/engine.h>
 #include <leisure/serialization/save_system.h>
@@ -104,7 +103,7 @@ int main(int argc, char* argv[]) {
         });
 
     const std::filesystem::path save_path =
-        leisure::examples::ExecutableDir(argv[0]) /
+        engine.GetRuntimePaths()->UserDataRoot() /
         "serialization_demo_save.json";
     PlayerState player;
     std::future<SaveOperationResult> pending_save;

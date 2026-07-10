@@ -4,14 +4,11 @@
 #include "leisure/render/renderer.h"
 #include <GLFW/glfw3.h>
 #include <leisure/core/logger.h>
+#include <leisure/core/runtime_paths.h>
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <set>
-
-#ifdef __APPLE__
-#include <mach-o/dyld.h>
-#endif
 
 // Forward declaration for Renderer (defined in renderer_impl.h)
 namespace leisure {
@@ -34,21 +31,15 @@ namespace leisure {
                 return;
             }
 
-            uint32_t size = 0;
-            _NSGetExecutablePath(nullptr, &size);
-            std::string buffer(size, '\0');
-            if (_NSGetExecutablePath(buffer.data(), &size) != 0) {
+            const auto paths = RuntimePaths::Discover(
+                "Leisure Engine", RuntimePathOverrides{});
+            if (!paths) {
                 return;
             }
 
             std::error_code error;
-            auto executable =
-                std::filesystem::weakly_canonical(buffer.c_str(), error);
-            if (error) {
-                executable = std::filesystem::path(buffer.c_str());
-            }
             const auto manifest =
-                executable.parent_path() / "MoltenVK_icd.json";
+                paths->ExecutableDirectory() / "MoltenVK_icd.json";
             if (!std::filesystem::is_regular_file(manifest, error)) {
                 return;
             }

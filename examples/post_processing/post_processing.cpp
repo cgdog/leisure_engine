@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 #include "../common/example_runtime_options.h"
 
 #include <leisure/core/engine.h>
@@ -49,10 +48,8 @@ int main(int argc, char* argv[]) {
     Scene* scene = engine.GetScene();
 
     auto pipeline = assets->LoadMaterialPipeline(
-        leisure::examples::ShaderPath(
-            argv[0], "simple_color.vert.slang"),
-        leisure::examples::ShaderPath(
-            argv[0], "simple_color.frag.slang"));
+        "engine://shaders/simple_color.vert.slang",
+        "engine://shaders/simple_color.frag.slang");
 
     const MeshHandle cube = assets->CreateProceduralMesh("cube");
     const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
@@ -99,15 +96,12 @@ int main(int argc, char* argv[]) {
     }
 
     PostProcessing post_processing;
-    if (!post_processing.Initialize(
-            renderer,
-            leisure::examples::ShaderPath(argv[0], "post_processing"))) {
+    if (!post_processing.Initialize(renderer)) {
         return -1;
     }
     CustomPostProcessDesc custom_desc;
     custom_desc.name = "Chromatic Aberration";
-    custom_desc.fragment_shader = leisure::examples::ShaderPath(
-        argv[0], "post_processing/custom_chromatic.frag.slang");
+    custom_desc.fragment_shader = "engine://shaders/post_processing/custom_chromatic.frag.slang";
     custom_desc.parameters.SetFloat("strength", 1.5f);
     const PostProcessEffectHandle custom_effect =
         post_processing.AddCustomEffect(custom_desc);

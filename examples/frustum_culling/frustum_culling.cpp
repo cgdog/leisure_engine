@@ -1,5 +1,4 @@
 #include "../common/gizmo_utils.h"
-#include "../example_paths.h"
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
@@ -50,15 +49,15 @@ int main(int argc, char* argv[]) {
     auto* input = engine.GetInputSystem();
 
     auto pipeline = assets->LoadMaterialPipeline(
-        leisure::examples::ShaderPath(argv[0], "simple_color.vert.slang"),
-        leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang"));
+        "engine://shaders/simple_color.vert.slang",
+        "engine://shaders/simple_color.frag.slang");
     if (!pipeline) return -1;
 
     MaterialPipelineDesc gizmo_desc;
     gizmo_desc.vertex_shader =
-        leisure::examples::ShaderPath(argv[0], "gizmo.vert.slang");
+        "engine://shaders/gizmo.vert.slang";
     gizmo_desc.fragment_shader =
-        leisure::examples::ShaderPath(argv[0], "gizmo.frag.slang");
+        "engine://shaders/gizmo.frag.slang";
     gizmo_desc.pipeline_state =
         example::MakeGizmoPipelineDesc(INVALID_SHADER, INVALID_SHADER);
     auto gizmo_pipeline = assets->LoadMaterialPipeline(gizmo_desc);

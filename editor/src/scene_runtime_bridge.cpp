@@ -85,11 +85,10 @@ bool FileExists(const std::filesystem::path& path) {
 std::string AssetDiagnostic(
     const ResourceManager& resources, std::string_view asset_type,
     std::string_view entity_name, std::string_view requested_path) {
-    const ResourcePathResolution resolution =
-        resources.ResolvePathWithDiagnostics(std::string(requested_path));
+    const ResourceLocation resolution = resources.Locate(requested_path);
     std::ostringstream stream;
     stream << asset_type << " for entity '" << entity_name
-           << "' (" << BuildAssetResolutionDetail(resources, resolution)
+           << "' (" << BuildAssetResolutionDetail(resolution)
            << ")";
     return stream.str();
 }
@@ -104,9 +103,9 @@ bool ValidateAssetFile(
     const ResourceManager& resources, std::string_view asset_type,
     std::string_view entity_name, std::string_view requested_path,
     std::string* error) {
-    const ResourcePathResolution resolution =
-        resources.ResolvePathWithDiagnostics(std::string(requested_path));
-    if (resolution.exists || FileExists(resolution.resolved_path)) {
+    const ResourceLocation resolution = resources.Locate(requested_path);
+    if (resolution.IsValid() &&
+        (resolution.exists || FileExists(resolution.physical_path))) {
         return true;
     }
 
@@ -114,22 +113,8 @@ bool ValidateAssetFile(
         std::ostringstream stream;
         stream << "Missing " << asset_type << " for entity '"
                << entity_name << "' ("
-               << BuildAssetResolutionDetail(resources, resolution) << ")";
+               << BuildAssetResolutionDetail(resolution) << ")";
         *error = stream.str();
-    }
-    return false;
-}
-
-bool ValidateShaderFile(
-    const std::filesystem::path& path, std::string_view shader_name,
-    std::string* error) {
-    if (FileExists(path)) {
-        return true;
-    }
-
-    if (error) {
-        *error = "Missing editor shader '" + std::string(shader_name) +
-            "': " + path.string();
     }
     return false;
 }
@@ -567,16 +552,8 @@ bool SceneRuntimeBridge::ApplyComponents(
         }
 
         MaterialPipelineDesc desc;
-        desc.vertex_shader =
-            (context.shader_directory / "pbr.vert.slang").string();
-        desc.fragment_shader =
-            (context.shader_directory / "pbr.frag.slang").string();
-        if (!ValidateShaderFile(
-                desc.vertex_shader, "pbr.vert.slang", error) ||
-            !ValidateShaderFile(
-                desc.fragment_shader, "pbr.frag.slang", error)) {
-            return false;
-        }
+        desc.vertex_shader = "engine://shaders/pbr.vert.slang";
+        desc.fragment_shader = "engine://shaders/pbr.frag.slang";
         PipelineHandle shader =
             context.assets->LoadMaterialPipeline(
                 desc, "editor_gltf_pbr");
@@ -628,24 +605,17 @@ bool SceneRuntimeBridge::ApplyComponents(
             return false;
         }
 
-        const std::filesystem::path vertex_shader =
-            context.shader_directory / "simple_color.vert.slang";
-        const std::filesystem::path fragment_shader =
-            context.shader_directory / "simple_color.frag.slang";
-        if (!ValidateShaderFile(
-                vertex_shader, "simple_color.vert.slang", error) ||
-            !ValidateShaderFile(
-                fragment_shader, "simple_color.frag.slang", error)) {
-            return false;
-        }
+        const std::string vertex_shader =
+            "engine://shaders/simple_color.vert.slang";
+        const std::string fragment_shader =
+            "engine://shaders/simple_color.frag.slang";
         PipelineHandle shader = context.assets->LoadMaterialPipeline(
-            vertex_shader.string(), fragment_shader.string(),
+            vertex_shader, fragment_shader,
             "editor_simple_color");
         if (shader == INVALID_PIPELINE) {
             if (error) {
                 *error = "Failed to load editor simple_color shader from '" +
-                    vertex_shader.string() + "' and '" +
-                    fragment_shader.string() + "'";
+                    vertex_shader + "' and '" + fragment_shader + "'";
             }
             return false;
         }

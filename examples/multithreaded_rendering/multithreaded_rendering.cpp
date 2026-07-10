@@ -1,5 +1,4 @@
 #include "../common/example_runtime_options.h"
-#include "../example_paths.h"
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
@@ -124,8 +123,8 @@ int main(int argc, char* argv[]) {
     scene->SetAutoRenderViewEnabled(false);
 
     auto shader = assets->LoadMaterialPipeline(
-        examples::ShaderPath(argv[0], "instanced_color.vert.slang"),
-        examples::ShaderPath(argv[0], "multithreaded_color.frag.slang"));
+        "engine://shaders/instanced_color.vert.slang",
+        "engine://shaders/multithreaded_color.frag.slang");
     if (!shader) {
         return -1;
     }

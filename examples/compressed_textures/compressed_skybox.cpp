@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
@@ -17,9 +16,7 @@ using namespace leisure;
 int main(int argc, char* argv[]) {
     SetLogLevel(LogLevel::Debug);
 
-    std::string skybox_path = leisure::examples::AssetPath(
-        argv[0], "compressed_textures",
-        "cubemap_yokohama_basis_rd.ktx2");
+    std::string skybox_path = "game://compressed_textures/cubemap_yokohama_basis_rd.ktx2";
     if (argc > 1) {
         skybox_path = argv[1];
     }

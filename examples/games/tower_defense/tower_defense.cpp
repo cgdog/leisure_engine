@@ -1,4 +1,3 @@
-#include "../../example_paths.h"
 
 #include <leisure/core/engine.h>
 #include <leisure/core/render_asset_manager.h>
@@ -342,8 +341,8 @@ int main(int argc, char* argv[]) {
     auto* input = engine.GetInputSystem();
 
     auto pipeline = assets->LoadMaterialPipeline(
-        leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
-        leisure::examples::ShaderPath(argv[0], "pbr.frag.slang"));
+        "engine://shaders/pbr.vert.slang",
+        "engine://shaders/pbr.frag.slang");
     if (!pipeline) {
         LOG_ERROR("Failed to create tower defense pipeline");
         return -1;

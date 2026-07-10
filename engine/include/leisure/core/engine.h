@@ -2,6 +2,8 @@
 
 #include "leisure/audio/audio_system.h"
 #include "leisure/core/localization.h"
+#include "leisure/core/resource_locator.h"
+#include "leisure/core/runtime_paths.h"
 #include "leisure/core/window.h"
 #include "leisure/core/performance_stats.h"
 #include "leisure/events/event_bus.h"
@@ -60,7 +62,8 @@ namespace leisure {
         bool enable_overlay_ui = false;
         /** Input devices and built-in action-map settings. */
         InputSystemConfig input;
-        std::string shader_directory = "engine/shaders";
+        /** Explicit runtime-root overrides for tools, tests, and editor hosts. */
+        RuntimePathOverrides runtime_path_overrides;
         bool enable_performance_stats = false;
         PerformanceStatsConfig performance_stats;
         bool enable_physics = false;
@@ -72,7 +75,6 @@ namespace leisure {
         /** Settings used by the engine-managed directional shadow system. */
         CascadedShadowConfig cascaded_shadows;
         RenderThreadingConfig render_threading;
-        std::vector<std::string> asset_search_paths;
         std::vector<std::string> ui_font_paths;
         
         /**
@@ -252,6 +254,14 @@ namespace leisure {
         const Localization* GetLocalization() const {
             return &localization_;
         }
+        /** Returns discovered runtime paths, or nullptr before initialization. */
+        const RuntimePaths* GetRuntimePaths() const {
+            return runtime_paths_.get();
+        }
+        /** Returns the logical resource locator, or nullptr before initialization. */
+        ResourceLocator* GetResourceLocator() const {
+            return resource_locator_.get();
+        }
         /** Returns the resource loader, or nullptr before initialization. */
         ResourceManager* GetResourceManager() const {
             return resource_manager_.get();
@@ -383,6 +393,8 @@ namespace leisure {
         std::unique_ptr<IRHIDevice> rhi_device_;
         std::unique_ptr<IRHISwapchain> swapchain_;
         std::unique_ptr<IRenderer> renderer_;
+        std::unique_ptr<RuntimePaths> runtime_paths_;
+        std::unique_ptr<ResourceLocator> resource_locator_;
         std::unique_ptr<ResourceManager> resource_manager_;
         std::unique_ptr<RenderAssetManager> render_assets_;
         std::unique_ptr<CascadedShadowMap> cascaded_shadows_;

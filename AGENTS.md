@@ -737,7 +737,7 @@ Planned editor direction:
   include New/Open Project, Open Recent, Load Scene Path, and Save Scene As, and
   the Project panel can forget or clear recent project entries. Project root plus
   `.leisureproject` `asset_root`, `startup_scene`, and `editor.last_open_scene`
-  update the editor asset root, ResourceManager search paths,
+  update the editor asset root, the `game` ResourceLocator mount,
   RenderAssetManager cache, asset scan, and current scene path. New Scene, Load
   Scene, New/Open Project, menu Exit, and OS window close now run through a
   dirty-scene Save First/Discard/Cancel flow backed by `ProjectActionGuard` and
@@ -1018,7 +1018,8 @@ Some examples currently use local absolute paths and direct GLFW input. That is 
   optional Reinhard/ACES tone mapping, and user fragment-shader effects.
 - IBL in `examples/gltf_demo` is expected to render correctly for `DamagedHelmet.glb`; regressions should be checked against C++ texture binding, Slang shader layouts, color-space handling, and generated `.spv` files.
 - CSM regressions should be checked against camera-depth split selection, depth-array layer transitions, front-face culling in the shadow pass, and per-frame shadow uniform buffers.
-- Renderer/resource APIs are still evolving; prefer small, testable improvements over large rewrites.
+- Renderer/resource APIs are still evolving. Prefer the architecture that serves
+  the long-term engine direction, even when it requires a broad rewrite.
 
 ## Verification
 
@@ -1086,3 +1087,15 @@ and world-space labels.
 - Use `apply_patch` for manual edits.
 - State which build or run verification was performed.
 - When fixing rendering behavior, inspect both C++ binding code and matching Slang shader layouts.
+- Do not preserve compatibility for existing public APIs, private APIs, serialized
+  development data, or examples unless a task explicitly requires it. Remove or
+  redesign obsolete APIs instead of adding transitional compatibility layers.
+- Base refactoring, implementation strategy, and design decisions on the intended
+  long-term architecture. Do not introduce temporary designs merely to reduce the
+  size of a change.
+- For every refactor or API change, audit all examples and update applicable
+  examples to exercise the new API. Examples should demonstrate the preferred
+  engine workflow rather than legacy usage.
+- Add API documentation comments to every newly introduced public API, including
+  public types, methods, functions, fields, and enum values where their meaning is
+  not already self-evident from a documented enclosing contract.

@@ -1,4 +1,5 @@
 #include "leisure/render/renderer_impl.h"
+#include "leisure/core/resource_locator.h"
 #include "leisure/core/performance_stats.h"
 #include "leisure/core/lock_free_queue.h"
 #include "leisure/render/deferred_rendering.h"
@@ -1424,11 +1425,17 @@ namespace leisure {
         LOG_INFO("Renderer constructed");
     }
 
+    Renderer::Renderer(const ResourceLocator& resource_locator)
+        : resource_locator_(&resource_locator) {
+        LOG_INFO("Renderer constructed with resource locator");
+    }
+
     Renderer::~Renderer() {
         LOG_INFO("Renderer destroyed");
     }
 
-    bool Renderer::Initialize(IRHIDevice* device, IRHISwapchain* swapchain) {
+    bool Renderer::Initialize(IRHIDevice* device, IRHISwapchain* swapchain,
+                              const ResourceLocator& resource_locator) {
         if (!device || !swapchain) {
             LOG_ERROR("Invalid device or swapchain for renderer initialization");
             return false;
@@ -1436,6 +1443,7 @@ namespace leisure {
 
         device_ = device;
         swapchain_ = swapchain;
+        resource_locator_ = &resource_locator;
 
         // Transient per-frame bind groups are allocated per draw and freed
         // when the frame slot fence completes. Multi-pass scenes need enough
@@ -1677,16 +1685,27 @@ namespace leisure {
         }
     }
 
-    ShaderHandle Renderer::LoadShader(const std::string& file_path, const std::string& entry_point) {
-        if (!device_) {
+    ShaderHandle Renderer::LoadShader(const std::string& resource_identifier, const std::string& entry_point) {
+        if (!device_ || !resource_locator_) {
             LOG_ERROR("Renderer not initialized");
             return INVALID_SHADER;
         }
 
+        const ResourceLocation location =
+            resource_locator_->Resolve(resource_identifier);
+        if (!location.IsValid()) {
+            LOG_ERROR("Unable to resolve shader: {}",
+                      ResourceLocator::Describe(location));
+            return INVALID_SHADER;
+        }
+        const std::string file_path = location.physical_path.string();
+
         ShaderLayout layout;
         RHIShaderStage stage = RHIShaderStage::Vertex;
-        if (!ReflectShaderLayout(file_path, entry_point, &layout, &stage)) {
-            LOG_ERROR("Failed to reflect shader with Slang: {}", file_path);
+        if (!ReflectShaderLayout(resource_identifier, entry_point, &layout,
+                                 &stage)) {
+            LOG_ERROR("Failed to reflect shader with Slang: {}",
+                      resource_identifier);
             return INVALID_SHADER;
         }
 
@@ -4730,11 +4749,19 @@ namespace leisure {
     }
 
     bool Renderer::ReflectShaderLayout(
-        const std::string& file_path, const std::string& entry_point,
+        const std::string& resource_identifier, const std::string& entry_point,
         ShaderLayout* out_layout, RHIShaderStage* out_stage) {
-        if (!out_layout || !out_stage) {
+        if (!out_layout || !out_stage || !resource_locator_) {
             return false;
         }
+        const ResourceLocation location =
+            resource_locator_->Resolve(resource_identifier);
+        if (!location.IsValid()) {
+            LOG_ERROR("Unable to resolve shader reflection resource: {}",
+                      ResourceLocator::Describe(location));
+            return false;
+        }
+        const std::string file_path = location.physical_path.string();
         const RHIBackend backend = device_ ?
             device_->GetBackend() : RHIBackend::Vulkan;
         const std::string cache_key =

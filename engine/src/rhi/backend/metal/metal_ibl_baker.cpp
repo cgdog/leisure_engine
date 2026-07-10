@@ -68,30 +68,9 @@ MTL::Function* NewFunctionWithFallback(MTL::Library* library) {
     return nullptr;
 }
 
-std::filesystem::path FindShaderPath(const std::string& hdr_path,
+std::filesystem::path FindShaderPath(const std::string& engine_shader_directory,
                                      const char* shader_file) {
-    std::vector<std::filesystem::path> candidates;
-    candidates.push_back(
-        std::filesystem::current_path() / "shaders" / shader_file);
-    candidates.push_back(
-        std::filesystem::current_path() / "engine" / "shaders" /
-        shader_file);
-
-    std::filesystem::path env_path(hdr_path);
-    if (env_path.has_parent_path()) {
-        std::filesystem::path runtime_or_repo_root =
-            env_path.parent_path().parent_path().parent_path();
-        candidates.push_back(runtime_or_repo_root / "shaders" / shader_file);
-        candidates.push_back(
-            runtime_or_repo_root / "engine" / "shaders" / shader_file);
-    }
-
-    for (const auto& candidate : candidates) {
-        if (std::filesystem::exists(candidate)) {
-            return candidate;
-        }
-    }
-    return candidates.front();
+    return std::filesystem::path(engine_shader_directory) / shader_file;
 }
 
 RHIShaderStage StageForShaderPath(const std::filesystem::path& path) {
@@ -368,7 +347,7 @@ bool RenderTexture2DPass(MTL::CommandBuffer* command_buffer,
 }  // namespace
 
 bool BakeEnvironmentIBLWithMetal(IRHIDevice* device,
-                                 const std::string& hdr_path,
+                                 const std::string& engine_shader_directory,
                                  const float* hdr_data,
                                  int hdr_width,
                                  int hdr_height,
@@ -451,21 +430,21 @@ bool BakeEnvironmentIBLWithMetal(IRHIDevice* device,
     }
 
     const std::filesystem::path equirect_vert =
-        FindShaderPath(hdr_path, "equirect_to_cube.vert.slang");
+        FindShaderPath(engine_shader_directory, "equirect_to_cube.vert.slang");
     const std::filesystem::path equirect_frag =
-        FindShaderPath(hdr_path, "equirect_to_cube.frag.slang");
+        FindShaderPath(engine_shader_directory, "equirect_to_cube.frag.slang");
     const std::filesystem::path irradiance_vert =
-        FindShaderPath(hdr_path, "irradiance_convolution.vert.slang");
+        FindShaderPath(engine_shader_directory, "irradiance_convolution.vert.slang");
     const std::filesystem::path irradiance_frag =
-        FindShaderPath(hdr_path, "irradiance_convolution.frag.slang");
+        FindShaderPath(engine_shader_directory, "irradiance_convolution.frag.slang");
     const std::filesystem::path prefilter_vert =
-        FindShaderPath(hdr_path, "prefilter.vert.slang");
+        FindShaderPath(engine_shader_directory, "prefilter.vert.slang");
     const std::filesystem::path prefilter_frag =
-        FindShaderPath(hdr_path, "prefilter.frag.slang");
+        FindShaderPath(engine_shader_directory, "prefilter.frag.slang");
     const std::filesystem::path brdf_vert =
-        FindShaderPath(hdr_path, "brdf_lut.vert.slang");
+        FindShaderPath(engine_shader_directory, "brdf_lut.vert.slang");
     const std::filesystem::path brdf_frag =
-        FindShaderPath(hdr_path, "brdf_lut.frag.slang");
+        FindShaderPath(engine_shader_directory, "brdf_lut.frag.slang");
 
     MetalPipelineResource equirect_pipeline = CreateFullscreenPipeline(
         metal_device, equirect_vert, equirect_frag, env_format);

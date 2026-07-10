@@ -41,29 +41,6 @@ struct RoundedRectGeometry {
     size_t count = 0;
 };
 
-std::filesystem::path ResolveShaderDirectory(
-    const std::string& shader_directory) {
-    const std::filesystem::path current = std::filesystem::current_path();
-    std::vector<std::filesystem::path> candidates;
-    if (!shader_directory.empty()) {
-        candidates.push_back(shader_directory);
-    }
-    candidates.push_back(current / "engine/shaders");
-    candidates.push_back(current / "shaders");
-    candidates.push_back(current / "../engine/shaders");
-    candidates.push_back(current / "../../engine/shaders");
-
-    for (const auto& candidate : candidates) {
-        if (std::filesystem::exists(
-                candidate / "ui/overlay.vert.slang")) {
-            return candidate;
-        }
-    }
-    return shader_directory.empty() ?
-        std::filesystem::path("engine/shaders") :
-        std::filesystem::path(shader_directory);
-}
-
 std::vector<std::filesystem::path> DefaultUIFontCandidates() {
     return {
         "/System/Library/Fonts/PingFang.ttc",
@@ -417,7 +394,6 @@ RoundedRectGeometry RoundedRectPoints(const UIRect& rect, float radius) {
 
 bool OverlayRenderer::Initialize(
     IRenderer* renderer, IRHIDevice* device,
-    const std::string& shader_directory,
     const std::vector<std::string>& font_paths) {
     Cleanup();
     renderer_ = renderer;
@@ -429,9 +405,7 @@ bool OverlayRenderer::Initialize(
         return false;
     }
 
-    const std::filesystem::path resolved_shader_directory =
-        ResolveShaderDirectory(shader_directory);
-    if (!CreatePipeline(resolved_shader_directory) ||
+    if (!CreatePipeline() ||
         !CreateBuiltinTextures(font_paths)) {
         LOG_ERROR("Failed to initialize Runtime Overlay UI");
         Cleanup();
@@ -845,14 +819,11 @@ UIRect OverlayRenderer::SnapRect(const UIRect& rect) const {
     return {SnapPixel(rect.min), SnapPixel(rect.max)};
 }
 
-bool OverlayRenderer::CreatePipeline(
-    const std::filesystem::path& shader_directory) {
-    const std::filesystem::path vertex_path =
-        shader_directory / "ui/overlay.vert.slang";
-    const std::filesystem::path fragment_path =
-        shader_directory / "ui/overlay.frag.slang";
-    vertex_shader_ = renderer_->LoadShader(vertex_path.string(), "main");
-    fragment_shader_ = renderer_->LoadShader(fragment_path.string(), "main");
+bool OverlayRenderer::CreatePipeline() {
+    vertex_shader_ = renderer_->LoadShader(
+        "engine://shaders/ui/overlay.vert.slang", "main");
+    fragment_shader_ = renderer_->LoadShader(
+        "engine://shaders/ui/overlay.frag.slang", "main");
     if (vertex_shader_ == INVALID_SHADER ||
         fragment_shader_ == INVALID_SHADER) {
         return false;

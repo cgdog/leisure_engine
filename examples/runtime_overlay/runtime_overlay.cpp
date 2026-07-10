@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
@@ -94,9 +93,6 @@ int main(int argc, char* argv[]) {
     config.window_height = 720;
     config.enable_tool_ui = true;
     config.enable_overlay_ui = true;
-    config.shader_directory =
-        (leisure::examples::ExecutableDir(argv[0]) / "shaders").string();
-
     Engine engine;
     if (!engine.Initialize(config)) {
         LOG_ERROR("Failed to initialize engine");
@@ -109,8 +105,8 @@ int main(int argc, char* argv[]) {
     IWindow* window = engine.GetWindow();
 
     auto pipeline = assets->LoadMaterialPipeline(
-        leisure::examples::ShaderPath(argv[0], "simple_color.vert.slang"),
-        leisure::examples::ShaderPath(argv[0], "simple_color.frag.slang"));
+        "engine://shaders/simple_color.vert.slang",
+        "engine://shaders/simple_color.frag.slang");
     if (!pipeline) {
         LOG_ERROR("Failed to create simple color pipeline");
         return -1;

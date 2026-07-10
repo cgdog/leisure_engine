@@ -1,4 +1,3 @@
-#include "../example_paths.h"
 
 #include <leisure/core/engine.h>
 #include <leisure/core/render_asset_manager.h>
@@ -71,14 +70,13 @@ int main(int argc, char* argv[]) {
     auto* input = engine.GetInputSystem();
 
     auto pipeline = assets->LoadMaterialPipeline(
-        leisure::examples::ShaderPath(argv[0], "pbr.vert.slang"),
-        leisure::examples::ShaderPath(argv[0], "physics_pbr.frag.slang")
+        "engine://shaders/pbr.vert.slang",
+        "engine://shaders/physics_pbr.frag.slang"
     );
     if (!pipeline) return -1;
 
     if (!engine.LoadEnvironmentMap(
-            leisure::examples::AssetPath(
-                argv[0], "physics", "environment.hdr"),
+            "game://physics/environment.hdr",
             256, 0.65f, false)) {
         LOG_WARN("Terrain example could not load environment.hdr");
     }
