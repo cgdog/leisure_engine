@@ -1,0 +1,9 @@
+{
+  "name": "Builtin/DeferredGizmo",
+  "properties": {"baseColorFactor": {"type": "vector4", "default": [1, 1, 1, 1]}},
+  "passes": [{
+    "name": "GBuffer", "type": "GBuffer",
+    "vertex": {"source": "./gizmo.vert.slang"},
+    "fragment": {"source": "./deferred_gizmo.frag.slang"}
+  }]
+}

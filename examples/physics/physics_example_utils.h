@@ -20,7 +20,7 @@ constexpr float kDynamicVisualInset = 0.01f;
 struct RenderResources {
     IRenderer* renderer = nullptr;
     RenderAssetManager* assets = nullptr;
-    PipelineHandle pipeline = INVALID_PIPELINE;
+    ShaderHandle shader = INVALID_SHADER;
     Vec3 light_direction =
         Normalize(Vec3(1.0f, 2.0f, 1.5f));
     Vec3 light_color = Vec3(1.0f, 0.96f, 0.9f);
@@ -30,7 +30,7 @@ struct RenderResources {
         if (!renderer) {
             return;
         }
-        pipeline = INVALID_PIPELINE;
+        shader = INVALID_SHADER;
         assets = nullptr;
         renderer = nullptr;
     }
@@ -46,10 +46,9 @@ inline bool CreateRenderResources(
     RenderAssetManager* assets = engine->GetRenderAssets();
     resources->renderer = renderer;
     resources->assets = assets;
-    resources->pipeline = assets->LoadMaterialPipeline(
-        "engine://shaders/pbr.vert.slang",
-        "engine://shaders/physics_pbr.frag.slang");
-    if (resources->pipeline == INVALID_PIPELINE) {
+    resources->shader = assets->LoadShader(
+        "engine://shaders/physics_pbr.leshader");
+    if (resources->shader == INVALID_SHADER) {
         return false;
     }
 
@@ -96,7 +95,7 @@ inline SceneNode* CreateVisualNode(
     node->GetTransform().SetRotation(rotation);
     node->GetTransform().SetScale(scale);
     Material material;
-    material.SetPipeline(resources->pipeline);
+    material.SetShader(resources->shader);
     material.SetVector4("baseColorFactor", color);
     material.SetFloat("metallicFactor", 0.05f);
     material.SetFloat("roughnessFactor", 0.58f);
@@ -109,7 +108,8 @@ inline SceneNode* CreateVisualNode(
     material.SetInt("useOcclusionTexture", 0);
     material.SetInt("useEmissiveTexture", 0);
     material.SetInt("useIBL", 1);
-    node->SetMaterial(material);
+    node->SetMaterialHandle(
+        resources->assets->CreateMaterialHandle(material));
     return node;
 }
 

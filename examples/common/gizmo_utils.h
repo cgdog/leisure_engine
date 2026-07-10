@@ -8,31 +8,27 @@
 
 #include <leisure/math/math.h>
 
+#include "leisure/core/material.h"
+#include "leisure/core/render_asset_manager.h"
 #include "leisure/scene/scene.h"
 
 namespace leisure::example {
 
 inline constexpr float kPi = 3.14159265358979323846f;
 
-inline Material MakeGizmoMaterial(const Vec4& color) {
+inline Material MakeGizmoMaterial(
+    const Vec4& color, bool transparent = true) {
     Material material;
     material.SetVector4("baseColorFactor", color);
+    RenderState& state = material.GetRenderState();
+    state.topology = Topology::LineList;
+    state.cull_mode = CullMode::None;
+    if (transparent) {
+        state.depth_write_enable = false;
+        state.blend_enable = true;
+        state.render_queue = RenderQueue::Transparent;
+    }
     return material;
-}
-
-inline GraphicsPipelineDesc MakeGizmoPipelineDesc(
-    ShaderHandle vertex_shader, ShaderHandle fragment_shader,
-    RHIFormat color_format = Format::B8G8R8A8_SRGB) {
-    GraphicsPipelineDesc desc;
-    desc.vertex_shader = vertex_shader;
-    desc.fragment_shader = fragment_shader;
-    desc.topology = Topology::LineList;
-    desc.cull_mode = CullMode::None;
-    desc.color_attachment_format = color_format;
-    desc.depth_test_enable = true;
-    desc.depth_write_enable = false;
-    desc.blend_enable = true;
-    return desc;
 }
 
 inline Quat LookAtDirection(const Vec3& direction) {
@@ -330,14 +326,15 @@ inline MeshData MakeFrustumLines(float vertical_fov_radians, float aspect,
 }
 
 inline SceneNode* CreateGizmoNode(
-    Scene* scene, const std::string& name, MeshHandle mesh,
-    PipelineHandle pipeline, const Vec4& color,
-    LayerMask layer_mask = kAllLayers) {
+    Scene* scene, RenderAssetManager* assets,
+    const std::string& name, MeshHandle mesh,
+    ShaderHandle pipeline, const Vec4& color,
+    LayerMask layer_mask = kAllLayers, bool transparent = true) {
     auto node = scene->CreateNodeForSetup(name);
     node->SetMesh(mesh);
-    Material material = MakeGizmoMaterial(color);
-    material.SetPipeline(pipeline);
-    node->SetMaterial(material);
+    Material material = MakeGizmoMaterial(color, transparent);
+    material.SetShader(pipeline);
+    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
     node->SetLayerMask(layer_mask);
     node->SetFrustumCullingEnabled(false);
     return node;

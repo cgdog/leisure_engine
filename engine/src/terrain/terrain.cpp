@@ -1,6 +1,5 @@
 #include "leisure/terrain/terrain.h"
 
-#include "leisure/core/material.h"
 #include "leisure/scene/node.h"
 #include "leisure/scene/scene.h"
 
@@ -93,9 +92,8 @@ float Terrain::GetHeight(float x, float z) const {
 }
 
 SceneNodeHandle Terrain::CreateNode(
-    Scene* scene, PipelineHandle pipeline,
-    const Material& material) const {
-    if (!scene || mesh_ == INVALID_MESH || pipeline == INVALID_PIPELINE) {
+    Scene* scene, MaterialHandle material) const {
+    if (!scene || mesh_ == INVALID_MESH || material == INVALID_MATERIAL) {
         return {};
     }
     SceneNode* node = scene->CreateNodeForSetup("terrain");
@@ -103,18 +101,8 @@ SceneNodeHandle Terrain::CreateNode(
         return {};
     }
     node->SetMesh(mesh_);
-    Material material_with_pipeline = material;
-    material_with_pipeline.SetPipeline(pipeline);
-    node->SetMaterial(material_with_pipeline);
+    node->SetMaterialHandle(material);
     return node->GetHandle();
-}
-
-SceneNodeHandle Terrain::CreateNode(
-    Scene* scene, PipelineHandle pipeline,
-    const MaterialParameters& material) const {
-    Material material_resource;
-    material_resource.GetParameters() = material;
-    return CreateNode(scene, pipeline, material_resource);
 }
 
 MeshData Terrain::BuildMeshData(const TerrainDesc& desc) {

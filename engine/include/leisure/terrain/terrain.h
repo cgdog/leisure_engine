@@ -6,14 +6,12 @@
 #include <leisure/math/math.h>
 
 #include "leisure/render/handles.h"
-#include "leisure/render/material.h"
 #include "leisure/render/renderer.h"
 #include "leisure/scene/scene_node_handle.h"
 
 namespace leisure {
 
 class IRenderer;
-class Material;
 class Scene;
 
 /** Height-grid dimensions, subdivision, UV, and source data. */
@@ -56,14 +54,8 @@ public:
     /** Samples terrain height at local X/Z coordinates. */
     float GetHeight(float x, float z) const;
 
-    /** Creates a Scene node using a Material and the generated mesh. */
-    SceneNodeHandle CreateNode(
-        Scene* scene, PipelineHandle pipeline,
-        const Material& material) const;
-    /** Creates a Scene node using raw material parameters. */
-    SceneNodeHandle CreateNode(
-        Scene* scene, PipelineHandle pipeline,
-        const MaterialParameters& material = {}) const;
+    /** Creates a Scene node using a renderer-owned material resource. */
+    SceneNodeHandle CreateNode(Scene* scene, MaterialHandle material) const;
 
     /** Generates CPU mesh data without uploading it. */
     static MeshData BuildMeshData(const TerrainDesc& desc);

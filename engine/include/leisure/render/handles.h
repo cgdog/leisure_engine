@@ -4,7 +4,9 @@
 
 namespace leisure {
 
-/** Opaque renderer shader identifier. */
+/** Opaque identifier for one compiled renderer shader stage module. */
+using ShaderModuleHandle = uint32_t;
+/** Opaque identifier for one high-level material shader resource. */
 using ShaderHandle = uint32_t;
 /** Opaque renderer mesh identifier. */
 using MeshHandle = uint32_t;
@@ -20,6 +22,7 @@ using BufferHandle = uint32_t;
 using InstanceBufferHandle = uint32_t;
 
 /** Invalid sentinels for renderer resource handles. */
+constexpr ShaderModuleHandle INVALID_SHADER_MODULE = 0xFFFFFFFF;
 constexpr ShaderHandle INVALID_SHADER = 0xFFFFFFFF;
 constexpr MeshHandle INVALID_MESH = 0xFFFFFFFF;
 constexpr PipelineHandle INVALID_PIPELINE = 0xFFFFFFFF;

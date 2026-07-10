@@ -1,0 +1,17 @@
+{
+  "name": "Builtin/PBRRefraction",
+  "properties": {
+    "baseColorFactor": {"type": "vector4", "default": [0.8, 0.8, 0.8, 1]},
+    "refractionTintStrength": {"type": "vector4", "default": [0.78, 0.92, 1, 0]},
+    "refractionParams": {"type": "vector4", "default": [1.45, 0.35, 1.5, 0]},
+    "metallicFactor": {"type": "float", "default": 0},
+    "roughnessFactor": {"type": "float", "default": 0.5},
+    "iblIntensity": {"type": "float", "default": 1},
+    "useIBL": {"type": "int", "default": 0}
+  },
+  "passes": [{
+    "name": "Forward", "type": "Forward",
+    "vertex": {"source": "./pbr.vert.slang"},
+    "fragment": {"source": "./pbr_refraction.frag.slang"}
+  }]
+}

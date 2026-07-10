@@ -79,8 +79,8 @@ bool GPUParticleSystem::Initialize(IRenderer* renderer,
     update_compute_shader_ = update_compute_shader;
     frames_in_flight_ = frames_in_flight;
 
-    update_shader_ = renderer_->LoadShader(update_compute_shader_, "main");
-    if (update_shader_ == INVALID_SHADER) {
+    update_shader_ = renderer_->LoadShaderModule(update_compute_shader_, "main");
+    if (update_shader_ == INVALID_SHADER_MODULE) {
         LOG_ERROR("Failed to load GPU particle compute shader: {}",
                   update_compute_shader_);
         Shutdown();
@@ -108,14 +108,14 @@ void GPUParticleSystem::Shutdown() {
         if (update_pipeline_ != INVALID_PIPELINE) {
             renderer_->DestroyPipeline(update_pipeline_);
         }
-        if (update_shader_ != INVALID_SHADER) {
-            renderer_->DestroyShader(update_shader_);
+        if (update_shader_ != INVALID_SHADER_MODULE) {
+            renderer_->DestroyShaderModule(update_shader_);
         }
     }
 
     renderer_ = nullptr;
     update_compute_shader_.clear();
-    update_shader_ = INVALID_SHADER;
+    update_shader_ = INVALID_SHADER_MODULE;
     update_pipeline_ = INVALID_PIPELINE;
     frames_in_flight_ = 0;
     current_frame_index_ = 0;
@@ -291,7 +291,7 @@ DrawCall GPUParticleSystem::CreateDrawCall(
     const MaterialParameters& material) const {
     DrawCall draw;
     draw.mesh = mesh;
-    draw.pipeline = pipeline;
+    draw.pipeline_override = pipeline;
     draw.material = material;
     draw.frame = frame;
     draw.frustum_culling = false;

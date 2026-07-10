@@ -3,6 +3,8 @@
 #include "leisure/core/performance_stats.h"
 #include "leisure/core/lock_free_queue.h"
 #include "leisure/render/deferred_rendering.h"
+#include "leisure/render/shader_asset.h"
+#include "render/shader_compiler.h"
 #include "leisure/render/post_processing.h"
 #include "leisure/render/render_graph.h"
 #include "leisure/rhi/rhi_factory.h"
@@ -410,11 +412,22 @@ namespace leisure {
         std::string BuildShaderReflectionCacheKey(
             const std::string& file_path,
             const std::string& entry_point,
-            RHIBackend backend) {
+            RHIBackend backend,
+            const std::vector<RHIShaderDefine>& defines) {
             std::ostringstream key;
             key << static_cast<uint32_t>(backend) << '|'
                 << file_path << '|'
                 << entry_point;
+            std::vector<RHIShaderDefine> sorted_defines = defines;
+            std::sort(sorted_defines.begin(), sorted_defines.end(),
+                      [](const auto& a, const auto& b) {
+                          return a.name < b.name ||
+                              (a.name == b.name && a.value < b.value);
+                      });
+            for (const auto& define : sorted_defines) {
+                key << "|D" << define.name.size() << ':' << define.name
+                    << '=' << define.value.size() << ':' << define.value;
+            }
 
             std::error_code error;
             const auto size = std::filesystem::file_size(file_path, error);
@@ -800,6 +813,9 @@ namespace leisure {
                 << static_cast<uint32_t>(desc.color_attachment_format) << '|'
                 << desc.color_attachment_count << '|'
                 << static_cast<uint32_t>(desc.depth_attachment_format) << '|'
+                << desc.sample_count << '|'
+                << desc.backend_compatibility_bits << '|'
+                << static_cast<uint32_t>(desc.render_queue) << '|'
                 << desc.depth_test_enable << '|'
                 << desc.depth_write_enable << '|'
                 << static_cast<uint32_t>(desc.depth_compare_op) << '|'
@@ -1073,11 +1089,12 @@ namespace leisure {
             return names;
         }
 
-        bool ReflectShaderLayoutWithSlang(const std::string& file_path,
+        bool ReflectShaderModuleLayoutWithSlang(const std::string& file_path,
                                           const std::string& entry_point,
                                           RHIBackend backend,
                                           ShaderLayout* out_layout,
-                                          RHIShaderStage* out_stage) {
+                                          RHIShaderStage* out_stage,
+                                          const std::vector<RHIShaderDefine>& defines) {
             if (!out_layout || !out_stage) {
                 return false;
             }
@@ -1116,6 +1133,14 @@ namespace leisure {
             session_desc.targetCount = 1;
             session_desc.searchPaths = search_paths;
             session_desc.searchPathCount = 1;
+            std::vector<slang::PreprocessorMacroDesc> macros;
+            macros.reserve(defines.size());
+            for (const RHIShaderDefine& define : defines) {
+                macros.push_back({define.name.c_str(), define.value.c_str()});
+            }
+            session_desc.preprocessorMacros = macros.data();
+            session_desc.preprocessorMacroCount =
+                static_cast<SlangInt>(macros.size());
 
             Slang::ComPtr<slang::ISession> session;
             if (SLANG_FAILED(global_session->createSession(session_desc, session.writeRef())) || !session) {
@@ -1284,6 +1309,50 @@ namespace leisure {
         }
     }
 
+    size_t PipelineVariantKeyHash::operator()(
+        const PipelineVariantKey& key) const noexcept {
+        size_t hash = 0;
+        HashCombine(&hash, static_cast<size_t>(key.color_attachment_format));
+        HashCombine(&hash, key.color_attachment_count);
+        HashCombine(&hash, static_cast<size_t>(key.depth_attachment_format));
+        HashCombine(&hash, key.sample_count);
+        HashCombine(&hash, static_cast<size_t>(key.backend_compatibility_bits));
+        HashCombine(
+            &hash,
+            static_cast<size_t>(key.backend_compatibility_bits >> 32));
+        for (const RHIVertexBinding& binding : key.vertex_bindings) {
+            HashCombine(&hash, binding.binding);
+            HashCombine(&hash, binding.stride);
+            HashCombine(&hash, binding.input_rate);
+        }
+        HashCombine(&hash, key.vertex_bindings.size());
+        for (const RHIVertexAttribute& attribute : key.vertex_attributes) {
+            HashCombine(&hash, attribute.location);
+            HashCombine(&hash, attribute.binding);
+            HashCombine(&hash, attribute.offset);
+            HashCombine(&hash, static_cast<size_t>(attribute.format));
+        }
+        HashCombine(&hash, key.vertex_attributes.size());
+        const RenderState& state = key.render_state;
+        HashCombine(&hash, static_cast<size_t>(state.render_queue));
+        HashCombine(&hash, state.topology);
+        HashCombine(&hash, state.polygon_mode);
+        HashCombine(&hash, state.cull_mode);
+        HashCombine(&hash, state.front_face);
+        HashCombine(&hash, state.color_write_mask);
+        HashCombine(&hash, state.depth_test_enable);
+        HashCombine(&hash, state.depth_write_enable);
+        HashCombine(&hash, static_cast<size_t>(state.depth_compare_op));
+        HashCombine(&hash, state.blend_enable);
+        HashCombine(&hash, static_cast<size_t>(state.source_color_blend_factor));
+        HashCombine(&hash, static_cast<size_t>(state.destination_color_blend_factor));
+        HashCombine(&hash, static_cast<size_t>(state.color_blend_op));
+        HashCombine(&hash, static_cast<size_t>(state.source_alpha_blend_factor));
+        HashCombine(&hash, static_cast<size_t>(state.destination_alpha_blend_factor));
+        HashCombine(&hash, static_cast<size_t>(state.alpha_blend_op));
+        return hash;
+    }
+
     struct Renderer::PreparedDrawChunk {
         struct TransparentDraw {
             const DrawCall* draw = nullptr;
@@ -1292,6 +1361,7 @@ namespace leisure {
         };
 
         std::vector<const DrawCall*> opaque_draws;
+        std::vector<const DrawCall*> skybox_draws;
         std::vector<TransparentDraw> transparent_draws;
         size_t visible_count = 0;
     };
@@ -1511,6 +1581,19 @@ namespace leisure {
             return false;
         }
 
+        const ShaderAssetLoadResult error_shader_asset =
+            LoadShaderAsset(resource_locator, "engine://shaders/error.leshader");
+        if (!error_shader_asset) {
+            LOG_ERROR("Failed to load built-in error Shader: {}",
+                      error_shader_asset.message);
+            return false;
+        }
+        error_shader_ = CreateShader(error_shader_asset.desc);
+        if (error_shader_ == INVALID_SHADER) {
+            LOG_ERROR("Failed to create built-in error Shader");
+            return false;
+        }
+
         LOG_INFO("Renderer initialized successfully");
         return true;
     }
@@ -1593,6 +1676,12 @@ namespace leisure {
         fallback_texture_cube_.reset();
         fallback_texture_2d_.reset();
 
+        material_shaders_.clear();
+        materials_.clear();
+        material_instances_.clear();
+        retired_material_shaders_.clear();
+        error_shader_ = INVALID_SHADER;
+        shader_diagnostics_.clear();
         for (auto& [handle, resource] : pipelines_) {
             resource.pipeline.reset();
         }
@@ -1650,6 +1739,7 @@ namespace leisure {
         }
         CollectFrameGpuTimestamps(frame_index);
         ReleaseFrameTransientResources(frame_index);
+        ReleaseRetiredShaderResources(frame_index);
     }
 
     void Renderer::WaitIdle() {
@@ -1685,10 +1775,14 @@ namespace leisure {
         }
     }
 
-    ShaderHandle Renderer::LoadShader(const std::string& resource_identifier, const std::string& entry_point) {
+    ShaderModuleHandle Renderer::LoadShaderModule(
+        const std::string& resource_identifier,
+        const std::string& entry_point,
+        const std::vector<RHIShaderDefine>& defines,
+        bool force_runtime_compile) {
         if (!device_ || !resource_locator_) {
             LOG_ERROR("Renderer not initialized");
-            return INVALID_SHADER;
+            return INVALID_SHADER_MODULE;
         }
 
         const ResourceLocation location =
@@ -1696,17 +1790,17 @@ namespace leisure {
         if (!location.IsValid()) {
             LOG_ERROR("Unable to resolve shader: {}",
                       ResourceLocator::Describe(location));
-            return INVALID_SHADER;
+            return INVALID_SHADER_MODULE;
         }
         const std::string file_path = location.physical_path.string();
 
         ShaderLayout layout;
         RHIShaderStage stage = RHIShaderStage::Vertex;
-        if (!ReflectShaderLayout(resource_identifier, entry_point, &layout,
-                                 &stage)) {
+        if (!ReflectShaderModuleLayout(resource_identifier, entry_point, &layout,
+                                 &stage, defines)) {
             LOG_ERROR("Failed to reflect shader with Slang: {}",
                       resource_identifier);
-            return INVALID_SHADER;
+            return INVALID_SHADER_MODULE;
         }
 
         RHIShaderArtifact artifact;
@@ -1715,6 +1809,21 @@ namespace leisure {
         artifact.source_path = file_path;
         artifact.compiled_path = CompiledSPIRVPathForSource(file_path);
         artifact.entry_point = entry_point;
+        artifact.defines = defines;
+        if ((force_runtime_compile || !defines.empty()) &&
+            device_->GetBackend() == RHIBackend::Vulkan) {
+            const std::filesystem::path cache_path =
+                ShaderCompiler::BuildArtifactCachePath(artifact, ".spv");
+            artifact.spirv_bytecode = ShaderCompiler::CompileSlangToSPIRV(
+                file_path, entry_point, cache_path.string(),
+                ShaderCompileOptions{
+                    .defines = defines,
+                    .force_recompile = force_runtime_compile});
+            artifact.compiled_path = cache_path.string();
+            if (artifact.spirv_bytecode.empty()) {
+                return INVALID_SHADER_MODULE;
+            }
+        }
         const std::string artifact_cache_key =
             BuildRHIShaderArtifactCacheKey(artifact);
 
@@ -1722,11 +1831,11 @@ namespace leisure {
         if (!shader || !shader->IsValid()) {
             LOG_ERROR("Failed to load shader artifact: source={}, compiled={}",
                       artifact.source_path, artifact.compiled_path);
-            return INVALID_SHADER;
+            return INVALID_SHADER_MODULE;
         }
 
-        ShaderHandle handle = next_shader_id_++;
-        shaders_[handle] = ShaderResource{
+        ShaderModuleHandle handle = next_shader_id_++;
+        shaders_[handle] = ShaderModuleResource{
             .shader = std::move(shader),
             .source_path = file_path,
             .entry_point = entry_point,
@@ -1739,12 +1848,675 @@ namespace leisure {
         return handle;
     }
 
-    void Renderer::DestroyShader(ShaderHandle shader) {
+    void Renderer::DestroyShaderModule(ShaderModuleHandle shader) {
         auto it = shaders_.find(shader);
         if (it != shaders_.end()) {
             it->second.shader.reset();
             shaders_.erase(it);
             LOG_DEBUG("Shader destroyed: handle={}", shader);
+        }
+    }
+
+    ShaderHandle Renderer::CreateShader(const ShaderDesc& desc) {
+        if (desc.name.empty() || desc.passes.empty()) {
+            LOG_ERROR("Shader requires a name and at least one pass");
+            return INVALID_SHADER;
+        }
+
+        std::unordered_set<std::string> property_names;
+        for (const ShaderPropertyDesc& property : desc.properties) {
+            if (property.name.empty() ||
+                property.type == ShaderPropertyType::Unknown ||
+                !property_names.insert(property.name).second) {
+                LOG_ERROR("Shader '{}' has invalid property declarations",
+                          desc.name);
+                return INVALID_SHADER;
+            }
+        }
+        std::unordered_set<std::string> keywords;
+        for (const std::string& keyword : desc.keywords) {
+            if (keyword.empty() || !keywords.insert(keyword).second) {
+                LOG_ERROR("Shader '{}' has invalid keyword declarations",
+                          desc.name);
+                return INVALID_SHADER;
+            }
+        }
+
+        MaterialShaderResource resource;
+        resource.desc = desc;
+        resource.passes.reserve(desc.passes.size());
+        std::vector<ShaderLayout> pass_layouts;
+        pass_layouts.reserve(desc.passes.size());
+        for (const ShaderPassDesc& pass : desc.passes) {
+            if (pass.name.empty() || pass.vertex.resource_identifier.empty()) {
+                LOG_ERROR("Shader '{}' contains an invalid pass", desc.name);
+                return INVALID_SHADER;
+            }
+            for (const auto& existing : resource.passes) {
+                if (existing.desc.name == pass.name ||
+                    (pass.type != ShaderPassType::Custom &&
+                     existing.desc.type == pass.type)) {
+                    LOG_ERROR(
+                        "Shader '{}' has duplicate pass name or semantic: '{}'",
+                        desc.name, pass.name);
+                    return INVALID_SHADER;
+                }
+            }
+
+            ShaderLayout vertex_layout;
+            ShaderLayout fragment_layout;
+            RHIShaderStage vertex_stage = RHIShaderStage::Vertex;
+            RHIShaderStage fragment_stage = RHIShaderStage::Fragment;
+            if (!ReflectShaderModuleLayout(
+                    pass.vertex.resource_identifier, pass.vertex.entry_point,
+                    &vertex_layout, &vertex_stage) ||
+                vertex_stage != RHIShaderStage::Vertex ||
+                (!pass.fragment.resource_identifier.empty() &&
+                 (!ReflectShaderModuleLayout(
+                      pass.fragment.resource_identifier,
+                      pass.fragment.entry_point, &fragment_layout,
+                      &fragment_stage) ||
+                  fragment_stage != RHIShaderStage::Fragment))) {
+                LOG_ERROR("Failed to validate pass '{}' for Shader '{}'",
+                          pass.name, desc.name);
+                return INVALID_SHADER;
+            }
+            resource.passes.push_back({.desc = pass});
+            pass_layouts.push_back(
+                pass.fragment.resource_identifier.empty() ? vertex_layout :
+                MergeShaderLayouts(vertex_layout, fragment_layout));
+        }
+
+        std::string property_error;
+        if (!ValidateShaderPropertyLayouts(
+                desc, pass_layouts, &property_error)) {
+            LOG_ERROR("Shader '{}': {}", desc.name, property_error);
+            return INVALID_SHADER;
+        }
+
+        const ShaderHandle handle = next_material_shader_id_++;
+        material_shaders_.emplace(handle, std::move(resource));
+        LOG_DEBUG("Shader created: {} (handle={})", desc.name, handle);
+        return handle;
+    }
+
+    PipelineVariantKey Renderer::BuildPipelineVariantKey(
+        RHITextureFormat color_format,
+        uint32_t color_attachment_count,
+        bool has_depth,
+        const GraphicsPipelineDesc* pipeline_desc) const {
+        PipelineVariantKey key;
+        key.color_attachment_format = ToRenderFormat(color_format);
+        key.color_attachment_count = color_attachment_count;
+        key.depth_attachment_format = has_depth ?
+            (pipeline_desc &&
+             pipeline_desc->depth_attachment_format != Format::Undefined ?
+                pipeline_desc->depth_attachment_format : Format::D32_SFLOAT) :
+            Format::Undefined;
+        if (pipeline_desc && !pipeline_desc->vertex_bindings.empty()) {
+            key.vertex_bindings = pipeline_desc->vertex_bindings;
+        } else {
+            key.vertex_bindings.push_back(default_vertex_binding_);
+        }
+        if (pipeline_desc && !pipeline_desc->vertex_attributes.empty()) {
+            key.vertex_attributes = pipeline_desc->vertex_attributes;
+        } else {
+            key.vertex_attributes = default_vertex_attributes_;
+        }
+        key.sample_count = pipeline_desc ?
+            std::max(1u, pipeline_desc->sample_count) : 1u;
+        key.backend_compatibility_bits =
+            pipeline_desc && pipeline_desc->backend_compatibility_bits != 0 ?
+                pipeline_desc->backend_compatibility_bits :
+                (device_ ?
+                    (1ull << static_cast<uint32_t>(device_->GetBackend())) :
+                    0ull);
+        if (pipeline_desc) {
+            RenderState& state = key.render_state;
+            state.render_queue = pipeline_desc->render_queue;
+            state.topology = pipeline_desc->topology;
+            state.polygon_mode = pipeline_desc->polygon_mode;
+            state.cull_mode = pipeline_desc->cull_mode;
+            state.front_face = pipeline_desc->front_face;
+            state.color_write_mask = pipeline_desc->color_write_mask;
+            state.depth_test_enable = pipeline_desc->depth_test_enable;
+            state.depth_write_enable = pipeline_desc->depth_write_enable;
+            state.depth_compare_op = pipeline_desc->depth_compare_op;
+            state.blend_enable = pipeline_desc->blend_enable;
+            state.source_color_blend_factor =
+                pipeline_desc->source_color_blend_factor;
+            state.destination_color_blend_factor =
+                pipeline_desc->destination_color_blend_factor;
+            state.color_blend_op = pipeline_desc->color_blend_op;
+            state.source_alpha_blend_factor =
+                pipeline_desc->source_alpha_blend_factor;
+            state.destination_alpha_blend_factor =
+                pipeline_desc->destination_alpha_blend_factor;
+            state.alpha_blend_op = pipeline_desc->alpha_blend_op;
+        }
+        return key;
+    }
+
+    PipelineHandle Renderer::ResolveShaderPassVariant(
+        MaterialShaderResource& shader,
+        MaterialShaderResource::Pass& pass,
+        const std::vector<std::string>& keywords,
+        const RenderState& render_state,
+        const PipelineVariantKey& pipeline_key) {
+        std::vector<std::string> normalized;
+        std::string keyword_error;
+        if (!NormalizeShaderKeywords(
+                shader.desc.keywords, keywords, &normalized,
+                &keyword_error)) {
+            LOG_ERROR("Shader '{}': {}", shader.desc.name, keyword_error);
+            return INVALID_PIPELINE;
+        }
+        std::string key = BuildShaderKeywordVariantKey(normalized);
+        auto existing = pass.variants.find(key);
+        if (existing == pass.variants.end()) {
+            std::vector<RHIShaderDefine> defines;
+            defines.reserve(normalized.size());
+            for (const std::string& keyword : normalized) {
+                defines.push_back({keyword, "1"});
+            }
+
+            MaterialShaderResource::Pass::Variant variant;
+            const ShaderModuleHandle vertex = LoadShaderModule(
+                pass.desc.vertex.resource_identifier,
+                pass.desc.vertex.entry_point, defines,
+                shader.version > 1);
+            const ShaderModuleHandle fragment =
+                pass.desc.fragment.resource_identifier.empty() ?
+                    INVALID_SHADER_MODULE :
+                    LoadShaderModule(
+                        pass.desc.fragment.resource_identifier,
+                        pass.desc.fragment.entry_point, defines,
+                        shader.version > 1);
+            if (vertex == INVALID_SHADER_MODULE ||
+                (!pass.desc.fragment.resource_identifier.empty() &&
+                 fragment == INVALID_SHADER_MODULE)) {
+                if (vertex != INVALID_SHADER_MODULE) {
+                    DestroyShaderModule(vertex);
+                }
+                if (fragment != INVALID_SHADER_MODULE) {
+                    DestroyShaderModule(fragment);
+                }
+                return INVALID_PIPELINE;
+            }
+            variant.modules.push_back(vertex);
+            if (fragment != INVALID_SHADER_MODULE) {
+                variant.modules.push_back(fragment);
+            }
+            existing = pass.variants.emplace(
+                std::move(key), std::move(variant)).first;
+        }
+
+        MaterialShaderResource::Pass::Variant& variant = existing->second;
+        PipelineVariantKey material_pipeline_key = pipeline_key;
+        material_pipeline_key.render_state = render_state;
+        const auto pipeline_existing =
+            variant.pipelines.find(material_pipeline_key);
+        if (pipeline_existing != variant.pipelines.end()) {
+            return pipeline_existing->second;
+        }
+
+        GraphicsPipelineDesc pipeline_desc;
+        pipeline_desc.vertex_shader = variant.modules.front();
+        pipeline_desc.fragment_shader = variant.modules.size() > 1 ?
+            variant.modules[1] : INVALID_SHADER_MODULE;
+        pipeline_desc.color_attachment_format =
+            pipeline_key.color_attachment_format;
+        pipeline_desc.color_attachment_count =
+            pipeline_key.color_attachment_count;
+        pipeline_desc.depth_attachment_format =
+            pipeline_key.depth_attachment_format;
+        pipeline_desc.vertex_bindings = pipeline_key.vertex_bindings;
+        pipeline_desc.vertex_attributes = pipeline_key.vertex_attributes;
+        pipeline_desc.sample_count = pipeline_key.sample_count;
+        pipeline_desc.backend_compatibility_bits =
+            pipeline_key.backend_compatibility_bits;
+        pipeline_desc.render_queue = render_state.render_queue;
+        const RenderState& state = render_state;
+        pipeline_desc.topology = state.topology;
+        pipeline_desc.polygon_mode = state.polygon_mode;
+        pipeline_desc.cull_mode = state.cull_mode;
+        pipeline_desc.front_face = state.front_face;
+        pipeline_desc.color_write_mask = state.color_write_mask;
+        pipeline_desc.depth_test_enable = state.depth_test_enable;
+        pipeline_desc.depth_write_enable = state.depth_write_enable;
+        pipeline_desc.depth_compare_op = state.depth_compare_op;
+        pipeline_desc.blend_enable = state.blend_enable;
+        pipeline_desc.source_color_blend_factor =
+            state.source_color_blend_factor;
+        pipeline_desc.destination_color_blend_factor =
+            state.destination_color_blend_factor;
+        pipeline_desc.color_blend_op = state.color_blend_op;
+        pipeline_desc.source_alpha_blend_factor =
+            state.source_alpha_blend_factor;
+        pipeline_desc.destination_alpha_blend_factor =
+            state.destination_alpha_blend_factor;
+        pipeline_desc.alpha_blend_op = state.alpha_blend_op;
+        if (pipeline_key.depth_attachment_format == Format::Undefined) {
+            pipeline_desc.depth_test_enable = false;
+            pipeline_desc.depth_write_enable = false;
+        }
+        const PipelineHandle pipeline = CreateGraphicsPipeline(pipeline_desc);
+        if (pipeline == INVALID_PIPELINE) {
+            return INVALID_PIPELINE;
+        }
+        variant.pipelines.emplace(material_pipeline_key, pipeline);
+        return pipeline;
+    }
+
+    PipelineHandle Renderer::GetMaterialPassPipeline(
+        MaterialHandle material, ShaderPassType pass_type) {
+        Material resolved;
+        if (!ResolveMaterialResource(material, &resolved)) {
+            return INVALID_PIPELINE;
+        }
+        auto found = material_shaders_.find(resolved.GetShader());
+        if (found == material_shaders_.end()) {
+            return INVALID_PIPELINE;
+        }
+        for (auto& pass : found->second.passes) {
+            if (pass.desc.type == pass_type) {
+                return ResolveShaderPassVariant(
+                    found->second, pass, resolved.GetEnabledKeywords(),
+                    resolved.GetRenderState(),
+                    BuildPipelineVariantKey(
+                        RHITextureFormat::B8G8R8A8_SRGB, 1, true));
+            }
+        }
+        return INVALID_PIPELINE;
+    }
+
+    const ShaderDesc* Renderer::GetShaderDesc(ShaderHandle shader) const {
+        const auto found = material_shaders_.find(shader);
+        return found == material_shaders_.end() ?
+            nullptr : &found->second.desc;
+    }
+
+    uint64_t Renderer::GetShaderVersion(ShaderHandle shader) const {
+        const auto found = material_shaders_.find(shader);
+        return found == material_shaders_.end() ? 0 : found->second.version;
+    }
+
+    MaterialHandle Renderer::CreateMaterialResource(
+        const Material& material) {
+        const MaterialHandle handle = next_material_id_++;
+        materials_.emplace(handle, material);
+        if (!UpdateMaterialResource(handle, material)) {
+            materials_.erase(handle);
+            return INVALID_MATERIAL;
+        }
+        return handle;
+    }
+
+    bool Renderer::UpdateMaterialResource(
+        MaterialHandle handle, const Material& material) {
+        auto found = materials_.find(handle);
+        if (found == materials_.end()) {
+            return false;
+        }
+        Material normalized = material;
+        const auto shader = material_shaders_.find(material.GetShader());
+        if (shader != material_shaders_.end()) {
+            MaterialParameters migrated;
+            MaterialSchemaMigrationReport report;
+            std::string diagnostic;
+            if (!MigrateShaderMaterialParameters(
+                    shader->second.desc, material.GetParameters(),
+                    &migrated, &report, &diagnostic)) {
+                return false;
+            }
+            normalized.GetParameters() = std::move(migrated);
+            normalized.SetShaderVersion(shader->second.version);
+            const std::vector<std::string> enabled =
+                normalized.GetEnabledKeywords();
+            for (const std::string& keyword : enabled) {
+                if (std::find(shader->second.desc.keywords.begin(),
+                              shader->second.desc.keywords.end(), keyword) ==
+                    shader->second.desc.keywords.end()) {
+                    normalized.DisableKeyword(keyword);
+                }
+            }
+            if (report.Changed()) {
+                ReportMaterialMigrationOnce(
+                    "resource-update:" + std::to_string(handle) + ':' +
+                        std::to_string(shader->second.version),
+                    diagnostic);
+            }
+        }
+        found->second = std::move(normalized);
+        return true;
+    }
+
+    Material* Renderer::GetMaterialResource(MaterialHandle handle) {
+        const auto found = materials_.find(handle);
+        return found == materials_.end() ? nullptr : &found->second;
+    }
+
+    const Material* Renderer::GetMaterialResource(
+        MaterialHandle handle) const {
+        const auto found = materials_.find(handle);
+        return found == materials_.end() ? nullptr : &found->second;
+    }
+
+    void Renderer::DestroyMaterialResource(MaterialHandle handle) {
+        materials_.erase(handle);
+        material_instances_.erase(handle);
+    }
+
+    MaterialHandle Renderer::CreateMaterialInstanceResource(
+        const MaterialInstance& instance) {
+        const MaterialHandle handle = next_material_id_++;
+        material_instances_.emplace(handle, instance);
+        Material resolved;
+        if (!ResolveMaterialResource(handle, &resolved)) {
+            material_instances_.erase(handle);
+            return INVALID_MATERIAL;
+        }
+        return handle;
+    }
+
+    bool Renderer::UpdateMaterialInstanceResource(
+        MaterialHandle handle, const MaterialInstance& instance) {
+        auto found = material_instances_.find(handle);
+        if (found == material_instances_.end()) {
+            return false;
+        }
+        MaterialInstance previous = found->second;
+        found->second = instance;
+        Material resolved;
+        if (!ResolveMaterialResource(handle, &resolved)) {
+            found->second = std::move(previous);
+            return false;
+        }
+        return true;
+    }
+
+    const MaterialInstance* Renderer::GetMaterialInstanceResource(
+        MaterialHandle handle) const {
+        const auto found = material_instances_.find(handle);
+        return found == material_instances_.end() ? nullptr : &found->second;
+    }
+
+    bool Renderer::ResolveMaterialResource(
+        MaterialHandle handle, Material* resolved) const {
+        std::unordered_set<MaterialHandle> resolving;
+        return ResolveMaterialResourceRecursive(
+            handle, resolved, &resolving);
+    }
+
+    bool Renderer::ResolveMaterialResourceRecursive(
+        MaterialHandle handle, Material* resolved,
+        std::unordered_set<MaterialHandle>* resolving) const {
+        if (!resolved || !resolving || handle == INVALID_MATERIAL ||
+            !resolving->insert(handle).second) {
+            return false;
+        }
+        const auto base = materials_.find(handle);
+        if (base != materials_.end()) {
+            *resolved = base->second;
+            resolving->erase(handle);
+            return true;
+        }
+        const auto instance = material_instances_.find(handle);
+        if (instance == material_instances_.end() ||
+            !ResolveMaterialResourceRecursive(
+                instance->second.GetParent(), resolved, resolving)) {
+            resolving->erase(handle);
+            return false;
+        }
+        const auto shader = material_shaders_.find(resolved->GetShader());
+        if (shader != material_shaders_.end()) {
+            std::string override_error;
+            if (!ValidateShaderMaterialParameters(
+                    shader->second.desc,
+                    instance->second.GetOverrides(), &override_error)) {
+                resolving->erase(handle);
+                return false;
+            }
+            const auto keyword_is_declared = [&](const std::string& keyword) {
+                return std::find(shader->second.desc.keywords.begin(),
+                                 shader->second.desc.keywords.end(), keyword) !=
+                    shader->second.desc.keywords.end();
+            };
+            for (const std::string& keyword :
+                 instance->second.GetEnabledKeywords()) {
+                if (!keyword_is_declared(keyword)) {
+                    resolving->erase(handle);
+                    return false;
+                }
+            }
+            for (const std::string& keyword :
+                 instance->second.GetDisabledKeywords()) {
+                if (!keyword_is_declared(keyword)) {
+                    resolving->erase(handle);
+                    return false;
+                }
+            }
+        }
+        resolved->GetParameters().MergeFrom(
+            instance->second.GetOverrides());
+        if (instance->second.GetRenderStateOverride()) {
+            resolved->SetRenderState(
+                *instance->second.GetRenderStateOverride());
+        }
+        for (const std::string& keyword :
+             instance->second.GetDisabledKeywords()) {
+            resolved->DisableKeyword(keyword);
+        }
+        for (const std::string& keyword :
+             instance->second.GetEnabledKeywords()) {
+            resolved->EnableKeyword(keyword);
+        }
+        if (shader != material_shaders_.end()) {
+            MaterialParameters migrated;
+            if (!MigrateShaderMaterialParameters(
+                    shader->second.desc, resolved->GetParameters(),
+                    &migrated)) {
+                resolving->erase(handle);
+                return false;
+            }
+            resolved->GetParameters() = std::move(migrated);
+            resolved->SetShaderVersion(shader->second.version);
+        }
+        resolving->erase(handle);
+        return true;
+    }
+
+    bool Renderer::ReloadShader(
+        ShaderHandle shader, const ShaderDesc& desc) {
+        auto current = material_shaders_.find(shader);
+        if (current == material_shaders_.end() || shader == error_shader_) {
+            return false;
+        }
+        const uint64_t next_version = current->second.version + 1;
+
+        const ShaderHandle candidate_handle = CreateShader(desc);
+        if (candidate_handle == INVALID_SHADER) {
+            return false;
+        }
+        auto candidate = material_shaders_.find(candidate_handle);
+        if (candidate == material_shaders_.end()) {
+            return false;
+        }
+
+        MaterialShaderResource replacement = std::move(candidate->second);
+        material_shaders_.erase(candidate);
+        current = material_shaders_.find(shader);
+        if (current == material_shaders_.end()) {
+            DestroyMaterialShaderResource(&replacement);
+            return false;
+        }
+        replacement.version = next_version;
+        MaterialShaderResource retired = std::move(current->second);
+        current->second = std::move(replacement);
+        for (auto& [material_handle, material] : materials_) {
+            if (material.GetShader() != shader) {
+                continue;
+            }
+            MaterialParameters migrated;
+            MaterialSchemaMigrationReport report;
+            std::string diagnostic;
+            if (!MigrateShaderMaterialParameters(
+                    current->second.desc, material.GetParameters(),
+                    &migrated, &report, &diagnostic)) {
+                continue;
+            }
+            material.GetParameters() = std::move(migrated);
+            material.SetShaderVersion(current->second.version);
+            const std::vector<std::string> enabled =
+                material.GetEnabledKeywords();
+            for (const std::string& keyword : enabled) {
+                if (std::find(current->second.desc.keywords.begin(),
+                              current->second.desc.keywords.end(), keyword) ==
+                    current->second.desc.keywords.end()) {
+                    material.DisableKeyword(keyword);
+                }
+            }
+            if (report.Changed()) {
+                ReportMaterialMigrationOnce(
+                    "resource-reload:" +
+                        std::to_string(material_handle) + ':' +
+                        std::to_string(current->second.version),
+                    diagnostic);
+            }
+        }
+        for (auto& [instance_handle, instance] : material_instances_) {
+            MaterialHandle ancestor = instance.GetParent();
+            std::unordered_set<MaterialHandle> visited;
+            const Material* root_material = nullptr;
+            while (ancestor != INVALID_MATERIAL &&
+                   visited.insert(ancestor).second) {
+                const auto base = materials_.find(ancestor);
+                if (base != materials_.end()) {
+                    root_material = &base->second;
+                    break;
+                }
+                const auto parent = material_instances_.find(ancestor);
+                if (parent == material_instances_.end()) {
+                    break;
+                }
+                ancestor = parent->second.GetParent();
+            }
+            if (!root_material || root_material->GetShader() != shader) {
+                continue;
+            }
+            MaterialParameters migrated_overrides;
+            MaterialSchemaMigrationReport override_report;
+            if (MigrateShaderMaterialOverrides(
+                    current->second.desc, instance.GetOverrides(),
+                    &migrated_overrides, &override_report)) {
+                instance.GetOverrides() = std::move(migrated_overrides);
+                if (override_report.Changed()) {
+                    ReportMaterialMigrationOnce(
+                        "instance-reload:" +
+                            std::to_string(instance_handle) + ':' +
+                            std::to_string(current->second.version),
+                        "MaterialInstance overrides migrated for Shader '" +
+                            current->second.desc.name + "'");
+                }
+            }
+            std::vector<std::string> overridden =
+                instance.GetEnabledKeywords();
+            overridden.insert(
+                overridden.end(),
+                instance.GetDisabledKeywords().begin(),
+                instance.GetDisabledKeywords().end());
+            for (const std::string& keyword : overridden) {
+                if (std::find(current->second.desc.keywords.begin(),
+                              current->second.desc.keywords.end(), keyword) ==
+                    current->second.desc.keywords.end()) {
+                    instance.ClearKeywordOverride(keyword);
+                }
+            }
+        }
+        RetireMaterialShaderResource(std::move(retired));
+        shader_diagnostics_.clear();
+        LOG_INFO("Shader reloaded: {} (handle={}, version={})",
+                 desc.name, shader, current->second.version);
+        return true;
+    }
+
+    PipelineHandle Renderer::GetMaterialPassPipeline(
+        MaterialHandle material, const std::string& pass_name) {
+        Material resolved;
+        if (!ResolveMaterialResource(material, &resolved)) {
+            return INVALID_PIPELINE;
+        }
+        auto found = material_shaders_.find(resolved.GetShader());
+        if (found == material_shaders_.end()) {
+            return INVALID_PIPELINE;
+        }
+        for (auto& pass : found->second.passes) {
+            if (pass.desc.name == pass_name) {
+                return ResolveShaderPassVariant(
+                    found->second, pass, resolved.GetEnabledKeywords(),
+                    resolved.GetRenderState(),
+                    BuildPipelineVariantKey(
+                        RHITextureFormat::B8G8R8A8_SRGB, 1, true));
+            }
+        }
+        return INVALID_PIPELINE;
+    }
+
+    void Renderer::DestroyShader(ShaderHandle shader) {
+        auto found = material_shaders_.find(shader);
+        if (found == material_shaders_.end()) {
+            return;
+        }
+        MaterialShaderResource retired = std::move(found->second);
+        material_shaders_.erase(found);
+        RetireMaterialShaderResource(std::move(retired));
+    }
+
+    void Renderer::DestroyMaterialShaderResource(
+        MaterialShaderResource* resource) {
+        if (!resource) {
+            return;
+        }
+        for (const auto& pass : resource->passes) {
+            for (const auto& [keyword_key, variant] : pass.variants) {
+                for (const auto& [pipeline_key, pipeline] :
+                     variant.pipelines) {
+                    DestroyPipeline(pipeline);
+                }
+                for (ShaderModuleHandle module : variant.modules) {
+                    DestroyShaderModule(module);
+                }
+            }
+        }
+        resource->passes.clear();
+    }
+
+    void Renderer::RetireMaterialShaderResource(
+        MaterialShaderResource resource) {
+        if (frame_bind_groups_.empty()) {
+            DestroyMaterialShaderResource(&resource);
+            return;
+        }
+        RetiredMaterialShaderResource retired;
+        retired.resource = std::move(resource);
+        retired.pending_frame_slots.assign(frame_bind_groups_.size(), true);
+        retired_material_shaders_.push_back(std::move(retired));
+    }
+
+    void Renderer::ReleaseRetiredShaderResources(uint32_t frame_index) {
+        for (auto it = retired_material_shaders_.begin();
+             it != retired_material_shaders_.end();) {
+            if (frame_index < it->pending_frame_slots.size()) {
+                it->pending_frame_slots[frame_index] = false;
+            }
+            if (std::find(it->pending_frame_slots.begin(),
+                          it->pending_frame_slots.end(), true) !=
+                it->pending_frame_slots.end()) {
+                ++it;
+                continue;
+            }
+            DestroyMaterialShaderResource(&it->resource);
+            it = retired_material_shaders_.erase(it);
         }
     }
 
@@ -1810,7 +2582,7 @@ namespace leisure {
         }
     }
 
-    PipelineHandle Renderer::CreateGraphicsPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) {
+    PipelineHandle Renderer::CreateGraphicsPipeline(ShaderModuleHandle vertex_shader, ShaderModuleHandle fragment_shader) {
         GraphicsPipelineDesc desc;
         desc.vertex_shader = vertex_shader;
         desc.fragment_shader = fragment_shader;
@@ -1823,7 +2595,7 @@ namespace leisure {
         const auto vs_it = shaders_.find(pipeline_desc.vertex_shader);
         const auto fs_it = shaders_.find(pipeline_desc.fragment_shader);
         if (vs_it == shaders_.end() || !vs_it->second.shader ||
-            (pipeline_desc.fragment_shader != INVALID_SHADER &&
+            (pipeline_desc.fragment_shader != INVALID_SHADER_MODULE &&
              (fs_it == shaders_.end() || !fs_it->second.shader))) {
             return nullptr;
         }
@@ -1831,7 +2603,7 @@ namespace leisure {
         RHIPipelineDesc desc;
         desc.vertex_shader = vs_it->second.shader.get();
         desc.fragment_shader =
-            pipeline_desc.fragment_shader != INVALID_SHADER ?
+            pipeline_desc.fragment_shader != INVALID_SHADER_MODULE ?
                 fs_it->second.shader.get() : nullptr;
         if (!pipeline_desc.vertex_bindings.empty() ||
             !pipeline_desc.vertex_attributes.empty()) {
@@ -1861,6 +2633,13 @@ namespace leisure {
         desc.color_attachment_count = pipeline_desc.color_attachment_count;
         desc.depth_attachment_format =
             pipeline_desc.depth_attachment_format;
+        desc.sample_count = std::max(1u, pipeline_desc.sample_count);
+        desc.backend_compatibility_bits =
+            pipeline_desc.backend_compatibility_bits != 0 ?
+                pipeline_desc.backend_compatibility_bits :
+                (device_ ?
+                    (1ull << static_cast<uint32_t>(device_->GetBackend())) :
+                    0ull);
         desc.depth_test_enable = pipeline_desc.depth_test_enable;
         desc.depth_write_enable = pipeline_desc.depth_write_enable;
         desc.depth_compare_op =
@@ -1893,7 +2672,21 @@ namespace leisure {
             return INVALID_PIPELINE;
         }
 
-        const std::string cache_key = BuildPipelineCacheKey(pipeline_desc);
+        GraphicsPipelineDesc normalized_desc = pipeline_desc;
+        if (normalized_desc.vertex_bindings.empty()) {
+            normalized_desc.vertex_bindings.push_back(default_vertex_binding_);
+        }
+        if (normalized_desc.vertex_attributes.empty()) {
+            normalized_desc.vertex_attributes = default_vertex_attributes_;
+        }
+        normalized_desc.sample_count =
+            std::max(1u, normalized_desc.sample_count);
+        if (normalized_desc.backend_compatibility_bits == 0) {
+            normalized_desc.backend_compatibility_bits =
+                1ull << static_cast<uint32_t>(device_->GetBackend());
+        }
+
+        const std::string cache_key = BuildPipelineCacheKey(normalized_desc);
         auto cache_it = pipeline_cache_.find(cache_key);
         if (cache_it != pipeline_cache_.end()) {
             auto pipeline_it = pipelines_.find(cache_it->second);
@@ -1903,43 +2696,57 @@ namespace leisure {
             pipeline_cache_.erase(cache_it);
         }
 
-        auto vs_it = shaders_.find(pipeline_desc.vertex_shader);
-        auto fs_it = shaders_.find(pipeline_desc.fragment_shader);
+        auto vs_it = shaders_.find(normalized_desc.vertex_shader);
+        auto fs_it = shaders_.find(normalized_desc.fragment_shader);
 
         if (vs_it == shaders_.end() ||
-            (pipeline_desc.fragment_shader != INVALID_SHADER &&
+            (normalized_desc.fragment_shader != INVALID_SHADER_MODULE &&
              fs_it == shaders_.end())) {
             LOG_ERROR("Invalid shader handles for pipeline creation");
             return INVALID_PIPELINE;
         }
 
         if (!vs_it->second.shader ||
-            (pipeline_desc.fragment_shader != INVALID_SHADER &&
+            (normalized_desc.fragment_shader != INVALID_SHADER_MODULE &&
              !fs_it->second.shader)) {
             LOG_ERROR("Invalid shaders for pipeline creation");
             return INVALID_PIPELINE;
         }
 
-        ShaderLayout pipeline_layout = pipeline_desc.fragment_shader != INVALID_SHADER ?
+        ShaderLayout pipeline_layout = normalized_desc.fragment_shader != INVALID_SHADER_MODULE ?
             MergeShaderLayouts(vs_it->second.layout, fs_it->second.layout) :
             vs_it->second.layout;
         auto pipeline =
-            CreateGraphicsRHIPipeline(pipeline_desc, pipeline_layout);
+            CreateGraphicsRHIPipeline(normalized_desc, pipeline_layout);
         if (!pipeline || !pipeline->IsValid()) {
             LOG_ERROR("Failed to create graphics pipeline");
             return INVALID_PIPELINE;
         }
 
         PipelineHandle handle = next_pipeline_id_++;
+        PipelineVariantKey variant_key;
+        variant_key.color_attachment_format =
+            normalized_desc.color_attachment_format;
+        variant_key.color_attachment_count =
+            normalized_desc.color_attachment_count;
+        variant_key.depth_attachment_format =
+            normalized_desc.depth_attachment_format;
+        variant_key.vertex_bindings = normalized_desc.vertex_bindings;
+        variant_key.vertex_attributes = normalized_desc.vertex_attributes;
+        variant_key.sample_count = normalized_desc.sample_count;
+        variant_key.backend_compatibility_bits =
+            normalized_desc.backend_compatibility_bits;
         pipelines_[handle] = PipelineResource{
             .pipeline = std::move(pipeline),
-            .vertex_shader = pipeline_desc.vertex_shader,
-            .fragment_shader = pipeline_desc.fragment_shader,
-            .compute_shader = INVALID_SHADER,
+            .vertex_shader = normalized_desc.vertex_shader,
+            .fragment_shader = normalized_desc.fragment_shader,
+            .compute_shader = INVALID_SHADER_MODULE,
             .layout = std::move(pipeline_layout),
-            .graphics_desc = pipeline_desc,
-            .blend_enable = pipeline_desc.blend_enable,
-            .topology = pipeline_desc.topology
+            .graphics_desc = normalized_desc,
+            .variant_key = variant_key,
+            .render_queue = normalized_desc.render_queue,
+            .blend_enable = normalized_desc.blend_enable,
+            .topology = normalized_desc.topology
         };
         pipeline_cache_[cache_key] = handle;
 
@@ -1950,31 +2757,26 @@ namespace leisure {
     IRHIPipeline* Renderer::ResolveGraphicsPipeline(
         PipelineResource* resource, RHITextureFormat color_format,
         uint32_t color_attachment_count, bool has_depth) {
-        if (!resource || resource->compute_shader != INVALID_SHADER) {
+        if (!resource || resource->compute_shader != INVALID_SHADER_MODULE) {
             return nullptr;
         }
         GraphicsPipelineDesc desc = resource->graphics_desc;
-        desc.color_attachment_format = ToRenderFormat(color_format);
-        desc.color_attachment_count = color_attachment_count;
-        if (!has_depth) {
-            desc.depth_attachment_format = RHIFormat::Undefined;
+        const PipelineVariantKey key = BuildPipelineVariantKey(
+            color_format, color_attachment_count, has_depth, &desc);
+        desc.color_attachment_format = key.color_attachment_format;
+        desc.color_attachment_count = key.color_attachment_count;
+        desc.depth_attachment_format = key.depth_attachment_format;
+        desc.vertex_bindings = key.vertex_bindings;
+        desc.vertex_attributes = key.vertex_attributes;
+        desc.sample_count = key.sample_count;
+        desc.backend_compatibility_bits = key.backend_compatibility_bits;
+        if (key.depth_attachment_format == RHIFormat::Undefined) {
             desc.depth_test_enable = false;
             desc.depth_write_enable = false;
         }
-        if (desc.color_attachment_format ==
-                resource->graphics_desc.color_attachment_format &&
-            desc.color_attachment_count ==
-                resource->graphics_desc.color_attachment_count &&
-            desc.depth_attachment_format ==
-                resource->graphics_desc.depth_attachment_format) {
+        if (key == resource->variant_key) {
             return resource->pipeline.get();
         }
-        const uint64_t key =
-            (static_cast<uint64_t>(
-                 static_cast<uint32_t>(desc.color_attachment_format)) << 32) |
-            (static_cast<uint64_t>(desc.color_attachment_count) << 24) |
-            static_cast<uint64_t>(
-                static_cast<uint32_t>(desc.depth_attachment_format));
         auto variant = resource->variants.find(key);
         if (variant != resource->variants.end()) {
             return variant->second.get();
@@ -1988,7 +2790,7 @@ namespace leisure {
         return result;
     }
 
-    PipelineHandle Renderer::CreateComputePipeline(ShaderHandle compute_shader) {
+    PipelineHandle Renderer::CreateComputePipeline(ShaderModuleHandle compute_shader) {
         if (!device_) return INVALID_PIPELINE;
         auto shader_it = shaders_.find(compute_shader);
         if (shader_it == shaders_.end() || !shader_it->second.shader ||
@@ -2027,8 +2829,8 @@ namespace leisure {
         const PipelineHandle handle = next_pipeline_id_++;
         pipelines_[handle] = {
             .pipeline = std::move(pipeline),
-            .vertex_shader = INVALID_SHADER,
-            .fragment_shader = INVALID_SHADER,
+            .vertex_shader = INVALID_SHADER_MODULE,
+            .fragment_shader = INVALID_SHADER_MODULE,
             .compute_shader = compute_shader,
             .layout = shader_it->second.layout,
         };
@@ -3119,10 +3921,10 @@ namespace leisure {
         }
         for (const DrawCall& source : *desc.draws) {
             DrawCall draw = source;
-            draw.pipeline =
+            draw.pipeline_override =
                 desc.use_draw_pipelines &&
-                    source.pipeline != INVALID_PIPELINE ?
-                    source.pipeline : desc.pipeline;
+                    source.pipeline_override != INVALID_PIPELINE ?
+                    source.pipeline_override : desc.pipeline;
             draw.material.MergeFrom(desc.pass_parameters);
             ExecuteDrawCall(
                 command_buffer, draw, desc.width, desc.height,
@@ -3606,6 +4408,112 @@ namespace leisure {
         return mesh.submeshes.empty() ? kEmptyRange : mesh.submeshes.front();
     }
 
+    PipelineHandle Renderer::ResolveDrawPipelineHandle(
+        const DrawCall& draw, ShaderPassType pass_type,
+        RHITextureFormat color_format,
+        uint32_t color_attachment_count,
+        bool has_depth) {
+        if (draw.pipeline_override != INVALID_PIPELINE) {
+            return draw.pipeline_override;
+        }
+        RenderState render_state;
+        ShaderHandle shader_handle = INVALID_SHADER;
+        std::vector<std::string> shader_keywords;
+        if (draw.material_handle != INVALID_MATERIAL) {
+            Material resolved_material;
+            if (ResolveMaterialResource(
+                    draw.material_handle, &resolved_material)) {
+                render_state = resolved_material.GetRenderState();
+                shader_handle = resolved_material.GetShader();
+                shader_keywords = resolved_material.GetEnabledKeywords();
+            }
+        }
+        auto found = material_shaders_.find(shader_handle);
+        if (found == material_shaders_.end()) {
+            ReportShaderDiagnosticOnce(
+                "invalid-shader:" + std::to_string(shader_handle),
+                "Draw references an invalid Shader handle " +
+                    std::to_string(shader_handle) +
+                    "; using the built-in error Shader");
+            return ResolveErrorShaderPipeline(
+                pass_type, color_format, color_attachment_count, has_depth);
+        }
+        for (auto& pass : found->second.passes) {
+            if (pass.desc.type == pass_type) {
+                const PipelineHandle pipeline = ResolveShaderPassVariant(
+                    found->second, pass, shader_keywords,
+                    render_state,
+                    BuildPipelineVariantKey(
+                        color_format, color_attachment_count, has_depth));
+                if (pipeline != INVALID_PIPELINE ||
+                    shader_handle == error_shader_) {
+                    return pipeline;
+                }
+                ReportShaderDiagnosticOnce(
+                    "variant-failed:" + std::to_string(shader_handle) + ':' +
+                        std::to_string(static_cast<uint32_t>(pass_type)) + ':' +
+                        BuildShaderKeywordVariantKey(shader_keywords),
+                    "Shader '" + found->second.desc.name +
+                        "' failed to create a pass variant; using the built-in error Shader");
+                return ResolveErrorShaderPipeline(
+                    pass_type, color_format, color_attachment_count,
+                    has_depth);
+            }
+        }
+        ReportShaderDiagnosticOnce(
+            "missing-pass:" + std::to_string(shader_handle) + ':' +
+                std::to_string(static_cast<uint32_t>(pass_type)),
+            "Shader '" + found->second.desc.name +
+                "' does not provide the requested pass; using the built-in error Shader when the pass is color-visible");
+        return ResolveErrorShaderPipeline(
+            pass_type, color_format, color_attachment_count, has_depth);
+    }
+
+    PipelineHandle Renderer::ResolveErrorShaderPipeline(
+        ShaderPassType requested_pass,
+        RHITextureFormat color_format,
+        uint32_t color_attachment_count,
+        bool has_depth) {
+        if (error_shader_ == INVALID_SHADER ||
+            requested_pass == ShaderPassType::ShadowCaster ||
+            requested_pass == ShaderPassType::DepthOnly ||
+            requested_pass == ShaderPassType::Custom) {
+            return INVALID_PIPELINE;
+        }
+        auto found = material_shaders_.find(error_shader_);
+        if (found == material_shaders_.end()) {
+            return INVALID_PIPELINE;
+        }
+        const ShaderPassType fallback_pass =
+            requested_pass == ShaderPassType::GBuffer ?
+                ShaderPassType::GBuffer : ShaderPassType::Forward;
+        for (auto& pass : found->second.passes) {
+            if (pass.desc.type == fallback_pass) {
+                return ResolveShaderPassVariant(
+                    found->second, pass, {}, RenderState{},
+                    BuildPipelineVariantKey(
+                        color_format, color_attachment_count, has_depth));
+            }
+        }
+        return INVALID_PIPELINE;
+    }
+
+    void Renderer::ReportShaderDiagnosticOnce(
+        const std::string& key, const std::string& message) {
+        if (shader_diagnostics_.insert(key).second) {
+            LOG_ERROR("{}", message);
+        }
+        (void)message;
+    }
+
+    void Renderer::ReportMaterialMigrationOnce(
+        const std::string& key, const std::string& message) {
+        if (shader_diagnostics_.insert("migration:" + key).second) {
+            LOG_WARN("{}", message);
+        }
+        (void)message;
+    }
+
     void Renderer::PrepareVisibleDrawsSerial(
         LayerMask view_layer_mask,
         LayerMask pass_layer_mask,
@@ -3623,6 +4531,7 @@ namespace leisure {
         }
 
         std::vector<PreparedDrawChunk::TransparentDraw> transparent_draws;
+        std::vector<const DrawCall*> skybox_draws;
         for (size_t i = 0; i < current_frame_data_->draws.size(); ++i) {
             const DrawCall& draw = current_frame_data_->draws[i];
             if ((draw.layer_mask & view_layer_mask & pass_layer_mask) == 0) {
@@ -3643,10 +4552,19 @@ namespace leisure {
             if (visible_count) {
                 ++(*visible_count);
             }
-            const auto pipeline = pipelines_.find(draw.pipeline);
-            const bool transparent = pipeline != pipelines_.end() &&
-                pipeline->second.blend_enable;
-            if (!transparent) {
+            const auto pipeline = pipelines_.find(
+                ResolveDrawPipelineHandle(draw));
+            const RenderQueue render_queue =
+                pipeline != pipelines_.end() ?
+                    ResolveRenderQueue(
+                        pipeline->second.render_queue,
+                        pipeline->second.blend_enable) :
+                    RenderQueue::Opaque;
+            if (render_queue != RenderQueue::Transparent) {
+                if (render_queue == RenderQueue::Skybox) {
+                    skybox_draws.push_back(&draw);
+                    continue;
+                }
                 visible_draws->push_back(&draw);
                 continue;
             }
@@ -3672,7 +4590,10 @@ namespace leisure {
                 return lhs.source_index < rhs.source_index;
             });
         visible_draws->reserve(
-            visible_draws->size() + transparent_draws.size());
+            visible_draws->size() + skybox_draws.size() +
+            transparent_draws.size());
+        visible_draws->insert(
+            visible_draws->end(), skybox_draws.begin(), skybox_draws.end());
         for (const auto& transparent : transparent_draws) {
             visible_draws->push_back(transparent.draw);
         }
@@ -3709,10 +4630,19 @@ namespace leisure {
             }
 
             ++chunk.visible_count;
-            const auto pipeline = pipelines_.find(draw.pipeline);
-            const bool transparent = pipeline != pipelines_.end() &&
-                pipeline->second.blend_enable;
-            if (!transparent) {
+            const auto pipeline = pipelines_.find(
+                ResolveDrawPipelineHandle(draw));
+            const RenderQueue render_queue =
+                pipeline != pipelines_.end() ?
+                    ResolveRenderQueue(
+                        pipeline->second.render_queue,
+                        pipeline->second.blend_enable) :
+                    RenderQueue::Opaque;
+            if (render_queue != RenderQueue::Transparent) {
+                if (render_queue == RenderQueue::Skybox) {
+                    chunk.skybox_draws.push_back(&draw);
+                    continue;
+                }
                 chunk.opaque_draws.push_back(&draw);
                 continue;
             }
@@ -3859,18 +4789,25 @@ namespace leisure {
         visible_draws->clear();
         size_t total_visible = 0;
         size_t transparent_count = 0;
+        size_t skybox_count = 0;
         for (const PreparedDrawChunk& chunk : context.chunks) {
             total_visible += chunk.visible_count;
             transparent_count += chunk.transparent_draws.size();
+            skybox_count += chunk.skybox_draws.size();
         }
         visible_draws->reserve(total_visible);
 
         std::vector<PreparedDrawChunk::TransparentDraw> transparent_draws;
         transparent_draws.reserve(transparent_count);
+        std::vector<const DrawCall*> skybox_draws;
+        skybox_draws.reserve(skybox_count);
         for (PreparedDrawChunk& chunk : context.chunks) {
             visible_draws->insert(
                 visible_draws->end(),
                 chunk.opaque_draws.begin(), chunk.opaque_draws.end());
+            skybox_draws.insert(
+                skybox_draws.end(),
+                chunk.skybox_draws.begin(), chunk.skybox_draws.end());
             transparent_draws.insert(
                 transparent_draws.end(),
                 chunk.transparent_draws.begin(),
@@ -3885,6 +4822,8 @@ namespace leisure {
                 }
                 return lhs.source_index < rhs.source_index;
             });
+        visible_draws->insert(
+            visible_draws->end(), skybox_draws.begin(), skybox_draws.end());
         for (const auto& transparent : transparent_draws) {
             visible_draws->push_back(transparent.draw);
         }
@@ -3927,14 +4866,15 @@ namespace leisure {
         return true;
     }
 
-    bool Renderer::CanAutoInstanceDraw(const DrawCall& draw) const {
+    bool Renderer::CanAutoInstanceDraw(const DrawCall& draw) {
         if (draw.instance_buffer != INVALID_INSTANCE_BUFFER ||
             draw.instance_count != 1 ||
             !draw.material.GetBuffers().empty()) {
             return false;
         }
 
-        const auto pipeline_it = pipelines_.find(draw.pipeline);
+        const auto pipeline_it = pipelines_.find(
+            ResolveDrawPipelineHandle(draw));
         if (pipeline_it == pipelines_.end() ||
             pipeline_it->second.blend_enable) {
             return false;
@@ -3987,7 +4927,7 @@ namespace leisure {
             }
 
             const AutoInstanceBatchKey key{
-                .pipeline = draw->pipeline,
+                .pipeline = ResolveDrawPipelineHandle(*draw),
                 .mesh = draw->mesh,
                 .submesh_index = draw->submesh_index,
                 .material_hash = HashMaterialParameters(draw->material),
@@ -4090,7 +5030,8 @@ namespace leisure {
         const RenderGraphAttachmentOps& color_attachment_ops,
         const RenderGraphAttachmentOps& depth_attachment_ops,
         bool render_overlay,
-        bool frustum_culling) {
+        bool frustum_culling,
+        ShaderPassType shader_pass) {
         if (color_targets.empty()) {
             return false;
         }
@@ -4177,7 +5118,7 @@ namespace leisure {
                 ExecuteDrawCall(
                     command_buffer, draw, width, height, viewport,
                     view_frame, color_format, color_attachment_count,
-                    has_depth);
+                    has_depth, shader_pass);
             }
         };
 
@@ -4216,7 +5157,7 @@ namespace leisure {
             desc.use_render_view_override ? &desc.render_view_override : nullptr,
             desc.clear_color, desc.color_attachment_ops,
             desc.depth_attachment_ops, desc.render_overlay,
-            desc.frustum_culling);
+            desc.frustum_culling, desc.shader_pass);
     }
 
     bool Renderer::RenderScenePassMRT(
@@ -4227,7 +5168,8 @@ namespace leisure {
             desc.depth_target, desc.layer_mask, desc.frame_override,
             desc.use_render_view_override ? &desc.render_view_override : nullptr,
             desc.clear_color, desc.color_attachment_ops,
-            desc.depth_attachment_ops, false, desc.frustum_culling);
+            desc.depth_attachment_ops, false, desc.frustum_culling,
+            desc.shader_pass);
     }
 
     bool Renderer::RenderFullscreenPass(
@@ -4545,9 +5487,57 @@ namespace leisure {
                                    const FrameParams* frame_override,
                                    RHITextureFormat color_format,
                                    uint32_t color_attachment_count,
-                                   bool has_depth) {
-        auto pipeline_it = pipelines_.find(draw_call.pipeline);
-        auto mesh_it = meshes_.find(draw_call.mesh);
+                                   bool has_depth,
+                                   ShaderPassType shader_pass) {
+        DrawCall material_draw;
+        DrawCall fallback_draw;
+        Material resolved_material;
+        ShaderHandle resolved_shader = INVALID_SHADER;
+        uint64_t resolved_shader_version = 0;
+        const DrawCall* effective_draw = &draw_call;
+        if (draw_call.material_handle != INVALID_MATERIAL) {
+            if (ResolveMaterialResource(
+                    draw_call.material_handle, &resolved_material)) {
+                material_draw = draw_call;
+                resolved_shader = resolved_material.GetShader();
+                resolved_shader_version = resolved_material.GetShaderVersion();
+                material_draw.material = resolved_material.GetParameters();
+                material_draw.material.MergeFrom(draw_call.material);
+                effective_draw = &material_draw;
+            } else {
+                ReportShaderDiagnosticOnce(
+                    "invalid-material:" +
+                        std::to_string(draw_call.material_handle),
+                    "Draw references an invalid Material handle " +
+                        std::to_string(draw_call.material_handle));
+            }
+        }
+        const DrawCall& source_draw = *effective_draw;
+        if (resolved_shader != INVALID_SHADER) {
+            const ShaderDesc* shader_desc = GetShaderDesc(resolved_shader);
+            MaterialParameters migrated;
+            MaterialSchemaMigrationReport migration_report;
+            std::string migration_diagnostic;
+            if (shader_desc && MigrateShaderMaterialParameters(
+                    *shader_desc, source_draw.material, &migrated,
+                    &migration_report, &migration_diagnostic) &&
+                migration_report.Changed()) {
+                fallback_draw = source_draw;
+                fallback_draw.material = std::move(migrated);
+                effective_draw = &fallback_draw;
+                ReportMaterialMigrationOnce(
+                    std::to_string(resolved_shader) + ':' +
+                        std::to_string(resolved_shader_version) + ':' +
+                        std::to_string(GetShaderVersion(resolved_shader)),
+                    migration_diagnostic);
+            }
+        }
+        const DrawCall& draw = *effective_draw;
+        const PipelineHandle pipeline_handle = ResolveDrawPipelineHandle(
+            draw, shader_pass, color_format,
+            color_attachment_count, has_depth);
+        auto pipeline_it = pipelines_.find(pipeline_handle);
+        auto mesh_it = meshes_.find(draw.mesh);
 
         if (pipeline_it == pipelines_.end() || mesh_it == meshes_.end()) {
             LOG_WARN("Invalid pipeline or mesh in draw call");
@@ -4556,7 +5546,7 @@ namespace leisure {
 
         auto& pipeline_resource = pipeline_it->second;
         const auto& mesh_resource = mesh_it->second;
-        if (draw_call.instance_count == 0) {
+        if (draw.instance_count == 0) {
             return;
         }
 
@@ -4597,17 +5587,17 @@ namespace leisure {
             viewport_width, viewport_height);
         command_buffer->BindPipeline(pipeline);
 
-        MaterialParameters draw_material = draw_call.material;
+        MaterialParameters draw_material = draw.material;
         uint32_t instance_count = 1;
-        if (draw_call.instance_buffer != INVALID_INSTANCE_BUFFER) {
+        if (draw.instance_buffer != INVALID_INSTANCE_BUFFER) {
             const auto instance_buffer =
-                buffers_.find(draw_call.instance_buffer);
+                buffers_.find(draw.instance_buffer);
             if (instance_buffer == buffers_.end()) {
                 LOG_WARN("Invalid instance buffer in draw call");
                 return;
             }
             const size_t required_size =
-                sizeof(InstanceData) * draw_call.instance_count;
+                sizeof(InstanceData) * draw.instance_count;
             if (!instance_buffer->second.buffer ||
                 required_size > instance_buffer->second.buffer->GetSize()) {
                 LOG_WARN(
@@ -4617,14 +5607,14 @@ namespace leisure {
                         instance_buffer->second.buffer->GetSize() : 0);
                 return;
             }
-            instance_count = draw_call.instance_count;
+            instance_count = draw.instance_count;
             draw_material.SetBuffer(
-                "gInstanceData", draw_call.instance_buffer, 0,
+                "gInstanceData", draw.instance_buffer, 0,
                 required_size);
-        } else if (draw_call.instance_count > 1) {
+        } else if (draw.instance_count > 1) {
             LOG_WARN(
                 "Draw call requests {} instances without an instance buffer",
-                draw_call.instance_count);
+                draw.instance_count);
         }
 
         MaterialParameters resolved_draw_material =
@@ -4641,7 +5631,7 @@ namespace leisure {
         if (pipeline_resource.layout.push_constant_size > 0) {
             std::vector<uint8_t> push_data(pipeline_resource.layout.push_constant_size, 0);
             FillBuiltinPushConstants(
-                push_data, pipeline_resource.layout, draw_call, frame_override);
+                push_data, pipeline_resource.layout, draw, frame_override);
             ApplyMaterialPushConstants(
                 push_data, pipeline_resource.layout, resolved_draw_material);
 
@@ -4656,7 +5646,7 @@ namespace leisure {
         }
 
         const MeshResource::SubmeshRange& draw_range =
-            ResolveDrawRange(mesh_resource, draw_call.submesh_index);
+            ResolveDrawRange(mesh_resource, draw.submesh_index);
 
         if (mesh_resource.index_count > 0 && mesh_resource.index_buffer) {
             const uint32_t index_count = draw_range.index_count > 0 ?
@@ -4748,9 +5738,10 @@ namespace leisure {
         });
     }
 
-    bool Renderer::ReflectShaderLayout(
+    bool Renderer::ReflectShaderModuleLayout(
         const std::string& resource_identifier, const std::string& entry_point,
-        ShaderLayout* out_layout, RHIShaderStage* out_stage) {
+        ShaderLayout* out_layout, RHIShaderStage* out_stage,
+        const std::vector<RHIShaderDefine>& defines) {
         if (!out_layout || !out_stage || !resource_locator_) {
             return false;
         }
@@ -4761,11 +5752,20 @@ namespace leisure {
                       ResourceLocator::Describe(location));
             return false;
         }
+        const ShaderDependencyValidationResult dependencies =
+            ValidateShaderSourceDependencies(
+                *resource_locator_, resource_identifier);
+        if (!dependencies) {
+            LOG_ERROR("Unable to validate shader dependencies for '{}': {}",
+                      resource_identifier, dependencies.message);
+            return false;
+        }
         const std::string file_path = location.physical_path.string();
         const RHIBackend backend = device_ ?
             device_->GetBackend() : RHIBackend::Vulkan;
         const std::string cache_key =
-            BuildShaderReflectionCacheKey(file_path, entry_point, backend);
+            BuildShaderReflectionCacheKey(
+                file_path, entry_point, backend, defines);
         auto cached = shader_reflection_cache_.find(cache_key);
         if (cached != shader_reflection_cache_.end()) {
             *out_layout = cached->second.layout;
@@ -4780,9 +5780,9 @@ namespace leisure {
 
         ShaderLayout reflected_layout;
         RHIShaderStage reflected_stage = RHIShaderStage::Vertex;
-        if (!ReflectShaderLayoutWithSlang(
+        if (!ReflectShaderModuleLayoutWithSlang(
                 file_path, entry_point, backend,
-                &reflected_layout, &reflected_stage)) {
+                &reflected_layout, &reflected_stage, defines)) {
             return false;
         }
 

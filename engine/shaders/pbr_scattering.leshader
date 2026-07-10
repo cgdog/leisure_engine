@@ -1,0 +1,17 @@
+{
+  "name": "Builtin/PBRScattering",
+  "properties": {
+    "baseColorFactor": {"type": "vector4", "default": [0.8, 0.8, 0.8, 1]},
+    "scatteringColorStrength": {"type": "vector4", "default": [1, 0.42, 0.24, 0]},
+    "scatteringParams": {"type": "vector4", "default": [3, 0.35, 0.45, 0.65]},
+    "metallicFactor": {"type": "float", "default": 0},
+    "roughnessFactor": {"type": "float", "default": 0.5},
+    "iblIntensity": {"type": "float", "default": 1},
+    "useIBL": {"type": "int", "default": 0}
+  },
+  "passes": [{
+    "name": "Forward", "type": "Forward",
+    "vertex": {"source": "./pbr.vert.slang"},
+    "fragment": {"source": "./pbr_scattering.frag.slang"}
+  }]
+}

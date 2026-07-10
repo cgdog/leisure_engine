@@ -31,6 +31,9 @@ public:
      * @brief Set local scale.
      */
     void SetScale(const Vec3& scale);
+
+    /** Decomposes and assigns a local TRS matrix. Returns false for invalid matrices. */
+    bool SetLocalMatrix(const Mat4& matrix);
     
     /**
      * @brief Set parent transform.

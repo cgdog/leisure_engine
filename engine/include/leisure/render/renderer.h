@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <variant>
 #include <vector>
 #include <leisure/math/math.h>
 #include "leisure/render/frame_data.h"
@@ -21,6 +22,8 @@
 #include "leisure/rhi/rhi_texture.h"
 
 namespace leisure {
+    class Material;
+    class MaterialInstance;
     class ResourceLocator;
     class IRHIDevice;
     class IRHISwapchain;
@@ -64,46 +67,11 @@ namespace leisure {
         std::vector<MeshSubmeshRange> submeshes;
     };
 
-    /** Fragment depth comparison operation. */
-    enum class DepthCompareOp : uint32_t {
-        Never = 0,
-        Less = 1,
-        Equal = 2,
-        LessOrEqual = 3,
-        Greater = 4,
-        NotEqual = 5,
-        GreaterOrEqual = 6,
-        Always = 7,
-    };
-
-    /** Source/destination factor used by color blending. */
-    enum class BlendFactor : uint32_t {
-        Zero,
-        One,
-        SourceColor,
-        OneMinusSourceColor,
-        DestinationColor,
-        OneMinusDestinationColor,
-        SourceAlpha,
-        OneMinusSourceAlpha,
-        DestinationAlpha,
-        OneMinusDestinationAlpha,
-    };
-
-    /** Arithmetic operation combining scaled source and destination values. */
-    enum class BlendOp : uint32_t {
-        Add,
-        Subtract,
-        ReverseSubtract,
-        Min,
-        Max,
-    };
-
     /** Complete backend-independent graphics pipeline state. */
     struct GraphicsPipelineDesc {
         /** Required vertex and optional fragment shaders. */
-        ShaderHandle vertex_shader = INVALID_SHADER;
-        ShaderHandle fragment_shader = INVALID_SHADER;
+        ShaderModuleHandle vertex_shader = INVALID_SHADER_MODULE;
+        ShaderModuleHandle fragment_shader = INVALID_SHADER_MODULE;
 
         /** Primitive assembly, rasterization, write-mask, and dynamic state. */
         uint32_t topology = Topology::TriangleList;
@@ -116,6 +84,12 @@ namespace leisure {
         RHIFormat color_attachment_format = Format::B8G8R8A8_SRGB;
         uint32_t color_attachment_count = 1;
         RHIFormat depth_attachment_format = Format::D32_SFLOAT;
+        /** Rasterization sample count participating in PSO compatibility. */
+        uint32_t sample_count = 1;
+        /** Backend/device compatibility bits participating in PSO identity. */
+        uint64_t backend_compatibility_bits = 0;
+        /** Scene ordering metadata; ignored by the RHI pipeline object. */
+        RenderQueue render_queue = RenderQueue::Opaque;
         /** Explicit vertex buffer bindings and attributes. */
         std::vector<RHIVertexBinding> vertex_bindings;
         std::vector<RHIVertexAttribute> vertex_attributes;
@@ -137,6 +111,69 @@ namespace leisure {
         BlendOp alpha_blend_op = BlendOp::Add;
     };
 
+    /** Render-context identity for one concrete graphics pipeline variant. */
+    struct PipelineVariantKey {
+        RHIFormat color_attachment_format = Format::B8G8R8A8_SRGB;
+        uint32_t color_attachment_count = 1;
+        RHIFormat depth_attachment_format = Format::D32_SFLOAT;
+        std::vector<RHIVertexBinding> vertex_bindings;
+        std::vector<RHIVertexAttribute> vertex_attributes;
+        uint32_t sample_count = 1;
+        uint64_t backend_compatibility_bits = 0;
+        /** Material state participating in the concrete PSO identity. */
+        RenderState render_state;
+
+        bool operator==(const PipelineVariantKey&) const = default;
+    };
+
+    /** Stable hash used by Shader pass and low-level pipeline variant maps. */
+    struct PipelineVariantKeyHash {
+        size_t operator()(const PipelineVariantKey& key) const noexcept;
+    };
+
+    /** Semantic rendering stage implemented by a high-level Shader pass. */
+    enum class ShaderPassType : uint8_t {
+        Forward,
+        ShadowCaster,
+        DepthOnly,
+        GBuffer,
+        Overlay,
+        Custom,
+    };
+
+    /** Logical source identifier and entry point for one shader stage. */
+    struct ShaderStageSource {
+        std::string resource_identifier;
+        std::string entry_point = "main";
+    };
+
+    /** One named, semantically selectable pass of a high-level Shader. */
+    struct ShaderPassDesc {
+        std::string name;
+        ShaderPassType type = ShaderPassType::Forward;
+        ShaderStageSource vertex;
+        ShaderStageSource fragment;
+    };
+
+    /** In-memory description used to create a high-level Shader resource. */
+    using ShaderPropertyDefault = std::variant<
+        std::monostate, float, int32_t, Vec2, Vec3, Vec4, Mat4, std::string>;
+
+    /** Material-facing property declaration stored by a Shader asset. */
+    struct ShaderPropertyDesc {
+        std::string name;
+        ShaderPropertyType type = ShaderPropertyType::Unknown;
+        ShaderPropertyDefault default_value;
+    };
+
+    /** In-memory description used to create a high-level Shader resource. */
+    struct ShaderDesc {
+        std::string name;
+        std::vector<ShaderPropertyDesc> properties;
+        std::vector<std::string> keywords;
+        std::vector<ShaderPassDesc> passes;
+    };
+
     /** Targets, view, clear/load/store, and culling for one scene pass. */
     struct SceneRenderPassDesc {
         TextureHandle color_target = BACKBUFFER_TEXTURE;
@@ -152,6 +189,7 @@ namespace leisure {
         RenderGraphAttachmentOps depth_attachment_ops;
         bool render_overlay = false;
         bool frustum_culling = true;
+        ShaderPassType shader_pass = ShaderPassType::Forward;
 
         /** Overrides the pass camera with a complete RenderView. */
         void SetRenderView(const RenderView& view) {
@@ -189,6 +227,7 @@ namespace leisure {
         RenderGraphAttachmentOps color_attachment_ops;
         RenderGraphAttachmentOps depth_attachment_ops;
         bool frustum_culling = true;
+        ShaderPassType shader_pass = ShaderPassType::GBuffer;
 
         void SetRenderView(const RenderView& view) {
             render_view_override = view;
@@ -359,19 +398,58 @@ namespace leisure {
         // ========== Resource Management ==========
 
 	        /** Loads a logical Slang shader resource and reflects an entry point. */
-	        virtual ShaderHandle LoadShader(const std::string& resource_identifier, const std::string& entry_point) = 0;
+	        virtual ShaderModuleHandle LoadShaderModule(
+	            const std::string& resource_identifier,
+	            const std::string& entry_point,
+	            const std::vector<RHIShaderDefine>& defines = {},
+	            bool force_runtime_compile = false) = 0;
 	        /** Reflects an entry point from a logical Slang shader resource. */
-	        virtual bool ReflectShaderLayout(
+	        virtual bool ReflectShaderModuleLayout(
 	            const std::string& resource_identifier,
 	            const std::string& entry_point,
 	            ShaderLayout* out_layout,
-	            RHIShaderStage* out_stage) = 0;
+	            RHIShaderStage* out_stage,
+	            const std::vector<RHIShaderDefine>& defines = {}) = 0;
+	        /** Creates a material-facing Shader and all declared pass programs. */
+	        virtual ShaderHandle CreateShader(const ShaderDesc& desc) = 0;
+	        /** Atomically replaces a Shader description while preserving its handle. */
+	        virtual bool ReloadShader(
+	            ShaderHandle shader, const ShaderDesc& desc) = 0;
+	        /** Returns the monotonically increasing version of a Shader handle. */
+	        virtual uint64_t GetShaderVersion(ShaderHandle shader) const = 0;
+	        /** Creates a stable renderer-owned Material resource. */
+	        virtual MaterialHandle CreateMaterialResource(
+	            const Material& material) = 0;
+	        virtual bool UpdateMaterialResource(
+	            MaterialHandle handle, const Material& material) = 0;
+	        virtual Material* GetMaterialResource(MaterialHandle handle) = 0;
+	        virtual const Material* GetMaterialResource(
+	            MaterialHandle handle) const = 0;
+	        virtual void DestroyMaterialResource(MaterialHandle handle) = 0;
+	        virtual MaterialHandle CreateMaterialInstanceResource(
+	            const MaterialInstance& instance) = 0;
+	        virtual bool UpdateMaterialInstanceResource(
+	            MaterialHandle handle,
+	            const MaterialInstance& instance) = 0;
+	        virtual const MaterialInstance* GetMaterialInstanceResource(
+	            MaterialHandle handle) const = 0;
+	        virtual bool ResolveMaterialResource(
+	            MaterialHandle handle, Material* resolved) const = 0;
+	        /** Resolves a pass pipeline from Material code, keywords, and state. */
+	        virtual PipelineHandle GetMaterialPassPipeline(
+	            MaterialHandle material, ShaderPassType pass_type) = 0;
+	        virtual PipelineHandle GetMaterialPassPipeline(
+	            MaterialHandle material, const std::string& pass_name) = 0;
+	        /** Returns immutable metadata for a high-level Shader. */
+	        virtual const ShaderDesc* GetShaderDesc(ShaderHandle shader) const = 0;
+	        /** Releases a high-level Shader resource. */
+	        virtual void DestroyShader(ShaderHandle shader) = 0;
 	        /** Creates immutable renderer mesh data. */
 	        virtual MeshHandle CreateMesh(const MeshData& mesh_data) = 0;
         /** Creates graphics or compute pipelines. */
-        virtual PipelineHandle CreateGraphicsPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) = 0;
+        virtual PipelineHandle CreateGraphicsPipeline(ShaderModuleHandle vertex_shader, ShaderModuleHandle fragment_shader) = 0;
         virtual PipelineHandle CreateGraphicsPipeline(const GraphicsPipelineDesc& desc) = 0;
-        virtual PipelineHandle CreateComputePipeline(ShaderHandle compute_shader) = 0;
+        virtual PipelineHandle CreateComputePipeline(ShaderModuleHandle compute_shader) = 0;
         /** Creates, updates, and reads renderer buffers. */
         virtual BufferHandle CreateBuffer(size_t size, RHIBufferUsage usage,
                                           const void* data = nullptr) = 0;
@@ -421,7 +499,7 @@ namespace leisure {
             RenderGraphAttachmentOps color_attachment_ops =
                 RenderGraphAttachmentOps::LoadStore()) = 0;
         /** Destroys renderer-owned shader, mesh, pipeline, and buffer resources. */
-        virtual void DestroyShader(ShaderHandle shader) = 0;
+        virtual void DestroyShaderModule(ShaderModuleHandle shader) = 0;
         virtual void DestroyMesh(MeshHandle mesh) = 0;
         virtual void DestroyPipeline(PipelineHandle pipeline) = 0;
         virtual void DestroyBuffer(BufferHandle buffer) = 0;

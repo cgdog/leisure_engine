@@ -1,11 +1,10 @@
 #pragma once
 
 #include <cstddef>
-#include <optional>
 #include <vector>
 
-#include "leisure/core/material.h"
 #include "leisure/render/frame_data.h"
+#include "leisure/render/material.h"
 #include "leisure/scene/component.h"
 
 namespace leisure {
@@ -21,12 +20,11 @@ class MeshRenderer : public Component {
 public:
     /** One independently configurable mesh/material draw slot. */
     struct SubmeshSlot {
-        /** Geometry, pipeline, and legacy texture handles. */
+        /** Geometry and legacy texture handles. */
         MeshHandle mesh = INVALID_MESH;
-        PipelineHandle pipeline = INVALID_PIPELINE;
         TextureHandle texture = INVALID_TEXTURE;
-        /** Optional full material plus slot-specific overrides. */
-        std::optional<Material> material;
+        /** Stable material resource plus sparse slot-specific overrides. */
+        MaterialHandle material_handle = INVALID_MATERIAL;
         MaterialParameters material_parameters;
         /** Mesh submesh and optional instancing state. */
         uint32_t submesh_index = 0;
@@ -50,25 +48,18 @@ public:
     MeshHandle GetMesh() const;
     void SetSubmeshMesh(size_t slot, MeshHandle mesh);
 
-    /** Sets/gets default, resolved, and per-slot pipelines. */
-    void SetPipeline(PipelineHandle pipeline);
-    PipelineHandle GetPipeline() const;
-    PipelineHandle GetResolvedPipeline(size_t slot = 0) const;
-    void SetSubmeshPipeline(size_t slot, PipelineHandle pipeline);
-
     /** Sets/gets legacy default and per-slot textures. */
     void SetTexture(TextureHandle texture);
     TextureHandle GetTexture() const;
     void SetSubmeshTexture(size_t slot, TextureHandle texture);
 
     /** Sets/gets default and per-slot material resources. */
-    void SetMaterial(Material material);
-    Material* GetMaterial();
-    const Material* GetMaterial() const;
-
-    void SetSubmeshMaterial(size_t slot, Material material);
-    Material* GetSubmeshMaterial(size_t slot);
-    const Material* GetSubmeshMaterial(size_t slot) const;
+    void SetMaterialHandle(MaterialHandle material);
+    MaterialHandle GetMaterialHandle() const;
+    void SetSubmeshMaterialHandle(size_t slot, MaterialHandle material);
+    /** Returns sparse per-draw overrides layered over the material resource. */
+    MaterialParameters* GetSubmeshMaterialOverrides(size_t slot);
+    const MaterialParameters* GetSubmeshMaterialOverrides(size_t slot) const;
 
     /** Sets legacy per-draw lighting parameters. */
     void SetLighting(const LightingParams& lighting);

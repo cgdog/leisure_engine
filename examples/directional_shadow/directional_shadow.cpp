@@ -40,6 +40,8 @@ int main(int argc, char* argv[]) {
     config.window_title = "Leisure Engine - Cascaded Directional Shadows";
     config.window_width = 1440;
     config.window_height = 900;
+    // The Target FPS control is the sole pacing source in this example.
+    config.vsync = false;
     config.enable_tool_ui = true;
     config.enable_performance_stats = true;
     config.enable_cascaded_shadows = true;
@@ -53,10 +55,9 @@ int main(int argc, char* argv[]) {
     IWindow* window = engine.GetWindow();
     InputSystem* input = engine.GetInputSystem();
 
-    auto scene_pipeline = assets->LoadMaterialPipeline(
-        "engine://shaders/csm_scene.vert.slang",
-        "engine://shaders/csm_scene.frag.slang");
-    if (scene_pipeline == INVALID_PIPELINE) return -1;
+    auto scene_pipeline = assets->LoadShader(
+        "engine://shaders/csm_scene.leshader");
+    if (scene_pipeline == INVALID_SHADER) return -1;
 
     const PipelineHandle compute_pipeline = assets->LoadComputePipeline(
         "engine://shaders/compute_scale.comp.slang");
@@ -88,9 +89,9 @@ int main(int argc, char* argv[]) {
         node->GetTransform().SetPosition(position);
         node->GetTransform().SetScale(scale);
         Material material;
-        material.SetPipeline(scene_pipeline);
+        material.SetShader(scene_pipeline);
         material.SetVector4("baseColor", color);
-        node->SetMaterial(material);
+        node->SetMaterialHandle(assets->CreateMaterialHandle(material));
         render_nodes.push_back(node->GetHandle());
         return node;
     };
@@ -236,7 +237,7 @@ int main(int argc, char* argv[]) {
             if (!node) {
                 continue;
             }
-            if (Material* material = node->GetMaterial()) {
+            if (MaterialParameters* material = node->GetMaterialOverrides()) {
                 material->SetVector3("lightDir", current_light_direction);
                 material->SetFloat("lightIntensity", light_intensity);
                 material->SetVector3("ambientColor", ambient_color);

@@ -1,0 +1,3 @@
+float3 LeisureClampColor(float3 color) {
+    return clamp(color, float3(0.0), float3(65504.0));
+}

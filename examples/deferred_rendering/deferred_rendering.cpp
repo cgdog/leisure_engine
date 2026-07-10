@@ -122,7 +122,7 @@ int main(int argc, char* argv[]) {
         return -1;
     }
     renderer->SetDeferredRendering(&deferred);
-    const PipelineHandle geometry_pipeline = deferred.GetGeometryPipeline();
+    const ShaderHandle geometry_shader = deferred.GetGeometryShader();
 
     constexpr uint32_t kWorldLayer = 0;
     constexpr uint32_t kGizmoLayer = 1;
@@ -136,21 +136,9 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    MaterialPipelineDesc gizmo_desc;
-    gizmo_desc.vertex_shader =
-        "engine://shaders/gizmo.vert.slang";
-    gizmo_desc.fragment_shader =
-        "engine://shaders/deferred_gizmo.frag.slang";
-    gizmo_desc.pipeline_state =
-        example::MakeGizmoPipelineDesc(INVALID_SHADER, INVALID_SHADER);
-    gizmo_desc.pipeline_state.color_attachment_format =
-        Format::R16G16B16A16_SFLOAT;
-    gizmo_desc.pipeline_state.color_attachment_count = 3;
-    gizmo_desc.pipeline_state.depth_attachment_format = Format::D32_SFLOAT;
-    gizmo_desc.pipeline_state.depth_write_enable = true;
-    gizmo_desc.pipeline_state.blend_enable = false;
-    auto gizmo_pipeline = assets->LoadMaterialPipeline(gizmo_desc);
-    if (gizmo_pipeline == INVALID_PIPELINE) return -1;
+    auto gizmo_pipeline = assets->LoadShader(
+        "engine://shaders/deferred_gizmo.leshader");
+    if (gizmo_pipeline == INVALID_SHADER) return -1;
 
     const MeshHandle cube = assets->CreateProceduralMesh("cube");
     const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
@@ -176,8 +164,8 @@ int main(int argc, char* argv[]) {
         node->GetTransform().SetPosition(position);
         node->GetTransform().SetScale(scale);
         Material material = CreatePBRMaterial(color, roughness, metallic);
-        material.SetPipeline(geometry_pipeline);
-        node->SetMaterial(material);
+        material.SetShader(geometry_shader);
+        node->SetMaterialHandle(assets->CreateMaterialHandle(material));
         return node;
     };
 
@@ -207,14 +195,14 @@ int main(int argc, char* argv[]) {
     }
 
     auto warm_gizmo = example::CreateGizmoNode(
-        scene, "warm_point_gizmo", sphere_gizmo, gizmo_pipeline,
-        {1.0f, 0.52f, 0.28f, 1.0f}, LayerBit(kGizmoLayer));
+        scene, assets, "warm_point_gizmo", sphere_gizmo, gizmo_pipeline,
+        {1.0f, 0.52f, 0.28f, 1.0f}, LayerBit(kGizmoLayer), false);
     auto spot_gizmo = example::CreateGizmoNode(
-        scene, "blue_spot_gizmo", cone_gizmo, gizmo_pipeline,
-        {0.36f, 0.55f, 1.0f, 1.0f}, LayerBit(kGizmoLayer));
+        scene, assets, "blue_spot_gizmo", cone_gizmo, gizmo_pipeline,
+        {0.36f, 0.55f, 1.0f, 1.0f}, LayerBit(kGizmoLayer), false);
     auto panel_gizmo = example::CreateGizmoNode(
-        scene, "panel_area_gizmo", rectangle_gizmo, gizmo_pipeline,
-        {0.95f, 0.82f, 0.5f, 1.0f}, LayerBit(kGizmoLayer));
+        scene, assets, "panel_area_gizmo", rectangle_gizmo, gizmo_pipeline,
+        {0.95f, 0.82f, 0.5f, 1.0f}, LayerBit(kGizmoLayer), false);
 
     auto* ambient_light =
         scene->CreateLightForSetup(
@@ -352,12 +340,11 @@ int main(int argc, char* argv[]) {
                 node->GetTransform().SetPosition(position);
                 node->GetTransform().SetRotation(rotation);
                 node->GetTransform().SetScale(scale);
-                Material material =
-                    example::MakeGizmoMaterial(Vec4(color, 1.0f));
-                if (const Material* current = node->GetMaterial()) {
-                    material.SetPipeline(current->GetPipelineHandle());
+                if (MaterialParameters* overrides =
+                        node->GetMaterialOverrides()) {
+                    overrides->SetVector4(
+                        "baseColorFactor", Vec4(color, 1.0f));
                 }
-                node->SetMaterial(material);
             };
         update_gizmo(
             warm_gizmo, show_light_gizmos && warm_controls.enabled,

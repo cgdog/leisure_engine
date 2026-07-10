@@ -145,7 +145,7 @@ Material MakeMaterial(
 }
 
 SceneNode* AddNode(
-    Scene* scene, PipelineHandle pipeline,
+    Scene* scene, RenderAssetManager* assets, ShaderHandle pipeline,
     MeshHandle mesh,
     std::string name, const Vec3& position, const Vec3& scale,
     const Vec4& color,
@@ -156,13 +156,13 @@ SceneNode* AddNode(
     node->GetTransform().SetScale(scale);
     node->GetTransform().SetRotation(rotation);
     Material material = MakeMaterial(color);
-    material.SetPipeline(pipeline);
-    node->SetMaterial(material);
+    material.SetShader(pipeline);
+    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
     return node;
 }
 
 SceneNodeHandle AddNodeHandle(
-    Scene* scene, PipelineHandle pipeline,
+    Scene* scene, RenderAssetManager* assets, ShaderHandle pipeline,
     MeshHandle mesh,
     std::string name, const Vec3& position, const Vec3& scale,
     const Vec4& color,
@@ -177,8 +177,8 @@ SceneNodeHandle AddNodeHandle(
     node->GetTransform().SetScale(scale);
     node->GetTransform().SetRotation(rotation);
     Material material = MakeMaterial(color);
-    material.SetPipeline(pipeline);
-    node->SetMaterial(material);
+    material.SetShader(pipeline);
+    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
     return handle;
 }
 
@@ -340,10 +340,8 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadMaterialPipeline(
-        "engine://shaders/pbr.vert.slang",
-        "engine://shaders/pbr.frag.slang");
-    if (!pipeline) {
+    auto pipeline = assets->LoadShader("engine://shaders/pbr.leshader");
+    if (pipeline == INVALID_SHADER) {
         LOG_ERROR("Failed to create tower defense pipeline");
         return -1;
     }
@@ -431,13 +429,13 @@ int main(int argc, char* argv[]) {
     const float total_path_length = PathLength(path);
     const auto waves = MakeWaves();
 
-    AddNode(scene, pipeline, meshes.cube, "ground",
+    AddNode(scene, assets, pipeline, meshes.cube, "ground",
             {0.0f, -0.09f, 0.0f}, {45.0f, 0.12f, 25.0f},
             {0.13f, 0.20f, 0.19f, 1.0f});
-    AddNode(scene, pipeline, meshes.cube, "core_platform",
+    AddNode(scene, assets, pipeline, meshes.cube, "core_platform",
             {21.2f, 0.02f, -1.2f}, {2.8f, 0.22f, 3.2f},
             {0.23f, 0.32f, 0.38f, 1.0f});
-    AddNode(scene, pipeline, meshes.icosphere, "core",
+    AddNode(scene, assets, pipeline, meshes.icosphere, "core",
             {21.2f, 1.05f, -1.2f}, {1.45f, 1.45f, 1.45f},
             {0.22f, 0.88f, 0.72f, 1.0f}, {0.0f, 0.0f, 0.0f});
 
@@ -448,7 +446,7 @@ int main(int argc, char* argv[]) {
         const Vec2 segment = b - a;
         const float length = Length(segment);
         const float yaw = std::atan2(segment.x, segment.y);
-        AddNode(scene, pipeline, meshes.cube,
+        AddNode(scene, assets, pipeline, meshes.cube,
                 "road_segment_" + std::to_string(i),
                 {mid.x, 0.015f, mid.y}, {2.2f, 0.09f, length + 0.5f},
                 {0.34f, 0.31f, 0.26f, 1.0f}, {0.0f, yaw, 0.0f});
@@ -461,7 +459,7 @@ int main(int argc, char* argv[]) {
     };
     for (size_t i = 0; i < pads.size(); ++i) {
         pads[i].node = AddNodeHandle(
-            scene, pipeline, meshes.cylinder,
+            scene, assets, pipeline, meshes.cylinder,
             "tower_pad_" + std::to_string(i),
             {pads[i].position.x, 0.07f, pads[i].position.y},
             {1.75f, 0.18f, 1.75f}, {0.20f, 0.26f, 0.27f, 1.0f});
@@ -513,14 +511,14 @@ int main(int argc, char* argv[]) {
         tower.pad_index = pad_index;
         tower.cooldown = 0.2f;
         tower.base = AddNodeHandle(
-            scene, pipeline, meshes.cylinder,
+            scene, assets, pipeline, meshes.cylinder,
             "tower_base_" + std::to_string(towers.size()),
             {tower.position.x, 0.52f, tower.position.y},
             {0.95f, 1.05f, 0.95f}, {0.24f, 0.27f, 0.30f, 1.0f});
         const MeshHandle head_mesh = kind == TowerKind::Mortar ?
             meshes.cone : (kind == TowerKind::Frost ? meshes.icosphere : meshes.cube);
         tower.head = AddNodeHandle(
-            scene, pipeline, head_mesh,
+            scene, assets, pipeline, head_mesh,
             "tower_head_" + std::to_string(towers.size()),
             {tower.position.x, 1.35f, tower.position.y},
             kind == TowerKind::Bolt ? Vec3(0.62f, 0.42f, 1.0f) :
@@ -528,10 +526,12 @@ int main(int argc, char* argv[]) {
             spec.color);
         pads[pad_index].tower_index = static_cast<int>(towers.size());
         if (SceneNode* pad_node = scene->GetNode(pads[pad_index].node)) {
-            pad_node->SetMaterial(
-                MakeMaterial(Mix(
+            if (MaterialParameters* overrides =
+                    pad_node->GetMaterialOverrides()) {
+                overrides->SetVector4("baseColorFactor", Mix(
                     spec.color, Vec4(0.18f, 0.20f, 0.20f, 1.0f),
-                    0.45f)));
+                    0.45f));
+            }
         }
         towers.push_back(std::move(tower));
         return true;
@@ -546,11 +546,11 @@ int main(int argc, char* argv[]) {
         enemy.path_distance = 0.0f;
         const Vec2 p = PositionOnPath(path, 0.0f);
         enemy.body = AddNodeHandle(
-            scene, pipeline, spec.mesh,
+            scene, assets, pipeline, spec.mesh,
             "enemy_" + std::to_string(enemies.size()),
             {p.x, 0.62f, p.y}, spec.scale, spec.color);
         enemy.health_bar = AddNodeHandle(
-            scene, pipeline, meshes.cube,
+            scene, assets, pipeline, meshes.cube,
             "enemy_health_" + std::to_string(enemies.size()),
             {p.x, 1.45f, p.y}, {0.85f, 0.08f, 0.08f},
             {0.24f, 0.95f, 0.34f, 1.0f});
@@ -595,8 +595,12 @@ int main(int argc, char* argv[]) {
         for (auto& pad : pads) {
             pad.tower_index = -1;
             if (SceneNode* pad_node = scene->GetNode(pad.node)) {
-                pad_node->SetMaterial(
-                    MakeMaterial({0.20f, 0.26f, 0.27f, 1.0f}));
+                if (MaterialParameters* overrides =
+                        pad_node->GetMaterialOverrides()) {
+                    overrides->SetVector4(
+                        "baseColorFactor",
+                        {0.20f, 0.26f, 0.27f, 1.0f});
+                }
             }
         }
         selected_tower = 0;
@@ -789,11 +793,13 @@ int main(int argc, char* argv[]) {
             health_bar->GetTransform().SetPosition({p.x, 1.45f, p.y});
             health_bar->GetTransform().SetScale(
                 {0.90f * health_ratio, 0.08f, 0.08f});
-            health_bar->SetMaterial(
-                MakeMaterial(Mix(
+            if (MaterialParameters* overrides =
+                    health_bar->GetMaterialOverrides()) {
+                overrides->SetVector4("baseColorFactor", Mix(
                     Vec4(0.96f, 0.18f, 0.12f, 1.0f),
                     Vec4(0.24f, 0.95f, 0.34f, 1.0f),
-                    health_ratio)));
+                    health_ratio));
+            }
         }
 
         for (auto& tower : towers) {
@@ -849,7 +855,7 @@ int main(int argc, char* argv[]) {
                 projectile.slow_seconds = spec.slow_seconds;
                 projectile.target_index = static_cast<size_t>(target_index);
                 projectile.node = AddNodeHandle(
-                    scene, pipeline,
+                    scene, assets, pipeline,
                     tower.kind == TowerKind::Mortar ? meshes.sphere : meshes.icosphere,
                     "projectile_" + std::to_string(projectiles.size()),
                     start,

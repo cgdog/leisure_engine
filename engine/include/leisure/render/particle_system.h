@@ -145,7 +145,7 @@ private:
     GPUParticleSystemDesc desc_;
     IRenderer* renderer_ = nullptr;
     std::string update_compute_shader_;
-    ShaderHandle update_shader_ = INVALID_SHADER;
+    ShaderModuleHandle update_shader_ = INVALID_SHADER_MODULE;
     PipelineHandle update_pipeline_ = INVALID_PIPELINE;
     BufferHandle particle_state_buffer_ = INVALID_BUFFER;
     std::vector<InstanceBufferHandle> instance_buffers_;

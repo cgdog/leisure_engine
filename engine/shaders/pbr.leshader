@@ -1,0 +1,81 @@
+{
+  "name": "Builtin/PBR",
+  "properties": {
+    "baseColorFactor": {
+      "type": "vector4",
+      "default": [0.8, 0.8, 0.8, 1]
+    },
+    "metallicFactor": {
+      "type": "float",
+      "default": 0
+    },
+    "roughnessFactor": {
+      "type": "float",
+      "default": 0.8
+    },
+    "occlusionStrength": {
+      "type": "float",
+      "default": 1
+    },
+    "emissiveStrength": {
+      "type": "float",
+      "default": 0
+    },
+    "iblIntensity": {
+      "type": "float",
+      "default": 1
+    },
+    "useAlbedoTexture": {
+      "type": "int",
+      "default": 0
+    },
+    "useNormalTexture": {
+      "type": "int",
+      "default": 0
+    },
+    "useMetallicRoughnessTexture": {
+      "type": "int",
+      "default": 0
+    },
+    "useOcclusionTexture": {
+      "type": "int",
+      "default": 0
+    },
+    "useEmissiveTexture": {
+      "type": "int",
+      "default": 0
+    },
+    "useIBL": {
+      "type": "int",
+      "default": 0
+    },
+    "gAlbedoMap": {
+      "type": "texture2D",
+      "default": "white"
+    },
+    "gNormalMap": {
+      "type": "texture2D",
+      "default": "normal"
+    },
+    "gMetallicRoughnessMap": {
+      "type": "texture2D",
+      "default": "white"
+    },
+    "gOcclusionMap": {
+      "type": "texture2D",
+      "default": "white"
+    },
+    "gEmissiveMap": {
+      "type": "texture2D",
+      "default": "black"
+    }
+  },
+  "passes": [
+    {
+      "name": "Forward",
+      "type": "Forward",
+      "vertex": { "source": "./pbr.vert.slang" },
+      "fragment": { "source": "./pbr.frag.slang" }
+    }
+  ]
+}

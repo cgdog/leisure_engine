@@ -77,17 +77,12 @@ void AccumulateRuntimeMeshRendererSnapshot(
                 node->GetTransform(), node->GetLayerMask(), false,
                 slot_index);
             if (slot->visible && draw.mesh != INVALID_MESH &&
-                draw.pipeline != INVALID_PIPELINE) {
+                draw.material_handle != INVALID_MATERIAL) {
                 ++snapshot->renderable_submesh_count;
             }
 
-            if (const Material* material =
-                    renderer->GetSubmeshMaterial(slot_index)) {
+            if (slot->material_handle != INVALID_MATERIAL) {
                 ++snapshot->material_count;
-                snapshot->material_value_count += static_cast<uint32_t>(
-                    material->GetParameters().GetValues().size());
-                snapshot->material_texture_count += static_cast<uint32_t>(
-                    material->GetParameters().GetTextures().size());
             }
             snapshot->material_value_count += static_cast<uint32_t>(
                 slot->material_parameters.GetValues().size());

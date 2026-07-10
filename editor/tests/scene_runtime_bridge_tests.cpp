@@ -56,10 +56,10 @@ bool HasChild(const SceneNode& parent, const SceneNode* expected) {
 }
 
 template <typename T>
-T ReadMaterialValue(const Material& material, const std::string& name,
+T ReadMaterialValue(const MaterialParameters& material, const std::string& name,
                     ShaderPropertyType expected_type) {
     T result{};
-    const MaterialValue* value = material.GetParameters().GetValue(name);
+    const MaterialValue* value = material.GetValue(name);
     EXPECT_NE(value, nullptr);
     if (!value) {
         return result;
@@ -456,13 +456,12 @@ TEST(SceneRuntimeBridgeTest,
 
     SceneNode* node = bridge.ResolveNode("mesh");
     ASSERT_NE(node, nullptr);
-    Material material;
-    material.SetVector4("baseColor", Vec4(1.0f));
-    material.SetFloat("roughnessFactor", 0.2f);
-    material.SetFloat("metallicFactor", 0.9f);
-    node->SetMaterial(material);
-    Material* runtime_material = node->GetMaterial();
+    node->SetMaterialHandle(1);
+    MaterialParameters* runtime_material = node->GetMaterialOverrides();
     ASSERT_NE(runtime_material, nullptr);
+    runtime_material->SetVector4("baseColor", Vec4(1.0f));
+    runtime_material->SetFloat("roughnessFactor", 0.2f);
+    runtime_material->SetFloat("metallicFactor", 0.9f);
 
     EditorEntity* edited = document.FindEntity("mesh");
     ASSERT_NE(edited, nullptr);
@@ -473,7 +472,7 @@ TEST(SceneRuntimeBridgeTest,
     edited->mesh.metallic = 0.35f;
 
     ASSERT_TRUE(bridge.SyncEntityMeshMaterial(*edited));
-    EXPECT_EQ(node->GetMaterial(), runtime_material);
+    EXPECT_EQ(node->GetMaterialOverrides(), runtime_material);
     ExpectVec4Near(
         ReadMaterialValue<Vec4>(
             *runtime_material, "baseColor",
@@ -512,13 +511,14 @@ TEST(SceneRuntimeBridgeTest,
     ASSERT_NE(renderer, nullptr);
     renderer->SetSubmeshCount(2);
     for (size_t slot = 0; slot < renderer->GetSubmeshCount(); ++slot) {
-        Material material;
-        material.SetVector4("baseColorFactor", Vec4(1.0f));
-        material.SetFloat("roughnessFactor", 0.1f);
-        material.SetFloat("metallicFactor", 0.9f);
-        material.SetInt("useAlbedoTexture", 1);
-        material.SetInt("useMetallicRoughnessTexture", 1);
-        renderer->SetSubmeshMaterial(slot, material);
+        renderer->SetSubmeshMaterialHandle(slot, slot + 1);
+        MaterialParameters* material =
+            renderer->GetSubmeshMaterialOverrides(slot);
+        material->SetVector4("baseColorFactor", Vec4(1.0f));
+        material->SetFloat("roughnessFactor", 0.1f);
+        material->SetFloat("metallicFactor", 0.9f);
+        material->SetInt("useAlbedoTexture", 1);
+        material->SetInt("useMetallicRoughnessTexture", 1);
     }
     group->AddChild(mesh_node);
     wrapper->AddChild(group);
@@ -534,7 +534,8 @@ TEST(SceneRuntimeBridgeTest,
 
     ASSERT_TRUE(bridge.SyncEntityMeshMaterial(*edited));
     for (size_t slot = 0; slot < renderer->GetSubmeshCount(); ++slot) {
-        Material* material = renderer->GetSubmeshMaterial(slot);
+        MaterialParameters* material =
+            renderer->GetSubmeshMaterialOverrides(slot);
         ASSERT_NE(material, nullptr);
         ExpectVec4Near(
             ReadMaterialValue<Vec4>(

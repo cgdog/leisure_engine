@@ -4,6 +4,23 @@ get_filename_component(
     LEISURE_RUNTIME_ASSETS_ROOT_DIR
     "${LEISURE_RUNTIME_ASSETS_CMAKE_DIR}/.." ABSOLUTE)
 
+if(NOT LEISURE_RUNTIME_ASSETS_SHADER_DIR)
+    if(IS_DIRECTORY
+       "${LEISURE_RUNTIME_ASSETS_ROOT_DIR}/engine/shaders")
+        set(LEISURE_RUNTIME_ASSETS_SHADER_DIR
+            "${LEISURE_RUNTIME_ASSETS_ROOT_DIR}/engine/shaders")
+    elseif(IS_DIRECTORY
+           "${LEISURE_RUNTIME_ASSETS_ROOT_DIR}/resources/engine/shaders")
+        set(LEISURE_RUNTIME_ASSETS_SHADER_DIR
+            "${LEISURE_RUNTIME_ASSETS_ROOT_DIR}/resources/engine/shaders")
+    else()
+        message(FATAL_ERROR
+            "Cannot locate Leisure Engine runtime shaders relative to "
+            "${CMAKE_CURRENT_LIST_FILE}. Set LEISURE_RUNTIME_ASSETS_SHADER_DIR "
+            "to the packaged runtime shader directory.")
+    endif()
+endif()
+
 function(leisure_copy_runtime_assets target_name)
     if(NOT TARGET ${target_name})
         message(FATAL_ERROR
@@ -31,7 +48,7 @@ function(leisure_copy_runtime_assets target_name)
         COMMAND ${CMAKE_COMMAND} -E make_directory
                 "${LEISURE_RUNTIME_ASSETS_DESTINATION}/resources/engine/shaders"
         COMMAND ${CMAKE_COMMAND} -E copy_directory
-                "${LEISURE_RUNTIME_ASSETS_ROOT_DIR}/engine/shaders"
+                "${LEISURE_RUNTIME_ASSETS_SHADER_DIR}"
                 "${LEISURE_RUNTIME_ASSETS_DESTINATION}/resources/engine/shaders"
         COMMENT "Copying Leisure Engine runtime shaders for ${target_name}")
 

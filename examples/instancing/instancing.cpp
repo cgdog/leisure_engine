@@ -26,11 +26,10 @@ int main(int argc, char* argv[]) {
     auto* assets = engine.GetRenderAssets();
     auto* scene = engine.GetScene();
 
-    auto pipeline = assets->LoadMaterialPipeline(
-        "engine://shaders/instanced_color.vert.slang",
-        "engine://shaders/instanced_color.frag.slang");
+    auto pipeline = assets->LoadShader(
+        "engine://shaders/instanced_color.leshader");
 
-    if (!pipeline) {
+    if (pipeline == INVALID_SHADER) {
         return -1;
     }
     const MeshHandle mesh = assets->CreateProceduralMesh("cube");
@@ -83,9 +82,9 @@ int main(int argc, char* argv[]) {
     node->SetInstanceBuffer(
         instance_buffers.front(), static_cast<uint32_t>(instances.size()));
     Material material;
-    material.SetPipeline(pipeline);
+    material.SetShader(pipeline);
     material.SetVector4("baseColor", Vec4(1.0f));
-    node->SetMaterial(material);
+    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
 
     Camera::Config camera_config;
     camera_config.position = Vec3(17.0f, 15.0f, 20.0f);

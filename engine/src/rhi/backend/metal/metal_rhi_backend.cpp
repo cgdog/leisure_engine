@@ -1481,7 +1481,7 @@ MetalRHIPipeline::MetalRHIPipeline(IRHIDevice* device,
     if (fragment_shader && fragment_shader->NativeFunction()) {
         pipeline_desc->setFragmentFunction(fragment_shader->NativeFunction());
     }
-    pipeline_desc->setSampleCount(1);
+    pipeline_desc->setSampleCount(std::max(1u, desc.sample_count));
     pipeline_desc->setDepthAttachmentPixelFormat(
         ToMetalPixelFormat(desc.depth_attachment_format));
 

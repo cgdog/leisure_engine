@@ -33,6 +33,7 @@ EditorViewportAssetDropDecision DecideEditorViewportAssetDrop(
             .supported = true,
         };
     case EditorAssetType::Shader:
+    case EditorAssetType::ShaderSource:
     case EditorAssetType::Unknown:
         break;
     }

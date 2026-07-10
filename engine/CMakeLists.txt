@@ -30,6 +30,7 @@ target_sources(${engine_name}
     src/render/deferred_rendering.cpp
     src/render/particle_system.cpp
     src/render/shader_compiler.cpp
+    src/render/shader_asset.cpp
     src/render/cascaded_shadow_map.cpp
     src/render/local_shadow_map.cpp
     src/physics/physics_types.cpp
@@ -224,6 +225,25 @@ if(LEISURE_BUILD_BENCHMARKS)
 endif()
 
 if(LEISURE_BUILD_TESTS)
+    add_executable(leisure_shader_asset_tests)
+    target_sources(leisure_shader_asset_tests
+        PRIVATE
+            tests/shader_asset_tests.cpp
+    )
+    target_link_libraries(leisure_shader_asset_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    target_compile_definitions(leisure_shader_asset_tests
+        PRIVATE
+            LEISURE_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+    )
+    add_test(
+        NAME leisure_shader_asset_tests
+        COMMAND leisure_shader_asset_tests
+    )
+
     add_executable(leisure_resource_locator_tests)
     target_sources(leisure_resource_locator_tests
         PRIVATE

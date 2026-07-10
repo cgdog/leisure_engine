@@ -2,6 +2,7 @@
 #include <leisure/core/logger.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace leisure {
 
@@ -50,6 +51,32 @@ void Transform::SetRotation(const Quat& rotation) {
 void Transform::SetScale(const Vec3& scale) {
     local_scale_ = scale;
     MarkDirty();
+}
+
+bool Transform::SetLocalMatrix(const Mat4& matrix) {
+    Vec3 scale(
+        Length(Vec3(matrix[0])),
+        Length(Vec3(matrix[1])),
+        Length(Vec3(matrix[2])));
+    if (!std::isfinite(scale.x) || !std::isfinite(scale.y) ||
+        !std::isfinite(scale.z) || scale.x <= 0.000001f ||
+        scale.y <= 0.000001f || scale.z <= 0.000001f) {
+        return false;
+    }
+    Mat3 rotation_matrix;
+    rotation_matrix[0] = Vec3(matrix[0]) / scale.x;
+    rotation_matrix[1] = Vec3(matrix[1]) / scale.y;
+    rotation_matrix[2] = Vec3(matrix[2]) / scale.z;
+    if (glm::determinant(rotation_matrix) < 0.0f) {
+        scale.x = -scale.x;
+        rotation_matrix[0] = -rotation_matrix[0];
+    }
+    local_position_ = Vec3(matrix[3]);
+    local_rotation_quat_ = Normalize(QuatCast(rotation_matrix));
+    local_rotation_ = EulerAngles(local_rotation_quat_);
+    local_scale_ = scale;
+    MarkDirty();
+    return true;
 }
 
 void Transform::SetParent(Transform* parent) {

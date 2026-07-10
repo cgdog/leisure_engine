@@ -97,8 +97,8 @@ TextureHandle FindAlbedoTexture(
 
 struct AnimatedSubmesh {
     uint32_t slot = 0;
-    Material pbr_material;
-    Material blinn_phong_material;
+    MaterialHandle pbr_material = INVALID_MATERIAL;
+    MaterialHandle blinn_phong_material = INVALID_MATERIAL;
 };
 
 struct SkinnedInstance {
@@ -175,15 +175,11 @@ int main(int argc, char* argv[]) {
     }
 
     auto pbr_pipeline =
-        assets->LoadMaterialPipeline(
-            "engine://shaders/pbr.vert.slang",
-            "engine://shaders/pbr.frag.slang");
+        assets->LoadShader("engine://shaders/pbr.leshader");
     auto blinn_pipeline =
-        assets->LoadMaterialPipeline(
-            "engine://shaders/blinn_phong.vert.slang",
-            "engine://shaders/blinn_phong.frag.slang");
-    if (pbr_pipeline == INVALID_PIPELINE ||
-        blinn_pipeline == INVALID_PIPELINE) {
+        assets->LoadShader("engine://shaders/blinn_phong.leshader");
+    if (pbr_pipeline == INVALID_SHADER ||
+        blinn_pipeline == INVALID_SHADER) {
         LOG_ERROR("Failed to create animation demo pipelines");
         return -1;
     }
@@ -211,8 +207,9 @@ int main(int argc, char* argv[]) {
     auto property_node = scene->CreateNodeForSetup("CPU property animation");
     property_node->SetMesh(cube_mesh_handle);
     Material property_material = BuildBlinnPhongMaterial(checkerboard_handle);
-    property_material.SetPipeline(blinn_pipeline);
-    property_node->SetMaterial(property_material);
+    property_material.SetShader(blinn_pipeline);
+    property_node->SetMaterialHandle(
+        assets->CreateMaterialHandle(property_material));
 
     PropertyAnimator property_animator;
     property_animator.AddTrack<Vec3>(
@@ -232,7 +229,8 @@ int main(int argc, char* argv[]) {
     property_animator.AddTrack<float>(
         {{0.0f, 12.0f}, {1.0f, 96.0f}, {2.0f, 12.0f}},
         [property_node](const float& shininess) {
-            if (Material* material = property_node->GetMaterial()) {
+            if (MaterialParameters* material =
+                    property_node->GetMaterialOverrides()) {
                 material->SetFloat("shininess", shininess);
             }
         });
@@ -294,16 +292,19 @@ int main(int argc, char* argv[]) {
             }
             AnimatedSubmesh animated_submesh;
             animated_submesh.slot = submesh_index;
-            animated_submesh.pbr_material =
+            Material pbr_material =
                 BuildPBRMaterial(source_material, texture_handles);
-            animated_submesh.pbr_material.SetPipeline(pbr_pipeline);
+            pbr_material.SetShader(pbr_pipeline);
+            animated_submesh.pbr_material =
+                assets->CreateMaterialHandle(pbr_material);
+            Material blinn_phong_material = BuildBlinnPhongMaterial(
+                FindAlbedoTexture(source_material, texture_handles));
+            blinn_phong_material.SetShader(blinn_pipeline);
             animated_submesh.blinn_phong_material =
-                BuildBlinnPhongMaterial(
-                    FindAlbedoTexture(source_material, texture_handles));
-            animated_submesh.blinn_phong_material.SetPipeline(blinn_pipeline);
+                assets->CreateMaterialHandle(blinn_phong_material);
             skinned_renderer->SetSubmeshIndex(
                 submesh_index, submesh_index);
-            skinned_renderer->SetSubmeshMaterial(
+            skinned_renderer->SetSubmeshMaterialHandle(
                 submesh_index,
                 start_with_blinn_phong ?
                     animated_submesh.blinn_phong_material :
@@ -409,7 +410,8 @@ int main(int argc, char* argv[]) {
             Radians(55.0f), aspect, 0.05f, 100.0f);
         scene->SetRenderView(
             projection * view, camera_position, skeletal_animator.GetTime());
-        if (Material* material = property_node->GetMaterial()) {
+        if (MaterialParameters* material =
+                property_node->GetMaterialOverrides()) {
             material->SetVector3("cameraPos", camera_position);
         }
 
@@ -432,15 +434,19 @@ int main(int argc, char* argv[]) {
                 fox_presentation *
                 skeletal_animator.GetNodeWorldTransform(
                     instance.node_index);
+            if (skinned_node) {
+                skinned_node->GetTransform().SetLocalMatrix(model_matrix);
+            }
             for (auto& submesh : instance.submeshes) {
-                Material material =
-                    material_mode == 0 ? submesh.pbr_material
-                                       : submesh.blinn_phong_material;
-                instance.palette->Bind(&material.GetParameters(), frame_index);
-                material.SetMatrix4("modelMatrix", model_matrix);
                 if (skinned_renderer) {
-                    skinned_renderer->SetSubmeshMaterial(
-                        submesh.slot, material);
+                    skinned_renderer->SetSubmeshMaterialHandle(
+                        submesh.slot,
+                        material_mode == 0 ? submesh.pbr_material
+                                           : submesh.blinn_phong_material);
+                    instance.palette->Bind(
+                        skinned_renderer->GetSubmeshMaterialOverrides(
+                            submesh.slot),
+                        frame_index);
                 }
             }
         }

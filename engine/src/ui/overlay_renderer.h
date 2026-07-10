@@ -119,8 +119,8 @@ private:
     Vec2 display_size_ = Vec2(1.0f);
     float dpi_scale_ = 1.0f;
 
-    ShaderHandle vertex_shader_ = INVALID_SHADER;
-    ShaderHandle fragment_shader_ = INVALID_SHADER;
+    ShaderModuleHandle vertex_shader_ = INVALID_SHADER_MODULE;
+    ShaderModuleHandle fragment_shader_ = INVALID_SHADER_MODULE;
     PipelineHandle pipeline_ = INVALID_PIPELINE;
     BufferHandle vertex_buffer_ = INVALID_BUFFER;
     BufferHandle index_buffer_ = INVALID_BUFFER;

@@ -107,13 +107,13 @@ private:
     struct CustomEffect {
         std::string name;
         bool enabled = true;
-        ShaderHandle fragment_shader = INVALID_SHADER;
+        ShaderModuleHandle fragment_shader = INVALID_SHADER_MODULE;
         PipelineHandle pipeline = INVALID_PIPELINE;
         MaterialParameters parameters;
     };
 
     bool EnsureRenderTextures(uint32_t width, uint32_t height);
-    PipelineHandle CreateFullscreenPipeline(ShaderHandle fragment_shader);
+    PipelineHandle CreateFullscreenPipeline(ShaderModuleHandle fragment_shader);
     TextureHandle AlternateTarget(TextureHandle input) const;
     void AddFullscreenPass(
         RenderGraph& graph, const std::string& name,
@@ -134,12 +134,12 @@ private:
     TextureHandle ping_ = INVALID_TEXTURE;
     TextureHandle pong_ = INVALID_TEXTURE;
 
-    ShaderHandle fullscreen_vertex_ = INVALID_SHADER;
-    ShaderHandle bloom_extract_fragment_ = INVALID_SHADER;
-    ShaderHandle bloom_blur_fragment_ = INVALID_SHADER;
-    ShaderHandle bloom_composite_fragment_ = INVALID_SHADER;
-    ShaderHandle vignette_fragment_ = INVALID_SHADER;
-    ShaderHandle tone_mapping_fragment_ = INVALID_SHADER;
+    ShaderModuleHandle fullscreen_vertex_ = INVALID_SHADER_MODULE;
+    ShaderModuleHandle bloom_extract_fragment_ = INVALID_SHADER_MODULE;
+    ShaderModuleHandle bloom_blur_fragment_ = INVALID_SHADER_MODULE;
+    ShaderModuleHandle bloom_composite_fragment_ = INVALID_SHADER_MODULE;
+    ShaderModuleHandle vignette_fragment_ = INVALID_SHADER_MODULE;
+    ShaderModuleHandle tone_mapping_fragment_ = INVALID_SHADER_MODULE;
 
     PipelineHandle bloom_extract_pipeline_ = INVALID_PIPELINE;
     PipelineHandle bloom_blur_pipeline_ = INVALID_PIPELINE;

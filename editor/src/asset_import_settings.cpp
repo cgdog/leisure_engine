@@ -29,6 +29,8 @@ std::string AssetTypeToSettingsString(EditorAssetType type) {
             return "Material";
         case EditorAssetType::Shader:
             return "Shader";
+        case EditorAssetType::ShaderSource:
+            return "ShaderSource";
         case EditorAssetType::Unknown:
         default:
             return "Unknown";
@@ -53,6 +55,9 @@ EditorAssetType AssetTypeFromSettingsString(const std::string& value) {
     }
     if (value == "Shader") {
         return EditorAssetType::Shader;
+    }
+    if (value == "ShaderSource") {
+        return EditorAssetType::ShaderSource;
     }
     return EditorAssetType::Unknown;
 }

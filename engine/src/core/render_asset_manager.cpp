@@ -1,10 +1,16 @@
 #include "leisure/core/render_asset_manager.h"
 
 #include <cstdint>
+#include <algorithm>
+#include <array>
+#include <filesystem>
+#include <fstream>
 #include <sstream>
+#include <unordered_set>
 #include <unordered_map>
 
 #include "leisure/core/logger.h"
+#include "leisure/render/shader_asset.h"
 #include "leisure/scene/mesh_renderer.h"
 #include "leisure/scene/node.h"
 #include "leisure/scene/scene.h"
@@ -12,58 +18,9 @@
 namespace leisure {
 namespace {
 
-template <typename T>
-void AppendValue(std::ostringstream& stream, const T& value) {
-    stream << value << '|';
-}
-
-void AppendValue(std::ostringstream& stream, RHIFormat value) {
-    stream << static_cast<uint32_t>(value) << '|';
-}
-
 std::string BuildResourceHandleKey(const char* kind, ResourceId id) {
     return std::string("resource:") + kind + ":" +
         std::to_string(id.index) + ":" + std::to_string(id.generation);
-}
-
-void AppendPipelineState(std::ostringstream& stream,
-                         const GraphicsPipelineDesc& state) {
-    AppendValue(stream, state.topology);
-    AppendValue(stream, state.polygon_mode);
-    AppendValue(stream, state.cull_mode);
-    AppendValue(stream, state.front_face);
-    AppendValue(stream, state.color_write_mask);
-    AppendValue(stream, state.dynamic_states);
-    AppendValue(stream, state.color_attachment_format);
-    AppendValue(stream, state.color_attachment_count);
-    AppendValue(stream, state.depth_attachment_format);
-    AppendValue(stream, state.depth_test_enable);
-    AppendValue(stream, state.depth_write_enable);
-    AppendValue(stream, static_cast<uint32_t>(state.depth_compare_op));
-    AppendValue(stream, state.blend_enable);
-    AppendValue(stream, static_cast<uint32_t>(state.source_color_blend_factor));
-    AppendValue(stream,
-                static_cast<uint32_t>(state.destination_color_blend_factor));
-    AppendValue(stream, static_cast<uint32_t>(state.color_blend_op));
-    AppendValue(stream, static_cast<uint32_t>(state.source_alpha_blend_factor));
-    AppendValue(stream,
-                static_cast<uint32_t>(state.destination_alpha_blend_factor));
-    AppendValue(stream, static_cast<uint32_t>(state.alpha_blend_op));
-
-    AppendValue(stream, state.vertex_bindings.size());
-    for (const RHIVertexBinding& binding : state.vertex_bindings) {
-        AppendValue(stream, binding.binding);
-        AppendValue(stream, binding.stride);
-        AppendValue(stream, binding.input_rate);
-    }
-
-    AppendValue(stream, state.vertex_attributes.size());
-    for (const RHIVertexAttribute& attribute : state.vertex_attributes) {
-        AppendValue(stream, attribute.location);
-        AppendValue(stream, attribute.binding);
-        AppendValue(stream, attribute.offset);
-        AppendValue(stream, attribute.format);
-    }
 }
 
 void SetDefaultPBRMaterialValues(Material* material) {
@@ -133,16 +90,10 @@ void GLTFSceneInstance::SetModelMatrix(const Mat4& matrix) const {
         if (!node) {
             continue;
         }
-        MeshRenderer* renderer = node->GetMeshRenderer();
-        if (!renderer) {
-            continue;
-        }
         const Mat4 model_matrix = matrix * scene_node.local_transform;
-        for (size_t slot = 0; slot < renderer->GetSubmeshCount(); ++slot) {
-            Material* material = renderer->GetSubmeshMaterial(slot);
-            if (material) {
-                material->SetMatrix4("modelMatrix", model_matrix);
-            }
+        if (!node->GetTransform().SetLocalMatrix(model_matrix)) {
+            LOG_WARN("Failed to decompose glTF node '{}' model matrix",
+                     node->GetName());
         }
     }
 }
@@ -156,11 +107,11 @@ RenderAssetManager::RenderAssetManager(ResourceManager* resources,
                                        IRenderer* renderer)
     : resources_(resources), renderer_(renderer) {}
 
-ShaderHandle RenderAssetManager::LoadShader(const std::string& path,
+ShaderModuleHandle RenderAssetManager::LoadShaderModule(const std::string& path,
                                             const std::string& entry_point) {
     if (!renderer_) {
         LOG_ERROR("RenderAssetManager has no renderer");
-        return INVALID_SHADER;
+        return INVALID_SHADER_MODULE;
     }
 
     const std::string key = BuildShaderKey(path, entry_point);
@@ -169,93 +120,392 @@ ShaderHandle RenderAssetManager::LoadShader(const std::string& path,
         return it->second;
     }
 
-    const ShaderHandle shader =
-        renderer_->LoadShader(path, entry_point);
-    if (shader != INVALID_SHADER) {
+    const ShaderModuleHandle shader =
+        renderer_->LoadShaderModule(path, entry_point);
+    if (shader != INVALID_SHADER_MODULE) {
         shaders_[key] = shader;
     }
     return shader;
 }
 
-PipelineHandle RenderAssetManager::LoadPipeline(
-    const MaterialPipelineDesc& desc) {
-    if (!renderer_) {
-        LOG_ERROR("RenderAssetManager has no renderer");
-        return INVALID_PIPELINE;
+ShaderHandle RenderAssetManager::LoadShader(
+    const std::string& resource_identifier) {
+    last_shader_error_.clear();
+    if (!resources_ || !renderer_) {
+        last_shader_error_ =
+            "RenderAssetManager requires ResourceManager and Renderer";
+        LOG_ERROR("{}", last_shader_error_);
+        return INVALID_SHADER;
     }
-
-    const std::string key = BuildPipelineKey(desc);
-    auto it = pipelines_.find(key);
-    if (it != pipelines_.end()) {
-        return it->second;
+    const ResourceLocation location = resources_->Locate(resource_identifier);
+    if (location.IsValid()) {
+        const std::string canonical_identifier =
+            location.scheme + "://" +
+            location.relative_path.generic_string();
+        const auto cached = material_shaders_.find(canonical_identifier);
+        if (cached != material_shaders_.end()) {
+            return cached->second;
+        }
     }
-
-    const ShaderHandle vertex =
-        LoadShader(desc.vertex_shader, desc.vertex_entry_point);
-    const ShaderHandle fragment =
-        desc.fragment_shader.empty()
-            ? INVALID_SHADER
-            : LoadShader(desc.fragment_shader, desc.fragment_entry_point);
-    if (vertex == INVALID_SHADER ||
-        (!desc.fragment_shader.empty() && fragment == INVALID_SHADER)) {
-        return INVALID_PIPELINE;
+    const ShaderAssetLoadResult loaded = LoadShaderAsset(
+        resources_->GetResourceLocator(), resource_identifier);
+    if (!loaded) {
+        last_shader_error_ = loaded.message;
+        LOG_ERROR("Failed to load Shader '{}': {}",
+                  resource_identifier, last_shader_error_);
+        return INVALID_SHADER;
     }
-
-    GraphicsPipelineDesc pipeline = desc.pipeline_state;
-    pipeline.vertex_shader = vertex;
-    pipeline.fragment_shader = fragment;
-    const PipelineHandle handle = renderer_->CreateGraphicsPipeline(pipeline);
-    if (handle != INVALID_PIPELINE) {
-        pipelines_[key] = handle;
+    const ShaderHandle shader = renderer_->CreateShader(loaded.desc);
+    if (shader == INVALID_SHADER) {
+        last_shader_error_ =
+            "Renderer failed to create Shader '" + loaded.desc.name +
+            "' from resource '" + loaded.identifier + "'";
+        return INVALID_SHADER;
     }
-    return handle;
+    material_shaders_.emplace(loaded.identifier, shader);
+    TrackShaderAsset(loaded, shader);
+    return shader;
 }
 
-PipelineHandle RenderAssetManager::LoadPipeline(
-    const std::string& vertex_shader, const std::string& fragment_shader) {
-    MaterialPipelineDesc desc;
-    desc.vertex_shader = vertex_shader;
-    desc.fragment_shader = fragment_shader;
-    return LoadPipeline(desc);
+bool RenderAssetManager::ReloadShader(
+    const std::string& resource_identifier) {
+    last_shader_error_.clear();
+    if (!resources_ || !renderer_) {
+        last_shader_error_ =
+            "RenderAssetManager requires ResourceManager and Renderer";
+        return false;
+    }
+    std::string canonical_identifier = resource_identifier;
+    const ResourceLocation requested_location =
+        resources_->Locate(resource_identifier);
+    if (requested_location.IsValid()) {
+        canonical_identifier = requested_location.scheme + "://" +
+            requested_location.relative_path.generic_string();
+    }
+    const auto mark_failed = [this, &canonical_identifier]() {
+        auto record = shader_asset_records_.find(canonical_identifier);
+        if (record == shader_asset_records_.end()) {
+            return;
+        }
+        record->second.state = ShaderReloadState::Failed;
+        ++record->second.failure_count;
+        record->second.last_event_time =
+            std::chrono::system_clock::now();
+        record->second.last_error = last_shader_error_;
+    };
+    const ShaderAssetLoadResult loaded = LoadShaderAsset(
+        resources_->GetResourceLocator(), resource_identifier);
+    if (!loaded) {
+        last_shader_error_ = loaded.message;
+        mark_failed();
+        LOG_ERROR("Failed to reload Shader '{}': {}",
+                  resource_identifier, last_shader_error_);
+        return false;
+    }
+    const auto cached = material_shaders_.find(loaded.identifier);
+    if (cached == material_shaders_.end()) {
+        last_shader_error_ =
+            "Shader resource is not loaded: " + loaded.identifier;
+        mark_failed();
+        return false;
+    }
+    if (!renderer_->ReloadShader(cached->second, loaded.desc)) {
+        last_shader_error_ =
+            "Renderer rejected reloaded Shader '" + loaded.desc.name +
+            "' from resource '" + loaded.identifier +
+            "'; the previous version remains active";
+        LOG_ERROR("{}", last_shader_error_);
+        mark_failed();
+        return false;
+    }
+    TrackShaderAsset(loaded, cached->second);
+    ShaderAssetRecord& record = shader_asset_records_[loaded.identifier];
+    record.state = ShaderReloadState::Reloaded;
+    ++record.reload_count;
+    record.last_event_time = std::chrono::system_clock::now();
+    record.last_error.clear();
+    return true;
 }
 
-PipelineHandle RenderAssetManager::LoadMaterialPipeline(
-    const MaterialPipelineDesc& desc, const std::string& name) {
-    (void)name;
-    return LoadPipeline(desc);
+void RenderAssetManager::SetShaderHotReloadConfig(
+    ShaderHotReloadConfig config) {
+    config.poll_interval = std::max(
+        config.poll_interval, std::chrono::milliseconds{0});
+    config.debounce = std::max(
+        config.debounce, std::chrono::milliseconds{0});
+    shader_hot_reload_config_ = config;
+    last_shader_hot_reload_poll_ = {};
 }
 
-PipelineHandle RenderAssetManager::LoadMaterialPipeline(
-    const std::string& vertex_shader,
-    const std::string& fragment_shader,
-    const std::string& name) {
-    MaterialPipelineDesc desc;
-    desc.vertex_shader = vertex_shader;
-    desc.fragment_shader = fragment_shader;
-    return LoadMaterialPipeline(desc, name);
+bool RenderAssetManager::CaptureShaderDependencySnapshot(
+    const std::string& identifier, const ShaderDesc& desc,
+    ShaderDependencySnapshot* snapshot, std::string* error) const {
+    if (!resources_ || !snapshot) {
+        if (error) {
+            *error = "Shader dependency snapshot requires resources and output";
+        }
+        return false;
+    }
+    std::unordered_set<std::string> identifiers;
+    identifiers.insert(identifier);
+    for (const ShaderPassDesc& pass : desc.passes) {
+        const ShaderStageSource stages[] = {pass.vertex, pass.fragment};
+        for (const ShaderStageSource& stage : stages) {
+            if (stage.resource_identifier.empty()) {
+                continue;
+            }
+            identifiers.insert(stage.resource_identifier);
+            const ShaderDependencyValidationResult dependencies =
+                ValidateShaderSourceDependencies(
+                    resources_->GetResourceLocator(),
+                    stage.resource_identifier);
+            if (!dependencies) {
+                if (error) {
+                    *error = dependencies.message;
+                }
+                return false;
+            }
+            identifiers.insert(dependencies.dependencies.begin(),
+                               dependencies.dependencies.end());
+        }
+    }
+
+    snapshot->clear();
+    for (const std::string& dependency : identifiers) {
+        const ResourceLocation location = resources_->Locate(dependency);
+        if (!location.IsValid() || location.physical_path.empty()) {
+            if (error) {
+                *error = "Unable to resolve Shader dependency '" +
+                    dependency + "'";
+            }
+            return false;
+        }
+        snapshot->emplace(
+            dependency, FingerprintShaderFile(location.physical_path));
+    }
+    if (error) {
+        error->clear();
+    }
+    return true;
 }
 
-Material RenderAssetManager::CreateMaterial(
-    const MaterialPipelineDesc& desc, const std::string& name) {
-    const PipelineHandle pipeline = LoadMaterialPipeline(desc, name);
+RenderAssetManager::ShaderFileFingerprint
+RenderAssetManager::FingerprintShaderFile(
+    const std::filesystem::path& path) const {
+    ShaderFileFingerprint fingerprint;
+    std::error_code filesystem_error;
+    fingerprint.exists = std::filesystem::is_regular_file(
+        path, filesystem_error);
+    if (!fingerprint.exists || filesystem_error) {
+        return fingerprint;
+    }
+    fingerprint.size = std::filesystem::file_size(path, filesystem_error);
+    if (filesystem_error) {
+        fingerprint.size = 0;
+        filesystem_error.clear();
+    }
+    const auto write_time = std::filesystem::last_write_time(
+        path, filesystem_error);
+    if (!filesystem_error) {
+        fingerprint.write_time = static_cast<int64_t>(
+            write_time.time_since_epoch().count());
+    }
+
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream) {
+        fingerprint.exists = false;
+        fingerprint.size = 0;
+        fingerprint.write_time = 0;
+        return fingerprint;
+    }
+    constexpr uint64_t kFnvOffset = 14695981039346656037ull;
+    constexpr uint64_t kFnvPrime = 1099511628211ull;
+    uint64_t hash = kFnvOffset;
+    std::array<char, 4096> buffer{};
+    while (stream) {
+        stream.read(buffer.data(), buffer.size());
+        const std::streamsize count = stream.gcount();
+        for (std::streamsize index = 0; index < count; ++index) {
+            hash ^= static_cast<uint8_t>(buffer[index]);
+            hash *= kFnvPrime;
+        }
+    }
+    fingerprint.content_hash = hash;
+    return fingerprint;
+}
+
+void RenderAssetManager::TrackShaderAsset(
+    const ShaderAssetLoadResult& loaded, ShaderHandle handle) {
+    ShaderDependencySnapshot snapshot;
+    std::string error;
+    if (!CaptureShaderDependencySnapshot(
+            loaded.identifier, loaded.desc, &snapshot, &error)) {
+        LOG_WARN("Unable to track Shader '{}' for hot reload: {}",
+                 loaded.identifier, error);
+        shader_asset_records_.erase(loaded.identifier);
+        return;
+    }
+    ShaderAssetRecord& record = shader_asset_records_[loaded.identifier];
+    record.handle = handle;
+    record.committed_snapshot = snapshot;
+    record.observed_snapshot = std::move(snapshot);
+    record.pending_since.reset();
+}
+
+ShaderHotReloadResult RenderAssetManager::PollShaderHotReload() {
+    ShaderHotReloadResult result;
+    if (!shader_hot_reload_config_.enabled || !resources_ || !renderer_) {
+        return result;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (last_shader_hot_reload_poll_.time_since_epoch().count() != 0 &&
+        now - last_shader_hot_reload_poll_ <
+            shader_hot_reload_config_.poll_interval) {
+        return result;
+    }
+    last_shader_hot_reload_poll_ = now;
+
+    for (auto& [identifier, record] : shader_asset_records_) {
+        ShaderDependencySnapshot current;
+        for (const auto& [dependency, previous] :
+             record.committed_snapshot) {
+            const ResourceLocation location = resources_->Locate(dependency);
+            ShaderFileFingerprint fingerprint;
+            if (location.IsValid() && !location.physical_path.empty()) {
+                fingerprint = FingerprintShaderFile(location.physical_path);
+            }
+            current.emplace(dependency, fingerprint);
+        }
+        if (current == record.committed_snapshot) {
+            record.observed_snapshot = current;
+            record.pending_since.reset();
+            if (record.state == ShaderReloadState::Pending) {
+                record.state = ShaderReloadState::Idle;
+            }
+            continue;
+        }
+        ++result.changed;
+        if (current != record.observed_snapshot) {
+            record.observed_snapshot = std::move(current);
+            record.pending_since = now;
+            record.state = ShaderReloadState::Pending;
+            record.last_event_time = std::chrono::system_clock::now();
+            continue;
+        }
+        if (!record.pending_since ||
+            now - *record.pending_since < shader_hot_reload_config_.debounce) {
+            continue;
+        }
+
+        if (ReloadShader(identifier)) {
+            ++result.reloaded;
+        } else {
+            ++result.failed;
+            record.committed_snapshot = record.observed_snapshot;
+            record.pending_since.reset();
+        }
+    }
+    return result;
+}
+
+std::optional<ShaderReloadStatus>
+RenderAssetManager::GetShaderReloadStatus(
+    const std::string& resource_identifier) const {
+    if (!resources_ || !renderer_) {
+        return std::nullopt;
+    }
+    std::string canonical_identifier = resource_identifier;
+    const ResourceLocation location = resources_->Locate(resource_identifier);
+    if (location.IsValid()) {
+        canonical_identifier = location.scheme + "://" +
+            location.relative_path.generic_string();
+    }
+    const auto found = shader_asset_records_.find(canonical_identifier);
+    if (found == shader_asset_records_.end()) {
+        return std::nullopt;
+    }
+    ShaderReloadStatus status;
+    status.identifier = canonical_identifier;
+    status.handle = found->second.handle;
+    status.version = renderer_->GetShaderVersion(found->second.handle);
+    status.state = found->second.state;
+    status.reload_count = found->second.reload_count;
+    status.failure_count = found->second.failure_count;
+    status.last_event_time = found->second.last_event_time;
+    status.last_error = found->second.last_error;
+    status.dependencies.reserve(
+        found->second.committed_snapshot.size());
+    for (const auto& [dependency, fingerprint] :
+         found->second.committed_snapshot) {
+        status.dependencies.push_back(dependency);
+    }
+    std::sort(status.dependencies.begin(), status.dependencies.end());
+    return status;
+}
+
+MaterialHandle RenderAssetManager::CreateMaterialHandle(
+    ShaderHandle shader, const std::string& name) {
     Material material;
-    if (pipeline == INVALID_PIPELINE) {
-        return material;
+    if (shader == INVALID_SHADER) {
+        return INVALID_MATERIAL;
     }
 
     material.SetName(name);
-    material.SetPipeline(pipeline);
-    return material;
+    material.SetShader(shader);
+    material.SetShaderVersion(
+        renderer_ ? renderer_->GetShaderVersion(shader) : 0);
+    const ShaderDesc* shader_desc = renderer_ ?
+        renderer_->GetShaderDesc(shader) : nullptr;
+    if (!shader_desc) {
+        return CreateMaterialHandle(material);
+    }
+    for (const ShaderPropertyDesc& property : shader_desc->properties) {
+        if (const auto* value =
+                std::get_if<float>(&property.default_value)) {
+            material.SetFloat(property.name, *value);
+        } else if (const auto* value =
+                       std::get_if<int32_t>(&property.default_value)) {
+            material.SetInt(property.name, *value);
+        } else if (const auto* value =
+                       std::get_if<Vec2>(&property.default_value)) {
+            material.SetVector2(property.name, *value);
+        } else if (const auto* value =
+                       std::get_if<Vec3>(&property.default_value)) {
+            material.SetVector3(property.name, *value);
+        } else if (const auto* value =
+                       std::get_if<Vec4>(&property.default_value)) {
+            material.SetVector4(property.name, *value);
+        } else if (const auto* value =
+                       std::get_if<Mat4>(&property.default_value)) {
+            material.SetMatrix4(property.name, *value);
+        } else if (const auto* value =
+                       std::get_if<std::string>(&property.default_value);
+                   value && value->find("://") != std::string::npos) {
+            const TextureHandle texture = LoadTexture(*value);
+            if (texture != INVALID_TEXTURE) {
+                material.SetTexture(property.name, texture);
+                material.SetTexturePath(property.name, *value);
+            }
+        }
+    }
+    return CreateMaterialHandle(material);
 }
 
-Material RenderAssetManager::CreateMaterial(
-    const std::string& vertex_shader,
-    const std::string& fragment_shader,
-    const std::string& name) {
-    MaterialPipelineDesc desc;
-    desc.vertex_shader = vertex_shader;
-    desc.fragment_shader = fragment_shader;
-    return CreateMaterial(desc, name);
+MaterialHandle RenderAssetManager::CreateMaterialHandle(
+    const Material& material) {
+    return renderer_ ? renderer_->CreateMaterialResource(material) :
+                       INVALID_MATERIAL;
+}
+
+MaterialHandle RenderAssetManager::CreateMaterialInstanceHandle(
+    MaterialHandle parent) {
+    return CreateMaterialInstanceHandle(MaterialInstance(parent));
+}
+
+MaterialHandle RenderAssetManager::CreateMaterialInstanceHandle(
+    const MaterialInstance& instance) {
+    return renderer_ ? renderer_->CreateMaterialInstanceResource(instance) :
+                       INVALID_MATERIAL;
 }
 
 PipelineHandle RenderAssetManager::LoadComputePipeline(
@@ -271,8 +521,8 @@ PipelineHandle RenderAssetManager::LoadComputePipeline(
         return it->second;
     }
 
-    const ShaderHandle shader = LoadShader(compute_shader, entry_point);
-    if (shader == INVALID_SHADER) {
+    const ShaderModuleHandle shader = LoadShaderModule(compute_shader, entry_point);
+    if (shader == INVALID_SHADER_MODULE) {
         return INVALID_PIPELINE;
     }
 
@@ -558,9 +808,9 @@ GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstanceFromModel(
     const GLTFSceneInstanceDesc& desc) {
     GLTFSceneInstance instance;
     instance.scene_ = scene;
-    if (!scene || !model.IsLoaded() ||
-        desc.pipeline == INVALID_PIPELINE) {
-        LOG_ERROR("Cannot create glTF scene instance: missing scene, model, or pipeline");
+    if (!scene || !model.IsLoaded() || desc.shader == INVALID_SHADER) {
+        LOG_ERROR(
+            "Cannot create glTF scene instance: missing scene, model, or Shader");
         return instance;
     }
 
@@ -605,6 +855,10 @@ GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstanceFromModel(
         }
 
         auto node = scene->CreateNodeForSetup(mesh_instance.name);
+        if (!node->GetTransform().SetLocalMatrix(mesh_instance.transform)) {
+            LOG_WARN("Failed to decompose transform for glTF instance '{}'",
+                     mesh_instance.name);
+        }
         auto* renderer = node->AddComponent<MeshRenderer>();
         renderer->SetMesh(mesh_handle);
         renderer->SetSubmeshCount(mesh.GetSubMeshCount());
@@ -613,7 +867,7 @@ GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstanceFromModel(
              submesh_index < mesh.GetSubMeshCount(); ++submesh_index) {
             const SubMesh& submesh = mesh.GetSubMeshes()[submesh_index];
             Material material;
-            material.SetPipeline(desc.pipeline);
+            material.SetShader(desc.shader);
 
             bool copied_source_material = false;
             if (submesh.material_index >= 0 &&
@@ -623,7 +877,7 @@ GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstanceFromModel(
                     &model.GetMaterials()[submesh.material_index];
                 if (source_material) {
                     material = *source_material;
-                    material.SetPipeline(desc.pipeline);
+                    material.SetShader(desc.shader);
                     if (desc.bind_material_textures) {
                         BindMaterialTexturePaths(&material, texture_handles);
                     }
@@ -634,9 +888,17 @@ GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstanceFromModel(
                 SetDefaultPBRMaterialValues(&material);
             }
 
-            material.SetMatrix4("modelMatrix", mesh_instance.transform);
+            const MaterialHandle material_handle =
+                CreateMaterialHandle(material);
+            if (material_handle == INVALID_MATERIAL) {
+                LOG_ERROR("Failed to create material resource for glTF mesh {} "
+                          "submesh {}", mesh_instance.mesh_index,
+                          submesh_index);
+                continue;
+            }
             renderer->SetSubmeshIndex(submesh_index, submesh_index);
-            renderer->SetSubmeshMaterial(submesh_index, material);
+            renderer->SetSubmeshMaterialHandle(
+                submesh_index, material_handle);
         }
 
         instance.nodes_.push_back({node->GetHandle(), mesh_instance.transform});
@@ -647,17 +909,18 @@ GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstanceFromModel(
 
 GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstance(
     Scene* scene, GLTFModelResourceHandle model,
-    PipelineHandle pipeline,
+    ShaderHandle shader,
     const std::string& mesh_cache_prefix) {
     GLTFSceneInstanceDesc desc;
-    desc.pipeline = pipeline;
+    desc.shader = shader;
     desc.mesh_cache_prefix = mesh_cache_prefix;
     return CreateGLTFSceneInstance(scene, model, desc);
 }
 
 void RenderAssetManager::ClearHandleCache() {
     shaders_.clear();
-    pipelines_.clear();
+    material_shaders_.clear();
+    shader_asset_records_.clear();
     compute_pipelines_.clear();
     meshes_.clear();
     textures_.clear();
@@ -667,17 +930,6 @@ void RenderAssetManager::ClearHandleCache() {
 std::string RenderAssetManager::BuildShaderKey(
     const std::string& path, const std::string& entry_point) const {
     return path + "#" + entry_point;
-}
-
-std::string RenderAssetManager::BuildPipelineKey(
-    const MaterialPipelineDesc& desc) const {
-    std::ostringstream stream;
-    stream << BuildShaderKey(desc.vertex_shader, desc.vertex_entry_point)
-           << "->"
-           << BuildShaderKey(desc.fragment_shader, desc.fragment_entry_point)
-           << '|';
-    AppendPipelineState(stream, desc.pipeline_state);
-    return stream.str();
 }
 
 }  // namespace leisure

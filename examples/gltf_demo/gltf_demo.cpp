@@ -202,10 +202,9 @@ int main(int argc, char* argv[]) {
                gltf_model->GetTextures().size());
 
     // ========== Create PBR shader ==========
-    auto pbr_shader = assets->LoadMaterialPipeline(
-        "engine://shaders/pbr.vert.slang",
-        "engine://shaders/pbr.frag.slang");
-    if (pbr_shader == INVALID_PIPELINE) {
+    auto pbr_shader = assets->LoadShader(
+        "engine://shaders/pbr.leshader");
+    if (pbr_shader == INVALID_SHADER) {
         LOG_ERROR("Failed to create PBR shader");
         return -1;
     }

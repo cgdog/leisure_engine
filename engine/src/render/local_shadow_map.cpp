@@ -98,10 +98,10 @@ bool LocalShadowMap::Initialize(
         data_buffer_handles_.begin(), data_buffer_handles_.end(),
         [](BufferHandle handle) { return handle != INVALID_BUFFER; });
 
-    depth_shader_ = renderer_->LoadShader(depth_vertex_shader, "main");
+    depth_shader_ = renderer_->LoadShaderModule(depth_vertex_shader, "main");
     GraphicsPipelineDesc pipeline_desc;
     pipeline_desc.vertex_shader = depth_shader_;
-    pipeline_desc.fragment_shader = INVALID_SHADER;
+    pipeline_desc.fragment_shader = INVALID_SHADER_MODULE;
     pipeline_desc.color_attachment_count = 0;
     pipeline_desc.color_write_mask = 0;
     pipeline_desc.depth_attachment_format = Format::D32_SFLOAT;
@@ -112,7 +112,7 @@ bool LocalShadowMap::Initialize(
     depth_pipeline_ = renderer_->CreateGraphicsPipeline(pipeline_desc);
 
     if (texture_handle_ == INVALID_TEXTURE || !buffers_valid ||
-        depth_shader_ == INVALID_SHADER ||
+        depth_shader_ == INVALID_SHADER_MODULE ||
         depth_pipeline_ == INVALID_PIPELINE) {
         LOG_ERROR("Failed to initialize local shadow map");
         Cleanup();
@@ -126,8 +126,8 @@ void LocalShadowMap::Cleanup() {
         if (depth_pipeline_ != INVALID_PIPELINE) {
             renderer_->DestroyPipeline(depth_pipeline_);
         }
-        if (depth_shader_ != INVALID_SHADER) {
-            renderer_->DestroyShader(depth_shader_);
+        if (depth_shader_ != INVALID_SHADER_MODULE) {
+            renderer_->DestroyShaderModule(depth_shader_);
         }
         if (texture_handle_ != INVALID_TEXTURE) {
             renderer_->DestroyTexture(texture_handle_);
@@ -137,7 +137,7 @@ void LocalShadowMap::Cleanup() {
         }
     }
     depth_pipeline_ = INVALID_PIPELINE;
-    depth_shader_ = INVALID_SHADER;
+    depth_shader_ = INVALID_SHADER_MODULE;
     texture_handle_ = INVALID_TEXTURE;
     data_buffer_handles_.clear();
     current_data_buffer_handle_ = INVALID_BUFFER;
@@ -358,11 +358,6 @@ bool LocalShadowMap::AddRenderGraphPasses(
             });
     }
     return true;
-}
-
-void LocalShadowMap::ApplyToMaterial(Material* material) const {
-    if (!material) return;
-    ApplyToMaterial(&material->GetParameters());
 }
 
 void LocalShadowMap::ApplyToMaterial(MaterialParameters* material) const {

@@ -16,7 +16,7 @@ namespace {
 SceneNode* CreateColoredNode(
     Scene* scene, RenderAssetManager* assets,
     const char* name, const char* mesh_name,
-    PipelineHandle pipeline,
+    ShaderHandle pipeline,
     const Vec3& position, const Vec3& scale,
     const Vec4& color) {
     const MeshHandle mesh_handle = assets->CreateProceduralMesh(mesh_name);
@@ -29,9 +29,14 @@ SceneNode* CreateColoredNode(
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetScale(scale);
     Material material;
-    material.SetPipeline(pipeline);
+    material.SetShader(pipeline);
     material.SetVector4("baseColor", color);
-    node->SetMaterial(material);
+    RenderState& state = material.GetRenderState();
+    state.render_queue = RenderQueue::Transparent;
+    state.cull_mode = CullMode::None;
+    state.depth_write_enable = false;
+    state.blend_enable = true;
+    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
     return node;
 }
 
@@ -56,22 +61,12 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    MaterialPipelineDesc opaque_desc;
-    opaque_desc.vertex_shader =
-        "engine://shaders/simple_color.vert.slang";
-    opaque_desc.fragment_shader =
-        "engine://shaders/simple_color.frag.slang";
-    auto opaque_pipeline =
-        assets->LoadMaterialPipeline(opaque_desc);
-
-    MaterialPipelineDesc transparent_desc = opaque_desc;
-    transparent_desc.pipeline_state.blend_enable = true;
-    transparent_desc.pipeline_state.depth_write_enable = false;
-    transparent_desc.pipeline_state.cull_mode = CullMode::None;
-    auto transparent_pipeline =
-        assets->LoadMaterialPipeline(transparent_desc);
-    if (opaque_pipeline == INVALID_PIPELINE ||
-        transparent_pipeline == INVALID_PIPELINE) {
+    auto opaque_pipeline = assets->LoadShader(
+        "engine://shaders/simple_color.leshader");
+    auto transparent_pipeline = assets->LoadShader(
+        "engine://shaders/transparent_color.leshader");
+    if (opaque_pipeline == INVALID_SHADER ||
+        transparent_pipeline == INVALID_SHADER) {
         return -1;
     }
 

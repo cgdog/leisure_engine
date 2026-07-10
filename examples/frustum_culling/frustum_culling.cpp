@@ -48,20 +48,13 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadMaterialPipeline(
-        "engine://shaders/simple_color.vert.slang",
-        "engine://shaders/simple_color.frag.slang");
-    if (!pipeline) return -1;
+    auto pipeline = assets->LoadShader(
+        "engine://shaders/simple_color.leshader");
+    if (pipeline == INVALID_SHADER) return -1;
 
-    MaterialPipelineDesc gizmo_desc;
-    gizmo_desc.vertex_shader =
-        "engine://shaders/gizmo.vert.slang";
-    gizmo_desc.fragment_shader =
-        "engine://shaders/gizmo.frag.slang";
-    gizmo_desc.pipeline_state =
-        example::MakeGizmoPipelineDesc(INVALID_SHADER, INVALID_SHADER);
-    auto gizmo_pipeline = assets->LoadMaterialPipeline(gizmo_desc);
-    if (gizmo_pipeline == INVALID_PIPELINE) return -1;
+    auto gizmo_pipeline = assets->LoadShader(
+        "engine://shaders/gizmo.leshader");
+    if (gizmo_pipeline == INVALID_SHADER) return -1;
 
     const MeshHandle cube = assets->CreateProceduralMesh("cube");
     const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
@@ -97,8 +90,8 @@ int main(int argc, char* argv[]) {
                 use_sphere ? 0.88f : 0.42f,
                 1.0f);
             Material material = MakeMaterial(color);
-            material.SetPipeline(pipeline);
-            node->SetMaterial(material);
+            material.SetShader(pipeline);
+            node->SetMaterialHandle(assets->CreateMaterialHandle(material));
             ++object_count;
         }
     }
@@ -110,8 +103,9 @@ int main(int argc, char* argv[]) {
     ground->SetLayer(kWorldLayer);
     Material ground_material =
         MakeMaterial(Vec4(0.22f, 0.24f, 0.26f, 1.0f));
-    ground_material.SetPipeline(pipeline);
-    ground->SetMaterial(ground_material);
+    ground_material.SetShader(pipeline);
+    ground->SetMaterialHandle(
+        assets->CreateMaterialHandle(ground_material));
     ground->GetTransform().SetPosition(Vec3(0.0f, -1.05f, -48.0f));
     ground->GetTransform().SetRotation(
         Vec3(-HalfPi<float>(), 0.0f, 0.0f));
@@ -128,7 +122,7 @@ int main(int argc, char* argv[]) {
             target_fov, target_aspect, target_near, target_far,
             Vec3(1.0f, 0.82f, 0.15f)));
     auto camera_gizmo = example::CreateGizmoNode(
-        scene, "target_camera_frustum", camera_frustum_mesh, gizmo_pipeline,
+        scene, assets, "target_camera_frustum", camera_frustum_mesh, gizmo_pipeline,
         Vec4(1.0f, 0.82f, 0.15f, 0.9f), LayerBit(kGizmoLayer));
     camera_gizmo->SetVisible(false);
 

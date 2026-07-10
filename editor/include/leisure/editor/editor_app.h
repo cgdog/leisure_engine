@@ -116,6 +116,11 @@ private:
         bool scene_used_backup = false;
         std::string shader_entry_point;
         std::string shader_stage;
+        std::string shader_name;
+        uint64_t shader_version = 0;
+        uint32_t shader_pass_count = 0;
+        uint32_t shader_keyword_count = 0;
+        std::vector<std::string> shader_passes;
         uint32_t shader_push_constant_size = 0;
         uint32_t shader_property_count = 0;
         uint32_t shader_texture_count = 0;

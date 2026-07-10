@@ -1,0 +1,21 @@
+{
+  "name": "Builtin/Skybox",
+  "properties": {
+    "gSkyboxMap": {
+      "type": "textureCube",
+      "default": "black"
+    },
+    "skyboxIntensity": {
+      "type": "float",
+      "default": 1
+    }
+  },
+  "passes": [
+    {
+      "name": "Forward",
+      "type": "Forward",
+      "vertex": { "source": "./skybox.vert.slang" },
+      "fragment": { "source": "./skybox.frag.slang" }
+    }
+  ]
+}

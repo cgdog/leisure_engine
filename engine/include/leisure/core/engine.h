@@ -60,6 +60,10 @@ namespace leisure {
         uint32_t target_fps = 0;
         bool enable_tool_ui = false;
         bool enable_overlay_ui = false;
+        /** Enables development-time `.leshader` and stage dependency polling. */
+        bool enable_shader_hot_reload = false;
+        uint32_t shader_hot_reload_poll_interval_ms = 250;
+        uint32_t shader_hot_reload_debounce_ms = 150;
         /** Input devices and built-in action-map settings. */
         InputSystemConfig input;
         /** Explicit runtime-root overrides for tools, tests, and editor hosts. */

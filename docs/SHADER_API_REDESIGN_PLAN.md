@@ -27,6 +27,66 @@ Shader（程序、Pass、固定状态、参数声明）
 `GraphicsPipelineDesc` 和 `CreateGraphicsPipeline` 保留给 renderer、RenderGraph 高级扩展和
 RHI 内部，不再作为普通材质 API。
 
+### 当前实现进度
+
+已完成：
+
+- 单 stage 已使用 `ShaderModuleHandle`，高层资源使用独立 `ShaderHandle`。
+- `Material`、`MeshRenderer`、`SceneNode`、glTF 和普通 `DrawCall` 已改为引用 Shader。
+- 低层绘制覆盖已独立为 `DrawCall::pipeline_override`。
+- Renderer 已支持按 pass type/name 解析 Shader pass，Deferred 使用 `GBuffer` pass。
+- `MaterialPipelineDesc`、`LoadMaterialPipeline` 和场景层 Pipeline API 已删除。
+- `.leshader` JSON loader 已实现严格 schema、properties、keywords、固定状态、逻辑相对
+  stage 引用、mount 越界检查和结构化诊断。
+- `RenderAssetManager::LoadShader` 已接入逻辑资源缓存，首批内建 Shader 已资产化。
+- Shader 创建会校验声明 property 与所有 Pass 的 Slang reflection；绘制前会校验 Material
+  参数名称、类型和纹理类别。
+- Slang `#include` 会递归解析并限制在 stage 的逻辑 mount 内；绝对路径、逻辑 URI、宏展开
+  include、缺失文件和 symlink/`..` 越界都会在 reflection/编译前被拒绝。
+- 离线 SPIR-V manifest schema 2 记录每个 stage 的递归 include 路径、大小和 SHA-256，依赖
+  变化但 artifact 未重编译时 CI 会失败。
+- `Material` 已保存规范化 keyword 集合并随 `DrawCall` 传递；Renderer 会校验 keyword 声明，
+  将 keyword 作为 Slang define 参与反射、artifact cache 和 Shader Pass variant key。
+- Shader 创建阶段不再创建 GPU pipeline；Pass module 和 PSO 在对应 keyword 组合首次实际使用时
+  惰性创建，并由 Shader 统一持有和销毁。
+- 高层 Shader Pass 的 PSO cache 已将 color format、color attachment count 和 depth presence
+  纳入同一 resolver；不同渲染阶段不再先解析默认 PSO、再隐式改写 native pipeline。
+- Renderer 强制加载内建 `Builtin/Error` Shader；无效 Shader handle、缺少可见颜色 Pass、variant
+  创建失败和 Material 接口错误会输出去重诊断，并在 Forward/GBuffer 路径绘制洋红棋盘回退。
+- Shader 支持稳定 handle 的版本化原位重载；成功后版本号递增，失败保留旧描述和 variants。
+  被替换的 GPU modules/pipelines 会等待重载时已存在的所有 frame-slot fence 完成后再销毁。
+  `RenderAssetManager::ReloadShader` 已提供逻辑 `.leshader` 资源的显式重载入口。
+- 可选的开发期自动重载会对 `.leshader`、stage 和递归 include 记录 size、mtime 与内容 hash，
+  在 fence 后的帧边界按 poll interval 检查；变化连续稳定超过 debounce 后才提交。Editor 默认开启，
+  普通运行时通过 `EngineConfig::enable_shader_hot_reload` 显式选择，发布默认关闭。
+- Vulkan 的初始 Shader 版本继续使用离线 SPIR-V；重载版本首次解析 variant 时会强制重新调用
+  Slang 编译到 artifact cache，确保源文件/include 修改真正进入 GPU module，而不是误用旧 `.spv`。
+- `ShaderReloadStatus` 暴露稳定 handle/version、依赖列表、Pending/Reloaded/Failed 状态、成功/失败
+  计数和最近诊断；Editor 将 `.leshader` 显示为 Shader、`.slang` 显示为 Shader Source，并提供
+  状态详情与手动 Reload Shader 操作。
+- Material/DrawCall 记录其创作时的 Shader version。声明了 properties 的 Shader 会在绘制快照上
+  执行确定性 schema 迁移：同名同类型值和 buffers 保留，新增属性补默认值，类型变化重置默认，
+  已删除属性清理，并按旧/新 version 输出一次迁移摘要。空 properties 仍表示开放参数集合。
+- Renderer 已提供稳定 `MaterialHandle` 资源表和 Create/Update/Get/Destroy API；资源化 Material
+  在 Shader 原位重载时持久执行同一 schema 迁移并清理失效 keywords。MeshRenderer/SceneNode 和
+  DrawCall 已能提交 MaterialHandle，Renderer 在录制绘制前解析共享资源并叠加 per-draw overrides。
+- `MaterialInstance` 以 parent MaterialHandle 加稀疏 parameters、enabled keywords 和 disabled keywords
+  表达；任意层级实例使用同一 MaterialHandle 提交并递归解析，拒绝缺失 parent、循环依赖、错误类型
+  和未声明 keyword。Shader reload 会迁移稀疏 overrides，但不会把父级默认值复制进实例。
+- 普通 Scene 提交已只接受 renderer-owned `MaterialHandle`；`MeshRenderer` 不再保存值对象
+  `Material`，逐节点/逐 submesh 的动态数据统一写入稀疏 overrides。
+- Engine 内建、examples、glTF、Terrain、Skybox、particles 与 gizmo 的 graphics Shader 组合均已
+  资产化为 `.leshader`。透明、线框、折射、散射等固定状态不再由游戏代码拼装。
+- `RenderAssetManager` 已删除裸 vertex/fragment stage-pair `CreateShader`、临时值对象
+  `CreateMaterial` 等便捷接口；普通游戏层只通过逻辑资源路径加载 Shader 并创建 MaterialHandle。
+- 内建 Shader schema 回归测试会逐一编译全部 `.leshader` 并核对声明 properties 与 Slang reflection。
+- Shader pass 与低层 pipeline variant 现统一使用结构化 `PipelineVariantKey`；key 显式包含 color/depth
+  attachments、vertex bindings/attributes、sample count 和 backend compatibility bits。默认值会在进入
+  全局 PSO cache 前规范化，Vulkan/Metal pipeline 创建也实际消费 sample count。
+
+当前方案中的核心架构项已实现；后续扩展（更多 vertex layouts、MSAA render target、额外 pass
+语义）建立在同一 variant key 上，不再要求改变 Shader/Material 的公开身份模型。
+
 ## 2. 参考模型
 
 整体更接近 Unity：
@@ -83,7 +143,7 @@ struct ShaderStageSource {
     std::string entry_point = "main";
 };
 
-struct ShaderRenderState {
+struct RenderState {
     Topology topology = Topology::TriangleList;
     CullMode cull = CullMode::Back;
     PolygonMode polygon_mode = PolygonMode::Fill;
@@ -97,7 +157,6 @@ struct ShaderPassDesc {
     ShaderPassType type = ShaderPassType::Forward;
     ShaderStageSource vertex;
     ShaderStageSource fragment;
-    ShaderRenderState render_state;
 };
 
 struct ShaderDesc {
@@ -106,7 +165,10 @@ struct ShaderDesc {
 };
 ```
 
-`ShaderRenderState` 只保存 shader/material 决定的固定状态。以下内容不进入 Shader 资产：
+`RenderState` 由 `Material`（或其 `MaterialInstance` override）拥有。Shader pass 只描述
+GPU 程序和 pass 语义，不声明 topology、polygon mode、cull、depth、blend 或 render queue。
+因此同一 Shader 可以被多个 Material 用于 opaque/transparent、solid/wireframe 等不同状态。
+以下内容同样不进入 Shader 资产：
 
 - color/depth attachment 的实际格式和数量；
 - swapchain 格式；
@@ -115,7 +177,8 @@ struct ShaderDesc {
 - viewport、scissor 等每次绘制动态状态；
 - camera、object、light、time 等每帧数据。
 
-这些条件由 Renderer 在解析 pass 时加入 pipeline variant key。
+Renderer 使用 Shader 程序变体、Material `RenderState` 和渲染上下文共同组成 pipeline
+variant key。没有 depth attachment 时由渲染上下文强制关闭深度测试和写入。
 
 ### 4.1 Shader 资源内容
 
@@ -158,36 +221,56 @@ material.EnableKeyword("USE_NORMAL_MAP");
 
 ## 5. Shader 资产格式
 
-建议使用独立声明文件，例如 `.leshader`，而不是从文件名约定隐式拼接 vertex/fragment shader：
+建议使用独立声明文件 `.leshader`，而不是从文件名约定隐式拼接 vertex/fragment shader。
+`.leshader` 本身和运行时引用的所有资源都使用 `ResourceLocator` 的逻辑标识：
 
-```yaml
-name: Builtin/PBR
-properties:
-  baseColorFactor: { type: vector4, default: [1, 1, 1, 1] }
-  roughnessFactor: { type: float, default: 0.5 }
-  albedoTexture: { type: texture2D, default: white }
-keywords:
-  - USE_ALBEDO_TEXTURE
-passes:
-  - name: Forward
-    type: Forward
-    vertex: { source: pbr.vert.slang, entry: main }
-    fragment: { source: pbr.frag.slang, entry: main }
-    state:
-      cull: Back
-      depth_test: Less
-      depth_write: true
-  - name: ShadowCaster
-    type: ShadowCaster
-    vertex: { source: shadow.vert.slang, entry: main }
-    state:
-      cull: Back
-      depth_test: Less
-      depth_write: true
+```text
+engine://shaders/pbr.leshader
+game://shaders/water.leshader
 ```
 
-格式可以最终选 JSON、YAML 或引擎现有 `SaveSystem` JSON。首版重点是结构和语义，不建议同时
-发明 ShaderLab 式 DSL。Slang 继续作为 stage 源语言，`.leshader` 只负责组合和元数据。
+Shader 资源保存逻辑标识作为可序列化身份。加载器解析后生成规范身份
+`<scheme>://<normalized-relative-path>`；物理路径只允许用于文件 I/O、诊断、文件时间戳和磁盘
+缓存，不能进入 Material、场景或其他可移植资产。这样同一个文件的词法别名不会产生两个
+Shader 资源缓存项。
+
+声明示例：
+
+```json
+{
+  "name": "Builtin/PBR",
+  "properties": {
+    "baseColorFactor": { "type": "vector4", "default": [1, 1, 1, 1] },
+    "roughnessFactor": { "type": "float", "default": 0.5 },
+    "albedoTexture": { "type": "texture2D", "default": "white" }
+  },
+  "keywords": ["USE_ALBEDO_TEXTURE"],
+  "passes": [
+    {
+      "name": "Forward",
+      "type": "Forward",
+      "vertex": { "source": "./pbr.vert.slang", "entry": "main" },
+      "fragment": { "source": "./pbr.frag.slang", "entry": "main" }
+    },
+    {
+      "name": "ShadowCaster",
+      "type": "ShadowCaster",
+      "vertex": { "source": "./shadow.vert.slang", "entry": "main" }
+    }
+  ]
+}
+```
+
+`.leshader` 采用 JSON，并复用引擎现有 serialization JSON 基础设施，不引入 YAML 依赖，也不
+创建 ShaderLab 式新语言。Slang 继续作为 stage 源语言，`.leshader` 只负责组合和元数据。
+
+stage source 可以写完整逻辑标识，也可以写 `./` 相对引用。相对引用必须继承 `.leshader` 的
+scheme，并相对其逻辑目录归一化；归一化结果仍须通过 `ResourceLocator` 做 mount 边界检查。
+禁止相对当前工作目录、相对可执行文件或直接拼接物理路径。Shader include 也应使用同一套
+mount-aware include resolver；不能由 Slang 编译器自行搜索任意工作目录。
+
+资源错误在 Shader 层统一报告：声明文件不存在、stage 不存在、越过 mount、JSON schema
+错误、编译错误和 reflection 不一致分别使用稳定错误类别，并附带逻辑标识与物理候选路径。
 
 属性声明的建议规则：
 
@@ -254,7 +337,8 @@ Shader 只声明自己在这些渲染阶段可提供哪些 pass。
 资源加载：
 
 ```cpp
-ShaderHandle shader = render_assets->LoadShader("shaders/pbr.leshader");
+ShaderHandle shader =
+    render_assets->LoadShader("engine://shaders/pbr.leshader");
 Material material = render_assets->CreateMaterial(shader, "Outpost");
 
 auto instance = render_assets->CreateGLTFSceneInstance(
@@ -262,18 +346,20 @@ auto instance = render_assets->CreateGLTFSceneInstance(
     {.shader = shader});
 ```
 
-也可保留便捷创建接口，供没有 `.leshader` 文件的小型示例使用：
+代码创建接口只保留给测试、引擎内部生成 shader 和低层工具，不作为普通游戏示例的推荐路径：
 
 ```cpp
 ShaderHandle shader = render_assets->CreateShader({
     .name = "Example/Wireframe",
     .passes = {{
         .type = ShaderPassType::Forward,
-        .vertex = {"simple.vert.slang"},
-        .fragment = {"simple.frag.slang"},
-        .render_state = {.polygon_mode = PolygonMode::Line},
+        .vertex = {"game://shaders/simple.vert.slang"},
+        .fragment = {"game://shaders/simple.frag.slang"},
     }},
 });
+Material wireframe;
+wireframe.SetShader(shader);
+wireframe.GetRenderState().polygon_mode = PolygonMode::Line;
 ```
 
 高级低层接口仍可存在，但名称要明确：
@@ -288,19 +374,20 @@ GraphicsPipelineHandle pipeline =
 
 ## 9. 迁移方案
 
-### 阶段 A：建立新模型，保持行为不变
+### 阶段 A：切开底层 Shader Module 与高层 Shader 语义
 
+- 将现有单 stage `ShaderHandle`、`INVALID_SHADER`、`LoadShader` 改名为
+  `ShaderModuleHandle`、`INVALID_SHADER_MODULE`、`LoadShaderModule`，不保留旧别名。
 - 新增高层 `Shader`、`ShaderDesc`、`ShaderPassDesc` 和 shader resource cache。
 - 首版只要求一个 `Forward` pass；内部仍由现有 `CreateGraphicsPipeline` 创建 PSO。
 - 增加 `LoadShaderAsset/CreateShader/CreateMaterial(ShaderHandle)`。
-- 为旧 stage handle 引入 `ShaderModuleHandle` 命名，先内部迁移。
 
 ### 阶段 B：Material 改为引用 Shader
 
 - `Material` 保存 `ShaderHandle`，移除公开 pipeline getter/setter。
 - `MeshRenderer` 和不可变 `RenderFrameData` 传递 material/shader 身份，不再把材质提前压成
   pipeline handle。
-- Renderer 新增 `ResolveGraphicsPipeline(shader, pass, context)`。
+- Renderer 新增 `ResolveGraphicsPipeline(shader, pass, material_state, context)`。
 - 将现有 attachment-format variants 并入 resolver。
 
 ### 阶段 C：迁移调用点
@@ -308,8 +395,8 @@ GraphicsPipelineHandle pipeline =
 - 将 examples、editor、glTF 加载、terrain、particles、skybox 从
   `LoadMaterialPipeline` 迁到 Shader API。
 - 常见 built-in shader 建立 `.leshader` 资产。
-- wireframe、transparent、refraction 等差异放入独立 Shader 或明确 keyword；透明混合、深度写入
-  等固定状态不能继续散落在游戏代码中。
+- wireframe、transparent 等仅固定状态不同的效果共享 Shader，由 Material 的 `RenderState`
+  控制；只有程序代码确实不同的 refraction 等效果才使用不同 Shader。
 - 后处理和特殊 RenderGraph pass 可暂留低层 pipeline API，之后按收益决定是否也采用 Shader。
 
 ### 阶段 D：多 Pass 与资产化
@@ -324,8 +411,8 @@ GraphicsPipelineHandle pipeline =
 - `LoadPipeline` 只作为明确命名的低层 API 保留或移到 Renderer。
 - 更新 README 和示例，确保普通游戏代码不再出现 `PipelineHandle`。
 
-迁移期可短暂保留 deprecated adapter：把旧 `MaterialPipelineDesc` 转成单 pass `ShaderDesc`。
-兼容层应有明确删除里程碑，避免两个模型长期并存。
+本重构不提供 deprecated adapter，不保留旧 `MaterialPipelineDesc`、旧函数重载或旧 handle
+别名。每个阶段都允许仓库内调用点同步迁移，以最终 API 的边界为准。
 
 ## 10. 首版范围与非目标
 

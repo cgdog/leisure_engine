@@ -195,7 +195,8 @@ bool ApplyGLTFMaterialOverrideToRenderer(
 
     bool updated = false;
     for (size_t slot = 0; slot < renderer->GetSubmeshCount(); ++slot) {
-        Material* material = renderer->GetSubmeshMaterial(slot);
+        MaterialParameters* material =
+            renderer->GetSubmeshMaterialOverrides(slot);
         if (!material) {
             continue;
         }
@@ -417,11 +418,14 @@ bool SceneRuntimeBridge::SyncEntityMeshMaterial(
         if (!renderer) {
             return false;
         }
-        Material* material = renderer->GetMaterial();
+        MaterialParameters* material =
+            renderer->GetSubmeshMaterialOverrides(0);
         if (!material) {
             return false;
         }
-        ApplyProceduralMaterialParameters(entity.mesh, material);
+        material->SetVector4("baseColor", entity.mesh.base_color);
+        material->SetFloat("roughnessFactor", entity.mesh.roughness);
+        material->SetFloat("metallicFactor", entity.mesh.metallic);
         return true;
     }
 
@@ -551,17 +555,14 @@ bool SceneRuntimeBridge::ApplyComponents(
             return false;
         }
 
-        MaterialPipelineDesc desc;
-        desc.vertex_shader = "engine://shaders/pbr.vert.slang";
-        desc.fragment_shader = "engine://shaders/pbr.frag.slang";
-        PipelineHandle shader =
-            context.assets->LoadMaterialPipeline(
-                desc, "editor_gltf_pbr");
-        if (shader == INVALID_PIPELINE) {
+        const ShaderHandle shader = context.assets->LoadShader(
+            "engine://shaders/pbr.leshader");
+        if (shader == INVALID_SHADER) {
             if (error) {
-                *error = "Failed to load editor glTF PBR shader from '" +
-                    desc.vertex_shader + "' and '" + desc.fragment_shader +
-                    "'";
+                *error =
+                    "Failed to load editor glTF PBR Shader "
+                    "'engine://shaders/pbr.leshader': " +
+                    context.assets->GetLastShaderError();
             }
             return false;
         }
@@ -605,24 +606,20 @@ bool SceneRuntimeBridge::ApplyComponents(
             return false;
         }
 
-        const std::string vertex_shader =
-            "engine://shaders/simple_color.vert.slang";
-        const std::string fragment_shader =
-            "engine://shaders/simple_color.frag.slang";
-        PipelineHandle shader = context.assets->LoadMaterialPipeline(
-            vertex_shader, fragment_shader,
-            "editor_simple_color");
-        if (shader == INVALID_PIPELINE) {
+        const std::string shader_path =
+            "engine://shaders/simple_color.leshader";
+        ShaderHandle shader = context.assets->LoadShader(shader_path);
+        if (shader == INVALID_SHADER) {
             if (error) {
                 *error = "Failed to load editor simple_color shader from '" +
-                    vertex_shader + "' and '" + fragment_shader + "'";
+                    shader_path + "'";
             }
             return false;
         }
 
         Material material;
         material.SetName(entity.name + " Material");
-        material.SetPipeline(shader);
+        material.SetShader(shader);
         ApplyProceduralMaterialParameters(entity.mesh, &material);
         material.SetInt("useAlbedoTexture", 0);
         if (!entity.mesh.albedo_texture_path.empty()) {
@@ -655,7 +652,8 @@ bool SceneRuntimeBridge::ApplyComponents(
         }
         node->SetMesh(mesh);
         node->SetSubmeshIndex(entity.mesh.submesh);
-        node->SetMaterial(material);
+        node->SetMaterialHandle(
+            context.assets->CreateMaterialHandle(material));
         return true;
     }
 

@@ -39,11 +39,10 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    auto pipeline = assets->LoadMaterialPipeline(
-        "engine://shaders/custom_wave.vert.slang",
-        "engine://shaders/custom_wave.frag.slang");
-    if (!pipeline) {
-        LOG_ERROR("Failed to create custom shader pipeline");
+    const ShaderHandle shader = assets->LoadShader(
+        "engine://shaders/custom_wave.leshader");
+    if (shader == INVALID_SHADER) {
+        LOG_ERROR("Failed to create custom Shader");
         return -1;
     }
 
@@ -52,11 +51,22 @@ int main(int argc, char* argv[]) {
     node->GetTransform().SetScale(Vec3(1.1f));
 
     Material material;
-    material.SetPipeline(pipeline);
-    material.SetVector4("tint", Vec4(0.15f, 0.85f, 1.0f, 1.0f));
-    material.SetFloat("time", 0.0f);
-    material.SetFloat("waveStrength", 0.05f);
-    node->SetMaterial(material);
+    material.SetShader(shader);
+    const MaterialHandle base_material =
+        assets->CreateMaterialHandle(material);
+    MaterialInstance material_instance(base_material);
+    material_instance.SetVector4(
+        "tint", Vec4(0.15f, 0.85f, 1.0f, 1.0f));
+    material_instance.SetFloat("time", 0.0f);
+    material_instance.SetFloat("waveStrength", 0.05f);
+    const MaterialHandle material_handle =
+        assets->CreateMaterialInstanceHandle(material_instance);
+    if (base_material == INVALID_MATERIAL ||
+        material_handle == INVALID_MATERIAL) {
+        LOG_ERROR("Failed to create Material/MaterialInstance resources");
+        return -1;
+    }
+    node->SetMaterialHandle(material_handle);
 
     float elapsed = 0.0f;
 
@@ -82,18 +92,24 @@ int main(int argc, char* argv[]) {
 
         node->SetViewProjection(proj * view);
 
-        if (Material* current_material = node->GetMaterial()) {
-            current_material->SetFloat("time", elapsed);
-            current_material->SetFloat(
+        const MaterialInstance* stored_instance =
+            engine.GetRenderer()->GetMaterialInstanceResource(
+                material_handle);
+        if (stored_instance) {
+            MaterialInstance current = *stored_instance;
+            current.SetFloat("time", elapsed);
+            current.SetFloat(
                 "waveStrength",
                 0.04f + 0.02f *
                     (0.5f + 0.5f * std::sin(elapsed * 1.7f)));
-            current_material->SetVector4(
+            current.SetVector4(
                 "tint", Vec4(
                     0.2f + 0.2f * std::sin(elapsed * 0.8f),
                     0.75f,
                     1.0f,
                     1.0f));
+            engine.GetRenderer()->UpdateMaterialInstanceResource(
+                material_handle, current);
         }
     });
 

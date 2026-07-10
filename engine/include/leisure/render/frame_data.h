@@ -248,8 +248,10 @@ static_assert(sizeof(InstanceData) == 80,
  * @brief Draw call submission data.
  */
 struct DrawCall {
-    /** Graphics pipeline used to render the mesh. */
-    PipelineHandle pipeline = INVALID_PIPELINE;
+    /** Stable renderer-owned Material resource, when used. */
+    MaterialHandle material_handle = INVALID_MATERIAL;
+    /** Explicit low-level pipeline override for specialized render passes. */
+    PipelineHandle pipeline_override = INVALID_PIPELINE;
     /** Mesh resource to draw. */
     MeshHandle mesh = INVALID_MESH;
     /** Object transform used by non-instanced draws. */

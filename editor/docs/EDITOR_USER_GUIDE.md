@@ -143,9 +143,13 @@ Filtering and diagnostics:
 
 - Search, type filters, directory filters, and usage filters can be combined.
 - Type filtering supports All Types, Scene, glTF, Texture, Environment,
-  Material, and Shader assets.
-- Selected Shader assets preview and validate the `main` entry through the
-  renderer's Slang reflection path, showing stage, push constant size,
+  Material, Shader, and Shader Source assets. `.leshader` files are high-level
+  Shader assets; `.slang` files are individual Shader Source stages.
+- Selected Shader assets show their name, stable version, Passes, declared
+  properties/keywords, dependency count, automatic reload state, success and
+  failure counts, last error, and a manual Reload Shader action.
+- Selected Shader Source assets preview and validate the `main` entry through
+  the renderer's Slang reflection path, showing stage, push constant size,
   editable property count, texture count, descriptor count, reflected
   property names/types/offsets, texture set/binding pairs, and descriptor
   binding details.

@@ -137,11 +137,11 @@ bool CascadedShadowMap::Initialize(
     const bool all_data_buffers_valid = std::all_of(
         data_buffer_handles_.begin(), data_buffer_handles_.end(),
         [](BufferHandle handle) { return handle != INVALID_BUFFER; });
-    depth_shader_ = renderer_->LoadShader(depth_vertex_shader, "main");
+    depth_shader_ = renderer_->LoadShaderModule(depth_vertex_shader, "main");
 
     GraphicsPipelineDesc pipeline_desc;
     pipeline_desc.vertex_shader = depth_shader_;
-    pipeline_desc.fragment_shader = INVALID_SHADER;
+    pipeline_desc.fragment_shader = INVALID_SHADER_MODULE;
     pipeline_desc.color_attachment_count = 0;
     pipeline_desc.color_write_mask = 0;
     pipeline_desc.depth_attachment_format = Format::D32_SFLOAT;
@@ -152,7 +152,7 @@ bool CascadedShadowMap::Initialize(
     depth_pipeline_ = renderer_->CreateGraphicsPipeline(pipeline_desc);
     if (!instanced_depth_vertex_shader.empty()) {
         instanced_depth_shader_ =
-            renderer_->LoadShader(instanced_depth_vertex_shader, "main");
+            renderer_->LoadShaderModule(instanced_depth_vertex_shader, "main");
         GraphicsPipelineDesc instanced_pipeline_desc = pipeline_desc;
         instanced_pipeline_desc.vertex_shader = instanced_depth_shader_;
         instanced_depth_pipeline_ =
@@ -161,10 +161,10 @@ bool CascadedShadowMap::Initialize(
 
     if (texture_handle_ == INVALID_TEXTURE ||
         !all_data_buffers_valid ||
-        depth_shader_ == INVALID_SHADER ||
+        depth_shader_ == INVALID_SHADER_MODULE ||
         depth_pipeline_ == INVALID_PIPELINE ||
         (!instanced_depth_vertex_shader.empty() &&
-         (instanced_depth_shader_ == INVALID_SHADER ||
+         (instanced_depth_shader_ == INVALID_SHADER_MODULE ||
           instanced_depth_pipeline_ == INVALID_PIPELINE))) {
         LOG_ERROR("Failed to initialize cascaded shadow map");
         Cleanup();
@@ -178,14 +178,14 @@ void CascadedShadowMap::Cleanup() {
         if (instanced_depth_pipeline_ != INVALID_PIPELINE) {
             renderer_->DestroyPipeline(instanced_depth_pipeline_);
         }
-        if (instanced_depth_shader_ != INVALID_SHADER) {
-            renderer_->DestroyShader(instanced_depth_shader_);
+        if (instanced_depth_shader_ != INVALID_SHADER_MODULE) {
+            renderer_->DestroyShaderModule(instanced_depth_shader_);
         }
         if (depth_pipeline_ != INVALID_PIPELINE) {
             renderer_->DestroyPipeline(depth_pipeline_);
         }
-        if (depth_shader_ != INVALID_SHADER) {
-            renderer_->DestroyShader(depth_shader_);
+        if (depth_shader_ != INVALID_SHADER_MODULE) {
+            renderer_->DestroyShaderModule(depth_shader_);
         }
         if (texture_handle_ != INVALID_TEXTURE) {
             renderer_->DestroyTexture(texture_handle_);
@@ -196,8 +196,8 @@ void CascadedShadowMap::Cleanup() {
     }
     depth_pipeline_ = INVALID_PIPELINE;
     instanced_depth_pipeline_ = INVALID_PIPELINE;
-    depth_shader_ = INVALID_SHADER;
-    instanced_depth_shader_ = INVALID_SHADER;
+    depth_shader_ = INVALID_SHADER_MODULE;
+    instanced_depth_shader_ = INVALID_SHADER_MODULE;
     texture_handle_ = INVALID_TEXTURE;
     data_buffer_handles_.clear();
     current_data_buffer_handle_ = INVALID_BUFFER;
@@ -267,6 +267,16 @@ void CascadedShadowMap::Update(
         current_data_buffer_handle_, &gpu_data_, sizeof(gpu_data_));
 }
 
+void CascadedShadowMap::UpdateDisabled(uint32_t frame_index) {
+    if (!renderer_ || data_buffer_handles_.empty()) return;
+    current_data_buffer_handle_ =
+        data_buffer_handles_[frame_index % data_buffer_handles_.size()];
+    gpu_data_.shadow_params.w = 0.0f;
+    gpu_data_.shadow_options.y = 0;
+    renderer_->UpdateBuffer(
+        current_data_buffer_handle_, &gpu_data_, sizeof(gpu_data_));
+}
+
 bool CascadedShadowMap::Render(
     IRHICommandBuffer* command_buffer,
     const RenderFrameData& frame_data) {
@@ -285,7 +295,8 @@ bool CascadedShadowMap::Render(
     if (has_instanced_pipeline) {
         shadow_draws = frame_data.draws;
         for (DrawCall& draw : shadow_draws) {
-            draw.pipeline = draw.instance_buffer != INVALID_INSTANCE_BUFFER ?
+            draw.pipeline_override =
+                draw.instance_buffer != INVALID_INSTANCE_BUFFER ?
                 instanced_depth_pipeline_ : depth_pipeline_;
         }
     }
@@ -322,7 +333,8 @@ bool CascadedShadowMap::AddRenderGraphPasses(
     if (has_instanced_pipeline) {
         shadow_draws = frame_data.draws;
         for (DrawCall& draw : shadow_draws) {
-            draw.pipeline = draw.instance_buffer != INVALID_INSTANCE_BUFFER ?
+            draw.pipeline_override =
+                draw.instance_buffer != INVALID_INSTANCE_BUFFER ?
                 instanced_depth_pipeline_ : depth_pipeline_;
         }
     }
@@ -366,11 +378,6 @@ bool CascadedShadowMap::AddRenderGraphPasses(
             });
     }
     return true;
-}
-
-void CascadedShadowMap::ApplyToMaterial(Material* material) const {
-    if (!material) return;
-    ApplyToMaterial(&material->GetParameters());
 }
 
 void CascadedShadowMap::ApplyToMaterial(MaterialParameters* material) const {

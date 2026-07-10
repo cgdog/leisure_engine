@@ -10,6 +10,7 @@
 #include <leisure/math/math.h>
 
 #include "leisure/render/handles.h"
+#include "leisure/render/render_state.h"
 #include "leisure/render/shader.h"
 
 namespace leisure {
@@ -81,6 +82,11 @@ public:
     const MaterialValue* GetValue(const std::string& name) const {
         auto it = values_.find(name);
         return it == values_.end() ? nullptr : &it->second;
+    }
+
+    /** Copies an already typed value, used by schema migration. */
+    void SetValue(const std::string& name, const MaterialValue& value) {
+        values_[name] = value;
     }
 
     /** Returns a named texture, or INVALID_TEXTURE. */

@@ -16,6 +16,8 @@ enum class ShaderPropertyType : uint8_t {
     Vector3,
     Vector4,
     Matrix4,
+    Texture2D,
+    TextureCube,
     Unknown
 };
 

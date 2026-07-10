@@ -17,7 +17,7 @@ namespace {
 SceneNode* CreateLayeredNode(
     Scene* scene, RenderAssetManager* assets,
     const char* name, const char* mesh_name,
-    PipelineHandle pipeline,
+    ShaderHandle pipeline,
     uint32_t layer, const Vec3& position, const Vec3& scale,
     const Vec4& color) {
     const MeshHandle mesh_handle = assets->CreateProceduralMesh(mesh_name);
@@ -31,9 +31,9 @@ SceneNode* CreateLayeredNode(
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetScale(scale);
     Material material;
-    material.SetPipeline(pipeline);
+    material.SetShader(pipeline);
     material.SetVector4("baseColor", color);
-    node->SetMaterial(material);
+    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
     return node;
 }
 
@@ -58,10 +58,9 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadMaterialPipeline(
-        "engine://shaders/simple_color.vert.slang",
-        "engine://shaders/simple_color.frag.slang");
-    if (!pipeline) {
+    auto pipeline = assets->LoadShader(
+        "engine://shaders/simple_color.leshader");
+    if (pipeline == INVALID_SHADER) {
         return -1;
     }
 

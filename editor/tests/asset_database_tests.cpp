@@ -64,6 +64,8 @@ TEST(AssetDatabaseTest, ClassifiesSupportedExtensionsCaseInsensitively) {
     EXPECT_EQ(AssetDatabase::ClassifyExtension(".LEMATERIAL"),
               EditorAssetType::Material);
     EXPECT_EQ(AssetDatabase::ClassifyExtension(".SLANG"),
+              EditorAssetType::ShaderSource);
+    EXPECT_EQ(AssetDatabase::ClassifyExtension(".LESHADER"),
               EditorAssetType::Shader);
     EXPECT_EQ(AssetDatabase::ClassifyExtension(".txt"),
               EditorAssetType::Unknown);
@@ -77,13 +79,14 @@ TEST(AssetDatabaseTest, ScansSupportedAssetsAndDirectoryParents) {
     WriteFile(root / "env/studio.exr");
     WriteFile(root / "materials/default.lematerial");
     WriteFile(root / "shaders/editor.slang");
+    WriteFile(root / "shaders/editor.leshader");
     WriteFile(root / "notes/readme.txt");
 
     AssetDatabase database;
     std::string error;
     ASSERT_TRUE(database.Scan(root, &error)) << error;
 
-    EXPECT_EQ(database.GetAssets().size(), 6u);
+    EXPECT_EQ(database.GetAssets().size(), 7u);
     EXPECT_EQ(database.GetAssetRoot(), root);
     EXPECT_EQ(database.GetDirectories(),
               std::vector<std::string>({
@@ -106,6 +109,7 @@ TEST(AssetDatabaseTest, ScansSupportedAssetsAndDirectoryParents) {
                   "textures/ui/Button.PNG",
                   "env/studio.exr",
                   "materials/default.lematerial",
+                  "shaders/editor.leshader",
                   "shaders/editor.slang",
               }));
 

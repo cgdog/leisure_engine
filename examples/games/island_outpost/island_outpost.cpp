@@ -213,7 +213,7 @@ Material MakeMaterial(
 }
 
 SceneNode* AddNode(
-    Scene* scene, PipelineHandle pipeline,
+    Scene* scene, RenderAssetManager* assets, ShaderHandle pipeline,
     MeshHandle mesh,
     std::string name, const Vec3& position, const Vec3& scale,
     const Vec4& color,
@@ -224,13 +224,13 @@ SceneNode* AddNode(
     node->GetTransform().SetScale(scale);
     node->GetTransform().SetRotation(rotation);
     Material material = MakeMaterial(color);
-    material.SetPipeline(pipeline);
-    node->SetMaterial(material);
+    material.SetShader(pipeline);
+    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
     return node;
 }
 
 SceneNodeHandle AddNodeHandle(
-    Scene* scene, PipelineHandle pipeline,
+    Scene* scene, RenderAssetManager* assets, ShaderHandle pipeline,
     MeshHandle mesh,
     std::string name, const Vec3& position, const Vec3& scale,
     const Vec4& color,
@@ -245,8 +245,8 @@ SceneNodeHandle AddNodeHandle(
     node->GetTransform().SetScale(scale);
     node->GetTransform().SetRotation(rotation);
     Material material = MakeMaterial(color);
-    material.SetPipeline(pipeline);
-    node->SetMaterial(material);
+    material.SetShader(pipeline);
+    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
     return handle;
 }
 
@@ -326,10 +326,8 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadMaterialPipeline(
-        "engine://shaders/pbr.vert.slang",
-        "engine://shaders/pbr.frag.slang");
-    if (!pipeline) {
+    auto pipeline = assets->LoadShader("engine://shaders/pbr.leshader");
+    if (pipeline == INVALID_SHADER) {
         LOG_ERROR("Failed to create island outpost pipeline");
         return -1;
     }
@@ -368,17 +366,21 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
+    Material terrain_material = MakeTerrainMaterial();
+    terrain_material.SetShader(pipeline);
+    const MaterialHandle terrain_material_handle =
+        assets->CreateMaterialHandle(terrain_material);
     auto terrain_node =
-        terrain.CreateNode(scene, pipeline, MakeTerrainMaterial());
+        terrain.CreateNode(scene, terrain_material_handle);
     if (!terrain_node) return -1;
 
-    AddNode(scene, pipeline, meshes.cone, "floating_island_core",
+    AddNode(scene, assets, pipeline, meshes.cone, "floating_island_core",
             {0.0f, -4.8f, 0.0f}, {31.0f, 8.0f, 27.0f},
             {0.15f, 0.13f, 0.12f, 1.0f}, {Pi<float>(), 0.0f, 0.0f});
-    AddNode(scene, pipeline, meshes.icosphere, "moon_anchor",
+    AddNode(scene, assets, pipeline, meshes.icosphere, "moon_anchor",
             {-22.0f, -2.2f, 20.0f}, {3.6f, 2.4f, 3.6f},
             {0.18f, 0.17f, 0.16f, 1.0f});
-    AddNode(scene, pipeline, meshes.icosphere, "moon_anchor_b",
+    AddNode(scene, assets, pipeline, meshes.icosphere, "moon_anchor_b",
             {24.0f, -1.6f, -18.0f}, {2.8f, 1.7f, 2.8f},
             {0.20f, 0.18f, 0.16f, 1.0f});
 
@@ -670,12 +672,12 @@ int main(int argc, char* argv[]) {
         }
 
         building.base = AddNodeHandle(
-            scene, pipeline, meshes.cube,
+            scene, assets, pipeline, meshes.cube,
             "island_building_base_" + std::to_string(buildings.size()),
             {world.x, y + base_scale.y * 0.5f + 0.05f, world.y},
             base_scale, Mix(color, Vec4(0.18f, 0.18f, 0.16f, 1.0f), 0.38f));
         building.top = AddNodeHandle(
-            scene, pipeline, top_mesh,
+            scene, assets, pipeline, top_mesh,
             "island_building_top_" + std::to_string(buildings.size()),
             {world.x + top_offset.x, y + top_offset.y + 0.35f, world.y + top_offset.z},
             top_scale, color, top_rotation);
@@ -701,14 +703,22 @@ int main(int argc, char* argv[]) {
             const Vec4 dim_color =
                 Mix(active_color, Vec4(0.12f, 0.12f, 0.12f, 1.0f), 0.62f);
             if (SceneNode* top = scene->GetNode(building.top)) {
-                top->SetMaterial(MakeMaterial(
-                    building.connected ? active_color : dim_color));
+                if (MaterialParameters* overrides =
+                        top->GetMaterialOverrides()) {
+                    overrides->SetVector4(
+                        "baseColorFactor",
+                        building.connected ? active_color : dim_color);
+                }
             }
             if (SceneNode* base = scene->GetNode(building.base)) {
-                base->SetMaterial(MakeMaterial(
-                    building.connected ?
-                        Mix(active_color, Vec4(0.20f, 0.20f, 0.18f, 1.0f), 0.42f) :
-                        dim_color));
+                if (MaterialParameters* overrides =
+                        base->GetMaterialOverrides()) {
+                    overrides->SetVector4(
+                        "baseColorFactor", building.connected ?
+                            Mix(active_color,
+                                Vec4(0.20f, 0.20f, 0.18f, 1.0f), 0.42f) :
+                            dim_color);
+                }
             }
         }
     };
@@ -730,7 +740,7 @@ int main(int argc, char* argv[]) {
         const Vec2 world = CellToWorld(x, z);
         cell.road = true;
         cell.road_node = AddNodeHandle(
-            scene, pipeline, meshes.cube,
+            scene, assets, pipeline, meshes.cube,
             "road_" + std::to_string(x) + "_" + std::to_string(z),
             {world.x, cell.height + 0.08f, world.y},
             {0.92f, 0.07f, 0.92f}, {0.36f, 0.33f, 0.29f, 1.0f});
@@ -832,7 +842,7 @@ int main(int argc, char* argv[]) {
     reset_colony();
 
     SceneNode* cursor = AddNode(
-        scene, pipeline, meshes.cube, "cell_cursor",
+        scene, assets, pipeline, meshes.cube, "cell_cursor",
         {0.0f, 2.0f, 0.0f}, {1.0f, 0.06f, 1.0f},
         {0.95f, 0.90f, 0.25f, 1.0f});
     cursor->SetVisible(false);
@@ -964,10 +974,13 @@ int main(int argc, char* argv[]) {
                 cursor->SetVisible(true);
                 cursor->GetTransform().SetPosition(
                     {world.x, cell.height + 0.12f, world.y});
-                cursor->SetMaterial(MakeMaterial(
+                if (MaterialParameters* overrides =
+                        cursor->GetMaterialOverrides()) {
+                    overrides->SetVector4("baseColorFactor",
                     cell.building < 0 && !cell.road ?
                         Vec4(0.95f, 0.90f, 0.25f, 1.0f) :
-                        Vec4(0.95f, 0.25f, 0.18f, 1.0f)));
+                        Vec4(0.95f, 0.25f, 0.18f, 1.0f));
+                }
             } else {
                 cursor->SetVisible(false);
             }

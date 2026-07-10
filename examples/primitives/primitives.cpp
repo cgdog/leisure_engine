@@ -67,25 +67,10 @@ int main(int argc, char* argv[]) {
     }
 
     // ========== Create Blinn-Phong pipelines ==========
-    MaterialPipelineDesc bp_desc;
-    bp_desc.vertex_shader =
-        "engine://shaders/blinn_phong.vert.slang";
-    bp_desc.fragment_shader =
-        "engine://shaders/blinn_phong.frag.slang";
-
-    auto fill_pipeline = assets->LoadMaterialPipeline(bp_desc);
-    if (fill_pipeline == INVALID_PIPELINE) {
+    auto fill_pipeline = assets->LoadShader(
+        "engine://shaders/blinn_phong.leshader");
+    if (fill_pipeline == INVALID_SHADER) {
         LOG_ERROR("Failed to create Blinn-Phong fill pipeline");
-        return -1;
-    }
-
-    MaterialPipelineDesc wireframe_desc = bp_desc;
-    wireframe_desc.pipeline_state.polygon_mode = PolygonMode::Line;
-    wireframe_desc.pipeline_state.cull_mode = CullMode::None;
-    auto wireframe_pipeline =
-        assets->LoadMaterialPipeline(wireframe_desc);
-    if (wireframe_pipeline == INVALID_PIPELINE) {
-        LOG_ERROR("Failed to create Blinn-Phong wireframe pipeline");
         return -1;
     }
 
@@ -114,6 +99,17 @@ int main(int argc, char* argv[]) {
     std::vector<SceneNodeHandle> primitive_nodes;
     std::vector<PrimitiveStats> primitive_stats;
 
+    Material fill_material;
+    fill_material.SetShader(fill_pipeline);
+    fill_material.SetTexture("gTexture", tex_handle);
+    const MaterialHandle fill_material_handle =
+        assets->CreateMaterialHandle(fill_material);
+    Material wireframe_material = fill_material;
+    wireframe_material.GetRenderState().polygon_mode = PolygonMode::Line;
+    wireframe_material.GetRenderState().cull_mode = CullMode::None;
+    const MaterialHandle wireframe_material_handle =
+        assets->CreateMaterialHandle(wireframe_material);
+
     for (const auto& info : primitives_info) {
         const MeshResourceHandle mesh_resource =
             resources->CreateProceduralMesh(std::string(info.mesh_key));
@@ -138,10 +134,7 @@ int main(int argc, char* argv[]) {
 
         auto node = scene->CreateNodeForSetup(std::string(info.name));
         node->SetMesh(mesh_handle);
-        Material material;
-        material.SetPipeline(fill_pipeline);
-        material.SetTexture("gTexture", tex_handle);
-        node->SetMaterial(material);
+        node->SetMaterialHandle(fill_material_handle);
         node->GetTransform().SetPosition(info.position);
         node->GetTransform().SetScale(Vec3(0.7f));
 
@@ -189,16 +182,14 @@ int main(int argc, char* argv[]) {
 
     bool wireframe_enabled = false;
     auto apply_render_mode = [&]() {
-        PipelineHandle active_pipeline =
-            wireframe_enabled ? wireframe_pipeline : fill_pipeline;
+        const MaterialHandle active_material = wireframe_enabled ?
+            wireframe_material_handle : fill_material_handle;
         for (SceneNodeHandle node_handle : primitive_nodes) {
             SceneNode* node = scene->GetNode(node_handle);
             if (!node) {
                 continue;
             }
-            if (Material* material = node->GetMaterial()) {
-                material->SetPipeline(active_pipeline);
-            }
+            node->SetMaterialHandle(active_material);
         }
     };
 

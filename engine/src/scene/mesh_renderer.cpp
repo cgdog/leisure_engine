@@ -1,7 +1,6 @@
 #include "leisure/scene/mesh_renderer.h"
 
 #include <algorithm>
-#include <utility>
 
 namespace leisure {
 
@@ -35,30 +34,6 @@ void MeshRenderer::SetSubmeshMesh(size_t slot, MeshHandle mesh) {
     EnsureSubmeshSlot(slot).mesh = mesh;
 }
 
-void MeshRenderer::SetPipeline(PipelineHandle pipeline) {
-    EnsureSubmeshSlot(0).pipeline = pipeline;
-}
-
-PipelineHandle MeshRenderer::GetPipeline() const {
-    return DefaultSlot().pipeline;
-}
-
-PipelineHandle MeshRenderer::GetResolvedPipeline(size_t slot) const {
-    const SubmeshSlot* submesh = GetSubmeshSlot(slot);
-    if (!submesh) {
-        return INVALID_PIPELINE;
-    }
-    if (submesh->material &&
-        submesh->material->GetPipelineHandle() != INVALID_PIPELINE) {
-        return submesh->material->GetPipelineHandle();
-    }
-    return submesh->pipeline;
-}
-
-void MeshRenderer::SetSubmeshPipeline(size_t slot, PipelineHandle pipeline) {
-    EnsureSubmeshSlot(slot).pipeline = pipeline;
-}
-
 void MeshRenderer::SetTexture(TextureHandle texture) {
     SetSubmeshTexture(0, texture);
 }
@@ -73,35 +48,29 @@ void MeshRenderer::SetSubmeshTexture(size_t slot, TextureHandle texture) {
     submesh.material_parameters.SetTexture("gTexture", texture);
 }
 
-void MeshRenderer::SetMaterial(Material material) {
-    SetSubmeshMaterial(0, std::move(material));
+void MeshRenderer::SetMaterialHandle(MaterialHandle material) {
+    SetSubmeshMaterialHandle(0, material);
 }
 
-Material* MeshRenderer::GetMaterial() {
-    return GetSubmeshMaterial(0);
+MaterialHandle MeshRenderer::GetMaterialHandle() const {
+    return DefaultSlot().material_handle;
 }
 
-const Material* MeshRenderer::GetMaterial() const {
-    return GetSubmeshMaterial(0);
-}
-
-void MeshRenderer::SetSubmeshMaterial(size_t slot, Material material) {
+void MeshRenderer::SetSubmeshMaterialHandle(
+    size_t slot, MaterialHandle material) {
     SubmeshSlot& submesh = EnsureSubmeshSlot(slot);
-    submesh.material = std::move(material);
-    submesh.material_parameters = {};
-    if (submesh.texture != INVALID_TEXTURE) {
-        submesh.material_parameters.SetTexture("gTexture", submesh.texture);
-    }
+    submesh.material_handle = material;
 }
 
-Material* MeshRenderer::GetSubmeshMaterial(size_t slot) {
+MaterialParameters* MeshRenderer::GetSubmeshMaterialOverrides(size_t slot) {
     SubmeshSlot* submesh = GetSubmeshSlot(slot);
-    return submesh && submesh->material ? &*submesh->material : nullptr;
+    return submesh ? &submesh->material_parameters : nullptr;
 }
 
-const Material* MeshRenderer::GetSubmeshMaterial(size_t slot) const {
+const MaterialParameters* MeshRenderer::GetSubmeshMaterialOverrides(
+    size_t slot) const {
     const SubmeshSlot* submesh = GetSubmeshSlot(slot);
-    return submesh && submesh->material ? &*submesh->material : nullptr;
+    return submesh ? &submesh->material_parameters : nullptr;
 }
 
 void MeshRenderer::SetLighting(const LightingParams& lighting) {
@@ -172,7 +141,7 @@ bool MeshRenderer::HasRenderableSubmesh() const {
         const SubmeshSlot& submesh = slots_[slot];
         if (submesh.visible &&
             ResolveSlotMesh(submesh) != INVALID_MESH &&
-            GetResolvedPipeline(slot) != INVALID_PIPELINE) {
+            submesh.material_handle != INVALID_MATERIAL) {
             return true;
         }
     }
@@ -189,15 +158,10 @@ DrawCall MeshRenderer::CreateDrawCall(const Transform& transform,
         return draw_call;
     }
 
-    draw_call.pipeline = GetResolvedPipeline(slot);
+    draw_call.material_handle = submesh->material_handle;
     draw_call.mesh = ResolveSlotMesh(*submesh);
     draw_call.transform = transform;
-    if (submesh->material) {
-        draw_call.material = submesh->material->GetParameters();
-        draw_call.material.MergeFrom(submesh->material_parameters);
-    } else {
-        draw_call.material = submesh->material_parameters;
-    }
+    draw_call.material = submesh->material_parameters;
     draw_call.frame = frame_;
     draw_call.layer_mask = layer_mask;
     draw_call.frustum_culling = frustum_culling;
@@ -219,7 +183,7 @@ void MeshRenderer::AppendDrawCalls(const Transform& transform,
         const SubmeshSlot& submesh = slots_[slot];
         if (!submesh.visible ||
             ResolveSlotMesh(submesh) == INVALID_MESH ||
-            GetResolvedPipeline(slot) == INVALID_PIPELINE) {
+            submesh.material_handle == INVALID_MATERIAL) {
             continue;
         }
         draws->push_back(

@@ -23,10 +23,10 @@ constexpr int kMinObjectCount = 1000;
 constexpr int kMaxObjectCount = 20000;
 constexpr int kDefaultObjectCount = 8000;
 
-Material MakeMaterial(PipelineHandle shader,
+Material MakeMaterial(ShaderHandle shader,
                       const Vec4& color) {
     Material material;
-    material.SetPipeline(shader);
+    material.SetShader(shader);
     material.SetVector4("baseColor", color);
     return material;
 }
@@ -122,10 +122,9 @@ int main(int argc, char* argv[]) {
     InputSystem* input = engine.GetInputSystem();
     scene->SetAutoRenderViewEnabled(false);
 
-    auto shader = assets->LoadMaterialPipeline(
-        "engine://shaders/instanced_color.vert.slang",
-        "engine://shaders/multithreaded_color.frag.slang");
-    if (!shader) {
+    auto shader = assets->LoadShader(
+        "engine://shaders/multithreaded_color.leshader");
+    if (shader == INVALID_SHADER) {
         return -1;
     }
 
@@ -165,7 +164,8 @@ int main(int argc, char* argv[]) {
             node->SetMesh(use_sphere ? sphere : cube);
             const Vec4 color =
                 MakeObjectColor(grid_index, kColumns, kRows);
-            node->SetMaterial(MakeMaterial(shader, color));
+            node->SetMaterialHandle(
+                assets->CreateMaterialHandle(MakeMaterial(shader, color)));
             node->SetFrustumCullingEnabled(frustum_culling);
             node->GetTransform().SetPosition(
                 Vec3(fx * 1.15f,

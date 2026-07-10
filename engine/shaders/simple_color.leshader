@@ -1,0 +1,37 @@
+{
+  "name": "Builtin/SimpleColor",
+  "properties": {
+    "baseColor": {
+      "type": "vector4",
+      "default": [1, 1, 1, 1]
+    },
+    "roughnessFactor": {
+      "type": "float",
+      "default": 0.6
+    },
+    "metallicFactor": {
+      "type": "float",
+      "default": 0
+    },
+    "useAlbedoTexture": {
+      "type": "int",
+      "default": 0
+    },
+    "gAlbedoMap": {
+      "type": "texture2D",
+      "default": "white"
+    },
+    "gAlbedoMapUvTransform": {
+      "type": "vector4",
+      "default": [0, 0, 1, 1]
+    }
+  },
+  "passes": [
+    {
+      "name": "Forward",
+      "type": "Forward",
+      "vertex": { "source": "./simple_color.vert.slang" },
+      "fragment": { "source": "./simple_color.frag.slang" }
+    }
+  ]
+}

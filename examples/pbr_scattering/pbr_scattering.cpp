@@ -20,7 +20,7 @@ namespace {
 
 SceneNode* CreatePBRNode(
     Scene* scene, RenderAssetManager* assets, const char* name,
-    const char* mesh_name, PipelineHandle shader,
+    const char* mesh_name, ShaderHandle shader,
     const Vec3& position, const Vec3& scale, const Material& material) {
     const MeshHandle mesh = assets->CreateProceduralMesh(mesh_name);
     if (mesh == INVALID_MESH) {
@@ -34,8 +34,9 @@ SceneNode* CreatePBRNode(
     node->GetTransform().SetScale(scale);
 
     Material instance_material = material;
-    instance_material.SetPipeline(shader);
-    node->SetMaterial(instance_material);
+    instance_material.SetShader(shader);
+    node->SetMaterialHandle(
+        assets->CreateMaterialHandle(instance_material));
     return node;
 }
 
@@ -92,20 +93,13 @@ int main(int argc, char* argv[]) {
     IWindow* window = engine.GetWindow();
     InputSystem* input = engine.GetInputSystem();
 
-    auto opaque_shader = assets->LoadMaterialPipeline(
-        "engine://shaders/pbr.vert.slang",
-        "engine://shaders/pbr.frag.slang");
+    auto opaque_shader = assets->LoadShader(
+        "engine://shaders/pbr.leshader");
+    auto scattering_shader = assets->LoadShader(
+        "engine://shaders/pbr_scattering.leshader");
 
-    MaterialPipelineDesc scattering_desc;
-    scattering_desc.vertex_shader =
-        "engine://shaders/pbr.vert.slang";
-    scattering_desc.fragment_shader =
-        "engine://shaders/pbr_scattering.frag.slang";
-    scattering_desc.pipeline_state.cull_mode = CullMode::None;
-    auto scattering_shader = assets->LoadMaterialPipeline(scattering_desc);
-
-    if (opaque_shader == INVALID_PIPELINE ||
-        scattering_shader == INVALID_PIPELINE) {
+    if (opaque_shader == INVALID_SHADER ||
+        scattering_shader == INVALID_SHADER) {
         LOG_ERROR("Failed to create PBR scattering shaders");
         return -1;
     }

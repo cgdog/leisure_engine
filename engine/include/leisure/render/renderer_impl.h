@@ -1,6 +1,7 @@
 #pragma once
 
 #include "leisure/render/renderer.h"
+#include "leisure/core/material.h"
 #include "leisure/rhi/rhi_buffer.h"
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_shader.h"
@@ -12,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <memory>
 #include <string>
@@ -88,15 +90,47 @@ namespace leisure {
 
 	        // ========== Resource Management (IRenderer interface) ==========
 
-	        ShaderHandle LoadShader(const std::string& file_path, const std::string& entry_point) override;
-	        bool ReflectShaderLayout(const std::string& file_path,
+	        ShaderModuleHandle LoadShaderModule(
+	            const std::string& file_path, const std::string& entry_point,
+	            const std::vector<RHIShaderDefine>& defines = {},
+	            bool force_runtime_compile = false) override;
+	        bool ReflectShaderModuleLayout(const std::string& file_path,
 	                                 const std::string& entry_point,
 	                                 ShaderLayout* out_layout,
-	                                 RHIShaderStage* out_stage) override;
+	                                 RHIShaderStage* out_stage,
+	                                 const std::vector<RHIShaderDefine>& defines = {}) override;
+	        ShaderHandle CreateShader(const ShaderDesc& desc) override;
+	        bool ReloadShader(
+	            ShaderHandle shader, const ShaderDesc& desc) override;
+	        uint64_t GetShaderVersion(ShaderHandle shader) const override;
+	        MaterialHandle CreateMaterialResource(
+	            const Material& material) override;
+	        bool UpdateMaterialResource(
+	            MaterialHandle handle, const Material& material) override;
+	        Material* GetMaterialResource(MaterialHandle handle) override;
+	        const Material* GetMaterialResource(
+	            MaterialHandle handle) const override;
+	        void DestroyMaterialResource(MaterialHandle handle) override;
+	        MaterialHandle CreateMaterialInstanceResource(
+	            const MaterialInstance& instance) override;
+	        bool UpdateMaterialInstanceResource(
+	            MaterialHandle handle,
+	            const MaterialInstance& instance) override;
+	        const MaterialInstance* GetMaterialInstanceResource(
+	            MaterialHandle handle) const override;
+	        bool ResolveMaterialResource(
+	            MaterialHandle handle, Material* resolved) const override;
+	        PipelineHandle GetMaterialPassPipeline(
+	            MaterialHandle material, ShaderPassType pass_type) override;
+	        PipelineHandle GetMaterialPassPipeline(
+	            MaterialHandle material,
+	            const std::string& pass_name) override;
+	        const ShaderDesc* GetShaderDesc(ShaderHandle shader) const override;
+	        void DestroyShader(ShaderHandle shader) override;
 	        MeshHandle CreateMesh(const MeshData& mesh_data) override;
-        PipelineHandle CreateGraphicsPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) override;
+        PipelineHandle CreateGraphicsPipeline(ShaderModuleHandle vertex_shader, ShaderModuleHandle fragment_shader) override;
         PipelineHandle CreateGraphicsPipeline(const GraphicsPipelineDesc& desc) override;
-        PipelineHandle CreateComputePipeline(ShaderHandle compute_shader) override;
+        PipelineHandle CreateComputePipeline(ShaderModuleHandle compute_shader) override;
         BufferHandle CreateBuffer(size_t size, RHIBufferUsage usage,
                                   const void* data = nullptr) override;
         bool UpdateBuffer(BufferHandle buffer, const void* data, size_t size,
@@ -146,7 +180,7 @@ namespace leisure {
             const RuntimeOverlayDrawData& draw_data,
             RenderGraphAttachmentOps color_attachment_ops =
                 RenderGraphAttachmentOps::LoadStore());
-        void DestroyShader(ShaderHandle shader) override;
+        void DestroyShaderModule(ShaderModuleHandle shader) override;
         void DestroyMesh(MeshHandle mesh) override;
         void DestroyPipeline(PipelineHandle pipeline) override;
         void DestroyBuffer(BufferHandle buffer) override;
@@ -166,12 +200,35 @@ namespace leisure {
 
     private:
         // Internal resource structures
-        struct ShaderResource {
+        struct ShaderModuleResource {
             std::unique_ptr<IRHIShader> shader;
             std::string source_path;
             std::string entry_point;
             std::string artifact_cache_key;
             ShaderLayout layout;
+        };
+
+        struct MaterialShaderResource {
+            struct Pass {
+                struct Variant {
+                    std::vector<ShaderModuleHandle> modules;
+                    std::unordered_map<
+                        PipelineVariantKey, PipelineHandle,
+                        PipelineVariantKeyHash> pipelines;
+                };
+
+                ShaderPassDesc desc;
+                std::unordered_map<std::string, Variant> variants;
+            };
+
+            ShaderDesc desc;
+            std::vector<Pass> passes;
+            uint64_t version = 1;
+        };
+
+        struct RetiredMaterialShaderResource {
+            MaterialShaderResource resource;
+            std::vector<bool> pending_frame_slots;
         };
 
         struct ShaderReflectionCacheEntry {
@@ -199,13 +256,16 @@ namespace leisure {
 
         struct PipelineResource {
             std::unique_ptr<IRHIPipeline> pipeline;
-            std::unordered_map<uint64_t, std::unique_ptr<IRHIPipeline>>
-                variants;
-            ShaderHandle vertex_shader;
-            ShaderHandle fragment_shader;
-            ShaderHandle compute_shader = INVALID_SHADER;
+            std::unordered_map<
+                PipelineVariantKey, std::unique_ptr<IRHIPipeline>,
+                PipelineVariantKeyHash> variants;
+            ShaderModuleHandle vertex_shader;
+            ShaderModuleHandle fragment_shader;
+            ShaderModuleHandle compute_shader = INVALID_SHADER_MODULE;
             ShaderLayout layout;
             GraphicsPipelineDesc graphics_desc;
+            PipelineVariantKey variant_key;
+            RenderQueue render_queue = RenderQueue::Opaque;
             bool blend_enable = false;
             uint32_t topology = Topology::TriangleList;
         };
@@ -276,7 +336,9 @@ namespace leisure {
                              const FrameParams* frame_override,
                              RHITextureFormat color_format,
                              uint32_t color_attachment_count,
-                             bool has_depth);
+                             bool has_depth,
+                             ShaderPassType shader_pass =
+                                 ShaderPassType::Forward);
         std::unique_ptr<IRHIPipeline> CreateGraphicsRHIPipeline(
             const GraphicsPipelineDesc& pipeline_desc,
             const ShaderLayout& pipeline_layout);
@@ -339,7 +401,8 @@ namespace leisure {
             const RenderGraphAttachmentOps& color_ops,
             const RenderGraphAttachmentOps& depth_ops,
             bool render_overlay,
-            bool frustum_culling);
+            bool frustum_culling,
+            ShaderPassType shader_pass);
         bool IsDrawVisible(const DrawCall& draw,
                            const MeshResource& mesh,
                            const FrameParams& frame) const;
@@ -359,7 +422,7 @@ namespace leisure {
             size_t* visible_count);
         bool ExecutePrepareDrawJob(
             PrepareDrawContext* context, uint32_t job_index);
-        bool CanAutoInstanceDraw(const DrawCall& draw) const;
+        bool CanAutoInstanceDraw(const DrawCall& draw);
         AutoInstanceBatchResult BuildAutoInstancedDraws(
             const std::vector<const DrawCall*>& visible_draws,
             std::vector<DrawCall>* render_draws);
@@ -368,6 +431,40 @@ namespace leisure {
             const BoundingSphere& full_bounds) const;
         const MeshResource::SubmeshRange& ResolveDrawRange(
             const MeshResource& mesh, uint32_t submesh_index) const;
+        PipelineHandle ResolveDrawPipelineHandle(
+            const DrawCall& draw,
+            ShaderPassType pass_type = ShaderPassType::Forward,
+            RHITextureFormat color_format = RHITextureFormat::B8G8R8A8_SRGB,
+            uint32_t color_attachment_count = 1,
+            bool has_depth = true);
+        PipelineHandle ResolveShaderPassVariant(
+            MaterialShaderResource& shader,
+            MaterialShaderResource::Pass& pass,
+            const std::vector<std::string>& keywords,
+            const RenderState& render_state,
+            const PipelineVariantKey& pipeline_key);
+        PipelineVariantKey BuildPipelineVariantKey(
+            RHITextureFormat color_format,
+            uint32_t color_attachment_count,
+            bool has_depth,
+            const GraphicsPipelineDesc* pipeline_desc = nullptr) const;
+        PipelineHandle ResolveErrorShaderPipeline(
+            ShaderPassType requested_pass,
+            RHITextureFormat color_format,
+            uint32_t color_attachment_count,
+            bool has_depth);
+        void ReportShaderDiagnosticOnce(
+            const std::string& key, const std::string& message);
+        void ReportMaterialMigrationOnce(
+            const std::string& key, const std::string& message);
+        void RetireMaterialShaderResource(
+            MaterialShaderResource resource);
+        void ReleaseRetiredShaderResources(uint32_t frame_index);
+        void DestroyMaterialShaderResource(
+            MaterialShaderResource* resource);
+        bool ResolveMaterialResourceRecursive(
+            MaterialHandle handle, Material* resolved,
+            std::unordered_set<MaterialHandle>* resolving) const;
         bool BeginBackbufferLoadPass(
             IRHICommandBuffer* command_buffer, uint32_t image_index,
             const RenderGraphAttachmentOps& color_attachment_ops,
@@ -409,7 +506,12 @@ namespace leisure {
         const ResourceLocator* resource_locator_ = nullptr;
 
         // Resource management
-        std::unordered_map<ShaderHandle, ShaderResource> shaders_;
+        std::unordered_map<ShaderModuleHandle, ShaderModuleResource> shaders_;
+        std::unordered_map<ShaderHandle, MaterialShaderResource>
+            material_shaders_;
+        std::unordered_map<MaterialHandle, Material> materials_;
+        std::unordered_map<MaterialHandle, MaterialInstance>
+            material_instances_;
         std::unordered_map<MeshHandle, MeshResource> meshes_;
         std::unordered_map<PipelineHandle, PipelineResource> pipelines_;
         std::unordered_map<TextureHandle, TextureResource> textures_;
@@ -417,6 +519,10 @@ namespace leisure {
         std::unordered_map<std::string, PipelineHandle> pipeline_cache_;
         std::unordered_map<std::string, ShaderReflectionCacheEntry>
             shader_reflection_cache_;
+        std::unordered_set<std::string> shader_diagnostics_;
+        ShaderHandle error_shader_ = INVALID_SHADER;
+        std::vector<RetiredMaterialShaderResource>
+            retired_material_shaders_;
 
         // RHI-level bind-group pool (backend-independent)
         std::unique_ptr<IRHIBindGroupPool> bind_group_pool_;
@@ -425,7 +531,9 @@ namespace leisure {
         std::unique_ptr<IRHISampler> fallback_sampler_;
 
         // Handle generation
-        ShaderHandle next_shader_id_ = 1;
+        ShaderModuleHandle next_shader_id_ = 1;
+        ShaderHandle next_material_shader_id_ = 1;
+        MaterialHandle next_material_id_ = 1;
         MeshHandle next_mesh_id_ = 1;
         PipelineHandle next_pipeline_id_ = 1;
         TextureHandle next_texture_id_ = 1;

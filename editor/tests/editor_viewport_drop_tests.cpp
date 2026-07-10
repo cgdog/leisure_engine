@@ -38,6 +38,8 @@ TEST(EditorViewportDropTest, RejectsUnsupportedAssetTypes) {
     EXPECT_EQ(shader_decision.action, EditorViewportAssetDropAction::None);
     EXPECT_EQ(shader_decision.unavailable_reason,
               "Viewport drop is not implemented for this asset type");
+    EXPECT_FALSE(DecideEditorViewportAssetDrop(
+        EditorAssetType::ShaderSource).supported);
 
     const EditorViewportAssetDropDecision unknown_decision =
         DecideEditorViewportAssetDrop(EditorAssetType::Unknown);

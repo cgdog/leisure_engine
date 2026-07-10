@@ -1,3 +1,5 @@
+#include "include/color.slangh"
+
 struct PSInput {
     float4 position : SV_Position;
     float3 color : COLOR;
@@ -43,5 +45,6 @@ float4 main(PSInput input) : SV_Target0 {
     float3 diffuseColor = color * (0.25 + 0.75 * diffuse) * (1.0 - metallic * 0.35);
     float3 specularColor = lerp(float3(0.04, 0.04, 0.04), color, metallic) *
         specular * (1.0 - roughness * 0.65);
-    return float4(diffuseColor + specularColor, albedo.a);
+    return float4(
+        LeisureClampColor(diffuseColor + specularColor), albedo.a);
 }

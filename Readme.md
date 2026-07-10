@@ -182,13 +182,11 @@ auto* render_assets = engine.GetRenderAssets();
 
 auto model = resources->LoadGLTF(
     "game://models/concept_kit/outpost.glb");
-auto pipeline = render_assets->LoadMaterialPipeline(
-    "engine://shaders/pbr.vert.slang",
-    "engine://shaders/pbr.frag.slang",
-    "outpost_pipeline");
+auto shader = render_assets->LoadShader(
+    "engine://shaders/pbr.leshader");
 auto instance = render_assets->CreateGLTFSceneInstance(
-    engine.GetScene(), model, pipeline);
-engine.LoadEnvironmentMap("environments/studio.hdr", 512);
+    engine.GetScene(), model, shader);
+engine.LoadEnvironmentMap("game://environments/studio.hdr", 512);
 auto cube = render_assets->CreateProceduralMesh("cube");
 ```
 
@@ -200,8 +198,8 @@ texture-registration, glTF scene-node creation, and environment-map handles.
 binding material texture paths. ResourceManager-owned meshes, textures, and
 glTF models cross into RenderAssetManager as typed resource handles; temporary
 observers stay inside the manager boundary. A `Material` stores a
-`PipelineHandle` plus parameter values, while the renderer owns and caches
-concrete backend pipeline variants.
+`ShaderHandle` plus parameter values, while the renderer owns and caches
+concrete backend pipeline variants selected from the Shader pass.
 `IRenderer` remains public for advanced rendering systems such as RenderGraph
 passes, render textures, compute dispatch, post processing, shadow helpers,
 and dynamic GPU buffers.
@@ -233,16 +231,18 @@ only for custom camera routing such as split screen, render textures, or
 manual RenderGraph passes. `FrameParams` and `MaterialParameters` remain
 advanced renderer data types for RenderGraph, compute, post-processing, and
 other low-level extensions rather than normal gameplay plumbing.
-`SceneNode::SetPipeline` remains available for low-level or legacy rendering
-code, but normal nodes should get their pipeline from their material.
+Scene nodes get their Shader from their Material. Low-level pipeline handles
+are reserved for explicit RenderGraph, compute, shadow, and post-process work.
 
-Do not include per-camera, per-object, or per-scene values in material pipeline
+Do not include per-camera, per-object, or per-scene values in Shader or pipeline
 keys. Camera matrices, object transforms, time, lighting, fog, and similar
 frame data are supplied through frame data, push constants, descriptors, or
 material parameters. Pipeline caching is for fixed GPU state such as shaders,
 vertex layout, topology, raster/depth/blend state, and render-target/depth
-formats; the renderer creates render-target variants from that fixed state
-when needed.
+formats. `Material::GetRenderState()` owns topology, polygon mode, culling,
+depth, blending, and render queue; Shader passes own only programs and semantic
+pass roles. The renderer combines Shader variants, Material state, and render
+targets into concrete pipeline variants when needed.
 
 Set `EngineConfig::application_name` for the game name reported to the RHI and
 call `Engine::RequestShutdown()` from game logic when the main loop should

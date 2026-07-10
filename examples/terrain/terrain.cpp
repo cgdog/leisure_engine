@@ -69,11 +69,9 @@ int main(int argc, char* argv[]) {
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadMaterialPipeline(
-        "engine://shaders/pbr.vert.slang",
-        "engine://shaders/physics_pbr.frag.slang"
-    );
-    if (!pipeline) return -1;
+    auto pipeline = assets->LoadShader(
+        "engine://shaders/physics_pbr.leshader");
+    if (pipeline == INVALID_SHADER) return -1;
 
     if (!engine.LoadEnvironmentMap(
             "game://physics/environment.hdr",
@@ -100,8 +98,12 @@ int main(int argc, char* argv[]) {
     if (!terrain.Initialize(renderer, terrain_desc)) return -1;
 
     std::vector<SceneNodeHandle> nodes;
+    Material terrain_material = MakeTerrainMaterial();
+    terrain_material.SetShader(pipeline);
+    const MaterialHandle terrain_material_handle =
+        assets->CreateMaterialHandle(terrain_material);
     const SceneNodeHandle terrain_node =
-        terrain.CreateNode(scene, pipeline, MakeTerrainMaterial());
+        terrain.CreateNode(scene, terrain_material_handle);
     if (!terrain_node) return -1;
     nodes.push_back(terrain_node);
 
@@ -122,8 +124,8 @@ int main(int argc, char* argv[]) {
         node->GetTransform().SetPosition(position);
         node->GetTransform().SetScale(scale);
         Material material = MakeObjectMaterial(color);
-        material.SetPipeline(pipeline);
-        node->SetMaterial(material);
+        material.SetShader(pipeline);
+        node->SetMaterialHandle(assets->CreateMaterialHandle(material));
         nodes.push_back(node->GetHandle());
         return node;
     };

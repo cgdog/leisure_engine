@@ -109,28 +109,25 @@ TEST(EditorRuntimeInspectionTest, CapturesRuntimeComponentSnapshot) {
     ASSERT_NE(renderer, nullptr);
     renderer->SetSubmeshCount(2);
 
-    Material first_material;
-    first_material.SetFloat("roughnessFactor", 0.5f);
-    first_material.SetTexture("gAlbedoMap", 9);
     renderer->SetSubmeshMesh(0, 1);
-    renderer->SetSubmeshPipeline(0, 2);
-    renderer->SetSubmeshMaterial(0, first_material);
+    renderer->SetSubmeshMaterialHandle(0, 1);
+    renderer->GetSubmeshMaterialOverrides(0)->SetFloat(
+        "roughnessFactor", 0.5f);
+    renderer->GetSubmeshMaterialOverrides(0)->SetTexture("gAlbedoMap", 9);
 
-    Material second_material;
-    second_material.SetVector4("baseColor", Vec4(0.2f, 0.3f, 0.4f, 1.0f));
     renderer->SetSubmeshMesh(1, 3);
-    renderer->SetSubmeshPipeline(1, 4);
-    renderer->SetSubmeshMaterial(1, second_material);
+    renderer->SetSubmeshMaterialHandle(1, 2);
+    renderer->GetSubmeshMaterialOverrides(1)->SetVector4(
+        "baseColor", Vec4(0.2f, 0.3f, 0.4f, 1.0f));
     renderer->SetSubmeshInstanceBuffer(1, 5, 6);
 
     auto child = std::make_unique<SceneNode>("Child");
     MeshRenderer* child_renderer = child->AddComponent<MeshRenderer>();
     ASSERT_NE(child_renderer, nullptr);
-    Material child_material;
-    child_material.SetFloat("metallicFactor", 0.25f);
     child_renderer->SetSubmeshMesh(0, 7);
-    child_renderer->SetSubmeshPipeline(0, 8);
-    child_renderer->SetSubmeshMaterial(0, child_material);
+    child_renderer->SetSubmeshMaterialHandle(0, 3);
+    child_renderer->GetSubmeshMaterialOverrides(0)->SetFloat(
+        "metallicFactor", 0.25f);
     node.AddChild(child.get());
 
     Camera::Config camera_config;

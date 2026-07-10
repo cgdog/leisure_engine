@@ -432,11 +432,11 @@ void OverlayRenderer::Cleanup() {
         if (pipeline_ != INVALID_PIPELINE) {
             renderer_->DestroyPipeline(pipeline_);
         }
-        if (vertex_shader_ != INVALID_SHADER) {
-            renderer_->DestroyShader(vertex_shader_);
+        if (vertex_shader_ != INVALID_SHADER_MODULE) {
+            renderer_->DestroyShaderModule(vertex_shader_);
         }
-        if (fragment_shader_ != INVALID_SHADER) {
-            renderer_->DestroyShader(fragment_shader_);
+        if (fragment_shader_ != INVALID_SHADER_MODULE) {
+            renderer_->DestroyShaderModule(fragment_shader_);
         }
         if (white_texture_handle_ != INVALID_TEXTURE) {
             renderer_->DestroyTexture(white_texture_handle_);
@@ -449,8 +449,8 @@ void OverlayRenderer::Cleanup() {
     vertex_buffer_ = INVALID_BUFFER;
     index_buffer_ = INVALID_BUFFER;
     pipeline_ = INVALID_PIPELINE;
-    vertex_shader_ = INVALID_SHADER;
-    fragment_shader_ = INVALID_SHADER;
+    vertex_shader_ = INVALID_SHADER_MODULE;
+    fragment_shader_ = INVALID_SHADER_MODULE;
     white_texture_handle_ = INVALID_TEXTURE;
     font_texture_handle_ = INVALID_TEXTURE;
     solid_uv_ = Vec2(0.5f);
@@ -820,12 +820,12 @@ UIRect OverlayRenderer::SnapRect(const UIRect& rect) const {
 }
 
 bool OverlayRenderer::CreatePipeline() {
-    vertex_shader_ = renderer_->LoadShader(
+    vertex_shader_ = renderer_->LoadShaderModule(
         "engine://shaders/ui/overlay.vert.slang", "main");
-    fragment_shader_ = renderer_->LoadShader(
+    fragment_shader_ = renderer_->LoadShaderModule(
         "engine://shaders/ui/overlay.frag.slang", "main");
-    if (vertex_shader_ == INVALID_SHADER ||
-        fragment_shader_ == INVALID_SHADER) {
+    if (vertex_shader_ == INVALID_SHADER_MODULE ||
+        fragment_shader_ == INVALID_SHADER_MODULE) {
         return false;
     }
 

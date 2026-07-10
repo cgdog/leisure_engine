@@ -43,16 +43,9 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    MaterialPipelineDesc pipeline_desc;
-    pipeline_desc.vertex_shader =
-        "engine://shaders/textured_quad.vert.slang";
-    pipeline_desc.fragment_shader =
-        "engine://shaders/textured_quad.frag.slang";
-    pipeline_desc.pipeline_state.cull_mode = CullMode::None;
-    pipeline_desc.pipeline_state.depth_test_enable = false;
-    pipeline_desc.pipeline_state.depth_write_enable = false;
-    auto pipeline = assets->LoadMaterialPipeline(pipeline_desc);
-    if (!pipeline) {
+    auto pipeline = assets->LoadShader(
+        "engine://shaders/textured_quad.leshader");
+    if (pipeline == INVALID_SHADER) {
         LOG_ERROR("Failed to create textured quad pipeline");
         return -1;
     }
@@ -79,10 +72,12 @@ int main(int argc, char* argv[]) {
     auto node = scene->CreateNodeForSetup("ktx2_quad");
     node->SetMesh(quad_mesh);
     Material material;
-    material.SetPipeline(pipeline);
+    material.SetShader(pipeline);
     material.SetTexture("gTexture", texture);
-    material.SetMatrix4("modelMatrix", Mat4(1.0f));
-    node->SetMaterial(material);
+    material.GetRenderState().cull_mode = CullMode::None;
+    material.GetRenderState().depth_test_enable = false;
+    material.GetRenderState().depth_write_enable = false;
+    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
 
     Camera::Config camera_config;
     camera_config.position = Vec3(0.0f, 0.0f, 2.0f);

@@ -9,6 +9,7 @@
 
 #include <leisure/core/logger.h>
 #include <leisure/core/material.h>
+#include <leisure/core/resource_locator.h>
 #include <leisure/core/resource_manager.h>
 #include <leisure/render/frame_data.h>
 #include <leisure/scene/scene.h>
@@ -124,14 +125,14 @@ void PopulateScene(leisure::Scene* scene, uint64_t node_count,
         }
 
         if (renderable) {
-            leisure::Material material;
-            material.SetPipeline(1);
-            material.SetVector4(
-                "baseColorFactor", leisure::Vec4(0.8f, 0.6f, 0.4f, 1.0f));
-            material.SetFloat("roughnessFactor", 0.5f);
-            material.SetFloat("metallicFactor", 0.1f);
             node->SetMesh(1);
-            node->SetMaterial(std::move(material));
+            node->SetMaterialHandle(1);
+            leisure::MaterialParameters* material =
+                node->GetMaterialOverrides();
+            material->SetVector4(
+                "baseColorFactor", leisure::Vec4(0.8f, 0.6f, 0.4f, 1.0f));
+            material->SetFloat("roughnessFactor", 0.5f);
+            material->SetFloat("metallicFactor", 0.1f);
         }
 
         if (index > 0) {
@@ -225,7 +226,8 @@ int main(int argc, char* argv[]) {
     PopulateScene(&render_scene, options.node_count, true);
     leisure::RenderFrameData frame_data;
 
-    leisure::ResourceManager resources(nullptr);
+    leisure::ResourceLocator resource_locator;
+    leisure::ResourceManager resources(nullptr, resource_locator);
     const leisure::MeshResourceHandle cube =
         resources.CreateProceduralMesh("cube");
     if (!cube.IsValid()) {

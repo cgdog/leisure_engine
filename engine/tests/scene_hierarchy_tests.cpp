@@ -1,7 +1,9 @@
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/scene/light_component.h>
+#include <leisure/scene/mesh_renderer.h>
 
+#include <cstring>
 #include <gtest/gtest.h>
 
 namespace leisure {
@@ -36,6 +38,45 @@ bool HasChild(const SceneNode& parent, const SceneNode* expected) {
 }
 
 }  // namespace
+
+TEST(MeshRendererMaterialTest, SlotRequiresMaterialResource) {
+    MeshRenderer renderer;
+    renderer.SetMesh(11);
+    EXPECT_FALSE(renderer.HasRenderableSubmesh());
+    renderer.SetMaterialHandle(21);
+
+    DrawCall slot_draw = renderer.CreateDrawCall(
+        Transform{}, kDefaultLayer, true);
+    EXPECT_EQ(slot_draw.material_handle, 21u);
+    EXPECT_TRUE(renderer.HasRenderableSubmesh());
+    EXPECT_EQ(slot_draw.pipeline_override, INVALID_PIPELINE);
+
+}
+
+TEST(MeshRendererShaderTest, SparseOverridesReachDrawCall) {
+    MeshRenderer renderer;
+    renderer.SetMesh(11);
+    renderer.SetMaterialHandle(42);
+    renderer.GetSubmeshMaterialOverrides(0)->SetFloat("roughness", 0.25f);
+    DrawCall draw = renderer.CreateDrawCall(
+        Transform{}, kDefaultLayer, true);
+    const MaterialValue* value = draw.material.GetValue("roughness");
+    ASSERT_NE(value, nullptr);
+    ASSERT_EQ(value->data.size(), sizeof(float));
+    float roughness = 0.0f;
+    std::memcpy(&roughness, value->data.data(), sizeof(roughness));
+    EXPECT_FLOAT_EQ(roughness, 0.25f);
+}
+
+TEST(MeshRendererShaderTest, StableMaterialHandleReachesDrawCall) {
+    MeshRenderer renderer;
+    renderer.SetMesh(11);
+    renderer.SetMaterialHandle(42);
+    EXPECT_TRUE(renderer.HasRenderableSubmesh());
+    const DrawCall draw = renderer.CreateDrawCall(
+        Transform{}, kDefaultLayer, true);
+    EXPECT_EQ(draw.material_handle, 42u);
+}
 
 TEST(SceneHierarchyTest, AddNodeReparentsNestedNodeToSceneRoot) {
     Scene scene;

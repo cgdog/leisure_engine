@@ -17,7 +17,6 @@ class IRHIDevice;
 class IRHISampler;
 class IRHITexture;
 class IRenderer;
-class Material;
 class MaterialParameters;
 class RenderGraph;
 struct RenderFrameData;
@@ -37,11 +36,12 @@ public:
     void Update(const Mat4& view_matrix, float vertical_fov_radians,
                 float aspect_ratio, float near_plane, float far_plane,
                 const Vec3& light_direction, uint32_t frame_index = 0);
+    /** Selects a frame-safe data buffer and disables shadow sampling. */
+    void UpdateDisabled(uint32_t frame_index = 0);
     bool Render(IRHICommandBuffer* command_buffer,
                 const RenderFrameData& frame_data);
     bool AddRenderGraphPasses(RenderGraph& graph,
                               const RenderFrameData& frame_data);
-    void ApplyToMaterial(Material* material) const;
     void ApplyToMaterial(MaterialParameters* material) const;
 
     CascadedShadowConfig& GetConfig() { return config_; }
@@ -61,8 +61,8 @@ private:
     CascadedShadowConfig config_;
     std::unique_ptr<IRHITexture> depth_texture_;
     std::unique_ptr<IRHISampler> depth_sampler_;
-    ShaderHandle depth_shader_ = INVALID_SHADER;
-    ShaderHandle instanced_depth_shader_ = INVALID_SHADER;
+    ShaderModuleHandle depth_shader_ = INVALID_SHADER_MODULE;
+    ShaderModuleHandle instanced_depth_shader_ = INVALID_SHADER_MODULE;
     PipelineHandle depth_pipeline_ = INVALID_PIPELINE;
     PipelineHandle instanced_depth_pipeline_ = INVALID_PIPELINE;
     TextureHandle texture_handle_ = INVALID_TEXTURE;

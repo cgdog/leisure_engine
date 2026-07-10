@@ -22,20 +22,20 @@ bool PostProcessing::Initialize(IRenderer* renderer) {
         return false;
     }
     renderer_ = renderer;
-    fullscreen_vertex_ = renderer_->LoadShader(
+    fullscreen_vertex_ = renderer_->LoadShaderModule(
         "engine://shaders/post_processing/fullscreen.vert.slang", "main");
-    bloom_extract_fragment_ = renderer_->LoadShader(
+    bloom_extract_fragment_ = renderer_->LoadShaderModule(
         "engine://shaders/post_processing/bloom_extract.frag.slang", "main");
-    bloom_blur_fragment_ = renderer_->LoadShader(
+    bloom_blur_fragment_ = renderer_->LoadShaderModule(
         "engine://shaders/post_processing/bloom_blur.frag.slang", "main");
-    bloom_composite_fragment_ = renderer_->LoadShader(
+    bloom_composite_fragment_ = renderer_->LoadShaderModule(
         "engine://shaders/post_processing/bloom_composite.frag.slang", "main");
-    vignette_fragment_ = renderer_->LoadShader(
+    vignette_fragment_ = renderer_->LoadShaderModule(
         "engine://shaders/post_processing/vignette.frag.slang", "main");
-    tone_mapping_fragment_ = renderer_->LoadShader(
+    tone_mapping_fragment_ = renderer_->LoadShaderModule(
         "engine://shaders/post_processing/tone_mapping.frag.slang", "main");
 
-    if (fullscreen_vertex_ == INVALID_SHADER ||
+    if (fullscreen_vertex_ == INVALID_SHADER_MODULE ||
         !EnsureRenderTextures(
             std::max(1u, renderer_->GetRenderWidth()),
             std::max(1u, renderer_->GetRenderHeight()))) {
@@ -75,8 +75,8 @@ void PostProcessing::Cleanup() {
             if (effect.pipeline != INVALID_PIPELINE) {
                 renderer_->DestroyPipeline(effect.pipeline);
             }
-            if (effect.fragment_shader != INVALID_SHADER) {
-                renderer_->DestroyShader(effect.fragment_shader);
+            if (effect.fragment_shader != INVALID_SHADER_MODULE) {
+                renderer_->DestroyShaderModule(effect.fragment_shader);
             }
         }
         for (PipelineHandle pipeline : {
@@ -87,12 +87,12 @@ void PostProcessing::Cleanup() {
                 renderer_->DestroyPipeline(pipeline);
             }
         }
-        for (ShaderHandle shader : {
+        for (ShaderModuleHandle shader : {
                  bloom_extract_fragment_, bloom_blur_fragment_,
                  bloom_composite_fragment_, vignette_fragment_,
                  tone_mapping_fragment_, fullscreen_vertex_}) {
-            if (shader != INVALID_SHADER) {
-                renderer_->DestroyShader(shader);
+            if (shader != INVALID_SHADER_MODULE) {
+                renderer_->DestroyShaderModule(shader);
             }
         }
         for (TextureHandle texture : {
@@ -109,12 +109,12 @@ void PostProcessing::Cleanup() {
     scene_depth_ = INVALID_TEXTURE;
     ping_ = INVALID_TEXTURE;
     pong_ = INVALID_TEXTURE;
-    fullscreen_vertex_ = INVALID_SHADER;
-    bloom_extract_fragment_ = INVALID_SHADER;
-    bloom_blur_fragment_ = INVALID_SHADER;
-    bloom_composite_fragment_ = INVALID_SHADER;
-    vignette_fragment_ = INVALID_SHADER;
-    tone_mapping_fragment_ = INVALID_SHADER;
+    fullscreen_vertex_ = INVALID_SHADER_MODULE;
+    bloom_extract_fragment_ = INVALID_SHADER_MODULE;
+    bloom_blur_fragment_ = INVALID_SHADER_MODULE;
+    bloom_composite_fragment_ = INVALID_SHADER_MODULE;
+    vignette_fragment_ = INVALID_SHADER_MODULE;
+    tone_mapping_fragment_ = INVALID_SHADER_MODULE;
     bloom_extract_pipeline_ = INVALID_PIPELINE;
     bloom_blur_pipeline_ = INVALID_PIPELINE;
     bloom_composite_pipeline_ = INVALID_PIPELINE;
@@ -128,9 +128,9 @@ void PostProcessing::Cleanup() {
 }
 
 PipelineHandle PostProcessing::CreateFullscreenPipeline(
-    ShaderHandle fragment_shader) {
-    if (fullscreen_vertex_ == INVALID_SHADER ||
-        fragment_shader == INVALID_SHADER) {
+    ShaderModuleHandle fragment_shader) {
+    if (fullscreen_vertex_ == INVALID_SHADER_MODULE ||
+        fragment_shader == INVALID_SHADER_MODULE) {
         return INVALID_PIPELINE;
     }
     GraphicsPipelineDesc desc;
@@ -213,15 +213,15 @@ PostProcessEffectHandle PostProcessing::AddCustomEffect(
     effect.enabled = desc.enabled;
     effect.parameters = desc.parameters;
     effect.fragment_shader =
-        renderer_->LoadShader(desc.fragment_shader, "main");
+        renderer_->LoadShaderModule(desc.fragment_shader, "main");
     effect.pipeline = CreateFullscreenPipeline(effect.fragment_shader);
-    if (effect.fragment_shader == INVALID_SHADER ||
+    if (effect.fragment_shader == INVALID_SHADER_MODULE ||
         effect.pipeline == INVALID_PIPELINE) {
         if (effect.pipeline != INVALID_PIPELINE) {
             renderer_->DestroyPipeline(effect.pipeline);
         }
-        if (effect.fragment_shader != INVALID_SHADER) {
-            renderer_->DestroyShader(effect.fragment_shader);
+        if (effect.fragment_shader != INVALID_SHADER_MODULE) {
+            renderer_->DestroyShaderModule(effect.fragment_shader);
         }
         return INVALID_POST_PROCESS_EFFECT;
     }

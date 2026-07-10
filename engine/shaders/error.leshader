@@ -1,0 +1,17 @@
+{
+  "name": "Builtin/Error",
+  "passes": [
+    {
+      "name": "Forward",
+      "type": "Forward",
+      "vertex": { "source": "./error.vert.slang" },
+      "fragment": { "source": "./error.frag.slang" }
+    },
+    {
+      "name": "GBuffer",
+      "type": "GBuffer",
+      "vertex": { "source": "./error.vert.slang" },
+      "fragment": { "source": "./error_gbuffer.frag.slang" }
+    }
+  ]
+}

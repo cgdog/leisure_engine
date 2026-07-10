@@ -258,8 +258,11 @@ EditorAssetType AssetDatabase::ClassifyExtension(std::string extension) {
     if (extension == ".lematerial") {
         return EditorAssetType::Material;
     }
-    if (extension == ".slang") {
+    if (extension == ".leshader") {
         return EditorAssetType::Shader;
+    }
+    if (extension == ".slang") {
+        return EditorAssetType::ShaderSource;
     }
     return EditorAssetType::Unknown;
 }
@@ -278,6 +281,8 @@ std::string AssetDatabase::TypeName(EditorAssetType type) {
             return "Material";
         case EditorAssetType::Shader:
             return "Shader";
+        case EditorAssetType::ShaderSource:
+            return "Shader Source";
         case EditorAssetType::Unknown:
         default:
             return "Unknown";

@@ -99,7 +99,7 @@ TEST(EditorAssetManifestTest, SavesAndLoadsManifest) {
 
     std::vector<EditorAssetRecord> assets = {
         AssetRecord("scenes/main.lescene", EditorAssetType::Scene, 64, 1000),
-        AssetRecord("shaders/editor.slang", EditorAssetType::Shader, 128, 2000),
+        AssetRecord("shaders/editor.slang", EditorAssetType::ShaderSource, 128, 2000),
     };
     EditorAssetManifest manifest;
     manifest.Reconcile(assets);

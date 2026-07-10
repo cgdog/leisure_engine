@@ -3,7 +3,8 @@
 `engine/shaders/shader_artifacts.json` records the checked-in offline shader
 artifacts for the current Vulkan path. It is a small release and CI guardrail:
 every `.slang` file under `engine/shaders/` must have a matching `.spv`
-artifact, and the manifest records each source and artifact size plus SHA-256.
+artifact. Schema version 2 records source and artifact size/SHA-256 together
+with the normalized path, size, and SHA-256 of every recursive literal include.
 
 This manifest is separate from the runtime shader artifact cache. Runtime cache
 entries are backend/permutation specific and can be rebuilt on demand. The
@@ -45,6 +46,9 @@ The check fails when:
 - the manifest is missing a source or has an unknown source;
 - a `.spv` exists without a matching `.slang`;
 - source or artifact size/hash no longer matches the manifest.
+- a recursive include is missing, escapes `engine/shaders`, or uses a
+  non-literal path;
+- an included `.slangh` file no longer matches its recorded size/hash.
 
 ## Future Work
 

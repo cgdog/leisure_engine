@@ -385,6 +385,9 @@ namespace leisure {
                 engine->renderer_->ResetBindGroupPool(
                     engine->current_frame_);
             }
+            if (engine->render_assets_) {
+                engine->render_assets_->PollShaderHotReload();
+            }
             return true;
         }
 
@@ -501,10 +504,12 @@ namespace leisure {
                         engine->elapsed_time_);
                 }
                 engine->scene_->BuildRenderFrameData(frame_data);
-                if (engine->cascaded_shadows_ &&
-                    engine->config_.enable_cascaded_shadows) {
+                if (engine->cascaded_shadows_) {
                     Camera* camera = engine->scene_->GetActiveCamera();
-                    if (camera && !frame_data->directional_lights.empty()) {
+                    const bool shadows_active =
+                        engine->config_.enable_cascaded_shadows && camera &&
+                        !frame_data->directional_lights.empty();
+                    if (shadows_active) {
                         const Camera::Config& camera_config =
                             camera->GetConfig();
                         engine->cascaded_shadows_->Update(
@@ -514,11 +519,14 @@ namespace leisure {
                             camera_config.far_plane,
                             frame_data->directional_lights.front().direction,
                             engine->current_frame_);
-                        for (DrawCall& draw : frame_data->draws) {
-                            engine->cascaded_shadows_->ApplyToMaterial(
-                                &draw.material);
-                        }
                         engine->cascaded_shadows_ready_for_frame_ = true;
+                    } else {
+                        engine->cascaded_shadows_->UpdateDisabled(
+                            engine->current_frame_);
+                    }
+                    for (DrawCall& draw : frame_data->draws) {
+                        engine->cascaded_shadows_->ApplyToMaterial(
+                            &draw.material);
                     }
                 }
             }
@@ -902,6 +910,13 @@ namespace leisure {
                                               *resource_locator_);
         render_assets_ = std::make_unique<RenderAssetManager>(
             resource_manager_.get(), renderer_.get());
+        render_assets_->SetShaderHotReloadConfig({
+            .enabled = config_.enable_shader_hot_reload,
+            .poll_interval = std::chrono::milliseconds(
+                config_.shader_hot_reload_poll_interval_ms),
+            .debounce = std::chrono::milliseconds(
+                config_.shader_hot_reload_debounce_ms),
+        });
         
         LOG_INFO("Renderer initialized successfully");
 
@@ -1054,7 +1069,14 @@ namespace leisure {
                 std::chrono::duration_cast<
                     std::chrono::high_resolution_clock::duration>(
                         frame_interval);
-            std::this_thread::sleep_until(deadline);
+            const auto coarse_deadline = deadline -
+                std::chrono::microseconds(750);
+            if (std::chrono::high_resolution_clock::now() < coarse_deadline) {
+                std::this_thread::sleep_until(coarse_deadline);
+            }
+            while (std::chrono::high_resolution_clock::now() < deadline) {
+                std::this_thread::yield();
+            }
         };
 
         while (!shutdown_requested_) {
@@ -1222,17 +1244,9 @@ namespace leisure {
             return nullptr;
         }
 
-        MaterialPipelineDesc skybox_desc;
-        skybox_desc.vertex_shader = "engine://shaders/skybox.vert.slang";
-        skybox_desc.fragment_shader = "engine://shaders/skybox.frag.slang";
-        skybox_desc.pipeline_state.cull_mode = CullMode::None;
-        skybox_desc.pipeline_state.depth_test_enable = false;
-        skybox_desc.pipeline_state.depth_write_enable = false;
-        skybox_desc.pipeline_state.depth_compare_op = DepthCompareOp::Always;
-
-        auto skybox_shader =
-            render_assets_->LoadMaterialPipeline(skybox_desc, name + "_shader");
-        if (skybox_shader == INVALID_PIPELINE) {
+        const ShaderHandle skybox_shader = render_assets_->LoadShader(
+            "engine://shaders/skybox.leshader");
+        if (skybox_shader == INVALID_SHADER) {
             LOG_ERROR("Failed to create skybox shader");
             return nullptr;
         }
@@ -1255,10 +1269,22 @@ namespace leisure {
         skybox_node->SetMesh(skybox_mesh_handle);
 
         Material skybox_material;
-        skybox_material.SetPipeline(skybox_shader);
+        skybox_material.SetShader(skybox_shader);
         skybox_material.SetTexture("gSkyboxMap", skybox);
         skybox_material.SetFloat("skyboxIntensity", intensity);
-        skybox_node->SetMaterial(skybox_material);
+        RenderState& skybox_state = skybox_material.GetRenderState();
+        skybox_state.render_queue = RenderQueue::Skybox;
+        skybox_state.cull_mode = CullMode::None;
+        skybox_state.depth_compare_op = DepthCompareOp::LessOrEqual;
+        skybox_state.depth_write_enable = false;
+        const MaterialHandle skybox_material_handle =
+            render_assets_->CreateMaterialHandle(skybox_material);
+        if (skybox_material_handle == INVALID_MATERIAL) {
+            LOG_ERROR("Failed to create skybox material resource");
+            scene_->RemoveNode(skybox_node->GetHandle());
+            return nullptr;
+        }
+        skybox_node->SetMaterialHandle(skybox_material_handle);
 
         SceneNode* raw_skybox = skybox_node;
         skybox_node->SetUpdateCallback([this, raw_skybox](float) {
@@ -1340,14 +1366,14 @@ namespace leisure {
 
         render_assets_.reset();
         resource_manager_.reset();
-        resource_locator_.reset();
-        runtime_paths_.reset();
-        
+
         // 3. Cleanup renderer resources (shaders, meshes, pipelines, etc.)
         if (renderer_) {
             renderer_->Cleanup();
             renderer_.reset();
         }
+        resource_locator_.reset();
+        runtime_paths_.reset();
         
         // 4. Cleanup synchronization objects (semaphores, fences)
         CleanupSyncObjects();

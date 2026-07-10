@@ -20,40 +20,30 @@ bool DeferredRendering::Initialize(IRenderer* renderer) {
     Cleanup();
     if (!renderer) return false;
     renderer_ = renderer;
-    geometry_vertex_ = renderer_->LoadShader(
-        "engine://shaders/pbr.vert.slang", "main");
-    geometry_fragment_ = renderer_->LoadShader(
-        "engine://shaders/deferred_gbuffer.frag.slang", "main");
-    fullscreen_vertex_ = renderer_->LoadShader(
+    ShaderDesc geometry_desc;
+    geometry_desc.name = "Builtin/DeferredGBuffer";
+    geometry_desc.passes.push_back({
+        .name = "GBuffer",
+        .type = ShaderPassType::GBuffer,
+        .vertex = {"engine://shaders/pbr.vert.slang", "main"},
+        .fragment = {
+            "engine://shaders/deferred_gbuffer.frag.slang", "main"},
+    });
+    geometry_shader_ = renderer_->CreateShader(geometry_desc);
+    fullscreen_vertex_ = renderer_->LoadShaderModule(
         "engine://shaders/post_processing/fullscreen.vert.slang", "main");
-    lighting_fragment_ = renderer_->LoadShader(
+    lighting_fragment_ = renderer_->LoadShaderModule(
         "engine://shaders/deferred_lighting.frag.slang", "main");
 
-    if (geometry_vertex_ == INVALID_SHADER ||
-        geometry_fragment_ == INVALID_SHADER ||
-        fullscreen_vertex_ == INVALID_SHADER ||
-        lighting_fragment_ == INVALID_SHADER ||
+    if (geometry_shader_ == INVALID_SHADER ||
+        fullscreen_vertex_ == INVALID_SHADER_MODULE ||
+        lighting_fragment_ == INVALID_SHADER_MODULE ||
         !EnsureRenderTextures(
             std::max(1u, renderer_->GetRenderWidth()),
             std::max(1u, renderer_->GetRenderHeight()))) {
         Cleanup();
         return false;
     }
-
-    TextureInfo gbuffer_info;
-    if (!renderer_->GetTextureInfo(gbuffer_albedo_, &gbuffer_info)) {
-        Cleanup();
-        return false;
-    }
-
-    GraphicsPipelineDesc geometry_desc;
-    geometry_desc.vertex_shader = geometry_vertex_;
-    geometry_desc.fragment_shader = geometry_fragment_;
-    geometry_desc.color_attachment_format =
-        ToPipelineAttachmentFormat(gbuffer_info.format);
-    geometry_desc.color_attachment_count = 3;
-    geometry_desc.depth_attachment_format = Format::D32_SFLOAT;
-    geometry_pipeline_ = renderer_->CreateGraphicsPipeline(geometry_desc);
 
     GraphicsPipelineDesc lighting_desc;
     lighting_desc.vertex_shader = fullscreen_vertex_;
@@ -62,29 +52,23 @@ bool DeferredRendering::Initialize(IRenderer* renderer) {
     lighting_desc.depth_write_enable = false;
     lighting_pipeline_ = renderer_->CreateGraphicsPipeline(lighting_desc);
 
-    return geometry_pipeline_ != INVALID_PIPELINE &&
+    return geometry_shader_ != INVALID_SHADER &&
         lighting_pipeline_ != INVALID_PIPELINE;
 }
 
 void DeferredRendering::Cleanup() {
     if (renderer_) {
-        if (geometry_pipeline_ != INVALID_PIPELINE) {
-            renderer_->DestroyPipeline(geometry_pipeline_);
+        if (geometry_shader_ != INVALID_SHADER) {
+            renderer_->DestroyShader(geometry_shader_);
         }
         if (lighting_pipeline_ != INVALID_PIPELINE) {
             renderer_->DestroyPipeline(lighting_pipeline_);
         }
-        if (geometry_vertex_ != INVALID_SHADER) {
-            renderer_->DestroyShader(geometry_vertex_);
+        if (fullscreen_vertex_ != INVALID_SHADER_MODULE) {
+            renderer_->DestroyShaderModule(fullscreen_vertex_);
         }
-        if (geometry_fragment_ != INVALID_SHADER) {
-            renderer_->DestroyShader(geometry_fragment_);
-        }
-        if (fullscreen_vertex_ != INVALID_SHADER) {
-            renderer_->DestroyShader(fullscreen_vertex_);
-        }
-        if (lighting_fragment_ != INVALID_SHADER) {
-            renderer_->DestroyShader(lighting_fragment_);
+        if (lighting_fragment_ != INVALID_SHADER_MODULE) {
+            renderer_->DestroyShaderModule(lighting_fragment_);
         }
         if (gbuffer_albedo_ != INVALID_TEXTURE) {
             renderer_->DestroyTexture(gbuffer_albedo_);
@@ -99,12 +83,10 @@ void DeferredRendering::Cleanup() {
             renderer_->DestroyTexture(gbuffer_depth_);
         }
     }
-    geometry_pipeline_ = INVALID_PIPELINE;
+    geometry_shader_ = INVALID_SHADER;
     lighting_pipeline_ = INVALID_PIPELINE;
-    geometry_vertex_ = INVALID_SHADER;
-    geometry_fragment_ = INVALID_SHADER;
-    fullscreen_vertex_ = INVALID_SHADER;
-    lighting_fragment_ = INVALID_SHADER;
+    fullscreen_vertex_ = INVALID_SHADER_MODULE;
+    lighting_fragment_ = INVALID_SHADER_MODULE;
     gbuffer_albedo_ = INVALID_TEXTURE;
     gbuffer_normal_ = INVALID_TEXTURE;
     gbuffer_material_ = INVALID_TEXTURE;
@@ -190,6 +172,7 @@ bool DeferredRendering::AddRenderGraphPasses(
                 gbuffer_albedo_, gbuffer_normal_, gbuffer_material_,
             };
             desc.depth_target = gbuffer_depth_;
+            desc.shader_pass = ShaderPassType::GBuffer;
             desc.clear_color = frame_data.clear_color;
             desc.color_attachment_ops = context.GetAttachmentOps(
                 RenderGraphResource::Texture(gbuffer_albedo_),

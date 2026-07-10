@@ -28,6 +28,8 @@ namespace leisure {
         uint32_t offset = 0;
         /** Attribute storage format. */
         RHIFormat format = RHIFormat::Undefined;
+
+        bool operator==(const RHIVertexAttribute&) const = default;
     };
 
     /**
@@ -40,6 +42,8 @@ namespace leisure {
         uint32_t stride = 0;
         /** Zero for per-vertex, one for per-instance input. */
         uint32_t input_rate = 0;
+
+        bool operator==(const RHIVertexBinding&) const = default;
     };
 
     /** Backend-independent depth comparison operation. */
@@ -129,6 +133,10 @@ namespace leisure {
         RHIFormat color_attachment_format = RHIFormat::Undefined;
         uint32_t color_attachment_count = 1;
         RHIFormat depth_attachment_format = RHIFormat::Undefined;
+        /** Rasterization sample count; currently render targets use one sample. */
+        uint32_t sample_count = 1;
+        /** Renderer-defined backend compatibility feature bits. */
+        uint64_t backend_compatibility_bits = 0;
 
         /** Depth test/write and comparison state. */
         bool depth_test_enable = true;

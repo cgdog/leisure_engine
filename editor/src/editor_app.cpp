@@ -55,7 +55,7 @@ constexpr std::array<std::string_view, 2> kCameraProjectionLabels = {
     "Perspective",
     "Orthographic",
 };
-constexpr std::array<EditorAssetType, 7> kAssetTypeFilters = {
+constexpr std::array<EditorAssetType, 8> kAssetTypeFilters = {
     EditorAssetType::Unknown,
     EditorAssetType::Scene,
     EditorAssetType::GLTF,
@@ -63,6 +63,7 @@ constexpr std::array<EditorAssetType, 7> kAssetTypeFilters = {
     EditorAssetType::Environment,
     EditorAssetType::Material,
     EditorAssetType::Shader,
+    EditorAssetType::ShaderSource,
 };
 constexpr std::array<std::string_view, 3> kPhysicsMotionLabels = {
     "Static",
@@ -196,6 +197,8 @@ std::string_view AssetTypeFilterLabel(EditorAssetType type) {
             return "Material";
         case EditorAssetType::Shader:
             return "Shader";
+        case EditorAssetType::ShaderSource:
+            return "Shader Source";
     }
     return "All Types";
 }
@@ -208,6 +211,38 @@ std::string_view ShaderStageName(RHIShaderStage stage) {
             return "Fragment";
         case RHIShaderStage::Compute:
             return "Compute";
+    }
+    return "Unknown";
+}
+
+std::string_view ShaderReloadStateName(ShaderReloadState state) {
+    switch (state) {
+        case ShaderReloadState::Idle:
+            return "Idle";
+        case ShaderReloadState::Pending:
+            return "Pending";
+        case ShaderReloadState::Reloaded:
+            return "Reloaded";
+        case ShaderReloadState::Failed:
+            return "Failed";
+    }
+    return "Unknown";
+}
+
+std::string_view ShaderPassTypeName(ShaderPassType type) {
+    switch (type) {
+        case ShaderPassType::Forward:
+            return "Forward";
+        case ShaderPassType::ShadowCaster:
+            return "ShadowCaster";
+        case ShaderPassType::DepthOnly:
+            return "DepthOnly";
+        case ShaderPassType::GBuffer:
+            return "GBuffer";
+        case ShaderPassType::Overlay:
+            return "Overlay";
+        case ShaderPassType::Custom:
+            return "Custom";
     }
     return "Unknown";
 }
@@ -330,6 +365,27 @@ std::string FormatAssetModifiedTime(const EditorAssetRecord& asset) {
 #else
     if (::localtime_r(&modified_time, &local_time) == nullptr) {
         return std::to_string(asset.modified_time_seconds) + " unix seconds";
+    }
+#endif
+    std::ostringstream stream;
+    stream << std::put_time(&local_time, "%Y-%m-%d %H:%M:%S");
+    return stream.str();
+}
+
+std::string FormatReloadEventTime(
+    std::chrono::system_clock::time_point time) {
+    if (time.time_since_epoch().count() == 0) {
+        return "never";
+    }
+    const std::time_t value = std::chrono::system_clock::to_time_t(time);
+    std::tm local_time{};
+#if defined(_WIN32)
+    if (localtime_s(&local_time, &value) != 0) {
+        return "unavailable";
+    }
+#else
+    if (::localtime_r(&value, &local_time) == nullptr) {
+        return "unavailable";
     }
 #endif
     std::ostringstream stream;
@@ -720,6 +776,7 @@ bool EditorApp::Initialize(int argc, char** argv) {
     config.enable_tool_ui = true;
     config.enable_performance_stats = true;
     config.enable_physics = true;
+    config.enable_shader_hot_reload = true;
 
     if (!engine_.Initialize(config)) {
         LOG_ERROR("Failed to initialize Leisure Editor");
@@ -6031,7 +6088,8 @@ void EditorApp::DrawAssetImportSettings(
     ui.EndDisabled();
     if (!editable && asset.type != EditorAssetType::Scene &&
         asset.type != EditorAssetType::Material &&
-        asset.type != EditorAssetType::Shader) {
+        asset.type != EditorAssetType::Shader &&
+        asset.type != EditorAssetType::ShaderSource) {
         ui.SetItemTooltip("Asset editing is disabled in Play Mode");
     }
 
@@ -6070,7 +6128,8 @@ void EditorApp::DrawSelectedAssetPreview(ToolUI& ui,
         DrawSelectedSceneAssetPreview(ui, asset);
         return;
     }
-    if (asset.type == EditorAssetType::Shader) {
+    if (asset.type == EditorAssetType::Shader ||
+        asset.type == EditorAssetType::ShaderSource) {
         DrawSelectedShaderAssetPreview(ui, asset);
         return;
     }
@@ -6536,6 +6595,75 @@ void EditorApp::DrawSelectedShaderAssetPreview(
         return;
     }
 
+    if (asset.type == EditorAssetType::Shader) {
+        RenderAssetManager* assets = engine_.GetRenderAssets();
+        const std::string identifier =
+            GameResourceIdentifier(asset.relative_path);
+        std::optional<ShaderReloadStatus> reload_status = assets ?
+            assets->GetShaderReloadStatus(identifier) : std::nullopt;
+        if (reload_status &&
+            reload_status->version != asset_preview_.shader_version) {
+            asset_preview_cache_.Invalidate(
+                asset.relative_path, asset.type);
+            ResetAssetPreview();
+            if (!EnsureSelectedShaderAssetPreview(asset)) {
+                ui.TextFormat("%s", asset_preview_.status.c_str());
+                return;
+            }
+            reload_status = assets->GetShaderReloadStatus(identifier);
+        }
+        ui.TextFormat("Name: %s", asset_preview_.shader_name.c_str());
+        ui.TextFormat("Version: %llu",
+                      static_cast<unsigned long long>(
+                          asset_preview_.shader_version));
+        ui.TextFormat("Passes: %u", asset_preview_.shader_pass_count);
+        ui.TextFormat("Properties: %u",
+                      asset_preview_.shader_property_count);
+        ui.TextFormat("Keywords: %u",
+                      asset_preview_.shader_keyword_count);
+        for (const std::string& pass : asset_preview_.shader_passes) {
+            ui.TextFormat("  %s", pass.c_str());
+        }
+
+        if (reload_status) {
+            ui.TextFormat("Reload: %s",
+                          std::string(ShaderReloadStateName(
+                              reload_status->state)).c_str());
+            ui.TextFormat("Dependencies: %u",
+                          static_cast<uint32_t>(
+                              reload_status->dependencies.size()));
+            for (const std::string& dependency :
+                 reload_status->dependencies) {
+                ui.TextFormat("  %s", dependency.c_str());
+            }
+            ui.TextFormat("Successful Reloads: %llu",
+                          static_cast<unsigned long long>(
+                              reload_status->reload_count));
+            ui.TextFormat("Failed Reloads: %llu",
+                          static_cast<unsigned long long>(
+                              reload_status->failure_count));
+            ui.TextFormat("Last Event: %s",
+                          FormatReloadEventTime(
+                              reload_status->last_event_time).c_str());
+            if (!reload_status->last_error.empty()) {
+                ui.TextFormat("Last Error: %s",
+                              reload_status->last_error.c_str());
+            }
+        }
+        if (assets && ui.Button("Reload Shader")) {
+            const bool reloaded = assets->ReloadShader(identifier);
+            AddLog(reloaded ? "Info" : "Error",
+                   reloaded ? "Reloaded Shader: " + asset.relative_path :
+                              "Shader reload failed: " +
+                                  assets->GetLastShaderError());
+            asset_preview_cache_.Invalidate(
+                asset.relative_path, asset.type);
+            ResetAssetPreview();
+            ResetAssetValidation();
+        }
+        return;
+    }
+
     ui.TextFormat("Entry: %s", asset_preview_.shader_entry_point.c_str());
     ui.TextFormat("Stage: %s", asset_preview_.shader_stage.c_str());
     ui.TextFormat("Push Constants: %u bytes",
@@ -6598,7 +6726,8 @@ void EditorApp::DrawSelectedAssetValidation(ToolUI& ui,
         asset.type == EditorAssetType::Environment ||
         asset.type == EditorAssetType::Material ||
         asset.type == EditorAssetType::Scene ||
-        asset.type == EditorAssetType::Shader;
+        asset.type == EditorAssetType::Shader ||
+        asset.type == EditorAssetType::ShaderSource;
     if (!supported) {
         ui.Text("Validation is not available for this asset type");
         return;
@@ -7074,6 +7203,49 @@ bool EditorApp::EnsureSelectedShaderAssetPreview(
     asset_preview_.attempted = true;
     asset_preview_.shader_entry_point = "main";
 
+    if (asset.type == EditorAssetType::Shader) {
+        RenderAssetManager* assets = engine_.GetRenderAssets();
+        if (!assets) {
+            asset_preview_.status =
+                "Shader preview unavailable: no render asset manager";
+            StoreAssetPreviewInCache(asset, false);
+            return false;
+        }
+        const ShaderHandle shader = assets->LoadShader(
+            GameResourceIdentifier(asset.relative_path));
+        if (shader == INVALID_SHADER) {
+            asset_preview_.status = "Shader load failed: " +
+                assets->GetLastShaderError();
+            StoreAssetPreviewInCache(asset, false);
+            return false;
+        }
+        IRenderer* renderer = engine_.GetRenderer();
+        const ShaderDesc* desc = renderer ?
+            renderer->GetShaderDesc(shader) : nullptr;
+        if (!desc) {
+            asset_preview_.status =
+                "Shader preview failed: renderer metadata unavailable";
+            StoreAssetPreviewInCache(asset, false);
+            return false;
+        }
+        asset_preview_.shader_name = desc->name;
+        asset_preview_.shader_version = renderer->GetShaderVersion(shader);
+        asset_preview_.shader_pass_count =
+            static_cast<uint32_t>(desc->passes.size());
+        asset_preview_.shader_keyword_count =
+            static_cast<uint32_t>(desc->keywords.size());
+        asset_preview_.shader_property_count =
+            static_cast<uint32_t>(desc->properties.size());
+        for (const ShaderPassDesc& pass : desc->passes) {
+            asset_preview_.shader_passes.push_back(
+                pass.name + " (" +
+                std::string(ShaderPassTypeName(pass.type)) + ")");
+        }
+        asset_preview_.status = "Ready";
+        StoreAssetPreviewInCache(asset, true);
+        return true;
+    }
+
     IRenderer* renderer = engine_.GetRenderer();
     if (!renderer) {
         asset_preview_.status = "Shader preview unavailable: no renderer";
@@ -7083,7 +7255,7 @@ bool EditorApp::EnsureSelectedShaderAssetPreview(
 
     ShaderLayout layout;
     RHIShaderStage stage = RHIShaderStage::Vertex;
-    if (!renderer->ReflectShaderLayout(
+    if (!renderer->ReflectShaderModuleLayout(
             GameResourceIdentifier(asset.relative_path), "main", &layout,
             &stage)) {
         asset_preview_.status = "Shader preview failed: " +
@@ -7449,7 +7621,33 @@ void EditorApp::ValidateSelectedAsset(const EditorAssetRecord& asset) {
             asset_validation_.detail = detail.str();
             return;
         }
-        case EditorAssetType::Shader: {
+        case EditorAssetType::Shader:
+        case EditorAssetType::ShaderSource: {
+            if (asset.type == EditorAssetType::Shader) {
+                RenderAssetManager* assets = engine_.GetRenderAssets();
+                const ShaderHandle shader = assets ? assets->LoadShader(
+                    GameResourceIdentifier(asset.relative_path)) :
+                    INVALID_SHADER;
+                IRenderer* renderer = engine_.GetRenderer();
+                const ShaderDesc* desc =
+                    renderer && shader != INVALID_SHADER ?
+                        renderer->GetShaderDesc(shader) : nullptr;
+                if (!desc) {
+                    asset_validation_.status = "Shader validation failed";
+                    asset_validation_.detail = assets ?
+                        assets->GetLastShaderError() :
+                        "No render asset manager is available";
+                    return;
+                }
+                asset_validation_.success = true;
+                asset_validation_.status = "Shader validated";
+                asset_validation_.detail =
+                    std::to_string(desc->passes.size()) + " passes, " +
+                    std::to_string(desc->properties.size()) +
+                    " properties, version " +
+                    std::to_string(renderer->GetShaderVersion(shader));
+                return;
+            }
             IRenderer* renderer = engine_.GetRenderer();
             if (!renderer) {
                 asset_validation_.status = "Shader reflector unavailable";
@@ -7459,7 +7657,7 @@ void EditorApp::ValidateSelectedAsset(const EditorAssetRecord& asset) {
 
             ShaderLayout layout;
             RHIShaderStage stage = RHIShaderStage::Vertex;
-            if (!renderer->ReflectShaderLayout(
+            if (!renderer->ReflectShaderModuleLayout(
                     GameResourceIdentifier(asset.relative_path), "main",
                     &layout, &stage)) {
                 asset_validation_.status = "Shader reflection failed";

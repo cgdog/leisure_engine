@@ -19,10 +19,10 @@ using namespace leisure;
 
 namespace {
 
-Material MakeColorMaterial(PipelineHandle pipeline,
+Material MakeColorMaterial(ShaderHandle pipeline,
                            const Vec4& color) {
     Material material;
-    material.SetPipeline(pipeline);
+    material.SetShader(pipeline);
     material.SetVector4("baseColor", color);
     material.SetFloat("roughnessFactor", 0.9f);
     material.SetFloat("metallicFactor", 0.0f);
@@ -61,28 +61,16 @@ int main(int argc, char* argv[]) {
     Scene* scene = engine.GetScene();
     InputSystem* input = engine.GetInputSystem();
 
-    MaterialPipelineDesc scene_desc;
-    scene_desc.vertex_shader =
-        "engine://shaders/simple_color.vert.slang";
-    scene_desc.fragment_shader =
-        "engine://shaders/simple_color.frag.slang";
-    auto scene_shader = assets->LoadMaterialPipeline(scene_desc);
-    if (scene_shader == INVALID_PIPELINE) {
+    auto scene_shader = assets->LoadShader(
+        "engine://shaders/simple_color.leshader");
+    if (scene_shader == INVALID_SHADER) {
         LOG_ERROR("Failed to create scene shader");
         return -1;
     }
 
-    MaterialPipelineDesc particle_desc;
-    particle_desc.vertex_shader =
-        "engine://shaders/particle_billboard.vert.slang";
-    particle_desc.fragment_shader =
-        "engine://shaders/particle_billboard.frag.slang";
-    particle_desc.pipeline_state.blend_enable = true;
-    particle_desc.pipeline_state.depth_write_enable = false;
-    particle_desc.pipeline_state.cull_mode = CullMode::None;
-    auto particle_shader =
-        assets->LoadMaterialPipeline(particle_desc, "particle_billboard");
-    if (particle_shader == INVALID_PIPELINE) {
+    auto particle_shader = assets->LoadShader(
+        "engine://shaders/particle_billboard.leshader");
+    if (particle_shader == INVALID_SHADER) {
         LOG_ERROR("Failed to create particle shader");
         return -1;
     }
@@ -99,15 +87,16 @@ int main(int argc, char* argv[]) {
 
     auto floor = scene->CreateNodeForSetup("Floor");
     floor->SetMesh(floor_mesh);
-    floor->SetMaterial(MakeColorMaterial(
-        scene_shader, Vec4(0.16f, 0.18f, 0.20f, 1.0f)));
+    floor->SetMaterialHandle(assets->CreateMaterialHandle(MakeColorMaterial(
+        scene_shader, Vec4(0.16f, 0.18f, 0.20f, 1.0f))));
     floor->GetTransform().SetPosition(Vec3(0.0f, -0.08f, 0.0f));
     floor->GetTransform().SetScale(Vec3(8.0f, 0.08f, 8.0f));
 
     auto emitter_base = scene->CreateNodeForSetup("EmitterBase");
     emitter_base->SetMesh(pillar_mesh);
-    emitter_base->SetMaterial(MakeColorMaterial(
-        scene_shader, Vec4(0.34f, 0.30f, 0.26f, 1.0f)));
+    emitter_base->SetMaterialHandle(assets->CreateMaterialHandle(
+        MakeColorMaterial(
+            scene_shader, Vec4(0.34f, 0.30f, 0.26f, 1.0f))));
     emitter_base->GetTransform().SetPosition(Vec3(0.0f, 0.22f, 0.0f));
     emitter_base->GetTransform().SetScale(Vec3(0.55f, 0.28f, 0.55f));
 
@@ -143,11 +132,17 @@ int main(int argc, char* argv[]) {
     particle_node->SetMesh(particle_mesh);
     particle_node->SetFrustumCullingEnabled(false);
     Material particle_material;
-    particle_material.SetPipeline(particle_shader);
+    particle_material.SetShader(particle_shader);
     particle_material.SetVector4("baseColor", Vec4(1.0f));
     particle_material.SetInt("useParticleTexture", 0);
     particle_material.SetFloat("softEdge", 0.42f);
-    particle_node->SetMaterial(particle_material);
+    RenderState& particle_state = particle_material.GetRenderState();
+    particle_state.render_queue = RenderQueue::Transparent;
+    particle_state.cull_mode = CullMode::None;
+    particle_state.depth_write_enable = false;
+    particle_state.blend_enable = true;
+    particle_node->SetMaterialHandle(
+        assets->CreateMaterialHandle(particle_material));
 
     Camera::Config camera_config;
     camera_config.position = Vec3(0.0f, 3.1f, 8.4f);
@@ -217,7 +212,8 @@ int main(int argc, char* argv[]) {
             }
             if (ui.SliderFloat("Soft edge", &soft_edge, 0.02f, 0.8f,
                                "%.2f")) {
-                if (Material* material = particle_node->GetMaterial()) {
+                if (MaterialParameters* material =
+                        particle_node->GetMaterialOverrides()) {
                     material->SetFloat("softEdge", soft_edge);
                 }
             }

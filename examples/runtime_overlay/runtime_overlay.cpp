@@ -104,10 +104,9 @@ int main(int argc, char* argv[]) {
     Scene* scene = engine.GetScene();
     IWindow* window = engine.GetWindow();
 
-    auto pipeline = assets->LoadMaterialPipeline(
-        "engine://shaders/simple_color.vert.slang",
-        "engine://shaders/simple_color.frag.slang");
-    if (!pipeline) {
+    auto pipeline = assets->LoadShader(
+        "engine://shaders/simple_color.leshader");
+    if (pipeline == INVALID_SHADER) {
         LOG_ERROR("Failed to create simple color pipeline");
         return -1;
     }
@@ -142,8 +141,8 @@ int main(int argc, char* argv[]) {
         actor.node = node->GetHandle();
         node->SetMesh(sphere_handle);
         Material material = MakeMaterial(actor.color);
-        material.SetPipeline(pipeline);
-        node->SetMaterial(material);
+        material.SetShader(pipeline);
+        node->SetMaterialHandle(assets->CreateMaterialHandle(material));
         node->GetTransform().SetScale(Vec3(0.45f));
         actors.push_back(std::move(actor));
     }

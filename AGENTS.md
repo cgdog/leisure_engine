@@ -207,6 +207,13 @@ The editor implementation plan is documented in
 `editor/docs/EDITOR_IMPLEMENTATION_PLAN.md`. Treat it as the starting point
 when implementing editor work.
 
+Editor work is currently low priority. Prefer Engine architecture, runtime,
+rendering, resource, and correctness work. Do not modify code under `editor/`
+unless an Engine change causes an editor compile failure or another concrete
+non-feature integration problem that must be fixed. Defer editor features,
+workflow improvements, UI additions, and editor-only refactors until editor
+development is explicitly reprioritized by the user.
+
 Planned editor direction:
 
 - Build and iterate on the standalone `leisure_editor` executable under

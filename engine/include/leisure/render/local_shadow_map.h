@@ -19,7 +19,6 @@ class IRHIDevice;
 class IRHISampler;
 class IRHITexture;
 class IRenderer;
-class Material;
 class MaterialParameters;
 class RenderGraph;
 struct RenderFrameData;
@@ -67,8 +66,6 @@ public:
     /** Adds local shadow depth passes to a RenderGraph. */
     bool AddRenderGraphPasses(RenderGraph& graph,
                               const RenderFrameData& frame_data);
-    /** Binds local shadow texture and data to a Material. */
-    void ApplyToMaterial(Material* material) const;
     /** Binds local shadow texture and data to raw parameters. */
     void ApplyToMaterial(MaterialParameters* material) const;
 
@@ -99,7 +96,7 @@ private:
     LocalShadowConfig config_;
     std::unique_ptr<IRHITexture> depth_texture_;
     std::unique_ptr<IRHISampler> depth_sampler_;
-    ShaderHandle depth_shader_ = INVALID_SHADER;
+    ShaderModuleHandle depth_shader_ = INVALID_SHADER_MODULE;
     PipelineHandle depth_pipeline_ = INVALID_PIPELINE;
     TextureHandle texture_handle_ = INVALID_TEXTURE;
     std::vector<BufferHandle> data_buffer_handles_;

@@ -302,7 +302,20 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
 
     VkPipelineMultisampleStateCreateInfo multisampling{};
     multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    switch (desc.sample_count) {
+        case 2:
+            multisampling.rasterizationSamples = VK_SAMPLE_COUNT_2_BIT;
+            break;
+        case 4:
+            multisampling.rasterizationSamples = VK_SAMPLE_COUNT_4_BIT;
+            break;
+        case 8:
+            multisampling.rasterizationSamples = VK_SAMPLE_COUNT_8_BIT;
+            break;
+        default:
+            multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+            break;
+    }
 
     VkPipelineColorBlendAttachmentState blend_attachment{};
     blend_attachment.colorWriteMask = desc.color_write_mask;

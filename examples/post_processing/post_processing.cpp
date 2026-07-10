@@ -47,13 +47,12 @@ int main(int argc, char* argv[]) {
     RenderAssetManager* assets = engine.GetRenderAssets();
     Scene* scene = engine.GetScene();
 
-    auto pipeline = assets->LoadMaterialPipeline(
-        "engine://shaders/simple_color.vert.slang",
-        "engine://shaders/simple_color.frag.slang");
+    auto pipeline = assets->LoadShader(
+        "engine://shaders/simple_color.leshader");
 
     const MeshHandle cube = assets->CreateProceduralMesh("cube");
     const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
-    if (!pipeline || cube == INVALID_MESH ||
+    if (pipeline == INVALID_SHADER || cube == INVALID_MESH ||
         sphere == INVALID_MESH) {
         return -1;
     }
@@ -89,9 +88,9 @@ int main(int argc, char* argv[]) {
         node->GetTransform().SetPosition(object.position);
         node->GetTransform().SetScale(object.scale);
         Material material;
-        material.SetPipeline(pipeline);
+        material.SetShader(pipeline);
         material.SetVector4("baseColor", object.color);
-        node->SetMaterial(material);
+        node->SetMaterialHandle(assets->CreateMaterialHandle(material));
         nodes.push_back(node->GetHandle());
     }
 

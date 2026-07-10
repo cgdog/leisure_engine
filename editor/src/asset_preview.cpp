@@ -185,6 +185,10 @@ std::string ShaderPropertyTypeName(ShaderPropertyType type) {
         return "Vector4";
     case ShaderPropertyType::Matrix4:
         return "Matrix4";
+    case ShaderPropertyType::Texture2D:
+        return "Texture2D";
+    case ShaderPropertyType::TextureCube:
+        return "TextureCube";
     case ShaderPropertyType::Unknown:
         break;
     }

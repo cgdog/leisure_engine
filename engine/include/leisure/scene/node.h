@@ -1,8 +1,8 @@
 #pragma once
 
 #include "leisure/core/layer.h"
-#include "leisure/core/material.h"
 #include "leisure/core/transform.h"
+#include "leisure/render/material.h"
 #include "leisure/render/renderer.h"
 #include "leisure/scene/component.h"
 #include "leisure/scene/scene_node_handle.h"
@@ -97,20 +97,17 @@ namespace leisure {
         Transform& GetTransform() { return transform_; }
         const Transform& GetTransform() const { return transform_; }
 
-        /** Configures default MeshRenderer mesh, pipeline, texture, material. */
+        /** Configures default MeshRenderer mesh, texture, and material. */
         void SetMesh(MeshHandle mesh);
         MeshHandle GetMesh() const;
-
-        void SetPipeline(PipelineHandle pipeline);
-        PipelineHandle GetPipeline() const;
-        PipelineHandle GetResolvedPipeline() const;
 
         void SetTexture(TextureHandle texture);
         TextureHandle GetTexture() const;
 
-        void SetMaterial(Material material);
-        Material* GetMaterial();
-        const Material* GetMaterial() const;
+        void SetMaterialHandle(MaterialHandle material);
+        MaterialHandle GetMaterialHandle() const;
+        MaterialParameters* GetMaterialOverrides();
+        const MaterialParameters* GetMaterialOverrides() const;
 
         /** Configures legacy per-draw lighting and camera parameters. */
         void SetLighting(const LightingParams& lighting);

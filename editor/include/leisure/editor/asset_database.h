@@ -16,6 +16,7 @@ enum class EditorAssetType {
     Environment,
     Material,
     Shader,
+    ShaderSource,
 };
 
 enum class EditorAssetSortMode {

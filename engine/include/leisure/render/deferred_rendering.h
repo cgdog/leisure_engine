@@ -30,9 +30,9 @@ public:
     /** Returns whether deferred passes are enabled. */
     bool IsEnabled() const { return enabled_; }
 
-    /** Returns the pipeline applications use for G-buffer geometry. */
-    PipelineHandle GetGeometryPipeline() const {
-        return geometry_pipeline_;
+    /** Returns the Shader applications use for G-buffer geometry. */
+    ShaderHandle GetGeometryShader() const {
+        return geometry_shader_;
     }
 
     /** Returns mutable fullscreen-lighting material parameters. */
@@ -61,12 +61,10 @@ private:
     TextureHandle gbuffer_material_ = INVALID_TEXTURE;
     TextureHandle gbuffer_depth_ = INVALID_TEXTURE;
 
-    ShaderHandle geometry_vertex_ = INVALID_SHADER;
-    ShaderHandle geometry_fragment_ = INVALID_SHADER;
-    ShaderHandle fullscreen_vertex_ = INVALID_SHADER;
-    ShaderHandle lighting_fragment_ = INVALID_SHADER;
+    ShaderModuleHandle fullscreen_vertex_ = INVALID_SHADER_MODULE;
+    ShaderModuleHandle lighting_fragment_ = INVALID_SHADER_MODULE;
 
-    PipelineHandle geometry_pipeline_ = INVALID_PIPELINE;
+    ShaderHandle geometry_shader_ = INVALID_SHADER;
     PipelineHandle lighting_pipeline_ = INVALID_PIPELINE;
     MaterialParameters lighting_parameters_;
 };

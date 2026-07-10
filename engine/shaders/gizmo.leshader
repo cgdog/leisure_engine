@@ -1,0 +1,9 @@
+{
+  "name": "Builtin/Gizmo",
+  "properties": {"baseColorFactor": {"type": "vector4", "default": [1, 1, 1, 1]}},
+  "passes": [{
+    "name": "Forward", "type": "Forward",
+    "vertex": {"source": "./gizmo.vert.slang"},
+    "fragment": {"source": "./gizmo.frag.slang"}
+  }]
+}

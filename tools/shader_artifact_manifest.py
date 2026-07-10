@@ -6,12 +6,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 import tempfile
 from pathlib import Path
 
 
-MANIFEST_SCHEMA_VERSION = 1
+MANIFEST_SCHEMA_VERSION = 2
 DEFAULT_ENTRY_POINT = "main"
 DEFAULT_TARGET = "spirv"
 DEFAULT_ARTIFACT_EXTENSION = ".spv"
@@ -41,6 +42,93 @@ def _artifact_path_for_source(source_path: Path) -> Path:
     return source_path.with_suffix(DEFAULT_ARTIFACT_EXTENSION)
 
 
+_INCLUDE_PREFIX = re.compile(r"^\s*#\s*include\b")
+_LITERAL_INCLUDE = re.compile(
+    r'^\s*#\s*include\s*["<]([^">]+)[">]'
+)
+
+
+def _source_dependencies(
+    source_path: Path, shader_root: Path
+) -> tuple[list[Path], list[str]]:
+    shader_root = shader_root.resolve()
+    dependencies: set[Path] = set()
+    visited: set[Path] = set()
+    errors: list[str] = []
+
+    def scan(path: Path) -> None:
+        resolved_source = path.resolve()
+        try:
+            resolved_source.relative_to(shader_root)
+        except ValueError:
+            errors.append(
+                f"shader dependency escapes shader root: {resolved_source}"
+            )
+            return
+        if resolved_source in visited:
+            return
+        visited.add(resolved_source)
+        try:
+            lines = resolved_source.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError) as exc:
+            errors.append(f"cannot read shader dependency {path}: {exc}")
+            return
+        for line_number, line in enumerate(lines, start=1):
+            if not _INCLUDE_PREFIX.match(line):
+                continue
+            match = _LITERAL_INCLUDE.match(line)
+            location = (
+                f"{_relative_to_root(resolved_source, shader_root)}:"
+                f"{line_number}"
+            )
+            if not match:
+                errors.append(
+                    f"{location}: include must use a literal relative path"
+                )
+                continue
+            include_text = match.group(1)
+            include_path = Path(include_text)
+            if include_path.is_absolute() or "://" in include_text:
+                errors.append(
+                    f"{location}: include must be relative: {include_text}"
+                )
+                continue
+            resolved_include = (resolved_source.parent / include_path).resolve()
+            try:
+                resolved_include.relative_to(shader_root)
+            except ValueError:
+                errors.append(
+                    f"{location}: include escapes shader root: {include_text}"
+                )
+                continue
+            if not resolved_include.is_file():
+                errors.append(
+                    f"{location}: missing include: {include_text}"
+                )
+                continue
+            if resolved_include != source_path.resolve():
+                dependencies.add(resolved_include)
+            scan(resolved_include)
+
+    scan(source_path)
+    return sorted(dependencies), errors
+
+
+def _dependency_records(
+    source_path: Path, shader_root: Path
+) -> tuple[list[dict[str, object]], list[str]]:
+    dependencies, errors = _source_dependencies(source_path, shader_root)
+    records = [
+        {
+            "path": _relative_to_root(path, shader_root),
+            "sha256": _sha256_file(path),
+            "size_bytes": path.stat().st_size,
+        }
+        for path in dependencies
+    ]
+    return records, errors
+
+
 def build_manifest(shader_root: Path) -> tuple[dict[str, object], list[str]]:
     shader_root = shader_root.resolve()
     artifacts: list[dict[str, object]] = []
@@ -57,6 +145,10 @@ def build_manifest(shader_root: Path) -> tuple[dict[str, object], list[str]]:
                 f"{_relative_to_root(artifact_path, shader_root)}"
             )
             continue
+        dependencies, dependency_errors = _dependency_records(
+            source_path, shader_root
+        )
+        errors.extend(dependency_errors)
         artifacts.append({
             "source": _relative_to_root(source_path, shader_root),
             "entry_point": DEFAULT_ENTRY_POINT,
@@ -66,6 +158,7 @@ def build_manifest(shader_root: Path) -> tuple[dict[str, object], list[str]]:
             "source_size_bytes": source_path.stat().st_size,
             "artifact_sha256": _sha256_file(artifact_path),
             "artifact_size_bytes": artifact_path.stat().st_size,
+            "dependencies": dependencies,
         })
 
     manifest: dict[str, object] = {
@@ -197,6 +290,15 @@ def validate_manifest(
                     f"{source}: {key} mismatch "
                     f"{entry.get(key)!r} != {expected_value!r}"
                 )
+        expected_dependencies, dependency_errors = _dependency_records(
+            source_path, shader_root
+        )
+        errors.extend(dependency_errors)
+        if entry.get("dependencies") != expected_dependencies:
+            errors.append(
+                f"{source}: dependencies mismatch "
+                f"{entry.get('dependencies')!r} != {expected_dependencies!r}"
+            )
 
     summary: dict[str, object] = {
         "manifest": str(manifest_path),
@@ -213,6 +315,13 @@ def run_self_test() -> int:
         root = Path(temp_dir) / "shaders"
         (root / "nested").mkdir(parents=True)
         (root / "shader.slang").write_text("float4 main() { return 1; }\n")
+        (root / "shared.slangh").write_text(
+            "float4 Shared() { return 1; }\n"
+        )
+        (root / "shader.slang").write_text(
+            '#include "shared.slangh"\n'
+            "float4 main() { return Shared(); }\n"
+        )
         (root / "shader.spv").write_bytes(b"spv-a")
         (root / "nested" / "other.slang").write_text(
             "float4 main() { return 0; }\n")
@@ -228,6 +337,22 @@ def run_self_test() -> int:
         if errors:
             print("self-test failed: validate manifest", file=sys.stderr)
             return 1
+
+        (root / "shared.slangh").write_text(
+            "float4 Shared() { return 2; }\n"
+        )
+        _, errors = validate_manifest(root, manifest_path)
+        if not any("dependencies mismatch" in error for error in errors):
+            print("self-test failed: detect changed dependency",
+                  file=sys.stderr)
+            return 1
+
+        manifest, errors = build_manifest(root)
+        if errors:
+            print("self-test failed: rebuild dependency manifest",
+                  file=sys.stderr)
+            return 1
+        write_manifest(manifest_path, manifest)
 
         (root / "shader.spv").write_bytes(b"changed")
         _, errors = validate_manifest(root, manifest_path)

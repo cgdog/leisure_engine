@@ -26,6 +26,25 @@ TEST(TransformTest, UpdateAppliesLocalPositionAndScaleToWorldTransform) {
     ExpectVec3Near(transform.GetWorldScale(), Vec3(2.0f, 3.0f, 4.0f));
 }
 
+TEST(TransformTest, SetLocalMatrixDecomposesTranslationRotationAndScale) {
+    const Mat4 matrix =
+        Translate(Mat4(1.0f), Vec3(3.0f, -2.0f, 5.0f)) *
+        Mat4Cast(AngleAxis(Radians(35.0f), Normalize(Vec3(0.0f, 1.0f, 1.0f)))) *
+        Scale(Mat4(1.0f), Vec3(2.0f, 3.0f, 4.0f));
+    Transform transform;
+
+    ASSERT_TRUE(transform.SetLocalMatrix(matrix));
+    transform.Update();
+
+    for (size_t column = 0; column < 4; ++column) {
+        for (size_t row = 0; row < 4; ++row) {
+            EXPECT_NEAR(
+                transform.GetLocalMatrix()[column][row],
+                matrix[column][row], 0.0001f);
+        }
+    }
+}
+
 TEST(TransformTest, ParentWorldTransformAffectsChildWorldPosition) {
     Transform parent;
     Transform child;

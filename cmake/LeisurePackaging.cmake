@@ -99,8 +99,13 @@ install(
     DIRECTORY "${PROJECT_SOURCE_DIR}/engine/shaders/"
     DESTINATION "resources/engine/shaders"
     FILES_MATCHING
+        PATTERN "*.leshader"
         PATTERN "*.slang"
         PATTERN "*.spv")
+
+install(
+    FILES "${PROJECT_SOURCE_DIR}/cmake/LeisureRuntimeAssets.cmake"
+    DESTINATION "cmake")
 
 install(
     FILES

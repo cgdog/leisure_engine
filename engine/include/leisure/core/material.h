@@ -1,7 +1,10 @@
 #pragma once
 
 #include <string>
+#include <algorithm>
+#include <optional>
 #include <unordered_map>
+#include <vector>
 
 #include <leisure/math/math.h>
 
@@ -18,11 +21,36 @@ public:
     /** Returns or sets the diagnostic material name. */
     const std::string& GetName() const { return name_; }
     void SetName(const std::string& name) { name_ = name; }
-    /** Sets or returns the graphics pipeline used by this material. */
-    void SetPipeline(PipelineHandle pipeline) { pipeline_ = pipeline; }
-    PipelineHandle GetPipeline() const { return pipeline_; }
-    PipelineHandle GetPipelineHandle() const {
-        return pipeline_;
+    /** Sets or returns the high-level Shader used by this material. */
+    void SetShader(ShaderHandle shader) {
+        shader_ = shader;
+        shader_version_ = 0;
+    }
+    ShaderHandle GetShader() const { return shader_; }
+    void SetShaderVersion(uint64_t version) { shader_version_ = version; }
+    uint64_t GetShaderVersion() const { return shader_version_; }
+    /** Fixed-function GPU state selected independently of Shader code. */
+    const RenderState& GetRenderState() const { return render_state_; }
+    RenderState& GetRenderState() { return render_state_; }
+    void SetRenderState(const RenderState& state) { render_state_ = state; }
+    /** Enables or disables a declared Shader compile keyword. */
+    void EnableKeyword(const std::string& keyword) {
+        if (keyword.empty() || IsKeywordEnabled(keyword)) {
+            return;
+        }
+        keywords_.push_back(keyword);
+        std::sort(keywords_.begin(), keywords_.end());
+    }
+    void DisableKeyword(const std::string& keyword) {
+        keywords_.erase(
+            std::remove(keywords_.begin(), keywords_.end(), keyword),
+            keywords_.end());
+    }
+    bool IsKeywordEnabled(const std::string& keyword) const {
+        return std::binary_search(keywords_.begin(), keywords_.end(), keyword);
+    }
+    const std::vector<std::string>& GetEnabledKeywords() const {
+        return keywords_;
     }
     /** Returns shader-addressable material parameters. */
     const MaterialParameters& GetParameters() const { return parameters_; }
@@ -50,9 +78,105 @@ public:
 
 private:
     std::string name_;
-    PipelineHandle pipeline_ = INVALID_PIPELINE;
+    ShaderHandle shader_ = INVALID_SHADER;
+    uint64_t shader_version_ = 0;
+    RenderState render_state_;
     MaterialParameters parameters_;
+    std::vector<std::string> keywords_;
     std::unordered_map<std::string, std::string> texture_paths_;
+};
+
+/**
+ * Sparse overrides layered over a renderer-owned parent Material resource.
+ * Shader identity and defaults are inherited from the parent chain.
+ */
+class MaterialInstance {
+public:
+    explicit MaterialInstance(
+        MaterialHandle parent = INVALID_MATERIAL) : parent_(parent) {}
+
+    MaterialHandle GetParent() const { return parent_; }
+    void SetParent(MaterialHandle parent) { parent_ = parent; }
+    MaterialParameters& GetOverrides() { return overrides_; }
+    const MaterialParameters& GetOverrides() const { return overrides_; }
+    void SetRenderState(const RenderState& state) {
+        render_state_override_ = state;
+    }
+    void ClearRenderStateOverride() { render_state_override_.reset(); }
+    const std::optional<RenderState>& GetRenderStateOverride() const {
+        return render_state_override_;
+    }
+
+    void SetFloat(const std::string& name, float value) {
+        overrides_.SetFloat(name, value);
+    }
+    void SetInt(const std::string& name, int32_t value) {
+        overrides_.SetInt(name, value);
+    }
+    void SetVector2(const std::string& name, const Vec2& value) {
+        overrides_.SetVector2(name, value);
+    }
+    void SetVector3(const std::string& name, const Vec3& value) {
+        overrides_.SetVector3(name, value);
+    }
+    void SetVector4(const std::string& name, const Vec4& value) {
+        overrides_.SetVector4(name, value);
+    }
+    void SetMatrix4(const std::string& name, const Mat4& value) {
+        overrides_.SetMatrix4(name, value);
+    }
+    void SetTexture(const std::string& name, TextureHandle texture) {
+        overrides_.SetTexture(name, texture);
+    }
+    void SetBuffer(const std::string& name, BufferHandle buffer,
+                   size_t offset = 0, size_t range = 0) {
+        overrides_.SetBuffer(name, buffer, offset, range);
+    }
+
+    void EnableKeyword(const std::string& keyword) {
+        EraseKeyword(&disabled_keywords_, keyword);
+        InsertKeyword(&enabled_keywords_, keyword);
+    }
+    void DisableKeyword(const std::string& keyword) {
+        EraseKeyword(&enabled_keywords_, keyword);
+        InsertKeyword(&disabled_keywords_, keyword);
+    }
+    void ClearKeywordOverride(const std::string& keyword) {
+        EraseKeyword(&enabled_keywords_, keyword);
+        EraseKeyword(&disabled_keywords_, keyword);
+    }
+    const std::vector<std::string>& GetEnabledKeywords() const {
+        return enabled_keywords_;
+    }
+    const std::vector<std::string>& GetDisabledKeywords() const {
+        return disabled_keywords_;
+    }
+
+private:
+    static void InsertKeyword(
+        std::vector<std::string>* keywords, const std::string& keyword) {
+        if (!keywords || keyword.empty()) return;
+        const auto position =
+            std::lower_bound(keywords->begin(), keywords->end(), keyword);
+        if (position == keywords->end() || *position != keyword) {
+            keywords->insert(position, keyword);
+        }
+    }
+    static void EraseKeyword(
+        std::vector<std::string>* keywords, const std::string& keyword) {
+        if (!keywords) return;
+        const auto position =
+            std::lower_bound(keywords->begin(), keywords->end(), keyword);
+        if (position != keywords->end() && *position == keyword) {
+            keywords->erase(position);
+        }
+    }
+
+    MaterialHandle parent_ = INVALID_MATERIAL;
+    MaterialParameters overrides_;
+    std::optional<RenderState> render_state_override_;
+    std::vector<std::string> enabled_keywords_;
+    std::vector<std::string> disabled_keywords_;
 };
 
 /** Scalar factors and texture feature flags for built-in PBR shaders. */
@@ -132,6 +256,11 @@ inline Material CreatePBRRefractionMaterial(
         "refractionParams",
         Vec4(desc.index_of_refraction, desc.thickness,
              desc.attenuation_distance, desc.refraction_lod_bias));
+    RenderState& state = material.GetRenderState();
+    state.render_queue = RenderQueue::Transparent;
+    state.cull_mode = CullMode::None;
+    state.depth_write_enable = false;
+    state.blend_enable = true;
     return material;
 }
 
@@ -145,6 +274,7 @@ inline Material CreatePBRScatteringMaterial(
         "scatteringParams",
         Vec4(desc.scattering_power, desc.scattering_distortion,
              desc.scattering_wrap, desc.scattering_thickness));
+    material.GetRenderState().cull_mode = CullMode::None;
     return material;
 }
 

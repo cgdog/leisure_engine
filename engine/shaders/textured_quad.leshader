@@ -1,0 +1,16 @@
+{
+  "name": "Builtin/TexturedQuad",
+  "properties": {
+    "gTexture": {
+      "type": "texture2D"
+    }
+  },
+  "passes": [
+    {
+      "name": "Forward",
+      "type": "Forward",
+      "vertex": { "source": "./textured_quad.vert.slang" },
+      "fragment": { "source": "./textured_quad.frag.slang" }
+    }
+  ]
+}

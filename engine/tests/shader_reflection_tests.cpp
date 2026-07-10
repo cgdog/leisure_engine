@@ -40,12 +40,12 @@ TEST(ShaderReflectionTest, RepeatedReflectionReturnsCachedEquivalentLayout) {
 
     ShaderLayout first_layout;
     RHIShaderStage first_stage = RHIShaderStage::Vertex;
-    ASSERT_TRUE(renderer.ReflectShaderLayout(shader_path, "main", &first_layout,
+    ASSERT_TRUE(renderer.ReflectShaderModuleLayout(shader_path, "main", &first_layout,
                                              &first_stage));
 
     ShaderLayout second_layout;
     RHIShaderStage second_stage = RHIShaderStage::Vertex;
-    ASSERT_TRUE(renderer.ReflectShaderLayout(shader_path, "main",
+    ASSERT_TRUE(renderer.ReflectShaderModuleLayout(shader_path, "main",
                                              &second_layout, &second_stage));
 
     EXPECT_EQ(first_stage, RHIShaderStage::Fragment);
@@ -70,7 +70,7 @@ TEST(ShaderReflectionTest, RejectsMissingEntryPoint) {
 
     ShaderLayout layout;
     RHIShaderStage stage = RHIShaderStage::Vertex;
-    EXPECT_FALSE(renderer.ReflectShaderLayout(shader_path, "missing_entry",
+    EXPECT_FALSE(renderer.ReflectShaderModuleLayout(shader_path, "missing_entry",
                                               &layout, &stage));
 }
 

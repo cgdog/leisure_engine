@@ -4,7 +4,6 @@
 #include "leisure/scene/scene.h"
 
 #include <algorithm>
-#include <utility>
 
 namespace leisure {
     SceneNode::SceneNode(const std::string& name)
@@ -47,22 +46,13 @@ namespace leisure {
         return renderer ? renderer->GetMesh() : INVALID_MESH;
     }
 
-    void SceneNode::SetPipeline(PipelineHandle pipeline) {
-        GetOrCreateMeshRenderer().SetPipeline(pipeline);
+    void SceneNode::SetMaterialHandle(MaterialHandle material) {
+        GetOrCreateMeshRenderer().SetMaterialHandle(material);
     }
 
-    PipelineHandle SceneNode::GetPipeline() const {
+    MaterialHandle SceneNode::GetMaterialHandle() const {
         const MeshRenderer* renderer = GetMeshRenderer();
-        return renderer ? renderer->GetPipeline() : INVALID_PIPELINE;
-    }
-
-    void SceneNode::SetMaterial(Material material) {
-        GetOrCreateMeshRenderer().SetMaterial(std::move(material));
-    }
-
-    PipelineHandle SceneNode::GetResolvedPipeline() const {
-        const MeshRenderer* renderer = GetMeshRenderer();
-        return renderer ? renderer->GetResolvedPipeline() : INVALID_PIPELINE;
+        return renderer ? renderer->GetMaterialHandle() : INVALID_MATERIAL;
     }
 
     void SceneNode::SetTexture(TextureHandle texture) {
@@ -74,14 +64,14 @@ namespace leisure {
         return renderer ? renderer->GetTexture() : INVALID_TEXTURE;
     }
 
-    Material* SceneNode::GetMaterial() {
+    MaterialParameters* SceneNode::GetMaterialOverrides() {
         MeshRenderer* renderer = GetMeshRenderer();
-        return renderer ? renderer->GetMaterial() : nullptr;
+        return renderer ? renderer->GetSubmeshMaterialOverrides(0) : nullptr;
     }
 
-    const Material* SceneNode::GetMaterial() const {
+    const MaterialParameters* SceneNode::GetMaterialOverrides() const {
         const MeshRenderer* renderer = GetMeshRenderer();
-        return renderer ? renderer->GetMaterial() : nullptr;
+        return renderer ? renderer->GetSubmeshMaterialOverrides(0) : nullptr;
     }
 
     void SceneNode::SetLighting(const LightingParams& lighting) {

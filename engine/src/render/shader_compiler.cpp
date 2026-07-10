@@ -652,7 +652,8 @@ std::vector<uint32_t> ShaderCompiler::CompileSlangToSPIRV(
             ("leisure_shader_" + std::to_string(hash) + ".spv");
     } else {
         CleanupArtifactCacheOnceIfNeeded(spv_output);
-        if (IsCachedArtifactCurrent(input_path, spv_output)) {
+        if (!options.force_recompile &&
+            IsCachedArtifactCurrent(input_path, spv_output)) {
             LOG_DEBUG("Using cached SPIR-V shader artifact: {}",
                       spv_output.string());
             return ReadSPIRVFile(spv_output.string());
@@ -721,7 +722,8 @@ std::string ShaderCompiler::CompileSlangToMSL(
             ("leisure_shader_" + std::to_string(hash) + ".metal");
     } else {
         CleanupArtifactCacheOnceIfNeeded(msl_output);
-        if (IsCachedArtifactCurrent(input_path, msl_output)) {
+        if (!options.force_recompile &&
+            IsCachedArtifactCurrent(input_path, msl_output)) {
             LOG_DEBUG("Using cached Metal shader artifact: {}",
                       msl_output.string());
             std::ifstream file(msl_output);

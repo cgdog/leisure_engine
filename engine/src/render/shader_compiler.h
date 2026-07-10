@@ -14,6 +14,7 @@ namespace leisure {
 struct ShaderCompileOptions {
     std::vector<RHIShaderDefine> defines;
     bool enable_debug_info = false;
+    bool force_recompile = false;
 };
 
 struct ShaderArtifactCacheCleanupOptions {
