@@ -9,7 +9,6 @@
 #include <string>
 #include <vector>
 #include <memory>
-#include <span>
 #include <functional>
 #include <type_traits>
 #include <utility>
@@ -198,10 +197,6 @@ namespace leisure {
         void AddChild(SceneNode* child);
         void RemoveChild(SceneNode* child);
         SceneNode* DetachChild(SceneNode* child);
-        std::span<SceneNode* const> GetChildren() const {
-            return std::span<SceneNode* const>(
-                children_.data(), children_.size());
-        }
         template <typename Visitor>
         void ForEachChild(Visitor&& visitor) {
             for (SceneNode* child : children_) {

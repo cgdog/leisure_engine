@@ -469,13 +469,18 @@ int main(int argc, char* argv[]) {
     }
 
     auto* ambient_light =
-        scene->CreateLight("ambient_light", LightComponentType::Ambient);
+        scene->CreateLightForSetup(
+            "ambient_light", LightComponentType::Ambient);
     ambient_light->SetColor(Vec3(0.16f, 0.20f, 0.22f));
     ambient_light->SetIntensity(1.0f);
-    auto* sun_light =
+    const SceneNodeHandle sun_light_handle =
         scene->CreateLight("sun_light", LightComponentType::Directional);
-    sun_light->SetColor(Vec3(1.0f, 0.93f, 0.78f));
-    sun_light->SetIntensity(4.6f);
+    if (LightComponent* sun_light = scene->GetLight(sun_light_handle)) {
+        sun_light->SetColor(Vec3(1.0f, 0.93f, 0.78f));
+        sun_light->SetIntensity(4.6f);
+    } else {
+        return -1;
+    }
 
     std::vector<Enemy> enemies;
     std::vector<Tower> towers;
@@ -929,7 +934,9 @@ int main(int argc, char* argv[]) {
 
         scene->SetRenderView(
             camera_view.view_projection, camera_view.position, game_time);
-        sun_light->SetDirection(Vec3(0.55f, 0.90f, 0.40f));
+        if (LightComponent* sun_light = scene->GetLight(sun_light_handle)) {
+            sun_light->SetDirection(Vec3(0.55f, 0.90f, 0.40f));
+        }
     });
 
     engine.Run();

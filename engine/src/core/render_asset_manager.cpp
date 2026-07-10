@@ -22,6 +22,11 @@ void AppendValue(std::ostringstream& stream, RHIFormat value) {
     stream << static_cast<uint32_t>(value) << '|';
 }
 
+std::string BuildResourceHandleKey(const char* kind, ResourceId id) {
+    return std::string("resource:") + kind + ":" +
+        std::to_string(id.index) + ":" + std::to_string(id.generation);
+}
+
 void AppendPipelineState(std::ostringstream& stream,
                          const GraphicsPipelineDesc& state) {
     AppendValue(stream, state.topology);
@@ -280,6 +285,25 @@ PipelineHandle RenderAssetManager::LoadComputePipeline(
     return handle;
 }
 
+MeshHandle RenderAssetManager::UploadMesh(
+    MeshResourceHandle mesh_handle, uint32_t submesh_index,
+    const std::string& cache_key) {
+    if (!resources_) {
+        LOG_ERROR("RenderAssetManager has no resource manager");
+        return INVALID_MESH;
+    }
+    const Mesh* mesh = resources_->GetMesh(mesh_handle);
+    if (!mesh) {
+        LOG_ERROR("Cannot upload invalid mesh resource handle {}:{}",
+                  mesh_handle.id.index, mesh_handle.id.generation);
+        return INVALID_MESH;
+    }
+    const std::string key = cache_key.empty()
+        ? BuildResourceHandleKey("mesh", mesh_handle.id)
+        : cache_key;
+    return UploadMesh(*mesh, submesh_index, key);
+}
+
 MeshHandle RenderAssetManager::UploadMesh(const Mesh& mesh,
                                           uint32_t submesh_index,
                                           const std::string& cache_key) {
@@ -298,6 +322,24 @@ MeshHandle RenderAssetManager::UploadMesh(const Mesh& mesh,
     }
 
     return UploadMeshData(mesh.ToMeshData(submesh_index), key);
+}
+
+MeshHandle RenderAssetManager::UploadMeshWithSubmeshes(
+    MeshResourceHandle mesh_handle, const std::string& cache_key) {
+    if (!resources_) {
+        LOG_ERROR("RenderAssetManager has no resource manager");
+        return INVALID_MESH;
+    }
+    const Mesh* mesh = resources_->GetMesh(mesh_handle);
+    if (!mesh) {
+        LOG_ERROR("Cannot upload invalid mesh resource handle {}:{}",
+                  mesh_handle.id.index, mesh_handle.id.generation);
+        return INVALID_MESH;
+    }
+    const std::string key = cache_key.empty()
+        ? BuildResourceHandleKey("mesh", mesh_handle.id) + "#all"
+        : cache_key;
+    return UploadMeshWithSubmeshes(*mesh, key);
 }
 
 MeshHandle RenderAssetManager::UploadMeshWithSubmeshes(
@@ -361,8 +403,7 @@ MeshHandle RenderAssetManager::LoadMesh(const std::string& path,
     }
 
     const MeshResourceHandle mesh_handle = resources_->LoadMesh(path);
-    const Mesh* mesh = resources_->GetMesh(mesh_handle);
-    return mesh ? UploadMesh(*mesh, submesh_index, key) : INVALID_MESH;
+    return UploadMesh(mesh_handle, submesh_index, key);
 }
 
 MeshHandle RenderAssetManager::CreateProceduralMesh(const std::string& name) {
@@ -379,8 +420,25 @@ MeshHandle RenderAssetManager::CreateProceduralMesh(const std::string& name) {
 
     const MeshResourceHandle mesh_handle =
         resources_->CreateProceduralMesh(name);
-    const Mesh* mesh = resources_->GetMesh(mesh_handle);
-    return mesh ? UploadMesh(*mesh, 0, key) : INVALID_MESH;
+    return UploadMesh(mesh_handle, 0, key);
+}
+
+TextureHandle RenderAssetManager::RegisterTexture(
+    TextureResourceHandle texture_handle, const std::string& cache_key) {
+    if (!resources_) {
+        LOG_ERROR("RenderAssetManager has no resource manager");
+        return INVALID_TEXTURE;
+    }
+    const Texture* texture = resources_->GetTexture(texture_handle);
+    if (!texture) {
+        LOG_ERROR("Cannot register invalid texture resource handle {}:{}",
+                  texture_handle.id.index, texture_handle.id.generation);
+        return INVALID_TEXTURE;
+    }
+    const std::string key = cache_key.empty()
+        ? BuildResourceHandleKey("texture", texture_handle.id)
+        : cache_key;
+    return RegisterTexture(*texture, key);
 }
 
 TextureHandle RenderAssetManager::RegisterTexture(
@@ -429,8 +487,7 @@ TextureHandle RenderAssetManager::LoadTexture(
 
     const TextureResourceHandle texture_handle =
         resources_->LoadTexture(path, srgb);
-    const Texture* texture = resources_->GetTexture(texture_handle);
-    return texture ? RegisterTexture(*texture, key) : INVALID_TEXTURE;
+    return RegisterTexture(texture_handle, key);
 }
 
 EnvironmentTextureHandles RenderAssetManager::LoadEnvironmentMap(
@@ -480,6 +537,25 @@ EnvironmentTextureHandles RenderAssetManager::LoadEnvironmentMap(
 }
 
 GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstance(
+    Scene* scene, GLTFModelResourceHandle model_handle,
+    const GLTFSceneInstanceDesc& desc) {
+    GLTFSceneInstance instance;
+    instance.scene_ = scene;
+    if (!resources_) {
+        LOG_ERROR("Cannot create glTF scene instance without ResourceManager");
+        return instance;
+    }
+    const GLTFModel* model = resources_->GetGLTFModel(model_handle);
+    if (!model) {
+        LOG_ERROR("Cannot create glTF scene instance from invalid resource "
+                  "handle {}:{}",
+                  model_handle.id.index, model_handle.id.generation);
+        return instance;
+    }
+    return CreateGLTFSceneInstanceFromModel(scene, *model, desc);
+}
+
+GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstanceFromModel(
     Scene* scene, const GLTFModel& model,
     const GLTFSceneInstanceDesc& desc) {
     GLTFSceneInstance instance;
@@ -492,12 +568,13 @@ GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstance(
 
     std::unordered_map<std::string, TextureHandle> texture_handles;
     if (desc.bind_material_textures) {
-        for (const auto& texture : model.GetTextures()) {
+        for (TextureResourceHandle texture_resource : model.GetTextures()) {
+            const Texture* texture = resources_->GetTexture(texture_resource);
             if (!texture || !texture->IsLoaded()) {
                 continue;
             }
             const TextureHandle handle =
-                RegisterTexture(*texture, texture->GetPath());
+                RegisterTexture(texture_resource, texture->GetPath());
             if (handle != INVALID_TEXTURE) {
                 texture_handles[texture->GetPath()] = handle;
             }
@@ -571,7 +648,7 @@ GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstance(
 }
 
 GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstance(
-    Scene* scene, const GLTFModel& model,
+    Scene* scene, GLTFModelResourceHandle model,
     PipelineHandle pipeline,
     const std::string& mesh_cache_prefix) {
     GLTFSceneInstanceDesc desc;

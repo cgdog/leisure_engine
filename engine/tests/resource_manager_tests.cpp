@@ -492,6 +492,8 @@ TEST(ResourceManagerTest,
     ASSERT_NE(model, nullptr);
     EXPECT_TRUE(model->IsLoaded());
     EXPECT_TRUE(resources.GetLastError().empty());
+    EXPECT_TRUE(model->GetTextures().empty());
+    EXPECT_EQ(resources.GetTextureCount(), 0u);
     ASSERT_TRUE(model->HasSubresourceDiagnostics());
     ASSERT_EQ(model->GetSubresourceDiagnostics().size(), 1u);
     const GLTFSubresourceDiagnostic& diagnostic =
@@ -502,6 +504,24 @@ TEST(ResourceManagerTest,
     EXPECT_TRUE(diagnostic.resolved_path.empty());
     EXPECT_NE(diagnostic.detail.find("invalid image source 12"),
               std::string::npos);
+
+    const GLTFModelResourceHandle cached_handle =
+        resources.LoadGLTF("models/invalid_texture_source.gltf");
+    EXPECT_EQ(cached_handle, model_handle);
+    EXPECT_EQ(resources.GetGLTFModel(cached_handle), model);
+
+    resources.ClearCache();
+    EXPECT_EQ(resources.GetGLTFModel(model_handle), nullptr);
+
+    const GLTFModelResourceHandle reloaded_handle =
+        resources.LoadGLTF("models/invalid_texture_source.gltf");
+    ASSERT_TRUE(reloaded_handle.IsValid());
+    EXPECT_NE(reloaded_handle, model_handle);
+    const GLTFModel* reloaded_model =
+        resources.GetGLTFModel(reloaded_handle);
+    ASSERT_NE(reloaded_model, nullptr);
+    EXPECT_TRUE(reloaded_model->GetTextures().empty());
+    EXPECT_EQ(resources.GetTextureCount(), 0u);
 
     std::filesystem::remove_all(root);
 }

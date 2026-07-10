@@ -155,12 +155,13 @@ int main(int argc, char* argv[]) {
     }
 
     std::unordered_map<std::string, TextureHandle> texture_handles;
-    for (const auto& texture : fox->GetTextures()) {
+    for (TextureResourceHandle texture_resource : fox->GetTextures()) {
+        const Texture* texture = resources->GetTexture(texture_resource);
         if (!texture || !texture->IsLoaded()) {
             continue;
         }
         const TextureHandle handle =
-            assets->RegisterTexture(*texture, texture->GetPath());
+            assets->RegisterTexture(texture_resource, texture->GetPath());
         if (handle != INVALID_TEXTURE) {
             texture_handles[texture->GetPath()] = handle;
         }
@@ -190,11 +191,13 @@ int main(int argc, char* argv[]) {
     }
 
     auto* ambient_light =
-        scene->CreateLight("ambient_light", LightComponentType::Ambient);
+        scene->CreateLightForSetup(
+            "ambient_light", LightComponentType::Ambient);
     ambient_light->SetColor(Vec3(0.16f, 0.18f, 0.24f));
 
     auto* key_light =
-        scene->CreateLight("key_light", LightComponentType::Directional);
+        scene->CreateLightForSetup(
+            "key_light", LightComponentType::Directional);
     key_light->SetDirection(Vec3(1.0f, 2.0f, 1.5f));
     key_light->SetColor(Vec3(1.0f, 0.96f, 0.9f));
     key_light->SetIntensity(2.5f);

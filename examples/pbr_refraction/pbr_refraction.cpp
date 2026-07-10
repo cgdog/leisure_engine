@@ -107,11 +107,13 @@ int main(int argc, char* argv[]) {
         LOG_WARN("Could not load environment map '{}'", environment_path);
     }
 
-    auto* ambient = scene->CreateLight("ambient", LightComponentType::Ambient);
+    auto* ambient = scene->CreateLightForSetup(
+        "ambient", LightComponentType::Ambient);
     ambient->SetColor(Vec3(0.10f, 0.12f, 0.16f));
     ambient->SetIntensity(1.0f);
 
-    auto* key = scene->CreateLight("key_light", LightComponentType::Directional);
+    auto* key = scene->CreateLightForSetup(
+        "key_light", LightComponentType::Directional);
     key->SetDirection(Vec3(0.45f, 1.0f, 0.65f));
     key->SetColor(Vec3(1.0f, 0.96f, 0.90f));
     key->SetIntensity(3.8f);

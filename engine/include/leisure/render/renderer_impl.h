@@ -35,8 +35,8 @@ namespace leisure {
         bool Initialize(IRHIDevice* device, IRHISwapchain* swapchain) override;
         bool RenderFrame(IRHICommandBuffer* command_buffer,
                          uint32_t image_index, uint32_t frame_index,
+                         const RenderFrameData& frame_data,
                          RenderGraph* graph = nullptr) override;
-        void FlushDrawCalls(IRHICommandBuffer* command_buffer, uint32_t image_index) override;
         void ResetBindGroupPool(uint32_t frame_index) override;
         void WaitIdle() override;
         void Cleanup() override;
@@ -138,8 +138,6 @@ namespace leisure {
             const RuntimeOverlayDrawData& draw_data,
             RenderGraphAttachmentOps color_attachment_ops =
                 RenderGraphAttachmentOps::LoadStore());
-        void SubmitFrameData(const RenderFrameData& frame_data) override;
-        void SubmitDraw(const DrawCall& draw_call) override;
         void DestroyShader(ShaderHandle shader) override;
         void DestroyMesh(MeshHandle mesh) override;
         void DestroyPipeline(PipelineHandle pipeline) override;
@@ -434,9 +432,8 @@ namespace leisure {
         size_t forward_plus_tiles_capacity_ = 0;
         size_t forward_plus_indices_capacity_ = 0;
 
-        // Pending draw calls
-        std::vector<DrawCall> pending_draws_;
-        RenderFrameData current_frame_data_;
+        // Valid only while RenderFrame synchronously records the frame.
+        const RenderFrameData* current_frame_data_ = nullptr;
 
         // Per-frame bind-group tracking (for deferred freeing)
         // Indexed by frame-in-flight slot; freed when fence for that slot completes.

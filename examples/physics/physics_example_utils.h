@@ -66,12 +66,14 @@ inline bool CreateRenderResources(
     }
 
     auto* ambient_light =
-        scene->CreateLight("ambient_light", LightComponentType::Ambient);
+        scene->CreateLightForSetup(
+            "ambient_light", LightComponentType::Ambient);
     ambient_light->SetColor(Vec3(0.06f, 0.07f, 0.09f));
     ambient_light->SetIntensity(1.0f);
 
     auto* key_light =
-        scene->CreateLight("key_light", LightComponentType::Directional);
+        scene->CreateLightForSetup(
+            "key_light", LightComponentType::Directional);
     key_light->SetDirection(resources->light_direction);
     key_light->SetColor(resources->light_color);
     key_light->SetIntensity(resources->light_intensity);

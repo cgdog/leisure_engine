@@ -20,8 +20,8 @@ Material/RenderAssetManager、AudioSystem、OverlayUI 这些核心或常用域�
   不可预测。
 
 `leisure_engine` 已经有大量 handle 型 API，例如 `MeshHandle`、`TextureHandle`、
-`PipelineHandle`、`InstanceBufferHandle`。后续应把 CPU 资源、Scene node 和
-material/pipeline 关系也逐步收拢到“明确 owner + handle/raw observer”的模型。
+`PipelineHandle`、`InstanceBufferHandle`。CPU 资源、Scene node 和
+material/pipeline 关系也已逐步收拢到“明确 owner + handle/raw observer”的模型。
 
 本项目当前处于快速迭代期，且没有正式业务接入。因此重构不需要保留
 public API 兼容性：旧 API 可以直接删除或改签名，examples、editor 和 tests
@@ -30,7 +30,7 @@ public API 兼容性：旧 API 可以直接删除或改签名，examples、edito
 
 ## 当前分布
 
-重构后，排除 `third_party/`、`build*/` 和文档后，代码内只剩 5 处
+重构后，排除 `third_party/`、`build*/` 和文档后，代码内只剩 5 行、6 个
 `shared_ptr`/`weak_ptr`/`make_shared` token 命中，全部进入显式 allowlist：
 
 - `engine/include/leisure/events/event_bus.h`
@@ -71,23 +71,25 @@ allowlist。
   `std::unique_ptr<SceneNode>`，并带 generation 与 free list。
 - `Scene::root_nodes_` 是 `std::vector<SceneNode*>`。
 - `SceneNode::children_` 是 `std::vector<SceneNode*>`。
-- `Scene::CreateNode`、`DetachNode`、`SceneNode::DetachChild` 都返回
-  `SceneNode*` observer，不再暴露 `shared_ptr<SceneNode>`。
-- `SceneNodeHandle` 已经存在，`Scene` 提供 `CreateNodeHandle`、`GetNode`、
-  `GetNodeHandle` 和 `IsNodeHandleValid`。
-- `Scene::GetRootNodes()` 和 `SceneNode::GetChildren()` 返回
-  `std::span<SceneNode* const>`，不再暴露内部 `std::vector` 引用。
-- `Scene::ForEachRootNode()` 和 `SceneNode::ForEachChild()` 提供模板 visitor
-  遍历入口。
+- `Scene::CreateNode` 返回 `SceneNodeHandle`；仅创建后立即配置的调用点使用
+  `CreateNodeForSetup` 获取短期 `SceneNode*` observer。
+- `SceneNodeHandle` 已经存在，`Scene` 提供 `CreateNode`、`GetNode`、
+  `GetNodeHandle`、`IsNodeHandleValid` 以及 handle 版本的 hierarchy mutation
+  API。
+- `Scene::CreateLight` 和 `CreateUpdateScript` 返回承载对象的
+  `SceneNodeHandle`；light component 通过 `GetLight` 按需解析。
+- `Scene::GetRootNodes()` 和 `SceneNode::GetChildren()` 已删除；
+  `Scene::ForEachRootNode()` 和 `SceneNode::ForEachChild()` 是公开的 hierarchy
+  遍历入口，不再暴露 raw-pointer 容器视图。
 
 评审：
 
 - Scene hierarchy 已不再因遍历、reparent 或 detach 触发 `shared_ptr` 引用计数
   更新。
-- 当前剩余问题主要是部分 API 仍以 `SceneNode*` observer 为主入口。底层已经能用
-  generation handle 检测失效，examples 的长期 node 状态也已基本迁移到 handle。
-- `GetRootNodes()` / `GetChildren()` 已收敛为 span，但 span 元素仍是 raw node
-  observer；长期引用仍应继续迁移到 `SceneNodeHandle`。
+- 长期 scene identity 已收敛到 generation handle；raw observer 主要保留在
+  hierarchy 内部关系和显式 setup helper 的局部配置阶段。
+- hierarchy 遍历不再返回 raw node observer 容器；visitor 回调内取得的引用只在
+  当前调用期间有效，长期引用使用 `SceneNodeHandle`。
 
 目标：
 
@@ -102,25 +104,22 @@ allowlist。
 - `engine/include/leisure/core/transform.h`
 - `engine/src/core/transform.cpp`
 
-现状评审：
+重构前问题：
 
 - 原实现中 `Transform::SetParent` 会构造
   `std::shared_ptr<Transform>(this, [](Transform*) {})`，把非 owning 的 `this`
   伪装成 shared pointer。
 - 这没有真正共享所有权，反而让所有权语义更难读。
 
-已执行的第一步：
+已落地模型：
 
 - `Transform::children_` 已改为 `std::vector<Transform*>`。
 - `Transform::AddChild(Transform*)` 成为真实实现。
 - 原 `Transform::AddChild(std::shared_ptr<Transform>)` 入口已移除，调用方必须
   显式传入 `Transform*`，避免把非 owning 层级关系误读为共享所有权。
 - `Transform::~Transform` 会从父节点摘除自己，并清理子节点的 parent 指针。
-
-后续：
-
-- examples/tests 中仍可用 `shared_ptr<Transform>` 管理独立 Transform 生命周期，
-  但调用 `AddChild` 时需要传 `child.get()`，Transform 层级本身不再参与 ownership。
+- 独立 Transform 的 lifetime 由调用方决定；Transform hierarchy 只保存 observer，
+  不参与 child ownership。
 
 ### 3. Material 和 pipeline
 
@@ -132,7 +131,7 @@ allowlist。
 - `engine/include/leisure/core/render_asset_manager.h`
 - `engine/src/core/render_asset_manager.cpp`
 
-现状：
+重构前问题：
 
 - `Material` 内部保存 `std::shared_ptr<Shader>`。
 - `MeshRenderer::SubmeshSlot` 保存 `std::shared_ptr<Material>`。
@@ -145,21 +144,19 @@ allowlist。
 - Material override 在 editor 中经常是“复制一份参数并烘焙到 MeshRenderer”，
   不是天然 shared ownership。
 
-目标：
+已落地模型：
 
-- `MeshRenderer::SubmeshSlot` 改为 `std::optional<Material>` 或 `MaterialHandle`。
+- `MeshRenderer::SubmeshSlot` 使用 `std::optional<Material>`。
 - 节点上的 material override 默认按值存储。
-- `Material` 不直接强持有 `Shader/MaterialPipeline`，而是保存 `PipelineHandle`
-  或轻量 `MaterialPipelineHandle`。
-- `RenderAssetManager` 内部用 `std::unique_ptr<MaterialPipeline>` 或稳定 pool
-  管理 pipeline wrapper，对外返回 handle/raw observer。
+- `Material` 不直接强持有 `Shader/MaterialPipeline`，只保存 `PipelineHandle`。
+- `RenderAssetManager` 直接返回 renderer-owned `PipelineHandle`，不再引入
+  shared pipeline wrapper。
 
 直接重构策略：
 
 - 删除 `SetMaterial(std::shared_ptr<Material>)`，改成 `SetMaterial(Material)` 或
   `SetMaterial(Material&&)`，repo 内调用点同步改为显式拷贝/移动。
-- 删除 `GetMaterialResource()`，统一使用 `GetMaterial()` 或未来的
-  `MaterialHandle` 查询。
+- 删除 `GetMaterialResource()`，统一使用 `GetMaterial()` 短期 observer。
 - `RenderAssetManager` 对外返回 handle 或 non-owning observer，不再把
   `std::shared_ptr<MaterialPipeline>` 当成资源身份。
 - 不设计兼容过渡层；以相关 tests/examples/editor 全量编译通过作为完成标准。
@@ -171,7 +168,7 @@ allowlist。
 - `engine/include/leisure/core/resource_manager.h`
 - `engine/src/core/resource_manager.cpp`
 
-现状：
+重构前问题：
 
 - `ResourceManager` 用 `unordered_map<string, shared_ptr<Texture/Mesh/GLTFModel/
   EnvironmentMap>>` 做缓存。
@@ -181,40 +178,41 @@ allowlist。
 
 评审：
 
-- 资源缓存是当前 `shared_ptr` 使用最多的合理来源，但它仍然把资源 lifetime
+- 资源缓存是当时 `shared_ptr` 使用最多的合理来源，但它仍然把资源 lifetime
   交给所有外部引用共同决定。
 - 对游戏引擎而言，更理想的是 ResourceManager 明确拥有 CPU 资源，外部拿
   serializable handle 或短期 observer。
 - GPU 侧已经有 renderer-owned handles；CPU 侧缺少对应的 typed/generation
   resource handle。
 
-目标：
+已落地模型：
 
 - 引入 CPU 资源 handle，例如：
 
 ```cpp
 struct ResourceId {
-    uint32_t index = 0;
+    uint32_t index = kInvalidResourceIndex;
     uint32_t generation = 0;
 };
 
 struct TextureResourceHandle { ResourceId id; };
 struct MeshResourceHandle { ResourceId id; };
-struct GLTFModelHandle { ResourceId id; };
+struct GLTFModelResourceHandle { ResourceId id; };
 ```
 
 - `ResourceManager` 变成唯一 owner：
 
 ```cpp
 TextureResourceHandle LoadTexture(std::string_view path, bool srgb);
-Texture* Get(TextureResourceHandle handle);
-const Texture* Get(TextureResourceHandle handle) const;
-void Release(TextureResourceHandle handle); // 可选，或交给 cache/level lifetime
+Texture* GetTexture(TextureResourceHandle handle);
+const Texture* GetTexture(TextureResourceHandle handle) const;
+void ClearCache();
 ```
 
 - cache map 从 path 指向 handle，不再指向 `shared_ptr`。
-- `GLTFModel` 子资源优先改为值、`unique_ptr` 或 resource handles。
-- `EnvironmentMap` 保存 texture resource handles 或 GPU `TextureHandle` 组合。
+- `GLTFModel` 的 mesh/material 子资源按值存储，texture 子资源保存
+  `TextureResourceHandle`。
+- `EnvironmentMap` 独占持有其 IBL textures，对外只给短期 observer。
 
 直接重构策略：
 
@@ -224,9 +222,9 @@ void Release(TextureResourceHandle handle); // 可选，或交给 cache/level li
 - 删除旧 `shared_ptr` 返回 API，不保留过渡版本。
 - 内部存储直接从 `shared_ptr` map 切换到 pool/slot map；path cache 指向 handle。
 
-### 5. 可保留的 `shared_ptr`
+### 5. 明确保留的 `shared_ptr`
 
-以下用法暂时合理，优先级较低：
+当前仅保留以下具有明确 lifetime 语义的用法：
 
 - `EventBus` 的内部 `State`：`EventSubscription` 可能晚于 `EventBus` 析构，
   `weak_ptr<State>` 是清晰的订阅失效模型。
@@ -244,6 +242,8 @@ void Release(TextureResourceHandle handle); // 可选，或交给 cache/level li
 - 验证 `leisure_transform_tests`。
 
 ### Phase 1：API 卫生和误导性入口删除
+
+状态：已完成。
 
 目标是先删除最容易传播错误所有权语义的 API，降低 ref-count bump，并让新代码
 无法继续依赖“shared_ptr 作为默认资源引用”的模式。
@@ -290,7 +290,7 @@ void Release(TextureResourceHandle handle); // 可选，或交给 cache/level li
 
 ### Phase 3：Scene node ownership 收敛
 
-状态：进行中。
+状态：已完成。
 
 目标是让 `Scene` 成为唯一 owner，外部不再强持有 node。
 
@@ -315,8 +315,8 @@ void Release(TextureResourceHandle handle); // 可选，或交给 cache/level li
   `std::shared_ptr<SceneNode>` ownership。
 - 已完成：examples/editor/tests 中长期保存 scene node 的位置改为
   `SceneNode*` observer，并补齐 raw pointer 成员的 `nullptr` 默认值。
-- 已完成：`Engine::CreateSkybox`、`Engine::LoadEnvironmentMap` out 参数、
-  `Terrain::CreateNode` 改为返回/写入 `SceneNode*`。
+- 已完成：`Engine::CreateSkybox` 和 `Engine::LoadEnvironmentMap` out 参数改为
+  返回/写入短期 `SceneNode*` observer。
 - 已完成：`SceneNode::AddChild` 增加 ancestor cycle 防护，避免 raw hierarchy
   形成递归环。
 - 已完成：新增 `SceneNodeHandle`，`Scene` slot pool 在 remove/clear 后 bump
@@ -326,12 +326,11 @@ void Release(TextureResourceHandle handle); // 可选，或交给 cache/level li
 - 已完成：`SceneRuntimeBridge` 的反向 `runtime node -> EditorEntityId` 映射也从
   `const SceneNode*` key 改为 `SceneNodeHandle` key；`ResolveEntity` 先通过
   `Scene::GetNodeHandle` 校验 node 归属和 generation，再查询 editor entity。
-- 已完成：`Scene::GetRootNodes()` 和 `SceneNode::GetChildren()` 改为返回
-  `std::span<SceneNode* const>`，并新增 `ForEachRootNode` / `ForEachChild`
-  模板 visitor API。
+- 已完成：新增 `ForEachRootNode` / `ForEachChild` 模板 visitor API，并删除
+  `Scene::GetRootNodes()` 和 `SceneNode::GetChildren()` public raw observer span。
 - 已完成：engine scene traversal、editor runtime bridge 和 editor runtime
-  inspection 的递归遍历已迁到 `ForEachChild` visitor，不再直接依赖
-  `SceneNode::GetChildren()` 暴露的 raw observer span。
+  inspection 及相关 engine/editor tests 已迁到 visitor，不再依赖公开的
+  raw observer 容器视图。
 - 已完成：examples 中跨帧保存 node 列表的 `std::vector<SceneNode*>`
   已消除；`physics`、`directional_shadow`、`post_processing`、`primitives`、
   `terrain`、`forward_plus_lights` 和 `multithreaded_rendering` 改为保存
@@ -347,21 +346,25 @@ void Release(TextureResourceHandle handle); // 可选，或交给 cache/level li
   创建后立刻配置的调用点显式改用 `CreateNodeForSetup` 短期 observer helper。
   examples、editor、RenderAssetManager、Terrain 和 Engine 内部调用点已同步到新
   API，旧的 `CreateNodeHandle` 入口已删除。
-
-仍未完成：
-
-- `Scene::GetRootNodes()` 和 `SceneNode::GetChildren()` 仍作为 public span API
-  存在，当前主要用于测试结构断言和短期检查；后续可继续评估是否缩窄为
-  visitor-only public API。
-- `CreateLight`、`CreateUpdateScript` 和 `Terrain::CreateNode` 等更高层 helper
-  仍返回短期 observer/component 指针；后续可按使用场景继续补充 handle-first
-  变体。
+- 已完成：`Terrain::CreateNode` 改为返回 `SceneNodeHandle`；Terrain 内部使用
+  `Scene::CreateNodeForSetup` 完成一次性配置，examples 直接消费 handle，不再
+  从返回的短期 `SceneNode*` observer 二次提取身份。
+- 已完成：`Scene::CreateLight` 主入口改为返回 `SceneNodeHandle`，并新增
+  `Scene::GetLight(SceneNodeHandle)` 作为带 generation 校验的短期 component
+  observer 获取入口；仅创建后立即配置的代码使用显式
+  `CreateLightForSetup` helper。
+- 已完成：examples 中跨帧访问 light 的位置改为保存 `SceneNodeHandle`，并在
+  每次使用时通过 `Scene::GetLight` 重新解析，不再让更新回调捕获长期
+  `LightComponent*`。
+- 已完成：`Scene::CreateUpdateScript` 改为返回承载 script 的
+  `SceneNodeHandle`；旧 pointer-returning API 已删除，现有调用点不依赖 script
+  observer。
 
 已引入：
 
 ```cpp
 struct SceneNodeHandle {
-    uint32_t index = 0;
+    uint32_t index = kInvalidSceneNodeIndex;
     uint32_t generation = 0;
 };
 
@@ -376,14 +379,14 @@ struct SceneNodeHandleHash {
   `shared_ptr<SceneNode>` 的旧签名。当前已落地为 `CreateNode` 返回
   `SceneNodeHandle`，并新增 `CreateNodeForSetup` 供创建后立即配置的短期 observer
   调用点使用。
-- 新增 visitor/span 风格遍历 API，删除对 `vector<shared_ptr<SceneNode>>` 的暴露。
+- 新增 visitor 风格遍历 API，删除对 hierarchy 容器视图的公开暴露。
 - `SceneNode::children_` 已改成 `vector<SceneNode*>`。
 - `Scene::root_nodes_` 已改成 pointer 列表。
 - node 实体存储已放入 slot pool，slot 内部使用 `unique_ptr<SceneNode>`，并带
   free list / generation index。
 - `PhysicsWorld::CreateBody` 参数从 `const shared_ptr<SceneNode>&` 改成
   `SceneNode*`；Jolt 后端内部已转换成 `SceneNodeHandle`，并不拥有 node。
-- `GLTFSceneInstance` 改为保存 `SceneNodeHandle` 或 `SceneNode*`。
+- `GLTFSceneInstance` 已改为保存 `SceneNodeHandle`。
 - examples/editor 从保存 `shared_ptr<SceneNode>` 迁移为保存 handle/raw observer。
 - 删除 `AddNode(shared_ptr<SceneNode>)`、`DetachNode()` 返回 shared pointer、
   `SceneNode::AddChild(shared_ptr<SceneNode>)` 和 `DetachChild()` 返回 shared pointer；
@@ -397,7 +400,7 @@ struct SceneNodeHandleHash {
 
 ### Phase 4：ResourceManager handle 化
 
-状态：主体已落地，剩余为低优先级调用风格收敛和验证补强。
+状态：已完成。
 
 目标是让 CPU 资源和 GPU handle 一样可统计、可序列化、可集中释放。
 
@@ -422,18 +425,21 @@ struct SceneNodeHandleHash {
   `GetGLTFModel(handle)` / `GetEnvironmentMap(handle)` 获取短期 observer。
 - 已完成：`RenderAssetManager::UploadMesh` 和
   `RenderAssetManager::UploadMeshWithSubmeshes` 删除 `std::shared_ptr<Mesh>`
-  overload，对外只接收 `const Mesh&` 或 `MeshData`；内部 `LoadMesh` /
-  `CreateProceduralMesh` 已改为通过 `MeshResourceHandle` 查询 observer。
+  overload；ResourceManager-owned mesh 直接以 `MeshResourceHandle` 跨 manager
+  传递，`const Mesh&` / `MeshData` 入口仅用于 glTF 内嵌子资源或即时 CPU 数据。
 - 已完成：`RenderAssetManager::RegisterTexture` 删除
-  `std::shared_ptr<Texture>` 参数，对外只接收 `const Texture&`；
-  `LoadTexture` 已改为通过 `TextureResourceHandle` 查询 observer。
+  `std::shared_ptr<Texture>` 参数；ResourceManager-owned texture 直接以
+  `TextureResourceHandle` 注册，`const Texture&` 入口仅保留给
+  EnvironmentMap-owned IBL 纹理等非 texture-pool 数据。
 - 已完成：`RenderAssetManager::CreateGLTFSceneInstance` 不再接收
-  `std::shared_ptr<GLTFModel>`，改为接收 `const GLTFModel&` observer。
+  `std::shared_ptr<GLTFModel>` 或公开的 `const GLTFModel&` observer，public API
+  直接接收 `GLTFModelResourceHandle` 并在 manager 内校验解析。
 - 已完成：`SkeletalAnimator` 不再持有 `std::shared_ptr<const GLTFModel>`，
   改为保存 `const GLTFModel*` observer，模型 lifetime 由 ResourceManager handle
   管理。
 - 已完成：`GLTFModel::textures_` 从 `std::vector<std::shared_ptr<Texture>>`
-  改为 `std::vector<std::unique_ptr<Texture>>`，glTF texture 子资源不再共享所有权。
+  改为 `std::vector<TextureResourceHandle>`；glTF texture 在模型完整验证成功后
+  统一进入 ResourceManager texture pool，模型不再拥有纹理对象。
 - 已完成：`EnvironmentMap::GetSkybox()`、`GetIrradiance()`、
   `GetPrefiltered()` 和 `GetBRDFLUT()` 不再返回 `std::shared_ptr<Texture>`，
   改为返回 `const Texture*` observer；旧的三纹理 out-param overload 也改为输出
@@ -441,18 +447,16 @@ struct SceneNodeHandleHash {
 - 已完成：`EnvironmentMap` 内部的 skybox/irradiance/prefiltered/BRDF LUT
   texture 从 `std::shared_ptr<Texture>` 改为 `std::unique_ptr<Texture>`。
 
-后续：
+验证补强：
 
-- `RenderAssetManager` 已在 mesh/texture 注册入口接收 `const Mesh&`、
-  `const Texture&` 或 `MeshData`；后续可进一步直接接收 CPU resource handle，
-  减少 manager 间重复查询。
-- `GLTFModel` 子资源已经消除 mesh/material/texture shared_ptr；后续可决定是否把
-  glTF 子 texture 也迁入 ResourceManager texture pool，而不是作为模型内嵌资源。
-- editor preview cache 保存 resource handle 和 file stamp，不保存 shared owner。
-- 补充 handle invalidation/cache-hit 单元测试，以及按需把 RenderAssetManager 的
-  `LoadXxx` 入口进一步改成直接接收 CPU resource handle。
+- 已完成：editor preview cache 保存 renderer texture handle 和 file stamp，不保存
+  shared owner。
 - 已完成：`leisure_resource_manager_tests` 覆盖 mesh resource handle cache hit 和
   `ClearCache` 后旧 handle 失效。
+- 已完成：`leisure_resource_manager_tests` 覆盖 glTF model handle cache hit、
+  `ClearCache` 后失效以及重载后 generation 变化。
+- 已完成：无效 glTF texture subresource 不会向 ResourceManager texture pool
+  泄漏槽位；有效 glTF textures 由模型保存 `TextureResourceHandle`。
 - 已完成：`examples/resource_test` 的 Transform hierarchy 演示改为栈对象 +
   `Transform*` observer，不再用 `std::shared_ptr<Transform>` 演示层级关系。
 
@@ -463,6 +467,8 @@ struct SceneNodeHandleHash {
 - runtime examples smoke。
 
 ### Phase 5：约束和性能验证
+
+状态：已完成。
 
 - 已完成：`AudioSystem` 的 source/listener public API 不再返回
   `std::shared_ptr<AudioSourceComponent>` 或
@@ -495,10 +501,17 @@ struct SceneNodeHandleHash {
   ctest --test-dir build -R leisure_shared_ptr_allowlist_check --output-on-failure
   ```
 
-- 后续可增加 microbenchmark：
-  - Scene traversal with N nodes。
-  - Material draw-call extraction。
-  - Resource cache lookup/load-hit。
+- 已完成：新增默认关闭的 `LEISURE_BUILD_BENCHMARKS` CMake 开关和
+  `leisure_ownership_benchmarks`，统一覆盖：
+  - 8 叉 Scene 树的 update traversal。
+  - 带 Material 参数的 draw-call extraction。
+  - ResourceManager procedural mesh cache load-hit。
+  使用方式和结果解释见 `docs/OWNERSHIP_BENCHMARKS.md`。benchmark 只用于同机、
+  同编译配置的回归比较，不设置跨机器固定阈值。
+- 已完成：glTF GPU texture lifetime 使用现有 fixed-frame `gltf_demo` smoke
+  runner 验证，同时要求非纯色截图和合法 perf report；命令见
+  `docs/OWNERSHIP_BENCHMARKS.md`。Vulkan 实跑截图已确认模型纹理、材质细节和环境
+  反射正常。
 - 如果 CI 使用 `LEISURE_BUILD_TESTS=ON` 的配置，新增共享所有权会在 code review
   前通过 `leisure_shared_ptr_allowlist_check` 失败。
 
@@ -513,6 +526,18 @@ struct SceneNodeHandleHash {
    editor/examples/glTF/IBL，适合作为单独里程碑。
 5. 已完成：清理高层系统的遗留 shared API，保留真正需要共享所有权或 async
    pin 的 allowlist，并用脚本约束新增命中。
+
+## 最终验证
+
+- Debug engine/examples 全量构建通过。
+- Debug editor 全量构建通过。
+- engine 配置 CTest：36/36 通过。
+- editor 配置 CTest：56/56 通过。
+- `check_shared_ptr_allowlist.py`：6 个 allowlist token，未发现非允许新增项。
+- Release ownership benchmark 三个场景均可重复运行；基线参数和解释见
+  `docs/OWNERSHIP_BENCHMARKS.md`。
+- Vulkan `gltf_demo` fixed-frame GPU smoke 通过：进程正常退出、perf report schema
+  合法、2560x1440 截图非纯色，且人工检查纹理与 IBL 渲染正常。
 
 ## 不建议的做法
 

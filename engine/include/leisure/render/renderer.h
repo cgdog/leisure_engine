@@ -268,6 +268,7 @@ namespace leisure {
         size_t queue_high_watermark = 0;
         double prepare_cpu_time_ms = 0.0;
         double worker_wait_time_ms = 0.0;
+        double auto_instancing_cpu_time_ms = 0.0;
     };
 
     /**
@@ -285,9 +286,8 @@ namespace leisure {
         virtual bool Initialize(IRHIDevice* device, IRHISwapchain* swapchain) = 0;
         virtual bool RenderFrame(IRHICommandBuffer* command_buffer,
                                  uint32_t image_index, uint32_t frame_index,
+                                 const RenderFrameData& frame_data,
                                  RenderGraph* graph = nullptr) = 0;
-        virtual void FlushDrawCalls(IRHICommandBuffer* command_buffer, uint32_t image_index) = 0;
-        virtual void SubmitFrameData(const RenderFrameData& frame_data) = 0;
         virtual void ResetBindGroupPool(uint32_t frame_index) = 0;
         virtual void WaitIdle() = 0;
         virtual void Cleanup() = 0;
@@ -371,7 +371,6 @@ namespace leisure {
             BackbufferOverlayCallback callback,
             RenderGraphAttachmentOps color_attachment_ops =
                 RenderGraphAttachmentOps::LoadStore()) = 0;
-        virtual void SubmitDraw(const DrawCall& draw_call) = 0;
         virtual void DestroyShader(ShaderHandle shader) = 0;
         virtual void DestroyMesh(MeshHandle mesh) = 0;
         virtual void DestroyPipeline(PipelineHandle pipeline) = 0;

@@ -4,12 +4,10 @@
 
 leisure_engine 在本方案落地前还不支持真正的多线程渲染。
 
-当前引擎已有 `max_frames_in_flight`，可以让多个 GPU frame slot 轮转，
-但这不是 CPU 侧多线程渲染。现有主循环在一个线程内顺序完成
-`Scene::BuildRenderFrameData`、`Renderer::SubmitFrameData`、
-`RenderGraph` 搭建、`Renderer::RenderFrame`、命令缓冲结束和提交。
-渲染器内部也以 `pending_draws_` 为单线程数组，按 pass 串行过滤、
-剔除并调用 `ExecuteDrawCall` 录制到当前主 command buffer。
+当时引擎已有 `max_frames_in_flight`，可以让多个 GPU frame slot 轮转，
+但这不是 CPU 侧多线程渲染。旧主循环在一个线程内顺序完成
+`Scene::BuildRenderFrameData`、frame-data 复制、`RenderGraph` 搭建、
+`Renderer::RenderFrame`、命令缓冲结束和提交。
 
 物理系统内部使用 Jolt 的 worker pool，序列化支持 async write，但这
 些线程设施没有参与渲染命令生成、draw 分发或 RenderGraph pass 录制。
@@ -35,6 +33,10 @@ leisure_engine 在本方案落地前还不支持真正的多线程渲染。
 - `examples/multithreaded_rendering` 提供大量独立 scene nodes 和 ToolUI
   开关。默认关闭时保留逐 draw 渲染；开启后通过 worker 准备和自动实例
   化批处理展示多线程路径优势。
+- `Renderer::RenderFrame` 在同步命令录制期间直接读取 engine-owned immutable
+  `RenderFrameData`，不再通过 `SubmitFrameData` 深拷贝整批 material/draw 数据。
+- material batch hash 不分配临时字符串数组，draw 到 batch 的映射使用连续 index
+  数组；统计中单独暴露 `auto_instancing_cpu_time_ms`。
 
 Vulkan secondary command buffer、Metal parallel command encoder 和 D3D12
 command list 并行录制仍保留为后续阶段。这些后端专用优化可以在当前
@@ -162,8 +164,8 @@ public:
 
 1. 主线程更新 scene。
 2. `Scene::BuildRenderFrameData` 生成 `RenderFrameData`。
-3. `Renderer::SubmitFrameData` 保存 `pending_draws_`。
-4. `RenderGraph` 编译和执行。
+3. `RenderGraph` 编译和执行。
+4. `Renderer::RenderFrame(..., const RenderFrameData&)` 同步读取不可变快照。
 5. 每个 pass 串行调用 `ExecuteDrawCall`。
 
 这是默认路径，也是所有 backend 的 fallback。
@@ -276,10 +278,9 @@ backend acceleration，而不是替代当前跨后端路径。
 - 多线程路径只处理足够大的 pass；小 pass 自动走单线程。
 - 队列只传小对象和索引，不传大 vector。
 - completion 收集按 chunk id 稳定排序，保证渲染结果和调试复现稳定。
-- `PerformanceStats` 新增 CPU scope：
-  `render.threading.enqueue`、`render.threading.wait`、
-  `render.threading.worker_record`、`render.threading.merge`，并记录 job
-  数、worker 数、queue high-water mark、fallback reason。
+- `PerformanceStats` 记录 `render.threading.prepare`、
+  `render.threading.wait` 和 `render.auto_instancing` CPU scope，并记录 job 数、
+  worker 数、queue high-water mark、fallback reason、batch 数和 draw reduction。
 
 ## Example 设计
 
@@ -306,6 +307,8 @@ ToolUI 控件：
 - `Enable multithreaded rendering` checkbox：调用
   `Engine::SetMultithreadedRenderingEnabled`，默认关闭。
 - `Object count` slider：调整物体数量，建议范围 1,000 到 20,000。
+  example 启动时只创建默认 8,000 个节点；向上调整时按需扩容，避免为了 slider
+  上限让每帧无意义地更新和遍历 20,000 个节点。
 - `Worker count` slider：0 表示自动，1 到 N 表示固定 worker 数。
 - `Min draws per job` slider：调整 job 粒度。
 - `Frustum culling` checkbox。
@@ -332,6 +335,16 @@ UI 指标：
    数时不应明显变慢。
 5. example 加入 `examples/CMakeLists.txt`，并纳入 smoke runner 的可选
    GPU example 列表。
+
+当前 macOS Vulkan Release 固定帧基线（8,000 objects）：
+
+- 单线程约 `12.41 FPS`，约 7,878 个 scene draws。
+- 多线程约 `119.23 FPS`，7,874 个 visible objects 合并为 32 个 instanced draws。
+- 多线程 scene extraction 约 `2.41 ms`，auto-instancing 约 `0.68 ms`，GPU main
+  scene pass 约 `1.22 ms`。
+
+Debug 构建会显著放大 STL 容器、material value copy、assertion 和无优化矩阵代码
+的成本，不应使用 Debug FPS 判断渲染架构是否回退；Debug 仍用于功能和诊断验证。
 
 ## 测试计划
 

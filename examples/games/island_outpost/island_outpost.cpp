@@ -884,10 +884,14 @@ int main(int argc, char* argv[]) {
     bool previous_left_down = false;
     bool rotating_camera = false;
     Vec2 last_mouse_position(0.0f);
-    auto* sun_light =
+    const SceneNodeHandle sun_light_handle =
         scene->CreateLight("sun_light", LightComponentType::Directional);
-    sun_light->SetColor(Vec3(1.0f, 0.94f, 0.78f));
-    sun_light->SetIntensity(4.4f);
+    if (LightComponent* sun_light = scene->GetLight(sun_light_handle)) {
+        sun_light->SetColor(Vec3(1.0f, 0.94f, 0.78f));
+        sun_light->SetIntensity(4.4f);
+    } else {
+        return -1;
+    }
 
     scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
@@ -1072,7 +1076,9 @@ int main(int argc, char* argv[]) {
 
         scene->SetRenderView(
             camera_view.view_projection, camera_view.position, sim_minutes);
-        sun_light->SetDirection(Vec3(0.52f, 0.88f, 0.36f));
+        if (LightComponent* sun_light = scene->GetLight(sun_light_handle)) {
+            sun_light->SetDirection(Vec3(0.52f, 0.88f, 0.36f));
+        }
     });
 
     engine.Run();

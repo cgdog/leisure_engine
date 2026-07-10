@@ -106,8 +106,13 @@ public:
     PipelineHandle LoadComputePipeline(const std::string& compute_shader,
                                        const std::string& entry_point = "main");
 
+    MeshHandle UploadMesh(MeshResourceHandle mesh,
+                          uint32_t submesh_index = 0,
+                          const std::string& cache_key = {});
     MeshHandle UploadMesh(const Mesh& mesh, uint32_t submesh_index = 0,
                           const std::string& cache_key = {});
+    MeshHandle UploadMeshWithSubmeshes(
+        MeshResourceHandle mesh, const std::string& cache_key = {});
     MeshHandle UploadMeshWithSubmeshes(const Mesh& mesh,
                                        const std::string& cache_key = {});
     MeshHandle UploadMeshData(const MeshData& mesh_data,
@@ -116,6 +121,8 @@ public:
     MeshHandle LoadMesh(const std::string& path, uint32_t submesh_index = 0);
     MeshHandle CreateProceduralMesh(const std::string& name);
 
+    TextureHandle RegisterTexture(TextureResourceHandle texture,
+                                  const std::string& cache_key = {});
     TextureHandle RegisterTexture(const Texture& texture,
                                   const std::string& cache_key = {});
     TextureHandle LoadTexture(const std::string& path);
@@ -123,10 +130,10 @@ public:
     EnvironmentTextureHandles LoadEnvironmentMap(const std::string& path,
                                                  uint32_t cube_face_size);
     GLTFSceneInstance CreateGLTFSceneInstance(
-        Scene* scene, const GLTFModel& model,
+        Scene* scene, GLTFModelResourceHandle model,
         const GLTFSceneInstanceDesc& desc);
     GLTFSceneInstance CreateGLTFSceneInstance(
-        Scene* scene, const GLTFModel& model,
+        Scene* scene, GLTFModelResourceHandle model,
         PipelineHandle pipeline,
         const std::string& mesh_cache_prefix = {});
 
@@ -140,6 +147,9 @@ private:
     std::string BuildShaderKey(const std::string& path,
                                const std::string& entry_point) const;
     std::string BuildPipelineKey(const MaterialPipelineDesc& desc) const;
+    GLTFSceneInstance CreateGLTFSceneInstanceFromModel(
+        Scene* scene, const GLTFModel& model,
+        const GLTFSceneInstanceDesc& desc);
 
     ResourceManager* resources_ = nullptr;
     IRenderer* renderer_ = nullptr;

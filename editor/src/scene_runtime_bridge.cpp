@@ -591,7 +591,7 @@ bool SceneRuntimeBridge::ApplyComponents(
 
         GLTFSceneInstance instance =
             context.assets->CreateGLTFSceneInstance(
-                context.scene, *model, shader,
+                context.scene, model_handle, shader,
                 "editor:" + entity.mesh.path);
         if (instance.IsEmpty()) {
             if (error) {

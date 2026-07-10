@@ -1,9 +1,41 @@
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
+#include <leisure/scene/light_component.h>
 
 #include <gtest/gtest.h>
 
 namespace leisure {
+namespace {
+
+size_t RootNodeCount(const Scene& scene) {
+    size_t count = 0;
+    scene.ForEachRootNode([&count](const SceneNode&) { ++count; });
+    return count;
+}
+
+size_t ChildCount(const SceneNode& node) {
+    size_t count = 0;
+    node.ForEachChild([&count](const SceneNode&) { ++count; });
+    return count;
+}
+
+bool HasRootNode(const Scene& scene, const SceneNode* expected) {
+    bool found = false;
+    scene.ForEachRootNode([&](const SceneNode& node) {
+        found = found || &node == expected;
+    });
+    return found;
+}
+
+bool HasChild(const SceneNode& parent, const SceneNode* expected) {
+    bool found = false;
+    parent.ForEachChild([&](const SceneNode& child) {
+        found = found || &child == expected;
+    });
+    return found;
+}
+
+}  // namespace
 
 TEST(SceneHierarchyTest, AddNodeReparentsNestedNodeToSceneRoot) {
     Scene scene;
@@ -11,13 +43,13 @@ TEST(SceneHierarchyTest, AddNodeReparentsNestedNodeToSceneRoot) {
     SceneNode* child = scene.CreateNodeForSetup("Child");
     parent->AddChild(child);
 
-    ASSERT_EQ(scene.GetRootNodes().size(), 1u);
-    ASSERT_EQ(parent->GetChildren().size(), 1u);
+    ASSERT_EQ(RootNodeCount(scene), 1u);
+    ASSERT_EQ(ChildCount(*parent), 1u);
 
     scene.AddNode(child);
 
-    EXPECT_EQ(scene.GetRootNodes().size(), 2u);
-    EXPECT_TRUE(parent->GetChildren().empty());
+    EXPECT_EQ(RootNodeCount(scene), 2u);
+    EXPECT_EQ(ChildCount(*parent), 0u);
     EXPECT_EQ(child->GetParent(), nullptr);
     EXPECT_EQ(child->GetTransform().GetParent(), nullptr);
     EXPECT_EQ(scene.FindNodeByName("Child"), child);
@@ -32,9 +64,9 @@ TEST(SceneHierarchyTest, DetachNodeCanDetachNestedNodeWithoutDestroyingIt) {
     parent->AddChild(child);
 
     ASSERT_EQ(scene.GetNodeCount(), 2u);
-    ASSERT_EQ(parent->GetChildren().size(), 1u);
+    ASSERT_EQ(ChildCount(*parent), 1u);
 
-    SceneNode* detached = scene.DetachNode(parent->GetChildren().front());
+    SceneNode* detached = scene.DetachNode(child);
 
     ASSERT_NE(detached, nullptr);
     EXPECT_TRUE(scene.IsNodeHandleValid(child_handle));
@@ -42,13 +74,13 @@ TEST(SceneHierarchyTest, DetachNodeCanDetachNestedNodeWithoutDestroyingIt) {
     EXPECT_EQ(detached->GetName(), "Child");
     EXPECT_EQ(detached->GetParent(), nullptr);
     EXPECT_EQ(detached->GetTransform().GetParent(), nullptr);
-    EXPECT_TRUE(parent->GetChildren().empty());
+    EXPECT_EQ(ChildCount(*parent), 0u);
     EXPECT_EQ(scene.GetNodeCount(), 1u);
     EXPECT_EQ(scene.FindNodeByName("Child"), nullptr);
 
     scene.AddNode(detached);
 
-    EXPECT_EQ(scene.GetRootNodes().size(), 2u);
+    EXPECT_EQ(RootNodeCount(scene), 2u);
     EXPECT_EQ(scene.GetNodeCount(), 2u);
     EXPECT_EQ(scene.FindNodeByName("Child"), detached);
 }
@@ -63,7 +95,7 @@ TEST(SceneHierarchyTest, HandleApisCanDetachAddAndRemoveNodes) {
     ASSERT_NE(child, nullptr);
 
     parent->AddChild(child);
-    ASSERT_EQ(scene.GetRootNodes().size(), 1u);
+    ASSERT_EQ(RootNodeCount(scene), 1u);
     ASSERT_EQ(scene.GetNodeCount(), 2u);
 
     const SceneNodeHandle detached_handle = scene.DetachNode(child_handle);
@@ -75,7 +107,7 @@ TEST(SceneHierarchyTest, HandleApisCanDetachAddAndRemoveNodes) {
 
     scene.AddNode(detached_handle);
 
-    EXPECT_EQ(scene.GetRootNodes().size(), 2u);
+    EXPECT_EQ(RootNodeCount(scene), 2u);
     EXPECT_EQ(scene.GetNodeCount(), 2u);
     EXPECT_EQ(scene.FindNodeByName("Child"), child);
 
@@ -121,6 +153,43 @@ TEST(SceneHierarchyTest, HandlesInvalidateOnClear) {
     EXPECT_EQ(scene.GetNode(second), nullptr);
 }
 
+TEST(SceneHierarchyTest, LightHelpersUseGenerationCheckedNodeHandles) {
+    Scene scene;
+    const SceneNodeHandle light_handle = scene.CreateLight(
+        "KeyLight", LightComponentType::Directional);
+
+    ASSERT_TRUE(light_handle);
+    LightComponent* light = scene.GetLight(light_handle);
+    ASSERT_NE(light, nullptr);
+    EXPECT_EQ(light->GetType(), LightComponentType::Directional);
+
+    const Scene& const_scene = scene;
+    EXPECT_EQ(const_scene.GetLight(light_handle), light);
+
+    ASSERT_TRUE(scene.RemoveNode(light_handle));
+    EXPECT_EQ(scene.GetLight(light_handle), nullptr);
+    EXPECT_EQ(const_scene.GetLight(light_handle), nullptr);
+}
+
+TEST(SceneHierarchyTest, UpdateScriptCreationReturnsOwningNodeHandle) {
+    Scene scene;
+    int update_count = 0;
+    const SceneNodeHandle script_handle = scene.CreateUpdateScript(
+        "Controller", [&update_count](SceneNode&, float) {
+            ++update_count;
+        });
+
+    ASSERT_TRUE(script_handle);
+    EXPECT_NE(scene.GetNode(script_handle), nullptr);
+
+    scene.Update(1.0f / 60.0f);
+    EXPECT_EQ(update_count, 1);
+
+    ASSERT_TRUE(scene.RemoveNode(script_handle));
+    scene.Update(1.0f / 60.0f);
+    EXPECT_EQ(update_count, 1);
+}
+
 TEST(SceneHierarchyTest, RemoveNodeRemovesNestedSubtreeFromSceneTraversal) {
     Scene scene;
     SceneNode* root = scene.CreateNodeForSetup("Root");
@@ -136,7 +205,7 @@ TEST(SceneHierarchyTest, RemoveNodeRemovesNestedSubtreeFromSceneTraversal) {
     EXPECT_EQ(scene.GetNodeCount(), 1u);
     EXPECT_EQ(scene.FindNodeByName("Child"), nullptr);
     EXPECT_EQ(scene.FindNodeByName("Grandchild"), nullptr);
-    EXPECT_TRUE(root->GetChildren().empty());
+    EXPECT_EQ(ChildCount(*root), 0u);
 }
 
 TEST(SceneHierarchyTest, AddNodeIgnoresDuplicateRootNode) {
@@ -146,8 +215,8 @@ TEST(SceneHierarchyTest, AddNodeIgnoresDuplicateRootNode) {
     scene.AddNode(root);
     scene.AddNode(root);
 
-    EXPECT_EQ(scene.GetRootNodes().size(), 1u);
-    EXPECT_EQ(scene.GetRootNodes().front(), root);
+    EXPECT_EQ(RootNodeCount(scene), 1u);
+    EXPECT_TRUE(HasRootNode(scene, root));
     EXPECT_EQ(scene.GetNodeCount(), 1u);
 }
 
@@ -159,8 +228,8 @@ TEST(SceneHierarchyTest, AddChildRejectsAncestorCycles) {
 
     child->AddChild(root);
 
-    ASSERT_EQ(root->GetChildren().size(), 1u);
-    EXPECT_EQ(root->GetChildren().front(), child);
+    ASSERT_EQ(ChildCount(*root), 1u);
+    EXPECT_TRUE(HasChild(*root, child));
     EXPECT_EQ(root->GetParent(), nullptr);
     EXPECT_EQ(child->GetParent(), root);
     EXPECT_EQ(scene.GetNodeCount(), 2u);

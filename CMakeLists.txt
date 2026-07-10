@@ -17,6 +17,8 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 option(LEISURE_BUILD_EXAMPLES "Build Leisure Engine development examples" ON)
 option(LEISURE_BUILD_EDITOR "Build Leisure Engine editor" OFF)
 option(LEISURE_BUILD_TESTS "Build Leisure Engine tests" OFF)
+option(LEISURE_BUILD_BENCHMARKS
+    "Build Leisure Engine ownership and hot-path benchmarks" OFF)
 option(LEISURE_ENABLE_DISPLAY_SMOKE_TESTS
     "Register display-enabled fixed-frame example smoke tests" OFF)
 option(LEISURE_ENABLE_RHI_WINDOW_CONFORMANCE

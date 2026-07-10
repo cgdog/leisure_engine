@@ -258,19 +258,21 @@ int main(int argc, char* argv[]) {
     }
 
     auto* ambient_light =
-        scene->CreateLight("ambient_light", LightComponentType::Ambient);
+        scene->CreateLightForSetup(
+            "ambient_light", LightComponentType::Ambient);
     ambient_light->SetColor(Vec3(0.15f, 0.15f, 0.2f));
     ambient_light->SetIntensity(1.0f);
 
     auto* key_light =
-        scene->CreateLight("key_light", LightComponentType::Directional);
+        scene->CreateLightForSetup(
+            "key_light", LightComponentType::Directional);
     key_light->SetDirection(Vec3(1.0f, 2.0f, 1.5f));
     key_light->SetColor(Vec3(1.0f, 0.98f, 0.95f));
     key_light->SetIntensity(3.0f);
 
     // ========== Create render nodes for the glTF scene ==========
     GLTFSceneInstance model_instance =
-        assets->CreateGLTFSceneInstance(scene, *gltf_model, pbr_shader,
+        assets->CreateGLTFSceneInstance(scene, gltf_model_handle, pbr_shader,
                                         model_path);
     if (model_instance.IsEmpty()) {
         LOG_ERROR("No meshes created from glTF model");

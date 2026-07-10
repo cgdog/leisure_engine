@@ -22,6 +22,7 @@ namespace {
 
 constexpr int kMinObjectCount = 1000;
 constexpr int kMaxObjectCount = 20000;
+constexpr int kDefaultObjectCount = 8000;
 
 Material MakeMaterial(PipelineHandle shader,
                       const Vec4& color) {
@@ -120,6 +121,7 @@ int main(int argc, char* argv[]) {
     Scene* scene = engine.GetScene();
     IWindow* window = engine.GetWindow();
     InputSystem* input = engine.GetInputSystem();
+    scene->SetAutoRenderViewEnabled(false);
 
     auto shader = assets->LoadMaterialPipeline(
         examples::ShaderPath(argv[0], "instanced_color.vert.slang"),
@@ -138,36 +140,46 @@ int main(int argc, char* argv[]) {
     constexpr int kRows = (kMaxObjectCount + kColumns - 1) / kColumns;
     const std::vector<int> grid_order =
         MakeCenteredGridOrder(kColumns, kRows, kMaxObjectCount);
-    std::vector<SceneNodeHandle> objects;
-    objects.reserve(kMaxObjectCount);
-    for (int i = 0; i < kMaxObjectCount; ++i) {
-        const int grid_index = grid_order[static_cast<size_t>(i)];
-        const int x = grid_index % kColumns;
-        const int z = grid_index / kColumns;
-        const float fx = static_cast<float>(x) -
-            static_cast<float>(kColumns - 1) * 0.5f;
-        const float fz = static_cast<float>(z) -
-            static_cast<float>(kRows - 1) * 0.5f;
-        const bool use_sphere = (x + z) % 7 == 0;
 
-        auto node = scene->CreateNodeForSetup("render_stress_object");
-        node->SetMesh(use_sphere ? sphere : cube);
-        const Vec4 color = MakeObjectColor(grid_index, kColumns, kRows);
-        node->SetMaterial(MakeMaterial(shader, color));
-        node->GetTransform().SetPosition(
-            Vec3(fx * 1.15f,
-                 0.35f * std::sin(fx * 0.27f + fz * 0.19f),
-                 fz * 1.15f));
-        node->GetTransform().SetScale(
-            Vec3(use_sphere ? 0.64f : 0.56f));
-        objects.push_back(node->GetHandle());
-    }
-
-    int active_object_count = 8000;
-    int applied_object_count = -1;
+    int active_object_count = kDefaultObjectCount;
     bool animate_objects = false;
     bool frustum_culling = true;
-    bool applied_frustum_culling = !frustum_culling;
+    bool applied_frustum_culling = frustum_culling;
+    std::vector<SceneNodeHandle> objects;
+    objects.reserve(kMaxObjectCount);
+    auto ensure_object_capacity = [&](int requested_count) {
+        const int target_count = std::clamp(
+            requested_count, kMinObjectCount, kMaxObjectCount);
+        while (static_cast<int>(objects.size()) < target_count) {
+            const int index = static_cast<int>(objects.size());
+            const int grid_index = grid_order[static_cast<size_t>(index)];
+            const int x = grid_index % kColumns;
+            const int z = grid_index / kColumns;
+            const float fx = static_cast<float>(x) -
+                static_cast<float>(kColumns - 1) * 0.5f;
+            const float fz = static_cast<float>(z) -
+                static_cast<float>(kRows - 1) * 0.5f;
+            const bool use_sphere = (x + z) % 7 == 0;
+
+            SceneNode* node =
+                scene->CreateNodeForSetup("render_stress_object");
+            node->SetMesh(use_sphere ? sphere : cube);
+            const Vec4 color =
+                MakeObjectColor(grid_index, kColumns, kRows);
+            node->SetMaterial(MakeMaterial(shader, color));
+            node->SetFrustumCullingEnabled(frustum_culling);
+            node->GetTransform().SetPosition(
+                Vec3(fx * 1.15f,
+                     0.35f * std::sin(fx * 0.27f + fz * 0.19f),
+                     fz * 1.15f));
+            node->GetTransform().SetScale(
+                Vec3(use_sphere ? 0.64f : 0.56f));
+            objects.push_back(node->GetHandle());
+        }
+    };
+    ensure_object_capacity(active_object_count);
+
+    int applied_object_count = active_object_count;
     bool multithreaded_rendering = start_multithreaded;
     int worker_count = 0;
     int min_draws_per_job = 128;
@@ -200,6 +212,10 @@ int main(int argc, char* argv[]) {
                     kMinObjectCount, kMaxObjectCount)) {
                 active_object_count = std::clamp(
                     active_object_count, kMinObjectCount, kMaxObjectCount);
+                ensure_object_capacity(active_object_count);
+                ApplyObjectVisibility(
+                    scene, objects, active_object_count);
+                applied_object_count = active_object_count;
             }
             ui.Checkbox("Frustum culling", &frustum_culling);
             ui.Checkbox("Animate objects", &animate_objects);
@@ -252,6 +268,9 @@ int main(int argc, char* argv[]) {
                 "Prepare CPU: %.3f ms", stats.prepare_cpu_time_ms);
             ui.TextFormat(
                 "Main wait: %.3f ms", stats.worker_wait_time_ms);
+            ui.TextFormat(
+                "Auto instancing: %.3f ms",
+                stats.auto_instancing_cpu_time_ms);
             ui.TextFormat(
                 "Queue high-water: %zu", stats.queue_high_watermark);
             if (stats.fallback && !stats.fallback_reason.empty()) {

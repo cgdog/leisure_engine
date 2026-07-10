@@ -127,15 +127,20 @@ int main(int argc, char* argv[]) {
 
     const Vec3 ambient_color(0.12f, 0.14f, 0.18f);
     auto* ambient_light =
-        scene->CreateLight("ambient_light", LightComponentType::Ambient);
+        scene->CreateLightForSetup(
+            "ambient_light", LightComponentType::Ambient);
     ambient_light->SetColor(ambient_color);
 
     float light_azimuth = Radians(35.0f);
     float light_elevation = Radians(55.0f);
     float light_intensity = 1.25f;
-    auto* key_light =
+    const SceneNodeHandle key_light_handle =
         scene->CreateLight("key_light", LightComponentType::Directional);
-    key_light->SetColor(Vec3(1.0f, 0.94f, 0.82f));
+    if (LightComponent* key_light = scene->GetLight(key_light_handle)) {
+        key_light->SetColor(Vec3(1.0f, 0.94f, 0.82f));
+    } else {
+        return -1;
+    }
     float camera_distance = 20.0f;
     float camera_azimuth = 0.35f;
     float camera_elevation = 0.32f;
@@ -212,8 +217,10 @@ int main(int argc, char* argv[]) {
 
         current_light_direction =
             DirectionFromAngles(light_azimuth, light_elevation);
-        key_light->SetDirection(current_light_direction);
-        key_light->SetIntensity(light_intensity);
+        if (LightComponent* key_light = scene->GetLight(key_light_handle)) {
+            key_light->SetDirection(current_light_direction);
+            key_light->SetIntensity(light_intensity);
+        }
 
         for (SceneNodeHandle node_handle : render_nodes) {
             SceneNode* node = scene->GetNode(node_handle);

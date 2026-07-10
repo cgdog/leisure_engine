@@ -526,7 +526,6 @@ namespace leisure {
                 }
                 engine->scene_->BuildRenderFrameData(frame_data);
             }
-            engine->renderer_->SubmitFrameData(*frame_data);
             return true;
         }
 
@@ -586,7 +585,7 @@ namespace leisure {
         bool RenderFrame() {
             if (!engine->renderer_->RenderFrame(
                     command_buffer, *image_index, engine->current_frame_,
-                    render_graph)) {
+                    *frame_data, render_graph)) {
                 LOG_ERROR("Failed to render frame");
                 return false;
             }

@@ -1158,8 +1158,10 @@ GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string& path) {
         mark_srgb("emissiveTexture");
     }
 
-    std::vector<int> texture_indices; // gltf image index -> our texture index
-    texture_indices.resize(gltf.images.size(), -1);
+    std::vector<std::unique_ptr<Texture>> pending_textures;
+    std::vector<std::string> pending_texture_cache_keys;
+    std::unordered_map<std::string, int> pending_texture_indices;
+    std::vector<int> gltf_tex_to_pending(gltf.textures.size(), -1);
 
     for (size_t i = 0; i < gltf.textures.size(); ++i) {
         const auto& gltf_tex = gltf.textures[i];
@@ -1206,7 +1208,7 @@ GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string& path) {
 
             texture = std::make_unique<Texture>();
             texture->path_ =
-                resolved_path + "::image_" + std::to_string(image_idx);
+                resolved_path + "::texture_" + std::to_string(i);
             texture->info_.width = static_cast<uint32_t>(width);
             texture->info_.height = static_cast<uint32_t>(height);
             texture->info_.channels = 4;  // Always RGBA on GPU
@@ -1292,21 +1294,39 @@ GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string& path) {
         }
 
         if (texture && texture->IsLoaded()) {
-            texture_indices[image_idx] = static_cast<int>(model->textures_.size());
-            model->textures_.push_back(std::move(texture));
-            LOG_DEBUG("glTF texture loaded: image[{}] -> texture[{}]",
-                        image_idx, model->textures_.size() - 1);
+            const std::string cache_key = BuildTextureCacheKey(
+                texture->GetPath(), texture_is_srgb[i]);
+            auto pending = pending_texture_indices.find(cache_key);
+            if (pending != pending_texture_indices.end()) {
+                gltf_tex_to_pending[i] = pending->second;
+            } else {
+                const int pending_index =
+                    static_cast<int>(pending_textures.size());
+                pending_texture_indices.emplace(cache_key, pending_index);
+                pending_texture_cache_keys.push_back(cache_key);
+                pending_textures.push_back(std::move(texture));
+                gltf_tex_to_pending[i] = pending_index;
+            }
+            LOG_DEBUG("glTF texture loaded: texture[{}] -> pending[{}]",
+                      i, gltf_tex_to_pending[i]);
         }
     }
 
-    // Map glTF texture index to our texture index
-    std::vector<int> gltf_tex_to_our_tex(gltf.textures.size(), -1);
-    for (size_t i = 0; i < gltf.textures.size(); ++i) {
-        int image_idx = gltf.textures[i].source;
-        if (image_idx >= 0 && image_idx < static_cast<int>(texture_indices.size())) {
-            gltf_tex_to_our_tex[i] = texture_indices[image_idx];
+    auto get_texture_path = [&](int gltf_texture_index)
+        -> const std::string* {
+        if (gltf_texture_index < 0 ||
+            gltf_texture_index >=
+                static_cast<int>(gltf_tex_to_pending.size())) {
+            return nullptr;
         }
-    }
+        const int pending_index = gltf_tex_to_pending[gltf_texture_index];
+        if (pending_index < 0 ||
+            pending_index >= static_cast<int>(pending_textures.size()) ||
+            !pending_textures[pending_index]) {
+            return nullptr;
+        }
+        return &pending_textures[pending_index]->GetPath();
+    };
 
     // ========== Load materials ==========
     for (size_t i = 0; i < gltf.materials.size(); ++i) {
@@ -1344,60 +1364,51 @@ GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string& path) {
         // Base color texture
         if (gltf_mat.values.find("baseColorTexture") != gltf_mat.values.end()) {
             int tex_idx = gltf_mat.values.at("baseColorTexture").TextureIndex();
-            if (tex_idx >= 0 && tex_idx < static_cast<int>(gltf_tex_to_our_tex.size())) {
-                int our_idx = gltf_tex_to_our_tex[tex_idx];
-                if (our_idx >= 0 && our_idx < static_cast<int>(model->textures_.size())) {
-                    material.SetTexturePath("gAlbedoMap", model->textures_[our_idx]->GetPath());
-                    material.SetInt("useAlbedoTexture", 1);
-                }
+            if (const std::string* texture_path =
+                    get_texture_path(tex_idx)) {
+                material.SetTexturePath("gAlbedoMap", *texture_path);
+                material.SetInt("useAlbedoTexture", 1);
             }
         }
 
         // Metallic-roughness texture
         if (gltf_mat.values.find("metallicRoughnessTexture") != gltf_mat.values.end()) {
             int tex_idx = gltf_mat.values.at("metallicRoughnessTexture").TextureIndex();
-            if (tex_idx >= 0 && tex_idx < static_cast<int>(gltf_tex_to_our_tex.size())) {
-                int our_idx = gltf_tex_to_our_tex[tex_idx];
-                if (our_idx >= 0 && our_idx < static_cast<int>(model->textures_.size())) {
-                    material.SetTexturePath("gMetallicRoughnessMap", model->textures_[our_idx]->GetPath());
-                    material.SetInt("useMetallicRoughnessTexture", 1);
-                }
+            if (const std::string* texture_path =
+                    get_texture_path(tex_idx)) {
+                material.SetTexturePath(
+                    "gMetallicRoughnessMap", *texture_path);
+                material.SetInt("useMetallicRoughnessTexture", 1);
             }
         }
 
         // Normal texture
         if (gltf_mat.additionalValues.find("normalTexture") != gltf_mat.additionalValues.end()) {
             int tex_idx = gltf_mat.additionalValues.at("normalTexture").TextureIndex();
-            if (tex_idx >= 0 && tex_idx < static_cast<int>(gltf_tex_to_our_tex.size())) {
-                int our_idx = gltf_tex_to_our_tex[tex_idx];
-                if (our_idx >= 0 && our_idx < static_cast<int>(model->textures_.size())) {
-                    material.SetTexturePath("gNormalMap", model->textures_[our_idx]->GetPath());
-                    material.SetInt("useNormalTexture", 1);
-                }
+            if (const std::string* texture_path =
+                    get_texture_path(tex_idx)) {
+                material.SetTexturePath("gNormalMap", *texture_path);
+                material.SetInt("useNormalTexture", 1);
             }
         }
 
         // Occlusion texture
         if (gltf_mat.additionalValues.find("occlusionTexture") != gltf_mat.additionalValues.end()) {
             int tex_idx = gltf_mat.additionalValues.at("occlusionTexture").TextureIndex();
-            if (tex_idx >= 0 && tex_idx < static_cast<int>(gltf_tex_to_our_tex.size())) {
-                int our_idx = gltf_tex_to_our_tex[tex_idx];
-                if (our_idx >= 0 && our_idx < static_cast<int>(model->textures_.size())) {
-                    material.SetTexturePath("gOcclusionMap", model->textures_[our_idx]->GetPath());
-                    material.SetInt("useOcclusionTexture", 1);
-                }
+            if (const std::string* texture_path =
+                    get_texture_path(tex_idx)) {
+                material.SetTexturePath("gOcclusionMap", *texture_path);
+                material.SetInt("useOcclusionTexture", 1);
             }
         }
 
         // Emissive texture
         if (gltf_mat.additionalValues.find("emissiveTexture") != gltf_mat.additionalValues.end()) {
             int tex_idx = gltf_mat.additionalValues.at("emissiveTexture").TextureIndex();
-            if (tex_idx >= 0 && tex_idx < static_cast<int>(gltf_tex_to_our_tex.size())) {
-                int our_idx = gltf_tex_to_our_tex[tex_idx];
-                if (our_idx >= 0 && our_idx < static_cast<int>(model->textures_.size())) {
-                    material.SetTexturePath("gEmissiveMap", model->textures_[our_idx]->GetPath());
-                    material.SetInt("useEmissiveTexture", 1);
-                }
+            if (const std::string* texture_path =
+                    get_texture_path(tex_idx)) {
+                material.SetTexturePath("gEmissiveMap", *texture_path);
+                material.SetInt("useEmissiveTexture", 1);
             }
         }
 
@@ -2006,6 +2017,22 @@ GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string& path) {
             &model->bounds_, mesh.GetBounds(), instance.transform);
     }
 
+    model->textures_.reserve(pending_textures.size());
+    for (size_t i = 0; i < pending_textures.size(); ++i) {
+        TextureResourceHandle texture_handle;
+        auto cached = textures_.find(pending_texture_cache_keys[i]);
+        if (cached != textures_.end() && GetTexture(cached->second)) {
+            texture_handle = cached->second;
+        } else {
+            texture_handle = StoreTextureResource(
+                pending_texture_cache_keys[i],
+                std::move(pending_textures[i]));
+        }
+        if (texture_handle.IsValid()) {
+            model->textures_.push_back(texture_handle);
+        }
+    }
+
     model->loaded_ = true;
     ClearLastError();
     LOG_INFO(
@@ -2081,12 +2108,12 @@ ResourcePathResolution ResourceManager::ResolvePathWithDiagnostics(
 void ResourceManager::ClearCache() {
     textures_.clear();
     meshes_.clear();
-    texture_slots_.clear();
-    mesh_slots_.clear();
     gltf_models_.clear();
     environment_maps_.clear();
     gltf_model_slots_.clear();
     environment_map_slots_.clear();
+    texture_slots_.clear();
+    mesh_slots_.clear();
     LOG_INFO("Resource cache cleared");
 }
 

@@ -35,6 +35,26 @@ void ExpectVec4Near(const Vec4& actual, const Vec4& expected) {
     EXPECT_NEAR(actual.w, expected.w, 0.0001f);
 }
 
+size_t RootNodeCount(const Scene& scene) {
+    size_t count = 0;
+    scene.ForEachRootNode([&count](const SceneNode&) { ++count; });
+    return count;
+}
+
+size_t ChildCount(const SceneNode& node) {
+    size_t count = 0;
+    node.ForEachChild([&count](const SceneNode&) { ++count; });
+    return count;
+}
+
+bool HasChild(const SceneNode& parent, const SceneNode* expected) {
+    bool found = false;
+    parent.ForEachChild([&](const SceneNode& child) {
+        found = found || &child == expected;
+    });
+    return found;
+}
+
 template <typename T>
 T ReadMaterialValue(const Material& material, const std::string& name,
                     ShaderPropertyType expected_type) {
@@ -221,7 +241,7 @@ TEST(SceneRuntimeBridgeTest, SyncEntityParentMovesExistingRuntimeNode) {
     ASSERT_NE(new_parent_node, nullptr);
     ASSERT_NE(child_node, nullptr);
     ASSERT_EQ(child_node->GetParent(), old_parent_node);
-    ASSERT_EQ(scene.GetRootNodes().size(), 2u);
+    ASSERT_EQ(RootNodeCount(scene), 2u);
 
     ASSERT_TRUE(document.SetEntityParent("child", "new-parent"));
     const EditorEntity* edited_child = document.FindEntity("child");
@@ -231,10 +251,10 @@ TEST(SceneRuntimeBridgeTest, SyncEntityParentMovesExistingRuntimeNode) {
 
     EXPECT_EQ(bridge.ResolveNode("child"), child_node);
     EXPECT_EQ(scene.GetNodeCount(), 3u);
-    EXPECT_EQ(scene.GetRootNodes().size(), 2u);
-    EXPECT_TRUE(old_parent_node->GetChildren().empty());
-    ASSERT_EQ(new_parent_node->GetChildren().size(), 1u);
-    EXPECT_EQ(new_parent_node->GetChildren().front(), child_node);
+    EXPECT_EQ(RootNodeCount(scene), 2u);
+    EXPECT_EQ(ChildCount(*old_parent_node), 0u);
+    ASSERT_EQ(ChildCount(*new_parent_node), 1u);
+    EXPECT_TRUE(HasChild(*new_parent_node, child_node));
     EXPECT_EQ(child_node->GetParent(), new_parent_node);
     EXPECT_EQ(child_node->GetTransform().GetParent(),
               &new_parent_node->GetTransform());
@@ -267,7 +287,7 @@ TEST(SceneRuntimeBridgeTest, SyncEntityParentMovesNodeToSceneRoot) {
     SceneNode* child_node = bridge.ResolveNode("child");
     ASSERT_NE(parent_node, nullptr);
     ASSERT_NE(child_node, nullptr);
-    ASSERT_EQ(scene.GetRootNodes().size(), 1u);
+    ASSERT_EQ(RootNodeCount(scene), 1u);
 
     ASSERT_TRUE(document.SetEntityParent("child", ""));
     const EditorEntity* edited_child = document.FindEntity("child");
@@ -276,10 +296,10 @@ TEST(SceneRuntimeBridgeTest, SyncEntityParentMovesNodeToSceneRoot) {
     ASSERT_TRUE(bridge.SyncEntityParent(*edited_child));
 
     EXPECT_EQ(bridge.ResolveNode("child"), child_node);
-    EXPECT_TRUE(parent_node->GetChildren().empty());
+    EXPECT_EQ(ChildCount(*parent_node), 0u);
     EXPECT_EQ(child_node->GetParent(), nullptr);
     EXPECT_EQ(child_node->GetTransform().GetParent(), nullptr);
-    EXPECT_EQ(scene.GetRootNodes().size(), 2u);
+    EXPECT_EQ(RootNodeCount(scene), 2u);
     ExpectVec3Near(child_node->GetTransform().GetWorldPosition(),
                    Vec3(1.0f, 2.0f, 3.0f));
 }

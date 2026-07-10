@@ -210,6 +210,18 @@ target_compile_options(${engine_name} PRIVATE
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wpedantic>
 )
 
+if(LEISURE_BUILD_BENCHMARKS)
+    add_executable(leisure_ownership_benchmarks)
+    target_sources(leisure_ownership_benchmarks
+        PRIVATE
+            benchmarks/ownership_benchmarks.cpp
+    )
+    target_link_libraries(leisure_ownership_benchmarks
+        PRIVATE
+            leisure_engine
+    )
+endif()
+
 if(LEISURE_BUILD_TESTS)
     add_executable(leisure_resource_path_resolver_tests)
     target_sources(leisure_resource_path_resolver_tests

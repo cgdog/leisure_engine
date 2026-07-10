@@ -92,21 +92,24 @@ float Terrain::GetHeight(float x, float z) const {
     return 0.0f;
 }
 
-SceneNode* Terrain::CreateNode(
+SceneNodeHandle Terrain::CreateNode(
     Scene* scene, PipelineHandle pipeline,
     const Material& material) const {
     if (!scene || mesh_ == INVALID_MESH || pipeline == INVALID_PIPELINE) {
-        return nullptr;
+        return {};
     }
-    auto node = scene->CreateNodeForSetup("terrain");
+    SceneNode* node = scene->CreateNodeForSetup("terrain");
+    if (!node) {
+        return {};
+    }
     node->SetMesh(mesh_);
     Material material_with_pipeline = material;
     material_with_pipeline.SetPipeline(pipeline);
     node->SetMaterial(material_with_pipeline);
-    return node;
+    return node->GetHandle();
 }
 
-SceneNode* Terrain::CreateNode(
+SceneNodeHandle Terrain::CreateNode(
     Scene* scene, PipelineHandle pipeline,
     const MaterialParameters& material) const {
     Material material_resource;

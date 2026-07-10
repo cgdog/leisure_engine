@@ -5,7 +5,6 @@
 #include "leisure/render/frame_data.h"
 #include <vector>
 #include <memory>
-#include <span>
 #include <string>
 #include <functional>
 
@@ -61,16 +60,21 @@ namespace leisure {
         /**
          * @brief Creates a scene node with a LightComponent attached.
          *
-         * The scene owns the node; the returned component can be configured by
-         * game code.
+         * The scene owns both the node and component. Resolve the returned
+         * handle with GetLight when the component is needed.
          */
-        LightComponent* CreateLight(
+        SceneNodeHandle CreateLight(
             const std::string& name, LightComponentType type);
+        LightComponent* CreateLightForSetup(
+            const std::string& name, LightComponentType type);
+        LightComponent* GetLight(SceneNodeHandle handle);
+        const LightComponent* GetLight(SceneNodeHandle handle) const;
 
         /**
          * @brief Creates a node with a simple SceneUpdateScript attached.
+         * @return Stable handle for the node that owns the script.
          */
-        SceneUpdateScript* CreateUpdateScript(
+        SceneNodeHandle CreateUpdateScript(
             const std::string& name, SceneUpdateScript::Callback callback);
 
         /**
@@ -89,15 +93,6 @@ namespace leisure {
         SceneNode* DetachNode(SceneNode* node);
         SceneNodeHandle DetachNode(SceneNodeHandle handle);
 
-        /**
-         * @brief Gets all root-level nodes.
-         * 
-         * @return Root nodes list. The Scene owns the nodes.
-         */
-        std::span<SceneNode* const> GetRootNodes() const {
-            return std::span<SceneNode* const>(
-                root_nodes_.data(), root_nodes_.size());
-        }
         template <typename Visitor>
         void ForEachRootNode(Visitor&& visitor) {
             for (SceneNode* root : root_nodes_) {
@@ -142,16 +137,6 @@ namespace leisure {
          * @param delta_time Time elapsed since last frame in seconds.
          */
         void Update(float delta_time);
-
-        /**
-         * @brief Submits all visible nodes' draw calls to the renderer.
-         * 
-         * This method traverses the scene hierarchy and submits DrawCalls
-         * for all visible nodes with valid mesh and pipeline.
-         * 
-         * @param renderer Renderer instance to submit draw calls to.
-         */
-        void SubmitDrawCalls(IRenderer* renderer) const;
 
         /**
          * @brief Extracts renderable scene state into frame data.
@@ -260,7 +245,7 @@ namespace leisure {
          * @brief Sets a custom traversal filter.
          * 
          * The filter determines which nodes should be processed during
-         * Update and SubmitDrawCalls. Default accepts all nodes.
+         * update and render-frame extraction. Default accepts all nodes.
          * 
          * @param filter Filter function taking a node reference, returning true to include.
          */
@@ -281,13 +266,6 @@ namespace leisure {
             uint32_t render_height, float time,
             std::vector<RenderView>* views) const;
 
-        /**
-         * @brief Recursively submits draw calls for a node and its children.
-         * 
-         * @param node Node to process.
-         * @param renderer Renderer to submit to.
-         */
-        void SubmitDrawCallsRecursive(const SceneNode& node, IRenderer* renderer) const;
         void CollectDrawCallsRecursive(const SceneNode& node, std::vector<DrawCall>* draws) const;
         void CollectLightComponentsRecursive(
             const SceneNode& node, RenderFrameData* frame_data) const;

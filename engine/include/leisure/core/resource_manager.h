@@ -315,7 +315,7 @@ public:
     /**
      * @brief Gets the textures loaded from the glTF file.
      */
-    const std::vector<std::unique_ptr<Texture>>& GetTextures() const {
+    const std::vector<TextureResourceHandle>& GetTextures() const {
         return textures_;
     }
 
@@ -346,7 +346,7 @@ public:
 private:
     std::vector<Mesh> meshes_;
     std::vector<Material> materials_;
-    std::vector<std::unique_ptr<Texture>> textures_;
+    std::vector<TextureResourceHandle> textures_;
     std::vector<GLTFMeshInstance> mesh_instances_;
     std::vector<GLTFNodeData> nodes_;
     std::vector<uint32_t> scene_root_nodes_;
@@ -486,7 +486,7 @@ public:
      * @brief Load a glTF model from file.
      * @param path Path to glTF file (.gltf or .glb). Relative paths are
      * resolved against configured search paths.
-     * @return Shared pointer to GLTFModel resource.
+     * @return Handle to the ResourceManager-owned GLTFModel resource.
      */
     GLTFModelResourceHandle LoadGLTF(const std::string& path);
     GLTFModel* GetGLTFModel(GLTFModelResourceHandle handle);

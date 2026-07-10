@@ -8,13 +8,13 @@
 #include "leisure/render/handles.h"
 #include "leisure/render/material.h"
 #include "leisure/render/renderer.h"
+#include "leisure/scene/scene_node_handle.h"
 
 namespace leisure {
 
 class IRenderer;
 class Material;
 class Scene;
-class SceneNode;
 
 struct TerrainDesc {
     Vec2 size = Vec2(64.0f, 64.0f);
@@ -39,10 +39,10 @@ public:
     const TerrainDesc& GetDesc() const { return desc_; }
     float GetHeight(float x, float z) const;
 
-    SceneNode* CreateNode(
+    SceneNodeHandle CreateNode(
         Scene* scene, PipelineHandle pipeline,
         const Material& material) const;
-    SceneNode* CreateNode(
+    SceneNodeHandle CreateNode(
         Scene* scene, PipelineHandle pipeline,
         const MaterialParameters& material = {}) const;
 

@@ -219,7 +219,8 @@ int main(int argc, char* argv[]) {
         {0.95f, 0.82f, 0.5f, 1.0f}, LayerBit(kGizmoLayer));
 
     auto* ambient_light =
-        scene->CreateLight("ambient_light", LightComponentType::Ambient);
+        scene->CreateLightForSetup(
+            "ambient_light", LightComponentType::Ambient);
     ambient_light->SetColor(Vec3(0.08f, 0.09f, 0.11f));
     ambient_light->SetIntensity(0.9f);
 
@@ -228,12 +229,15 @@ int main(int argc, char* argv[]) {
     PointLightControls warm_controls;
     SpotLightControls spot_controls;
     AreaLightControls panel_controls;
-    auto* warm_light =
+    const SceneNodeHandle warm_light_handle =
         scene->CreateLight("warm_point_light", LightComponentType::Point);
-    auto* spot_light =
+    const SceneNodeHandle spot_light_handle =
         scene->CreateLight("blue_spot_light", LightComponentType::Spot);
-    auto* panel_light =
+    const SceneNodeHandle panel_light_handle =
         scene->CreateLight("panel_area_light", LightComponentType::Area);
+    if (!warm_light_handle || !spot_light_handle || !panel_light_handle) {
+        return -1;
+    }
     float panel_gizmo_range = panel_controls.range;
     engine.SetToolUICallback([&](ToolUI& ui) {
         ui.SetNextWindowSize(410.0f, 0.0f);
@@ -286,6 +290,13 @@ int main(int argc, char* argv[]) {
         const Vec3 panel_up(0.0f, 0.0f, 1.0f);
         const float panel_width = 5.5f;
         const float panel_height = 1.6f;
+
+        LightComponent* warm_light = scene->GetLight(warm_light_handle);
+        LightComponent* spot_light = scene->GetLight(spot_light_handle);
+        LightComponent* panel_light = scene->GetLight(panel_light_handle);
+        if (!warm_light || !spot_light || !panel_light) {
+            return;
+        }
 
         warm_light->SetEnabled(warm_controls.enabled);
         warm_light->SetPosition(warm_position);

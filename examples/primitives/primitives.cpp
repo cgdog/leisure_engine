@@ -130,7 +130,8 @@ int main(int argc, char* argv[]) {
         });
 
         MeshHandle mesh_handle = assets->UploadMesh(
-            *mesh, 0, std::string("primitives:") + info.mesh_key);
+            mesh_resource, 0,
+            std::string("primitives:") + info.mesh_key);
         if (mesh_handle == INVALID_MESH) {
             LOG_ERROR("Failed to upload {} mesh", info.mesh_key);
             return -1;

@@ -46,9 +46,9 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It cu
 - `Application` and `SceneScript` lifecycle hooks for game logic updates,
   including start, enable, update, disable, destroy, and shutdown phases
   alongside the lower-level callback APIs used by rendering examples.
-- Scene-owned `LightComponent` creation through `Scene::CreateLight` for
-  ordinary ambient, directional, point, spot, and area lights without touching
-  render-frame light containers.
+- Scene-owned `LightComponent` creation through handle-returning
+  `Scene::CreateLight` for ordinary ambient, directional, point, spot, and area
+  lights without touching render-frame light containers.
 - Engine-level application naming and shutdown requests through
   `EngineConfig::application_name` and `Engine::RequestShutdown`.
 - CMake helper `leisure_copy_runtime_assets` for attaching engine shaders and
@@ -181,12 +181,12 @@ auto* resources = engine.GetResourceManager();
 auto* render_assets = engine.GetRenderAssets();
 
 auto model = resources->LoadGLTF("models/concept_kit/outpost.glb");
-auto shader = render_assets->LoadMaterialShader(
+auto pipeline = render_assets->LoadMaterialPipeline(
     ShaderPath(argv[0], "pbr.vert.slang"),
     ShaderPath(argv[0], "pbr.frag.slang"),
-    "outpost_shader");
+    "outpost_pipeline");
 auto instance = render_assets->CreateGLTFSceneInstance(
-    engine.GetScene(), model, shader);
+    engine.GetScene(), model, pipeline);
 engine.LoadEnvironmentMap("environments/studio.hdr", 512);
 auto cube = render_assets->CreateProceduralMesh("cube");
 ```
@@ -196,12 +196,11 @@ shader-backed materials and `RenderAssetManager` for mesh-upload,
 texture-registration, glTF scene-node creation, and environment-map handles.
 `RenderAssetManager::LoadTexture` registers loaded textures automatically, and
 `RenderAssetManager::CreateGLTFSceneInstance` registers glTF textures before
-binding material texture paths. A `Material` references a material-facing
-`Shader`, which represents shader/pass and fixed render state. `ShaderDesc` is
-the preferred descriptor for loading or creating shader-backed materials.
-`MaterialPipeline` and `MaterialPipelineDesc` remain compatibility names for
-older source. The renderer still owns and caches concrete backend pipeline
-variants internally.
+binding material texture paths. ResourceManager-owned meshes, textures, and
+glTF models cross into RenderAssetManager as typed resource handles; temporary
+observers stay inside the manager boundary. A `Material` stores a
+`PipelineHandle` plus parameter values, while the renderer owns and caches
+concrete backend pipeline variants.
 `IRenderer` remains public for advanced rendering systems such as RenderGraph
 passes, render textures, compute dispatch, post processing, shadow helpers,
 and dynamic GPU buffers.
@@ -218,10 +217,13 @@ avoids regenerating and reuploading unchanged terrain, water, or debug meshes.
 Scene-facing code should use `leisure::Material` for node materials. For a
 normal single-camera game, call `Scene::SetActiveCamera(&camera)` once and let
 the engine update that camera's aspect ratio and scene render view each frame.
-Create ordinary scene lighting with `Scene::CreateLight(...)` and configure the
-returned `LightComponent`; avoid constructing `AmbientLight`, `DirectionalLight`,
-or other frame-data light structs in gameplay code. Those structs remain
-renderer-facing data for low-level render systems and light-culling examples.
+Create ordinary scene lighting with `Scene::CreateLight(...)`, retain its
+`SceneNodeHandle`, and resolve the component with `Scene::GetLight(...)` when it
+is needed. For immediate one-time configuration, use
+`Scene::CreateLightForSetup(...)`. Avoid constructing `AmbientLight`,
+`DirectionalLight`, or other frame-data light structs in gameplay code. Those
+structs remain renderer-facing data for low-level render systems and
+light-culling examples.
 For simple per-frame game logic, attach a `SceneScript` or use
 `Scene::CreateUpdateScript(...)`; `Engine::SetUpdateCallback` is retained as a
 low-level compatibility callback.

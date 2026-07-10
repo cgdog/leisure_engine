@@ -128,48 +128,38 @@ namespace leisure {
         size_t HashMaterialParameters(const MaterialParameters& material) {
             size_t hash = 0;
             HashCombine(&hash, material.GetValues().size());
-            std::vector<std::string> value_names;
-            value_names.reserve(material.GetValues().size());
+            size_t values_hash = 0;
             for (const auto& [name, value] : material.GetValues()) {
-                (void)value;
-                value_names.push_back(name);
+                size_t entry_hash = 0;
+                HashCombine(&entry_hash, std::hash<std::string>{}(name));
+                HashCombine(&entry_hash, static_cast<size_t>(value.type));
+                HashCombine(&entry_hash, HashBytes(value.data));
+                values_hash += entry_hash;
             }
-            std::sort(value_names.begin(), value_names.end());
-            for (const std::string& name : value_names) {
-                const MaterialValue& value = material.GetValues().at(name);
-                HashCombine(&hash, std::hash<std::string>{}(name));
-                HashCombine(&hash, static_cast<size_t>(value.type));
-                HashCombine(&hash, HashBytes(value.data));
-            }
+            HashCombine(&hash, values_hash);
+
             HashCombine(&hash, material.GetTextures().size());
-            std::vector<std::string> texture_names;
-            texture_names.reserve(material.GetTextures().size());
+            size_t textures_hash = 0;
             for (const auto& [name, texture] : material.GetTextures()) {
-                (void)texture;
-                texture_names.push_back(name);
+                size_t entry_hash = 0;
+                HashCombine(&entry_hash, std::hash<std::string>{}(name));
+                HashCombine(&entry_hash, static_cast<size_t>(texture));
+                textures_hash += entry_hash;
             }
-            std::sort(texture_names.begin(), texture_names.end());
-            for (const std::string& name : texture_names) {
-                const TextureHandle texture = material.GetTextures().at(name);
-                HashCombine(&hash, std::hash<std::string>{}(name));
-                HashCombine(&hash, static_cast<size_t>(texture));
-            }
+            HashCombine(&hash, textures_hash);
+
             HashCombine(&hash, material.GetBuffers().size());
-            std::vector<std::string> buffer_names;
-            buffer_names.reserve(material.GetBuffers().size());
+            size_t buffers_hash = 0;
             for (const auto& [name, buffer] : material.GetBuffers()) {
-                (void)buffer;
-                buffer_names.push_back(name);
+                size_t entry_hash = 0;
+                HashCombine(&entry_hash, std::hash<std::string>{}(name));
+                HashCombine(
+                    &entry_hash, static_cast<size_t>(buffer.buffer));
+                HashCombine(&entry_hash, buffer.offset);
+                HashCombine(&entry_hash, buffer.range);
+                buffers_hash += entry_hash;
             }
-            std::sort(buffer_names.begin(), buffer_names.end());
-            for (const std::string& name : buffer_names) {
-                const MaterialBufferBinding& buffer =
-                    material.GetBuffers().at(name);
-                HashCombine(&hash, std::hash<std::string>{}(name));
-                HashCombine(&hash, static_cast<size_t>(buffer.buffer));
-                HashCombine(&hash, buffer.offset);
-                HashCombine(&hash, buffer.range);
-            }
+            HashCombine(&hash, buffers_hash);
             return hash;
         }
 
@@ -1627,7 +1617,7 @@ namespace leisure {
         forward_plus_lights_capacity_ = 0;
         forward_plus_tiles_capacity_ = 0;
         forward_plus_indices_capacity_ = 0;
-        pending_draws_.clear();
+        current_frame_data_ = nullptr;
         frame_bind_groups_.clear();
 
         device_ = nullptr;
@@ -2860,13 +2850,13 @@ namespace leisure {
         bool use_environment_fallback) const {
         if (use_environment_fallback && IsRendererOwnedTextureBinding(name)) {
             if (name == "gIrradianceMap") {
-                return current_frame_data_.environment.irradiance;
+                return current_frame_data_->environment.irradiance;
             }
             if (name == "gPrefilteredMap") {
-                return current_frame_data_.environment.prefiltered;
+                return current_frame_data_->environment.prefiltered;
             }
             if (name == "gBRDFLUT") {
-                return current_frame_data_.environment.brdf_lut;
+                return current_frame_data_->environment.brdf_lut;
             }
         }
 
@@ -2875,11 +2865,11 @@ namespace leisure {
             return texture_handle;
         }
         if (!use_environment_fallback) return INVALID_TEXTURE;
-        if (name == "gIrradianceMap") return current_frame_data_.environment.irradiance;
-        if (name == "gPrefilteredMap") return current_frame_data_.environment.prefiltered;
-        if (name == "gBRDFLUT") return current_frame_data_.environment.brdf_lut;
+        if (name == "gIrradianceMap") return current_frame_data_->environment.irradiance;
+        if (name == "gPrefilteredMap") return current_frame_data_->environment.prefiltered;
+        if (name == "gBRDFLUT") return current_frame_data_->environment.brdf_lut;
         if (name == "gSkybox" || name == "gSkyboxMap" || name == "gEnvironmentMap") {
-            return current_frame_data_.environment.skybox;
+            return current_frame_data_->environment.skybox;
         }
         return INVALID_TEXTURE;
     }
@@ -3124,16 +3114,6 @@ namespace leisure {
             desc.depth_texture, desc.layer);
     }
 
-    void Renderer::SubmitFrameData(const RenderFrameData& frame_data) {
-        current_frame_data_ = frame_data;
-        pending_draws_ = frame_data.draws;
-        UpdateForwardPlusBuffers();
-    }
-
-    void Renderer::SubmitDraw(const DrawCall& draw_call) {
-        pending_draws_.push_back(draw_call);
-    }
-
     void Renderer::UpdateForwardPlusBuffers() {
         if (!device_) {
             return;
@@ -3142,22 +3122,22 @@ namespace leisure {
         const uint32_t render_width = std::max(1u, GetRenderWidth());
         const uint32_t render_height = std::max(1u, GetRenderHeight());
         const uint32_t tile_size = std::max(
-            1u, current_frame_data_.forward_plus.tile_size == 0 ?
+            1u, current_frame_data_->forward_plus.tile_size == 0 ?
                 kForwardPlusDefaultTileSize :
-                current_frame_data_.forward_plus.tile_size);
+                current_frame_data_->forward_plus.tile_size);
         const uint32_t tile_count_x =
             std::max(1u, (render_width + tile_size - 1) / tile_size);
         const uint32_t tile_count_y =
             std::max(1u, (render_height + tile_size - 1) / tile_size);
         const uint32_t tile_count = tile_count_x * tile_count_y;
         const uint32_t max_lights = std::max(
-            1u, current_frame_data_.forward_plus.max_lights == 0 ?
+            1u, current_frame_data_->forward_plus.max_lights == 0 ?
                 kForwardPlusFallbackMaxLights :
-                current_frame_data_.forward_plus.max_lights);
+                current_frame_data_->forward_plus.max_lights);
         const uint32_t max_lights_per_tile = std::max(
-            1u, current_frame_data_.forward_plus.max_lights_per_tile == 0 ?
+            1u, current_frame_data_->forward_plus.max_lights_per_tile == 0 ?
                 kForwardPlusFallbackMaxLightsPerTile :
-                current_frame_data_.forward_plus.max_lights_per_tile);
+                current_frame_data_->forward_plus.max_lights_per_tile);
 
         std::vector<GPUForwardLight> lights;
         lights.reserve(max_lights);
@@ -3168,7 +3148,7 @@ namespace leisure {
         };
 
         for (const DirectionalLight& source :
-             current_frame_data_.directional_lights) {
+             current_frame_data_->directional_lights) {
             GPUForwardLight light;
             light.position_range = Vec4(0.0f);
             light.direction_outer_cos =
@@ -3183,7 +3163,7 @@ namespace leisure {
         }
 
         int32_t shadow_layer = 0;
-        for (const PointLight& source : current_frame_data_.point_lights) {
+        for (const PointLight& source : current_frame_data_->point_lights) {
             GPUForwardLight light;
             light.position_range =
                 Vec4(source.position, std::max(0.01f, source.range));
@@ -3199,7 +3179,7 @@ namespace leisure {
             push_light(light);
             if (source.casts_shadow) shadow_layer += 6;
         }
-        for (const SpotLight& source : current_frame_data_.spot_lights) {
+        for (const SpotLight& source : current_frame_data_->spot_lights) {
             GPUForwardLight light;
             light.position_range =
                 Vec4(source.position, std::max(0.01f, source.range));
@@ -3218,7 +3198,7 @@ namespace leisure {
             push_light(light);
             if (source.casts_shadow) ++shadow_layer;
         }
-        for (const AreaLight& source : current_frame_data_.area_lights) {
+        for (const AreaLight& source : current_frame_data_->area_lights) {
             GPUForwardLight light;
             light.position_range =
                 Vec4(source.position, std::max(0.01f, source.range));
@@ -3247,7 +3227,7 @@ namespace leisure {
         std::vector<GPUForwardTile> tiles(tile_count);
         std::vector<uint32_t> indices(
             static_cast<size_t>(tile_count) * max_lights_per_tile, 0);
-        const FrameParams& frame = current_frame_data_.frame;
+        const FrameParams& frame = current_frame_data_->frame;
         struct LightTileBounds {
             bool visible = false;
             bool full_screen = false;
@@ -3258,7 +3238,7 @@ namespace leisure {
         };
         std::vector<LightTileBounds> light_bounds(lights.size());
         const bool can_project =
-            current_frame_data_.forward_plus.enabled &&
+            current_frame_data_->forward_plus.enabled &&
             MatrixLooksUsable(frame.view) &&
             MatrixLooksUsable(frame.projection) &&
             MatrixLooksUsable(frame.view_proj);
@@ -3312,22 +3292,22 @@ namespace leisure {
         GPUForwardPlusFrame gpu_frame;
         gpu_frame.light_counts = UVec4(
             static_cast<uint32_t>(lights.size()),
-            static_cast<uint32_t>(current_frame_data_.point_lights.size()),
-            static_cast<uint32_t>(current_frame_data_.spot_lights.size()),
-            static_cast<uint32_t>(current_frame_data_.area_lights.size()));
+            static_cast<uint32_t>(current_frame_data_->point_lights.size()),
+            static_cast<uint32_t>(current_frame_data_->spot_lights.size()),
+            static_cast<uint32_t>(current_frame_data_->area_lights.size()));
         gpu_frame.tile_info = UVec4(
             tile_count_x, tile_count_y, tile_size, max_lights_per_tile);
         gpu_frame.ambient = Vec4(
-            current_frame_data_.ambient.color,
-            current_frame_data_.ambient.intensity);
+            current_frame_data_->ambient.color,
+            current_frame_data_->ambient.intensity);
         gpu_frame.camera_pos_time = Vec4(
-            current_frame_data_.frame.camera_pos,
-            current_frame_data_.frame.time);
-        gpu_frame.view = current_frame_data_.frame.view;
-        gpu_frame.projection = current_frame_data_.frame.projection;
-        gpu_frame.view_proj = current_frame_data_.frame.view_proj;
+            current_frame_data_->frame.camera_pos,
+            current_frame_data_->frame.time);
+        gpu_frame.view = current_frame_data_->frame.view;
+        gpu_frame.projection = current_frame_data_->frame.projection;
+        gpu_frame.view_proj = current_frame_data_->frame.view_proj;
         gpu_frame.inverse_view_proj =
-            Inverse(current_frame_data_.frame.view_proj);
+            Inverse(current_frame_data_->frame.view_proj);
         gpu_frame.screen_size = Vec4(
             static_cast<float>(render_width),
             static_cast<float>(render_height),
@@ -3618,14 +3598,14 @@ namespace leisure {
             return;
         }
         visible_draws->clear();
-        visible_draws->reserve(pending_draws_.size());
+        visible_draws->reserve(current_frame_data_->draws.size());
         if (visible_count) {
             *visible_count = 0;
         }
 
         std::vector<PreparedDrawChunk::TransparentDraw> transparent_draws;
-        for (size_t i = 0; i < pending_draws_.size(); ++i) {
-            const DrawCall& draw = pending_draws_[i];
+        for (size_t i = 0; i < current_frame_data_->draws.size(); ++i) {
+            const DrawCall& draw = current_frame_data_->draws[i];
             if ((draw.layer_mask & view_layer_mask & pass_layer_mask) == 0) {
                 continue;
             }
@@ -3636,7 +3616,7 @@ namespace leisure {
             const FrameParams& culling_frame =
                 view_frame ? *view_frame : draw.frame;
             if (frustum_culling &&
-                current_frame_data_.frustum_culling_enabled &&
+                current_frame_data_->frustum_culling_enabled &&
                 !IsDrawVisible(draw, mesh_it->second, culling_frame)) {
                 continue;
             }
@@ -3692,7 +3672,7 @@ namespace leisure {
         chunk.opaque_draws.reserve(job.end - job.begin);
 
         for (size_t i = job.begin; i < job.end; ++i) {
-            const DrawCall& draw = pending_draws_[i];
+            const DrawCall& draw = current_frame_data_->draws[i];
             if ((draw.layer_mask & context->view_layer_mask &
                  context->pass_layer_mask) == 0) {
                 continue;
@@ -3704,7 +3684,7 @@ namespace leisure {
             const FrameParams& culling_frame =
                 context->view_frame ? *context->view_frame : draw.frame;
             if (context->frustum_culling &&
-                current_frame_data_.frustum_culling_enabled &&
+                current_frame_data_->frustum_culling_enabled &&
                 !IsDrawVisible(draw, mesh_it->second, culling_frame)) {
                 continue;
             }
@@ -3744,7 +3724,7 @@ namespace leisure {
         }
 
         render_threading_stats_.requested_enabled = true;
-        const size_t source_draw_count = pending_draws_.size();
+        const size_t source_draw_count = current_frame_data_->draws.size();
         const size_t minimum_parallel_draws =
             static_cast<size_t>(
                 std::max(1u, render_threading_config_.min_draws_per_job)) *
@@ -3965,7 +3945,6 @@ namespace leisure {
 
         struct Batch {
             DrawCall representative;
-            std::vector<const DrawCall*> source_draws;
             std::vector<InstanceData> instances;
             bool active = false;
             bool emitted = false;
@@ -3976,9 +3955,14 @@ namespace leisure {
             AutoInstanceBatchKey, std::vector<size_t>,
             AutoInstanceBatchKeyHash>
             batch_candidates;
-        std::unordered_map<const DrawCall*, size_t> batch_by_draw;
+        constexpr size_t kInvalidBatchIndex =
+            std::numeric_limits<size_t>::max();
+        std::vector<size_t> batch_by_draw(
+            visible_draws.size(), kInvalidBatchIndex);
 
-        for (const DrawCall* draw : visible_draws) {
+        for (size_t draw_index = 0;
+             draw_index < visible_draws.size(); ++draw_index) {
+            const DrawCall* draw = visible_draws[draw_index];
             if (!draw || !CanAutoInstanceDraw(*draw)) {
                 continue;
             }
@@ -4014,12 +3998,11 @@ namespace leisure {
             }
 
             Batch& batch = batches[batch_index];
-            batch.source_draws.push_back(draw);
             InstanceData instance;
             instance.transform = draw->transform.GetWorldMatrix();
             instance.color = Vec4(1.0f);
             batch.instances.push_back(instance);
-            batch_by_draw[draw] = batch_index;
+            batch_by_draw[draw_index] = batch_index;
         }
 
         for (Batch& batch : batches) {
@@ -4049,19 +4032,21 @@ namespace leisure {
             result.draw_reduction_count += batch.instances.size() - 1;
         }
 
-        for (const DrawCall* draw : visible_draws) {
+        for (size_t draw_index = 0;
+             draw_index < visible_draws.size(); ++draw_index) {
+            const DrawCall* draw = visible_draws[draw_index];
             if (!draw) {
                 continue;
             }
 
-            const auto batch_it = batch_by_draw.find(draw);
-            if (batch_it == batch_by_draw.end() ||
-                batch_it->second >= batches.size()) {
+            const size_t batch_index = batch_by_draw[draw_index];
+            if (batch_index == kInvalidBatchIndex ||
+                batch_index >= batches.size()) {
                 render_draws->push_back(*draw);
                 continue;
             }
 
-            Batch& batch = batches[batch_it->second];
+            Batch& batch = batches[batch_index];
             if (!batch.active) {
                 render_draws->push_back(*draw);
                 continue;
@@ -4127,7 +4112,7 @@ namespace leisure {
                 if (render_threading_config_.enabled &&
                     !render_threading_stats_.active) {
                     render_threading_stats_.source_draw_count +=
-                        pending_draws_.size();
+                        current_frame_data_->draws.size();
                     render_threading_stats_.visible_draw_count +=
                         visible_count;
                     render_threading_stats_.submitted_draw_count +=
@@ -4137,8 +4122,14 @@ namespace leisure {
 
             std::vector<DrawCall> render_draws;
             if (prepared_parallel) {
+                const auto auto_instance_start =
+                    std::chrono::high_resolution_clock::now();
                 const AutoInstanceBatchResult batch_result =
                     BuildAutoInstancedDraws(visible_draws, &render_draws);
+                const double auto_instance_ms =
+                    std::chrono::duration<double, std::milli>(
+                        std::chrono::high_resolution_clock::now() -
+                        auto_instance_start).count();
                 render_threading_stats_.submitted_draw_count +=
                     render_draws.size();
                 render_threading_stats_.instanced_batch_count +=
@@ -4147,6 +4138,13 @@ namespace leisure {
                     batch_result.instanced_instance_count;
                 render_threading_stats_.draw_reduction_count +=
                     batch_result.draw_reduction_count;
+                render_threading_stats_.auto_instancing_cpu_time_ms +=
+                    auto_instance_ms;
+                if (performance_stats_) {
+                    performance_stats_->RecordCpuScope(
+                        "render.auto_instancing", "render.threading", 1,
+                        auto_instance_ms);
+                }
             } else {
                 render_draws.reserve(visible_draws.size());
                 for (const DrawCall* draw : visible_draws) {
@@ -4171,10 +4169,10 @@ namespace leisure {
                 &render_view_override->frame);
         } else if (frame_override) {
             render_view(RenderViewport{}, layer_mask, frame_override);
-        } else if (current_frame_data_.views.empty()) {
+        } else if (current_frame_data_->views.empty()) {
             render_view(RenderViewport{}, layer_mask, nullptr);
         } else {
-            for (const RenderView& view : current_frame_data_.views) {
+            for (const RenderView& view : current_frame_data_->views) {
                 render_view(
                     view.viewport, view.layer_mask, &view.frame);
             }
@@ -4365,32 +4363,32 @@ namespace leisure {
         RenderGraph* graph, uint32_t image_index) {
         if (deferred_rendering_ && deferred_rendering_->IsEnabled() &&
             deferred_rendering_->AddRenderGraphPasses(
-                *graph, image_index, current_frame_data_)) {
+                *graph, image_index, *current_frame_data_)) {
             return;
         }
         if (post_processing_ && post_processing_->IsEnabled() &&
             post_processing_->AddRenderGraphPasses(
-                *graph, image_index, current_frame_data_)) {
+                *graph, image_index, *current_frame_data_)) {
             return;
         }
         graph->AddPass(
             "Main Scene",
             [&](RenderGraphPassBuilder& builder) {
-                for (const DrawCall& draw : pending_draws_) {
+                for (const DrawCall& draw : current_frame_data_->draws) {
                     for (const auto& [name, texture] :
                          draw.material.GetTextures()) {
                         (void)name;
                         builder.ReadTexture(texture);
                     }
                 }
-                builder.ReadTexture(current_frame_data_.environment.skybox);
+                builder.ReadTexture(current_frame_data_->environment.skybox);
                 builder.ReadTexture(
-                    current_frame_data_.environment.irradiance);
+                    current_frame_data_->environment.irradiance);
                 builder.ReadTexture(
-                    current_frame_data_.environment.prefiltered);
+                    current_frame_data_->environment.prefiltered);
                 builder.ReadTexture(
-                    current_frame_data_.environment.brdf_lut);
-                const Vec4& clear_color = current_frame_data_.clear_color;
+                    current_frame_data_->environment.brdf_lut);
+                const Vec4& clear_color = current_frame_data_->clear_color;
                 builder.WriteBackbuffer(
                     RenderGraphAttachmentOps::ClearColorStore(
                         clear_color.r, clear_color.g, clear_color.b,
@@ -4398,7 +4396,7 @@ namespace leisure {
             },
             [this, image_index](const RenderGraphContext& context) {
                 SceneRenderPassDesc desc;
-                desc.clear_color = current_frame_data_.clear_color;
+                desc.clear_color = current_frame_data_->clear_color;
                 const Vec4& clear_color = desc.clear_color;
                 desc.color_attachment_ops = context.GetAttachmentOps(
                     RenderGraphResource::Backbuffer(),
@@ -4414,7 +4412,8 @@ namespace leisure {
 
     bool Renderer::RenderFrame(
         IRHICommandBuffer* command_buffer, uint32_t image_index,
-        uint32_t frame_index, RenderGraph* graph) {
+        uint32_t frame_index, const RenderFrameData& frame_data,
+        RenderGraph* graph) {
         if (!command_buffer || !swapchain_) {
             LOG_ERROR("Invalid command buffer or swapchain");
             return false;
@@ -4444,12 +4443,14 @@ namespace leisure {
                 image_index, swapchain_->GetImageCount());
             return false;
         }
+        current_frame_data_ = &frame_data;
+        UpdateForwardPlusBuffers();
         RenderGraph local_graph;
         RenderGraph* active_graph = graph ? graph : &local_graph;
         AddDefaultFramePasses(active_graph, image_index);
         if (late_render_graph_callback_) {
             late_render_graph_callback_(
-                *active_graph, current_frame_data_, image_index);
+                *active_graph, frame_data, image_index);
         }
         IRHITimestampQueryPool* timestamp_query_pool =
             PrepareFrameGpuTimestamps(*active_graph, frame_index);
@@ -4459,7 +4460,7 @@ namespace leisure {
         const bool success = active_graph->Execute({
             .command_buffer = command_buffer,
             .renderer = this,
-            .frame_data = &current_frame_data_,
+            .frame_data = &frame_data,
             .image_index = image_index,
             .frame_index = frame_index,
             .timestamp_query_pool = timestamp_query_pool,
@@ -4513,13 +4514,8 @@ namespace leisure {
                 timestamp_resources.query_count = 0;
             }
         }
-        pending_draws_.clear();
+        current_frame_data_ = nullptr;
         return success;
-    }
-
-    void Renderer::FlushDrawCalls(IRHICommandBuffer* command_buffer, uint32_t image_index) {
-        // Legacy compatibility: use frame slot 0
-        RenderFrame(command_buffer, image_index, 0);
     }
 
     void Renderer::ExecuteDrawCall(IRHICommandBuffer* command_buffer,
@@ -4860,8 +4856,8 @@ namespace leisure {
         if (const auto* property = FindProperty(layout, "time")) {
             CopyPropertyValue(push_data, property, frame.time);
         }
-        if (!current_frame_data_.directional_lights.empty()) {
-            const DirectionalLight& light = current_frame_data_.directional_lights.front();
+        if (!current_frame_data_->directional_lights.empty()) {
+            const DirectionalLight& light = current_frame_data_->directional_lights.front();
             if (const auto* property = FindProperty(layout, "lightDir")) {
                 CopyPropertyValue(push_data, property, light.direction);
             }
@@ -4873,32 +4869,32 @@ namespace leisure {
             }
         }
         if (const auto* property = FindProperty(layout, "ambientColor")) {
-            CopyPropertyValue(push_data, property, current_frame_data_.ambient.color);
+            CopyPropertyValue(push_data, property, current_frame_data_->ambient.color);
         }
         if (const auto* property = FindProperty(layout, "iblIntensity")) {
-            CopyPropertyValue(push_data, property, current_frame_data_.environment.intensity);
+            CopyPropertyValue(push_data, property, current_frame_data_->environment.intensity);
         }
         if (const auto* property = FindProperty(layout, "useIBL")) {
             const int32_t use_ibl =
-                current_frame_data_.environment.irradiance != INVALID_TEXTURE &&
-                current_frame_data_.environment.prefiltered != INVALID_TEXTURE &&
-                current_frame_data_.environment.brdf_lut != INVALID_TEXTURE ? 1 : 0;
+                current_frame_data_->environment.irradiance != INVALID_TEXTURE &&
+                current_frame_data_->environment.prefiltered != INVALID_TEXTURE &&
+                current_frame_data_->environment.brdf_lut != INVALID_TEXTURE ? 1 : 0;
             CopyPropertyValue(push_data, property, use_ibl);
         }
         if (const auto* property = FindProperty(layout, "fogColor")) {
-            CopyPropertyValue(push_data, property, current_frame_data_.fog.color);
+            CopyPropertyValue(push_data, property, current_frame_data_->fog.color);
         }
         if (const auto* property = FindProperty(layout, "fogDensity")) {
             CopyPropertyValue(
-                push_data, property, current_frame_data_.fog.density);
+                push_data, property, current_frame_data_->fog.density);
         }
         if (const auto* property = FindProperty(layout, "fogStart")) {
-            CopyPropertyValue(push_data, property, current_frame_data_.fog.start);
+            CopyPropertyValue(push_data, property, current_frame_data_->fog.start);
         }
         if (const auto* property = FindProperty(layout, "fogEnd")) {
-            CopyPropertyValue(push_data, property, current_frame_data_.fog.end);
+            CopyPropertyValue(push_data, property, current_frame_data_->fog.end);
         }
-        const int32_t use_fog = current_frame_data_.fog.enabled ? 1 : 0;
+        const int32_t use_fog = current_frame_data_->fog.enabled ? 1 : 0;
         if (const auto* property = FindProperty(layout, "useFog")) {
             CopyPropertyValue(push_data, property, use_fog);
         }

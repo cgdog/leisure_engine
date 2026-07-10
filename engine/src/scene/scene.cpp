@@ -92,16 +92,42 @@ size_t SceneNodeDepth(const SceneNode* node) {
         AddNode(GetNode(handle));
     }
 
-    LightComponent* Scene::CreateLight(
+    SceneNodeHandle Scene::CreateLight(
         const std::string& name, LightComponentType type) {
-        auto node = CreateNodeForSetup(name);
-        return node->AddComponent<LightComponent>(type);
+        const SceneNodeHandle handle = CreateNode(name);
+        SceneNode* node = GetNode(handle);
+        if (node && node->AddComponent<LightComponent>(type)) {
+            return handle;
+        }
+        RemoveNode(handle);
+        return {};
     }
 
-    SceneUpdateScript* Scene::CreateUpdateScript(
+    LightComponent* Scene::CreateLightForSetup(
+        const std::string& name, LightComponentType type) {
+        return GetLight(CreateLight(name, type));
+    }
+
+    LightComponent* Scene::GetLight(SceneNodeHandle handle) {
+        return const_cast<LightComponent*>(
+            static_cast<const Scene*>(this)->GetLight(handle));
+    }
+
+    const LightComponent* Scene::GetLight(SceneNodeHandle handle) const {
+        const SceneNode* node = GetNode(handle);
+        return node ? node->GetComponent<LightComponent>() : nullptr;
+    }
+
+    SceneNodeHandle Scene::CreateUpdateScript(
         const std::string& name, SceneUpdateScript::Callback callback) {
-        SceneNode* node = CreateNodeForSetup(name);
-        return node->AddScript<SceneUpdateScript>(std::move(callback));
+        const SceneNodeHandle handle = CreateNode(name);
+        SceneNode* node = GetNode(handle);
+        if (node &&
+            node->AddScript<SceneUpdateScript>(std::move(callback))) {
+            return handle;
+        }
+        RemoveNode(handle);
+        return {};
     }
 
     bool Scene::RemoveNode(SceneNode* node) {
@@ -205,16 +231,6 @@ size_t SceneNodeDepth(const SceneNode* node) {
     void Scene::Update(float delta_time) {
         for (auto& root : root_nodes_) {
             UpdateNodeRecursive(*root, delta_time);
-        }
-    }
-
-    void Scene::SubmitDrawCalls(IRenderer* renderer) const {
-        if (!renderer) {
-            return;
-        }
-        
-        for (const auto& root : root_nodes_) {
-            SubmitDrawCallsRecursive(*root, renderer);
         }
     }
 
@@ -380,28 +396,6 @@ size_t SceneNodeDepth(const SceneNode* node) {
                 const SceneNode& child) {
                 CollectCameraComponentsRecursive(
                     child, render_width, render_height, time, views);
-            });
-    }
-
-    void Scene::SubmitDrawCallsRecursive(const SceneNode& node, IRenderer* renderer) const {
-        // Apply filter
-        if (!traversal_filter_(node)) {
-            return;
-        }
-        
-        // Submit draw call if node is visible and has valid resources
-        if (node.IsVisible()) {
-            std::vector<DrawCall> draws;
-            node.AppendDrawCalls(&draws);
-            for (const DrawCall& draw : draws) {
-                renderer->SubmitDraw(draw);
-            }
-        }
-        
-        // Recursively submit children
-        node.ForEachChild(
-            [this, renderer](const SceneNode& child) {
-                SubmitDrawCallsRecursive(child, renderer);
             });
     }
 

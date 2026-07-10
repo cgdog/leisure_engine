@@ -209,7 +209,8 @@ int main(int argc, char* argv[]) {
         {0.45f, 1.0f, 0.7f, 0.9f}, LayerBit(kGizmoLayer));
 
     auto* ambient_light =
-        scene->CreateLight("ambient_light", LightComponentType::Ambient);
+        scene->CreateLightForSetup(
+            "ambient_light", LightComponentType::Ambient);
     ambient_light->SetColor(Vec3(0.08f, 0.09f, 0.11f));
     ambient_light->SetIntensity(1.0f);
 
@@ -226,14 +227,18 @@ int main(int argc, char* argv[]) {
     circle_controls.color = Vec3(0.45f, 1.0f, 0.7f);
     circle_controls.intensity = 36.0f;
     circle_controls.range = 9.0f;
-    auto* point_light =
+    const SceneNodeHandle point_light_handle =
         scene->CreateLight("point_light", LightComponentType::Point);
-    auto* spot_light =
+    const SceneNodeHandle spot_light_handle =
         scene->CreateLight("spot_light", LightComponentType::Spot);
-    auto* rectangle_light =
+    const SceneNodeHandle rectangle_light_handle =
         scene->CreateLight("rectangle_area_light", LightComponentType::Area);
-    auto* circle_light =
+    const SceneNodeHandle circle_light_handle =
         scene->CreateLight("circle_area_light", LightComponentType::Area);
+    if (!point_light_handle || !spot_light_handle ||
+        !rectangle_light_handle || !circle_light_handle) {
+        return -1;
+    }
     float rectangle_gizmo_range = rectangle_controls.range;
     float circle_gizmo_range = circle_controls.range;
 
@@ -296,6 +301,19 @@ int main(int argc, char* argv[]) {
         const Vec3 circle_direction =
             Normalize(Vec3(-0.6f, -0.8f, -0.3f));
         const float circle_diameter = 2.2f;
+
+        LightComponent* point_light =
+            scene->GetLight(point_light_handle);
+        LightComponent* spot_light =
+            scene->GetLight(spot_light_handle);
+        LightComponent* rectangle_light =
+            scene->GetLight(rectangle_light_handle);
+        LightComponent* circle_light =
+            scene->GetLight(circle_light_handle);
+        if (!point_light || !spot_light ||
+            !rectangle_light || !circle_light) {
+            return;
+        }
 
         point_light->SetEnabled(point_controls.enabled);
         point_light->SetPosition(point_position);

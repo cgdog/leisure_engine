@@ -533,7 +533,9 @@ public:
         output << "    \"prepare_cpu_time_ms\": "
                << render_threading.prepare_cpu_time_ms << ",\n";
         output << "    \"worker_wait_time_ms\": "
-               << render_threading.worker_wait_time_ms << "\n";
+               << render_threading.worker_wait_time_ms << ",\n";
+        output << "    \"auto_instancing_cpu_time_ms\": "
+               << render_threading.auto_instancing_cpu_time_ms << "\n";
         output << "  }\n";
         output << "}\n";
 

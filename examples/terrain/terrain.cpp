@@ -96,10 +96,10 @@ int main(int argc, char* argv[]) {
     if (!terrain.Initialize(renderer, terrain_desc)) return -1;
 
     std::vector<SceneNodeHandle> nodes;
-    auto terrain_node =
+    const SceneNodeHandle terrain_node =
         terrain.CreateNode(scene, pipeline, MakeTerrainMaterial());
     if (!terrain_node) return -1;
-    nodes.push_back(terrain_node->GetHandle());
+    nodes.push_back(terrain_node);
 
     const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
     const MeshHandle cube = assets->CreateProceduralMesh("cube");
@@ -150,7 +150,8 @@ int main(int argc, char* argv[]) {
         {0.95f, 0.72f, 0.18f, 1.0f});
 
     auto* ambient_light =
-        scene->CreateLight("ambient_light", LightComponentType::Ambient);
+        scene->CreateLightForSetup(
+            "ambient_light", LightComponentType::Ambient);
     ambient_light->SetColor(Vec3(0.10f, 0.12f, 0.13f));
     ambient_light->SetIntensity(1.0f);
 
@@ -177,8 +178,9 @@ int main(int argc, char* argv[]) {
         Normalize(Vec3(0.75f, 0.48f, 0.35f));
     Vec3 light_color = Vec3(1.0f, 0.92f, 0.78f);
     float light_intensity = 4.2f;
-    auto* sun_light =
+    const SceneNodeHandle sun_light_handle =
         scene->CreateLight("sun_light", LightComponentType::Directional);
+    if (!sun_light_handle) return -1;
     engine.SetToolUICallback([&](ToolUI& ui) {
         ui.SetNextWindowSize(320.0f, 0.0f);
         if (ui.BeginWindow("Terrain")) {
@@ -320,9 +322,11 @@ int main(int argc, char* argv[]) {
 
         scene->SetRenderView(projection * view, camera_position, time);
 
-        sun_light->SetDirection(light_direction);
-        sun_light->SetColor(light_color);
-        sun_light->SetIntensity(light_intensity);
+        if (LightComponent* sun_light = scene->GetLight(sun_light_handle)) {
+            sun_light->SetDirection(light_direction);
+            sun_light->SetColor(light_color);
+            sun_light->SetIntensity(light_intensity);
+        }
 
         shadows.GetConfig().enabled = shadows_enabled;
         shadows.Update(

@@ -14,6 +14,26 @@ void ExpectVec3Near(const Vec3& actual, const Vec3& expected) {
     EXPECT_NEAR(actual.z, expected.z, 0.0001f);
 }
 
+size_t RootNodeCount(const Scene& scene) {
+    size_t count = 0;
+    scene.ForEachRootNode([&count](const SceneNode&) { ++count; });
+    return count;
+}
+
+size_t ChildCount(const SceneNode& node) {
+    size_t count = 0;
+    node.ForEachChild([&count](const SceneNode&) { ++count; });
+    return count;
+}
+
+bool HasRootNode(const Scene& scene, const SceneNode* expected) {
+    bool found = false;
+    scene.ForEachRootNode([&](const SceneNode& node) {
+        found = found || &node == expected;
+    });
+    return found;
+}
+
 }  // namespace
 
 TEST(SceneNodeHierarchyTest, AddChildSyncsTransformParent) {
@@ -58,12 +78,11 @@ TEST(SceneNodeHierarchyTest, DetachChildClearsParentWithoutDestroyingNode) {
     child->GetTransform().SetPosition(Vec3(1.0f, 2.0f, 3.0f));
     parent->AddChild(child.get());
 
-    SceneNode* detached =
-        parent->DetachChild(parent->GetChildren().front());
+    SceneNode* detached = parent->DetachChild(child.get());
     ASSERT_NE(detached, nullptr);
     detached->GetTransform().Update();
 
-    EXPECT_TRUE(parent->GetChildren().empty());
+    EXPECT_EQ(ChildCount(*parent), 0u);
     EXPECT_EQ(detached->GetParent(), nullptr);
     EXPECT_EQ(detached->GetTransform().GetParent(), nullptr);
     ExpectVec3Near(detached->GetTransform().GetWorldPosition(),
@@ -83,7 +102,7 @@ TEST(SceneNodeHierarchyTest, ReparentMovesTransformParent) {
     second_parent->AddChild(child.get());
     second_parent->Update(0.0f);
 
-    EXPECT_TRUE(first_parent->GetChildren().empty());
+    EXPECT_EQ(ChildCount(*first_parent), 0u);
     EXPECT_EQ(child->GetParent(), second_parent.get());
     EXPECT_EQ(child->GetTransform().GetParent(),
               &second_parent->GetTransform());
@@ -96,18 +115,18 @@ TEST(SceneNodeHierarchyTest, SceneDetachNodePreservesRootNodeOwnership) {
     SceneNode* node = scene.CreateNodeForSetup("Root");
     node->GetTransform().SetPosition(Vec3(1.0f, 2.0f, 3.0f));
 
-    ASSERT_EQ(scene.GetRootNodes().size(), 1u);
-    SceneNode* detached = scene.DetachNode(scene.GetRootNodes().front());
+    ASSERT_EQ(RootNodeCount(scene), 1u);
+    SceneNode* detached = scene.DetachNode(node);
 
     ASSERT_NE(detached, nullptr);
-    EXPECT_TRUE(scene.GetRootNodes().empty());
+    EXPECT_EQ(RootNodeCount(scene), 0u);
     EXPECT_EQ(detached->GetParent(), nullptr);
     ExpectVec3Near(detached->GetTransform().GetLocalPosition(),
                    Vec3(1.0f, 2.0f, 3.0f));
 
     scene.AddNode(detached);
-    EXPECT_EQ(scene.GetRootNodes().size(), 1u);
-    EXPECT_EQ(scene.GetRootNodes().front(), detached);
+    EXPECT_EQ(RootNodeCount(scene), 1u);
+    EXPECT_TRUE(HasRootNode(scene, detached));
 }
 
 }  // namespace leisure
