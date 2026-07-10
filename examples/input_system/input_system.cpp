@@ -25,32 +25,21 @@ int main() {
     EventBus* events = engine.GetEventBus();
     Scene* scene = engine.GetScene();
 
-    InputActionMap& gameplay = input->CreateActionMap("Gameplay");
-    InputAction& move =
-        gameplay.AddAction("Move", InputActionValueType::Axis2D);
-    move.AddBinding(InputBinding::CreateKeyboardVector2(
-        KeyCode::W, KeyCode::S, KeyCode::A, KeyCode::D));
+    InputActionMap* gameplay =
+        input->FindActionMap(DefaultInputActions::kMap);
+    if (!gameplay) return -1;
+    InputAction* move = gameplay->FindAction(DefaultInputActions::kMove);
+    InputAction* look = gameplay->FindAction(DefaultInputActions::kLook);
+    InputAction* zoom = gameplay->FindAction(DefaultInputActions::kZoom);
+    InputAction* fire = gameplay->FindAction(DefaultInputActions::kPrimary);
+    InputAction* quit = gameplay->FindAction(DefaultInputActions::kPause);
+    if (!move || !look || !zoom || !fire || !quit) return -1;
 
-    InputAction& look =
-        gameplay.AddAction("Look", InputActionValueType::Axis2D);
-    look.AddBinding(InputBinding::CreateMouseDelta());
-
-    InputAction& zoom =
-        gameplay.AddAction("Zoom", InputActionValueType::Axis2D);
-    zoom.AddBinding(InputBinding::CreateMouseScroll());
-
-    InputAction& fire =
-        gameplay.AddAction("Fire", InputActionValueType::Button);
-    fire.AddBinding(InputBinding::CreateMouseButton(MouseButton::Left));
-    fire.AddBinding(InputBinding::CreateKey(KeyCode::Space));
-
-    InputAction& quit =
-        gameplay.AddAction("Quit", InputActionValueType::Button);
-    quit.AddBinding(InputBinding::CreateKey(KeyCode::Escape));
-    gameplay.Enable();
+    // Default actions remain fully rebindable/customizable at runtime.
+    fire->AddBinding(InputBinding::CreateKey(KeyCode::Space));
 
     int performed_count = 0;
-    fire.AddCallback([&](const InputActionContext& context) {
+    fire->AddCallback([&](const InputActionContext& context) {
         if (context.phase == InputActionPhase::Performed) {
             ++performed_count;
             LOG_INFO("Fire action performed");
@@ -72,9 +61,9 @@ int main() {
             });
 
     engine.SetToolUICallback([&](ToolUI& ui) {
-        const Vec2 move_value = move.ReadValue().AsVector2();
-        const Vec2 look_value = look.ReadValue().AsVector2();
-        const Vec2 zoom_value = zoom.ReadValue().AsVector2();
+        const Vec2 move_value = move->ReadValue().AsVector2();
+        const Vec2 look_value = look->ReadValue().AsVector2();
+        const Vec2 zoom_value = zoom->ReadValue().AsVector2();
         const IMouseDevice* mouse = input->GetMouse();
 
         ui.SetNextWindowSize(560.0f, 390.0f);
@@ -106,7 +95,7 @@ int main() {
     });
 
     scene->CreateUpdateScript("update_controller", [&](SceneNode&, float) {
-        if (quit.WasPressedThisFrame()) {
+        if (quit->WasPressedThisFrame()) {
             engine.RequestShutdown();
         }
     });

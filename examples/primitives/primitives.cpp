@@ -3,7 +3,6 @@
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
-#include <leisure/core/window.h>
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/input/input_system.h>
 #include <leisure/scene/scene.h>
@@ -46,6 +45,8 @@ int main(int argc, char* argv[]) {
     config.window_width = 1280;
     config.window_height = 720;
     config.enable_performance_stats = true;
+    config.input.default_actions.secondary = {
+        InputBinding::CreateMouseButton(MouseButton::Left)};
 
     Engine engine;
     if (!engine.Initialize(config)) {
@@ -56,7 +57,6 @@ int main(int argc, char* argv[]) {
     auto* scene = engine.GetScene();
     auto* resources = engine.GetResourceManager();
     auto* assets = engine.GetRenderAssets();
-    auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
     // ========== Load checkerboard texture ==========
@@ -175,13 +175,18 @@ int main(int argc, char* argv[]) {
     camera_config.far_plane = 100.0f;
     Camera camera(camera_config);
     camera.LookAt(Vec3(0.0f));
+    scene->SetActiveCamera(&camera);
 
     CameraController::Config controller_config;
     controller_config.mode = CameraControlMode::Orbit;
     controller_config.move_speed = 2.5f;
     controller_config.zoom_sensitivity = 0.8f;
-    CameraController camera_controller(&camera, controller_config);
-    camera_controller.SetTarget(Vec3(0.0f));
+    auto camera_controller_node =
+        scene->CreateNodeForSetup("camera_controller");
+    CameraController* camera_controller =
+        camera_controller_node->AddScript<CameraController>(
+            &camera, input, controller_config);
+    camera_controller->SetTarget(Vec3(0.0f));
 
     bool wireframe_enabled = false;
     auto apply_render_mode = [&]() {
@@ -216,37 +221,14 @@ int main(int argc, char* argv[]) {
 
     scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         const float update_delta_time = runtime.DeltaTime(delta_time);
-        const IKeyboardDevice* keyboard = input->GetKeyboard();
-        const IMouseDevice* mouse = input->GetMouse();
-
-        if (keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
+        InputActionMap* gameplay =
+            input->FindActionMap(DefaultInputActions::kMap);
+        InputAction* jump = gameplay ?
+            gameplay->FindAction(DefaultInputActions::kJump) : nullptr;
+        if (jump && jump->WasPressedThisFrame()) {
             rotating = !rotating;
             LOG_INFO("Rotation: {}", rotating ? "ON" : "OFF");
         }
-
-        camera_controller.ProcessKeyboard(
-            keyboard->IsKeyDown(KeyCode::W),
-            keyboard->IsKeyDown(KeyCode::S),
-            keyboard->IsKeyDown(KeyCode::A),
-            keyboard->IsKeyDown(KeyCode::D),
-            keyboard->IsKeyDown(KeyCode::Q),
-            keyboard->IsKeyDown(KeyCode::E));
-
-        if (mouse->IsButtonDown(MouseButton::Left)) {
-            const Vec2 mouse_delta = mouse->GetDelta();
-            camera_controller.ProcessMouseMovement(
-                mouse_delta.x, -mouse_delta.y);
-        }
-
-        float zoom_input = mouse->GetScrollDelta().y;
-        if (keyboard->IsKeyDown(KeyCode::Equal)) {
-            zoom_input += update_delta_time * 4.0f;
-        }
-        if (keyboard->IsKeyDown(KeyCode::Minus)) {
-            zoom_input -= update_delta_time * 4.0f;
-        }
-        camera_controller.ProcessScroll(zoom_input);
-        camera_controller.Update(update_delta_time);
 
         if (rotating) {
             rotation_angle += Radians(60.0f) * update_delta_time;
@@ -262,15 +244,6 @@ int main(int argc, char* argv[]) {
                     Vec3(0.0f, angle, 0.0f));
             }
         }
-
-        const int win_width = window->GetWidth();
-        const int win_height = window->GetHeight();
-        if (win_height > 0) {
-            camera.SetAspectRatio(
-                static_cast<float>(win_width) /
-                static_cast<float>(win_height));
-        }
-        scene->SetRenderView(camera);
 
         lighting.camera_pos = camera.GetPosition();
         for (SceneNodeHandle node_handle : primitive_nodes) {

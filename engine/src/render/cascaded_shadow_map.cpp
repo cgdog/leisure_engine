@@ -1,4 +1,4 @@
-#include "leisure/render/cascaded_shadow_map.h"
+#include "cascaded_shadow_map.h"
 
 #include "leisure/core/material.h"
 #include "leisure/render/frame_data.h"
@@ -259,8 +259,7 @@ void CascadedShadowMap::Update(
     gpu_data_.view_matrix = view_matrix;
     gpu_data_.shadow_params = Vec4(
         config_.bias, config_.normal_bias,
-        static_cast<float>(config_.resolution),
-        config_.enabled ? 1.0f : 0.0f);
+        static_cast<float>(config_.resolution), 1.0f);
     gpu_data_.shadow_options = IVec4(
         static_cast<int32_t>(cascade_count),
         config_.visualize_cascades ? 1 : 0, 1, 0);
@@ -275,7 +274,6 @@ bool CascadedShadowMap::Render(
         depth_pipeline_ == INVALID_PIPELINE) {
         return false;
     }
-    if (!config_.enabled && depth_layers_initialized_) return true;
 
     const uint32_t cascade_count =
         std::clamp(config_.cascade_count, 1u, kMaxShadowCascades);
@@ -312,9 +310,6 @@ bool CascadedShadowMap::AddRenderGraphPasses(
     if (!renderer_ || !depth_texture_ ||
         depth_pipeline_ == INVALID_PIPELINE) {
         return false;
-    }
-    if (!config_.enabled && depth_layers_initialized_) {
-        return true;
     }
 
     const uint32_t cascade_count =

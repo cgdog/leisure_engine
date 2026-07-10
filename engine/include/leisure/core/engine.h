@@ -12,9 +12,11 @@
 #include "leisure/rhi/rhi_sync.h"
 #include "leisure/render/renderer.h"
 #include "leisure/render/render_graph.h"
+#include "leisure/render/cascaded_shadow_config.h"
 #include "leisure/scene/scene.h"
 #include "leisure/ui/overlay_ui.h"
 #include "leisure/ui/tool_ui.h"
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
@@ -23,6 +25,7 @@
 
 namespace leisure {
     class Application;
+    class CascadedShadowMap;
     class IRHICommandBuffer;
     class OverlayRenderer;
     class RenderAssetManager;
@@ -46,8 +49,17 @@ namespace leisure {
         uint32_t window_width = 1280;
         uint32_t window_height = 720;
         bool vsync = true;
+        /**
+         * @brief CPU-side frame-rate limit in frames per second.
+         *
+         * A value of 0 disables the explicit limit. Vertical synchronization
+         * may still limit presentation independently.
+         */
+        uint32_t target_fps = 0;
         bool enable_tool_ui = false;
         bool enable_overlay_ui = false;
+        /** Input devices and built-in action-map settings. */
+        InputSystemConfig input;
         std::string shader_directory = "engine/shaders";
         bool enable_performance_stats = false;
         PerformanceStatsConfig performance_stats;
@@ -55,6 +67,10 @@ namespace leisure {
         PhysicsWorldConfig physics;
         bool enable_audio = false;
         AudioSystemConfig audio;
+        /** Enables engine-managed directional cascaded shadows. */
+        bool enable_cascaded_shadows = false;
+        /** Settings used by the engine-managed directional shadow system. */
+        CascadedShadowConfig cascaded_shadows;
         RenderThreadingConfig render_threading;
         std::vector<std::string> asset_search_paths;
         std::vector<std::string> ui_font_paths;
@@ -136,6 +152,48 @@ namespace leisure {
          * @brief Returns true after application or window shutdown is requested.
          */
         bool IsShutdownRequested() const { return shutdown_requested_; }
+
+        /**
+         * @brief Changes the CPU-side frame-rate limit at runtime.
+         *
+         * @param target_fps Frames per second, or 0 to disable the limit.
+         * Vertical synchronization remains independent of this setting.
+         */
+        void SetTargetFPS(uint32_t target_fps) {
+            target_fps_.store(target_fps, std::memory_order_relaxed);
+        }
+
+        /**
+         * @brief Returns the current CPU-side frame-rate limit.
+         * @return Frames per second, or 0 when no explicit limit is active.
+         */
+        uint32_t GetTargetFPS() const {
+            return target_fps_.load(std::memory_order_relaxed);
+        }
+
+        /**
+         * @brief Enables or disables engine-managed directional shadows.
+         *
+         * Enabling after initialization creates the required GPU resources.
+         * The first directional light and the active Scene camera are used.
+         * @return false if shadow resources could not be created.
+         */
+        bool SetCascadedShadowsEnabled(bool enabled);
+
+        /** Returns whether engine-managed cascaded shadows are enabled. */
+        bool AreCascadedShadowsEnabled() const;
+
+        /**
+         * @brief Replaces the cascaded-shadow settings.
+         *
+         * GPU resources are recreated when necessary, so this method may
+         * synchronize with the renderer when called after initialization.
+         * @return false if updated resources could not be created.
+         */
+        bool SetCascadedShadowConfig(const CascadedShadowConfig& config);
+
+        /** Returns the current engine-managed cascaded-shadow settings. */
+        const CascadedShadowConfig& GetCascadedShadowConfig() const;
         
         /**
          * @brief Shuts down the engine.
@@ -166,63 +224,85 @@ namespace leisure {
          * @brief Gets the window.
          */
         IWindow* GetWindow() const { return window_.get(); }
+        /** Returns the engine event bus, or nullptr before initialization. */
         EventBus* GetEventBus() const { return event_bus_.get(); }
+        /** Returns the input system, or nullptr before initialization. */
         InputSystem* GetInputSystem() const { return input_system_.get(); }
+        /** Returns the optional physics world, or nullptr when disabled. */
         PhysicsWorld* GetPhysicsWorld() const { return physics_world_.get(); }
         /**
          * @brief Pauses or resumes automatic per-frame physics simulation.
          */
         void SetPhysicsPaused(bool paused);
+        /** Returns whether automatic physics simulation is paused. */
         bool IsPhysicsPaused() const { return physics_paused_; }
         /**
          * @brief Runs one fixed physics step on the next frame.
          */
         void StepPhysicsOnce();
+        /** Returns the optional audio system, or nullptr when disabled. */
         AudioSystem* GetAudioSystem() const { return audio_system_.get(); }
+        /** Returns optional performance statistics, or nullptr when disabled. */
         PerformanceStats* GetPerformanceStats() const {
             return performance_stats_.get();
         }
+        /** Returns the engine localization registry. */
         Localization* GetLocalization() { return &localization_; }
+        /** Returns the engine localization registry. */
         const Localization* GetLocalization() const {
             return &localization_;
         }
+        /** Returns the resource loader, or nullptr before initialization. */
         ResourceManager* GetResourceManager() const {
             return resource_manager_.get();
         }
+        /** Returns renderer-facing asset helpers, or nullptr before initialization. */
         RenderAssetManager* GetRenderAssets() const {
             return render_assets_.get();
         }
+        /** Updates render-thread scheduling settings at runtime. */
         void SetRenderThreadingConfig(RenderThreadingConfig config) {
             config_.render_threading = config;
             if (renderer_) {
                 renderer_->SetRenderThreadingConfig(std::move(config));
             }
         }
+        /** Returns the active render-thread scheduling settings. */
         RenderThreadingConfig GetRenderThreadingConfig() const {
             return renderer_ ? renderer_->GetRenderThreadingConfig()
                              : config_.render_threading;
         }
+        /** Convenience toggle for render-thread worker recording. */
         void SetMultithreadedRenderingEnabled(bool enabled) {
             config_.render_threading.enabled = enabled;
             if (renderer_) {
                 renderer_->SetMultithreadedRenderingEnabled(enabled);
             }
         }
+        /** Returns whether multithreaded rendering is enabled. */
         bool IsMultithreadedRenderingEnabled() const {
             return renderer_ ?
                 renderer_->IsMultithreadedRenderingEnabled() :
                 config_.render_threading.enabled;
         }
+        /** Returns statistics from the most recently completed render frame. */
         RenderThreadingStats GetRenderThreadingStats() const {
             return renderer_ ? renderer_->GetRenderThreadingStats()
                              : RenderThreadingStats{};
         }
+        /** Returns the optional development ToolUI interface. */
         ToolUI* GetToolUI() const;
+        /** Returns the optional runtime overlay interface. */
         OverlayUI* GetOverlayUI() const;
+        /** Returns the current UI keyboard/mouse capture state. */
         InputCaptureState GetInputCaptureState() const;
+        /** Returns whether UI currently captures keyboard actions. */
         bool IsKeyboardInputCaptured() const;
+        /** Returns whether UI currently captures mouse actions. */
         bool IsMouseInputCaptured() const;
+        /** Returns the current frame-in-flight slot index. */
         uint32_t GetCurrentFrameIndex() const { return current_frame_; }
+        /** Returns the number of allocated frame-in-flight slots. */
         uint32_t GetFramesInFlight() const {
             return static_cast<uint32_t>(command_buffers_.size());
         }
@@ -257,17 +337,23 @@ namespace leisure {
         void SetRenderCallback(RenderCallback callback) {
             SetUpdateCallback(std::move(callback));
         }
+        /** Assigns the Application lifecycle receiver; Engine does not own it. */
         void SetApplication(Application* application);
+        /** Sets the per-frame development UI builder callback. */
         void SetToolUICallback(ToolUICallback callback) { tool_ui_callback_ = std::move(callback); }
+        /** Sets the per-frame runtime overlay builder callback. */
         void SetOverlayUICallback(OverlayUICallback callback) {
             overlay_ui_callback_ = std::move(callback);
         }
+        /** Sets the legacy command-buffer callback executed before graph passes. */
         void SetPreRenderCallback(PreRenderCallback callback) {
             pre_render_callback_ = std::move(callback);
         }
+        /** Adds application-owned passes to each frame's RenderGraph. */
         void SetRenderGraphCallback(RenderGraphCallback callback) {
             render_graph_callback_ = std::move(callback);
         }
+        /** Sets a callback that may accept or cancel a window close request. */
         void SetCloseRequestCallback(CloseRequestCallback callback) {
             close_request_callback_ = std::move(callback);
         }
@@ -279,6 +365,7 @@ namespace leisure {
          * @brief Creates synchronization objects for frame management.
          */
         bool CreateSyncObjects();
+        bool InitializeCascadedShadows();
         
         /**
          * @brief Cleans up synchronization objects.
@@ -298,6 +385,8 @@ namespace leisure {
         std::unique_ptr<IRenderer> renderer_;
         std::unique_ptr<ResourceManager> resource_manager_;
         std::unique_ptr<RenderAssetManager> render_assets_;
+        std::unique_ptr<CascadedShadowMap> cascaded_shadows_;
+        bool cascaded_shadows_ready_for_frame_ = false;
         std::unique_ptr<Scene> scene_;
         UpdateCallback update_callback_;
         Application* application_ = nullptr;
@@ -314,6 +403,7 @@ namespace leisure {
         // Frame management (managed by Engine, not Swapchain)
         uint32_t current_frame_ = 0;
         float elapsed_time_ = 0.0f;
+        std::atomic<uint32_t> target_fps_{0};
         bool running_ = false;
         bool shutdown_requested_ = false;
         bool physics_paused_ = false;

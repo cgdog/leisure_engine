@@ -225,6 +225,16 @@ InputBinding InputBinding::CreateMouseScroll(float scale) {
     return binding;
 }
 
+InputBinding InputBinding::CreateKeyboardAxis1D(
+    KeyCode negative, KeyCode positive, float scale) {
+    InputBinding binding;
+    binding.type = InputBindingType::KeyboardAxis1D;
+    binding.down = negative;
+    binding.up = positive;
+    binding.scale = scale;
+    return binding;
+}
+
 InputBinding InputBinding::CreateKeyboardVector2(
     KeyCode up, KeyCode down, KeyCode left, KeyCode right, float scale) {
     InputBinding binding;
@@ -378,6 +388,14 @@ InputValue InputAction::ReadBinding(
                 result.value = mouse->GetScrollDelta() * binding.scale;
             }
             break;
+        case InputBindingType::KeyboardAxis1D:
+            if (keyboard) {
+                result.value.x =
+                    ((keyboard->IsKeyDown(binding.up) ? 1.0f : 0.0f) -
+                     (keyboard->IsKeyDown(binding.down) ? 1.0f : 0.0f)) *
+                    binding.scale;
+            }
+            break;
         case InputBindingType::KeyboardVector2:
             if (keyboard) {
                 result.value.x =
@@ -466,7 +484,12 @@ public:
     std::vector<std::unique_ptr<InputActionMap>> action_maps;
 };
 
-InputSystem::InputSystem() : impl_(std::make_unique<Impl>()) {}
+InputSystem::InputSystem(const InputSystemConfig& config)
+    : impl_(std::make_unique<Impl>()) {
+    if (config.enable_default_actions) {
+        ConfigureDefaultActions(config.default_actions);
+    }
+}
 InputSystem::~InputSystem() = default;
 
 void InputSystem::BeginFrame() {
@@ -587,6 +610,43 @@ const InputActionMap* InputSystem::FindActionMap(std::string_view name) const {
             return action_map->GetName() == name;
         });
     return it == impl_->action_maps.end() ? nullptr : it->get();
+}
+
+InputActionMap& InputSystem::ConfigureDefaultActions(
+    const DefaultInputActionConfig& config) {
+    InputActionMap* map = FindActionMap(DefaultInputActions::kMap);
+    if (!map) {
+        map = &CreateActionMap(std::string(DefaultInputActions::kMap));
+    }
+    const auto configure = [map](
+        std::string_view name, InputActionValueType type,
+        const std::vector<InputBinding>& bindings) {
+        InputAction* action = map->FindAction(name);
+        if (!action) {
+            action = &map->AddAction(std::string(name), type);
+        }
+        action->SetBindings(bindings);
+    };
+    configure(DefaultInputActions::kMove, InputActionValueType::Axis2D,
+              config.move);
+    configure(DefaultInputActions::kElevate, InputActionValueType::Axis1D,
+              config.elevate);
+    configure(DefaultInputActions::kLook, InputActionValueType::Axis2D,
+              config.look);
+    configure(DefaultInputActions::kZoom, InputActionValueType::Axis2D,
+              config.zoom);
+    configure(DefaultInputActions::kJump, InputActionValueType::Button,
+              config.jump);
+    configure(DefaultInputActions::kSprint, InputActionValueType::Button,
+              config.sprint);
+    configure(DefaultInputActions::kPrimary, InputActionValueType::Button,
+              config.primary);
+    configure(DefaultInputActions::kSecondary, InputActionValueType::Button,
+              config.secondary);
+    configure(DefaultInputActions::kPause, InputActionValueType::Button,
+              config.pause);
+    map->Enable();
+    return *map;
 }
 
 }  // namespace leisure

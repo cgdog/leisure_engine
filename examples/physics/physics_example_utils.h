@@ -6,7 +6,6 @@
 #include <leisure/core/engine.h>
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/physics/physics_world.h>
-#include <leisure/render/cascaded_shadow_map.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/light_component.h>
 #include <leisure/scene/scene.h>
@@ -23,15 +22,12 @@ struct RenderResources {
     IRenderer* renderer = nullptr;
     RenderAssetManager* assets = nullptr;
     PipelineHandle pipeline = INVALID_PIPELINE;
-    CascadedShadowMap shadows;
-    std::vector<SceneNodeHandle> nodes;
     Vec3 light_direction =
         Normalize(Vec3(1.0f, 2.0f, 1.5f));
     Vec3 light_color = Vec3(1.0f, 0.96f, 0.9f);
     float light_intensity = 4.0f;
 
     void Cleanup() {
-        shadows.Cleanup();
         if (!renderer) {
             return;
         }
@@ -78,31 +74,7 @@ inline bool CreateRenderResources(
     key_light->SetColor(resources->light_color);
     key_light->SetIntensity(resources->light_intensity);
 
-    CascadedShadowConfig shadow_config;
-    shadow_config.resolution = 1024;
-    shadow_config.cascade_count = 3;
-    shadow_config.max_distance = 80.0f;
-    return resources->shadows.Initialize(
-        engine->GetDevice(), renderer,
-        ShaderPath(argv0, "csm_depth.vert.slang"),
-        shadow_config, engine->GetFramesInFlight());
-}
-
-inline void UpdateRenderResources(
-    RenderResources* resources, Scene* scene, const Camera& camera,
-    uint32_t frame_index) {
-    const Camera::Config& camera_config = camera.GetConfig();
-    resources->shadows.Update(
-        camera.GetViewMatrix(), camera_config.fov,
-        camera_config.aspect_ratio, camera_config.near_plane,
-        camera_config.far_plane, resources->light_direction, frame_index);
-    for (SceneNodeHandle node_handle : resources->nodes) {
-        SceneNode* node = scene->GetNode(node_handle);
-        if (node) {
-            resources->shadows.ApplyToMaterial(node->GetMaterial());
-        }
-    }
-    scene->SetRenderView(camera);
+    return true;
 }
 
 inline SceneNode* CreateVisualNode(
@@ -139,9 +111,7 @@ inline SceneNode* CreateVisualNode(
     material.SetInt("useOcclusionTexture", 0);
     material.SetInt("useEmissiveTexture", 0);
     material.SetInt("useIBL", 1);
-    resources->shadows.ApplyToMaterial(&material);
     node->SetMaterial(material);
-    resources->nodes.push_back(node->GetHandle());
     return node;
 }
 

@@ -4,7 +4,6 @@
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/core/window.h>
 #include <leisure/input/input_system.h>
-#include <leisure/render/cascaded_shadow_map.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/light_component.h>
 #include <leisure/scene/node.h>
@@ -44,6 +43,7 @@ int main(int argc, char* argv[]) {
     config.window_height = 900;
     config.enable_tool_ui = true;
     config.enable_performance_stats = true;
+    config.enable_cascaded_shadows = true;
 
     Engine engine;
     if (!engine.Initialize(config)) return -1;
@@ -58,15 +58,6 @@ int main(int argc, char* argv[]) {
         leisure::examples::ShaderPath(argv[0], "csm_scene.vert.slang"),
         leisure::examples::ShaderPath(argv[0], "csm_scene.frag.slang"));
     if (scene_pipeline == INVALID_PIPELINE) return -1;
-
-    CascadedShadowConfig shadow_config;
-    CascadedShadowMap shadows;
-    if (!shadows.Initialize(
-            engine.GetDevice(), renderer,
-            leisure::examples::ShaderPath(argv[0], "csm_depth.vert.slang"),
-            shadow_config, engine.GetFramesInFlight())) {
-        return -1;
-    }
 
     const PipelineHandle compute_pipeline = assets->LoadComputePipeline(
         leisure::examples::ShaderPath(argv[0], "compute_scale.comp.slang"));
@@ -100,7 +91,6 @@ int main(int argc, char* argv[]) {
         Material material;
         material.SetPipeline(scene_pipeline);
         material.SetVector4("baseColor", color);
-        shadows.ApplyToMaterial(&material);
         node->SetMaterial(material);
         render_nodes.push_back(node->GetHandle());
         return node;
@@ -147,29 +137,52 @@ int main(int argc, char* argv[]) {
     const float camera_fov = Radians(55.0f);
     const float near_plane = 0.1f;
     const float far_plane = 100.0f;
-    Mat4 current_view(1.0f);
     Vec3 current_light_direction(0.0f, 1.0f, 0.0f);
+    Camera::Config camera_config;
+    camera_config.fov = camera_fov;
+    camera_config.near_plane = near_plane;
+    camera_config.far_plane = far_plane;
+    Camera camera(camera_config);
+    scene->SetActiveCamera(&camera);
+    int target_fps = 120;
+    engine.SetTargetFPS(static_cast<uint32_t>(target_fps));
 
     engine.SetToolUICallback([&](ToolUI& ui) {
         ui.SetNextWindowSize(330.0f, 0.0f);
         if (ui.BeginWindow("Directional Shadow")) {
-            CascadedShadowConfig& settings = shadows.GetConfig();
-            ui.Checkbox("Shadows", &settings.enabled);
-            ui.Checkbox("Cascade colors", &settings.visualize_cascades);
+            CascadedShadowConfig settings =
+                engine.GetCascadedShadowConfig();
+            bool shadows_enabled = engine.AreCascadedShadowsEnabled();
+            if (ui.Checkbox("Shadows", &shadows_enabled)) {
+                engine.SetCascadedShadowsEnabled(shadows_enabled);
+            }
+            bool settings_changed = false;
+            settings_changed = ui.Checkbox(
+                "Cascade colors", &settings.visualize_cascades);
             int cascade_count = static_cast<int>(settings.cascade_count);
             if (ui.SliderInt("Cascades", &cascade_count, 1, 4)) {
                 settings.cascade_count =
                     static_cast<uint32_t>(cascade_count);
+                settings_changed = true;
             }
-            ui.SliderFloat("Split lambda", &settings.split_lambda, 0.0f,
-                           1.0f);
-            ui.SliderFloat("Shadow distance", &settings.max_distance, 10.0f,
-                           90.0f);
-            ui.SliderFloat("Depth padding", &settings.depth_padding, 1.0f,
-                           50.0f);
-            ui.SliderFloat("Bias", &settings.bias, 0.0001f, 0.01f, "%.5f");
-            ui.SliderFloat("Normal bias", &settings.normal_bias, 0.0001f,
-                           0.02f, "%.5f");
+            settings_changed = ui.SliderFloat(
+                "Split lambda", &settings.split_lambda, 0.0f, 1.0f) ||
+                settings_changed;
+            settings_changed = ui.SliderFloat(
+                "Shadow distance", &settings.max_distance, 10.0f, 90.0f) ||
+                settings_changed;
+            settings_changed = ui.SliderFloat(
+                "Depth padding", &settings.depth_padding, 1.0f, 50.0f) ||
+                settings_changed;
+            settings_changed = ui.SliderFloat(
+                "Bias", &settings.bias, 0.0001f, 0.01f, "%.5f") ||
+                settings_changed;
+            settings_changed = ui.SliderFloat(
+                "Normal bias", &settings.normal_bias, 0.0001f,
+                0.02f, "%.5f") || settings_changed;
+            if (settings_changed) {
+                engine.SetCascadedShadowConfig(settings);
+            }
             ui.Separator();
             ui.SliderAngle("Light azimuth", &light_azimuth, -180.0f,
                            180.0f);
@@ -177,9 +190,9 @@ int main(int argc, char* argv[]) {
                            85.0f);
             ui.SliderFloat("Intensity", &light_intensity, 0.0f, 3.0f);
             ui.SliderFloat("Camera distance", &camera_distance, 8.0f, 40.0f);
-            const auto& splits = shadows.GetCascadeSplits();
-            ui.TextFormat("Splits: %.1f / %.1f / %.1f / %.1f", splits[0],
-                          splits[1], splits[2], splits[3]);
+            if (ui.SliderInt("Target FPS", &target_fps, 30, 240)) {
+                engine.SetTargetFPS(static_cast<uint32_t>(target_fps));
+            }
         }
         ui.EndWindow();
     });
@@ -208,12 +221,9 @@ int main(int argc, char* argv[]) {
             camera_distance * std::cos(camera_elevation) * std::sin(camera_azimuth),
             camera_distance * std::sin(camera_elevation),
             camera_distance * std::cos(camera_elevation) * std::cos(camera_azimuth));
-        current_view = LookAtRH(
-            camera_position, target, Vec3(0.0f, 1.0f, 0.0f));
-        const Mat4 projection =
-            PerspectiveRH_ZO(camera_fov, aspect, near_plane, far_plane);
-
-        scene->SetRenderView(projection * current_view, camera_position);
+        camera.SetAspectRatio(aspect);
+        camera.SetPosition(camera_position);
+        camera.LookAt(target);
 
         current_light_direction =
             DirectionFromAngles(light_azimuth, light_elevation);
@@ -234,15 +244,6 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        shadows.Update(
-            current_view, camera_fov, aspect, near_plane, far_plane,
-            current_light_direction, engine.GetCurrentFrameIndex());
-        for (SceneNodeHandle node_handle : render_nodes) {
-            SceneNode* node = scene->GetNode(node_handle);
-            if (node) {
-                shadows.ApplyToMaterial(node->GetMaterial());
-            }
-        }
     });
 
     engine.SetRenderGraphCallback(
@@ -258,11 +259,9 @@ int main(int argc, char* argv[]) {
                             1, 1, 1, compute_parameters);
                     });
             }
-            shadows.AddRenderGraphPasses(graph, frame_data);
         });
 
     engine.Run();
     renderer->DestroyBuffer(compute_buffer);
-    shadows.Cleanup();
     return 0;
 }

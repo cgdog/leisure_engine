@@ -1,4 +1,5 @@
 #include "leisure/core/camera.h"
+#include "leisure/input/input_system.h"
 #include <leisure/core/logger.h>
 #include <algorithm>
 #include <cmath>
@@ -23,6 +24,18 @@ CameraController::CameraController(Camera* camera, const Config& config)
     SyncFromCamera();
 }
 
+CameraController::CameraController(
+    Camera* camera, InputSystem* input)
+    : camera_(camera), input_(input) {
+    SyncFromCamera();
+}
+
+CameraController::CameraController(
+    Camera* camera, InputSystem* input, const Config& config)
+    : config_(config), camera_(camera), input_(input) {
+    SyncFromCamera();
+}
+
 void CameraController::SetCamera(Camera* camera) {
     camera_ = camera;
     SyncFromCamera();
@@ -34,9 +47,25 @@ void CameraController::SetMode(CameraControlMode mode) {
 }
 
 void CameraController::SetTarget(const Vec3& target) {
+    target_transform_ = nullptr;
     target_ = target;
     if (config_.mode != CameraControlMode::FirstPerson) {
         UpdateOrbitCamera();
+    }
+}
+
+void CameraController::SetTarget(const Transform& target) {
+    target_transform_ = &target;
+    target_ = target.GetWorldPosition();
+    if (config_.mode != CameraControlMode::FirstPerson) {
+        UpdateOrbitCamera();
+    }
+}
+
+void CameraController::ClearTargetTransform() {
+    if (target_transform_) {
+        target_ = target_transform_->GetWorldPosition();
+        target_transform_ = nullptr;
     }
 }
 
@@ -71,6 +100,13 @@ void CameraController::Update(float delta_time) {
         return;
     }
 
+    if (target_transform_) {
+        // A tracked Transform owns the target position; movement input must
+        // not introduce a one-frame offset before the next tracking refresh.
+        UpdateOrbitCamera();
+        return;
+    }
+
     Vec3 planar_forward = camera_->GetForward();
     planar_forward.y = 0.0f;
     if (Dot(planar_forward, planar_forward) > 0.0f) {
@@ -85,6 +121,47 @@ void CameraController::Update(float delta_time) {
                planar_right * movement.x +
                Vec3(0.0f, 1.0f, 0.0f) * movement.y;
     UpdateOrbitCamera();
+}
+
+void CameraController::OnUpdate(SceneNode&, float delta_time) {
+    if (input_ && config_.use_default_input_actions) {
+        InputActionMap* actions =
+            input_->FindActionMap(DefaultInputActions::kMap);
+        if (actions) {
+            const InputAction* move =
+                actions->FindAction(DefaultInputActions::kMove);
+            const InputAction* elevate =
+                actions->FindAction(DefaultInputActions::kElevate);
+            const InputAction* look =
+                actions->FindAction(DefaultInputActions::kLook);
+            const InputAction* zoom =
+                actions->FindAction(DefaultInputActions::kZoom);
+            const InputAction* secondary =
+                actions->FindAction(DefaultInputActions::kSecondary);
+            if (config_.enable_movement && move) {
+                const Vec2 value = move->ReadValue().AsVector2();
+                const float vertical = elevate ?
+                    elevate->ReadValue().AsFloat() : 0.0f;
+                ProcessKeyboard(value.y > 0.0f, value.y < 0.0f,
+                                value.x < 0.0f, value.x > 0.0f,
+                                vertical > 0.0f, vertical < 0.0f);
+            } else {
+                ProcessKeyboard(false, false, false, false);
+            }
+            if (look && secondary && secondary->IsPressed()) {
+                const Vec2 value = look->ReadValue().AsVector2();
+                ProcessMouseMovement(value.x, -value.y);
+            }
+            if (zoom) {
+                const Vec2 value = zoom->ReadValue().AsVector2();
+                ProcessScroll(value.y + value.x * delta_time * 4.0f);
+            }
+        }
+    }
+    if (target_transform_) {
+        target_ = target_transform_->GetWorldPosition();
+    }
+    Update(delta_time);
 }
 
 void CameraController::ProcessKeyboard(bool forward, bool backward, bool left,

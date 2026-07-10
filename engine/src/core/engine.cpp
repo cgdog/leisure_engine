@@ -9,6 +9,7 @@
 #include "core/frame_scheduler.h"
 #include "ui/overlay_renderer.h"
 #include "ui/tool_ui_backend.h"
+#include "render/cascaded_shadow_map.h"
 #include <leisure/core/logger.h>
 #include <algorithm>
 #include <array>
@@ -17,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -516,6 +518,7 @@ namespace leisure {
         }
 
         bool SceneUpdateAndExtraction() {
+            engine->cascaded_shadows_ready_for_frame_ = false;
             if (engine->scene_) {
                 engine->scene_->Update(delta_time);
                 if (engine->renderer_) {
@@ -525,6 +528,26 @@ namespace leisure {
                         engine->elapsed_time_);
                 }
                 engine->scene_->BuildRenderFrameData(frame_data);
+                if (engine->cascaded_shadows_ &&
+                    engine->config_.enable_cascaded_shadows) {
+                    Camera* camera = engine->scene_->GetActiveCamera();
+                    if (camera && !frame_data->directional_lights.empty()) {
+                        const Camera::Config& camera_config =
+                            camera->GetConfig();
+                        engine->cascaded_shadows_->Update(
+                            camera->GetViewMatrix(), camera_config.fov,
+                            camera_config.aspect_ratio,
+                            camera_config.near_plane,
+                            camera_config.far_plane,
+                            frame_data->directional_lights.front().direction,
+                            engine->current_frame_);
+                        for (DrawCall& draw : frame_data->draws) {
+                            engine->cascaded_shadows_->ApplyToMaterial(
+                                &draw.material);
+                        }
+                        engine->cascaded_shadows_ready_for_frame_ = true;
+                    }
+                }
             }
             return true;
         }
@@ -563,6 +586,12 @@ namespace leisure {
         }
 
         bool RenderGraphSetup() {
+            if (engine->cascaded_shadows_ &&
+                engine->config_.enable_cascaded_shadows &&
+                engine->cascaded_shadows_ready_for_frame_) {
+                engine->cascaded_shadows_->AddRenderGraphPasses(
+                    *render_graph, *frame_data);
+            }
             if (engine->pre_render_callback_) {
                 render_graph->AddPass(
                     "Legacy Pre-Render",
@@ -681,6 +710,7 @@ namespace leisure {
         LOG_INFO("Engine Initialize()");
 
         config_ = config;
+        target_fps_.store(config.target_fps, std::memory_order_relaxed);
         const std::string backend_error =
             GetRHIBackendSupportError(config.graphics_backend);
         if (!backend_error.empty()) {
@@ -697,7 +727,7 @@ namespace leisure {
         physics_step_requests_ = 0;
         physics_fixed_step_accumulator_ = 0.0f;
         event_bus_ = std::make_unique<EventBus>();
-        input_system_ = std::make_unique<InputSystem>();
+        input_system_ = std::make_unique<InputSystem>(config.input);
         if (config.enable_audio) {
             audio_system_ = std::make_unique<AudioSystem>();
             if (!audio_system_->Initialize(config.audio)) {
@@ -757,6 +787,10 @@ namespace leisure {
                     CleanupSyncObjects();
                     if (!CreateSyncObjects()) {
                         LOG_ERROR("Failed to recreate sync objects after resize");
+                    } else if (config_.enable_cascaded_shadows &&
+                               !InitializeCascadedShadows()) {
+                        LOG_ERROR(
+                            "Failed to recreate cascaded shadows after resize");
                     }
                     if (tool_ui_backend_) {
                         tool_ui_backend_->OnSwapchainRecreated(swapchain_.get());
@@ -950,6 +984,10 @@ namespace leisure {
             LOG_ERROR("Failed to create synchronization objects");
             return false;
         }
+        if (config_.enable_cascaded_shadows &&
+            !InitializeCascadedShadows()) {
+            return false;
+        }
         
         return true;
     }
@@ -1007,6 +1045,21 @@ namespace leisure {
             application_started_ = true;
         }
 
+        const auto limit_frame_rate = [this, &last_time]() {
+            const uint32_t target_fps = GetTargetFPS();
+            if (target_fps == 0) {
+                return;
+            }
+            const auto frame_interval =
+                std::chrono::duration<double>(
+                    1.0 / static_cast<double>(target_fps));
+            const auto deadline = last_time +
+                std::chrono::duration_cast<
+                    std::chrono::high_resolution_clock::duration>(
+                        frame_interval);
+            std::this_thread::sleep_until(deadline);
+        };
+
         while (!shutdown_requested_) {
             const uint32_t max_frames =
                 static_cast<uint32_t>(command_buffers_.size());
@@ -1027,8 +1080,10 @@ namespace leisure {
                 if (shutdown_requested_) {
                     break;
                 }
+                limit_frame_rate();
                 continue;
             }
+            limit_frame_rate();
         }
 
         running_ = false;
@@ -1055,6 +1110,59 @@ namespace leisure {
 
     void Engine::RequestScreenshot(std::string output_path) {
         screenshot_request_path_ = std::move(output_path);
+    }
+
+    bool Engine::InitializeCascadedShadows() {
+        if (!renderer_ || !rhi_device_ || command_buffers_.empty()) {
+            return false;
+        }
+        if (renderer_) {
+            renderer_->WaitIdle();
+        }
+        cascaded_shadows_ = std::make_unique<CascadedShadowMap>();
+        const std::string depth_shader = ResolveRuntimeShaderPath(
+            config_.shader_directory, "csm_depth.vert.slang");
+        const std::string instanced_depth_shader = ResolveRuntimeShaderPath(
+            config_.shader_directory, "csm_instanced_depth.vert.slang");
+        if (!cascaded_shadows_->Initialize(
+                rhi_device_.get(), renderer_.get(), depth_shader,
+                config_.cascaded_shadows, GetFramesInFlight(),
+                instanced_depth_shader)) {
+            cascaded_shadows_.reset();
+            return false;
+        }
+        return true;
+    }
+
+    bool Engine::SetCascadedShadowsEnabled(bool enabled) {
+        config_.enable_cascaded_shadows = enabled;
+        if (!enabled) {
+            return true;
+        }
+        return cascaded_shadows_ || InitializeCascadedShadows();
+    }
+
+    bool Engine::AreCascadedShadowsEnabled() const {
+        return config_.enable_cascaded_shadows;
+    }
+
+    bool Engine::SetCascadedShadowConfig(
+        const CascadedShadowConfig& config) {
+        const bool requires_recreation = cascaded_shadows_ &&
+            config.resolution != config_.cascaded_shadows.resolution;
+        config_.cascaded_shadows = config;
+        if (!config_.enable_cascaded_shadows || !renderer_) {
+            return true;
+        }
+        if (cascaded_shadows_ && !requires_recreation) {
+            cascaded_shadows_->GetConfig() = config;
+            return true;
+        }
+        return InitializeCascadedShadows();
+    }
+
+    const CascadedShadowConfig& Engine::GetCascadedShadowConfig() const {
+        return config_.cascaded_shadows;
     }
 
     void Engine::SetPhysicsPaused(bool paused) {
@@ -1210,6 +1318,7 @@ namespace leisure {
             renderer_->SetOverlayCallback(nullptr);
             renderer_->SetPerformanceStats(nullptr);
         }
+        cascaded_shadows_.reset();
         if (overlay_renderer_) {
             overlay_renderer_->Cleanup();
             overlay_renderer_.reset();

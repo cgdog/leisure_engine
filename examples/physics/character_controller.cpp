@@ -17,6 +17,10 @@ int main(int argc, char* argv[]) {
     config.window_height = 720;
     config.enable_physics = true;
     config.enable_performance_stats = true;
+    config.enable_cascaded_shadows = true;
+    config.cascaded_shadows.resolution = 1024;
+    config.cascaded_shadows.cascade_count = 3;
+    config.cascaded_shadows.max_distance = 80.0f;
 
     Engine engine;
     if (!engine.Initialize(config)) {
@@ -119,20 +123,27 @@ int main(int argc, char* argv[]) {
     camera_config.far_plane = 150.0f;
     Camera camera(camera_config);
     camera.LookAt(character_desc.position);
+    scene->SetActiveCamera(&camera);
 
     CameraController::Config camera_controller_config;
     camera_controller_config.mode = CameraControlMode::ThirdPerson;
     camera_controller_config.zoom_sensitivity = 0.8f;
     camera_controller_config.third_person_target_offset =
-        Vec3(0.0f, 0.8f, 0.0f);
-    CameraController camera_controller(&camera, camera_controller_config);
-    camera_controller.SetTarget(character_desc.position);
-    camera_controller.SetDistance(9.0f);
-
-    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
-        const IKeyboardDevice* keyboard = input->GetKeyboard();
-        const IMouseDevice* mouse = input->GetMouse();
-
+        Vec3(0.0f, 0.1f, 0.0f);
+    camera_controller_config.enable_movement = false;
+    auto controller_node = scene->CreateNodeForSetup("character_controller");
+    CameraController* camera_controller = nullptr;
+    InputActionMap* gameplay =
+        input->FindActionMap(DefaultInputActions::kMap);
+    if (!gameplay) {
+        return -1;
+    }
+    InputAction* move_action = gameplay->FindAction(DefaultInputActions::kMove);
+    InputAction* jump_action = gameplay->FindAction(DefaultInputActions::kJump);
+    if (!move_action || !jump_action) {
+        return -1;
+    }
+    controller_node->AddScript<SceneUpdateScript>([&](SceneNode&, float) {
         Vec3 forward = camera.GetForward();
         forward.y = 0.0f;
         if (Dot(forward, forward) > 0.0f) {
@@ -144,47 +155,21 @@ int main(int argc, char* argv[]) {
             right = Normalize(right);
         }
 
-        Vec3 move(0.0f);
-        if (keyboard->IsKeyDown(KeyCode::W)) move += forward;
-        if (keyboard->IsKeyDown(KeyCode::S)) move -= forward;
-        if (keyboard->IsKeyDown(KeyCode::D)) move += right;
-        if (keyboard->IsKeyDown(KeyCode::A)) move -= right;
+        const Vec2 move_input = move_action->ReadValue().AsVector2();
+        const Vec3 move = forward * move_input.y + right * move_input.x;
         character->SetMoveDirection(move);
-        if (keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
+        if (jump_action->WasPressedThisFrame()) {
             character->Jump();
         }
         if (character->GetPosition().y < -8.0f) {
             character->Teleport(character_desc.position);
         }
 
-        if (mouse->IsButtonDown(MouseButton::Right)) {
-            const Vec2 mouse_delta = mouse->GetDelta();
-            camera_controller.ProcessMouseMovement(
-                mouse_delta.x, -mouse_delta.y);
-        }
-        camera_controller.ProcessScroll(mouse->GetScrollDelta().y);
     });
-
-    scene->CreateUpdateScript("camera_controller", [&](SceneNode&, float delta_time) {
-        camera_controller.SetTarget(character->GetPosition());
-        camera_controller.Update(delta_time);
-
-        const int width = engine.GetWindow()->GetWidth();
-        const int height = engine.GetWindow()->GetHeight();
-        if (height > 0) {
-            camera.SetAspectRatio(
-                static_cast<float>(width) / static_cast<float>(height));
-        }
-        examples::physics::UpdateRenderResources(
-            &render_resources, scene, camera,
-            engine.GetCurrentFrameIndex());
-    });
-    engine.SetRenderGraphCallback(
-        [&](RenderGraph& graph, const RenderFrameData& frame_data) {
-            render_resources.shadows.AddRenderGraphPasses(
-                graph, frame_data);
-        });
-
+    camera_controller = controller_node->AddScript<CameraController>(
+        &camera, input, camera_controller_config);
+    camera_controller->SetTarget(character_node->GetTransform());
+    camera_controller->SetDistance(9.0f);
     engine.Run();
     render_resources.Cleanup();
     return 0;

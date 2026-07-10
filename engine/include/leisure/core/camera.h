@@ -1,7 +1,9 @@
 #pragma once
 
 #include "leisure/core/layer.h"
+#include "leisure/core/transform.h"
 #include "leisure/render/frame_data.h"
+#include "leisure/scene/node.h"
 
 #include <leisure/math/math.h>
 
@@ -15,6 +17,7 @@ enum class CameraType {
     Orthographic
 };
 
+/** Built-in camera-controller movement models. */
 enum class CameraControlMode {
     Orbit,
     FirstPerson,
@@ -22,12 +25,14 @@ enum class CameraControlMode {
 };
 
 class Camera;
+class InputSystem;
 
 /**
  * @brief Input-independent camera controller supporting common control modes.
  */
-class CameraController {
+class CameraController : public SceneScript {
 public:
+    /** Movement and orbit behavior for CameraController. */
     struct Config {
         CameraControlMode mode = CameraControlMode::Orbit;
         float move_speed = 5.0f;
@@ -39,22 +44,47 @@ public:
         float max_pitch = Radians(89.0f);
         Vec3 third_person_target_offset = Vec3(0.0f, 1.0f, 0.0f);
         bool enable_mouse_look = true;
+        /** Enables movement from the default Move input action. */
+        bool enable_movement = true;
+        /** Reads built-in Move/Look/Zoom actions when InputSystem is assigned. */
+        bool use_default_input_actions = true;
     };
 
+    /** Creates a detached controller; assign a camera before use. */
     CameraController();
     explicit CameraController(const Config& config);
     explicit CameraController(Camera* camera);
     CameraController(Camera* camera, const Config& config);
+    CameraController(Camera* camera, InputSystem* input);
+    CameraController(Camera* camera, InputSystem* input,
+                     const Config& config);
 
+    /** Assigns the non-owning camera controlled by this script. */
     void SetCamera(Camera* camera);
     Camera* GetCamera() const { return camera_; }
+    /** Assigns the input source used by automatic default-action handling. */
+    void SetInputSystem(InputSystem* input) { input_ = input; }
+    InputSystem* GetInputSystem() const { return input_; }
 
+    /** Changes control mode while preserving the current camera pose. */
     void SetMode(CameraControlMode mode);
     CameraControlMode GetMode() const { return config_.mode; }
 
+    /** Sets a fixed world-space orbit/third-person target. */
     void SetTarget(const Vec3& target);
+    /**
+     * @brief Tracks a Transform as the orbit/third-person target.
+     *
+     * Its world position is read automatically on every scene update.
+     * The caller must keep the Transform alive while it is assigned.
+     */
+    void SetTarget(const Transform& target);
+    /** Stops Transform tracking while preserving its last world position. */
+    void ClearTargetTransform();
     const Vec3& GetTarget() const { return target_; }
+    const Transform* GetTargetTransform() const { return target_transform_; }
 
+    /** Sets orbit distance, clamped to Config's distance range. */
     void SetDistance(float distance);
     float GetDistance() const { return distance_; }
     
@@ -63,6 +93,9 @@ public:
      * @param delta_time Time since last frame in seconds.
      */
     void Update(float delta_time);
+
+    /** SceneScript update hook; Scene calls this automatically. */
+    void OnUpdate(SceneNode&, float delta_time) override;
     
     /**
      * @brief Handle keyboard input.
@@ -82,7 +115,9 @@ public:
      */
     void ProcessScroll(float offset);
     
+    /** Returns the active controller settings. */
     const Config& GetConfig() const { return config_; }
+    /** Replaces controller settings and reapplies relevant clamps. */
     void SetConfig(const Config& config);
     
 private:
@@ -91,7 +126,9 @@ private:
 
     Config config_;
     Camera* camera_ = nullptr;
+    InputSystem* input_ = nullptr;
     Vec3 target_ = Vec3(0.0f);
+    const Transform* target_transform_ = nullptr;
     float distance_ = 5.0f;
     float pitch_ = 0.0f;
     float yaw_ = 0.0f;

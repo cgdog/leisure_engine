@@ -5,7 +5,6 @@
 #include <leisure/core/engine.h>
 #include <leisure/core/logger.h>
 #include <leisure/core/render_asset_manager.h>
-#include <leisure/core/window.h>
 #include <leisure/input/input_system.h>
 #include <leisure/render/particle_system.h>
 #include <leisure/scene/node.h>
@@ -61,7 +60,6 @@ int main(int argc, char* argv[]) {
     IRenderer* renderer = engine.GetRenderer();
     RenderAssetManager* assets = engine.GetRenderAssets();
     Scene* scene = engine.GetScene();
-    IWindow* window = engine.GetWindow();
     InputSystem* input = engine.GetInputSystem();
 
     MaterialPipelineDesc scene_desc;
@@ -162,6 +160,7 @@ int main(int argc, char* argv[]) {
     camera_config.fov = Radians(54.0f);
     Camera camera(camera_config);
     camera.LookAt(Vec3(0.0f, 1.2f, 0.0f));
+    scene->SetActiveCamera(&camera);
 
     CameraController::Config controller_config;
     controller_config.mode = CameraControlMode::Orbit;
@@ -169,8 +168,24 @@ int main(int argc, char* argv[]) {
     controller_config.zoom_sensitivity = 0.9f;
     controller_config.min_distance = 2.5f;
     controller_config.max_distance = 18.0f;
-    CameraController camera_controller(&camera, controller_config);
-    camera_controller.SetTarget(Vec3(0.0f, 1.1f, 0.0f));
+    controller_config.enable_movement = false;
+    auto camera_controller_node =
+        scene->CreateNodeForSetup("camera_controller");
+    CameraController* camera_controller =
+        camera_controller_node->AddScript<CameraController>(
+            &camera, input, controller_config);
+    camera_controller->SetTarget(Vec3(0.0f, 1.1f, 0.0f));
+
+    InputActionMap* gameplay =
+        input->FindActionMap(DefaultInputActions::kMap);
+    if (!gameplay) return -1;
+    InputAction* pause_action =
+        gameplay->FindAction(DefaultInputActions::kJump);
+    InputAction* quit_action =
+        gameplay->FindAction(DefaultInputActions::kPause);
+    InputAction& burst_action =
+        gameplay->AddAction("ParticleBurst", InputActionValueType::Button);
+    burst_action.AddBinding(InputBinding::CreateKey(KeyCode::B));
 
     bool paused = false;
     bool emitting = true;
@@ -227,36 +242,15 @@ int main(int argc, char* argv[]) {
         "update_particles",
         [&](SceneNode&, float delta_time) {
             const float update_delta_time = runtime.DeltaTime(delta_time);
-            const IKeyboardDevice* keyboard = input->GetKeyboard();
-            const IMouseDevice* mouse = input->GetMouse();
-
-            if (keyboard->WasKeyPressedThisFrame(KeyCode::Escape)) {
-                window->RequestClose();
+            if (quit_action && quit_action->WasPressedThisFrame()) {
+                engine.RequestShutdown();
             }
-            if (keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
+            if (pause_action && pause_action->WasPressedThisFrame()) {
                 paused = !paused;
             }
-            if (keyboard->WasKeyPressedThisFrame(KeyCode::B)) {
+            if (burst_action.WasPressedThisFrame()) {
                 particles.Emit(160);
             }
-
-            if (mouse->IsButtonDown(MouseButton::Right)) {
-                const Vec2 mouse_delta = mouse->GetDelta();
-                camera_controller.ProcessMouseMovement(
-                    mouse_delta.x, -mouse_delta.y);
-            }
-            const float zoom_input = mouse->GetScrollDelta().y;
-            camera_controller.ProcessScroll(zoom_input);
-            camera_controller.Update(update_delta_time);
-
-            const int width = window->GetFramebufferWidth();
-            const int height = window->GetFramebufferHeight();
-            if (height > 0) {
-                camera.SetAspectRatio(
-                    static_cast<float>(std::max(1, width)) /
-                    static_cast<float>(height));
-            }
-            scene->SetRenderView(camera);
 
             const uint32_t frame_index = engine.GetCurrentFrameIndex();
             particles.Update(

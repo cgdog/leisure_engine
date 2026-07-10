@@ -1,14 +1,14 @@
 #pragma once
 
+#include "leisure/render/cascaded_shadow_config.h"
+#include "leisure/render/handles.h"
+
 #include <array>
-#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include <leisure/math/math.h>
-
-#include "leisure/render/handles.h"
 
 namespace leisure {
 
@@ -22,20 +22,7 @@ class MaterialParameters;
 class RenderGraph;
 struct RenderFrameData;
 
-constexpr uint32_t kMaxShadowCascades = 4;
-
-struct CascadedShadowConfig {
-    bool enabled = true;
-    bool visualize_cascades = false;
-    uint32_t resolution = 2048;
-    uint32_t cascade_count = 4;
-    float max_distance = 60.0f;
-    float split_lambda = 0.75f;
-    float depth_padding = 20.0f;
-    float bias = 0.0012f;
-    float normal_bias = 0.0025f;
-};
-
+/** Internal renderer resource owned and driven by Engine. */
 class CascadedShadowMap {
 public:
     CascadedShadowMap() = default;
@@ -47,28 +34,18 @@ public:
                     uint32_t frames_in_flight = 3,
                     const std::string& instanced_depth_vertex_shader = {});
     void Cleanup();
-
-    void Update(const Mat4& view_matrix,
-                float vertical_fov_radians,
-                float aspect_ratio,
-                float near_plane,
-                float far_plane,
-                const Vec3& light_direction,
-                uint32_t frame_index = 0);
+    void Update(const Mat4& view_matrix, float vertical_fov_radians,
+                float aspect_ratio, float near_plane, float far_plane,
+                const Vec3& light_direction, uint32_t frame_index = 0);
     bool Render(IRHICommandBuffer* command_buffer,
                 const RenderFrameData& frame_data);
-    bool AddRenderGraphPasses(
-        RenderGraph& graph, const RenderFrameData& frame_data);
+    bool AddRenderGraphPasses(RenderGraph& graph,
+                              const RenderFrameData& frame_data);
     void ApplyToMaterial(Material* material) const;
     void ApplyToMaterial(MaterialParameters* material) const;
 
     CascadedShadowConfig& GetConfig() { return config_; }
     const CascadedShadowConfig& GetConfig() const { return config_; }
-    const std::array<float, kMaxShadowCascades>& GetCascadeSplits() const {
-        return cascade_splits_;
-    }
-    TextureHandle GetTextureHandle() const { return texture_handle_; }
-    BufferHandle GetDataBufferHandle() const { return current_data_buffer_handle_; }
 
 private:
     struct alignas(16) GPUData {

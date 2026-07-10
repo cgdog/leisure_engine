@@ -1,4 +1,6 @@
 #include "core/frame_scheduler.h"
+#include <leisure/core/camera.h>
+#include <leisure/core/engine.h>
 
 #include <string>
 #include <vector>
@@ -376,4 +378,43 @@ TEST(FrameSchedulerTest, FixedStepPlanAccumulatesAutomaticSteps) {
 }
 
 }  // namespace
+
+TEST(EnginePublicApiTest, TargetFpsCanChangeBeforeInitialization) {
+    Engine engine;
+    EXPECT_EQ(engine.GetTargetFPS(), 0u);
+    engine.SetTargetFPS(144);
+    EXPECT_EQ(engine.GetTargetFPS(), 144u);
+    engine.SetTargetFPS(0);
+    EXPECT_EQ(engine.GetTargetFPS(), 0u);
+}
+
+TEST(CameraControllerTest, SceneUpdateTracksTransformTargetAutomatically) {
+    Camera::Config camera_config;
+    camera_config.position = Vec3(0.0f, 0.0f, 5.0f);
+    Camera camera(camera_config);
+    CameraController::Config controller_config;
+    controller_config.mode = CameraControlMode::ThirdPerson;
+    controller_config.third_person_target_offset = Vec3(0.0f);
+
+    Transform target;
+    target.SetPosition(Vec3(2.0f, 1.0f, -3.0f));
+    target.Update();
+    SceneNode controller_node("camera_controller");
+    CameraController* controller =
+        controller_node.AddScript<CameraController>(
+            &camera, controller_config);
+    controller->SetDistance(5.0f);
+    controller->SetTarget(target);
+    controller_node.Update(0.0f);
+
+    EXPECT_EQ(controller->GetTargetTransform(), &target);
+    EXPECT_NEAR(Length(camera.GetPosition() - target.GetWorldPosition()),
+                5.0f, 0.0001f);
+
+    target.SetPosition(Vec3(-4.0f, 2.0f, 6.0f));
+    target.Update();
+    controller_node.Update(0.0f);
+    EXPECT_NEAR(Length(camera.GetPosition() - target.GetWorldPosition()),
+                5.0f, 0.0001f);
+}
 }  // namespace leisure

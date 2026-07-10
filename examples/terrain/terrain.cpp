@@ -3,7 +3,6 @@
 #include <leisure/core/engine.h>
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/input/input_system.h>
-#include <leisure/render/cascaded_shadow_map.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/light_component.h>
 #include <leisure/scene/node.h>
@@ -54,6 +53,13 @@ int main(int argc, char* argv[]) {
     config.window_height = 900;
     config.enable_tool_ui = true;
     config.enable_performance_stats = true;
+    config.enable_cascaded_shadows = true;
+    config.cascaded_shadows.resolution = 2048;
+    config.cascaded_shadows.cascade_count = 4;
+    config.cascaded_shadows.max_distance = 120.0f;
+    config.cascaded_shadows.depth_padding = 35.0f;
+    config.cascaded_shadows.bias = 0.00045f;
+    config.cascaded_shadows.normal_bias = 0.0010f;
 
     Engine engine;
     if (!engine.Initialize(config)) return -1;
@@ -155,22 +161,6 @@ int main(int argc, char* argv[]) {
     ambient_light->SetColor(Vec3(0.10f, 0.12f, 0.13f));
     ambient_light->SetIntensity(1.0f);
 
-    CascadedShadowMap shadows;
-    CascadedShadowConfig shadow_config;
-    shadow_config.enabled = true;
-    shadow_config.resolution = 2048;
-    shadow_config.cascade_count = 4;
-    shadow_config.max_distance = 120.0f;
-    shadow_config.depth_padding = 35.0f;
-    shadow_config.bias = 0.00045f;
-    shadow_config.normal_bias = 0.0010f;
-    if (!shadows.Initialize(
-            engine.GetDevice(), renderer,
-            leisure::examples::ShaderPath(argv[0], "csm_depth.vert.slang"),
-            shadow_config, engine.GetFramesInFlight())) {
-        return -1;
-    }
-
     bool shadows_enabled = true;
     float camera_distance = 11.5f;
     float character_speed = 8.0f;
@@ -181,20 +171,33 @@ int main(int argc, char* argv[]) {
     const SceneNodeHandle sun_light_handle =
         scene->CreateLight("sun_light", LightComponentType::Directional);
     if (!sun_light_handle) return -1;
+    Camera::Config camera_config;
+    camera_config.fov = Radians(58.0f);
+    camera_config.near_plane = 0.1f;
+    camera_config.far_plane = 180.0f;
+    Camera camera(camera_config);
+    scene->SetActiveCamera(&camera);
     engine.SetToolUICallback([&](ToolUI& ui) {
         ui.SetNextWindowSize(320.0f, 0.0f);
         if (ui.BeginWindow("Terrain")) {
-            ui.Checkbox("Directional shadows", &shadows_enabled);
+            if (ui.Checkbox("Directional shadows", &shadows_enabled)) {
+                engine.SetCascadedShadowsEnabled(shadows_enabled);
+            }
             ui.ColorEdit3("Light color", &light_color);
             ui.SliderFloat("Light intensity", &light_intensity, 0.0f, 8.0f);
             ui.SliderFloat("Camera distance", &camera_distance, 5.0f, 24.0f);
             ui.SliderFloat("Character speed", &character_speed, 2.0f, 14.0f);
-            ui.SliderFloat(
-                "Shadow bias", &shadows.GetConfig().bias,
+            CascadedShadowConfig shadow_settings =
+                engine.GetCascadedShadowConfig();
+            bool shadow_settings_changed = ui.SliderFloat(
+                "Shadow bias", &shadow_settings.bias,
                 0.0f, 0.003f, "%.5f");
-            ui.SliderFloat(
-                "Normal bias", &shadows.GetConfig().normal_bias,
-                0.0f, 0.006f, "%.5f");
+            shadow_settings_changed = ui.SliderFloat(
+                "Normal bias", &shadow_settings.normal_bias,
+                0.0f, 0.006f, "%.5f") || shadow_settings_changed;
+            if (shadow_settings_changed) {
+                engine.SetCascadedShadowConfig(shadow_settings);
+            }
             ui.TextFormat("Components: %u x %u",
                           terrain_desc.component_count_x,
                           terrain_desc.component_count_z);
@@ -204,7 +207,6 @@ int main(int argc, char* argv[]) {
         ui.EndWindow();
     });
 
-    float time = 0.0f;
     float camera_yaw = 0.0f;
     float camera_pitch = Radians(28.0f);
     bool rotating_camera = false;
@@ -212,7 +214,6 @@ int main(int argc, char* argv[]) {
     scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
         const IKeyboardDevice* keyboard = input->GetKeyboard();
         const IMouseDevice* mouse = input->GetMouse();
-        time += delta_time;
         if (keyboard->IsKeyDown(KeyCode::Escape)) {
             window->RequestClose();
         }
@@ -315,12 +316,9 @@ int main(int argc, char* argv[]) {
             std::cos(camera_yaw) * std::cos(camera_pitch) * camera_distance);
         const Vec3 camera_position(
             target + camera_offset);
-        const Mat4 view = LookAtRH(
-            camera_position, target, Vec3(0.0f, 1.0f, 0.0f));
-        const Mat4 projection = PerspectiveRH_ZO(
-            Radians(58.0f), aspect, 0.1f, 180.0f);
-
-        scene->SetRenderView(projection * view, camera_position, time);
+        camera.SetAspectRatio(aspect);
+        camera.SetPosition(camera_position);
+        camera.LookAt(target);
 
         if (LightComponent* sun_light = scene->GetLight(sun_light_handle)) {
             sun_light->SetDirection(light_direction);
@@ -328,25 +326,9 @@ int main(int argc, char* argv[]) {
             sun_light->SetIntensity(light_intensity);
         }
 
-        shadows.GetConfig().enabled = shadows_enabled;
-        shadows.Update(
-            view, Radians(58.0f), aspect, 0.1f, 180.0f,
-            light_direction, engine.GetCurrentFrameIndex());
-        for (SceneNodeHandle node_handle : nodes) {
-            SceneNode* node = scene->GetNode(node_handle);
-            if (node) {
-                shadows.ApplyToMaterial(node->GetMaterial());
-            }
-        }
     });
 
-    engine.SetRenderGraphCallback(
-        [&](RenderGraph& graph, const RenderFrameData& frame_data) {
-            shadows.AddRenderGraphPasses(graph, frame_data);
-        });
-
     engine.Run();
-    shadows.Cleanup();
     terrain.Cleanup();
     return 0;
 }

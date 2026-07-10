@@ -25,7 +25,6 @@ namespace {
 class GLTFDemoController final : public SceneScript {
 public:
     GLTFDemoController(IWindow* window, InputSystem* input,
-                       CameraController* camera_controller,
                        GLTFSceneInstance model_instance,
                        Scene* scene,
                        SceneNodeHandle skybox_node,
@@ -33,7 +32,6 @@ public:
                        leisure::examples::ExampleRuntime* runtime)
         : window_(window),
           input_(input),
-          camera_controller_(camera_controller),
           model_instance_(std::move(model_instance)),
           scene_(scene),
           skybox_node_(skybox_node),
@@ -42,68 +40,39 @@ public:
           runtime_(runtime) {}
 
     void OnUpdate(SceneNode&, float delta_time) override {
-        if (!window_ || !input_ || !camera_controller_) {
+        if (!window_ || !input_) {
             return;
         }
-
-        const IKeyboardDevice* keyboard = input_->GetKeyboard();
-        const IMouseDevice* mouse = input_->GetMouse();
-        if (!keyboard || !mouse) {
+        InputActionMap* gameplay =
+            input_->FindActionMap(DefaultInputActions::kMap);
+        if (!gameplay) {
             return;
         }
-
-        if (keyboard->WasKeyPressedThisFrame(KeyCode::Space)) {
+        InputAction* toggle_rotation =
+            gameplay->FindAction(DefaultInputActions::kJump);
+        InputAction* quit = gameplay->FindAction(DefaultInputActions::kPause);
+        InputAction* toggle_skybox = gameplay->FindAction("ToggleSkybox");
+        if (toggle_rotation && toggle_rotation->WasPressedThisFrame()) {
             auto_rotate_ = !auto_rotate_;
             LOG_INFO("Auto-rotation: {}", auto_rotate_ ? "ON" : "OFF");
         }
 
         SceneNode* skybox_node =
             scene_ ? scene_->GetNode(skybox_node_) : nullptr;
-        if (skybox_node &&
-            keyboard->WasKeyPressedThisFrame(KeyCode::B)) {
+        if (skybox_node && toggle_skybox &&
+            toggle_skybox->WasPressedThisFrame()) {
             render_skybox_ = !render_skybox_;
             skybox_node->SetVisible(render_skybox_);
             LOG_INFO("Skybox: {}", render_skybox_ ? "ON" : "OFF");
         }
 
-        if (keyboard->IsKeyDown(KeyCode::Escape)) {
+        if (quit && quit->WasPressedThisFrame()) {
             window_->RequestClose();
             return;
         }
 
         const float update_delta_time =
             runtime_ ? runtime_->DeltaTime(delta_time) : delta_time;
-        const bool left_pressed = mouse->IsButtonDown(MouseButton::Left);
-        const Vec2 mouse_position = mouse->GetPosition();
-        if (left_pressed && !mouse_down_) {
-            mouse_down_ = true;
-            last_mouse_position_ = mouse_position;
-        } else if (left_pressed && mouse_down_) {
-            const Vec2 delta = mouse_position - last_mouse_position_;
-            camera_controller_->ProcessMouseMovement(-delta.x, -delta.y);
-            last_mouse_position_ = mouse_position;
-        } else if (!left_pressed) {
-            mouse_down_ = false;
-        }
-
-        const float scroll = mouse->GetScrollDelta().y;
-        if (std::abs(scroll) > 0.0001f) {
-            camera_controller_->ProcessScroll(scroll);
-        }
-
-        if (keyboard->IsKeyDown(KeyCode::Equal)) {
-            camera_controller_->SetDistance(
-                camera_controller_->GetDistance() -
-                    2.0f * update_delta_time);
-        }
-        if (keyboard->IsKeyDown(KeyCode::Minus)) {
-            camera_controller_->SetDistance(
-                camera_controller_->GetDistance() +
-                    2.0f * update_delta_time);
-        }
-
-        camera_controller_->Update(update_delta_time);
-
         if (auto_rotate_) {
             rotation_angle_ += Radians(30.0f) * update_delta_time;
         }
@@ -115,16 +84,13 @@ public:
 private:
     IWindow* window_ = nullptr;
     InputSystem* input_ = nullptr;
-    CameraController* camera_controller_ = nullptr;
     GLTFSceneInstance model_instance_;
     Scene* scene_ = nullptr;
     SceneNodeHandle skybox_node_;
     bool render_skybox_ = true;
     bool auto_rotate_ = true;
     leisure::examples::ExampleRuntime* runtime_ = nullptr;
-    bool mouse_down_ = false;
     float rotation_angle_ = 0.0f;
-    Vec2 last_mouse_position_ = Vec2(0.0f);
 };
 
 }  // namespace
@@ -206,6 +172,8 @@ int main(int argc, char* argv[]) {
     config.window_width = 1280;
     config.window_height = 720;
     config.enable_performance_stats = true;
+    config.input.default_actions.secondary = {
+        InputBinding::CreateMouseButton(MouseButton::Left)};
     // config.graphics_backend = RHIBackend::D3D12;
 
     Engine engine;
@@ -300,16 +268,25 @@ int main(int argc, char* argv[]) {
     camera_controller_config.max_distance = 20.0f;
     camera_controller_config.min_pitch = Radians(-86.0f);
     camera_controller_config.max_pitch = Radians(86.0f);
-    CameraController camera_controller(&camera, camera_controller_config);
-    camera_controller.SetTarget(Vec3(0.0f));
+    camera_controller_config.enable_movement = false;
 
     auto controller_node = scene->CreateNodeForSetup("gltf_demo_controller");
+    InputActionMap* gameplay =
+        input->FindActionMap(DefaultInputActions::kMap);
+    if (!gameplay) return -1;
+    InputAction& toggle_skybox =
+        gameplay->AddAction("ToggleSkybox", InputActionValueType::Button);
+    toggle_skybox.AddBinding(InputBinding::CreateKey(KeyCode::B));
     const SceneNodeHandle skybox_handle =
         skybox_node ? skybox_node->GetHandle() : SceneNodeHandle{};
     controller_node->AddScript<GLTFDemoController>(
-        window, input, &camera_controller, model_instance, scene,
+        window, input, model_instance, scene,
         skybox_handle,
         render_skybox, auto_rotate, &runtime);
+    CameraController* camera_controller =
+        controller_node->AddScript<CameraController>(
+            &camera, input, camera_controller_config);
+    camera_controller->SetTarget(Vec3(0.0f));
 
     engine.SetUpdateCallback([&](float) {
         runtime.Update(engine);

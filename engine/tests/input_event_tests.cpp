@@ -397,6 +397,51 @@ TEST(InputSystemTest, KeyboardVector2NormalizesDigitalDiagonal) {
     EXPECT_NEAR(value.y, 0.70710677f, 0.00001f);
 }
 
+TEST(InputSystemTest, CreatesEnabledDefaultGameplayActions) {
+    InputSystem input;
+    InputActionMap* map = input.FindActionMap(DefaultInputActions::kMap);
+    ASSERT_NE(map, nullptr);
+    EXPECT_TRUE(map->IsEnabled());
+
+    InputAction* move = map->FindAction(DefaultInputActions::kMove);
+    InputAction* jump = map->FindAction(DefaultInputActions::kJump);
+    InputAction* look = map->FindAction(DefaultInputActions::kLook);
+    ASSERT_NE(move, nullptr);
+    ASSERT_NE(jump, nullptr);
+    ASSERT_NE(look, nullptr);
+    EXPECT_EQ(move->GetValueType(), InputActionValueType::Axis2D);
+    EXPECT_EQ(jump->GetValueType(), InputActionValueType::Button);
+
+    input.BeginFrame();
+    input.ProcessEvent(KeyEvent{
+        .key = KeyCode::W, .action = InputButtonAction::Press});
+    input.ProcessEvent(KeyEvent{
+        .key = KeyCode::D, .action = InputButtonAction::Press});
+    input.ProcessEvent(KeyEvent{
+        .key = KeyCode::Space, .action = InputButtonAction::Press});
+    input.Update();
+
+    EXPECT_NEAR(move->ReadValue().AsVector2().x, 0.70710677f, 0.00001f);
+    EXPECT_NEAR(move->ReadValue().AsVector2().y, 0.70710677f, 0.00001f);
+    EXPECT_TRUE(jump->WasPressedThisFrame());
+}
+
+TEST(InputSystemTest, DefaultActionsCanBeDisabledOrReconfigured) {
+    InputSystemConfig disabled_config;
+    disabled_config.enable_default_actions = false;
+    InputSystem disabled_input(disabled_config);
+    EXPECT_EQ(disabled_input.FindActionMap(DefaultInputActions::kMap),
+              nullptr);
+
+    DefaultInputActionConfig bindings;
+    bindings.jump = {InputBinding::CreateKey(KeyCode::Enter)};
+    InputActionMap& map = disabled_input.ConfigureDefaultActions(bindings);
+    const InputAction* jump = map.FindAction(DefaultInputActions::kJump);
+    ASSERT_NE(jump, nullptr);
+    ASSERT_EQ(jump->GetBindings().size(), 1u);
+    EXPECT_EQ(jump->GetBindings().front().key, KeyCode::Enter);
+}
+
 TEST(InputSystemTest, KeyboardEventsRememberFrameModifiers) {
     InputSystem input;
 

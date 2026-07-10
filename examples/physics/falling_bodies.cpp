@@ -17,6 +17,10 @@ int main(int argc, char* argv[]) {
     config.window_height = 720;
     config.enable_physics = true;
     config.enable_performance_stats = true;
+    config.enable_cascaded_shadows = true;
+    config.cascaded_shadows.resolution = 1024;
+    config.cascaded_shadows.cascade_count = 3;
+    config.cascaded_shadows.max_distance = 80.0f;
 
     Engine engine;
     if (!engine.Initialize(config)) {
@@ -94,24 +98,7 @@ int main(int argc, char* argv[]) {
     camera_config.far_plane = 100.0f;
     Camera camera(camera_config);
     camera.LookAt(Vec3(0.0f, 3.0f, 0.0f));
-
-    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float) {
-        const int width = engine.GetWindow()->GetWidth();
-        const int height = engine.GetWindow()->GetHeight();
-        if (height > 0) {
-            camera.SetAspectRatio(
-                static_cast<float>(width) / static_cast<float>(height));
-        }
-        examples::physics::UpdateRenderResources(
-            &render_resources, scene, camera,
-            engine.GetCurrentFrameIndex());
-    });
-    engine.SetRenderGraphCallback(
-        [&](RenderGraph& graph, const RenderFrameData& frame_data) {
-            render_resources.shadows.AddRenderGraphPasses(
-                graph, frame_data);
-        });
-
+    scene->SetActiveCamera(&camera);
     engine.Run();
     render_resources.Cleanup();
     return 0;
