@@ -35,6 +35,8 @@ TestOutput
 /*.json
 /*.log
 /*.txt
+!CMakeLists.txt
+!LICENSE.txt
 /*.hdr
 /*.png
 /*.exr
