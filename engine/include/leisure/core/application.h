@@ -13,10 +13,14 @@ class Engine;
  */
 class Application {
 public:
+    /** Allows destruction through an Application pointer. */
     virtual ~Application() = default;
 
+    /** Called once after Engine initialization and before the first frame. */
     virtual void OnStart(Engine&) {}
+    /** Called once per frame before physics and Scene scripts. */
     virtual void OnUpdate(Engine&, float) {}
+    /** Called once while Engine subsystems are still available. */
     virtual void OnShutdown(Engine&) {}
 };
 

@@ -15,15 +15,19 @@ namespace leisure {
  */
 class Material : public Resource {
 public:
+    /** Returns or sets the diagnostic material name. */
     const std::string& GetName() const { return name_; }
     void SetName(const std::string& name) { name_ = name; }
+    /** Sets or returns the graphics pipeline used by this material. */
     void SetPipeline(PipelineHandle pipeline) { pipeline_ = pipeline; }
     PipelineHandle GetPipeline() const { return pipeline_; }
     PipelineHandle GetPipelineHandle() const {
         return pipeline_;
     }
+    /** Returns shader-addressable material parameters. */
     const MaterialParameters& GetParameters() const { return parameters_; }
     MaterialParameters& GetParameters() { return parameters_; }
+    /** Returns serialized source paths associated with texture parameters. */
     const std::unordered_map<std::string, std::string>& GetTexturePaths() const { return texture_paths_; }
     const std::string& GetTexturePath(const std::string& name) const {
         static const std::string empty;
@@ -31,6 +35,7 @@ public:
         return it == texture_paths_.end() ? empty : it->second;
     }
 
+    /** Convenience setters forwarded to MaterialParameters. */
     void SetFloat(const std::string& name, float value) { parameters_.SetFloat(name, value); }
     void SetInt(const std::string& name, int32_t value) { parameters_.SetInt(name, value); }
     void SetVector2(const std::string& name, const Vec2& value) { parameters_.SetVector2(name, value); }
@@ -50,6 +55,7 @@ private:
     std::unordered_map<std::string, std::string> texture_paths_;
 };
 
+/** Scalar factors and texture feature flags for built-in PBR shaders. */
 struct PBRMaterialDesc {
     Vec4 base_color_factor = Vec4(1.0f);
     float metallic_factor = 0.0f;
@@ -64,6 +70,7 @@ struct PBRMaterialDesc {
     bool use_ibl = false;
 };
 
+/** PBR base plus screen-space refraction parameters. */
 struct PBRRefractionMaterialDesc {
     PBRMaterialDesc base;
     Vec3 refraction_tint = Vec3(0.78f, 0.92f, 1.0f);
@@ -74,6 +81,7 @@ struct PBRRefractionMaterialDesc {
     float refraction_lod_bias = 0.0f;
 };
 
+/** PBR base plus back-light scattering parameters. */
 struct PBRScatteringMaterialDesc {
     PBRMaterialDesc base;
     Vec3 scattering_color = Vec3(1.0f, 0.42f, 0.24f);
@@ -84,6 +92,7 @@ struct PBRScatteringMaterialDesc {
     float scattering_thickness = 0.65f;
 };
 
+/** Creates parameterized materials for built-in PBR shader variants. */
 inline Material CreatePBRMaterial(const PBRMaterialDesc& desc) {
     Material material;
     material.SetVector4("baseColorFactor", desc.base_color_factor);

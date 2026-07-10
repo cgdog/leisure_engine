@@ -12,6 +12,7 @@
 
 namespace leisure {
 
+/** Move-only RAII token that unsubscribes its listener on destruction. */
 class EventSubscription {
 public:
     EventSubscription() = default;
@@ -34,6 +35,7 @@ public:
 
     ~EventSubscription() { Reset(); }
 
+    /** Unsubscribes immediately; safe to call more than once. */
     void Reset() {
         if (unsubscribe_) {
             auto unsubscribe = std::move(unsubscribe_);
@@ -41,6 +43,7 @@ public:
         }
     }
 
+    /** Returns whether this token still owns a subscription. */
     explicit operator bool() const { return static_cast<bool>(unsubscribe_); }
 
 private:
@@ -62,8 +65,10 @@ private:
  */
 class EventBus {
 public:
+    /** Creates an empty dispatcher with shared subscription state. */
     EventBus() : state_(std::make_shared<State>()) {}
 
+    /** Registers a typed listener and returns its RAII subscription token. */
     template <typename Event>
     EventSubscription Subscribe(std::function<void(const Event&)> callback) {
         if (!callback) {
@@ -111,6 +116,7 @@ public:
             std::function<void(const Event&)>(std::forward<Callback>(callback)));
     }
 
+    /** Publishes synchronously to a snapshot of matching listeners. */
     template <typename Event>
     void Publish(const Event& event) const {
         std::vector<Listener> listeners;
@@ -128,6 +134,7 @@ public:
         }
     }
 
+    /** Removes all listeners for all event types. */
     void Clear() {
         std::scoped_lock lock(state_->mutex);
         state_->listeners.clear();

@@ -6,6 +6,7 @@
 
 namespace leisure {
 
+/** Light representation extracted by LightComponent. */
 enum class LightComponentType {
     Ambient,
     Directional,
@@ -19,18 +20,22 @@ enum class LightComponentType {
  */
 class LightComponent : public Component {
 public:
+    /** Creates a light component of the requested type. */
     explicit LightComponent(
         LightComponentType type = LightComponentType::Point)
         : type_(type) {}
 
+    /** Changes or returns the active light type. */
     void SetType(LightComponentType type) { type_ = type; }
     LightComponentType GetType() const { return type_; }
 
+    /** Controls whether node position/orientation overrides stored values. */
     void SetUseNodeTransform(bool use_node_transform) {
         use_node_transform_ = use_node_transform;
     }
     bool UsesNodeTransform() const { return use_node_transform_; }
 
+    /** Returns typed mutable/read-only light parameter storage. */
     AmbientLight& Ambient() { return ambient_; }
     const AmbientLight& Ambient() const { return ambient_; }
 
@@ -46,6 +51,7 @@ public:
     AreaLight& Area() { return area_; }
     const AreaLight& Area() const { return area_; }
 
+    /** Applies one color to all typed light representations. */
     void SetColor(const Vec3& color) {
         ambient_.color = color;
         directional_.color = color;
@@ -54,6 +60,7 @@ public:
         area_.color = color;
     }
 
+    /** Applies one intensity to all typed light representations. */
     void SetIntensity(float intensity) {
         ambient_.intensity = intensity;
         directional_.intensity = intensity;
@@ -62,6 +69,7 @@ public:
         area_.intensity = intensity;
     }
 
+    /** Sets explicit direction and disables transform-derived direction. */
     void SetDirection(const Vec3& direction) {
         Vec3 normalized_direction = direction;
         if (Length(normalized_direction) > 0.0001f) {
@@ -73,6 +81,7 @@ public:
         use_node_transform_ = false;
     }
 
+    /** Sets explicit position and disables transform-derived position. */
     void SetPosition(const Vec3& position) {
         point_.position = position;
         spot_.position = position;
@@ -80,12 +89,14 @@ public:
         use_node_transform_ = false;
     }
 
+    /** Applies attenuation range to point, spot, and area lights. */
     void SetRange(float range) {
         point_.range = range;
         spot_.range = range;
         area_.range = range;
     }
 
+    /** Sets spot inner and outer cone angles in radians. */
     void SetSpotConeAngles(float inner_angle, float outer_angle) {
         spot_.inner_cone_angle = inner_angle;
         spot_.outer_cone_angle = outer_angle;
@@ -105,6 +116,7 @@ public:
         use_node_transform_ = false;
     }
 
+    /** Enables local shadows for point, spot, and area lights. */
     void SetCastsShadow(bool casts_shadow) {
         point_.casts_shadow = casts_shadow;
         spot_.casts_shadow = casts_shadow;
@@ -117,6 +129,7 @@ public:
         area_.shadow_bias = bias;
     }
 
+    /** Appends the active typed light to extracted RenderFrameData. */
     void AppendToFrameData(
         const Transform& transform, RenderFrameData* frame_data) const {
         if (!frame_data || !IsEnabled()) {

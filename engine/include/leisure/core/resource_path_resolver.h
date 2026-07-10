@@ -6,6 +6,7 @@
 
 namespace leisure {
 
+/** Outcome category produced while resolving a resource path. */
 enum class ResourcePathResolutionSource {
     Empty,
     Absolute,
@@ -15,15 +16,24 @@ enum class ResourcePathResolutionSource {
     MissingRelative,
 };
 
+/** Detailed result of resolving one application-supplied resource path. */
 struct ResourcePathResolution {
+    /** Original path supplied by the caller. */
     std::string input_path;
+    /** Normalized path selected by the resolution policy. */
     std::string resolved_path;
+    /** Search root that matched or supplied the selected candidate. */
     std::string matched_search_path;
+    /** Branch of the resolution policy that produced the result. */
     ResourcePathResolutionSource source =
         ResourcePathResolutionSource::MissingRelative;
+    /** True when input_path was absolute. */
     bool input_absolute = false;
+    /** True when resolved_path currently exists. */
     bool exists = false;
+    /** True when resolved_path is contained by a configured search root. */
     bool inside_search_path = false;
+    /** True when normalization escaped an intended search root. */
     bool escaped_search_path = false;
 };
 
@@ -36,13 +46,19 @@ struct ResourcePathResolution {
  */
 class ResourcePathResolver {
 public:
+    /** Creates a resolver without search roots. */
     ResourcePathResolver() = default;
+    /** Creates a resolver using the supplied search roots in priority order. */
     explicit ResourcePathResolver(std::vector<std::string> search_paths);
 
+    /** Appends a normalized search root if it is not already present. */
     void AddSearchPath(const std::string& path);
+    /** Replaces all search roots while preserving their supplied priority. */
     void SetSearchPaths(std::vector<std::string> paths);
+    /** Removes all configured search roots. */
     void ClearSearchPaths();
 
+    /** Returns normalized search roots in resolution priority order. */
     const std::vector<std::string>& GetSearchPaths() const {
         return search_paths_;
     }
@@ -72,10 +88,13 @@ public:
      */
     bool IsPathInsideSearchPaths(const std::string& path) const;
 
+    /** Lexically normalizes a filesystem path. */
     static std::filesystem::path NormalizePath(
         const std::filesystem::path& path);
+    /** Returns the generic string form of NormalizePath(path). */
     static std::string NormalizePathString(
         const std::filesystem::path& path);
+    /** Returns whether path is equal to or contained by root. */
     static bool IsPathInsideRoot(const std::filesystem::path& path,
                                  const std::filesystem::path& root);
 

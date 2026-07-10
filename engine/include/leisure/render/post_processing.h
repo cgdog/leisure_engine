@@ -14,6 +14,7 @@ class IRenderer;
 class RenderGraph;
 struct RenderFrameData;
 
+/** Bright-pass extraction, blur, and composite settings. */
 struct BloomSettings {
     bool enabled = true;
     float threshold = 1.0f;
@@ -23,6 +24,7 @@ struct BloomSettings {
     float resolution_scale = 1.0f;
 };
 
+/** Edge-darkening post-process settings. */
 struct VignetteSettings {
     bool enabled = true;
     float intensity = 0.35f;
@@ -30,38 +32,53 @@ struct VignetteSettings {
     float roundness = 1.0f;
 };
 
+/** Built-in HDR-to-display tone-mapping curve. */
 enum class ToneMappingOperator : int32_t {
     Reinhard = 0,
     Aces = 1,
 };
 
+/** Exposure and output tone-mapping settings. */
 struct ToneMappingSettings {
     bool enabled = true;
     float exposure = 1.0f;
     ToneMappingOperator operator_type = ToneMappingOperator::Aces;
 };
 
+/** Opaque identifier for a custom effect owned by PostProcessing. */
 using PostProcessEffectHandle = uint32_t;
+/** Invalid custom effect handle. */
 constexpr PostProcessEffectHandle INVALID_POST_PROCESS_EFFECT = 0xFFFFFFFF;
 
+/** Source shader, initial state, and parameters for a custom effect. */
 struct CustomPostProcessDesc {
+    /** Human-readable RenderGraph pass name. */
     std::string name;
+    /** Slang fragment shader source path. */
     std::string fragment_shader;
+    /** Initial effect enabled state. */
     bool enabled = true;
+    /** Initial material parameters copied into the effect. */
     MaterialParameters parameters;
 };
 
+/** Engine HDR post-processing chain with built-in and custom effects. */
 class PostProcessing {
 public:
+    /** Creates an uninitialized post-processing chain. */
     PostProcessing() = default;
+    /** Releases owned render textures, shaders, and pipelines. */
     ~PostProcessing();
 
+    /** Loads built-in shaders and creates fullscreen pipelines. */
     bool Initialize(IRenderer* renderer, const std::string& shader_directory);
+    /** Releases all renderer resources. */
     void Cleanup();
 
     void SetEnabled(bool enabled) { enabled_ = enabled; }
     bool IsEnabled() const { return enabled_; }
 
+    /** Returns mutable/read-only built-in effect settings. */
     BloomSettings& Bloom() { return bloom_; }
     const BloomSettings& Bloom() const { return bloom_; }
     VignetteSettings& Vignette() { return vignette_; }
@@ -69,15 +86,19 @@ public:
     ToneMappingSettings& ToneMapping() { return tone_mapping_; }
     const ToneMappingSettings& ToneMapping() const { return tone_mapping_; }
 
+    /** Loads and appends a custom fullscreen effect. */
     PostProcessEffectHandle AddCustomEffect(
         const CustomPostProcessDesc& desc);
+    /** Enables or disables an existing custom effect. */
     bool SetCustomEffectEnabled(
         PostProcessEffectHandle effect, bool enabled);
     bool IsCustomEffectEnabled(
         PostProcessEffectHandle effect) const;
+    /** Returns mutable parameters for an effect, or nullptr. */
     MaterialParameters* GetCustomEffectParameters(
         PostProcessEffectHandle effect);
 
+    /** Adds HDR scene, enabled effects, and final presentation passes. */
     bool AddRenderGraphPasses(
         RenderGraph& graph, uint32_t image_index,
         const RenderFrameData& frame_data);

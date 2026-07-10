@@ -46,6 +46,7 @@ namespace leisure {
          * immediate configuration before storing or discarding the handle.
          */
         SceneNode* CreateNodeForSetup(const std::string& name = "");
+        /** Resolves handles/pointers and tests handle validity. */
         SceneNode* GetNode(SceneNodeHandle handle);
         const SceneNode* GetNode(SceneNodeHandle handle) const;
         SceneNodeHandle GetNodeHandle(const SceneNode* node) const;
@@ -93,6 +94,7 @@ namespace leisure {
         SceneNode* DetachNode(SceneNode* node);
         SceneNodeHandle DetachNode(SceneNodeHandle handle);
 
+        /** Visits each current root node without transferring ownership. */
         template <typename Visitor>
         void ForEachRootNode(Visitor&& visitor) {
             for (SceneNode* root : root_nodes_) {
@@ -143,6 +145,7 @@ namespace leisure {
          */
         void BuildRenderFrameData(RenderFrameData* frame_data) const;
 
+        /** Sets legacy scene-wide camera frame parameters. */
         void SetViewProjection(const Mat4& view_projection,
                                const Vec3& camera_position = Vec3(0.0f),
                                float time = 0.0f);
@@ -155,6 +158,7 @@ namespace leisure {
          * target and submits it as the scene's render view each frame.
          */
         void SetActiveCamera(Camera* camera);
+        /** Returns the non-owning active camera. */
         Camera* GetActiveCamera() const { return active_camera_; }
         void SetMainCamera(Camera* camera) { SetActiveCamera(camera); }
         Camera* GetMainCamera() const { return GetActiveCamera(); }
@@ -166,6 +170,7 @@ namespace leisure {
         void SetAutoRenderViewEnabled(bool enabled) {
             auto_render_view_enabled_ = enabled;
         }
+        /** Returns whether Engine automatically submits the active camera. */
         bool IsAutoRenderViewEnabled() const {
             return auto_render_view_enabled_;
         }
@@ -173,6 +178,7 @@ namespace leisure {
                                           uint32_t render_height,
                                           float time);
 
+        /** Replaces, sets, appends, clears, or queries render views. */
         void SetRenderViews(std::vector<RenderView> views) {
             render_views_ = std::move(views);
         }
@@ -196,6 +202,7 @@ namespace leisure {
         void ClearRenderViews() { render_views_.clear(); }
         const std::vector<RenderView>& GetRenderViews() const { return render_views_; }
 
+        /** Sets/gets scene-wide ambient and fog settings. */
         void SetAmbientLight(const AmbientLight& ambient) { ambient_ = ambient; }
         const AmbientLight& GetAmbientLight() const { return ambient_; }
 
@@ -203,6 +210,7 @@ namespace leisure {
         const FogParams& GetFog() const { return fog_; }
         void SetFogEnabled(bool enabled) { fog_.enabled = enabled; }
 
+        /** Manages scene-level directional, point, spot, and area lights. */
         void ClearDirectionalLights() { directional_lights_.clear(); }
         void AddDirectionalLight(const DirectionalLight& light) { directional_lights_.push_back(light); }
         const std::vector<DirectionalLight>& GetDirectionalLights() const { return directional_lights_; }
@@ -225,12 +233,14 @@ namespace leisure {
             area_lights_.clear();
         }
 
+        /** Returns or replaces Forward+ local-light culling settings. */
         ForwardPlusConfig& GetForwardPlusConfig() { return forward_plus_; }
         const ForwardPlusConfig& GetForwardPlusConfig() const { return forward_plus_; }
         void SetForwardPlusConfig(const ForwardPlusConfig& config) {
             forward_plus_ = config;
         }
 
+        /** Controls scene-wide frustum culling. */
         void SetFrustumCullingEnabled(bool enabled) {
             frustum_culling_enabled_ = enabled;
         }
@@ -238,6 +248,7 @@ namespace leisure {
             return frustum_culling_enabled_;
         }
 
+        /** Sets/gets skybox and image-based-lighting textures. */
         void SetEnvironment(const RenderEnvironment& environment) { environment_ = environment; }
         const RenderEnvironment& GetEnvironment() const { return environment_; }
 

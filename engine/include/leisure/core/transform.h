@@ -10,7 +10,9 @@ namespace leisure {
  */
 class Transform {
 public:
+    /** Creates an identity transform with no parent. */
     Transform();
+    /** Detaches the transform from its hierarchy. */
     ~Transform();
     
     /**
@@ -22,6 +24,7 @@ public:
      * @brief Set local rotation (Euler angles in radians).
      */
     void SetRotation(const Vec3& rotation);
+    /** Sets local rotation from a normalized quaternion. */
     void SetRotation(const Quat& rotation);
     
     /**
@@ -74,12 +77,17 @@ public:
      */
     void Update();
     
-    // Getters
+    /** Returns local position relative to the parent. */
     const Vec3& GetLocalPosition() const { return local_position_; }
+    /** Returns local Euler rotation in radians. */
     const Vec3& GetLocalRotation() const { return local_rotation_; }
+    /** Returns local quaternion rotation. */
     const Quat& GetLocalQuaternion() const { return local_rotation_quat_; }
+    /** Returns local scale relative to the parent. */
     const Vec3& GetLocalScale() const { return local_scale_; }
+    /** Returns the non-owning parent transform, or nullptr. */
     Transform* GetParent() const { return parent_; }
+    /** Returns non-owning child transform pointers in hierarchy order. */
     const std::vector<Transform*>& GetChildren() const { return children_; }
     
 private:

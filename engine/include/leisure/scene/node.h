@@ -23,8 +23,10 @@ namespace leisure {
      */
     class SceneScript {
     public:
+        /** Allows destruction through a SceneScript pointer. */
         virtual ~SceneScript() = default;
 
+        /** Enables/disables updates and dispatches lifecycle callbacks. */
         void SetEnabled(bool enabled) {
             if (enabled_ == enabled) {
                 return;
@@ -41,6 +43,7 @@ namespace leisure {
         }
         bool IsEnabled() const { return enabled_; }
 
+        /** Lifecycle hooks invoked by the owning SceneNode. */
         virtual void OnStart(SceneNode&) {}
         virtual void OnEnable(SceneNode&) {}
         virtual void OnDisable(SceneNode&) {}
@@ -59,8 +62,10 @@ namespace leisure {
      */
     class SceneUpdateScript final : public SceneScript {
     public:
+        /** Per-frame callback signature. */
         using Callback = std::function<void(SceneNode&, float delta_time)>;
 
+        /** Creates a script forwarding OnUpdate to callback. */
         explicit SceneUpdateScript(Callback callback)
             : callback_(std::move(callback)) {}
 
@@ -79,15 +84,20 @@ namespace leisure {
      */
     class SceneNode {
     public:
+        /** Creates a detached node with the requested diagnostic name. */
         explicit SceneNode(const std::string& name = "");
+        /** Destroys components, scripts, and remaining hierarchy links. */
         ~SceneNode();
 
+        /** Gets/sets the diagnostic node name. */
         const std::string& GetName() const { return name_; }
         void SetName(const std::string& name) { name_ = name; }
 
+        /** Returns local/world transform state. */
         Transform& GetTransform() { return transform_; }
         const Transform& GetTransform() const { return transform_; }
 
+        /** Configures default MeshRenderer mesh, pipeline, texture, material. */
         void SetMesh(MeshHandle mesh);
         MeshHandle GetMesh() const;
 
@@ -102,6 +112,7 @@ namespace leisure {
         Material* GetMaterial();
         const Material* GetMaterial() const;
 
+        /** Configures legacy per-draw lighting and camera parameters. */
         void SetLighting(const LightingParams& lighting);
         const LightingParams& GetLighting() const;
 
@@ -109,9 +120,11 @@ namespace leisure {
                                const Vec3& camera_position = Vec3(0.0f),
                                float time = 0.0f);
 
+        /** Controls and queries node visibility. */
         void SetVisible(bool visible) { visible_ = visible; }
         bool IsVisible() const { return visible_; }
 
+        /** Controls per-node frustum culling. */
         void SetFrustumCullingEnabled(bool enabled) {
             frustum_culling_enabled_ = enabled;
         }
@@ -119,14 +132,17 @@ namespace leisure {
             return frustum_culling_enabled_;
         }
 
+        /** Assigns a single layer or complete layer mask. */
         void SetLayer(uint32_t layer) { layer_mask_ = LayerBit(layer); }
         void SetLayerMask(LayerMask layer_mask) { layer_mask_ = layer_mask; }
         LayerMask GetLayerMask() const { return layer_mask_; }
 
+        /** Sets the legacy per-frame node callback. */
         void SetUpdateCallback(std::function<void(float delta_time)> callback) {
             update_callback_ = std::move(callback);
         }
 
+        /** Attaches an owned component, or returns nullptr on invalid input. */
         Component* AddComponent(std::unique_ptr<Component> component);
 
         template <typename T, typename... Args>
@@ -166,9 +182,11 @@ namespace leisure {
             return nullptr;
         }
 
+        /** Returns the attached MeshRenderer, or nullptr. */
         MeshRenderer* GetMeshRenderer();
         const MeshRenderer* GetMeshRenderer() const;
 
+        /** Attaches an owned SceneScript. */
         SceneScript* AddScript(std::unique_ptr<SceneScript> script);
 
         template <typename T, typename... Args>
@@ -181,6 +199,7 @@ namespace leisure {
             return raw_script;
         }
 
+        /** Configures default submesh and instancing state. */
         void SetSubmeshIndex(uint32_t index);
         uint32_t GetSubmeshIndex() const;
 
@@ -190,10 +209,13 @@ namespace leisure {
         uint32_t GetInstanceCount() const;
         void ClearInstances();
 
+        /** Updates transform, component, script, and legacy callback state. */
         void Update(float delta_time);
+        /** Creates/appends draw calls for attached renderable components. */
         DrawCall CreateDrawCall() const;
         void AppendDrawCalls(std::vector<DrawCall>* draws) const;
 
+        /** Reparents, removes, or detaches a child node. */
         void AddChild(SceneNode* child);
         void RemoveChild(SceneNode* child);
         SceneNode* DetachChild(SceneNode* child);
@@ -214,6 +236,7 @@ namespace leisure {
                 }
             }
         }
+        /** Returns hierarchy, owner Scene, and stable handle information. */
         SceneNode* GetParent() const { return parent_; }
         Scene* GetScene() const { return scene_; }
         SceneNodeHandle GetHandle() const { return handle_; }

@@ -11,22 +11,32 @@ namespace leisure {
      * @brief Window configuration structure.
      */
     struct WindowConfig {
+        /** Initial window title. */
         std::string title = "Leisure Engine";
+        /** Initial content width in logical window units. */
         int width = 1280;
+        /** Initial content height in logical window units. */
         int height = 720;
+        /** Allows the user to resize the window. */
         bool resizable = true;
+        /** Requests presentation synchronized to the display refresh. */
         bool vsync = true;
     };
 
+    /** Platform family represented by a native window handle. */
     enum class WindowNativeHandleType {
         Unknown,
         GLFW,
     };
 
+    /** Type-tagged, non-owning native window handle. */
     struct WindowNativeHandle {
+        /** Platform family of handle. */
         WindowNativeHandleType type = WindowNativeHandleType::Unknown;
+        /** Opaque platform window pointer. */
         void* handle = nullptr;
 
+        /** Returns true when both the type and native pointer are present. */
         bool IsValid() const {
             return type != WindowNativeHandleType::Unknown && handle != nullptr;
         }
@@ -75,6 +85,7 @@ namespace leisure {
          * @return true if close requested, false otherwise.
          */
         virtual bool ShouldClose() const = 0;
+        /** Requests that the platform window close on a subsequent update. */
         virtual void RequestClose() = 0;
 
         /**
@@ -128,14 +139,19 @@ namespace leisure {
          */
         virtual void SetCloseCallback(std::function<bool()> callback) = 0;
 
+        /** Registers the keyboard-event callback. */
         virtual void
         SetKeyCallback(std::function<void(const KeyEvent&)> callback) = 0;
+        /** Registers the mouse-button-event callback. */
         virtual void SetMouseButtonCallback(
             std::function<void(const MouseButtonEvent&)> callback) = 0;
+        /** Registers the pointer-motion callback. */
         virtual void SetMouseMoveCallback(
             std::function<void(const MouseMoveEvent&)> callback) = 0;
+        /** Registers the mouse-wheel or trackpad-scroll callback. */
         virtual void SetMouseScrollCallback(
             std::function<void(const MouseScrollEvent&)> callback) = 0;
+        /** Registers the Unicode text-input callback. */
         virtual void SetTextInputCallback(
             std::function<void(const TextInputEvent&)> callback) = 0;
 

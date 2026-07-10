@@ -12,28 +12,39 @@ class IRenderer;
 class RenderGraph;
 struct RenderFrameData;
 
+/** Built-in G-buffer geometry and fullscreen deferred-lighting pipeline. */
 class DeferredRendering {
 public:
+    /** Creates an uninitialized deferred renderer. */
     DeferredRendering() = default;
+    /** Releases owned render textures, shaders, and pipelines. */
     ~DeferredRendering();
 
+    /** Loads built-in shaders and creates deferred pipelines. */
     bool Initialize(IRenderer* renderer, const std::string& shader_directory);
+    /** Releases all renderer resources. */
     void Cleanup();
 
+    /** Enables or bypasses deferred passes. */
     void SetEnabled(bool enabled) { enabled_ = enabled; }
+    /** Returns whether deferred passes are enabled. */
     bool IsEnabled() const { return enabled_; }
 
+    /** Returns the pipeline applications use for G-buffer geometry. */
     PipelineHandle GetGeometryPipeline() const {
         return geometry_pipeline_;
     }
 
+    /** Returns mutable fullscreen-lighting material parameters. */
     MaterialParameters& LightingParameters() {
         return lighting_parameters_;
     }
+    /** Returns fullscreen-lighting material parameters. */
     const MaterialParameters& LightingParameters() const {
         return lighting_parameters_;
     }
 
+    /** Adds geometry and lighting passes for one frame. */
     bool AddRenderGraphPasses(RenderGraph& graph, uint32_t image_index,
                               const RenderFrameData& frame_data);
 

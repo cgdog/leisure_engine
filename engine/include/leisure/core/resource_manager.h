@@ -18,15 +18,18 @@
 
 namespace leisure {
 
+/** Optional axis-aligned bounds loaded or generated with a resource. */
 struct ResourceBounds {
     Vec3 min = Vec3(0.0f);
     Vec3 max = Vec3(0.0f);
     bool valid = false;
 };
 
+/** Invalid generational resource slot index. */
 inline constexpr uint32_t kInvalidResourceIndex =
     std::numeric_limits<uint32_t>::max();
 
+/** Generational identifier shared by typed resource handles. */
 struct ResourceId {
     uint32_t index = kInvalidResourceIndex;
     uint32_t generation = 0;
@@ -44,6 +47,7 @@ inline bool operator!=(const ResourceId& lhs, const ResourceId& rhs) {
     return !(lhs == rhs);
 }
 
+/** Opaque handle to a ResourceManager-owned Texture. */
 struct TextureResourceHandle {
     ResourceId id;
 
@@ -60,6 +64,7 @@ inline bool operator!=(const TextureResourceHandle& lhs,
     return !(lhs == rhs);
 }
 
+/** Opaque handle to a ResourceManager-owned Mesh. */
 struct MeshResourceHandle {
     ResourceId id;
 
@@ -76,6 +81,7 @@ inline bool operator!=(const MeshResourceHandle& lhs,
     return !(lhs == rhs);
 }
 
+/** Opaque handle to a ResourceManager-owned GLTFModel. */
 struct GLTFModelResourceHandle {
     ResourceId id;
 
@@ -92,6 +98,7 @@ inline bool operator!=(const GLTFModelResourceHandle& lhs,
     return !(lhs == rhs);
 }
 
+/** Opaque handle to a ResourceManager-owned EnvironmentMap. */
 struct EnvironmentMapResourceHandle {
     ResourceId id;
 
@@ -114,6 +121,7 @@ inline bool operator!=(const EnvironmentMapResourceHandle& lhs,
 class Texture : public Resource {
 public:
     struct Info {
+        /** Decoded image width, height, and channel count. */
         uint32_t width = 0;
         uint32_t height = 0;
         uint32_t channels = 4;
@@ -145,6 +153,7 @@ private:
  * @brief Sub-mesh with material reference (for glTF models).
  */
 struct SubMesh {
+    /** Index/vertex ranges and source material reference. */
     uint32_t index_offset = 0;
     uint32_t index_count = 0;
     uint32_t vertex_offset = 0;
@@ -156,6 +165,7 @@ struct SubMesh {
  * @brief A mesh instantiation from the active glTF scene.
  */
 struct GLTFMeshInstance {
+    /** Source mesh/node/skin indices. */
     uint32_t mesh_index = 0;
     uint32_t node_index = 0;
     int32_t skin_index = -1;
@@ -163,6 +173,7 @@ struct GLTFMeshInstance {
     std::string name;
 };
 
+/** Missing or invalid external glTF subresource diagnostic. */
 struct GLTFSubresourceDiagnostic {
     std::string kind;
     int32_t source_index = -1;
@@ -237,6 +248,7 @@ public:
         return data;
     }
 
+    /** Converts the complete mesh while preserving submesh ranges. */
     MeshData ToMeshDataWithSubmeshes() const {
         MeshData data;
         data.vertices.reserve(vertices_.size());
@@ -280,6 +292,7 @@ public:
         return data;
     }
 
+    /** Returns geometry counts, submesh metadata, and optional bounds. */
     uint32_t GetVertexCount() const { return static_cast<uint32_t>(vertices_.size()); }
     uint32_t GetIndexCount() const { return static_cast<uint32_t>(indices_.size()); }
     uint32_t GetSubMeshCount() const { return static_cast<uint32_t>(sub_meshes_.size()); }
@@ -323,6 +336,7 @@ public:
      * @brief Gets mesh instances and their world transforms from the active scene.
      */
     const std::vector<GLTFMeshInstance>& GetMeshInstances() const { return mesh_instances_; }
+    /** Returns hierarchy, roots, skins, animations, and diagnostics. */
     const std::vector<GLTFNodeData>& GetNodes() const { return nodes_; }
     const std::vector<uint32_t>& GetSceneRootNodes() const {
         return scene_root_nodes_;
@@ -361,6 +375,7 @@ private:
  */
 class EnvironmentMap : public Resource {
 public:
+    /** Returns baked environment and split-sum IBL textures. */
     const Texture* GetSkybox() const { return skybox_.get(); }
     const Texture* GetIrradiance() const { return irradiance_.get(); }
     const Texture* GetPrefiltered() const { return prefiltered_.get(); }
@@ -397,6 +412,7 @@ public:
 
     explicit ResourceManager(IRHIDevice* device,
                              Config config = Config());
+    /** Clears caches and releases every owned resource. */
     ~ResourceManager();
 
     // Non-copyable
@@ -415,6 +431,7 @@ public:
      * selection for ordinary 8-bit images.
      */
     TextureResourceHandle LoadTexture(const std::string& path, bool srgb);
+    /** Resolves a live typed texture handle, or returns nullptr. */
     Texture* GetTexture(TextureResourceHandle handle);
     const Texture* GetTexture(TextureResourceHandle handle) const;
 
@@ -489,6 +506,7 @@ public:
      * @return Handle to the ResourceManager-owned GLTFModel resource.
      */
     GLTFModelResourceHandle LoadGLTF(const std::string& path);
+    /** Resolves a live glTF model handle, or returns nullptr. */
     GLTFModel* GetGLTFModel(GLTFModelResourceHandle handle);
     const GLTFModel* GetGLTFModel(GLTFModelResourceHandle handle) const;
 
@@ -501,6 +519,7 @@ public:
      * @return Handle to the ResourceManager-owned mesh resource.
      */
     MeshResourceHandle CreateProceduralMesh(const std::string& name);
+    /** Resolves a live mesh handle, or returns nullptr. */
     Mesh* GetMesh(MeshResourceHandle handle);
     const Mesh* GetMesh(MeshResourceHandle handle) const;
 
@@ -521,6 +540,7 @@ public:
                            const Texture*& out_prefiltered,
                            const Texture*& out_brdf_lut);
 
+    /** Loads/caches and returns an owned environment-map resource. */
     EnvironmentMapResourceHandle LoadEnvironmentMap(
         const std::string& path, uint32_t cube_face_size);
     EnvironmentMap* GetEnvironmentMap(EnvironmentMapResourceHandle handle);
@@ -549,6 +569,7 @@ public:
         return path_resolver_.GetSearchPaths();
     }
 
+    /** Returns the configured path resolver. */
     const ResourcePathResolver& GetPathResolver() const {
         return path_resolver_;
     }

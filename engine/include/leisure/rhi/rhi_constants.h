@@ -65,6 +65,7 @@ namespace leisure {
         constexpr uint32_t Scissor = 0x2;
     }
 
+    /** Cross-platform shader-stage visibility flags. */
     namespace ShaderStage {
         constexpr uint32_t Vertex = 0x1;
         constexpr uint32_t Fragment = 0x2;
@@ -92,6 +93,7 @@ namespace leisure {
         D32_SFLOAT = 11,
     };
 
+    /** Compatibility names for engine-owned RHIFormat values. */
     namespace Format {
         constexpr RHIFormat Undefined = RHIFormat::Undefined;
         constexpr RHIFormat R32G32B32A32_SFLOAT =

@@ -24,6 +24,7 @@ public:
     static_assert((Capacity & (Capacity - 1)) == 0,
                   "LockFreeQueue capacity must be a power of two");
 
+    /** Constructs an empty queue and initializes per-slot sequence state. */
     LockFreeQueue() {
         for (std::size_t i = 0; i < Capacity; ++i) {
             cells_[i].sequence.store(i, std::memory_order_relaxed);
@@ -33,12 +34,15 @@ public:
     LockFreeQueue(const LockFreeQueue&) = delete;
     LockFreeQueue& operator=(const LockFreeQueue&) = delete;
 
+    /** Destroys any values that remain in the queue. */
     ~LockFreeQueue() { Clear(); }
 
+    /** Attempts to copy or move one value into the queue. */
     bool TryPush(const T& value) { return Emplace(value); }
 
     bool TryPush(T&& value) { return Emplace(std::move(value)); }
 
+    /** Constructs a value in-place; returns false when the queue is full. */
     template <typename... Args>
     bool Emplace(Args&&... args) {
         Cell* cell = nullptr;
@@ -70,6 +74,7 @@ public:
         return true;
     }
 
+    /** Moves the oldest value into out; returns false when empty/invalid. */
     bool TryPop(T* out) {
         if (!out) {
             return false;
@@ -106,8 +111,10 @@ public:
         return true;
     }
 
+    /** Returns an instantaneous best-effort empty check. */
     bool Empty() const { return ApproxSize() == 0; }
 
+    /** Returns a concurrency-safe approximate number of queued values. */
     std::size_t ApproxSize() const {
         const std::size_t enqueue =
             enqueue_position_.load(std::memory_order_acquire);
@@ -116,6 +123,7 @@ public:
         return enqueue >= dequeue ? enqueue - dequeue : 0;
     }
 
+    /** Pops and destroys all currently observable values. */
     void Clear() {
         while (DiscardOne()) {
         }

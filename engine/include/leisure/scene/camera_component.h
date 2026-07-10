@@ -14,17 +14,21 @@ namespace leisure {
  */
 class CameraComponent : public Component {
 public:
+    /** Creates a component with default or caller-provided camera settings. */
     CameraComponent() = default;
     explicit CameraComponent(const Camera::Config& config)
         : config_(config) {}
 
+    /** Returns mutable/read-only camera settings. */
     Camera::Config& GetConfig() { return config_; }
     const Camera::Config& GetConfig() const { return config_; }
     void SetConfig(const Camera::Config& config) { config_ = config; }
 
+    /** Controls automatic aspect ratio from render-target dimensions. */
     void SetAutoAspectRatio(bool enabled) { auto_aspect_ratio_ = enabled; }
     bool IsAutoAspectRatioEnabled() const { return auto_aspect_ratio_; }
 
+    /** Configures a perspective projection. */
     void SetPerspective(float fov, float aspect_ratio,
                         float near_plane, float far_plane) {
         config_.type = CameraType::Perspective;
@@ -34,6 +38,7 @@ public:
         config_.far_plane = far_plane;
     }
 
+    /** Configures an orthographic projection. */
     void SetOrthographic(float ortho_size, float aspect_ratio,
                          float near_plane, float far_plane) {
         config_.type = CameraType::Orthographic;
@@ -43,11 +48,13 @@ public:
         config_.far_plane = far_plane;
     }
 
+    /** Sets or returns the normalized render viewport. */
     void SetViewport(const RenderViewport& viewport) {
         config_.viewport = viewport;
     }
     const RenderViewport& GetViewport() const { return config_.viewport; }
 
+    /** Sets or returns the rendered scene-layer mask. */
     void SetLayerMask(LayerMask layer_mask) {
         config_.layer_mask = layer_mask;
     }
@@ -55,6 +62,7 @@ public:
     void SetCullingMask(LayerMask layer_mask) { SetLayerMask(layer_mask); }
     LayerMask GetCullingMask() const { return GetLayerMask(); }
 
+    /** Builds a RenderView from node world transform and target dimensions. */
     RenderView CreateRenderView(const Transform& transform,
                                 uint32_t render_width,
                                 uint32_t render_height,

@@ -7,60 +7,96 @@
 
 namespace leisure {
 
+/** Sampling and overlay settings for PerformanceStats. */
 struct PerformanceStatsConfig {
+    /** Exponential smoothing weight applied to each new frame sample. */
     float smoothing_factor = 0.1f;
+    /** Initial visibility of the built-in statistics overlay. */
     bool show_overlay = true;
 };
 
+/** CPU timing recorded for one RenderGraph pass. */
 struct PerformancePassTiming {
+    /** Human-readable graph pass name. */
     std::string pass_name;
+    /** Stable profiler grouping label. */
     std::string profiling_label;
+    /** Execution order after dependency scheduling. */
     uint32_t pass_order = 0;
+    /** Original graph insertion index. */
     uint32_t pass_index = 0;
+    /** CPU duration in milliseconds. */
     double cpu_time_ms = 0.0;
 };
 
+/** GPU timestamp duration recorded for one RenderGraph pass. */
 struct PerformanceGpuPassTiming {
+    /** Human-readable graph pass name. */
     std::string pass_name;
+    /** Stable profiler grouping label. */
     std::string profiling_label;
+    /** Execution order after dependency scheduling. */
     uint32_t pass_order = 0;
+    /** Original graph insertion index. */
     uint32_t pass_index = 0;
+    /** GPU duration in milliseconds. */
     double gpu_time_ms = 0.0;
 };
 
+/** Hierarchical application or engine CPU timing scope. */
 struct PerformanceCpuScopeTiming {
+    /** Human-readable scope name. */
     std::string scope_name;
+    /** Optional grouping category. */
     std::string category;
+    /** Nesting depth used by timeline tooling. */
     uint32_t depth = 0;
+    /** CPU duration in milliseconds. */
     double cpu_time_ms = 0.0;
 };
 
+/** Immutable aggregate published after a completed frame. */
 struct PerformanceSnapshot {
+    /** Name of the active graphics backend. */
     std::string rhi_backend_name;
+    /** Smoothed frames per second. */
     float fps = 0.0f;
+    /** Smoothed wall-clock frame time in milliseconds. */
     float frame_time_ms = 0.0f;
+    /** CPU work duration for the latest frame. */
     float cpu_frame_time_ms = 0.0f;
+    /** Total executed draw calls. */
     uint64_t draw_calls = 0;
+    /** Total submitted triangles. */
     uint64_t triangles = 0;
+    /** Scene-category draw calls and triangles. */
     uint64_t scene_draw_calls = 0;
     uint64_t scene_triangles = 0;
+    /** UI-category draw calls and triangles. */
     uint64_t ui_draw_calls = 0;
     uint64_t ui_triangles = 0;
+    /** Unclassified draw calls and triangles. */
     uint64_t other_draw_calls = 0;
     uint64_t other_triangles = 0;
+    /** Per-pass CPU timings for the frame. */
     std::vector<PerformancePassTiming> render_graph_pass_timings;
+    /** Per-pass GPU timings for the frame. */
     std::vector<PerformanceGpuPassTiming> render_graph_gpu_pass_timings;
+    /** Application and engine CPU scopes for the frame. */
     std::vector<PerformanceCpuScopeTiming> cpu_scope_timings;
 };
 
+/** Logical category used to split draw and triangle totals. */
 enum class PerformanceDrawCategory {
     Scene,
     UI,
     Other,
 };
 
+/** Collects smoothed frame, draw, CPU, and GPU measurements. */
 class PerformanceStats {
 public:
+    /** Move-only RAII timer that records a CPU scope on destruction. */
     class ScopedCpuTimer {
     public:
         ScopedCpuTimer() = default;
@@ -72,6 +108,7 @@ public:
         ScopedCpuTimer& operator=(ScopedCpuTimer&& other) noexcept;
         ~ScopedCpuTimer();
 
+        /** Stops this timer without recording a sample. */
         void Cancel();
 
     private:
@@ -82,33 +119,46 @@ public:
         std::chrono::high_resolution_clock::time_point start_time_;
     };
 
+    /** Creates a collector using the requested smoothing configuration. */
     explicit PerformanceStats(const PerformanceStatsConfig& config = {});
 
+    /** Resets per-frame counters and incorporates the latest delta time. */
     void BeginFrame(float delta_time);
+    /** Publishes a snapshot with the completed CPU frame duration. */
     void EndFrame(float cpu_frame_time_ms);
+    /** Records one executed draw and its triangle count. */
     void RecordDrawCall(
         uint64_t triangle_count,
         PerformanceDrawCategory category = PerformanceDrawCategory::Scene);
+    /** Records a batch of executed draws and triangles. */
     void RecordDrawCalls(
         uint64_t draw_call_count, uint64_t triangle_count,
         PerformanceDrawCategory category);
+    /** Records CPU timing for a RenderGraph pass. */
     void RecordRenderGraphPass(
         std::string pass_name, std::string profiling_label,
         uint32_t pass_order, uint32_t pass_index, double cpu_time_ms);
+    /** Records GPU timestamp duration for a RenderGraph pass. */
     void RecordRenderGraphGpuPass(
         std::string pass_name, std::string profiling_label,
         uint32_t pass_order, uint32_t pass_index, double gpu_time_ms);
+    /** Records an already-measured hierarchical CPU scope. */
     void RecordCpuScope(
         std::string scope_name, std::string category,
         uint32_t depth, double cpu_time_ms);
+    /** Starts an RAII CPU timing scope. */
     ScopedCpuTimer MeasureCpuScope(
         std::string scope_name, std::string category = {},
         uint32_t depth = 0);
+    /** Sets the backend name published in subsequent snapshots. */
     void SetRHIBackendName(std::string name);
 
+    /** Returns the most recently completed frame snapshot. */
     const PerformanceSnapshot& GetSnapshot() const { return snapshot_; }
 
+    /** Returns whether the built-in overlay should be drawn. */
     bool IsOverlayVisible() const { return config_.show_overlay; }
+    /** Controls built-in overlay visibility. */
     void SetOverlayVisible(bool visible) { config_.show_overlay = visible; }
 
 private:

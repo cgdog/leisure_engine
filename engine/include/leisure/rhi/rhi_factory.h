@@ -13,9 +13,13 @@
 #include <vector>
 
 namespace leisure {
+    /** Returns a stable display name for an RHI backend. */
     const char* GetRHIBackendName(RHIBackend backend);
+    /** Returns whether the current build implements the requested backend. */
     bool IsRHIBackendSupported(RHIBackend backend);
+    /** Returns a diagnostic explaining why a backend is unavailable. */
     std::string GetRHIBackendSupportError(RHIBackend backend);
+    /** Returns every RHI backend implemented by the current build. */
     std::vector<RHIBackend> GetSupportedRHIBackends();
 
     /**
@@ -32,5 +36,6 @@ namespace leisure {
      * @return std::unique_ptr<IRHISwapchain> Backend-specific swapchain implementation.
      */
     std::unique_ptr<IRHISwapchain> CreateRHISwapchain(RHIBackend backend);
+    /** Creates a swapchain for the build's default backend. */
     std::unique_ptr<IRHISwapchain> CreateRHISwapchain();
 }

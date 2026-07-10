@@ -4,6 +4,7 @@
 
 namespace leisure {
 
+/** Backend-independent physical keyboard key identifiers. */
 enum class KeyCode : uint16_t {
     Unknown = 0,
     Space,
@@ -97,6 +98,7 @@ enum class KeyCode : uint16_t {
     Count,
 };
 
+/** Backend-independent mouse button identifiers. */
 enum class MouseButton : uint8_t {
     Left = 0,
     Right,
@@ -109,12 +111,14 @@ enum class MouseButton : uint8_t {
     Count,
 };
 
+/** Edge or repeat state carried by button events. */
 enum class InputButtonAction : uint8_t {
     Press,
     Release,
     Repeat,
 };
 
+/** Modifier flags reported alongside keyboard and mouse events. */
 enum class InputModifier : uint32_t {
     None = 0,
     Shift = 1u << 0,
@@ -125,8 +129,10 @@ enum class InputModifier : uint32_t {
     NumLock = 1u << 5,
 };
 
+/** Bitwise combination of InputModifier values. */
 using InputModifierMask = uint32_t;
 
+/** Converts one InputModifier flag to its mask representation. */
 constexpr InputModifierMask ToMask(InputModifier modifier) {
     return static_cast<InputModifierMask>(modifier);
 }

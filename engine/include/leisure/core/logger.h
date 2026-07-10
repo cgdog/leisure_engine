@@ -4,6 +4,7 @@
 
 namespace leisure {
 
+/** Global severity threshold for Leisure logging macros. */
 enum class LogLevel {
     Trace,
     Debug,
@@ -14,6 +15,7 @@ enum class LogLevel {
     Off,
 };
 
+/** Changes the process-wide logging severity threshold. */
 inline void SetLogLevel(LogLevel level) {
     spdlog::level::level_enum mapped_level = spdlog::level::info;
     switch (level) {

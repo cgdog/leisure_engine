@@ -19,20 +19,25 @@
 
 namespace leisure {
 
+/** Axis-aligned rectangle in overlay pixel coordinates. */
 struct UIRect {
+    /** Inclusive minimum and maximum corners. */
     Vec2 min = Vec2(0.0f);
     Vec2 max = Vec2(0.0f);
 };
 
+/** Linear RGBA color used by runtime overlay drawing. */
 struct UIColor {
     float r = 1.0f;
     float g = 1.0f;
     float b = 1.0f;
     float a = 1.0f;
 
+    /** Converts this color to the engine vector representation. */
     Vec4 ToVec4() const { return Vec4(r, g, b, a); }
 };
 
+/** Anchor point used to position immediate overlay elements. */
 enum class UIAnchor : uint8_t {
     TopLeft,
     TopCenter,
@@ -45,6 +50,7 @@ enum class UIAnchor : uint8_t {
     BottomRight,
 };
 
+/** Rectangle edge used by overlay alignment helpers. */
 enum class OverlayEdge : uint8_t {
     Left,
     Top,
@@ -52,9 +58,12 @@ enum class OverlayEdge : uint8_t {
     Bottom,
 };
 
+/** Opaque runtime overlay font identifier. */
 using OverlayFontHandle = uint32_t;
+/** Invalid/default overlay font handle. */
 inline constexpr OverlayFontHandle INVALID_OVERLAY_FONT = 0;
 
+/** Font, size, color, and outline for overlay text. */
 struct OverlayTextStyle {
     OverlayFontHandle font = INVALID_OVERLAY_FONT;
     float size = 16.0f;
@@ -63,6 +72,7 @@ struct OverlayTextStyle {
     float outline_width = 0.0f;
 };
 
+/** Background, border, and corner styling for an overlay panel. */
 struct OverlayPanelStyle {
     UIColor background = {0.02f, 0.025f, 0.03f, 0.78f};
     UIColor border = {1.0f, 1.0f, 1.0f, 0.18f};
@@ -70,6 +80,7 @@ struct OverlayPanelStyle {
     float radius = 0.0f;
 };
 
+/** Background, fill, border, and segmentation for progress bars. */
 struct OverlayProgressBarStyle {
     UIColor background = {0.03f, 0.035f, 0.04f, 0.86f};
     UIColor fill = {0.18f, 0.72f, 0.95f, 1.0f};
@@ -79,6 +90,7 @@ struct OverlayProgressBarStyle {
     float segment_gap = 2.0f;
 };
 
+/** Text plus container styling for labels. */
 struct OverlayLabelStyle {
     OverlayTextStyle text = {};
     UIColor background = {0.02f, 0.025f, 0.03f, 0.78f};
@@ -88,11 +100,13 @@ struct OverlayLabelStyle {
     float radius = 0.0f;
 };
 
+/** Primary flow direction for immediate overlay layout. */
 enum class OverlayLayoutDirection : uint8_t {
     Horizontal,
     Vertical,
 };
 
+/** Cross-axis alignment for immediate overlay layout. */
 enum class OverlayLayoutAlignment : uint8_t {
     Start,
     Center,
@@ -100,10 +114,12 @@ enum class OverlayLayoutAlignment : uint8_t {
     Stretch,
 };
 
+/** Requested size of one immediate layout item. */
 struct OverlayLayoutItem {
     Vec2 size = Vec2(0.0f);
 };
 
+/** Padding, gap, direction, and alignment for one-dimensional layout. */
 struct OverlayLinearLayoutStyle {
     OverlayLayoutDirection direction = OverlayLayoutDirection::Horizontal;
     Vec2 padding = Vec2(0.0f);
@@ -111,6 +127,7 @@ struct OverlayLinearLayoutStyle {
     OverlayLayoutAlignment alignment = OverlayLayoutAlignment::Start;
 };
 
+/** Wrapping two-dimensional flow layout settings. */
 struct OverlayFlowLayoutStyle {
     OverlayLayoutDirection direction = OverlayLayoutDirection::Horizontal;
     Vec2 padding = Vec2(0.0f);
@@ -120,6 +137,7 @@ struct OverlayFlowLayoutStyle {
     bool wrap = true;
 };
 
+/** Bounds, counts, and overflow produced by an immediate layout. */
 struct OverlayLayoutResult {
     UIRect used_rect = {};
     Vec2 required_size = Vec2(0.0f);
@@ -128,12 +146,14 @@ struct OverlayLayoutResult {
     bool overflow = false;
 };
 
+/** Projected screen position, depth, and clip visibility. */
 struct WorldToScreenResult {
     Vec2 position = Vec2(0.0f);
     float depth = 0.0f;
     bool visible = false;
 };
 
+/** Unit or sizing policy represented by UiLength. */
 enum class LengthUnit : uint8_t {
     Auto,
     Px,
@@ -141,16 +161,19 @@ enum class LengthUnit : uint8_t {
     Stretch,
 };
 
+/** Retained-layout length with pixel, percent, automatic, or stretch units. */
 struct UiLength {
     LengthUnit unit = LengthUnit::Auto;
     float value = 0.0f;
 
+    /** Creates automatic, pixel, percentage, or weighted stretch lengths. */
     static UiLength Auto();
     static UiLength Px(float value);
     static UiLength Percent(float value);
     static UiLength Stretch(float weight = 1.0f);
 };
 
+/** Left, top, right, and bottom edge distances. */
 struct UiEdges {
     float left = 0.0f;
     float top = 0.0f;
@@ -158,6 +181,7 @@ struct UiEdges {
     float bottom = 0.0f;
 };
 
+/** Child positioning algorithm used by retained UI nodes. */
 enum class LayoutMode : uint8_t {
     Absolute,
     Anchor,
@@ -167,6 +191,7 @@ enum class LayoutMode : uint8_t {
     Grid,
 };
 
+/** Cross-axis child alignment in retained layouts. */
 enum class AlignItems : uint8_t {
     Start,
     Center,
@@ -174,6 +199,7 @@ enum class AlignItems : uint8_t {
     Stretch,
 };
 
+/** Main-axis distribution of retained-layout children. */
 enum class JustifyContent : uint8_t {
     Start,
     Center,
@@ -181,6 +207,7 @@ enum class JustifyContent : uint8_t {
     SpaceBetween,
 };
 
+/** Normalized anchors, pivot, and pixel offsets for anchored layout. */
 struct UiAnchorLayout {
     Vec2 min = Vec2(0.0f);
     Vec2 max = Vec2(0.0f);
@@ -189,6 +216,7 @@ struct UiAnchorLayout {
     Vec2 offset_max = Vec2(0.0f);
 };
 
+/** Complete sizing, grid/flex, spacing, and positioning policy. */
 struct LayoutStyle {
     LayoutMode mode = LayoutMode::Absolute;
     UiLength width = UiLength::Auto();
@@ -214,23 +242,27 @@ struct LayoutStyle {
     UiAnchorLayout anchor = {};
 };
 
+/** Horizontal alignment of rendered text. */
 enum class TextAlign : uint8_t {
     Left,
     Center,
     Right,
 };
 
+/** Policy for text that exceeds its content rectangle. */
 enum class TextOverflow : uint8_t {
     Clip,
     Ellipsis,
     Visible,
 };
 
+/** Whether a node participates in pointer hit testing. */
 enum class UiPointerEvents : uint8_t {
     Auto,
     None,
 };
 
+/** Visual and layout style applied to one retained UI node. */
 struct UiStyle {
     LayoutStyle layout = {};
     UIColor background_color = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -254,8 +286,10 @@ struct UiStyle {
     std::vector<std::string> classes;
 };
 
+/** Fully resolved style after theme rules and state patches. */
 using ResolvedStyle = UiStyle;
 
+/** Computed margin, border, padding, content, and measured bounds. */
 struct LayoutBox {
     UIRect margin_box = {};
     UIRect border_box = {};
@@ -264,6 +298,7 @@ struct LayoutBox {
     Vec2 measured_size = Vec2(0.0f);
 };
 
+/** Generational identifier for a retained UI node. */
 struct NodeId {
     uint32_t index = UINT32_MAX;
     uint32_t generation = 0;
@@ -273,6 +308,7 @@ struct NodeId {
     friend bool operator!=(NodeId, NodeId) = default;
 };
 
+/** Retained node subsystems requiring recomputation. */
 enum class DirtyFlags : uint32_t {
     None = 0,
     Style = 1u << 0,
@@ -286,6 +322,7 @@ enum class DirtyFlags : uint32_t {
     All = 0xFFFFFFFFu,
 };
 
+/** Bitwise operators and flag query for DirtyFlags. */
 DirtyFlags operator|(DirtyFlags lhs, DirtyFlags rhs);
 DirtyFlags operator&(DirtyFlags lhs, DirtyFlags rhs);
 DirtyFlags operator~(DirtyFlags value);
@@ -293,6 +330,7 @@ DirtyFlags& operator|=(DirtyFlags& lhs, DirtyFlags rhs);
 DirtyFlags& operator&=(DirtyFlags& lhs, DirtyFlags rhs);
 bool HasFlag(DirtyFlags value, DirtyFlags flag);
 
+/** Interactive and semantic states used by selectors and rendering. */
 enum class UiStateFlags : uint32_t {
     None = 0,
     Hover = 1u << 0,
@@ -305,6 +343,7 @@ enum class UiStateFlags : uint32_t {
     Error = 1u << 7,
 };
 
+/** Bitwise operators and flag query for UiStateFlags. */
 UiStateFlags operator|(UiStateFlags lhs, UiStateFlags rhs);
 UiStateFlags operator&(UiStateFlags lhs, UiStateFlags rhs);
 UiStateFlags operator~(UiStateFlags value);
@@ -312,6 +351,7 @@ UiStateFlags& operator|=(UiStateFlags& lhs, UiStateFlags rhs);
 UiStateFlags& operator&=(UiStateFlags& lhs, UiStateFlags rhs);
 bool HasFlag(UiStateFlags value, UiStateFlags flag);
 
+/** Built-in retained UI widget data/behavior type. */
 enum class WidgetType : uint16_t {
     Panel,
     Text,
@@ -326,18 +366,22 @@ enum class WidgetType : uint16_t {
     Custom,
 };
 
+/** Mapping policy from source image to destination rectangle. */
 enum class ImageScaleMode : uint8_t {
     Stretch,
     Contain,
     Cover,
 };
 
+/** Marker payload for a generic panel node. */
 struct PanelData {};
 
+/** Text widget payload. */
 struct TextData {
     std::string text;
 };
 
+/** Image widget texture, UV, source-size, and scaling payload. */
 struct ImageData {
     TextureHandle texture = INVALID_TEXTURE;
     UIRect uv = {Vec2(0.0f), Vec2(1.0f)};
@@ -345,16 +389,19 @@ struct ImageData {
     ImageScaleMode scale_mode = ImageScaleMode::Stretch;
 };
 
+/** Button command and transient press state. */
 struct ButtonData {
     std::string command;
     bool pressed_inside = false;
 };
 
+/** Toggle checked state and command. */
 struct ToggleData {
     bool checked = false;
     std::string command;
 };
 
+/** Slider range, value, and drag state. */
 struct SliderData {
     float value = 0.0f;
     float min = 0.0f;
@@ -362,12 +409,14 @@ struct SliderData {
     bool dragging = false;
 };
 
+/** Progress bar range and value. */
 struct ProgressBarData {
     float value = 0.0f;
     float min = 0.0f;
     float max = 1.0f;
 };
 
+/** Scroll offset, content dimensions, axes, and drag state. */
 struct ScrollViewData {
     Vec2 scroll_offset = Vec2(0.0f);
     Vec2 content_size = Vec2(0.0f);
@@ -379,8 +428,10 @@ struct ScrollViewData {
     Vec2 drag_thumb_anchor = Vec2(0.0f);
 };
 
+/** Callback that populates a recycled list item for a data index. */
 using ListViewBindCallback = std::function<void(NodeId item_node, uint32_t index)>;
 
+/** Virtualized list sizing, binding, and recycled-node state. */
 struct ListViewData {
     uint32_t item_count = 0;
     float item_height = 32.0f;
@@ -393,6 +444,7 @@ struct ListViewData {
     uint32_t buffer_items = 2;
 };
 
+/** Editable UTF-8 text, selection, caret, and IME composition state. */
 struct InputFieldData {
     std::string text;
     size_t caret_byte_index = 0;
@@ -403,6 +455,7 @@ struct InputFieldData {
     bool composing = false;
 };
 
+/** Type-safe payload for every built-in WidgetType. */
 using WidgetData = std::variant<
     PanelData,
     TextData,
@@ -415,6 +468,7 @@ using WidgetData = std::variant<
     ListViewData,
     InputFieldData>;
 
+/** Pointer event lifecycle delivered to retained UI. */
 enum class UiPointerEventType : uint8_t {
     Move,
     Down,
@@ -423,6 +477,7 @@ enum class UiPointerEventType : uint8_t {
     Cancel,
 };
 
+/** Physical pointer device family. */
 enum class UiPointerKind : uint8_t {
     Mouse,
     Touch,
@@ -430,6 +485,7 @@ enum class UiPointerKind : uint8_t {
     Unknown,
 };
 
+/** Normalized pointer event consumed by UiContext. */
 struct UiPointerEvent {
     UiPointerEventType type = UiPointerEventType::Move;
     uint32_t pointer_id = 0;
@@ -441,11 +497,13 @@ struct UiPointerEvent {
     double timestamp = 0.0;
 };
 
+/** Keyboard edge delivered to retained UI. */
 enum class UiKeyEventType : uint8_t {
     Down,
     Up,
 };
 
+/** Normalized keyboard event consumed by UiContext. */
 struct UiKeyEvent {
     UiKeyEventType type = UiKeyEventType::Down;
     KeyCode key = KeyCode::Unknown;
@@ -453,6 +511,7 @@ struct UiKeyEvent {
     bool repeat = false;
 };
 
+/** Semantic UI navigation or submit/cancel intent. */
 enum class NavigationDirection : uint8_t {
     Up,
     Down,
@@ -464,6 +523,7 @@ enum class NavigationDirection : uint8_t {
     Cancel,
 };
 
+/** Device-independent navigation event. */
 struct UiNavigationEvent {
     NavigationDirection direction = NavigationDirection::Next;
     uint32_t device_id = 0;
@@ -471,17 +531,20 @@ struct UiNavigationEvent {
     double timestamp = 0.0;
 };
 
+/** Input-method-editor composition lifecycle. */
 enum class UiTextCompositionEventType : uint8_t {
     Update,
     Commit,
     Cancel,
 };
 
+/** UTF-8 composition update delivered to an input field. */
 struct UiTextCompositionEvent {
     UiTextCompositionEventType type = UiTextCompositionEventType::Update;
     std::string utf8;
 };
 
+/** All retained UI input collected for one frame. */
 struct UiInputFrame {
     std::vector<UiPointerEvent> pointer_events;
     std::vector<UiKeyEvent> key_events;
@@ -490,12 +553,14 @@ struct UiInputFrame {
     std::vector<UiTextCompositionEvent> text_composition_events;
 };
 
+/** Device categories consumed while processing a UiInputFrame. */
 struct UiInputResult {
     bool pointer_consumed = false;
     bool keyboard_consumed = false;
     bool navigation_consumed = false;
 };
 
+/** Routed retained UI event type. */
 enum class UiEventType : uint8_t {
     PointerEnter,
     PointerLeave,
@@ -511,12 +576,14 @@ enum class UiEventType : uint8_t {
     NavigationCancel,
 };
 
+/** Capture, target, or bubble phase of routed event delivery. */
 enum class UiEventPhase : uint8_t {
     Capture,
     Target,
     Bubble,
 };
 
+/** Routed event payload and propagation controls. */
 struct UiEvent {
     UiEventType type = UiEventType::Click;
     NodeId target = {};
@@ -529,38 +596,45 @@ struct UiEvent {
     bool stop_propagation = false;
 };
 
+/** Event handler callback invoked during routing. */
 using UiEventCallback = std::function<void(UiEvent&)>;
 
+/** Event type/phase filter paired with a callback. */
 struct UiEventHandler {
     UiEventType type = UiEventType::Click;
     UiEventPhase phase = UiEventPhase::Target;
     UiEventCallback callback;
 };
 
+/** Interpolation curve used by UI transitions and tweens. */
 enum class EaseType : uint8_t {
     Linear,
     OutQuad,
     OutCubic,
 };
 
+/** Style property supported by automatic state transitions. */
 enum class UiTransitionProperty : uint8_t {
     BackgroundColor,
     TextColor,
     Opacity,
 };
 
+/** Property, duration, and easing for one style transition. */
 struct UiTransitionDesc {
     UiTransitionProperty property = UiTransitionProperty::BackgroundColor;
     float duration = 0.12f;
     EaseType ease = EaseType::OutQuad;
 };
 
+/** Automatic, explicit, or disabled focus navigation. */
 enum class NavigationMode : uint8_t {
     Automatic,
     Explicit,
     None,
 };
 
+/** Explicit focus neighbors and traversal policy for a node. */
 struct NavigationConfig {
     NavigationMode mode = NavigationMode::Automatic;
     NodeId up = {};
@@ -571,6 +645,7 @@ struct NavigationConfig {
     NodeId previous = {};
 };
 
+/** Complete retained widget node including hierarchy, state, and payload. */
 struct UiNode {
     NodeId id = {};
     WidgetType type = WidgetType::Panel;
@@ -595,6 +670,7 @@ struct UiNode {
     std::vector<UiEventHandler> handlers;
 };
 
+/** Type/name/class/state selector for one theme rule. */
 struct UiStyleSelector {
     std::optional<WidgetType> type;
     std::optional<std::string> name;
@@ -602,6 +678,7 @@ struct UiStyleSelector {
     UiStateFlags required_states = UiStateFlags::None;
 };
 
+/** Optional style values overlaid by a matching theme rule. */
 struct UiStylePatch {
     std::optional<LayoutMode> layout_mode;
     std::optional<UiLength> width;
@@ -641,6 +718,7 @@ struct UiStylePatch {
     std::optional<UiPointerEvents> pointer_events;
 };
 
+/** Selector, style patch, transitions, and priority for a theme rule. */
 struct UiStyleRule {
     UiStyleSelector selector = {};
     UiStylePatch patch = {};
@@ -648,10 +726,12 @@ struct UiStyleRule {
     int priority = 0;
 };
 
+/** Named style tokens available during style resolution. */
 struct UiTheme {
     std::unordered_map<std::string, std::string> tokens;
 };
 
+/** Primitive operation emitted into UiDrawList. */
 enum class UiDrawCommandType : uint8_t {
     Rect,
     Image,
@@ -661,6 +741,7 @@ enum class UiDrawCommandType : uint8_t {
     PopClip,
 };
 
+/** Fully specified draw-list primitive with source-node attribution. */
 struct UiDrawCommand {
     UiDrawCommandType type = UiDrawCommandType::Rect;
     uint32_t layer = 0;
@@ -676,11 +757,15 @@ struct UiDrawCommand {
     UIAnchor text_anchor = UIAnchor::TopLeft;
 };
 
+/** Ordered clip and drawing command buffer produced by retained UI. */
 class UiDrawList {
 public:
+    /** Removes all commands and resets draw-command accounting. */
     void Clear();
+    /** Adds clip-stack operations. */
     void PushClip(const UIRect& rect, NodeId source = {});
     void PopClip(NodeId source = {});
+    /** Adds rectangle, image, text, and line primitives. */
     void AddRect(
         const UIRect& rect, const UIColor& color, float radius = 0.0f,
         NodeId source = {}, float thickness = 0.0f);
@@ -694,9 +779,12 @@ public:
     void AddLine(
         Vec2 from, Vec2 to, const UIColor& color, float thickness = 1.0f,
         NodeId source = {});
+    /** Limits drawable commands accepted by this list. */
     void SetCommandLimit(uint32_t max_draw_commands);
 
+    /** Returns commands in execution order. */
     std::span<const UiDrawCommand> Commands() const;
+    /** Returns whether no commands are present. */
     bool Empty() const { return commands_.empty(); }
 
 private:
@@ -707,26 +795,36 @@ private:
     uint32_t command_limit_ = UINT32_MAX;
 };
 
+/** Generational retained-node hierarchy with dirty-state propagation. */
 class UiTree {
 public:
+    /** Creates a tree containing a root panel node. */
     UiTree();
 
+    /** Creates or destroys one retained widget node. */
     NodeId CreateNode(WidgetType type, std::string name = {});
     void DestroyNode(NodeId id);
+    /** Tests or resolves a generational node identifier. */
     bool IsAlive(NodeId id) const;
     UiNode* Get(NodeId id);
     const UiNode* Get(NodeId id) const;
     UiNode& GetChecked(NodeId id);
     const UiNode& GetChecked(NodeId id) const;
+    /** Reparents, detaches, or reorders hierarchy children. */
     void AddChild(NodeId parent, NodeId child);
     void RemoveChild(NodeId child);
     void SetSiblingIndex(NodeId child, uint32_t index);
+    /** Returns the immutable root node identifier. */
     NodeId GetRoot() const { return root_; }
+    /** Finds a node by name or slash-separated hierarchy path. */
     NodeId FindByName(std::string_view name) const;
     NodeId FindByPath(std::string_view path) const;
+    /** Marks one node or its complete subtree dirty. */
     void MarkDirty(NodeId id, DirtyFlags flags);
     void MarkSubtreeDirty(NodeId id, DirtyFlags flags);
+    /** Adds or removes one interactive state flag. */
     void SetState(NodeId id, UiStateFlags state, bool enabled);
+    /** Returns the number of live node slots. */
     size_t AliveCount() const;
 
 private:
@@ -747,6 +845,7 @@ private:
     NodeId root_ = {};
 };
 
+/** Value representation shared by bindings, commands, and animations. */
 using VariantValue = std::variant<
     std::monostate,
     bool,
@@ -756,9 +855,12 @@ using VariantValue = std::variant<
     Vec2,
     UIColor>;
 
+/** Opaque data-binding identifier. */
 using BindingId = uint32_t;
+/** Invalid data-binding identifier. */
 inline constexpr BindingId INVALID_BINDING = 0;
 
+/** Retained node property addressable through data binding. */
 enum class UiProperty : uint8_t {
     Visible,
     Enabled,
@@ -774,17 +876,20 @@ enum class UiProperty : uint8_t {
     Checked,
 };
 
+/** View-model-to-UI or bidirectional data flow. */
 enum class BindingMode : uint8_t {
     OneWay,
     TwoWay,
 };
 
+/** Condition that writes a two-way binding back to its view model. */
 enum class BindingUpdateSourceTrigger : uint8_t {
     OnChange,
     OnCommit,
     Explicit,
 };
 
+/** Node property, view-model path, formatting, and update behavior. */
 struct BindingDesc {
     NodeId node = {};
     UiProperty property = UiProperty::Text;
@@ -795,17 +900,22 @@ struct BindingDesc {
         BindingUpdateSourceTrigger::OnChange;
 };
 
+/** Abstract path-addressed data source for retained UI bindings. */
 class IViewModel {
 public:
     virtual ~IViewModel() = default;
+    /** Reads, writes, and versions one path-addressed value. */
     virtual bool GetValue(std::string_view path, VariantValue& out) const = 0;
     virtual bool SetValue(std::string_view path, const VariantValue& value) = 0;
     virtual uint64_t GetVersion(std::string_view path) const = 0;
 };
 
+/** Opaque tween-animation identifier. */
 using AnimationId = uint32_t;
+/** Invalid animation identifier. */
 inline constexpr AnimationId INVALID_ANIMATION = 0;
 
+/** Node property supported by explicit tween animation. */
 enum class AnimProperty : uint8_t {
     Opacity,
     PositionX,
@@ -816,6 +926,7 @@ enum class AnimProperty : uint8_t {
     TextColor,
 };
 
+/** Target, values, timing, and easing for one tween. */
 struct TweenDesc {
     NodeId node = {};
     AnimProperty property = AnimProperty::Opacity;
@@ -826,27 +937,35 @@ struct TweenDesc {
     EaseType ease = EaseType::OutCubic;
 };
 
+/** Source node, parameter, and UI owner passed to a command. */
 struct CommandContext {
     class UiContext* ui = nullptr;
     NodeId source = {};
     VariantValue parameter = {};
 };
 
+/** Named UI command callback. */
 using CommandCallback = std::function<void(const CommandContext&)>;
 
+/** Registry and dispatcher for named retained UI commands. */
 class CommandSystem {
 public:
+    /** Adds or replaces a named command callback. */
     void Register(std::string name, CommandCallback callback);
+    /** Executes a command and reports whether it was registered. */
     bool Execute(
         std::string_view name, class UiContext* ui, NodeId source,
         VariantValue parameter = {}) const;
+    /** Tests command registration. */
     bool HasCommand(std::string_view name) const;
+    /** Removes every registered command. */
     void Clear();
 
 private:
     std::unordered_map<std::string, CommandCallback> commands_;
 };
 
+/** Per-frame retained UI work counts and CPU durations. */
 struct UiStats {
     uint32_t node_count = 0;
     uint32_t visible_node_count = 0;
@@ -865,6 +984,7 @@ struct UiStats {
     float total_ms = 0.0f;
 };
 
+/** Safety limits applied while loading and processing UI documents. */
 struct UiLimits {
     uint32_t max_nodes_per_document = 10000;
     uint32_t max_tree_depth = 128;
@@ -873,29 +993,34 @@ struct UiLimits {
     float max_layout_size = 100000.0f;
 };
 
+/** Warning or fatal severity for document/style loading diagnostics. */
 enum class UiLoadSeverity : uint8_t {
     Warning,
     Error,
 };
 
+/** Source file, message, and severity for one loader diagnostic. */
 struct UiLoadError {
     std::string file;
     std::string message;
     UiLoadSeverity severity = UiLoadSeverity::Warning;
 };
 
+/** Root node and diagnostics produced by document loading. */
 struct UiDocumentLoadResult {
     NodeId root = {};
     std::vector<UiLoadError> errors;
     bool ok = false;
 };
 
+/** Rule count and diagnostics produced by style-sheet loading. */
 struct UiStyleSheetLoadResult {
     uint32_t rule_count = 0;
     std::vector<UiLoadError> errors;
     bool ok = false;
 };
 
+/** Virtualized list item state exposed to UI inspection tooling. */
 struct UiInspectorListItem {
     NodeId node = {};
     uint32_t item_index = 0;
@@ -903,12 +1028,14 @@ struct UiInspectorListItem {
     bool visible = false;
 };
 
+/** Resolved focus-navigation edge exposed to inspection tooling. */
 struct UiInspectorNavigationLink {
     NavigationDirection direction = NavigationDirection::Next;
     NodeId target = {};
     bool explicit_link = false;
 };
 
+/** Hierarchy, layout, style, state, list, and navigation node snapshot. */
 struct UiInspectorNode {
     NodeId id = {};
     NodeId parent = {};
@@ -933,6 +1060,7 @@ struct UiInspectorNode {
     std::vector<UiInspectorNavigationLink> navigation_links;
 };
 
+/** Complete retained UI state captured for inspection. */
 struct UiInspectorSnapshot {
     NodeId root = {};
     NodeId hovered = {};
@@ -945,6 +1073,7 @@ struct UiInspectorSnapshot {
     std::vector<UiInspectorNode> nodes;
 };
 
+/** Position, size, and diagnostic layers drawn by UiInspector. */
 struct UiInspectorOverlayOptions {
     Vec2 position = Vec2(12.0f, 12.0f);
     Vec2 size = Vec2(380.0f, 280.0f);
@@ -953,31 +1082,44 @@ struct UiInspectorOverlayOptions {
     bool show_tree = true;
 };
 
+/** Application resource bridge used by JSON UI documents. */
 class IUiResourceProvider {
 public:
     virtual ~IUiResourceProvider() = default;
+    /** Loads textures/text and checks resource existence by path. */
     virtual TextureHandle LoadTexture(std::string_view path) = 0;
     virtual std::string LoadTextFile(std::string_view path) = 0;
     virtual bool Exists(std::string_view path) const = 0;
 };
 
+/** Owns retained UI hierarchy, input, layout, styling, binding, and drawing. */
 class UiContext {
 public:
+    /** Creates a context without or with an external resource provider. */
     UiContext();
     explicit UiContext(IUiResourceProvider* resources);
 
+    /** Returns the retained node tree. */
     UiTree& Tree() { return tree_; }
     const UiTree& Tree() const { return tree_; }
+    /** Returns the named command registry. */
     CommandSystem& Commands() { return commands_; }
     const CommandSystem& Commands() const { return commands_; }
 
+    /** Starts input/update/layout/paint processing for one frame. */
     void BeginFrame(float dt);
+    /** Routes one normalized input frame and returns capture results. */
     UiInputResult ProcessInput(const UiInputFrame& input);
+    /** Advances bindings, animations, transitions, and widget behavior. */
     void Update(float dt);
+    /** Resolves styles and layout only when dirty. */
     void LayoutIfNeeded();
+    /** Builds or copies the current retained draw list. */
     void BuildDrawList(UiDrawList& out);
+    /** Closes the current retained UI frame. */
     void EndFrame();
 
+    /** Creates a generic or built-in typed retained widget. */
     NodeId Create(WidgetType type, std::string name = {});
     NodeId CreatePanel(std::string name = {});
     NodeId CreateText(std::string name, std::string text);
@@ -995,11 +1137,14 @@ public:
     NodeId CreateListView(
         std::string name = {}, uint32_t item_count = 0,
         float item_height = 32.0f);
+    /** Schedules or immediately destroys a node subtree. */
     void Destroy(NodeId id);
 
+    /** Finds nodes by name or hierarchy path. */
     NodeId Find(std::string_view name) const;
     NodeId FindByPath(std::string_view path) const;
 
+    /** Changes common node state, content, layout, and visual properties. */
     void SetVisible(NodeId id, bool visible);
     void SetEnabled(NodeId id, bool enabled);
     void SetFocusable(NodeId id, bool focusable);
@@ -1023,10 +1168,12 @@ public:
     void SetScrollOffset(NodeId id, Vec2 offset);
     Vec2 GetScrollOffset(NodeId id) const;
     Vec2 GetScrollContentSize(NodeId id) const;
+    /** Configures virtualized list item count, sizing, and binding. */
     void SetListViewItemCount(NodeId id, uint32_t item_count);
     void SetListViewItemHeight(NodeId id, float item_height);
     void SetListViewItemHeights(NodeId id, std::vector<float> item_heights);
     void SetListViewBindCallback(NodeId id, ListViewBindCallback callback);
+    /** Adds/removes style classes and manages theme rules/tokens. */
     void AddClass(NodeId id, std::string class_name);
     void RemoveClass(NodeId id, std::string_view class_name);
     void AddStyleRule(UiStyleRule rule);
@@ -1035,28 +1182,37 @@ public:
     const UiTheme& GetTheme() const { return theme_; }
     void SetThemeToken(std::string name, std::string value);
     void ClearTheme();
+    /** Registers a routed event handler on a node. */
     void AddEventHandler(
         NodeId id, UiEventType type, UiEventPhase phase,
         UiEventCallback callback);
+    /** Defers a tree mutation until event dispatch is safe. */
     void EnqueueMutation(std::function<void()> mutation);
     void FlushMutations();
+    /** Sets the non-owning binding view model. */
     void SetViewModel(IViewModel* view_model);
     IViewModel* GetViewModel() const { return view_model_; }
+    /** Adds or removes node property bindings. */
     BindingId AddBinding(const BindingDesc& desc);
     void RemoveBinding(BindingId id);
     void RemoveBindings(NodeId node);
+    /** Starts, stops, or queries explicit property tweens. */
     AnimationId StartTween(const TweenDesc& desc);
     void StopAnimation(AnimationId id);
     void StopAnimations(NodeId node);
     bool HasAnimation(AnimationId id) const;
 
+    /** Returns computed layout for a live node, or nullptr. */
     const LayoutBox* GetLayout(NodeId id) const;
+    /** Performs retained UI hit testing in viewport coordinates. */
     NodeId HitTest(Vec2 position);
     NodeId GetHovered() const { return hovered_; }
     NodeId GetFocused() const { return focused_; }
+    /** Controls keyboard focus and directional navigation. */
     void SetFocused(NodeId id);
     void ClearFocus();
     bool MoveFocus(NavigationDirection direction);
+    /** Pushes or removes a modal focus/hit-test boundary. */
     void PushModal(NodeId modal_root);
     bool PopModal(NodeId modal_root = {});
     NodeId GetTopModal() const;
@@ -1064,32 +1220,42 @@ public:
     void SetNavigation(NodeId id, const NavigationConfig& navigation);
     const NavigationConfig* GetNavigation(NodeId id) const;
     void SetTransitions(NodeId id, std::vector<UiTransitionDesc> transitions);
+    /** Captures current hierarchy and runtime state for tooling. */
     UiInspectorSnapshot BuildInspectorSnapshot() const;
 
+    /** Loads retained UI documents from a resource path or JSON text. */
     UiDocumentLoadResult LoadDocument(
         std::string_view path, NodeId parent = {});
     UiDocumentLoadResult LoadDocumentFromJson(
         std::string_view json, NodeId parent = {},
         std::string_view source_name = {});
+    /** Loads theme/style rules from a resource path or JSON text. */
     UiStyleSheetLoadResult LoadStyleSheet(std::string_view path);
     UiStyleSheetLoadResult LoadStyleSheetFromJson(
         std::string_view json, std::string_view source_name = {});
+    /** Replaces loader and runtime safety limits. */
     void SetLimits(const UiLimits& limits);
     const UiLimits& GetLimits() const { return limits_; }
 
+    /** Sets physical viewport size and DPI scale used by layout. */
     void SetViewportSize(Vec2 size);
     Vec2 GetViewportSize() const { return viewport_size_; }
     void SetDpiScale(float scale);
     float GetDpiScale() const { return dpi_scale_; }
+    /** Sets the non-owning resource provider used by loaders. */
     void SetResourceProvider(IUiResourceProvider* resources);
     TextureHandle LoadTexture(std::string_view path);
+    /** Sets backend text measurement callbacks. */
     void SetTextMeasureCallbacks(
         std::function<Vec2(std::string_view, const OverlayTextStyle&)> measure,
         std::function<float(const OverlayTextStyle&)> line_height);
+    /** Sets platform clipboard read/write callbacks. */
     void SetClipboardCallbacks(
         std::function<std::string()> read,
         std::function<void(std::string_view)> write);
+    /** Returns work statistics from the latest frame. */
     const UiStats& GetStats() const { return stats_; }
+    /** Returns whether retained UI currently captures pointer/keyboard input. */
     bool WantsPointerCapture() const;
     bool WantsKeyboardCapture() const;
 
@@ -1245,11 +1411,14 @@ private:
     NodeId last_hit_test_ = {};
 };
 
+/** Debug overlay renderer for retained UI hierarchy and layout state. */
 class UiInspector {
 public:
+    /** Appends inspector UI commands to out. */
     void DrawOverlay(
         UiContext& ui, UiDrawList& out,
         const UiInspectorOverlayOptions& options = {}) const;
+    /** Selects and returns the node highlighted by the inspector. */
     void Select(NodeId id) { selected_ = id; }
     NodeId GetSelected() const { return selected_; }
     void SetShowLayoutRects(bool enabled) { show_layout_rects_ = enabled; }
@@ -1261,23 +1430,33 @@ private:
     bool show_dirty_ = true;
 };
 
+/**
+ * Backend-independent runtime HUD interface supporting immediate and retained
+ * drawing, layout helpers, text, images, and world-space projection.
+ */
 class OverlayUI {
 public:
+    /** Callback for appending custom primitives after retained UI painting. */
     using RetainedDrawCallback =
         std::function<void(UiContext&, UiDrawList&)>;
 
+    /** Creates an overlay with an owned retained UiContext. */
     OverlayUI();
     virtual ~OverlayUI();
 
+    /** Returns physical display size and content DPI scale. */
     virtual Vec2 GetDisplaySize() const = 0;
     virtual float GetDPIScale() const = 0;
+    /** Returns the retained context and its generated draw list. */
     UiContext& Retained();
     const UiContext& Retained() const;
     UiDrawList& RetainedDrawList();
     const UiDrawList& RetainedDrawList() const;
+    /** Sets optional custom retained draw-list augmentation. */
     void SetRetainedDrawCallback(RetainedDrawCallback callback);
     bool WantsPointerCapture() const;
     bool WantsKeyboardCapture() const;
+    /** Returns display, safe-area, inset, anchor, clamp, and reserve helpers. */
     UIRect GetDisplayRect() const;
     UIRect GetSafeArea(Vec2 margin) const;
     UIRect InsetRect(const UIRect& rect, Vec2 inset) const;
@@ -1289,6 +1468,7 @@ public:
         UIRect* available, OverlayEdge edge, float size,
         float gap = 0.0f) const;
 
+    /** Projects a world position into an explicit or frame-data viewport. */
     virtual WorldToScreenResult WorldToScreen(
         const Vec3& world_position,
         const FrameParams& frame,
@@ -1297,6 +1477,7 @@ public:
         const Vec3& world_position,
         const RenderFrameData& frame_data) const;
 
+    /** Emits backend primitives for rectangles, lines, images, and text. */
     virtual void RectFilled(
         const UIRect& rect, const UIColor& color,
         float radius = 0.0f) = 0;
@@ -1319,6 +1500,7 @@ public:
         const OverlayTextStyle& style = {}) const = 0;
     virtual float MeasureLineHeight(
         const OverlayTextStyle& style = {}) const = 0;
+    /** Measures, fits, wraps, and draws text within width constraints. */
     OverlayTextStyle FitTextToWidth(
         std::string_view text, float max_width,
         const OverlayTextStyle& style = {},
@@ -1338,6 +1520,7 @@ public:
         UIAnchor anchor = UIAnchor::TopLeft,
         float line_gap = 0.0f);
 
+    /** Draws screen-space or projected world-space line strips. */
     void Polyline(
         std::span<const Vec2> points, const UIColor& color,
         float thickness = 1.0f);
@@ -1357,6 +1540,7 @@ public:
         std::span<const Vec3> points, const RenderFrameData& frame_data,
         const UIColor& color, float thickness = 1.0f);
 
+    /** Draws styled panels, progress bars, and labels. */
     void Panel(
         const UIRect& rect, const OverlayPanelStyle& style = {});
     void ProgressBar(
@@ -1385,6 +1569,7 @@ public:
         const OverlayLabelStyle& style = {},
         UIAnchor text_anchor = UIAnchor::Center,
         float line_gap = 0.0f);
+    /** Measures or arranges linear and wrapping flow layouts. */
     OverlayLayoutResult MeasureLinearLayout(
         std::span<const OverlayLayoutItem> items,
         const OverlayLinearLayoutStyle& style = {}) const;

@@ -10,6 +10,7 @@
 
 namespace leisure {
 
+/** Condition controlling when pending window placement is applied. */
 enum class ToolUICondition {
     Always,
     FirstUse,
@@ -24,8 +25,10 @@ enum class ToolUICondition {
  */
 class ToolUI {
 public:
+    /** Destroys the active backend implementation. */
     virtual ~ToolUI() = default;
 
+    /** Configures the next window and queries display/content dimensions. */
     virtual void SetNextWindowSize(
         float width, float height,
         ToolUICondition condition = ToolUICondition::FirstUse) = 0;
@@ -36,10 +39,12 @@ public:
     virtual float GetDisplayHeight() const = 0;
     virtual float GetContentRegionAvailableWidth() const = 0;
     virtual float GetContentRegionAvailableHeight() const = 0;
+    /** Begins/ends a tool window and queries its focus state. */
     virtual bool BeginWindow(std::string_view title) = 0;
     virtual void EndWindow() = 0;
     virtual bool IsWindowFocused() const = 0;
 
+    /** Builds menu bars, menus, menu items, and popup windows. */
     virtual bool BeginMainMenuBar() = 0;
     virtual void EndMainMenuBar() = 0;
     virtual bool BeginMenu(std::string_view label, bool enabled = true) = 0;
@@ -57,6 +62,7 @@ public:
     virtual void CloseCurrentPopup() = 0;
     virtual void EndPopup() = 0;
 
+    /** Emits text, separators, layout helpers, and disabled scopes. */
     virtual void Text(std::string_view text) = 0;
     virtual void TextFormat(const char* format, ...) = 0;
     virtual void Separator() = 0;
@@ -64,6 +70,7 @@ public:
     virtual void BeginDisabled(bool disabled = true) = 0;
     virtual void EndDisabled() = 0;
     virtual void SetItemTooltip(std::string_view text) = 0;
+    /** Builds editable scalar, vector, color, selection, and button widgets. */
     virtual bool Checkbox(std::string_view label, bool* value) = 0;
     virtual bool InputText(std::string_view label, std::string* value) = 0;
     virtual bool InputFloat(std::string_view label, float* value,
@@ -105,6 +112,7 @@ public:
     virtual bool TreeNode(std::string_view label,
                           bool default_open = false) = 0;
     virtual void TreePop() = 0;
+    /** Builds child regions and tables. */
     virtual bool BeginChild(std::string_view child_id,
                             float width, float height,
                             bool border = true) = 0;
@@ -116,6 +124,7 @@ public:
     virtual void TableNextRow() = 0;
     virtual bool TableNextColumn() = 0;
     virtual void EndTable() = 0;
+    /** Emits images, canvases, and canvas-space drawing primitives. */
     virtual bool Image(TextureHandle texture, float width, float height,
                        std::string_view item_id = {}) = 0;
     virtual bool Canvas(std::string_view item_id,
@@ -125,6 +134,7 @@ public:
                           float thickness = 1.0f) = 0;
     virtual void DrawCircleFilled(const Vec2& center, float radius,
                                   const Vec4& color) = 0;
+    /** Queries state and geometry of the most recently emitted item. */
     virtual bool IsItemHovered() const = 0;
     virtual bool IsItemActive() const = 0;
     virtual bool IsItemClicked(MouseButton button = MouseButton::Left)
@@ -132,6 +142,7 @@ public:
     virtual Vec2 GetItemRectMin() const = 0;
     virtual Vec2 GetItemRectMax() const = 0;
     virtual Vec2 GetMousePosition() const = 0;
+    /** Creates and accepts backend-neutral drag/drop payloads. */
     virtual bool BeginDragDropSource(std::string_view payload_type,
                                      std::string_view payload) = 0;
     virtual void EndDragDropSource() = 0;
@@ -141,6 +152,7 @@ public:
                                        std::string* payload) = 0;
     virtual void EndDragDropTarget() = 0;
 
+    /** Returns whether ToolUI should suppress game keyboard/mouse actions. */
     virtual bool WantsKeyboardCapture() const = 0;
     virtual bool WantsMouseCapture() const = 0;
 };

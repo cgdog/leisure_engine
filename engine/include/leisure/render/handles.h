@@ -4,18 +4,26 @@
 
 namespace leisure {
 
+/** Opaque renderer shader identifier. */
 using ShaderHandle = uint32_t;
+/** Opaque renderer mesh identifier. */
 using MeshHandle = uint32_t;
+/** Opaque renderer pipeline identifier. */
 using PipelineHandle = uint32_t;
+/** Opaque renderer texture identifier. */
 using TextureHandle = uint32_t;
+/** Opaque renderer material identifier. */
 using MaterialHandle = uint32_t;
+/** Opaque renderer buffer identifier. */
 using BufferHandle = uint32_t;
+/** Buffer identifier containing per-instance draw data. */
 using InstanceBufferHandle = uint32_t;
 
+/** Invalid sentinels for renderer resource handles. */
 constexpr ShaderHandle INVALID_SHADER = 0xFFFFFFFF;
 constexpr MeshHandle INVALID_MESH = 0xFFFFFFFF;
 constexpr PipelineHandle INVALID_PIPELINE = 0xFFFFFFFF;
-// Reserved render-pass target. It is not valid for material sampling.
+/** Reserved render-pass target; invalid for material sampling. */
 constexpr TextureHandle BACKBUFFER_TEXTURE = 0;
 constexpr TextureHandle INVALID_TEXTURE = 0xFFFFFFFF;
 constexpr MaterialHandle INVALID_MATERIAL = 0xFFFFFFFF;

@@ -21,15 +21,19 @@ class GLTFModel;
 class IRenderer;
 class MaterialParameters;
 
+/** Sampling mode between adjacent animation keyframes. */
 enum class AnimationInterpolation {
     Step,
     Linear,
     CubicSpline,
 };
 
+/** Timestamped value in a PropertyAnimator track. */
 template <typename T>
 struct PropertyKeyframe {
+    /** Track-local time in seconds. */
     float time = 0.0f;
+    /** Value applied at time. */
     T value{};
 };
 
@@ -41,12 +45,14 @@ struct PropertyKeyframe {
  */
 class PropertyAnimator {
 public:
+    /** Creates an empty animator. */
     PropertyAnimator() = default;
     ~PropertyAnimator() = default;
 
     PropertyAnimator(const PropertyAnimator&) = delete;
     PropertyAnimator& operator=(const PropertyAnimator&) = delete;
 
+    /** Adds a sorted callback-backed track for a supported value type. */
     template <typename T>
     void AddTrack(std::vector<PropertyKeyframe<T>> keyframes,
                   std::function<void(const T&)> setter,
@@ -70,13 +76,18 @@ public:
             std::move(keyframes), std::move(setter), interpolation));
     }
 
+    /** Removes tracks and resets duration/time. */
     void Clear();
+    /** Starts/resumes, pauses, or stops playback. */
     void Play();
     void Pause();
     void Stop();
+    /** Advances playback and applies every track. */
     void Update(float delta_time);
+    /** Moves to a specific track time and immediately applies values. */
     void Seek(float time);
 
+    /** Controls and queries playback, looping, and speed. */
     void SetPlaying(bool playing) { playing_ = playing; }
     bool IsPlaying() const { return playing_; }
     void SetLooping(bool looping) { looping_ = looping; }
@@ -156,6 +167,7 @@ private:
     bool looping_ = true;
 };
 
+/** glTF node TRS or explicit matrix representation. */
 struct GLTFNodeTransform {
     Vec3 translation = Vec3(0.0f);
     Quat rotation = Quat(1.0f, 0.0f, 0.0f, 0.0f);
@@ -163,9 +175,11 @@ struct GLTFNodeTransform {
     Mat4 matrix = Mat4(1.0f);
     bool uses_matrix = false;
 
+    /** Returns explicit matrix or composed translation/rotation/scale. */
     Mat4 ToMatrix() const;
 };
 
+/** glTF hierarchy, mesh/skin references, and rest transform for one node. */
 struct GLTFNodeData {
     std::string name;
     int32_t parent_index = -1;
@@ -175,6 +189,7 @@ struct GLTFNodeData {
     GLTFNodeTransform transform;
 };
 
+/** glTF skeleton root, joints, and inverse bind matrices. */
 struct GLTFSkin {
     std::string name;
     int32_t skeleton_root = -1;
@@ -182,12 +197,14 @@ struct GLTFSkin {
     std::vector<Mat4> inverse_bind_matrices;
 };
 
+/** Node property targeted by a glTF animation channel. */
 enum class GLTFAnimationPath {
     Translation,
     Rotation,
     Scale,
 };
 
+/** Sample times, values, and optional cubic tangents for one node property. */
 struct GLTFAnimationChannel {
     uint32_t node_index = 0;
     GLTFAnimationPath path = GLTFAnimationPath::Translation;
@@ -198,6 +215,7 @@ struct GLTFAnimationChannel {
     std::vector<Vec4> out_tangents;
 };
 
+/** Named collection of channels sharing a duration. */
 struct GLTFAnimationClip {
     std::string name;
     float duration = 0.0f;
@@ -209,30 +227,37 @@ struct GLTFAnimationClip {
  */
 class SkeletalAnimator {
 public:
+    /** Creates an animator referencing model animation and hierarchy data. */
     explicit SkeletalAnimator(const GLTFModel* model);
     explicit SkeletalAnimator(const GLTFModel& model)
         : SkeletalAnimator(&model) {}
 
+    /** Selects a clip by index or name and resets its playback time. */
     bool SetAnimation(uint32_t animation_index);
     bool SetAnimation(const std::string& animation_name);
+    /** Controls and queries clip playback, looping, and speed. */
     void SetPlaying(bool playing) { playing_ = playing; }
     bool IsPlaying() const { return playing_; }
     void SetLooping(bool looping) { looping_ = looping; }
     bool IsLooping() const { return looping_; }
     void SetSpeed(float speed) { speed_ = speed; }
     float GetSpeed() const { return speed_; }
+    /** Seeks, advances, or resets the evaluated pose. */
     void Seek(float time);
     void Update(float delta_time);
     void ResetPose();
 
+    /** Returns current clip index, time, and duration. */
     uint32_t GetAnimationIndex() const { return animation_index_; }
     float GetTime() const { return time_; }
     float GetDuration() const;
+    /** Returns all evaluated node world transforms. */
     const std::vector<Mat4>& GetNodeWorldTransforms() const {
         return node_world_transforms_;
     }
     Mat4 GetNodeWorldTransform(uint32_t node_index) const;
 
+    /** Builds joint matrices relative to a skinned mesh node. */
     bool BuildSkinMatrices(uint32_t skin_index, uint32_t mesh_node_index,
                            std::vector<Mat4>* matrices) const;
 
@@ -257,17 +282,22 @@ private:
  */
 class GPUSkinningPalette {
 public:
+    /** Creates an uninitialized palette. */
     GPUSkinningPalette() = default;
     ~GPUSkinningPalette();
 
     GPUSkinningPalette(const GPUSkinningPalette&) = delete;
     GPUSkinningPalette& operator=(const GPUSkinningPalette&) = delete;
 
+    /** Allocates one joint-matrix storage buffer per frame slot. */
     bool Initialize(IRenderer* renderer, uint32_t frame_count,
                     uint32_t max_joint_count);
+    /** Releases every palette buffer. */
     void Cleanup();
+    /** Uploads joint matrices for one frame slot. */
     bool Update(uint32_t frame_index,
                 std::span<const Mat4> joint_matrices);
+    /** Binds one frame's palette buffer to material parameters. */
     void Bind(MaterialParameters* material, uint32_t frame_index) const;
 
     uint32_t GetFrameCount() const {

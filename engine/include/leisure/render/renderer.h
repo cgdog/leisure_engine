@@ -33,8 +33,10 @@ namespace leisure {
      * @brief Vertex structure for mesh data.
      */
     struct Vertex {
+        /** Object-space position and optional vertex color. */
         Vec3 position;
         Vec3 color;
+        /** Texture coordinates, normal, and tangent frame. */
         Vec2 texcoord;
         Vec3 normal;
         Vec4 tangent;
@@ -45,6 +47,7 @@ namespace leisure {
     /**
      * @brief Mesh creation data.
      */
+    /** Indexed/non-indexed range defining one logical submesh. */
     struct MeshSubmeshRange {
         uint32_t first_index = 0;
         uint32_t index_count = 0;
@@ -53,12 +56,14 @@ namespace leisure {
         int32_t vertex_offset = 0;
     };
 
+    /** CPU vertex/index data and optional submesh partitions. */
     struct MeshData {
         std::vector<Vertex> vertices;
         std::vector<uint32_t> indices;
         std::vector<MeshSubmeshRange> submeshes;
     };
 
+    /** Fragment depth comparison operation. */
     enum class DepthCompareOp : uint32_t {
         Never = 0,
         Less = 1,
@@ -70,6 +75,7 @@ namespace leisure {
         Always = 7,
     };
 
+    /** Source/destination factor used by color blending. */
     enum class BlendFactor : uint32_t {
         Zero,
         One,
@@ -83,6 +89,7 @@ namespace leisure {
         OneMinusDestinationAlpha,
     };
 
+    /** Arithmetic operation combining scaled source and destination values. */
     enum class BlendOp : uint32_t {
         Add,
         Subtract,
@@ -91,26 +98,33 @@ namespace leisure {
         Max,
     };
 
+    /** Complete backend-independent graphics pipeline state. */
     struct GraphicsPipelineDesc {
+        /** Required vertex and optional fragment shaders. */
         ShaderHandle vertex_shader = INVALID_SHADER;
         ShaderHandle fragment_shader = INVALID_SHADER;
 
+        /** Primitive assembly, rasterization, write-mask, and dynamic state. */
         uint32_t topology = Topology::TriangleList;
         uint32_t polygon_mode = PolygonMode::Fill;
         uint32_t cull_mode = CullMode::Back;
         uint32_t front_face = FrontFace::CounterClockwise;
         uint32_t color_write_mask = ColorComponent::RGBA;
         uint32_t dynamic_states = DynamicState::Viewport | DynamicState::Scissor;
+        /** Compatible color/depth attachment formats and MRT count. */
         RHIFormat color_attachment_format = Format::B8G8R8A8_SRGB;
         uint32_t color_attachment_count = 1;
         RHIFormat depth_attachment_format = Format::D32_SFLOAT;
+        /** Explicit vertex buffer bindings and attributes. */
         std::vector<RHIVertexBinding> vertex_bindings;
         std::vector<RHIVertexAttribute> vertex_attributes;
 
+        /** Depth test/write and comparison state. */
         bool depth_test_enable = true;
         bool depth_write_enable = true;
         DepthCompareOp depth_compare_op = DepthCompareOp::Less;
 
+        /** Independent color and alpha blending state. */
         bool blend_enable = false;
         BlendFactor source_color_blend_factor = BlendFactor::SourceAlpha;
         BlendFactor destination_color_blend_factor =
@@ -122,6 +136,7 @@ namespace leisure {
         BlendOp alpha_blend_op = BlendOp::Add;
     };
 
+    /** Targets, view, clear/load/store, and culling for one scene pass. */
     struct SceneRenderPassDesc {
         TextureHandle color_target = BACKBUFFER_TEXTURE;
         TextureHandle depth_target = BACKBUFFER_TEXTURE;
@@ -137,11 +152,13 @@ namespace leisure {
         bool render_overlay = false;
         bool frustum_culling = true;
 
+        /** Overrides the pass camera with a complete RenderView. */
         void SetRenderView(const RenderView& view) {
             render_view_override = view;
             use_render_view_override = true;
         }
 
+        /** Overrides the pass camera using a view-projection matrix. */
         void SetViewProjection(
             const Mat4& view_projection,
             const Vec3& camera_position = Vec3(0.0f),
@@ -157,6 +174,7 @@ namespace leisure {
         }
     };
 
+    /** Multi-render-target variant of SceneRenderPassDesc. */
     struct MRTSceneRenderPassDesc {
         std::vector<TextureHandle> color_targets;
         TextureHandle depth_target = INVALID_TEXTURE;
@@ -191,6 +209,7 @@ namespace leisure {
         }
     };
 
+    /** Pipeline, target, material, and attachment behavior for fullscreen draw. */
     struct FullscreenPassDesc {
         PipelineHandle pipeline = INVALID_PIPELINE;
         TextureHandle color_target = BACKBUFFER_TEXTURE;
@@ -200,6 +219,7 @@ namespace leisure {
         bool render_overlay = false;
     };
 
+    /** Layered depth target, dimensions, draws, and parameters for shadow work. */
     struct DepthRenderPassDesc {
         PipelineHandle pipeline = INVALID_PIPELINE;
         IRHITexture* depth_texture = nullptr;
@@ -213,6 +233,7 @@ namespace leisure {
             RenderGraphAttachmentOps::ClearDepthStore(1.0f);
     };
 
+    /** Budgets and reuse tolerances for renderer transient-resource pooling. */
     struct RenderGraphTransientPoolPolicy {
         size_t texture_budget_bytes = size_t{64} * 1024 * 1024;
         size_t buffer_budget_bytes = size_t{16} * 1024 * 1024;
@@ -222,6 +243,7 @@ namespace leisure {
         size_t max_buffer_reuse_waste_bytes = size_t{1} * 1024 * 1024;
     };
 
+    /** Current transient pool occupancy and lifetime allocation counters. */
     struct RenderGraphTransientPoolTelemetry {
         RenderGraphTransientPoolPolicy policy;
         size_t free_texture_count = 0;
@@ -244,6 +266,7 @@ namespace leisure {
         uint64_t buffer_evictions = 0;
     };
 
+    /** Worker partitioning and command-recording settings. */
     struct RenderThreadingConfig {
         bool enabled = false;
         uint32_t worker_count = 0;
@@ -252,6 +275,7 @@ namespace leisure {
         bool record_secondary_command_buffers = false;
     };
 
+    /** Latest worker, fallback, visibility, instancing, queue, and timing data. */
     struct RenderThreadingStats {
         bool requested_enabled = false;
         bool active = false;
@@ -276,34 +300,43 @@ namespace leisure {
      */
     class IRenderer {
     public:
+        /** Callback used to append late graph passes after scene rendering. */
         using LateRenderGraphCallback =
             std::function<void(RenderGraph&, const RenderFrameData&, uint32_t)>;
         using BackbufferOverlayCallback =
             std::function<void(IRHICommandBuffer*)>;
 
+        /** Allows destruction through the renderer interface. */
         virtual ~IRenderer() = default;
 
+        /** Initializes renderer state for a device/swapchain pair. */
         virtual bool Initialize(IRHIDevice* device, IRHISwapchain* swapchain) = 0;
+        /** Records and submits rendering for one extracted frame. */
         virtual bool RenderFrame(IRHICommandBuffer* command_buffer,
                                  uint32_t image_index, uint32_t frame_index,
                                  const RenderFrameData& frame_data,
                                  RenderGraph* graph = nullptr) = 0;
+        /** Reclaims per-frame bindings, waits idle, or releases all resources. */
         virtual void ResetBindGroupPool(uint32_t frame_index) = 0;
         virtual void WaitIdle() = 0;
         virtual void Cleanup() = 0;
+        /** Sets optional overlay and late-graph callbacks. */
         virtual void SetOverlayCallback(
             std::function<void(IRHICommandBuffer*)> callback) = 0;
         virtual void SetLateRenderGraphCallback(
             LateRenderGraphCallback callback) = 0;
+        /** Sets non-owning performance/post/deferred integrations. */
         virtual void SetPerformanceStats(PerformanceStats* stats) = 0;
         virtual void SetPostProcessing(PostProcessing* post_processing) = 0;
         virtual void SetDeferredRendering(DeferredRendering* deferred_rendering) = 0;
+        /** Configures and inspects transient pooling. */
         virtual void SetRenderGraphTransientPoolPolicy(
             RenderGraphTransientPoolPolicy policy) = 0;
         virtual RenderGraphTransientPoolPolicy
         GetRenderGraphTransientPoolPolicy() const = 0;
         virtual RenderGraphTransientPoolTelemetry
         GetRenderGraphTransientPoolTelemetry() const = 0;
+        /** Configures and inspects render worker execution. */
         virtual void SetRenderThreadingConfig(
             RenderThreadingConfig config) = 0;
         virtual RenderThreadingConfig GetRenderThreadingConfig() const = 0;
@@ -317,34 +350,41 @@ namespace leisure {
     public:
         // ========== Resource Management ==========
 
+	        /** Loads Slang shader source/artifact and reflects an entry point. */
 	        virtual ShaderHandle LoadShader(const std::string& file_path, const std::string& entry_point) = 0;
 	        virtual bool ReflectShaderLayout(
 	            const std::string& file_path,
 	            const std::string& entry_point,
 	            ShaderLayout* out_layout,
 	            RHIShaderStage* out_stage) = 0;
+	        /** Creates immutable renderer mesh data. */
 	        virtual MeshHandle CreateMesh(const MeshData& mesh_data) = 0;
+        /** Creates graphics or compute pipelines. */
         virtual PipelineHandle CreateGraphicsPipeline(ShaderHandle vertex_shader, ShaderHandle fragment_shader) = 0;
         virtual PipelineHandle CreateGraphicsPipeline(const GraphicsPipelineDesc& desc) = 0;
         virtual PipelineHandle CreateComputePipeline(ShaderHandle compute_shader) = 0;
+        /** Creates, updates, and reads renderer buffers. */
         virtual BufferHandle CreateBuffer(size_t size, RHIBufferUsage usage,
                                           const void* data = nullptr) = 0;
         virtual bool UpdateBuffer(BufferHandle buffer, const void* data, size_t size,
                                   size_t offset = 0) = 0;
         virtual bool ReadBuffer(BufferHandle buffer, void* out_data,
                                 size_t size, size_t offset = 0) const = 0;
+        /** Creates, updates, or destroys instance-data buffers. */
         virtual InstanceBufferHandle CreateInstanceBuffer(
             const std::vector<InstanceData>& instances) = 0;
         virtual bool UpdateInstanceBuffer(
             InstanceBufferHandle buffer,
             const std::vector<InstanceData>& instances) = 0;
         virtual void DestroyInstanceBuffer(InstanceBufferHandle buffer) = 0;
+        /** Records one compute dispatch. */
         virtual bool DispatchCompute(IRHICommandBuffer* command_buffer,
                                      PipelineHandle pipeline,
                                      uint32_t group_count_x,
                                      uint32_t group_count_y,
                                      uint32_t group_count_z,
                                      const MaterialParameters& parameters = {}) = 0;
+        /** Records depth-only, scene, MRT, fullscreen, or overlay passes. */
         virtual bool RenderDepthPass(IRHICommandBuffer* command_buffer,
                                      PipelineHandle pipeline,
                                      IRHITexture* depth_texture,
@@ -371,10 +411,12 @@ namespace leisure {
             BackbufferOverlayCallback callback,
             RenderGraphAttachmentOps color_attachment_ops =
                 RenderGraphAttachmentOps::LoadStore()) = 0;
+        /** Destroys renderer-owned shader, mesh, pipeline, and buffer resources. */
         virtual void DestroyShader(ShaderHandle shader) = 0;
         virtual void DestroyMesh(MeshHandle mesh) = 0;
         virtual void DestroyPipeline(PipelineHandle pipeline) = 0;
         virtual void DestroyBuffer(BufferHandle buffer) = 0;
+        /** Registers, creates, resizes, queries, or destroys textures. */
         virtual TextureHandle RegisterTexture(IRHITexture* texture, IRHISampler* sampler) = 0;
         virtual TextureHandle CreateRenderTexture(
             const RenderTextureDesc& desc) = 0;
@@ -385,6 +427,7 @@ namespace leisure {
         virtual bool GetTextureBinding(
             TextureHandle texture, TextureBindingInfo* binding) const = 0;
         virtual void DestroyTexture(TextureHandle texture) = 0;
+        /** Returns current render extent and backbuffer format. */
         virtual uint32_t GetRenderWidth() const = 0;
         virtual uint32_t GetRenderHeight() const = 0;
         virtual RHITextureFormat GetBackbufferFormat() const = 0;

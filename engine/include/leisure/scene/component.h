@@ -9,11 +9,14 @@ class SceneNode;
  */
 class Component {
 public:
+    /** Detaches and destroys the component through its derived type. */
     virtual ~Component() = default;
 
+    /** Returns the non-owning SceneNode this component is attached to. */
     SceneNode* GetNode() { return node_; }
     const SceneNode* GetNode() const { return node_; }
 
+    /** Enables/disables updates and dispatches lifecycle callbacks. */
     void SetEnabled(bool enabled) {
         if (enabled_ == enabled) {
             return;
@@ -28,9 +31,11 @@ public:
             OnDisable(*node_);
         }
     }
+    /** Returns whether this component receives enabled lifecycle updates. */
     bool IsEnabled() const { return enabled_; }
 
 protected:
+    /** Lifecycle hooks invoked exclusively by the owning SceneNode. */
     virtual void OnAttach(SceneNode&) {}
     virtual void OnDetach(SceneNode&) {}
     virtual void OnStart(SceneNode&) {}
