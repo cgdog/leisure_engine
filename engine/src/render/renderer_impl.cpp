@@ -2414,8 +2414,8 @@ void Renderer::RetireMaterialShaderResource(MaterialShaderResource resource) {
   }
   RetiredMaterialShaderResource retired;
   retired.resource = std::move(resource);
-  retired.retirement = FrameSlotRetirement(
-      static_cast<uint32_t>(frame_bind_groups_.size()));
+  retired.retirement =
+      FrameSlotRetirement(static_cast<uint32_t>(frame_bind_groups_.size()));
   retired_material_shaders_.push_back(std::move(retired));
 }
 
@@ -2456,9 +2456,11 @@ MeshHandle Renderer::CreateMesh(const MeshData &mesh_data) {
         CreateRHIBuffer(device_, index_buffer_size, RHIBufferUsage::Index,
                         mesh_data.indices.data());
 
-    if (index_buffer) {
-      index_count = static_cast<uint32_t>(mesh_data.indices.size());
+    if (!index_buffer) {
+      LOG_ERROR("Failed to create index buffer");
+      return INVALID_MESH;
     }
+    index_count = static_cast<uint32_t>(mesh_data.indices.size());
   }
 
   const BoundingSphere bounds = ComputeBounds(mesh_data);

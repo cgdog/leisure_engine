@@ -35,6 +35,13 @@ struct ShaderHotReloadResult {
   size_t failed = 0;
 };
 
+/** Result of validating or creating user-provided triangle mesh data. */
+struct CustomMeshResult {
+  MeshHandle handle = INVALID_MESH;
+  std::string error;
+  explicit operator bool() const { return handle != INVALID_MESH; }
+};
+
 enum class ShaderReloadState : uint8_t {
   Idle,
   Pending,
@@ -69,7 +76,8 @@ struct EnvironmentTextureHandles {
   }
 };
 
-/** Scene node handle plus imported local transform for one imported model node. */
+/** Scene node handle plus imported local transform for one imported model node.
+ */
 struct InstantiatedModelNode {
   SceneNodeHandle handle;
   Mat4 local_transform = Mat4(1.0f);
@@ -157,10 +165,18 @@ public:
                                      const std::string &cache_key = {});
   MeshHandle UploadMeshData(const MeshData &mesh_data,
                             const std::string &cache_key = {});
+  /** Validates and uploads a user-provided static triangle mesh. */
+  CustomMeshResult CreateCustomMesh(const MeshData &mesh_data,
+                                    const std::string &cache_key = {});
+  /** Validates triangle mesh data without requiring a renderer/device. */
+  static std::string ValidateCustomMeshData(const MeshData &mesh_data);
+  /** Destroys a renderer mesh and removes any cached aliases to it. */
+  void DestroyMesh(MeshHandle mesh);
   /** Finds, loads, or creates renderer mesh handles. */
   MeshHandle FindMesh(const std::string &cache_key) const;
   MeshHandle LoadMesh(const std::string &path, uint32_t submesh_index = 0);
-  MeshHandle CreateProceduralMesh(const std::string &name);
+  MeshHandle CreateProceduralMesh(PrimitiveMeshType type);
+  MeshHandle CreateProceduralMesh(std::string_view name);
 
   /** Registers or loads textures and baked environment maps. */
   TextureHandle RegisterTexture(TextureResourceHandle texture,
@@ -172,13 +188,12 @@ public:
   EnvironmentTextureHandles LoadEnvironmentMap(const std::string &path,
                                                uint32_t cube_face_size);
   /** Creates a hierarchy of renderable Scene nodes from a model resource. */
-  ModelInstantiationResult InstantiateModel(Scene *scene,
-                                            ModelResourceHandle model,
-                                            const ModelInstantiationOptions &desc);
   ModelInstantiationResult
   InstantiateModel(Scene *scene, ModelResourceHandle model,
-                          ShaderHandle shader,
-                          const std::string &mesh_cache_prefix = {});
+                   const ModelInstantiationOptions &desc);
+  ModelInstantiationResult
+  InstantiateModel(Scene *scene, ModelResourceHandle model, ShaderHandle shader,
+                   const std::string &mesh_cache_prefix = {});
 
   /** Forgets cached handles without destroying ResourceManager content. */
   void ClearHandleCache();
@@ -216,7 +231,7 @@ private:
                              const std::string &entry_point) const;
   ModelInstantiationResult
   InstantiateModelResource(Scene *scene, const ModelResource &model,
-                                   const ModelInstantiationOptions &desc);
+                           const ModelInstantiationOptions &desc);
   bool CaptureShaderDependencySnapshot(const std::string &identifier,
                                        const ShaderDesc &desc,
                                        ShaderDependencySnapshot *snapshot,

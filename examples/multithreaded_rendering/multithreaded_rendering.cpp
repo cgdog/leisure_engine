@@ -123,8 +123,9 @@ int main(int argc, char *argv[]) {
     return -1;
   }
 
-  const MeshHandle cube = assets->CreateProceduralMesh("cube");
-  const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
+  const MeshHandle cube = assets->CreateProceduralMesh(PrimitiveMeshType::Cube);
+  const MeshHandle sphere =
+      assets->CreateProceduralMesh(PrimitiveMeshType::Sphere);
   if (cube == INVALID_MESH || sphere == INVALID_MESH) {
     return -1;
   }

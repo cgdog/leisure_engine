@@ -141,9 +141,10 @@ int main(int argc, char *argv[]) {
   if (gizmo_pipeline == INVALID_SHADER)
     return -1;
 
-  const MeshHandle cube = assets->CreateProceduralMesh("cube");
-  const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
-  const MeshHandle quad = assets->CreateProceduralMesh("quad");
+  const MeshHandle cube = assets->CreateProceduralMesh(PrimitiveMeshType::Cube);
+  const MeshHandle sphere =
+      assets->CreateProceduralMesh(PrimitiveMeshType::Sphere);
+  const MeshHandle quad = assets->CreateProceduralMesh(PrimitiveMeshType::Quad);
   if (cube == INVALID_MESH || sphere == INVALID_MESH || quad == INVALID_MESH) {
     return -1;
   }

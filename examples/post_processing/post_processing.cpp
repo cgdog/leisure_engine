@@ -2,8 +2,8 @@
 
 #include <leisure/core/engine.h>
 #include <leisure/core/render_asset_manager.h>
-#include <leisure/render/post_processing.h>
 #include <leisure/render/post_process_asset.h>
+#include <leisure/render/post_processing.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
@@ -50,8 +50,9 @@ int main(int argc, char *argv[]) {
 
   auto pipeline = assets->LoadShader("engine://shaders/simple_color.leshader");
 
-  const MeshHandle cube = assets->CreateProceduralMesh("cube");
-  const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
+  const MeshHandle cube = assets->CreateProceduralMesh(PrimitiveMeshType::Cube);
+  const MeshHandle sphere =
+      assets->CreateProceduralMesh(PrimitiveMeshType::Sphere);
   if (pipeline == INVALID_SHADER || cube == INVALID_MESH ||
       sphere == INVALID_MESH) {
     return -1;
@@ -117,16 +118,16 @@ int main(int argc, char *argv[]) {
       *engine.GetResourceLocator(),
       "engine://shaders/post_processing/example_stack.lepostprocess");
   std::string stack_error;
-  if (!stack_asset ||
-      !ApplyPostProcessStackAsset(stack_asset.asset, &post_processing,
-                                  &stack_error)) {
+  if (!stack_asset || !ApplyPostProcessStackAsset(
+                          stack_asset.asset, &post_processing, &stack_error)) {
     LOG_ERROR("Failed to load post-process stack: {} {}", stack_asset.message,
               stack_error);
     return -1;
   }
   auto *custom_effect = dynamic_cast<FullscreenPostProcessEffect *>(
       post_processing.FindEffect("example.chromatic_aberration"));
-  if (!custom_effect) return -1;
+  if (!custom_effect)
+    return -1;
 
   bool post_enabled = true;
   bool bloom_enabled = true;

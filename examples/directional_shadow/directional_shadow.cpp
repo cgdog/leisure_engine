@@ -73,9 +73,12 @@ int main(int argc, char *argv[]) {
   compute_parameters.SetInt(leisure::ParameterId::Literal("valueCount"),
                             static_cast<int32_t>(compute_values.size()));
 
-  const MeshHandle cube_handle = assets->CreateProceduralMesh("cube");
-  const MeshHandle sphere_handle = assets->CreateProceduralMesh("sphere");
-  const MeshHandle plane_handle = assets->CreateProceduralMesh("quad");
+  const MeshHandle cube_handle =
+      assets->CreateProceduralMesh(PrimitiveMeshType::Cube);
+  const MeshHandle sphere_handle =
+      assets->CreateProceduralMesh(PrimitiveMeshType::Sphere);
+  const MeshHandle plane_handle =
+      assets->CreateProceduralMesh(PrimitiveMeshType::Quad);
   if (cube_handle == INVALID_MESH || sphere_handle == INVALID_MESH ||
       plane_handle == INVALID_MESH) {
     return -1;

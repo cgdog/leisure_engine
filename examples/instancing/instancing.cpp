@@ -32,7 +32,7 @@ int main(int argc, char *argv[]) {
   if (pipeline == INVALID_SHADER) {
     return -1;
   }
-  const MeshHandle mesh = assets->CreateProceduralMesh("cube");
+  const MeshHandle mesh = assets->CreateProceduralMesh(PrimitiveMeshType::Cube);
   if (mesh == INVALID_MESH) {
     return -1;
   }

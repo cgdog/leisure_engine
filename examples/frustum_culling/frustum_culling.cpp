@@ -57,8 +57,9 @@ int main(int argc, char *argv[]) {
   if (gizmo_pipeline == INVALID_SHADER)
     return -1;
 
-  const MeshHandle cube = assets->CreateProceduralMesh("cube");
-  const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
+  const MeshHandle cube = assets->CreateProceduralMesh(PrimitiveMeshType::Cube);
+  const MeshHandle sphere =
+      assets->CreateProceduralMesh(PrimitiveMeshType::Sphere);
   if (cube == INVALID_MESH || sphere == INVALID_MESH)
     return -1;
 
@@ -94,7 +95,8 @@ int main(int argc, char *argv[]) {
     }
   }
 
-  const MeshHandle ground_handle = assets->CreateProceduralMesh("quad");
+  const MeshHandle ground_handle =
+      assets->CreateProceduralMesh(PrimitiveMeshType::Quad);
   if (ground_handle == INVALID_MESH)
     return -1;
   auto ground = scene->CreateNodeForSetup("ground");

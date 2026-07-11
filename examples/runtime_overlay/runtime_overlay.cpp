@@ -115,7 +115,8 @@ int main(int argc, char *argv[]) {
     return -1;
   }
 
-  const MeshHandle sphere_handle = assets->CreateProceduralMesh("sphere");
+  const MeshHandle sphere_handle =
+      assets->CreateProceduralMesh(PrimitiveMeshType::Sphere);
   if (sphere_handle == INVALID_MESH) {
     LOG_ERROR("Failed to upload sphere mesh");
     return -1;

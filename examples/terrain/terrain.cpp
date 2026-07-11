@@ -111,9 +111,11 @@ int main(int argc, char *argv[]) {
     return -1;
   nodes.push_back(terrain_node);
 
-  const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
-  const MeshHandle cube = assets->CreateProceduralMesh("cube");
-  const MeshHandle capsule = assets->CreateProceduralMesh("capsule");
+  const MeshHandle sphere =
+      assets->CreateProceduralMesh(PrimitiveMeshType::Sphere);
+  const MeshHandle cube = assets->CreateProceduralMesh(PrimitiveMeshType::Cube);
+  const MeshHandle capsule =
+      assets->CreateProceduralMesh(PrimitiveMeshType::Capsule);
   if (sphere == INVALID_MESH || cube == INVALID_MESH ||
       capsule == INVALID_MESH) {
     return -1;

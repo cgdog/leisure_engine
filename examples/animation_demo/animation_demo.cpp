@@ -195,7 +195,8 @@ int main(int argc, char *argv[]) {
 
   // CPU property animation: a procedural cube animates position, scale, and
   // a material property through callback-backed keyframe tracks.
-  const MeshHandle cube_mesh_handle = assets->CreateProceduralMesh("cube");
+  const MeshHandle cube_mesh_handle =
+      assets->CreateProceduralMesh(PrimitiveMeshType::Cube);
   if (cube_mesh_handle == INVALID_MESH) {
     LOG_ERROR("Failed to create animation demo cube mesh");
     return -1;

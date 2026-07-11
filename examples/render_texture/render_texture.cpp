@@ -67,8 +67,9 @@ int main(int argc, char *argv[]) {
   auto quad_pipeline =
       assets->LoadShader("engine://shaders/textured_quad.leshader");
 
-  const MeshHandle cube = assets->CreateProceduralMesh("cube");
-  const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
+  const MeshHandle cube = assets->CreateProceduralMesh(PrimitiveMeshType::Cube);
+  const MeshHandle sphere =
+      assets->CreateProceduralMesh(PrimitiveMeshType::Sphere);
   const MeshHandle quad =
       assets->UploadMeshData(MakeDisplayQuad(), "render_texture:display_quad");
   if (scene_pipeline == INVALID_SHADER || quad_pipeline == INVALID_SHADER ||

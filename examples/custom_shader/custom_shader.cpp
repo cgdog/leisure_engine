@@ -39,7 +39,8 @@ int main(int argc, char *argv[]) {
   auto *window = engine.GetWindow();
   auto *input = engine.GetInputSystem();
 
-  MeshHandle mesh_handle = assets->CreateProceduralMesh("sphere");
+  MeshHandle mesh_handle =
+      assets->CreateProceduralMesh(PrimitiveMeshType::Sphere);
   if (mesh_handle == INVALID_MESH) {
     LOG_ERROR("Failed to create renderer mesh");
     return -1;

@@ -106,7 +106,8 @@ void ModelInstantiationResult::SetModelMatrix(const Mat4 &matrix) const {
   }
 }
 
-SceneNode *ModelInstantiationResult::ResolveNode(const InstantiatedModelNode &node) const {
+SceneNode *
+ModelInstantiationResult::ResolveNode(const InstantiatedModelNode &node) const {
   return scene_ ? scene_->GetNode(node.handle) : nullptr;
 }
 
@@ -624,6 +625,61 @@ MeshHandle RenderAssetManager::UploadMeshData(const MeshData &mesh_data,
   return handle;
 }
 
+std::string
+RenderAssetManager::ValidateCustomMeshData(const MeshData &mesh_data) {
+  if (mesh_data.vertices.empty())
+    return "custom mesh has no vertices";
+  if (mesh_data.indices.empty())
+    return "custom triangle mesh has no indices";
+  if (mesh_data.indices.size() % 3 != 0)
+    return "custom triangle mesh index count must be divisible by 3";
+  for (size_t i = 0; i < mesh_data.indices.size(); ++i) {
+    if (mesh_data.indices[i] >= mesh_data.vertices.size()) {
+      return "custom mesh index " + std::to_string(i) + " is out of range";
+    }
+  }
+  for (size_t i = 0; i < mesh_data.submeshes.size(); ++i) {
+    const auto &range = mesh_data.submeshes[i];
+    if (range.index_count % 3 != 0 ||
+        static_cast<uint64_t>(range.first_index) + range.index_count >
+            mesh_data.indices.size()) {
+      return "custom mesh submesh " + std::to_string(i) +
+             " has an invalid triangle index range";
+    }
+    if (static_cast<uint64_t>(range.first_vertex) + range.vertex_count >
+        mesh_data.vertices.size()) {
+      return "custom mesh submesh " + std::to_string(i) +
+             " has an invalid vertex range";
+    }
+  }
+  return {};
+}
+
+CustomMeshResult
+RenderAssetManager::CreateCustomMesh(const MeshData &mesh_data,
+                                     const std::string &cache_key) {
+  CustomMeshResult result;
+  result.error = ValidateCustomMeshData(mesh_data);
+  if (!result.error.empty())
+    return result;
+  result.handle = UploadMeshData(mesh_data, cache_key);
+  if (result.handle == INVALID_MESH)
+    result.error = "failed to upload custom mesh to the renderer";
+  return result;
+}
+
+void RenderAssetManager::DestroyMesh(MeshHandle mesh) {
+  if (!renderer_ || mesh == INVALID_MESH)
+    return;
+  for (auto it = meshes_.begin(); it != meshes_.end();) {
+    if (it->second == mesh)
+      it = meshes_.erase(it);
+    else
+      ++it;
+  }
+  renderer_->DestroyMesh(mesh);
+}
+
 MeshHandle RenderAssetManager::FindMesh(const std::string &cache_key) const {
   if (cache_key.empty()) {
     return INVALID_MESH;
@@ -651,20 +707,29 @@ MeshHandle RenderAssetManager::LoadMesh(const std::string &path,
   return UploadMesh(mesh_handle, submesh_index, key);
 }
 
-MeshHandle RenderAssetManager::CreateProceduralMesh(const std::string &name) {
+MeshHandle RenderAssetManager::CreateProceduralMesh(PrimitiveMeshType type) {
   if (!resources_) {
     LOG_ERROR("RenderAssetManager has no resource manager");
     return INVALID_MESH;
   }
 
-  const std::string key = "procedural:" + name;
+  const std::string key = "procedural:" + std::string(ToString(type));
   auto it = meshes_.find(key);
   if (it != meshes_.end()) {
     return it->second;
   }
 
-  const MeshResourceHandle mesh_handle = resources_->CreateProceduralMesh(name);
+  const MeshResourceHandle mesh_handle = resources_->CreateProceduralMesh(type);
   return UploadMesh(mesh_handle, 0, key);
+}
+
+MeshHandle RenderAssetManager::CreateProceduralMesh(std::string_view name) {
+  const auto type = ParsePrimitiveMeshType(name);
+  if (!type) {
+    LOG_WARN("Unknown procedural mesh type: {}", name);
+    return INVALID_MESH;
+  }
+  return CreateProceduralMesh(*type);
 }
 
 TextureHandle
@@ -781,9 +846,10 @@ RenderAssetManager::LoadEnvironmentMap(const std::string &path,
   return handles;
 }
 
-ModelInstantiationResult RenderAssetManager::InstantiateModel(
-    Scene *scene, ModelResourceHandle model_handle,
-    const ModelInstantiationOptions &desc) {
+ModelInstantiationResult
+RenderAssetManager::InstantiateModel(Scene *scene,
+                                     ModelResourceHandle model_handle,
+                                     const ModelInstantiationOptions &desc) {
   ModelInstantiationResult instance;
   instance.scene_ = scene;
   if (!resources_) {
@@ -801,12 +867,12 @@ ModelInstantiationResult RenderAssetManager::InstantiateModel(
 }
 
 ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
-    Scene *scene, const ModelResource &model, const ModelInstantiationOptions &desc) {
+    Scene *scene, const ModelResource &model,
+    const ModelInstantiationOptions &desc) {
   ModelInstantiationResult instance;
   instance.scene_ = scene;
   if (!scene || !model.IsLoaded() || desc.shader == INVALID_SHADER) {
-    LOG_ERROR(
-        "Cannot instantiate model: missing scene, model, or Shader");
+    LOG_ERROR("Cannot instantiate model: missing scene, model, or Shader");
     return instance;
   }
 
@@ -885,8 +951,8 @@ ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
                                  ? "node_" + std::to_string(node_index)
                                  : source.name;
     SceneNode *node = scene->CreateNodeForSetup(name);
-    if (!node || !node->GetTransform().SetLocalMatrix(
-                     source.transform.ToMatrix())) {
+    if (!node ||
+        !node->GetTransform().SetLocalMatrix(source.transform.ToMatrix())) {
       LOG_ERROR("Failed to create model node '{}'", name);
       scene->RemoveNode(instance.root_);
       instance.root_ = {};
@@ -897,8 +963,7 @@ ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
     // Keep every provisional node under the transaction root immediately so
     // any later failure can remove the complete partial hierarchy atomically.
     model_root->AddChild(node);
-    instance.nodes_.push_back(
-        {node->GetHandle(), source.transform.ToMatrix()});
+    instance.nodes_.push_back({node->GetHandle(), source.transform.ToMatrix()});
     if (source.mesh_index >= 0) {
       if (!attach_mesh(node, static_cast<uint32_t>(source.mesh_index))) {
         LOG_ERROR("Failed to instantiate mesh {} for model node '{}'",
@@ -924,8 +989,8 @@ ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
   if (model_nodes.empty()) {
     for (uint32_t mesh_index = 0; mesh_index < model.GetMeshes().size();
          ++mesh_index) {
-      SceneNode *node = scene->CreateNodeForSetup(
-          "mesh_" + std::to_string(mesh_index));
+      SceneNode *node =
+          scene->CreateNodeForSetup("mesh_" + std::to_string(mesh_index));
       model_root->AddChild(node);
       if (!attach_mesh(node, mesh_index)) {
         scene->RemoveNode(instance.root_);
@@ -946,9 +1011,10 @@ ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
   return instance;
 }
 
-ModelInstantiationResult RenderAssetManager::InstantiateModel(
-    Scene *scene, ModelResourceHandle model, ShaderHandle shader,
-    const std::string &mesh_cache_prefix) {
+ModelInstantiationResult
+RenderAssetManager::InstantiateModel(Scene *scene, ModelResourceHandle model,
+                                     ShaderHandle shader,
+                                     const std::string &mesh_cache_prefix) {
   ModelInstantiationOptions desc;
   desc.shader = shader;
   desc.mesh_cache_prefix = mesh_cache_prefix;

@@ -74,8 +74,10 @@ int main(int argc, char *argv[]) {
     return -1;
   }
 
-  const MeshHandle floor_mesh = assets->CreateProceduralMesh("cube");
-  const MeshHandle pillar_mesh = assets->CreateProceduralMesh("cylinder");
+  const MeshHandle floor_mesh =
+      assets->CreateProceduralMesh(PrimitiveMeshType::Cube);
+  const MeshHandle pillar_mesh =
+      assets->CreateProceduralMesh(PrimitiveMeshType::Cylinder);
   const MeshHandle particle_mesh = assets->UploadMeshData(
       CreateParticleBillboardMeshData(), "particles:billboard_quad");
   if (floor_mesh == INVALID_MESH || pillar_mesh == INVALID_MESH ||

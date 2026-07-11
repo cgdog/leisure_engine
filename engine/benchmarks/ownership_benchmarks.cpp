@@ -223,7 +223,7 @@ int main(int argc, char *argv[]) {
   leisure::ResourceLocator resource_locator;
   leisure::ResourceManager resources(nullptr, resource_locator);
   const leisure::MeshResourceHandle cube =
-      resources.CreateProceduralMesh("cube");
+      resources.CreateProceduralMesh(PrimitiveMeshType::Cube);
   if (!cube.IsValid()) {
     std::cerr << "Failed to create the resource cache benchmark fixture\n";
     return 1;
@@ -243,14 +243,14 @@ int main(int argc, char *argv[]) {
         render_scene.BuildRenderFrameData(&frame_data);
         return static_cast<uint64_t>(frame_data.draws.size());
       }));
-  results.push_back(
-      RunBenchmark("resource_cache_load_hit", options.cache_iterations, 1,
-                   options.warmup_iterations, [&resources]() {
-                     const leisure::MeshResourceHandle handle =
-                         resources.CreateProceduralMesh("cube");
-                     return static_cast<uint64_t>(handle.id.index) +
-                            static_cast<uint64_t>(handle.id.generation);
-                   }));
+  results.push_back(RunBenchmark(
+      "resource_cache_load_hit", options.cache_iterations, 1,
+      options.warmup_iterations, [&resources]() {
+        const leisure::MeshResourceHandle handle =
+            resources.CreateProceduralMesh(PrimitiveMeshType::Cube);
+        return static_cast<uint64_t>(handle.id.index) +
+               static_cast<uint64_t>(handle.id.generation);
+      }));
 
   PrintResults(options, results);
   return 0;

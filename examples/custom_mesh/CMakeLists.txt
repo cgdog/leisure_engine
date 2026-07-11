@@ -1,0 +1,2 @@
+add_executable(custom_mesh custom_mesh.cpp)
+target_link_libraries(custom_mesh PRIVATE leisure_engine)

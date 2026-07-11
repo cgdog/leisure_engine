@@ -35,6 +35,44 @@
 #include <tinyexr.h>
 
 namespace leisure {
+
+std::string_view ToString(PrimitiveMeshType type) {
+  switch (type) {
+  case PrimitiveMeshType::Cube:
+    return "cube";
+  case PrimitiveMeshType::Sphere:
+    return "sphere";
+  case PrimitiveMeshType::Icosphere:
+    return "icosphere";
+  case PrimitiveMeshType::Capsule:
+    return "capsule";
+  case PrimitiveMeshType::Quad:
+    return "quad";
+  case PrimitiveMeshType::Cylinder:
+    return "cylinder";
+  case PrimitiveMeshType::Cone:
+    return "cone";
+  }
+  return "unknown";
+}
+
+std::optional<PrimitiveMeshType> ParsePrimitiveMeshType(std::string_view name) {
+  if (name == "cube")
+    return PrimitiveMeshType::Cube;
+  if (name == "sphere")
+    return PrimitiveMeshType::Sphere;
+  if (name == "icosphere")
+    return PrimitiveMeshType::Icosphere;
+  if (name == "capsule")
+    return PrimitiveMeshType::Capsule;
+  if (name == "quad")
+    return PrimitiveMeshType::Quad;
+  if (name == "cylinder")
+    return PrimitiveMeshType::Cylinder;
+  if (name == "cone")
+    return PrimitiveMeshType::Cone;
+  return std::nullopt;
+}
 namespace {
 
 std::string LowercaseExtension(const std::string &path) {
@@ -91,18 +129,18 @@ void MergeTransformedBounds(ResourceBounds *bounds,
 
 Mat4 UFBXMatrixToMat4(const ufbx_matrix &matrix) {
   Mat4 result(1.0f);
-  result[0] = Vec4(static_cast<float>(matrix.m00),
-                   static_cast<float>(matrix.m10),
-                   static_cast<float>(matrix.m20), 0.0f);
-  result[1] = Vec4(static_cast<float>(matrix.m01),
-                   static_cast<float>(matrix.m11),
-                   static_cast<float>(matrix.m21), 0.0f);
-  result[2] = Vec4(static_cast<float>(matrix.m02),
-                   static_cast<float>(matrix.m12),
-                   static_cast<float>(matrix.m22), 0.0f);
-  result[3] = Vec4(static_cast<float>(matrix.m03),
-                   static_cast<float>(matrix.m13),
-                   static_cast<float>(matrix.m23), 1.0f);
+  result[0] =
+      Vec4(static_cast<float>(matrix.m00), static_cast<float>(matrix.m10),
+           static_cast<float>(matrix.m20), 0.0f);
+  result[1] =
+      Vec4(static_cast<float>(matrix.m01), static_cast<float>(matrix.m11),
+           static_cast<float>(matrix.m21), 0.0f);
+  result[2] =
+      Vec4(static_cast<float>(matrix.m02), static_cast<float>(matrix.m12),
+           static_cast<float>(matrix.m22), 0.0f);
+  result[3] =
+      Vec4(static_cast<float>(matrix.m03), static_cast<float>(matrix.m13),
+           static_cast<float>(matrix.m23), 1.0f);
   return result;
 }
 
@@ -707,7 +745,7 @@ ResourceManager::StoreMeshResource(const std::string &cache_key,
 
 ModelResourceHandle
 ResourceManager::StoreModelResource(const std::string &cache_key,
-                                        std::unique_ptr<ModelResource> model) {
+                                    std::unique_ptr<ModelResource> model) {
   if (!model) {
     return {};
   }
@@ -991,7 +1029,7 @@ MeshResourceHandle ResourceManager::LoadMesh(const std::string &path) {
 
 std::unique_ptr<ModelResource>
 ResourceManager::ImportFilmboxModel(const std::string &path,
-                              const ResourceLocation &source_location) {
+                                    const ResourceLocation &source_location) {
   ufbx_load_opts options{};
   options.generate_missing_normals = true;
   options.ignore_missing_external_files = true;
@@ -1020,8 +1058,7 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
 
   std::unordered_map<std::string, TextureResourceHandle> fbx_textures;
   auto load_fbx_texture = [&](const ufbx_material_map &map, bool srgb,
-                              const char *usage)
-      -> const Texture * {
+                              const char *usage) -> const Texture * {
     if (!map.texture) {
       return nullptr;
     }
@@ -1033,9 +1070,8 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
     if (!source_texture || source_texture->type != UFBX_TEXTURE_FILE) {
       model->subresource_diagnostics_.push_back({
           .kind = "texture",
-          .source_index = map.texture
-                              ? static_cast<int32_t>(map.texture->typed_id)
-                              : -1,
+          .source_index =
+              map.texture ? static_cast<int32_t>(map.texture->typed_id) : -1,
           .detail = std::string("Unsupported FBX texture type for ") + usage,
       });
       return nullptr;
@@ -1100,8 +1136,8 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
         source_location.relative_path.parent_path() /
         std::filesystem::path(logical_filename.empty() ? filename
                                                        : logical_filename);
-    const std::string texture_identifier = source_location.scheme + "://" +
-                                           logical_path.generic_string();
+    const std::string texture_identifier =
+        source_location.scheme + "://" + logical_path.generic_string();
     const TextureResourceHandle handle = LoadTexture(texture_identifier, srgb);
     const Texture *texture = GetTexture(handle);
     if (!texture) {
@@ -1127,21 +1163,19 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
     const ufbx_material_map &base = source->pbr.base_color;
     const ufbx_material_map &metallic = source->pbr.metalness;
     const ufbx_material_map &roughness = source->pbr.roughness;
-    const Vec4 base_color(
-        static_cast<float>(base.value_vec4.x),
-        static_cast<float>(base.value_vec4.y),
-        static_cast<float>(base.value_vec4.z),
-        base.value_components >= 4 ? static_cast<float>(base.value_vec4.w)
-                                   : 1.0f);
+    const Vec4 base_color(static_cast<float>(base.value_vec4.x),
+                          static_cast<float>(base.value_vec4.y),
+                          static_cast<float>(base.value_vec4.z),
+                          base.value_components >= 4
+                              ? static_cast<float>(base.value_vec4.w)
+                              : 1.0f);
     material.SetVector4(ParameterId::Literal("baseColorFactor"), base_color);
-    material.SetFloat(ParameterId::Literal("metallicFactor"),
-                      metallic.has_value
-                          ? static_cast<float>(metallic.value_real)
-                          : 0.0f);
-    material.SetFloat(ParameterId::Literal("roughnessFactor"),
-                      roughness.has_value
-                          ? static_cast<float>(roughness.value_real)
-                          : 0.8f);
+    material.SetFloat(
+        ParameterId::Literal("metallicFactor"),
+        metallic.has_value ? static_cast<float>(metallic.value_real) : 0.0f);
+    material.SetFloat(
+        ParameterId::Literal("roughnessFactor"),
+        roughness.has_value ? static_cast<float>(roughness.value_real) : 0.8f);
     material.SetFloat(ParameterId::Literal("occlusionStrength"), 1.0f);
     material.SetFloat(ParameterId::Literal("emissiveStrength"), 0.0f);
     material.SetInt(ParameterId::Literal("useAlbedoTexture"), 0);
@@ -1150,10 +1184,9 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
     material.SetInt(ParameterId::Literal("useOcclusionTexture"), 0);
     material.SetInt(ParameterId::Literal("useEmissiveTexture"), 0);
 
-    const ufbx_material_map &base_texture_map =
-        source->pbr.base_color.texture
-            ? source->pbr.base_color
-            : source->fbx.diffuse_color;
+    const ufbx_material_map &base_texture_map = source->pbr.base_color.texture
+                                                    ? source->pbr.base_color
+                                                    : source->fbx.diffuse_color;
     if (const Texture *texture =
             load_fbx_texture(base_texture_map, true, "base color")) {
       material.SetTexturePath("gAlbedoMap", texture->GetPath());
@@ -1170,17 +1203,16 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
       material.SetInt(ParameterId::Literal("useNormalTexture"), 1);
     }
     const ufbx_material_map &emissive_texture_map =
-        source->pbr.emission_color.texture
-            ? source->pbr.emission_color
-            : source->fbx.emission_color;
-    if (const Texture *texture = load_fbx_texture(
-            emissive_texture_map, true, "emissive")) {
+        source->pbr.emission_color.texture ? source->pbr.emission_color
+                                           : source->fbx.emission_color;
+    if (const Texture *texture =
+            load_fbx_texture(emissive_texture_map, true, "emissive")) {
       material.SetTexturePath("gEmissiveMap", texture->GetPath());
       material.SetInt(ParameterId::Literal("useEmissiveTexture"), 1);
       material.SetFloat(ParameterId::Literal("emissiveStrength"), 1.0f);
     }
-    if (const Texture *texture = load_fbx_texture(
-            source->pbr.ambient_occlusion, false, "ambient occlusion")) {
+    if (const Texture *texture = load_fbx_texture(source->pbr.ambient_occlusion,
+                                                  false, "ambient occlusion")) {
       material.SetTexturePath("gOcclusionMap", texture->GetPath());
       material.SetInt(ParameterId::Literal("useOcclusionTexture"), 1);
     }
@@ -1190,8 +1222,7 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
       if (const Texture *texture = load_fbx_texture(
               source->pbr.metalness, false, "metallic-roughness")) {
         material.SetTexturePath("gMetallicRoughnessMap", texture->GetPath());
-        material.SetInt(
-            ParameterId::Literal("useMetallicRoughnessTexture"), 1);
+        material.SetInt(ParameterId::Literal("useMetallicRoughnessTexture"), 1);
       }
     } else if (metallic_texture || roughness_texture) {
       model->subresource_diagnostics_.push_back({
@@ -1254,9 +1285,10 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
 
       for (size_t face_index = 0; face_index < source->faces.count;
            ++face_index) {
-        const uint32_t face_material = source->face_material.count > face_index
-                                           ? source->face_material.data[face_index]
-                                           : 0;
+        const uint32_t face_material =
+            source->face_material.count > face_index
+                ? source->face_material.data[face_index]
+                : 0;
         if (face_material != material_slot) {
           continue;
         }
@@ -1269,15 +1301,15 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
               ufbx_get_vertex_vec3(&source->vertex_position, source_index);
           const ufbx_vec3 n =
               ufbx_get_vertex_vec3(&source->vertex_normal, source_index);
-          const ufbx_vec2 uv = source->vertex_uv.exists
-                                   ? ufbx_get_vertex_vec2(&source->vertex_uv,
-                                                          source_index)
-                                   : ufbx_vec2{};
+          const ufbx_vec2 uv =
+              source->vertex_uv.exists
+                  ? ufbx_get_vertex_vec2(&source->vertex_uv, source_index)
+                  : ufbx_vec2{};
           ufbx_vec3 tangent{};
           tangent.x = 1.0;
           if (source->vertex_tangent.exists) {
-            tangent = ufbx_get_vertex_vec3(&source->vertex_tangent,
-                                           source_index);
+            tangent =
+                ufbx_get_vertex_vec3(&source->vertex_tangent, source_index);
           }
           Mesh::Vertex vertex{};
           vertex.position[0] = static_cast<float>(p.x);
@@ -1293,8 +1325,7 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
           vertex.tangent[2] = static_cast<float>(tangent.z);
           vertex.tangent[3] = 1.0f;
           if (source->skin_deformers.count > 0) {
-            const ufbx_skin_deformer *skin =
-                source->skin_deformers.data[0];
+            const ufbx_skin_deformer *skin = source->skin_deformers.data[0];
             const uint32_t logical_vertex =
                 source->vertex_indices.data[source_index];
             if (skin && logical_vertex < skin->vertices.count) {
@@ -1323,9 +1354,9 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
           mesh.vertices_.push_back(vertex);
           mesh.indices_.push_back(
               static_cast<uint32_t>(mesh.vertices_.size() - 1));
-          ExpandBounds(&mesh.bounds_, Vec3(vertex.position[0],
-                                           vertex.position[1],
-                                           vertex.position[2]));
+          ExpandBounds(
+              &mesh.bounds_,
+              Vec3(vertex.position[0], vertex.position[1], vertex.position[2]));
         }
       }
       submesh.index_count =
@@ -1364,27 +1395,24 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
     }
     ModelNodeData &node = model->nodes_[source->typed_id];
     node.name.assign(source->name.data, source->name.length);
-    node.parent_index = source->parent
-                            ? static_cast<int32_t>(source->parent->typed_id)
-                            : -1;
-    node.mesh_index = source->mesh
-                          ? static_cast<int32_t>(source->mesh->typed_id)
-                          : -1;
+    node.parent_index =
+        source->parent ? static_cast<int32_t>(source->parent->typed_id) : -1;
+    node.mesh_index =
+        source->mesh ? static_cast<int32_t>(source->mesh->typed_id) : -1;
     if (source->mesh && source->mesh->skin_deformers.count > 0 &&
         source->mesh->skin_deformers.data[0]) {
-      node.skin_index = static_cast<int32_t>(
-          source->mesh->skin_deformers.data[0]->typed_id);
+      node.skin_index =
+          static_cast<int32_t>(source->mesh->skin_deformers.data[0]->typed_id);
     }
     const ufbx_transform &transform = source->local_transform;
     node.transform.translation =
         Vec3(static_cast<float>(transform.translation.x),
              static_cast<float>(transform.translation.y),
              static_cast<float>(transform.translation.z));
-    node.transform.rotation =
-        Quat(static_cast<float>(transform.rotation.w),
-             static_cast<float>(transform.rotation.x),
-             static_cast<float>(transform.rotation.y),
-             static_cast<float>(transform.rotation.z));
+    node.transform.rotation = Quat(static_cast<float>(transform.rotation.w),
+                                   static_cast<float>(transform.rotation.x),
+                                   static_cast<float>(transform.rotation.y),
+                                   static_cast<float>(transform.rotation.z));
     node.transform.scale = Vec3(static_cast<float>(transform.scale.x),
                                 static_cast<float>(transform.scale.y),
                                 static_cast<float>(transform.scale.z));
@@ -1463,15 +1491,13 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
         channel.values.reserve(node.rotation_keys.count);
         for (const ufbx_baked_quat &key : node.rotation_keys) {
           channel.times.push_back(static_cast<float>(key.time));
-          channel.values.emplace_back(static_cast<float>(key.value.x),
-                                      static_cast<float>(key.value.y),
-                                      static_cast<float>(key.value.z),
-                                      static_cast<float>(key.value.w));
+          channel.values.emplace_back(
+              static_cast<float>(key.value.x), static_cast<float>(key.value.y),
+              static_cast<float>(key.value.z), static_cast<float>(key.value.w));
         }
         clip.channels.push_back(std::move(channel));
       }
-      append_vec3_channel(node, node.scale_keys,
-                          ModelAnimationPath::Scale);
+      append_vec3_channel(node, node.scale_keys, ModelAnimationPath::Scale);
     }
     ufbx_free_baked_anim(baked);
     if (!clip.channels.empty()) {
@@ -1488,7 +1514,7 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
 
 std::unique_ptr<ModelResource>
 ResourceManager::ImportKhronosModel(const std::string &resolved_path,
-                               const ResourceLocation &resolution) {
+                                    const ResourceLocation &resolution) {
   const std::string extension = LowercaseExtension(resolved_path);
   auto model = std::make_unique<ModelResource>();
   model->path_ = resolved_path;
@@ -2511,29 +2537,30 @@ ModelResourceHandle ResourceManager::LoadModel(const std::string &path) {
 }
 
 MeshResourceHandle
-ResourceManager::CreateProceduralMesh(const std::string &name) {
+ResourceManager::CreateProceduralMesh(PrimitiveMeshType type) {
+  const std::string name(ToString(type));
   // Check cache first
-  auto it = meshes_.find(name);
-  if (it != meshes_.end()) {
+  auto it = primitive_meshes_.find(type);
+  if (it != primitive_meshes_.end()) {
     LOG_DEBUG("Procedural mesh cache hit: {}", name);
     return it->second;
   }
 
   std::unique_ptr<Mesh> mesh;
 
-  if (name == "cube") {
+  if (type == PrimitiveMeshType::Cube) {
     mesh = CreateCube();
-  } else if (name == "sphere") {
+  } else if (type == PrimitiveMeshType::Sphere) {
     mesh = CreateSphere();
-  } else if (name == "icosphere") {
+  } else if (type == PrimitiveMeshType::Icosphere) {
     mesh = CreateIcosphere();
-  } else if (name == "capsule") {
+  } else if (type == PrimitiveMeshType::Capsule) {
     mesh = CreateCapsule();
-  } else if (name == "quad") {
+  } else if (type == PrimitiveMeshType::Quad) {
     mesh = CreateQuad();
-  } else if (name == "cylinder") {
+  } else if (type == PrimitiveMeshType::Cylinder) {
     mesh = CreateCylinder();
-  } else if (name == "cone") {
+  } else if (type == PrimitiveMeshType::Cone) {
     mesh = CreateCone();
   } else {
     LOG_WARN("Unknown procedural mesh type: {}", name);
@@ -2543,15 +2570,29 @@ ResourceManager::CreateProceduralMesh(const std::string &name) {
   if (mesh) {
     LOG_INFO("Procedural mesh created: {} ({} vertices, {} indices)", name,
              mesh->GetVertexCount(), mesh->GetIndexCount());
-    return StoreMeshResource(name, std::move(mesh));
+    const MeshResourceHandle handle =
+        StoreMeshResource("procedural:" + name, std::move(mesh));
+    primitive_meshes_[type] = handle;
+    return handle;
   }
 
   return {};
 }
 
+MeshResourceHandle
+ResourceManager::CreateProceduralMesh(std::string_view name) {
+  const auto type = ParsePrimitiveMeshType(name);
+  if (!type) {
+    LOG_WARN("Unknown procedural mesh type: {}", name);
+    return {};
+  }
+  return CreateProceduralMesh(*type);
+}
+
 void ResourceManager::ClearCache() {
   textures_.clear();
   meshes_.clear();
+  primitive_meshes_.clear();
   models_.clear();
   environment_maps_.clear();
   model_slots_.clear();
@@ -2765,9 +2806,10 @@ ResourceManager::LoadTextureFromFile(const std::string &path, bool srgb) {
   return texture;
 }
 
-std::unique_ptr<Texture> ResourceManager::LoadTextureFromMemory(
-    const uint8_t *data, size_t size, const std::string &cache_path,
-    bool srgb) {
+std::unique_ptr<Texture>
+ResourceManager::LoadTextureFromMemory(const uint8_t *data, size_t size,
+                                       const std::string &cache_path,
+                                       bool srgb) {
   if (!data || size == 0 || size > static_cast<size_t>(INT_MAX)) {
     SetLastError("Invalid embedded texture data: " + cache_path);
     return nullptr;
@@ -2775,8 +2817,8 @@ std::unique_ptr<Texture> ResourceManager::LoadTextureFromMemory(
   int width = 0;
   int height = 0;
   int channels = 0;
-  stbi_uc *pixels = stbi_load_from_memory(
-      data, static_cast<int>(size), &width, &height, &channels, 4);
+  stbi_uc *pixels = stbi_load_from_memory(data, static_cast<int>(size), &width,
+                                          &height, &channels, 4);
   if (!pixels) {
     SetLastError("Failed to decode embedded image '" + cache_path + "': " +
                  (stbi_failure_reason() ? stbi_failure_reason() : "unknown"));
