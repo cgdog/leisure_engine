@@ -1,0 +1,34 @@
+# Engine systems
+
+## Animation
+
+- `PropertyAnimator` provides callback-backed keyframes for arbitrary properties.
+- `SkeletalAnimator` evaluates glTF node channels/clips and skin matrices; `GPUSkinningPalette` uploads per-frame joint matrices and binds them to materials.
+- Follow `examples/animation_demo` for CPU animation, clip control, skeletal evaluation, and GPU skinning.
+
+## Physics
+
+- Backend-independent `PhysicsWorld` supports rigid bodies, shapes, layers, transforms, forces/impulses, queries, stepping, and scene synchronization.
+- `PhysicsCharacterController` provides capsule character movement/grounding. Jolt 5.5.0 implementation stays private under `engine/src/physics/backend/jolt/`.
+- Follow both programs in `examples/physics`.
+
+## Audio
+
+- `AudioSystem` supports streamed music, decoded clips, one-shots, 2D/3D sources, listener state, looping, fades, attenuation, and Master/Music/SFX/UI buses.
+- Scene-oriented listener/source components synchronize with transforms. `AudioDebugUI` presents snapshots and mixer controls.
+- Follow `examples/audio`.
+
+## UI
+
+- `ToolUI` is backend-neutral immediate-mode development UI with windows, menus, widgets, tables, trees, canvas, images, child regions, drag/drop, and capture queries; Dear ImGui/GLFW/Vulkan stays internal.
+- `OverlayUI` is lightweight runtime HUD drawing: panels, styled/localized text, progress bars, images, screen/world lines and labels, anchors, linear/flow layouts, and world projection.
+- Retained runtime UI builds interactive retained widgets/layout over the runtime UI path. Use `examples/runtime_overlay` and `retained_runtime_ui`.
+
+## Terrain
+
+- `Terrain` builds height-grid meshes, normals, sampled heights, and scene nodes from `TerrainDesc`. Follow `examples/terrain`.
+
+## Serialization
+
+- `SerializationValue` is the JSON-like value model.
+- `SaveSystem` provides versioning/migrations, checksum validation, async writes, temp-file commits, backups, and recovery. Follow `examples/serialization`.

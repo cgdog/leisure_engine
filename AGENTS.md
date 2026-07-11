@@ -2,6 +2,22 @@
 
 This file gives AI agents the project context needed to work on `leisure_engine`.
 
+## Project Skill Maintenance
+
+Use the repository skill at `.agents/skills/leisure-engine/SKILL.md` for Leisure
+Engine implementation, debugging, review, testing, packaging, and game/example
+integration work. Its references are the maintained AI-facing capability and
+workflow guide for the engine.
+
+Every change to engine source or shaders under `engine/include/`, `engine/src/`,
+or `engine/shaders/` must review the Leisure Engine skill in the same change.
+Update `SKILL.md` and/or its `references/` whenever the change affects public
+APIs, behavior, architecture, supported features or formats, examples, build or
+packaging steps, limitations, or validation guidance. A source change is not
+complete if it leaves the skill materially inaccurate. In the final handoff,
+state which skill files were updated, or explicitly state that the skill was
+reviewed and required no content change.
+
 ## Project Overview
 
 `leisure_engine` is an in-development C++ game engine. The current focus is rendering, physics, input/events, animation, terrain, audio, serialization, a small scene layer, resource loading, engine-integrated tooling, runtime HUD rendering, and example programs used to validate engine features.

@@ -1,0 +1,30 @@
+# Core, scene, and input
+
+## Runtime and lifecycle
+
+- `EngineConfig` controls windowing, backend, VSync/FPS limiting, frames in flight, UI, shader hot reload, performance sampling, physics, audio, cascaded shadows, input, runtime paths, and render threading.
+- Use `Application::OnStart/OnUpdate/OnShutdown` or Engine callbacks. Per-frame order is update, physics, component scripts, immutable render extraction, overlay, RenderGraph, scene/post passes, overlay/ToolUI, present.
+- Use `RequestShutdown`, close-request interception, screenshots, time/performance accessors, and subsystem getters from `core/engine.h`.
+- Runtime paths and logical resource lookup live in `runtime_paths.h`, `resource_locator.h`, and `docs/RUNTIME_RESOURCE_PATH_ARCHITECTURE.md`.
+
+## Scene and components
+
+- `Scene` owns a handle-based node hierarchy. `SceneNode` supplies parent/child transforms, enabled state, components, and render submission.
+- Built-ins include `MeshRenderer`, `CameraComponent`, `LightComponent`, native `Component` lifecycle/callback components, audio listener/source integration, and camera/controller helpers.
+- The scene extracts immutable `RenderFrameData`; do not retain mutable scene pointers in render-thread work.
+- Frustum culling, multiple cameras/viewports, split screen, local/directional lights, instancing, and world transforms have runnable examples.
+
+## Input and events
+
+- `InputSystem` supports keyboard, mouse, gamepad, text/composition input, capture state, polling, action maps, typed values, phases, and configurable bindings/deadzones.
+- Route window input through the engine. Respect ToolUI/runtime UI capture before gameplay actions.
+- `EventBus` provides typed subscribe/publish/unsubscribe flow; application and input events are public.
+
+## Localization and utilities
+
+- `Localization` and `LocalizedText` manage locale-keyed strings used by runtime UI.
+- Core utilities include logging, time, transforms/cameras, lock-free queues, layers, performance snapshots, and CPU/GPU pass timing.
+
+## Primary examples
+
+Use `examples/input_system`, `events`, `frustum_culling`, `split_screen`, `multithreaded_rendering`, and the game examples as patterns.

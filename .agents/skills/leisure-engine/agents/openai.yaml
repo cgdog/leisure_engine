@@ -1,0 +1,4 @@
+interface:
+  display_name: "Leisure Engine"
+  short_description: "Build and maintain games and engine features with Leisure Engine"
+  default_prompt: "Use $leisure-engine to implement a Leisure Engine feature with the correct APIs, architecture, examples, and validation."

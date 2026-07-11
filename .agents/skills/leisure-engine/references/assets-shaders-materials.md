@@ -1,0 +1,27 @@
+# Assets, shaders, and materials
+
+## Resource pipeline
+
+- `ResourceLocator` resolves logical identifiers across ordered mounts and reports detailed failures.
+- `ResourceManager` loads images (including HDR/EXR and KTX2/Basis), procedural meshes, glTF/GLB, OBJ/FBX model resources, and environment sources; normalized cache keys prevent duplicate loads.
+- `RenderAssetManager` owns GPU-facing texture/model/shader/environment loading, scene instantiation, custom meshes, caches, hot reload, and error diagnostics.
+- `Engine::LoadModel` is the format-neutral convenience path; use advanced model resource/instantiation APIs when customization is needed. See `docs/MODEL_LOADING_ARCHITECTURE.md`.
+- Environment loading produces skybox and baked irradiance, prefiltered specular, and BRDF LUT textures.
+
+## Shaders and materials
+
+- Author Slang stages under `engine/shaders/` and compile to backend artifacts with `engine/shaders/compile_shaders.sh`.
+- `.leshader` assets describe named techniques/passes, stages, render state, variants, reflected properties, and dependencies. Runtime hot reload polls shader assets/stages when enabled.
+- `Shader`, `ShaderLayout`, `Material`, and `MaterialInstance` form the high-level API. Set typed scalar/vector/matrix/texture/buffer parameters; let reflection and pipeline variants select compatible layouts.
+- Built-in material paths cover simple color/texturing, PBR/IBL, transparency, refraction/scattering, skinning, instancing, shadow/depth passes, deferred G-buffer, particles, UI, and post effects.
+- Read `docs/SHADER_MATERIAL_ARCHITECTURE.md` and ADRs before changing shader/material ownership or contracts.
+
+## Asset/build contract
+
+- Required dependencies are vendored; never add configure-time downloads.
+- External games use `leisure_copy_runtime_assets(target ASSET_ROOT ...)` to copy engine shaders and game assets beside the executable.
+- Preserve requested path, resolved path, mounts/search roots, and loader detail in errors.
+
+## Primary examples
+
+Use `model_loading`, `gltf_demo`, `resource_test`, `compressed_textures`, `custom_mesh`, `custom_shader`, `primitives`, `pbr_refraction`, and `pbr_scattering`.
