@@ -1,6 +1,6 @@
 # leisure_engine GPU-driven 渲染可行性评估与演进方案
 
-Status: 2026-07-10
+Status: 2026-07-11（已按 RenderGraph、PostProcessing、Shader/Material、模型加载与资源路径重构复核）
 
 ## 结论摘要
 
@@ -16,6 +16,33 @@ Status: 2026-07-10
 - 第一阶段的成功标准不是 mesh shader 或完整 bindless，而是稳定实现“GPU frustum culling + indirect indexed draw”，并用数据证明 CPU frame time 和 draw submission 有实际收益。
 
 在当前项目规模和 examples 负载下，GPU-driven 不是最高优先级的性能工作。它应排在 profiling/benchmark、draw sort/batching、材质绑定缓存、混合 ECS/render extraction 数据化之后或与后两者协同推进。若目标是大世界、成千上万独立物件、植被、crowd、GPU 粒子或大量 shadow caster，则值得推进；若目标主要是中小场景、编辑器预览和少量独立对象，现有 CPU culling + instancing 的性价比更高。
+
+## 2026-07-11 重构后复核结论
+
+本次复核覆盖 HEAD `0ac5906` 及之前的资源路径、Shader/Material 和 RenderGraph/PostProcessing 重构。原方案的 hybrid 结论仍成立，但以下内容需要更新：
+
+- RenderGraph 已经不再只有粗粒度 `Read/Write`。它现在有 SSA-style resource version、typed texture/buffer view、subresource/range、`StorageRead`/`StorageWrite`/`IndirectRead`、pass culling、export、compiled barriers 和 transient aliasing。这意味着 GPU culling -> indirect command consumption 的图语义已经基本就位。
+- `IndirectRead` 已进入 RenderGraph access/state 枚举和 barrier mapping，但 pass builder 尚无公开的 `ReadIndirectBuffer` 声明入口，RHI buffer/draw contract 也仍没有 indirect usage/draw API。因此这是“上层语义已预留、底层执行尚未闭环”，而不是从零设计。
+- Shader/Material 重构引入高层 `Shader`、semantic `ShaderPassType`、technique/pipeline variant、稳定 `ParameterId`、`Material`/`MaterialInstance`、schema validation/migration 和独立 `PassParameters`。这显著改善了 GPU-driven batch eligibility、材质 ID 和 pass-specific binding 的建模基础。
+- `DrawCall` 现在可引用稳定 `MaterialHandle`，比复制一整套临时 material 参数更适合转向 GPU material table；但仍保留 per-draw `MaterialParameters` 和 transform，renderer 仍逐 draw resolve/bind，热路径尚未数据表化。
+- PostProcessing 已改为显式 effect graph：按 HDR/ToneMap domain 排序，使用 RenderGraph typed views、`PassParameters`、history registry 和 graph pass culling。它不需要迁入 GPU-driven geometry submission；GPU-driven 只应产出相同的 scene color/depth/velocity 等 graph outputs，后处理继续作为独立消费者。
+- 模型加载已统一为格式无关 `ModelResource`/`LoadModel`，glTF/GLB/FBX 经 importer registry 进入相同 mesh、submesh、material、skin、animation 和 bounds 表示。这有利于在 importer 后建立统一 mesh draw metadata，但 runtime source import 仍不是 cooked geometry arena，不应直接承担 meshlet/page 构建职责。
+- `ResourceLocator` 和 `RuntimePaths` 已把 shader、model、texture 等资源统一为 `engine://`、`game://` 等稳定逻辑标识。这为 shader variant、cooked GPU-scene artifact 和 cache identity 提供了正确边界；GPU 热路径仍必须使用 numeric handles/IDs，不能每帧解析 URI。
+
+因此，重构使 GPU-driven 的基础更成熟，但没有改变实施顺序：仍应先补 RHI indirect 闭环和 benchmark，再做受限 vertical slice，最后才考虑完整 GPU scene/bindless/geometry arena。
+
+## GPU-driven 的主要优势
+
+GPU-driven 并不是单纯把 draw API 换成 indirect，它的核心价值是让 GPU 根据每帧 view 和对象数据生成或压缩实际提交工作：
+
+1. **降低 CPU submission 成本。** 大量对象不再逐个执行 pipeline/material resolve、push constant 填充和 direct draw 录制，CPU 只提交少量兼容 batch。
+2. **让剔除成本随 GPU 并行扩展。** Frustum、LOD、shadow caster 和后续 Hi-Z occlusion 可并行处理大量候选实例，避免 CPU 反复遍历同一批对象。
+3. **减少 CPU-GPU 可见性往返。** 可见列表、LOD 结果、instance compaction 和 indirect command 留在 GPU，不需要读回 CPU 再决定绘制。
+4. **改善动态大场景扩展性。** 植被、crowd、建筑、碎片和 GPU particle 等候选数很大、实际可见数较小的内容收益尤其明显。
+5. **复用一份 GPU scene 数据。** 主视图、CSM cascade、local shadow 和可能的 depth prepass 可以从同一 object/bounds/mesh/material table 派生各自 command lists。
+6. **为后续高级渲染铺路。** GPU LOD、Hi-Z occlusion、meshlet/cluster、GPU animation 和 streaming page residency 都需要类似的稳定 GPU object/mesh identity。
+
+代价同样明确：GPU buffer 生命周期和同步更复杂，调试更难，透明排序和特殊材质不能自然统一，小场景可能因 compute dispatch 和 command preparation 反而变慢。因此必须保留 direct fallback 和启用阈值。
 
 ## 本次 review 范围
 
@@ -52,11 +79,11 @@ Status: 2026-07-10
 
 RHI 已有 compute pipeline、`Dispatch`、storage buffer descriptor、compute memory barrier 和通用 `ResourceBarrier`。GPU particle system 已经证明 compute shader 写实例数据、后续 graphics pass 消费的基本工作流可以成立。
 
-### 2. RenderGraph 已能描述 buffer 读写
+### 2. RenderGraph 已具备 typed buffer dependency 基础
 
-RenderGraph 支持 imported/transient buffer、read/write dependency、compiled buffer barrier 和 transient buffer 分配。这让 culling pass、command generation pass 和 graphics consumption 可以进入同一张 graph，而不必在 renderer 外部手写一套同步。
+RenderGraph 支持 imported/transient buffer、SSA-style version、byte range、storage read/write、`IndirectRead` resource state、compiled buffer barrier、pass culling 和 transient buffer 分配。这让 culling pass、command generation pass 和 graphics consumption 可以进入同一张 graph，而不必在 renderer 外部手写一套同步。
 
-不过当前 `RenderGraphBufferAccess` 只有粗粒度 `Read/Write`，后续应表达 compute shader read/write 与 indirect-command read，才能生成准确的 stage/access barrier。
+当前缺口收缩为：builder 尚未暴露明确的 indirect-buffer read 方法，RHI barrier 目标和 command-buffer indirect draw 也尚未闭环。后续应增加 `ReadIndirectBuffer`，并验证 storage-write -> indirect-command-read 的真实 Vulkan stage/access mapping。
 
 ### 3. 实例数据和边界数据已经存在
 
@@ -78,15 +105,15 @@ PerformanceStats、RenderGraph CPU/GPU pass timing、fixed-frame perf artifact�
 
 这是第一道硬缺口。没有 backend-neutral indirect contract，compute culling 即使生成 commands，也无法由现有主路径消费。
 
-### 2. 每 draw 资源绑定模型不适合大规模 GPU command generation
+### 2. Shader/Material 已改善身份模型，但每 draw 绑定仍不适合大规模 GPU command generation
 
-当前 `DrawCall` 内含 material、transform 和 handles，`ExecuteDrawCall` 会逐 draw 解析并绑定材质资源、填 push constants。Indirect command 只能携带固定的几何参数，不能替 GPU 改 descriptor set 或 pipeline。
+当前 `DrawCall` 已可引用稳定 `MaterialHandle`，Shader 也有 semantic pass、variant 和稳定 `ParameterId`；这是重要进步。但 `DrawCall` 仍携带 transform 和可选参数覆盖，`ExecuteDrawCall` 仍会逐 draw 解析 Shader/Material/Technique、绑定资源并填 push constants。Indirect command 只能携带固定的几何参数，不能替 GPU 改 descriptor set 或 pipeline。
 
 因此 GPU-driven 不能只是“把 `DrawIndexed` 换成 indirect”。必须先把可见实例、draw metadata、object/material parameters 搬进 GPU tables，并按兼容 pipeline/material domain 形成少量 CPU 提交的 batches。
 
-### 3. mesh 数据不是统一 GPU geometry table
+### 3. 统一 ModelResource 不等于统一 GPU geometry table
 
-每个 `MeshResource` 当前拥有各自 vertex/index buffer，绘制前逐 draw 绑定。多 draw indirect 最容易工作在共享大 vertex/index buffer、mesh arena 或固定绑定的 geometry page 上。若保留每 mesh 独立 buffer，就只能按 mesh/buffer 分组 indirect，收益会明显受限。
+glTF/GLB/FBX 现在都进入统一 `ModelResource`，bounds、mesh、submesh 和 material 语义不再依赖源格式，这让 GPU draw metadata 可以在 importer 之后统一生成。但 renderer 中每个 `MeshResource` 仍拥有各自 vertex/index buffer，绘制前逐 draw 绑定。Multi-draw indirect 最容易工作在共享大 vertex/index buffer、mesh arena 或固定绑定的 geometry page 上。若保留每 mesh 独立 buffer，就只能按 mesh/buffer 分组 indirect，收益会明显受限。
 
 第一版可以按 geometry buffer pair 分桶，避免一开始重写资源系统；中期再引入 geometry arena。
 
@@ -128,6 +155,25 @@ RHI capability 尚未表达 indirect draw、indirect count、multi-draw、最大
 | 长期战略价值 | 中高 | 对大世界、植被、crowd、GPU particles、shadow-heavy 场景价值明显。 |
 
 总体可行性：**高，但应作为可测量的 renderer capability 演进，不应作为一次性引擎改造项目。**
+
+## 支持平台与图形 API
+
+GPU-driven 是一种渲染架构，不绑定某个桌面操作系统；实际可用性取决于图形 API 是否提供 compute、storage/UAV buffer、indirect draw、同步和足够灵活的资源绑定。
+
+| 平台/API | GPU-driven 能力 | leisure_engine 当前状态 | 建议 |
+| --- | --- | --- | --- |
+| Windows/Linux + Vulkan | 完整基础能力；`vkCmdDraw*Indirect` 广泛可用，indirect count 取决于 Vulkan 版本/扩展 | Vulkan 是当前唯一正式后端；compute、storage、descriptor indexing、RenderGraph barrier 已有，indirect RHI 未实现 | 首发和验证平台 |
+| macOS/iOS/iPadOS + Metal | 支持 indirect draw；高级方案可用 Indirect Command Buffers、argument buffers | 当前项目定义为未实现/占位后端，不属于本方案首期交付 | 保持 RHI contract 可映射，未来后端实现后接入 |
+| Windows/Xbox + D3D12 | `ExecuteIndirect`、UAV、descriptor heap 支持完整 GPU-driven 路径 | D3D12 尚未实现 | 未来第二类重点后端 |
+| Windows + D3D11 | 支持有限 indirect draw/compute，但资源绑定、count 和多 draw 灵活度较弱 | 无后端计划实现 | 可做受限实现，不建议作为架构基准 |
+| Android + Vulkan | 能力同 Vulkan，但移动 GPU 的带宽、tile 架构和驱动差异使收益更依赖场景 | 无单独移动验证 | 在桌面 Vulkan 稳定后建立 capability/device tier 与移动 benchmark |
+| Android + OpenGL ES | 部分设备/API 组合有 compute/indirect，能力碎片化 | 无后端 | 不建议为首期 GPU-driven 增加该后端 |
+| Web + WebGPU | compute、storage buffer、indirect draw 可用，但 feature/limit 和浏览器实现需逐项验证 | 无后端 | 架构上可支持，非近期目标 |
+| 主机平台 | 现代主机图形 API 通常支持 GPU-driven/indirect | 当前无对应 RHI backend/SDK 集成 | 需由平台后端单独实现和认证 |
+
+最低 capability tier 建议定义为：compute + storage buffer + indexed indirect draw + compute-write/indirect-read barrier。Indirect count、bindless/descriptor indexing、subgroup、mesh shader 都应是更高 tier 的可选优化，不应成为基础 GPU-driven path 的硬要求。
+
+需要特别区分：硬件/API 能支持，不代表 `leisure_engine` 当前已经支持。**当前实际可落地的平台只有 Vulkan 所覆盖的平台，而且仍需补齐 indirect RHI 后才能启用。** Metal、D3D12、WebGPU 等属于架构可映射的平台，不是当前已实现功能。
 
 ## 是否有必要
 
@@ -204,14 +250,14 @@ CPU 每帧只更新 dirty object/material ranges、view constants 和少量 batc
 
 Gate：如果 10k/50k 场景主要受 GPU shading/triangle 吞吐限制，而 CPU submission 占比低，暂停 GPU-driven，优先做 LOD/occlusion/content 优化。
 
-### Phase 1：RHI indirect contract
+### Phase 1：闭合 RHI 与 RenderGraph indirect contract
 
 目标：建立跨后端最小可验证能力，不接主场景。
 
 - `RHIBufferUsage` 增加 `Indirect`，Vulkan 映射 `VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT`。
 - `IRHICommandBuffer` 增加 indexed indirect 和 indexed indirect count contract；count 不支持时允许 CPU-known max count 或固定 command slots fallback。
 - capability 增加 `supports_draw_indirect`、`supports_draw_indirect_count`、`supports_multi_draw_indirect`、alignment/stride/max-count limits。
-- RenderGraph resource state/access 增加 `IndirectRead`，准确生成 compute-write -> draw-indirect-read barrier。
+- 保留现有 RenderGraph `IndirectRead`/`IndirectBufferRead` 语义，给 pass builder 增加 `ReadIndirectBuffer` typed view 入口，并准确映射 compute-write -> draw-indirect-read barrier。
 - Vulkan 实现后增加 headless conformance：compute 写 command/count buffer，再 indirect draw 到 offscreen target 并 readback 校验。
 - Metal 映射 indirect command buffer 或提供明确 unsupported/fallback；未来 D3D12 映射 ExecuteIndirect。
 
@@ -306,7 +352,26 @@ GPU scene records 应由 `MeshRendererStore`、Transform/Bounds store 的 extrac
 
 ### 与 RenderGraph
 
-culling、depth pyramid、command generation 必须是显式 passes，indirect/count buffers 必须声明读写状态。不要通过 pass callback 外的隐藏 barrier 或 Vulkan native handle 绕过 RenderGraph。
+culling、depth pyramid、command generation 必须是显式 passes，indirect/count buffers 必须声明 typed view、range 和 version。复用现有 pass culling、export、compiled barrier 与 transient pool，不要通过 pass callback 外的隐藏 barrier 或 Vulkan native handle 绕过 RenderGraph。
+
+### 与 PostProcessing
+
+GPU-driven 不应侵入 effect ordering 或 fullscreen pass。Scene geometry path 只需继续遵守 `SceneRenderGraphOutputs` contract；未来加入 Hi-Z、motion vectors 或 visibility debug texture 时，把它们作为明确 graph outputs/inputs。Post-process history 以 `view_id` 管理，GPU-driven multi-view 也应使用相同 view identity，避免另建历史资源系统。
+
+### 与 Shader/Material
+
+- 使用 `ShaderPassType` 判断 Forward/GBuffer/ShadowCaster 的 eligibility，不再依赖 shader 文件名或 hard-coded pipeline。
+- 使用 Shader/keyword/render-state/geometry-page/material-domain 构造稳定 batch key；`PipelineVariantKey` 继续负责具体 PSO identity。
+- `ParameterId` 适合 CPU 侧 schema 和上传定位，不应直接作为 shader 内稀疏查表 key；GPU material table 应在 schema bake 时生成紧凑布局。
+- `MaterialHandle` 可作为 CPU identity，但 GPU record 应使用 generation-safe dense `MaterialId`。`MaterialInstance` override 需要先 resolve/canonicalize，不能在 culling shader 中遍历 parent chain。
+- `PassParameters` 保持技术 pass 临时参数，不要塞进持久 `GPUMaterialData`。
+
+### 与模型加载和资源路径
+
+- 在统一 `ModelResource` 之后、renderer upload 之前生成格式无关的 mesh draw/bounds metadata，避免 glTF 和 FBX 各写一套 GPU-driven 路径。
+- 第一版继续按现有 vertex/index buffer pair 分桶；geometry arena 或 meshlet artifact 应是独立的后续 cooked/upload representation，不回写 importer 的 canonical CPU model。
+- Shader variant、material layout、geometry artifact 和 pipeline cache key 使用 `ResourceLocator` 的逻辑 identifier 加内容/import-setting hash；物理绝对路径只用于诊断，不能成为可分发 cache identity。
+- `engine://` 资源只读，生成的 GPU-driven/cooked cache 应进入 `cache://`；游戏源资产仍位于 `game://`。
 
 ## 风险与缓解
 
