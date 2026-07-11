@@ -83,7 +83,7 @@ void PropertyAnimator::Apply() {
   }
 }
 
-Mat4 GLTFNodeTransform::ToMatrix() const {
+Mat4 ModelNodeTransform::ToMatrix() const {
   if (uses_matrix) {
     return matrix;
   }
@@ -91,7 +91,7 @@ Mat4 GLTFNodeTransform::ToMatrix() const {
          Scale(Mat4(1.0f), scale);
 }
 
-SkeletalAnimator::SkeletalAnimator(const GLTFModel *model) : model_(model) {
+SkeletalAnimator::SkeletalAnimator(const ModelResource *model) : model_(model) {
   ResetPose();
   if (!model_ || model_->GetAnimations().empty()) {
     animation_index_ = kInvalidAnimation;
@@ -231,14 +231,14 @@ void SkeletalAnimator::EvaluatePose() {
       transform.uses_matrix = false;
       const Vec4 value = SampleChannel(channel, time_);
       switch (channel.path) {
-      case GLTFAnimationPath::Translation:
+      case ModelAnimationPath::Translation:
         transform.translation = Vec3(value);
         break;
-      case GLTFAnimationPath::Rotation:
+      case ModelAnimationPath::Rotation:
         transform.rotation =
             Normalize(Quat(value.w, value.x, value.y, value.z));
         break;
-      case GLTFAnimationPath::Scale:
+      case ModelAnimationPath::Scale:
         transform.scale = Vec3(value);
         break;
       }
@@ -280,7 +280,7 @@ void SkeletalAnimator::UpdateWorldTransforms() {
   }
 }
 
-Vec4 SkeletalAnimator::SampleChannel(const GLTFAnimationChannel &channel,
+Vec4 SkeletalAnimator::SampleChannel(const ModelAnimationChannel &channel,
                                      float time) const {
   if (time <= channel.times.front()) {
     return channel.values.front();
@@ -309,14 +309,14 @@ Vec4 SkeletalAnimator::SampleChannel(const GLTFAnimationChannel &channel,
                               channel.out_tangents[previous_index],
                               channel.values[next_index],
                               channel.in_tangents[next_index], alpha, interval);
-    if (channel.path == GLTFAnimationPath::Rotation) {
+    if (channel.path == ModelAnimationPath::Rotation) {
       const Quat rotation = Normalize(Quat(value.w, value.x, value.y, value.z));
       return Vec4(rotation.x, rotation.y, rotation.z, rotation.w);
     }
     return value;
   }
 
-  if (channel.path == GLTFAnimationPath::Rotation) {
+  if (channel.path == ModelAnimationPath::Rotation) {
     const Quat previous(
         channel.values[previous_index].w, channel.values[previous_index].x,
         channel.values[previous_index].y, channel.values[previous_index].z);

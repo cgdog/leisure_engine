@@ -3,7 +3,6 @@
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
 #include <leisure/core/window.h>
-#include <leisure/core/render_asset_manager.h>
 #include <leisure/input/input_system.h>
 #include <leisure/scene/light_component.h>
 #include <leisure/scene/scene.h>
@@ -24,14 +23,14 @@ namespace {
 class GLTFDemoController final : public SceneScript {
 public:
     GLTFDemoController(IWindow* window, InputSystem* input,
-                       GLTFSceneInstance model_instance,
+                       SceneNodeHandle model_root,
                        Scene* scene,
                        SceneNodeHandle skybox_node,
                        bool render_skybox, bool auto_rotate,
                        leisure::examples::ExampleRuntime* runtime)
         : window_(window),
           input_(input),
-          model_instance_(std::move(model_instance)),
+          model_root_(model_root),
           scene_(scene),
           skybox_node_(skybox_node),
           render_skybox_(render_skybox),
@@ -77,13 +76,16 @@ public:
         }
         const Mat4 animation_transform = Rotate(
             Mat4(1.0f), rotation_angle_, Vec3(0.0f, 1.0f, 0.0f));
-        model_instance_.SetModelMatrix(animation_transform);
+        if (SceneNode* model_root =
+                scene_ ? scene_->GetNode(model_root_) : nullptr) {
+            model_root->GetTransform().SetLocalMatrix(animation_transform);
+        }
     }
 
 private:
     IWindow* window_ = nullptr;
     InputSystem* input_ = nullptr;
-    GLTFSceneInstance model_instance_;
+    SceneNodeHandle model_root_;
     Scene* scene_ = nullptr;
     SceneNodeHandle skybox_node_;
     bool render_skybox_ = true;
@@ -179,33 +181,14 @@ int main(int argc, char* argv[]) {
     }
 
     auto* scene = engine.GetScene();
-    auto* resources = engine.GetResourceManager();
-    auto* assets = engine.GetRenderAssets();
     auto* window = engine.GetWindow();
     auto* input = engine.GetInputSystem();
 
     // ========== Load glTF model ==========
     LOG_INFO("Loading glTF model: {}", model_path);
-    const GLTFModelResourceHandle gltf_model_handle =
-        resources->LoadGLTF(model_path);
-    const GLTFModel* gltf_model =
-        resources->GetGLTFModel(gltf_model_handle);
-    if (!gltf_model || !gltf_model->IsLoaded()) {
-        LOG_ERROR("Failed to load glTF model: {}", model_path);
-        return -1;
-    }
-
-    LOG_INFO("Model loaded: {} meshes, {} instances, {} materials, {} textures",
-               gltf_model->GetMeshes().size(),
-               gltf_model->GetMeshInstances().size(),
-               gltf_model->GetMaterials().size(),
-               gltf_model->GetTextures().size());
-
-    // ========== Create PBR shader ==========
-    auto pbr_shader = assets->LoadShader(
-        "engine://shaders/pbr.leshader");
-    if (pbr_shader == INVALID_SHADER) {
-        LOG_ERROR("Failed to create PBR shader");
+    const ModelLoadResult model = engine.LoadModel(model_path);
+    if (!model) {
+        LOG_ERROR("Failed to load model '{}': {}", model_path, model.error);
         return -1;
     }
 
@@ -232,18 +215,6 @@ int main(int argc, char* argv[]) {
     key_light->SetDirection(Vec3(1.0f, 2.0f, 1.5f));
     key_light->SetColor(Vec3(1.0f, 0.98f, 0.95f));
     key_light->SetIntensity(3.0f);
-
-    // ========== Create render nodes for the glTF scene ==========
-    GLTFSceneInstance model_instance =
-        assets->CreateGLTFSceneInstance(scene, gltf_model_handle, pbr_shader,
-                                        model_path);
-    if (model_instance.IsEmpty()) {
-        LOG_ERROR("No meshes created from glTF model");
-        return -1;
-    }
-
-    LOG_INFO("Created {} render nodes from glTF model",
-             model_instance.GetNodeCount());
 
     // ========== Orbit camera & input state ==========
     Camera::Config camera_config;
@@ -275,7 +246,7 @@ int main(int argc, char* argv[]) {
     const SceneNodeHandle skybox_handle =
         skybox_node ? skybox_node->GetHandle() : SceneNodeHandle{};
     controller_node->AddScript<GLTFDemoController>(
-        window, input, model_instance, scene,
+        window, input, model.root, scene,
         skybox_handle,
         render_skybox, auto_rotate, &runtime);
     CameraController* camera_controller =

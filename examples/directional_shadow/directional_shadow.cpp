@@ -101,7 +101,7 @@ int main(int argc, char *argv[]) {
                               Vec3(50.0f), Vec4(0.34f, 0.38f, 0.31f, 1.0f));
   ground->GetTransform().SetRotation(Vec3(-HalfPi<float>(), 0.0f, 0.0f));
 
-  create_object("near_cube", cube_handle, Vec3(-2.5f, 0.5f, 1.0f), Vec3(2.0f),
+  create_object("near_cube", cube_handle, Vec3(-2.5f, 3.0f, 1.0f), Vec3(2.0f),
                 Vec4(0.82f, 0.35f, 0.22f, 1.0f));
   create_object("near_sphere", sphere_handle, Vec3(2.2f, 0.6f, -1.0f),
                 Vec3(2.2f), Vec4(0.22f, 0.48f, 0.82f, 1.0f));

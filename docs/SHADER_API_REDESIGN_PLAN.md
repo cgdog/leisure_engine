@@ -345,9 +345,9 @@ ShaderHandle shader =
     render_assets->LoadShader("engine://shaders/pbr.leshader");
 Material material = render_assets->CreateMaterial(shader, "Outpost");
 
-auto instance = render_assets->CreateGLTFSceneInstance(
-    engine.GetScene(), model,
-    {.shader = shader});
+ModelLoadOptions options;
+options.material_shader = shader;
+auto model = engine.LoadModel("game://models/outpost.glb", options);
 ```
 
 代码创建接口只保留给测试、引擎内部生成 shader 和低层工具，不作为普通游戏示例的推荐路径：

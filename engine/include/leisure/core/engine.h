@@ -2,6 +2,7 @@
 
 #include "leisure/audio/audio_system.h"
 #include "leisure/core/localization.h"
+#include "leisure/core/resource_manager.h"
 #include "leisure/core/resource_locator.h"
 #include "leisure/core/runtime_paths.h"
 #include "leisure/core/window.h"
@@ -90,6 +91,25 @@ namespace leisure {
          * - 4+: Higher throughput, but increased input lag
          */
         uint32_t max_frames_in_flight = 3;
+    };
+
+    /** Format-neutral options for loading a renderable model into a Scene. */
+    struct ModelLoadOptions {
+        Scene* scene = nullptr;
+        SceneNodeHandle parent;
+        std::string name;
+        Mat4 local_transform{1.0f};
+        ShaderHandle material_shader = INVALID_SHADER;
+        bool load_textures = true;
+    };
+
+    /** Result of parsing, uploading, and instantiating one model. */
+    struct ModelLoadResult {
+        SceneNodeHandle root;
+        ModelResourceHandle resource;
+        std::string error;
+
+        explicit operator bool() const { return root.IsValid(); }
     };
 
     /**
@@ -320,6 +340,11 @@ namespace leisure {
         uint32_t GetFramesInFlight() const {
             return static_cast<uint32_t>(command_buffers_.size());
         }
+
+        /** Loads a supported model file and returns its single Scene root. */
+        ModelLoadResult LoadModel(
+            const std::string& path,
+            const ModelLoadOptions& options = {});
 
         /**
          * @brief Loads an HDR/EXR environment, applies it to the scene, and

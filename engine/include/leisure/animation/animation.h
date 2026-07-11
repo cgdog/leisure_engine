@@ -17,7 +17,7 @@
 
 namespace leisure {
 
-class GLTFModel;
+class ModelResource;
 class IRenderer;
 class MaterialParameters;
 
@@ -167,8 +167,8 @@ private:
     bool looping_ = true;
 };
 
-/** glTF node TRS or explicit matrix representation. */
-struct GLTFNodeTransform {
+/** model node TRS or explicit matrix representation. */
+struct ModelNodeTransform {
     Vec3 translation = Vec3(0.0f);
     Quat rotation = Quat(1.0f, 0.0f, 0.0f, 0.0f);
     Vec3 scale = Vec3(1.0f);
@@ -179,35 +179,35 @@ struct GLTFNodeTransform {
     Mat4 ToMatrix() const;
 };
 
-/** glTF hierarchy, mesh/skin references, and rest transform for one node. */
-struct GLTFNodeData {
+/** model hierarchy, mesh/skin references, and rest transform for one node. */
+struct ModelNodeData {
     std::string name;
     int32_t parent_index = -1;
     std::vector<uint32_t> children;
     int32_t mesh_index = -1;
     int32_t skin_index = -1;
-    GLTFNodeTransform transform;
+    ModelNodeTransform transform;
 };
 
-/** glTF skeleton root, joints, and inverse bind matrices. */
-struct GLTFSkin {
+/** model skeleton root, joints, and inverse bind matrices. */
+struct ModelSkin {
     std::string name;
     int32_t skeleton_root = -1;
     std::vector<uint32_t> joints;
     std::vector<Mat4> inverse_bind_matrices;
 };
 
-/** Node property targeted by a glTF animation channel. */
-enum class GLTFAnimationPath {
+/** Node property targeted by a model animation channel. */
+enum class ModelAnimationPath {
     Translation,
     Rotation,
     Scale,
 };
 
 /** Sample times, values, and optional cubic tangents for one node property. */
-struct GLTFAnimationChannel {
+struct ModelAnimationChannel {
     uint32_t node_index = 0;
-    GLTFAnimationPath path = GLTFAnimationPath::Translation;
+    ModelAnimationPath path = ModelAnimationPath::Translation;
     AnimationInterpolation interpolation = AnimationInterpolation::Linear;
     std::vector<float> times;
     std::vector<Vec4> values;
@@ -216,20 +216,20 @@ struct GLTFAnimationChannel {
 };
 
 /** Named collection of channels sharing a duration. */
-struct GLTFAnimationClip {
+struct ModelAnimationClip {
     std::string name;
     float duration = 0.0f;
-    std::vector<GLTFAnimationChannel> channels;
+    std::vector<ModelAnimationChannel> channels;
 };
 
 /**
- * @brief Evaluates glTF node animation on the CPU and produces GPU skin matrices.
+ * @brief Evaluates model node animation on the CPU and produces GPU skin matrices.
  */
 class SkeletalAnimator {
 public:
     /** Creates an animator referencing model animation and hierarchy data. */
-    explicit SkeletalAnimator(const GLTFModel* model);
-    explicit SkeletalAnimator(const GLTFModel& model)
+    explicit SkeletalAnimator(const ModelResource* model);
+    explicit SkeletalAnimator(const ModelResource& model)
         : SkeletalAnimator(&model) {}
 
     /** Selects a clip by index or name and resets its playback time. */
@@ -264,11 +264,11 @@ public:
 private:
     void EvaluatePose();
     void UpdateWorldTransforms();
-    Vec4 SampleChannel(const GLTFAnimationChannel& channel,
+    Vec4 SampleChannel(const ModelAnimationChannel& channel,
                             float time) const;
 
-    const GLTFModel* model_ = nullptr;
-    std::vector<GLTFNodeTransform> local_pose_;
+    const ModelResource* model_ = nullptr;
+    std::vector<ModelNodeTransform> local_pose_;
     std::vector<Mat4> node_world_transforms_;
     uint32_t animation_index_ = 0;
     float time_ = 0.0f;

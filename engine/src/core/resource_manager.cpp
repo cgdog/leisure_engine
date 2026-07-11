@@ -1,10 +1,12 @@
 #include "leisure/core/resource_manager.h"
+#include "core/model_importer_registry.h"
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_environment.h"
 #include "leisure/rhi/rhi_factory.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -27,6 +29,7 @@
 #define TINYGLTF_NO_STB_IMAGE_WRITE
 #define TINYGLTF_NO_INCLUDE_STB_IMAGE
 #include "tiny_gltf.h"
+#include <ufbx.h>
 
 #include <ktx.h>
 #include <tinyexr.h>
@@ -84,6 +87,23 @@ void MergeTransformedBounds(ResourceBounds *bounds,
   for (const Vec3 &corner : BoundsCorners(source)) {
     ExpandBounds(bounds, Vec3(transform * Vec4(corner, 1.0f)));
   }
+}
+
+Mat4 UFBXMatrixToMat4(const ufbx_matrix &matrix) {
+  Mat4 result(1.0f);
+  result[0] = Vec4(static_cast<float>(matrix.m00),
+                   static_cast<float>(matrix.m10),
+                   static_cast<float>(matrix.m20), 0.0f);
+  result[1] = Vec4(static_cast<float>(matrix.m01),
+                   static_cast<float>(matrix.m11),
+                   static_cast<float>(matrix.m21), 0.0f);
+  result[2] = Vec4(static_cast<float>(matrix.m02),
+                   static_cast<float>(matrix.m12),
+                   static_cast<float>(matrix.m22), 0.0f);
+  result[3] = Vec4(static_cast<float>(matrix.m03),
+                   static_cast<float>(matrix.m13),
+                   static_cast<float>(matrix.m23), 1.0f);
+  return result;
 }
 
 bool LoadFloatImageRGBA(const std::string &path, std::vector<float> *out_pixels,
@@ -584,8 +604,8 @@ bool ReadMatrixAccessor(const tinygltf::Model &gltf,
   return true;
 }
 
-GLTFNodeTransform ReadNodeTransform(const tinygltf::Node &node) {
-  GLTFNodeTransform transform;
+ModelNodeTransform ReadNodeTransform(const tinygltf::Node &node) {
+  ModelNodeTransform transform;
   if (node.matrix.size() == 16) {
     transform.uses_matrix = true;
     for (size_t column = 0; column < 4; ++column) {
@@ -685,22 +705,22 @@ ResourceManager::StoreMeshResource(const std::string &cache_key,
   return handle;
 }
 
-GLTFModelResourceHandle
-ResourceManager::StoreGLTFModelResource(const std::string &cache_key,
-                                        std::unique_ptr<GLTFModel> model) {
+ModelResourceHandle
+ResourceManager::StoreModelResource(const std::string &cache_key,
+                                        std::unique_ptr<ModelResource> model) {
   if (!model) {
     return {};
   }
 
-  ResourceSlot<GLTFModel> slot;
+  ResourceSlot<ModelResource> slot;
   slot.resource = std::move(model);
   slot.generation = AllocateResourceGeneration();
 
-  GLTFModelResourceHandle handle;
-  handle.id.index = static_cast<uint32_t>(gltf_model_slots_.size());
+  ModelResourceHandle handle;
+  handle.id.index = static_cast<uint32_t>(model_slots_.size());
   handle.id.generation = slot.generation;
-  gltf_model_slots_.push_back(std::move(slot));
-  gltf_models_[cache_key] = handle;
+  model_slots_.push_back(std::move(slot));
+  models_[cache_key] = handle;
   return handle;
 }
 
@@ -752,16 +772,16 @@ const Mesh *ResourceManager::GetMesh(MeshResourceHandle handle) const {
   return slot.resource.get();
 }
 
-GLTFModel *ResourceManager::GetGLTFModel(GLTFModelResourceHandle handle) {
-  return const_cast<GLTFModel *>(std::as_const(*this).GetGLTFModel(handle));
+ModelResource *ResourceManager::GetModel(ModelResourceHandle handle) {
+  return const_cast<ModelResource *>(std::as_const(*this).GetModel(handle));
 }
 
-const GLTFModel *
-ResourceManager::GetGLTFModel(GLTFModelResourceHandle handle) const {
-  if (!handle.IsValid() || handle.id.index >= gltf_model_slots_.size()) {
+const ModelResource *
+ResourceManager::GetModel(ModelResourceHandle handle) const {
+  if (!handle.IsValid() || handle.id.index >= model_slots_.size()) {
     return nullptr;
   }
-  const ResourceSlot<GLTFModel> &slot = gltf_model_slots_[handle.id.index];
+  const ResourceSlot<ModelResource> &slot = model_slots_[handle.id.index];
   if (slot.generation != handle.id.generation) {
     return nullptr;
   }
@@ -969,28 +989,513 @@ MeshResourceHandle ResourceManager::LoadMesh(const std::string &path) {
   }
 }
 
-GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string &path) {
-  ClearLastError();
-  const ResourceLocation resolution = Locate(path);
-  if (!resolution.IsValid()) {
-    SetLastError(ResourceLocator::Describe(resolution));
-    return {};
-  }
-  const std::string resolved_path = resolution.physical_path.string();
+std::unique_ptr<ModelResource>
+ResourceManager::ImportFilmboxModel(const std::string &path,
+                              const ResourceLocation &source_location) {
+  ufbx_load_opts options{};
+  options.generate_missing_normals = true;
+  options.ignore_missing_external_files = true;
+  options.use_blender_pbr_material = true;
+  options.target_axes = ufbx_axes_right_handed_y_up;
+  options.target_unit_meters = 1.0;
+  options.space_conversion = UFBX_SPACE_CONVERSION_ADJUST_TRANSFORMS;
+  options.geometry_transform_handling =
+      UFBX_GEOMETRY_TRANSFORM_HANDLING_HELPER_NODES;
 
-  // Check cache first
-  auto it = gltf_models_.find(resolved_path);
-  if (it != gltf_models_.end()) {
-    LOG_DEBUG("glTF model cache hit: {}", resolved_path);
-    return it->second;
+  ufbx_error error{};
+  ufbx_scene *scene = ufbx_load_file(path.c_str(), &options, &error);
+  if (!scene) {
+    char buffer[1024]{};
+    ufbx_format_error(buffer, sizeof(buffer), &error);
+    SetLastError("FBX parse failed for '" + path + "': " + buffer);
+    return nullptr;
+  }
+  struct SceneGuard {
+    ufbx_scene *scene;
+    ~SceneGuard() { ufbx_free_scene(scene); }
+  } guard{scene};
+
+  auto model = std::make_unique<ModelResource>();
+  model->path_ = path;
+
+  std::unordered_map<std::string, TextureResourceHandle> fbx_textures;
+  auto load_fbx_texture = [&](const ufbx_material_map &map, bool srgb,
+                              const char *usage)
+      -> const Texture * {
+    if (!map.texture) {
+      return nullptr;
+    }
+    const ufbx_texture *source_texture = map.texture;
+    if (source_texture->type != UFBX_TEXTURE_FILE &&
+        source_texture->file_textures.count > 0) {
+      source_texture = source_texture->file_textures.data[0];
+    }
+    if (!source_texture || source_texture->type != UFBX_TEXTURE_FILE) {
+      model->subresource_diagnostics_.push_back({
+          .kind = "texture",
+          .source_index = map.texture
+                              ? static_cast<int32_t>(map.texture->typed_id)
+                              : -1,
+          .detail = std::string("Unsupported FBX texture type for ") + usage,
+      });
+      return nullptr;
+    }
+    std::string filename(source_texture->filename.data,
+                         source_texture->filename.length);
+    std::string logical_filename(source_texture->relative_filename.data,
+                                 source_texture->relative_filename.length);
+    if (filename.empty()) {
+      filename = logical_filename;
+    }
+    std::replace(filename.begin(), filename.end(), '\\',
+                 std::filesystem::path::preferred_separator);
+    std::replace(logical_filename.begin(), logical_filename.end(), '\\',
+                 std::filesystem::path::preferred_separator);
+    std::filesystem::path resolved = filename;
+    if (!resolved.is_absolute()) {
+      resolved = std::filesystem::path(path).parent_path() / resolved;
+    }
+    resolved = resolved.lexically_normal();
+    if (!std::filesystem::exists(resolved) &&
+        source_texture->content.size > 0) {
+      const std::string embedded_key =
+          path + "#embedded-texture-" +
+          std::to_string(source_texture->typed_id) +
+          (srgb ? "#srgb" : "#linear");
+      auto cached_resource = textures_.find(embedded_key);
+      TextureResourceHandle handle;
+      if (cached_resource != textures_.end()) {
+        handle = cached_resource->second;
+      } else {
+        std::unique_ptr<Texture> embedded = LoadTextureFromMemory(
+            static_cast<const uint8_t *>(source_texture->content.data),
+            source_texture->content.size, embedded_key, srgb);
+        if (embedded) {
+          handle = StoreTextureResource(embedded_key, std::move(embedded));
+        }
+      }
+      const Texture *texture = GetTexture(handle);
+      if (!texture) {
+        model->subresource_diagnostics_.push_back({
+            .kind = "texture",
+            .source_index = static_cast<int32_t>(source_texture->typed_id),
+            .uri = filename,
+            .detail = std::string("Failed to decode embedded FBX ") + usage +
+                      " texture: " + GetLastError(),
+        });
+        ClearLastError();
+        return nullptr;
+      }
+      fbx_textures.emplace(embedded_key, handle);
+      model->textures_.push_back(handle);
+      return texture;
+    }
+    const std::string cache_key =
+        resolved.string() + (srgb ? "#srgb" : "#linear");
+    auto cached = fbx_textures.find(cache_key);
+    if (cached != fbx_textures.end()) {
+      return GetTexture(cached->second);
+    }
+    const std::filesystem::path logical_path =
+        source_location.relative_path.parent_path() /
+        std::filesystem::path(logical_filename.empty() ? filename
+                                                       : logical_filename);
+    const std::string texture_identifier = source_location.scheme + "://" +
+                                           logical_path.generic_string();
+    const TextureResourceHandle handle = LoadTexture(texture_identifier, srgb);
+    const Texture *texture = GetTexture(handle);
+    if (!texture) {
+      model->subresource_diagnostics_.push_back({
+          .kind = "texture",
+          .source_index = static_cast<int32_t>(source_texture->typed_id),
+          .uri = filename,
+          .resolved_path = resolved.string(),
+          .detail = std::string("Failed to load FBX ") + usage +
+                    " texture: " + GetLastError(),
+      });
+      ClearLastError();
+      return nullptr;
+    }
+    fbx_textures.emplace(cache_key, handle);
+    model->textures_.push_back(handle);
+    return texture;
+  };
+
+  model->materials_.reserve(scene->materials.count);
+  for (const ufbx_material *source : scene->materials) {
+    Material material;
+    const ufbx_material_map &base = source->pbr.base_color;
+    const ufbx_material_map &metallic = source->pbr.metalness;
+    const ufbx_material_map &roughness = source->pbr.roughness;
+    const Vec4 base_color(
+        static_cast<float>(base.value_vec4.x),
+        static_cast<float>(base.value_vec4.y),
+        static_cast<float>(base.value_vec4.z),
+        base.value_components >= 4 ? static_cast<float>(base.value_vec4.w)
+                                   : 1.0f);
+    material.SetVector4(ParameterId::Literal("baseColorFactor"), base_color);
+    material.SetFloat(ParameterId::Literal("metallicFactor"),
+                      metallic.has_value
+                          ? static_cast<float>(metallic.value_real)
+                          : 0.0f);
+    material.SetFloat(ParameterId::Literal("roughnessFactor"),
+                      roughness.has_value
+                          ? static_cast<float>(roughness.value_real)
+                          : 0.8f);
+    material.SetFloat(ParameterId::Literal("occlusionStrength"), 1.0f);
+    material.SetFloat(ParameterId::Literal("emissiveStrength"), 0.0f);
+    material.SetInt(ParameterId::Literal("useAlbedoTexture"), 0);
+    material.SetInt(ParameterId::Literal("useNormalTexture"), 0);
+    material.SetInt(ParameterId::Literal("useMetallicRoughnessTexture"), 0);
+    material.SetInt(ParameterId::Literal("useOcclusionTexture"), 0);
+    material.SetInt(ParameterId::Literal("useEmissiveTexture"), 0);
+
+    const ufbx_material_map &base_texture_map =
+        source->pbr.base_color.texture
+            ? source->pbr.base_color
+            : source->fbx.diffuse_color;
+    if (const Texture *texture =
+            load_fbx_texture(base_texture_map, true, "base color")) {
+      material.SetTexturePath("gAlbedoMap", texture->GetPath());
+      material.SetInt(ParameterId::Literal("useAlbedoTexture"), 1);
+    }
+    const ufbx_material_map &normal_texture_map =
+        source->pbr.normal_map.texture
+            ? source->pbr.normal_map
+            : (source->fbx.normal_map.texture ? source->fbx.normal_map
+                                              : source->fbx.bump);
+    if (const Texture *texture =
+            load_fbx_texture(normal_texture_map, false, "normal")) {
+      material.SetTexturePath("gNormalMap", texture->GetPath());
+      material.SetInt(ParameterId::Literal("useNormalTexture"), 1);
+    }
+    const ufbx_material_map &emissive_texture_map =
+        source->pbr.emission_color.texture
+            ? source->pbr.emission_color
+            : source->fbx.emission_color;
+    if (const Texture *texture = load_fbx_texture(
+            emissive_texture_map, true, "emissive")) {
+      material.SetTexturePath("gEmissiveMap", texture->GetPath());
+      material.SetInt(ParameterId::Literal("useEmissiveTexture"), 1);
+      material.SetFloat(ParameterId::Literal("emissiveStrength"), 1.0f);
+    }
+    if (const Texture *texture = load_fbx_texture(
+            source->pbr.ambient_occlusion, false, "ambient occlusion")) {
+      material.SetTexturePath("gOcclusionMap", texture->GetPath());
+      material.SetInt(ParameterId::Literal("useOcclusionTexture"), 1);
+    }
+    const ufbx_texture *metallic_texture = source->pbr.metalness.texture;
+    const ufbx_texture *roughness_texture = source->pbr.roughness.texture;
+    if (metallic_texture && metallic_texture == roughness_texture) {
+      if (const Texture *texture = load_fbx_texture(
+              source->pbr.metalness, false, "metallic-roughness")) {
+        material.SetTexturePath("gMetallicRoughnessMap", texture->GetPath());
+        material.SetInt(
+            ParameterId::Literal("useMetallicRoughnessTexture"), 1);
+      }
+    } else if (metallic_texture || roughness_texture) {
+      model->subresource_diagnostics_.push_back({
+          .kind = "material",
+          .source_index = static_cast<int32_t>(source->typed_id),
+          .detail = "Separate FBX metallic and roughness textures cannot be "
+                    "bound to the packed metallic-roughness shader input",
+      });
+    }
+    model->materials_.push_back(std::move(material));
   }
 
-  auto model = std::make_unique<GLTFModel>();
+  model->skins_.resize(scene->skin_deformers.count);
+  for (const ufbx_skin_deformer *source : scene->skin_deformers) {
+    if (!source || source->typed_id >= model->skins_.size()) {
+      continue;
+    }
+    ModelSkin &skin = model->skins_[source->typed_id];
+    skin.name.assign(source->name.data, source->name.length);
+    skin.joints.reserve(source->clusters.count);
+    skin.inverse_bind_matrices.reserve(source->clusters.count);
+    for (const ufbx_skin_cluster *cluster : source->clusters) {
+      if (!cluster || !cluster->bone_node) {
+        continue;
+      }
+      skin.joints.push_back(cluster->bone_node->typed_id);
+      skin.inverse_bind_matrices.push_back(
+          UFBXMatrixToMat4(cluster->geometry_to_bone));
+      if (skin.skeleton_root < 0) {
+        const ufbx_node *root = cluster->bone_node;
+        while (root->parent && !root->parent->is_root) {
+          root = root->parent;
+        }
+        skin.skeleton_root = static_cast<int32_t>(root->typed_id);
+      }
+    }
+  }
+
+  model->meshes_.resize(scene->meshes.count);
+  for (const ufbx_mesh *source : scene->meshes) {
+    if (!source || source->typed_id >= model->meshes_.size() ||
+        !source->vertex_position.exists) {
+      continue;
+    }
+    Mesh &mesh = model->meshes_[source->typed_id];
+    const size_t material_count = std::max<size_t>(source->materials.count, 1);
+    std::vector<uint32_t> triangle_indices(
+        std::max<size_t>(source->max_face_triangles * 3, 3));
+    for (size_t material_slot = 0; material_slot < material_count;
+         ++material_slot) {
+      SubMesh submesh;
+      submesh.index_offset = static_cast<uint32_t>(mesh.indices_.size());
+      submesh.vertex_offset = static_cast<uint32_t>(mesh.vertices_.size());
+      submesh.name = "material_" + std::to_string(material_slot);
+      if (material_slot < source->materials.count &&
+          source->materials.data[material_slot]) {
+        submesh.material_index = static_cast<int32_t>(
+            source->materials.data[material_slot]->typed_id);
+      }
+
+      for (size_t face_index = 0; face_index < source->faces.count;
+           ++face_index) {
+        const uint32_t face_material = source->face_material.count > face_index
+                                           ? source->face_material.data[face_index]
+                                           : 0;
+        if (face_material != material_slot) {
+          continue;
+        }
+        const ufbx_face face = source->faces.data[face_index];
+        const uint32_t triangle_count = ufbx_triangulate_face(
+            triangle_indices.data(), triangle_indices.size(), source, face);
+        for (uint32_t corner = 0; corner < triangle_count * 3; ++corner) {
+          const uint32_t source_index = triangle_indices[corner];
+          const ufbx_vec3 p =
+              ufbx_get_vertex_vec3(&source->vertex_position, source_index);
+          const ufbx_vec3 n =
+              ufbx_get_vertex_vec3(&source->vertex_normal, source_index);
+          const ufbx_vec2 uv = source->vertex_uv.exists
+                                   ? ufbx_get_vertex_vec2(&source->vertex_uv,
+                                                          source_index)
+                                   : ufbx_vec2{};
+          ufbx_vec3 tangent{};
+          tangent.x = 1.0;
+          if (source->vertex_tangent.exists) {
+            tangent = ufbx_get_vertex_vec3(&source->vertex_tangent,
+                                           source_index);
+          }
+          Mesh::Vertex vertex{};
+          vertex.position[0] = static_cast<float>(p.x);
+          vertex.position[1] = static_cast<float>(p.y);
+          vertex.position[2] = static_cast<float>(p.z);
+          vertex.normal[0] = static_cast<float>(n.x);
+          vertex.normal[1] = static_cast<float>(n.y);
+          vertex.normal[2] = static_cast<float>(n.z);
+          vertex.uv[0] = static_cast<float>(uv.x);
+          vertex.uv[1] = 1.0f - static_cast<float>(uv.y);
+          vertex.tangent[0] = static_cast<float>(tangent.x);
+          vertex.tangent[1] = static_cast<float>(tangent.y);
+          vertex.tangent[2] = static_cast<float>(tangent.z);
+          vertex.tangent[3] = 1.0f;
+          if (source->skin_deformers.count > 0) {
+            const ufbx_skin_deformer *skin =
+                source->skin_deformers.data[0];
+            const uint32_t logical_vertex =
+                source->vertex_indices.data[source_index];
+            if (skin && logical_vertex < skin->vertices.count) {
+              const ufbx_skin_vertex weights =
+                  skin->vertices.data[logical_vertex];
+              const uint32_t influence_count =
+                  std::min<uint32_t>(weights.num_weights, 4);
+              float weight_sum = 0.0f;
+              for (uint32_t influence = 0; influence < influence_count;
+                   ++influence) {
+                const ufbx_skin_weight source_weight =
+                    skin->weights.data[weights.weight_begin + influence];
+                vertex.joints[influence] = source_weight.cluster_index;
+                vertex.weights[influence] =
+                    static_cast<float>(source_weight.weight);
+                weight_sum += vertex.weights[influence];
+              }
+              if (weight_sum > 0.0f) {
+                for (uint32_t influence = 0; influence < influence_count;
+                     ++influence) {
+                  vertex.weights[influence] /= weight_sum;
+                }
+              }
+            }
+          }
+          mesh.vertices_.push_back(vertex);
+          mesh.indices_.push_back(
+              static_cast<uint32_t>(mesh.vertices_.size() - 1));
+          ExpandBounds(&mesh.bounds_, Vec3(vertex.position[0],
+                                           vertex.position[1],
+                                           vertex.position[2]));
+        }
+      }
+      submesh.index_count =
+          static_cast<uint32_t>(mesh.indices_.size()) - submesh.index_offset;
+      if (submesh.index_count > 0) {
+        mesh.sub_meshes_.push_back(std::move(submesh));
+      }
+    }
+    mesh.loaded_ = !mesh.indices_.empty();
+  }
+
+  // FBX materials are instance-scoped. The canonical model mesh currently
+  // stores one material layout, so use the first node instance as the source
+  // when the mesh-level material list did not provide a binding.
+  for (const ufbx_node *source_node : scene->nodes) {
+    if (!source_node || !source_node->mesh ||
+        source_node->mesh->typed_id >= model->meshes_.size()) {
+      continue;
+    }
+    Mesh &mesh = model->meshes_[source_node->mesh->typed_id];
+    const size_t count =
+        std::min(mesh.sub_meshes_.size(), source_node->materials.count);
+    for (size_t material_slot = 0; material_slot < count; ++material_slot) {
+      if (mesh.sub_meshes_[material_slot].material_index < 0 &&
+          source_node->materials.data[material_slot]) {
+        mesh.sub_meshes_[material_slot].material_index = static_cast<int32_t>(
+            source_node->materials.data[material_slot]->typed_id);
+      }
+    }
+  }
+
+  model->nodes_.resize(scene->nodes.count);
+  for (const ufbx_node *source : scene->nodes) {
+    if (!source || source->typed_id >= model->nodes_.size()) {
+      continue;
+    }
+    ModelNodeData &node = model->nodes_[source->typed_id];
+    node.name.assign(source->name.data, source->name.length);
+    node.parent_index = source->parent
+                            ? static_cast<int32_t>(source->parent->typed_id)
+                            : -1;
+    node.mesh_index = source->mesh
+                          ? static_cast<int32_t>(source->mesh->typed_id)
+                          : -1;
+    if (source->mesh && source->mesh->skin_deformers.count > 0 &&
+        source->mesh->skin_deformers.data[0]) {
+      node.skin_index = static_cast<int32_t>(
+          source->mesh->skin_deformers.data[0]->typed_id);
+    }
+    const ufbx_transform &transform = source->local_transform;
+    node.transform.translation =
+        Vec3(static_cast<float>(transform.translation.x),
+             static_cast<float>(transform.translation.y),
+             static_cast<float>(transform.translation.z));
+    node.transform.rotation =
+        Quat(static_cast<float>(transform.rotation.w),
+             static_cast<float>(transform.rotation.x),
+             static_cast<float>(transform.rotation.y),
+             static_cast<float>(transform.rotation.z));
+    node.transform.scale = Vec3(static_cast<float>(transform.scale.x),
+                                static_cast<float>(transform.scale.y),
+                                static_cast<float>(transform.scale.z));
+    for (const ufbx_node *child : source->children) {
+      node.children.push_back(child->typed_id);
+    }
+    if (node.parent_index < 0) {
+      model->scene_root_nodes_.push_back(source->typed_id);
+    }
+  }
+
+  for (const ModelNodeData &node : model->nodes_) {
+    if (node.mesh_index >= 0 &&
+        node.mesh_index < static_cast<int32_t>(model->meshes_.size())) {
+      MergeTransformedBounds(&model->bounds_,
+                             model->meshes_[node.mesh_index].GetBounds(),
+                             node.transform.ToMatrix());
+    }
+  }
+
+  for (const ufbx_anim_stack *stack : scene->anim_stacks) {
+    if (!stack || !stack->anim) {
+      continue;
+    }
+    ufbx_bake_opts bake_options{};
+    bake_options.trim_start_time = true;
+    bake_options.resample_rate = 30.0;
+    bake_options.key_reduction_enabled = true;
+    bake_options.key_reduction_rotation = true;
+    ufbx_error bake_error{};
+    ufbx_baked_anim *baked =
+        ufbx_bake_anim(scene, stack->anim, &bake_options, &bake_error);
+    if (!baked) {
+      char buffer[1024]{};
+      ufbx_format_error(buffer, sizeof(buffer), &bake_error);
+      model->subresource_diagnostics_.push_back({
+          .kind = "animation",
+          .source_index = static_cast<int32_t>(stack->typed_id),
+          .detail = std::string("Failed to bake FBX animation: ") + buffer,
+      });
+      continue;
+    }
+
+    ModelAnimationClip clip;
+    clip.name.assign(stack->name.data, stack->name.length);
+    clip.duration = static_cast<float>(baked->playback_duration);
+    auto append_vec3_channel = [&](const ufbx_baked_node &node,
+                                   const ufbx_baked_vec3_list &keys,
+                                   ModelAnimationPath path_kind) {
+      if (keys.count == 0) {
+        return;
+      }
+      ModelAnimationChannel channel;
+      channel.node_index = node.typed_id;
+      channel.path = path_kind;
+      channel.interpolation = AnimationInterpolation::Linear;
+      channel.times.reserve(keys.count);
+      channel.values.reserve(keys.count);
+      for (const ufbx_baked_vec3 &key : keys) {
+        channel.times.push_back(static_cast<float>(key.time));
+        channel.values.emplace_back(static_cast<float>(key.value.x),
+                                    static_cast<float>(key.value.y),
+                                    static_cast<float>(key.value.z), 0.0f);
+      }
+      clip.channels.push_back(std::move(channel));
+    };
+    for (const ufbx_baked_node &node : baked->nodes) {
+      append_vec3_channel(node, node.translation_keys,
+                          ModelAnimationPath::Translation);
+      if (node.rotation_keys.count > 0) {
+        ModelAnimationChannel channel;
+        channel.node_index = node.typed_id;
+        channel.path = ModelAnimationPath::Rotation;
+        channel.interpolation = AnimationInterpolation::Linear;
+        channel.times.reserve(node.rotation_keys.count);
+        channel.values.reserve(node.rotation_keys.count);
+        for (const ufbx_baked_quat &key : node.rotation_keys) {
+          channel.times.push_back(static_cast<float>(key.time));
+          channel.values.emplace_back(static_cast<float>(key.value.x),
+                                      static_cast<float>(key.value.y),
+                                      static_cast<float>(key.value.z),
+                                      static_cast<float>(key.value.w));
+        }
+        clip.channels.push_back(std::move(channel));
+      }
+      append_vec3_channel(node, node.scale_keys,
+                          ModelAnimationPath::Scale);
+    }
+    ufbx_free_baked_anim(baked);
+    if (!clip.channels.empty()) {
+      model->animations_.push_back(std::move(clip));
+    }
+  }
+  model->loaded_ = !model->meshes_.empty() && !model->nodes_.empty();
+  if (!model->loaded_) {
+    SetLastError("FBX contains no loadable model data: '" + path + "'");
+    return nullptr;
+  }
+  return model;
+}
+
+std::unique_ptr<ModelResource>
+ResourceManager::ImportKhronosModel(const std::string &resolved_path,
+                               const ResourceLocation &resolution) {
+  const std::string extension = LowercaseExtension(resolved_path);
+  auto model = std::make_unique<ModelResource>();
   model->path_ = resolved_path;
   auto add_subresource_diagnostic =
       [&](std::string kind, int32_t source_index, std::string uri,
           std::string resolved_subresource_path, std::string detail) {
-        model->subresource_diagnostics_.push_back(GLTFSubresourceDiagnostic{
+        model->subresource_diagnostics_.push_back(ModelSubresourceDiagnostic{
             .kind = std::move(kind),
             .source_index = source_index,
             .uri = std::move(uri),
@@ -1035,8 +1540,7 @@ GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string &path) {
   std::string err, warn;
 
   bool success = false;
-  std::string ext = resolved_path.substr(resolved_path.find_last_of('.') + 1);
-  if (ext == "glb") {
+  if (extension == ".glb") {
     success = loader.LoadBinaryFromFile(&gltf, &err, &warn, resolved_path);
   } else {
     success = loader.LoadASCIIFromFile(&gltf, &err, &warn, resolved_path);
@@ -1741,7 +2245,7 @@ GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string &path) {
   }
 
   if (model->meshes_.empty()) {
-    LOG_ERROR("glTF model has no meshes: {}", path);
+    LOG_ERROR("glTF model has no meshes: {}", resolved_path);
     return {};
   }
 
@@ -1782,7 +2286,7 @@ GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string &path) {
   model->skins_.reserve(gltf.skins.size());
   for (size_t skin_index = 0; skin_index < gltf.skins.size(); ++skin_index) {
     const auto &source = gltf.skins[skin_index];
-    GLTFSkin skin;
+    ModelSkin skin;
     skin.name = source.name.empty() ? "skin_" + std::to_string(skin_index)
                                     : source.name;
     skin.skeleton_root = source.skeleton;
@@ -1810,7 +2314,7 @@ GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string &path) {
   for (size_t animation_index = 0; animation_index < gltf.animations.size();
        ++animation_index) {
     const auto &source_animation = gltf.animations[animation_index];
-    GLTFAnimationClip clip;
+    ModelAnimationClip clip;
     clip.name = source_animation.name.empty()
                     ? "animation_" + std::to_string(animation_index)
                     : source_animation.name;
@@ -1840,14 +2344,14 @@ GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string &path) {
         continue;
       }
 
-      GLTFAnimationChannel channel;
+      ModelAnimationChannel channel;
       channel.node_index = static_cast<uint32_t>(source_channel.target_node);
       if (source_channel.target_path == "rotation") {
-        channel.path = GLTFAnimationPath::Rotation;
+        channel.path = ModelAnimationPath::Rotation;
       } else if (source_channel.target_path == "scale") {
-        channel.path = GLTFAnimationPath::Scale;
+        channel.path = ModelAnimationPath::Scale;
       } else {
-        channel.path = GLTFAnimationPath::Translation;
+        channel.path = ModelAnimationPath::Translation;
       }
       if (source_sampler.interpolation == "STEP") {
         channel.interpolation = AnimationInterpolation::Step;
@@ -1905,7 +2409,7 @@ GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string &path) {
     const Mat4 world_transform =
         parent_transform * model->nodes_[node_index].transform.ToMatrix();
     if (node.mesh >= 0 && node.mesh < static_cast<int>(model->meshes_.size())) {
-      GLTFMeshInstance instance;
+      ModelMeshInstance instance;
       instance.mesh_index = static_cast<uint32_t>(node.mesh);
       instance.node_index = static_cast<uint32_t>(node_index);
       instance.skin_index = node.skin;
@@ -1927,14 +2431,14 @@ GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string &path) {
   if (model->mesh_instances_.empty()) {
     for (size_t mesh_index = 0; mesh_index < model->meshes_.size();
          ++mesh_index) {
-      GLTFMeshInstance instance;
+      ModelMeshInstance instance;
       instance.mesh_index = static_cast<uint32_t>(mesh_index);
       instance.name = "mesh_" + std::to_string(mesh_index);
       model->mesh_instances_.push_back(std::move(instance));
     }
   }
 
-  for (const GLTFMeshInstance &instance : model->mesh_instances_) {
+  for (const ModelMeshInstance &instance : model->mesh_instances_) {
     if (instance.mesh_index >= model->meshes_.size()) {
       continue;
     }
@@ -1966,7 +2470,44 @@ GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string &path) {
            model->materials_.size(), model->textures_.size(),
            model->skins_.size(), model->animations_.size());
 
-  return StoreGLTFModelResource(resolved_path, std::move(model));
+  return model;
+}
+
+ModelResourceHandle ResourceManager::LoadModel(const std::string &path) {
+  ClearLastError();
+  const ResourceLocation resolution = Locate(path);
+  if (!resolution.IsValid()) {
+    SetLastError(ResourceLocator::Describe(resolution));
+    return {};
+  }
+  const std::string resolved_path = resolution.physical_path.string();
+  const std::string extension = LowercaseExtension(resolved_path);
+  const detail::ModelImporterDescriptor *importer =
+      detail::FindModelImporter(extension);
+  if (!importer) {
+    SetLastError("Unsupported model format '" + extension + "' for '" + path +
+                 "' (supported: " + detail::SupportedModelExtensions() + ")");
+    return {};
+  }
+
+  auto cached = models_.find(resolved_path);
+  if (cached != models_.end()) {
+    LOG_DEBUG("Model cache hit: {}", resolved_path);
+    return cached->second;
+  }
+
+  std::unique_ptr<ModelResource> model;
+  if (importer->backend == detail::ModelImporterBackend::GLTF) {
+    model = ImportKhronosModel(resolved_path, resolution);
+  } else if (importer->backend == detail::ModelImporterBackend::FBX) {
+    model = ImportFilmboxModel(resolved_path, resolution);
+  }
+  if (!model) {
+    SetLastError(AppendResourcePathDiagnostics(last_error_, resolution));
+    return {};
+  }
+  ClearLastError();
+  return StoreModelResource(resolved_path, std::move(model));
 }
 
 MeshResourceHandle
@@ -2011,9 +2552,9 @@ ResourceManager::CreateProceduralMesh(const std::string &name) {
 void ResourceManager::ClearCache() {
   textures_.clear();
   meshes_.clear();
-  gltf_models_.clear();
+  models_.clear();
   environment_maps_.clear();
-  gltf_model_slots_.clear();
+  model_slots_.clear();
   environment_map_slots_.clear();
   texture_slots_.clear();
   mesh_slots_.clear();
@@ -2221,6 +2762,57 @@ ResourceManager::LoadTextureFromFile(const std::string &path, bool srgb) {
     return nullptr;
   }
 
+  return texture;
+}
+
+std::unique_ptr<Texture> ResourceManager::LoadTextureFromMemory(
+    const uint8_t *data, size_t size, const std::string &cache_path,
+    bool srgb) {
+  if (!data || size == 0 || size > static_cast<size_t>(INT_MAX)) {
+    SetLastError("Invalid embedded texture data: " + cache_path);
+    return nullptr;
+  }
+  int width = 0;
+  int height = 0;
+  int channels = 0;
+  stbi_uc *pixels = stbi_load_from_memory(
+      data, static_cast<int>(size), &width, &height, &channels, 4);
+  if (!pixels) {
+    SetLastError("Failed to decode embedded image '" + cache_path + "': " +
+                 (stbi_failure_reason() ? stbi_failure_reason() : "unknown"));
+    return nullptr;
+  }
+
+  auto texture = std::make_unique<Texture>();
+  texture->path_ = cache_path;
+  texture->info_.width = static_cast<uint32_t>(width);
+  texture->info_.height = static_cast<uint32_t>(height);
+  texture->info_.channels = 4;
+  const TextureUploadFormatChoice upload_format =
+      ChooseTextureUploadFormat(device_, srgb);
+  if (!upload_format.supported) {
+    stbi_image_free(pixels);
+    SetLastError("No sampled uploadable texture format for embedded image '" +
+                 cache_path + "'");
+    return nullptr;
+  }
+  texture->rhi_texture_ = CreateRHITexture(
+      device_, texture->info_.width, texture->info_.height,
+      upload_format.selected_format, RHITextureUsage::Sampled, pixels);
+  RHISamplerDesc sampler_desc;
+  sampler_desc.min_filter = RHISamplerFilter::Linear;
+  sampler_desc.mag_filter = RHISamplerFilter::Linear;
+  sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
+  sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
+  sampler_desc.max_anisotropy = 1.0f;
+  texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
+  stbi_image_free(pixels);
+  texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
+  if (!texture->loaded_) {
+    SetLastError("Failed to create GPU texture for embedded image: " +
+                 cache_path);
+    return nullptr;
+  }
   return texture;
 }
 
@@ -2460,11 +3052,11 @@ ResourceManager::LoadKTX2TextureFromFile(const std::string &path) {
 
 std::unique_ptr<Mesh>
 ResourceManager::LoadMeshFromFile(const std::string &path) {
-  // For OBJ/glTF files, we now delegate to LoadGLTF for .gltf/.glb files
+  // For OBJ/glTF files, we now delegate to LoadModel for .gltf/.glb files
   std::string ext = path.substr(path.find_last_of('.') + 1);
   if (ext == "gltf" || ext == "glb") {
-    const GLTFModelResourceHandle model_handle = LoadGLTF(path);
-    const GLTFModel *model = GetGLTFModel(model_handle);
+    const ModelResourceHandle model_handle = LoadModel(path);
+    const ModelResource *model = GetModel(model_handle);
     if (model && !model->GetMeshes().empty()) {
       return std::make_unique<Mesh>(model->GetMeshes()[0]);
     }

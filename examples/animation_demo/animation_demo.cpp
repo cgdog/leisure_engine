@@ -146,8 +146,8 @@ int main(int argc, char *argv[]) {
   auto *input = engine.GetInputSystem();
 
   const std::string fox_path = "game://animation_demo/Fox.glb";
-  const GLTFModelResourceHandle fox_handle = resources->LoadGLTF(fox_path);
-  const GLTFModel *fox = resources->GetGLTFModel(fox_handle);
+  const ModelResourceHandle fox_handle = resources->LoadModel(fox_path);
+  const ModelResource *fox = resources->GetModel(fox_handle);
   if (!fox || !fox->IsLoaded() || fox->GetSkins().empty() ||
       fox->GetAnimations().empty()) {
     LOG_ERROR("Failed to load animated Fox glTF: {}", fox_path);

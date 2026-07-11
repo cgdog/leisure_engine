@@ -12,6 +12,7 @@ target_sources(${engine_name}
     src/core/frame_scheduler.cpp
     src/core/runtime_paths.cpp
     src/core/resource_locator.cpp
+    src/core/model_importer_registry.cpp
     src/core/render_asset_manager.cpp
     src/core/resource_manager.cpp
     src/core/camera.cpp
@@ -171,7 +172,7 @@ if(NOT _leisure_has_window_rhi_backend)
     target_link_libraries(${engine_name} PRIVATE glfw)
 endif()
 target_link_libraries(${engine_name} PRIVATE Jolt)
-target_link_libraries(${engine_name} PRIVATE leisure_tinyexr ktx_read)
+target_link_libraries(${engine_name} PRIVATE leisure_tinyexr ktx_read leisure_ufbx)
 target_link_libraries(${engine_name} PRIVATE slang::slang)
 find_package(Threads REQUIRED)
 target_link_libraries(${engine_name} PRIVATE Threads::Threads ${CMAKE_DL_LIBS})

@@ -5340,7 +5340,12 @@ void Renderer::ExecuteDrawCall(IRHICommandBuffer *command_buffer,
     }
   }
   const DrawCall &source_draw = *effective_draw;
-  if (resolved_shader != INVALID_SHADER) {
+  // Explicit pass pipelines (depth, shadow, and similar overrides) consume
+  // pass-specific parameters that are intentionally absent from the source
+  // material schema. Migrating against that schema here would discard values
+  // such as lightViewProjMatrix before the override pipeline can bind them.
+  if (resolved_shader != INVALID_SHADER &&
+      technique_pipeline == INVALID_PIPELINE) {
     const ShaderDesc *shader_desc = GetShaderDesc(resolved_shader);
     MaterialParameters migrated;
     MaterialSchemaMigrationReport migration_report;

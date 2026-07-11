@@ -1183,7 +1183,7 @@ Status: partially implemented, with the document/save/undo path in place.
   renderer texture handle 缓存和尺寸适配路径；失败时继续显示
   `ResourceManager::GetLastError()`。
 - M3 的第二十七个切片已完成：`ToolUI` 新增 backend-neutral `Canvas` 画布
-  item，Asset Browser 选中 glTF 资产时会通过 `ResourceManager::LoadGLTF`
+  item，Asset Browser 选中模型资产时会通过 `ResourceManager::LoadModel`
   读取模型 metadata 和 AABB，在 Preview 区域显示第一版 bounds wireframe，并列出
   mesh instance、material、texture、node、animation 和 bounds 尺寸信息；失败时显示
   `ResourceManager::GetLastError()`。
@@ -1391,7 +1391,7 @@ Status: partially implemented, with the document/save/undo path in place.
   clicked/active 状态为准，而不再只依赖 window hover 与裸鼠标按键。
 - M4 的第十二个切片已完成：ResourceManager 会在 glTF 加载阶段根据 POSITION
   顶点计算 Mesh AABB，并按 active scene 的 mesh instance transform 合并出
-  GLTFModel AABB；Viewport picking 和 Frame Selection 对 glTF entity 会优先
+  ModelResource AABB；Viewport picking 和 Frame Selection 对模型 entity 会优先
   使用该真实模型 bounds，资源不存在或加载失败时才回退到保守 glTF bounds。
 - 当前 translate gizmo 仍需要图形化运行验证，以及更完整的交互 polish。
 

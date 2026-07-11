@@ -210,12 +210,12 @@ bool ApplyGLTFMaterialOverrideToRenderer(const EditorMeshComponentData &mesh,
 }
 
 void ApplyGLTFMaterialOverride(const EditorMeshComponentData &mesh,
-                               const GLTFSceneInstance &instance) {
+                               const ModelInstantiationResult &instance) {
   if (!mesh.override_material) {
     return;
   }
 
-  for (const GLTFSceneNode &gltf_node : instance.GetNodes()) {
+  for (const InstantiatedModelNode &gltf_node : instance.GetNodes()) {
     SceneNode *scene_node = instance.ResolveNode(gltf_node);
     if (!scene_node) {
       continue;
@@ -525,9 +525,9 @@ bool SceneRuntimeBridge::ApplyComponents(
       return false;
     }
 
-    const GLTFModelResourceHandle model_handle =
-        resources->LoadGLTF(entity.mesh.path);
-    const GLTFModel *model = resources->GetGLTFModel(model_handle);
+    const ModelResourceHandle model_handle =
+        resources->LoadModel(entity.mesh.path);
+    const ModelResource *model = resources->GetModel(model_handle);
     if (!model || !model->IsLoaded()) {
       if (error) {
         *error = "Failed to load " +
@@ -549,7 +549,7 @@ bool SceneRuntimeBridge::ApplyComponents(
       return false;
     }
 
-    GLTFSceneInstance instance = context.assets->CreateGLTFSceneInstance(
+    ModelInstantiationResult instance = context.assets->InstantiateModel(
         context.scene, model_handle, shader, "editor:" + entity.mesh.path);
     if (instance.IsEmpty()) {
       if (error) {
@@ -560,7 +560,7 @@ bool SceneRuntimeBridge::ApplyComponents(
 
     instance.SetModelMatrix(BuildTransformMatrix(entity.transform));
     ApplyGLTFMaterialOverride(entity.mesh, instance);
-    for (const GLTFSceneNode &gltf_node : instance.GetNodes()) {
+    for (const InstantiatedModelNode &gltf_node : instance.GetNodes()) {
       SceneNode *scene_node = instance.ResolveNode(gltf_node);
       if (!scene_node) {
         continue;

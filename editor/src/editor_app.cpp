@@ -1496,9 +1496,9 @@ bool EditorApp::GetEntityMeshLocalBounds(const EditorEntity &entity,
       const std::filesystem::path resolved =
           resources->ResolvePhysicalPath(entity.mesh.path);
       if (RegularFileExists(resolved)) {
-        const GLTFModelResourceHandle model_handle =
-            resources->LoadGLTF(entity.mesh.path);
-        const GLTFModel *model = resources->GetGLTFModel(model_handle);
+        const ModelResourceHandle model_handle =
+            resources->LoadModel(entity.mesh.path);
+        const ModelResource *model = resources->GetModel(model_handle);
         if (model && model->HasBounds()) {
           const ResourceBounds &model_bounds = model->GetBounds();
           bounds->min = model_bounds.min;
@@ -6426,9 +6426,9 @@ bool EditorApp::EnsureSelectedGLTFAssetPreview(const EditorAssetRecord &asset) {
     return false;
   }
 
-  const GLTFModelResourceHandle model_handle =
-      resources->LoadGLTF(GameResourceIdentifier(asset.relative_path));
-  const GLTFModel *model = resources->GetGLTFModel(model_handle);
+  const ModelResourceHandle model_handle =
+      resources->LoadModel(GameResourceIdentifier(asset.relative_path));
+  const ModelResource *model = resources->GetModel(model_handle);
   if (!model) {
     asset_preview_.status = "glTF preview failed to load";
     const std::string detail =
@@ -6798,9 +6798,9 @@ void EditorApp::ValidateSelectedAsset(const EditorAssetRecord &asset) {
       set_loader_failure("glTF loader unavailable", asset.relative_path);
       return;
     }
-    const GLTFModelResourceHandle model_handle =
-        resources->LoadGLTF(GameResourceIdentifier(asset.relative_path));
-    const GLTFModel *model = resources->GetGLTFModel(model_handle);
+    const ModelResourceHandle model_handle =
+        resources->LoadModel(GameResourceIdentifier(asset.relative_path));
+    const ModelResource *model = resources->GetModel(model_handle);
     if (!model) {
       set_loader_failure("glTF loader failed", asset.relative_path);
       return;

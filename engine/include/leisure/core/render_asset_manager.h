@@ -69,34 +69,37 @@ struct EnvironmentTextureHandles {
   }
 };
 
-/** Scene node handle plus imported local transform for one glTF node. */
-struct GLTFSceneNode {
+/** Scene node handle plus imported local transform for one imported model node. */
+struct InstantiatedModelNode {
   SceneNodeHandle handle;
   Mat4 local_transform = Mat4(1.0f);
 };
 
-/** Non-owning collection of Scene nodes generated from one glTF model. */
-class GLTFSceneInstance {
+/** Non-owning collection of Scene nodes generated from one imported model. */
+class ModelInstantiationResult {
 public:
   /** Queries generated nodes and resolves them through the owning Scene. */
   bool IsEmpty() const { return nodes_.empty(); }
   size_t GetNodeCount() const { return nodes_.size(); }
-  const std::vector<GLTFSceneNode> &GetNodes() const { return nodes_; }
-  SceneNode *ResolveNode(const GLTFSceneNode &node) const;
+  const std::vector<InstantiatedModelNode> &GetNodes() const { return nodes_; }
+  /** Returns the single Scene root that owns every generated model node. */
+  SceneNodeHandle GetRoot() const { return root_; }
+  SceneNode *ResolveNode(const InstantiatedModelNode &node) const;
 
   /**
-   * @brief Applies a root transform to all generated glTF node materials.
+   * @brief Applies a root transform to all generated model node materials.
    */
   void SetModelMatrix(const Mat4 &matrix) const;
 
 private:
   friend class RenderAssetManager;
   Scene *scene_ = nullptr;
-  std::vector<GLTFSceneNode> nodes_;
+  SceneNodeHandle root_;
+  std::vector<InstantiatedModelNode> nodes_;
 };
 
-/** Shader, cache, and texture-binding options for glTF instantiation. */
-struct GLTFSceneInstanceDesc {
+/** Shader, cache, and texture-binding options for model instantiation. */
+struct ModelInstantiationOptions {
   ShaderHandle shader = INVALID_SHADER;
   std::string mesh_cache_prefix;
   bool bind_material_textures = true;
@@ -168,12 +171,12 @@ public:
   TextureHandle LoadTexture(const std::string &path, bool srgb);
   EnvironmentTextureHandles LoadEnvironmentMap(const std::string &path,
                                                uint32_t cube_face_size);
-  /** Creates a hierarchy of renderable Scene nodes from a glTF resource. */
-  GLTFSceneInstance CreateGLTFSceneInstance(Scene *scene,
-                                            GLTFModelResourceHandle model,
-                                            const GLTFSceneInstanceDesc &desc);
-  GLTFSceneInstance
-  CreateGLTFSceneInstance(Scene *scene, GLTFModelResourceHandle model,
+  /** Creates a hierarchy of renderable Scene nodes from a model resource. */
+  ModelInstantiationResult InstantiateModel(Scene *scene,
+                                            ModelResourceHandle model,
+                                            const ModelInstantiationOptions &desc);
+  ModelInstantiationResult
+  InstantiateModel(Scene *scene, ModelResourceHandle model,
                           ShaderHandle shader,
                           const std::string &mesh_cache_prefix = {});
 
@@ -211,9 +214,9 @@ private:
 
   std::string BuildShaderKey(const std::string &path,
                              const std::string &entry_point) const;
-  GLTFSceneInstance
-  CreateGLTFSceneInstanceFromModel(Scene *scene, const GLTFModel &model,
-                                   const GLTFSceneInstanceDesc &desc);
+  ModelInstantiationResult
+  InstantiateModelResource(Scene *scene, const ModelResource &model,
+                                   const ModelInstantiationOptions &desc);
   bool CaptureShaderDependencySnapshot(const std::string &identifier,
                                        const ShaderDesc &desc,
                                        ShaderDependencySnapshot *snapshot,

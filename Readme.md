@@ -177,26 +177,26 @@ config.application_name = "Leisure Game";
 leisure::Engine engine;
 engine.Initialize(config);
 
-auto* resources = engine.GetResourceManager();
 auto* render_assets = engine.GetRenderAssets();
 
-auto model = resources->LoadGLTF(
+auto model = engine.LoadModel(
     "game://models/concept_kit/outpost.glb");
-auto shader = render_assets->LoadShader(
-    "engine://shaders/pbr.leshader");
-auto instance = render_assets->CreateGLTFSceneInstance(
-    engine.GetScene(), model, shader);
+if (!model) {
+    LOG_ERROR("{}", model.error);
+}
 engine.LoadEnvironmentMap("game://environments/studio.hdr", 512);
 auto cube = render_assets->CreateProceduralMesh("cube");
 ```
 
-Ordinary game code should prefer `RenderAssetManager::CreateMaterial` for
+Ordinary game code should use `Engine::LoadModel` for format-neutral glTF,
+GLB, and FBX loading plus scene instantiation, and prefer
+`RenderAssetManager::CreateMaterial` for
 shader-backed materials and `RenderAssetManager` for mesh-upload,
-texture-registration, glTF scene-node creation, and environment-map handles.
+texture-registration, advanced model instantiation, and environment-map handles.
 `RenderAssetManager::LoadTexture` registers loaded textures automatically, and
-`RenderAssetManager::CreateGLTFSceneInstance` registers glTF textures before
+the model instantiator registers imported textures before
 binding material texture paths. ResourceManager-owned meshes, textures, and
-glTF models cross into RenderAssetManager as typed resource handles; temporary
+models cross into RenderAssetManager as typed resource handles; temporary
 observers stay inside the manager boundary. A `Material` stores a
 `ShaderHandle` plus parameter values, while the renderer owns and caches
 concrete backend pipeline variants selected from the Shader pass.
@@ -412,10 +412,10 @@ engine-owned shader layouts, descriptors, and handles.
 The animation layer is declared in `<leisure/animation/animation.h>`:
 
 - `PropertyAnimator` owns callback-backed keyframe tracks for application and engine properties.
-- `SkeletalAnimator` evaluates glTF translation, rotation, and scale channels, including step, linear, and cubic-spline interpolation.
+- `SkeletalAnimator` evaluates format-neutral model translation, rotation, and scale channels, including step, linear, and cubic-spline interpolation.
 - `GPUSkinningPalette` owns one joint-matrix storage buffer per frame in flight and binds it to `gJointMatrices`.
 
-`ResourceManager::LoadGLTF` imports node hierarchies, mesh instances, joints, weights, inverse bind matrices, skins, and animation clips. The built-in PBR and Blinn-Phong vertex shaders apply up to four joint influences when a skinning palette is bound.
+`ResourceManager::LoadModel` imports node hierarchies, mesh instances, joints, weights, inverse bind matrices, skins, and animation clips from glTF/GLB/FBX. The built-in PBR and Blinn-Phong vertex shaders apply up to four joint influences when a skinning palette is bound.
 
 `animation_demo` shows a procedural cube driven by CPU property tracks beside an animated glTF fox driven by `SkeletalAnimator` and `GPUSkinningPalette`. Its `ToolUI` panel controls playback, speed, clip selection, seeking, material mode, and camera azimuth.
 

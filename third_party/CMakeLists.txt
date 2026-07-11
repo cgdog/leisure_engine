@@ -11,6 +11,13 @@ add_subdirectory(googletest-1.17.0)
 add_subdirectory(tinyobjloader-release)
 add_subdirectory(tinygltf-release)
 
+# Fixed ufbx snapshot fcc5d6ba444cfd3eb80677dba5e37e493941abe5.
+add_library(leisure_ufbx STATIC ufbx-fcc5d6b/ufbx.c)
+target_include_directories(leisure_ufbx PUBLIC ufbx-fcc5d6b)
+target_compile_options(leisure_ufbx PRIVATE
+    $<$<C_COMPILER_ID:MSVC>:/W0>
+    $<$<NOT:$<C_COMPILER_ID:MSVC>>:-w>)
+
 set(LEISURE_TINYEXR_SOURCE_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/tinyexr-1.0.12")
 add_library(leisure_tinyexr STATIC

@@ -81,20 +81,20 @@ inline bool operator!=(const MeshResourceHandle& lhs,
     return !(lhs == rhs);
 }
 
-/** Opaque handle to a ResourceManager-owned GLTFModel. */
-struct GLTFModelResourceHandle {
+/** Opaque handle to a ResourceManager-owned ModelResource. */
+struct ModelResourceHandle {
     ResourceId id;
 
     bool IsValid() const { return id.IsValid(); }
 };
 
-inline bool operator==(const GLTFModelResourceHandle& lhs,
-                       const GLTFModelResourceHandle& rhs) {
+inline bool operator==(const ModelResourceHandle& lhs,
+                       const ModelResourceHandle& rhs) {
     return lhs.id == rhs.id;
 }
 
-inline bool operator!=(const GLTFModelResourceHandle& lhs,
-                       const GLTFModelResourceHandle& rhs) {
+inline bool operator!=(const ModelResourceHandle& lhs,
+                       const ModelResourceHandle& rhs) {
     return !(lhs == rhs);
 }
 
@@ -150,7 +150,7 @@ private:
 };
 
 /**
- * @brief Sub-mesh with material reference (for glTF models).
+ * @brief Sub-mesh with material reference (for imported models).
  */
 struct SubMesh {
     /** Index/vertex ranges and source material reference. */
@@ -162,9 +162,9 @@ struct SubMesh {
 };
 
 /**
- * @brief A mesh instantiation from the active glTF scene.
+ * @brief A mesh instantiation from the imported model scene.
  */
-struct GLTFMeshInstance {
+struct ModelMeshInstance {
     /** Source mesh/node/skin indices. */
     uint32_t mesh_index = 0;
     uint32_t node_index = 0;
@@ -173,8 +173,8 @@ struct GLTFMeshInstance {
     std::string name;
 };
 
-/** Missing or invalid external glTF subresource diagnostic. */
-struct GLTFSubresourceDiagnostic {
+/** Missing or invalid external model subresource diagnostic. */
+struct ModelSubresourceDiagnostic {
     std::string kind;
     int32_t source_index = -1;
     std::string uri;
@@ -185,7 +185,7 @@ struct GLTFSubresourceDiagnostic {
 /**
  * @brief Mesh/Vertex buffer resource (CPU-side data).
  *
- * Supports both simple meshes and glTF models with sub-meshes.
+ * Supports both simple meshes and model files with sub-meshes.
  */
 class Mesh : public Resource {
 public:
@@ -283,7 +283,7 @@ public:
                 range.first_vertex = submesh.vertex_offset;
                 range.vertex_count = 0;
                 // ResourceManager stores absolute indices, so no indexed draw
-                // vertex offset is needed for glTF submeshes.
+                // vertex offset is needed for imported submeshes.
                 range.vertex_offset = 0;
                 data.submeshes.push_back(range);
             }
@@ -299,6 +299,15 @@ public:
     const std::vector<SubMesh>& GetSubMeshes() const { return sub_meshes_; }
     bool HasBounds() const { return bounds_.valid; }
     const ResourceBounds& GetBounds() const { return bounds_; }
+    bool HasSkinningData() const {
+        for (const Vertex& vertex : vertices_) {
+            if (vertex.weights[0] > 0.0f || vertex.weights[1] > 0.0f ||
+                vertex.weights[2] > 0.0f || vertex.weights[3] > 0.0f) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     // Allow ResourceManager to access private members
     friend class ResourceManager;
@@ -311,22 +320,22 @@ private:
 };
 
 /**
- * @brief glTF model resource containing meshes, materials, and textures.
+ * @brief model resource containing meshes, materials, and textures.
  */
-class GLTFModel : public Resource {
+class ModelResource : public Resource {
 public:
     /**
-     * @brief Gets the meshes loaded from the glTF file.
+     * @brief Gets the meshes loaded from the model file.
      */
     const std::vector<Mesh>& GetMeshes() const { return meshes_; }
 
     /**
-     * @brief Gets the materials loaded from the glTF file.
+     * @brief Gets the materials loaded from the model file.
      */
     const std::vector<Material>& GetMaterials() const { return materials_; }
 
     /**
-     * @brief Gets the textures loaded from the glTF file.
+     * @brief Gets the textures loaded from the model file.
      */
     const std::vector<TextureResourceHandle>& GetTextures() const {
         return textures_;
@@ -335,17 +344,17 @@ public:
     /**
      * @brief Gets mesh instances and their world transforms from the active scene.
      */
-    const std::vector<GLTFMeshInstance>& GetMeshInstances() const { return mesh_instances_; }
+    const std::vector<ModelMeshInstance>& GetMeshInstances() const { return mesh_instances_; }
     /** Returns hierarchy, roots, skins, animations, and diagnostics. */
-    const std::vector<GLTFNodeData>& GetNodes() const { return nodes_; }
+    const std::vector<ModelNodeData>& GetNodes() const { return nodes_; }
     const std::vector<uint32_t>& GetSceneRootNodes() const {
         return scene_root_nodes_;
     }
-    const std::vector<GLTFSkin>& GetSkins() const { return skins_; }
-    const std::vector<GLTFAnimationClip>& GetAnimations() const {
+    const std::vector<ModelSkin>& GetSkins() const { return skins_; }
+    const std::vector<ModelAnimationClip>& GetAnimations() const {
         return animations_;
     }
-    const std::vector<GLTFSubresourceDiagnostic>&
+    const std::vector<ModelSubresourceDiagnostic>&
     GetSubresourceDiagnostics() const {
         return subresource_diagnostics_;
     }
@@ -361,12 +370,12 @@ private:
     std::vector<Mesh> meshes_;
     std::vector<Material> materials_;
     std::vector<TextureResourceHandle> textures_;
-    std::vector<GLTFMeshInstance> mesh_instances_;
-    std::vector<GLTFNodeData> nodes_;
+    std::vector<ModelMeshInstance> mesh_instances_;
+    std::vector<ModelNodeData> nodes_;
     std::vector<uint32_t> scene_root_nodes_;
-    std::vector<GLTFSkin> skins_;
-    std::vector<GLTFAnimationClip> animations_;
-    std::vector<GLTFSubresourceDiagnostic> subresource_diagnostics_;
+    std::vector<ModelSkin> skins_;
+    std::vector<ModelAnimationClip> animations_;
+    std::vector<ModelSubresourceDiagnostic> subresource_diagnostics_;
     ResourceBounds bounds_;
 };
 
@@ -396,7 +405,7 @@ private:
  *
  * Handles loading textures from image files, meshes from model files,
  * creating procedural meshes (Cube, Sphere, Quad, Cylinder), and
- * loading glTF models.
+ * loading model files.
  */
 class ResourceManager {
 public:
@@ -486,7 +495,7 @@ public:
         const IRHIDevice* device);
 
     /**
-     * @brief Load or get cached mesh from file (e.g., OBJ, glTF).
+     * @brief Load or get cached mesh from file (e.g., OBJ or a supported model format).
      * @param path Path to mesh file. Relative paths are resolved against
      * configured search paths.
      * @return Handle to the ResourceManager-owned mesh resource.
@@ -494,15 +503,15 @@ public:
     MeshResourceHandle LoadMesh(const std::string& path);
 
     /**
-     * @brief Load a glTF model from file.
-     * @param path Path to glTF file (.gltf or .glb). Relative paths are
+     * @brief Load a model from file.
+     * @param path Path to a supported model file. Relative paths are
      * resolved against configured search paths.
-     * @return Handle to the ResourceManager-owned GLTFModel resource.
+     * @return Handle to the ResourceManager-owned ModelResource resource.
      */
-    GLTFModelResourceHandle LoadGLTF(const std::string& path);
-    /** Resolves a live glTF model handle, or returns nullptr. */
-    GLTFModel* GetGLTFModel(GLTFModelResourceHandle handle);
-    const GLTFModel* GetGLTFModel(GLTFModelResourceHandle handle) const;
+    ModelResourceHandle LoadModel(const std::string& path);
+    /** Resolves a live model handle, or returns nullptr. */
+    ModelResource* GetModel(ModelResourceHandle handle);
+    const ModelResource* GetModel(ModelResourceHandle handle) const;
 
     /**
      * @brief Create a procedural mesh.
@@ -575,7 +584,7 @@ public:
      */
     size_t GetTextureCount() const { return textures_.size(); }
     size_t GetMeshCount() const { return meshes_.size(); }
-    size_t GetGLTFCount() const { return gltf_models_.size(); }
+    size_t GetModelCount() const { return models_.size(); }
     size_t GetEnvironmentMapCount() const { return environment_maps_.size(); }
 
     /**
@@ -599,10 +608,10 @@ private:
     std::unordered_map<std::string, MeshResourceHandle> meshes_;
     std::vector<ResourceSlot<Texture>> texture_slots_;
     std::vector<ResourceSlot<Mesh>> mesh_slots_;
-    std::unordered_map<std::string, GLTFModelResourceHandle> gltf_models_;
+    std::unordered_map<std::string, ModelResourceHandle> models_;
     std::unordered_map<std::string, EnvironmentMapResourceHandle> environment_maps_;
     uint32_t next_resource_generation_ = 1;
-    std::vector<ResourceSlot<GLTFModel>> gltf_model_slots_;
+    std::vector<ResourceSlot<ModelResource>> model_slots_;
     std::vector<ResourceSlot<EnvironmentMap>> environment_map_slots_;
 
     // Default sampler
@@ -614,15 +623,22 @@ private:
         const std::string& cache_key, std::unique_ptr<Texture> texture);
     MeshResourceHandle StoreMeshResource(
         const std::string& cache_key, std::unique_ptr<Mesh> mesh);
-    GLTFModelResourceHandle StoreGLTFModelResource(
-        const std::string& cache_key, std::unique_ptr<GLTFModel> model);
+    ModelResourceHandle StoreModelResource(
+        const std::string& cache_key, std::unique_ptr<ModelResource> model);
     EnvironmentMapResourceHandle StoreEnvironmentMapResource(
         const std::string& cache_key,
         std::unique_ptr<EnvironmentMap> environment);
     std::unique_ptr<Texture> LoadTextureFromFile(const std::string& path, bool srgb = true);
+    std::unique_ptr<Texture> LoadTextureFromMemory(
+        const uint8_t* data, size_t size, const std::string& cache_path,
+        bool srgb);
     std::unique_ptr<Texture> LoadEXRTextureFromFile(const std::string& path);
     std::unique_ptr<Texture> LoadKTX2TextureFromFile(const std::string& path);
     std::unique_ptr<Mesh> LoadMeshFromFile(const std::string& path);
+    std::unique_ptr<ModelResource> ImportFilmboxModel(
+        const std::string& path, const ResourceLocation& source_location);
+    std::unique_ptr<ModelResource> ImportKhronosModel(
+        const std::string& path, const ResourceLocation& source_location);
     void ClearLastError() { last_error_.clear(); }
     void SetLastError(std::string message) { last_error_ = std::move(message); }
     std::unique_ptr<Mesh> CreateCube();

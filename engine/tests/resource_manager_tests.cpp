@@ -1,4 +1,6 @@
 #include <leisure/core/resource_manager.h>
+#include <leisure/core/render_asset_manager.h>
+#include <leisure/scene/scene.h>
 
 #include <array>
 #include <filesystem>
@@ -424,7 +426,7 @@ TEST(ResourceManagerTest, MeshResourceHandlesCacheAndInvalidateOnClear) {
     EXPECT_NE(resources.GetMesh(reloaded_cube), nullptr);
 }
 
-TEST(ResourceManagerTest, GLTFLoadMissingFileReportsPathResolutionContext) {
+TEST(ResourceManagerTest, ModelLoadMissingFileReportsPathResolutionContext) {
     const std::filesystem::path root =
         std::filesystem::temp_directory_path() /
         "leisure_resource_manager_missing_gltf_diagnostics_tests";
@@ -435,11 +437,11 @@ TEST(ResourceManagerTest, GLTFLoadMissingFileReportsPathResolutionContext) {
     ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
     ResourceManager resources(nullptr, locator);
 
-    const GLTFModelResourceHandle model =
-        resources.LoadGLTF("game://models/missing.glb");
+    const ModelResourceHandle model =
+        resources.LoadModel("game://models/missing.glb");
 
     ASSERT_FALSE(model.IsValid());
-    ASSERT_EQ(resources.GetGLTFModel(model), nullptr);
+    ASSERT_EQ(resources.GetModel(model), nullptr);
     ExpectMissingPathDiagnostics(
         resources.GetLastError(), root, "game://models/missing.glb");
 
@@ -447,7 +449,7 @@ TEST(ResourceManagerTest, GLTFLoadMissingFileReportsPathResolutionContext) {
 }
 
 TEST(ResourceManagerTest,
-     GLTFLoadInvalidFileReportsPathResolutionContext) {
+     ModelLoadInvalidFileReportsPathResolutionContext) {
     const std::filesystem::path root =
         std::filesystem::temp_directory_path() /
         "leisure_resource_manager_invalid_gltf_diagnostics_tests";
@@ -460,11 +462,11 @@ TEST(ResourceManagerTest,
     ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
     ResourceManager resources(nullptr, locator);
 
-    const GLTFModelResourceHandle model =
-        resources.LoadGLTF("game://models/broken.gltf");
+    const ModelResourceHandle model =
+        resources.LoadModel("game://models/broken.gltf");
 
     ASSERT_FALSE(model.IsValid());
-    ASSERT_EQ(resources.GetGLTFModel(model), nullptr);
+    ASSERT_EQ(resources.GetModel(model), nullptr);
     const std::string& error = resources.GetLastError();
     EXPECT_NE(error.find("glTF parse failed"), std::string::npos);
     ExpectExistingPathDiagnostics(error, root, "game://models/broken.gltf");
@@ -473,7 +475,7 @@ TEST(ResourceManagerTest,
 }
 
 TEST(ResourceManagerTest,
-     GLTFLoadInvalidTextureSourceReportsSubresourceDiagnostic) {
+     ModelLoadInvalidTextureSourceReportsSubresourceDiagnostic) {
     const std::filesystem::path root =
         std::filesystem::temp_directory_path() /
         "leisure_resource_manager_gltf_subresource_diagnostics_tests";
@@ -486,9 +488,9 @@ TEST(ResourceManagerTest,
     ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
     ResourceManager resources(nullptr, locator);
 
-    const GLTFModelResourceHandle model_handle =
-        resources.LoadGLTF("game://models/invalid_texture_source.gltf");
-    const GLTFModel* model = resources.GetGLTFModel(model_handle);
+    const ModelResourceHandle model_handle =
+        resources.LoadModel("game://models/invalid_texture_source.gltf");
+    const ModelResource* model = resources.GetModel(model_handle);
 
     ASSERT_NE(model, nullptr);
     EXPECT_TRUE(model->IsLoaded());
@@ -497,7 +499,7 @@ TEST(ResourceManagerTest,
     EXPECT_EQ(resources.GetTextureCount(), 0u);
     ASSERT_TRUE(model->HasSubresourceDiagnostics());
     ASSERT_EQ(model->GetSubresourceDiagnostics().size(), 1u);
-    const GLTFSubresourceDiagnostic& diagnostic =
+    const ModelSubresourceDiagnostic& diagnostic =
         model->GetSubresourceDiagnostics()[0];
     EXPECT_EQ(diagnostic.kind, "texture");
     EXPECT_EQ(diagnostic.source_index, 0);
@@ -506,26 +508,175 @@ TEST(ResourceManagerTest,
     EXPECT_NE(diagnostic.detail.find("invalid image source 12"),
               std::string::npos);
 
-    const GLTFModelResourceHandle cached_handle =
-        resources.LoadGLTF("game://models/invalid_texture_source.gltf");
+    const ModelResourceHandle cached_handle =
+        resources.LoadModel("game://models/invalid_texture_source.gltf");
     EXPECT_EQ(cached_handle, model_handle);
-    EXPECT_EQ(resources.GetGLTFModel(cached_handle), model);
+    EXPECT_EQ(resources.GetModel(cached_handle), model);
 
     resources.ClearCache();
-    EXPECT_EQ(resources.GetGLTFModel(model_handle), nullptr);
+    EXPECT_EQ(resources.GetModel(model_handle), nullptr);
 
-    const GLTFModelResourceHandle reloaded_handle =
-        resources.LoadGLTF("game://models/invalid_texture_source.gltf");
+    const ModelResourceHandle reloaded_handle =
+        resources.LoadModel("game://models/invalid_texture_source.gltf");
     ASSERT_TRUE(reloaded_handle.IsValid());
     EXPECT_NE(reloaded_handle, model_handle);
-    const GLTFModel* reloaded_model =
-        resources.GetGLTFModel(reloaded_handle);
+    const ModelResource* reloaded_model =
+        resources.GetModel(reloaded_handle);
     ASSERT_NE(reloaded_model, nullptr);
     EXPECT_TRUE(reloaded_model->GetTextures().empty());
     EXPECT_EQ(resources.GetTextureCount(), 0u);
 
     std::filesystem::remove_all(root);
 }
+
+TEST(ResourceManagerTest, ModelLoadRejectsUnsupportedFormat) {
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() /
+        "leisure_resource_manager_unsupported_model_tests";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "models");
+    std::ofstream(root / "models" / "triangle.obj") << "v 0 0 0\n";
+
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
+
+    const ModelResourceHandle model =
+        resources.LoadModel("game://models/triangle.obj");
+
+    EXPECT_FALSE(model.IsValid());
+    EXPECT_NE(resources.GetLastError().find("Unsupported model format '.obj'"),
+              std::string::npos);
+    EXPECT_EQ(resources.GetModelCount(), 0u);
+    std::filesystem::remove_all(root);
+}
+
+TEST(ResourceManagerTest, ModelLoadImportsFBXHierarchyAndGeometry) {
+    const std::filesystem::path asset_root =
+        std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() /
+        "examples" / "model_loading";
+
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount(
+        {"game", asset_root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
+
+    const ModelResourceHandle handle =
+        resources.LoadModel("game://cube.fbx");
+    const ModelResource* model = resources.GetModel(handle);
+
+    ASSERT_TRUE(handle.IsValid()) << resources.GetLastError();
+    ASSERT_NE(model, nullptr);
+    EXPECT_TRUE(model->IsLoaded());
+    EXPECT_FALSE(model->GetNodes().empty());
+    EXPECT_FALSE(model->GetSceneRootNodes().empty());
+    ASSERT_FALSE(model->GetMeshes().empty());
+    EXPECT_GT(model->GetMeshes().front().GetVertexCount(), 0u);
+    EXPECT_GT(model->GetMeshes().front().GetIndexCount(), 0u);
+    EXPECT_TRUE(model->GetMeshes().front().HasBounds());
+    EXPECT_TRUE(model->HasBounds());
+}
+
+TEST(ResourceManagerTest, ModelLoadRoutesExtensionsCaseInsensitively) {
+    const std::filesystem::path source =
+        std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() /
+        "examples" / "model_loading" / "cube.fbx";
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() /
+        "leisure_model_importer_case_tests";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root);
+    std::filesystem::copy_file(
+        source, root / "cube.FBX",
+        std::filesystem::copy_options::overwrite_existing);
+
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
+    const ModelResourceHandle handle = resources.LoadModel("game://cube.FBX");
+
+    EXPECT_TRUE(handle.IsValid()) << resources.GetLastError();
+    EXPECT_NE(resources.GetModel(handle), nullptr);
+    std::filesystem::remove_all(root);
+}
+
+TEST(ResourceManagerTest, ModelLoadImportsFBXAnimation) {
+    const std::filesystem::path asset_root =
+        std::filesystem::path(__FILE__).parent_path() / "assets" /
+        "model_loading";
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount(
+        {"game", asset_root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
+
+    const ModelResourceHandle handle =
+        resources.LoadModel("game://animated_cube.fbx");
+    const ModelResource* model = resources.GetModel(handle);
+
+    ASSERT_NE(model, nullptr) << resources.GetLastError();
+    ASSERT_FALSE(model->GetAnimations().empty());
+    const ModelAnimationClip& clip = model->GetAnimations().front();
+    EXPECT_GT(clip.duration, 0.0f);
+    ASSERT_FALSE(clip.channels.empty());
+    EXPECT_FALSE(clip.channels.front().times.empty());
+    EXPECT_EQ(clip.channels.front().times.size(),
+              clip.channels.front().values.size());
+}
+
+TEST(ResourceManagerTest, ModelLoadImportsFBXSkinWeights) {
+    const std::filesystem::path asset_root =
+        std::filesystem::path(__FILE__).parent_path() / "assets" /
+        "model_loading";
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount(
+        {"game", asset_root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
+
+    const ModelResourceHandle handle =
+        resources.LoadModel("game://half_skinned.fbx");
+    const ModelResource* model = resources.GetModel(handle);
+
+    ASSERT_NE(model, nullptr) << resources.GetLastError();
+    ASSERT_FALSE(model->GetSkins().empty());
+    EXPECT_FALSE(model->GetSkins().front().joints.empty());
+    EXPECT_EQ(model->GetSkins().front().joints.size(),
+              model->GetSkins().front().inverse_bind_matrices.size());
+    bool found_skin_weights = false;
+    for (const Mesh& mesh : model->GetMeshes()) {
+      found_skin_weights |= mesh.HasSkinningData();
+    }
+    EXPECT_TRUE(found_skin_weights);
+    bool found_skinned_node = false;
+    for (const ModelNodeData& node : model->GetNodes()) {
+      found_skinned_node |= node.skin_index >= 0;
+    }
+    EXPECT_TRUE(found_skinned_node);
+}
+
+TEST(ResourceManagerTest, ModelInstantiationFailureRollsBackSceneNodes) {
+    const std::filesystem::path asset_root =
+        std::filesystem::path(__FILE__).parent_path() / "assets" /
+        "model_loading";
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount(
+        {"game", asset_root, ResourceMountAccess::ReadOnly}));
+    ResourceManager resources(nullptr, locator);
+    const ModelResourceHandle handle =
+        resources.LoadModel("game://half_skinned.fbx");
+    ASSERT_TRUE(handle.IsValid()) << resources.GetLastError();
+
+    Scene scene;
+    RenderAssetManager assets(&resources, nullptr);
+    ModelInstantiationOptions options;
+    options.shader = 1;
+    const ModelInstantiationResult result =
+        assets.InstantiateModel(&scene, handle, options);
+
+    EXPECT_FALSE(result.GetRoot().IsValid());
+    EXPECT_TRUE(result.IsEmpty());
+    EXPECT_EQ(scene.GetNodeCount(), 0u);
+}
+
 
 TEST(ResourceManagerTest,
      EnvironmentLoadMissingFileReportsPathResolutionContext) {

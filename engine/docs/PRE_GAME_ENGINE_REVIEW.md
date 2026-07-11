@@ -18,16 +18,16 @@ Implemented:
 - `ResourceLocator` named mounts and structured resolution diagnostics
 - explicit `engine://`, `game://`, `user://`, and `cache://` identifiers
 - engine-owned resource and render-asset managers
-- normalized cache keys for textures, meshes, glTF models, and environment maps
-- normalized glTF external image paths and embedded resource paths
+- normalized cache keys for textures, meshes, models, and environment maps
+- normalized external and embedded model texture paths
 
 Recommended game usage:
 
 ```cpp
 leisure::Engine engine;
 engine.Initialize(config);
-auto model = engine.GetResourceManager()->LoadGLTF(
-    "game://models/player.glb");
+auto model = engine.LoadModel("game://models/player.glb");
+if (!model) LOG_ERROR("{}", model.error);
 ```
 
 ## P0 Implemented: Runtime Asset CMake Helper
@@ -95,15 +95,15 @@ import. This is workable but large. Split it once game asset formats stabilize.
 Suggested direction:
 
 - `TextureLoader`
-- `GLTFLoader`
+- private glTF and FBX model importers
 - `ProceduralMeshFactory`
 - `EnvironmentMapLoader`
 - shared `ResourceLocator`
 
 Render-handle registration should stay in `RenderAssetManager`, not in the
 file-loading layer. `RenderAssetManager::LoadTexture` already registers loaded
-textures with the active renderer, and `CreateGLTFSceneInstance` registers
-glTF textures before binding material texture paths to scene nodes.
+textures with the active renderer, and `InstantiateModel` registers imported
+textures before binding material texture paths to scene nodes.
 
 ## P2 Recommended Next: Automated Non-Rendering Tests
 

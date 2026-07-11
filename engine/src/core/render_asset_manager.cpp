@@ -84,8 +84,16 @@ void BindMaterialTexturePaths(
 
 } // namespace
 
-void GLTFSceneInstance::SetModelMatrix(const Mat4 &matrix) const {
-  for (const GLTFSceneNode &scene_node : nodes_) {
+void ModelInstantiationResult::SetModelMatrix(const Mat4 &matrix) const {
+  if (scene_) {
+    if (SceneNode *root = scene_->GetNode(root_)) {
+      if (!root->GetTransform().SetLocalMatrix(matrix)) {
+        LOG_WARN("Failed to decompose glTF model root matrix");
+      }
+      return;
+    }
+  }
+  for (const InstantiatedModelNode &scene_node : nodes_) {
     SceneNode *node = ResolveNode(scene_node);
     if (!node) {
       continue;
@@ -98,7 +106,7 @@ void GLTFSceneInstance::SetModelMatrix(const Mat4 &matrix) const {
   }
 }
 
-SceneNode *GLTFSceneInstance::ResolveNode(const GLTFSceneNode &node) const {
+SceneNode *ModelInstantiationResult::ResolveNode(const InstantiatedModelNode &node) const {
   return scene_ ? scene_->GetNode(node.handle) : nullptr;
 }
 
@@ -773,34 +781,42 @@ RenderAssetManager::LoadEnvironmentMap(const std::string &path,
   return handles;
 }
 
-GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstance(
-    Scene *scene, GLTFModelResourceHandle model_handle,
-    const GLTFSceneInstanceDesc &desc) {
-  GLTFSceneInstance instance;
+ModelInstantiationResult RenderAssetManager::InstantiateModel(
+    Scene *scene, ModelResourceHandle model_handle,
+    const ModelInstantiationOptions &desc) {
+  ModelInstantiationResult instance;
   instance.scene_ = scene;
   if (!resources_) {
-    LOG_ERROR("Cannot create glTF scene instance without ResourceManager");
+    LOG_ERROR("Cannot instantiate model without ResourceManager");
     return instance;
   }
-  const GLTFModel *model = resources_->GetGLTFModel(model_handle);
+  const ModelResource *model = resources_->GetModel(model_handle);
   if (!model) {
-    LOG_ERROR("Cannot create glTF scene instance from invalid resource "
+    LOG_ERROR("Cannot instantiate model from invalid resource "
               "handle {}:{}",
               model_handle.id.index, model_handle.id.generation);
     return instance;
   }
-  return CreateGLTFSceneInstanceFromModel(scene, *model, desc);
+  return InstantiateModelResource(scene, *model, desc);
 }
 
-GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstanceFromModel(
-    Scene *scene, const GLTFModel &model, const GLTFSceneInstanceDesc &desc) {
-  GLTFSceneInstance instance;
+ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
+    Scene *scene, const ModelResource &model, const ModelInstantiationOptions &desc) {
+  ModelInstantiationResult instance;
   instance.scene_ = scene;
   if (!scene || !model.IsLoaded() || desc.shader == INVALID_SHADER) {
     LOG_ERROR(
-        "Cannot create glTF scene instance: missing scene, model, or Shader");
+        "Cannot instantiate model: missing scene, model, or Shader");
     return instance;
   }
+
+  SceneNode *model_root = scene->CreateNodeForSetup(
+      std::filesystem::path(model.GetPath()).stem().string());
+  if (!model_root) {
+    LOG_ERROR("Cannot create model root node for '{}'", model.GetPath());
+    return instance;
+  }
+  instance.root_ = model_root->GetHandle();
 
   std::unordered_map<std::string, TextureHandle> texture_handles;
   if (desc.bind_material_textures) {
@@ -820,81 +836,123 @@ GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstanceFromModel(
   const std::string mesh_cache_prefix =
       desc.mesh_cache_prefix.empty() ? model.GetPath() : desc.mesh_cache_prefix;
 
-  for (const GLTFMeshInstance &mesh_instance : model.GetMeshInstances()) {
-    if (mesh_instance.mesh_index >= model.GetMeshes().size()) {
-      LOG_WARN("Skipping glTF instance '{}' with invalid mesh index {}",
-               mesh_instance.name, mesh_instance.mesh_index);
-      continue;
+  auto attach_mesh = [&](SceneNode *node, uint32_t mesh_index) -> bool {
+    if (!node || mesh_index >= model.GetMeshes().size()) {
+      return false;
     }
-
-    const Mesh &mesh = model.GetMeshes()[mesh_instance.mesh_index];
-    const std::string mesh_key = "gltf:" + mesh_cache_prefix + ":" +
-                                 std::to_string(mesh_instance.mesh_index) +
-                                 ":all";
+    const Mesh &mesh = model.GetMeshes()[mesh_index];
+    const std::string mesh_key = "model:" + mesh_cache_prefix + ":" +
+                                 std::to_string(mesh_index) + ":all";
     const MeshHandle mesh_handle = UploadMeshWithSubmeshes(mesh, mesh_key);
     if (mesh_handle == INVALID_MESH) {
-      LOG_ERROR("Failed to upload glTF mesh {}", mesh_instance.mesh_index);
-      continue;
-    }
-
-    auto node = scene->CreateNodeForSetup(mesh_instance.name);
-    if (!node->GetTransform().SetLocalMatrix(mesh_instance.transform)) {
-      LOG_WARN("Failed to decompose transform for glTF instance '{}'",
-               mesh_instance.name);
+      return false;
     }
     auto *renderer = node->AddComponent<MeshRenderer>();
     renderer->SetMesh(mesh_handle);
     renderer->SetSubmeshCount(mesh.GetSubMeshCount());
-
     for (uint32_t submesh_index = 0; submesh_index < mesh.GetSubMeshCount();
          ++submesh_index) {
       const SubMesh &submesh = mesh.GetSubMeshes()[submesh_index];
       Material material;
       material.SetShader(desc.shader);
-
-      bool copied_source_material = false;
       if (submesh.material_index >= 0 &&
           submesh.material_index <
               static_cast<int>(model.GetMaterials().size())) {
-        const Material *source_material =
-            &model.GetMaterials()[submesh.material_index];
-        if (source_material) {
-          material = *source_material;
-          material.SetShader(desc.shader);
-          if (desc.bind_material_textures) {
-            BindMaterialTexturePaths(&material, texture_handles);
-          }
-          copied_source_material = true;
+        material = model.GetMaterials()[submesh.material_index];
+        material.SetShader(desc.shader);
+        if (desc.bind_material_textures) {
+          BindMaterialTexturePaths(&material, texture_handles);
         }
-      }
-      if (!copied_source_material) {
+      } else {
         SetDefaultPBRMaterialValues(&material);
       }
-
       const MaterialHandle material_handle = CreateMaterialHandle(material);
       if (material_handle == INVALID_MATERIAL) {
-        LOG_ERROR("Failed to create material resource for glTF mesh {} "
-                  "submesh {}",
-                  mesh_instance.mesh_index, submesh_index);
-        continue;
+        return false;
       }
       renderer->SetSubmeshIndex(submesh_index, submesh_index);
       renderer->SetSubmeshMaterialHandle(submesh_index, material_handle);
     }
+    return true;
+  };
 
-    instance.nodes_.push_back({node->GetHandle(), mesh_instance.transform});
+  const auto &model_nodes = model.GetNodes();
+  std::vector<SceneNode *> scene_nodes(model_nodes.size(), nullptr);
+  bool has_renderable = false;
+  for (size_t node_index = 0; node_index < model_nodes.size(); ++node_index) {
+    const ModelNodeData &source = model_nodes[node_index];
+    const std::string name = source.name.empty()
+                                 ? "node_" + std::to_string(node_index)
+                                 : source.name;
+    SceneNode *node = scene->CreateNodeForSetup(name);
+    if (!node || !node->GetTransform().SetLocalMatrix(
+                     source.transform.ToMatrix())) {
+      LOG_ERROR("Failed to create model node '{}'", name);
+      scene->RemoveNode(instance.root_);
+      instance.root_ = {};
+      instance.nodes_.clear();
+      return instance;
+    }
+    scene_nodes[node_index] = node;
+    // Keep every provisional node under the transaction root immediately so
+    // any later failure can remove the complete partial hierarchy atomically.
+    model_root->AddChild(node);
+    instance.nodes_.push_back(
+        {node->GetHandle(), source.transform.ToMatrix()});
+    if (source.mesh_index >= 0) {
+      if (!attach_mesh(node, static_cast<uint32_t>(source.mesh_index))) {
+        LOG_ERROR("Failed to instantiate mesh {} for model node '{}'",
+                  source.mesh_index, name);
+        scene->RemoveNode(instance.root_);
+        instance.root_ = {};
+        instance.nodes_.clear();
+        return instance;
+      }
+      has_renderable = true;
+    }
+  }
+
+  for (size_t node_index = 0; node_index < model_nodes.size(); ++node_index) {
+    SceneNode *node = scene_nodes[node_index];
+    const int32_t parent_index = model_nodes[node_index].parent_index;
+    if (parent_index >= 0 &&
+        parent_index < static_cast<int32_t>(scene_nodes.size())) {
+      scene_nodes[static_cast<size_t>(parent_index)]->AddChild(node);
+    }
+  }
+
+  if (model_nodes.empty()) {
+    for (uint32_t mesh_index = 0; mesh_index < model.GetMeshes().size();
+         ++mesh_index) {
+      SceneNode *node = scene->CreateNodeForSetup(
+          "mesh_" + std::to_string(mesh_index));
+      model_root->AddChild(node);
+      if (!attach_mesh(node, mesh_index)) {
+        scene->RemoveNode(instance.root_);
+        instance.root_ = {};
+        instance.nodes_.clear();
+        return instance;
+      }
+      has_renderable = true;
+      instance.nodes_.push_back({node->GetHandle(), Mat4(1.0f)});
+    }
+  }
+
+  if (!has_renderable) {
+    scene->RemoveNode(instance.root_);
+    instance.root_ = {};
   }
 
   return instance;
 }
 
-GLTFSceneInstance RenderAssetManager::CreateGLTFSceneInstance(
-    Scene *scene, GLTFModelResourceHandle model, ShaderHandle shader,
+ModelInstantiationResult RenderAssetManager::InstantiateModel(
+    Scene *scene, ModelResourceHandle model, ShaderHandle shader,
     const std::string &mesh_cache_prefix) {
-  GLTFSceneInstanceDesc desc;
+  ModelInstantiationOptions desc;
   desc.shader = shader;
   desc.mesh_cache_prefix = mesh_cache_prefix;
-  return CreateGLTFSceneInstance(scene, model, desc);
+  return InstantiateModel(scene, model, desc);
 }
 
 void RenderAssetManager::ClearHandleCache() {

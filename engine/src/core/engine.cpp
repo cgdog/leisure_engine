@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cctype>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -1131,6 +1132,82 @@ void Engine::StepPhysicsOnce() {
   if (physics_world_) {
     ++physics_step_requests_;
   }
+}
+
+ModelLoadResult
+Engine::LoadModel(const std::string &path, const ModelLoadOptions &options) {
+  ModelLoadResult result;
+  Scene *target_scene = options.scene ? options.scene : scene_.get();
+  if (!target_scene || !resource_manager_ || !render_assets_) {
+    result.error = "Cannot load model before Engine initialization";
+    return result;
+  }
+
+  const std::filesystem::path source_path(path);
+  std::string extension = source_path.extension().string();
+  std::transform(extension.begin(), extension.end(), extension.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  if (extension != ".gltf" && extension != ".glb" && extension != ".fbx") {
+    result.error = "Unsupported model format '" + extension +
+                   "' for '" + path + "' (supported: .gltf, .glb, .fbx)";
+    return result;
+  }
+
+  const ModelResourceHandle resource = resource_manager_->LoadModel(path);
+  if (!resource.IsValid()) {
+    result.error = resource_manager_->GetLastError();
+    return result;
+  }
+  result.resource = resource;
+
+  ShaderHandle shader = options.material_shader;
+  if (shader == INVALID_SHADER) {
+    shader = render_assets_->LoadShader("engine://shaders/pbr.leshader");
+  }
+  if (shader == INVALID_SHADER) {
+    result.error = "Failed to load the default model PBR shader for '" + path +
+                   "': " + render_assets_->GetLastShaderError();
+    return result;
+  }
+
+  ModelInstantiationOptions instance_options;
+  instance_options.shader = shader;
+  instance_options.mesh_cache_prefix = path;
+  instance_options.bind_material_textures = options.load_textures;
+  ModelInstantiationResult instance = render_assets_->InstantiateModel(
+      target_scene, resource, instance_options);
+  result.root = instance.GetRoot();
+  if (!result.root.IsValid()) {
+    result.error = "Failed to instantiate model '" + path + "'";
+    return result;
+  }
+
+  SceneNode *root = target_scene->GetNode(result.root);
+  if (!root) {
+    result.root = {};
+    result.error = "Model root became invalid while loading '" + path + "'";
+    return result;
+  }
+  if (!options.name.empty()) {
+    root->SetName(options.name);
+  }
+  if (!root->GetTransform().SetLocalMatrix(options.local_transform)) {
+    target_scene->RemoveNode(result.root);
+    result.root = {};
+    result.error = "Invalid model root transform for '" + path + "'";
+    return result;
+  }
+  if (options.parent.IsValid()) {
+    SceneNode *parent = target_scene->GetNode(options.parent);
+    if (!parent) {
+      target_scene->RemoveNode(result.root);
+      result.root = {};
+      result.error = "Invalid parent node while loading model '" + path + "'";
+      return result;
+    }
+    parent->AddChild(root);
+  }
+  return result;
 }
 
 bool Engine::LoadEnvironmentMap(const std::string &path,
