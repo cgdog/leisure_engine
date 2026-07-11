@@ -10,114 +10,107 @@
 
 using namespace leisure;
 
-int main(int argc, char* argv[]) {
-    EngineConfig config;
-    config.window_title = "Leisure Engine - Instanced Rendering";
-    config.window_width = 1280;
-    config.window_height = 720;
-    config.enable_performance_stats = true;
+int main(int argc, char *argv[]) {
+  EngineConfig config;
+  config.window_title = "Leisure Engine - Instanced Rendering";
+  config.window_width = 1280;
+  config.window_height = 720;
+  config.enable_performance_stats = true;
 
-    Engine engine;
-    if (!engine.Initialize(config)) {
-        return -1;
+  Engine engine;
+  if (!engine.Initialize(config)) {
+    return -1;
+  }
+
+  auto *renderer = engine.GetRenderer();
+  auto *assets = engine.GetRenderAssets();
+  auto *scene = engine.GetScene();
+
+  auto pipeline =
+      assets->LoadShader("engine://shaders/instanced_color.leshader");
+
+  if (pipeline == INVALID_SHADER) {
+    return -1;
+  }
+  const MeshHandle mesh = assets->CreateProceduralMesh("cube");
+  if (mesh == INVALID_MESH) {
+    return -1;
+  }
+
+  constexpr int kRows = 20;
+  constexpr int kColumns = 20;
+  std::vector<InstanceData> instances(kRows * kColumns);
+  auto update_instances = [&](float time) {
+    for (int row = 0; row < kRows; ++row) {
+      for (int column = 0; column < kColumns; ++column) {
+        const size_t index = static_cast<size_t>(row * kColumns + column);
+        const float x = (column - (kColumns - 1) * 0.5f) * 1.15f;
+        const float z = (row - (kRows - 1) * 0.5f) * 1.15f;
+        const float wave = std::sin(time * 2.0f + x * 0.35f + z * 0.3f);
+        Mat4 transform = Translate(Mat4(1.0f), Vec3(x, wave * 0.8f, z));
+        transform = Rotate(transform, time * 0.4f + wave * 0.25f,
+                           Normalize(Vec3(0.3f, 1.0f, 0.2f)));
+        transform = Scale(transform, Vec3(0.42f));
+        instances[index].transform = transform;
+        instances[index].color =
+            Vec4(0.35f + 0.55f * static_cast<float>(column) / (kColumns - 1),
+                 0.3f + 0.6f * static_cast<float>(row) / (kRows - 1),
+                 0.65f + wave * 0.2f, 1.0f);
+      }
     }
+  };
 
-    auto* renderer = engine.GetRenderer();
-    auto* assets = engine.GetRenderAssets();
-    auto* scene = engine.GetScene();
-
-    auto pipeline = assets->LoadShader(
-        "engine://shaders/instanced_color.leshader");
-
-    if (pipeline == INVALID_SHADER) {
-        return -1;
+  update_instances(0.0f);
+  std::vector<InstanceBufferHandle> instance_buffers(engine.GetFramesInFlight(),
+                                                     INVALID_INSTANCE_BUFFER);
+  for (InstanceBufferHandle &buffer : instance_buffers) {
+    buffer = renderer->CreateInstanceBuffer(instances);
+    if (buffer == INVALID_INSTANCE_BUFFER) {
+      return -1;
     }
-    const MeshHandle mesh = assets->CreateProceduralMesh("cube");
-    if (mesh == INVALID_MESH) {
-        return -1;
+  }
+
+  auto node = scene->CreateNodeForSetup("InstancedCubes");
+  node->SetMesh(mesh);
+  node->SetInstanceBuffer(instance_buffers.front(),
+                          static_cast<uint32_t>(instances.size()));
+  Material material;
+  material.SetShader(pipeline);
+  material.SetVector4(leisure::ParameterId::Literal("baseColor"), Vec4(1.0f));
+  node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+
+  Camera::Config camera_config;
+  camera_config.position = Vec3(17.0f, 15.0f, 20.0f);
+  camera_config.near_plane = 0.1f;
+  camera_config.far_plane = 150.0f;
+  Camera camera(camera_config);
+  camera.LookAt(Vec3(0.0f));
+
+  float elapsed_time = 0.0f;
+  scene->CreateUpdateScript("update_controller", [&](SceneNode &,
+                                                     float delta_time) {
+    elapsed_time += delta_time;
+    update_instances(elapsed_time);
+    const uint32_t frame_index = engine.GetCurrentFrameIndex();
+    const InstanceBufferHandle instance_buffer = instance_buffers[frame_index];
+    renderer->UpdateInstanceBuffer(instance_buffer, instances);
+    node->SetInstanceBuffer(instance_buffer,
+                            static_cast<uint32_t>(instances.size()));
+
+    const int width = engine.GetWindow()->GetWidth();
+    const int height = engine.GetWindow()->GetHeight();
+    if (height > 0) {
+      camera.SetAspectRatio(static_cast<float>(width) /
+                            static_cast<float>(height));
     }
+    scene->SetRenderView(camera);
+  });
 
-    constexpr int kRows = 20;
-    constexpr int kColumns = 20;
-    std::vector<InstanceData> instances(kRows * kColumns);
-    auto update_instances = [&](float time) {
-        for (int row = 0; row < kRows; ++row) {
-            for (int column = 0; column < kColumns; ++column) {
-                const size_t index =
-                    static_cast<size_t>(row * kColumns + column);
-                const float x = (column - (kColumns - 1) * 0.5f) * 1.15f;
-                const float z = (row - (kRows - 1) * 0.5f) * 1.15f;
-                const float wave =
-                    std::sin(time * 2.0f + x * 0.35f + z * 0.3f);
-                Mat4 transform =
-                    Translate(Mat4(1.0f),
-                                   Vec3(x, wave * 0.8f, z));
-                transform = Rotate(
-                    transform, time * 0.4f + wave * 0.25f,
-                    Normalize(Vec3(0.3f, 1.0f, 0.2f)));
-                transform = Scale(transform, Vec3(0.42f));
-                instances[index].transform = transform;
-                instances[index].color = Vec4(
-                    0.35f + 0.55f *
-                        static_cast<float>(column) / (kColumns - 1),
-                    0.3f + 0.6f *
-                        static_cast<float>(row) / (kRows - 1),
-                    0.65f + wave * 0.2f, 1.0f);
-            }
-        }
-    };
+  engine.Run();
 
-    update_instances(0.0f);
-    std::vector<InstanceBufferHandle> instance_buffers(
-        engine.GetFramesInFlight(), INVALID_INSTANCE_BUFFER);
-    for (InstanceBufferHandle& buffer : instance_buffers) {
-        buffer = renderer->CreateInstanceBuffer(instances);
-        if (buffer == INVALID_INSTANCE_BUFFER) {
-            return -1;
-        }
-    }
-
-    auto node = scene->CreateNodeForSetup("InstancedCubes");
-    node->SetMesh(mesh);
-    node->SetInstanceBuffer(
-        instance_buffers.front(), static_cast<uint32_t>(instances.size()));
-    Material material;
-    material.SetShader(pipeline);
-    material.SetVector4("baseColor", Vec4(1.0f));
-    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
-
-    Camera::Config camera_config;
-    camera_config.position = Vec3(17.0f, 15.0f, 20.0f);
-    camera_config.near_plane = 0.1f;
-    camera_config.far_plane = 150.0f;
-    Camera camera(camera_config);
-    camera.LookAt(Vec3(0.0f));
-
-    float elapsed_time = 0.0f;
-    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
-        elapsed_time += delta_time;
-        update_instances(elapsed_time);
-        const uint32_t frame_index = engine.GetCurrentFrameIndex();
-        const InstanceBufferHandle instance_buffer =
-            instance_buffers[frame_index];
-        renderer->UpdateInstanceBuffer(instance_buffer, instances);
-        node->SetInstanceBuffer(
-            instance_buffer, static_cast<uint32_t>(instances.size()));
-
-        const int width = engine.GetWindow()->GetWidth();
-        const int height = engine.GetWindow()->GetHeight();
-        if (height > 0) {
-            camera.SetAspectRatio(
-                static_cast<float>(width) / static_cast<float>(height));
-        }
-        scene->SetRenderView(camera);
-    });
-
-    engine.Run();
-
-    renderer->WaitIdle();
-    for (const InstanceBufferHandle buffer : instance_buffers) {
-        renderer->DestroyInstanceBuffer(buffer);
-    }
-    return 0;
+  renderer->WaitIdle();
+  for (const InstanceBufferHandle buffer : instance_buffers) {
+    renderer->DestroyInstanceBuffer(buffer);
+  }
+  return 0;
 }

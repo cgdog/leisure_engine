@@ -14,250 +14,242 @@
 #include <memory>
 #include <vector>
 
-#include <leisure/math/math.h>
 #include <leisure/core/logger.h>
+#include <leisure/math/math.h>
 
 using namespace leisure;
 
 namespace {
 
-Material MakeMaterial(const Vec4& color) {
-    Material material;
-    material.SetVector4("baseColor", color);
-    return material;
+Material MakeMaterial(const Vec4 &color) {
+  Material material;
+  material.SetVector4(leisure::ParameterId::Literal("baseColor"), color);
+  return material;
 }
 
-}  // namespace
+} // namespace
 
-int main(int argc, char* argv[]) {
-    SetLogLevel(LogLevel::Debug);
+int main(int argc, char *argv[]) {
+  SetLogLevel(LogLevel::Debug);
 
-    EngineConfig config;
-    config.window_title = "Leisure Engine - Frustum Culling";
-    config.window_width = 1440;
-    config.window_height = 900;
-    config.enable_tool_ui = true;
-    config.enable_performance_stats = true;
+  EngineConfig config;
+  config.window_title = "Leisure Engine - Frustum Culling";
+  config.window_width = 1440;
+  config.window_height = 900;
+  config.enable_tool_ui = true;
+  config.enable_performance_stats = true;
 
-    Engine engine;
-    if (!engine.Initialize(config)) return -1;
+  Engine engine;
+  if (!engine.Initialize(config))
+    return -1;
 
-    IRenderer* renderer = engine.GetRenderer();
-    RenderAssetManager* assets = engine.GetRenderAssets();
-    Scene* scene = engine.GetScene();
-    auto* window = engine.GetWindow();
-    auto* input = engine.GetInputSystem();
+  IRenderer *renderer = engine.GetRenderer();
+  RenderAssetManager *assets = engine.GetRenderAssets();
+  Scene *scene = engine.GetScene();
+  auto *window = engine.GetWindow();
+  auto *input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadShader(
-        "engine://shaders/simple_color.leshader");
-    if (pipeline == INVALID_SHADER) return -1;
+  auto pipeline = assets->LoadShader("engine://shaders/simple_color.leshader");
+  if (pipeline == INVALID_SHADER)
+    return -1;
 
-    auto gizmo_pipeline = assets->LoadShader(
-        "engine://shaders/gizmo.leshader");
-    if (gizmo_pipeline == INVALID_SHADER) return -1;
+  auto gizmo_pipeline = assets->LoadShader("engine://shaders/gizmo.leshader");
+  if (gizmo_pipeline == INVALID_SHADER)
+    return -1;
 
-    const MeshHandle cube = assets->CreateProceduralMesh("cube");
-    const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
-    if (cube == INVALID_MESH || sphere == INVALID_MESH) return -1;
+  const MeshHandle cube = assets->CreateProceduralMesh("cube");
+  const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
+  if (cube == INVALID_MESH || sphere == INVALID_MESH)
+    return -1;
 
-    constexpr uint32_t kWorldLayer = 0;
-    constexpr uint32_t kGizmoLayer = 1;
-    constexpr int kColumns = 64;
-    constexpr int kRows = 48;
+  constexpr uint32_t kWorldLayer = 0;
+  constexpr uint32_t kGizmoLayer = 1;
+  constexpr int kColumns = 64;
+  constexpr int kRows = 48;
 
-    int object_count = 0;
-    for (int z = 0; z < kRows; ++z) {
-        for (int x = 0; x < kColumns; ++x) {
-            const bool use_sphere = (x + z) % 5 == 0;
-            const float fx = static_cast<float>(x) -
-                             static_cast<float>(kColumns - 1) * 0.5f;
-            const float fz = static_cast<float>(z);
-            const float height =
-                0.35f + 0.45f * (0.5f + 0.5f * std::sin(fx * 0.35f + fz));
-            auto node = scene->CreateNodeForSetup("cull_object");
-            node->SetMesh(use_sphere ? sphere : cube);
-            node->SetLayer(kWorldLayer);
-            node->GetTransform().SetPosition(
-                Vec3(fx * 2.2f, height * 0.5f - 0.7f,
-                          -8.0f - fz * 2.5f));
-            node->GetTransform().SetScale(
-                Vec3(use_sphere ? height * 0.7f : height));
-            const Vec4 color(
-                0.22f + 0.55f * static_cast<float>(x) /
-                            static_cast<float>(kColumns - 1),
-                0.32f + 0.35f * static_cast<float>(z) /
-                            static_cast<float>(kRows - 1),
-                use_sphere ? 0.88f : 0.42f,
-                1.0f);
-            Material material = MakeMaterial(color);
-            material.SetShader(pipeline);
-            node->SetMaterialHandle(assets->CreateMaterialHandle(material));
-            ++object_count;
-        }
+  int object_count = 0;
+  for (int z = 0; z < kRows; ++z) {
+    for (int x = 0; x < kColumns; ++x) {
+      const bool use_sphere = (x + z) % 5 == 0;
+      const float fx =
+          static_cast<float>(x) - static_cast<float>(kColumns - 1) * 0.5f;
+      const float fz = static_cast<float>(z);
+      const float height =
+          0.35f + 0.45f * (0.5f + 0.5f * std::sin(fx * 0.35f + fz));
+      auto node = scene->CreateNodeForSetup("cull_object");
+      node->SetMesh(use_sphere ? sphere : cube);
+      node->SetLayer(kWorldLayer);
+      node->GetTransform().SetPosition(
+          Vec3(fx * 2.2f, height * 0.5f - 0.7f, -8.0f - fz * 2.5f));
+      node->GetTransform().SetScale(Vec3(use_sphere ? height * 0.7f : height));
+      const Vec4 color(0.22f + 0.55f * static_cast<float>(x) /
+                                   static_cast<float>(kColumns - 1),
+                       0.32f + 0.35f * static_cast<float>(z) /
+                                   static_cast<float>(kRows - 1),
+                       use_sphere ? 0.88f : 0.42f, 1.0f);
+      Material material = MakeMaterial(color);
+      material.SetShader(pipeline);
+      node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+      ++object_count;
     }
+  }
 
-    const MeshHandle ground_handle = assets->CreateProceduralMesh("quad");
-    if (ground_handle == INVALID_MESH) return -1;
-    auto ground = scene->CreateNodeForSetup("ground");
-    ground->SetMesh(ground_handle);
-    ground->SetLayer(kWorldLayer);
-    Material ground_material =
-        MakeMaterial(Vec4(0.22f, 0.24f, 0.26f, 1.0f));
-    ground_material.SetShader(pipeline);
-    ground->SetMaterialHandle(
-        assets->CreateMaterialHandle(ground_material));
-    ground->GetTransform().SetPosition(Vec3(0.0f, -1.05f, -48.0f));
-    ground->GetTransform().SetRotation(
-        Vec3(-HalfPi<float>(), 0.0f, 0.0f));
-    ground->GetTransform().SetScale(Vec3(110.0f, 100.0f, 1.0f));
+  const MeshHandle ground_handle = assets->CreateProceduralMesh("quad");
+  if (ground_handle == INVALID_MESH)
+    return -1;
+  auto ground = scene->CreateNodeForSetup("ground");
+  ground->SetMesh(ground_handle);
+  ground->SetLayer(kWorldLayer);
+  Material ground_material = MakeMaterial(Vec4(0.22f, 0.24f, 0.26f, 1.0f));
+  ground_material.SetShader(pipeline);
+  ground->SetMaterialHandle(assets->CreateMaterialHandle(ground_material));
+  ground->GetTransform().SetPosition(Vec3(0.0f, -1.05f, -48.0f));
+  ground->GetTransform().SetRotation(Vec3(-HalfPi<float>(), 0.0f, 0.0f));
+  ground->GetTransform().SetScale(Vec3(110.0f, 100.0f, 1.0f));
 
-    float target_fov = Radians(34.0f);
-    float target_aspect = 0.8f;
-    float target_near = 0.1f;
-    float target_far = 34.0f;
-    float camera_speed = 10.0f;
-    bool frustum_mesh_dirty = false;
-    const MeshHandle camera_frustum_mesh = assets->UploadMeshData(
-        example::MakeFrustumLines(
-            target_fov, target_aspect, target_near, target_far,
-            Vec3(1.0f, 0.82f, 0.15f)));
-    auto camera_gizmo = example::CreateGizmoNode(
-        scene, assets, "target_camera_frustum", camera_frustum_mesh, gizmo_pipeline,
-        Vec4(1.0f, 0.82f, 0.15f, 0.9f), LayerBit(kGizmoLayer));
-    camera_gizmo->SetVisible(false);
+  float target_fov = Radians(34.0f);
+  float target_aspect = 0.8f;
+  float target_near = 0.1f;
+  float target_far = 34.0f;
+  float camera_speed = 10.0f;
+  bool frustum_mesh_dirty = false;
+  const MeshHandle camera_frustum_mesh = assets->UploadMeshData(
+      example::MakeFrustumLines(target_fov, target_aspect, target_near,
+                                target_far, Vec3(1.0f, 0.82f, 0.15f)));
+  auto camera_gizmo = example::CreateGizmoNode(
+      scene, assets, "target_camera_frustum", camera_frustum_mesh,
+      gizmo_pipeline, Vec4(1.0f, 0.82f, 0.15f, 0.9f), LayerBit(kGizmoLayer));
+  camera_gizmo->SetVisible(false);
 
-    Camera::Config observer_config;
-    observer_config.position = Vec3(52.0f, 30.0f, 24.0f);
-    observer_config.fov = Radians(54.0f);
-    observer_config.near_plane = 0.1f;
-    observer_config.far_plane = 180.0f;
-    observer_config.viewport = RenderViewport{0.0f, 0.0f, 0.5f, 1.0f};
-    observer_config.layer_mask = LayerBit(kWorldLayer) | LayerBit(kGizmoLayer);
-    Camera observer_camera(observer_config);
-    observer_camera.LookAt(Vec3(0.0f, 0.0f, -48.0f));
+  Camera::Config observer_config;
+  observer_config.position = Vec3(52.0f, 30.0f, 24.0f);
+  observer_config.fov = Radians(54.0f);
+  observer_config.near_plane = 0.1f;
+  observer_config.far_plane = 180.0f;
+  observer_config.viewport = RenderViewport{0.0f, 0.0f, 0.5f, 1.0f};
+  observer_config.layer_mask = LayerBit(kWorldLayer) | LayerBit(kGizmoLayer);
+  Camera observer_camera(observer_config);
+  observer_camera.LookAt(Vec3(0.0f, 0.0f, -48.0f));
 
-    Camera::Config target_config;
-    target_config.position = Vec3(0.0f, 5.6f, 10.0f);
-    target_config.fov = target_fov;
-    target_config.aspect_ratio = target_aspect;
-    target_config.near_plane = target_near;
-    target_config.far_plane = target_far;
-    target_config.viewport = RenderViewport{0.5f, 0.0f, 0.5f, 1.0f};
-    target_config.layer_mask = LayerBit(kWorldLayer);
-    Camera target_camera(target_config);
-    float target_yaw = 0.0f;
-    float target_pitch = Radians(-5.0f);
-    target_camera.SetRotation(Vec3(target_pitch, target_yaw, 0.0f));
+  Camera::Config target_config;
+  target_config.position = Vec3(0.0f, 5.6f, 10.0f);
+  target_config.fov = target_fov;
+  target_config.aspect_ratio = target_aspect;
+  target_config.near_plane = target_near;
+  target_config.far_plane = target_far;
+  target_config.viewport = RenderViewport{0.5f, 0.0f, 0.5f, 1.0f};
+  target_config.layer_mask = LayerBit(kWorldLayer);
+  Camera target_camera(target_config);
+  float target_yaw = 0.0f;
+  float target_pitch = Radians(-5.0f);
+  target_camera.SetRotation(Vec3(target_pitch, target_yaw, 0.0f));
 
-    bool show_camera_gizmo = false;
-    bool frustum_culling_enabled = true;
-    bool show_world_in_observer = false;
-    engine.SetToolUICallback([&](ToolUI& ui) {
-        ui.SetNextWindowSize(360.0f, 0.0f);
-        if (ui.BeginWindow("Frustum Culling")) {
-            ui.Checkbox("Show camera/frustum gizmo", &show_camera_gizmo);
-            ui.Checkbox("Frustum culling", &frustum_culling_enabled);
-            ui.Checkbox("Observer shows objects", &show_world_in_observer);
-            frustum_mesh_dirty |= ui.SliderAngle(
-                "Frustum FOV", &target_fov, 15.0f, 80.0f);
-            frustum_mesh_dirty |= ui.SliderFloat(
-                "Frustum far", &target_far, 8.0f, 120.0f);
-            ui.SliderFloat("Camera speed", &camera_speed, 2.0f, 40.0f);
-            ui.TextFormat("Objects: %d", object_count);
-            ui.Text("RMB look, WASD move, Q/E vertical.");
-        }
-        ui.EndWindow();
-    });
+  bool show_camera_gizmo = false;
+  bool frustum_culling_enabled = true;
+  bool show_world_in_observer = false;
+  engine.SetToolUICallback([&](ToolUI &ui) {
+    ui.SetNextWindowSize(360.0f, 0.0f);
+    if (ui.BeginWindow("Frustum Culling")) {
+      ui.Checkbox("Show camera/frustum gizmo", &show_camera_gizmo);
+      ui.Checkbox("Frustum culling", &frustum_culling_enabled);
+      ui.Checkbox("Observer shows objects", &show_world_in_observer);
+      frustum_mesh_dirty |=
+          ui.SliderAngle("Frustum FOV", &target_fov, 15.0f, 80.0f);
+      frustum_mesh_dirty |=
+          ui.SliderFloat("Frustum far", &target_far, 8.0f, 120.0f);
+      ui.SliderFloat("Camera speed", &camera_speed, 2.0f, 40.0f);
+      ui.TextFormat("Objects: %d", object_count);
+      ui.Text("RMB look, WASD move, Q/E vertical.");
+    }
+    ui.EndWindow();
+  });
 
-    bool rotating_camera = false;
-    Vec2 last_mouse_position(0.0f);
-    MeshHandle current_frustum_mesh = camera_frustum_mesh;
-    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
-        const IKeyboardDevice* keyboard = input->GetKeyboard();
-        const IMouseDevice* mouse = input->GetMouse();
+  bool rotating_camera = false;
+  Vec2 last_mouse_position(0.0f);
+  MeshHandle current_frustum_mesh = camera_frustum_mesh;
+  scene->CreateUpdateScript(
+      "update_controller", [&](SceneNode &, float delta_time) {
+        const IKeyboardDevice *keyboard = input->GetKeyboard();
+        const IMouseDevice *mouse = input->GetMouse();
         if (keyboard->IsKeyDown(KeyCode::Escape)) {
-            window->RequestClose();
+          window->RequestClose();
         }
 
         const Vec2 mouse_position = mouse->GetPosition();
         const bool right_mouse_down = mouse->IsButtonDown(MouseButton::Right);
         if (right_mouse_down) {
-            if (!rotating_camera) {
-                rotating_camera = true;
-                last_mouse_position = mouse_position;
-            } else {
-                constexpr float kMouseSensitivity = 0.0035f;
-                const Vec2 delta = mouse_position - last_mouse_position;
-                target_yaw -= delta.x * kMouseSensitivity;
-                target_pitch -= delta.y * kMouseSensitivity;
-                last_mouse_position = mouse_position;
-            }
+          if (!rotating_camera) {
+            rotating_camera = true;
+            last_mouse_position = mouse_position;
+          } else {
+            constexpr float kMouseSensitivity = 0.0035f;
+            const Vec2 delta = mouse_position - last_mouse_position;
+            target_yaw -= delta.x * kMouseSensitivity;
+            target_pitch -= delta.y * kMouseSensitivity;
+            last_mouse_position = mouse_position;
+          }
         } else {
-            rotating_camera = false;
+          rotating_camera = false;
         }
-        target_pitch = Clamp(
-            target_pitch, Radians(-82.0f), Radians(82.0f));
+        target_pitch = Clamp(target_pitch, Radians(-82.0f), Radians(82.0f));
 
-        target_camera.SetRotation(
-            Vec3(target_pitch, target_yaw, 0.0f));
+        target_camera.SetRotation(Vec3(target_pitch, target_yaw, 0.0f));
         const Vec3 forward = target_camera.GetForward();
         const Vec3 right = target_camera.GetRight();
         Vec3 movement(0.0f);
         if (keyboard->IsKeyDown(KeyCode::W)) {
-            movement += forward;
+          movement += forward;
         }
         if (keyboard->IsKeyDown(KeyCode::S)) {
-            movement -= forward;
+          movement -= forward;
         }
         if (keyboard->IsKeyDown(KeyCode::D)) {
-            movement += right;
+          movement += right;
         }
         if (keyboard->IsKeyDown(KeyCode::A)) {
-            movement -= right;
+          movement -= right;
         }
         if (keyboard->IsKeyDown(KeyCode::E)) {
-            movement += Vec3(0.0f, 1.0f, 0.0f);
+          movement += Vec3(0.0f, 1.0f, 0.0f);
         }
         if (keyboard->IsKeyDown(KeyCode::Q)) {
-            movement -= Vec3(0.0f, 1.0f, 0.0f);
+          movement -= Vec3(0.0f, 1.0f, 0.0f);
         }
         if (Dot(movement, movement) > 0.0001f) {
-            movement = Normalize(movement);
+          movement = Normalize(movement);
         }
-        const bool fast =
-            keyboard->IsKeyDown(KeyCode::LeftShift) ||
-            keyboard->IsKeyDown(KeyCode::RightShift);
-        target_camera.SetPosition(
-            target_camera.GetPosition() +
-            movement * camera_speed * (fast ? 3.0f : 1.0f) * delta_time);
+        const bool fast = keyboard->IsKeyDown(KeyCode::LeftShift) ||
+                          keyboard->IsKeyDown(KeyCode::RightShift);
+        target_camera.SetPosition(target_camera.GetPosition() +
+                                  movement * camera_speed *
+                                      (fast ? 3.0f : 1.0f) * delta_time);
 
         const int width = window->GetFramebufferWidth();
         const int height = window->GetFramebufferHeight();
-        const float half_aspect = height > 0 ?
-            (static_cast<float>(std::max(1, width)) * 0.5f) /
-                static_cast<float>(height) :
-            target_aspect;
+        const float half_aspect =
+            height > 0 ? (static_cast<float>(std::max(1, width)) * 0.5f) /
+                             static_cast<float>(height)
+                       : target_aspect;
         if (std::abs(half_aspect - target_aspect) > 0.001f) {
-            target_aspect = half_aspect;
-            frustum_mesh_dirty = true;
+          target_aspect = half_aspect;
+          frustum_mesh_dirty = true;
         }
         observer_camera.SetAspectRatio(half_aspect);
         target_far = std::max(target_far, target_near + 1.0f);
-        target_camera.SetPerspective(
-            target_fov, target_aspect, target_near, target_far);
+        target_camera.SetPerspective(target_fov, target_aspect, target_near,
+                                     target_far);
         if (frustum_mesh_dirty) {
-            const MeshHandle new_mesh = assets->UploadMeshData(
-                example::MakeFrustumLines(
-                    target_fov, target_aspect, target_near, target_far,
-                    Vec3(1.0f, 0.82f, 0.15f)));
-            if (new_mesh != INVALID_MESH) {
-                camera_gizmo->SetMesh(new_mesh);
-                if (current_frustum_mesh != INVALID_MESH) {
-                    renderer->DestroyMesh(current_frustum_mesh);
-                }
-                current_frustum_mesh = new_mesh;
+          const MeshHandle new_mesh = assets->UploadMeshData(
+              example::MakeFrustumLines(target_fov, target_aspect, target_near,
+                                        target_far, Vec3(1.0f, 0.82f, 0.15f)));
+          if (new_mesh != INVALID_MESH) {
+            camera_gizmo->SetMesh(new_mesh);
+            if (current_frustum_mesh != INVALID_MESH) {
+              renderer->DestroyMesh(current_frustum_mesh);
             }
-            frustum_mesh_dirty = false;
+            current_frustum_mesh = new_mesh;
+          }
+          frustum_mesh_dirty = false;
         }
 
         camera_gizmo->SetVisible(show_camera_gizmo);
@@ -272,8 +264,8 @@ int main(int argc, char* argv[]) {
         scene->ClearRenderViews();
         scene->AddRenderView(observer_camera);
         scene->AddRenderView(target_camera);
-    });
+      });
 
-    engine.Run();
-    return 0;
+  engine.Run();
+  return 0;
 }

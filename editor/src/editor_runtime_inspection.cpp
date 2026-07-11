@@ -85,9 +85,9 @@ void AccumulateRuntimeMeshRendererSnapshot(
                 ++snapshot->material_count;
             }
             snapshot->material_value_count += static_cast<uint32_t>(
-                slot->material_parameters.GetValues().size());
+                slot->material_parameters.GetValuesById().size());
             snapshot->material_texture_count += static_cast<uint32_t>(
-                slot->material_parameters.GetTextures().size());
+                slot->material_parameters.GetTexturesById().size());
         }
     }
 

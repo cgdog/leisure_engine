@@ -6,8 +6,8 @@
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_pipeline.h"
 #include "leisure/rhi/rhi_shader.h"
-#include "leisure/rhi/rhi_sync.h"
 #include "leisure/rhi/rhi_swapchain.h"
+#include "leisure/rhi/rhi_sync.h"
 #include "leisure/rhi/rhi_texture.h"
 
 #include <Metal/Metal.hpp>
@@ -22,519 +22,502 @@
 
 namespace leisure {
 
-template <typename T>
-class MetalPtr {
+template <typename T> class MetalPtr {
 public:
-    MetalPtr() = default;
-    explicit MetalPtr(T* ptr) : ptr_(ptr) {}
-    MetalPtr(const MetalPtr&) = delete;
-    MetalPtr& operator=(const MetalPtr&) = delete;
+  MetalPtr() = default;
+  explicit MetalPtr(T *ptr) : ptr_(ptr) {}
+  MetalPtr(const MetalPtr &) = delete;
+  MetalPtr &operator=(const MetalPtr &) = delete;
 
-    MetalPtr(MetalPtr&& other) noexcept : ptr_(other.ptr_) {
-        other.ptr_ = nullptr;
+  MetalPtr(MetalPtr &&other) noexcept : ptr_(other.ptr_) {
+    other.ptr_ = nullptr;
+  }
+
+  MetalPtr &operator=(MetalPtr &&other) noexcept {
+    if (this != &other) {
+      reset(other.release());
     }
+    return *this;
+  }
 
-    MetalPtr& operator=(MetalPtr&& other) noexcept {
-        if (this != &other) {
-            reset(other.release());
-        }
-        return *this;
+  ~MetalPtr() { reset(); }
+
+  T *get() const { return ptr_; }
+  T *operator->() const { return ptr_; }
+  explicit operator bool() const { return ptr_ != nullptr; }
+
+  T *release() {
+    T *ptr = ptr_;
+    ptr_ = nullptr;
+    return ptr;
+  }
+
+  void reset(T *ptr = nullptr) {
+    if (ptr_) {
+      ptr_->release();
     }
-
-    ~MetalPtr() { reset(); }
-
-    T* get() const { return ptr_; }
-    T* operator->() const { return ptr_; }
-    explicit operator bool() const { return ptr_ != nullptr; }
-
-    T* release() {
-        T* ptr = ptr_;
-        ptr_ = nullptr;
-        return ptr;
-    }
-
-    void reset(T* ptr = nullptr) {
-        if (ptr_) {
-            ptr_->release();
-        }
-        ptr_ = ptr;
-    }
+    ptr_ = ptr;
+  }
 
 private:
-    T* ptr_ = nullptr;
+  T *ptr_ = nullptr;
 };
 
 class MetalRHIFence;
 
 class MetalRHIDevice final : public IRHIDevice {
 public:
-    explicit MetalRHIDevice(const RHIDeviceConfig& config);
-    ~MetalRHIDevice() override;
+  explicit MetalRHIDevice(const RHIDeviceConfig &config);
+  ~MetalRHIDevice() override;
 
-    bool Initialize() override;
-    RHIBackend GetBackend() const override { return RHIBackend::Metal; }
-    void WaitIdle() override;
-    std::string GetDeviceName() const override;
-    uint32_t GetGraphicsQueueFamilyIndex() const override;
-    bool SupportsTextureFormat(RHITextureFormat format) const override;
-    RHITextureFormatFeatureFlags GetTextureFormatFeatures(
-        RHITextureFormat format) const override;
-    RHIBackendCapabilities GetCapabilities() const override;
-    std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer() override;
-    std::unique_ptr<IRenderer> CreateRenderer() override;
+  bool Initialize() override;
+  RHIBackend GetBackend() const override { return RHIBackend::Metal; }
+  void WaitIdle() override;
+  std::string GetDeviceName() const override;
+  uint32_t GetGraphicsQueueFamilyIndex() const override;
+  bool SupportsTextureFormat(RHITextureFormat format) const override;
+  RHITextureFormatFeatureFlags
+  GetTextureFormatFeatures(RHITextureFormat format) const override;
+  RHIBackendCapabilities GetCapabilities() const override;
+  std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer() override;
+  std::unique_ptr<IRenderer> CreateRenderer() override;
 
-    MTL::Device* NativeDevice() const { return device_.get(); }
-    MTL::CommandQueue* NativeQueue() const { return command_queue_.get(); }
-    void TrackSubmittedCommandBuffer(MTL::CommandBuffer* command_buffer);
-    void SetCurrentDrawable(CA::MetalDrawable* drawable);
-    CA::MetalDrawable* CurrentDrawable() const { return current_drawable_; }
-    MTL::Texture* CurrentDrawableTexture() const;
-    void ClearCurrentDrawable();
+  MTL::Device *NativeDevice() const { return device_.get(); }
+  MTL::CommandQueue *NativeQueue() const { return command_queue_.get(); }
+  void TrackSubmittedCommandBuffer(MTL::CommandBuffer *command_buffer);
+  void SetCurrentDrawable(CA::MetalDrawable *drawable);
+  CA::MetalDrawable *CurrentDrawable() const { return current_drawable_; }
+  MTL::Texture *CurrentDrawableTexture() const;
+  void ClearCurrentDrawable();
 
 private:
-    RHIDeviceConfig config_;
-    MetalPtr<MTL::Device> device_;
-    MetalPtr<MTL::CommandQueue> command_queue_;
-    std::string device_name_ = "Metal Device";
-    std::vector<MetalPtr<MTL::CommandBuffer>> submitted_command_buffers_;
-    CA::MetalDrawable* current_drawable_ = nullptr;
+  RHIDeviceConfig config_;
+  MetalPtr<MTL::Device> device_;
+  MetalPtr<MTL::CommandQueue> command_queue_;
+  std::string device_name_ = "Metal Device";
+  std::vector<MetalPtr<MTL::CommandBuffer>> submitted_command_buffers_;
+  CA::MetalDrawable *current_drawable_ = nullptr;
 };
 
 class MetalRHISwapchain final : public IRHISwapchain {
 public:
-    MetalRHISwapchain();
-    ~MetalRHISwapchain() override;
+  MetalRHISwapchain();
+  ~MetalRHISwapchain() override;
 
-    bool Initialize(IRHIDevice* device, const RHINativeSurface& surface,
-                    const SwapchainConfig& config) override;
-    bool Recreate(uint32_t new_width, uint32_t new_height) override;
-    bool AcquireNextImage(uint32_t& image_index,
-                          IRHISemaphore* semaphore_to_signal = nullptr,
-                          IRHIFence* fence_to_signal = nullptr) override;
-    bool Present(uint32_t image_index,
-                 IRHISemaphore* wait_semaphore = nullptr) override;
-    bool IsValid() const override;
-    void* NativeImage(uint32_t image_index) const;
-    void* NativeImageView(uint32_t image_index) const;
-    bool CaptureImage(uint32_t image_index,
-                      RHISwapchainCapture* out_capture) override;
-    uint32_t GetImageCount() const override;
-    uint32_t GetWidth() const override;
-    uint32_t GetHeight() const override;
-    void* NativeDepthImage() const;
-    void* NativeDepthImageView() const;
-    RHITextureFormat GetColorFormat() const override;
+  bool Initialize(IRHIDevice *device, const RHINativeSurface &surface,
+                  const SwapchainConfig &config) override;
+  bool Recreate(uint32_t new_width, uint32_t new_height) override;
+  bool AcquireNextImage(uint32_t &image_index,
+                        IRHISemaphore *semaphore_to_signal = nullptr,
+                        IRHIFence *fence_to_signal = nullptr) override;
+  bool Present(uint32_t image_index,
+               IRHISemaphore *wait_semaphore = nullptr) override;
+  bool IsValid() const override;
+  void *NativeImage(uint32_t image_index) const;
+  void *NativeImageView(uint32_t image_index) const;
+  bool CaptureImage(uint32_t image_index,
+                    RHISwapchainCapture *out_capture) override;
+  uint32_t GetImageCount() const override;
+  uint32_t GetWidth() const override;
+  uint32_t GetHeight() const override;
+  void *NativeDepthImage() const;
+  void *NativeDepthImageView() const;
+  RHITextureFormat GetColorFormat() const override;
 
 private:
-    bool CreateDepthTexture();
-    void ReleaseCurrentDrawable();
-    void ResizeLayerDrawable();
+  bool CreateDepthTexture();
+  void ReleaseCurrentDrawable();
+  void ResizeLayerDrawable();
 
-    MetalRHIDevice* device_ = nullptr;
-    void* glfw_window_ = nullptr;
-    CA::MetalLayer* layer_ = nullptr;
-    CA::MetalDrawable* current_drawable_ = nullptr;
-    MetalPtr<MTL::Texture> depth_texture_;
-    uint32_t width_ = 0;
-    uint32_t height_ = 0;
-    bool vsync_ = true;
+  MetalRHIDevice *device_ = nullptr;
+  void *glfw_window_ = nullptr;
+  CA::MetalLayer *layer_ = nullptr;
+  CA::MetalDrawable *current_drawable_ = nullptr;
+  MetalPtr<MTL::Texture> depth_texture_;
+  uint32_t width_ = 0;
+  uint32_t height_ = 0;
+  bool vsync_ = true;
 };
 
 class MetalRHISemaphore final : public IRHISemaphore {
 public:
-    explicit MetalRHISemaphore(IRHIDevice* device);
+  explicit MetalRHISemaphore(IRHIDevice *device);
 };
 
 class MetalRHIFence final : public IRHIFence {
 public:
-    MetalRHIFence(IRHIDevice* device, bool signaled);
-    ~MetalRHIFence() override;
+  MetalRHIFence(IRHIDevice *device, bool signaled);
+  ~MetalRHIFence() override;
 
-    bool Wait(uint64_t timeout = UINT64_MAX) override;
-    void Reset() override;
-    void Track(MTL::CommandBuffer* command_buffer);
+  bool Wait(uint64_t timeout = UINT64_MAX) override;
+  void Reset() override;
+  void Track(MTL::CommandBuffer *command_buffer);
 
 private:
-    MetalPtr<MTL::CommandBuffer> command_buffer_;
-    bool signaled_ = false;
+  MetalPtr<MTL::CommandBuffer> command_buffer_;
+  bool signaled_ = false;
 };
 
 class MetalRHIBuffer final : public IRHIBuffer {
 public:
-    MetalRHIBuffer(IRHIDevice* device, size_t size, RHIBufferUsage usage,
-                   const void* data);
-    size_t GetSize() const override { return size_; }
-    bool UpdateData(const void* data, size_t size,
-                    size_t offset = 0) override;
-    bool ReadData(void* out_data, size_t size,
-                  size_t offset = 0) const override;
-    bool IsValid() const override { return buffer_.get() != nullptr; }
-    MTL::Buffer* NativeBuffer() const { return buffer_.get(); }
+  MetalRHIBuffer(IRHIDevice *device, size_t size, RHIBufferUsage usage,
+                 const void *data);
+  size_t GetSize() const override { return size_; }
+  bool UpdateData(const void *data, size_t size, size_t offset = 0) override;
+  bool ReadData(void *out_data, size_t size, size_t offset = 0) const override;
+  bool IsValid() const override { return buffer_.get() != nullptr; }
+  MTL::Buffer *NativeBuffer() const { return buffer_.get(); }
 
 private:
-    MetalPtr<MTL::Buffer> buffer_;
-    size_t size_ = 0;
+  MetalPtr<MTL::Buffer> buffer_;
+  size_t size_ = 0;
 };
 
 class MetalRHITexture final : public IRHITexture {
 public:
-    MetalRHITexture(IRHIDevice* device, uint32_t width, uint32_t height,
-                    RHITextureFormat format, RHITextureUsage usage,
-                    const void* data);
-    MetalRHITexture(IRHIDevice* device, uint32_t face_size,
-                    RHITextureFormat format, RHITextureUsage usage,
-                    uint32_t mip_levels, const CubeMapFaceData* faces);
-    MetalRHITexture(IRHIDevice* device, const RHITextureDataDesc& desc);
-    MetalRHITexture(IRHIDevice* device, uint32_t width, uint32_t height,
-                    uint32_t layers, RHITextureFormat format,
-                    RHITextureUsage usage);
-    ~MetalRHITexture() override;
+  MetalRHITexture(IRHIDevice *device, uint32_t width, uint32_t height,
+                  RHITextureFormat format, RHITextureUsage usage,
+                  const void *data);
+  MetalRHITexture(IRHIDevice *device, uint32_t face_size,
+                  RHITextureFormat format, RHITextureUsage usage,
+                  uint32_t mip_levels, const CubeMapFaceData *faces);
+  MetalRHITexture(IRHIDevice *device, const RHITextureDataDesc &desc);
+  MetalRHITexture(IRHIDevice *device, uint32_t width, uint32_t height,
+                  uint32_t layers, RHITextureFormat format,
+                  RHITextureUsage usage);
+  ~MetalRHITexture() override;
 
-    uint32_t GetWidth() const override { return width_; }
-    uint32_t GetHeight() const override { return height_; }
-    RHITextureFormat GetFormat() const override { return format_; }
-    bool IsValid() const override { return texture_.get() != nullptr; }
-    MTL::Texture* NativeLayerTexture(uint32_t layer) const;
-    uint32_t GetLayerCount() const override { return layer_count_; }
-    RHITextureState GetState(uint32_t layer = 0) const override;
-    void SetState(RHITextureState state, uint32_t layer = 0) override;
-    bool ReadData(void* out_data, size_t data_size,
-                  size_t row_bytes = 0, uint32_t layer = 0,
-                  uint32_t mip_level = 0) const override;
-    MTL::Texture* NativeTexture() const { return texture_.get(); }
+  uint32_t GetWidth() const override { return width_; }
+  uint32_t GetHeight() const override { return height_; }
+  RHITextureFormat GetFormat() const override { return format_; }
+  bool IsValid() const override { return texture_.get() != nullptr; }
+  MTL::Texture *NativeLayerTexture(uint32_t layer) const;
+  uint32_t GetLayerCount() const override { return layer_count_; }
+  uint32_t GetMipLevels() const override { return mip_levels_; }
+  RHITextureState GetState(uint32_t layer = 0,
+                           uint32_t mip_level = 0) const override;
+  void SetState(RHITextureState state, uint32_t layer = 0,
+                uint32_t mip_level = 0) override;
+  bool ReadData(void *out_data, size_t data_size, size_t row_bytes = 0,
+                uint32_t layer = 0, uint32_t mip_level = 0) const override;
+  MTL::Texture *NativeTexture() const { return texture_.get(); }
 
 private:
-    void CreateTexture(IRHIDevice* device, RHITextureUsage usage,
-                       uint32_t mip_levels, bool cube);
-    void Upload2D(const void* data);
-    void UploadCubeFaces(const CubeMapFaceData* faces);
-    void UploadSubresources(const RHITextureDataDesc& desc);
-    void GenerateMipmaps();
+  void CreateTexture(IRHIDevice *device, RHITextureUsage usage,
+                     uint32_t mip_levels, bool cube);
+  void Upload2D(const void *data);
+  void UploadCubeFaces(const CubeMapFaceData *faces);
+  void UploadSubresources(const RHITextureDataDesc &desc);
+  void GenerateMipmaps();
 
-    MetalRHIDevice* device_ = nullptr;
-    MetalPtr<MTL::Texture> texture_;
-    std::vector<MetalPtr<MTL::Texture>> layer_views_;
-    uint32_t width_ = 0;
-    uint32_t height_ = 0;
-    uint32_t layer_count_ = 1;
-    uint32_t mip_levels_ = 1;
-    RHITextureFormat format_ = RHITextureFormat::R8G8B8A8_UNORM;
-    RHITextureUsage usage_ = RHITextureUsage::Sampled;
-    std::vector<RHITextureState> states_{RHITextureState::Undefined};
+  MetalRHIDevice *device_ = nullptr;
+  MetalPtr<MTL::Texture> texture_;
+  std::vector<MetalPtr<MTL::Texture>> layer_views_;
+  uint32_t width_ = 0;
+  uint32_t height_ = 0;
+  uint32_t layer_count_ = 1;
+  uint32_t mip_levels_ = 1;
+  RHITextureFormat format_ = RHITextureFormat::R8G8B8A8_UNORM;
+  RHITextureUsage usage_ = RHITextureUsage::Sampled;
+  std::vector<RHITextureState> states_{RHITextureState::Undefined};
 };
 
 class MetalRHISampler final : public IRHISampler {
 public:
-    MetalRHISampler(IRHIDevice* device, const RHISamplerDesc& desc);
-    bool IsValid() const override { return sampler_.get() != nullptr; }
-    MTL::SamplerState* NativeSampler() const { return sampler_.get(); }
+  MetalRHISampler(IRHIDevice *device, const RHISamplerDesc &desc);
+  bool IsValid() const override { return sampler_.get() != nullptr; }
+  MTL::SamplerState *NativeSampler() const { return sampler_.get(); }
 
 private:
-    MetalPtr<MTL::SamplerState> sampler_;
+  MetalPtr<MTL::SamplerState> sampler_;
 };
 
 class MetalRHIShader final : public IRHIShader {
 public:
-    MetalRHIShader(IRHIDevice* device, const RHIShaderArtifact& artifact);
-    MetalRHIShader(IRHIDevice* device, const std::string& file_path,
-                   RHIShaderStage stage);
-    RHIShaderStage GetStage() const override { return stage_; }
-    bool IsValid() const override { return function_.get() != nullptr; }
-    MTL::Function* NativeFunction() const { return function_.get(); }
+  MetalRHIShader(IRHIDevice *device, const RHIShaderArtifact &artifact);
+  MetalRHIShader(IRHIDevice *device, const std::string &file_path,
+                 RHIShaderStage stage);
+  RHIShaderStage GetStage() const override { return stage_; }
+  bool IsValid() const override { return function_.get() != nullptr; }
+  MTL::Function *NativeFunction() const { return function_.get(); }
 
 private:
-    MetalPtr<MTL::Library> library_;
-    MetalPtr<MTL::Function> function_;
-    RHIShaderStage stage_ = RHIShaderStage::Vertex;
+  MetalPtr<MTL::Library> library_;
+  MetalPtr<MTL::Function> function_;
+  RHIShaderStage stage_ = RHIShaderStage::Vertex;
 };
 
 class MetalRHIBindGroupLayout final : public IRHIBindGroupLayout {
 public:
-    explicit MetalRHIBindGroupLayout(
-        std::vector<RHIBindGroupLayoutBinding> bindings);
-    bool IsValid() const override { return true; }
-    MetalRHIBindGroupLayout* NativeLayout() { return this; }
-    const std::vector<RHIBindGroupLayoutBinding>& GetBindings()
-        const override {
-        return bindings_;
-    }
-    const std::vector<RHIBindGroupLayoutBinding>& Bindings() const {
-        return bindings_;
-    }
+  explicit MetalRHIBindGroupLayout(
+      std::vector<RHIBindGroupLayoutBinding> bindings);
+  bool IsValid() const override { return true; }
+  MetalRHIBindGroupLayout *NativeLayout() { return this; }
+  const std::vector<RHIBindGroupLayoutBinding> &GetBindings() const override {
+    return bindings_;
+  }
+  const std::vector<RHIBindGroupLayoutBinding> &Bindings() const {
+    return bindings_;
+  }
 
 private:
-    std::vector<RHIBindGroupLayoutBinding> bindings_;
+  std::vector<RHIBindGroupLayoutBinding> bindings_;
 };
 
 struct MetalDescriptorResource {
-    RHIDescriptorType type = RHIDescriptorType::CombinedImageSampler;
-    IRHITexture* texture = nullptr;
-    IRHISampler* sampler = nullptr;
-    IRHIBuffer* buffer = nullptr;
-    size_t offset = 0;
-    size_t range = 0;
+  RHIDescriptorType type = RHIDescriptorType::CombinedImageSampler;
+  IRHITexture *texture = nullptr;
+  IRHISampler *sampler = nullptr;
+  IRHIBuffer *buffer = nullptr;
+  size_t offset = 0;
+  size_t range = 0;
 };
 
 class MetalDescriptorSet {
 public:
-    explicit MetalDescriptorSet(MetalRHIBindGroupLayout* layout)
-        : layout_(layout) {}
+  explicit MetalDescriptorSet(MetalRHIBindGroupLayout *layout)
+      : layout_(layout) {}
 
-    MetalRHIBindGroupLayout* layout() const { return layout_; }
-    std::unordered_map<uint32_t, MetalDescriptorResource>& resources() {
-        return resources_;
-    }
-    const std::unordered_map<uint32_t, MetalDescriptorResource>& resources()
-        const {
-        return resources_;
-    }
+  MetalRHIBindGroupLayout *layout() const { return layout_; }
+  std::unordered_map<uint32_t, MetalDescriptorResource> &resources() {
+    return resources_;
+  }
+  const std::unordered_map<uint32_t, MetalDescriptorResource> &
+  resources() const {
+    return resources_;
+  }
 
 private:
-    MetalRHIBindGroupLayout* layout_ = nullptr;
-    std::unordered_map<uint32_t, MetalDescriptorResource> resources_;
+  MetalRHIBindGroupLayout *layout_ = nullptr;
+  std::unordered_map<uint32_t, MetalDescriptorResource> resources_;
 };
 
 class MetalRHIBindGroup final : public IRHIBindGroup {
 public:
-    explicit MetalRHIBindGroup(MetalDescriptorSet* descriptor_set)
-        : descriptor_set_(descriptor_set) {}
+  explicit MetalRHIBindGroup(MetalDescriptorSet *descriptor_set)
+      : descriptor_set_(descriptor_set) {}
 
-    bool IsValid() const override { return descriptor_set_ != nullptr; }
-    MetalDescriptorSet* NativeDescriptorSet() const { return descriptor_set_; }
-    MetalDescriptorSet* ReleaseNativeDescriptorSet() {
-        MetalDescriptorSet* descriptor_set = descriptor_set_;
-        descriptor_set_ = nullptr;
-        return descriptor_set;
-    }
+  bool IsValid() const override { return descriptor_set_ != nullptr; }
+  MetalDescriptorSet *NativeDescriptorSet() const { return descriptor_set_; }
+  MetalDescriptorSet *ReleaseNativeDescriptorSet() {
+    MetalDescriptorSet *descriptor_set = descriptor_set_;
+    descriptor_set_ = nullptr;
+    return descriptor_set;
+  }
 
 private:
-    MetalDescriptorSet* descriptor_set_ = nullptr;
+  MetalDescriptorSet *descriptor_set_ = nullptr;
 };
 
 class MetalRHIBindGroupPool final : public IRHIBindGroupPool {
 public:
-    MetalRHIBindGroupPool(IRHIDevice* device, uint32_t max_sets,
-                           const std::vector<RHIDescriptorType>& pool_types);
-    ~MetalRHIBindGroupPool() override;
+  MetalRHIBindGroupPool(IRHIDevice *device, uint32_t max_sets,
+                        const std::vector<RHIDescriptorType> &pool_types);
+  ~MetalRHIBindGroupPool() override;
 
-    std::unique_ptr<IRHIBindGroup> AllocateBindGroup(
-        IRHIBindGroupLayout* layout) override;
-    std::unique_ptr<IRHIBindGroup> AllocateBindGroup(
-        IRHIPipeline* pipeline, uint32_t set_index) override;
-    void WriteImageSampler(IRHIBindGroup* bind_group, uint32_t binding,
-                           IRHITexture* texture,
-                           IRHISampler* sampler) override;
-    void WriteBuffer(IRHIBindGroup* bind_group, uint32_t binding,
-                     IRHIBuffer* buffer, size_t offset, size_t range,
-                     RHIDescriptorType descriptor_type) override;
-    void FreeBindGroup(IRHIBindGroup* bind_group) override;
-    void Reset() override;
+  std::unique_ptr<IRHIBindGroup>
+  AllocateBindGroup(IRHIBindGroupLayout *layout) override;
+  std::unique_ptr<IRHIBindGroup> AllocateBindGroup(IRHIPipeline *pipeline,
+                                                   uint32_t set_index) override;
+  void WriteImageSampler(IRHIBindGroup *bind_group, uint32_t binding,
+                         IRHITexture *texture, IRHISampler *sampler) override;
+  void WriteBuffer(IRHIBindGroup *bind_group, uint32_t binding,
+                   IRHIBuffer *buffer, size_t offset, size_t range,
+                   RHIDescriptorType descriptor_type) override;
+  void FreeBindGroup(IRHIBindGroup *bind_group) override;
+  void Reset() override;
 
 private:
-    std::unique_ptr<IRHIBindGroup> AllocateBindGroupWithNativeLayout(
-        MetalRHIBindGroupLayout* layout);
-    MetalDescriptorSet* AllocateDescriptorSet(
-        MetalRHIBindGroupLayout* layout);
-    void WriteImageSampler(MetalDescriptorSet* descriptor_set, uint32_t binding,
-                           IRHITexture* texture,
-                           IRHISampler* sampler);
-    void WriteBuffer(MetalDescriptorSet* descriptor_set, uint32_t binding,
-                     IRHIBuffer* buffer, size_t offset, size_t range,
-                     RHIDescriptorType descriptor_type);
-    void FreeDescriptorSet(MetalDescriptorSet* descriptor_set);
+  std::unique_ptr<IRHIBindGroup>
+  AllocateBindGroupWithNativeLayout(MetalRHIBindGroupLayout *layout);
+  MetalDescriptorSet *AllocateDescriptorSet(MetalRHIBindGroupLayout *layout);
+  void WriteImageSampler(MetalDescriptorSet *descriptor_set, uint32_t binding,
+                         IRHITexture *texture, IRHISampler *sampler);
+  void WriteBuffer(MetalDescriptorSet *descriptor_set, uint32_t binding,
+                   IRHIBuffer *buffer, size_t offset, size_t range,
+                   RHIDescriptorType descriptor_type);
+  void FreeDescriptorSet(MetalDescriptorSet *descriptor_set);
 
-    std::vector<std::unique_ptr<MetalDescriptorSet>> allocated_sets_;
+  std::vector<std::unique_ptr<MetalDescriptorSet>> allocated_sets_;
 };
 
 class MetalRHIPipeline final : public IRHIPipeline {
 public:
-    MetalRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& desc);
-    ~MetalRHIPipeline() override;
+  MetalRHIPipeline(IRHIDevice *device, const RHIPipelineDesc &desc);
+  ~MetalRHIPipeline() override;
 
-    bool IsValid() const override;
-    void* NativePipelineHandle() const;
-    MetalRHIBindGroupLayout* NativeBindGroupLayout(
-        uint32_t set_index) const;
-    RHIPipelineBindPoint GetBindPoint() const override { return bind_point_; }
-    MTL::RenderPipelineState* NativeRenderPipeline() const {
-        return render_pipeline_.get();
-    }
-    MTL::ComputePipelineState* NativeComputePipeline() const {
-        return compute_pipeline_.get();
-    }
-    MTL::DepthStencilState* NativeDepthStencilState() const {
-        return depth_stencil_state_.get();
-    }
-    MTL::PrimitiveType PrimitiveType() const { return primitive_type_; }
-    MTL::CullMode CullMode() const { return cull_mode_; }
-    MTL::Winding FrontFacingWinding() const { return front_facing_winding_; }
-    uint32_t VertexPushConstantBinding() const {
-        return vertex_push_constant_binding_;
-    }
-    uint32_t FragmentPushConstantBinding() const {
-        return fragment_push_constant_binding_;
-    }
-    uint32_t ComputePushConstantBinding() const {
-        return compute_push_constant_binding_;
-    }
+  bool IsValid() const override;
+  void *NativePipelineHandle() const;
+  MetalRHIBindGroupLayout *NativeBindGroupLayout(uint32_t set_index) const;
+  RHIPipelineBindPoint GetBindPoint() const override { return bind_point_; }
+  MTL::RenderPipelineState *NativeRenderPipeline() const {
+    return render_pipeline_.get();
+  }
+  MTL::ComputePipelineState *NativeComputePipeline() const {
+    return compute_pipeline_.get();
+  }
+  MTL::DepthStencilState *NativeDepthStencilState() const {
+    return depth_stencil_state_.get();
+  }
+  MTL::PrimitiveType PrimitiveType() const { return primitive_type_; }
+  MTL::CullMode CullMode() const { return cull_mode_; }
+  MTL::Winding FrontFacingWinding() const { return front_facing_winding_; }
+  uint32_t VertexPushConstantBinding() const {
+    return vertex_push_constant_binding_;
+  }
+  uint32_t FragmentPushConstantBinding() const {
+    return fragment_push_constant_binding_;
+  }
+  uint32_t ComputePushConstantBinding() const {
+    return compute_push_constant_binding_;
+  }
 
 private:
-    MetalPtr<MTL::RenderPipelineState> render_pipeline_;
-    MetalPtr<MTL::ComputePipelineState> compute_pipeline_;
-    MetalPtr<MTL::DepthStencilState> depth_stencil_state_;
-    std::vector<std::unique_ptr<MetalRHIBindGroupLayout>>
-        descriptor_layouts_;
-    RHIPipelineBindPoint bind_point_ = RHIPipelineBindPoint::Graphics;
-    MTL::PrimitiveType primitive_type_ = MTL::PrimitiveTypeTriangle;
-    MTL::CullMode cull_mode_ = MTL::CullModeBack;
-    MTL::Winding front_facing_winding_ = MTL::WindingClockwise;
-    uint32_t vertex_push_constant_binding_ = 0;
-    uint32_t fragment_push_constant_binding_ = 0;
-    uint32_t compute_push_constant_binding_ = 0;
+  MetalPtr<MTL::RenderPipelineState> render_pipeline_;
+  MetalPtr<MTL::ComputePipelineState> compute_pipeline_;
+  MetalPtr<MTL::DepthStencilState> depth_stencil_state_;
+  std::vector<std::unique_ptr<MetalRHIBindGroupLayout>> descriptor_layouts_;
+  RHIPipelineBindPoint bind_point_ = RHIPipelineBindPoint::Graphics;
+  MTL::PrimitiveType primitive_type_ = MTL::PrimitiveTypeTriangle;
+  MTL::CullMode cull_mode_ = MTL::CullModeBack;
+  MTL::Winding front_facing_winding_ = MTL::WindingClockwise;
+  uint32_t vertex_push_constant_binding_ = 0;
+  uint32_t fragment_push_constant_binding_ = 0;
+  uint32_t compute_push_constant_binding_ = 0;
 };
 
 class MetalRHICommandBuffer final : public IRHICommandBuffer {
 public:
-    explicit MetalRHICommandBuffer(MetalRHIDevice* device);
-    ~MetalRHICommandBuffer() override;
+  explicit MetalRHICommandBuffer(MetalRHIDevice *device);
+  ~MetalRHICommandBuffer() override;
 
-    bool Begin() override;
-    bool End() override;
-    bool Clear(const float clear_color[4]) override;
-    bool BeginDebugLabel(std::string_view label) override;
-    bool EndDebugLabel() override;
-    bool BeginSwapchainRendering(
-        IRHISwapchain* swapchain, uint32_t image_index,
-        const float clear_color[4] = nullptr,
-        bool use_depth_attachment = false) override;
-    bool BeginSwapchainRendering(
-        IRHISwapchain* swapchain, uint32_t image_index,
-        const RHIAttachmentOps& color_ops,
-        bool use_depth_attachment = false,
-        const RHIAttachmentOps& depth_ops =
-            RHIAttachmentOps::ClearDepthStore(1.0f)) override;
-    bool EndSwapchainRendering(
-        IRHISwapchain* swapchain, uint32_t image_index) override;
-    void SetSwapchainDepthAttachment(
-        IRHISwapchain* swapchain, bool enabled = true) override;
-    bool BindPipeline(IRHIPipeline* pipeline) override;
-    bool BindVertexBuffer(uint32_t binding, IRHIBuffer* buffer,
-                          uint64_t offset) override;
-    bool BindIndexBuffer(IRHIBuffer* buffer, uint64_t offset) override;
-    bool SetViewport(float x, float y, float width, float height,
-                     float min_depth = 0.0f,
-                     float max_depth = 1.0f) override;
-    bool SetScissor(int32_t x, int32_t y, uint32_t width,
-                    uint32_t height) override;
-    bool PushConstants(IRHIPipeline* pipeline, uint32_t stage_flags,
-                       uint32_t offset, uint32_t size,
-                       const void* data) override;
-    bool Draw(uint32_t vertex_count, uint32_t instance_count = 1,
-              uint32_t first_vertex = 0,
-              uint32_t first_instance = 0) override;
-    bool DrawIndexed(uint32_t index_count, uint32_t instance_count = 1,
-                     uint32_t first_index = 0, int32_t vertex_offset = 0,
-                     uint32_t first_instance = 0) override;
-    bool BindBindGroup(IRHIPipeline* pipeline, IRHIBindGroup* bind_group,
-                       uint32_t set_index = 0) override;
-    bool Dispatch(uint32_t group_count_x, uint32_t group_count_y,
-                  uint32_t group_count_z) override;
-    bool ComputeMemoryBarrier() override;
-    bool ResourceBarrier(
-        const std::vector<RHITextureBarrier>& texture_barriers,
-        const std::vector<RHIBufferBarrier>& buffer_barriers,
-        const std::vector<RHIBackbufferBarrier>& backbuffer_barriers)
-        override;
-    bool BeginDepthRendering(IRHITexture* texture, uint32_t layer,
-                             uint32_t width, uint32_t height,
-                             float clear_depth = 1.0f) override;
-    bool BeginDepthRendering(
-        IRHITexture* texture, uint32_t layer,
-        uint32_t width, uint32_t height,
-        const RHIAttachmentOps& depth_ops) override;
-    bool EndDepthRendering(IRHITexture* texture, uint32_t layer) override;
-    bool BeginTextureRendering(IRHITexture* color_texture,
-                               IRHITexture* depth_texture, uint32_t width,
-                               uint32_t height,
+  bool Begin() override;
+  bool End() override;
+  bool Clear(const float clear_color[4]) override;
+  bool BeginDebugLabel(std::string_view label) override;
+  bool EndDebugLabel() override;
+  bool BeginSwapchainRendering(IRHISwapchain *swapchain, uint32_t image_index,
                                const float clear_color[4] = nullptr,
-                               float clear_depth = 1.0f) override;
-    bool BeginTextureRendering(IRHITexture* color_texture,
-                               IRHITexture* depth_texture, uint32_t width,
-                               uint32_t height,
-                               const RHIAttachmentOps& color_ops,
-                               const RHIAttachmentOps& depth_ops =
-                                   RHIAttachmentOps::ClearDepthStore(
-                                       1.0f)) override;
-    bool BeginTextureRendering(
-        const std::vector<IRHITexture*>& color_textures,
-        IRHITexture* depth_texture, uint32_t width, uint32_t height,
-        const float clear_color[4] = nullptr,
-        float clear_depth = 1.0f) override;
-    bool BeginTextureRendering(
-        const std::vector<IRHITexture*>& color_textures,
-        IRHITexture* depth_texture, uint32_t width, uint32_t height,
-        const RHIAttachmentOps& color_ops,
-        const RHIAttachmentOps& depth_ops =
-            RHIAttachmentOps::ClearDepthStore(1.0f)) override;
-    bool EndTextureRendering(IRHITexture* color_texture,
-                             IRHITexture* depth_texture) override;
-    bool EndTextureRendering(
-        const std::vector<IRHITexture*>& color_textures,
-        IRHITexture* depth_texture) override;
-    bool Submit(IRHISemaphore* wait_semaphore,
-                IRHISemaphore* semaphore_to_signal,
-                IRHIFence* fence_to_signal) override;
-    void Reset() override;
+                               bool use_depth_attachment = false) override;
+  bool
+  BeginSwapchainRendering(IRHISwapchain *swapchain, uint32_t image_index,
+                          const RHIAttachmentOps &color_ops,
+                          bool use_depth_attachment = false,
+                          const RHIAttachmentOps &depth_ops =
+                              RHIAttachmentOps::ClearDepthStore(1.0f)) override;
+  bool EndSwapchainRendering(IRHISwapchain *swapchain,
+                             uint32_t image_index) override;
+  void SetSwapchainDepthAttachment(IRHISwapchain *swapchain,
+                                   bool enabled = true) override;
+  bool BindPipeline(IRHIPipeline *pipeline) override;
+  bool BindVertexBuffer(uint32_t binding, IRHIBuffer *buffer,
+                        uint64_t offset) override;
+  bool BindIndexBuffer(IRHIBuffer *buffer, uint64_t offset) override;
+  bool SetViewport(float x, float y, float width, float height,
+                   float min_depth = 0.0f, float max_depth = 1.0f) override;
+  bool SetScissor(int32_t x, int32_t y, uint32_t width,
+                  uint32_t height) override;
+  bool PushConstants(IRHIPipeline *pipeline, uint32_t stage_flags,
+                     uint32_t offset, uint32_t size, const void *data) override;
+  bool Draw(uint32_t vertex_count, uint32_t instance_count = 1,
+            uint32_t first_vertex = 0, uint32_t first_instance = 0) override;
+  bool DrawIndexed(uint32_t index_count, uint32_t instance_count = 1,
+                   uint32_t first_index = 0, int32_t vertex_offset = 0,
+                   uint32_t first_instance = 0) override;
+  bool BindBindGroup(IRHIPipeline *pipeline, IRHIBindGroup *bind_group,
+                     uint32_t set_index = 0) override;
+  bool Dispatch(uint32_t group_count_x, uint32_t group_count_y,
+                uint32_t group_count_z) override;
+  bool ComputeMemoryBarrier() override;
+  bool ResourceBarrier(
+      const std::vector<RHITextureBarrier> &texture_barriers,
+      const std::vector<RHIBufferBarrier> &buffer_barriers,
+      const std::vector<RHIBackbufferBarrier> &backbuffer_barriers) override;
+  bool BeginDepthRendering(IRHITexture *texture, uint32_t layer, uint32_t width,
+                           uint32_t height, float clear_depth = 1.0f) override;
+  bool BeginDepthRendering(IRHITexture *texture, uint32_t layer, uint32_t width,
+                           uint32_t height,
+                           const RHIAttachmentOps &depth_ops) override;
+  bool EndDepthRendering(IRHITexture *texture, uint32_t layer) override;
+  bool BeginTextureRendering(IRHITexture *color_texture,
+                             IRHITexture *depth_texture, uint32_t width,
+                             uint32_t height,
+                             const float clear_color[4] = nullptr,
+                             float clear_depth = 1.0f) override;
+  bool
+  BeginTextureRendering(IRHITexture *color_texture, IRHITexture *depth_texture,
+                        uint32_t width, uint32_t height,
+                        const RHIAttachmentOps &color_ops,
+                        const RHIAttachmentOps &depth_ops =
+                            RHIAttachmentOps::ClearDepthStore(1.0f)) override;
+  bool BeginTextureRendering(const std::vector<IRHITexture *> &color_textures,
+                             IRHITexture *depth_texture, uint32_t width,
+                             uint32_t height,
+                             const float clear_color[4] = nullptr,
+                             float clear_depth = 1.0f) override;
+  bool
+  BeginTextureRendering(const std::vector<IRHITexture *> &color_textures,
+                        IRHITexture *depth_texture, uint32_t width,
+                        uint32_t height, const RHIAttachmentOps &color_ops,
+                        const RHIAttachmentOps &depth_ops =
+                            RHIAttachmentOps::ClearDepthStore(1.0f)) override;
+  bool EndTextureRendering(IRHITexture *color_texture,
+                           IRHITexture *depth_texture) override;
+  bool EndTextureRendering(const std::vector<IRHITexture *> &color_textures,
+                           IRHITexture *depth_texture) override;
+  bool Submit(IRHISemaphore *wait_semaphore, IRHISemaphore *semaphore_to_signal,
+              IRHIFence *fence_to_signal) override;
+  void Reset() override;
 
-    MTL::CommandBuffer* NativeCommandBuffer() const {
-        return command_buffer_.get();
-    }
-    MTL::RenderCommandEncoder* NativeRenderEncoder() const {
-        return render_encoder_;
-    }
+  MTL::CommandBuffer *NativeCommandBuffer() const {
+    return command_buffer_.get();
+  }
+  MTL::RenderCommandEncoder *NativeRenderEncoder() const {
+    return render_encoder_;
+  }
 
 private:
-    bool BindNativePipeline(void* pipeline, RHIPipelineBindPoint bind_point);
-    bool PushNativeConstants(uint32_t stage_flags, uint32_t offset,
-                             uint32_t size, const void* data);
-    bool BeginNativeRendering(void* image_view, void* image, uint32_t width,
-                              uint32_t height,
-                              const float clear_color[4] = nullptr);
-    bool BeginNativeRendering(void* image_view, void* image, uint32_t width,
-                              uint32_t height,
-                              const RHIAttachmentOps& color_ops,
-                              const RHIAttachmentOps& depth_ops =
-                                  RHIAttachmentOps::ClearDepthStore(1.0f));
-    bool EndNativeRendering(void* image);
-    void SetNativeDepthAttachment(void* depth_image, void* depth_image_view);
-    bool BeginRenderPassWithTextures(
-        const std::vector<MTL::Texture*>& color_textures,
-        MTL::Texture* depth_texture, uint32_t width, uint32_t height,
-        const float clear_color[4], float clear_depth, bool depth_only);
-    bool BeginRenderPassWithTextures(
-        const std::vector<MTL::Texture*>& color_textures,
-        MTL::Texture* depth_texture, uint32_t width, uint32_t height,
-        const RHIAttachmentOps& color_ops,
-        const RHIAttachmentOps& depth_ops, bool depth_only);
-    void EndCurrentEncoder();
-    void ApplyDescriptorSet(MetalDescriptorSet* set,
-                            RHIPipelineBindPoint bind_point);
+  bool BindNativePipeline(void *pipeline, RHIPipelineBindPoint bind_point);
+  bool PushNativeConstants(uint32_t stage_flags, uint32_t offset, uint32_t size,
+                           const void *data);
+  bool BeginNativeRendering(void *image_view, void *image, uint32_t width,
+                            uint32_t height,
+                            const float clear_color[4] = nullptr);
+  bool BeginNativeRendering(void *image_view, void *image, uint32_t width,
+                            uint32_t height, const RHIAttachmentOps &color_ops,
+                            const RHIAttachmentOps &depth_ops =
+                                RHIAttachmentOps::ClearDepthStore(1.0f));
+  bool EndNativeRendering(void *image);
+  void SetNativeDepthAttachment(void *depth_image, void *depth_image_view);
+  bool
+  BeginRenderPassWithTextures(const std::vector<MTL::Texture *> &color_textures,
+                              MTL::Texture *depth_texture, uint32_t width,
+                              uint32_t height, const float clear_color[4],
+                              float clear_depth, bool depth_only);
+  bool BeginRenderPassWithTextures(
+      const std::vector<MTL::Texture *> &color_textures,
+      MTL::Texture *depth_texture, uint32_t width, uint32_t height,
+      const RHIAttachmentOps &color_ops, const RHIAttachmentOps &depth_ops,
+      bool depth_only);
+  void EndCurrentEncoder();
+  void ApplyDescriptorSet(MetalDescriptorSet *set,
+                          RHIPipelineBindPoint bind_point);
 
-    MetalRHIDevice* device_ = nullptr;
-    MetalPtr<MTL::CommandBuffer> command_buffer_;
-    MTL::RenderCommandEncoder* render_encoder_ = nullptr;
-    MTL::ComputeCommandEncoder* compute_encoder_ = nullptr;
-    MTL::BlitCommandEncoder* blit_encoder_ = nullptr;
-    MetalRHIPipeline* current_pipeline_ = nullptr;
-    MetalRHIBuffer* index_buffer_ = nullptr;
-    uint64_t index_buffer_offset_ = 0;
-    void* depth_image_ = nullptr;
-    void* depth_image_view_ = nullptr;
-    bool should_present_current_drawable_ = false;
+  MetalRHIDevice *device_ = nullptr;
+  MetalPtr<MTL::CommandBuffer> command_buffer_;
+  MTL::RenderCommandEncoder *render_encoder_ = nullptr;
+  MTL::ComputeCommandEncoder *compute_encoder_ = nullptr;
+  MTL::BlitCommandEncoder *blit_encoder_ = nullptr;
+  MetalRHIPipeline *current_pipeline_ = nullptr;
+  MetalRHIBuffer *index_buffer_ = nullptr;
+  uint64_t index_buffer_offset_ = 0;
+  void *depth_image_ = nullptr;
+  void *depth_image_view_ = nullptr;
+  bool should_present_current_drawable_ = false;
 };
 
 MTL::PixelFormat ToMetalPixelFormat(RHITextureFormat format);
 MTL::PixelFormat ToMetalPixelFormat(RHIFormat format);
 uint32_t BytesPerPixel(RHITextureFormat format);
 
-}  // namespace leisure
+} // namespace leisure

@@ -485,6 +485,17 @@
       "target": "spirv"
     },
     {
+      "artifact": "post_processing/present.frag.spv",
+      "artifact_sha256": "22189e41d86a0861ec9fc4edd3060628236322337d073e4b45da79dd91e0223e",
+      "artifact_size_bytes": 1148,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "post_processing/present.frag.slang",
+      "source_sha256": "98f7c819fd0ea09a7f4f9555819c7a4398e4ac246abf6036ec46d8d8e191a713",
+      "source_size_bytes": 479,
+      "target": "spirv"
+    },
+    {
       "artifact": "post_processing/tone_mapping.frag.spv",
       "artifact_sha256": "c2b579a5f192e38fb2bc41c32b6a3ac1447ec22cb0f18c213376f490837f0603",
       "artifact_size_bytes": 2452,

@@ -1,11 +1,16 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "leisure/render/frame_pipeline.h"
 #include "leisure/render/handles.h"
 #include "leisure/render/material.h"
+#include "leisure/render/post_process_history.h"
 #include "leisure/rhi/rhi_constants.h"
 
 namespace leisure {
@@ -16,141 +21,193 @@ struct RenderFrameData;
 
 /** Bright-pass extraction, blur, and composite settings. */
 struct BloomSettings {
-    bool enabled = true;
-    float threshold = 1.0f;
-    float soft_knee = 0.5f;
-    float intensity = 0.8f;
-    float radius = 1.0f;
-    float resolution_scale = 1.0f;
+  bool enabled = true;
+  float threshold = 1.0f;
+  float soft_knee = 0.5f;
+  float intensity = 0.8f;
+  float radius = 1.0f;
+  float resolution_scale = 1.0f;
+  uint32_t mip_count = 5;
 };
+
+/** Builds distinct, monotonically decreasing render-target descriptions. */
+std::vector<RenderTextureDesc> BuildBloomPyramidDescriptions(
+    const RenderTextureDesc &base_desc, uint32_t source_width,
+    uint32_t source_height, float resolution_scale, uint32_t mip_count);
 
 /** Edge-darkening post-process settings. */
 struct VignetteSettings {
-    bool enabled = true;
-    float intensity = 0.35f;
-    float smoothness = 0.45f;
-    float roundness = 1.0f;
+  bool enabled = true;
+  float intensity = 0.35f;
+  float smoothness = 0.45f;
+  float roundness = 1.0f;
 };
 
 /** Built-in HDR-to-display tone-mapping curve. */
 enum class ToneMappingOperator : int32_t {
-    Reinhard = 0,
-    Aces = 1,
+  Reinhard = 0,
+  Aces = 1,
 };
 
 /** Exposure and output tone-mapping settings. */
 struct ToneMappingSettings {
-    bool enabled = true;
-    float exposure = 1.0f;
-    ToneMappingOperator operator_type = ToneMappingOperator::Aces;
+  bool enabled = true;
+  float exposure = 1.0f;
+  ToneMappingOperator operator_type = ToneMappingOperator::Aces;
 };
 
-/** Opaque identifier for a custom effect owned by PostProcessing. */
-using PostProcessEffectHandle = uint32_t;
-/** Invalid custom effect handle. */
-constexpr PostProcessEffectHandle INVALID_POST_PROCESS_EFFECT = 0xFFFFFFFF;
+enum class PostProcessDomain : uint8_t {
+  HDR,
+  BeforeToneMap,
+  ToneMap,
+  AfterToneMap,
+};
 
-/** Source shader, initial state, and parameters for a custom effect. */
-struct CustomPostProcessDesc {
-    /** Human-readable RenderGraph pass name. */
-    std::string name;
-    /** Logical Slang fragment-shader resource identifier. */
-    std::string fragment_shader;
-    /** Initial effect enabled state. */
-    bool enabled = true;
-    /** Initial material parameters copied into the effect. */
-    MaterialParameters parameters;
+/** Stable identity and ordering constraints for one effect node. */
+struct PostProcessEffectMetadata {
+  std::string id;
+  std::string name;
+  PostProcessDomain domain = PostProcessDomain::BeforeToneMap;
+  std::vector<std::string> run_after;
+  std::vector<std::string> run_before;
+};
+
+/** Stable topological order for one effect domain. */
+bool BuildPostProcessEffectOrder(
+    const std::vector<PostProcessEffectMetadata> &effects,
+    PostProcessDomain domain, std::vector<size_t> *order,
+    std::string *error = nullptr);
+
+/** Services exposed to an effect while it contributes its graph subgraph. */
+struct PostProcessEffectBuildContext {
+  const SceneRenderGraphOutputs *scene_outputs = nullptr;
+  uint32_t width = 1;
+  uint32_t height = 1;
+  uint64_t view_id = 0;
+  PostProcessHistoryRegistry *history = nullptr;
+  RenderTextureDesc default_output_desc;
+  std::function<RenderGraphTextureView(
+      const std::string &, TechniqueHandle, RenderGraphTextureView,
+      const RenderTextureDesc &, PassParameters)>
+      add_fullscreen_pass;
+};
+
+/** Extensible post-process graph node with explicit lifecycle and order. */
+class IPostProcessEffect {
+public:
+  virtual ~IPostProcessEffect() = default;
+  virtual const PostProcessEffectMetadata &Metadata() const = 0;
+  virtual bool Initialize(IRenderer *renderer,
+                          ShaderModuleHandle fullscreen_vertex,
+                          RHIFormat color_attachment_format) = 0;
+  virtual void Cleanup() = 0;
+  virtual bool IsEnabled() const = 0;
+  virtual RenderGraphTextureView
+  Build(const PostProcessEffectBuildContext &context,
+        RenderGraphTextureView source) = 0;
+};
+
+/** Reusable single-pass fragment effect node. */
+struct FullscreenPostProcessEffectDesc {
+  PostProcessEffectMetadata metadata;
+  std::string fragment_shader;
+  bool enabled = true;
+  PassParameters parameters;
+};
+
+class FullscreenPostProcessEffect final : public IPostProcessEffect {
+public:
+  explicit FullscreenPostProcessEffect(FullscreenPostProcessEffectDesc desc);
+  ~FullscreenPostProcessEffect() override;
+
+  const PostProcessEffectMetadata &Metadata() const override;
+  bool Initialize(IRenderer *renderer, ShaderModuleHandle fullscreen_vertex,
+                  RHIFormat color_attachment_format) override;
+  void Cleanup() override;
+  bool IsEnabled() const override { return enabled_; }
+  void SetEnabled(bool enabled) { enabled_ = enabled; }
+  PassParameters &Parameters() { return parameters_; }
+  const PassParameters &Parameters() const { return parameters_; }
+  RenderGraphTextureView Build(const PostProcessEffectBuildContext &context,
+                               RenderGraphTextureView source) override;
+
+private:
+  PostProcessEffectMetadata metadata_;
+  std::string fragment_shader_identifier_;
+  bool enabled_ = true;
+  PassParameters parameters_;
+  IRenderer *renderer_ = nullptr;
+  ShaderModuleHandle fragment_shader_ = INVALID_SHADER_MODULE;
+  TechniqueHandle pipeline_ = INVALID_TECHNIQUE;
 };
 
 /** Engine HDR post-processing chain with built-in and custom effects. */
 class PostProcessing {
 public:
-    /** Creates an uninitialized post-processing chain. */
-    PostProcessing() = default;
-    /** Releases owned render textures, shaders, and pipelines. */
-    ~PostProcessing();
+  /** Creates an uninitialized post-processing chain. */
+  PostProcessing() = default;
+  /** Releases owned render textures, shaders, and pipelines. */
+  ~PostProcessing();
 
-    /** Loads built-in `engine://` shaders and creates fullscreen pipelines. */
-    bool Initialize(IRenderer* renderer);
-    /** Releases all renderer resources. */
-    void Cleanup();
+  /** Loads built-in `engine://` shaders and creates fullscreen pipelines.
+   */
+  bool Initialize(IRenderer *renderer);
+  /** Releases all renderer resources. */
+  void Cleanup();
 
-    void SetEnabled(bool enabled) { enabled_ = enabled; }
-    bool IsEnabled() const { return enabled_; }
+  void SetEnabled(bool enabled) { enabled_ = enabled; }
+  bool IsEnabled() const { return enabled_; }
 
-    /** Returns mutable/read-only built-in effect settings. */
-    BloomSettings& Bloom() { return bloom_; }
-    const BloomSettings& Bloom() const { return bloom_; }
-    VignetteSettings& Vignette() { return vignette_; }
-    const VignetteSettings& Vignette() const { return vignette_; }
-    ToneMappingSettings& ToneMapping() { return tone_mapping_; }
-    const ToneMappingSettings& ToneMapping() const { return tone_mapping_; }
+  /** Returns mutable/read-only built-in effect settings. */
+  BloomSettings &Bloom() { return bloom_; }
+  const BloomSettings &Bloom() const { return bloom_; }
+  VignetteSettings &Vignette() { return vignette_; }
+  const VignetteSettings &Vignette() const { return vignette_; }
+  ToneMappingSettings &ToneMapping() { return tone_mapping_; }
+  const ToneMappingSettings &ToneMapping() const { return tone_mapping_; }
 
-    /** Loads and appends a custom fullscreen effect. */
-    PostProcessEffectHandle AddCustomEffect(
-        const CustomPostProcessDesc& desc);
-    /** Enables or disables an existing custom effect. */
-    bool SetCustomEffectEnabled(
-        PostProcessEffectHandle effect, bool enabled);
-    bool IsCustomEffectEnabled(
-        PostProcessEffectHandle effect) const;
-    /** Returns mutable parameters for an effect, or nullptr. */
-    MaterialParameters* GetCustomEffectParameters(
-        PostProcessEffectHandle effect);
+  /** Initializes and inserts an application-defined effect node. */
+  bool AddEffect(std::unique_ptr<IPostProcessEffect> effect);
+  IPostProcessEffect *FindEffect(std::string_view id);
+  const IPostProcessEffect *FindEffect(std::string_view id) const;
 
-    /** Adds HDR scene, enabled effects, and final presentation passes. */
-    bool AddRenderGraphPasses(
-        RenderGraph& graph, uint32_t image_index,
-        const RenderFrameData& frame_data);
+  /** Consumes scene outputs and returns a display-referred logical image.
+   */
+  DisplayRenderGraphOutput
+  AddRenderGraphPasses(RenderGraph &graph, uint32_t image_index,
+                       const RenderFrameData &frame_data,
+                       const SceneRenderGraphOutputs &scene_outputs);
 
 private:
-    struct CustomEffect {
-        std::string name;
-        bool enabled = true;
-        ShaderModuleHandle fragment_shader = INVALID_SHADER_MODULE;
-        PipelineHandle pipeline = INVALID_PIPELINE;
-        MaterialParameters parameters;
-    };
+  TechniqueHandle CreateFullscreenTechnique(ShaderModuleHandle fragment_shader);
+  RenderGraphTextureView
+  AddFullscreenPass(RenderGraph &graph, const std::string &name,
+                    TechniqueHandle pipeline, RenderGraphTextureView input,
+                    RenderGraphTextureHandle output, PassParameters parameters,
+                    uint32_t image_index);
 
-    bool EnsureRenderTextures(uint32_t width, uint32_t height);
-    PipelineHandle CreateFullscreenPipeline(ShaderModuleHandle fragment_shader);
-    TextureHandle AlternateTarget(TextureHandle input) const;
-    void AddFullscreenPass(
-        RenderGraph& graph, const std::string& name,
-        PipelineHandle pipeline, TextureHandle input,
-        TextureHandle output, MaterialParameters parameters,
-        uint32_t image_index, bool present);
+  IRenderer *renderer_ = nullptr;
+  bool enabled_ = true;
+  RHIFormat color_attachment_format_ = Format::R16G16B16A16_SFLOAT;
 
-    IRenderer* renderer_ = nullptr;
-    bool enabled_ = true;
-    uint32_t width_ = 0;
-    uint32_t height_ = 0;
-    uint32_t bloom_width_ = 0;
-    uint32_t bloom_height_ = 0;
-    RHIFormat color_attachment_format_ = Format::R16G16B16A16_SFLOAT;
+  ShaderModuleHandle fullscreen_vertex_ = INVALID_SHADER_MODULE;
+  ShaderModuleHandle bloom_extract_fragment_ = INVALID_SHADER_MODULE;
+  ShaderModuleHandle bloom_blur_fragment_ = INVALID_SHADER_MODULE;
+  ShaderModuleHandle bloom_composite_fragment_ = INVALID_SHADER_MODULE;
+  ShaderModuleHandle vignette_fragment_ = INVALID_SHADER_MODULE;
+  ShaderModuleHandle tone_mapping_fragment_ = INVALID_SHADER_MODULE;
 
-    TextureHandle scene_color_ = INVALID_TEXTURE;
-    TextureHandle scene_depth_ = INVALID_TEXTURE;
-    TextureHandle ping_ = INVALID_TEXTURE;
-    TextureHandle pong_ = INVALID_TEXTURE;
+  TechniqueHandle bloom_extract_pipeline_ = INVALID_TECHNIQUE;
+  TechniqueHandle bloom_blur_pipeline_ = INVALID_TECHNIQUE;
+  TechniqueHandle bloom_composite_pipeline_ = INVALID_TECHNIQUE;
+  TechniqueHandle vignette_pipeline_ = INVALID_TECHNIQUE;
+  TechniqueHandle tone_mapping_pipeline_ = INVALID_TECHNIQUE;
 
-    ShaderModuleHandle fullscreen_vertex_ = INVALID_SHADER_MODULE;
-    ShaderModuleHandle bloom_extract_fragment_ = INVALID_SHADER_MODULE;
-    ShaderModuleHandle bloom_blur_fragment_ = INVALID_SHADER_MODULE;
-    ShaderModuleHandle bloom_composite_fragment_ = INVALID_SHADER_MODULE;
-    ShaderModuleHandle vignette_fragment_ = INVALID_SHADER_MODULE;
-    ShaderModuleHandle tone_mapping_fragment_ = INVALID_SHADER_MODULE;
-
-    PipelineHandle bloom_extract_pipeline_ = INVALID_PIPELINE;
-    PipelineHandle bloom_blur_pipeline_ = INVALID_PIPELINE;
-    PipelineHandle bloom_composite_pipeline_ = INVALID_PIPELINE;
-    PipelineHandle vignette_pipeline_ = INVALID_PIPELINE;
-    PipelineHandle tone_mapping_pipeline_ = INVALID_PIPELINE;
-
-    BloomSettings bloom_;
-    VignetteSettings vignette_;
-    ToneMappingSettings tone_mapping_;
-    std::vector<CustomEffect> custom_effects_;
+  BloomSettings bloom_;
+  VignetteSettings vignette_;
+  ToneMappingSettings tone_mapping_;
+  std::vector<std::unique_ptr<IPostProcessEffect>> effects_;
+  PostProcessHistoryRegistry history_;
 };
 
-}  // namespace leisure
+} // namespace leisure

@@ -12,6 +12,13 @@ using ShaderHandle = uint32_t;
 using MeshHandle = uint32_t;
 /** Opaque renderer pipeline identifier. */
 using PipelineHandle = uint32_t;
+/** Strong identity for a renderer-owned technical graphics/compute program. */
+struct TechniqueHandle {
+  PipelineHandle pipeline = 0xFFFFFFFF;
+
+  bool IsValid() const { return pipeline != 0xFFFFFFFF; }
+  bool operator==(const TechniqueHandle &) const = default;
+};
 /** Opaque renderer texture identifier. */
 using TextureHandle = uint32_t;
 /** Opaque renderer material identifier. */
@@ -26,6 +33,7 @@ constexpr ShaderModuleHandle INVALID_SHADER_MODULE = 0xFFFFFFFF;
 constexpr ShaderHandle INVALID_SHADER = 0xFFFFFFFF;
 constexpr MeshHandle INVALID_MESH = 0xFFFFFFFF;
 constexpr PipelineHandle INVALID_PIPELINE = 0xFFFFFFFF;
+constexpr TechniqueHandle INVALID_TECHNIQUE{INVALID_PIPELINE};
 /** Reserved render-pass target; invalid for material sampling. */
 constexpr TextureHandle BACKBUFFER_TEXTURE = 0;
 constexpr TextureHandle INVALID_TEXTURE = 0xFFFFFFFF;

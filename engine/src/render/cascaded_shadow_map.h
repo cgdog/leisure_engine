@@ -17,61 +17,61 @@ class IRHIDevice;
 class IRHISampler;
 class IRHITexture;
 class IRenderer;
-class MaterialParameters;
+class ShaderParameterBlock;
 class RenderGraph;
 struct RenderFrameData;
 
 /** Internal renderer resource owned and driven by Engine. */
 class CascadedShadowMap {
 public:
-    CascadedShadowMap() = default;
-    ~CascadedShadowMap();
+  CascadedShadowMap() = default;
+  ~CascadedShadowMap();
 
-    bool Initialize(IRHIDevice* device, IRenderer* renderer,
-                    const std::string& depth_vertex_shader,
-                    const CascadedShadowConfig& config = {},
-                    uint32_t frames_in_flight = 3,
-                    const std::string& instanced_depth_vertex_shader = {});
-    void Cleanup();
-    void Update(const Mat4& view_matrix, float vertical_fov_radians,
-                float aspect_ratio, float near_plane, float far_plane,
-                const Vec3& light_direction, uint32_t frame_index = 0);
-    /** Selects a frame-safe data buffer and disables shadow sampling. */
-    void UpdateDisabled(uint32_t frame_index = 0);
-    bool Render(IRHICommandBuffer* command_buffer,
-                const RenderFrameData& frame_data);
-    bool AddRenderGraphPasses(RenderGraph& graph,
-                              const RenderFrameData& frame_data);
-    void ApplyToMaterial(MaterialParameters* material) const;
+  bool Initialize(IRHIDevice *device, IRenderer *renderer,
+                  const std::string &depth_vertex_shader,
+                  const CascadedShadowConfig &config = {},
+                  uint32_t frames_in_flight = 3,
+                  const std::string &instanced_depth_vertex_shader = {});
+  void Cleanup();
+  void Update(const Mat4 &view_matrix, float vertical_fov_radians,
+              float aspect_ratio, float near_plane, float far_plane,
+              const Vec3 &light_direction, uint32_t frame_index = 0);
+  /** Selects a frame-safe data buffer and disables shadow sampling. */
+  void UpdateDisabled(uint32_t frame_index = 0);
+  bool Render(IRHICommandBuffer *command_buffer,
+              const RenderFrameData &frame_data);
+  bool AddRenderGraphPasses(RenderGraph &graph,
+                            const RenderFrameData &frame_data);
+  void ApplyToParameters(ShaderParameterBlock *parameters) const;
 
-    CascadedShadowConfig& GetConfig() { return config_; }
-    const CascadedShadowConfig& GetConfig() const { return config_; }
+  CascadedShadowConfig &GetConfig() { return config_; }
+  const CascadedShadowConfig &GetConfig() const { return config_; }
 
 private:
-    struct alignas(16) GPUData {
-        Mat4 light_view_proj[kMaxShadowCascades];
-        Mat4 view_matrix = Mat4(1.0f);
-        Vec4 cascade_splits = Vec4(0.0f);
-        Vec4 shadow_params = Vec4(0.0f);
-        IVec4 shadow_options = IVec4(0);
-    };
+  struct alignas(16) GPUData {
+    Mat4 light_view_proj[kMaxShadowCascades];
+    Mat4 view_matrix = Mat4(1.0f);
+    Vec4 cascade_splits = Vec4(0.0f);
+    Vec4 shadow_params = Vec4(0.0f);
+    IVec4 shadow_options = IVec4(0);
+  };
 
-    IRHIDevice* device_ = nullptr;
-    IRenderer* renderer_ = nullptr;
-    CascadedShadowConfig config_;
-    std::unique_ptr<IRHITexture> depth_texture_;
-    std::unique_ptr<IRHISampler> depth_sampler_;
-    ShaderModuleHandle depth_shader_ = INVALID_SHADER_MODULE;
-    ShaderModuleHandle instanced_depth_shader_ = INVALID_SHADER_MODULE;
-    PipelineHandle depth_pipeline_ = INVALID_PIPELINE;
-    PipelineHandle instanced_depth_pipeline_ = INVALID_PIPELINE;
-    TextureHandle texture_handle_ = INVALID_TEXTURE;
-    std::vector<BufferHandle> data_buffer_handles_;
-    BufferHandle current_data_buffer_handle_ = INVALID_BUFFER;
-    std::array<Mat4, kMaxShadowCascades> light_view_proj_{};
-    std::array<float, kMaxShadowCascades> cascade_splits_{};
-    GPUData gpu_data_;
-    bool depth_layers_initialized_ = false;
+  IRHIDevice *device_ = nullptr;
+  IRenderer *renderer_ = nullptr;
+  CascadedShadowConfig config_;
+  std::unique_ptr<IRHITexture> depth_texture_;
+  std::unique_ptr<IRHISampler> depth_sampler_;
+  ShaderModuleHandle depth_shader_ = INVALID_SHADER_MODULE;
+  ShaderModuleHandle instanced_depth_shader_ = INVALID_SHADER_MODULE;
+  TechniqueHandle depth_pipeline_ = INVALID_TECHNIQUE;
+  TechniqueHandle instanced_depth_pipeline_ = INVALID_TECHNIQUE;
+  TextureHandle texture_handle_ = INVALID_TEXTURE;
+  std::vector<BufferHandle> data_buffer_handles_;
+  BufferHandle current_data_buffer_handle_ = INVALID_BUFFER;
+  std::array<Mat4, kMaxShadowCascades> light_view_proj_{};
+  std::array<float, kMaxShadowCascades> cascade_splits_{};
+  GPUData gpu_data_;
+  bool depth_layers_initialized_ = false;
 };
 
-}  // namespace leisure
+} // namespace leisure

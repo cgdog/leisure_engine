@@ -28,24 +28,24 @@ namespace leisure {
 namespace {
 
 struct ConformanceArtifact {
-    std::string label;
-    std::string path;
+  std::string label;
+  std::string path;
 };
 
 struct ConformanceTestRecord {
-    std::string suite;
-    std::string name;
-    std::string backend;
-    std::string status;
-    int elapsed_ms = 0;
-    std::vector<std::string> messages;
-    std::vector<ConformanceArtifact> artifacts;
-    size_t backend_log_message_count = 0;
+  std::string suite;
+  std::string name;
+  std::string backend;
+  std::string status;
+  int elapsed_ms = 0;
+  std::vector<std::string> messages;
+  std::vector<ConformanceArtifact> artifacts;
+  size_t backend_log_message_count = 0;
 };
 
 struct ConformanceVertex {
-    float position[3] = {};
-    float color[3] = {};
+  float position[3] = {};
+  float color[3] = {};
 };
 
 std::filesystem::path g_artifact_dir;
@@ -54,1556 +54,1550 @@ std::mutex g_backend_logs_mutex;
 std::map<std::string, std::vector<std::string>> g_test_backend_logs;
 
 std::string TestKey(std::string_view suite, std::string_view name) {
-    std::string key(suite);
-    key.push_back('.');
-    key.append(name);
-    return key;
+  std::string key(suite);
+  key.push_back('.');
+  key.append(name);
+  return key;
 }
 
 std::string CurrentTestKey() {
-    const ::testing::TestInfo* test_info =
-        ::testing::UnitTest::GetInstance()->current_test_info();
-    if (!test_info) {
-        return {};
-    }
-    return TestKey(test_info->test_suite_name(), test_info->name());
+  const ::testing::TestInfo *test_info =
+      ::testing::UnitTest::GetInstance()->current_test_info();
+  if (!test_info) {
+    return {};
+  }
+  return TestKey(test_info->test_suite_name(), test_info->name());
 }
 
 std::string SanitizeArtifactName(std::string_view value) {
-    std::string sanitized;
-    sanitized.reserve(value.size());
-    for (char ch : value) {
-        const auto byte = static_cast<unsigned char>(ch);
-        if (std::isalnum(byte) || ch == '-' || ch == '_' || ch == '.') {
-            sanitized.push_back(ch);
-        } else {
-            sanitized.push_back('_');
-        }
+  std::string sanitized;
+  sanitized.reserve(value.size());
+  for (char ch : value) {
+    const auto byte = static_cast<unsigned char>(ch);
+    if (std::isalnum(byte) || ch == '-' || ch == '_' || ch == '.') {
+      sanitized.push_back(ch);
+    } else {
+      sanitized.push_back('_');
     }
-    return sanitized;
+  }
+  return sanitized;
 }
 
 std::filesystem::path CurrentTestArtifactPath(std::string_view suffix) {
-    if (g_artifact_dir.empty()) {
-        return {};
-    }
-    const ::testing::TestInfo* test_info =
-        ::testing::UnitTest::GetInstance()->current_test_info();
-    if (!test_info) {
-        return {};
-    }
-    const std::string stem = SanitizeArtifactName(
-        TestKey(test_info->test_suite_name(), test_info->name()));
-    return g_artifact_dir / (stem + "." + std::string(suffix));
+  if (g_artifact_dir.empty()) {
+    return {};
+  }
+  const ::testing::TestInfo *test_info =
+      ::testing::UnitTest::GetInstance()->current_test_info();
+  if (!test_info) {
+    return {};
+  }
+  const std::string stem = SanitizeArtifactName(
+      TestKey(test_info->test_suite_name(), test_info->name()));
+  return g_artifact_dir / (stem + "." + std::string(suffix));
 }
 
-void RegisterCurrentTestArtifact(
-    std::string_view label, const std::filesystem::path& path) {
-    if (path.empty()) {
-        return;
-    }
-    const std::string key = CurrentTestKey();
-    if (key.empty()) {
-        return;
-    }
-    g_test_artifacts[key].push_back(
-        ConformanceArtifact{std::string(label), path.string()});
+void RegisterCurrentTestArtifact(std::string_view label,
+                                 const std::filesystem::path &path) {
+  if (path.empty()) {
+    return;
+  }
+  const std::string key = CurrentTestKey();
+  if (key.empty()) {
+    return;
+  }
+  g_test_artifacts[key].push_back(
+      ConformanceArtifact{std::string(label), path.string()});
 }
 
-std::vector<ConformanceArtifact> ConsumeArtifactsForTest(
-    std::string_view suite, std::string_view name) {
-    const std::string key = TestKey(suite, name);
-    auto iter = g_test_artifacts.find(key);
-    if (iter == g_test_artifacts.end()) {
-        return {};
-    }
-    std::vector<ConformanceArtifact> artifacts = std::move(iter->second);
-    g_test_artifacts.erase(iter);
-    return artifacts;
+std::vector<ConformanceArtifact>
+ConsumeArtifactsForTest(std::string_view suite, std::string_view name) {
+  const std::string key = TestKey(suite, name);
+  auto iter = g_test_artifacts.find(key);
+  if (iter == g_test_artifacts.end()) {
+    return {};
+  }
+  std::vector<ConformanceArtifact> artifacts = std::move(iter->second);
+  g_test_artifacts.erase(iter);
+  return artifacts;
 }
 
 void StoreBackendLogLine(std::string line) {
-    const std::string key = CurrentTestKey();
-    if (key.empty()) {
-        return;
-    }
-    std::lock_guard<std::mutex> lock(g_backend_logs_mutex);
-    g_test_backend_logs[key].push_back(std::move(line));
+  const std::string key = CurrentTestKey();
+  if (key.empty()) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(g_backend_logs_mutex);
+  g_test_backend_logs[key].push_back(std::move(line));
 }
 
-std::vector<std::string> ConsumeBackendLogsForTest(
-    std::string_view suite, std::string_view name) {
-    const std::string key = TestKey(suite, name);
-    std::lock_guard<std::mutex> lock(g_backend_logs_mutex);
-    auto iter = g_test_backend_logs.find(key);
-    if (iter == g_test_backend_logs.end()) {
-        return {};
-    }
-    std::vector<std::string> logs = std::move(iter->second);
-    g_test_backend_logs.erase(iter);
-    return logs;
+std::vector<std::string> ConsumeBackendLogsForTest(std::string_view suite,
+                                                   std::string_view name) {
+  const std::string key = TestKey(suite, name);
+  std::lock_guard<std::mutex> lock(g_backend_logs_mutex);
+  auto iter = g_test_backend_logs.find(key);
+  if (iter == g_test_backend_logs.end()) {
+    return {};
+  }
+  std::vector<std::string> logs = std::move(iter->second);
+  g_test_backend_logs.erase(iter);
+  return logs;
 }
 
 std::string BackendNameFromTestName(std::string_view test_name) {
-    const size_t slash = test_name.rfind('/');
-    if (slash == std::string_view::npos || slash + 1 >= test_name.size()) {
-        return {};
-    }
-    return std::string(test_name.substr(slash + 1));
+  const size_t slash = test_name.rfind('/');
+  if (slash == std::string_view::npos || slash + 1 >= test_name.size()) {
+    return {};
+  }
+  return std::string(test_name.substr(slash + 1));
 }
 
-std::filesystem::path ConformanceShaderPath(const char* shader_name) {
-    return std::filesystem::path(__FILE__).parent_path().parent_path() /
-        "shaders" / "conformance" / shader_name;
+std::filesystem::path ConformanceShaderPath(const char *shader_name) {
+  return std::filesystem::path(__FILE__).parent_path().parent_path() /
+         "shaders" / "conformance" / shader_name;
 }
 
 RHIShaderTarget ShaderTargetForBackend(RHIBackend backend) {
-    switch (backend) {
-        case RHIBackend::Vulkan:
-            return RHIShaderTarget::SPIRV;
-        case RHIBackend::Metal:
-            return RHIShaderTarget::MetalMSL;
-        case RHIBackend::D3D12:
-            return RHIShaderTarget::DXIL;
-        default:
-            return RHIShaderTarget::BackendDefault;
-    }
+  switch (backend) {
+  case RHIBackend::Vulkan:
+    return RHIShaderTarget::SPIRV;
+  case RHIBackend::Metal:
+    return RHIShaderTarget::MetalMSL;
+  case RHIBackend::D3D12:
+    return RHIShaderTarget::DXIL;
+  default:
+    return RHIShaderTarget::BackendDefault;
+  }
 }
 
-RHIShaderArtifact ConformanceShaderArtifact(
-    const char* compiled_shader_name,
-    RHIShaderStage stage,
-    RHIBackend backend) {
-    const std::filesystem::path compiled_path =
-        ConformanceShaderPath(compiled_shader_name);
-    std::filesystem::path source_path = compiled_path;
-    if (source_path.extension() == ".spv") {
-        source_path.replace_extension(".slang");
-    }
+RHIShaderArtifact ConformanceShaderArtifact(const char *compiled_shader_name,
+                                            RHIShaderStage stage,
+                                            RHIBackend backend) {
+  const std::filesystem::path compiled_path =
+      ConformanceShaderPath(compiled_shader_name);
+  std::filesystem::path source_path = compiled_path;
+  if (source_path.extension() == ".spv") {
+    source_path.replace_extension(".slang");
+  }
 
-    RHIShaderArtifact artifact;
-    artifact.stage = stage;
-    artifact.target = ShaderTargetForBackend(backend);
-    artifact.source_path = source_path.string();
-    artifact.compiled_path = compiled_path.string();
-    artifact.entry_point = "main";
-    return artifact;
+  RHIShaderArtifact artifact;
+  artifact.stage = stage;
+  artifact.target = ShaderTargetForBackend(backend);
+  artifact.source_path = source_path.string();
+  artifact.compiled_path = compiled_path.string();
+  artifact.entry_point = "main";
+  return artifact;
 }
 
 std::string EscapeJson(std::string_view value) {
-    std::ostringstream out;
-    for (char ch : value) {
-        const auto byte = static_cast<unsigned char>(ch);
-        switch (ch) {
-            case '\\':
-                out << "\\\\";
-                break;
-            case '"':
-                out << "\\\"";
-                break;
-            case '\b':
-                out << "\\b";
-                break;
-            case '\f':
-                out << "\\f";
-                break;
-            case '\n':
-                out << "\\n";
-                break;
-            case '\r':
-                out << "\\r";
-                break;
-            case '\t':
-                out << "\\t";
-                break;
-            default:
-                if (byte < 0x20) {
-                    out << "\\u00";
-                    constexpr char digits[] = "0123456789abcdef";
-                    out << digits[(byte >> 4) & 0xf] << digits[byte & 0xf];
-                } else {
-                    out << ch;
-                }
-                break;
-        }
+  std::ostringstream out;
+  for (char ch : value) {
+    const auto byte = static_cast<unsigned char>(ch);
+    switch (ch) {
+    case '\\':
+      out << "\\\\";
+      break;
+    case '"':
+      out << "\\\"";
+      break;
+    case '\b':
+      out << "\\b";
+      break;
+    case '\f':
+      out << "\\f";
+      break;
+    case '\n':
+      out << "\\n";
+      break;
+    case '\r':
+      out << "\\r";
+      break;
+    case '\t':
+      out << "\\t";
+      break;
+    default:
+      if (byte < 0x20) {
+        out << "\\u00";
+        constexpr char digits[] = "0123456789abcdef";
+        out << digits[(byte >> 4) & 0xf] << digits[byte & 0xf];
+      } else {
+        out << ch;
+      }
+      break;
     }
-    return out.str();
+  }
+  return out.str();
 }
 
-void WriteLE16(std::ofstream& output, uint16_t value) {
-    output.put(static_cast<char>(value & 0xffu));
-    output.put(static_cast<char>((value >> 8u) & 0xffu));
+void WriteLE16(std::ofstream &output, uint16_t value) {
+  output.put(static_cast<char>(value & 0xffu));
+  output.put(static_cast<char>((value >> 8u) & 0xffu));
 }
 
-void WriteLE32(std::ofstream& output, uint32_t value) {
-    output.put(static_cast<char>(value & 0xffu));
-    output.put(static_cast<char>((value >> 8u) & 0xffu));
-    output.put(static_cast<char>((value >> 16u) & 0xffu));
-    output.put(static_cast<char>((value >> 24u) & 0xffu));
+void WriteLE32(std::ofstream &output, uint32_t value) {
+  output.put(static_cast<char>(value & 0xffu));
+  output.put(static_cast<char>((value >> 8u) & 0xffu));
+  output.put(static_cast<char>((value >> 16u) & 0xffu));
+  output.put(static_cast<char>((value >> 24u) & 0xffu));
 }
 
-bool WriteRGBA8AsBMP(
-    const std::filesystem::path& path, uint32_t width, uint32_t height,
-    const std::vector<uint8_t>& rgba) {
-    if (path.empty() || width == 0 || height == 0) {
-        return false;
+bool WriteRGBA8AsBMP(const std::filesystem::path &path, uint32_t width,
+                     uint32_t height, const std::vector<uint8_t> &rgba) {
+  if (path.empty() || width == 0 || height == 0) {
+    return false;
+  }
+  const size_t expected_size =
+      static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+  if (rgba.size() != expected_size) {
+    return false;
+  }
+
+  std::error_code error;
+  std::filesystem::create_directories(path.parent_path(), error);
+  if (error) {
+    return false;
+  }
+
+  std::ofstream output(path, std::ios::binary);
+  if (!output) {
+    return false;
+  }
+
+  constexpr uint32_t file_header_size = 14;
+  constexpr uint32_t info_header_size = 40;
+  const uint32_t row_bytes = width * 4u;
+  const uint32_t pixel_data_size = row_bytes * height;
+  const uint32_t pixel_data_offset = file_header_size + info_header_size;
+  const uint32_t file_size = pixel_data_offset + pixel_data_size;
+
+  output.put('B');
+  output.put('M');
+  WriteLE32(output, file_size);
+  WriteLE16(output, 0);
+  WriteLE16(output, 0);
+  WriteLE32(output, pixel_data_offset);
+
+  WriteLE32(output, info_header_size);
+  WriteLE32(output, width);
+  WriteLE32(output, height);
+  WriteLE16(output, 1);
+  WriteLE16(output, 32);
+  WriteLE32(output, 0);
+  WriteLE32(output, pixel_data_size);
+  WriteLE32(output, 2835);
+  WriteLE32(output, 2835);
+  WriteLE32(output, 0);
+  WriteLE32(output, 0);
+
+  for (uint32_t y = 0; y < height; ++y) {
+    const uint32_t source_y = height - 1u - y;
+    const size_t source_row =
+        static_cast<size_t>(source_y) * static_cast<size_t>(width) * 4u;
+    for (uint32_t x = 0; x < width; ++x) {
+      const size_t offset = source_row + static_cast<size_t>(x) * 4u;
+      output.put(static_cast<char>(rgba[offset + 2]));
+      output.put(static_cast<char>(rgba[offset + 1]));
+      output.put(static_cast<char>(rgba[offset + 0]));
+      output.put(static_cast<char>(rgba[offset + 3]));
     }
-    const size_t expected_size =
-        static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
-    if (rgba.size() != expected_size) {
-        return false;
-    }
+  }
 
-    std::error_code error;
-    std::filesystem::create_directories(path.parent_path(), error);
-    if (error) {
-        return false;
-    }
-
-    std::ofstream output(path, std::ios::binary);
-    if (!output) {
-        return false;
-    }
-
-    constexpr uint32_t file_header_size = 14;
-    constexpr uint32_t info_header_size = 40;
-    const uint32_t row_bytes = width * 4u;
-    const uint32_t pixel_data_size = row_bytes * height;
-    const uint32_t pixel_data_offset = file_header_size + info_header_size;
-    const uint32_t file_size = pixel_data_offset + pixel_data_size;
-
-    output.put('B');
-    output.put('M');
-    WriteLE32(output, file_size);
-    WriteLE16(output, 0);
-    WriteLE16(output, 0);
-    WriteLE32(output, pixel_data_offset);
-
-    WriteLE32(output, info_header_size);
-    WriteLE32(output, width);
-    WriteLE32(output, height);
-    WriteLE16(output, 1);
-    WriteLE16(output, 32);
-    WriteLE32(output, 0);
-    WriteLE32(output, pixel_data_size);
-    WriteLE32(output, 2835);
-    WriteLE32(output, 2835);
-    WriteLE32(output, 0);
-    WriteLE32(output, 0);
-
-    for (uint32_t y = 0; y < height; ++y) {
-        const uint32_t source_y = height - 1u - y;
-        const size_t source_row =
-            static_cast<size_t>(source_y) * static_cast<size_t>(width) * 4u;
-        for (uint32_t x = 0; x < width; ++x) {
-            const size_t offset = source_row + static_cast<size_t>(x) * 4u;
-            output.put(static_cast<char>(rgba[offset + 2]));
-            output.put(static_cast<char>(rgba[offset + 1]));
-            output.put(static_cast<char>(rgba[offset + 0]));
-            output.put(static_cast<char>(rgba[offset + 3]));
-        }
-    }
-
-    return output.good();
+  return output.good();
 }
 
-const std::array<RHITextureFormat, 29>& AllTextureFormats() {
-    static constexpr std::array<RHITextureFormat, 29> kFormats = {
-        RHITextureFormat::R8G8B8A8_UNORM,
-        RHITextureFormat::R8G8B8A8_SRGB,
-        RHITextureFormat::B8G8R8A8_UNORM,
-        RHITextureFormat::B8G8R8A8_SRGB,
-        RHITextureFormat::R8_UNORM,
-        RHITextureFormat::R16G16B16A16_SFLOAT,
-        RHITextureFormat::R16G16_SFLOAT,
-        RHITextureFormat::R32G32B32A32_SFLOAT,
-        RHITextureFormat::BC1_RGB_UNORM_BLOCK,
-        RHITextureFormat::BC1_RGB_SRGB_BLOCK,
-        RHITextureFormat::BC1_RGBA_UNORM_BLOCK,
-        RHITextureFormat::BC1_RGBA_SRGB_BLOCK,
-        RHITextureFormat::BC2_UNORM_BLOCK,
-        RHITextureFormat::BC2_SRGB_BLOCK,
-        RHITextureFormat::BC3_UNORM_BLOCK,
-        RHITextureFormat::BC3_SRGB_BLOCK,
-        RHITextureFormat::BC4_UNORM_BLOCK,
-        RHITextureFormat::BC5_UNORM_BLOCK,
-        RHITextureFormat::BC6H_UFLOAT_BLOCK,
-        RHITextureFormat::BC6H_SFLOAT_BLOCK,
-        RHITextureFormat::BC7_UNORM_BLOCK,
-        RHITextureFormat::BC7_SRGB_BLOCK,
-        RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK,
-        RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK,
-        RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK,
-        RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK,
-        RHITextureFormat::ASTC_4x4_UNORM_BLOCK,
-        RHITextureFormat::ASTC_4x4_SRGB_BLOCK,
-        RHITextureFormat::D32_SFLOAT,
-    };
-    return kFormats;
+const std::array<RHITextureFormat, 29> &AllTextureFormats() {
+  static constexpr std::array<RHITextureFormat, 29> kFormats = {
+      RHITextureFormat::R8G8B8A8_UNORM,
+      RHITextureFormat::R8G8B8A8_SRGB,
+      RHITextureFormat::B8G8R8A8_UNORM,
+      RHITextureFormat::B8G8R8A8_SRGB,
+      RHITextureFormat::R8_UNORM,
+      RHITextureFormat::R16G16B16A16_SFLOAT,
+      RHITextureFormat::R16G16_SFLOAT,
+      RHITextureFormat::R32G32B32A32_SFLOAT,
+      RHITextureFormat::BC1_RGB_UNORM_BLOCK,
+      RHITextureFormat::BC1_RGB_SRGB_BLOCK,
+      RHITextureFormat::BC1_RGBA_UNORM_BLOCK,
+      RHITextureFormat::BC1_RGBA_SRGB_BLOCK,
+      RHITextureFormat::BC2_UNORM_BLOCK,
+      RHITextureFormat::BC2_SRGB_BLOCK,
+      RHITextureFormat::BC3_UNORM_BLOCK,
+      RHITextureFormat::BC3_SRGB_BLOCK,
+      RHITextureFormat::BC4_UNORM_BLOCK,
+      RHITextureFormat::BC5_UNORM_BLOCK,
+      RHITextureFormat::BC6H_UFLOAT_BLOCK,
+      RHITextureFormat::BC6H_SFLOAT_BLOCK,
+      RHITextureFormat::BC7_UNORM_BLOCK,
+      RHITextureFormat::BC7_SRGB_BLOCK,
+      RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK,
+      RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK,
+      RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK,
+      RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK,
+      RHITextureFormat::ASTC_4x4_UNORM_BLOCK,
+      RHITextureFormat::ASTC_4x4_SRGB_BLOCK,
+      RHITextureFormat::D32_SFLOAT,
+  };
+  return kFormats;
 }
 
-const char* JsonBool(bool value) {
-    return value ? "true" : "false";
-}
+const char *JsonBool(bool value) { return value ? "true" : "false"; }
 
-bool WriteBackendCapabilitiesArtifact(const IRHIDevice& device) {
-    const std::filesystem::path path =
-        CurrentTestArtifactPath("capabilities.json");
-    if (path.empty()) {
-        return true;
-    }
-
-    std::error_code error;
-    std::filesystem::create_directories(path.parent_path(), error);
-    if (error) {
-        return false;
-    }
-
-    std::ofstream out(path);
-    if (!out) {
-        return false;
-    }
-
-    const RHIBackendCapabilities capabilities = device.GetCapabilities();
-    out << "{\n";
-    out << "  \"schema\": \"leisure.rhi_capabilities.v1\",\n";
-    out << "  \"backend\": \""
-        << EscapeJson(GetRHIBackendName(device.GetBackend())) << "\",\n";
-    out << "  \"device_name\": \""
-        << EscapeJson(device.GetDeviceName()) << "\",\n";
-    out << "  \"graphics_queue_family_index\": "
-        << device.GetGraphicsQueueFamilyIndex() << ",\n";
-    out << "  \"capabilities\": {\n";
-    out << "    \"supports_compute\": "
-        << JsonBool(capabilities.supports_compute) << ",\n";
-    out << "    \"supports_buffer_readback\": "
-        << JsonBool(capabilities.supports_buffer_readback) << ",\n";
-    out << "    \"supports_texture_readback\": "
-        << JsonBool(capabilities.supports_texture_readback) << ",\n";
-    out << "    \"supports_depth_sampling\": "
-        << JsonBool(capabilities.supports_depth_sampling) << ",\n";
-    out << "    \"supports_mrt\": "
-        << JsonBool(capabilities.supports_mrt) << ",\n";
-    out << "    \"supports_timestamp_queries\": "
-        << JsonBool(capabilities.supports_timestamp_queries) << ",\n";
-    out << "    \"supports_descriptor_indexing\": "
-        << JsonBool(capabilities.supports_descriptor_indexing) << ",\n";
-    out << "    \"supports_bindless_resources\": "
-        << JsonBool(capabilities.supports_bindless_resources) << ",\n";
-    out << "    \"supports_swapchain_capture\": "
-        << JsonBool(capabilities.supports_swapchain_capture) << ",\n";
-    out << "    \"supports_compressed_texture_family_bc\": "
-        << JsonBool(capabilities.supports_compressed_texture_family_bc)
-        << ",\n";
-    out << "    \"supports_compressed_texture_family_etc2\": "
-        << JsonBool(capabilities.supports_compressed_texture_family_etc2)
-        << ",\n";
-    out << "    \"supports_compressed_texture_family_astc\": "
-        << JsonBool(capabilities.supports_compressed_texture_family_astc)
-        << ",\n";
-    out << "    \"max_color_attachments\": "
-        << capabilities.max_color_attachments << ",\n";
-    out << "    \"max_texture_dimension_2d\": "
-        << capabilities.max_texture_dimension_2d << ",\n";
-    out << "    \"max_storage_buffer_range\": "
-        << capabilities.max_storage_buffer_range << "\n";
-    out << "  },\n";
-    out << "  \"texture_formats\": [\n";
-    const auto& formats = AllTextureFormats();
-    for (size_t i = 0; i < formats.size(); ++i) {
-        const RHITextureFormat format = formats[i];
-        const RHITextureFormatFeatureFlags features =
-            device.GetTextureFormatFeatures(format);
-        out << "    {\n";
-        out << "      \"format\": \""
-            << RHITextureFormatName(format) << "\",\n";
-        out << "      \"supports_sampled\": "
-            << JsonBool(device.SupportsTextureFormat(format)) << ",\n";
-        out << "      \"feature_mask\": " << features << ",\n";
-        out << "      \"features\": \""
-            << EscapeJson(RHITextureFormatFeatureFlagsToString(features))
-            << "\"\n";
-        out << "    }" << (i + 1 < formats.size() ? "," : "") << "\n";
-    }
-    out << "  ]\n";
-    out << "}\n";
-
-    if (!out.good()) {
-        return false;
-    }
-    RegisterCurrentTestArtifact("backend_capabilities", path);
+bool WriteBackendCapabilitiesArtifact(const IRHIDevice &device) {
+  const std::filesystem::path path =
+      CurrentTestArtifactPath("capabilities.json");
+  if (path.empty()) {
     return true;
+  }
+
+  std::error_code error;
+  std::filesystem::create_directories(path.parent_path(), error);
+  if (error) {
+    return false;
+  }
+
+  std::ofstream out(path);
+  if (!out) {
+    return false;
+  }
+
+  const RHIBackendCapabilities capabilities = device.GetCapabilities();
+  out << "{\n";
+  out << "  \"schema\": \"leisure.rhi_capabilities.v1\",\n";
+  out << "  \"backend\": \""
+      << EscapeJson(GetRHIBackendName(device.GetBackend())) << "\",\n";
+  out << "  \"device_name\": \"" << EscapeJson(device.GetDeviceName())
+      << "\",\n";
+  out << "  \"graphics_queue_family_index\": "
+      << device.GetGraphicsQueueFamilyIndex() << ",\n";
+  out << "  \"capabilities\": {\n";
+  out << "    \"supports_compute\": " << JsonBool(capabilities.supports_compute)
+      << ",\n";
+  out << "    \"supports_buffer_readback\": "
+      << JsonBool(capabilities.supports_buffer_readback) << ",\n";
+  out << "    \"supports_texture_readback\": "
+      << JsonBool(capabilities.supports_texture_readback) << ",\n";
+  out << "    \"supports_depth_sampling\": "
+      << JsonBool(capabilities.supports_depth_sampling) << ",\n";
+  out << "    \"supports_mrt\": " << JsonBool(capabilities.supports_mrt)
+      << ",\n";
+  out << "    \"supports_timestamp_queries\": "
+      << JsonBool(capabilities.supports_timestamp_queries) << ",\n";
+  out << "    \"supports_descriptor_indexing\": "
+      << JsonBool(capabilities.supports_descriptor_indexing) << ",\n";
+  out << "    \"supports_bindless_resources\": "
+      << JsonBool(capabilities.supports_bindless_resources) << ",\n";
+  out << "    \"supports_swapchain_capture\": "
+      << JsonBool(capabilities.supports_swapchain_capture) << ",\n";
+  out << "    \"supports_compressed_texture_family_bc\": "
+      << JsonBool(capabilities.supports_compressed_texture_family_bc) << ",\n";
+  out << "    \"supports_compressed_texture_family_etc2\": "
+      << JsonBool(capabilities.supports_compressed_texture_family_etc2)
+      << ",\n";
+  out << "    \"supports_compressed_texture_family_astc\": "
+      << JsonBool(capabilities.supports_compressed_texture_family_astc)
+      << ",\n";
+  out << "    \"max_color_attachments\": " << capabilities.max_color_attachments
+      << ",\n";
+  out << "    \"max_texture_dimension_2d\": "
+      << capabilities.max_texture_dimension_2d << ",\n";
+  out << "    \"max_storage_buffer_range\": "
+      << capabilities.max_storage_buffer_range << "\n";
+  out << "  },\n";
+  out << "  \"texture_formats\": [\n";
+  const auto &formats = AllTextureFormats();
+  for (size_t i = 0; i < formats.size(); ++i) {
+    const RHITextureFormat format = formats[i];
+    const RHITextureFormatFeatureFlags features =
+        device.GetTextureFormatFeatures(format);
+    out << "    {\n";
+    out << "      \"format\": \"" << RHITextureFormatName(format) << "\",\n";
+    out << "      \"supports_sampled\": "
+        << JsonBool(device.SupportsTextureFormat(format)) << ",\n";
+    out << "      \"feature_mask\": " << features << ",\n";
+    out << "      \"features\": \""
+        << EscapeJson(RHITextureFormatFeatureFlagsToString(features)) << "\"\n";
+    out << "    }" << (i + 1 < formats.size() ? "," : "") << "\n";
+  }
+  out << "  ]\n";
+  out << "}\n";
+
+  if (!out.good()) {
+    return false;
+  }
+  RegisterCurrentTestArtifact("backend_capabilities", path);
+  return true;
 }
 
 void WriteCurrentRenderTargetMismatchArtifacts(
-    uint32_t width, uint32_t height, const std::vector<uint8_t>& actual,
-    const std::vector<uint8_t>& expected, std::string_view label_prefix) {
-    const std::string actual_suffix =
-        std::string(label_prefix) + ".actual.bmp";
-    const std::filesystem::path actual_path =
-        CurrentTestArtifactPath(actual_suffix);
-    if (WriteRGBA8AsBMP(actual_path, width, height, actual)) {
-        RegisterCurrentTestArtifact(
-            std::string(label_prefix) + "_actual_image", actual_path);
-    }
+    uint32_t width, uint32_t height, const std::vector<uint8_t> &actual,
+    const std::vector<uint8_t> &expected, std::string_view label_prefix) {
+  const std::string actual_suffix = std::string(label_prefix) + ".actual.bmp";
+  const std::filesystem::path actual_path =
+      CurrentTestArtifactPath(actual_suffix);
+  if (WriteRGBA8AsBMP(actual_path, width, height, actual)) {
+    RegisterCurrentTestArtifact(std::string(label_prefix) + "_actual_image",
+                                actual_path);
+  }
 
-    const std::string expected_suffix =
-        std::string(label_prefix) + ".expected.bmp";
-    const std::filesystem::path expected_path =
-        CurrentTestArtifactPath(expected_suffix);
-    if (WriteRGBA8AsBMP(expected_path, width, height, expected)) {
-        RegisterCurrentTestArtifact(
-            std::string(label_prefix) + "_expected_image", expected_path);
-    }
+  const std::string expected_suffix =
+      std::string(label_prefix) + ".expected.bmp";
+  const std::filesystem::path expected_path =
+      CurrentTestArtifactPath(expected_suffix);
+  if (WriteRGBA8AsBMP(expected_path, width, height, expected)) {
+    RegisterCurrentTestArtifact(std::string(label_prefix) + "_expected_image",
+                                expected_path);
+  }
 }
 
 class ConformanceLogSink final : public spdlog::sinks::base_sink<std::mutex> {
 protected:
-    void sink_it_(const spdlog::details::log_msg& msg) override {
-        spdlog::memory_buf_t formatted;
-        formatter_->format(msg, formatted);
-        StoreBackendLogLine(
-            std::string(formatted.data(), formatted.size()));
-    }
+  void sink_it_(const spdlog::details::log_msg &msg) override {
+    spdlog::memory_buf_t formatted;
+    formatter_->format(msg, formatted);
+    StoreBackendLogLine(std::string(formatted.data(), formatted.size()));
+  }
 
-    void flush_() override {}
+  void flush_() override {}
 };
 
 std::shared_ptr<spdlog::sinks::sink> InstallConformanceLogSink() {
-    auto logger = spdlog::default_logger();
-    if (!logger) {
-        return nullptr;
-    }
-    auto sink = std::make_shared<ConformanceLogSink>();
-    sink->set_pattern("[%l] %v");
-    sink->set_level(spdlog::level::trace);
-    logger->sinks().push_back(sink);
-    return sink;
+  auto logger = spdlog::default_logger();
+  if (!logger) {
+    return nullptr;
+  }
+  auto sink = std::make_shared<ConformanceLogSink>();
+  sink->set_pattern("[%l] %v");
+  sink->set_level(spdlog::level::trace);
+  logger->sinks().push_back(sink);
+  return sink;
 }
 
 void RemoveConformanceLogSink(
-    const std::shared_ptr<spdlog::sinks::sink>& sink) {
-    if (!sink) {
-        return;
-    }
-    auto logger = spdlog::default_logger();
-    if (!logger) {
-        return;
-    }
-    auto& sinks = logger->sinks();
-    sinks.erase(std::remove(sinks.begin(), sinks.end(), sink), sinks.end());
+    const std::shared_ptr<spdlog::sinks::sink> &sink) {
+  if (!sink) {
+    return;
+  }
+  auto logger = spdlog::default_logger();
+  if (!logger) {
+    return;
+  }
+  auto &sinks = logger->sinks();
+  sinks.erase(std::remove(sinks.begin(), sinks.end(), sink), sinks.end());
 }
 
 class ConformanceSummaryListener final
     : public ::testing::EmptyTestEventListener {
 public:
-    explicit ConformanceSummaryListener(std::filesystem::path artifact_dir)
-        : artifact_dir_(std::move(artifact_dir)) {}
+  explicit ConformanceSummaryListener(std::filesystem::path artifact_dir)
+      : artifact_dir_(std::move(artifact_dir)) {}
 
-    void OnTestEnd(const ::testing::TestInfo& test_info) override {
-        const ::testing::TestResult* result = test_info.result();
-        ConformanceTestRecord record{};
-        record.suite = test_info.test_suite_name();
-        record.name = test_info.name();
-        record.backend = BackendNameFromTestName(record.name);
-        record.elapsed_ms = static_cast<int>(result->elapsed_time());
-        if (result->Failed()) {
-            record.status = "failed";
-            ++failed_;
-        } else if (result->Skipped()) {
-            record.status = "skipped";
-            ++skipped_;
-        } else {
-            record.status = "passed";
-            ++passed_;
-        }
-        record.artifacts = ConsumeArtifactsForTest(record.suite, record.name);
-        std::vector<std::string> backend_logs =
-            ConsumeBackendLogsForTest(record.suite, record.name);
-        record.backend_log_message_count = backend_logs.size();
-        if (!backend_logs.empty() && !artifact_dir_.empty()) {
-            WriteBackendLogArtifact(&record, backend_logs);
-        }
-
-        for (int index = 0; index < result->total_part_count(); ++index) {
-            const ::testing::TestPartResult& part =
-                result->GetTestPartResult(index);
-            if (part.failed() || part.skipped()) {
-                record.messages.emplace_back(part.message());
-            }
-        }
-        if ((result->Failed() || result->Skipped()) && !artifact_dir_.empty()) {
-            WriteLogArtifact(&record);
-        }
-        records_.push_back(std::move(record));
+  void OnTestEnd(const ::testing::TestInfo &test_info) override {
+    const ::testing::TestResult *result = test_info.result();
+    ConformanceTestRecord record{};
+    record.suite = test_info.test_suite_name();
+    record.name = test_info.name();
+    record.backend = BackendNameFromTestName(record.name);
+    record.elapsed_ms = static_cast<int>(result->elapsed_time());
+    if (result->Failed()) {
+      record.status = "failed";
+      ++failed_;
+    } else if (result->Skipped()) {
+      record.status = "skipped";
+      ++skipped_;
+    } else {
+      record.status = "passed";
+      ++passed_;
+    }
+    record.artifacts = ConsumeArtifactsForTest(record.suite, record.name);
+    std::vector<std::string> backend_logs =
+        ConsumeBackendLogsForTest(record.suite, record.name);
+    record.backend_log_message_count = backend_logs.size();
+    if (!backend_logs.empty() && !artifact_dir_.empty()) {
+      WriteBackendLogArtifact(&record, backend_logs);
     }
 
-    void OnTestProgramEnd(const ::testing::UnitTest&) override {
-        if (artifact_dir_.empty()) {
-            return;
-        }
-        std::error_code error;
-        std::filesystem::create_directories(artifact_dir_, error);
-        if (error) {
-            std::cerr << "Failed to create RHI conformance artifact dir '"
-                      << artifact_dir_.string() << "': "
-                      << error.message() << "\n";
-            return;
-        }
-
-        const std::filesystem::path summary_path =
-            artifact_dir_ / "summary.json";
-        std::ofstream out(summary_path);
-        if (!out) {
-            std::cerr << "Failed to write RHI conformance summary '"
-                      << summary_path.string() << "'\n";
-            return;
-        }
-
-        out << "{\n";
-        out << "  \"schema\": \"leisure.rhi_conformance.summary.v1\",\n";
-        out << "  \"total\": " << records_.size() << ",\n";
-        out << "  \"passed\": " << passed_ << ",\n";
-        out << "  \"skipped\": " << skipped_ << ",\n";
-        out << "  \"failed\": " << failed_ << ",\n";
-        out << "  \"tests\": [\n";
-        for (size_t i = 0; i < records_.size(); ++i) {
-            const ConformanceTestRecord& record = records_[i];
-            out << "    {\n";
-            out << "      \"suite\": \"" << EscapeJson(record.suite)
-                << "\",\n";
-            out << "      \"name\": \"" << EscapeJson(record.name)
-                << "\",\n";
-            out << "      \"backend\": \"" << EscapeJson(record.backend)
-                << "\",\n";
-            out << "      \"status\": \"" << EscapeJson(record.status)
-                << "\",\n";
-            out << "      \"elapsed_ms\": " << record.elapsed_ms << ",\n";
-            out << "      \"backend_log_messages\": "
-                << record.backend_log_message_count << ",\n";
-            out << "      \"messages\": [";
-            for (size_t message_index = 0;
-                 message_index < record.messages.size(); ++message_index) {
-                if (message_index > 0) {
-                    out << ", ";
-                }
-                out << "\"" << EscapeJson(record.messages[message_index])
-                    << "\"";
-            }
-            out << "],\n";
-            out << "      \"artifacts\": [";
-            for (size_t artifact_index = 0;
-                 artifact_index < record.artifacts.size(); ++artifact_index) {
-                const ConformanceArtifact& artifact =
-                    record.artifacts[artifact_index];
-                if (artifact_index > 0) {
-                    out << ", ";
-                }
-                out << "{";
-                out << "\"label\": \"" << EscapeJson(artifact.label)
-                    << "\", ";
-                out << "\"path\": \"" << EscapeJson(artifact.path) << "\"";
-                out << "}";
-            }
-            out << "]\n";
-            out << "    }" << (i + 1 < records_.size() ? "," : "") << "\n";
-        }
-        out << "  ]\n";
-        out << "}\n";
+    for (int index = 0; index < result->total_part_count(); ++index) {
+      const ::testing::TestPartResult &part = result->GetTestPartResult(index);
+      if (part.failed() || part.skipped()) {
+        record.messages.emplace_back(part.message());
+      }
     }
+    if ((result->Failed() || result->Skipped()) && !artifact_dir_.empty()) {
+      WriteLogArtifact(&record);
+    }
+    records_.push_back(std::move(record));
+  }
+
+  void OnTestProgramEnd(const ::testing::UnitTest &) override {
+    if (artifact_dir_.empty()) {
+      return;
+    }
+    std::error_code error;
+    std::filesystem::create_directories(artifact_dir_, error);
+    if (error) {
+      std::cerr << "Failed to create RHI conformance artifact dir '"
+                << artifact_dir_.string() << "': " << error.message() << "\n";
+      return;
+    }
+
+    const std::filesystem::path summary_path = artifact_dir_ / "summary.json";
+    std::ofstream out(summary_path);
+    if (!out) {
+      std::cerr << "Failed to write RHI conformance summary '"
+                << summary_path.string() << "'\n";
+      return;
+    }
+
+    out << "{\n";
+    out << "  \"schema\": \"leisure.rhi_conformance.summary.v1\",\n";
+    out << "  \"total\": " << records_.size() << ",\n";
+    out << "  \"passed\": " << passed_ << ",\n";
+    out << "  \"skipped\": " << skipped_ << ",\n";
+    out << "  \"failed\": " << failed_ << ",\n";
+    out << "  \"tests\": [\n";
+    for (size_t i = 0; i < records_.size(); ++i) {
+      const ConformanceTestRecord &record = records_[i];
+      out << "    {\n";
+      out << "      \"suite\": \"" << EscapeJson(record.suite) << "\",\n";
+      out << "      \"name\": \"" << EscapeJson(record.name) << "\",\n";
+      out << "      \"backend\": \"" << EscapeJson(record.backend) << "\",\n";
+      out << "      \"status\": \"" << EscapeJson(record.status) << "\",\n";
+      out << "      \"elapsed_ms\": " << record.elapsed_ms << ",\n";
+      out << "      \"backend_log_messages\": "
+          << record.backend_log_message_count << ",\n";
+      out << "      \"messages\": [";
+      for (size_t message_index = 0; message_index < record.messages.size();
+           ++message_index) {
+        if (message_index > 0) {
+          out << ", ";
+        }
+        out << "\"" << EscapeJson(record.messages[message_index]) << "\"";
+      }
+      out << "],\n";
+      out << "      \"artifacts\": [";
+      for (size_t artifact_index = 0; artifact_index < record.artifacts.size();
+           ++artifact_index) {
+        const ConformanceArtifact &artifact = record.artifacts[artifact_index];
+        if (artifact_index > 0) {
+          out << ", ";
+        }
+        out << "{";
+        out << "\"label\": \"" << EscapeJson(artifact.label) << "\", ";
+        out << "\"path\": \"" << EscapeJson(artifact.path) << "\"";
+        out << "}";
+      }
+      out << "]\n";
+      out << "    }" << (i + 1 < records_.size() ? "," : "") << "\n";
+    }
+    out << "  ]\n";
+    out << "}\n";
+  }
 
 private:
-    void WriteBackendLogArtifact(
-        ConformanceTestRecord* record,
-        const std::vector<std::string>& logs) const {
-        if (!record || logs.empty()) {
-            return;
-        }
-        std::error_code error;
-        std::filesystem::create_directories(artifact_dir_, error);
-        if (error) {
-            return;
-        }
-
-        const std::filesystem::path log_path =
-            artifact_dir_ /
-            (SanitizeArtifactName(TestKey(record->suite, record->name)) +
-             ".backend.log");
-        std::ofstream log(log_path);
-        if (!log) {
-            return;
-        }
-        for (const std::string& line : logs) {
-            log << line;
-            if (line.empty() || line.back() != '\n') {
-                log << '\n';
-            }
-        }
-        if (log.good()) {
-            record->artifacts.push_back(
-                ConformanceArtifact{"backend_log", log_path.string()});
-        }
+  void WriteBackendLogArtifact(ConformanceTestRecord *record,
+                               const std::vector<std::string> &logs) const {
+    if (!record || logs.empty()) {
+      return;
+    }
+    std::error_code error;
+    std::filesystem::create_directories(artifact_dir_, error);
+    if (error) {
+      return;
     }
 
-    void WriteLogArtifact(ConformanceTestRecord* record) const {
-        if (!record) {
-            return;
-        }
-        std::error_code error;
-        std::filesystem::create_directories(artifact_dir_, error);
-        if (error) {
-            return;
-        }
+    const std::filesystem::path log_path =
+        artifact_dir_ /
+        (SanitizeArtifactName(TestKey(record->suite, record->name)) +
+         ".backend.log");
+    std::ofstream log(log_path);
+    if (!log) {
+      return;
+    }
+    for (const std::string &line : logs) {
+      log << line;
+      if (line.empty() || line.back() != '\n') {
+        log << '\n';
+      }
+    }
+    if (log.good()) {
+      record->artifacts.push_back(
+          ConformanceArtifact{"backend_log", log_path.string()});
+    }
+  }
 
-        const std::filesystem::path log_path =
-            artifact_dir_ /
-            (SanitizeArtifactName(TestKey(record->suite, record->name)) +
-             ".log");
-        std::ofstream log(log_path);
-        if (!log) {
-            return;
-        }
-        log << "suite: " << record->suite << "\n";
-        log << "name: " << record->name << "\n";
-        log << "backend: " << record->backend << "\n";
-        log << "status: " << record->status << "\n";
-        log << "elapsed_ms: " << record->elapsed_ms << "\n";
-        if (!record->messages.empty()) {
-            log << "messages:\n";
-            for (const std::string& message : record->messages) {
-                log << message << "\n";
-            }
-        }
-        if (!record->artifacts.empty()) {
-            log << "artifacts:\n";
-            for (const ConformanceArtifact& artifact : record->artifacts) {
-                log << artifact.label << ": " << artifact.path << "\n";
-            }
-        }
-        if (log.good()) {
-            record->artifacts.push_back(
-                ConformanceArtifact{"case_log", log_path.string()});
-        }
+  void WriteLogArtifact(ConformanceTestRecord *record) const {
+    if (!record) {
+      return;
+    }
+    std::error_code error;
+    std::filesystem::create_directories(artifact_dir_, error);
+    if (error) {
+      return;
     }
 
-    std::filesystem::path artifact_dir_;
-    std::vector<ConformanceTestRecord> records_;
-    size_t passed_ = 0;
-    size_t skipped_ = 0;
-    size_t failed_ = 0;
+    const std::filesystem::path log_path =
+        artifact_dir_ /
+        (SanitizeArtifactName(TestKey(record->suite, record->name)) + ".log");
+    std::ofstream log(log_path);
+    if (!log) {
+      return;
+    }
+    log << "suite: " << record->suite << "\n";
+    log << "name: " << record->name << "\n";
+    log << "backend: " << record->backend << "\n";
+    log << "status: " << record->status << "\n";
+    log << "elapsed_ms: " << record->elapsed_ms << "\n";
+    if (!record->messages.empty()) {
+      log << "messages:\n";
+      for (const std::string &message : record->messages) {
+        log << message << "\n";
+      }
+    }
+    if (!record->artifacts.empty()) {
+      log << "artifacts:\n";
+      for (const ConformanceArtifact &artifact : record->artifacts) {
+        log << artifact.label << ": " << artifact.path << "\n";
+      }
+    }
+    if (log.good()) {
+      record->artifacts.push_back(
+          ConformanceArtifact{"case_log", log_path.string()});
+    }
+  }
+
+  std::filesystem::path artifact_dir_;
+  std::vector<ConformanceTestRecord> records_;
+  size_t passed_ = 0;
+  size_t skipped_ = 0;
+  size_t failed_ = 0;
 };
 
-std::filesystem::path ExtractArtifactDir(int* argc, char** argv) {
-    std::filesystem::path artifact_dir;
-    int write_index = 1;
-    for (int read_index = 1; read_index < *argc; ++read_index) {
-        std::string_view arg(argv[read_index]);
-        constexpr std::string_view prefix = "--artifact-dir=";
-        if (arg == "--artifact-dir") {
-            if (read_index + 1 < *argc) {
-                artifact_dir = argv[++read_index];
-            }
-            continue;
-        }
-        if (arg.rfind(prefix, 0) == 0) {
-            artifact_dir = std::string(arg.substr(prefix.size()));
-            continue;
-        }
-        argv[write_index++] = argv[read_index];
+std::filesystem::path ExtractArtifactDir(int *argc, char **argv) {
+  std::filesystem::path artifact_dir;
+  int write_index = 1;
+  for (int read_index = 1; read_index < *argc; ++read_index) {
+    std::string_view arg(argv[read_index]);
+    constexpr std::string_view prefix = "--artifact-dir=";
+    if (arg == "--artifact-dir") {
+      if (read_index + 1 < *argc) {
+        artifact_dir = argv[++read_index];
+      }
+      continue;
     }
-    *argc = write_index;
-    argv[write_index] = nullptr;
-    return artifact_dir;
+    if (arg.rfind(prefix, 0) == 0) {
+      artifact_dir = std::string(arg.substr(prefix.size()));
+      continue;
+    }
+    argv[write_index++] = argv[read_index];
+  }
+  *argc = write_index;
+  argv[write_index] = nullptr;
+  return artifact_dir;
 }
 
-std::string BackendTestName(
-    const ::testing::TestParamInfo<RHIBackend>& info) {
-    return GetRHIBackendName(info.param);
+std::string BackendTestName(const ::testing::TestParamInfo<RHIBackend> &info) {
+  return GetRHIBackendName(info.param);
 }
 
 std::unique_ptr<IRHIDevice> CreateInitializedDevice(RHIBackend backend) {
-    RHIDeviceConfig config{};
-    config.backend = backend;
-    config.application_name = "leisure_rhi_conformance_tests";
-    config.validation_layers = false;
-    config.enable_presentation = false;
+  RHIDeviceConfig config{};
+  config.backend = backend;
+  config.application_name = "leisure_rhi_conformance_tests";
+  config.validation_layers = false;
+  config.enable_presentation = false;
 
-    auto device = CreateRHIDevice(config);
-    if (!device || !device->Initialize()) {
-        return nullptr;
-    }
-    return device;
+  auto device = CreateRHIDevice(config);
+  if (!device || !device->Initialize()) {
+    return nullptr;
+  }
+  return device;
 }
 
 class RHIConformanceTest : public ::testing::TestWithParam<RHIBackend> {};
 
 TEST_P(RHIConformanceTest, DeviceAndCapabilitiesAreConsistent) {
-    auto device = CreateInitializedDevice(GetParam());
-    if (!device) {
-        GTEST_SKIP() << "Could not initialize "
-                     << GetRHIBackendName(GetParam()) << " device";
-    }
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
 
-    EXPECT_EQ(device->GetBackend(), GetParam());
-    EXPECT_FALSE(device->GetDeviceName().empty());
-    EXPECT_TRUE(device->SupportsTextureFormat(
-        RHITextureFormat::R8G8B8A8_UNORM));
-    EXPECT_TRUE(device->SupportsTextureFormat(
-        RHITextureFormat::R8G8B8A8_SRGB));
-    EXPECT_TRUE(device->SupportsTextureFormat(
-        RHITextureFormat::R16G16B16A16_SFLOAT));
-    EXPECT_TRUE(device->SupportsTextureFormat(RHITextureFormat::D32_SFLOAT));
-    EXPECT_TRUE(HasTextureFormatFeatures(
-        device->GetTextureFormatFeatures(RHITextureFormat::R8G8B8A8_UNORM),
-        TextureFormatFeature(RHITextureFormatFeature::Sampled) |
-            TextureFormatFeature(RHITextureFormatFeature::TransferSrc) |
-            TextureFormatFeature(RHITextureFormatFeature::TransferDst)));
-    EXPECT_TRUE(HasTextureFormatFeatures(
-        device->GetTextureFormatFeatures(RHITextureFormat::D32_SFLOAT),
-        TextureFormatFeature(RHITextureFormatFeature::Sampled) |
-            TextureFormatFeature(RHITextureFormatFeature::DepthAttachment)));
-    EXPECT_TRUE(WriteBackendCapabilitiesArtifact(*device));
-    EXPECT_EQ(
-        ChooseSupportedTextureFormat(
-            *device,
-            {RHITextureFormat::R8G8B8A8_UNORM,
-             RHITextureFormat::B8G8R8A8_UNORM},
-            TextureFormatFeature(RHITextureFormatFeature::Sampled),
-            RHITextureFormat::B8G8R8A8_UNORM),
-        RHITextureFormat::R8G8B8A8_UNORM);
+  EXPECT_EQ(device->GetBackend(), GetParam());
+  EXPECT_FALSE(device->GetDeviceName().empty());
+  EXPECT_TRUE(device->SupportsTextureFormat(RHITextureFormat::R8G8B8A8_UNORM));
+  EXPECT_TRUE(device->SupportsTextureFormat(RHITextureFormat::R8G8B8A8_SRGB));
+  EXPECT_TRUE(
+      device->SupportsTextureFormat(RHITextureFormat::R16G16B16A16_SFLOAT));
+  EXPECT_TRUE(device->SupportsTextureFormat(RHITextureFormat::D32_SFLOAT));
+  EXPECT_TRUE(HasTextureFormatFeatures(
+      device->GetTextureFormatFeatures(RHITextureFormat::R8G8B8A8_UNORM),
+      TextureFormatFeature(RHITextureFormatFeature::Sampled) |
+          TextureFormatFeature(RHITextureFormatFeature::TransferSrc) |
+          TextureFormatFeature(RHITextureFormatFeature::TransferDst)));
+  EXPECT_TRUE(HasTextureFormatFeatures(
+      device->GetTextureFormatFeatures(RHITextureFormat::D32_SFLOAT),
+      TextureFormatFeature(RHITextureFormatFeature::Sampled) |
+          TextureFormatFeature(RHITextureFormatFeature::DepthAttachment)));
+  EXPECT_TRUE(WriteBackendCapabilitiesArtifact(*device));
+  EXPECT_EQ(
+      ChooseSupportedTextureFormat(
+          *device,
+          {RHITextureFormat::R8G8B8A8_UNORM, RHITextureFormat::B8G8R8A8_UNORM},
+          TextureFormatFeature(RHITextureFormatFeature::Sampled),
+          RHITextureFormat::B8G8R8A8_UNORM),
+      RHITextureFormat::R8G8B8A8_UNORM);
 
-    const RHIBackendCapabilities capabilities = device->GetCapabilities();
-    EXPECT_GE(capabilities.max_color_attachments, 1u);
-    if (capabilities.supports_mrt) {
-        EXPECT_GE(capabilities.max_color_attachments, 2u);
-    }
-    if (capabilities.supports_buffer_readback) {
-        EXPECT_GT(capabilities.max_storage_buffer_range, 0u);
-    }
-    if (capabilities.supports_texture_readback) {
-        EXPECT_GT(capabilities.max_texture_dimension_2d, 0u);
-    }
+  const RHIBackendCapabilities capabilities = device->GetCapabilities();
+  EXPECT_GE(capabilities.max_color_attachments, 1u);
+  if (capabilities.supports_mrt) {
+    EXPECT_GE(capabilities.max_color_attachments, 2u);
+  }
+  if (capabilities.supports_buffer_readback) {
+    EXPECT_GT(capabilities.max_storage_buffer_range, 0u);
+  }
+  if (capabilities.supports_texture_readback) {
+    EXPECT_GT(capabilities.max_texture_dimension_2d, 0u);
+  }
 }
 
 TEST_P(RHIConformanceTest, TimestampQueryPoolRecordsMonotonicTicks) {
-    auto device = CreateInitializedDevice(GetParam());
-    if (!device) {
-        GTEST_SKIP() << "Could not initialize "
-                     << GetRHIBackendName(GetParam()) << " device";
-    }
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
 
-    const RHIBackendCapabilities capabilities = device->GetCapabilities();
-    if (!capabilities.supports_timestamp_queries) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report timestamp query support";
-    }
+  const RHIBackendCapabilities capabilities = device->GetCapabilities();
+  if (!capabilities.supports_timestamp_queries) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report timestamp query support";
+  }
 
-    auto query_pool = device->CreateTimestampQueryPool(2);
-    ASSERT_NE(query_pool, nullptr);
-    EXPECT_EQ(query_pool->GetQueryCount(), 2u);
-    EXPECT_GT(query_pool->GetTimestampPeriodNanoseconds(), 0.0);
+  auto query_pool = device->CreateTimestampQueryPool(2);
+  ASSERT_NE(query_pool, nullptr);
+  EXPECT_EQ(query_pool->GetQueryCount(), 2u);
+  EXPECT_GT(query_pool->GetTimestampPeriodNanoseconds(), 0.0);
 
-    auto command_buffer = device->CreateCommandBuffer();
-    ASSERT_NE(command_buffer, nullptr);
-    ASSERT_TRUE(command_buffer->Begin());
-    ASSERT_TRUE(command_buffer->ResetTimestampQueries(query_pool.get()));
-    ASSERT_TRUE(command_buffer->WriteTimestamp(query_pool.get(), 0));
-    ASSERT_TRUE(command_buffer->WriteTimestamp(query_pool.get(), 1));
-    ASSERT_TRUE(command_buffer->End());
+  auto command_buffer = device->CreateCommandBuffer();
+  ASSERT_NE(command_buffer, nullptr);
+  ASSERT_TRUE(command_buffer->Begin());
+  ASSERT_TRUE(command_buffer->ResetTimestampQueries(query_pool.get()));
+  ASSERT_TRUE(command_buffer->WriteTimestamp(query_pool.get(), 0));
+  ASSERT_TRUE(command_buffer->WriteTimestamp(query_pool.get(), 1));
+  ASSERT_TRUE(command_buffer->End());
 
-    auto fence = CreateRHIFence(device.get(), false);
-    ASSERT_NE(fence, nullptr);
-    ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-    ASSERT_TRUE(fence->Wait());
+  auto fence = CreateRHIFence(device.get(), false);
+  ASSERT_NE(fence, nullptr);
+  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
+  ASSERT_TRUE(fence->Wait());
 
-    std::vector<uint64_t> ticks;
-    ASSERT_TRUE(query_pool->GetResults(&ticks));
-    ASSERT_EQ(ticks.size(), 2u);
-    EXPECT_LE(ticks[0], ticks[1]);
+  std::vector<uint64_t> ticks;
+  ASSERT_TRUE(query_pool->GetResults(&ticks));
+  ASSERT_EQ(ticks.size(), 2u);
+  EXPECT_LE(ticks[0], ticks[1]);
 }
 
 TEST_P(RHIConformanceTest, BufferUploadAndReadback) {
-    auto device = CreateInitializedDevice(GetParam());
-    if (!device) {
-        GTEST_SKIP() << "Could not initialize "
-                     << GetRHIBackendName(GetParam()) << " device";
-    }
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
 
-    const RHIBackendCapabilities capabilities = device->GetCapabilities();
-    if (!capabilities.supports_buffer_readback) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report buffer readback support";
-    }
+  const RHIBackendCapabilities capabilities = device->GetCapabilities();
+  if (!capabilities.supports_buffer_readback) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report buffer readback support";
+  }
 
-    constexpr std::array<uint8_t, 16> initial = {
-        0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
-        0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f};
-    auto buffer = CreateRHIBuffer(
-        device.get(), initial.size(), RHIBufferUsage::Storage,
-        initial.data());
-    ASSERT_NE(buffer, nullptr);
+  constexpr std::array<uint8_t, 16> initial = {
+      0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+      0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f};
+  auto buffer = CreateRHIBuffer(device.get(), initial.size(),
+                                RHIBufferUsage::Storage, initial.data());
+  ASSERT_NE(buffer, nullptr);
 
-    std::array<uint8_t, initial.size()> readback{};
-    ASSERT_TRUE(buffer->ReadData(readback.data(), readback.size()));
-    EXPECT_EQ(readback, initial);
+  std::array<uint8_t, initial.size()> readback{};
+  ASSERT_TRUE(buffer->ReadData(readback.data(), readback.size()));
+  EXPECT_EQ(readback, initial);
 
-    constexpr std::array<uint8_t, 4> patch = {0xa0, 0xa1, 0xa2, 0xa3};
-    ASSERT_TRUE(buffer->UpdateData(patch.data(), patch.size(), 5));
+  constexpr std::array<uint8_t, 4> patch = {0xa0, 0xa1, 0xa2, 0xa3};
+  ASSERT_TRUE(buffer->UpdateData(patch.data(), patch.size(), 5));
 
-    std::array<uint8_t, initial.size()> expected = initial;
-    std::memcpy(expected.data() + 5, patch.data(), patch.size());
-    readback.fill(0);
-    ASSERT_TRUE(buffer->ReadData(readback.data(), readback.size()));
-    EXPECT_EQ(readback, expected);
+  std::array<uint8_t, initial.size()> expected = initial;
+  std::memcpy(expected.data() + 5, patch.data(), patch.size());
+  readback.fill(0);
+  ASSERT_TRUE(buffer->ReadData(readback.data(), readback.size()));
+  EXPECT_EQ(readback, expected);
 }
 
 TEST_P(RHIConformanceTest, TextureUploadAndReadback) {
-    auto device = CreateInitializedDevice(GetParam());
-    if (!device) {
-        GTEST_SKIP() << "Could not initialize "
-                     << GetRHIBackendName(GetParam()) << " device";
-    }
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
 
-    const RHIBackendCapabilities capabilities = device->GetCapabilities();
-    if (!capabilities.supports_texture_readback) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report texture readback support";
-    }
+  const RHIBackendCapabilities capabilities = device->GetCapabilities();
+  if (!capabilities.supports_texture_readback) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report texture readback support";
+  }
 
-    constexpr uint32_t width = 3;
-    constexpr uint32_t height = 2;
-    constexpr size_t pixel_size = 4;
-    constexpr std::array<uint8_t, width * height * pixel_size> pixels = {
-        0x10, 0x11, 0x12, 0xff, 0x20, 0x21, 0x22, 0xff,
-        0x30, 0x31, 0x32, 0xff, 0x40, 0x41, 0x42, 0xff,
-        0x50, 0x51, 0x52, 0xff, 0x60, 0x61, 0x62, 0xff};
+  constexpr uint32_t width = 3;
+  constexpr uint32_t height = 2;
+  constexpr size_t pixel_size = 4;
+  constexpr std::array<uint8_t, width * height * pixel_size> pixels = {
+      0x10, 0x11, 0x12, 0xff, 0x20, 0x21, 0x22, 0xff, 0x30, 0x31, 0x32, 0xff,
+      0x40, 0x41, 0x42, 0xff, 0x50, 0x51, 0x52, 0xff, 0x60, 0x61, 0x62, 0xff};
 
-    auto texture = CreateRHITexture(
-        device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
-        RHITextureUsage::Sampled | RHITextureUsage::TransferSrc,
-        pixels.data());
-    ASSERT_NE(texture, nullptr);
+  auto texture = CreateRHITexture(
+      device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+      RHITextureUsage::Sampled | RHITextureUsage::TransferSrc, pixels.data());
+  ASSERT_NE(texture, nullptr);
 
-    std::array<uint8_t, pixels.size()> readback{};
-    ASSERT_TRUE(texture->ReadData(readback.data(), readback.size()));
-    EXPECT_EQ(readback, pixels);
+  std::array<uint8_t, pixels.size()> readback{};
+  ASSERT_TRUE(texture->ReadData(readback.data(), readback.size()));
+  EXPECT_EQ(readback, pixels);
 }
 
 TEST_P(RHIConformanceTest, ResourceBarrierUpdatesTextureStateAndAcceptsBuffer) {
-    auto device = CreateInitializedDevice(GetParam());
-    if (!device) {
-        GTEST_SKIP() << "Could not initialize "
-                     << GetRHIBackendName(GetParam()) << " device";
-    }
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
 
-    auto texture = CreateRHITexture(
-        device.get(), 2, 2, RHITextureFormat::R8G8B8A8_UNORM,
-        RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment);
-    ASSERT_NE(texture, nullptr);
-    auto buffer = CreateRHIBuffer(
-        device.get(), 64, RHIBufferUsage::Storage);
-    ASSERT_NE(buffer, nullptr);
+  auto texture = CreateRHITexture(
+      device.get(), 2, 2, RHITextureFormat::R8G8B8A8_UNORM,
+      RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment);
+  ASSERT_NE(texture, nullptr);
+  auto buffer = CreateRHIBuffer(device.get(), 64, RHIBufferUsage::Storage);
+  ASSERT_NE(buffer, nullptr);
 
-    auto command_buffer = device->CreateCommandBuffer();
-    ASSERT_NE(command_buffer, nullptr);
-    ASSERT_EQ(texture->GetState(), RHITextureState::Undefined);
+  auto command_buffer = device->CreateCommandBuffer();
+  ASSERT_NE(command_buffer, nullptr);
+  ASSERT_EQ(texture->GetState(), RHITextureState::Undefined);
 
-    ASSERT_TRUE(command_buffer->Begin());
-    ASSERT_TRUE(command_buffer->ResourceBarrier(
-        {RHITextureBarrier{
-            .texture = texture.get(),
-            .before_state = RHITextureState::Undefined,
-            .after_state = RHITextureState::ColorAttachment,
-            .base_layer = 0,
-            .layer_count = 1,
-        }},
-        {}));
-    EXPECT_EQ(texture->GetState(), RHITextureState::ColorAttachment);
+  ASSERT_TRUE(command_buffer->Begin());
+  ASSERT_TRUE(command_buffer->ResourceBarrier(
+      {RHITextureBarrier{
+          .texture = texture.get(),
+          .before_state = RHITextureState::Undefined,
+          .after_state = RHITextureState::ColorAttachment,
+          .base_layer = 0,
+          .layer_count = 1,
+      }},
+      {}));
+  EXPECT_EQ(texture->GetState(), RHITextureState::ColorAttachment);
 
-    ASSERT_TRUE(command_buffer->ResourceBarrier(
-        {RHITextureBarrier{
-            .texture = texture.get(),
-            .before_state = RHITextureState::ColorAttachment,
-            .after_state = RHITextureState::ShaderRead,
-            .base_layer = 0,
-            .layer_count = 0,
-        }},
-        {RHIBufferBarrier{
-            .buffer = buffer.get(),
-            .before_state = RHIBufferState::Write,
-            .after_state = RHIBufferState::Read,
-        }}));
-    EXPECT_EQ(texture->GetState(), RHITextureState::ShaderRead);
-    ASSERT_TRUE(command_buffer->ResourceBarrier({}, {}));
-    ASSERT_TRUE(command_buffer->End());
+  ASSERT_TRUE(command_buffer->ResourceBarrier(
+      {RHITextureBarrier{
+          .texture = texture.get(),
+          .before_state = RHITextureState::ColorAttachment,
+          .after_state = RHITextureState::ShaderRead,
+          .base_layer = 0,
+          .layer_count = 0,
+      }},
+      {RHIBufferBarrier{
+          .buffer = buffer.get(),
+          .before_state = RHIBufferState::Write,
+          .after_state = RHIBufferState::Read,
+      }}));
+  EXPECT_EQ(texture->GetState(), RHITextureState::ShaderRead);
+  ASSERT_TRUE(command_buffer->ResourceBarrier({}, {}));
+  ASSERT_TRUE(command_buffer->End());
+}
+
+TEST_P(RHIConformanceTest, TextureBarrierUpdatesOnlySelectedMipRange) {
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
+
+  RHITextureDataDesc desc;
+  desc.width = 8;
+  desc.height = 8;
+  desc.mip_levels = 3;
+  desc.usage = RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment;
+  auto texture = CreateRHITexture(device.get(), desc);
+  ASSERT_NE(texture, nullptr);
+  ASSERT_EQ(texture->GetMipLevels(), 3u);
+
+  auto command_buffer = device->CreateCommandBuffer();
+  ASSERT_NE(command_buffer, nullptr);
+  ASSERT_TRUE(command_buffer->Begin());
+  ASSERT_TRUE(command_buffer->ResourceBarrier(
+      {RHITextureBarrier{
+          .texture = texture.get(),
+          .before_state = RHITextureState::Undefined,
+          .after_state = RHITextureState::ShaderRead,
+          .base_mip = 1,
+          .mip_count = 1,
+          .base_layer = 0,
+          .layer_count = 1,
+      }},
+      {}));
+  EXPECT_EQ(texture->GetState(0, 0), RHITextureState::Undefined);
+  EXPECT_EQ(texture->GetState(0, 1), RHITextureState::ShaderRead);
+  EXPECT_EQ(texture->GetState(0, 2), RHITextureState::Undefined);
+  ASSERT_TRUE(command_buffer->End());
 }
 
 TEST_P(RHIConformanceTest, RenderTargetClearAndReadback) {
-    auto device = CreateInitializedDevice(GetParam());
-    if (!device) {
-        GTEST_SKIP() << "Could not initialize "
-                     << GetRHIBackendName(GetParam()) << " device";
-    }
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
 
-    const RHIBackendCapabilities capabilities = device->GetCapabilities();
-    if (!capabilities.supports_texture_readback) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report texture readback support";
-    }
+  const RHIBackendCapabilities capabilities = device->GetCapabilities();
+  if (!capabilities.supports_texture_readback) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report texture readback support";
+  }
 
-    constexpr uint32_t width = 4;
-    constexpr uint32_t height = 3;
-    constexpr size_t pixel_size = 4;
-    auto texture = CreateRHITexture(
-        device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
-        RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
-            RHITextureUsage::TransferSrc);
-    ASSERT_NE(texture, nullptr);
+  constexpr uint32_t width = 4;
+  constexpr uint32_t height = 3;
+  constexpr size_t pixel_size = 4;
+  auto texture = CreateRHITexture(
+      device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+      RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
+          RHITextureUsage::TransferSrc);
+  ASSERT_NE(texture, nullptr);
 
-    auto command_buffer = device->CreateCommandBuffer();
-    ASSERT_NE(command_buffer, nullptr);
-    constexpr float clear_color[4] = {1.0f, 0.0f, 0.0f, 1.0f};
-    ASSERT_TRUE(command_buffer->Begin());
-    ASSERT_TRUE(command_buffer->BeginTextureRendering(
-        texture.get(), nullptr, width, height, clear_color));
-    ASSERT_TRUE(command_buffer->EndTextureRendering(texture.get(), nullptr));
-    ASSERT_TRUE(command_buffer->End());
+  auto command_buffer = device->CreateCommandBuffer();
+  ASSERT_NE(command_buffer, nullptr);
+  constexpr float clear_color[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+  ASSERT_TRUE(command_buffer->Begin());
+  ASSERT_TRUE(command_buffer->BeginTextureRendering(
+      texture.get(), nullptr, width, height, clear_color));
+  ASSERT_TRUE(command_buffer->EndTextureRendering(texture.get(), nullptr));
+  ASSERT_TRUE(command_buffer->End());
 
-    auto fence = CreateRHIFence(device.get(), false);
-    ASSERT_NE(fence, nullptr);
-    ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-    ASSERT_TRUE(fence->Wait());
+  auto fence = CreateRHIFence(device.get(), false);
+  ASSERT_NE(fence, nullptr);
+  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
+  ASSERT_TRUE(fence->Wait());
 
-    std::vector<uint8_t> readback(width * height * pixel_size, 0);
-    ASSERT_TRUE(texture->ReadData(readback.data(), readback.size()));
-    std::vector<uint8_t> expected(width * height * pixel_size, 0);
-    for (size_t offset = 0; offset < expected.size(); offset += pixel_size) {
-        expected[offset + 0] = 0xff;
-        expected[offset + 1] = 0x00;
-        expected[offset + 2] = 0x00;
-        expected[offset + 3] = 0xff;
-    }
-    if (readback != expected) {
-        WriteCurrentRenderTargetMismatchArtifacts(
-            width, height, readback, expected, "render_target");
-        ADD_FAILURE() << "Render target clear/readback image mismatch";
-    }
+  std::vector<uint8_t> readback(width * height * pixel_size, 0);
+  ASSERT_TRUE(texture->ReadData(readback.data(), readback.size()));
+  std::vector<uint8_t> expected(width * height * pixel_size, 0);
+  for (size_t offset = 0; offset < expected.size(); offset += pixel_size) {
+    expected[offset + 0] = 0xff;
+    expected[offset + 1] = 0x00;
+    expected[offset + 2] = 0x00;
+    expected[offset + 3] = 0xff;
+  }
+  if (readback != expected) {
+    WriteCurrentRenderTargetMismatchArtifacts(width, height, readback, expected,
+                                              "render_target");
+    ADD_FAILURE() << "Render target clear/readback image mismatch";
+  }
 }
 
 TEST_P(RHIConformanceTest, ExplicitAttachmentOpsClearAndLoadStore) {
-    auto device = CreateInitializedDevice(GetParam());
-    if (!device) {
-        GTEST_SKIP() << "Could not initialize "
-                     << GetRHIBackendName(GetParam()) << " device";
-    }
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
 
-    const RHIBackendCapabilities capabilities = device->GetCapabilities();
-    if (!capabilities.supports_texture_readback) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report texture readback support";
-    }
+  const RHIBackendCapabilities capabilities = device->GetCapabilities();
+  if (!capabilities.supports_texture_readback) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report texture readback support";
+  }
 
-    constexpr uint32_t width = 3;
-    constexpr uint32_t height = 2;
-    constexpr size_t pixel_size = 4;
-    auto texture = CreateRHITexture(
-        device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
-        RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
-            RHITextureUsage::TransferSrc);
-    ASSERT_NE(texture, nullptr);
+  constexpr uint32_t width = 3;
+  constexpr uint32_t height = 2;
+  constexpr size_t pixel_size = 4;
+  auto texture = CreateRHITexture(
+      device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+      RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
+          RHITextureUsage::TransferSrc);
+  ASSERT_NE(texture, nullptr);
 
-    auto command_buffer = device->CreateCommandBuffer();
-    ASSERT_NE(command_buffer, nullptr);
-    ASSERT_TRUE(command_buffer->Begin());
-    ASSERT_TRUE(command_buffer->BeginTextureRendering(
-        texture.get(), nullptr, width, height,
-        RHIAttachmentOps::ClearColorStore(0.0f, 1.0f, 0.0f, 1.0f)));
-    ASSERT_TRUE(command_buffer->EndTextureRendering(texture.get(), nullptr));
-    ASSERT_TRUE(command_buffer->BeginTextureRendering(
-        texture.get(), nullptr, width, height,
-        RHIAttachmentOps::LoadStore()));
-    ASSERT_TRUE(command_buffer->EndTextureRendering(texture.get(), nullptr));
-    ASSERT_TRUE(command_buffer->End());
+  auto command_buffer = device->CreateCommandBuffer();
+  ASSERT_NE(command_buffer, nullptr);
+  ASSERT_TRUE(command_buffer->Begin());
+  ASSERT_TRUE(command_buffer->BeginTextureRendering(
+      texture.get(), nullptr, width, height,
+      RHIAttachmentOps::ClearColorStore(0.0f, 1.0f, 0.0f, 1.0f)));
+  ASSERT_TRUE(command_buffer->EndTextureRendering(texture.get(), nullptr));
+  ASSERT_TRUE(command_buffer->BeginTextureRendering(
+      texture.get(), nullptr, width, height, RHIAttachmentOps::LoadStore()));
+  ASSERT_TRUE(command_buffer->EndTextureRendering(texture.get(), nullptr));
+  ASSERT_TRUE(command_buffer->End());
 
-    auto fence = CreateRHIFence(device.get(), false);
-    ASSERT_NE(fence, nullptr);
-    ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-    ASSERT_TRUE(fence->Wait());
+  auto fence = CreateRHIFence(device.get(), false);
+  ASSERT_NE(fence, nullptr);
+  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
+  ASSERT_TRUE(fence->Wait());
 
-    std::vector<uint8_t> readback(width * height * pixel_size, 0);
-    ASSERT_TRUE(texture->ReadData(readback.data(), readback.size()));
-    std::vector<uint8_t> expected(width * height * pixel_size, 0);
-    for (size_t offset = 0; offset < expected.size(); offset += pixel_size) {
-        expected[offset + 0] = 0x00;
-        expected[offset + 1] = 0xff;
-        expected[offset + 2] = 0x00;
-        expected[offset + 3] = 0xff;
-    }
-    if (readback != expected) {
-        WriteCurrentRenderTargetMismatchArtifacts(
-            width, height, readback, expected, "explicit_attachment_ops");
-        ADD_FAILURE() << "Explicit attachment ops image mismatch";
-    }
+  std::vector<uint8_t> readback(width * height * pixel_size, 0);
+  ASSERT_TRUE(texture->ReadData(readback.data(), readback.size()));
+  std::vector<uint8_t> expected(width * height * pixel_size, 0);
+  for (size_t offset = 0; offset < expected.size(); offset += pixel_size) {
+    expected[offset + 0] = 0x00;
+    expected[offset + 1] = 0xff;
+    expected[offset + 2] = 0x00;
+    expected[offset + 3] = 0xff;
+  }
+  if (readback != expected) {
+    WriteCurrentRenderTargetMismatchArtifacts(width, height, readback, expected,
+                                              "explicit_attachment_ops");
+    ADD_FAILURE() << "Explicit attachment ops image mismatch";
+  }
 }
 
 TEST_P(RHIConformanceTest, MultipleRenderTargetsClearAndReadback) {
-    auto device = CreateInitializedDevice(GetParam());
-    if (!device) {
-        GTEST_SKIP() << "Could not initialize "
-                     << GetRHIBackendName(GetParam()) << " device";
-    }
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
 
-    const RHIBackendCapabilities capabilities = device->GetCapabilities();
-    if (!capabilities.supports_mrt ||
-        capabilities.max_color_attachments < 2) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report MRT support";
-    }
-    if (!capabilities.supports_texture_readback) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report texture readback support";
-    }
+  const RHIBackendCapabilities capabilities = device->GetCapabilities();
+  if (!capabilities.supports_mrt || capabilities.max_color_attachments < 2) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report MRT support";
+  }
+  if (!capabilities.supports_texture_readback) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report texture readback support";
+  }
 
-    constexpr uint32_t width = 3;
-    constexpr uint32_t height = 2;
-    constexpr size_t pixel_size = 4;
-    auto color_a = CreateRHITexture(
-        device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
-        RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
-            RHITextureUsage::TransferSrc);
-    auto color_b = CreateRHITexture(
-        device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
-        RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
-            RHITextureUsage::TransferSrc);
-    ASSERT_NE(color_a, nullptr);
-    ASSERT_NE(color_b, nullptr);
+  constexpr uint32_t width = 3;
+  constexpr uint32_t height = 2;
+  constexpr size_t pixel_size = 4;
+  auto color_a = CreateRHITexture(
+      device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+      RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
+          RHITextureUsage::TransferSrc);
+  auto color_b = CreateRHITexture(
+      device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+      RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
+          RHITextureUsage::TransferSrc);
+  ASSERT_NE(color_a, nullptr);
+  ASSERT_NE(color_b, nullptr);
 
-    auto command_buffer = device->CreateCommandBuffer();
-    ASSERT_NE(command_buffer, nullptr);
-    constexpr float clear_color[4] = {0.0f, 1.0f, 0.0f, 1.0f};
-    std::vector<IRHITexture*> color_textures = {
-        color_a.get(), color_b.get()};
-    ASSERT_TRUE(command_buffer->Begin());
-    ASSERT_TRUE(command_buffer->BeginTextureRendering(
-        color_textures, nullptr, width, height, clear_color));
-    ASSERT_TRUE(command_buffer->EndTextureRendering(color_textures, nullptr));
-    ASSERT_TRUE(command_buffer->End());
+  auto command_buffer = device->CreateCommandBuffer();
+  ASSERT_NE(command_buffer, nullptr);
+  constexpr float clear_color[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+  std::vector<IRHITexture *> color_textures = {color_a.get(), color_b.get()};
+  ASSERT_TRUE(command_buffer->Begin());
+  ASSERT_TRUE(command_buffer->BeginTextureRendering(
+      color_textures, nullptr, width, height, clear_color));
+  ASSERT_TRUE(command_buffer->EndTextureRendering(color_textures, nullptr));
+  ASSERT_TRUE(command_buffer->End());
 
-    auto fence = CreateRHIFence(device.get(), false);
-    ASSERT_NE(fence, nullptr);
-    ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-    ASSERT_TRUE(fence->Wait());
+  auto fence = CreateRHIFence(device.get(), false);
+  ASSERT_NE(fence, nullptr);
+  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
+  ASSERT_TRUE(fence->Wait());
 
-    std::vector<uint8_t> expected(width * height * pixel_size, 0);
-    for (size_t offset = 0; offset < expected.size(); offset += pixel_size) {
-        expected[offset + 0] = 0x00;
-        expected[offset + 1] = 0xff;
-        expected[offset + 2] = 0x00;
-        expected[offset + 3] = 0xff;
-    }
+  std::vector<uint8_t> expected(width * height * pixel_size, 0);
+  for (size_t offset = 0; offset < expected.size(); offset += pixel_size) {
+    expected[offset + 0] = 0x00;
+    expected[offset + 1] = 0xff;
+    expected[offset + 2] = 0x00;
+    expected[offset + 3] = 0xff;
+  }
 
-    std::vector<uint8_t> readback_a(width * height * pixel_size, 0);
-    ASSERT_TRUE(color_a->ReadData(readback_a.data(), readback_a.size()));
-    if (readback_a != expected) {
-        WriteCurrentRenderTargetMismatchArtifacts(
-            width, height, readback_a, expected, "mrt0");
-        ADD_FAILURE() << "MRT attachment 0 clear/readback image mismatch";
-    }
+  std::vector<uint8_t> readback_a(width * height * pixel_size, 0);
+  ASSERT_TRUE(color_a->ReadData(readback_a.data(), readback_a.size()));
+  if (readback_a != expected) {
+    WriteCurrentRenderTargetMismatchArtifacts(width, height, readback_a,
+                                              expected, "mrt0");
+    ADD_FAILURE() << "MRT attachment 0 clear/readback image mismatch";
+  }
 
-    std::vector<uint8_t> readback_b(width * height * pixel_size, 0);
-    ASSERT_TRUE(color_b->ReadData(readback_b.data(), readback_b.size()));
-    if (readback_b != expected) {
-        WriteCurrentRenderTargetMismatchArtifacts(
-            width, height, readback_b, expected, "mrt1");
-        ADD_FAILURE() << "MRT attachment 1 clear/readback image mismatch";
-    }
+  std::vector<uint8_t> readback_b(width * height * pixel_size, 0);
+  ASSERT_TRUE(color_b->ReadData(readback_b.data(), readback_b.size()));
+  if (readback_b != expected) {
+    WriteCurrentRenderTargetMismatchArtifacts(width, height, readback_b,
+                                              expected, "mrt1");
+    ADD_FAILURE() << "MRT attachment 1 clear/readback image mismatch";
+  }
 }
 
 TEST_P(RHIConformanceTest, ShaderWrittenMultipleRenderTargets) {
-    auto device = CreateInitializedDevice(GetParam());
-    if (!device) {
-        GTEST_SKIP() << "Could not initialize "
-                     << GetRHIBackendName(GetParam()) << " device";
-    }
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
 
-    const RHIBackendCapabilities capabilities = device->GetCapabilities();
-    if (!capabilities.supports_mrt ||
-        capabilities.max_color_attachments < 2) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report MRT support";
-    }
-    if (!capabilities.supports_texture_readback) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report texture readback support";
-    }
+  const RHIBackendCapabilities capabilities = device->GetCapabilities();
+  if (!capabilities.supports_mrt || capabilities.max_color_attachments < 2) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report MRT support";
+  }
+  if (!capabilities.supports_texture_readback) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report texture readback support";
+  }
 
-    auto vertex_shader = CreateRHIShader(
-        device.get(),
-        ConformanceShaderArtifact(
-            "depth_test.vert.spv", RHIShaderStage::Vertex, GetParam()));
-    auto fragment_shader = CreateRHIShader(
-        device.get(),
-        ConformanceShaderArtifact(
-            "mrt_test.frag.spv", RHIShaderStage::Fragment, GetParam()));
-    ASSERT_NE(vertex_shader, nullptr);
-    ASSERT_NE(fragment_shader, nullptr);
-    ASSERT_TRUE(vertex_shader->IsValid());
-    ASSERT_TRUE(fragment_shader->IsValid());
+  auto vertex_shader = CreateRHIShader(
+      device.get(),
+      ConformanceShaderArtifact("depth_test.vert.spv", RHIShaderStage::Vertex,
+                                GetParam()));
+  auto fragment_shader = CreateRHIShader(
+      device.get(),
+      ConformanceShaderArtifact("mrt_test.frag.spv", RHIShaderStage::Fragment,
+                                GetParam()));
+  ASSERT_NE(vertex_shader, nullptr);
+  ASSERT_NE(fragment_shader, nullptr);
+  ASSERT_TRUE(vertex_shader->IsValid());
+  ASSERT_TRUE(fragment_shader->IsValid());
 
-    RHIPipelineDesc pipeline_desc{};
-    pipeline_desc.vertex_shader = vertex_shader.get();
-    pipeline_desc.fragment_shader = fragment_shader.get();
-    pipeline_desc.vertex_bindings.push_back({
-        .binding = 0,
-        .stride = sizeof(ConformanceVertex),
-        .input_rate = InputRate::Vertex,
-    });
-    pipeline_desc.vertex_attributes.push_back({
-        .location = 0,
-        .binding = 0,
-        .offset = offsetof(ConformanceVertex, position),
-        .format = Format::R32G32B32_SFLOAT,
-    });
-    pipeline_desc.vertex_attributes.push_back({
-        .location = 1,
-        .binding = 0,
-        .offset = offsetof(ConformanceVertex, color),
-        .format = Format::R32G32B32_SFLOAT,
-    });
-    pipeline_desc.topology = Topology::TriangleList;
-    pipeline_desc.cull_mode = CullMode::None;
-    pipeline_desc.color_attachment_format = Format::R8G8B8A8_UNORM;
-    pipeline_desc.color_attachment_count = 2;
-    pipeline_desc.depth_attachment_format = RHIFormat::Undefined;
-    pipeline_desc.depth_test_enable = false;
-    pipeline_desc.depth_write_enable = false;
-    auto pipeline = CreateRHIPipeline(device.get(), pipeline_desc);
-    ASSERT_NE(pipeline, nullptr);
-    ASSERT_TRUE(pipeline->IsValid());
+  RHIPipelineDesc pipeline_desc{};
+  pipeline_desc.vertex_shader = vertex_shader.get();
+  pipeline_desc.fragment_shader = fragment_shader.get();
+  pipeline_desc.vertex_bindings.push_back({
+      .binding = 0,
+      .stride = sizeof(ConformanceVertex),
+      .input_rate = InputRate::Vertex,
+  });
+  pipeline_desc.vertex_attributes.push_back({
+      .location = 0,
+      .binding = 0,
+      .offset = offsetof(ConformanceVertex, position),
+      .format = Format::R32G32B32_SFLOAT,
+  });
+  pipeline_desc.vertex_attributes.push_back({
+      .location = 1,
+      .binding = 0,
+      .offset = offsetof(ConformanceVertex, color),
+      .format = Format::R32G32B32_SFLOAT,
+  });
+  pipeline_desc.topology = Topology::TriangleList;
+  pipeline_desc.cull_mode = CullMode::None;
+  pipeline_desc.color_attachment_format = Format::R8G8B8A8_UNORM;
+  pipeline_desc.color_attachment_count = 2;
+  pipeline_desc.depth_attachment_format = RHIFormat::Undefined;
+  pipeline_desc.depth_test_enable = false;
+  pipeline_desc.depth_write_enable = false;
+  auto pipeline = CreateRHIPipeline(device.get(), pipeline_desc);
+  ASSERT_NE(pipeline, nullptr);
+  ASSERT_TRUE(pipeline->IsValid());
 
-    constexpr std::array<ConformanceVertex, 3> vertices = {{
-        {{-1.0f, -1.0f, 0.0f}, {1.0f, 1.0f, 1.0f}},
-        {{ 3.0f, -1.0f, 0.0f}, {1.0f, 1.0f, 1.0f}},
-        {{-1.0f,  3.0f, 0.0f}, {1.0f, 1.0f, 1.0f}},
-    }};
-    auto vertex_buffer = CreateRHIBuffer(
-        device.get(), sizeof(ConformanceVertex) * vertices.size(),
-        RHIBufferUsage::Vertex, vertices.data());
-    ASSERT_NE(vertex_buffer, nullptr);
+  constexpr std::array<ConformanceVertex, 3> vertices = {{
+      {{-1.0f, -1.0f, 0.0f}, {1.0f, 1.0f, 1.0f}},
+      {{3.0f, -1.0f, 0.0f}, {1.0f, 1.0f, 1.0f}},
+      {{-1.0f, 3.0f, 0.0f}, {1.0f, 1.0f, 1.0f}},
+  }};
+  auto vertex_buffer =
+      CreateRHIBuffer(device.get(), sizeof(ConformanceVertex) * vertices.size(),
+                      RHIBufferUsage::Vertex, vertices.data());
+  ASSERT_NE(vertex_buffer, nullptr);
 
-    constexpr uint32_t width = 4;
-    constexpr uint32_t height = 4;
-    constexpr size_t pixel_size = 4;
-    auto color_a = CreateRHITexture(
-        device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
-        RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
-            RHITextureUsage::TransferSrc);
-    auto color_b = CreateRHITexture(
-        device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
-        RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
-            RHITextureUsage::TransferSrc);
-    ASSERT_NE(color_a, nullptr);
-    ASSERT_NE(color_b, nullptr);
+  constexpr uint32_t width = 4;
+  constexpr uint32_t height = 4;
+  constexpr size_t pixel_size = 4;
+  auto color_a = CreateRHITexture(
+      device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+      RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
+          RHITextureUsage::TransferSrc);
+  auto color_b = CreateRHITexture(
+      device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+      RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
+          RHITextureUsage::TransferSrc);
+  ASSERT_NE(color_a, nullptr);
+  ASSERT_NE(color_b, nullptr);
 
-    auto command_buffer = device->CreateCommandBuffer();
-    ASSERT_NE(command_buffer, nullptr);
-    constexpr float clear_color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-    std::vector<IRHITexture*> color_textures = {
-        color_a.get(), color_b.get()};
-    ASSERT_TRUE(command_buffer->Begin());
-    ASSERT_TRUE(command_buffer->BeginTextureRendering(
-        color_textures, nullptr, width, height, clear_color));
-    ASSERT_TRUE(command_buffer->BindPipeline(pipeline.get()));
-    ASSERT_TRUE(command_buffer->SetViewport(
-        0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)));
-    ASSERT_TRUE(command_buffer->SetScissor(0, 0, width, height));
-    ASSERT_TRUE(command_buffer->BindVertexBuffer(0, vertex_buffer.get(), 0));
-    ASSERT_TRUE(command_buffer->Draw(3, 1, 0, 0));
-    ASSERT_TRUE(command_buffer->EndTextureRendering(color_textures, nullptr));
-    ASSERT_TRUE(command_buffer->End());
+  auto command_buffer = device->CreateCommandBuffer();
+  ASSERT_NE(command_buffer, nullptr);
+  constexpr float clear_color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+  std::vector<IRHITexture *> color_textures = {color_a.get(), color_b.get()};
+  ASSERT_TRUE(command_buffer->Begin());
+  ASSERT_TRUE(command_buffer->BeginTextureRendering(
+      color_textures, nullptr, width, height, clear_color));
+  ASSERT_TRUE(command_buffer->BindPipeline(pipeline.get()));
+  ASSERT_TRUE(command_buffer->SetViewport(0.0f, 0.0f, static_cast<float>(width),
+                                          static_cast<float>(height)));
+  ASSERT_TRUE(command_buffer->SetScissor(0, 0, width, height));
+  ASSERT_TRUE(command_buffer->BindVertexBuffer(0, vertex_buffer.get(), 0));
+  ASSERT_TRUE(command_buffer->Draw(3, 1, 0, 0));
+  ASSERT_TRUE(command_buffer->EndTextureRendering(color_textures, nullptr));
+  ASSERT_TRUE(command_buffer->End());
 
-    auto fence = CreateRHIFence(device.get(), false);
-    ASSERT_NE(fence, nullptr);
-    ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-    ASSERT_TRUE(fence->Wait());
+  auto fence = CreateRHIFence(device.get(), false);
+  ASSERT_NE(fence, nullptr);
+  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
+  ASSERT_TRUE(fence->Wait());
 
-    std::vector<uint8_t> expected_red(width * height * pixel_size, 0);
-    std::vector<uint8_t> expected_green(width * height * pixel_size, 0);
-    for (size_t offset = 0; offset < expected_red.size();
-         offset += pixel_size) {
-        expected_red[offset + 0] = 0xff;
-        expected_red[offset + 3] = 0xff;
-        expected_green[offset + 1] = 0xff;
-        expected_green[offset + 3] = 0xff;
-    }
+  std::vector<uint8_t> expected_red(width * height * pixel_size, 0);
+  std::vector<uint8_t> expected_green(width * height * pixel_size, 0);
+  for (size_t offset = 0; offset < expected_red.size(); offset += pixel_size) {
+    expected_red[offset + 0] = 0xff;
+    expected_red[offset + 3] = 0xff;
+    expected_green[offset + 1] = 0xff;
+    expected_green[offset + 3] = 0xff;
+  }
 
-    std::vector<uint8_t> readback_a(width * height * pixel_size, 0);
-    ASSERT_TRUE(color_a->ReadData(readback_a.data(), readback_a.size()));
-    if (readback_a != expected_red) {
-        WriteCurrentRenderTargetMismatchArtifacts(
-            width, height, readback_a, expected_red, "shader_mrt0");
-        ADD_FAILURE()
-            << "Shader-written MRT attachment 0 was not solid red";
-    }
+  std::vector<uint8_t> readback_a(width * height * pixel_size, 0);
+  ASSERT_TRUE(color_a->ReadData(readback_a.data(), readback_a.size()));
+  if (readback_a != expected_red) {
+    WriteCurrentRenderTargetMismatchArtifacts(width, height, readback_a,
+                                              expected_red, "shader_mrt0");
+    ADD_FAILURE() << "Shader-written MRT attachment 0 was not solid red";
+  }
 
-    std::vector<uint8_t> readback_b(width * height * pixel_size, 0);
-    ASSERT_TRUE(color_b->ReadData(readback_b.data(), readback_b.size()));
-    if (readback_b != expected_green) {
-        WriteCurrentRenderTargetMismatchArtifacts(
-            width, height, readback_b, expected_green, "shader_mrt1");
-        ADD_FAILURE()
-            << "Shader-written MRT attachment 1 was not solid green";
-    }
+  std::vector<uint8_t> readback_b(width * height * pixel_size, 0);
+  ASSERT_TRUE(color_b->ReadData(readback_b.data(), readback_b.size()));
+  if (readback_b != expected_green) {
+    WriteCurrentRenderTargetMismatchArtifacts(width, height, readback_b,
+                                              expected_green, "shader_mrt1");
+    ADD_FAILURE() << "Shader-written MRT attachment 1 was not solid green";
+  }
 }
 
 TEST_P(RHIConformanceTest, DepthTargetClearAndReadback) {
-    auto device = CreateInitializedDevice(GetParam());
-    if (!device) {
-        GTEST_SKIP() << "Could not initialize "
-                     << GetRHIBackendName(GetParam()) << " device";
-    }
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
 
-    const RHIBackendCapabilities capabilities = device->GetCapabilities();
-    if (!capabilities.supports_depth_sampling ||
-        !device->SupportsTextureFormat(RHITextureFormat::D32_SFLOAT)) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report D32 depth support";
-    }
-    if (!capabilities.supports_texture_readback) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report texture readback support";
-    }
+  const RHIBackendCapabilities capabilities = device->GetCapabilities();
+  if (!capabilities.supports_depth_sampling ||
+      !device->SupportsTextureFormat(RHITextureFormat::D32_SFLOAT)) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report D32 depth support";
+  }
+  if (!capabilities.supports_texture_readback) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report texture readback support";
+  }
 
-    constexpr uint32_t width = 3;
-    constexpr uint32_t height = 2;
-    constexpr float clear_depth = 0.25f;
-    auto depth_texture = CreateRHITexture(
-        device.get(), width, height, RHITextureFormat::D32_SFLOAT,
-        RHITextureUsage::DepthAttachment | RHITextureUsage::TransferSrc);
-    ASSERT_NE(depth_texture, nullptr);
+  constexpr uint32_t width = 3;
+  constexpr uint32_t height = 2;
+  constexpr float clear_depth = 0.25f;
+  auto depth_texture = CreateRHITexture(
+      device.get(), width, height, RHITextureFormat::D32_SFLOAT,
+      RHITextureUsage::DepthAttachment | RHITextureUsage::TransferSrc);
+  ASSERT_NE(depth_texture, nullptr);
 
-    auto command_buffer = device->CreateCommandBuffer();
-    ASSERT_NE(command_buffer, nullptr);
-    ASSERT_TRUE(command_buffer->Begin());
-    ASSERT_TRUE(command_buffer->BeginDepthRendering(
-        depth_texture.get(), 0, width, height, clear_depth));
-    ASSERT_TRUE(command_buffer->EndDepthRendering(depth_texture.get(), 0));
-    ASSERT_TRUE(command_buffer->End());
+  auto command_buffer = device->CreateCommandBuffer();
+  ASSERT_NE(command_buffer, nullptr);
+  ASSERT_TRUE(command_buffer->Begin());
+  ASSERT_TRUE(command_buffer->BeginDepthRendering(depth_texture.get(), 0, width,
+                                                  height, clear_depth));
+  ASSERT_TRUE(command_buffer->EndDepthRendering(depth_texture.get(), 0));
+  ASSERT_TRUE(command_buffer->End());
 
-    auto fence = CreateRHIFence(device.get(), false);
-    ASSERT_NE(fence, nullptr);
-    ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-    ASSERT_TRUE(fence->Wait());
+  auto fence = CreateRHIFence(device.get(), false);
+  ASSERT_NE(fence, nullptr);
+  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
+  ASSERT_TRUE(fence->Wait());
 
-    std::vector<float> readback(width * height, 0.0f);
-    ASSERT_TRUE(depth_texture->ReadData(
-        readback.data(), readback.size() * sizeof(float)));
-    for (float value : readback) {
-        EXPECT_NEAR(value, clear_depth, 0.0001f);
-    }
+  std::vector<float> readback(width * height, 0.0f);
+  ASSERT_TRUE(depth_texture->ReadData(readback.data(),
+                                      readback.size() * sizeof(float)));
+  for (float value : readback) {
+    EXPECT_NEAR(value, clear_depth, 0.0001f);
+  }
 }
 
 TEST_P(RHIConformanceTest, ExplicitDepthAttachmentOpsClearAndLoadStore) {
-    auto device = CreateInitializedDevice(GetParam());
-    if (!device) {
-        GTEST_SKIP() << "Could not initialize "
-                     << GetRHIBackendName(GetParam()) << " device";
-    }
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
 
-    const RHIBackendCapabilities capabilities = device->GetCapabilities();
-    if (!capabilities.supports_depth_sampling ||
-        !device->SupportsTextureFormat(RHITextureFormat::D32_SFLOAT)) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report D32 depth support";
-    }
-    if (!capabilities.supports_texture_readback) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report texture readback support";
-    }
+  const RHIBackendCapabilities capabilities = device->GetCapabilities();
+  if (!capabilities.supports_depth_sampling ||
+      !device->SupportsTextureFormat(RHITextureFormat::D32_SFLOAT)) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report D32 depth support";
+  }
+  if (!capabilities.supports_texture_readback) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report texture readback support";
+  }
 
-    constexpr uint32_t width = 3;
-    constexpr uint32_t height = 2;
-    constexpr float clear_depth = 0.375f;
-    auto depth_texture = CreateRHITexture(
-        device.get(), width, height, RHITextureFormat::D32_SFLOAT,
-        RHITextureUsage::DepthAttachment | RHITextureUsage::TransferSrc);
-    ASSERT_NE(depth_texture, nullptr);
+  constexpr uint32_t width = 3;
+  constexpr uint32_t height = 2;
+  constexpr float clear_depth = 0.375f;
+  auto depth_texture = CreateRHITexture(
+      device.get(), width, height, RHITextureFormat::D32_SFLOAT,
+      RHITextureUsage::DepthAttachment | RHITextureUsage::TransferSrc);
+  ASSERT_NE(depth_texture, nullptr);
 
-    auto command_buffer = device->CreateCommandBuffer();
-    ASSERT_NE(command_buffer, nullptr);
-    ASSERT_TRUE(command_buffer->Begin());
-    ASSERT_TRUE(command_buffer->BeginDepthRendering(
-        depth_texture.get(), 0, width, height,
-        RHIAttachmentOps::ClearDepthStore(clear_depth)));
-    ASSERT_TRUE(command_buffer->EndDepthRendering(depth_texture.get(), 0));
-    ASSERT_TRUE(command_buffer->BeginDepthRendering(
-        depth_texture.get(), 0, width, height,
-        RHIAttachmentOps::LoadStore()));
-    ASSERT_TRUE(command_buffer->EndDepthRendering(depth_texture.get(), 0));
-    ASSERT_TRUE(command_buffer->End());
+  auto command_buffer = device->CreateCommandBuffer();
+  ASSERT_NE(command_buffer, nullptr);
+  ASSERT_TRUE(command_buffer->Begin());
+  ASSERT_TRUE(command_buffer->BeginDepthRendering(
+      depth_texture.get(), 0, width, height,
+      RHIAttachmentOps::ClearDepthStore(clear_depth)));
+  ASSERT_TRUE(command_buffer->EndDepthRendering(depth_texture.get(), 0));
+  ASSERT_TRUE(command_buffer->BeginDepthRendering(
+      depth_texture.get(), 0, width, height, RHIAttachmentOps::LoadStore()));
+  ASSERT_TRUE(command_buffer->EndDepthRendering(depth_texture.get(), 0));
+  ASSERT_TRUE(command_buffer->End());
 
-    auto fence = CreateRHIFence(device.get(), false);
-    ASSERT_NE(fence, nullptr);
-    ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-    ASSERT_TRUE(fence->Wait());
+  auto fence = CreateRHIFence(device.get(), false);
+  ASSERT_NE(fence, nullptr);
+  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
+  ASSERT_TRUE(fence->Wait());
 
-    std::vector<float> readback(width * height, 0.0f);
-    ASSERT_TRUE(depth_texture->ReadData(
-        readback.data(), readback.size() * sizeof(float)));
-    for (float value : readback) {
-        EXPECT_NEAR(value, clear_depth, 0.0001f);
-    }
+  std::vector<float> readback(width * height, 0.0f);
+  ASSERT_TRUE(depth_texture->ReadData(readback.data(),
+                                      readback.size() * sizeof(float)));
+  for (float value : readback) {
+    EXPECT_NEAR(value, clear_depth, 0.0001f);
+  }
 }
 
 TEST_P(RHIConformanceTest, GeometryDepthTestAndWrite) {
-    auto device = CreateInitializedDevice(GetParam());
-    if (!device) {
-        GTEST_SKIP() << "Could not initialize "
-                     << GetRHIBackendName(GetParam()) << " device";
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
+
+  const RHIBackendCapabilities capabilities = device->GetCapabilities();
+  if (!capabilities.supports_depth_sampling ||
+      !device->SupportsTextureFormat(RHITextureFormat::D32_SFLOAT)) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report D32 depth support";
+  }
+  if (!capabilities.supports_texture_readback) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report texture readback support";
+  }
+
+  auto vertex_shader = CreateRHIShader(
+      device.get(),
+      ConformanceShaderArtifact("depth_test.vert.spv", RHIShaderStage::Vertex,
+                                GetParam()));
+  auto fragment_shader = CreateRHIShader(
+      device.get(),
+      ConformanceShaderArtifact("depth_test.frag.spv", RHIShaderStage::Fragment,
+                                GetParam()));
+  ASSERT_NE(vertex_shader, nullptr);
+  ASSERT_NE(fragment_shader, nullptr);
+  ASSERT_TRUE(vertex_shader->IsValid());
+  ASSERT_TRUE(fragment_shader->IsValid());
+
+  RHIPipelineDesc pipeline_desc{};
+  pipeline_desc.vertex_shader = vertex_shader.get();
+  pipeline_desc.fragment_shader = fragment_shader.get();
+  pipeline_desc.vertex_bindings.push_back({
+      .binding = 0,
+      .stride = sizeof(ConformanceVertex),
+      .input_rate = InputRate::Vertex,
+  });
+  pipeline_desc.vertex_attributes.push_back({
+      .location = 0,
+      .binding = 0,
+      .offset = offsetof(ConformanceVertex, position),
+      .format = Format::R32G32B32_SFLOAT,
+  });
+  pipeline_desc.vertex_attributes.push_back({
+      .location = 1,
+      .binding = 0,
+      .offset = offsetof(ConformanceVertex, color),
+      .format = Format::R32G32B32_SFLOAT,
+  });
+  pipeline_desc.topology = Topology::TriangleList;
+  pipeline_desc.cull_mode = CullMode::None;
+  pipeline_desc.color_attachment_format = Format::R8G8B8A8_UNORM;
+  pipeline_desc.color_attachment_count = 1;
+  pipeline_desc.depth_attachment_format = Format::D32_SFLOAT;
+  pipeline_desc.depth_test_enable = true;
+  pipeline_desc.depth_write_enable = true;
+  pipeline_desc.depth_compare_op = RHIDepthCompareOp::Less;
+  auto pipeline = CreateRHIPipeline(device.get(), pipeline_desc);
+  ASSERT_NE(pipeline, nullptr);
+  ASSERT_TRUE(pipeline->IsValid());
+
+  constexpr std::array<ConformanceVertex, 6> vertices = {{
+      {{-1.0f, -1.0f, 0.25f}, {0.0f, 0.0f, 1.0f}},
+      {{3.0f, -1.0f, 0.25f}, {0.0f, 0.0f, 1.0f}},
+      {{-1.0f, 3.0f, 0.25f}, {0.0f, 0.0f, 1.0f}},
+      {{-1.0f, -1.0f, 0.75f}, {1.0f, 0.0f, 0.0f}},
+      {{3.0f, -1.0f, 0.75f}, {1.0f, 0.0f, 0.0f}},
+      {{-1.0f, 3.0f, 0.75f}, {1.0f, 0.0f, 0.0f}},
+  }};
+  auto vertex_buffer =
+      CreateRHIBuffer(device.get(), sizeof(ConformanceVertex) * vertices.size(),
+                      RHIBufferUsage::Vertex, vertices.data());
+  ASSERT_NE(vertex_buffer, nullptr);
+
+  constexpr uint32_t width = 8;
+  constexpr uint32_t height = 8;
+  constexpr size_t pixel_size = 4;
+  auto color_texture = CreateRHITexture(
+      device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+      RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
+          RHITextureUsage::TransferSrc);
+  auto depth_texture = CreateRHITexture(
+      device.get(), width, height, RHITextureFormat::D32_SFLOAT,
+      RHITextureUsage::DepthAttachment | RHITextureUsage::TransferSrc);
+  ASSERT_NE(color_texture, nullptr);
+  ASSERT_NE(depth_texture, nullptr);
+
+  auto command_buffer = device->CreateCommandBuffer();
+  ASSERT_NE(command_buffer, nullptr);
+  constexpr float clear_color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+  ASSERT_TRUE(command_buffer->Begin());
+  ASSERT_TRUE(command_buffer->BeginTextureRendering(color_texture.get(),
+                                                    depth_texture.get(), width,
+                                                    height, clear_color, 1.0f));
+  ASSERT_TRUE(command_buffer->BindPipeline(pipeline.get()));
+  ASSERT_TRUE(command_buffer->SetViewport(0.0f, 0.0f, static_cast<float>(width),
+                                          static_cast<float>(height)));
+  ASSERT_TRUE(command_buffer->SetScissor(0, 0, width, height));
+  ASSERT_TRUE(command_buffer->BindVertexBuffer(0, vertex_buffer.get(), 0));
+  ASSERT_TRUE(command_buffer->Draw(3, 1, 0, 0));
+  ASSERT_TRUE(command_buffer->Draw(3, 1, 3, 0));
+  ASSERT_TRUE(command_buffer->EndTextureRendering(color_texture.get(),
+                                                  depth_texture.get()));
+  ASSERT_TRUE(command_buffer->End());
+
+  auto fence = CreateRHIFence(device.get(), false);
+  ASSERT_NE(fence, nullptr);
+  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
+  ASSERT_TRUE(fence->Wait());
+
+  std::vector<uint8_t> color_readback(width * height * pixel_size, 0);
+  ASSERT_TRUE(
+      color_texture->ReadData(color_readback.data(), color_readback.size()));
+  const size_t center_pixel =
+      (static_cast<size_t>(height / 2) * width + width / 2) * pixel_size;
+  if (color_readback[center_pixel + 0] != 0x00 ||
+      color_readback[center_pixel + 1] != 0x00 ||
+      color_readback[center_pixel + 2] != 0xff ||
+      color_readback[center_pixel + 3] != 0xff) {
+    std::vector<uint8_t> expected(width * height * pixel_size, 0x00);
+    for (size_t offset = 0; offset < expected.size(); offset += pixel_size) {
+      expected[offset + 2] = 0xff;
+      expected[offset + 3] = 0xff;
     }
+    WriteCurrentRenderTargetMismatchArtifacts(width, height, color_readback,
+                                              expected, "geometry_depth");
+    ADD_FAILURE() << "Depth-tested center pixel was not the near triangle";
+  }
 
-    const RHIBackendCapabilities capabilities = device->GetCapabilities();
-    if (!capabilities.supports_depth_sampling ||
-        !device->SupportsTextureFormat(RHITextureFormat::D32_SFLOAT)) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report D32 depth support";
-    }
-    if (!capabilities.supports_texture_readback) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report texture readback support";
-    }
-
-    auto vertex_shader = CreateRHIShader(
-        device.get(),
-        ConformanceShaderArtifact(
-            "depth_test.vert.spv", RHIShaderStage::Vertex, GetParam()));
-    auto fragment_shader = CreateRHIShader(
-        device.get(),
-        ConformanceShaderArtifact(
-            "depth_test.frag.spv", RHIShaderStage::Fragment, GetParam()));
-    ASSERT_NE(vertex_shader, nullptr);
-    ASSERT_NE(fragment_shader, nullptr);
-    ASSERT_TRUE(vertex_shader->IsValid());
-    ASSERT_TRUE(fragment_shader->IsValid());
-
-    RHIPipelineDesc pipeline_desc{};
-    pipeline_desc.vertex_shader = vertex_shader.get();
-    pipeline_desc.fragment_shader = fragment_shader.get();
-    pipeline_desc.vertex_bindings.push_back({
-        .binding = 0,
-        .stride = sizeof(ConformanceVertex),
-        .input_rate = InputRate::Vertex,
-    });
-    pipeline_desc.vertex_attributes.push_back({
-        .location = 0,
-        .binding = 0,
-        .offset = offsetof(ConformanceVertex, position),
-        .format = Format::R32G32B32_SFLOAT,
-    });
-    pipeline_desc.vertex_attributes.push_back({
-        .location = 1,
-        .binding = 0,
-        .offset = offsetof(ConformanceVertex, color),
-        .format = Format::R32G32B32_SFLOAT,
-    });
-    pipeline_desc.topology = Topology::TriangleList;
-    pipeline_desc.cull_mode = CullMode::None;
-    pipeline_desc.color_attachment_format = Format::R8G8B8A8_UNORM;
-    pipeline_desc.color_attachment_count = 1;
-    pipeline_desc.depth_attachment_format = Format::D32_SFLOAT;
-    pipeline_desc.depth_test_enable = true;
-    pipeline_desc.depth_write_enable = true;
-    pipeline_desc.depth_compare_op = RHIDepthCompareOp::Less;
-    auto pipeline = CreateRHIPipeline(device.get(), pipeline_desc);
-    ASSERT_NE(pipeline, nullptr);
-    ASSERT_TRUE(pipeline->IsValid());
-
-    constexpr std::array<ConformanceVertex, 6> vertices = {{
-        {{-1.0f, -1.0f, 0.25f}, {0.0f, 0.0f, 1.0f}},
-        {{ 3.0f, -1.0f, 0.25f}, {0.0f, 0.0f, 1.0f}},
-        {{-1.0f,  3.0f, 0.25f}, {0.0f, 0.0f, 1.0f}},
-        {{-1.0f, -1.0f, 0.75f}, {1.0f, 0.0f, 0.0f}},
-        {{ 3.0f, -1.0f, 0.75f}, {1.0f, 0.0f, 0.0f}},
-        {{-1.0f,  3.0f, 0.75f}, {1.0f, 0.0f, 0.0f}},
-    }};
-    auto vertex_buffer = CreateRHIBuffer(
-        device.get(), sizeof(ConformanceVertex) * vertices.size(),
-        RHIBufferUsage::Vertex, vertices.data());
-    ASSERT_NE(vertex_buffer, nullptr);
-
-    constexpr uint32_t width = 8;
-    constexpr uint32_t height = 8;
-    constexpr size_t pixel_size = 4;
-    auto color_texture = CreateRHITexture(
-        device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
-        RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
-            RHITextureUsage::TransferSrc);
-    auto depth_texture = CreateRHITexture(
-        device.get(), width, height, RHITextureFormat::D32_SFLOAT,
-        RHITextureUsage::DepthAttachment | RHITextureUsage::TransferSrc);
-    ASSERT_NE(color_texture, nullptr);
-    ASSERT_NE(depth_texture, nullptr);
-
-    auto command_buffer = device->CreateCommandBuffer();
-    ASSERT_NE(command_buffer, nullptr);
-    constexpr float clear_color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-    ASSERT_TRUE(command_buffer->Begin());
-    ASSERT_TRUE(command_buffer->BeginTextureRendering(
-        color_texture.get(), depth_texture.get(), width, height,
-        clear_color, 1.0f));
-    ASSERT_TRUE(command_buffer->BindPipeline(pipeline.get()));
-    ASSERT_TRUE(command_buffer->SetViewport(
-        0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)));
-    ASSERT_TRUE(command_buffer->SetScissor(0, 0, width, height));
-    ASSERT_TRUE(command_buffer->BindVertexBuffer(0, vertex_buffer.get(), 0));
-    ASSERT_TRUE(command_buffer->Draw(3, 1, 0, 0));
-    ASSERT_TRUE(command_buffer->Draw(3, 1, 3, 0));
-    ASSERT_TRUE(command_buffer->EndTextureRendering(
-        color_texture.get(), depth_texture.get()));
-    ASSERT_TRUE(command_buffer->End());
-
-    auto fence = CreateRHIFence(device.get(), false);
-    ASSERT_NE(fence, nullptr);
-    ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-    ASSERT_TRUE(fence->Wait());
-
-    std::vector<uint8_t> color_readback(width * height * pixel_size, 0);
-    ASSERT_TRUE(color_texture->ReadData(
-        color_readback.data(), color_readback.size()));
-    const size_t center_pixel =
-        (static_cast<size_t>(height / 2) * width + width / 2) * pixel_size;
-    if (color_readback[center_pixel + 0] != 0x00 ||
-        color_readback[center_pixel + 1] != 0x00 ||
-        color_readback[center_pixel + 2] != 0xff ||
-        color_readback[center_pixel + 3] != 0xff) {
-        std::vector<uint8_t> expected(
-            width * height * pixel_size, 0x00);
-        for (size_t offset = 0; offset < expected.size();
-             offset += pixel_size) {
-            expected[offset + 2] = 0xff;
-            expected[offset + 3] = 0xff;
-        }
-        WriteCurrentRenderTargetMismatchArtifacts(
-            width, height, color_readback, expected, "geometry_depth");
-        ADD_FAILURE() << "Depth-tested center pixel was not the near triangle";
-    }
-
-    std::vector<float> depth_readback(width * height, 0.0f);
-    ASSERT_TRUE(depth_texture->ReadData(
-        depth_readback.data(), depth_readback.size() * sizeof(float)));
-    const float center_depth =
-        depth_readback[static_cast<size_t>(height / 2) * width + width / 2];
-    EXPECT_NEAR(center_depth, 0.25f, 0.0001f);
+  std::vector<float> depth_readback(width * height, 0.0f);
+  ASSERT_TRUE(depth_texture->ReadData(depth_readback.data(),
+                                      depth_readback.size() * sizeof(float)));
+  const float center_depth =
+      depth_readback[static_cast<size_t>(height / 2) * width + width / 2];
+  EXPECT_NEAR(center_depth, 0.25f, 0.0001f);
 }
 
 TEST_P(RHIConformanceTest, ComputeWriteBufferAndReadback) {
-    auto device = CreateInitializedDevice(GetParam());
-    if (!device) {
-        GTEST_SKIP() << "Could not initialize "
-                     << GetRHIBackendName(GetParam()) << " device";
-    }
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
 
-    const RHIBackendCapabilities capabilities = device->GetCapabilities();
-    if (!capabilities.supports_compute) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report compute support";
-    }
-    if (!capabilities.supports_buffer_readback) {
-        GTEST_SKIP() << GetRHIBackendName(GetParam())
-                     << " does not report buffer readback support";
-    }
+  const RHIBackendCapabilities capabilities = device->GetCapabilities();
+  if (!capabilities.supports_compute) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report compute support";
+  }
+  if (!capabilities.supports_buffer_readback) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report buffer readback support";
+  }
 
-    auto compute_shader = CreateRHIShader(
-        device.get(),
-        ConformanceShaderArtifact(
-            "compute_write.comp.spv", RHIShaderStage::Compute, GetParam()));
-    ASSERT_NE(compute_shader, nullptr);
-    ASSERT_TRUE(compute_shader->IsValid());
+  auto compute_shader = CreateRHIShader(
+      device.get(),
+      ConformanceShaderArtifact("compute_write.comp.spv",
+                                RHIShaderStage::Compute, GetParam()));
+  ASSERT_NE(compute_shader, nullptr);
+  ASSERT_TRUE(compute_shader->IsValid());
 
-    RHIPipelineDesc pipeline_desc{};
-    pipeline_desc.compute_shader = compute_shader.get();
-    const RHIBindGroupLayoutBinding storage_binding{
-        .set = 0,
-        .binding = 0,
-        .descriptor_type = RHIDescriptorType::StorageBuffer,
-        .descriptor_count = 1,
-        .stage_flags = ShaderStage::Compute,
-    };
-    pipeline_desc.bind_group_bindings.push_back(storage_binding);
-    auto pipeline = CreateRHIPipeline(device.get(), pipeline_desc);
-    ASSERT_NE(pipeline, nullptr);
-    ASSERT_TRUE(pipeline->IsValid());
+  RHIPipelineDesc pipeline_desc{};
+  pipeline_desc.compute_shader = compute_shader.get();
+  const RHIBindGroupLayoutBinding storage_binding{
+      .set = 0,
+      .binding = 0,
+      .descriptor_type = RHIDescriptorType::StorageBuffer,
+      .descriptor_count = 1,
+      .stage_flags = ShaderStage::Compute,
+  };
+  pipeline_desc.bind_group_bindings.push_back(storage_binding);
+  auto pipeline = CreateRHIPipeline(device.get(), pipeline_desc);
+  ASSERT_NE(pipeline, nullptr);
+  ASSERT_TRUE(pipeline->IsValid());
 
-    auto bind_group_layout = CreateRHIBindGroupLayout(
-        device.get(), {storage_binding});
-    ASSERT_NE(bind_group_layout, nullptr);
-    ASSERT_TRUE(bind_group_layout->IsValid());
-    ASSERT_EQ(bind_group_layout->GetBindings().size(), 1u);
-    EXPECT_EQ(bind_group_layout->GetBindings()[0].binding, 0u);
-    EXPECT_EQ(bind_group_layout->GetBindings()[0].descriptor_type,
-              RHIDescriptorType::StorageBuffer);
+  auto bind_group_layout =
+      CreateRHIBindGroupLayout(device.get(), {storage_binding});
+  ASSERT_NE(bind_group_layout, nullptr);
+  ASSERT_TRUE(bind_group_layout->IsValid());
+  ASSERT_EQ(bind_group_layout->GetBindings().size(), 1u);
+  EXPECT_EQ(bind_group_layout->GetBindings()[0].binding, 0u);
+  EXPECT_EQ(bind_group_layout->GetBindings()[0].descriptor_type,
+            RHIDescriptorType::StorageBuffer);
 
-    auto bind_group_pool = CreateRHIBindGroupPool(
-        device.get(), 1, {RHIDescriptorType::StorageBuffer});
-    ASSERT_NE(bind_group_pool, nullptr);
-    auto bind_group = bind_group_pool->AllocateBindGroup(
-        bind_group_layout.get());
-    ASSERT_NE(bind_group, nullptr);
+  auto bind_group_pool = CreateRHIBindGroupPool(
+      device.get(), 1, {RHIDescriptorType::StorageBuffer});
+  ASSERT_NE(bind_group_pool, nullptr);
+  auto bind_group = bind_group_pool->AllocateBindGroup(bind_group_layout.get());
+  ASSERT_NE(bind_group, nullptr);
 
-    constexpr size_t value_count = 16;
-    std::array<uint32_t, value_count> initial{};
-    auto buffer = CreateRHIBuffer(
-        device.get(), sizeof(uint32_t) * initial.size(),
-        RHIBufferUsage::Storage, initial.data());
-    ASSERT_NE(buffer, nullptr);
-    bind_group_pool->WriteBuffer(
-        bind_group.get(), 0, buffer.get(), 0, buffer->GetSize(),
-        RHIDescriptorType::StorageBuffer);
+  constexpr size_t value_count = 16;
+  std::array<uint32_t, value_count> initial{};
+  auto buffer = CreateRHIBuffer(device.get(), sizeof(uint32_t) * initial.size(),
+                                RHIBufferUsage::Storage, initial.data());
+  ASSERT_NE(buffer, nullptr);
+  bind_group_pool->WriteBuffer(bind_group.get(), 0, buffer.get(), 0,
+                               buffer->GetSize(),
+                               RHIDescriptorType::StorageBuffer);
 
-    auto command_buffer = device->CreateCommandBuffer();
-    ASSERT_NE(command_buffer, nullptr);
-    ASSERT_TRUE(command_buffer->Begin());
-    ASSERT_TRUE(command_buffer->BindPipeline(pipeline.get()));
-    ASSERT_TRUE(command_buffer->BindBindGroup(
-        pipeline.get(), bind_group.get(), 0));
-    ASSERT_TRUE(command_buffer->Dispatch(2, 1, 1));
-    ASSERT_TRUE(command_buffer->ComputeMemoryBarrier());
-    ASSERT_TRUE(command_buffer->End());
+  auto command_buffer = device->CreateCommandBuffer();
+  ASSERT_NE(command_buffer, nullptr);
+  ASSERT_TRUE(command_buffer->Begin());
+  ASSERT_TRUE(command_buffer->BindPipeline(pipeline.get()));
+  ASSERT_TRUE(
+      command_buffer->BindBindGroup(pipeline.get(), bind_group.get(), 0));
+  ASSERT_TRUE(command_buffer->Dispatch(2, 1, 1));
+  ASSERT_TRUE(command_buffer->ComputeMemoryBarrier());
+  ASSERT_TRUE(command_buffer->End());
 
-    auto fence = CreateRHIFence(device.get(), false);
-    ASSERT_NE(fence, nullptr);
-    ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-    ASSERT_TRUE(fence->Wait());
+  auto fence = CreateRHIFence(device.get(), false);
+  ASSERT_NE(fence, nullptr);
+  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
+  ASSERT_TRUE(fence->Wait());
 
-    std::array<uint32_t, value_count> readback{};
-    ASSERT_TRUE(buffer->ReadData(readback.data(), sizeof(readback)));
-    for (size_t i = 0; i < readback.size(); ++i) {
-        EXPECT_EQ(readback[i], static_cast<uint32_t>(i * 3 + 7));
-    }
+  std::array<uint32_t, value_count> readback{};
+  ASSERT_TRUE(buffer->ReadData(readback.data(), sizeof(readback)));
+  for (size_t i = 0; i < readback.size(); ++i) {
+    EXPECT_EQ(readback[i], static_cast<uint32_t>(i * 3 + 7));
+  }
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    CompiledBackends, RHIConformanceTest,
-    ::testing::ValuesIn(GetSupportedRHIBackends()), BackendTestName);
+INSTANTIATE_TEST_SUITE_P(CompiledBackends, RHIConformanceTest,
+                         ::testing::ValuesIn(GetSupportedRHIBackends()),
+                         BackendTestName);
 
-}  // namespace
-}  // namespace leisure
+} // namespace
+} // namespace leisure
 
-int main(int argc, char** argv) {
-    const std::filesystem::path artifact_dir =
-        leisure::ExtractArtifactDir(&argc, argv);
-    leisure::g_artifact_dir = artifact_dir;
-    ::testing::InitGoogleTest(&argc, argv);
-    std::shared_ptr<spdlog::sinks::sink> conformance_log_sink;
-    if (!artifact_dir.empty()) {
-        conformance_log_sink = leisure::InstallConformanceLogSink();
-    }
-    if (!artifact_dir.empty()) {
-        ::testing::UnitTest::GetInstance()->listeners().Append(
-            new leisure::ConformanceSummaryListener(artifact_dir));
-    }
-    const int result = RUN_ALL_TESTS();
-    leisure::RemoveConformanceLogSink(conformance_log_sink);
-    conformance_log_sink.reset();
-    return result;
+int main(int argc, char **argv) {
+  const std::filesystem::path artifact_dir =
+      leisure::ExtractArtifactDir(&argc, argv);
+  leisure::g_artifact_dir = artifact_dir;
+  ::testing::InitGoogleTest(&argc, argv);
+  std::shared_ptr<spdlog::sinks::sink> conformance_log_sink;
+  if (!artifact_dir.empty()) {
+    conformance_log_sink = leisure::InstallConformanceLogSink();
+  }
+  if (!artifact_dir.empty()) {
+    ::testing::UnitTest::GetInstance()->listeners().Append(
+        new leisure::ConformanceSummaryListener(artifact_dir));
+  }
+  const int result = RUN_ALL_TESTS();
+  leisure::RemoveConformanceLogSink(conformance_log_sink);
+  conformance_log_sink.reset();
+  return result;
 }

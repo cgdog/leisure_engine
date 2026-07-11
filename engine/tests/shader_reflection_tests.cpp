@@ -16,400 +16,384 @@ namespace leisure {
 namespace {
 
 ResourceLocator MakeShaderLocator() {
-    ResourceLocator locator;
-    EXPECT_TRUE(locator.Mount({
-        "engine",
-        std::filesystem::path(LEISURE_ENGINE_SOURCE_DIR),
-        ResourceMountAccess::ReadOnly,
-    }));
-    return locator;
+  ResourceLocator locator;
+  EXPECT_TRUE(locator.Mount({
+      "engine",
+      std::filesystem::path(LEISURE_ENGINE_SOURCE_DIR),
+      ResourceMountAccess::ReadOnly,
+  }));
+  return locator;
 }
 
-void WriteSizedFile(const std::filesystem::path& path,
-                    size_t size,
+void WriteSizedFile(const std::filesystem::path &path, size_t size,
                     char value = 'x') {
-    std::ofstream file(path.string(), std::ios::binary);
-    file << std::string(size, value);
+  std::ofstream file(path.string(), std::ios::binary);
+  file << std::string(size, value);
 }
 
 TEST(ShaderReflectionTest, RepeatedReflectionReturnsCachedEquivalentLayout) {
-    const ResourceLocator locator = MakeShaderLocator();
-    Renderer renderer(locator);
-    const std::string shader_path =
-        "engine://shaders/post_processing/bloom_extract.frag.slang";
+  const ResourceLocator locator = MakeShaderLocator();
+  Renderer renderer(locator);
+  const std::string shader_path =
+      "engine://shaders/post_processing/bloom_extract.frag.slang";
 
-    ShaderLayout first_layout;
-    RHIShaderStage first_stage = RHIShaderStage::Vertex;
-    ASSERT_TRUE(renderer.ReflectShaderModuleLayout(shader_path, "main", &first_layout,
-                                             &first_stage));
+  ShaderLayout first_layout;
+  RHIShaderStage first_stage = RHIShaderStage::Vertex;
+  ASSERT_TRUE(renderer.ReflectShaderModuleLayout(shader_path, "main",
+                                                 &first_layout, &first_stage));
 
-    ShaderLayout second_layout;
-    RHIShaderStage second_stage = RHIShaderStage::Vertex;
-    ASSERT_TRUE(renderer.ReflectShaderModuleLayout(shader_path, "main",
-                                             &second_layout, &second_stage));
+  ShaderLayout second_layout;
+  RHIShaderStage second_stage = RHIShaderStage::Vertex;
+  ASSERT_TRUE(renderer.ReflectShaderModuleLayout(
+      shader_path, "main", &second_layout, &second_stage));
 
-    EXPECT_EQ(first_stage, RHIShaderStage::Fragment);
-    EXPECT_EQ(second_stage, first_stage);
-    EXPECT_EQ(second_layout.push_constant_size,
-              first_layout.push_constant_size);
-    EXPECT_EQ(second_layout.push_constant_stage_flags,
-              first_layout.push_constant_stage_flags);
-    EXPECT_EQ(second_layout.descriptor_bindings.size(),
-              first_layout.descriptor_bindings.size());
-    EXPECT_EQ(second_layout.texture_bindings.size(),
-              first_layout.texture_bindings.size());
-    ASSERT_FALSE(second_layout.descriptor_bindings.empty());
-    EXPECT_EQ(second_layout.descriptor_bindings.front().name, "gSource");
+  EXPECT_EQ(first_stage, RHIShaderStage::Fragment);
+  EXPECT_EQ(second_stage, first_stage);
+  EXPECT_EQ(second_layout.push_constant_size, first_layout.push_constant_size);
+  EXPECT_EQ(second_layout.push_constant_stage_flags,
+            first_layout.push_constant_stage_flags);
+  EXPECT_EQ(second_layout.descriptor_bindings.size(),
+            first_layout.descriptor_bindings.size());
+  ASSERT_FALSE(second_layout.descriptor_bindings.empty());
+  EXPECT_EQ(second_layout.descriptor_bindings.front().name, "gSource");
 }
 
 TEST(ShaderReflectionTest, RejectsMissingEntryPoint) {
-    const ResourceLocator locator = MakeShaderLocator();
-    Renderer renderer(locator);
-    const std::string shader_path =
-        "engine://shaders/post_processing/fullscreen.vert.slang";
+  const ResourceLocator locator = MakeShaderLocator();
+  Renderer renderer(locator);
+  const std::string shader_path =
+      "engine://shaders/post_processing/fullscreen.vert.slang";
 
-    ShaderLayout layout;
-    RHIShaderStage stage = RHIShaderStage::Vertex;
-    EXPECT_FALSE(renderer.ReflectShaderModuleLayout(shader_path, "missing_entry",
-                                              &layout, &stage));
+  ShaderLayout layout;
+  RHIShaderStage stage = RHIShaderStage::Vertex;
+  EXPECT_FALSE(renderer.ReflectShaderModuleLayout(shader_path, "missing_entry",
+                                                  &layout, &stage));
 }
 
 TEST(ShaderArtifactCacheKeyTest, DefineOrderDoesNotChangeKey) {
-    RHIShaderArtifact first;
-    first.stage = RHIShaderStage::Fragment;
-    first.target = RHIShaderTarget::SPIRV;
-    first.source_path = "lighting.slang";
-    first.entry_point = "main";
-    first.defines = {
-        {.name = "USE_SHADOWS", .value = "1"},
-        {.name = "LIGHT_COUNT", .value = "4"},
-    };
+  RHIShaderArtifact first;
+  first.stage = RHIShaderStage::Fragment;
+  first.target = RHIShaderTarget::SPIRV;
+  first.source_path = "lighting.slang";
+  first.entry_point = "main";
+  first.defines = {
+      {.name = "USE_SHADOWS", .value = "1"},
+      {.name = "LIGHT_COUNT", .value = "4"},
+  };
 
-    RHIShaderArtifact second = first;
-    second.defines = {
-        {.name = "LIGHT_COUNT", .value = "4"},
-        {.name = "USE_SHADOWS", .value = "1"},
-    };
+  RHIShaderArtifact second = first;
+  second.defines = {
+      {.name = "LIGHT_COUNT", .value = "4"},
+      {.name = "USE_SHADOWS", .value = "1"},
+  };
 
-    EXPECT_EQ(BuildRHIShaderArtifactCacheKey(first),
-              BuildRHIShaderArtifactCacheKey(second));
+  EXPECT_EQ(BuildRHIShaderArtifactCacheKey(first),
+            BuildRHIShaderArtifactCacheKey(second));
 }
 
 TEST(ShaderArtifactCacheKeyTest, DefineValuesAffectKey) {
-    RHIShaderArtifact first;
-    first.source_path = "lighting.slang";
-    first.entry_point = "main";
-    first.defines = {{.name = "LIGHT_COUNT", .value = "4"}};
+  RHIShaderArtifact first;
+  first.source_path = "lighting.slang";
+  first.entry_point = "main";
+  first.defines = {{.name = "LIGHT_COUNT", .value = "4"}};
 
-    RHIShaderArtifact second = first;
-    second.defines = {{.name = "LIGHT_COUNT", .value = "8"}};
+  RHIShaderArtifact second = first;
+  second.defines = {{.name = "LIGHT_COUNT", .value = "8"}};
 
-    EXPECT_NE(BuildRHIShaderArtifactCacheKey(first),
-              BuildRHIShaderArtifactCacheKey(second));
+  EXPECT_NE(BuildRHIShaderArtifactCacheKey(first),
+            BuildRHIShaderArtifactCacheKey(second));
 }
 
 TEST(ShaderArtifactCacheKeyTest, PermutationAndDebugInfoAffectKey) {
-    RHIShaderArtifact base;
-    base.source_path = "material.slang";
-    base.entry_point = "main";
+  RHIShaderArtifact base;
+  base.source_path = "material.slang";
+  base.entry_point = "main";
 
-    RHIShaderArtifact permutation = base;
-    permutation.permutation_key = "SKINNED|NORMAL_MAP";
+  RHIShaderArtifact permutation = base;
+  permutation.permutation_key = "SKINNED|NORMAL_MAP";
 
-    RHIShaderArtifact debug = base;
-    debug.enable_debug_info = true;
+  RHIShaderArtifact debug = base;
+  debug.enable_debug_info = true;
 
-    const std::string base_key = BuildRHIShaderArtifactCacheKey(base);
-    EXPECT_NE(base_key, BuildRHIShaderArtifactCacheKey(permutation));
-    EXPECT_NE(base_key, BuildRHIShaderArtifactCacheKey(debug));
+  const std::string base_key = BuildRHIShaderArtifactCacheKey(base);
+  EXPECT_NE(base_key, BuildRHIShaderArtifactCacheKey(permutation));
+  EXPECT_NE(base_key, BuildRHIShaderArtifactCacheKey(debug));
 }
 
 TEST(ShaderArtifactCacheKeyTest, InMemoryArtifactContentAffectsKey) {
-    RHIShaderArtifact first;
-    first.target = RHIShaderTarget::SPIRV;
-    first.spirv_bytecode = {0x07230203u, 1u, 2u, 3u};
-    first.target_source = "fragment main() {}";
+  RHIShaderArtifact first;
+  first.target = RHIShaderTarget::SPIRV;
+  first.spirv_bytecode = {0x07230203u, 1u, 2u, 3u};
+  first.target_source = "fragment main() {}";
 
-    RHIShaderArtifact second = first;
-    second.spirv_bytecode.back() = 4u;
+  RHIShaderArtifact second = first;
+  second.spirv_bytecode.back() = 4u;
 
-    RHIShaderArtifact third = first;
-    third.target_source = "fragment other() {}";
+  RHIShaderArtifact third = first;
+  third.target_source = "fragment other() {}";
 
-    const std::string first_key = BuildRHIShaderArtifactCacheKey(first);
-    EXPECT_NE(first_key, BuildRHIShaderArtifactCacheKey(second));
-    EXPECT_NE(first_key, BuildRHIShaderArtifactCacheKey(third));
+  const std::string first_key = BuildRHIShaderArtifactCacheKey(first);
+  EXPECT_NE(first_key, BuildRHIShaderArtifactCacheKey(second));
+  EXPECT_NE(first_key, BuildRHIShaderArtifactCacheKey(third));
 }
 
 TEST(ShaderCompilerCacheTest, BuildsStableCachePathWithNormalizedExtension) {
-    const std::string cache_key = "stage=0|target=2|source=example|";
+  const std::string cache_key = "stage=0|target=2|source=example|";
 
-    const std::filesystem::path first =
-        ShaderCompiler::BuildArtifactCachePath(cache_key, "metal");
-    const std::filesystem::path second =
-        ShaderCompiler::BuildArtifactCachePath(cache_key, ".metal");
-    const std::filesystem::path different =
-        ShaderCompiler::BuildArtifactCachePath(cache_key + "x", ".metal");
+  const std::filesystem::path first =
+      ShaderCompiler::BuildArtifactCachePath(cache_key, "metal");
+  const std::filesystem::path second =
+      ShaderCompiler::BuildArtifactCachePath(cache_key, ".metal");
+  const std::filesystem::path different =
+      ShaderCompiler::BuildArtifactCachePath(cache_key + "x", ".metal");
 
-    EXPECT_EQ(first, second);
-    EXPECT_NE(first, different);
-    EXPECT_EQ(first.extension(), ".metal");
-    EXPECT_EQ(first.parent_path().filename(),
-              "leisure_engine_shader_artifacts");
+  EXPECT_EQ(first, second);
+  EXPECT_NE(first, different);
+  EXPECT_EQ(first.extension(), ".metal");
+  EXPECT_EQ(first.parent_path().filename(), "leisure_engine_shader_artifacts");
 }
 
 TEST(ShaderCompilerCacheTest, BuildsStableCachePathFromShaderArtifact) {
-    RHIShaderArtifact artifact;
-    artifact.stage = RHIShaderStage::Fragment;
-    artifact.target = RHIShaderTarget::MetalMSL;
-    artifact.source_path = "ibl/prefilter.frag.slang";
-    artifact.entry_point = "main";
+  RHIShaderArtifact artifact;
+  artifact.stage = RHIShaderStage::Fragment;
+  artifact.target = RHIShaderTarget::MetalMSL;
+  artifact.source_path = "ibl/prefilter.frag.slang";
+  artifact.entry_point = "main";
 
-    const std::filesystem::path first =
-        ShaderCompiler::BuildArtifactCachePath(artifact, "metal");
-    const std::filesystem::path second =
-        ShaderCompiler::BuildArtifactCachePath(
-            BuildRHIShaderArtifactCacheKey(artifact), ".metal");
+  const std::filesystem::path first =
+      ShaderCompiler::BuildArtifactCachePath(artifact, "metal");
+  const std::filesystem::path second = ShaderCompiler::BuildArtifactCachePath(
+      BuildRHIShaderArtifactCacheKey(artifact), ".metal");
 
-    EXPECT_EQ(first, second);
-    EXPECT_EQ(first.extension(), ".metal");
+  EXPECT_EQ(first, second);
+  EXPECT_EQ(first.extension(), ".metal");
 }
 
 TEST(ShaderCompilerCacheTest, ChecksArtifactFreshnessAgainstSource) {
-    const std::filesystem::path root =
-        std::filesystem::temp_directory_path() /
-        "leisure_shader_compiler_cache_tests";
-    std::filesystem::remove_all(root);
-    std::filesystem::create_directories(root);
+  const std::filesystem::path root = std::filesystem::temp_directory_path() /
+                                     "leisure_shader_compiler_cache_tests";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root);
 
-    const std::filesystem::path source = root / "shader.slang";
-    const std::filesystem::path artifact = root / "shader.metal";
-    {
-        std::ofstream(source.string()) << "source";
-        std::ofstream(artifact.string()) << "artifact";
-    }
+  const std::filesystem::path source = root / "shader.slang";
+  const std::filesystem::path artifact = root / "shader.metal";
+  {
+    std::ofstream(source.string()) << "source";
+    std::ofstream(artifact.string()) << "artifact";
+  }
 
-    const auto source_time = std::filesystem::last_write_time(source);
-    std::filesystem::last_write_time(
-        artifact, source_time + std::chrono::seconds(1));
-    EXPECT_TRUE(ShaderCompiler::IsCachedArtifactCurrent(source, artifact));
+  const auto source_time = std::filesystem::last_write_time(source);
+  std::filesystem::last_write_time(artifact,
+                                   source_time + std::chrono::seconds(1));
+  EXPECT_TRUE(ShaderCompiler::IsCachedArtifactCurrent(source, artifact));
 
-    std::filesystem::last_write_time(
-        artifact, source_time - std::chrono::seconds(1));
-    EXPECT_FALSE(ShaderCompiler::IsCachedArtifactCurrent(source, artifact));
-    EXPECT_FALSE(ShaderCompiler::IsCachedArtifactCurrent(
-        source, root / "missing.metal"));
+  std::filesystem::last_write_time(artifact,
+                                   source_time - std::chrono::seconds(1));
+  EXPECT_FALSE(ShaderCompiler::IsCachedArtifactCurrent(source, artifact));
+  EXPECT_FALSE(
+      ShaderCompiler::IsCachedArtifactCurrent(source, root / "missing.metal"));
 
-    std::filesystem::remove_all(root);
+  std::filesystem::remove_all(root);
 }
 
 TEST(ShaderCompilerCacheTest, ChecksArtifactFreshnessAgainstIncludes) {
-    const std::filesystem::path root =
-        std::filesystem::temp_directory_path() /
-        "leisure_shader_compiler_include_cache_tests";
-    std::filesystem::remove_all(root);
-    std::filesystem::create_directories(root / "shared");
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() /
+      "leisure_shader_compiler_include_cache_tests";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root / "shared");
 
-    const std::filesystem::path source = root / "shader.slang";
-    const std::filesystem::path shared = root / "shared" / "common.slang";
-    const std::filesystem::path nested = root / "nested.slang";
-    const std::filesystem::path artifact = root / "shader.spv";
-    {
-        std::ofstream(source.string())
-            << "#include \"shared/common.slang\"\n"
-            << "float4 main() : SV_Target { return SharedColor(); }\n";
-        std::ofstream(shared.string())
-            << "#include \"../nested.slang\"\n"
-            << "float4 SharedColor() { return NestedColor(); }\n";
-        std::ofstream(nested.string())
-            << "float4 NestedColor() { return 1.xxxx; }\n";
-        std::ofstream(artifact.string()) << "artifact";
-    }
+  const std::filesystem::path source = root / "shader.slang";
+  const std::filesystem::path shared = root / "shared" / "common.slang";
+  const std::filesystem::path nested = root / "nested.slang";
+  const std::filesystem::path artifact = root / "shader.spv";
+  {
+    std::ofstream(source.string())
+        << "#include \"shared/common.slang\"\n"
+        << "float4 main() : SV_Target { return SharedColor(); }\n";
+    std::ofstream(shared.string())
+        << "#include \"../nested.slang\"\n"
+        << "float4 SharedColor() { return NestedColor(); }\n";
+    std::ofstream(nested.string())
+        << "float4 NestedColor() { return 1.xxxx; }\n";
+    std::ofstream(artifact.string()) << "artifact";
+  }
 
-    const auto source_time = std::filesystem::last_write_time(source);
-    std::filesystem::last_write_time(
-        shared, source_time + std::chrono::seconds(1));
-    std::filesystem::last_write_time(
-        nested, source_time + std::chrono::seconds(2));
-    std::filesystem::last_write_time(
-        artifact, source_time + std::chrono::seconds(3));
+  const auto source_time = std::filesystem::last_write_time(source);
+  std::filesystem::last_write_time(shared,
+                                   source_time + std::chrono::seconds(1));
+  std::filesystem::last_write_time(nested,
+                                   source_time + std::chrono::seconds(2));
+  std::filesystem::last_write_time(artifact,
+                                   source_time + std::chrono::seconds(3));
 
-    const std::vector<std::filesystem::path> dependencies =
-        ShaderCompiler::CollectSourceDependencies(source);
-    ASSERT_EQ(dependencies.size(), 2u);
-    EXPECT_EQ(dependencies[0].filename(), "common.slang");
-    EXPECT_EQ(dependencies[1].filename(), "nested.slang");
-    EXPECT_TRUE(ShaderCompiler::IsCachedArtifactCurrent(source, artifact));
+  const std::vector<std::filesystem::path> dependencies =
+      ShaderCompiler::CollectSourceDependencies(source);
+  ASSERT_EQ(dependencies.size(), 2u);
+  EXPECT_EQ(dependencies[0].filename(), "common.slang");
+  EXPECT_EQ(dependencies[1].filename(), "nested.slang");
+  EXPECT_TRUE(ShaderCompiler::IsCachedArtifactCurrent(source, artifact));
 
-    std::filesystem::last_write_time(
-        nested, source_time + std::chrono::seconds(4));
-    EXPECT_FALSE(ShaderCompiler::IsCachedArtifactCurrent(source, artifact));
+  std::filesystem::last_write_time(nested,
+                                   source_time + std::chrono::seconds(4));
+  EXPECT_FALSE(ShaderCompiler::IsCachedArtifactCurrent(source, artifact));
 
-    std::filesystem::remove_all(root);
+  std::filesystem::remove_all(root);
 }
 
-TEST(ShaderCompilerCacheTest, RejectsCurrentArtifactWhenQuotedIncludeIsMissing) {
-    const std::filesystem::path root =
-        std::filesystem::temp_directory_path() /
-        "leisure_shader_compiler_missing_include_cache_tests";
-    std::filesystem::remove_all(root);
-    std::filesystem::create_directories(root);
+TEST(ShaderCompilerCacheTest,
+     RejectsCurrentArtifactWhenQuotedIncludeIsMissing) {
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() /
+      "leisure_shader_compiler_missing_include_cache_tests";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root);
 
-    const std::filesystem::path source = root / "shader.slang";
-    const std::filesystem::path artifact = root / "shader.spv";
-    {
-        std::ofstream(source.string())
-            << "#include \"missing_common.slang\"\n"
-            << "float4 main() : SV_Target { return 1.xxxx; }\n";
-        std::ofstream(artifact.string()) << "artifact";
-    }
+  const std::filesystem::path source = root / "shader.slang";
+  const std::filesystem::path artifact = root / "shader.spv";
+  {
+    std::ofstream(source.string())
+        << "#include \"missing_common.slang\"\n"
+        << "float4 main() : SV_Target { return 1.xxxx; }\n";
+    std::ofstream(artifact.string()) << "artifact";
+  }
 
-    const auto source_time = std::filesystem::last_write_time(source);
-    std::filesystem::last_write_time(
-        artifact, source_time + std::chrono::seconds(1));
+  const auto source_time = std::filesystem::last_write_time(source);
+  std::filesystem::last_write_time(artifact,
+                                   source_time + std::chrono::seconds(1));
 
-    EXPECT_FALSE(ShaderCompiler::IsCachedArtifactCurrent(source, artifact));
+  EXPECT_FALSE(ShaderCompiler::IsCachedArtifactCurrent(source, artifact));
 
-    std::filesystem::remove_all(root);
+  std::filesystem::remove_all(root);
 }
 
 TEST(ShaderCompilerCacheTest, CleanupRemovesArtifactsOlderThanMaxAge) {
-    const std::filesystem::path root =
-        std::filesystem::temp_directory_path() /
-        "leisure_shader_compiler_age_cleanup_tests";
-    std::filesystem::remove_all(root);
-    std::filesystem::create_directories(root);
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() /
+      "leisure_shader_compiler_age_cleanup_tests";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root);
 
-    const std::filesystem::path old_artifact = root / "old.metal";
-    const std::filesystem::path recent_artifact = root / "recent.spv";
-    WriteSizedFile(old_artifact, 7);
-    WriteSizedFile(recent_artifact, 5);
+  const std::filesystem::path old_artifact = root / "old.metal";
+  const std::filesystem::path recent_artifact = root / "recent.spv";
+  WriteSizedFile(old_artifact, 7);
+  WriteSizedFile(recent_artifact, 5);
 
-    const auto now = std::filesystem::file_time_type::clock::now();
-    std::filesystem::last_write_time(
-        old_artifact, now - std::chrono::hours(48));
-    std::filesystem::last_write_time(recent_artifact, now);
+  const auto now = std::filesystem::file_time_type::clock::now();
+  std::filesystem::last_write_time(old_artifact, now - std::chrono::hours(48));
+  std::filesystem::last_write_time(recent_artifact, now);
 
-    ShaderArtifactCacheCleanupOptions options;
-    options.max_age = std::chrono::hours(24);
-    options.max_total_bytes = 1024;
+  ShaderArtifactCacheCleanupOptions options;
+  options.max_age = std::chrono::hours(24);
+  options.max_total_bytes = 1024;
 
-    const ShaderArtifactCacheCleanupResult result =
-        ShaderCompiler::CleanupArtifactCache(root, options);
+  const ShaderArtifactCacheCleanupResult result =
+      ShaderCompiler::CleanupArtifactCache(root, options);
 
-    EXPECT_EQ(result.scanned_files, 2u);
-    EXPECT_EQ(result.removed_files, 1u);
-    EXPECT_EQ(result.removed_bytes, 7u);
-    EXPECT_FALSE(std::filesystem::exists(old_artifact));
-    EXPECT_TRUE(std::filesystem::exists(recent_artifact));
+  EXPECT_EQ(result.scanned_files, 2u);
+  EXPECT_EQ(result.removed_files, 1u);
+  EXPECT_EQ(result.removed_bytes, 7u);
+  EXPECT_FALSE(std::filesystem::exists(old_artifact));
+  EXPECT_TRUE(std::filesystem::exists(recent_artifact));
 
-    std::filesystem::remove_all(root);
+  std::filesystem::remove_all(root);
 }
 
 TEST(ShaderCompilerCacheTest, CleanupTrimsOldestArtifactsWhenOverByteLimit) {
-    const std::filesystem::path root =
-        std::filesystem::temp_directory_path() /
-        "leisure_shader_compiler_size_cleanup_tests";
-    std::filesystem::remove_all(root);
-    std::filesystem::create_directories(root);
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() /
+      "leisure_shader_compiler_size_cleanup_tests";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root);
 
-    const std::filesystem::path oldest = root / "oldest.spv";
-    const std::filesystem::path middle = root / "middle.metal";
-    const std::filesystem::path newest = root / "newest.spv";
-    WriteSizedFile(oldest, 5);
-    WriteSizedFile(middle, 5);
-    WriteSizedFile(newest, 5);
+  const std::filesystem::path oldest = root / "oldest.spv";
+  const std::filesystem::path middle = root / "middle.metal";
+  const std::filesystem::path newest = root / "newest.spv";
+  WriteSizedFile(oldest, 5);
+  WriteSizedFile(middle, 5);
+  WriteSizedFile(newest, 5);
 
-    const auto now = std::filesystem::file_time_type::clock::now();
-    std::filesystem::last_write_time(oldest, now - std::chrono::seconds(3));
-    std::filesystem::last_write_time(middle, now - std::chrono::seconds(2));
-    std::filesystem::last_write_time(newest, now - std::chrono::seconds(1));
+  const auto now = std::filesystem::file_time_type::clock::now();
+  std::filesystem::last_write_time(oldest, now - std::chrono::seconds(3));
+  std::filesystem::last_write_time(middle, now - std::chrono::seconds(2));
+  std::filesystem::last_write_time(newest, now - std::chrono::seconds(1));
 
-    ShaderArtifactCacheCleanupOptions options;
-    options.max_age = std::chrono::hours(24);
-    options.max_total_bytes = 10;
+  ShaderArtifactCacheCleanupOptions options;
+  options.max_age = std::chrono::hours(24);
+  options.max_total_bytes = 10;
 
-    const ShaderArtifactCacheCleanupResult result =
-        ShaderCompiler::CleanupArtifactCache(root, options);
+  const ShaderArtifactCacheCleanupResult result =
+      ShaderCompiler::CleanupArtifactCache(root, options);
 
-    EXPECT_EQ(result.scanned_files, 3u);
-    EXPECT_EQ(result.scanned_bytes, 15u);
-    EXPECT_EQ(result.removed_files, 1u);
-    EXPECT_EQ(result.removed_bytes, 5u);
-    EXPECT_FALSE(std::filesystem::exists(oldest));
-    EXPECT_TRUE(std::filesystem::exists(middle));
-    EXPECT_TRUE(std::filesystem::exists(newest));
+  EXPECT_EQ(result.scanned_files, 3u);
+  EXPECT_EQ(result.scanned_bytes, 15u);
+  EXPECT_EQ(result.removed_files, 1u);
+  EXPECT_EQ(result.removed_bytes, 5u);
+  EXPECT_FALSE(std::filesystem::exists(oldest));
+  EXPECT_TRUE(std::filesystem::exists(middle));
+  EXPECT_TRUE(std::filesystem::exists(newest));
 
-    std::filesystem::remove_all(root);
+  std::filesystem::remove_all(root);
 }
 
 TEST(ShaderCompilerArgumentsTest, BuildsMetalArgumentsWithDefinesAndDebug) {
-    ShaderCompileOptions options;
-    options.enable_debug_info = true;
-    options.defines = {
-        {.name = "USE_SHADOWS", .value = "1"},
-        {.name = "ALPHA_TEST", .value = ""},
-    };
+  ShaderCompileOptions options;
+  options.enable_debug_info = true;
+  options.defines = {
+      {.name = "USE_SHADOWS", .value = "1"},
+      {.name = "ALPHA_TEST", .value = ""},
+  };
 
-    const std::vector<std::string> arguments =
-        ShaderCompiler::BuildSlangCompileArguments(
-            "shader.slang",
-            RHIShaderTarget::MetalMSL,
-            "main",
-            "shader.metal",
-            options);
+  const std::vector<std::string> arguments =
+      ShaderCompiler::BuildSlangCompileArguments(
+          "shader.slang", RHIShaderTarget::MetalMSL, "main", "shader.metal",
+          options);
 
-    EXPECT_NE(std::find(arguments.begin(), arguments.end(), "-target"),
-              arguments.end());
-    EXPECT_NE(std::find(arguments.begin(), arguments.end(), "metal"),
-              arguments.end());
-    EXPECT_NE(std::find(arguments.begin(), arguments.end(), "-g"),
-              arguments.end());
-    EXPECT_NE(
-        std::find(arguments.begin(), arguments.end(),
-                  "-DLE_SHADER_TARGET_METAL=1"),
-        arguments.end());
-    EXPECT_NE(
-        std::find(arguments.begin(), arguments.end(),
-                  "-DLE_SHADER_TARGET_VULKAN=0"),
-        arguments.end());
-    EXPECT_NE(std::find(arguments.begin(), arguments.end(), "-DALPHA_TEST"),
-              arguments.end());
-    EXPECT_NE(std::find(arguments.begin(), arguments.end(),
-                        "-DUSE_SHADOWS=1"),
-              arguments.end());
-    ASSERT_GE(arguments.size(), 2u);
-    EXPECT_EQ(arguments[arguments.size() - 2], "-o");
-    EXPECT_EQ(arguments.back(), "shader.metal");
+  EXPECT_NE(std::find(arguments.begin(), arguments.end(), "-target"),
+            arguments.end());
+  EXPECT_NE(std::find(arguments.begin(), arguments.end(), "metal"),
+            arguments.end());
+  EXPECT_NE(std::find(arguments.begin(), arguments.end(), "-g"),
+            arguments.end());
+  EXPECT_NE(std::find(arguments.begin(), arguments.end(),
+                      "-DLE_SHADER_TARGET_METAL=1"),
+            arguments.end());
+  EXPECT_NE(std::find(arguments.begin(), arguments.end(),
+                      "-DLE_SHADER_TARGET_VULKAN=0"),
+            arguments.end());
+  EXPECT_NE(std::find(arguments.begin(), arguments.end(), "-DALPHA_TEST"),
+            arguments.end());
+  EXPECT_NE(std::find(arguments.begin(), arguments.end(), "-DUSE_SHADOWS=1"),
+            arguments.end());
+  ASSERT_GE(arguments.size(), 2u);
+  EXPECT_EQ(arguments[arguments.size() - 2], "-o");
+  EXPECT_EQ(arguments.back(), "shader.metal");
 }
 
 TEST(ShaderCompilerArgumentsTest, SortsUserDefinesForStableArguments) {
-    ShaderCompileOptions options;
-    options.defines = {
-        {.name = "Z_DEFINE", .value = "1"},
-        {.name = "A_DEFINE", .value = "1"},
-    };
+  ShaderCompileOptions options;
+  options.defines = {
+      {.name = "Z_DEFINE", .value = "1"},
+      {.name = "A_DEFINE", .value = "1"},
+  };
 
-    const std::vector<std::string> arguments =
-        ShaderCompiler::BuildSlangCompileArguments(
-            "shader.slang",
-            RHIShaderTarget::SPIRV,
-            "main",
-            "shader.spv",
-            options);
+  const std::vector<std::string> arguments =
+      ShaderCompiler::BuildSlangCompileArguments("shader.slang",
+                                                 RHIShaderTarget::SPIRV, "main",
+                                                 "shader.spv", options);
 
-    const auto a_define =
-        std::find(arguments.begin(), arguments.end(), "-DA_DEFINE=1");
-    const auto z_define =
-        std::find(arguments.begin(), arguments.end(), "-DZ_DEFINE=1");
+  const auto a_define =
+      std::find(arguments.begin(), arguments.end(), "-DA_DEFINE=1");
+  const auto z_define =
+      std::find(arguments.begin(), arguments.end(), "-DZ_DEFINE=1");
 
-    ASSERT_NE(a_define, arguments.end());
-    ASSERT_NE(z_define, arguments.end());
-    EXPECT_LT(std::distance(arguments.begin(), a_define),
-              std::distance(arguments.begin(), z_define));
-    EXPECT_EQ(std::find(arguments.begin(), arguments.end(),
-                        "-DLE_SHADER_TARGET_METAL=1"),
-              arguments.end());
+  ASSERT_NE(a_define, arguments.end());
+  ASSERT_NE(z_define, arguments.end());
+  EXPECT_LT(std::distance(arguments.begin(), a_define),
+            std::distance(arguments.begin(), z_define));
+  EXPECT_EQ(std::find(arguments.begin(), arguments.end(),
+                      "-DLE_SHADER_TARGET_METAL=1"),
+            arguments.end());
 }
 
 } // namespace

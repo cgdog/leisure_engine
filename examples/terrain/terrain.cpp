@@ -14,321 +14,309 @@
 #include <memory>
 #include <vector>
 
-#include <leisure/math/math.h>
 #include <leisure/core/logger.h>
+#include <leisure/math/math.h>
 
 using namespace leisure;
 
 namespace {
 
 Material MakeTerrainMaterial() {
-    Material material;
-    material.SetVector4("baseColorFactor", Vec4(0.72f, 0.78f, 0.58f, 1.0f));
-    material.SetFloat("metallicFactor", 0.0f);
-    material.SetFloat("roughnessFactor", 0.82f);
-    material.SetFloat("occlusionStrength", 1.0f);
-    material.SetFloat("emissiveStrength", 0.0f);
-    return material;
+  Material material;
+  material.SetVector4(leisure::ParameterId::Literal("baseColorFactor"),
+                      Vec4(0.72f, 0.78f, 0.58f, 1.0f));
+  material.SetFloat(leisure::ParameterId::Literal("metallicFactor"), 0.0f);
+  material.SetFloat(leisure::ParameterId::Literal("roughnessFactor"), 0.82f);
+  material.SetFloat(leisure::ParameterId::Literal("occlusionStrength"), 1.0f);
+  material.SetFloat(leisure::ParameterId::Literal("emissiveStrength"), 0.0f);
+  return material;
 }
 
-Material MakeObjectMaterial(const Vec4& color) {
-    Material material;
-    material.SetVector4("baseColorFactor", color);
-    material.SetFloat("metallicFactor", 0.0f);
-    material.SetFloat("roughnessFactor", 0.55f);
-    material.SetFloat("occlusionStrength", 1.0f);
-    material.SetFloat("emissiveStrength", 0.0f);
-    return material;
+Material MakeObjectMaterial(const Vec4 &color) {
+  Material material;
+  material.SetVector4(leisure::ParameterId::Literal("baseColorFactor"), color);
+  material.SetFloat(leisure::ParameterId::Literal("metallicFactor"), 0.0f);
+  material.SetFloat(leisure::ParameterId::Literal("roughnessFactor"), 0.55f);
+  material.SetFloat(leisure::ParameterId::Literal("occlusionStrength"), 1.0f);
+  material.SetFloat(leisure::ParameterId::Literal("emissiveStrength"), 0.0f);
+  return material;
 }
 
-}  // namespace
+} // namespace
 
-int main(int argc, char* argv[]) {
-    SetLogLevel(LogLevel::Debug);
+int main(int argc, char *argv[]) {
+  SetLogLevel(LogLevel::Debug);
 
-    EngineConfig config;
-    config.window_title = "Leisure Engine - Terrain";
-    config.window_width = 1440;
-    config.window_height = 900;
-    config.enable_tool_ui = true;
-    config.enable_performance_stats = true;
-    config.enable_cascaded_shadows = true;
-    config.cascaded_shadows.resolution = 2048;
-    config.cascaded_shadows.cascade_count = 4;
-    config.cascaded_shadows.max_distance = 120.0f;
-    config.cascaded_shadows.depth_padding = 35.0f;
-    config.cascaded_shadows.bias = 0.00045f;
-    config.cascaded_shadows.normal_bias = 0.0010f;
+  EngineConfig config;
+  config.window_title = "Leisure Engine - Terrain";
+  config.window_width = 1440;
+  config.window_height = 900;
+  config.enable_tool_ui = true;
+  config.enable_performance_stats = true;
+  config.enable_cascaded_shadows = true;
+  config.cascaded_shadows.resolution = 2048;
+  config.cascaded_shadows.cascade_count = 4;
+  config.cascaded_shadows.max_distance = 120.0f;
+  config.cascaded_shadows.depth_padding = 35.0f;
+  config.cascaded_shadows.bias = 0.00045f;
+  config.cascaded_shadows.normal_bias = 0.0010f;
 
-    Engine engine;
-    if (!engine.Initialize(config)) return -1;
+  Engine engine;
+  if (!engine.Initialize(config))
+    return -1;
 
-    IRenderer* renderer = engine.GetRenderer();
-    RenderAssetManager* assets = engine.GetRenderAssets();
-    Scene* scene = engine.GetScene();
-    auto* window = engine.GetWindow();
-    auto* input = engine.GetInputSystem();
+  IRenderer *renderer = engine.GetRenderer();
+  RenderAssetManager *assets = engine.GetRenderAssets();
+  Scene *scene = engine.GetScene();
+  auto *window = engine.GetWindow();
+  auto *input = engine.GetInputSystem();
 
-    auto pipeline = assets->LoadShader(
-        "engine://shaders/physics_pbr.leshader");
-    if (pipeline == INVALID_SHADER) return -1;
+  auto pipeline = assets->LoadShader("engine://shaders/physics_pbr.leshader");
+  if (pipeline == INVALID_SHADER)
+    return -1;
 
-    if (!engine.LoadEnvironmentMap(
-            "game://physics/environment.hdr",
-            256, 0.65f, false)) {
-        LOG_WARN("Terrain example could not load environment.hdr");
+  if (!engine.LoadEnvironmentMap("game://physics/environment.hdr", 256, 0.65f,
+                                 false)) {
+    LOG_WARN("Terrain example could not load environment.hdr");
+  }
+
+  TerrainDesc terrain_desc;
+  terrain_desc.size = Vec2(96.0f, 96.0f);
+  terrain_desc.component_count_x = 4;
+  terrain_desc.component_count_z = 4;
+  terrain_desc.quads_per_component = 24;
+  terrain_desc.height_scale = 1.0f;
+  terrain_desc.uv_scale = Vec2(12.0f);
+  terrain_desc.height_function = [](float x, float z) {
+    const float rolling =
+        std::sin(x * 0.12f) * 1.4f + std::cos(z * 0.16f) * 1.0f;
+    const float ridge = std::sin((x + z) * 0.055f) * 1.8f;
+    const float basin =
+        -std::exp(-(x * x + (z + 10.0f) * (z + 10.0f)) / 420.0f) * 2.0f;
+    return rolling + ridge + basin;
+  };
+
+  Terrain terrain;
+  if (!terrain.Initialize(renderer, terrain_desc))
+    return -1;
+
+  std::vector<SceneNodeHandle> nodes;
+  Material terrain_material = MakeTerrainMaterial();
+  terrain_material.SetShader(pipeline);
+  const MaterialHandle terrain_material_handle =
+      assets->CreateMaterialHandle(terrain_material);
+  const SceneNodeHandle terrain_node =
+      terrain.CreateNode(scene, terrain_material_handle);
+  if (!terrain_node)
+    return -1;
+  nodes.push_back(terrain_node);
+
+  const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
+  const MeshHandle cube = assets->CreateProceduralMesh("cube");
+  const MeshHandle capsule = assets->CreateProceduralMesh("capsule");
+  if (sphere == INVALID_MESH || cube == INVALID_MESH ||
+      capsule == INVALID_MESH) {
+    return -1;
+  }
+
+  auto add_marker = [&](const std::string &name, MeshHandle mesh,
+                        const Vec3 &position, const Vec3 &scale,
+                        const Vec4 &color) {
+    auto node = scene->CreateNodeForSetup(name);
+    node->SetMesh(mesh);
+    node->GetTransform().SetPosition(position);
+    node->GetTransform().SetScale(scale);
+    Material material = MakeObjectMaterial(color);
+    material.SetShader(pipeline);
+    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+    nodes.push_back(node->GetHandle());
+    return node;
+  };
+  add_marker("terrain_marker_a", sphere,
+             {-14.0f, terrain.GetHeight(-14.0f, -12.0f) + 1.1f, -12.0f},
+             {1.5f, 1.5f, 1.5f}, {0.78f, 0.24f, 0.20f, 1.0f});
+  add_marker("terrain_marker_b", cube,
+             {8.0f, terrain.GetHeight(8.0f, -20.0f) + 1.1f, -20.0f},
+             {2.2f, 2.2f, 2.2f}, {0.20f, 0.42f, 0.82f, 1.0f});
+  add_marker("terrain_marker_c", sphere,
+             {18.0f, terrain.GetHeight(18.0f, 6.0f) + 1.2f, 6.0f},
+             {1.8f, 1.8f, 1.8f}, {0.30f, 0.72f, 0.38f, 1.0f});
+
+  constexpr float kCharacterRadius = 0.48f;
+  constexpr float kCharacterHalfHeight = kCharacterRadius * 2.0f;
+  Vec3 character_position(
+      0.0f, terrain.GetHeight(0.0f, -2.0f) + kCharacterHalfHeight, -2.0f);
+  Vec3 character_velocity(0.0f);
+  bool character_grounded = true;
+  bool previous_jump_pressed = false;
+  auto character =
+      add_marker("terrain_character", capsule, character_position,
+                 Vec3(kCharacterRadius * 2.0f), {0.95f, 0.72f, 0.18f, 1.0f});
+
+  auto *ambient_light =
+      scene->CreateLightForSetup("ambient_light", LightComponentType::Ambient);
+  ambient_light->SetColor(Vec3(0.10f, 0.12f, 0.13f));
+  ambient_light->SetIntensity(1.0f);
+
+  bool shadows_enabled = true;
+  float camera_distance = 11.5f;
+  float character_speed = 8.0f;
+  Vec3 light_direction = Normalize(Vec3(0.75f, 0.48f, 0.35f));
+  Vec3 light_color = Vec3(1.0f, 0.92f, 0.78f);
+  float light_intensity = 4.2f;
+  const SceneNodeHandle sun_light_handle =
+      scene->CreateLight("sun_light", LightComponentType::Directional);
+  if (!sun_light_handle)
+    return -1;
+  Camera::Config camera_config;
+  camera_config.fov = Radians(58.0f);
+  camera_config.near_plane = 0.1f;
+  camera_config.far_plane = 180.0f;
+  Camera camera(camera_config);
+  scene->SetActiveCamera(&camera);
+  engine.SetToolUICallback([&](ToolUI &ui) {
+    ui.SetNextWindowSize(320.0f, 0.0f);
+    if (ui.BeginWindow("Terrain")) {
+      if (ui.Checkbox("Directional shadows", &shadows_enabled)) {
+        engine.SetCascadedShadowsEnabled(shadows_enabled);
+      }
+      ui.ColorEdit3("Light color", &light_color);
+      ui.SliderFloat("Light intensity", &light_intensity, 0.0f, 8.0f);
+      ui.SliderFloat("Camera distance", &camera_distance, 5.0f, 24.0f);
+      ui.SliderFloat("Character speed", &character_speed, 2.0f, 14.0f);
+      CascadedShadowConfig shadow_settings = engine.GetCascadedShadowConfig();
+      bool shadow_settings_changed = ui.SliderFloat(
+          "Shadow bias", &shadow_settings.bias, 0.0f, 0.003f, "%.5f");
+      shadow_settings_changed =
+          ui.SliderFloat("Normal bias", &shadow_settings.normal_bias, 0.0f,
+                         0.006f, "%.5f") ||
+          shadow_settings_changed;
+      if (shadow_settings_changed) {
+        engine.SetCascadedShadowConfig(shadow_settings);
+      }
+      ui.TextFormat("Components: %u x %u", terrain_desc.component_count_x,
+                    terrain_desc.component_count_z);
+      ui.TextFormat("Quads/component: %u", terrain_desc.quads_per_component);
+    }
+    ui.EndWindow();
+  });
+
+  float camera_yaw = 0.0f;
+  float camera_pitch = Radians(28.0f);
+  bool rotating_camera = false;
+  Vec2 last_mouse_position(0.0f);
+  scene->CreateUpdateScript("update_controller", [&](SceneNode &,
+                                                     float delta_time) {
+    const IKeyboardDevice *keyboard = input->GetKeyboard();
+    const IMouseDevice *mouse = input->GetMouse();
+    if (keyboard->IsKeyDown(KeyCode::Escape)) {
+      window->RequestClose();
     }
 
-    TerrainDesc terrain_desc;
-    terrain_desc.size = Vec2(96.0f, 96.0f);
-    terrain_desc.component_count_x = 4;
-    terrain_desc.component_count_z = 4;
-    terrain_desc.quads_per_component = 24;
-    terrain_desc.height_scale = 1.0f;
-    terrain_desc.uv_scale = Vec2(12.0f);
-    terrain_desc.height_function = [](float x, float z) {
-        const float rolling = std::sin(x * 0.12f) * 1.4f +
-            std::cos(z * 0.16f) * 1.0f;
-        const float ridge = std::sin((x + z) * 0.055f) * 1.8f;
-        const float basin = -std::exp(-(x * x + (z + 10.0f) * (z + 10.0f)) / 420.0f) * 2.0f;
-        return rolling + ridge + basin;
-    };
-
-    Terrain terrain;
-    if (!terrain.Initialize(renderer, terrain_desc)) return -1;
-
-    std::vector<SceneNodeHandle> nodes;
-    Material terrain_material = MakeTerrainMaterial();
-    terrain_material.SetShader(pipeline);
-    const MaterialHandle terrain_material_handle =
-        assets->CreateMaterialHandle(terrain_material);
-    const SceneNodeHandle terrain_node =
-        terrain.CreateNode(scene, terrain_material_handle);
-    if (!terrain_node) return -1;
-    nodes.push_back(terrain_node);
-
-    const MeshHandle sphere = assets->CreateProceduralMesh("sphere");
-    const MeshHandle cube = assets->CreateProceduralMesh("cube");
-    const MeshHandle capsule = assets->CreateProceduralMesh("capsule");
-    if (sphere == INVALID_MESH || cube == INVALID_MESH ||
-        capsule == INVALID_MESH) {
-        return -1;
+    const Vec2 mouse_position = mouse->GetPosition();
+    const bool right_mouse_down = mouse->IsButtonDown(MouseButton::Right);
+    if (right_mouse_down) {
+      if (!rotating_camera) {
+        rotating_camera = true;
+        last_mouse_position = mouse_position;
+      } else {
+        const float sensitivity = 0.0035f;
+        const Vec2 delta = mouse_position - last_mouse_position;
+        camera_yaw -= delta.x * sensitivity;
+        camera_pitch -= delta.y * sensitivity;
+        last_mouse_position = mouse_position;
+      }
+    } else {
+      rotating_camera = false;
     }
 
-    auto add_marker = [&](const std::string& name, MeshHandle mesh,
-                          const Vec3& position,
-                          const Vec3& scale,
-                          const Vec4& color) {
-        auto node = scene->CreateNodeForSetup(name);
-        node->SetMesh(mesh);
-        node->GetTransform().SetPosition(position);
-        node->GetTransform().SetScale(scale);
-        Material material = MakeObjectMaterial(color);
-        material.SetShader(pipeline);
-        node->SetMaterialHandle(assets->CreateMaterialHandle(material));
-        nodes.push_back(node->GetHandle());
-        return node;
-    };
-    add_marker(
-        "terrain_marker_a", sphere,
-        {-14.0f, terrain.GetHeight(-14.0f, -12.0f) + 1.1f, -12.0f},
-        {1.5f, 1.5f, 1.5f}, {0.78f, 0.24f, 0.20f, 1.0f});
-    add_marker(
-        "terrain_marker_b", cube,
-        {8.0f, terrain.GetHeight(8.0f, -20.0f) + 1.1f, -20.0f},
-        {2.2f, 2.2f, 2.2f}, {0.20f, 0.42f, 0.82f, 1.0f});
-    add_marker(
-        "terrain_marker_c", sphere,
-        {18.0f, terrain.GetHeight(18.0f, 6.0f) + 1.2f, 6.0f},
-        {1.8f, 1.8f, 1.8f}, {0.30f, 0.72f, 0.38f, 1.0f});
+    const float camera_turn_speed = 1.6f;
+    if (keyboard->IsKeyDown(KeyCode::Left)) {
+      camera_yaw += camera_turn_speed * delta_time;
+    }
+    if (keyboard->IsKeyDown(KeyCode::Right)) {
+      camera_yaw -= camera_turn_speed * delta_time;
+    }
+    if (keyboard->IsKeyDown(KeyCode::Up)) {
+      camera_pitch += camera_turn_speed * 0.6f * delta_time;
+    }
+    if (keyboard->IsKeyDown(KeyCode::Down)) {
+      camera_pitch -= camera_turn_speed * 0.6f * delta_time;
+    }
+    camera_pitch = Clamp(camera_pitch, Radians(12.0f), Radians(72.0f));
 
-    constexpr float kCharacterRadius = 0.48f;
-    constexpr float kCharacterHalfHeight = kCharacterRadius * 2.0f;
-    Vec3 character_position(
-        0.0f, terrain.GetHeight(0.0f, -2.0f) + kCharacterHalfHeight,
-        -2.0f);
-    Vec3 character_velocity(0.0f);
-    bool character_grounded = true;
-    bool previous_jump_pressed = false;
-    auto character = add_marker(
-        "terrain_character", capsule, character_position,
-        Vec3(kCharacterRadius * 2.0f),
-        {0.95f, 0.72f, 0.18f, 1.0f});
+    const Vec3 move_forward(std::sin(camera_yaw), 0.0f, -std::cos(camera_yaw));
+    const Vec3 move_right(std::cos(camera_yaw), 0.0f, std::sin(camera_yaw));
+    Vec3 move(0.0f);
+    if (keyboard->IsKeyDown(KeyCode::W)) {
+      move += move_forward;
+    }
+    if (keyboard->IsKeyDown(KeyCode::S)) {
+      move -= move_forward;
+    }
+    if (keyboard->IsKeyDown(KeyCode::D)) {
+      move += move_right;
+    }
+    if (keyboard->IsKeyDown(KeyCode::A)) {
+      move -= move_right;
+    }
+    if (Dot(move, move) > 0.0001f) {
+      move = Normalize(move);
+    }
 
-    auto* ambient_light =
-        scene->CreateLightForSetup(
-            "ambient_light", LightComponentType::Ambient);
-    ambient_light->SetColor(Vec3(0.10f, 0.12f, 0.13f));
-    ambient_light->SetIntensity(1.0f);
+    const bool jump_pressed = keyboard->IsKeyDown(KeyCode::Space);
+    if (jump_pressed && !previous_jump_pressed && character_grounded) {
+      character_velocity.y = 7.0f;
+      character_grounded = false;
+    }
+    previous_jump_pressed = jump_pressed;
 
-    bool shadows_enabled = true;
-    float camera_distance = 11.5f;
-    float character_speed = 8.0f;
-    Vec3 light_direction =
-        Normalize(Vec3(0.75f, 0.48f, 0.35f));
-    Vec3 light_color = Vec3(1.0f, 0.92f, 0.78f);
-    float light_intensity = 4.2f;
-    const SceneNodeHandle sun_light_handle =
-        scene->CreateLight("sun_light", LightComponentType::Directional);
-    if (!sun_light_handle) return -1;
-    Camera::Config camera_config;
-    camera_config.fov = Radians(58.0f);
-    camera_config.near_plane = 0.1f;
-    camera_config.far_plane = 180.0f;
-    Camera camera(camera_config);
-    scene->SetActiveCamera(&camera);
-    engine.SetToolUICallback([&](ToolUI& ui) {
-        ui.SetNextWindowSize(320.0f, 0.0f);
-        if (ui.BeginWindow("Terrain")) {
-            if (ui.Checkbox("Directional shadows", &shadows_enabled)) {
-                engine.SetCascadedShadowsEnabled(shadows_enabled);
-            }
-            ui.ColorEdit3("Light color", &light_color);
-            ui.SliderFloat("Light intensity", &light_intensity, 0.0f, 8.0f);
-            ui.SliderFloat("Camera distance", &camera_distance, 5.0f, 24.0f);
-            ui.SliderFloat("Character speed", &character_speed, 2.0f, 14.0f);
-            CascadedShadowConfig shadow_settings =
-                engine.GetCascadedShadowConfig();
-            bool shadow_settings_changed = ui.SliderFloat(
-                "Shadow bias", &shadow_settings.bias,
-                0.0f, 0.003f, "%.5f");
-            shadow_settings_changed = ui.SliderFloat(
-                "Normal bias", &shadow_settings.normal_bias,
-                0.0f, 0.006f, "%.5f") || shadow_settings_changed;
-            if (shadow_settings_changed) {
-                engine.SetCascadedShadowConfig(shadow_settings);
-            }
-            ui.TextFormat("Components: %u x %u",
-                          terrain_desc.component_count_x,
-                          terrain_desc.component_count_z);
-            ui.TextFormat("Quads/component: %u",
-                          terrain_desc.quads_per_component);
-        }
-        ui.EndWindow();
-    });
+    character_position.x += move.x * character_speed * delta_time;
+    character_position.z += move.z * character_speed * delta_time;
+    const float half_size_x = terrain_desc.size.x * 0.5f - 1.0f;
+    const float half_size_z = terrain_desc.size.y * 0.5f - 1.0f;
+    character_position.x =
+        Clamp(character_position.x, -half_size_x, half_size_x);
+    character_position.z =
+        Clamp(character_position.z, -half_size_z, half_size_z);
 
-    float camera_yaw = 0.0f;
-    float camera_pitch = Radians(28.0f);
-    bool rotating_camera = false;
-    Vec2 last_mouse_position(0.0f);
-    scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
-        const IKeyboardDevice* keyboard = input->GetKeyboard();
-        const IMouseDevice* mouse = input->GetMouse();
-        if (keyboard->IsKeyDown(KeyCode::Escape)) {
-            window->RequestClose();
-        }
+    character_velocity.y -= 18.0f * delta_time;
+    character_position.y += character_velocity.y * delta_time;
+    const float ground_height =
+        terrain.GetHeight(character_position.x, character_position.z) +
+        kCharacterHalfHeight;
+    if (character_position.y <= ground_height) {
+      character_position.y = ground_height;
+      character_velocity.y = 0.0f;
+      character_grounded = true;
+    }
+    character->GetTransform().SetPosition(character_position);
+    if (Dot(move, move) > 0.0001f) {
+      const float yaw = std::atan2(move.x, -move.z);
+      character->GetTransform().SetRotation(Vec3(0.0f, yaw, 0.0f));
+    }
 
-        const Vec2 mouse_position = mouse->GetPosition();
-        const bool right_mouse_down = mouse->IsButtonDown(MouseButton::Right);
-        if (right_mouse_down) {
-            if (!rotating_camera) {
-                rotating_camera = true;
-                last_mouse_position = mouse_position;
-            } else {
-                const float sensitivity = 0.0035f;
-                const Vec2 delta = mouse_position - last_mouse_position;
-                camera_yaw -= delta.x * sensitivity;
-                camera_pitch -= delta.y * sensitivity;
-                last_mouse_position = mouse_position;
-            }
-        } else {
-            rotating_camera = false;
-        }
+    const float aspect =
+        static_cast<float>(std::max(1u, renderer->GetRenderWidth())) /
+        static_cast<float>(std::max(1u, renderer->GetRenderHeight()));
+    const Vec3 target = character_position + Vec3(0.0f, 0.75f, 0.0f);
+    const Vec3 camera_offset(
+        std::sin(camera_yaw) * std::cos(camera_pitch) * camera_distance,
+        std::sin(camera_pitch) * camera_distance,
+        std::cos(camera_yaw) * std::cos(camera_pitch) * camera_distance);
+    const Vec3 camera_position(target + camera_offset);
+    camera.SetAspectRatio(aspect);
+    camera.SetPosition(camera_position);
+    camera.LookAt(target);
 
-        const float camera_turn_speed = 1.6f;
-        if (keyboard->IsKeyDown(KeyCode::Left)) {
-            camera_yaw += camera_turn_speed * delta_time;
-        }
-        if (keyboard->IsKeyDown(KeyCode::Right)) {
-            camera_yaw -= camera_turn_speed * delta_time;
-        }
-        if (keyboard->IsKeyDown(KeyCode::Up)) {
-            camera_pitch += camera_turn_speed * 0.6f * delta_time;
-        }
-        if (keyboard->IsKeyDown(KeyCode::Down)) {
-            camera_pitch -= camera_turn_speed * 0.6f * delta_time;
-        }
-        camera_pitch = Clamp(
-            camera_pitch, Radians(12.0f), Radians(72.0f));
+    if (LightComponent *sun_light = scene->GetLight(sun_light_handle)) {
+      sun_light->SetDirection(light_direction);
+      sun_light->SetColor(light_color);
+      sun_light->SetIntensity(light_intensity);
+    }
+  });
 
-        const Vec3 move_forward(
-            std::sin(camera_yaw), 0.0f, -std::cos(camera_yaw));
-        const Vec3 move_right(
-            std::cos(camera_yaw), 0.0f, std::sin(camera_yaw));
-        Vec3 move(0.0f);
-        if (keyboard->IsKeyDown(KeyCode::W)) {
-            move += move_forward;
-        }
-        if (keyboard->IsKeyDown(KeyCode::S)) {
-            move -= move_forward;
-        }
-        if (keyboard->IsKeyDown(KeyCode::D)) {
-            move += move_right;
-        }
-        if (keyboard->IsKeyDown(KeyCode::A)) {
-            move -= move_right;
-        }
-        if (Dot(move, move) > 0.0001f) {
-            move = Normalize(move);
-        }
-
-        const bool jump_pressed = keyboard->IsKeyDown(KeyCode::Space);
-        if (jump_pressed && !previous_jump_pressed && character_grounded) {
-            character_velocity.y = 7.0f;
-            character_grounded = false;
-        }
-        previous_jump_pressed = jump_pressed;
-
-        character_position.x += move.x * character_speed * delta_time;
-        character_position.z += move.z * character_speed * delta_time;
-        const float half_size_x = terrain_desc.size.x * 0.5f - 1.0f;
-        const float half_size_z = terrain_desc.size.y * 0.5f - 1.0f;
-        character_position.x =
-            Clamp(character_position.x, -half_size_x, half_size_x);
-        character_position.z =
-            Clamp(character_position.z, -half_size_z, half_size_z);
-
-        character_velocity.y -= 18.0f * delta_time;
-        character_position.y += character_velocity.y * delta_time;
-        const float ground_height =
-            terrain.GetHeight(character_position.x, character_position.z) +
-            kCharacterHalfHeight;
-        if (character_position.y <= ground_height) {
-            character_position.y = ground_height;
-            character_velocity.y = 0.0f;
-            character_grounded = true;
-        }
-        character->GetTransform().SetPosition(character_position);
-        if (Dot(move, move) > 0.0001f) {
-            const float yaw = std::atan2(move.x, -move.z);
-            character->GetTransform().SetRotation(
-                Vec3(0.0f, yaw, 0.0f));
-        }
-
-        const float aspect =
-            static_cast<float>(std::max(1u, renderer->GetRenderWidth())) /
-            static_cast<float>(std::max(1u, renderer->GetRenderHeight()));
-        const Vec3 target =
-            character_position + Vec3(0.0f, 0.75f, 0.0f);
-        const Vec3 camera_offset(
-            std::sin(camera_yaw) * std::cos(camera_pitch) * camera_distance,
-            std::sin(camera_pitch) * camera_distance,
-            std::cos(camera_yaw) * std::cos(camera_pitch) * camera_distance);
-        const Vec3 camera_position(
-            target + camera_offset);
-        camera.SetAspectRatio(aspect);
-        camera.SetPosition(camera_position);
-        camera.LookAt(target);
-
-        if (LightComponent* sun_light = scene->GetLight(sun_light_handle)) {
-            sun_light->SetDirection(light_direction);
-            sun_light->SetColor(light_color);
-            sun_light->SetIntensity(light_intensity);
-        }
-
-    });
-
-    engine.Run();
-    terrain.Cleanup();
-    return 0;
+  engine.Run();
+  terrain.Cleanup();
+  return 0;
 }

@@ -1,7 +1,7 @@
 #include "leisure/core/resource_manager.h"
-#include "leisure/rhi/rhi_factory.h"
-#include "leisure/rhi/rhi_environment.h"
 #include "leisure/rhi/rhi_device.h"
+#include "leisure/rhi/rhi_environment.h"
+#include "leisure/rhi/rhi_factory.h"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -15,8 +15,8 @@
 #include <unordered_map>
 #include <utility>
 
-#include <leisure/math/math.h>
 #include <leisure/core/logger.h>
+#include <leisure/math/math.h>
 
 // stb_image from tinygltf bundle
 #define STB_IMAGE_IMPLEMENTATION
@@ -34,3051 +34,3066 @@
 namespace leisure {
 namespace {
 
-std::string LowercaseExtension(const std::string& path) {
-    const std::filesystem::path fs_path(path);
-    std::string extension = fs_path.extension().string();
-    std::transform(extension.begin(), extension.end(), extension.begin(),
-                   [](unsigned char c) {
-                       return static_cast<char>(std::tolower(c));
-                   });
-    return extension;
+std::string LowercaseExtension(const std::string &path) {
+  const std::filesystem::path fs_path(path);
+  std::string extension = fs_path.extension().string();
+  std::transform(
+      extension.begin(), extension.end(), extension.begin(),
+      [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return extension;
 }
 
-std::string AppendResourcePathDiagnostics(
-    const std::string& message,
-    const ResourceLocation& location) {
-    return message + " (" + ResourceLocator::Describe(location) + ")";
+std::string AppendResourcePathDiagnostics(const std::string &message,
+                                          const ResourceLocation &location) {
+  return message + " (" + ResourceLocator::Describe(location) + ")";
 }
 
-void ExpandBounds(ResourceBounds* bounds, const Vec3& point) {
-    if (!bounds) {
-        return;
-    }
-    if (!bounds->valid) {
-        bounds->min = point;
-        bounds->max = point;
-        bounds->valid = true;
-        return;
-    }
-    bounds->min = Min(bounds->min, point);
-    bounds->max = Max(bounds->max, point);
+void ExpandBounds(ResourceBounds *bounds, const Vec3 &point) {
+  if (!bounds) {
+    return;
+  }
+  if (!bounds->valid) {
+    bounds->min = point;
+    bounds->max = point;
+    bounds->valid = true;
+    return;
+  }
+  bounds->min = Min(bounds->min, point);
+  bounds->max = Max(bounds->max, point);
 }
 
-std::array<Vec3, 8> BoundsCorners(const ResourceBounds& bounds) {
-    return {
-        Vec3(bounds.min.x, bounds.min.y, bounds.min.z),
-        Vec3(bounds.max.x, bounds.min.y, bounds.min.z),
-        Vec3(bounds.min.x, bounds.max.y, bounds.min.z),
-        Vec3(bounds.max.x, bounds.max.y, bounds.min.z),
-        Vec3(bounds.min.x, bounds.min.y, bounds.max.z),
-        Vec3(bounds.max.x, bounds.min.y, bounds.max.z),
-        Vec3(bounds.min.x, bounds.max.y, bounds.max.z),
-        Vec3(bounds.max.x, bounds.max.y, bounds.max.z),
-    };
+std::array<Vec3, 8> BoundsCorners(const ResourceBounds &bounds) {
+  return {
+      Vec3(bounds.min.x, bounds.min.y, bounds.min.z),
+      Vec3(bounds.max.x, bounds.min.y, bounds.min.z),
+      Vec3(bounds.min.x, bounds.max.y, bounds.min.z),
+      Vec3(bounds.max.x, bounds.max.y, bounds.min.z),
+      Vec3(bounds.min.x, bounds.min.y, bounds.max.z),
+      Vec3(bounds.max.x, bounds.min.y, bounds.max.z),
+      Vec3(bounds.min.x, bounds.max.y, bounds.max.z),
+      Vec3(bounds.max.x, bounds.max.y, bounds.max.z),
+  };
 }
 
-void MergeTransformedBounds(ResourceBounds* bounds,
-                            const ResourceBounds& source,
-                            const Mat4& transform) {
-    if (!bounds || !source.valid) {
-        return;
-    }
-    for (const Vec3& corner : BoundsCorners(source)) {
-        ExpandBounds(bounds, Vec3(transform * Vec4(corner, 1.0f)));
-    }
+void MergeTransformedBounds(ResourceBounds *bounds,
+                            const ResourceBounds &source,
+                            const Mat4 &transform) {
+  if (!bounds || !source.valid) {
+    return;
+  }
+  for (const Vec3 &corner : BoundsCorners(source)) {
+    ExpandBounds(bounds, Vec3(transform * Vec4(corner, 1.0f)));
+  }
 }
 
-bool LoadFloatImageRGBA(const std::string& path,
-                        std::vector<float>* out_pixels,
-                        int* out_width,
-                        int* out_height) {
-    if (!out_pixels || !out_width || !out_height) {
-        return false;
+bool LoadFloatImageRGBA(const std::string &path, std::vector<float> *out_pixels,
+                        int *out_width, int *out_height) {
+  if (!out_pixels || !out_width || !out_height) {
+    return false;
+  }
+
+  const std::string extension = LowercaseExtension(path);
+  if (extension == ".exr") {
+    float *exr_pixels = nullptr;
+    const char *exr_error = nullptr;
+    int width = 0;
+    int height = 0;
+    const int result =
+        LoadEXR(&exr_pixels, &width, &height, path.c_str(), &exr_error);
+    if (result != TINYEXR_SUCCESS || !exr_pixels) {
+      LOG_ERROR("Failed to load EXR: {} - {}", path,
+                exr_error ? exr_error : "unknown error");
+      if (exr_error) {
+        FreeEXRErrorMessage(exr_error);
+      }
+      return false;
     }
 
-    const std::string extension = LowercaseExtension(path);
-    if (extension == ".exr") {
-        float* exr_pixels = nullptr;
-        const char* exr_error = nullptr;
-        int width = 0;
-        int height = 0;
-        const int result =
-            LoadEXR(&exr_pixels, &width, &height, path.c_str(), &exr_error);
-        if (result != TINYEXR_SUCCESS || !exr_pixels) {
-            LOG_ERROR("Failed to load EXR: {} - {}",
-                      path, exr_error ? exr_error : "unknown error");
-            if (exr_error) {
-                FreeEXRErrorMessage(exr_error);
-            }
-            return false;
-        }
-
-        out_pixels->assign(
-            exr_pixels,
-            exr_pixels + static_cast<size_t>(width) * height * 4);
-        std::free(exr_pixels);
-        *out_width = width;
-        *out_height = height;
-        return true;
-    }
-
-    int channels = 0;
-    float* hdr_pixels =
-        stbi_loadf(path.c_str(), out_width, out_height, &channels, 4);
-    if (!hdr_pixels) {
-        LOG_ERROR("Failed to load HDR image: {} - {}",
-                  path, stbi_failure_reason());
-        return false;
-    }
-
-    out_pixels->assign(
-        hdr_pixels,
-        hdr_pixels + static_cast<size_t>(*out_width) * *out_height * 4);
-    stbi_image_free(hdr_pixels);
+    out_pixels->assign(exr_pixels,
+                       exr_pixels + static_cast<size_t>(width) * height * 4);
+    std::free(exr_pixels);
+    *out_width = width;
+    *out_height = height;
     return true;
+  }
+
+  int channels = 0;
+  float *hdr_pixels =
+      stbi_loadf(path.c_str(), out_width, out_height, &channels, 4);
+  if (!hdr_pixels) {
+    LOG_ERROR("Failed to load HDR image: {} - {}", path, stbi_failure_reason());
+    return false;
+  }
+
+  out_pixels->assign(hdr_pixels, hdr_pixels + static_cast<size_t>(*out_width) *
+                                                  *out_height * 4);
+  stbi_image_free(hdr_pixels);
+  return true;
 }
 
-bool TextureFormatFromVkFormat(uint32_t vk_format, RHITextureFormat* out) {
-    if (!out) {
-        return false;
-    }
+bool TextureFormatFromVkFormat(uint32_t vk_format, RHITextureFormat *out) {
+  if (!out) {
+    return false;
+  }
 
-    // KTX2 stores texture format identifiers using VkFormat numbers.
-    // Keep those file-format values explicit instead of coupling
-    // RHITextureFormat's public enum values to Vulkan.
-    constexpr uint32_t kVkFormatR8Unorm = 9;
-    constexpr uint32_t kVkFormatR8G8B8A8Unorm = 37;
-    constexpr uint32_t kVkFormatR8G8B8A8Srgb = 43;
-    constexpr uint32_t kVkFormatB8G8R8A8Unorm = 44;
-    constexpr uint32_t kVkFormatB8G8R8A8Srgb = 50;
-    constexpr uint32_t kVkFormatR16G16Sfloat = 83;
-    constexpr uint32_t kVkFormatR16G16B16A16Sfloat = 97;
-    constexpr uint32_t kVkFormatR32G32B32A32Sfloat = 109;
-    constexpr uint32_t kVkFormatBc1RgbUnormBlock = 131;
-    constexpr uint32_t kVkFormatBc1RgbSrgbBlock = 132;
-    constexpr uint32_t kVkFormatBc1RgbaUnormBlock = 133;
-    constexpr uint32_t kVkFormatBc1RgbaSrgbBlock = 134;
-    constexpr uint32_t kVkFormatBc2UnormBlock = 135;
-    constexpr uint32_t kVkFormatBc2SrgbBlock = 136;
-    constexpr uint32_t kVkFormatBc3UnormBlock = 137;
-    constexpr uint32_t kVkFormatBc3SrgbBlock = 138;
-    constexpr uint32_t kVkFormatBc4UnormBlock = 139;
-    constexpr uint32_t kVkFormatBc5UnormBlock = 141;
-    constexpr uint32_t kVkFormatBc6hUfloatBlock = 143;
-    constexpr uint32_t kVkFormatBc6hSfloatBlock = 144;
-    constexpr uint32_t kVkFormatBc7UnormBlock = 145;
-    constexpr uint32_t kVkFormatBc7SrgbBlock = 146;
-    constexpr uint32_t kVkFormatEtc2R8G8B8UnormBlock = 147;
-    constexpr uint32_t kVkFormatEtc2R8G8B8SrgbBlock = 148;
-    constexpr uint32_t kVkFormatEtc2R8G8B8A8UnormBlock = 151;
-    constexpr uint32_t kVkFormatEtc2R8G8B8A8SrgbBlock = 152;
-    constexpr uint32_t kVkFormatAstc4x4UnormBlock = 157;
-    constexpr uint32_t kVkFormatAstc4x4SrgbBlock = 158;
+  // KTX2 stores texture format identifiers using VkFormat numbers.
+  // Keep those file-format values explicit instead of coupling
+  // RHITextureFormat's public enum values to Vulkan.
+  constexpr uint32_t kVkFormatR8Unorm = 9;
+  constexpr uint32_t kVkFormatR8G8B8A8Unorm = 37;
+  constexpr uint32_t kVkFormatR8G8B8A8Srgb = 43;
+  constexpr uint32_t kVkFormatB8G8R8A8Unorm = 44;
+  constexpr uint32_t kVkFormatB8G8R8A8Srgb = 50;
+  constexpr uint32_t kVkFormatR16G16Sfloat = 83;
+  constexpr uint32_t kVkFormatR16G16B16A16Sfloat = 97;
+  constexpr uint32_t kVkFormatR32G32B32A32Sfloat = 109;
+  constexpr uint32_t kVkFormatBc1RgbUnormBlock = 131;
+  constexpr uint32_t kVkFormatBc1RgbSrgbBlock = 132;
+  constexpr uint32_t kVkFormatBc1RgbaUnormBlock = 133;
+  constexpr uint32_t kVkFormatBc1RgbaSrgbBlock = 134;
+  constexpr uint32_t kVkFormatBc2UnormBlock = 135;
+  constexpr uint32_t kVkFormatBc2SrgbBlock = 136;
+  constexpr uint32_t kVkFormatBc3UnormBlock = 137;
+  constexpr uint32_t kVkFormatBc3SrgbBlock = 138;
+  constexpr uint32_t kVkFormatBc4UnormBlock = 139;
+  constexpr uint32_t kVkFormatBc5UnormBlock = 141;
+  constexpr uint32_t kVkFormatBc6hUfloatBlock = 143;
+  constexpr uint32_t kVkFormatBc6hSfloatBlock = 144;
+  constexpr uint32_t kVkFormatBc7UnormBlock = 145;
+  constexpr uint32_t kVkFormatBc7SrgbBlock = 146;
+  constexpr uint32_t kVkFormatEtc2R8G8B8UnormBlock = 147;
+  constexpr uint32_t kVkFormatEtc2R8G8B8SrgbBlock = 148;
+  constexpr uint32_t kVkFormatEtc2R8G8B8A8UnormBlock = 151;
+  constexpr uint32_t kVkFormatEtc2R8G8B8A8SrgbBlock = 152;
+  constexpr uint32_t kVkFormatAstc4x4UnormBlock = 157;
+  constexpr uint32_t kVkFormatAstc4x4SrgbBlock = 158;
 
-    switch (vk_format) {
-        case kVkFormatR8Unorm:
-            *out = RHITextureFormat::R8_UNORM;
-            return true;
-        case kVkFormatR8G8B8A8Unorm:
-            *out = RHITextureFormat::R8G8B8A8_UNORM;
-            return true;
-        case kVkFormatR8G8B8A8Srgb:
-            *out = RHITextureFormat::R8G8B8A8_SRGB;
-            return true;
-        case kVkFormatB8G8R8A8Unorm:
-            *out = RHITextureFormat::B8G8R8A8_UNORM;
-            return true;
-        case kVkFormatB8G8R8A8Srgb:
-            *out = RHITextureFormat::B8G8R8A8_SRGB;
-            return true;
-        case kVkFormatR16G16B16A16Sfloat:
-            *out = RHITextureFormat::R16G16B16A16_SFLOAT;
-            return true;
-        case kVkFormatR16G16Sfloat:
-            *out = RHITextureFormat::R16G16_SFLOAT;
-            return true;
-        case kVkFormatR32G32B32A32Sfloat:
-            *out = RHITextureFormat::R32G32B32A32_SFLOAT;
-            return true;
-        case kVkFormatBc1RgbUnormBlock:
-            *out = RHITextureFormat::BC1_RGB_UNORM_BLOCK;
-            return true;
-        case kVkFormatBc1RgbSrgbBlock:
-            *out = RHITextureFormat::BC1_RGB_SRGB_BLOCK;
-            return true;
-        case kVkFormatBc1RgbaUnormBlock:
-            *out = RHITextureFormat::BC1_RGBA_UNORM_BLOCK;
-            return true;
-        case kVkFormatBc1RgbaSrgbBlock:
-            *out = RHITextureFormat::BC1_RGBA_SRGB_BLOCK;
-            return true;
-        case kVkFormatBc2UnormBlock:
-            *out = RHITextureFormat::BC2_UNORM_BLOCK;
-            return true;
-        case kVkFormatBc2SrgbBlock:
-            *out = RHITextureFormat::BC2_SRGB_BLOCK;
-            return true;
-        case kVkFormatBc3UnormBlock:
-            *out = RHITextureFormat::BC3_UNORM_BLOCK;
-            return true;
-        case kVkFormatBc3SrgbBlock:
-            *out = RHITextureFormat::BC3_SRGB_BLOCK;
-            return true;
-        case kVkFormatBc4UnormBlock:
-            *out = RHITextureFormat::BC4_UNORM_BLOCK;
-            return true;
-        case kVkFormatBc5UnormBlock:
-            *out = RHITextureFormat::BC5_UNORM_BLOCK;
-            return true;
-        case kVkFormatBc6hUfloatBlock:
-            *out = RHITextureFormat::BC6H_UFLOAT_BLOCK;
-            return true;
-        case kVkFormatBc6hSfloatBlock:
-            *out = RHITextureFormat::BC6H_SFLOAT_BLOCK;
-            return true;
-        case kVkFormatBc7UnormBlock:
-            *out = RHITextureFormat::BC7_UNORM_BLOCK;
-            return true;
-        case kVkFormatBc7SrgbBlock:
-            *out = RHITextureFormat::BC7_SRGB_BLOCK;
-            return true;
-        case kVkFormatEtc2R8G8B8UnormBlock:
-            *out = RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK;
-            return true;
-        case kVkFormatEtc2R8G8B8SrgbBlock:
-            *out = RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK;
-            return true;
-        case kVkFormatEtc2R8G8B8A8UnormBlock:
-            *out = RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK;
-            return true;
-        case kVkFormatEtc2R8G8B8A8SrgbBlock:
-            *out = RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK;
-            return true;
-        case kVkFormatAstc4x4UnormBlock:
-            *out = RHITextureFormat::ASTC_4x4_UNORM_BLOCK;
-            return true;
-        case kVkFormatAstc4x4SrgbBlock:
-            *out = RHITextureFormat::ASTC_4x4_SRGB_BLOCK;
-            return true;
-        default:
-            return false;
-    }
+  switch (vk_format) {
+  case kVkFormatR8Unorm:
+    *out = RHITextureFormat::R8_UNORM;
+    return true;
+  case kVkFormatR8G8B8A8Unorm:
+    *out = RHITextureFormat::R8G8B8A8_UNORM;
+    return true;
+  case kVkFormatR8G8B8A8Srgb:
+    *out = RHITextureFormat::R8G8B8A8_SRGB;
+    return true;
+  case kVkFormatB8G8R8A8Unorm:
+    *out = RHITextureFormat::B8G8R8A8_UNORM;
+    return true;
+  case kVkFormatB8G8R8A8Srgb:
+    *out = RHITextureFormat::B8G8R8A8_SRGB;
+    return true;
+  case kVkFormatR16G16B16A16Sfloat:
+    *out = RHITextureFormat::R16G16B16A16_SFLOAT;
+    return true;
+  case kVkFormatR16G16Sfloat:
+    *out = RHITextureFormat::R16G16_SFLOAT;
+    return true;
+  case kVkFormatR32G32B32A32Sfloat:
+    *out = RHITextureFormat::R32G32B32A32_SFLOAT;
+    return true;
+  case kVkFormatBc1RgbUnormBlock:
+    *out = RHITextureFormat::BC1_RGB_UNORM_BLOCK;
+    return true;
+  case kVkFormatBc1RgbSrgbBlock:
+    *out = RHITextureFormat::BC1_RGB_SRGB_BLOCK;
+    return true;
+  case kVkFormatBc1RgbaUnormBlock:
+    *out = RHITextureFormat::BC1_RGBA_UNORM_BLOCK;
+    return true;
+  case kVkFormatBc1RgbaSrgbBlock:
+    *out = RHITextureFormat::BC1_RGBA_SRGB_BLOCK;
+    return true;
+  case kVkFormatBc2UnormBlock:
+    *out = RHITextureFormat::BC2_UNORM_BLOCK;
+    return true;
+  case kVkFormatBc2SrgbBlock:
+    *out = RHITextureFormat::BC2_SRGB_BLOCK;
+    return true;
+  case kVkFormatBc3UnormBlock:
+    *out = RHITextureFormat::BC3_UNORM_BLOCK;
+    return true;
+  case kVkFormatBc3SrgbBlock:
+    *out = RHITextureFormat::BC3_SRGB_BLOCK;
+    return true;
+  case kVkFormatBc4UnormBlock:
+    *out = RHITextureFormat::BC4_UNORM_BLOCK;
+    return true;
+  case kVkFormatBc5UnormBlock:
+    *out = RHITextureFormat::BC5_UNORM_BLOCK;
+    return true;
+  case kVkFormatBc6hUfloatBlock:
+    *out = RHITextureFormat::BC6H_UFLOAT_BLOCK;
+    return true;
+  case kVkFormatBc6hSfloatBlock:
+    *out = RHITextureFormat::BC6H_SFLOAT_BLOCK;
+    return true;
+  case kVkFormatBc7UnormBlock:
+    *out = RHITextureFormat::BC7_UNORM_BLOCK;
+    return true;
+  case kVkFormatBc7SrgbBlock:
+    *out = RHITextureFormat::BC7_SRGB_BLOCK;
+    return true;
+  case kVkFormatEtc2R8G8B8UnormBlock:
+    *out = RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK;
+    return true;
+  case kVkFormatEtc2R8G8B8SrgbBlock:
+    *out = RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK;
+    return true;
+  case kVkFormatEtc2R8G8B8A8UnormBlock:
+    *out = RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK;
+    return true;
+  case kVkFormatEtc2R8G8B8A8SrgbBlock:
+    *out = RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK;
+    return true;
+  case kVkFormatAstc4x4UnormBlock:
+    *out = RHITextureFormat::ASTC_4x4_UNORM_BLOCK;
+    return true;
+  case kVkFormatAstc4x4SrgbBlock:
+    *out = RHITextureFormat::ASTC_4x4_SRGB_BLOCK;
+    return true;
+  default:
+    return false;
+  }
 }
 
 bool LinearEquivalentTextureFormat(RHITextureFormat format,
-                                   RHITextureFormat* out) {
-    if (!out) {
-        return false;
-    }
-    switch (format) {
-        case RHITextureFormat::R8G8B8A8_SRGB:
-            *out = RHITextureFormat::R8G8B8A8_UNORM;
-            return true;
-        case RHITextureFormat::B8G8R8A8_SRGB:
-            *out = RHITextureFormat::B8G8R8A8_UNORM;
-            return true;
-        case RHITextureFormat::BC1_RGB_SRGB_BLOCK:
-            *out = RHITextureFormat::BC1_RGB_UNORM_BLOCK;
-            return true;
-        case RHITextureFormat::BC1_RGBA_SRGB_BLOCK:
-            *out = RHITextureFormat::BC1_RGBA_UNORM_BLOCK;
-            return true;
-        case RHITextureFormat::BC2_SRGB_BLOCK:
-            *out = RHITextureFormat::BC2_UNORM_BLOCK;
-            return true;
-        case RHITextureFormat::BC3_SRGB_BLOCK:
-            *out = RHITextureFormat::BC3_UNORM_BLOCK;
-            return true;
-        case RHITextureFormat::BC7_SRGB_BLOCK:
-            *out = RHITextureFormat::BC7_UNORM_BLOCK;
-            return true;
-        case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK:
-            *out = RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK;
-            return true;
-        case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
-            *out = RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK;
-            return true;
-        case RHITextureFormat::ASTC_4x4_SRGB_BLOCK:
-            *out = RHITextureFormat::ASTC_4x4_UNORM_BLOCK;
-            return true;
-        default:
-            return false;
-    }
+                                   RHITextureFormat *out) {
+  if (!out) {
+    return false;
+  }
+  switch (format) {
+  case RHITextureFormat::R8G8B8A8_SRGB:
+    *out = RHITextureFormat::R8G8B8A8_UNORM;
+    return true;
+  case RHITextureFormat::B8G8R8A8_SRGB:
+    *out = RHITextureFormat::B8G8R8A8_UNORM;
+    return true;
+  case RHITextureFormat::BC1_RGB_SRGB_BLOCK:
+    *out = RHITextureFormat::BC1_RGB_UNORM_BLOCK;
+    return true;
+  case RHITextureFormat::BC1_RGBA_SRGB_BLOCK:
+    *out = RHITextureFormat::BC1_RGBA_UNORM_BLOCK;
+    return true;
+  case RHITextureFormat::BC2_SRGB_BLOCK:
+    *out = RHITextureFormat::BC2_UNORM_BLOCK;
+    return true;
+  case RHITextureFormat::BC3_SRGB_BLOCK:
+    *out = RHITextureFormat::BC3_UNORM_BLOCK;
+    return true;
+  case RHITextureFormat::BC7_SRGB_BLOCK:
+    *out = RHITextureFormat::BC7_UNORM_BLOCK;
+    return true;
+  case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK:
+    *out = RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK;
+    return true;
+  case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
+    *out = RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK;
+    return true;
+  case RHITextureFormat::ASTC_4x4_SRGB_BLOCK:
+    *out = RHITextureFormat::ASTC_4x4_UNORM_BLOCK;
+    return true;
+  default:
+    return false;
+  }
 }
 
-bool SupportsKTX2TranscodeOutput(const IRHIDevice* device,
+bool SupportsKTX2TranscodeOutput(const IRHIDevice *device,
                                  RHITextureFormat linear,
                                  RHITextureFormat srgb) {
-    if (!device) {
-        return false;
-    }
-    return ResourceManager::ChooseKTX2UploadFormat(device, linear).supported &&
-           ResourceManager::ChooseKTX2UploadFormat(device, srgb).supported;
+  if (!device) {
+    return false;
+  }
+  return ResourceManager::ChooseKTX2UploadFormat(device, linear).supported &&
+         ResourceManager::ChooseKTX2UploadFormat(device, srgb).supported;
 }
 
 constexpr RHITextureFormatFeatureFlags RequiredTextureUploadFeatures() {
-    return TextureFormatFeature(RHITextureFormatFeature::Sampled) |
-           TextureFormatFeature(RHITextureFormatFeature::TransferDst);
+  return TextureFormatFeature(RHITextureFormatFeature::Sampled) |
+         TextureFormatFeature(RHITextureFormatFeature::TransferDst);
 }
 
-std::string DescribeTextureFormatFeatureState(
-    const IRHIDevice* device,
-    RHITextureFormat format) {
-    const RHITextureFormatFeatureFlags features =
-        device ? device->GetTextureFormatFeatures(format) : 0u;
-    return std::string(RHITextureFormatName(format)) + "=" +
-           RHITextureFormatFeatureFlagsToString(features);
+std::string DescribeTextureFormatFeatureState(const IRHIDevice *device,
+                                              RHITextureFormat format) {
+  const RHITextureFormatFeatureFlags features =
+      device ? device->GetTextureFormatFeatures(format) : 0u;
+  return std::string(RHITextureFormatName(format)) + "=" +
+         RHITextureFormatFeatureFlagsToString(features);
 }
 
 std::string DescribeTextureUploadFormatChoice(
-    const IRHIDevice* device,
-    const ResourceManager::TextureUploadFormatChoice& choice) {
-    return "requested format " +
-           std::string(RHITextureFormatName(choice.requested_format)) +
-           ", selected format " +
-           RHITextureFormatName(choice.selected_format) +
-           ", required features " +
-           RHITextureFormatFeatureFlagsToString(
-               RequiredTextureUploadFeatures()) +
-           ", selected features " +
-           RHITextureFormatFeatureFlagsToString(
-               device ? device->GetTextureFormatFeatures(
-                            choice.selected_format) :
-                        0u);
+    const IRHIDevice *device,
+    const ResourceManager::TextureUploadFormatChoice &choice) {
+  return "requested format " +
+         std::string(RHITextureFormatName(choice.requested_format)) +
+         ", selected format " + RHITextureFormatName(choice.selected_format) +
+         ", required features " +
+         RHITextureFormatFeatureFlagsToString(RequiredTextureUploadFeatures()) +
+         ", selected features " +
+         RHITextureFormatFeatureFlagsToString(
+             device ? device->GetTextureFormatFeatures(choice.selected_format)
+                    : 0u);
 }
 
-std::string DescribeRGBA32KTXFallbackFeatureState(
-    const IRHIDevice* device) {
-    return "required features " +
-           RHITextureFormatFeatureFlagsToString(
-               RequiredTextureUploadFeatures()) +
-           ", " +
-           DescribeTextureFormatFeatureState(
-               device, RHITextureFormat::R8G8B8A8_UNORM) +
-           ", " +
-           DescribeTextureFormatFeatureState(
-               device, RHITextureFormat::R8G8B8A8_SRGB);
+std::string DescribeRGBA32KTXFallbackFeatureState(const IRHIDevice *device) {
+  return "required features " +
+         RHITextureFormatFeatureFlagsToString(RequiredTextureUploadFeatures()) +
+         ", " +
+         DescribeTextureFormatFeatureState(device,
+                                           RHITextureFormat::R8G8B8A8_UNORM) +
+         ", " +
+         DescribeTextureFormatFeatureState(device,
+                                           RHITextureFormat::R8G8B8A8_SRGB);
 }
 
-ktx_transcode_fmt_e ToKTXTranscodeFormat(
-    ResourceManager::KTX2TranscodeTarget target) {
-    switch (target) {
-        case ResourceManager::KTX2TranscodeTarget::ASTC_4x4_RGBA:
-            return KTX_TTF_ASTC_4x4_RGBA;
-        case ResourceManager::KTX2TranscodeTarget::ETC2_RGBA:
-            return KTX_TTF_ETC2_RGBA;
-        case ResourceManager::KTX2TranscodeTarget::BC7_RGBA:
-            return KTX_TTF_BC7_RGBA;
-        case ResourceManager::KTX2TranscodeTarget::BC3_RGBA:
-            return KTX_TTF_BC3_RGBA;
-        case ResourceManager::KTX2TranscodeTarget::RGBA32:
-        default:
-            return KTX_TTF_RGBA32;
-    }
+ktx_transcode_fmt_e
+ToKTXTranscodeFormat(ResourceManager::KTX2TranscodeTarget target) {
+  switch (target) {
+  case ResourceManager::KTX2TranscodeTarget::ASTC_4x4_RGBA:
+    return KTX_TTF_ASTC_4x4_RGBA;
+  case ResourceManager::KTX2TranscodeTarget::ETC2_RGBA:
+    return KTX_TTF_ETC2_RGBA;
+  case ResourceManager::KTX2TranscodeTarget::BC7_RGBA:
+    return KTX_TTF_BC7_RGBA;
+  case ResourceManager::KTX2TranscodeTarget::BC3_RGBA:
+    return KTX_TTF_BC3_RGBA;
+  case ResourceManager::KTX2TranscodeTarget::RGBA32:
+  default:
+    return KTX_TTF_RGBA32;
+  }
 }
 
 uint16_t Float32ToFloat16Bits(float value) {
-    uint32_t bits = 0;
-    static_assert(sizeof(bits) == sizeof(value));
-    std::memcpy(&bits, &value, sizeof(bits));
+  uint32_t bits = 0;
+  static_assert(sizeof(bits) == sizeof(value));
+  std::memcpy(&bits, &value, sizeof(bits));
 
-    const uint32_t sign = (bits >> 16u) & 0x8000u;
-    const uint32_t exponent = (bits >> 23u) & 0xffu;
-    uint32_t mantissa = bits & 0x7fffffu;
+  const uint32_t sign = (bits >> 16u) & 0x8000u;
+  const uint32_t exponent = (bits >> 23u) & 0xffu;
+  uint32_t mantissa = bits & 0x7fffffu;
 
-    if (exponent == 0xffu) {
-        return static_cast<uint16_t>(
-            sign | (mantissa == 0u ? 0x7c00u : 0x7e00u));
+  if (exponent == 0xffu) {
+    return static_cast<uint16_t>(sign | (mantissa == 0u ? 0x7c00u : 0x7e00u));
+  }
+
+  int32_t half_exponent = static_cast<int32_t>(exponent) - 127 + 15;
+  if (half_exponent >= 31) {
+    return static_cast<uint16_t>(sign | 0x7c00u);
+  }
+  if (half_exponent <= 0) {
+    if (half_exponent < -10) {
+      return static_cast<uint16_t>(sign);
     }
+    mantissa |= 0x800000u;
+    const uint32_t shift = static_cast<uint32_t>(14 - half_exponent);
+    uint32_t rounded = mantissa >> shift;
+    if (((mantissa >> (shift - 1u)) & 1u) != 0u) {
+      ++rounded;
+    }
+    return static_cast<uint16_t>(sign | rounded);
+  }
 
-    int32_t half_exponent =
-        static_cast<int32_t>(exponent) - 127 + 15;
+  mantissa += 0x1000u;
+  if ((mantissa & 0x800000u) != 0u) {
+    mantissa = 0u;
+    ++half_exponent;
     if (half_exponent >= 31) {
-        return static_cast<uint16_t>(sign | 0x7c00u);
+      return static_cast<uint16_t>(sign | 0x7c00u);
     }
-    if (half_exponent <= 0) {
-        if (half_exponent < -10) {
-            return static_cast<uint16_t>(sign);
-        }
-        mantissa |= 0x800000u;
-        const uint32_t shift = static_cast<uint32_t>(14 - half_exponent);
-        uint32_t rounded = mantissa >> shift;
-        if (((mantissa >> (shift - 1u)) & 1u) != 0u) {
-            ++rounded;
-        }
-        return static_cast<uint16_t>(sign | rounded);
-    }
+  }
 
-    mantissa += 0x1000u;
-    if ((mantissa & 0x800000u) != 0u) {
-        mantissa = 0u;
-        ++half_exponent;
-        if (half_exponent >= 31) {
-            return static_cast<uint16_t>(sign | 0x7c00u);
-        }
-    }
-
-    return static_cast<uint16_t>(
-        sign | (static_cast<uint32_t>(half_exponent) << 10u) |
-        (mantissa >> 13u));
+  return static_cast<uint16_t>(
+      sign | (static_cast<uint32_t>(half_exponent) << 10u) | (mantissa >> 13u));
 }
 
-std::vector<uint16_t> ConvertFloatRGBA32ToFloatRGBA16(
-    const std::vector<float>& pixels) {
-    std::vector<uint16_t> result;
-    result.reserve(pixels.size());
-    for (float value : pixels) {
-        result.push_back(Float32ToFloat16Bits(value));
-    }
-    return result;
+std::vector<uint16_t>
+ConvertFloatRGBA32ToFloatRGBA16(const std::vector<float> &pixels) {
+  std::vector<uint16_t> result;
+  result.reserve(pixels.size());
+  for (float value : pixels) {
+    result.push_back(Float32ToFloat16Bits(value));
+  }
+  return result;
 }
 
 size_t ComponentSize(int component_type) {
-    switch (component_type) {
-        case TINYGLTF_COMPONENT_TYPE_BYTE:
-        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
-            return sizeof(uint8_t);
-        case TINYGLTF_COMPONENT_TYPE_SHORT:
-        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
-            return sizeof(uint16_t);
-        case TINYGLTF_COMPONENT_TYPE_INT:
-        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
-        case TINYGLTF_COMPONENT_TYPE_FLOAT:
-            return sizeof(uint32_t);
-        case TINYGLTF_COMPONENT_TYPE_DOUBLE:
-            return sizeof(double);
-        default:
-            return 0;
-    }
+  switch (component_type) {
+  case TINYGLTF_COMPONENT_TYPE_BYTE:
+  case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
+    return sizeof(uint8_t);
+  case TINYGLTF_COMPONENT_TYPE_SHORT:
+  case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
+    return sizeof(uint16_t);
+  case TINYGLTF_COMPONENT_TYPE_INT:
+  case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
+  case TINYGLTF_COMPONENT_TYPE_FLOAT:
+    return sizeof(uint32_t);
+  case TINYGLTF_COMPONENT_TYPE_DOUBLE:
+    return sizeof(double);
+  default:
+    return 0;
+  }
 }
 
-const uint8_t* AccessorData(const tinygltf::Model& gltf,
-                            const tinygltf::Accessor& accessor) {
-    if (accessor.bufferView < 0 ||
-        accessor.bufferView >= static_cast<int>(gltf.bufferViews.size())) {
-        return nullptr;
-    }
-    const auto& buffer_view = gltf.bufferViews[accessor.bufferView];
-    if (buffer_view.buffer < 0 ||
-        buffer_view.buffer >= static_cast<int>(gltf.buffers.size())) {
-        return nullptr;
-    }
-    const auto& buffer = gltf.buffers[buffer_view.buffer];
-    const size_t offset = buffer_view.byteOffset + accessor.byteOffset;
-    return offset < buffer.data.size() ? buffer.data.data() + offset : nullptr;
+const uint8_t *AccessorData(const tinygltf::Model &gltf,
+                            const tinygltf::Accessor &accessor) {
+  if (accessor.bufferView < 0 ||
+      accessor.bufferView >= static_cast<int>(gltf.bufferViews.size())) {
+    return nullptr;
+  }
+  const auto &buffer_view = gltf.bufferViews[accessor.bufferView];
+  if (buffer_view.buffer < 0 ||
+      buffer_view.buffer >= static_cast<int>(gltf.buffers.size())) {
+    return nullptr;
+  }
+  const auto &buffer = gltf.buffers[buffer_view.buffer];
+  const size_t offset = buffer_view.byteOffset + accessor.byteOffset;
+  return offset < buffer.data.size() ? buffer.data.data() + offset : nullptr;
 }
 
-size_t AccessorStride(const tinygltf::Model& gltf,
-                      const tinygltf::Accessor& accessor) {
-    if (accessor.bufferView < 0 ||
-        accessor.bufferView >= static_cast<int>(gltf.bufferViews.size())) {
-        return 0;
-    }
-    const auto& buffer_view = gltf.bufferViews[accessor.bufferView];
-    const int stride = accessor.ByteStride(buffer_view);
-    if (stride > 0) {
-        return static_cast<size_t>(stride);
-    }
-    return ComponentSize(accessor.componentType) *
-           static_cast<size_t>(tinygltf::GetNumComponentsInType(accessor.type));
+size_t AccessorStride(const tinygltf::Model &gltf,
+                      const tinygltf::Accessor &accessor) {
+  if (accessor.bufferView < 0 ||
+      accessor.bufferView >= static_cast<int>(gltf.bufferViews.size())) {
+    return 0;
+  }
+  const auto &buffer_view = gltf.bufferViews[accessor.bufferView];
+  const int stride = accessor.ByteStride(buffer_view);
+  if (stride > 0) {
+    return static_cast<size_t>(stride);
+  }
+  return ComponentSize(accessor.componentType) *
+         static_cast<size_t>(tinygltf::GetNumComponentsInType(accessor.type));
 }
 
-float ReadFloatComponent(const uint8_t* data, int component_type,
+float ReadFloatComponent(const uint8_t *data, int component_type,
                          bool normalized) {
-    switch (component_type) {
-        case TINYGLTF_COMPONENT_TYPE_FLOAT:
-            return *reinterpret_cast<const float*>(data);
-        case TINYGLTF_COMPONENT_TYPE_DOUBLE:
-            return static_cast<float>(*reinterpret_cast<const double*>(data));
-        case TINYGLTF_COMPONENT_TYPE_BYTE: {
-            const int8_t value = *reinterpret_cast<const int8_t*>(data);
-            return normalized ? std::max(-1.0f, value / 127.0f)
-                              : static_cast<float>(value);
-        }
-        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE: {
-            const uint8_t value = *data;
-            return normalized ? value / 255.0f : static_cast<float>(value);
-        }
-        case TINYGLTF_COMPONENT_TYPE_SHORT: {
-            const int16_t value = *reinterpret_cast<const int16_t*>(data);
-            return normalized ? std::max(-1.0f, value / 32767.0f)
-                              : static_cast<float>(value);
-        }
-        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT: {
-            const uint16_t value = *reinterpret_cast<const uint16_t*>(data);
-            return normalized ? value / 65535.0f : static_cast<float>(value);
-        }
-        case TINYGLTF_COMPONENT_TYPE_INT:
-            return static_cast<float>(*reinterpret_cast<const int32_t*>(data));
-        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
-            return static_cast<float>(*reinterpret_cast<const uint32_t*>(data));
-        default:
-            return 0.0f;
-    }
+  switch (component_type) {
+  case TINYGLTF_COMPONENT_TYPE_FLOAT:
+    return *reinterpret_cast<const float *>(data);
+  case TINYGLTF_COMPONENT_TYPE_DOUBLE:
+    return static_cast<float>(*reinterpret_cast<const double *>(data));
+  case TINYGLTF_COMPONENT_TYPE_BYTE: {
+    const int8_t value = *reinterpret_cast<const int8_t *>(data);
+    return normalized ? std::max(-1.0f, value / 127.0f)
+                      : static_cast<float>(value);
+  }
+  case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE: {
+    const uint8_t value = *data;
+    return normalized ? value / 255.0f : static_cast<float>(value);
+  }
+  case TINYGLTF_COMPONENT_TYPE_SHORT: {
+    const int16_t value = *reinterpret_cast<const int16_t *>(data);
+    return normalized ? std::max(-1.0f, value / 32767.0f)
+                      : static_cast<float>(value);
+  }
+  case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT: {
+    const uint16_t value = *reinterpret_cast<const uint16_t *>(data);
+    return normalized ? value / 65535.0f : static_cast<float>(value);
+  }
+  case TINYGLTF_COMPONENT_TYPE_INT:
+    return static_cast<float>(*reinterpret_cast<const int32_t *>(data));
+  case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
+    return static_cast<float>(*reinterpret_cast<const uint32_t *>(data));
+  default:
+    return 0.0f;
+  }
 }
 
-uint32_t ReadUnsignedComponent(const uint8_t* data, int component_type) {
-    switch (component_type) {
-        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
-            return *data;
-        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
-            return *reinterpret_cast<const uint16_t*>(data);
-        case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
-            return *reinterpret_cast<const uint32_t*>(data);
-        default:
-            return 0;
-    }
+uint32_t ReadUnsignedComponent(const uint8_t *data, int component_type) {
+  switch (component_type) {
+  case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
+    return *data;
+  case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
+    return *reinterpret_cast<const uint16_t *>(data);
+  case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
+    return *reinterpret_cast<const uint32_t *>(data);
+  default:
+    return 0;
+  }
 }
 
-bool ReadScalarAccessor(const tinygltf::Model& gltf,
-                        const tinygltf::Accessor& accessor,
-                        std::vector<float>* values) {
-    if (!values || accessor.type != TINYGLTF_TYPE_SCALAR) {
-        return false;
-    }
-    const uint8_t* data = AccessorData(gltf, accessor);
-    const size_t stride = AccessorStride(gltf, accessor);
-    if (!data || stride == 0) {
-        return false;
-    }
-    values->resize(accessor.count);
-    for (size_t i = 0; i < accessor.count; ++i) {
-        (*values)[i] = ReadFloatComponent(
-            data + i * stride, accessor.componentType, accessor.normalized);
-    }
-    return true;
+bool ReadScalarAccessor(const tinygltf::Model &gltf,
+                        const tinygltf::Accessor &accessor,
+                        std::vector<float> *values) {
+  if (!values || accessor.type != TINYGLTF_TYPE_SCALAR) {
+    return false;
+  }
+  const uint8_t *data = AccessorData(gltf, accessor);
+  const size_t stride = AccessorStride(gltf, accessor);
+  if (!data || stride == 0) {
+    return false;
+  }
+  values->resize(accessor.count);
+  for (size_t i = 0; i < accessor.count; ++i) {
+    (*values)[i] = ReadFloatComponent(data + i * stride, accessor.componentType,
+                                      accessor.normalized);
+  }
+  return true;
 }
 
-bool ReadVectorAccessor(const tinygltf::Model& gltf,
-                        const tinygltf::Accessor& accessor,
-                        std::vector<Vec4>* values) {
-    if (!values) {
-        return false;
+bool ReadVectorAccessor(const tinygltf::Model &gltf,
+                        const tinygltf::Accessor &accessor,
+                        std::vector<Vec4> *values) {
+  if (!values) {
+    return false;
+  }
+  const int component_count = tinygltf::GetNumComponentsInType(accessor.type);
+  if (component_count < 2 || component_count > 4) {
+    return false;
+  }
+  const uint8_t *data = AccessorData(gltf, accessor);
+  const size_t stride = AccessorStride(gltf, accessor);
+  const size_t component_size = ComponentSize(accessor.componentType);
+  if (!data || stride == 0 || component_size == 0) {
+    return false;
+  }
+  values->resize(accessor.count, Vec4(0.0f));
+  for (size_t i = 0; i < accessor.count; ++i) {
+    for (int component = 0; component < component_count; ++component) {
+      (*values)[i][component] =
+          ReadFloatComponent(data + i * stride + component * component_size,
+                             accessor.componentType, accessor.normalized);
     }
-    const int component_count =
-        tinygltf::GetNumComponentsInType(accessor.type);
-    if (component_count < 2 || component_count > 4) {
-        return false;
-    }
-    const uint8_t* data = AccessorData(gltf, accessor);
-    const size_t stride = AccessorStride(gltf, accessor);
-    const size_t component_size = ComponentSize(accessor.componentType);
-    if (!data || stride == 0 || component_size == 0) {
-        return false;
-    }
-    values->resize(accessor.count, Vec4(0.0f));
-    for (size_t i = 0; i < accessor.count; ++i) {
-        for (int component = 0; component < component_count; ++component) {
-            (*values)[i][component] = ReadFloatComponent(
-                data + i * stride + component * component_size,
-                accessor.componentType, accessor.normalized);
-        }
-    }
-    return true;
+  }
+  return true;
 }
 
-bool ReadMatrixAccessor(const tinygltf::Model& gltf,
-                        const tinygltf::Accessor& accessor,
-                        std::vector<Mat4>* values) {
-    if (!values || accessor.type != TINYGLTF_TYPE_MAT4 ||
-        accessor.componentType != TINYGLTF_COMPONENT_TYPE_FLOAT) {
-        return false;
+bool ReadMatrixAccessor(const tinygltf::Model &gltf,
+                        const tinygltf::Accessor &accessor,
+                        std::vector<Mat4> *values) {
+  if (!values || accessor.type != TINYGLTF_TYPE_MAT4 ||
+      accessor.componentType != TINYGLTF_COMPONENT_TYPE_FLOAT) {
+    return false;
+  }
+  const uint8_t *data = AccessorData(gltf, accessor);
+  const size_t stride = AccessorStride(gltf, accessor);
+  if (!data || stride == 0) {
+    return false;
+  }
+  values->resize(accessor.count, Mat4(1.0f));
+  for (size_t i = 0; i < accessor.count; ++i) {
+    const float *matrix = reinterpret_cast<const float *>(data + i * stride);
+    for (size_t column = 0; column < 4; ++column) {
+      for (size_t row = 0; row < 4; ++row) {
+        (*values)[i][column][row] = matrix[column * 4 + row];
+      }
     }
-    const uint8_t* data = AccessorData(gltf, accessor);
-    const size_t stride = AccessorStride(gltf, accessor);
-    if (!data || stride == 0) {
-        return false;
-    }
-    values->resize(accessor.count, Mat4(1.0f));
-    for (size_t i = 0; i < accessor.count; ++i) {
-        const float* matrix =
-            reinterpret_cast<const float*>(data + i * stride);
-        for (size_t column = 0; column < 4; ++column) {
-            for (size_t row = 0; row < 4; ++row) {
-                (*values)[i][column][row] = matrix[column * 4 + row];
-            }
-        }
-    }
-    return true;
+  }
+  return true;
 }
 
-GLTFNodeTransform ReadNodeTransform(const tinygltf::Node& node) {
-    GLTFNodeTransform transform;
-    if (node.matrix.size() == 16) {
-        transform.uses_matrix = true;
-        for (size_t column = 0; column < 4; ++column) {
-            for (size_t row = 0; row < 4; ++row) {
-                transform.matrix[column][row] =
-                    static_cast<float>(node.matrix[column * 4 + row]);
-            }
-        }
-        return transform;
-    }
-    if (node.translation.size() == 3) {
-        transform.translation = Vec3(
-            static_cast<float>(node.translation[0]),
-            static_cast<float>(node.translation[1]),
-            static_cast<float>(node.translation[2]));
-    }
-    if (node.rotation.size() == 4) {
-        transform.rotation = Quat(
-            static_cast<float>(node.rotation[3]),
-            static_cast<float>(node.rotation[0]),
-            static_cast<float>(node.rotation[1]),
-            static_cast<float>(node.rotation[2]));
-    }
-    if (node.scale.size() == 3) {
-        transform.scale = Vec3(
-            static_cast<float>(node.scale[0]),
-            static_cast<float>(node.scale[1]),
-            static_cast<float>(node.scale[2]));
+GLTFNodeTransform ReadNodeTransform(const tinygltf::Node &node) {
+  GLTFNodeTransform transform;
+  if (node.matrix.size() == 16) {
+    transform.uses_matrix = true;
+    for (size_t column = 0; column < 4; ++column) {
+      for (size_t row = 0; row < 4; ++row) {
+        transform.matrix[column][row] =
+            static_cast<float>(node.matrix[column * 4 + row]);
+      }
     }
     return transform;
+  }
+  if (node.translation.size() == 3) {
+    transform.translation = Vec3(static_cast<float>(node.translation[0]),
+                                 static_cast<float>(node.translation[1]),
+                                 static_cast<float>(node.translation[2]));
+  }
+  if (node.rotation.size() == 4) {
+    transform.rotation = Quat(static_cast<float>(node.rotation[3]),
+                              static_cast<float>(node.rotation[0]),
+                              static_cast<float>(node.rotation[1]),
+                              static_cast<float>(node.rotation[2]));
+  }
+  if (node.scale.size() == 3) {
+    transform.scale = Vec3(static_cast<float>(node.scale[0]),
+                           static_cast<float>(node.scale[1]),
+                           static_cast<float>(node.scale[2]));
+  }
+  return transform;
 }
 
-}  // namespace
+} // namespace
 
-ResourceManager::ResourceManager(IRHIDevice* device,
-                                 const ResourceLocator& locator)
+ResourceManager::ResourceManager(IRHIDevice *device,
+                                 const ResourceLocator &locator)
     : device_(device), locator_(&locator) {
 
-    // Create default sampler
-    RHISamplerDesc sampler_desc;
-    sampler_desc.min_filter = RHISamplerFilter::Linear;
-    sampler_desc.mag_filter = RHISamplerFilter::Linear;
-    sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
-    sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
-    sampler_desc.max_anisotropy = 1.0f;
-    default_sampler_ = CreateRHISampler(device_, sampler_desc);
+  // Create default sampler
+  RHISamplerDesc sampler_desc;
+  sampler_desc.min_filter = RHISamplerFilter::Linear;
+  sampler_desc.mag_filter = RHISamplerFilter::Linear;
+  sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
+  sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
+  sampler_desc.max_anisotropy = 1.0f;
+  default_sampler_ = CreateRHISampler(device_, sampler_desc);
 
-    LOG_INFO("ResourceManager initialized");
+  LOG_INFO("ResourceManager initialized");
 }
 
 ResourceManager::~ResourceManager() {
-    ClearCache();
-    default_sampler_.reset();
-    LOG_INFO("ResourceManager destroyed");
+  ClearCache();
+  default_sampler_.reset();
+  LOG_INFO("ResourceManager destroyed");
 }
 
 uint32_t ResourceManager::AllocateResourceGeneration() {
-    const uint32_t generation = next_resource_generation_++;
-    if (next_resource_generation_ == 0) {
-        next_resource_generation_ = 1;
-    }
-    return generation == 0 ? AllocateResourceGeneration() : generation;
+  const uint32_t generation = next_resource_generation_++;
+  if (next_resource_generation_ == 0) {
+    next_resource_generation_ = 1;
+  }
+  return generation == 0 ? AllocateResourceGeneration() : generation;
 }
 
-TextureResourceHandle ResourceManager::StoreTextureResource(
-    const std::string& cache_key, std::unique_ptr<Texture> texture) {
-    if (!texture) {
-        return {};
-    }
+TextureResourceHandle
+ResourceManager::StoreTextureResource(const std::string &cache_key,
+                                      std::unique_ptr<Texture> texture) {
+  if (!texture) {
+    return {};
+  }
 
-    ResourceSlot<Texture> slot;
-    slot.resource = std::move(texture);
-    slot.generation = AllocateResourceGeneration();
+  ResourceSlot<Texture> slot;
+  slot.resource = std::move(texture);
+  slot.generation = AllocateResourceGeneration();
 
-    TextureResourceHandle handle;
-    handle.id.index = static_cast<uint32_t>(texture_slots_.size());
-    handle.id.generation = slot.generation;
-    texture_slots_.push_back(std::move(slot));
-    textures_[cache_key] = handle;
-    return handle;
+  TextureResourceHandle handle;
+  handle.id.index = static_cast<uint32_t>(texture_slots_.size());
+  handle.id.generation = slot.generation;
+  texture_slots_.push_back(std::move(slot));
+  textures_[cache_key] = handle;
+  return handle;
 }
 
-MeshResourceHandle ResourceManager::StoreMeshResource(
-    const std::string& cache_key, std::unique_ptr<Mesh> mesh) {
-    if (!mesh) {
-        return {};
-    }
+MeshResourceHandle
+ResourceManager::StoreMeshResource(const std::string &cache_key,
+                                   std::unique_ptr<Mesh> mesh) {
+  if (!mesh) {
+    return {};
+  }
 
-    ResourceSlot<Mesh> slot;
-    slot.resource = std::move(mesh);
-    slot.generation = AllocateResourceGeneration();
+  ResourceSlot<Mesh> slot;
+  slot.resource = std::move(mesh);
+  slot.generation = AllocateResourceGeneration();
 
-    MeshResourceHandle handle;
-    handle.id.index = static_cast<uint32_t>(mesh_slots_.size());
-    handle.id.generation = slot.generation;
-    mesh_slots_.push_back(std::move(slot));
-    meshes_[cache_key] = handle;
-    return handle;
+  MeshResourceHandle handle;
+  handle.id.index = static_cast<uint32_t>(mesh_slots_.size());
+  handle.id.generation = slot.generation;
+  mesh_slots_.push_back(std::move(slot));
+  meshes_[cache_key] = handle;
+  return handle;
 }
 
-GLTFModelResourceHandle ResourceManager::StoreGLTFModelResource(
-    const std::string& cache_key, std::unique_ptr<GLTFModel> model) {
-    if (!model) {
-        return {};
-    }
+GLTFModelResourceHandle
+ResourceManager::StoreGLTFModelResource(const std::string &cache_key,
+                                        std::unique_ptr<GLTFModel> model) {
+  if (!model) {
+    return {};
+  }
 
-    ResourceSlot<GLTFModel> slot;
-    slot.resource = std::move(model);
-    slot.generation = AllocateResourceGeneration();
+  ResourceSlot<GLTFModel> slot;
+  slot.resource = std::move(model);
+  slot.generation = AllocateResourceGeneration();
 
-    GLTFModelResourceHandle handle;
-    handle.id.index = static_cast<uint32_t>(gltf_model_slots_.size());
-    handle.id.generation = slot.generation;
-    gltf_model_slots_.push_back(std::move(slot));
-    gltf_models_[cache_key] = handle;
-    return handle;
+  GLTFModelResourceHandle handle;
+  handle.id.index = static_cast<uint32_t>(gltf_model_slots_.size());
+  handle.id.generation = slot.generation;
+  gltf_model_slots_.push_back(std::move(slot));
+  gltf_models_[cache_key] = handle;
+  return handle;
 }
 
 EnvironmentMapResourceHandle ResourceManager::StoreEnvironmentMapResource(
-    const std::string& cache_key,
-    std::unique_ptr<EnvironmentMap> environment) {
-    if (!environment) {
-        return {};
-    }
+    const std::string &cache_key, std::unique_ptr<EnvironmentMap> environment) {
+  if (!environment) {
+    return {};
+  }
 
-    ResourceSlot<EnvironmentMap> slot;
-    slot.resource = std::move(environment);
-    slot.generation = AllocateResourceGeneration();
+  ResourceSlot<EnvironmentMap> slot;
+  slot.resource = std::move(environment);
+  slot.generation = AllocateResourceGeneration();
 
-    EnvironmentMapResourceHandle handle;
-    handle.id.index = static_cast<uint32_t>(environment_map_slots_.size());
-    handle.id.generation = slot.generation;
-    environment_map_slots_.push_back(std::move(slot));
-    environment_maps_[cache_key] = handle;
-    return handle;
+  EnvironmentMapResourceHandle handle;
+  handle.id.index = static_cast<uint32_t>(environment_map_slots_.size());
+  handle.id.generation = slot.generation;
+  environment_map_slots_.push_back(std::move(slot));
+  environment_maps_[cache_key] = handle;
+  return handle;
 }
 
-Texture* ResourceManager::GetTexture(TextureResourceHandle handle) {
-    return const_cast<Texture*>(
-        std::as_const(*this).GetTexture(handle));
+Texture *ResourceManager::GetTexture(TextureResourceHandle handle) {
+  return const_cast<Texture *>(std::as_const(*this).GetTexture(handle));
 }
 
-const Texture* ResourceManager::GetTexture(
-    TextureResourceHandle handle) const {
-    if (!handle.IsValid() ||
-        handle.id.index >= texture_slots_.size()) {
-        return nullptr;
-    }
-    const ResourceSlot<Texture>& slot =
-        texture_slots_[handle.id.index];
-    if (slot.generation != handle.id.generation) {
-        return nullptr;
-    }
-    return slot.resource.get();
+const Texture *ResourceManager::GetTexture(TextureResourceHandle handle) const {
+  if (!handle.IsValid() || handle.id.index >= texture_slots_.size()) {
+    return nullptr;
+  }
+  const ResourceSlot<Texture> &slot = texture_slots_[handle.id.index];
+  if (slot.generation != handle.id.generation) {
+    return nullptr;
+  }
+  return slot.resource.get();
 }
 
-Mesh* ResourceManager::GetMesh(MeshResourceHandle handle) {
-    return const_cast<Mesh*>(
-        std::as_const(*this).GetMesh(handle));
+Mesh *ResourceManager::GetMesh(MeshResourceHandle handle) {
+  return const_cast<Mesh *>(std::as_const(*this).GetMesh(handle));
 }
 
-const Mesh* ResourceManager::GetMesh(MeshResourceHandle handle) const {
-    if (!handle.IsValid() || handle.id.index >= mesh_slots_.size()) {
-        return nullptr;
-    }
-    const ResourceSlot<Mesh>& slot = mesh_slots_[handle.id.index];
-    if (slot.generation != handle.id.generation) {
-        return nullptr;
-    }
-    return slot.resource.get();
+const Mesh *ResourceManager::GetMesh(MeshResourceHandle handle) const {
+  if (!handle.IsValid() || handle.id.index >= mesh_slots_.size()) {
+    return nullptr;
+  }
+  const ResourceSlot<Mesh> &slot = mesh_slots_[handle.id.index];
+  if (slot.generation != handle.id.generation) {
+    return nullptr;
+  }
+  return slot.resource.get();
 }
 
-GLTFModel* ResourceManager::GetGLTFModel(
-    GLTFModelResourceHandle handle) {
-    return const_cast<GLTFModel*>(
-        std::as_const(*this).GetGLTFModel(handle));
+GLTFModel *ResourceManager::GetGLTFModel(GLTFModelResourceHandle handle) {
+  return const_cast<GLTFModel *>(std::as_const(*this).GetGLTFModel(handle));
 }
 
-const GLTFModel* ResourceManager::GetGLTFModel(
-    GLTFModelResourceHandle handle) const {
-    if (!handle.IsValid() ||
-        handle.id.index >= gltf_model_slots_.size()) {
-        return nullptr;
-    }
-    const ResourceSlot<GLTFModel>& slot =
-        gltf_model_slots_[handle.id.index];
-    if (slot.generation != handle.id.generation) {
-        return nullptr;
-    }
-    return slot.resource.get();
+const GLTFModel *
+ResourceManager::GetGLTFModel(GLTFModelResourceHandle handle) const {
+  if (!handle.IsValid() || handle.id.index >= gltf_model_slots_.size()) {
+    return nullptr;
+  }
+  const ResourceSlot<GLTFModel> &slot = gltf_model_slots_[handle.id.index];
+  if (slot.generation != handle.id.generation) {
+    return nullptr;
+  }
+  return slot.resource.get();
 }
 
-EnvironmentMap* ResourceManager::GetEnvironmentMap(
-    EnvironmentMapResourceHandle handle) {
-    return const_cast<EnvironmentMap*>(
-        std::as_const(*this).GetEnvironmentMap(handle));
+EnvironmentMap *
+ResourceManager::GetEnvironmentMap(EnvironmentMapResourceHandle handle) {
+  return const_cast<EnvironmentMap *>(
+      std::as_const(*this).GetEnvironmentMap(handle));
 }
 
-const EnvironmentMap* ResourceManager::GetEnvironmentMap(
-    EnvironmentMapResourceHandle handle) const {
-    if (!handle.IsValid() ||
-        handle.id.index >= environment_map_slots_.size()) {
-        return nullptr;
-    }
-    const ResourceSlot<EnvironmentMap>& slot =
-        environment_map_slots_[handle.id.index];
-    if (slot.generation != handle.id.generation) {
-        return nullptr;
-    }
-    return slot.resource.get();
+const EnvironmentMap *
+ResourceManager::GetEnvironmentMap(EnvironmentMapResourceHandle handle) const {
+  if (!handle.IsValid() || handle.id.index >= environment_map_slots_.size()) {
+    return nullptr;
+  }
+  const ResourceSlot<EnvironmentMap> &slot =
+      environment_map_slots_[handle.id.index];
+  if (slot.generation != handle.id.generation) {
+    return nullptr;
+  }
+  return slot.resource.get();
 }
 
-TextureResourceHandle ResourceManager::LoadTexture(const std::string& path) {
-    return LoadTexture(path, true);
+TextureResourceHandle ResourceManager::LoadTexture(const std::string &path) {
+  return LoadTexture(path, true);
 }
 
-std::string ResourceManager::BuildTextureCacheKey(
-    const std::string& resolved_path, bool srgb) {
-    return resolved_path + (srgb ? "#srgb" : "#linear");
+std::string
+ResourceManager::BuildTextureCacheKey(const std::string &resolved_path,
+                                      bool srgb) {
+  return resolved_path + (srgb ? "#srgb" : "#linear");
 }
 
 ResourceManager::TextureUploadFormatChoice
-ResourceManager::ChooseTextureUploadFormat(
-    const IRHIDevice* device, bool srgb) {
-    TextureUploadFormatChoice choice;
-    choice.requested_format = srgb ? RHITextureFormat::R8G8B8A8_SRGB :
-                                     RHITextureFormat::R8G8B8A8_UNORM;
-    choice.selected_format = choice.requested_format;
-    if (!device) {
-        return choice;
-    }
-
-    const RHITextureFormatFeatureFlags required =
-        RequiredTextureUploadFeatures();
-    std::vector<RHITextureFormat> candidates{choice.requested_format};
-    if (srgb) {
-        candidates.push_back(RHITextureFormat::R8G8B8A8_UNORM);
-    }
-
-    const RHITextureFormat selected = ChooseSupportedTextureFormat(
-        *device, candidates, required, choice.requested_format);
-    choice.selected_format = selected;
-    choice.supported = HasTextureFormatFeatures(
-        device->GetTextureFormatFeatures(selected), required);
-    choice.used_fallback = choice.supported &&
-        choice.selected_format != choice.requested_format;
+ResourceManager::ChooseTextureUploadFormat(const IRHIDevice *device,
+                                           bool srgb) {
+  TextureUploadFormatChoice choice;
+  choice.requested_format =
+      srgb ? RHITextureFormat::R8G8B8A8_SRGB : RHITextureFormat::R8G8B8A8_UNORM;
+  choice.selected_format = choice.requested_format;
+  if (!device) {
     return choice;
+  }
+
+  const RHITextureFormatFeatureFlags required = RequiredTextureUploadFeatures();
+  std::vector<RHITextureFormat> candidates{choice.requested_format};
+  if (srgb) {
+    candidates.push_back(RHITextureFormat::R8G8B8A8_UNORM);
+  }
+
+  const RHITextureFormat selected = ChooseSupportedTextureFormat(
+      *device, candidates, required, choice.requested_format);
+  choice.selected_format = selected;
+  choice.supported = HasTextureFormatFeatures(
+      device->GetTextureFormatFeatures(selected), required);
+  choice.used_fallback =
+      choice.supported && choice.selected_format != choice.requested_format;
+  return choice;
 }
 
 ResourceManager::TextureUploadFormatChoice
-ResourceManager::ChooseFloatTextureUploadFormat(const IRHIDevice* device) {
-    TextureUploadFormatChoice choice;
-    choice.requested_format = RHITextureFormat::R32G32B32A32_SFLOAT;
-    choice.selected_format = choice.requested_format;
-    if (!device) {
-        return choice;
-    }
-
-    const RHITextureFormatFeatureFlags required =
-        RequiredTextureUploadFeatures();
-    const RHITextureFormat selected = ChooseSupportedTextureFormat(
-        *device,
-        {RHITextureFormat::R32G32B32A32_SFLOAT,
-         RHITextureFormat::R16G16B16A16_SFLOAT},
-        required,
-        choice.requested_format);
-    choice.selected_format = selected;
-    choice.supported = HasTextureFormatFeatures(
-        device->GetTextureFormatFeatures(selected), required);
-    choice.used_fallback = choice.supported &&
-        choice.selected_format != choice.requested_format;
+ResourceManager::ChooseFloatTextureUploadFormat(const IRHIDevice *device) {
+  TextureUploadFormatChoice choice;
+  choice.requested_format = RHITextureFormat::R32G32B32A32_SFLOAT;
+  choice.selected_format = choice.requested_format;
+  if (!device) {
     return choice;
+  }
+
+  const RHITextureFormatFeatureFlags required = RequiredTextureUploadFeatures();
+  const RHITextureFormat selected =
+      ChooseSupportedTextureFormat(*device,
+                                   {RHITextureFormat::R32G32B32A32_SFLOAT,
+                                    RHITextureFormat::R16G16B16A16_SFLOAT},
+                                   required, choice.requested_format);
+  choice.selected_format = selected;
+  choice.supported = HasTextureFormatFeatures(
+      device->GetTextureFormatFeatures(selected), required);
+  choice.used_fallback =
+      choice.supported && choice.selected_format != choice.requested_format;
+  return choice;
 }
 
 ResourceManager::TextureUploadFormatChoice
-ResourceManager::ChooseKTX2UploadFormat(const IRHIDevice* device,
+ResourceManager::ChooseKTX2UploadFormat(const IRHIDevice *device,
                                         RHITextureFormat file_format) {
-    TextureUploadFormatChoice choice;
-    choice.requested_format = file_format;
-    choice.selected_format = file_format;
-    if (!device) {
-        return choice;
-    }
-
-    const RHITextureFormatFeatureFlags required =
-        RequiredTextureUploadFeatures();
-    std::vector<RHITextureFormat> candidates{file_format};
-    RHITextureFormat linear_fallback = file_format;
-    if (LinearEquivalentTextureFormat(file_format, &linear_fallback)) {
-        candidates.push_back(linear_fallback);
-    }
-
-    const RHITextureFormat selected = ChooseSupportedTextureFormat(
-        *device, candidates, required, file_format);
-    choice.selected_format = selected;
-    choice.supported = HasTextureFormatFeatures(
-        device->GetTextureFormatFeatures(selected), required);
-    choice.used_fallback = choice.supported &&
-        choice.selected_format != choice.requested_format;
+  TextureUploadFormatChoice choice;
+  choice.requested_format = file_format;
+  choice.selected_format = file_format;
+  if (!device) {
     return choice;
+  }
+
+  const RHITextureFormatFeatureFlags required = RequiredTextureUploadFeatures();
+  std::vector<RHITextureFormat> candidates{file_format};
+  RHITextureFormat linear_fallback = file_format;
+  if (LinearEquivalentTextureFormat(file_format, &linear_fallback)) {
+    candidates.push_back(linear_fallback);
+  }
+
+  const RHITextureFormat selected =
+      ChooseSupportedTextureFormat(*device, candidates, required, file_format);
+  choice.selected_format = selected;
+  choice.supported = HasTextureFormatFeatures(
+      device->GetTextureFormatFeatures(selected), required);
+  choice.used_fallback =
+      choice.supported && choice.selected_format != choice.requested_format;
+  return choice;
 }
 
 ResourceManager::KTX2TranscodeTargetChoice
-ResourceManager::ChooseKTX2TranscodeTarget(const IRHIDevice* device) {
-    if (SupportsKTX2TranscodeOutput(
-            device,
-            RHITextureFormat::ASTC_4x4_UNORM_BLOCK,
-            RHITextureFormat::ASTC_4x4_SRGB_BLOCK)) {
-        return {KTX2TranscodeTarget::ASTC_4x4_RGBA,
-                "ASTC_4x4_RGBA",
-                true,
-                true};
-    }
-    if (SupportsKTX2TranscodeOutput(
-            device,
-            RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK,
-            RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK)) {
-        return {KTX2TranscodeTarget::ETC2_RGBA, "ETC2_RGBA", true, true};
-    }
-    if (SupportsKTX2TranscodeOutput(
-            device,
-            RHITextureFormat::BC7_UNORM_BLOCK,
-            RHITextureFormat::BC7_SRGB_BLOCK)) {
-        return {KTX2TranscodeTarget::BC7_RGBA, "BC7_RGBA", true, true};
-    }
-    if (SupportsKTX2TranscodeOutput(
-            device,
-            RHITextureFormat::BC3_UNORM_BLOCK,
-            RHITextureFormat::BC3_SRGB_BLOCK)) {
-        return {KTX2TranscodeTarget::BC3_RGBA, "BC3_RGBA", true, true};
-    }
-    if (SupportsKTX2TranscodeOutput(
-            device,
-            RHITextureFormat::R8G8B8A8_UNORM,
-            RHITextureFormat::R8G8B8A8_SRGB)) {
-        return {KTX2TranscodeTarget::RGBA32, "RGBA32", false, true};
-    }
+ResourceManager::ChooseKTX2TranscodeTarget(const IRHIDevice *device) {
+  if (SupportsKTX2TranscodeOutput(device,
+                                  RHITextureFormat::ASTC_4x4_UNORM_BLOCK,
+                                  RHITextureFormat::ASTC_4x4_SRGB_BLOCK)) {
+    return {KTX2TranscodeTarget::ASTC_4x4_RGBA, "ASTC_4x4_RGBA", true, true};
+  }
+  if (SupportsKTX2TranscodeOutput(device,
+                                  RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK,
+                                  RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK)) {
+    return {KTX2TranscodeTarget::ETC2_RGBA, "ETC2_RGBA", true, true};
+  }
+  if (SupportsKTX2TranscodeOutput(device, RHITextureFormat::BC7_UNORM_BLOCK,
+                                  RHITextureFormat::BC7_SRGB_BLOCK)) {
+    return {KTX2TranscodeTarget::BC7_RGBA, "BC7_RGBA", true, true};
+  }
+  if (SupportsKTX2TranscodeOutput(device, RHITextureFormat::BC3_UNORM_BLOCK,
+                                  RHITextureFormat::BC3_SRGB_BLOCK)) {
+    return {KTX2TranscodeTarget::BC3_RGBA, "BC3_RGBA", true, true};
+  }
+  if (SupportsKTX2TranscodeOutput(device, RHITextureFormat::R8G8B8A8_UNORM,
+                                  RHITextureFormat::R8G8B8A8_SRGB)) {
+    return {KTX2TranscodeTarget::RGBA32, "RGBA32", false, true};
+  }
+  return {};
+}
+
+TextureResourceHandle ResourceManager::LoadTexture(const std::string &path,
+                                                   bool srgb) {
+  ClearLastError();
+  const ResourceLocation resolution = Locate(path);
+  if (!resolution.IsValid()) {
+    SetLastError(ResourceLocator::Describe(resolution));
     return {};
+  }
+  const std::string resolved_path = resolution.physical_path.string();
+  const std::string cache_key = BuildTextureCacheKey(resolved_path, srgb);
+
+  // Check cache first
+  auto it = textures_.find(cache_key);
+  if (it != textures_.end()) {
+    LOG_DEBUG("Texture cache hit: {}", cache_key);
+    return it->second;
+  }
+
+  // Load from file
+  auto texture = LoadTextureFromFile(resolved_path, srgb);
+  if (texture) {
+    LOG_INFO("Texture loaded and cached: {} ({}x{}, {} channels, {})",
+             resolved_path, texture->GetInfo().width, texture->GetInfo().height,
+             texture->GetInfo().channels, srgb ? "sRGB" : "linear");
+    return StoreTextureResource(cache_key, std::move(texture));
+  } else {
+    if (last_error_.empty()) {
+      SetLastError("Failed to load texture: " + resolved_path);
+    }
+    SetLastError(AppendResourcePathDiagnostics(last_error_, resolution));
+    LOG_ERROR("Failed to load texture: {}", resolved_path);
+  }
+
+  return {};
 }
 
-TextureResourceHandle ResourceManager::LoadTexture(
-    const std::string& path, bool srgb) {
-    ClearLastError();
-    const ResourceLocation resolution = Locate(path);
-    if (!resolution.IsValid()) {
-        SetLastError(ResourceLocator::Describe(resolution));
-        return {};
-    }
-    const std::string resolved_path = resolution.physical_path.string();
-    const std::string cache_key = BuildTextureCacheKey(resolved_path, srgb);
-
-    // Check cache first
-    auto it = textures_.find(cache_key);
-    if (it != textures_.end()) {
-        LOG_DEBUG("Texture cache hit: {}", cache_key);
-        return it->second;
-    }
-
-    // Load from file
-    auto texture = LoadTextureFromFile(resolved_path, srgb);
-    if (texture) {
-        LOG_INFO("Texture loaded and cached: {} ({}x{}, {} channels, {})",
-                 resolved_path, texture->GetInfo().width,
-                 texture->GetInfo().height, texture->GetInfo().channels,
-                 srgb ? "sRGB" : "linear");
-        return StoreTextureResource(cache_key, std::move(texture));
-    } else {
-        if (last_error_.empty()) {
-            SetLastError("Failed to load texture: " + resolved_path);
-        }
-        SetLastError(AppendResourcePathDiagnostics(last_error_, resolution));
-        LOG_ERROR("Failed to load texture: {}", resolved_path);
-    }
-
+MeshResourceHandle ResourceManager::LoadMesh(const std::string &path) {
+  ClearLastError();
+  const ResourceLocation resolution = Locate(path);
+  if (!resolution.IsValid()) {
+    SetLastError(ResourceLocator::Describe(resolution));
     return {};
+  }
+  const std::string resolved_path = resolution.physical_path.string();
+
+  // Check cache first
+  auto it = meshes_.find(resolved_path);
+  if (it != meshes_.end()) {
+    LOG_DEBUG("Mesh cache hit: {}", resolved_path);
+    return it->second;
+  }
+
+  // Load from file
+  auto mesh = LoadMeshFromFile(resolved_path);
+  if (mesh && mesh->IsLoaded()) {
+    LOG_INFO("Mesh loaded and cached: {} ({} vertices, {} indices)",
+             resolved_path, mesh->GetVertexCount(), mesh->GetIndexCount());
+    return StoreMeshResource(resolved_path, std::move(mesh));
+  } else {
+    if (last_error_.empty()) {
+      SetLastError("Failed to load mesh: " + resolved_path);
+    }
+    SetLastError(AppendResourcePathDiagnostics(last_error_, resolution));
+    LOG_ERROR("Failed to load mesh: {}", resolved_path);
+    return {};
+  }
 }
 
-MeshResourceHandle ResourceManager::LoadMesh(const std::string& path) {
-    ClearLastError();
-    const ResourceLocation resolution = Locate(path);
-    if (!resolution.IsValid()) {
-        SetLastError(ResourceLocator::Describe(resolution));
-        return {};
-    }
-    const std::string resolved_path = resolution.physical_path.string();
+GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string &path) {
+  ClearLastError();
+  const ResourceLocation resolution = Locate(path);
+  if (!resolution.IsValid()) {
+    SetLastError(ResourceLocator::Describe(resolution));
+    return {};
+  }
+  const std::string resolved_path = resolution.physical_path.string();
 
-    // Check cache first
-    auto it = meshes_.find(resolved_path);
-    if (it != meshes_.end()) {
-        LOG_DEBUG("Mesh cache hit: {}", resolved_path);
-        return it->second;
-    }
+  // Check cache first
+  auto it = gltf_models_.find(resolved_path);
+  if (it != gltf_models_.end()) {
+    LOG_DEBUG("glTF model cache hit: {}", resolved_path);
+    return it->second;
+  }
 
-    // Load from file
-    auto mesh = LoadMeshFromFile(resolved_path);
-    if (mesh && mesh->IsLoaded()) {
-        LOG_INFO("Mesh loaded and cached: {} ({} vertices, {} indices)",
-                 resolved_path, mesh->GetVertexCount(),
-                 mesh->GetIndexCount());
-        return StoreMeshResource(resolved_path, std::move(mesh));
-    } else {
-        if (last_error_.empty()) {
-            SetLastError("Failed to load mesh: " + resolved_path);
+  auto model = std::make_unique<GLTFModel>();
+  model->path_ = resolved_path;
+  auto add_subresource_diagnostic =
+      [&](std::string kind, int32_t source_index, std::string uri,
+          std::string resolved_subresource_path, std::string detail) {
+        model->subresource_diagnostics_.push_back(GLTFSubresourceDiagnostic{
+            .kind = std::move(kind),
+            .source_index = source_index,
+            .uri = std::move(uri),
+            .resolved_path = std::move(resolved_subresource_path),
+            .detail = std::move(detail),
+        });
+      };
+
+  // Load glTF file
+  tinygltf::TinyGLTF loader;
+
+  // Set image loading callback using stb_image (required for embedded images)
+  loader.SetImageLoader(
+      [](tinygltf::Image *image, const int image_idx, std::string *err,
+         std::string *warn, int req_width, int req_height,
+         const unsigned char *bytes, int size, void *user_data) -> bool {
+        (void)image_idx;
+        (void)req_width;
+        (void)req_height;
+        (void)user_data;
+        (void)warn;
+        int w, h, comp;
+        unsigned char *data =
+            stbi_load_from_memory(bytes, size, &w, &h, &comp, 0);
+        if (!data) {
+          if (err)
+            *err = "stbi_load_from_memory failed: " +
+                   std::string(stbi_failure_reason());
+          return false;
         }
-        SetLastError(AppendResourcePathDiagnostics(last_error_, resolution));
-        LOG_ERROR("Failed to load mesh: {}", resolved_path);
-        return {};
-    }
-}
+        image->width = w;
+        image->height = h;
+        image->component = comp;
+        image->image.resize(static_cast<size_t>(w) * h * comp);
+        memcpy(image->image.data(), data, image->image.size());
+        stbi_image_free(data);
+        return true;
+      },
+      nullptr);
 
-GLTFModelResourceHandle ResourceManager::LoadGLTF(const std::string& path) {
-    ClearLastError();
-    const ResourceLocation resolution = Locate(path);
-    if (!resolution.IsValid()) {
-        SetLastError(ResourceLocator::Describe(resolution));
-        return {};
-    }
-    const std::string resolved_path = resolution.physical_path.string();
+  tinygltf::Model gltf;
+  std::string err, warn;
 
-    // Check cache first
-    auto it = gltf_models_.find(resolved_path);
-    if (it != gltf_models_.end()) {
-        LOG_DEBUG("glTF model cache hit: {}", resolved_path);
-        return it->second;
-    }
+  bool success = false;
+  std::string ext = resolved_path.substr(resolved_path.find_last_of('.') + 1);
+  if (ext == "glb") {
+    success = loader.LoadBinaryFromFile(&gltf, &err, &warn, resolved_path);
+  } else {
+    success = loader.LoadASCIIFromFile(&gltf, &err, &warn, resolved_path);
+  }
 
-    auto model = std::make_unique<GLTFModel>();
-    model->path_ = resolved_path;
-    auto add_subresource_diagnostic =
-        [&](std::string kind, int32_t source_index, std::string uri,
-            std::string resolved_subresource_path, std::string detail) {
-            model->subresource_diagnostics_.push_back(
-                GLTFSubresourceDiagnostic{
-                    .kind = std::move(kind),
-                    .source_index = source_index,
-                    .uri = std::move(uri),
-                    .resolved_path = std::move(resolved_subresource_path),
-                    .detail = std::move(detail),
-                });
-        };
+  if (!warn.empty()) {
+    LOG_WARN("glTF warning for {}: {}", resolved_path, warn);
+  }
 
-    // Load glTF file
-    tinygltf::TinyGLTF loader;
+  if (!err.empty()) {
+    LOG_ERROR("glTF error for {}: {}", resolved_path, err);
+  }
 
-    // Set image loading callback using stb_image (required for embedded images)
-    loader.SetImageLoader(
-        [](tinygltf::Image* image, const int image_idx, std::string* err,
-           std::string* warn, int req_width, int req_height,
-           const unsigned char* bytes, int size, void* user_data) -> bool {
-            (void)image_idx;
-            (void)req_width;
-            (void)req_height;
-            (void)user_data;
-            (void)warn;
-            int w, h, comp;
-            unsigned char* data = stbi_load_from_memory(bytes, size, &w, &h, &comp, 0);
-            if (!data) {
-                if (err) *err = "stbi_load_from_memory failed: " + std::string(stbi_failure_reason());
-                return false;
-            }
-            image->width = w;
-            image->height = h;
-            image->component = comp;
-            image->image.resize(static_cast<size_t>(w) * h * comp);
-            memcpy(image->image.data(), data, image->image.size());
-            stbi_image_free(data);
-            return true;
-        },
-        nullptr);
-
-    tinygltf::Model gltf;
-    std::string err, warn;
-
-    bool success = false;
-    std::string ext =
-        resolved_path.substr(resolved_path.find_last_of('.') + 1);
-    if (ext == "glb") {
-        success = loader.LoadBinaryFromFile(&gltf, &err, &warn,
-                                            resolved_path);
-    } else {
-        success = loader.LoadASCIIFromFile(&gltf, &err, &warn,
-                                           resolved_path);
-    }
-
-    if (!warn.empty()) {
-        LOG_WARN("glTF warning for {}: {}", resolved_path, warn);
-    }
-
+  if (!success) {
+    std::string detail = "glTF parse failed for '" + resolved_path + "'";
     if (!err.empty()) {
-        LOG_ERROR("glTF error for {}: {}", resolved_path, err);
+      detail += ": " + err;
     }
-
-    if (!success) {
-        std::string detail =
-            "glTF parse failed for '" + resolved_path + "'";
-        if (!err.empty()) {
-            detail += ": " + err;
-        }
-        if (!warn.empty()) {
-            detail += " Warning: " + warn;
-        }
-        SetLastError(AppendResourcePathDiagnostics(detail, resolution));
-        LOG_ERROR("Failed to load glTF: {}", resolved_path);
-        return {};
+    if (!warn.empty()) {
+      detail += " Warning: " + warn;
     }
+    SetLastError(AppendResourcePathDiagnostics(detail, resolution));
+    LOG_ERROR("Failed to load glTF: {}", resolved_path);
+    return {};
+  }
 
-    // ========== Load textures ==========
-    std::vector<bool> texture_is_srgb(gltf.textures.size(), false);
-    for (const auto& gltf_mat : gltf.materials) {
-        auto mark_srgb = [&](const char* name) {
-            int tex_idx = -1;
-            auto value_it = gltf_mat.values.find(name);
-            if (value_it != gltf_mat.values.end()) {
-                tex_idx = value_it->second.TextureIndex();
-            } else {
-                auto additional_it = gltf_mat.additionalValues.find(name);
-                if (additional_it != gltf_mat.additionalValues.end()) {
-                    tex_idx = additional_it->second.TextureIndex();
-                }
-            }
-            if (tex_idx >= 0 && tex_idx < static_cast<int>(texture_is_srgb.size())) {
-                texture_is_srgb[tex_idx] = true;
-            }
-        };
-        mark_srgb("baseColorTexture");
-        mark_srgb("emissiveTexture");
-    }
-
-    std::vector<std::unique_ptr<Texture>> pending_textures;
-    std::vector<std::string> pending_texture_cache_keys;
-    std::unordered_map<std::string, int> pending_texture_indices;
-    std::vector<int> gltf_tex_to_pending(gltf.textures.size(), -1);
-
-    for (size_t i = 0; i < gltf.textures.size(); ++i) {
-        const auto& gltf_tex = gltf.textures[i];
-        int image_idx = gltf_tex.source;
-
-        if (image_idx < 0 || image_idx >= static_cast<int>(gltf.images.size())) {
-            std::string detail =
-                "glTF texture " + std::to_string(i) +
-                " has invalid image source " + std::to_string(image_idx);
-            add_subresource_diagnostic(
-                "texture", static_cast<int32_t>(i), "", "", detail);
-            LOG_WARN("{}", detail);
-            continue;
+  // ========== Load textures ==========
+  std::vector<bool> texture_is_srgb(gltf.textures.size(), false);
+  for (const auto &gltf_mat : gltf.materials) {
+    auto mark_srgb = [&](const char *name) {
+      int tex_idx = -1;
+      auto value_it = gltf_mat.values.find(name);
+      if (value_it != gltf_mat.values.end()) {
+        tex_idx = value_it->second.TextureIndex();
+      } else {
+        auto additional_it = gltf_mat.additionalValues.find(name);
+        if (additional_it != gltf_mat.additionalValues.end()) {
+          tex_idx = additional_it->second.TextureIndex();
         }
-
-        const auto& image = gltf.images[image_idx];
-
-        std::unique_ptr<Texture> texture;
-        if (!image.uri.empty() && !image.image.empty()) {
-            LOG_WARN("glTF image has both uri and embedded data, using embedded");
-        }
-
-        if (!image.image.empty()) {
-            // Embedded image — copy data out to ensure pointer stability
-            // (image.image is inside tinygltf::Model and may be relocated)
-            int width = static_cast<int>(image.width);
-            int height = static_cast<int>(image.height);
-            int channels = static_cast<int>(image.component);
-            if (channels == 0) channels = 4;
-
-            // Always convert to RGBA for GPU upload consistency
-            std::vector<uint8_t> pixel_data;
-            if (channels == 4) {
-                pixel_data.assign(image.image.begin(), image.image.end());
-            } else {
-                // Expand 1/2/3-channel data to RGBA
-                pixel_data.resize(static_cast<size_t>(width) * height * 4, 255);
-                for (size_t i = 0; i < static_cast<size_t>(width) * height; ++i) {
-                    for (int c = 0; c < channels; ++c) {
-                        pixel_data[i * 4 + c] = image.image[i * channels + c];
-                    }
-                }
-            }
-
-            texture = std::make_unique<Texture>();
-            texture->path_ =
-                resolved_path + "::texture_" + std::to_string(i);
-            texture->info_.width = static_cast<uint32_t>(width);
-            texture->info_.height = static_cast<uint32_t>(height);
-            texture->info_.channels = 4;  // Always RGBA on GPU
-
-            // Base-color and emissive textures are sRGB. Normal, metallic-roughness,
-            // and occlusion textures store linear data and must not be decoded.
-            const TextureUploadFormatChoice upload_format =
-                ChooseTextureUploadFormat(device_, texture_is_srgb[i]);
-            if (!upload_format.supported) {
-                const std::string detail =
-                    "No sampled uploadable R8G8B8A8 texture format is "
-                    "supported for embedded glTF image '" + texture->path_ +
-                    "' (" +
-                    DescribeTextureUploadFormatChoice(
-                        device_, upload_format) +
-                    ")";
-                SetLastError(detail);
-                add_subresource_diagnostic(
-                    "image", image_idx, image.uri, texture->path_, detail);
-                LOG_ERROR(
-                    "No sampled uploadable R8G8B8A8 texture format is "
-                    "supported for embedded glTF image {} ({})",
-                    texture->path_,
-                    DescribeTextureUploadFormatChoice(
-                        device_, upload_format));
-                continue;
-            }
-            if (upload_format.used_fallback) {
-                LOG_WARN(
-                    "Falling back embedded glTF texture upload format for {} "
-                    "from {} to {}",
-                    texture->path_,
-                    RHITextureFormatName(upload_format.requested_format),
-                    RHITextureFormatName(upload_format.selected_format));
-            }
-
-            texture->rhi_texture_ = CreateRHITexture(
-                device_, texture->info_.width, texture->info_.height,
-                upload_format.selected_format, RHITextureUsage::Sampled,
-                pixel_data.data());
-
-            RHISamplerDesc sampler_desc;
-            sampler_desc.min_filter = RHISamplerFilter::Linear;
-            sampler_desc.mag_filter = RHISamplerFilter::Linear;
-            sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
-            sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
-            sampler_desc.max_anisotropy = 1.0f;
-            texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
-
-            texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
-            if (!texture->loaded_) {
-                const std::string detail =
-                    "Failed to create GPU texture for embedded glTF image: " +
-                    texture->path_;
-                SetLastError(detail);
-                add_subresource_diagnostic(
-                    "image", image_idx, image.uri, texture->path_, detail);
-                LOG_ERROR(
-                    "Failed to create GPU texture for embedded glTF image: {}",
-                    texture->path_);
-            }
-        } else if (!image.uri.empty()) {
-            // External image file
-            const std::filesystem::path texture_relative =
-                resolution.relative_path.parent_path() / image.uri;
-            const std::string texture_identifier = resolution.scheme + "://" +
-                texture_relative.generic_string();
-            const ResourceLocation texture_location =
-                Locate(texture_identifier);
-            if (!texture_location.IsValid()) {
-                const std::string detail = ResourceLocator::Describe(
-                    texture_location);
-                add_subresource_diagnostic(
-                    "image", image_idx, image.uri, {}, detail);
-                LOG_WARN("glTF image {} was rejected: {}", image_idx,
-                         detail);
-                continue;
-            }
-            const std::string tex_path =
-                texture_location.physical_path.string();
-            texture = LoadTextureFromFile(tex_path, texture_is_srgb[i]);
-            if (!texture || !texture->IsLoaded()) {
-                const std::string detail = last_error_.empty() ?
-                    "Failed to load external glTF image: " + tex_path :
-                    last_error_;
-                add_subresource_diagnostic(
-                    "image", image_idx, image.uri, tex_path, detail);
-                LOG_WARN("glTF image {} failed to load: {}",
-                         image_idx, detail);
-            }
-        } else {
-            const std::string detail =
-                "glTF image " + std::to_string(image_idx) +
-                " has no URI or embedded data";
-            add_subresource_diagnostic(
-                "image", image_idx, "", "", detail);
-            LOG_WARN("{}", detail);
-        }
-
-        if (texture && texture->IsLoaded()) {
-            const std::string cache_key = BuildTextureCacheKey(
-                texture->GetPath(), texture_is_srgb[i]);
-            auto pending = pending_texture_indices.find(cache_key);
-            if (pending != pending_texture_indices.end()) {
-                gltf_tex_to_pending[i] = pending->second;
-            } else {
-                const int pending_index =
-                    static_cast<int>(pending_textures.size());
-                pending_texture_indices.emplace(cache_key, pending_index);
-                pending_texture_cache_keys.push_back(cache_key);
-                pending_textures.push_back(std::move(texture));
-                gltf_tex_to_pending[i] = pending_index;
-            }
-            LOG_DEBUG("glTF texture loaded: texture[{}] -> pending[{}]",
-                      i, gltf_tex_to_pending[i]);
-        }
-    }
-
-    auto get_texture_path = [&](int gltf_texture_index)
-        -> const std::string* {
-        if (gltf_texture_index < 0 ||
-            gltf_texture_index >=
-                static_cast<int>(gltf_tex_to_pending.size())) {
-            return nullptr;
-        }
-        const int pending_index = gltf_tex_to_pending[gltf_texture_index];
-        if (pending_index < 0 ||
-            pending_index >= static_cast<int>(pending_textures.size()) ||
-            !pending_textures[pending_index]) {
-            return nullptr;
-        }
-        return &pending_textures[pending_index]->GetPath();
+      }
+      if (tex_idx >= 0 && tex_idx < static_cast<int>(texture_is_srgb.size())) {
+        texture_is_srgb[tex_idx] = true;
+      }
     };
+    mark_srgb("baseColorTexture");
+    mark_srgb("emissiveTexture");
+  }
 
-    // ========== Load materials ==========
-    for (size_t i = 0; i < gltf.materials.size(); ++i) {
-        const auto& gltf_mat = gltf.materials[i];
-        Material material;
-        material.path_ =
-            resolved_path + "::material_" + std::to_string(i);
-        material.name_ = gltf_mat.name.empty() ?
-            "material_" + std::to_string(i) : gltf_mat.name;
+  std::vector<std::unique_ptr<Texture>> pending_textures;
+  std::vector<std::string> pending_texture_cache_keys;
+  std::unordered_map<std::string, int> pending_texture_indices;
+  std::vector<int> gltf_tex_to_pending(gltf.textures.size(), -1);
 
-        Vec4 base_color = Vec4(1.0f);
-        float metallic = 1.0f;
-        float roughness = 1.0f;
-        float occlusion_strength = 1.0f;
-        float emissive_strength = 0.0f;
+  for (size_t i = 0; i < gltf.textures.size(); ++i) {
+    const auto &gltf_tex = gltf.textures[i];
+    int image_idx = gltf_tex.source;
 
-        // PBR Metallic-Roughness
-        if (gltf_mat.values.find("baseColorFactor") != gltf_mat.values.end()) {
-            const auto& v = gltf_mat.values.at("baseColorFactor");
-            base_color = Vec4(
-                static_cast<float>(v.ColorFactor()[0]),
-                static_cast<float>(v.ColorFactor()[1]),
-                static_cast<float>(v.ColorFactor()[2]),
-                static_cast<float>(v.ColorFactor()[3]));
-        }
-
-        if (gltf_mat.values.find("metallicFactor") != gltf_mat.values.end()) {
-            metallic = static_cast<float>(gltf_mat.values.at("metallicFactor").Factor());
-        }
-
-        if (gltf_mat.values.find("roughnessFactor") != gltf_mat.values.end()) {
-            roughness = static_cast<float>(gltf_mat.values.at("roughnessFactor").Factor());
-        }
-
-        // Base color texture
-        if (gltf_mat.values.find("baseColorTexture") != gltf_mat.values.end()) {
-            int tex_idx = gltf_mat.values.at("baseColorTexture").TextureIndex();
-            if (const std::string* texture_path =
-                    get_texture_path(tex_idx)) {
-                material.SetTexturePath("gAlbedoMap", *texture_path);
-                material.SetInt("useAlbedoTexture", 1);
-            }
-        }
-
-        // Metallic-roughness texture
-        if (gltf_mat.values.find("metallicRoughnessTexture") != gltf_mat.values.end()) {
-            int tex_idx = gltf_mat.values.at("metallicRoughnessTexture").TextureIndex();
-            if (const std::string* texture_path =
-                    get_texture_path(tex_idx)) {
-                material.SetTexturePath(
-                    "gMetallicRoughnessMap", *texture_path);
-                material.SetInt("useMetallicRoughnessTexture", 1);
-            }
-        }
-
-        // Normal texture
-        if (gltf_mat.additionalValues.find("normalTexture") != gltf_mat.additionalValues.end()) {
-            int tex_idx = gltf_mat.additionalValues.at("normalTexture").TextureIndex();
-            if (const std::string* texture_path =
-                    get_texture_path(tex_idx)) {
-                material.SetTexturePath("gNormalMap", *texture_path);
-                material.SetInt("useNormalTexture", 1);
-            }
-        }
-
-        // Occlusion texture
-        if (gltf_mat.additionalValues.find("occlusionTexture") != gltf_mat.additionalValues.end()) {
-            int tex_idx = gltf_mat.additionalValues.at("occlusionTexture").TextureIndex();
-            if (const std::string* texture_path =
-                    get_texture_path(tex_idx)) {
-                material.SetTexturePath("gOcclusionMap", *texture_path);
-                material.SetInt("useOcclusionTexture", 1);
-            }
-        }
-
-        // Emissive texture
-        if (gltf_mat.additionalValues.find("emissiveTexture") != gltf_mat.additionalValues.end()) {
-            int tex_idx = gltf_mat.additionalValues.at("emissiveTexture").TextureIndex();
-            if (const std::string* texture_path =
-                    get_texture_path(tex_idx)) {
-                material.SetTexturePath("gEmissiveMap", *texture_path);
-                material.SetInt("useEmissiveTexture", 1);
-            }
-        }
-
-        // Emissive factor
-        if (gltf_mat.additionalValues.find("emissiveFactor") != gltf_mat.additionalValues.end()) {
-            const auto& v = gltf_mat.additionalValues.at("emissiveFactor");
-            Vec3 emissive_factor = Vec3(
-                static_cast<float>(v.ColorFactor()[0]),
-                static_cast<float>(v.ColorFactor()[1]),
-                static_cast<float>(v.ColorFactor()[2]));
-            emissive_strength = std::max(emissive_factor.r, std::max(emissive_factor.g, emissive_factor.b));
-        }
-
-        material.SetVector4("baseColorFactor", base_color);
-        material.SetFloat("metallicFactor", metallic);
-        material.SetFloat("roughnessFactor", roughness);
-        material.SetFloat("occlusionStrength", occlusion_strength);
-        material.SetFloat("emissiveStrength", emissive_strength);
-        material.SetFloat("iblIntensity", 1.0f);
-        material.SetInt("useIBL", 0);
-
-        material.loaded_ = true;
-        LOG_DEBUG("glTF material loaded: {}", material.name_);
-        model->materials_.push_back(std::move(material));
+    if (image_idx < 0 || image_idx >= static_cast<int>(gltf.images.size())) {
+      std::string detail = "glTF texture " + std::to_string(i) +
+                           " has invalid image source " +
+                           std::to_string(image_idx);
+      add_subresource_diagnostic("texture", static_cast<int32_t>(i), "", "",
+                                 detail);
+      LOG_WARN("{}", detail);
+      continue;
     }
 
-    // ========== Load meshes ==========
-    for (size_t mi = 0; mi < gltf.meshes.size(); ++mi) {
-        const auto& gltf_mesh = gltf.meshes[mi];
-        Mesh mesh;
-        mesh.path_ = resolved_path + "::mesh_" + std::to_string(mi);
+    const auto &image = gltf.images[image_idx];
 
-        // Collect all vertices and indices across primitives
-        for (size_t pi = 0; pi < gltf_mesh.primitives.size(); ++pi) {
-            const auto& prim = gltf_mesh.primitives[pi];
-
-            SubMesh submesh;
-            submesh.name = gltf_mesh.name.empty() ?
-                "prim_" + std::to_string(pi) : gltf_mesh.name + "_" + std::to_string(pi);
-            submesh.index_offset = static_cast<uint32_t>(mesh.indices_.size());
-            submesh.material_index = prim.material;
-
-            auto get_byte_stride = [](const tinygltf::Accessor& accessor,
-                                      const tinygltf::BufferView& buffer_view,
-                                      size_t fallback) -> size_t {
-                int stride = accessor.ByteStride(buffer_view);
-                return stride > 0 ? static_cast<size_t>(stride) : fallback;
-            };
-
-            // Get accessors
-            const uint8_t* pos_data = nullptr;
-            const uint8_t* normal_data = nullptr;
-            const uint8_t* uv_data = nullptr;
-            const uint8_t* tangent_data = nullptr;
-            const uint8_t* joints_data = nullptr;
-            const uint8_t* weights_data = nullptr;
-            const tinygltf::Accessor* joints_accessor = nullptr;
-            const tinygltf::Accessor* weights_accessor = nullptr;
-            size_t pos_stride = 3 * sizeof(float);
-            size_t normal_stride = 3 * sizeof(float);
-            size_t uv_stride = 2 * sizeof(float);
-            size_t tangent_stride = 4 * sizeof(float);
-            size_t joints_stride = 4 * sizeof(uint16_t);
-            size_t weights_stride = 4 * sizeof(float);
-            uint32_t vertex_count = 0;
-
-            // Position (required)
-            {
-                auto it = prim.attributes.find("POSITION");
-                if (it == prim.attributes.end()) {
-                    LOG_WARN("glTF primitive missing POSITION attribute, skipping");
-                    continue;
-                }
-                const auto& acc = gltf.accessors[it->second];
-                const auto& bv = gltf.bufferViews[acc.bufferView];
-                const auto& buf = gltf.buffers[bv.buffer];
-                pos_data = buf.data.data() + bv.byteOffset + acc.byteOffset;
-                pos_stride = get_byte_stride(acc, bv, 3 * sizeof(float));
-                vertex_count = static_cast<uint32_t>(acc.count);
-            }
-
-            // Normal (optional)
-            {
-                auto it = prim.attributes.find("NORMAL");
-                if (it != prim.attributes.end()) {
-                    const auto& acc = gltf.accessors[it->second];
-                    const auto& bv = gltf.bufferViews[acc.bufferView];
-                    const auto& buf = gltf.buffers[bv.buffer];
-                    normal_data = buf.data.data() + bv.byteOffset + acc.byteOffset;
-                    normal_stride = get_byte_stride(acc, bv, 3 * sizeof(float));
-                }
-            }
-
-            // Texcoord (optional)
-            {
-                auto it = prim.attributes.find("TEXCOORD_0");
-                if (it != prim.attributes.end()) {
-                    const auto& acc = gltf.accessors[it->second];
-                    const auto& bv = gltf.bufferViews[acc.bufferView];
-                    const auto& buf = gltf.buffers[bv.buffer];
-                    uv_data = buf.data.data() + bv.byteOffset + acc.byteOffset;
-                    uv_stride = get_byte_stride(acc, bv, 2 * sizeof(float));
-                }
-            }
-
-            // Tangent (optional)
-            {
-                auto it = prim.attributes.find("TANGENT");
-                if (it != prim.attributes.end()) {
-                    const auto& acc = gltf.accessors[it->second];
-                    const auto& bv = gltf.bufferViews[acc.bufferView];
-                    const auto& buf = gltf.buffers[bv.buffer];
-                    tangent_data = buf.data.data() + bv.byteOffset + acc.byteOffset;
-                    tangent_stride = get_byte_stride(acc, bv, 4 * sizeof(float));
-                }
-            }
-
-            // Skin joints (optional)
-            {
-                auto it = prim.attributes.find("JOINTS_0");
-                if (it != prim.attributes.end()) {
-                    const auto& acc = gltf.accessors[it->second];
-                    joints_accessor = &acc;
-                    joints_data = AccessorData(gltf, acc);
-                    joints_stride = AccessorStride(gltf, acc);
-                }
-            }
-
-            // Skin weights (optional)
-            {
-                auto it = prim.attributes.find("WEIGHTS_0");
-                if (it != prim.attributes.end()) {
-                    const auto& acc = gltf.accessors[it->second];
-                    weights_accessor = &acc;
-                    weights_data = AccessorData(gltf, acc);
-                    weights_stride = AccessorStride(gltf, acc);
-                }
-            }
-
-            // Build vertices
-            uint32_t base_vertex = static_cast<uint32_t>(mesh.vertices_.size());
-            for (uint32_t v = 0; v < vertex_count; ++v) {
-                Mesh::Vertex vertex{};
-
-                // Position
-                if (pos_data) {
-                    const float* position = reinterpret_cast<const float*>(pos_data + v * pos_stride);
-                    vertex.position[0] = position[0];
-                    vertex.position[1] = position[1];
-                    vertex.position[2] = position[2];
-                    ExpandBounds(
-                        &mesh.bounds_,
-                        Vec3(position[0], position[1], position[2]));
-                }
-
-                // Normal
-                if (normal_data) {
-                    const float* normal = reinterpret_cast<const float*>(normal_data + v * normal_stride);
-                    vertex.normal[0] = normal[0];
-                    vertex.normal[1] = normal[1];
-                    vertex.normal[2] = normal[2];
-                } else {
-                    vertex.normal[0] = 0.0f;
-                    vertex.normal[1] = 1.0f;
-                    vertex.normal[2] = 0.0f;
-                }
-
-                // Texcoord
-                if (uv_data) {
-                    const float* uv = reinterpret_cast<const float*>(uv_data + v * uv_stride);
-                    vertex.uv[0] = uv[0];
-                    vertex.uv[1] = uv[1];
-                }
-
-                // Tangent
-                if (tangent_data) {
-                    const float* tangent = reinterpret_cast<const float*>(tangent_data + v * tangent_stride);
-                    vertex.tangent[0] = tangent[0];
-                    vertex.tangent[1] = tangent[1];
-                    vertex.tangent[2] = tangent[2];
-                    vertex.tangent[3] = tangent[3];
-                } else {
-                    // Generate default tangent
-                    vertex.tangent[0] = 1.0f;
-                    vertex.tangent[1] = 0.0f;
-                    vertex.tangent[2] = 0.0f;
-                    vertex.tangent[3] = 1.0f;
-                }
-
-                if (joints_data && joints_accessor &&
-                    joints_accessor->type == TINYGLTF_TYPE_VEC4) {
-                    const size_t component_size =
-                        ComponentSize(joints_accessor->componentType);
-                    for (size_t component = 0; component < 4; ++component) {
-                        vertex.joints[component] = ReadUnsignedComponent(
-                            joints_data + v * joints_stride +
-                                component * component_size,
-                            joints_accessor->componentType);
-                    }
-                }
-
-                if (weights_data && weights_accessor &&
-                    weights_accessor->type == TINYGLTF_TYPE_VEC4) {
-                    const size_t component_size =
-                        ComponentSize(weights_accessor->componentType);
-                    float weight_sum = 0.0f;
-                    for (size_t component = 0; component < 4; ++component) {
-                        vertex.weights[component] = ReadFloatComponent(
-                            weights_data + v * weights_stride +
-                                component * component_size,
-                            weights_accessor->componentType,
-                            weights_accessor->normalized);
-                        weight_sum += vertex.weights[component];
-                    }
-                    if (weight_sum > 0.0f) {
-                        for (float& weight : vertex.weights) {
-                            weight /= weight_sum;
-                        }
-                    }
-                }
-
-                mesh.vertices_.push_back(vertex);
-            }
-
-            // Indices
-            if (prim.indices >= 0) {
-                const auto& idx_acc = gltf.accessors[prim.indices];
-                const auto& idx_bv = gltf.bufferViews[idx_acc.bufferView];
-                const auto& idx_buf = gltf.buffers[idx_bv.buffer];
-
-                uint32_t idx_count = static_cast<uint32_t>(idx_acc.count);
-                const uint8_t* idx_base = idx_buf.data.data() + idx_bv.byteOffset + idx_acc.byteOffset;
-                size_t idx_component_size =
-                    idx_acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT ? sizeof(uint32_t) :
-                    idx_acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT ? sizeof(uint16_t) :
-                    sizeof(uint8_t);
-                size_t idx_stride = get_byte_stride(idx_acc, idx_bv, idx_component_size);
-
-                if (idx_acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT) {
-                    for (uint32_t i = 0; i < idx_count; ++i) {
-                        const auto* idx_data = reinterpret_cast<const uint16_t*>(idx_base + i * idx_stride);
-                        mesh.indices_.push_back(static_cast<uint32_t>(*idx_data) + base_vertex);
-                    }
-                } else if (idx_acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT) {
-                    for (uint32_t i = 0; i < idx_count; ++i) {
-                        const auto* idx_data = reinterpret_cast<const uint32_t*>(idx_base + i * idx_stride);
-                        mesh.indices_.push_back(*idx_data + base_vertex);
-                    }
-                } else if (idx_acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE) {
-                    for (uint32_t i = 0; i < idx_count; ++i) {
-                        const auto* idx_data = reinterpret_cast<const uint8_t*>(idx_base + i * idx_stride);
-                        mesh.indices_.push_back(static_cast<uint32_t>(*idx_data) + base_vertex);
-                    }
-                }
-
-                submesh.index_count = idx_count;
-            } else {
-                // Non-indexed: generate sequential indices
-                uint32_t count = vertex_count;
-                for (uint32_t i = 0; i < count; ++i) {
-                    mesh.indices_.push_back(base_vertex + i);
-                }
-                submesh.index_count = count;
-            }
-
-            if (!normal_data) {
-                std::vector<Vec3> normal_accum(vertex_count,
-                                                    Vec3(0.0f));
-                const uint32_t index_begin =
-                    static_cast<uint32_t>(mesh.indices_.size()) -
-                    submesh.index_count;
-                for (uint32_t i = index_begin;
-                     i + 2 < mesh.indices_.size(); i += 3) {
-                    const uint32_t i0 = mesh.indices_[i] - base_vertex;
-                    const uint32_t i1 = mesh.indices_[i + 1] - base_vertex;
-                    const uint32_t i2 = mesh.indices_[i + 2] - base_vertex;
-                    const auto& v0 = mesh.vertices_[base_vertex + i0];
-                    const auto& v1 = mesh.vertices_[base_vertex + i1];
-                    const auto& v2 = mesh.vertices_[base_vertex + i2];
-                    const Vec3 p0(v0.position[0], v0.position[1],
-                                       v0.position[2]);
-                    const Vec3 p1(v1.position[0], v1.position[1],
-                                       v1.position[2]);
-                    const Vec3 p2(v2.position[0], v2.position[1],
-                                       v2.position[2]);
-                    const Vec3 face_normal =
-                        Cross(p1 - p0, p2 - p0);
-                    normal_accum[i0] += face_normal;
-                    normal_accum[i1] += face_normal;
-                    normal_accum[i2] += face_normal;
-                }
-                for (uint32_t v = 0; v < vertex_count; ++v) {
-                    Vec3 normal = normal_accum[v];
-                    if (Length(normal) < 0.0001f) {
-                        normal = Vec3(0.0f, 1.0f, 0.0f);
-                    } else {
-                        normal = Normalize(normal);
-                    }
-                    auto& vertex = mesh.vertices_[base_vertex + v];
-                    vertex.normal[0] = normal.x;
-                    vertex.normal[1] = normal.y;
-                    vertex.normal[2] = normal.z;
-                }
-            }
-
-            // If no tangent data, compute tangents from position/normal/uv
-            if (!tangent_data && uv_data) {
-                // Accumulate tangents per vertex
-                std::vector<Vec3> tan_accum(vertex_count, Vec3(0.0f));
-                std::vector<Vec3> btan_accum(vertex_count, Vec3(0.0f));
-
-                uint32_t idx_count = submesh.index_count;
-                uint32_t idx_begin = mesh.indices_.size() - idx_count;
-                for (uint32_t i = idx_begin; i < mesh.indices_.size(); i += 3) {
-                    uint32_t i0 = mesh.indices_[i] - base_vertex;
-                    uint32_t i1 = mesh.indices_[i + 1] - base_vertex;
-                    uint32_t i2 = mesh.indices_[i + 2] - base_vertex;
-
-                    const auto& v0 = mesh.vertices_[base_vertex + i0];
-                    const auto& v1 = mesh.vertices_[base_vertex + i1];
-                    const auto& v2 = mesh.vertices_[base_vertex + i2];
-
-                    Vec3 p0(v0.position[0], v0.position[1], v0.position[2]);
-                    Vec3 p1(v1.position[0], v1.position[1], v1.position[2]);
-                    Vec3 p2(v2.position[0], v2.position[1], v2.position[2]);
-
-                    Vec2 uv0(v0.uv[0], v0.uv[1]);
-                    Vec2 uv1(v1.uv[0], v1.uv[1]);
-                    Vec2 uv2(v2.uv[0], v2.uv[1]);
-
-                    Vec3 e1 = p1 - p0;
-                    Vec3 e2 = p2 - p0;
-                    float du1 = uv1.x - uv0.x;
-                    float dv1 = uv1.y - uv0.y;
-                    float du2 = uv2.x - uv0.x;
-                    float dv2 = uv2.y - uv0.y;
-
-                    float inv_det = 1.0f / (du1 * dv2 - du2 * dv1);
-                    if (!std::isfinite(inv_det)) inv_det = 1.0f;
-
-                    Vec3 T = (e1 * dv2 - e2 * dv1) * inv_det;
-                    Vec3 B = (e2 * du1 - e1 * du2) * inv_det;
-
-                    tan_accum[i0] += T;
-                    tan_accum[i1] += T;
-                    tan_accum[i2] += T;
-                    btan_accum[i0] += B;
-                    btan_accum[i1] += B;
-                    btan_accum[i2] += B;
-                }
-
-                // Orthogonalize and store
-                for (uint32_t v = 0; v < vertex_count; ++v) {
-                    auto& vert = mesh.vertices_[base_vertex + v];
-                    Vec3 N(vert.normal[0], vert.normal[1], vert.normal[2]);
-
-                    Vec3 T = tan_accum[v];
-                    if (Length(T) < 0.0001f) {
-                        T = (std::abs(N.x) < 0.9f) ? Vec3(1, 0, 0) : Vec3(0, 0, 1);
-                    }
-                    // Gram-Schmidt orthogonalize
-                    T = Normalize(T - N * Dot(N, T));
-
-                    // Determine handedness
-                    float handedness = (Dot(Cross(N, T), btan_accum[v]) < 0.0f) ? -1.0f : 1.0f;
-
-                    vert.tangent[0] = T.x;
-                    vert.tangent[1] = T.y;
-                    vert.tangent[2] = T.z;
-                    vert.tangent[3] = handedness;
-                }
-
-                LOG_DEBUG("Generated tangents for mesh {} primitive ({} vertices)", mi, vertex_count);
-            }
-
-            submesh.vertex_offset = base_vertex;
-            mesh.sub_meshes_.push_back(submesh);
-        }
-
-        mesh.loaded_ = true;
-        LOG_INFO("glTF mesh loaded: {} ({} vertices, {} indices, {} primitives)",
-                   gltf_mesh.name.empty() ? "mesh_" + std::to_string(mi) : gltf_mesh.name,
-                   mesh.GetVertexCount(), mesh.GetIndexCount(), mesh.sub_meshes_.size());
-        model->meshes_.push_back(std::move(mesh));
+    std::unique_ptr<Texture> texture;
+    if (!image.uri.empty() && !image.image.empty()) {
+      LOG_WARN("glTF image has both uri and embedded data, using embedded");
     }
 
-    if (model->meshes_.empty()) {
-        LOG_ERROR("glTF model has no meshes: {}", path);
-        return {};
+    if (!image.image.empty()) {
+      // Embedded image — copy data out to ensure pointer stability
+      // (image.image is inside tinygltf::Model and may be relocated)
+      int width = static_cast<int>(image.width);
+      int height = static_cast<int>(image.height);
+      int channels = static_cast<int>(image.component);
+      if (channels == 0)
+        channels = 4;
+
+      // Always convert to RGBA for GPU upload consistency
+      std::vector<uint8_t> pixel_data;
+      if (channels == 4) {
+        pixel_data.assign(image.image.begin(), image.image.end());
+      } else {
+        // Expand 1/2/3-channel data to RGBA
+        pixel_data.resize(static_cast<size_t>(width) * height * 4, 255);
+        for (size_t i = 0; i < static_cast<size_t>(width) * height; ++i) {
+          for (int c = 0; c < channels; ++c) {
+            pixel_data[i * 4 + c] = image.image[i * channels + c];
+          }
+        }
+      }
+
+      texture = std::make_unique<Texture>();
+      texture->path_ = resolved_path + "::texture_" + std::to_string(i);
+      texture->info_.width = static_cast<uint32_t>(width);
+      texture->info_.height = static_cast<uint32_t>(height);
+      texture->info_.channels = 4; // Always RGBA on GPU
+
+      // Base-color and emissive textures are sRGB. Normal, metallic-roughness,
+      // and occlusion textures store linear data and must not be decoded.
+      const TextureUploadFormatChoice upload_format =
+          ChooseTextureUploadFormat(device_, texture_is_srgb[i]);
+      if (!upload_format.supported) {
+        const std::string detail =
+            "No sampled uploadable R8G8B8A8 texture format is "
+            "supported for embedded glTF image '" +
+            texture->path_ + "' (" +
+            DescribeTextureUploadFormatChoice(device_, upload_format) + ")";
+        SetLastError(detail);
+        add_subresource_diagnostic("image", image_idx, image.uri,
+                                   texture->path_, detail);
+        LOG_ERROR("No sampled uploadable R8G8B8A8 texture format is "
+                  "supported for embedded glTF image {} ({})",
+                  texture->path_,
+                  DescribeTextureUploadFormatChoice(device_, upload_format));
+        continue;
+      }
+      if (upload_format.used_fallback) {
+        LOG_WARN("Falling back embedded glTF texture upload format for {} "
+                 "from {} to {}",
+                 texture->path_,
+                 RHITextureFormatName(upload_format.requested_format),
+                 RHITextureFormatName(upload_format.selected_format));
+      }
+
+      texture->rhi_texture_ =
+          CreateRHITexture(device_, texture->info_.width, texture->info_.height,
+                           upload_format.selected_format,
+                           RHITextureUsage::Sampled, pixel_data.data());
+
+      RHISamplerDesc sampler_desc;
+      sampler_desc.min_filter = RHISamplerFilter::Linear;
+      sampler_desc.mag_filter = RHISamplerFilter::Linear;
+      sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
+      sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
+      sampler_desc.max_anisotropy = 1.0f;
+      texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
+
+      texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
+      if (!texture->loaded_) {
+        const std::string detail =
+            "Failed to create GPU texture for embedded glTF image: " +
+            texture->path_;
+        SetLastError(detail);
+        add_subresource_diagnostic("image", image_idx, image.uri,
+                                   texture->path_, detail);
+        LOG_ERROR("Failed to create GPU texture for embedded glTF image: {}",
+                  texture->path_);
+      }
+    } else if (!image.uri.empty()) {
+      // External image file
+      const std::filesystem::path texture_relative =
+          resolution.relative_path.parent_path() / image.uri;
+      const std::string texture_identifier =
+          resolution.scheme + "://" + texture_relative.generic_string();
+      const ResourceLocation texture_location = Locate(texture_identifier);
+      if (!texture_location.IsValid()) {
+        const std::string detail = ResourceLocator::Describe(texture_location);
+        add_subresource_diagnostic("image", image_idx, image.uri, {}, detail);
+        LOG_WARN("glTF image {} was rejected: {}", image_idx, detail);
+        continue;
+      }
+      const std::string tex_path = texture_location.physical_path.string();
+      texture = LoadTextureFromFile(tex_path, texture_is_srgb[i]);
+      if (!texture || !texture->IsLoaded()) {
+        const std::string detail =
+            last_error_.empty()
+                ? "Failed to load external glTF image: " + tex_path
+                : last_error_;
+        add_subresource_diagnostic("image", image_idx, image.uri, tex_path,
+                                   detail);
+        LOG_WARN("glTF image {} failed to load: {}", image_idx, detail);
+      }
+    } else {
+      const std::string detail = "glTF image " + std::to_string(image_idx) +
+                                 " has no URI or embedded data";
+      add_subresource_diagnostic("image", image_idx, "", "", detail);
+      LOG_WARN("{}", detail);
     }
 
-    // ========== Load scene nodes ==========
-    model->nodes_.resize(gltf.nodes.size());
-    for (size_t node_index = 0; node_index < gltf.nodes.size(); ++node_index) {
-        const auto& source = gltf.nodes[node_index];
-        auto& destination = model->nodes_[node_index];
-        destination.name = source.name.empty()
-            ? "node_" + std::to_string(node_index)
-            : source.name;
-        destination.mesh_index = source.mesh;
-        destination.skin_index = source.skin;
-        destination.transform = ReadNodeTransform(source);
-        destination.children.reserve(source.children.size());
-        for (int child : source.children) {
-            if (child < 0 || child >= static_cast<int>(gltf.nodes.size())) {
-                continue;
-            }
-            destination.children.push_back(static_cast<uint32_t>(child));
-            model->nodes_[child].parent_index =
-                static_cast<int32_t>(node_index);
-        }
+    if (texture && texture->IsLoaded()) {
+      const std::string cache_key =
+          BuildTextureCacheKey(texture->GetPath(), texture_is_srgb[i]);
+      auto pending = pending_texture_indices.find(cache_key);
+      if (pending != pending_texture_indices.end()) {
+        gltf_tex_to_pending[i] = pending->second;
+      } else {
+        const int pending_index = static_cast<int>(pending_textures.size());
+        pending_texture_indices.emplace(cache_key, pending_index);
+        pending_texture_cache_keys.push_back(cache_key);
+        pending_textures.push_back(std::move(texture));
+        gltf_tex_to_pending[i] = pending_index;
+      }
+      LOG_DEBUG("glTF texture loaded: texture[{}] -> pending[{}]", i,
+                gltf_tex_to_pending[i]);
+    }
+  }
+
+  auto get_texture_path = [&](int gltf_texture_index) -> const std::string * {
+    if (gltf_texture_index < 0 ||
+        gltf_texture_index >= static_cast<int>(gltf_tex_to_pending.size())) {
+      return nullptr;
+    }
+    const int pending_index = gltf_tex_to_pending[gltf_texture_index];
+    if (pending_index < 0 ||
+        pending_index >= static_cast<int>(pending_textures.size()) ||
+        !pending_textures[pending_index]) {
+      return nullptr;
+    }
+    return &pending_textures[pending_index]->GetPath();
+  };
+
+  // ========== Load materials ==========
+  for (size_t i = 0; i < gltf.materials.size(); ++i) {
+    const auto &gltf_mat = gltf.materials[i];
+    Material material;
+    material.path_ = resolved_path + "::material_" + std::to_string(i);
+    material.name_ =
+        gltf_mat.name.empty() ? "material_" + std::to_string(i) : gltf_mat.name;
+
+    Vec4 base_color = Vec4(1.0f);
+    float metallic = 1.0f;
+    float roughness = 1.0f;
+    float occlusion_strength = 1.0f;
+    float emissive_strength = 0.0f;
+
+    // PBR Metallic-Roughness
+    if (gltf_mat.values.find("baseColorFactor") != gltf_mat.values.end()) {
+      const auto &v = gltf_mat.values.at("baseColorFactor");
+      base_color = Vec4(static_cast<float>(v.ColorFactor()[0]),
+                        static_cast<float>(v.ColorFactor()[1]),
+                        static_cast<float>(v.ColorFactor()[2]),
+                        static_cast<float>(v.ColorFactor()[3]));
     }
 
-    int scene_index = gltf.defaultScene;
-    if (scene_index < 0 && !gltf.scenes.empty()) {
-        scene_index = 0;
-    }
-    if (scene_index >= 0 && scene_index < static_cast<int>(gltf.scenes.size())) {
-        for (int root_node : gltf.scenes[scene_index].nodes) {
-            if (root_node >= 0 &&
-                root_node < static_cast<int>(gltf.nodes.size())) {
-                model->scene_root_nodes_.push_back(
-                    static_cast<uint32_t>(root_node));
-            }
-        }
+    if (gltf_mat.values.find("metallicFactor") != gltf_mat.values.end()) {
+      metallic =
+          static_cast<float>(gltf_mat.values.at("metallicFactor").Factor());
     }
 
-    // ========== Load skins ==========
-    model->skins_.reserve(gltf.skins.size());
-    for (size_t skin_index = 0; skin_index < gltf.skins.size(); ++skin_index) {
-        const auto& source = gltf.skins[skin_index];
-        GLTFSkin skin;
-        skin.name = source.name.empty()
-            ? "skin_" + std::to_string(skin_index)
-            : source.name;
-        skin.skeleton_root = source.skeleton;
-        skin.joints.reserve(source.joints.size());
-        for (int joint : source.joints) {
-            if (joint >= 0 && joint < static_cast<int>(gltf.nodes.size())) {
-                skin.joints.push_back(static_cast<uint32_t>(joint));
-            }
-        }
-        if (source.inverseBindMatrices >= 0 &&
-            source.inverseBindMatrices <
-                static_cast<int>(gltf.accessors.size())) {
-            if (!ReadMatrixAccessor(
-                    gltf, gltf.accessors[source.inverseBindMatrices],
-                    &skin.inverse_bind_matrices)) {
-                LOG_WARN("Unable to read inverse bind matrices for skin {}",
-                            skin.name);
-            }
-        }
-        if (skin.inverse_bind_matrices.size() < skin.joints.size()) {
-            skin.inverse_bind_matrices.resize(skin.joints.size(),
-                                              Mat4(1.0f));
-        }
-        model->skins_.push_back(std::move(skin));
+    if (gltf_mat.values.find("roughnessFactor") != gltf_mat.values.end()) {
+      roughness =
+          static_cast<float>(gltf_mat.values.at("roughnessFactor").Factor());
     }
 
-    // ========== Load animations ==========
-    model->animations_.reserve(gltf.animations.size());
-    for (size_t animation_index = 0;
-         animation_index < gltf.animations.size(); ++animation_index) {
-        const auto& source_animation = gltf.animations[animation_index];
-        GLTFAnimationClip clip;
-        clip.name = source_animation.name.empty()
-            ? "animation_" + std::to_string(animation_index)
-            : source_animation.name;
-
-        for (const auto& source_channel : source_animation.channels) {
-            if (source_channel.sampler < 0 ||
-                source_channel.sampler >=
-                    static_cast<int>(source_animation.samplers.size()) ||
-                source_channel.target_node < 0 ||
-                source_channel.target_node >=
-                    static_cast<int>(gltf.nodes.size())) {
-                continue;
-            }
-            if (source_channel.target_path != "translation" &&
-                source_channel.target_path != "rotation" &&
-                source_channel.target_path != "scale") {
-                LOG_DEBUG("Ignoring unsupported glTF animation path '{}'",
-                             source_channel.target_path);
-                continue;
-            }
-
-            const auto& source_sampler =
-                source_animation.samplers[source_channel.sampler];
-            if (source_sampler.input < 0 ||
-                source_sampler.input >= static_cast<int>(gltf.accessors.size()) ||
-                source_sampler.output < 0 ||
-                source_sampler.output >=
-                    static_cast<int>(gltf.accessors.size())) {
-                continue;
-            }
-
-            GLTFAnimationChannel channel;
-            channel.node_index =
-                static_cast<uint32_t>(source_channel.target_node);
-            if (source_channel.target_path == "rotation") {
-                channel.path = GLTFAnimationPath::Rotation;
-            } else if (source_channel.target_path == "scale") {
-                channel.path = GLTFAnimationPath::Scale;
-            } else {
-                channel.path = GLTFAnimationPath::Translation;
-            }
-            if (source_sampler.interpolation == "STEP") {
-                channel.interpolation = AnimationInterpolation::Step;
-            } else if (source_sampler.interpolation == "CUBICSPLINE") {
-                channel.interpolation =
-                    AnimationInterpolation::CubicSpline;
-            }
-
-            std::vector<Vec4> output_values;
-            if (!ReadScalarAccessor(gltf,
-                                    gltf.accessors[source_sampler.input],
-                                    &channel.times) ||
-                !ReadVectorAccessor(gltf,
-                                    gltf.accessors[source_sampler.output],
-                                    &output_values) ||
-                channel.times.empty()) {
-                LOG_WARN("Unable to read channel in animation '{}'",
-                            clip.name);
-                continue;
-            }
-
-            if (channel.interpolation ==
-                AnimationInterpolation::CubicSpline) {
-                if (output_values.size() != channel.times.size() * 3) {
-                    LOG_WARN(
-                        "Invalid cubic spline output count in animation '{}'",
-                        clip.name);
-                    continue;
-                }
-                channel.in_tangents.reserve(channel.times.size());
-                channel.values.reserve(channel.times.size());
-                channel.out_tangents.reserve(channel.times.size());
-                for (size_t i = 0; i < channel.times.size(); ++i) {
-                    channel.in_tangents.push_back(output_values[i * 3]);
-                    channel.values.push_back(output_values[i * 3 + 1]);
-                    channel.out_tangents.push_back(output_values[i * 3 + 2]);
-                }
-            } else {
-                if (output_values.size() != channel.times.size()) {
-                    LOG_WARN(
-                        "Animation input/output count mismatch in '{}'",
-                        clip.name);
-                    continue;
-                }
-                channel.values = std::move(output_values);
-            }
-            clip.duration = std::max(clip.duration, channel.times.back());
-            clip.channels.push_back(std::move(channel));
-        }
-
-        if (!clip.channels.empty()) {
-            model->animations_.push_back(std::move(clip));
-        }
+    // Base color texture
+    if (gltf_mat.values.find("baseColorTexture") != gltf_mat.values.end()) {
+      int tex_idx = gltf_mat.values.at("baseColorTexture").TextureIndex();
+      if (const std::string *texture_path = get_texture_path(tex_idx)) {
+        material.SetTexturePath("gAlbedoMap", *texture_path);
+        material.SetInt(leisure::ParameterId::Literal("useAlbedoTexture"), 1);
+      }
     }
 
-    std::function<void(int, const Mat4&)> collect_mesh_instances;
-    collect_mesh_instances = [&](int node_index, const Mat4& parent_transform) {
-        if (node_index < 0 || node_index >= static_cast<int>(gltf.nodes.size())) {
-            return;
-        }
-
-        const tinygltf::Node& node = gltf.nodes[node_index];
-        const Mat4 world_transform =
-            parent_transform * model->nodes_[node_index].transform.ToMatrix();
-        if (node.mesh >= 0 && node.mesh < static_cast<int>(model->meshes_.size())) {
-            GLTFMeshInstance instance;
-            instance.mesh_index = static_cast<uint32_t>(node.mesh);
-            instance.node_index = static_cast<uint32_t>(node_index);
-            instance.skin_index = node.skin;
-            instance.transform = world_transform;
-            instance.name = node.name.empty() ?
-                "node_" + std::to_string(node_index) : node.name;
-            model->mesh_instances_.push_back(std::move(instance));
-        }
-
-        for (int child_index : node.children) {
-            collect_mesh_instances(child_index, world_transform);
-        }
-    };
-
-    for (uint32_t root_node : model->scene_root_nodes_) {
-        collect_mesh_instances(static_cast<int>(root_node), Mat4(1.0f));
+    // Metallic-roughness texture
+    if (gltf_mat.values.find("metallicRoughnessTexture") !=
+        gltf_mat.values.end()) {
+      int tex_idx =
+          gltf_mat.values.at("metallicRoughnessTexture").TextureIndex();
+      if (const std::string *texture_path = get_texture_path(tex_idx)) {
+        material.SetTexturePath("gMetallicRoughnessMap", *texture_path);
+        material.SetInt(
+            leisure::ParameterId::Literal("useMetallicRoughnessTexture"), 1);
+      }
     }
 
-    if (model->mesh_instances_.empty()) {
-        for (size_t mesh_index = 0; mesh_index < model->meshes_.size(); ++mesh_index) {
-            GLTFMeshInstance instance;
-            instance.mesh_index = static_cast<uint32_t>(mesh_index);
-            instance.name = "mesh_" + std::to_string(mesh_index);
-            model->mesh_instances_.push_back(std::move(instance));
-        }
+    // Normal texture
+    if (gltf_mat.additionalValues.find("normalTexture") !=
+        gltf_mat.additionalValues.end()) {
+      int tex_idx =
+          gltf_mat.additionalValues.at("normalTexture").TextureIndex();
+      if (const std::string *texture_path = get_texture_path(tex_idx)) {
+        material.SetTexturePath("gNormalMap", *texture_path);
+        material.SetInt(leisure::ParameterId::Literal("useNormalTexture"), 1);
+      }
     }
 
-    for (const GLTFMeshInstance& instance : model->mesh_instances_) {
-        if (instance.mesh_index >= model->meshes_.size()) {
-            continue;
-        }
-        const Mesh& mesh =
-            model->meshes_[instance.mesh_index];
-        MergeTransformedBounds(
-            &model->bounds_, mesh.GetBounds(), instance.transform);
+    // Occlusion texture
+    if (gltf_mat.additionalValues.find("occlusionTexture") !=
+        gltf_mat.additionalValues.end()) {
+      int tex_idx =
+          gltf_mat.additionalValues.at("occlusionTexture").TextureIndex();
+      if (const std::string *texture_path = get_texture_path(tex_idx)) {
+        material.SetTexturePath("gOcclusionMap", *texture_path);
+        material.SetInt(leisure::ParameterId::Literal("useOcclusionTexture"),
+                        1);
+      }
     }
 
-    model->textures_.reserve(pending_textures.size());
-    for (size_t i = 0; i < pending_textures.size(); ++i) {
-        TextureResourceHandle texture_handle;
-        auto cached = textures_.find(pending_texture_cache_keys[i]);
-        if (cached != textures_.end() && GetTexture(cached->second)) {
-            texture_handle = cached->second;
+    // Emissive texture
+    if (gltf_mat.additionalValues.find("emissiveTexture") !=
+        gltf_mat.additionalValues.end()) {
+      int tex_idx =
+          gltf_mat.additionalValues.at("emissiveTexture").TextureIndex();
+      if (const std::string *texture_path = get_texture_path(tex_idx)) {
+        material.SetTexturePath("gEmissiveMap", *texture_path);
+        material.SetInt(leisure::ParameterId::Literal("useEmissiveTexture"), 1);
+      }
+    }
+
+    // Emissive factor
+    if (gltf_mat.additionalValues.find("emissiveFactor") !=
+        gltf_mat.additionalValues.end()) {
+      const auto &v = gltf_mat.additionalValues.at("emissiveFactor");
+      Vec3 emissive_factor = Vec3(static_cast<float>(v.ColorFactor()[0]),
+                                  static_cast<float>(v.ColorFactor()[1]),
+                                  static_cast<float>(v.ColorFactor()[2]));
+      emissive_strength = std::max(
+          emissive_factor.r, std::max(emissive_factor.g, emissive_factor.b));
+    }
+
+    material.SetVector4(leisure::ParameterId::Literal("baseColorFactor"),
+                        base_color);
+    material.SetFloat(leisure::ParameterId::Literal("metallicFactor"),
+                      metallic);
+    material.SetFloat(leisure::ParameterId::Literal("roughnessFactor"),
+                      roughness);
+    material.SetFloat(leisure::ParameterId::Literal("occlusionStrength"),
+                      occlusion_strength);
+    material.SetFloat(leisure::ParameterId::Literal("emissiveStrength"),
+                      emissive_strength);
+    material.SetFloat(leisure::ParameterId::Literal("iblIntensity"), 1.0f);
+    material.SetInt(leisure::ParameterId::Literal("useIBL"), 0);
+
+    material.loaded_ = true;
+    LOG_DEBUG("glTF material loaded: {}", material.name_);
+    model->materials_.push_back(std::move(material));
+  }
+
+  // ========== Load meshes ==========
+  for (size_t mi = 0; mi < gltf.meshes.size(); ++mi) {
+    const auto &gltf_mesh = gltf.meshes[mi];
+    Mesh mesh;
+    mesh.path_ = resolved_path + "::mesh_" + std::to_string(mi);
+
+    // Collect all vertices and indices across primitives
+    for (size_t pi = 0; pi < gltf_mesh.primitives.size(); ++pi) {
+      const auto &prim = gltf_mesh.primitives[pi];
+
+      SubMesh submesh;
+      submesh.name = gltf_mesh.name.empty()
+                         ? "prim_" + std::to_string(pi)
+                         : gltf_mesh.name + "_" + std::to_string(pi);
+      submesh.index_offset = static_cast<uint32_t>(mesh.indices_.size());
+      submesh.material_index = prim.material;
+
+      auto get_byte_stride = [](const tinygltf::Accessor &accessor,
+                                const tinygltf::BufferView &buffer_view,
+                                size_t fallback) -> size_t {
+        int stride = accessor.ByteStride(buffer_view);
+        return stride > 0 ? static_cast<size_t>(stride) : fallback;
+      };
+
+      // Get accessors
+      const uint8_t *pos_data = nullptr;
+      const uint8_t *normal_data = nullptr;
+      const uint8_t *uv_data = nullptr;
+      const uint8_t *tangent_data = nullptr;
+      const uint8_t *joints_data = nullptr;
+      const uint8_t *weights_data = nullptr;
+      const tinygltf::Accessor *joints_accessor = nullptr;
+      const tinygltf::Accessor *weights_accessor = nullptr;
+      size_t pos_stride = 3 * sizeof(float);
+      size_t normal_stride = 3 * sizeof(float);
+      size_t uv_stride = 2 * sizeof(float);
+      size_t tangent_stride = 4 * sizeof(float);
+      size_t joints_stride = 4 * sizeof(uint16_t);
+      size_t weights_stride = 4 * sizeof(float);
+      uint32_t vertex_count = 0;
+
+      // Position (required)
+      {
+        auto it = prim.attributes.find("POSITION");
+        if (it == prim.attributes.end()) {
+          LOG_WARN("glTF primitive missing POSITION attribute, skipping");
+          continue;
+        }
+        const auto &acc = gltf.accessors[it->second];
+        const auto &bv = gltf.bufferViews[acc.bufferView];
+        const auto &buf = gltf.buffers[bv.buffer];
+        pos_data = buf.data.data() + bv.byteOffset + acc.byteOffset;
+        pos_stride = get_byte_stride(acc, bv, 3 * sizeof(float));
+        vertex_count = static_cast<uint32_t>(acc.count);
+      }
+
+      // Normal (optional)
+      {
+        auto it = prim.attributes.find("NORMAL");
+        if (it != prim.attributes.end()) {
+          const auto &acc = gltf.accessors[it->second];
+          const auto &bv = gltf.bufferViews[acc.bufferView];
+          const auto &buf = gltf.buffers[bv.buffer];
+          normal_data = buf.data.data() + bv.byteOffset + acc.byteOffset;
+          normal_stride = get_byte_stride(acc, bv, 3 * sizeof(float));
+        }
+      }
+
+      // Texcoord (optional)
+      {
+        auto it = prim.attributes.find("TEXCOORD_0");
+        if (it != prim.attributes.end()) {
+          const auto &acc = gltf.accessors[it->second];
+          const auto &bv = gltf.bufferViews[acc.bufferView];
+          const auto &buf = gltf.buffers[bv.buffer];
+          uv_data = buf.data.data() + bv.byteOffset + acc.byteOffset;
+          uv_stride = get_byte_stride(acc, bv, 2 * sizeof(float));
+        }
+      }
+
+      // Tangent (optional)
+      {
+        auto it = prim.attributes.find("TANGENT");
+        if (it != prim.attributes.end()) {
+          const auto &acc = gltf.accessors[it->second];
+          const auto &bv = gltf.bufferViews[acc.bufferView];
+          const auto &buf = gltf.buffers[bv.buffer];
+          tangent_data = buf.data.data() + bv.byteOffset + acc.byteOffset;
+          tangent_stride = get_byte_stride(acc, bv, 4 * sizeof(float));
+        }
+      }
+
+      // Skin joints (optional)
+      {
+        auto it = prim.attributes.find("JOINTS_0");
+        if (it != prim.attributes.end()) {
+          const auto &acc = gltf.accessors[it->second];
+          joints_accessor = &acc;
+          joints_data = AccessorData(gltf, acc);
+          joints_stride = AccessorStride(gltf, acc);
+        }
+      }
+
+      // Skin weights (optional)
+      {
+        auto it = prim.attributes.find("WEIGHTS_0");
+        if (it != prim.attributes.end()) {
+          const auto &acc = gltf.accessors[it->second];
+          weights_accessor = &acc;
+          weights_data = AccessorData(gltf, acc);
+          weights_stride = AccessorStride(gltf, acc);
+        }
+      }
+
+      // Build vertices
+      uint32_t base_vertex = static_cast<uint32_t>(mesh.vertices_.size());
+      for (uint32_t v = 0; v < vertex_count; ++v) {
+        Mesh::Vertex vertex{};
+
+        // Position
+        if (pos_data) {
+          const float *position =
+              reinterpret_cast<const float *>(pos_data + v * pos_stride);
+          vertex.position[0] = position[0];
+          vertex.position[1] = position[1];
+          vertex.position[2] = position[2];
+          ExpandBounds(&mesh.bounds_,
+                       Vec3(position[0], position[1], position[2]));
+        }
+
+        // Normal
+        if (normal_data) {
+          const float *normal =
+              reinterpret_cast<const float *>(normal_data + v * normal_stride);
+          vertex.normal[0] = normal[0];
+          vertex.normal[1] = normal[1];
+          vertex.normal[2] = normal[2];
         } else {
-            texture_handle = StoreTextureResource(
-                pending_texture_cache_keys[i],
-                std::move(pending_textures[i]));
+          vertex.normal[0] = 0.0f;
+          vertex.normal[1] = 1.0f;
+          vertex.normal[2] = 0.0f;
         }
-        if (texture_handle.IsValid()) {
-            model->textures_.push_back(texture_handle);
+
+        // Texcoord
+        if (uv_data) {
+          const float *uv =
+              reinterpret_cast<const float *>(uv_data + v * uv_stride);
+          vertex.uv[0] = uv[0];
+          vertex.uv[1] = uv[1];
         }
+
+        // Tangent
+        if (tangent_data) {
+          const float *tangent = reinterpret_cast<const float *>(
+              tangent_data + v * tangent_stride);
+          vertex.tangent[0] = tangent[0];
+          vertex.tangent[1] = tangent[1];
+          vertex.tangent[2] = tangent[2];
+          vertex.tangent[3] = tangent[3];
+        } else {
+          // Generate default tangent
+          vertex.tangent[0] = 1.0f;
+          vertex.tangent[1] = 0.0f;
+          vertex.tangent[2] = 0.0f;
+          vertex.tangent[3] = 1.0f;
+        }
+
+        if (joints_data && joints_accessor &&
+            joints_accessor->type == TINYGLTF_TYPE_VEC4) {
+          const size_t component_size =
+              ComponentSize(joints_accessor->componentType);
+          for (size_t component = 0; component < 4; ++component) {
+            vertex.joints[component] = ReadUnsignedComponent(
+                joints_data + v * joints_stride + component * component_size,
+                joints_accessor->componentType);
+          }
+        }
+
+        if (weights_data && weights_accessor &&
+            weights_accessor->type == TINYGLTF_TYPE_VEC4) {
+          const size_t component_size =
+              ComponentSize(weights_accessor->componentType);
+          float weight_sum = 0.0f;
+          for (size_t component = 0; component < 4; ++component) {
+            vertex.weights[component] = ReadFloatComponent(
+                weights_data + v * weights_stride + component * component_size,
+                weights_accessor->componentType, weights_accessor->normalized);
+            weight_sum += vertex.weights[component];
+          }
+          if (weight_sum > 0.0f) {
+            for (float &weight : vertex.weights) {
+              weight /= weight_sum;
+            }
+          }
+        }
+
+        mesh.vertices_.push_back(vertex);
+      }
+
+      // Indices
+      if (prim.indices >= 0) {
+        const auto &idx_acc = gltf.accessors[prim.indices];
+        const auto &idx_bv = gltf.bufferViews[idx_acc.bufferView];
+        const auto &idx_buf = gltf.buffers[idx_bv.buffer];
+
+        uint32_t idx_count = static_cast<uint32_t>(idx_acc.count);
+        const uint8_t *idx_base =
+            idx_buf.data.data() + idx_bv.byteOffset + idx_acc.byteOffset;
+        size_t idx_component_size =
+            idx_acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT
+                ? sizeof(uint32_t)
+            : idx_acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT
+                ? sizeof(uint16_t)
+                : sizeof(uint8_t);
+        size_t idx_stride =
+            get_byte_stride(idx_acc, idx_bv, idx_component_size);
+
+        if (idx_acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT) {
+          for (uint32_t i = 0; i < idx_count; ++i) {
+            const auto *idx_data =
+                reinterpret_cast<const uint16_t *>(idx_base + i * idx_stride);
+            mesh.indices_.push_back(static_cast<uint32_t>(*idx_data) +
+                                    base_vertex);
+          }
+        } else if (idx_acc.componentType ==
+                   TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT) {
+          for (uint32_t i = 0; i < idx_count; ++i) {
+            const auto *idx_data =
+                reinterpret_cast<const uint32_t *>(idx_base + i * idx_stride);
+            mesh.indices_.push_back(*idx_data + base_vertex);
+          }
+        } else if (idx_acc.componentType ==
+                   TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE) {
+          for (uint32_t i = 0; i < idx_count; ++i) {
+            const auto *idx_data =
+                reinterpret_cast<const uint8_t *>(idx_base + i * idx_stride);
+            mesh.indices_.push_back(static_cast<uint32_t>(*idx_data) +
+                                    base_vertex);
+          }
+        }
+
+        submesh.index_count = idx_count;
+      } else {
+        // Non-indexed: generate sequential indices
+        uint32_t count = vertex_count;
+        for (uint32_t i = 0; i < count; ++i) {
+          mesh.indices_.push_back(base_vertex + i);
+        }
+        submesh.index_count = count;
+      }
+
+      if (!normal_data) {
+        std::vector<Vec3> normal_accum(vertex_count, Vec3(0.0f));
+        const uint32_t index_begin =
+            static_cast<uint32_t>(mesh.indices_.size()) - submesh.index_count;
+        for (uint32_t i = index_begin; i + 2 < mesh.indices_.size(); i += 3) {
+          const uint32_t i0 = mesh.indices_[i] - base_vertex;
+          const uint32_t i1 = mesh.indices_[i + 1] - base_vertex;
+          const uint32_t i2 = mesh.indices_[i + 2] - base_vertex;
+          const auto &v0 = mesh.vertices_[base_vertex + i0];
+          const auto &v1 = mesh.vertices_[base_vertex + i1];
+          const auto &v2 = mesh.vertices_[base_vertex + i2];
+          const Vec3 p0(v0.position[0], v0.position[1], v0.position[2]);
+          const Vec3 p1(v1.position[0], v1.position[1], v1.position[2]);
+          const Vec3 p2(v2.position[0], v2.position[1], v2.position[2]);
+          const Vec3 face_normal = Cross(p1 - p0, p2 - p0);
+          normal_accum[i0] += face_normal;
+          normal_accum[i1] += face_normal;
+          normal_accum[i2] += face_normal;
+        }
+        for (uint32_t v = 0; v < vertex_count; ++v) {
+          Vec3 normal = normal_accum[v];
+          if (Length(normal) < 0.0001f) {
+            normal = Vec3(0.0f, 1.0f, 0.0f);
+          } else {
+            normal = Normalize(normal);
+          }
+          auto &vertex = mesh.vertices_[base_vertex + v];
+          vertex.normal[0] = normal.x;
+          vertex.normal[1] = normal.y;
+          vertex.normal[2] = normal.z;
+        }
+      }
+
+      // If no tangent data, compute tangents from position/normal/uv
+      if (!tangent_data && uv_data) {
+        // Accumulate tangents per vertex
+        std::vector<Vec3> tan_accum(vertex_count, Vec3(0.0f));
+        std::vector<Vec3> btan_accum(vertex_count, Vec3(0.0f));
+
+        uint32_t idx_count = submesh.index_count;
+        uint32_t idx_begin = mesh.indices_.size() - idx_count;
+        for (uint32_t i = idx_begin; i < mesh.indices_.size(); i += 3) {
+          uint32_t i0 = mesh.indices_[i] - base_vertex;
+          uint32_t i1 = mesh.indices_[i + 1] - base_vertex;
+          uint32_t i2 = mesh.indices_[i + 2] - base_vertex;
+
+          const auto &v0 = mesh.vertices_[base_vertex + i0];
+          const auto &v1 = mesh.vertices_[base_vertex + i1];
+          const auto &v2 = mesh.vertices_[base_vertex + i2];
+
+          Vec3 p0(v0.position[0], v0.position[1], v0.position[2]);
+          Vec3 p1(v1.position[0], v1.position[1], v1.position[2]);
+          Vec3 p2(v2.position[0], v2.position[1], v2.position[2]);
+
+          Vec2 uv0(v0.uv[0], v0.uv[1]);
+          Vec2 uv1(v1.uv[0], v1.uv[1]);
+          Vec2 uv2(v2.uv[0], v2.uv[1]);
+
+          Vec3 e1 = p1 - p0;
+          Vec3 e2 = p2 - p0;
+          float du1 = uv1.x - uv0.x;
+          float dv1 = uv1.y - uv0.y;
+          float du2 = uv2.x - uv0.x;
+          float dv2 = uv2.y - uv0.y;
+
+          float inv_det = 1.0f / (du1 * dv2 - du2 * dv1);
+          if (!std::isfinite(inv_det))
+            inv_det = 1.0f;
+
+          Vec3 T = (e1 * dv2 - e2 * dv1) * inv_det;
+          Vec3 B = (e2 * du1 - e1 * du2) * inv_det;
+
+          tan_accum[i0] += T;
+          tan_accum[i1] += T;
+          tan_accum[i2] += T;
+          btan_accum[i0] += B;
+          btan_accum[i1] += B;
+          btan_accum[i2] += B;
+        }
+
+        // Orthogonalize and store
+        for (uint32_t v = 0; v < vertex_count; ++v) {
+          auto &vert = mesh.vertices_[base_vertex + v];
+          Vec3 N(vert.normal[0], vert.normal[1], vert.normal[2]);
+
+          Vec3 T = tan_accum[v];
+          if (Length(T) < 0.0001f) {
+            T = (std::abs(N.x) < 0.9f) ? Vec3(1, 0, 0) : Vec3(0, 0, 1);
+          }
+          // Gram-Schmidt orthogonalize
+          T = Normalize(T - N * Dot(N, T));
+
+          // Determine handedness
+          float handedness =
+              (Dot(Cross(N, T), btan_accum[v]) < 0.0f) ? -1.0f : 1.0f;
+
+          vert.tangent[0] = T.x;
+          vert.tangent[1] = T.y;
+          vert.tangent[2] = T.z;
+          vert.tangent[3] = handedness;
+        }
+
+        LOG_DEBUG("Generated tangents for mesh {} primitive ({} vertices)", mi,
+                  vertex_count);
+      }
+
+      submesh.vertex_offset = base_vertex;
+      mesh.sub_meshes_.push_back(submesh);
     }
 
-    model->loaded_ = true;
-    ClearLastError();
+    mesh.loaded_ = true;
     LOG_INFO(
-        "glTF model loaded: {} ({} meshes, {} instances, {} materials, "
-        "{} textures, {} skins, {} animations)",
-        resolved_path, model->meshes_.size(), model->mesh_instances_.size(),
-        model->materials_.size(), model->textures_.size(),
-        model->skins_.size(), model->animations_.size());
+        "glTF mesh loaded: {} ({} vertices, {} indices, {} primitives)",
+        gltf_mesh.name.empty() ? "mesh_" + std::to_string(mi) : gltf_mesh.name,
+        mesh.GetVertexCount(), mesh.GetIndexCount(), mesh.sub_meshes_.size());
+    model->meshes_.push_back(std::move(mesh));
+  }
 
-    return StoreGLTFModelResource(resolved_path, std::move(model));
+  if (model->meshes_.empty()) {
+    LOG_ERROR("glTF model has no meshes: {}", path);
+    return {};
+  }
+
+  // ========== Load scene nodes ==========
+  model->nodes_.resize(gltf.nodes.size());
+  for (size_t node_index = 0; node_index < gltf.nodes.size(); ++node_index) {
+    const auto &source = gltf.nodes[node_index];
+    auto &destination = model->nodes_[node_index];
+    destination.name = source.name.empty()
+                           ? "node_" + std::to_string(node_index)
+                           : source.name;
+    destination.mesh_index = source.mesh;
+    destination.skin_index = source.skin;
+    destination.transform = ReadNodeTransform(source);
+    destination.children.reserve(source.children.size());
+    for (int child : source.children) {
+      if (child < 0 || child >= static_cast<int>(gltf.nodes.size())) {
+        continue;
+      }
+      destination.children.push_back(static_cast<uint32_t>(child));
+      model->nodes_[child].parent_index = static_cast<int32_t>(node_index);
+    }
+  }
+
+  int scene_index = gltf.defaultScene;
+  if (scene_index < 0 && !gltf.scenes.empty()) {
+    scene_index = 0;
+  }
+  if (scene_index >= 0 && scene_index < static_cast<int>(gltf.scenes.size())) {
+    for (int root_node : gltf.scenes[scene_index].nodes) {
+      if (root_node >= 0 && root_node < static_cast<int>(gltf.nodes.size())) {
+        model->scene_root_nodes_.push_back(static_cast<uint32_t>(root_node));
+      }
+    }
+  }
+
+  // ========== Load skins ==========
+  model->skins_.reserve(gltf.skins.size());
+  for (size_t skin_index = 0; skin_index < gltf.skins.size(); ++skin_index) {
+    const auto &source = gltf.skins[skin_index];
+    GLTFSkin skin;
+    skin.name = source.name.empty() ? "skin_" + std::to_string(skin_index)
+                                    : source.name;
+    skin.skeleton_root = source.skeleton;
+    skin.joints.reserve(source.joints.size());
+    for (int joint : source.joints) {
+      if (joint >= 0 && joint < static_cast<int>(gltf.nodes.size())) {
+        skin.joints.push_back(static_cast<uint32_t>(joint));
+      }
+    }
+    if (source.inverseBindMatrices >= 0 &&
+        source.inverseBindMatrices < static_cast<int>(gltf.accessors.size())) {
+      if (!ReadMatrixAccessor(gltf, gltf.accessors[source.inverseBindMatrices],
+                              &skin.inverse_bind_matrices)) {
+        LOG_WARN("Unable to read inverse bind matrices for skin {}", skin.name);
+      }
+    }
+    if (skin.inverse_bind_matrices.size() < skin.joints.size()) {
+      skin.inverse_bind_matrices.resize(skin.joints.size(), Mat4(1.0f));
+    }
+    model->skins_.push_back(std::move(skin));
+  }
+
+  // ========== Load animations ==========
+  model->animations_.reserve(gltf.animations.size());
+  for (size_t animation_index = 0; animation_index < gltf.animations.size();
+       ++animation_index) {
+    const auto &source_animation = gltf.animations[animation_index];
+    GLTFAnimationClip clip;
+    clip.name = source_animation.name.empty()
+                    ? "animation_" + std::to_string(animation_index)
+                    : source_animation.name;
+
+    for (const auto &source_channel : source_animation.channels) {
+      if (source_channel.sampler < 0 ||
+          source_channel.sampler >=
+              static_cast<int>(source_animation.samplers.size()) ||
+          source_channel.target_node < 0 ||
+          source_channel.target_node >= static_cast<int>(gltf.nodes.size())) {
+        continue;
+      }
+      if (source_channel.target_path != "translation" &&
+          source_channel.target_path != "rotation" &&
+          source_channel.target_path != "scale") {
+        LOG_DEBUG("Ignoring unsupported glTF animation path '{}'",
+                  source_channel.target_path);
+        continue;
+      }
+
+      const auto &source_sampler =
+          source_animation.samplers[source_channel.sampler];
+      if (source_sampler.input < 0 ||
+          source_sampler.input >= static_cast<int>(gltf.accessors.size()) ||
+          source_sampler.output < 0 ||
+          source_sampler.output >= static_cast<int>(gltf.accessors.size())) {
+        continue;
+      }
+
+      GLTFAnimationChannel channel;
+      channel.node_index = static_cast<uint32_t>(source_channel.target_node);
+      if (source_channel.target_path == "rotation") {
+        channel.path = GLTFAnimationPath::Rotation;
+      } else if (source_channel.target_path == "scale") {
+        channel.path = GLTFAnimationPath::Scale;
+      } else {
+        channel.path = GLTFAnimationPath::Translation;
+      }
+      if (source_sampler.interpolation == "STEP") {
+        channel.interpolation = AnimationInterpolation::Step;
+      } else if (source_sampler.interpolation == "CUBICSPLINE") {
+        channel.interpolation = AnimationInterpolation::CubicSpline;
+      }
+
+      std::vector<Vec4> output_values;
+      if (!ReadScalarAccessor(gltf, gltf.accessors[source_sampler.input],
+                              &channel.times) ||
+          !ReadVectorAccessor(gltf, gltf.accessors[source_sampler.output],
+                              &output_values) ||
+          channel.times.empty()) {
+        LOG_WARN("Unable to read channel in animation '{}'", clip.name);
+        continue;
+      }
+
+      if (channel.interpolation == AnimationInterpolation::CubicSpline) {
+        if (output_values.size() != channel.times.size() * 3) {
+          LOG_WARN("Invalid cubic spline output count in animation '{}'",
+                   clip.name);
+          continue;
+        }
+        channel.in_tangents.reserve(channel.times.size());
+        channel.values.reserve(channel.times.size());
+        channel.out_tangents.reserve(channel.times.size());
+        for (size_t i = 0; i < channel.times.size(); ++i) {
+          channel.in_tangents.push_back(output_values[i * 3]);
+          channel.values.push_back(output_values[i * 3 + 1]);
+          channel.out_tangents.push_back(output_values[i * 3 + 2]);
+        }
+      } else {
+        if (output_values.size() != channel.times.size()) {
+          LOG_WARN("Animation input/output count mismatch in '{}'", clip.name);
+          continue;
+        }
+        channel.values = std::move(output_values);
+      }
+      clip.duration = std::max(clip.duration, channel.times.back());
+      clip.channels.push_back(std::move(channel));
+    }
+
+    if (!clip.channels.empty()) {
+      model->animations_.push_back(std::move(clip));
+    }
+  }
+
+  std::function<void(int, const Mat4 &)> collect_mesh_instances;
+  collect_mesh_instances = [&](int node_index, const Mat4 &parent_transform) {
+    if (node_index < 0 || node_index >= static_cast<int>(gltf.nodes.size())) {
+      return;
+    }
+
+    const tinygltf::Node &node = gltf.nodes[node_index];
+    const Mat4 world_transform =
+        parent_transform * model->nodes_[node_index].transform.ToMatrix();
+    if (node.mesh >= 0 && node.mesh < static_cast<int>(model->meshes_.size())) {
+      GLTFMeshInstance instance;
+      instance.mesh_index = static_cast<uint32_t>(node.mesh);
+      instance.node_index = static_cast<uint32_t>(node_index);
+      instance.skin_index = node.skin;
+      instance.transform = world_transform;
+      instance.name =
+          node.name.empty() ? "node_" + std::to_string(node_index) : node.name;
+      model->mesh_instances_.push_back(std::move(instance));
+    }
+
+    for (int child_index : node.children) {
+      collect_mesh_instances(child_index, world_transform);
+    }
+  };
+
+  for (uint32_t root_node : model->scene_root_nodes_) {
+    collect_mesh_instances(static_cast<int>(root_node), Mat4(1.0f));
+  }
+
+  if (model->mesh_instances_.empty()) {
+    for (size_t mesh_index = 0; mesh_index < model->meshes_.size();
+         ++mesh_index) {
+      GLTFMeshInstance instance;
+      instance.mesh_index = static_cast<uint32_t>(mesh_index);
+      instance.name = "mesh_" + std::to_string(mesh_index);
+      model->mesh_instances_.push_back(std::move(instance));
+    }
+  }
+
+  for (const GLTFMeshInstance &instance : model->mesh_instances_) {
+    if (instance.mesh_index >= model->meshes_.size()) {
+      continue;
+    }
+    const Mesh &mesh = model->meshes_[instance.mesh_index];
+    MergeTransformedBounds(&model->bounds_, mesh.GetBounds(),
+                           instance.transform);
+  }
+
+  model->textures_.reserve(pending_textures.size());
+  for (size_t i = 0; i < pending_textures.size(); ++i) {
+    TextureResourceHandle texture_handle;
+    auto cached = textures_.find(pending_texture_cache_keys[i]);
+    if (cached != textures_.end() && GetTexture(cached->second)) {
+      texture_handle = cached->second;
+    } else {
+      texture_handle = StoreTextureResource(pending_texture_cache_keys[i],
+                                            std::move(pending_textures[i]));
+    }
+    if (texture_handle.IsValid()) {
+      model->textures_.push_back(texture_handle);
+    }
+  }
+
+  model->loaded_ = true;
+  ClearLastError();
+  LOG_INFO("glTF model loaded: {} ({} meshes, {} instances, {} materials, "
+           "{} textures, {} skins, {} animations)",
+           resolved_path, model->meshes_.size(), model->mesh_instances_.size(),
+           model->materials_.size(), model->textures_.size(),
+           model->skins_.size(), model->animations_.size());
+
+  return StoreGLTFModelResource(resolved_path, std::move(model));
 }
 
-MeshResourceHandle ResourceManager::CreateProceduralMesh(
-    const std::string& name) {
-    // Check cache first
-    auto it = meshes_.find(name);
-    if (it != meshes_.end()) {
-        LOG_DEBUG("Procedural mesh cache hit: {}", name);
-        return it->second;
-    }
+MeshResourceHandle
+ResourceManager::CreateProceduralMesh(const std::string &name) {
+  // Check cache first
+  auto it = meshes_.find(name);
+  if (it != meshes_.end()) {
+    LOG_DEBUG("Procedural mesh cache hit: {}", name);
+    return it->second;
+  }
 
-    std::unique_ptr<Mesh> mesh;
+  std::unique_ptr<Mesh> mesh;
 
-    if (name == "cube") {
-        mesh = CreateCube();
-    } else if (name == "sphere") {
-        mesh = CreateSphere();
-    } else if (name == "icosphere") {
-        mesh = CreateIcosphere();
-    } else if (name == "capsule") {
-        mesh = CreateCapsule();
-    } else if (name == "quad") {
-        mesh = CreateQuad();
-    } else if (name == "cylinder") {
-        mesh = CreateCylinder();
-    } else if (name == "cone") {
-        mesh = CreateCone();
-    } else {
-        LOG_WARN("Unknown procedural mesh type: {}", name);
-        return {};
-    }
-
-    if (mesh) {
-        LOG_INFO("Procedural mesh created: {} ({} vertices, {} indices)",
-                 name, mesh->GetVertexCount(), mesh->GetIndexCount());
-        return StoreMeshResource(name, std::move(mesh));
-    }
-
+  if (name == "cube") {
+    mesh = CreateCube();
+  } else if (name == "sphere") {
+    mesh = CreateSphere();
+  } else if (name == "icosphere") {
+    mesh = CreateIcosphere();
+  } else if (name == "capsule") {
+    mesh = CreateCapsule();
+  } else if (name == "quad") {
+    mesh = CreateQuad();
+  } else if (name == "cylinder") {
+    mesh = CreateCylinder();
+  } else if (name == "cone") {
+    mesh = CreateCone();
+  } else {
+    LOG_WARN("Unknown procedural mesh type: {}", name);
     return {};
+  }
+
+  if (mesh) {
+    LOG_INFO("Procedural mesh created: {} ({} vertices, {} indices)", name,
+             mesh->GetVertexCount(), mesh->GetIndexCount());
+    return StoreMeshResource(name, std::move(mesh));
+  }
+
+  return {};
 }
 
 void ResourceManager::ClearCache() {
-    textures_.clear();
-    meshes_.clear();
-    gltf_models_.clear();
-    environment_maps_.clear();
-    gltf_model_slots_.clear();
-    environment_map_slots_.clear();
-    texture_slots_.clear();
-    mesh_slots_.clear();
-    LOG_INFO("Resource cache cleared");
+  textures_.clear();
+  meshes_.clear();
+  gltf_models_.clear();
+  environment_maps_.clear();
+  gltf_model_slots_.clear();
+  environment_map_slots_.clear();
+  texture_slots_.clear();
+  mesh_slots_.clear();
+  LOG_INFO("Resource cache cleared");
 }
 
 // ========== IBL Environment Map Loading ==========
 
-bool ResourceManager::LoadEnvironmentMap(const std::string& path, uint32_t cube_face_size,
-                                         const Texture*& out_irradiance,
-                                         const Texture*& out_prefiltered,
-                                         const Texture*& out_brdf_lut) {
-    out_irradiance = nullptr;
-    out_prefiltered = nullptr;
-    out_brdf_lut = nullptr;
+bool ResourceManager::LoadEnvironmentMap(const std::string &path,
+                                         uint32_t cube_face_size,
+                                         const Texture *&out_irradiance,
+                                         const Texture *&out_prefiltered,
+                                         const Texture *&out_brdf_lut) {
+  out_irradiance = nullptr;
+  out_prefiltered = nullptr;
+  out_brdf_lut = nullptr;
 
-    const EnvironmentMapResourceHandle environment_handle =
-        LoadEnvironmentMap(path, cube_face_size);
-    const EnvironmentMap* environment =
-        GetEnvironmentMap(environment_handle);
-    if (!environment || !environment->IsLoaded()) {
-        return false;
-    }
+  const EnvironmentMapResourceHandle environment_handle =
+      LoadEnvironmentMap(path, cube_face_size);
+  const EnvironmentMap *environment = GetEnvironmentMap(environment_handle);
+  if (!environment || !environment->IsLoaded()) {
+    return false;
+  }
 
-    out_irradiance = environment->GetIrradiance();
-    out_prefiltered = environment->GetPrefiltered();
-    out_brdf_lut = environment->GetBRDFLUT();
-    return out_irradiance && out_prefiltered && out_brdf_lut;
+  out_irradiance = environment->GetIrradiance();
+  out_prefiltered = environment->GetPrefiltered();
+  out_brdf_lut = environment->GetBRDFLUT();
+  return out_irradiance && out_prefiltered && out_brdf_lut;
 }
 
-EnvironmentMapResourceHandle ResourceManager::LoadEnvironmentMap(
-    const std::string& path, uint32_t cube_face_size) {
-    ClearLastError();
-    const ResourceLocation resolution = Locate(path);
-    if (!resolution.IsValid()) {
-        SetLastError(ResourceLocator::Describe(resolution));
-        return {};
+EnvironmentMapResourceHandle
+ResourceManager::LoadEnvironmentMap(const std::string &path,
+                                    uint32_t cube_face_size) {
+  ClearLastError();
+  const ResourceLocation resolution = Locate(path);
+  if (!resolution.IsValid()) {
+    SetLastError(ResourceLocator::Describe(resolution));
+    return {};
+  }
+  const std::string resolved_path = resolution.physical_path.string();
+  const std::string cache_key =
+      resolved_path + "::" + std::to_string(cube_face_size);
+  auto cached = environment_maps_.find(cache_key);
+  if (cached != environment_maps_.end()) {
+    LOG_DEBUG("Environment map cache hit: {}", cache_key);
+    return cached->second;
+  }
+
+  LOG_INFO("Loading HDR environment map: {} (cube face size={})", resolved_path,
+           cube_face_size);
+
+  int hdr_width = 0;
+  int hdr_height = 0;
+  std::vector<float> hdr_pixels;
+  if (!LoadFloatImageRGBA(resolved_path, &hdr_pixels, &hdr_width,
+                          &hdr_height)) {
+    if (last_error_.empty()) {
+      SetLastError("Failed to load HDR/EXR environment map: " + resolved_path);
     }
-    const std::string resolved_path = resolution.physical_path.string();
-    const std::string cache_key =
-        resolved_path + "::" + std::to_string(cube_face_size);
-    auto cached = environment_maps_.find(cache_key);
-    if (cached != environment_maps_.end()) {
-        LOG_DEBUG("Environment map cache hit: {}", cache_key);
-        return cached->second;
-    }
+    SetLastError(AppendResourcePathDiagnostics(last_error_, resolution));
+    LOG_ERROR("Failed to load HDR/EXR environment map: {}", resolved_path);
+    return {};
+  }
+  LOG_INFO("HDR environment loaded: {}x{}, 4 channels", hdr_width, hdr_height);
 
-    LOG_INFO("Loading HDR environment map: {} (cube face size={})",
-             resolved_path, cube_face_size);
+  RHIEnvironmentIBLBakeResult bake_result;
+  const ResourceMount *engine_mount = locator_->FindMount("engine");
+  if (!engine_mount) {
+    SetLastError("Required engine:// resource mount is unavailable");
+    return {};
+  }
+  const std::string engine_shader_directory =
+      (engine_mount->root / "shaders").string();
+  bool baked =
+      BakeEnvironmentIBL(device_, engine_shader_directory, hdr_pixels.data(),
+                         hdr_width, hdr_height, cube_face_size, &bake_result);
+  if (!baked) {
+    SetLastError(AppendResourcePathDiagnostics(
+        "Failed to bake IBL textures for environment map: " + resolved_path,
+        resolution));
+    LOG_ERROR("Failed to bake IBL textures: {}", resolved_path);
+    return {};
+  }
 
-    int hdr_width = 0;
-    int hdr_height = 0;
-    std::vector<float> hdr_pixels;
-    if (!LoadFloatImageRGBA(resolved_path, &hdr_pixels, &hdr_width,
-                            &hdr_height)) {
-        if (last_error_.empty()) {
-            SetLastError("Failed to load HDR/EXR environment map: " +
-                         resolved_path);
-        }
-        SetLastError(AppendResourcePathDiagnostics(last_error_, resolution));
-        LOG_ERROR("Failed to load HDR/EXR environment map: {}", resolved_path);
-        return {};
-    }
-    LOG_INFO("HDR environment loaded: {}x{}, 4 channels",
-             hdr_width, hdr_height);
+  auto skybox_texture = std::make_unique<Texture>();
+  skybox_texture->path_ = resolved_path + "::skybox";
+  skybox_texture->info_.width = bake_result.skybox_size;
+  skybox_texture->info_.height = bake_result.skybox_size;
+  skybox_texture->info_.channels = 4;
+  skybox_texture->rhi_texture_ = std::move(bake_result.skybox_texture);
+  skybox_texture->rhi_sampler_ = std::move(bake_result.skybox_sampler);
+  skybox_texture->loaded_ = true;
 
-    RHIEnvironmentIBLBakeResult bake_result;
-    const ResourceMount* engine_mount = locator_->FindMount("engine");
-    if (!engine_mount) {
-        SetLastError("Required engine:// resource mount is unavailable");
-        return {};
-    }
-    const std::string engine_shader_directory =
-        (engine_mount->root / "shaders").string();
-    bool baked = BakeEnvironmentIBL(
-        device_, engine_shader_directory, hdr_pixels.data(),
-        hdr_width, hdr_height, cube_face_size, &bake_result);
-    if (!baked) {
-        SetLastError(AppendResourcePathDiagnostics(
-            "Failed to bake IBL textures for environment map: " +
-                resolved_path,
-            resolution));
-        LOG_ERROR("Failed to bake IBL textures: {}", resolved_path);
-        return {};
-    }
+  auto irradiance_texture = std::make_unique<Texture>();
+  irradiance_texture->path_ = resolved_path + "::irradiance";
+  irradiance_texture->info_.width = bake_result.irradiance_size;
+  irradiance_texture->info_.height = bake_result.irradiance_size;
+  irradiance_texture->info_.channels = 4;
+  irradiance_texture->rhi_texture_ = std::move(bake_result.irradiance_texture);
+  irradiance_texture->rhi_sampler_ = std::move(bake_result.irradiance_sampler);
+  irradiance_texture->loaded_ = true;
 
-    auto skybox_texture = std::make_unique<Texture>();
-    skybox_texture->path_ = resolved_path + "::skybox";
-    skybox_texture->info_.width = bake_result.skybox_size;
-    skybox_texture->info_.height = bake_result.skybox_size;
-    skybox_texture->info_.channels = 4;
-    skybox_texture->rhi_texture_ = std::move(bake_result.skybox_texture);
-    skybox_texture->rhi_sampler_ = std::move(bake_result.skybox_sampler);
-    skybox_texture->loaded_ = true;
+  auto prefiltered_texture = std::make_unique<Texture>();
+  prefiltered_texture->path_ = resolved_path + "::prefiltered";
+  prefiltered_texture->info_.width = bake_result.prefiltered_size;
+  prefiltered_texture->info_.height = bake_result.prefiltered_size;
+  prefiltered_texture->info_.channels = 4;
+  prefiltered_texture->rhi_texture_ =
+      std::move(bake_result.prefiltered_texture);
+  prefiltered_texture->rhi_sampler_ =
+      std::move(bake_result.prefiltered_sampler);
+  prefiltered_texture->loaded_ = true;
 
-    auto irradiance_texture = std::make_unique<Texture>();
-    irradiance_texture->path_ = resolved_path + "::irradiance";
-    irradiance_texture->info_.width = bake_result.irradiance_size;
-    irradiance_texture->info_.height = bake_result.irradiance_size;
-    irradiance_texture->info_.channels = 4;
-    irradiance_texture->rhi_texture_ = std::move(bake_result.irradiance_texture);
-    irradiance_texture->rhi_sampler_ = std::move(bake_result.irradiance_sampler);
-    irradiance_texture->loaded_ = true;
+  auto lut_texture = std::make_unique<Texture>();
+  lut_texture->path_ = resolved_path + "::brdf_lut";
+  lut_texture->info_.width = bake_result.brdf_lut_size;
+  lut_texture->info_.height = bake_result.brdf_lut_size;
+  lut_texture->info_.channels = 2;
+  lut_texture->rhi_texture_ = std::move(bake_result.brdf_lut_texture);
+  lut_texture->rhi_sampler_ = std::move(bake_result.brdf_lut_sampler);
+  lut_texture->loaded_ = true;
 
-    auto prefiltered_texture = std::make_unique<Texture>();
-    prefiltered_texture->path_ = resolved_path + "::prefiltered";
-    prefiltered_texture->info_.width = bake_result.prefiltered_size;
-    prefiltered_texture->info_.height = bake_result.prefiltered_size;
-    prefiltered_texture->info_.channels = 4;
-    prefiltered_texture->rhi_texture_ = std::move(bake_result.prefiltered_texture);
-    prefiltered_texture->rhi_sampler_ = std::move(bake_result.prefiltered_sampler);
-    prefiltered_texture->loaded_ = true;
+  auto environment = std::make_unique<EnvironmentMap>();
+  environment->path_ = resolved_path;
+  environment->cube_face_size_ = cube_face_size;
+  environment->skybox_ = std::move(skybox_texture);
+  environment->irradiance_ = std::move(irradiance_texture);
+  environment->prefiltered_ = std::move(prefiltered_texture);
+  environment->brdf_lut_ = std::move(lut_texture);
+  environment->loaded_ = true;
 
-    auto lut_texture = std::make_unique<Texture>();
-    lut_texture->path_ = resolved_path + "::brdf_lut";
-    lut_texture->info_.width = bake_result.brdf_lut_size;
-    lut_texture->info_.height = bake_result.brdf_lut_size;
-    lut_texture->info_.channels = 2;
-    lut_texture->rhi_texture_ = std::move(bake_result.brdf_lut_texture);
-    lut_texture->rhi_sampler_ = std::move(bake_result.brdf_lut_sampler);
-    lut_texture->loaded_ = true;
-
-    auto environment = std::make_unique<EnvironmentMap>();
-    environment->path_ = resolved_path;
-    environment->cube_face_size_ = cube_face_size;
-    environment->skybox_ = std::move(skybox_texture);
-    environment->irradiance_ = std::move(irradiance_texture);
-    environment->prefiltered_ = std::move(prefiltered_texture);
-    environment->brdf_lut_ = std::move(lut_texture);
-    environment->loaded_ = true;
-
-    LOG_INFO("Environment map loaded and IBL textures generated successfully");
-    return StoreEnvironmentMapResource(cache_key, std::move(environment));
+  LOG_INFO("Environment map loaded and IBL textures generated successfully");
+  return StoreEnvironmentMapResource(cache_key, std::move(environment));
 }
 
 // Private implementation methods
 
-std::unique_ptr<Texture> ResourceManager::LoadTextureFromFile(
-    const std::string& path, bool srgb) {
-    const std::string extension = LowercaseExtension(path);
-    if (extension == ".exr") {
-        return LoadEXRTextureFromFile(path);
-    }
-    if (extension == ".ktx2") {
-        return LoadKTX2TextureFromFile(path);
-    }
+std::unique_ptr<Texture>
+ResourceManager::LoadTextureFromFile(const std::string &path, bool srgb) {
+  const std::string extension = LowercaseExtension(path);
+  if (extension == ".exr") {
+    return LoadEXRTextureFromFile(path);
+  }
+  if (extension == ".ktx2") {
+    return LoadKTX2TextureFromFile(path);
+  }
 
-    int width = 0, height = 0, channels = 0;
+  int width = 0, height = 0, channels = 0;
 
-    // Load image using stb_image
-    stbi_uc* pixels = stbi_load(path.c_str(), &width, &height, &channels, 4);  // Force RGBA
-    if (!pixels) {
-        SetLastError(
-            "Failed to load image '" + path + "': " +
-            (stbi_failure_reason() ? stbi_failure_reason() :
-                                     "unknown stb_image error"));
-        LOG_ERROR("Failed to load image: {} - {}", path, stbi_failure_reason());
-        return nullptr;
-    }
+  // Load image using stb_image
+  stbi_uc *pixels =
+      stbi_load(path.c_str(), &width, &height, &channels, 4); // Force RGBA
+  if (!pixels) {
+    SetLastError("Failed to load image '" + path + "': " +
+                 (stbi_failure_reason() ? stbi_failure_reason()
+                                        : "unknown stb_image error"));
+    LOG_ERROR("Failed to load image: {} - {}", path, stbi_failure_reason());
+    return nullptr;
+  }
 
-    auto texture = std::make_unique<Texture>();
-    texture->path_ = path;
-    texture->info_.width = static_cast<uint32_t>(width);
-    texture->info_.height = static_cast<uint32_t>(height);
-    texture->info_.channels = 4;  // We forced RGBA
+  auto texture = std::make_unique<Texture>();
+  texture->path_ = path;
+  texture->info_.width = static_cast<uint32_t>(width);
+  texture->info_.height = static_cast<uint32_t>(height);
+  texture->info_.channels = 4; // We forced RGBA
 
-    const TextureUploadFormatChoice upload_format =
-        ChooseTextureUploadFormat(device_, srgb);
-    if (!upload_format.supported) {
-        stbi_image_free(pixels);
-        SetLastError(
-            "No sampled uploadable R8G8B8A8 texture format is supported for "
-            "image '" + path + "' (" +
-            DescribeTextureUploadFormatChoice(device_, upload_format) +
-            ")");
-        LOG_ERROR(
-            "No sampled uploadable R8G8B8A8 texture format is supported for "
-            "{} ({})",
-            path,
-            DescribeTextureUploadFormatChoice(device_, upload_format));
-        return nullptr;
-    }
-    if (upload_format.used_fallback) {
-        LOG_WARN(
-            "Falling back texture upload format for {} from {} to {}",
-            path,
-            RHITextureFormatName(upload_format.requested_format),
-            RHITextureFormatName(upload_format.selected_format));
-    }
-
-    // Create GPU texture
-    texture->rhi_texture_ = CreateRHITexture(
-        device_,
-        texture->info_.width,
-        texture->info_.height,
-        upload_format.selected_format,
-        RHITextureUsage::Sampled,
-        pixels
-    );
-
-    // Create a sampler for this texture
-    RHISamplerDesc sampler_desc;
-    sampler_desc.min_filter = RHISamplerFilter::Linear;
-    sampler_desc.mag_filter = RHISamplerFilter::Linear;
-    sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
-    sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
-    sampler_desc.max_anisotropy = 1.0f;
-    texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
-
+  const TextureUploadFormatChoice upload_format =
+      ChooseTextureUploadFormat(device_, srgb);
+  if (!upload_format.supported) {
     stbi_image_free(pixels);
-    texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
-    if (!texture->loaded_) {
-        SetLastError("Failed to create GPU texture for image: " + path);
-        return nullptr;
-    }
+    SetLastError(
+        "No sampled uploadable R8G8B8A8 texture format is supported for "
+        "image '" +
+        path + "' (" +
+        DescribeTextureUploadFormatChoice(device_, upload_format) + ")");
+    LOG_ERROR("No sampled uploadable R8G8B8A8 texture format is supported for "
+              "{} ({})",
+              path, DescribeTextureUploadFormatChoice(device_, upload_format));
+    return nullptr;
+  }
+  if (upload_format.used_fallback) {
+    LOG_WARN("Falling back texture upload format for {} from {} to {}", path,
+             RHITextureFormatName(upload_format.requested_format),
+             RHITextureFormatName(upload_format.selected_format));
+  }
 
-    return texture;
+  // Create GPU texture
+  texture->rhi_texture_ = CreateRHITexture(
+      device_, texture->info_.width, texture->info_.height,
+      upload_format.selected_format, RHITextureUsage::Sampled, pixels);
+
+  // Create a sampler for this texture
+  RHISamplerDesc sampler_desc;
+  sampler_desc.min_filter = RHISamplerFilter::Linear;
+  sampler_desc.mag_filter = RHISamplerFilter::Linear;
+  sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
+  sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
+  sampler_desc.max_anisotropy = 1.0f;
+  texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
+
+  stbi_image_free(pixels);
+  texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
+  if (!texture->loaded_) {
+    SetLastError("Failed to create GPU texture for image: " + path);
+    return nullptr;
+  }
+
+  return texture;
 }
 
-std::unique_ptr<Texture> ResourceManager::LoadEXRTextureFromFile(
-    const std::string& path) {
-    int width = 0;
-    int height = 0;
-    std::vector<float> pixels;
-    if (!LoadFloatImageRGBA(path, &pixels, &width, &height)) {
-        if (last_error_.empty()) {
-            SetLastError("Failed to load EXR/HDR image: " + path);
-        }
-        return nullptr;
+std::unique_ptr<Texture>
+ResourceManager::LoadEXRTextureFromFile(const std::string &path) {
+  int width = 0;
+  int height = 0;
+  std::vector<float> pixels;
+  if (!LoadFloatImageRGBA(path, &pixels, &width, &height)) {
+    if (last_error_.empty()) {
+      SetLastError("Failed to load EXR/HDR image: " + path);
     }
+    return nullptr;
+  }
 
-    auto texture = std::make_unique<Texture>();
-    texture->path_ = path;
-    texture->info_.width = static_cast<uint32_t>(width);
-    texture->info_.height = static_cast<uint32_t>(height);
-    texture->info_.channels = 4;
+  auto texture = std::make_unique<Texture>();
+  texture->path_ = path;
+  texture->info_.width = static_cast<uint32_t>(width);
+  texture->info_.height = static_cast<uint32_t>(height);
+  texture->info_.channels = 4;
 
-    const TextureUploadFormatChoice upload_format =
-        ChooseFloatTextureUploadFormat(device_);
-    if (!upload_format.supported) {
-        SetLastError(
-            "No sampled uploadable floating-point RGBA texture format is "
-            "supported for EXR/HDR image '" + path + "' (" +
-            DescribeTextureUploadFormatChoice(device_, upload_format) +
-            ")");
-        LOG_ERROR(
-            "No sampled uploadable floating-point RGBA texture format is "
-            "supported for EXR/HDR image {} ({})",
-            path,
-            DescribeTextureUploadFormatChoice(device_, upload_format));
-        return nullptr;
-    }
-    if (upload_format.used_fallback) {
-        LOG_WARN(
-            "Falling back EXR/HDR texture upload format for {} from {} to {}",
-            path,
-            RHITextureFormatName(upload_format.requested_format),
-            RHITextureFormatName(upload_format.selected_format));
-    }
+  const TextureUploadFormatChoice upload_format =
+      ChooseFloatTextureUploadFormat(device_);
+  if (!upload_format.supported) {
+    SetLastError("No sampled uploadable floating-point RGBA texture format is "
+                 "supported for EXR/HDR image '" +
+                 path + "' (" +
+                 DescribeTextureUploadFormatChoice(device_, upload_format) +
+                 ")");
+    LOG_ERROR("No sampled uploadable floating-point RGBA texture format is "
+              "supported for EXR/HDR image {} ({})",
+              path, DescribeTextureUploadFormatChoice(device_, upload_format));
+    return nullptr;
+  }
+  if (upload_format.used_fallback) {
+    LOG_WARN("Falling back EXR/HDR texture upload format for {} from {} to {}",
+             path, RHITextureFormatName(upload_format.requested_format),
+             RHITextureFormatName(upload_format.selected_format));
+  }
 
-    std::vector<uint16_t> half_pixels;
-    const void* upload_pixels = pixels.data();
-    if (upload_format.selected_format ==
-        RHITextureFormat::R16G16B16A16_SFLOAT) {
-        half_pixels = ConvertFloatRGBA32ToFloatRGBA16(pixels);
-        upload_pixels = half_pixels.data();
-    }
+  std::vector<uint16_t> half_pixels;
+  const void *upload_pixels = pixels.data();
+  if (upload_format.selected_format == RHITextureFormat::R16G16B16A16_SFLOAT) {
+    half_pixels = ConvertFloatRGBA32ToFloatRGBA16(pixels);
+    upload_pixels = half_pixels.data();
+  }
 
-    texture->rhi_texture_ = CreateRHITexture(
-        device_,
-        texture->info_.width,
-        texture->info_.height,
-        upload_format.selected_format,
-        RHITextureUsage::Sampled,
-        upload_pixels);
+  texture->rhi_texture_ = CreateRHITexture(
+      device_, texture->info_.width, texture->info_.height,
+      upload_format.selected_format, RHITextureUsage::Sampled, upload_pixels);
 
-    RHISamplerDesc sampler_desc;
-    sampler_desc.min_filter = RHISamplerFilter::Linear;
-    sampler_desc.mag_filter = RHISamplerFilter::Linear;
-    sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
-    sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
-    sampler_desc.max_anisotropy = 1.0f;
-    texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
+  RHISamplerDesc sampler_desc;
+  sampler_desc.min_filter = RHISamplerFilter::Linear;
+  sampler_desc.mag_filter = RHISamplerFilter::Linear;
+  sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
+  sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
+  sampler_desc.max_anisotropy = 1.0f;
+  texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
 
-    texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
-    if (!texture->loaded_) {
-        SetLastError("Failed to create GPU texture for EXR/HDR image: " +
-                     path);
-        return nullptr;
-    }
-    return texture;
+  texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
+  if (!texture->loaded_) {
+    SetLastError("Failed to create GPU texture for EXR/HDR image: " + path);
+    return nullptr;
+  }
+  return texture;
 }
 
-std::unique_ptr<Texture> ResourceManager::LoadKTX2TextureFromFile(
-    const std::string& path) {
-    ktxTexture2* raw_texture = nullptr;
-    KTX_error_code result = ktxTexture2_CreateFromNamedFile(
-        path.c_str(), KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &raw_texture);
-    if (result != KTX_SUCCESS || !raw_texture) {
-        SetLastError(
-            "Failed to load KTX2 '" + path + "': " +
-            ktxErrorString(result));
-        LOG_ERROR("Failed to load KTX2: {} - {}",
-                  path, ktxErrorString(result));
-        return nullptr;
+std::unique_ptr<Texture>
+ResourceManager::LoadKTX2TextureFromFile(const std::string &path) {
+  ktxTexture2 *raw_texture = nullptr;
+  KTX_error_code result = ktxTexture2_CreateFromNamedFile(
+      path.c_str(), KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &raw_texture);
+  if (result != KTX_SUCCESS || !raw_texture) {
+    SetLastError("Failed to load KTX2 '" + path +
+                 "': " + ktxErrorString(result));
+    LOG_ERROR("Failed to load KTX2: {} - {}", path, ktxErrorString(result));
+    return nullptr;
+  }
+
+  auto destroy_ktx_texture = [](ktxTexture2 *texture) {
+    if (texture) {
+      ktxTexture_Destroy(ktxTexture(texture));
     }
+  };
+  std::unique_ptr<ktxTexture2, decltype(destroy_ktx_texture)> ktx_texture(
+      raw_texture, destroy_ktx_texture);
 
-    auto destroy_ktx_texture = [](ktxTexture2* texture) {
-        if (texture) {
-            ktxTexture_Destroy(ktxTexture(texture));
-        }
-    };
-    std::unique_ptr<ktxTexture2, decltype(destroy_ktx_texture)> ktx_texture(
-        raw_texture, destroy_ktx_texture);
-
-    if (ktxTexture2_NeedsTranscoding(ktx_texture.get())) {
-        const KTX2TranscodeTargetChoice target =
-            ChooseKTX2TranscodeTarget(device_);
-        if (!target.supported) {
-            SetLastError(
-                "No sampled uploadable KTX2 transcode target is supported "
-                "for " + path + " (" +
-                DescribeRGBA32KTXFallbackFeatureState(device_) + ")");
-            LOG_ERROR(
-                "No sampled uploadable KTX2 transcode target is supported "
+  if (ktxTexture2_NeedsTranscoding(ktx_texture.get())) {
+    const KTX2TranscodeTargetChoice target = ChooseKTX2TranscodeTarget(device_);
+    if (!target.supported) {
+      SetLastError("No sampled uploadable KTX2 transcode target is supported "
+                   "for " +
+                   path + " (" +
+                   DescribeRGBA32KTXFallbackFeatureState(device_) + ")");
+      LOG_ERROR("No sampled uploadable KTX2 transcode target is supported "
                 "for {} ({})",
-                path,
-                DescribeRGBA32KTXFallbackFeatureState(device_));
-            return nullptr;
-        }
-        LOG_INFO("Transcoding KTX2 texture {} to {}", path, target.name);
-        result = ktxTexture2_TranscodeBasis(
-            ktx_texture.get(), ToKTXTranscodeFormat(target.target), 0);
-        if (result != KTX_SUCCESS) {
-            SetLastError(
-                "Failed to transcode KTX2 '" + path + "': " +
+                path, DescribeRGBA32KTXFallbackFeatureState(device_));
+      return nullptr;
+    }
+    LOG_INFO("Transcoding KTX2 texture {} to {}", path, target.name);
+    result = ktxTexture2_TranscodeBasis(ktx_texture.get(),
+                                        ToKTXTranscodeFormat(target.target), 0);
+    if (result != KTX_SUCCESS) {
+      SetLastError("Failed to transcode KTX2 '" + path +
+                   "': " + ktxErrorString(result));
+      LOG_ERROR("Failed to transcode KTX2: {} - {}", path,
                 ktxErrorString(result));
-            LOG_ERROR("Failed to transcode KTX2: {} - {}",
-                      path, ktxErrorString(result));
-            return nullptr;
+      return nullptr;
+    }
+  }
+
+  RHITextureFormat format = RHITextureFormat::R8G8B8A8_UNORM;
+  if (!TextureFormatFromVkFormat(ktx_texture->vkFormat, &format)) {
+    SetLastError("Unsupported KTX2 vkFormat " +
+                 std::to_string(ktx_texture->vkFormat) + " in " + path);
+    LOG_ERROR("Unsupported KTX2 vkFormat {} in {}", ktx_texture->vkFormat,
+              path);
+    return nullptr;
+  }
+  const TextureUploadFormatChoice upload_format =
+      ChooseKTX2UploadFormat(device_, format);
+  if (!upload_format.supported) {
+    SetLastError(
+        "KTX2 format " +
+        std::string(RHITextureFormatName(upload_format.requested_format)) +
+        " is not supported for sampled uploads by this RHI device for " + path +
+        " (" + DescribeTextureUploadFormatChoice(device_, upload_format) + ")");
+    LOG_ERROR("KTX2 format {} is not supported for sampled uploads by this RHI "
+              "device for {} ({})",
+              RHITextureFormatName(upload_format.requested_format), path,
+              DescribeTextureUploadFormatChoice(device_, upload_format));
+    return nullptr;
+  }
+  if (upload_format.used_fallback) {
+    LOG_WARN("Falling back KTX2 texture upload format for {} from {} to {}",
+             path, RHITextureFormatName(upload_format.requested_format),
+             RHITextureFormatName(upload_format.selected_format));
+    format = upload_format.selected_format;
+  }
+  if (ktx_texture->baseDepth > 1) {
+    SetLastError("3D KTX2 textures are not supported yet: " + path);
+    LOG_ERROR("3D KTX2 textures are not supported yet: {}", path);
+    return nullptr;
+  }
+  if (ktx_texture->numFaces != 1 && ktx_texture->numFaces != 6) {
+    SetLastError("Unsupported KTX2 face count " +
+                 std::to_string(ktx_texture->numFaces) + " in " + path);
+    LOG_ERROR("Unsupported KTX2 face count {} in {}", ktx_texture->numFaces,
+              path);
+    return nullptr;
+  }
+
+  const uint32_t layer_count = std::max(1u, ktx_texture->numLayers);
+  if (ktx_texture->numFaces == 6 && layer_count != 1) {
+    SetLastError("Cube-map array KTX2 textures are not supported yet: " + path);
+    LOG_ERROR("Cube-map array KTX2 textures are not supported yet: {}", path);
+    return nullptr;
+  }
+
+  ktxTexture *base_texture = ktxTexture(ktx_texture.get());
+  uint8_t *data = ktxTexture_GetData(base_texture);
+  if (!data) {
+    SetLastError("KTX2 texture has no image data: " + path);
+    LOG_ERROR("KTX2 texture has no image data: {}", path);
+    return nullptr;
+  }
+
+  RHITextureDataDesc desc;
+  desc.width = ktx_texture->baseWidth;
+  desc.height = std::max(1u, ktx_texture->baseHeight);
+  desc.layers = layer_count * ktx_texture->numFaces;
+  desc.mip_levels = std::max(1u, ktx_texture->numLevels);
+  desc.format = format;
+  desc.usage = RHITextureUsage::Sampled;
+  desc.cube_compatible = ktx_texture->numFaces == 6 && layer_count == 1;
+  desc.subresources.reserve(static_cast<size_t>(desc.mip_levels) * desc.layers);
+
+  for (uint32_t level = 0; level < desc.mip_levels; ++level) {
+    const uint32_t mip_width = std::max(1u, desc.width >> level);
+    const uint32_t mip_height = std::max(1u, desc.height >> level);
+    const ktx_size_t image_size = ktxTexture_GetImageSize(base_texture, level);
+    for (uint32_t layer = 0; layer < layer_count; ++layer) {
+      for (uint32_t face = 0; face < ktx_texture->numFaces; ++face) {
+        ktx_size_t offset = 0;
+        result = ktxTexture_GetImageOffset(base_texture, level, layer, face,
+                                           &offset);
+        if (result != KTX_SUCCESS) {
+          SetLastError("Failed to get KTX2 image offset for '" + path +
+                       "': " + ktxErrorString(result));
+          LOG_ERROR("Failed to get KTX2 image offset: {} - {}", path,
+                    ktxErrorString(result));
+          return nullptr;
         }
-    }
 
-    RHITextureFormat format = RHITextureFormat::R8G8B8A8_UNORM;
-    if (!TextureFormatFromVkFormat(ktx_texture->vkFormat, &format)) {
-        SetLastError(
-            "Unsupported KTX2 vkFormat " +
-            std::to_string(ktx_texture->vkFormat) + " in " + path);
-        LOG_ERROR("Unsupported KTX2 vkFormat {} in {}",
-                  ktx_texture->vkFormat, path);
-        return nullptr;
+        RHITextureSubresourceData subresource;
+        subresource.data = data + offset;
+        subresource.data_size = image_size;
+        subresource.width = mip_width;
+        subresource.height = mip_height;
+        subresource.depth = 1;
+        subresource.mip_level = level;
+        subresource.array_layer = layer * ktx_texture->numFaces + face;
+        desc.subresources.push_back(subresource);
+      }
     }
-    const TextureUploadFormatChoice upload_format =
-        ChooseKTX2UploadFormat(device_, format);
-    if (!upload_format.supported) {
-        SetLastError(
-            "KTX2 format " +
-            std::string(RHITextureFormatName(
-                upload_format.requested_format)) +
-            " is not supported for sampled uploads by this RHI device for " +
-            path + " (" +
-            DescribeTextureUploadFormatChoice(device_, upload_format) + ")");
-        LOG_ERROR(
-            "KTX2 format {} is not supported for sampled uploads by this RHI "
-            "device for {} ({})",
-            RHITextureFormatName(upload_format.requested_format),
-            path,
-            DescribeTextureUploadFormatChoice(device_, upload_format));
-        return nullptr;
-    }
-    if (upload_format.used_fallback) {
-        LOG_WARN(
-            "Falling back KTX2 texture upload format for {} from {} to {}",
-            path,
-            RHITextureFormatName(upload_format.requested_format),
-            RHITextureFormatName(upload_format.selected_format));
-        format = upload_format.selected_format;
-    }
-    if (ktx_texture->baseDepth > 1) {
-        SetLastError("3D KTX2 textures are not supported yet: " + path);
-        LOG_ERROR("3D KTX2 textures are not supported yet: {}", path);
-        return nullptr;
-    }
-    if (ktx_texture->numFaces != 1 && ktx_texture->numFaces != 6) {
-        SetLastError(
-            "Unsupported KTX2 face count " +
-            std::to_string(ktx_texture->numFaces) + " in " + path);
-        LOG_ERROR("Unsupported KTX2 face count {} in {}",
-                  ktx_texture->numFaces, path);
-        return nullptr;
-    }
+  }
 
-    const uint32_t layer_count = std::max(1u, ktx_texture->numLayers);
-    if (ktx_texture->numFaces == 6 && layer_count != 1) {
-        SetLastError("Cube-map array KTX2 textures are not supported yet: " +
-                     path);
-        LOG_ERROR("Cube-map array KTX2 textures are not supported yet: {}",
-                  path);
-        return nullptr;
-    }
+  auto texture = std::make_unique<Texture>();
+  texture->path_ = path;
+  texture->info_.width = desc.width;
+  texture->info_.height = desc.height;
+  texture->info_.channels = 4;
+  texture->rhi_texture_ = CreateRHITexture(device_, desc);
 
-    ktxTexture* base_texture = ktxTexture(ktx_texture.get());
-    uint8_t* data = ktxTexture_GetData(base_texture);
-    if (!data) {
-        SetLastError("KTX2 texture has no image data: " + path);
-        LOG_ERROR("KTX2 texture has no image data: {}", path);
-        return nullptr;
-    }
+  RHISamplerDesc sampler_desc;
+  sampler_desc.min_filter = RHISamplerFilter::Linear;
+  sampler_desc.mag_filter = RHISamplerFilter::Linear;
+  sampler_desc.address_mode_u = desc.cube_compatible
+                                    ? RHISamplerAddressMode::ClampToEdge
+                                    : RHISamplerAddressMode::Repeat;
+  sampler_desc.address_mode_v = sampler_desc.address_mode_u;
+  sampler_desc.address_mode_w = sampler_desc.address_mode_u;
+  sampler_desc.max_lod = static_cast<float>(desc.mip_levels - 1);
+  texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
+  texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
+  if (!texture->loaded_) {
+    SetLastError("Failed to create GPU texture for KTX2: " + path);
+    LOG_ERROR("Failed to create GPU texture for KTX2: {}", path);
+    return nullptr;
+  }
 
-    RHITextureDataDesc desc;
-    desc.width = ktx_texture->baseWidth;
-    desc.height = std::max(1u, ktx_texture->baseHeight);
-    desc.layers = layer_count * ktx_texture->numFaces;
-    desc.mip_levels = std::max(1u, ktx_texture->numLevels);
-    desc.format = format;
-    desc.usage = RHITextureUsage::Sampled;
-    desc.cube_compatible = ktx_texture->numFaces == 6 && layer_count == 1;
-    desc.subresources.reserve(
-        static_cast<size_t>(desc.mip_levels) * desc.layers);
-
-    for (uint32_t level = 0; level < desc.mip_levels; ++level) {
-        const uint32_t mip_width = std::max(1u, desc.width >> level);
-        const uint32_t mip_height = std::max(1u, desc.height >> level);
-        const ktx_size_t image_size =
-            ktxTexture_GetImageSize(base_texture, level);
-        for (uint32_t layer = 0; layer < layer_count; ++layer) {
-            for (uint32_t face = 0; face < ktx_texture->numFaces; ++face) {
-                ktx_size_t offset = 0;
-                result = ktxTexture_GetImageOffset(
-                    base_texture, level, layer, face, &offset);
-                if (result != KTX_SUCCESS) {
-                    SetLastError(
-                        "Failed to get KTX2 image offset for '" + path +
-                        "': " + ktxErrorString(result));
-                    LOG_ERROR("Failed to get KTX2 image offset: {} - {}",
-                              path, ktxErrorString(result));
-                    return nullptr;
-                }
-
-                RHITextureSubresourceData subresource;
-                subresource.data = data + offset;
-                subresource.data_size = image_size;
-                subresource.width = mip_width;
-                subresource.height = mip_height;
-                subresource.depth = 1;
-                subresource.mip_level = level;
-                subresource.array_layer =
-                    layer * ktx_texture->numFaces + face;
-                desc.subresources.push_back(subresource);
-            }
-        }
-    }
-
-    auto texture = std::make_unique<Texture>();
-    texture->path_ = path;
-    texture->info_.width = desc.width;
-    texture->info_.height = desc.height;
-    texture->info_.channels = 4;
-    texture->rhi_texture_ = CreateRHITexture(device_, desc);
-
-    RHISamplerDesc sampler_desc;
-    sampler_desc.min_filter = RHISamplerFilter::Linear;
-    sampler_desc.mag_filter = RHISamplerFilter::Linear;
-    sampler_desc.address_mode_u = desc.cube_compatible ?
-        RHISamplerAddressMode::ClampToEdge : RHISamplerAddressMode::Repeat;
-    sampler_desc.address_mode_v = sampler_desc.address_mode_u;
-    sampler_desc.address_mode_w = sampler_desc.address_mode_u;
-    sampler_desc.max_lod = static_cast<float>(desc.mip_levels - 1);
-    texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
-    texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
-    if (!texture->loaded_) {
-        SetLastError("Failed to create GPU texture for KTX2: " + path);
-        LOG_ERROR("Failed to create GPU texture for KTX2: {}", path);
-        return nullptr;
-    }
-
-    LOG_INFO("KTX2 loaded: {} ({}x{}, {} layer(s), {} mip(s), format={})",
-             path, desc.width, desc.height, desc.layers, desc.mip_levels,
-             static_cast<uint32_t>(format));
-    return texture;
+  LOG_INFO("KTX2 loaded: {} ({}x{}, {} layer(s), {} mip(s), format={})", path,
+           desc.width, desc.height, desc.layers, desc.mip_levels,
+           static_cast<uint32_t>(format));
+  return texture;
 }
 
-std::unique_ptr<Mesh> ResourceManager::LoadMeshFromFile(
-    const std::string& path) {
-    // For OBJ/glTF files, we now delegate to LoadGLTF for .gltf/.glb files
-    std::string ext = path.substr(path.find_last_of('.') + 1);
-    if (ext == "gltf" || ext == "glb") {
-        const GLTFModelResourceHandle model_handle = LoadGLTF(path);
-        const GLTFModel* model = GetGLTFModel(model_handle);
-        if (model && !model->GetMeshes().empty()) {
-            return std::make_unique<Mesh>(model->GetMeshes()[0]);
-        }
+std::unique_ptr<Mesh>
+ResourceManager::LoadMeshFromFile(const std::string &path) {
+  // For OBJ/glTF files, we now delegate to LoadGLTF for .gltf/.glb files
+  std::string ext = path.substr(path.find_last_of('.') + 1);
+  if (ext == "gltf" || ext == "glb") {
+    const GLTFModelResourceHandle model_handle = LoadGLTF(path);
+    const GLTFModel *model = GetGLTFModel(model_handle);
+    if (model && !model->GetMeshes().empty()) {
+      return std::make_unique<Mesh>(model->GetMeshes()[0]);
     }
+  }
 
-    auto mesh = std::make_unique<Mesh>();
-    mesh->path_ = path;
-    mesh->loaded_ = false;
-    LOG_WARN("Mesh file loading not supported for: {}", path);
-    return mesh;
+  auto mesh = std::make_unique<Mesh>();
+  mesh->path_ = path;
+  mesh->loaded_ = false;
+  LOG_WARN("Mesh file loading not supported for: {}", path);
+  return mesh;
 }
 
 std::unique_ptr<Mesh> ResourceManager::CreateCube() {
-    auto mesh = std::make_unique<Mesh>();
-    mesh->path_ = "procedural:cube";
+  auto mesh = std::make_unique<Mesh>();
+  mesh->path_ = "procedural:cube";
 
-    mesh->vertices_ = {
-        // Front face (z+)
-        {{-0.5f, -0.5f,  0.5f}, { 0.0f,  0.0f,  1.0f}, {0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
-        {{ 0.5f, -0.5f,  0.5f}, { 0.0f,  0.0f,  1.0f}, {1.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
-        {{ 0.5f,  0.5f,  0.5f}, { 0.0f,  0.0f,  1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
-        {{-0.5f,  0.5f,  0.5f}, { 0.0f,  0.0f,  1.0f}, {0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
-        // Back face (z-)
-        {{ 0.5f, -0.5f, -0.5f}, { 0.0f,  0.0f, -1.0f}, {0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f, -1.0f}},
-        {{-0.5f, -0.5f, -0.5f}, { 0.0f,  0.0f, -1.0f}, {1.0f, 0.0f}, {-1.0f, 0.0f, 0.0f, -1.0f}},
-        {{-0.5f,  0.5f, -0.5f}, { 0.0f,  0.0f, -1.0f}, {1.0f, 1.0f}, {-1.0f, 0.0f, 0.0f, -1.0f}},
-        {{ 0.5f,  0.5f, -0.5f}, { 0.0f,  0.0f, -1.0f}, {0.0f, 1.0f}, {-1.0f, 0.0f, 0.0f, -1.0f}},
-        // Left face (x-)
-        {{-0.5f, -0.5f, -0.5f}, {-1.0f,  0.0f,  0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f, -1.0f, 1.0f}},
-        {{-0.5f, -0.5f,  0.5f}, {-1.0f,  0.0f,  0.0f}, {1.0f, 0.0f}, {0.0f, 0.0f, -1.0f, 1.0f}},
-        {{-0.5f,  0.5f,  0.5f}, {-1.0f,  0.0f,  0.0f}, {1.0f, 1.0f}, {0.0f, 0.0f, -1.0f, 1.0f}},
-        {{-0.5f,  0.5f, -0.5f}, {-1.0f,  0.0f,  0.0f}, {0.0f, 1.0f}, {0.0f, 0.0f, -1.0f, 1.0f}},
-        // Right face (x+)
-        {{ 0.5f, -0.5f,  0.5f}, { 1.0f,  0.0f,  0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 1.0f}},
-        {{ 0.5f, -0.5f, -0.5f}, { 1.0f,  0.0f,  0.0f}, {1.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 1.0f}},
-        {{ 0.5f,  0.5f, -0.5f}, { 1.0f,  0.0f,  0.0f}, {1.0f, 1.0f}, {0.0f, 0.0f, 1.0f, 1.0f}},
-        {{ 0.5f,  0.5f,  0.5f}, { 1.0f,  0.0f,  0.0f}, {0.0f, 1.0f}, {0.0f, 0.0f, 1.0f, 1.0f}},
-        // Top face (y+)
-        {{-0.5f,  0.5f,  0.5f}, { 0.0f,  1.0f,  0.0f}, {0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
-        {{ 0.5f,  0.5f,  0.5f}, { 0.0f,  1.0f,  0.0f}, {1.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
-        {{ 0.5f,  0.5f, -0.5f}, { 0.0f,  1.0f,  0.0f}, {1.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
-        {{-0.5f,  0.5f, -0.5f}, { 0.0f,  1.0f,  0.0f}, {0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
-        // Bottom face (y-)
-        {{-0.5f, -0.5f, -0.5f}, { 0.0f, -1.0f,  0.0f}, {0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f, -1.0f}},
-        {{ 0.5f, -0.5f, -0.5f}, { 0.0f, -1.0f,  0.0f}, {1.0f, 0.0f}, {-1.0f, 0.0f, 0.0f, -1.0f}},
-        {{ 0.5f, -0.5f,  0.5f}, { 0.0f, -1.0f,  0.0f}, {1.0f, 1.0f}, {-1.0f, 0.0f, 0.0f, -1.0f}},
-        {{-0.5f, -0.5f,  0.5f}, { 0.0f, -1.0f,  0.0f}, {0.0f, 1.0f}, {-1.0f, 0.0f, 0.0f, -1.0f}},
-    };
+  mesh->vertices_ = {
+      // Front face (z+)
+      {{-0.5f, -0.5f, 0.5f},
+       {0.0f, 0.0f, 1.0f},
+       {0.0f, 0.0f},
+       {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{0.5f, -0.5f, 0.5f},
+       {0.0f, 0.0f, 1.0f},
+       {1.0f, 0.0f},
+       {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{0.5f, 0.5f, 0.5f},
+       {0.0f, 0.0f, 1.0f},
+       {1.0f, 1.0f},
+       {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{-0.5f, 0.5f, 0.5f},
+       {0.0f, 0.0f, 1.0f},
+       {0.0f, 1.0f},
+       {1.0f, 0.0f, 0.0f, 1.0f}},
+      // Back face (z-)
+      {{0.5f, -0.5f, -0.5f},
+       {0.0f, 0.0f, -1.0f},
+       {0.0f, 0.0f},
+       {-1.0f, 0.0f, 0.0f, -1.0f}},
+      {{-0.5f, -0.5f, -0.5f},
+       {0.0f, 0.0f, -1.0f},
+       {1.0f, 0.0f},
+       {-1.0f, 0.0f, 0.0f, -1.0f}},
+      {{-0.5f, 0.5f, -0.5f},
+       {0.0f, 0.0f, -1.0f},
+       {1.0f, 1.0f},
+       {-1.0f, 0.0f, 0.0f, -1.0f}},
+      {{0.5f, 0.5f, -0.5f},
+       {0.0f, 0.0f, -1.0f},
+       {0.0f, 1.0f},
+       {-1.0f, 0.0f, 0.0f, -1.0f}},
+      // Left face (x-)
+      {{-0.5f, -0.5f, -0.5f},
+       {-1.0f, 0.0f, 0.0f},
+       {0.0f, 0.0f},
+       {0.0f, 0.0f, -1.0f, 1.0f}},
+      {{-0.5f, -0.5f, 0.5f},
+       {-1.0f, 0.0f, 0.0f},
+       {1.0f, 0.0f},
+       {0.0f, 0.0f, -1.0f, 1.0f}},
+      {{-0.5f, 0.5f, 0.5f},
+       {-1.0f, 0.0f, 0.0f},
+       {1.0f, 1.0f},
+       {0.0f, 0.0f, -1.0f, 1.0f}},
+      {{-0.5f, 0.5f, -0.5f},
+       {-1.0f, 0.0f, 0.0f},
+       {0.0f, 1.0f},
+       {0.0f, 0.0f, -1.0f, 1.0f}},
+      // Right face (x+)
+      {{0.5f, -0.5f, 0.5f},
+       {1.0f, 0.0f, 0.0f},
+       {0.0f, 0.0f},
+       {0.0f, 0.0f, 1.0f, 1.0f}},
+      {{0.5f, -0.5f, -0.5f},
+       {1.0f, 0.0f, 0.0f},
+       {1.0f, 0.0f},
+       {0.0f, 0.0f, 1.0f, 1.0f}},
+      {{0.5f, 0.5f, -0.5f},
+       {1.0f, 0.0f, 0.0f},
+       {1.0f, 1.0f},
+       {0.0f, 0.0f, 1.0f, 1.0f}},
+      {{0.5f, 0.5f, 0.5f},
+       {1.0f, 0.0f, 0.0f},
+       {0.0f, 1.0f},
+       {0.0f, 0.0f, 1.0f, 1.0f}},
+      // Top face (y+)
+      {{-0.5f, 0.5f, 0.5f},
+       {0.0f, 1.0f, 0.0f},
+       {0.0f, 0.0f},
+       {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{0.5f, 0.5f, 0.5f},
+       {0.0f, 1.0f, 0.0f},
+       {1.0f, 0.0f},
+       {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{0.5f, 0.5f, -0.5f},
+       {0.0f, 1.0f, 0.0f},
+       {1.0f, 1.0f},
+       {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{-0.5f, 0.5f, -0.5f},
+       {0.0f, 1.0f, 0.0f},
+       {0.0f, 1.0f},
+       {1.0f, 0.0f, 0.0f, 1.0f}},
+      // Bottom face (y-)
+      {{-0.5f, -0.5f, -0.5f},
+       {0.0f, -1.0f, 0.0f},
+       {0.0f, 0.0f},
+       {-1.0f, 0.0f, 0.0f, -1.0f}},
+      {{0.5f, -0.5f, -0.5f},
+       {0.0f, -1.0f, 0.0f},
+       {1.0f, 0.0f},
+       {-1.0f, 0.0f, 0.0f, -1.0f}},
+      {{0.5f, -0.5f, 0.5f},
+       {0.0f, -1.0f, 0.0f},
+       {1.0f, 1.0f},
+       {-1.0f, 0.0f, 0.0f, -1.0f}},
+      {{-0.5f, -0.5f, 0.5f},
+       {0.0f, -1.0f, 0.0f},
+       {0.0f, 1.0f},
+       {-1.0f, 0.0f, 0.0f, -1.0f}},
+  };
 
-    mesh->indices_ = {
-        0,1,2, 2,3,0,    // Front
-        4,5,6, 6,7,4,    // Back
-        8,9,10, 10,11,8, // Left
-        12,13,14, 14,15,12, // Right
-        16,17,18, 18,19,16, // Top
-        20,21,22, 22,23,20  // Bottom
-    };
+  mesh->indices_ = {
+      0,  1,  2,  2,  3,  0,  // Front
+      4,  5,  6,  6,  7,  4,  // Back
+      8,  9,  10, 10, 11, 8,  // Left
+      12, 13, 14, 14, 15, 12, // Right
+      16, 17, 18, 18, 19, 16, // Top
+      20, 21, 22, 22, 23, 20  // Bottom
+  };
 
-    mesh->loaded_ = true;
-    return mesh;
+  mesh->loaded_ = true;
+  return mesh;
 }
 
 std::unique_ptr<Mesh> ResourceManager::CreateSphere() {
-    auto mesh = std::make_unique<Mesh>();
-    mesh->path_ = "procedural:sphere";
+  auto mesh = std::make_unique<Mesh>();
+  mesh->path_ = "procedural:sphere";
 
-    const uint32_t segments = 32;
-    const uint32_t rings = 16;
-    const float radius = 0.5f;
+  const uint32_t segments = 32;
+  const uint32_t rings = 16;
+  const float radius = 0.5f;
 
-    // Generate vertices
-    for (uint32_t ring = 0; ring <= rings; ++ring) {
-        float phi = static_cast<float>(ring) / rings * 3.14159265f;
-        float y = std::cos(phi) * radius;
-        float ring_radius = std::sin(phi) * radius;
+  // Generate vertices
+  for (uint32_t ring = 0; ring <= rings; ++ring) {
+    float phi = static_cast<float>(ring) / rings * 3.14159265f;
+    float y = std::cos(phi) * radius;
+    float ring_radius = std::sin(phi) * radius;
 
-        for (uint32_t seg = 0; seg <= segments; ++seg) {
-            float theta = static_cast<float>(seg) / segments * 2.0f * 3.14159265f;
-            float x = std::cos(theta) * ring_radius;
-            float z = std::sin(theta) * ring_radius;
+    for (uint32_t seg = 0; seg <= segments; ++seg) {
+      float theta = static_cast<float>(seg) / segments * 2.0f * 3.14159265f;
+      float x = std::cos(theta) * ring_radius;
+      float z = std::sin(theta) * ring_radius;
 
-            Mesh::Vertex v;
-            v.position[0] = x;
-            v.position[1] = y;
-            v.position[2] = z;
-            v.normal[0] = x / radius;
-            v.normal[1] = y / radius;
-            v.normal[2] = z / radius;
-            v.uv[0] = static_cast<float>(seg) / segments;
-            v.uv[1] = static_cast<float>(ring) / rings;
-            v.tangent[0] = -std::sin(theta);
-            v.tangent[1] = 0.0f;
-            v.tangent[2] = std::cos(theta);
-            v.tangent[3] = 1.0f;
+      Mesh::Vertex v;
+      v.position[0] = x;
+      v.position[1] = y;
+      v.position[2] = z;
+      v.normal[0] = x / radius;
+      v.normal[1] = y / radius;
+      v.normal[2] = z / radius;
+      v.uv[0] = static_cast<float>(seg) / segments;
+      v.uv[1] = static_cast<float>(ring) / rings;
+      v.tangent[0] = -std::sin(theta);
+      v.tangent[1] = 0.0f;
+      v.tangent[2] = std::cos(theta);
+      v.tangent[3] = 1.0f;
 
-            mesh->vertices_.push_back(v);
-        }
+      mesh->vertices_.push_back(v);
     }
+  }
 
-    // Generate indices
-    for (uint32_t ring = 0; ring < rings; ++ring) {
-        for (uint32_t seg = 0; seg < segments; ++seg) {
-            uint32_t current = ring * (segments + 1) + seg;
-            uint32_t next = current + segments + 1;
+  // Generate indices
+  for (uint32_t ring = 0; ring < rings; ++ring) {
+    for (uint32_t seg = 0; seg < segments; ++seg) {
+      uint32_t current = ring * (segments + 1) + seg;
+      uint32_t next = current + segments + 1;
 
-            if (ring > 0) {
-                mesh->indices_.push_back(current);
-                mesh->indices_.push_back(next);
-                mesh->indices_.push_back(current + 1);
-            }
+      if (ring > 0) {
+        mesh->indices_.push_back(current);
+        mesh->indices_.push_back(next);
+        mesh->indices_.push_back(current + 1);
+      }
 
-            if (ring + 1 < rings) {
-                mesh->indices_.push_back(current + 1);
-                mesh->indices_.push_back(next);
-                mesh->indices_.push_back(next + 1);
-            }
-        }
+      if (ring + 1 < rings) {
+        mesh->indices_.push_back(current + 1);
+        mesh->indices_.push_back(next);
+        mesh->indices_.push_back(next + 1);
+      }
     }
+  }
 
-    mesh->loaded_ = true;
-    return mesh;
+  mesh->loaded_ = true;
+  return mesh;
 }
 
 std::unique_ptr<Mesh> ResourceManager::CreateIcosphere() {
-    auto mesh = std::make_unique<Mesh>();
-    mesh->path_ = "procedural:icosphere";
+  auto mesh = std::make_unique<Mesh>();
+  mesh->path_ = "procedural:icosphere";
 
-    const uint32_t subdivisions = 3;
-    const float radius = 0.5f;
+  const uint32_t subdivisions = 3;
+  const float radius = 0.5f;
 
-    const float X = 0.525731112119133606f;
-    const float Z = 0.850650808352039932f;
+  const float X = 0.525731112119133606f;
+  const float Z = 0.850650808352039932f;
 
-    std::vector<Vec3> positions = {
-        {-X, 0.0f, Z}, {X, 0.0f, Z}, {-X, 0.0f, -Z}, {X, 0.0f, -Z},
-        {0.0f, Z, X}, {0.0f, Z, -X}, {0.0f, -Z, X}, {0.0f, -Z, -X},
-        {Z, X, 0.0f}, {-Z, X, 0.0f}, {Z, -X, 0.0f}, {-Z, -X, 0.0f}
-    };
+  std::vector<Vec3> positions = {{-X, 0.0f, Z}, {X, 0.0f, Z},   {-X, 0.0f, -Z},
+                                 {X, 0.0f, -Z}, {0.0f, Z, X},   {0.0f, Z, -X},
+                                 {0.0f, -Z, X}, {0.0f, -Z, -X}, {Z, X, 0.0f},
+                                 {-Z, X, 0.0f}, {Z, -X, 0.0f},  {-Z, -X, 0.0f}};
 
-    std::vector<UVec3> faces = {
-        {0, 4, 1}, {0, 9, 4}, {9, 5, 4}, {4, 5, 8}, {4, 8, 1},
-        {8, 10, 1}, {8, 3, 10}, {5, 3, 8}, {5, 2, 3}, {2, 7, 3},
-        {7, 10, 3}, {7, 6, 10}, {7, 11, 6}, {11, 0, 6}, {0, 1, 6},
-        {6, 1, 10}, {9, 0, 11}, {9, 11, 2}, {9, 2, 5}, {7, 2, 11}
-    };
+  std::vector<UVec3> faces = {{0, 4, 1},  {0, 9, 4},  {9, 5, 4},  {4, 5, 8},
+                              {4, 8, 1},  {8, 10, 1}, {8, 3, 10}, {5, 3, 8},
+                              {5, 2, 3},  {2, 7, 3},  {7, 10, 3}, {7, 6, 10},
+                              {7, 11, 6}, {11, 0, 6}, {0, 1, 6},  {6, 1, 10},
+                              {9, 0, 11}, {9, 11, 2}, {9, 2, 5},  {7, 2, 11}};
 
-    std::unordered_map<uint64_t, uint32_t> edge_midpoints;
+  std::unordered_map<uint64_t, uint32_t> edge_midpoints;
 
-    auto get_midpoint = [&](uint32_t a, uint32_t b) -> uint32_t {
-        uint64_t key = (static_cast<uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
-        auto it = edge_midpoints.find(key);
-        if (it != edge_midpoints.end()) return it->second;
+  auto get_midpoint = [&](uint32_t a, uint32_t b) -> uint32_t {
+    uint64_t key =
+        (static_cast<uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
+    auto it = edge_midpoints.find(key);
+    if (it != edge_midpoints.end())
+      return it->second;
 
-        Vec3 mid = Normalize((positions[a] + positions[b]) * 0.5f);
-        uint32_t idx = static_cast<uint32_t>(positions.size());
-        positions.push_back(mid);
-        edge_midpoints[key] = idx;
-        return idx;
-    };
+    Vec3 mid = Normalize((positions[a] + positions[b]) * 0.5f);
+    uint32_t idx = static_cast<uint32_t>(positions.size());
+    positions.push_back(mid);
+    edge_midpoints[key] = idx;
+    return idx;
+  };
 
-    for (uint32_t s = 0; s < subdivisions; ++s) {
-        std::vector<UVec3> new_faces;
-        for (const auto& f : faces) {
-            uint32_t m01 = get_midpoint(f.x, f.y);
-            uint32_t m12 = get_midpoint(f.y, f.z);
-            uint32_t m20 = get_midpoint(f.z, f.x);
+  for (uint32_t s = 0; s < subdivisions; ++s) {
+    std::vector<UVec3> new_faces;
+    for (const auto &f : faces) {
+      uint32_t m01 = get_midpoint(f.x, f.y);
+      uint32_t m12 = get_midpoint(f.y, f.z);
+      uint32_t m20 = get_midpoint(f.z, f.x);
 
-            new_faces.push_back({f.x, m01, m20});
-            new_faces.push_back({f.y, m12, m01});
-            new_faces.push_back({f.z, m20, m12});
-            new_faces.push_back({m01, m12, m20});
-        }
-        faces = std::move(new_faces);
+      new_faces.push_back({f.x, m01, m20});
+      new_faces.push_back({f.y, m12, m01});
+      new_faces.push_back({f.z, m20, m12});
+      new_faces.push_back({m01, m12, m20});
     }
+    faces = std::move(new_faces);
+  }
 
-    for (const auto& p : positions) {
-        Vec3 n = Normalize(p);
-        Mesh::Vertex v;
-        v.position[0] = n.x * radius;
-        v.position[1] = n.y * radius;
-        v.position[2] = n.z * radius;
-        v.normal[0] = n.x;
-        v.normal[1] = n.y;
-        v.normal[2] = n.z;
+  for (const auto &p : positions) {
+    Vec3 n = Normalize(p);
+    Mesh::Vertex v;
+    v.position[0] = n.x * radius;
+    v.position[1] = n.y * radius;
+    v.position[2] = n.z * radius;
+    v.normal[0] = n.x;
+    v.normal[1] = n.y;
+    v.normal[2] = n.z;
 
-        float theta = std::atan2(n.z, n.x);
-        float phi = std::asin(n.y);
-        v.uv[0] = (theta / (2.0f * 3.14159265f)) + 0.5f;
-        v.uv[1] = phi / 3.14159265f + 0.5f;
+    float theta = std::atan2(n.z, n.x);
+    float phi = std::asin(n.y);
+    v.uv[0] = (theta / (2.0f * 3.14159265f)) + 0.5f;
+    v.uv[1] = phi / 3.14159265f + 0.5f;
 
-        v.tangent[0] = -std::sin(theta);
-        v.tangent[1] = 0.0f;
-        v.tangent[2] = std::cos(theta);
-        v.tangent[3] = 1.0f;
+    v.tangent[0] = -std::sin(theta);
+    v.tangent[1] = 0.0f;
+    v.tangent[2] = std::cos(theta);
+    v.tangent[3] = 1.0f;
 
-        mesh->vertices_.push_back(v);
-    }
+    mesh->vertices_.push_back(v);
+  }
 
-    for (const auto& f : faces) {
-        mesh->indices_.push_back(f.x);
-        mesh->indices_.push_back(f.y);
-        mesh->indices_.push_back(f.z);
-    }
+  for (const auto &f : faces) {
+    mesh->indices_.push_back(f.x);
+    mesh->indices_.push_back(f.y);
+    mesh->indices_.push_back(f.z);
+  }
 
-    mesh->loaded_ = true;
-    return mesh;
+  mesh->loaded_ = true;
+  return mesh;
 }
 
 std::unique_ptr<Mesh> ResourceManager::CreateCapsule() {
-    auto mesh = std::make_unique<Mesh>();
-    mesh->path_ = "procedural:capsule";
+  auto mesh = std::make_unique<Mesh>();
+  mesh->path_ = "procedural:capsule";
 
-    constexpr uint32_t kSegments = 32;
-    constexpr uint32_t kHemisphereRings = 8;
-    constexpr float kRadius = 0.5f;
-    constexpr float kCylinderHalfHeight = 0.5f;
-    constexpr float kPi = 3.14159265f;
+  constexpr uint32_t kSegments = 32;
+  constexpr uint32_t kHemisphereRings = 8;
+  constexpr float kRadius = 0.5f;
+  constexpr float kCylinderHalfHeight = 0.5f;
+  constexpr float kPi = 3.14159265f;
 
-    struct CapsuleRing {
-        float center_y;
-        float angle;
-    };
-    std::vector<CapsuleRing> rings;
-    rings.reserve((kHemisphereRings + 1) * 2);
+  struct CapsuleRing {
+    float center_y;
+    float angle;
+  };
+  std::vector<CapsuleRing> rings;
+  rings.reserve((kHemisphereRings + 1) * 2);
 
-    for (uint32_t ring = 0; ring <= kHemisphereRings; ++ring) {
-        const float t =
-            static_cast<float>(ring) / kHemisphereRings;
-        rings.push_back({
-            .center_y = -kCylinderHalfHeight,
-            .angle = -0.5f * kPi + t * 0.5f * kPi,
-        });
+  for (uint32_t ring = 0; ring <= kHemisphereRings; ++ring) {
+    const float t = static_cast<float>(ring) / kHemisphereRings;
+    rings.push_back({
+        .center_y = -kCylinderHalfHeight,
+        .angle = -0.5f * kPi + t * 0.5f * kPi,
+    });
+  }
+  for (uint32_t ring = 0; ring <= kHemisphereRings; ++ring) {
+    const float t = static_cast<float>(ring) / kHemisphereRings;
+    rings.push_back({
+        .center_y = kCylinderHalfHeight,
+        .angle = t * 0.5f * kPi,
+    });
+  }
+
+  for (uint32_t ring_index = 0; ring_index < rings.size(); ++ring_index) {
+    const CapsuleRing &ring = rings[ring_index];
+    const float ring_radius = std::cos(ring.angle) * kRadius;
+    const float y = ring.center_y + std::sin(ring.angle) * kRadius;
+    const float normal_y = std::sin(ring.angle);
+
+    for (uint32_t segment = 0; segment <= kSegments; ++segment) {
+      const float u = static_cast<float>(segment) / kSegments;
+      const float theta = u * 2.0f * kPi;
+      const float cos_theta = std::cos(theta);
+      const float sin_theta = std::sin(theta);
+
+      Mesh::Vertex vertex;
+      vertex.position[0] = cos_theta * ring_radius;
+      vertex.position[1] = y;
+      vertex.position[2] = sin_theta * ring_radius;
+      vertex.normal[0] = cos_theta * std::cos(ring.angle);
+      vertex.normal[1] = normal_y;
+      vertex.normal[2] = sin_theta * std::cos(ring.angle);
+      vertex.uv[0] = u;
+      vertex.uv[1] =
+          static_cast<float>(ring_index) / static_cast<float>(rings.size() - 1);
+      vertex.tangent[0] = -sin_theta;
+      vertex.tangent[1] = 0.0f;
+      vertex.tangent[2] = cos_theta;
+      vertex.tangent[3] = 1.0f;
+      mesh->vertices_.push_back(vertex);
     }
-    for (uint32_t ring = 0; ring <= kHemisphereRings; ++ring) {
-        const float t =
-            static_cast<float>(ring) / kHemisphereRings;
-        rings.push_back({
-            .center_y = kCylinderHalfHeight,
-            .angle = t * 0.5f * kPi,
-        });
+  }
+
+  for (uint32_t ring = 0; ring + 1 < rings.size(); ++ring) {
+    for (uint32_t segment = 0; segment < kSegments; ++segment) {
+      const uint32_t current = ring * (kSegments + 1) + segment;
+      const uint32_t next = current + kSegments + 1;
+      mesh->indices_.push_back(current);
+      mesh->indices_.push_back(next);
+      mesh->indices_.push_back(current + 1);
+      mesh->indices_.push_back(current + 1);
+      mesh->indices_.push_back(next);
+      mesh->indices_.push_back(next + 1);
     }
+  }
 
-    for (uint32_t ring_index = 0;
-         ring_index < rings.size(); ++ring_index) {
-        const CapsuleRing& ring = rings[ring_index];
-        const float ring_radius = std::cos(ring.angle) * kRadius;
-        const float y =
-            ring.center_y + std::sin(ring.angle) * kRadius;
-        const float normal_y = std::sin(ring.angle);
-
-        for (uint32_t segment = 0; segment <= kSegments; ++segment) {
-            const float u =
-                static_cast<float>(segment) / kSegments;
-            const float theta = u * 2.0f * kPi;
-            const float cos_theta = std::cos(theta);
-            const float sin_theta = std::sin(theta);
-
-            Mesh::Vertex vertex;
-            vertex.position[0] = cos_theta * ring_radius;
-            vertex.position[1] = y;
-            vertex.position[2] = sin_theta * ring_radius;
-            vertex.normal[0] = cos_theta * std::cos(ring.angle);
-            vertex.normal[1] = normal_y;
-            vertex.normal[2] = sin_theta * std::cos(ring.angle);
-            vertex.uv[0] = u;
-            vertex.uv[1] =
-                static_cast<float>(ring_index) /
-                static_cast<float>(rings.size() - 1);
-            vertex.tangent[0] = -sin_theta;
-            vertex.tangent[1] = 0.0f;
-            vertex.tangent[2] = cos_theta;
-            vertex.tangent[3] = 1.0f;
-            mesh->vertices_.push_back(vertex);
-        }
-    }
-
-    for (uint32_t ring = 0; ring + 1 < rings.size(); ++ring) {
-        for (uint32_t segment = 0; segment < kSegments; ++segment) {
-            const uint32_t current =
-                ring * (kSegments + 1) + segment;
-            const uint32_t next = current + kSegments + 1;
-            mesh->indices_.push_back(current);
-            mesh->indices_.push_back(next);
-            mesh->indices_.push_back(current + 1);
-            mesh->indices_.push_back(current + 1);
-            mesh->indices_.push_back(next);
-            mesh->indices_.push_back(next + 1);
-        }
-    }
-
-    mesh->loaded_ = true;
-    return mesh;
+  mesh->loaded_ = true;
+  return mesh;
 }
 
 std::unique_ptr<Mesh> ResourceManager::CreateQuad() {
-    auto mesh = std::make_unique<Mesh>();
-    mesh->path_ = "procedural:quad";
+  auto mesh = std::make_unique<Mesh>();
+  mesh->path_ = "procedural:quad";
 
-    mesh->vertices_ = {
-        {{-0.5f, -0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
-        {{ 0.5f, -0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
-        {{ 0.5f,  0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
-        {{-0.5f,  0.5f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
-    };
+  mesh->vertices_ = {
+      {{-0.5f, -0.5f, 0.0f},
+       {0.0f, 0.0f, 1.0f},
+       {0.0f, 0.0f},
+       {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{0.5f, -0.5f, 0.0f},
+       {0.0f, 0.0f, 1.0f},
+       {1.0f, 0.0f},
+       {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{0.5f, 0.5f, 0.0f},
+       {0.0f, 0.0f, 1.0f},
+       {1.0f, 1.0f},
+       {1.0f, 0.0f, 0.0f, 1.0f}},
+      {{-0.5f, 0.5f, 0.0f},
+       {0.0f, 0.0f, 1.0f},
+       {0.0f, 1.0f},
+       {1.0f, 0.0f, 0.0f, 1.0f}},
+  };
 
-    mesh->indices_ = {0, 1, 2, 2, 3, 0};
+  mesh->indices_ = {0, 1, 2, 2, 3, 0};
 
-    mesh->loaded_ = true;
-    return mesh;
+  mesh->loaded_ = true;
+  return mesh;
 }
 
 std::unique_ptr<Mesh> ResourceManager::CreateCylinder() {
-    auto mesh = std::make_unique<Mesh>();
-    mesh->path_ = "procedural:cylinder";
+  auto mesh = std::make_unique<Mesh>();
+  mesh->path_ = "procedural:cylinder";
 
-    const uint32_t segments = 32;
-    const float radius = 0.5f;
-    const float half_height = 0.5f;
+  const uint32_t segments = 32;
+  const float radius = 0.5f;
+  const float half_height = 0.5f;
 
-    for (uint32_t i = 0; i <= segments; ++i) {
-        float angle = static_cast<float>(i) / segments * 2.0f * 3.14159265f;
-        float x = std::cos(angle) * radius;
-        float z = std::sin(angle) * radius;
-        float u = static_cast<float>(i) / segments;
+  for (uint32_t i = 0; i <= segments; ++i) {
+    float angle = static_cast<float>(i) / segments * 2.0f * 3.14159265f;
+    float x = std::cos(angle) * radius;
+    float z = std::sin(angle) * radius;
+    float u = static_cast<float>(i) / segments;
 
-        Mesh::Vertex v_bottom;
-        v_bottom.position[0] = x;
-        v_bottom.position[1] = -half_height;
-        v_bottom.position[2] = z;
-        v_bottom.normal[0] = x / radius;
-        v_bottom.normal[1] = 0.0f;
-        v_bottom.normal[2] = z / radius;
-        v_bottom.uv[0] = u;
-        v_bottom.uv[1] = 0.0f;
-        v_bottom.tangent[0] = -z / radius;
-        v_bottom.tangent[1] = 0.0f;
-        v_bottom.tangent[2] = x / radius;
-        v_bottom.tangent[3] = 1.0f;
-        mesh->vertices_.push_back(v_bottom);
+    Mesh::Vertex v_bottom;
+    v_bottom.position[0] = x;
+    v_bottom.position[1] = -half_height;
+    v_bottom.position[2] = z;
+    v_bottom.normal[0] = x / radius;
+    v_bottom.normal[1] = 0.0f;
+    v_bottom.normal[2] = z / radius;
+    v_bottom.uv[0] = u;
+    v_bottom.uv[1] = 0.0f;
+    v_bottom.tangent[0] = -z / radius;
+    v_bottom.tangent[1] = 0.0f;
+    v_bottom.tangent[2] = x / radius;
+    v_bottom.tangent[3] = 1.0f;
+    mesh->vertices_.push_back(v_bottom);
 
-        Mesh::Vertex v_top;
-        v_top.position[0] = x;
-        v_top.position[1] = half_height;
-        v_top.position[2] = z;
-        v_top.normal[0] = x / radius;
-        v_top.normal[1] = 0.0f;
-        v_top.normal[2] = z / radius;
-        v_top.uv[0] = u;
-        v_top.uv[1] = 1.0f;
-        v_top.tangent[0] = -z / radius;
-        v_top.tangent[1] = 0.0f;
-        v_top.tangent[2] = x / radius;
-        v_top.tangent[3] = 1.0f;
-        mesh->vertices_.push_back(v_top);
-    }
+    Mesh::Vertex v_top;
+    v_top.position[0] = x;
+    v_top.position[1] = half_height;
+    v_top.position[2] = z;
+    v_top.normal[0] = x / radius;
+    v_top.normal[1] = 0.0f;
+    v_top.normal[2] = z / radius;
+    v_top.uv[0] = u;
+    v_top.uv[1] = 1.0f;
+    v_top.tangent[0] = -z / radius;
+    v_top.tangent[1] = 0.0f;
+    v_top.tangent[2] = x / radius;
+    v_top.tangent[3] = 1.0f;
+    mesh->vertices_.push_back(v_top);
+  }
 
-    for (uint32_t i = 0; i < segments; ++i) {
-        uint32_t bl = i * 2;
-        uint32_t tl = i * 2 + 1;
-        uint32_t br = (i + 1) * 2;
-        uint32_t tr = (i + 1) * 2 + 1;
+  for (uint32_t i = 0; i < segments; ++i) {
+    uint32_t bl = i * 2;
+    uint32_t tl = i * 2 + 1;
+    uint32_t br = (i + 1) * 2;
+    uint32_t tr = (i + 1) * 2 + 1;
 
-        mesh->indices_.push_back(bl);
-        mesh->indices_.push_back(tl);
-        mesh->indices_.push_back(br);
+    mesh->indices_.push_back(bl);
+    mesh->indices_.push_back(tl);
+    mesh->indices_.push_back(br);
 
-        mesh->indices_.push_back(tl);
-        mesh->indices_.push_back(tr);
-        mesh->indices_.push_back(br);
-    }
+    mesh->indices_.push_back(tl);
+    mesh->indices_.push_back(tr);
+    mesh->indices_.push_back(br);
+  }
 
-    // Top cap
-    uint32_t top_center_idx = static_cast<uint32_t>(mesh->vertices_.size());
-    {
-        Mesh::Vertex v;
-        v.position[0] = 0.0f; v.position[1] = half_height; v.position[2] = 0.0f;
-        v.normal[0] = 0.0f; v.normal[1] = 1.0f; v.normal[2] = 0.0f;
-        v.uv[0] = 0.5f; v.uv[1] = 0.5f;
-        v.tangent[0] = 1.0f; v.tangent[1] = 0.0f; v.tangent[2] = 0.0f; v.tangent[3] = 1.0f;
-        mesh->vertices_.push_back(v);
-    }
+  // Top cap
+  uint32_t top_center_idx = static_cast<uint32_t>(mesh->vertices_.size());
+  {
+    Mesh::Vertex v;
+    v.position[0] = 0.0f;
+    v.position[1] = half_height;
+    v.position[2] = 0.0f;
+    v.normal[0] = 0.0f;
+    v.normal[1] = 1.0f;
+    v.normal[2] = 0.0f;
+    v.uv[0] = 0.5f;
+    v.uv[1] = 0.5f;
+    v.tangent[0] = 1.0f;
+    v.tangent[1] = 0.0f;
+    v.tangent[2] = 0.0f;
+    v.tangent[3] = 1.0f;
+    mesh->vertices_.push_back(v);
+  }
 
-    for (uint32_t i = 0; i <= segments; ++i) {
-        float angle = static_cast<float>(i) / segments * 2.0f * 3.14159265f;
-        float x = std::cos(angle) * radius;
-        float z = std::sin(angle) * radius;
-        Mesh::Vertex v;
-        v.position[0] = x; v.position[1] = half_height; v.position[2] = z;
-        v.normal[0] = 0.0f; v.normal[1] = 1.0f; v.normal[2] = 0.0f;
-        v.uv[0] = (x / radius) * 0.5f + 0.5f;
-        v.uv[1] = (z / radius) * 0.5f + 0.5f;
-        v.tangent[0] = 1.0f; v.tangent[1] = 0.0f; v.tangent[2] = 0.0f; v.tangent[3] = 1.0f;
-        mesh->vertices_.push_back(v);
-    }
+  for (uint32_t i = 0; i <= segments; ++i) {
+    float angle = static_cast<float>(i) / segments * 2.0f * 3.14159265f;
+    float x = std::cos(angle) * radius;
+    float z = std::sin(angle) * radius;
+    Mesh::Vertex v;
+    v.position[0] = x;
+    v.position[1] = half_height;
+    v.position[2] = z;
+    v.normal[0] = 0.0f;
+    v.normal[1] = 1.0f;
+    v.normal[2] = 0.0f;
+    v.uv[0] = (x / radius) * 0.5f + 0.5f;
+    v.uv[1] = (z / radius) * 0.5f + 0.5f;
+    v.tangent[0] = 1.0f;
+    v.tangent[1] = 0.0f;
+    v.tangent[2] = 0.0f;
+    v.tangent[3] = 1.0f;
+    mesh->vertices_.push_back(v);
+  }
 
-    uint32_t top_ring_start = top_center_idx + 1;
-    for (uint32_t i = 0; i < segments; ++i) {
-        mesh->indices_.push_back(top_center_idx);
-        mesh->indices_.push_back(top_ring_start + i + 1);
-        mesh->indices_.push_back(top_ring_start + i);
-    }
+  uint32_t top_ring_start = top_center_idx + 1;
+  for (uint32_t i = 0; i < segments; ++i) {
+    mesh->indices_.push_back(top_center_idx);
+    mesh->indices_.push_back(top_ring_start + i + 1);
+    mesh->indices_.push_back(top_ring_start + i);
+  }
 
-    // Bottom cap
-    uint32_t bottom_center_idx = static_cast<uint32_t>(mesh->vertices_.size());
-    {
-        Mesh::Vertex v;
-        v.position[0] = 0.0f; v.position[1] = -half_height; v.position[2] = 0.0f;
-        v.normal[0] = 0.0f; v.normal[1] = -1.0f; v.normal[2] = 0.0f;
-        v.uv[0] = 0.5f; v.uv[1] = 0.5f;
-        v.tangent[0] = 1.0f; v.tangent[1] = 0.0f; v.tangent[2] = 0.0f; v.tangent[3] = 1.0f;
-        mesh->vertices_.push_back(v);
-    }
+  // Bottom cap
+  uint32_t bottom_center_idx = static_cast<uint32_t>(mesh->vertices_.size());
+  {
+    Mesh::Vertex v;
+    v.position[0] = 0.0f;
+    v.position[1] = -half_height;
+    v.position[2] = 0.0f;
+    v.normal[0] = 0.0f;
+    v.normal[1] = -1.0f;
+    v.normal[2] = 0.0f;
+    v.uv[0] = 0.5f;
+    v.uv[1] = 0.5f;
+    v.tangent[0] = 1.0f;
+    v.tangent[1] = 0.0f;
+    v.tangent[2] = 0.0f;
+    v.tangent[3] = 1.0f;
+    mesh->vertices_.push_back(v);
+  }
 
-    for (uint32_t i = 0; i <= segments; ++i) {
-        float angle = static_cast<float>(i) / segments * 2.0f * 3.14159265f;
-        float x = std::cos(angle) * radius;
-        float z = std::sin(angle) * radius;
-        Mesh::Vertex v;
-        v.position[0] = x; v.position[1] = -half_height; v.position[2] = z;
-        v.normal[0] = 0.0f; v.normal[1] = -1.0f; v.normal[2] = 0.0f;
-        v.uv[0] = (x / radius) * 0.5f + 0.5f;
-        v.uv[1] = (z / radius) * 0.5f + 0.5f;
-        v.tangent[0] = 1.0f; v.tangent[1] = 0.0f; v.tangent[2] = 0.0f; v.tangent[3] = 1.0f;
-        mesh->vertices_.push_back(v);
-    }
+  for (uint32_t i = 0; i <= segments; ++i) {
+    float angle = static_cast<float>(i) / segments * 2.0f * 3.14159265f;
+    float x = std::cos(angle) * radius;
+    float z = std::sin(angle) * radius;
+    Mesh::Vertex v;
+    v.position[0] = x;
+    v.position[1] = -half_height;
+    v.position[2] = z;
+    v.normal[0] = 0.0f;
+    v.normal[1] = -1.0f;
+    v.normal[2] = 0.0f;
+    v.uv[0] = (x / radius) * 0.5f + 0.5f;
+    v.uv[1] = (z / radius) * 0.5f + 0.5f;
+    v.tangent[0] = 1.0f;
+    v.tangent[1] = 0.0f;
+    v.tangent[2] = 0.0f;
+    v.tangent[3] = 1.0f;
+    mesh->vertices_.push_back(v);
+  }
 
-    uint32_t bottom_ring_start = bottom_center_idx + 1;
-    for (uint32_t i = 0; i < segments; ++i) {
-        mesh->indices_.push_back(bottom_center_idx);
-        mesh->indices_.push_back(bottom_ring_start + i);
-        mesh->indices_.push_back(bottom_ring_start + i + 1);
-    }
+  uint32_t bottom_ring_start = bottom_center_idx + 1;
+  for (uint32_t i = 0; i < segments; ++i) {
+    mesh->indices_.push_back(bottom_center_idx);
+    mesh->indices_.push_back(bottom_ring_start + i);
+    mesh->indices_.push_back(bottom_ring_start + i + 1);
+  }
 
-    mesh->loaded_ = true;
-    return mesh;
+  mesh->loaded_ = true;
+  return mesh;
 }
 
 std::unique_ptr<Mesh> ResourceManager::CreateCone() {
-    auto mesh = std::make_unique<Mesh>();
-    mesh->path_ = "procedural:cone";
+  auto mesh = std::make_unique<Mesh>();
+  mesh->path_ = "procedural:cone";
 
-    const uint32_t segments = 32;
-    const float radius = 0.5f;
-    const float half_height = 0.5f;
+  const uint32_t segments = 32;
+  const float radius = 0.5f;
+  const float half_height = 0.5f;
 
-    Mesh::Vertex apex;
-    apex.position[0] = 0.0f;
-    apex.position[1] = half_height;
-    apex.position[2] = 0.0f;
-    apex.normal[0] = 0.0f;
-    apex.normal[1] = 1.0f;
-    apex.normal[2] = 0.0f;
-    apex.uv[0] = 0.5f;
-    apex.uv[1] = 1.0f;
-    apex.tangent[0] = 1.0f; apex.tangent[1] = 0.0f; apex.tangent[2] = 0.0f; apex.tangent[3] = 1.0f;
-    uint32_t apex_index = 0;
-    mesh->vertices_.push_back(apex);
+  Mesh::Vertex apex;
+  apex.position[0] = 0.0f;
+  apex.position[1] = half_height;
+  apex.position[2] = 0.0f;
+  apex.normal[0] = 0.0f;
+  apex.normal[1] = 1.0f;
+  apex.normal[2] = 0.0f;
+  apex.uv[0] = 0.5f;
+  apex.uv[1] = 1.0f;
+  apex.tangent[0] = 1.0f;
+  apex.tangent[1] = 0.0f;
+  apex.tangent[2] = 0.0f;
+  apex.tangent[3] = 1.0f;
+  uint32_t apex_index = 0;
+  mesh->vertices_.push_back(apex);
 
-    for (uint32_t i = 0; i <= segments; ++i) {
-        float angle = static_cast<float>(i) / segments * 2.0f * 3.14159265f;
-        float x = std::cos(angle) * radius;
-        float z = std::sin(angle) * radius;
-        float u = static_cast<float>(i) / segments;
+  for (uint32_t i = 0; i <= segments; ++i) {
+    float angle = static_cast<float>(i) / segments * 2.0f * 3.14159265f;
+    float x = std::cos(angle) * radius;
+    float z = std::sin(angle) * radius;
+    float u = static_cast<float>(i) / segments;
 
-        float slant = radius / std::sqrt(radius * radius + half_height * half_height * 4.0f);
-        float ny = half_height * 2.0f / std::sqrt(radius * radius + half_height * half_height * 4.0f);
+    float slant =
+        radius / std::sqrt(radius * radius + half_height * half_height * 4.0f);
+    float ny = half_height * 2.0f /
+               std::sqrt(radius * radius + half_height * half_height * 4.0f);
 
-        Mesh::Vertex v;
-        v.position[0] = x;
-        v.position[1] = -half_height;
-        v.position[2] = z;
-        v.normal[0] = x / radius * slant;
-        v.normal[1] = ny;
-        v.normal[2] = z / radius * slant;
-        v.uv[0] = u;
-        v.uv[1] = 0.0f;
-        v.tangent[0] = -z / radius; v.tangent[1] = 0.0f; v.tangent[2] = x / radius; v.tangent[3] = 1.0f;
-        mesh->vertices_.push_back(v);
-    }
+    Mesh::Vertex v;
+    v.position[0] = x;
+    v.position[1] = -half_height;
+    v.position[2] = z;
+    v.normal[0] = x / radius * slant;
+    v.normal[1] = ny;
+    v.normal[2] = z / radius * slant;
+    v.uv[0] = u;
+    v.uv[1] = 0.0f;
+    v.tangent[0] = -z / radius;
+    v.tangent[1] = 0.0f;
+    v.tangent[2] = x / radius;
+    v.tangent[3] = 1.0f;
+    mesh->vertices_.push_back(v);
+  }
 
-    for (uint32_t i = 0; i < segments; ++i) {
-        uint32_t curr = apex_index + 1 + i;
-        uint32_t next = apex_index + 1 + i + 1;
-        mesh->indices_.push_back(apex_index);
-        mesh->indices_.push_back(next);
-        mesh->indices_.push_back(curr);
-    }
+  for (uint32_t i = 0; i < segments; ++i) {
+    uint32_t curr = apex_index + 1 + i;
+    uint32_t next = apex_index + 1 + i + 1;
+    mesh->indices_.push_back(apex_index);
+    mesh->indices_.push_back(next);
+    mesh->indices_.push_back(curr);
+  }
 
-    Mesh::Vertex center;
-    center.position[0] = 0.0f;
-    center.position[1] = -half_height;
-    center.position[2] = 0.0f;
-    center.normal[0] = 0.0f;
-    center.normal[1] = -1.0f;
-    center.normal[2] = 0.0f;
-    center.uv[0] = 0.5f;
-    center.uv[1] = 0.5f;
-    center.tangent[0] = 1.0f; center.tangent[1] = 0.0f; center.tangent[2] = 0.0f; center.tangent[3] = 1.0f;
-    uint32_t center_index = static_cast<uint32_t>(mesh->vertices_.size());
-    mesh->vertices_.push_back(center);
+  Mesh::Vertex center;
+  center.position[0] = 0.0f;
+  center.position[1] = -half_height;
+  center.position[2] = 0.0f;
+  center.normal[0] = 0.0f;
+  center.normal[1] = -1.0f;
+  center.normal[2] = 0.0f;
+  center.uv[0] = 0.5f;
+  center.uv[1] = 0.5f;
+  center.tangent[0] = 1.0f;
+  center.tangent[1] = 0.0f;
+  center.tangent[2] = 0.0f;
+  center.tangent[3] = 1.0f;
+  uint32_t center_index = static_cast<uint32_t>(mesh->vertices_.size());
+  mesh->vertices_.push_back(center);
 
-    for (uint32_t i = 0; i < segments; ++i) {
-        uint32_t curr = apex_index + 1 + i;
-        uint32_t next = apex_index + 1 + i + 1;
-        mesh->indices_.push_back(center_index);
-        mesh->indices_.push_back(curr);
-        mesh->indices_.push_back(next);
-    }
+  for (uint32_t i = 0; i < segments; ++i) {
+    uint32_t curr = apex_index + 1 + i;
+    uint32_t next = apex_index + 1 + i + 1;
+    mesh->indices_.push_back(center_index);
+    mesh->indices_.push_back(curr);
+    mesh->indices_.push_back(next);
+  }
 
-    mesh->loaded_ = true;
-    return mesh;
+  mesh->loaded_ = true;
+  return mesh;
 }
 
 } // namespace leisure

@@ -1,9 +1,10 @@
 #include "leisure/render/post_processing.h"
 
 #include <algorithm>
+#include <utility>
 
-#include <leisure/math/math.h>
 #include <leisure/core/logger.h>
+#include <leisure/math/math.h>
 
 #include "leisure/render/frame_data.h"
 #include "leisure/render/render_graph.h"
@@ -12,424 +13,642 @@
 #include "leisure/rhi/rhi_constants.h"
 
 namespace leisure {
-PostProcessing::~PostProcessing() {
-    Cleanup();
+namespace {
+
+class BuiltinPostProcessEffect final : public IPostProcessEffect {
+public:
+  using BuildCallback = std::function<RenderGraphTextureView(
+      const PostProcessEffectBuildContext &, RenderGraphTextureView)>;
+
+  BuiltinPostProcessEffect(PostProcessEffectMetadata metadata,
+                           BuildCallback build)
+      : metadata_(std::move(metadata)), build_(std::move(build)) {}
+
+  const PostProcessEffectMetadata &Metadata() const override {
+    return metadata_;
+  }
+  bool Initialize(IRenderer *, ShaderModuleHandle, RHIFormat) override {
+    return static_cast<bool>(build_);
+  }
+  void Cleanup() override {}
+  bool IsEnabled() const override { return true; }
+  RenderGraphTextureView Build(const PostProcessEffectBuildContext &context,
+                               RenderGraphTextureView source) override {
+    return build_ ? build_(context, source) : RenderGraphTextureView{};
+  }
+
+private:
+  PostProcessEffectMetadata metadata_;
+  BuildCallback build_;
+};
+
+} // namespace
+
+std::vector<RenderTextureDesc> BuildBloomPyramidDescriptions(
+    const RenderTextureDesc &base_desc, uint32_t source_width,
+    uint32_t source_height, float resolution_scale, uint32_t mip_count) {
+  std::vector<RenderTextureDesc> result;
+  if (source_width == 0 || source_height == 0 || mip_count == 0) {
+    return result;
+  }
+  const float scale = std::clamp(resolution_scale, 0.125f, 1.0f);
+  uint32_t width =
+      std::max(1u, static_cast<uint32_t>(source_width * scale + 0.5f));
+  uint32_t height =
+      std::max(1u, static_cast<uint32_t>(source_height * scale + 0.5f));
+  for (uint32_t level = 0; level < mip_count; ++level) {
+    RenderTextureDesc desc = base_desc;
+    desc.width = width;
+    desc.height = height;
+    result.push_back(desc);
+    if (width == 1 && height == 1) {
+      break;
+    }
+    width = std::max(1u, width / 2u);
+    height = std::max(1u, height / 2u);
+  }
+  return result;
 }
 
-bool PostProcessing::Initialize(IRenderer* renderer) {
+bool BuildPostProcessEffectOrder(
+    const std::vector<PostProcessEffectMetadata> &effects,
+    PostProcessDomain domain, std::vector<size_t> *order, std::string *error) {
+  if (!order) {
+    return false;
+  }
+  order->clear();
+  std::vector<size_t> remaining;
+  for (size_t i = 0; i < effects.size(); ++i) {
+    if (effects[i].domain == domain) {
+      remaining.push_back(i);
+    }
+  }
+  for (size_t i : remaining) {
+    if (effects[i].id.empty() ||
+        std::count_if(remaining.begin(), remaining.end(),
+                      [&](size_t candidate) {
+                        return effects[candidate].id == effects[i].id;
+                      }) != 1) {
+      if (error) {
+        *error = "Post-process effect ids must be non-empty and "
+                 "unique within a domain";
+      }
+      return false;
+    }
+    const auto validate_dependencies = [&](const auto &dependencies) {
+      return std::all_of(dependencies.begin(), dependencies.end(),
+                         [&](const std::string &dependency) {
+                           return std::any_of(
+                               remaining.begin(), remaining.end(),
+                               [&](size_t candidate) {
+                                 return effects[candidate].id == dependency;
+                               });
+                         });
+    };
+    if (!validate_dependencies(effects[i].run_after) ||
+        !validate_dependencies(effects[i].run_before)) {
+      if (error) {
+        *error = "Post-process effect '" + effects[i].id +
+                 "' references a missing dependency in its domain";
+      }
+      return false;
+    }
+  }
+  while (!remaining.empty()) {
+    const auto ready =
+        std::find_if(remaining.begin(), remaining.end(), [&](size_t candidate) {
+          const auto pending_id = [&](const std::string &id) {
+            return std::any_of(
+                remaining.begin(), remaining.end(),
+                [&](size_t pending) { return effects[pending].id == id; });
+          };
+          const bool waits_for_after =
+              std::any_of(effects[candidate].run_after.begin(),
+                          effects[candidate].run_after.end(), pending_id);
+          const bool waits_for_before = std::any_of(
+              remaining.begin(), remaining.end(), [&](size_t pending) {
+                return pending != candidate &&
+                       std::find(effects[pending].run_before.begin(),
+                                 effects[pending].run_before.end(),
+                                 effects[candidate].id) !=
+                           effects[pending].run_before.end();
+              });
+          return !waits_for_after && !waits_for_before;
+        });
+    if (ready == remaining.end()) {
+      if (error) {
+        *error = "Post-process effect dependency cycle in domain " +
+                 std::to_string(static_cast<uint32_t>(domain));
+      }
+      order->clear();
+      return false;
+    }
+    order->push_back(*ready);
+    remaining.erase(ready);
+  }
+  return true;
+}
+
+FullscreenPostProcessEffect::FullscreenPostProcessEffect(
+    FullscreenPostProcessEffectDesc desc)
+    : metadata_(std::move(desc.metadata)),
+      fragment_shader_identifier_(std::move(desc.fragment_shader)),
+      enabled_(desc.enabled), parameters_(std::move(desc.parameters)) {}
+
+FullscreenPostProcessEffect::~FullscreenPostProcessEffect() { Cleanup(); }
+
+const PostProcessEffectMetadata &FullscreenPostProcessEffect::Metadata() const {
+  return metadata_;
+}
+
+bool FullscreenPostProcessEffect::Initialize(
+    IRenderer *renderer, ShaderModuleHandle fullscreen_vertex,
+    RHIFormat color_attachment_format) {
+  Cleanup();
+  if (!renderer || fullscreen_vertex == INVALID_SHADER_MODULE ||
+      metadata_.id.empty() || fragment_shader_identifier_.empty()) {
+    return false;
+  }
+  renderer_ = renderer;
+  fragment_shader_ =
+      renderer_->LoadShaderModule(fragment_shader_identifier_, "main");
+  if (fragment_shader_ == INVALID_SHADER_MODULE) {
     Cleanup();
-    if (!renderer) {
-        return false;
-    }
-    renderer_ = renderer;
-    fullscreen_vertex_ = renderer_->LoadShaderModule(
-        "engine://shaders/post_processing/fullscreen.vert.slang", "main");
-    bloom_extract_fragment_ = renderer_->LoadShaderModule(
-        "engine://shaders/post_processing/bloom_extract.frag.slang", "main");
-    bloom_blur_fragment_ = renderer_->LoadShaderModule(
-        "engine://shaders/post_processing/bloom_blur.frag.slang", "main");
-    bloom_composite_fragment_ = renderer_->LoadShaderModule(
-        "engine://shaders/post_processing/bloom_composite.frag.slang", "main");
-    vignette_fragment_ = renderer_->LoadShaderModule(
-        "engine://shaders/post_processing/vignette.frag.slang", "main");
-    tone_mapping_fragment_ = renderer_->LoadShaderModule(
-        "engine://shaders/post_processing/tone_mapping.frag.slang", "main");
+    return false;
+  }
+  GraphicsPipelineDesc desc;
+  desc.vertex_shader = fullscreen_vertex;
+  desc.fragment_shader = fragment_shader_;
+  desc.cull_mode = CullMode::None;
+  desc.color_attachment_format = color_attachment_format;
+  desc.depth_attachment_format = RHIFormat::Undefined;
+  desc.depth_test_enable = false;
+  desc.depth_write_enable = false;
+  pipeline_ = renderer_->CreateGraphicsTechnique(desc);
+  if (pipeline_ == INVALID_TECHNIQUE) {
+    Cleanup();
+    return false;
+  }
+  return true;
+}
 
-    if (fullscreen_vertex_ == INVALID_SHADER_MODULE ||
-        !EnsureRenderTextures(
-            std::max(1u, renderer_->GetRenderWidth()),
-            std::max(1u, renderer_->GetRenderHeight()))) {
-        LOG_ERROR("Failed to initialize post processing");
-        Cleanup();
-        return false;
+void FullscreenPostProcessEffect::Cleanup() {
+  if (renderer_) {
+    if (pipeline_ != INVALID_TECHNIQUE) {
+      renderer_->DestroyTechnique(pipeline_);
     }
-
-    bloom_extract_pipeline_ =
-        CreateFullscreenPipeline(bloom_extract_fragment_);
-    bloom_blur_pipeline_ =
-        CreateFullscreenPipeline(bloom_blur_fragment_);
-    bloom_composite_pipeline_ =
-        CreateFullscreenPipeline(bloom_composite_fragment_);
-    vignette_pipeline_ =
-        CreateFullscreenPipeline(vignette_fragment_);
-    tone_mapping_pipeline_ =
-        CreateFullscreenPipeline(tone_mapping_fragment_);
-
-    if (bloom_extract_pipeline_ == INVALID_PIPELINE ||
-        bloom_blur_pipeline_ == INVALID_PIPELINE ||
-        bloom_composite_pipeline_ == INVALID_PIPELINE ||
-        vignette_pipeline_ == INVALID_PIPELINE ||
-        tone_mapping_pipeline_ == INVALID_PIPELINE) {
-        LOG_ERROR("Failed to initialize post processing");
-        Cleanup();
-        return false;
+    if (fragment_shader_ != INVALID_SHADER_MODULE) {
+      renderer_->DestroyShaderModule(fragment_shader_);
     }
-    renderer_->SetPostProcessing(this);
-    return true;
+  }
+  renderer_ = nullptr;
+  pipeline_ = INVALID_TECHNIQUE;
+  fragment_shader_ = INVALID_SHADER_MODULE;
+}
+
+RenderGraphTextureView
+FullscreenPostProcessEffect::Build(const PostProcessEffectBuildContext &context,
+                                   RenderGraphTextureView source) {
+  if (!enabled_ || pipeline_ == INVALID_TECHNIQUE ||
+      !context.add_fullscreen_pass) {
+    return source;
+  }
+  return context.add_fullscreen_pass(
+      metadata_.name.empty() ? metadata_.id : metadata_.name, pipeline_, source,
+      context.default_output_desc, parameters_);
+}
+
+PostProcessing::~PostProcessing() { Cleanup(); }
+
+bool PostProcessing::Initialize(IRenderer *renderer) {
+  Cleanup();
+  if (!renderer) {
+    return false;
+  }
+  renderer_ = renderer;
+  if (!history_.Initialize(renderer_)) {
+    Cleanup();
+    return false;
+  }
+  fullscreen_vertex_ = renderer_->LoadShaderModule(
+      "engine://shaders/post_processing/fullscreen.vert.slang", "main");
+  bloom_extract_fragment_ = renderer_->LoadShaderModule(
+      "engine://shaders/post_processing/bloom_extract.frag.slang", "main");
+  bloom_blur_fragment_ = renderer_->LoadShaderModule(
+      "engine://shaders/post_processing/bloom_blur.frag.slang", "main");
+  bloom_composite_fragment_ = renderer_->LoadShaderModule(
+      "engine://shaders/post_processing/bloom_composite.frag.slang", "main");
+  vignette_fragment_ = renderer_->LoadShaderModule(
+      "engine://shaders/post_processing/vignette.frag.slang", "main");
+  tone_mapping_fragment_ = renderer_->LoadShaderModule(
+      "engine://shaders/post_processing/tone_mapping.frag.slang", "main");
+
+  if (fullscreen_vertex_ == INVALID_SHADER_MODULE) {
+    LOG_ERROR("Failed to initialize post processing");
+    Cleanup();
+    return false;
+  }
+
+  bloom_extract_pipeline_ = CreateFullscreenTechnique(bloom_extract_fragment_);
+  bloom_blur_pipeline_ = CreateFullscreenTechnique(bloom_blur_fragment_);
+  bloom_composite_pipeline_ =
+      CreateFullscreenTechnique(bloom_composite_fragment_);
+  vignette_pipeline_ = CreateFullscreenTechnique(vignette_fragment_);
+  tone_mapping_pipeline_ = CreateFullscreenTechnique(tone_mapping_fragment_);
+
+  if (bloom_extract_pipeline_ == INVALID_TECHNIQUE ||
+      bloom_blur_pipeline_ == INVALID_TECHNIQUE ||
+      bloom_composite_pipeline_ == INVALID_TECHNIQUE ||
+      vignette_pipeline_ == INVALID_TECHNIQUE ||
+      tone_mapping_pipeline_ == INVALID_TECHNIQUE) {
+    LOG_ERROR("Failed to initialize post processing");
+    Cleanup();
+    return false;
+  }
+
+  auto bloom = std::make_unique<BuiltinPostProcessEffect>(
+      PostProcessEffectMetadata{
+          .id = "builtin.bloom",
+          .name = "Bloom",
+          .domain = PostProcessDomain::HDR,
+      },
+      [this](const PostProcessEffectBuildContext &context,
+             RenderGraphTextureView source) {
+        if (!bloom_.enabled) {
+          return source;
+        }
+        const std::vector<RenderTextureDesc> pyramid_descs =
+            BuildBloomPyramidDescriptions(
+                context.default_output_desc, context.width, context.height,
+                bloom_.resolution_scale, bloom_.mip_count);
+        if (pyramid_descs.empty()) {
+          return source;
+        }
+
+        PassParameters extract_parameters;
+        extract_parameters.SetFloat(leisure::ParameterId::Literal("threshold"),
+                                    bloom_.threshold);
+        extract_parameters.SetFloat(leisure::ParameterId::Literal("softKnee"),
+                                    bloom_.soft_knee);
+        const RenderGraphTextureView extracted = context.add_fullscreen_pass(
+            "Bloom Extract", bloom_extract_pipeline_, source,
+            pyramid_descs.front(),
+            std::move(extract_parameters));
+
+        std::vector<RenderGraphTextureView> levels;
+        levels.reserve(pyramid_descs.size());
+        RenderGraphTextureView downsample_source = extracted;
+        for (size_t level = 0; level < pyramid_descs.size(); ++level) {
+          const RenderTextureDesc &level_desc = pyramid_descs[level];
+          const Vec2 texel_size(
+              1.0f / static_cast<float>(level_desc.width),
+              1.0f / static_cast<float>(level_desc.height));
+          PassParameters horizontal_parameters;
+          horizontal_parameters.SetVector2(
+              leisure::ParameterId::Literal("texelSize"), texel_size);
+          horizontal_parameters.SetVector2(
+              leisure::ParameterId::Literal("direction"), Vec2(1.0f, 0.0f));
+          horizontal_parameters.SetFloat(
+              leisure::ParameterId::Literal("radius"), bloom_.radius);
+          const std::string suffix = " Mip " + std::to_string(level);
+          const RenderGraphTextureView horizontal =
+              context.add_fullscreen_pass(
+                  "Bloom Downsample Horizontal" + suffix,
+                  bloom_blur_pipeline_, downsample_source, level_desc,
+                  std::move(horizontal_parameters));
+
+          PassParameters vertical_parameters;
+          vertical_parameters.SetVector2(
+              leisure::ParameterId::Literal("texelSize"), texel_size);
+          vertical_parameters.SetVector2(
+              leisure::ParameterId::Literal("direction"), Vec2(0.0f, 1.0f));
+          vertical_parameters.SetFloat(
+              leisure::ParameterId::Literal("radius"), bloom_.radius);
+          downsample_source = context.add_fullscreen_pass(
+              "Bloom Downsample Vertical" + suffix, bloom_blur_pipeline_,
+              horizontal, level_desc, std::move(vertical_parameters));
+          levels.push_back(downsample_source);
+        }
+
+        RenderGraphTextureView accumulated = levels.back();
+        for (size_t level = levels.size(); level-- > 1;) {
+          const size_t target_level = level - 1;
+          PassParameters upsample_parameters;
+          upsample_parameters.SetFloat(
+              leisure::ParameterId::Literal("intensity"), 1.0f);
+          upsample_parameters.SetTexture(
+              leisure::ParameterId::Literal("gBloom"), accumulated);
+          accumulated = context.add_fullscreen_pass(
+              "Bloom Upsample Mip " + std::to_string(target_level),
+              bloom_composite_pipeline_, levels[target_level],
+              pyramid_descs[target_level], std::move(upsample_parameters));
+        }
+
+        PassParameters composite_parameters;
+        composite_parameters.SetFloat(
+            leisure::ParameterId::Literal("intensity"), bloom_.intensity);
+        composite_parameters.SetTexture(leisure::ParameterId::Literal("gBloom"),
+                                        accumulated);
+        return context.add_fullscreen_pass(
+            "Bloom Composite", bloom_composite_pipeline_, source,
+            context.default_output_desc, std::move(composite_parameters));
+      });
+  auto vignette = std::make_unique<BuiltinPostProcessEffect>(
+      PostProcessEffectMetadata{
+          .id = "builtin.vignette",
+          .name = "Vignette",
+          .domain = PostProcessDomain::BeforeToneMap,
+      },
+      [this](const PostProcessEffectBuildContext &context,
+             RenderGraphTextureView source) {
+        if (!vignette_.enabled) {
+          return source;
+        }
+        PassParameters parameters;
+        parameters.SetFloat(leisure::ParameterId::Literal("intensity"),
+                            vignette_.intensity);
+        parameters.SetFloat(leisure::ParameterId::Literal("smoothness"),
+                            vignette_.smoothness);
+        parameters.SetFloat(leisure::ParameterId::Literal("roundness"),
+                            vignette_.roundness);
+        return context.add_fullscreen_pass("Vignette", vignette_pipeline_,
+                                           source, context.default_output_desc,
+                                           std::move(parameters));
+      });
+  auto tone_map = std::make_unique<BuiltinPostProcessEffect>(
+      PostProcessEffectMetadata{
+          .id = "builtin.tone_map",
+          .name = "Tone Mapping",
+          .domain = PostProcessDomain::ToneMap,
+      },
+      [this](const PostProcessEffectBuildContext &context,
+             RenderGraphTextureView source) {
+        PassParameters parameters;
+        parameters.SetFloat(leisure::ParameterId::Literal("exposure"),
+                            tone_mapping_.exposure);
+        parameters.SetInt(leisure::ParameterId::Literal("enabled"),
+                          tone_mapping_.enabled ? 1 : 0);
+        parameters.SetInt(leisure::ParameterId::Literal("operatorType"),
+                          static_cast<int32_t>(tone_mapping_.operator_type));
+        return context.add_fullscreen_pass(
+            "Tone Mapping", tone_mapping_pipeline_, source,
+            context.default_output_desc, std::move(parameters));
+      });
+  if (!AddEffect(std::move(bloom)) || !AddEffect(std::move(vignette)) ||
+      !AddEffect(std::move(tone_map))) {
+    LOG_ERROR("Failed to initialize built-in post-process effects");
+    Cleanup();
+    return false;
+  }
+  renderer_->SetPostProcessing(this);
+  return true;
 }
 
 void PostProcessing::Cleanup() {
-    if (renderer_) {
-        renderer_->SetPostProcessing(nullptr);
-        for (CustomEffect& effect : custom_effects_) {
-            if (effect.pipeline != INVALID_PIPELINE) {
-                renderer_->DestroyPipeline(effect.pipeline);
-            }
-            if (effect.fragment_shader != INVALID_SHADER_MODULE) {
-                renderer_->DestroyShaderModule(effect.fragment_shader);
-            }
+  if (renderer_) {
+    renderer_->SetPostProcessing(nullptr);
+    for (const auto &effect : effects_) {
+      effect->Cleanup();
+    }
+    for (TechniqueHandle pipeline :
+         {bloom_extract_pipeline_, bloom_blur_pipeline_,
+          bloom_composite_pipeline_, vignette_pipeline_,
+          tone_mapping_pipeline_}) {
+      if (pipeline != INVALID_TECHNIQUE) {
+        renderer_->DestroyTechnique(pipeline);
+      }
+    }
+    for (ShaderModuleHandle shader :
+         {bloom_extract_fragment_, bloom_blur_fragment_,
+          bloom_composite_fragment_, vignette_fragment_, tone_mapping_fragment_,
+          fullscreen_vertex_}) {
+      if (shader != INVALID_SHADER_MODULE) {
+        renderer_->DestroyShaderModule(shader);
+      }
+    }
+  }
+
+  history_.Cleanup();
+  renderer_ = nullptr;
+  effects_.clear();
+  fullscreen_vertex_ = INVALID_SHADER_MODULE;
+  bloom_extract_fragment_ = INVALID_SHADER_MODULE;
+  bloom_blur_fragment_ = INVALID_SHADER_MODULE;
+  bloom_composite_fragment_ = INVALID_SHADER_MODULE;
+  vignette_fragment_ = INVALID_SHADER_MODULE;
+  tone_mapping_fragment_ = INVALID_SHADER_MODULE;
+  bloom_extract_pipeline_ = INVALID_TECHNIQUE;
+  bloom_blur_pipeline_ = INVALID_TECHNIQUE;
+  bloom_composite_pipeline_ = INVALID_TECHNIQUE;
+  vignette_pipeline_ = INVALID_TECHNIQUE;
+  tone_mapping_pipeline_ = INVALID_TECHNIQUE;
+  color_attachment_format_ = Format::R16G16B16A16_SFLOAT;
+}
+
+TechniqueHandle
+PostProcessing::CreateFullscreenTechnique(ShaderModuleHandle fragment_shader) {
+  if (fullscreen_vertex_ == INVALID_SHADER_MODULE ||
+      fragment_shader == INVALID_SHADER_MODULE) {
+    return INVALID_TECHNIQUE;
+  }
+  GraphicsPipelineDesc desc;
+  desc.vertex_shader = fullscreen_vertex_;
+  desc.fragment_shader = fragment_shader;
+  desc.cull_mode = CullMode::None;
+  desc.color_attachment_format = color_attachment_format_;
+  desc.depth_attachment_format = RHIFormat::Undefined;
+  desc.depth_test_enable = false;
+  desc.depth_write_enable = false;
+  return renderer_->CreateGraphicsTechnique(desc);
+}
+
+bool PostProcessing::AddEffect(std::unique_ptr<IPostProcessEffect> effect) {
+  if (!renderer_ || !effect || effect->Metadata().id.empty()) {
+    return false;
+  }
+  const std::string &id = effect->Metadata().id;
+  if (std::any_of(effects_.begin(), effects_.end(),
+                  [&id](const auto &existing) {
+                    return existing->Metadata().id == id;
+                  })) {
+    return false;
+  }
+  if (!effect->Initialize(renderer_, fullscreen_vertex_,
+                          color_attachment_format_)) {
+    return false;
+  }
+  effects_.push_back(std::move(effect));
+  return true;
+}
+
+IPostProcessEffect *PostProcessing::FindEffect(std::string_view id) {
+  const auto found = std::find_if(
+      effects_.begin(), effects_.end(), [id](const auto &effect) {
+        return effect && effect->Metadata().id == id;
+      });
+  return found == effects_.end() ? nullptr : found->get();
+}
+
+const IPostProcessEffect *PostProcessing::FindEffect(std::string_view id) const {
+  const auto found = std::find_if(
+      effects_.begin(), effects_.end(), [id](const auto &effect) {
+        return effect && effect->Metadata().id == id;
+      });
+  return found == effects_.end() ? nullptr : found->get();
+}
+
+RenderGraphTextureView PostProcessing::AddFullscreenPass(
+    RenderGraph &graph, const std::string &name, TechniqueHandle pipeline,
+    RenderGraphTextureView input, RenderGraphTextureHandle output,
+    PassParameters parameters, uint32_t image_index) {
+  parameters.SetTexture(leisure::ParameterId::Literal("gSource"), input);
+  std::vector<TextureHandle> reads;
+  reads.reserve(parameters.GetTexturesById().size());
+  for (const auto &[id, texture] : parameters.GetTexturesById()) {
+    (void)id;
+    reads.push_back(texture);
+  }
+  struct FullscreenPassData {
+    RenderGraphTextureView output;
+    std::vector<std::pair<ParameterId, RenderGraphTextureView>> graph_textures;
+    std::vector<std::pair<ParameterId, RenderGraphBufferView>> graph_buffers;
+  };
+  const FullscreenPassData pass_data = graph.AddPass<FullscreenPassData>(
+      name,
+      [reads = std::move(reads), output,
+       graph_textures = parameters.GetGraphTexturesById(),
+       graph_buffers = parameters.GetGraphBuffersById()](
+          RenderGraphPassBuilder &builder, FullscreenPassData &data) {
+        data.graph_textures.reserve(graph_textures.size());
+        for (const auto &[parameter_id, texture] : graph_textures) {
+          data.graph_textures.emplace_back(parameter_id,
+                                           builder.ReadSampledTexture(texture));
         }
-        for (PipelineHandle pipeline : {
-                 bloom_extract_pipeline_, bloom_blur_pipeline_,
-                 bloom_composite_pipeline_, vignette_pipeline_,
-                 tone_mapping_pipeline_}) {
-            if (pipeline != INVALID_PIPELINE) {
-                renderer_->DestroyPipeline(pipeline);
-            }
+        data.graph_buffers.reserve(graph_buffers.size());
+        for (const auto &[parameter_id, buffer] : graph_buffers) {
+          data.graph_buffers.emplace_back(parameter_id,
+                                          builder.ReadStorageBuffer(buffer));
         }
-        for (ShaderModuleHandle shader : {
-                 bloom_extract_fragment_, bloom_blur_fragment_,
-                 bloom_composite_fragment_, vignette_fragment_,
-                 tone_mapping_fragment_, fullscreen_vertex_}) {
-            if (shader != INVALID_SHADER_MODULE) {
-                renderer_->DestroyShaderModule(shader);
-            }
+        for (TextureHandle texture : reads) {
+          builder.ReadSampledTexture(texture);
         }
-        for (TextureHandle texture : {
-                 scene_color_, scene_depth_, ping_, pong_}) {
-            if (texture != INVALID_TEXTURE) {
-                renderer_->DestroyTexture(texture);
-            }
+        const RenderGraphAttachmentOps target_ops =
+            RenderGraphAttachmentOps::DontCareStore();
+        data.output = builder.WriteColor(output, target_ops);
+      },
+      [this, pipeline, parameters = std::move(parameters),
+       image_index](const FullscreenPassData &data,
+                    const RenderGraphContext &context) mutable {
+        for (const auto &[parameter_id, texture] : data.graph_textures) {
+          parameters.SetTexture(parameter_id, context.ResolveTexture(texture));
         }
-    }
-
-    renderer_ = nullptr;
-    custom_effects_.clear();
-    scene_color_ = INVALID_TEXTURE;
-    scene_depth_ = INVALID_TEXTURE;
-    ping_ = INVALID_TEXTURE;
-    pong_ = INVALID_TEXTURE;
-    fullscreen_vertex_ = INVALID_SHADER_MODULE;
-    bloom_extract_fragment_ = INVALID_SHADER_MODULE;
-    bloom_blur_fragment_ = INVALID_SHADER_MODULE;
-    bloom_composite_fragment_ = INVALID_SHADER_MODULE;
-    vignette_fragment_ = INVALID_SHADER_MODULE;
-    tone_mapping_fragment_ = INVALID_SHADER_MODULE;
-    bloom_extract_pipeline_ = INVALID_PIPELINE;
-    bloom_blur_pipeline_ = INVALID_PIPELINE;
-    bloom_composite_pipeline_ = INVALID_PIPELINE;
-    vignette_pipeline_ = INVALID_PIPELINE;
-    tone_mapping_pipeline_ = INVALID_PIPELINE;
-    width_ = 0;
-    height_ = 0;
-    bloom_width_ = 0;
-    bloom_height_ = 0;
-    color_attachment_format_ = Format::R16G16B16A16_SFLOAT;
-}
-
-PipelineHandle PostProcessing::CreateFullscreenPipeline(
-    ShaderModuleHandle fragment_shader) {
-    if (fullscreen_vertex_ == INVALID_SHADER_MODULE ||
-        fragment_shader == INVALID_SHADER_MODULE) {
-        return INVALID_PIPELINE;
-    }
-    GraphicsPipelineDesc desc;
-    desc.vertex_shader = fullscreen_vertex_;
-    desc.fragment_shader = fragment_shader;
-    desc.cull_mode = CullMode::None;
-    desc.color_attachment_format = color_attachment_format_;
-    desc.depth_attachment_format = RHIFormat::Undefined;
-    desc.depth_test_enable = false;
-    desc.depth_write_enable = false;
-    return renderer_->CreateGraphicsPipeline(desc);
-}
-
-bool PostProcessing::EnsureRenderTextures(
-    uint32_t width, uint32_t height) {
-    const float bloom_scale =
-        std::clamp(bloom_.resolution_scale, 0.25f, 1.0f);
-    const uint32_t bloom_width = std::max(
-        1u,
-        static_cast<uint32_t>(
-            static_cast<float>(width) * bloom_scale + 0.5f));
-    const uint32_t bloom_height = std::max(
-        1u,
-        static_cast<uint32_t>(
-            static_cast<float>(height) * bloom_scale + 0.5f));
-    if (width_ == width && height_ == height &&
-        bloom_width_ == bloom_width && bloom_height_ == bloom_height &&
-        scene_color_ != INVALID_TEXTURE) {
-        return true;
-    }
-    if (scene_color_ == INVALID_TEXTURE) {
-        RenderTextureDesc color_desc;
-        color_desc.width = width;
-        color_desc.height = height;
-        color_desc.format = RHITextureFormat::R16G16B16A16_SFLOAT;
-        scene_color_ = renderer_->CreateRenderTexture(color_desc);
-
-        RenderTextureDesc bloom_desc = color_desc;
-        bloom_desc.width = bloom_width;
-        bloom_desc.height = bloom_height;
-        ping_ = renderer_->CreateRenderTexture(bloom_desc);
-        pong_ = renderer_->CreateRenderTexture(bloom_desc);
-
-        RenderTextureDesc depth_desc;
-        depth_desc.width = width;
-        depth_desc.height = height;
-        depth_desc.format = RHITextureFormat::D32_SFLOAT;
-        depth_desc.filter = RHISamplerFilter::Nearest;
-        scene_depth_ = renderer_->CreateRenderTexture(depth_desc);
-    } else {
-        if (!renderer_->ResizeRenderTexture(scene_color_, width, height) ||
-            !renderer_->ResizeRenderTexture(scene_depth_, width, height) ||
-            !renderer_->ResizeRenderTexture(ping_, bloom_width, bloom_height) ||
-            !renderer_->ResizeRenderTexture(pong_, bloom_width, bloom_height)) {
-            return false;
+        for (const auto &[parameter_id, buffer] : data.graph_buffers) {
+          parameters.ShaderParameterBlock::SetBuffer(
+              parameter_id, context.ResolveBuffer(buffer), buffer.range.offset,
+              buffer.range.size);
         }
-    }
-    width_ = width;
-    height_ = height;
-    bloom_width_ = bloom_width;
-    bloom_height_ = bloom_height;
-    TextureInfo color_info;
-    if (!renderer_->GetTextureInfo(scene_color_, &color_info)) {
-        return false;
-    }
-    color_attachment_format_ =
-        ToPipelineAttachmentFormat(color_info.format);
-    return scene_color_ != INVALID_TEXTURE &&
-        scene_depth_ != INVALID_TEXTURE &&
-        ping_ != INVALID_TEXTURE && pong_ != INVALID_TEXTURE;
+        FullscreenPassDesc desc;
+        desc.technique = pipeline;
+        desc.color_target = context.ResolveTexture(data.output);
+        desc.parameters = parameters;
+        desc.color_attachment_ops = context.GetAttachmentOps(
+            RenderGraphResource::TransientTexture(data.output.texture),
+            RenderGraphTextureAccess::ColorAttachment,
+            RenderGraphAttachmentOps::DontCareStore());
+        return renderer_->RenderFullscreenPass(context.command_buffer,
+                                               image_index, desc);
+      });
+  return pass_data.output;
 }
 
-PostProcessEffectHandle PostProcessing::AddCustomEffect(
-    const CustomPostProcessDesc& desc) {
-    if (!renderer_ || desc.fragment_shader.empty()) {
-        return INVALID_POST_PROCESS_EFFECT;
+DisplayRenderGraphOutput PostProcessing::AddRenderGraphPasses(
+    RenderGraph &graph, uint32_t image_index, const RenderFrameData &frame_data,
+    const SceneRenderGraphOutputs &scene_outputs) {
+  (void)frame_data;
+  if (!renderer_ || !enabled_ || !scene_outputs.IsValid()) {
+    return {};
+  }
+
+  const uint32_t width = std::max(1u, renderer_->GetRenderWidth());
+  const uint32_t height = std::max(1u, renderer_->GetRenderHeight());
+  RenderTextureDesc color_desc;
+  color_desc.width = width;
+  color_desc.height = height;
+  color_desc.format = RHITextureFormat::R16G16B16A16_SFLOAT;
+  auto add_fullscreen = [&](const std::string &name, TechniqueHandle pipeline,
+                            RenderGraphTextureView input,
+                            const RenderTextureDesc &desc,
+                            PassParameters parameters) {
+    return AddFullscreenPass(graph, name, pipeline, input,
+                             graph.CreateTexture(desc), std::move(parameters),
+                             image_index);
+  };
+
+  RenderGraphTextureView current = scene_outputs.color_hdr;
+
+  auto run_effect_domain = [&](PostProcessDomain domain,
+                               RenderGraphTextureView source,
+                               const RenderTextureDesc &output_desc) {
+    std::vector<IPostProcessEffect *> domain_effects;
+    std::vector<PostProcessEffectMetadata> metadata;
+    for (const auto &effect : effects_) {
+      if (effect->IsEnabled() && effect->Metadata().domain == domain) {
+        domain_effects.push_back(effect.get());
+        metadata.push_back(effect->Metadata());
+      }
     }
-    CustomEffect effect;
-    effect.name = desc.name.empty() ? "Custom Post Process" : desc.name;
-    effect.enabled = desc.enabled;
-    effect.parameters = desc.parameters;
-    effect.fragment_shader =
-        renderer_->LoadShaderModule(desc.fragment_shader, "main");
-    effect.pipeline = CreateFullscreenPipeline(effect.fragment_shader);
-    if (effect.fragment_shader == INVALID_SHADER_MODULE ||
-        effect.pipeline == INVALID_PIPELINE) {
-        if (effect.pipeline != INVALID_PIPELINE) {
-            renderer_->DestroyPipeline(effect.pipeline);
-        }
-        if (effect.fragment_shader != INVALID_SHADER_MODULE) {
-            renderer_->DestroyShaderModule(effect.fragment_shader);
-        }
-        return INVALID_POST_PROCESS_EFFECT;
+    std::vector<size_t> order;
+    std::string order_error;
+    if (!BuildPostProcessEffectOrder(metadata, domain, &order, &order_error)) {
+      LOG_ERROR("{}", order_error);
+      return RenderGraphTextureView{};
     }
-    custom_effects_.push_back(std::move(effect));
-    return static_cast<PostProcessEffectHandle>(
-        custom_effects_.size() - 1);
+
+    PostProcessEffectBuildContext context;
+    context.scene_outputs = &scene_outputs;
+    context.width = width;
+    context.height = height;
+    context.view_id = scene_outputs.view_id;
+    context.history = &history_;
+    context.default_output_desc = output_desc;
+    context.add_fullscreen_pass = [&](const std::string &name,
+                                      TechniqueHandle pipeline,
+                                      RenderGraphTextureView input,
+                                      const RenderTextureDesc &desc,
+                                      PassParameters parameters) {
+      return add_fullscreen(name, pipeline, input, desc, std::move(parameters));
+    };
+    for (size_t effect_index : order) {
+      IPostProcessEffect *effect = domain_effects[effect_index];
+      source = effect->Build(context, source);
+      if (!source.IsValid()) {
+        return RenderGraphTextureView{};
+      }
+    }
+    return source;
+  };
+
+  current = run_effect_domain(PostProcessDomain::HDR, current, color_desc);
+  if (!current.IsValid()) {
+    return {};
+  }
+
+  current =
+      run_effect_domain(PostProcessDomain::BeforeToneMap, current, color_desc);
+  if (!current.IsValid()) {
+    return {};
+  }
+
+  RenderTextureDesc display_desc = color_desc;
+  display_desc.format = RHITextureFormat::R8G8B8A8_UNORM;
+  RenderGraphTextureView display_color =
+      run_effect_domain(PostProcessDomain::ToneMap, current, display_desc);
+  if (!display_color.IsValid()) {
+    return {};
+  }
+  display_color = run_effect_domain(PostProcessDomain::AfterToneMap,
+                                    display_color, display_desc);
+  return {.color = display_color};
 }
 
-bool PostProcessing::SetCustomEffectEnabled(
-    PostProcessEffectHandle effect, bool enabled) {
-    if (effect >= custom_effects_.size()) {
-        return false;
-    }
-    custom_effects_[effect].enabled = enabled;
-    return true;
-}
-
-bool PostProcessing::IsCustomEffectEnabled(
-    PostProcessEffectHandle effect) const {
-    return effect < custom_effects_.size() &&
-        custom_effects_[effect].enabled;
-}
-
-MaterialParameters* PostProcessing::GetCustomEffectParameters(
-    PostProcessEffectHandle effect) {
-    return effect < custom_effects_.size() ?
-        &custom_effects_[effect].parameters : nullptr;
-}
-
-TextureHandle PostProcessing::AlternateTarget(TextureHandle input) const {
-    return input == ping_ ? pong_ : ping_;
-}
-
-void PostProcessing::AddFullscreenPass(
-    RenderGraph& graph, const std::string& name,
-    PipelineHandle pipeline, TextureHandle input,
-    TextureHandle output, MaterialParameters parameters,
-    uint32_t image_index, bool present) {
-    parameters.SetTexture("gSource", input);
-    std::vector<TextureHandle> reads;
-    reads.reserve(parameters.GetTextures().size());
-    for (const auto& [name, texture] : parameters.GetTextures()) {
-        (void)name;
-        reads.push_back(texture);
-    }
-    graph.AddPass(
-        name,
-        [reads = std::move(reads), output, present](
-            RenderGraphPassBuilder& builder) {
-            for (TextureHandle texture : reads) {
-                builder.ReadTexture(texture);
-            }
-            const RenderGraphAttachmentOps target_ops =
-                RenderGraphAttachmentOps::DontCareStore();
-            if (present) {
-                builder.WriteBackbuffer(target_ops);
-            } else {
-                builder.WriteColor(output, target_ops);
-            }
-        },
-        [this, pipeline, output, parameters = std::move(parameters),
-         image_index, present](const RenderGraphContext& context) {
-            FullscreenPassDesc desc;
-            desc.pipeline = pipeline;
-            desc.color_target = present ?
-                BACKBUFFER_TEXTURE : output;
-            desc.material = parameters;
-            desc.color_attachment_ops = context.GetAttachmentOps(
-                present ? RenderGraphResource::Backbuffer() :
-                    RenderGraphResource::Texture(output),
-                RenderGraphTextureAccess::ColorAttachment,
-                RenderGraphAttachmentOps::DontCareStore());
-            desc.render_overlay = present;
-            return renderer_->RenderFullscreenPass(
-                context.command_buffer, image_index, desc);
-        });
-}
-
-bool PostProcessing::AddRenderGraphPasses(
-    RenderGraph& graph, uint32_t image_index,
-    const RenderFrameData& frame_data) {
-    if (!renderer_ || !enabled_ ||
-        !EnsureRenderTextures(
-            std::max(1u, renderer_->GetRenderWidth()),
-            std::max(1u, renderer_->GetRenderHeight()))) {
-        return false;
-    }
-
-    graph.AddPass(
-        "HDR Scene",
-        [&](RenderGraphPassBuilder& builder) {
-            for (const DrawCall& draw : frame_data.draws) {
-                for (const auto& [name, texture] :
-                     draw.material.GetTextures()) {
-                    (void)name;
-                    builder.ReadTexture(texture);
-                }
-            }
-            builder.ReadTexture(frame_data.environment.skybox);
-            builder.ReadTexture(frame_data.environment.irradiance);
-            builder.ReadTexture(frame_data.environment.prefiltered);
-            builder.ReadTexture(frame_data.environment.brdf_lut);
-            builder.WriteColor(
-                scene_color_,
-                RenderGraphAttachmentOps::ClearColorStore(
-                    frame_data.clear_color.r, frame_data.clear_color.g,
-                    frame_data.clear_color.b, frame_data.clear_color.a));
-            builder.WriteDepth(
-                scene_depth_,
-                RenderGraphAttachmentOps::ClearDepthStore(1.0f));
-        },
-        [this, image_index, &frame_data](
-            const RenderGraphContext& context) {
-            SceneRenderPassDesc desc;
-            desc.color_target = scene_color_;
-            desc.depth_target = scene_depth_;
-            desc.clear_color = frame_data.clear_color;
-            desc.color_attachment_ops = context.GetAttachmentOps(
-                RenderGraphResource::Texture(scene_color_),
-                RenderGraphTextureAccess::ColorAttachment,
-                RenderGraphAttachmentOps::ClearColorStore(
-                    frame_data.clear_color.r, frame_data.clear_color.g,
-                    frame_data.clear_color.b, frame_data.clear_color.a));
-            desc.depth_attachment_ops = context.GetAttachmentOps(
-                RenderGraphResource::Texture(scene_depth_),
-                RenderGraphTextureAccess::DepthAttachment,
-                RenderGraphAttachmentOps::ClearDepthStore(1.0f));
-            return renderer_->RenderScenePass(
-                context.command_buffer, image_index, desc);
-        });
-
-    TextureHandle current = scene_color_;
-    if (bloom_.enabled) {
-        MaterialParameters extract;
-        extract.SetFloat("threshold", bloom_.threshold);
-        extract.SetFloat("softKnee", bloom_.soft_knee);
-        AddFullscreenPass(
-            graph, "Bloom Extract", bloom_extract_pipeline_,
-            current, ping_, std::move(extract), image_index, false);
-
-        MaterialParameters blur_horizontal;
-        blur_horizontal.SetVector2(
-            "texelSize", Vec2(
-                1.0f / static_cast<float>(bloom_width_),
-                1.0f / static_cast<float>(bloom_height_)));
-        blur_horizontal.SetVector2("direction", Vec2(1.0f, 0.0f));
-        blur_horizontal.SetFloat("radius", bloom_.radius);
-        AddFullscreenPass(
-            graph, "Bloom Blur Horizontal", bloom_blur_pipeline_,
-            ping_, pong_, std::move(blur_horizontal),
-            image_index, false);
-
-        MaterialParameters blur_vertical;
-        blur_vertical.SetVector2(
-            "texelSize", Vec2(
-                1.0f / static_cast<float>(bloom_width_),
-                1.0f / static_cast<float>(bloom_height_)));
-        blur_vertical.SetVector2("direction", Vec2(0.0f, 1.0f));
-        blur_vertical.SetFloat("radius", bloom_.radius);
-        AddFullscreenPass(
-            graph, "Bloom Blur Vertical", bloom_blur_pipeline_,
-            pong_, ping_, std::move(blur_vertical),
-            image_index, false);
-
-        MaterialParameters composite;
-        composite.SetTexture("gBloom", ping_);
-        composite.SetFloat("intensity", bloom_.intensity);
-        AddFullscreenPass(
-            graph, "Bloom Composite", bloom_composite_pipeline_,
-            scene_color_, pong_, std::move(composite),
-            image_index, false);
-        current = pong_;
-    }
-
-    for (CustomEffect& effect : custom_effects_) {
-        if (!effect.enabled) {
-            continue;
-        }
-        const TextureHandle output = AlternateTarget(current);
-        AddFullscreenPass(
-            graph, effect.name, effect.pipeline, current, output,
-            effect.parameters, image_index, false);
-        current = output;
-    }
-
-    if (vignette_.enabled) {
-        const TextureHandle output = AlternateTarget(current);
-        MaterialParameters parameters;
-        parameters.SetFloat("intensity", vignette_.intensity);
-        parameters.SetFloat("smoothness", vignette_.smoothness);
-        parameters.SetFloat("roundness", vignette_.roundness);
-        AddFullscreenPass(
-            graph, "Vignette", vignette_pipeline_, current, output,
-            std::move(parameters), image_index, false);
-        current = output;
-    }
-
-    MaterialParameters tone_mapping;
-    tone_mapping.SetFloat("exposure", tone_mapping_.exposure);
-    tone_mapping.SetInt("enabled", tone_mapping_.enabled ? 1 : 0);
-    tone_mapping.SetInt(
-        "operatorType",
-        static_cast<int32_t>(tone_mapping_.operator_type));
-    AddFullscreenPass(
-        graph, "Tone Mapping / Present", tone_mapping_pipeline_,
-        current, BACKBUFFER_TEXTURE, std::move(tone_mapping),
-        image_index, true);
-    return true;
-}
-
-}  // namespace leisure
+} // namespace leisure

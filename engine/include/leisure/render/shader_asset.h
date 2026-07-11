@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -9,6 +10,30 @@
 namespace leisure {
 
 class ResourceLocator;
+
+/** Tracks when every in-flight frame slot has passed a resource retirement. */
+class FrameSlotRetirement {
+public:
+    explicit FrameSlotRetirement(uint32_t frame_slot_count = 0)
+        : pending_slots_(frame_slot_count, true) {}
+
+    void Complete(uint32_t frame_slot) {
+        if (frame_slot < pending_slots_.size()) {
+            pending_slots_[frame_slot] = false;
+        }
+    }
+    bool IsReady() const {
+        return std::find(pending_slots_.begin(), pending_slots_.end(), true) ==
+               pending_slots_.end();
+    }
+    uint32_t PendingCount() const {
+        return static_cast<uint32_t>(
+            std::count(pending_slots_.begin(), pending_slots_.end(), true));
+    }
+
+private:
+    std::vector<bool> pending_slots_;
+};
 
 /** Stable failure categories produced while loading a `.leshader` asset. */
 enum class ShaderAssetError {

@@ -1,5 +1,8 @@
 # Shader API 重构方案
 
+> 本文记录早期 Shader API 重构的历史方案。当前权责、完成状态与后续约束以
+> [`SHADER_MATERIAL_ARCHITECTURE.md`](SHADER_MATERIAL_ARCHITECTURE.md) 为准。
+
 ## 1. 背景与结论
 
 当前 `MaterialPipelineDesc` 由 vertex/fragment shader 路径、入口点和
@@ -33,7 +36,8 @@ RHI 内部，不再作为普通材质 API。
 
 - 单 stage 已使用 `ShaderModuleHandle`，高层资源使用独立 `ShaderHandle`。
 - `Material`、`MeshRenderer`、`SceneNode`、glTF 和普通 `DrawCall` 已改为引用 Shader。
-- 低层绘制覆盖已独立为 `DrawCall::pipeline_override`。
+- 原低层 `DrawCall::pipeline_override` 曾作为迁移过渡，现已删除；技术绘制由明确的 pass
+  descriptor/technique 路径表达。
 - Renderer 已支持按 pass type/name 解析 Shader pass，Deferred 使用 `GBuffer` pass。
 - `MaterialPipelineDesc`、`LoadMaterialPipeline` 和场景层 Pipeline API 已删除。
 - `.leshader` JSON loader 已实现严格 schema、properties、keywords、固定状态、逻辑相对
