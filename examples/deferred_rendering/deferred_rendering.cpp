@@ -1,4 +1,5 @@
 #include "../common/gizmo_utils.h"
+#include "../common/example_runtime_options.h"
 
 #include <leisure/core/engine.h>
 #include <leisure/core/render_asset_manager.h>
@@ -13,8 +14,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iostream>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <leisure/core/logger.h>
@@ -48,6 +51,12 @@ struct AreaLightControls {
   Vec3 color = Vec3(0.95f, 0.82f, 0.5f);
   float intensity = 84.0f;
   float range = 13.0f;
+};
+
+struct AmbientLightControls {
+  bool enabled = true;
+  Vec3 color = Vec3(0.08f, 0.09f, 0.11f);
+  float intensity = 0.9f;
 };
 
 void DrawPointLightUI(ToolUI &ui, const char *label,
@@ -97,6 +106,13 @@ void DrawAreaLightUI(ToolUI &ui, const char *label,
 
 int main(int argc, char *argv[]) {
   SetLogLevel(LogLevel::Debug);
+  auto runtime_options =
+      leisure::examples::ParseExampleRuntimeOptions(argc, argv);
+  if (!runtime_options.valid) {
+    LOG_ERROR("{}", runtime_options.error_message);
+    return -1;
+  }
+  leisure::examples::ExampleRuntime runtime(std::move(runtime_options));
 
   EngineConfig config;
   config.window_title = "Leisure Engine - Deferred Rendering";
@@ -201,8 +217,9 @@ int main(int argc, char *argv[]) {
 
   auto *ambient_light =
       scene->CreateLightForSetup("ambient_light", LightComponentType::Ambient);
-  ambient_light->SetColor(Vec3(0.08f, 0.09f, 0.11f));
-  ambient_light->SetIntensity(0.9f);
+  AmbientLightControls ambient_controls;
+  ambient_light->SetColor(ambient_controls.color);
+  ambient_light->SetIntensity(ambient_controls.intensity);
 
   bool shadows_enabled = true;
   bool show_light_gizmos = true;
@@ -226,6 +243,12 @@ int main(int argc, char *argv[]) {
       ui.Checkbox("Show light gizmos", &show_light_gizmos);
       ui.TextFormat("G-buffer: albedo / normal / material");
       ui.TextFormat("Shadow layers: %u", local_shadows.GetRenderedLayerCount());
+      ui.Separator();
+      ui.Text("Ambient light");
+      ui.Checkbox("Ambient enabled", &ambient_controls.enabled);
+      ui.ColorEdit3("Ambient color", &ambient_controls.color);
+      ui.SliderFloat("Ambient intensity", &ambient_controls.intensity,
+                     0.0f, 4.0f);
       ui.Separator();
       DrawPointLightUI(ui, "Warm point", &warm_controls);
       ui.Separator();
@@ -275,6 +298,10 @@ int main(int argc, char *argv[]) {
     if (!warm_light || !spot_light || !panel_light) {
       return;
     }
+
+    ambient_light->SetEnabled(ambient_controls.enabled);
+    ambient_light->SetColor(ambient_controls.color);
+    ambient_light->SetIntensity(ambient_controls.intensity);
 
     warm_light->SetEnabled(warm_controls.enabled);
     warm_light->SetPosition(warm_position);
@@ -359,7 +386,14 @@ int main(int argc, char *argv[]) {
         local_shadows.AddRenderGraphPasses(graph, frame_data);
       });
 
+  engine.SetUpdateCallback([&](float) { runtime.Update(engine); });
+
   engine.Run();
+  std::string perf_report_error;
+  if (!runtime.WritePerformanceReport(engine, &perf_report_error)) {
+    std::cerr << "Failed to write performance report: "
+              << perf_report_error << '\n';
+  }
   renderer->SetDeferredRendering(nullptr);
   local_shadows.Cleanup();
   deferred.Cleanup();

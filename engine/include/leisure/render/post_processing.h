@@ -43,6 +43,15 @@ struct VignetteSettings {
   float roundness = 1.0f;
 };
 
+/** Depth-aware camera focus blur settings. Distances use world units. */
+struct DepthOfFieldSettings {
+  bool enabled = false;
+  float focus_distance = 5.0f;
+  float focus_range = 2.0f;
+  float aperture = 1.0f;
+  float max_blur_radius = 8.0f;
+};
+
 /** Built-in HDR-to-display tone-mapping curve. */
 enum class ToneMappingOperator : int32_t {
   Reinhard = 0,
@@ -81,6 +90,7 @@ bool BuildPostProcessEffectOrder(
 /** Services exposed to an effect while it contributes its graph subgraph. */
 struct PostProcessEffectBuildContext {
   const SceneRenderGraphOutputs *scene_outputs = nullptr;
+  const RenderFrameData *frame_data = nullptr;
   uint32_t width = 1;
   uint32_t height = 1;
   uint64_t view_id = 0;
@@ -163,6 +173,8 @@ public:
   const BloomSettings &Bloom() const { return bloom_; }
   VignetteSettings &Vignette() { return vignette_; }
   const VignetteSettings &Vignette() const { return vignette_; }
+  DepthOfFieldSettings &DepthOfField() { return depth_of_field_; }
+  const DepthOfFieldSettings &DepthOfField() const { return depth_of_field_; }
   ToneMappingSettings &ToneMapping() { return tone_mapping_; }
   const ToneMappingSettings &ToneMapping() const { return tone_mapping_; }
 
@@ -194,16 +206,19 @@ private:
   ShaderModuleHandle bloom_extract_fragment_ = INVALID_SHADER_MODULE;
   ShaderModuleHandle bloom_blur_fragment_ = INVALID_SHADER_MODULE;
   ShaderModuleHandle bloom_composite_fragment_ = INVALID_SHADER_MODULE;
+  ShaderModuleHandle depth_of_field_fragment_ = INVALID_SHADER_MODULE;
   ShaderModuleHandle vignette_fragment_ = INVALID_SHADER_MODULE;
   ShaderModuleHandle tone_mapping_fragment_ = INVALID_SHADER_MODULE;
 
   TechniqueHandle bloom_extract_pipeline_ = INVALID_TECHNIQUE;
   TechniqueHandle bloom_blur_pipeline_ = INVALID_TECHNIQUE;
   TechniqueHandle bloom_composite_pipeline_ = INVALID_TECHNIQUE;
+  TechniqueHandle depth_of_field_pipeline_ = INVALID_TECHNIQUE;
   TechniqueHandle vignette_pipeline_ = INVALID_TECHNIQUE;
   TechniqueHandle tone_mapping_pipeline_ = INVALID_TECHNIQUE;
 
   BloomSettings bloom_;
+  DepthOfFieldSettings depth_of_field_;
   VignetteSettings vignette_;
   ToneMappingSettings tone_mapping_;
   std::vector<std::unique_ptr<IPostProcessEffect>> effects_;

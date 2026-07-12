@@ -1,0 +1,2 @@
+add_executable(scene_picking scene_picking.cpp)
+target_link_libraries(scene_picking PRIVATE leisure_engine)

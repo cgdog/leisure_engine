@@ -3,9 +3,15 @@
 ## Build
 
 ```sh
-cmake -S . -B build -DLEISURE_RHI_BACKEND=VULKAN
-cmake --build build
+cmake --preset Default
+cmake --build --preset Default
 ```
+
+`Default` selects Metal on macOS, D3D12 on Windows, and Vulkan elsewhere.
+Use the paired `Default-debug` and `Default-release` configure/build presets
+when the configuration must be explicit; they use separate build directories.
+Use an explicit `LEISURE_RHI_BACKEND` configuration only for backend-specific
+validation.
 
 Useful options: `LEISURE_BUILD_EXAMPLES`, `LEISURE_BUILD_TESTS`, `LEISURE_BUILD_BENCHMARKS`, `LEISURE_BUILD_EDITOR`, display smoke options, and RHI window conformance. Use `editor-vulkan-debug` only to ensure engine changes did not break the parked editor baseline.
 
@@ -21,7 +27,7 @@ Compile shaders with `engine/shaders/compile_shaders.sh`. Slang must be discover
 
 ## Complete feature inventory
 
-Check these categories when assessing coverage: lifecycle/window/time; scene hierarchy/components/cameras/lights; input/actions/events/text/gamepad; localization; resources/runtime paths; procedural/custom/model loading; glTF/GLB/OBJ/FBX; textures/HDR/EXR/KTX2/Basis/environment IBL; Slang shader assets/reflection/materials/hot reload; RHI; RenderGraph; forward/Forward+/deferred; render textures; compute; instancing; culling; transparency; shadows; post processing; refraction/scattering; particles; animation/skinning; physics/character control; audio; terrain; ToolUI; overlay/retained runtime UI; serialization; performance/profiling; multithreaded rendering; screenshots/smoke tests; packaging/external-game assets.
+Check these categories when assessing coverage: lifecycle/window modes/time; scene hierarchy/components/cameras/lights/picking; input/actions/events/text/gamepad; localization; resources/runtime paths; procedural/custom/model loading; glTF/GLB/OBJ/FBX; textures/HDR/EXR/KTX2/Basis/environment IBL; Slang shader assets/reflection/materials/hot reload; RHI; RenderGraph; forward/Forward+/deferred; render textures; compute; instancing; culling; transparency; shadows; post processing; refraction/scattering; particles; animation/skinning; physics/character control; audio; terrain; ToolUI; overlay/retained runtime UI; serialization; performance/profiling; multithreaded rendering; screenshots/smoke tests; packaging/external-game assets.
 
 ## Documentation synchronization checklist
 

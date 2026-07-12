@@ -4,6 +4,12 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It cu
 
 ## Current Features
 
+- Runtime windowed/borderless-fullscreen switching plus border, transparent-framebuffer, always-on-top, and mouse-passthrough controls through the backend-independent `IWindow` API.
+- CPU scene picking from world rays or camera screen points with stable node-handle results; see `examples/scene_picking`.
+- Screenshot output encodes PNG, JPEG, or BMP according to the requested extension.
+- Depth-aware Depth of Field post processing with focus distance, focus range, aperture strength, and maximum blur radius controls.
+- macOS external `CAMetalLayer` hosting for Metal or MoltenVK, with host-driven `Engine::Tick()` lifecycle and explicit resize notification; see `docs/MACOS_EXTERNAL_SURFACE_HOST.md`.
+
 - Backend-independent RHI interfaces with a Vulkan implementation.
 - Graphics and compute pipelines.
 - Renderer-owned Render Textures consumed through the same `TextureHandle`
@@ -106,14 +112,24 @@ by CMake.
 From the repository root:
 
 ```sh
-cmake -S . -B build -DLEISURE_RHI_BACKEND=VULKAN
-cmake --build build
+cmake --preset Default
+cmake --build --preset Default
 ```
 
-Runtime binaries, shaders, and example assets are copied to `build/bin`.
+Use the platform-selected backend with an explicit configuration through
+`Default-debug` or `Default-release`:
+
+```sh
+cmake --preset Default-release
+cmake --build --preset Default-release
+```
+
+The `Default` preset selects Metal on macOS, D3D12 on Windows, and Vulkan on
+other platforms. Runtime binaries, shaders, and example assets are copied to
+`build/default/bin`.
 `LEISURE_RHI_BACKEND` selects the default backend for newly constructed engine
 configs. `LEISURE_RHI_BACKENDS` selects which backends are compiled in; macOS
-defaults to `VULKAN;METAL`.
+compiles `VULKAN;METAL` by default.
 
 ```cpp
 leisure::EngineConfig config;

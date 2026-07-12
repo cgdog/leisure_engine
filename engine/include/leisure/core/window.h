@@ -7,6 +7,20 @@
 #include <string>
 
 namespace leisure {
+    /** Runtime presentation mode for an engine-owned desktop window. */
+    enum class WindowMode {
+        Windowed,
+        BorderlessFullscreen,
+    };
+
+    /** Platform family represented by a native window/surface handle. */
+    enum class WindowNativeHandleType {
+        Unknown,
+        GLFW,
+        /** Non-owning CAMetalLayer supplied by a macOS host. */
+        MacOSMetalLayer,
+    };
+
     /**
      * @brief Window configuration structure.
      */
@@ -21,12 +35,16 @@ namespace leisure {
         bool resizable = true;
         /** Requests presentation synchronized to the display refresh. */
         bool vsync = true;
-    };
-
-    /** Platform family represented by a native window handle. */
-    enum class WindowNativeHandleType {
-        Unknown,
-        GLFW,
+        /** Initial desktop presentation mode. */
+        WindowMode mode = WindowMode::Windowed;
+        bool decorated = true;
+        bool transparent = false;
+        bool always_on_top = false;
+        bool mouse_passthrough = false;
+        /** Optional externally owned presentation surface. */
+        WindowNativeHandleType external_surface_type =
+            WindowNativeHandleType::Unknown;
+        void* external_surface = nullptr;
     };
 
     /** Type-tagged, non-owning native window handle. */
@@ -123,6 +141,30 @@ namespace leisure {
          * @brief Gets the window content height in input-coordinate units.
          */
         virtual int GetContentHeight() const = 0;
+
+        /** Changes desktop presentation mode while preserving windowed bounds. */
+        virtual bool SetWindowMode(WindowMode mode) = 0;
+        /** Returns the current desktop presentation mode. */
+        virtual WindowMode GetWindowMode() const = 0;
+        virtual bool SetDecorated(bool decorated) = 0;
+        virtual bool IsDecorated() const = 0;
+        virtual bool SetAlwaysOnTop(bool always_on_top) = 0;
+        virtual bool IsAlwaysOnTop() const = 0;
+        virtual bool SetMousePassthrough(bool passthrough) = 0;
+        virtual bool IsMousePassthrough() const = 0;
+        /** Returns whether the window was created with a transparent framebuffer. */
+        virtual bool IsTransparent() const = 0;
+        /** Updates dimensions for an externally hosted surface. */
+        virtual bool SetExternalSurfaceSize(int content_width,
+                                            int content_height,
+                                            int framebuffer_width,
+                                            int framebuffer_height) {
+            (void)content_width;
+            (void)content_height;
+            (void)framebuffer_width;
+            (void)framebuffer_height;
+            return false;
+        }
 
         /**
          * @brief Sets the callback for window resize events.

@@ -43,6 +43,9 @@ bool DeferredRendering::Initialize(IRenderer *renderer) {
   GraphicsPipelineDesc lighting_desc;
   lighting_desc.vertex_shader = fullscreen_vertex_;
   lighting_desc.fragment_shader = lighting_fragment_;
+  lighting_desc.color_attachment_format =
+      Format::R16G16B16A16_SFLOAT;
+  lighting_desc.color_attachment_count = 1;
   lighting_desc.depth_test_enable = false;
   lighting_desc.depth_write_enable = false;
   lighting_pipeline_ = renderer_->CreateGraphicsTechnique(lighting_desc);

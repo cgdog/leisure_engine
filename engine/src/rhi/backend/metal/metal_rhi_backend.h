@@ -137,6 +137,7 @@ private:
   uint32_t width_ = 0;
   uint32_t height_ = 0;
   bool vsync_ = true;
+  bool external_layer_ = false;
 };
 
 class MetalRHISemaphore final : public IRHISemaphore {
@@ -265,6 +266,7 @@ private:
 };
 
 struct MetalDescriptorResource {
+  uint32_t binding = 0;
   RHIDescriptorType type = RHIDescriptorType::CombinedImageSampler;
   IRHITexture *texture = nullptr;
   IRHISampler *sampler = nullptr;
@@ -279,17 +281,17 @@ public:
       : layout_(layout) {}
 
   MetalRHIBindGroupLayout *layout() const { return layout_; }
-  std::unordered_map<uint32_t, MetalDescriptorResource> &resources() {
+  std::unordered_map<uint64_t, MetalDescriptorResource> &resources() {
     return resources_;
   }
-  const std::unordered_map<uint32_t, MetalDescriptorResource> &
+  const std::unordered_map<uint64_t, MetalDescriptorResource> &
   resources() const {
     return resources_;
   }
 
 private:
   MetalRHIBindGroupLayout *layout_ = nullptr;
-  std::unordered_map<uint32_t, MetalDescriptorResource> resources_;
+  std::unordered_map<uint64_t, MetalDescriptorResource> resources_;
 };
 
 class MetalRHIBindGroup final : public IRHIBindGroup {
@@ -500,6 +502,7 @@ private:
       const RHIAttachmentOps &color_ops, const RHIAttachmentOps &depth_ops,
       bool depth_only);
   void EndCurrentEncoder();
+  void DrainAutoreleasePool();
   void ApplyDescriptorSet(MetalDescriptorSet *set,
                           RHIPipelineBindPoint bind_point);
 
@@ -514,6 +517,7 @@ private:
   void *depth_image_ = nullptr;
   void *depth_image_view_ = nullptr;
   bool should_present_current_drawable_ = false;
+  NS::AutoreleasePool *autorelease_pool_ = nullptr;
 };
 
 MTL::PixelFormat ToMetalPixelFormat(RHITextureFormat format);

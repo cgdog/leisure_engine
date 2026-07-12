@@ -85,12 +85,16 @@ Do not use C++20 modules.
 
 ## Build And Run
 
-Typical build:
+Typical build (the `Default` preset selects Metal on macOS, D3D12 on Windows,
+and Vulkan on other platforms):
 
 ```sh
-cmake -S . -B build
-cmake --build build
+cmake --preset Default
+cmake --build --preset Default
 ```
+
+For an explicit platform-default configuration, use the paired
+`Default-debug` or `Default-release` configure and build preset.
 
 The root `CMakeLists.txt` sets C++20, builds `engine`, `examples`, and `third_party`, and writes runtime binaries to `build/bin`.
 

@@ -14,6 +14,7 @@ namespace leisure {
     enum class RHINativeSurfaceType {
         Unknown,
         GLFW,
+        MacOSMetalLayer,
     };
 
     struct RHINativeSurface {

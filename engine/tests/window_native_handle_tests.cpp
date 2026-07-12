@@ -62,5 +62,31 @@ TEST(RHINativeSurfaceTest, UnknownSurfaceTypeIsInvalidEvenWhenNonNull) {
     EXPECT_FALSE(surface.IsValid());
 }
 
+TEST(ExternalSurfaceWindowTest, PreservesHostHandleAndPublishesResize) {
+    int sentinel = 0;
+    WindowConfig config;
+    config.width = 640;
+    config.height = 360;
+    config.external_surface_type = WindowNativeHandleType::MacOSMetalLayer;
+    config.external_surface = &sentinel;
+    std::unique_ptr<IWindow> window = CreateWindow(config);
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(window->Initialize());
+    EXPECT_EQ(window->GetNativeHandle().type,
+              WindowNativeHandleType::MacOSMetalLayer);
+    EXPECT_EQ(window->GetNativeHandle().handle, &sentinel);
+    int callback_width = 0;
+    int callback_height = 0;
+    window->SetResizeCallback([&](int width, int height) {
+        callback_width = width;
+        callback_height = height;
+    });
+    EXPECT_TRUE(window->SetExternalSurfaceSize(500, 250, 1000, 500));
+    EXPECT_EQ(window->GetContentWidth(), 500);
+    EXPECT_EQ(window->GetFramebufferWidth(), 1000);
+    EXPECT_EQ(callback_width, 1000);
+    EXPECT_EQ(callback_height, 500);
+}
+
 } // namespace
 } // namespace leisure

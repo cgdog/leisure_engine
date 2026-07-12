@@ -1,4 +1,5 @@
 #include "leisure/scene/scene.h"
+#include <limits>
 #include "leisure/render/renderer.h"
 #include "leisure/scene/camera_component.h"
 #include "leisure/scene/light_component.h"
@@ -7,6 +8,40 @@
 #include <utility>
 
 namespace leisure {
+namespace {
+BoundingSphere WorldPickingBounds(const SceneNode& node) {
+    // Picking is commonly issued from the game update callback, before the
+    // Scene update phase has refreshed transform caches for this frame.
+    const_cast<Transform&>(node.GetTransform()).Update();
+    const BoundingSphere local = node.GetPickingBounds();
+    const Mat4 world = node.GetTransform().GetWorldMatrix();
+    BoundingSphere result;
+    result.center = Vec3(world * Vec4(local.center, 1.0f));
+    const Vec3 x(world[0]);
+    const Vec3 y(world[1]);
+    const Vec3 z(world[2]);
+    result.radius = local.radius *
+        std::max({Length(x), Length(y), Length(z)});
+    return result;
+}
+
+bool IntersectRaySphere(const SceneRay& ray, const BoundingSphere& sphere,
+                        float* distance) {
+    if (sphere.radius <= 0.0f || Length(ray.direction) <= 0.000001f) return false;
+    const Vec3 direction = Normalize(ray.direction);
+    const Vec3 offset = ray.origin - sphere.center;
+    const float b = Dot(offset, direction);
+    const float c = Dot(offset, offset) - sphere.radius * sphere.radius;
+    const float discriminant = b * b - c;
+    if (discriminant < 0.0f) return false;
+    const float root = std::sqrt(discriminant);
+    float hit = -b - root;
+    if (hit < 0.0f) hit = -b + root;
+    if (hit < 0.0f) return false;
+    *distance = hit;
+    return true;
+}
+}  // namespace
 namespace {
 
 uint32_t NextSceneNodeGeneration(uint32_t generation) {
@@ -242,6 +277,7 @@ size_t SceneNodeDepth(const SceneNode* node) {
         frame_data->frame = frame_;
         frame_data->ambient = ambient_;
         frame_data->fog = fog_;
+        frame_data->clear_color = clear_color_;
         frame_data->directional_lights = directional_lights_;
         frame_data->point_lights = point_lights_;
         frame_data->spot_lights = spot_lights_;
@@ -530,4 +566,53 @@ size_t SceneNodeDepth(const SceneNode* node) {
                 CollectSubtree(&child, subtree);
             });
     }
+ScenePickResult Scene::PickRay(const SceneRay& ray,
+                               LayerMask layer_mask) const {
+    ScenePickResult closest;
+    float closest_distance = std::numeric_limits<float>::max();
+    const Vec3 direction = Normalize(ray.direction);
+    std::function<void(const SceneNode&)> visit = [&](const SceneNode& node) {
+        if (node.IsVisible() && (node.GetLayerMask() & layer_mask) != 0) {
+            float distance = 0.0f;
+            if (IntersectRaySphere(ray, WorldPickingBounds(node), &distance) &&
+                distance < closest_distance) {
+                closest_distance = distance;
+                closest.node = node.GetHandle();
+                closest.distance = distance;
+                closest.position = ray.origin + direction * distance;
+            }
+        }
+        node.ForEachChild([&](const SceneNode& child) { visit(child); });
+    };
+    ForEachRootNode([&](const SceneNode& root) { visit(root); });
+    return closest;
+}
+
+SceneRay Scene::ScreenPointToRay(const Camera& camera,
+                                 const Vec2& content_point,
+                                 const Vec2& content_size) {
+    if (content_size.x <= 0.0f || content_size.y <= 0.0f) {
+        return {.origin = camera.GetPosition(),
+                .direction = camera.GetForward()};
+    }
+    const float ndc_x = content_point.x / content_size.x * 2.0f - 1.0f;
+    const float ndc_y = 1.0f - content_point.y / content_size.y * 2.0f;
+    const Mat4 inverse_view_projection =
+        Inverse(camera.GetViewProjectionMatrix());
+    Vec4 near_point = inverse_view_projection * Vec4(ndc_x, ndc_y, 0.0f, 1.0f);
+    Vec4 far_point = inverse_view_projection * Vec4(ndc_x, ndc_y, 1.0f, 1.0f);
+    near_point /= near_point.w;
+    far_point /= far_point.w;
+    return {
+        .origin = Vec3(near_point),
+        .direction = Normalize(Vec3(far_point - near_point)),
+    };
+}
+
+ScenePickResult Scene::PickScreenPoint(const Camera& camera,
+                                       const Vec2& content_point,
+                                       const Vec2& content_size) const {
+    return PickRay(ScreenPointToRay(camera, content_point, content_size),
+                   camera.GetLayerMask());
+}
 }

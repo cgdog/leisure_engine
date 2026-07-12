@@ -1,6 +1,7 @@
 #include "../common/example_runtime_options.h"
 
 #include <leisure/core/engine.h>
+#include <leisure/core/camera.h>
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/render/post_process_asset.h>
 #include <leisure/render/post_processing.h>
@@ -128,10 +129,13 @@ int main(int argc, char *argv[]) {
       post_processing.FindEffect("example.chromatic_aberration"));
   if (!custom_effect)
     return -1;
+  post_processing.DepthOfField().focus_distance = 12.5f;
+  post_processing.DepthOfField().focus_range = 1.5f;
 
   bool post_enabled = true;
   bool bloom_enabled = true;
   bool vignette_enabled = true;
+  bool depth_of_field_enabled = true;
   bool tone_mapping_enabled = true;
   bool custom_enabled = true;
   float custom_strength = 1.5f;
@@ -159,6 +163,20 @@ int main(int argc, char *argv[]) {
     ui.SetNextWindowSize(350.0f, 0.0f);
     if (ui.BeginWindow("Post Processing")) {
       ui.Checkbox("Enable post processing", &post_enabled);
+      ui.Separator();
+      ui.Checkbox("Depth of Field", &depth_of_field_enabled);
+      ui.SliderFloat("Focus distance",
+                     &post_processing.DepthOfField().focus_distance,
+                     0.5f, 30.0f);
+      ui.SliderFloat("Focus range",
+                     &post_processing.DepthOfField().focus_range,
+                     0.1f, 15.0f);
+      ui.SliderFloat("Aperture",
+                     &post_processing.DepthOfField().aperture,
+                     0.0f, 4.0f);
+      ui.SliderFloat("Maximum blur radius",
+                     &post_processing.DepthOfField().max_blur_radius,
+                     0.0f, 24.0f);
       ui.Separator();
       ui.Checkbox("Bloom", &bloom_enabled);
       ui.SliderFloat("Bloom threshold", &post_processing.Bloom().threshold,
@@ -188,12 +206,20 @@ int main(int argc, char *argv[]) {
       };
       ui.Combo("Tone operator", &tone_operator,
                std::span<const std::string_view>(operators));
-      ui.Text("Order: Bloom -> Custom -> Vignette -> Tone Mapping");
+      ui.Text("Order: Bloom -> Depth of Field -> Custom -> Vignette -> Tone Mapping");
     }
     ui.EndWindow();
   });
 
   float time = 0.0f;
+  Camera::Config camera_config;
+  camera_config.position = Vec3(0.0f, 2.2f, 11.5f);
+  camera_config.fov = Radians(52.0f);
+  camera_config.near_plane = 0.1f;
+  camera_config.far_plane = 100.0f;
+  Camera camera(camera_config);
+  camera.LookAt(Vec3(0.0f, 0.0f, -1.0f));
+  scene->SetActiveCamera(&camera);
   scene->CreateUpdateScript("update_controller", [&](SceneNode &,
                                                      float delta_time) {
     const float update_delta_time = runtime.DeltaTime(delta_time);
@@ -213,16 +239,12 @@ int main(int argc, char *argv[]) {
     const float aspect =
         static_cast<float>(std::max(1u, renderer->GetRenderWidth())) /
         static_cast<float>(std::max(1u, renderer->GetRenderHeight()));
-    const Vec3 camera_position(0.0f, 2.2f, 11.5f);
-    scene->SetRenderView(
-        PerspectiveRH_ZO(Radians(52.0f), aspect, 0.1f, 100.0f) *
-            LookAtRH(camera_position, Vec3(0.0f, 0.0f, -1.0f),
-                     Vec3(0.0f, 1.0f, 0.0f)),
-        camera_position, time);
+    camera.SetAspectRatio(aspect);
 
     post_processing.SetEnabled(post_enabled);
     post_processing.Bloom().enabled = bloom_enabled;
     post_processing.Vignette().enabled = vignette_enabled;
+    post_processing.DepthOfField().enabled = depth_of_field_enabled;
     post_processing.ToneMapping().enabled = tone_mapping_enabled;
     post_processing.ToneMapping().operator_type =
         static_cast<ToneMappingOperator>(tone_operator);

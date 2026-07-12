@@ -218,6 +218,9 @@ float4 main(PSInput input) : SV_Target0 {
     float roughness = clamp(normalSample.a, 0.04, 1.0);
     float metallic = saturate(materialSample.r);
     float3 albedo = albedoSample.rgb;
+    if (materialSample.a > 0.5) {
+        return float4(albedo, albedoSample.a);
+    }
     float3 V = normalize(cameraPos - worldPos);
     float3 F0 = lerp(float3(0.04), albedo, metallic);
 
@@ -278,6 +281,5 @@ float4 main(PSInput input) : SV_Target0 {
     float3 ambient =
         albedo * gForwardPlusFrame.ambient.rgb * gForwardPlusFrame.ambient.a;
     float3 color = ambient + direct;
-    color = color / (color + float3(1.0));
     return float4(color, albedoSample.a);
 }

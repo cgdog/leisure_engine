@@ -1182,7 +1182,7 @@ bool ReflectShaderModuleLayoutWithSlang(
   layout.push_constant_stage_flags = stage_flags;
 
   const unsigned parameter_count = program_layout->getParameterCount();
-  std::unordered_set<uint32_t> descriptor_keys;
+  std::unordered_set<uint64_t> descriptor_keys;
   for (unsigned i = 0; i < parameter_count; ++i) {
     auto *param = program_layout->getParameterByIndex(i);
     if (!param || !param->getName()) {
@@ -1240,7 +1240,10 @@ bool ReflectShaderModuleLayoutWithSlang(
       }
       if (descriptor.descriptor_type !=
           RHIDescriptorType::CombinedImageSampler) {
-        uint32_t key = (descriptor.set << 16) | descriptor.binding;
+        const uint64_t key =
+            (static_cast<uint64_t>(descriptor.set) << 32) |
+            (static_cast<uint64_t>(descriptor.descriptor_type) << 24) |
+            descriptor.binding;
         if (descriptor_keys.insert(key).second) {
           layout.descriptor_bindings.push_back(std::move(descriptor));
         }
@@ -1257,7 +1260,10 @@ bool ReflectShaderModuleLayoutWithSlang(
       continue;
     }
 
-    uint32_t key = (descriptor.set << 16) | descriptor.binding;
+    const uint64_t key =
+        (static_cast<uint64_t>(descriptor.set) << 32) |
+        (static_cast<uint64_t>(descriptor.descriptor_type) << 24) |
+        descriptor.binding;
     if (descriptor_keys.insert(key).second) {
       layout.descriptor_bindings.push_back(std::move(descriptor));
     }
@@ -5642,12 +5648,18 @@ ShaderLayout Renderer::MergeShaderLayouts(const ShaderLayout &vertex_layout,
   merged.push_constant_stage_flags |= fragment_layout.push_constant_stage_flags;
 
   merged.descriptor_bindings = vertex_layout.descriptor_bindings;
-  std::unordered_set<uint32_t> descriptor_keys;
+  std::unordered_set<uint64_t> descriptor_keys;
   for (const auto &binding : merged.descriptor_bindings) {
-    descriptor_keys.insert((binding.set << 16) | binding.binding);
+    descriptor_keys.insert(
+        (static_cast<uint64_t>(binding.set) << 32) |
+        (static_cast<uint64_t>(binding.descriptor_type) << 24) |
+        binding.binding);
   }
   for (const auto &binding : fragment_layout.descriptor_bindings) {
-    uint32_t key = (binding.set << 16) | binding.binding;
+    const uint64_t key =
+        (static_cast<uint64_t>(binding.set) << 32) |
+        (static_cast<uint64_t>(binding.descriptor_type) << 24) |
+        binding.binding;
     if (descriptor_keys.insert(key).second) {
       merged.descriptor_bindings.push_back(binding);
     }

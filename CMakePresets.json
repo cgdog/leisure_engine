@@ -7,6 +7,31 @@
   },
   "configurePresets": [
     {
+      "name": "Default",
+      "displayName": "Default (Platform RHI)",
+      "description": "Metal on macOS, D3D12 on Windows, Vulkan elsewhere",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build/default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "Default-debug",
+      "displayName": "Default Platform RHI (Debug)",
+      "inherits": "Default",
+      "binaryDir": "${sourceDir}/build/default-debug"
+    },
+    {
+      "name": "Default-release",
+      "displayName": "Default Platform RHI (Release)",
+      "inherits": "Default",
+      "binaryDir": "${sourceDir}/build/default-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
       "name": "base",
       "hidden": true,
       "generator": "Ninja",
@@ -73,6 +98,20 @@
     }
   ],
   "buildPresets": [
+    {
+      "name": "Default",
+      "configurePreset": "Default"
+    },
+    {
+      "name": "Default-debug",
+      "displayName": "Default Platform RHI (Debug)",
+      "configurePreset": "Default-debug"
+    },
+    {
+      "name": "Default-release",
+      "displayName": "Default Platform RHI (Release)",
+      "configurePreset": "Default-release"
+    },
     {
       "name": "vulkan-debug",
       "configurePreset": "vulkan-debug"

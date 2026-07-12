@@ -1,6 +1,14 @@
 include_guard(GLOBAL)
 
-set(LEISURE_RHI_BACKEND "VULKAN" CACHE STRING
+if(APPLE)
+    set(_leisure_platform_default_rhi "METAL")
+elseif(WIN32)
+    set(_leisure_platform_default_rhi "D3D12")
+else()
+    set(_leisure_platform_default_rhi "VULKAN")
+endif()
+
+set(LEISURE_RHI_BACKEND "${_leisure_platform_default_rhi}" CACHE STRING
     "Default RHI backend (VULKAN/METAL/D3D12)")
 set_property(CACHE LEISURE_RHI_BACKEND PROPERTY STRINGS VULKAN METAL D3D12)
 
@@ -8,6 +16,8 @@ if(DEFINED LEISURE_RHI_BACKENDS)
     set(_leisure_raw_rhi_backends "${LEISURE_RHI_BACKENDS}")
 elseif(APPLE)
     set(_leisure_raw_rhi_backends "VULKAN;METAL")
+elseif(WIN32)
+    set(_leisure_raw_rhi_backends "D3D12")
 else()
     set(_leisure_raw_rhi_backends "${LEISURE_RHI_BACKEND}")
 endif()

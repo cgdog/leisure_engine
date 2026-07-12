@@ -5,6 +5,9 @@
 #include <leisure/core/logger.h>
 #include <vk_mem_alloc.h>
 #include <vulkan/vulkan.h>
+#ifdef __APPLE__
+#include <vulkan/vulkan_metal.h>
+#endif
 
 #include <algorithm>
 #include <cstdint>
@@ -373,8 +376,9 @@ namespace leisure {
                                   VK_NULL_HANDLE) != VK_SUCCESS) {
                     LOG_ERROR("CaptureImage: failed to submit readback copy");
                     ok = false;
-                } else {
-                    vkQueueWaitIdle(present_queue_);
+                } else if (vkQueueWaitIdle(present_queue_) != VK_SUCCESS) {
+                    LOG_ERROR("CaptureImage: readback queue did not become idle");
+                    ok = false;
                 }
             }
 
@@ -432,16 +436,34 @@ namespace leisure {
          */
         bool CreateSurface() {
 #ifdef LEISURE_PLATFORM_DESKTOP
-            if (native_surface_.type != RHINativeSurfaceType::GLFW ||
-                !native_surface_.handle) {
-                LOG_ERROR("Vulkan swapchain requires a valid GLFW window handle");
+            if (!native_surface_.handle) {
+                LOG_ERROR("Vulkan swapchain requires a valid native surface");
                 return false;
             }
-            GLFWwindow* glfw_window =
-                static_cast<GLFWwindow*>(native_surface_.handle);
-
-            if (glfwCreateWindowSurface(instance_, glfw_window, nullptr,
-                                        &surface_) != VK_SUCCESS) {
+            VkResult result = VK_ERROR_EXTENSION_NOT_PRESENT;
+            if (native_surface_.type == RHINativeSurfaceType::GLFW) {
+                GLFWwindow* glfw_window =
+                    static_cast<GLFWwindow*>(native_surface_.handle);
+                result = glfwCreateWindowSurface(instance_, glfw_window,
+                                                 nullptr, &surface_);
+#ifdef __APPLE__
+            } else if (native_surface_.type ==
+                       RHINativeSurfaceType::MacOSMetalLayer) {
+                VkMetalSurfaceCreateInfoEXT create_info{};
+                create_info.sType =
+                    VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT;
+                create_info.pLayer = native_surface_.handle;
+                const auto create_metal_surface =
+                    reinterpret_cast<PFN_vkCreateMetalSurfaceEXT>(
+                        vkGetInstanceProcAddr(instance_,
+                                              "vkCreateMetalSurfaceEXT"));
+                if (create_metal_surface) {
+                    result = create_metal_surface(instance_, &create_info,
+                                                  nullptr, &surface_);
+                }
+#endif
+            }
+            if (result != VK_SUCCESS) {
                 LOG_ERROR("Failed to create window surface");
                 return false;
             }

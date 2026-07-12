@@ -13,6 +13,20 @@ namespace leisure {
     class LightComponent;
     enum class LightComponentType;
 
+    /** World-space ray used for CPU scene queries. */
+    struct SceneRay {
+        Vec3 origin = Vec3(0.0f);
+        Vec3 direction = Vec3(0.0f, 0.0f, -1.0f);
+    };
+
+    /** Closest scene-node intersection returned by picking. */
+    struct ScenePickResult {
+        SceneNodeHandle node;
+        float distance = 0.0f;
+        Vec3 position = Vec3(0.0f);
+        explicit operator bool() const { return node.IsValid(); }
+    };
+
     /**
      * @brief Scene manager that organizes and renders scene hierarchies.
      * 
@@ -145,6 +159,19 @@ namespace leisure {
          */
         void BuildRenderFrameData(RenderFrameData* frame_data) const;
 
+        /** Returns the closest visible node whose picking sphere hits a ray. */
+        ScenePickResult PickRay(
+            const SceneRay& ray,
+            LayerMask layer_mask = kAllLayers) const;
+        /** Builds a world ray from top-left-origin content coordinates. */
+        static SceneRay ScreenPointToRay(const Camera& camera,
+                                         const Vec2& content_point,
+                                         const Vec2& content_size);
+        /** Converts a screen point and returns the closest camera-layer hit. */
+        ScenePickResult PickScreenPoint(const Camera& camera,
+                                        const Vec2& content_point,
+                                        const Vec2& content_size) const;
+
         /** Sets legacy scene-wide camera frame parameters. */
         void SetViewProjection(const Mat4& view_projection,
                                const Vec3& camera_position = Vec3(0.0f),
@@ -209,6 +236,9 @@ namespace leisure {
         void SetFog(const FogParams& fog) { fog_ = fog; }
         const FogParams& GetFog() const { return fog_; }
         void SetFogEnabled(bool enabled) { fog_.enabled = enabled; }
+        /** Sets the scene clear color, including alpha for transparent hosts. */
+        void SetClearColor(const Vec4& color) { clear_color_ = color; }
+        const Vec4& GetClearColor() const { return clear_color_; }
 
         /** Manages scene-level directional, point, spot, and area lights. */
         void ClearDirectionalLights() { directional_lights_.clear(); }
@@ -321,6 +351,7 @@ namespace leisure {
         FrameParams frame_;
         AmbientLight ambient_;
         FogParams fog_;
+        Vec4 clear_color_ = Vec4(0.1f, 0.1f, 0.2f, 1.0f);
         std::vector<DirectionalLight> directional_lights_;
         std::vector<PointLight> point_lights_;
         std::vector<SpotLight> spot_lights_;

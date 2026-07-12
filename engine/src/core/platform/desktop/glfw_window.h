@@ -68,6 +68,15 @@ namespace leisure {
         int GetFramebufferHeight() const override;
         int GetContentWidth() const override;
         int GetContentHeight() const override;
+        bool SetWindowMode(WindowMode mode) override;
+        WindowMode GetWindowMode() const override;
+        bool SetDecorated(bool decorated) override;
+        bool IsDecorated() const override;
+        bool SetAlwaysOnTop(bool always_on_top) override;
+        bool IsAlwaysOnTop() const override;
+        bool SetMousePassthrough(bool passthrough) override;
+        bool IsMousePassthrough() const override;
+        bool IsTransparent() const override;
 
         /**
          * @brief Sets the callback for window resize events.

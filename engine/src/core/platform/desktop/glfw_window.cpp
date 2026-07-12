@@ -311,6 +311,14 @@ namespace leisure {
             }
 
             glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+            glfwWindowHint(GLFW_DECORATED,
+                           config_.decorated ? GLFW_TRUE : GLFW_FALSE);
+            glfwWindowHint(GLFW_TRANSPARENT_FRAMEBUFFER,
+                           config_.transparent ? GLFW_TRUE : GLFW_FALSE);
+            glfwWindowHint(GLFW_FLOATING,
+                           config_.always_on_top ? GLFW_TRUE : GLFW_FALSE);
+            glfwWindowHint(GLFW_MOUSE_PASSTHROUGH,
+                           config_.mouse_passthrough ? GLFW_TRUE : GLFW_FALSE);
             
             if (!config_.resizable) {
                 glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
@@ -340,6 +348,11 @@ namespace leisure {
 
             LOG_INFO("Window created: {}x{} - {}", config_.width, config_.height,
                      config_.title);
+
+            if (config_.mode == WindowMode::BorderlessFullscreen &&
+                !SetWindowMode(config_.mode)) {
+                return false;
+            }
             
             return true;
         }
@@ -410,6 +423,72 @@ namespace leisure {
 
         int GetContentHeight() const {
             return content_height_;
+        }
+
+        bool SetWindowMode(WindowMode mode) {
+            if (!window_ || mode == mode_) {
+                return window_ != nullptr;
+            }
+            if (mode == WindowMode::BorderlessFullscreen) {
+                glfwGetWindowPos(window_, &windowed_x_, &windowed_y_);
+                glfwGetWindowSize(window_, &windowed_width_, &windowed_height_);
+                GLFWmonitor* monitor = glfwGetWindowMonitor(window_);
+                if (!monitor) {
+                    monitor = glfwGetPrimaryMonitor();
+                }
+                const GLFWvidmode* video_mode =
+                    monitor ? glfwGetVideoMode(monitor) : nullptr;
+                if (!monitor || !video_mode) {
+                    LOG_ERROR("Unable to resolve a monitor for fullscreen mode");
+                    return false;
+                }
+                glfwSetWindowMonitor(window_, monitor, 0, 0, video_mode->width,
+                                     video_mode->height,
+                                     video_mode->refreshRate);
+            } else {
+                glfwSetWindowMonitor(window_, nullptr, windowed_x_, windowed_y_,
+                                     std::max(windowed_width_, 1),
+                                     std::max(windowed_height_, 1),
+                                     GLFW_DONT_CARE);
+            }
+            mode_ = mode;
+            return true;
+        }
+
+        WindowMode GetWindowMode() const { return mode_; }
+
+        bool SetDecorated(bool decorated) {
+            if (!window_) return false;
+            glfwSetWindowAttrib(window_, GLFW_DECORATED,
+                                decorated ? GLFW_TRUE : GLFW_FALSE);
+            return true;
+        }
+        bool IsDecorated() const {
+            return window_ && glfwGetWindowAttrib(window_, GLFW_DECORATED);
+        }
+        bool SetAlwaysOnTop(bool always_on_top) {
+            if (!window_) return false;
+            glfwSetWindowAttrib(window_, GLFW_FLOATING,
+                                always_on_top ? GLFW_TRUE : GLFW_FALSE);
+            return true;
+        }
+        bool IsAlwaysOnTop() const {
+            return window_ && glfwGetWindowAttrib(window_, GLFW_FLOATING);
+        }
+        bool SetMousePassthrough(bool passthrough) {
+            if (!window_) return false;
+            glfwSetWindowAttrib(window_, GLFW_MOUSE_PASSTHROUGH,
+                                passthrough ? GLFW_TRUE : GLFW_FALSE);
+            return glfwGetWindowAttrib(window_, GLFW_MOUSE_PASSTHROUGH) ==
+                   (passthrough ? GLFW_TRUE : GLFW_FALSE);
+        }
+        bool IsMousePassthrough() const {
+            return window_ &&
+                   glfwGetWindowAttrib(window_, GLFW_MOUSE_PASSTHROUGH);
+        }
+        bool IsTransparent() const {
+            return window_ &&
+                   glfwGetWindowAttrib(window_, GLFW_TRANSPARENT_FRAMEBUFFER);
         }
 
         /**
@@ -575,6 +654,11 @@ namespace leisure {
         int content_height_ = 0;
         int framebuffer_width_ = 0;
         int framebuffer_height_ = 0;
+        WindowMode mode_ = WindowMode::Windowed;
+        int windowed_x_ = 100;
+        int windowed_y_ = 100;
+        int windowed_width_ = 1280;
+        int windowed_height_ = 720;
         std::function<void(int, int)> resize_callback_;
         std::function<bool()> close_callback_;
         std::function<void(const KeyEvent&)> key_callback_;
@@ -633,6 +717,30 @@ namespace leisure {
     int GLFWWindow::GetContentHeight() const {
         return impl_->GetContentHeight();
     }
+
+    bool GLFWWindow::SetWindowMode(WindowMode mode) {
+        return impl_->SetWindowMode(mode);
+    }
+
+    WindowMode GLFWWindow::GetWindowMode() const {
+        return impl_->GetWindowMode();
+    }
+
+    bool GLFWWindow::SetDecorated(bool decorated) {
+        return impl_->SetDecorated(decorated);
+    }
+    bool GLFWWindow::IsDecorated() const { return impl_->IsDecorated(); }
+    bool GLFWWindow::SetAlwaysOnTop(bool value) {
+        return impl_->SetAlwaysOnTop(value);
+    }
+    bool GLFWWindow::IsAlwaysOnTop() const { return impl_->IsAlwaysOnTop(); }
+    bool GLFWWindow::SetMousePassthrough(bool value) {
+        return impl_->SetMousePassthrough(value);
+    }
+    bool GLFWWindow::IsMousePassthrough() const {
+        return impl_->IsMousePassthrough();
+    }
+    bool GLFWWindow::IsTransparent() const { return impl_->IsTransparent(); }
 
     void GLFWWindow::SetResizeCallback(std::function<void(int, int)> callback) {
         impl_->SetResizeCallback(std::move(callback));

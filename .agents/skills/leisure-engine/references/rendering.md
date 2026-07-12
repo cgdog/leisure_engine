@@ -11,7 +11,10 @@
 - Declare passes and explicit versioned texture/buffer reads/writes with subresources, access/state, attachment load/store ops, imports, transients, exports, and present.
 - Compiler/executor provide dependency ordering, diagnostics, barriers, transient lifetime/aliasing plans, profiling, and GPU timestamps. Follow ADR 0003 resource-state contracts.
 - Create renderer-owned render textures through `CreateRenderTexture`; sample them through normal material texture bindings.
-- Post processing builds HDR graph chains with fullscreen/custom effects, bloom, vignette, temporal history, tone mapping, and final presentation.
+- Post processing builds HDR graph chains with fullscreen/custom effects, bloom, depth-aware Depth of Field, vignette, temporal history, tone mapping, and final presentation. `DepthOfFieldSettings` exposes focus distance/range, aperture strength, and maximum blur radius.
+- Deferred lighting writes linear HDR color to an explicit `R16G16B16A16_SFLOAT` attachment. Tone-map only in the post-processing present pass, which dithers before sRGB quantization, and keep vertex/fragment varying semantics identical for Metal validation.
+- Metal reflection uses separate native binding namespaces for textures and buffers. Preserve descriptor identity by type as well as set/binding; equal numeric texture and buffer slots must not overwrite or deduplicate one another.
+- Metal command recording and `CAMetalLayer::nextDrawable` require bounded autorelease pools. Drain frame-temporary objects after command submission while retaining the submitted command buffer and drawable through their explicit ownership paths.
 
 ## Lighting and effects
 
@@ -19,6 +22,7 @@
 - `LocalShadowMap` supports point, spot, and area-light validation paths.
 - `GPUParticleSystem` uses compute simulation and indirect/instanced rendering through RenderGraph.
 - Runtime paths cover alpha blending/transparency, PBR refraction/scattering, skyboxes/IBL, deferred materials, and compute pipelines.
+- Deferred debug gizmos use the GBuffer material alpha as an unlit marker so local-light intensities do not turn visualization lines into bloom sources.
 
 ## RHI
 

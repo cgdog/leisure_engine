@@ -23,6 +23,9 @@
 #include <utility>
 #include <vector>
 
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+
 namespace leisure {
 namespace {
 void WriteLE16(std::ofstream &output, uint16_t value) {
@@ -112,12 +115,59 @@ bool SaveRGBA8AsBMP(const std::string &path,
   return output.good();
 }
 
+std::string LowercaseExtension(const std::filesystem::path &path) {
+  std::string extension = path.extension().string();
+  std::transform(extension.begin(), extension.end(), extension.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return extension;
+}
+
+bool SaveRGBA8Screenshot(const std::string &path,
+                         const RHISwapchainCapture &capture) {
+  if (path.empty() || capture.width == 0 || capture.height == 0 ||
+      capture.rgba8.size() !=
+          static_cast<size_t>(capture.width) * capture.height * 4) {
+    return false;
+  }
+  std::error_code error;
+  const std::filesystem::path output_path(path);
+  if (output_path.has_parent_path()) {
+    std::filesystem::create_directories(output_path.parent_path(), error);
+    if (error) {
+      LOG_ERROR("Failed to create screenshot directory '{}': {}",
+                output_path.parent_path().string(), error.message());
+      return false;
+    }
+  }
+
+  const int width = static_cast<int>(capture.width);
+  const int height = static_cast<int>(capture.height);
+  const std::string extension = LowercaseExtension(output_path);
+  if (extension == ".png") {
+    return stbi_write_png(path.c_str(), width, height, 4,
+                          capture.rgba8.data(), width * 4) != 0;
+  }
+  if (extension == ".jpg" || extension == ".jpeg") {
+    return stbi_write_jpg(path.c_str(), width, height, 4,
+                          capture.rgba8.data(), 95) != 0;
+  }
+  if (extension == ".bmp") {
+    return SaveRGBA8AsBMP(path, capture);
+  }
+  LOG_ERROR("Unsupported screenshot extension '{}'; use .png, .jpg, .jpeg, "
+            "or .bmp", extension);
+  return false;
+}
+
 RHINativeSurface ToRHINativeSurface(const WindowNativeHandle &window_handle) {
   RHINativeSurface surface;
   surface.handle = window_handle.handle;
   switch (window_handle.type) {
   case WindowNativeHandleType::GLFW:
     surface.type = RHINativeSurfaceType::GLFW;
+    break;
+  case WindowNativeHandleType::MacOSMetalLayer:
+    surface.type = RHINativeSurfaceType::MacOSMetalLayer;
     break;
   case WindowNativeHandleType::Unknown:
   default:
@@ -581,7 +631,7 @@ struct Engine::FrameRunContext {
       engine->in_flight_fences_[engine->current_frame_]->Wait(UINT64_MAX);
       RHISwapchainCapture capture;
       if (engine->swapchain_->CaptureImage(*image_index, &capture) &&
-          SaveRGBA8AsBMP(engine->screenshot_request_path_, capture)) {
+          SaveRGBA8Screenshot(engine->screenshot_request_path_, capture)) {
         LOG_INFO("Saved screenshot '{}'", engine->screenshot_request_path_);
       } else {
         LOG_ERROR("Failed to save screenshot '{}'",
@@ -705,6 +755,16 @@ bool Engine::Initialize(const EngineConfig &config) {
   window_config.height = config.window_height;
   window_config.resizable = true;
   window_config.vsync = config.vsync;
+  window_config.mode = config.window_mode;
+  window_config.decorated = config.window_decorated;
+  window_config.transparent = config.window_transparent;
+  window_config.always_on_top = config.window_always_on_top;
+  window_config.mouse_passthrough = config.window_mouse_passthrough;
+  if (config.external_macos_metal_layer) {
+    window_config.external_surface_type =
+        WindowNativeHandleType::MacOSMetalLayer;
+    window_config.external_surface = config.external_macos_metal_layer;
+  }
 
   window_ = CreateWindow(window_config);
   if (!window_) {
@@ -990,24 +1050,19 @@ void Engine::CleanupSyncObjects() {
 
 void Engine::Run() {
   LOG_DEBUG("Engine Run()");
-
-  auto last_time = std::chrono::high_resolution_clock::now();
-  running_ = true;
-  elapsed_time_ = 0.0f;
-  if (application_ && !application_started_) {
-    application_->OnStart(*this);
-    application_started_ = true;
-  }
-
-  const auto limit_frame_rate = [this, &last_time]() {
+  while (!shutdown_requested_) {
+    const auto frame_start = std::chrono::high_resolution_clock::now();
+    if (!Tick()) {
+      break;
+    }
     const uint32_t target_fps = GetTargetFPS();
     if (target_fps == 0) {
-      return;
+      continue;
     }
     const auto frame_interval =
         std::chrono::duration<double>(1.0 / static_cast<double>(target_fps));
     const auto deadline =
-        last_time +
+        frame_start +
         std::chrono::duration_cast<
             std::chrono::high_resolution_clock::duration>(frame_interval);
     const auto coarse_deadline = deadline - std::chrono::microseconds(750);
@@ -1017,45 +1072,49 @@ void Engine::Run() {
     while (std::chrono::high_resolution_clock::now() < deadline) {
       std::this_thread::yield();
     }
-  };
-
-  while (!shutdown_requested_) {
-    const uint32_t max_frames = static_cast<uint32_t>(command_buffers_.size());
-    uint32_t image_index = 0;
-    IRHICommandBuffer *command_buffer = command_buffers_[current_frame_].get();
-    RenderFrameData frame_data;
-    RenderGraph render_graph;
-    FrameRunContext phase_context;
-    phase_context.engine = this;
-    phase_context.last_time = &last_time;
-    phase_context.max_frames = max_frames;
-    phase_context.image_index = &image_index;
-    phase_context.command_buffer = command_buffer;
-    phase_context.frame_data = &frame_data;
-    phase_context.render_graph = &render_graph;
-    if (!phase_context.Execute()) {
-      if (shutdown_requested_) {
-        break;
-      }
-      limit_frame_rate();
-      continue;
-    }
-    limit_frame_rate();
   }
-
-  running_ = false;
-
-  if (application_ && application_started_) {
-    application_->OnShutdown(*this);
-    application_started_ = false;
-  }
-
-  // Wait for GPU to finish before cleanup
-  if (renderer_) {
-    renderer_->WaitIdle();
-  }
-
   LOG_INFO("Engine loop ended");
+}
+
+bool Engine::Tick() {
+  if (shutdown_requested_) {
+    if (running_) {
+      running_ = false;
+      if (application_ && application_started_) {
+        application_->OnShutdown(*this);
+        application_started_ = false;
+      }
+      if (renderer_) renderer_->WaitIdle();
+    }
+    return false;
+  }
+  if (!running_) {
+    running_ = true;
+    elapsed_time_ = 0.0f;
+    tick_last_time_ = std::chrono::high_resolution_clock::now();
+    if (application_ && !application_started_) {
+      application_->OnStart(*this);
+      application_started_ = true;
+    }
+  }
+  const uint32_t max_frames = static_cast<uint32_t>(command_buffers_.size());
+  uint32_t image_index = 0;
+  IRHICommandBuffer *command_buffer = command_buffers_[current_frame_].get();
+  RenderFrameData frame_data;
+  RenderGraph render_graph;
+  FrameRunContext phase_context;
+  phase_context.engine = this;
+  phase_context.last_time = &tick_last_time_;
+  phase_context.max_frames = max_frames;
+  phase_context.image_index = &image_index;
+  phase_context.command_buffer = command_buffer;
+  phase_context.frame_data = &frame_data;
+  phase_context.render_graph = &render_graph;
+  const bool executed = phase_context.Execute();
+  if (shutdown_requested_) {
+    return Tick();
+  }
+  return executed || !shutdown_requested_;
 }
 
 void Engine::RequestShutdown() {

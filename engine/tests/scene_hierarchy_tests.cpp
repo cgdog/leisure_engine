@@ -49,6 +49,44 @@ TEST(MeshRendererMaterialTest, SlotRequiresMaterialResource) {
   EXPECT_TRUE(renderer.HasRenderableSubmesh());
 }
 
+TEST(ScenePickingTest, RayReturnsClosestVisibleLayerMatchedNode) {
+  Scene scene;
+  SceneNode* near_node = scene.CreateNodeForSetup("Near");
+  near_node->SetPickingBounds({.center = Vec3(0.0f), .radius = 1.0f});
+  near_node->GetTransform().SetPosition(Vec3(0.0f, 0.0f, -3.0f));
+  SceneNode* far_node = scene.CreateNodeForSetup("Far");
+  far_node->SetPickingBounds({.center = Vec3(0.0f), .radius = 1.0f});
+  far_node->GetTransform().SetPosition(Vec3(0.0f, 0.0f, -7.0f));
+
+  const ScenePickResult hit = scene.PickRay(
+      {.origin = Vec3(0.0f), .direction = Vec3(0.0f, 0.0f, -1.0f)});
+
+  ASSERT_TRUE(hit);
+  EXPECT_EQ(hit.node, near_node->GetHandle());
+  EXPECT_NEAR(hit.distance, 2.0f, 0.0001f);
+  near_node->SetVisible(false);
+  EXPECT_EQ(scene.PickRay({.origin = Vec3(0.0f),
+                          .direction = Vec3(0.0f, 0.0f, -1.0f)}).node,
+            far_node->GetHandle());
+}
+
+TEST(ScenePickingTest, ScreenCenterRayHitsCameraForwardNode) {
+  Scene scene;
+  SceneNode* node = scene.CreateNodeForSetup("Center");
+  node->SetPickingBounds({.center = Vec3(0.0f), .radius = 0.5f});
+  node->GetTransform().SetPosition(Vec3(0.0f, 0.0f, -3.0f));
+  Camera::Config config;
+  config.position = Vec3(0.0f);
+  config.aspect_ratio = 16.0f / 9.0f;
+  Camera camera(config);
+  camera.LookAt(Vec3(0.0f, 0.0f, -1.0f));
+
+  const ScenePickResult hit = scene.PickScreenPoint(
+      camera, Vec2(640.0f, 360.0f), Vec2(1280.0f, 720.0f));
+  ASSERT_TRUE(hit);
+  EXPECT_EQ(hit.node, node->GetHandle());
+}
+
 TEST(MeshRendererShaderTest, SparseOverridesReachDrawCall) {
   MeshRenderer renderer;
   renderer.SetMesh(11);

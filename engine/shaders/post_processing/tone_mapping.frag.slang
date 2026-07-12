@@ -25,6 +25,10 @@ float3 AcesFilm(float3 color) {
                     (color * (c * color + d) + e));
 }
 
+float InterleavedGradientNoise(float2 pixel) {
+    return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+}
+
 [shader("fragment")]
 float4 main(PSInput input) : SV_Target0 {
     float2 sourceUv = input.texcoord * gSourceUvTransform.zw +
@@ -36,6 +40,10 @@ float4 main(PSInput input) : SV_Target0 {
         color = operatorType == 0 ?
             color / (1.0 + color) : AcesFilm(color);
     }
+    // Dither before the linear-to-sRGB attachment conversion so smooth,
+    // low-luminance light falloff does not quantize into contour bands.
+    color = max(color +
+        (InterleavedGradientNoise(input.position.xy) - 0.5) / 255.0, 0.0);
     // The swapchain attachment is sRGB, so this remains linear.
     return float4(color, 1.0);
 }

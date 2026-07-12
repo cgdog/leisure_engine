@@ -238,6 +238,8 @@ bool PostProcessing::Initialize(IRenderer *renderer) {
       "engine://shaders/post_processing/bloom_blur.frag.slang", "main");
   bloom_composite_fragment_ = renderer_->LoadShaderModule(
       "engine://shaders/post_processing/bloom_composite.frag.slang", "main");
+  depth_of_field_fragment_ = renderer_->LoadShaderModule(
+      "engine://shaders/post_processing/depth_of_field.frag.slang", "main");
   vignette_fragment_ = renderer_->LoadShaderModule(
       "engine://shaders/post_processing/vignette.frag.slang", "main");
   tone_mapping_fragment_ = renderer_->LoadShaderModule(
@@ -253,12 +255,15 @@ bool PostProcessing::Initialize(IRenderer *renderer) {
   bloom_blur_pipeline_ = CreateFullscreenTechnique(bloom_blur_fragment_);
   bloom_composite_pipeline_ =
       CreateFullscreenTechnique(bloom_composite_fragment_);
+  depth_of_field_pipeline_ =
+      CreateFullscreenTechnique(depth_of_field_fragment_);
   vignette_pipeline_ = CreateFullscreenTechnique(vignette_fragment_);
   tone_mapping_pipeline_ = CreateFullscreenTechnique(tone_mapping_fragment_);
 
   if (bloom_extract_pipeline_ == INVALID_TECHNIQUE ||
       bloom_blur_pipeline_ == INVALID_TECHNIQUE ||
       bloom_composite_pipeline_ == INVALID_TECHNIQUE ||
+      depth_of_field_pipeline_ == INVALID_TECHNIQUE ||
       vignette_pipeline_ == INVALID_TECHNIQUE ||
       tone_mapping_pipeline_ == INVALID_TECHNIQUE) {
     LOG_ERROR("Failed to initialize post processing");
@@ -353,6 +358,40 @@ bool PostProcessing::Initialize(IRenderer *renderer) {
             "Bloom Composite", bloom_composite_pipeline_, source,
             context.default_output_desc, std::move(composite_parameters));
       });
+  auto depth_of_field = std::make_unique<BuiltinPostProcessEffect>(
+      PostProcessEffectMetadata{
+          .id = "builtin.depth_of_field",
+          .name = "Depth of Field",
+          .domain = PostProcessDomain::BeforeToneMap,
+      },
+      [this](const PostProcessEffectBuildContext &context,
+             RenderGraphTextureView source) {
+        if (!depth_of_field_.enabled || !context.scene_outputs ||
+            !context.frame_data || !context.scene_outputs->depth.IsValid()) {
+          return source;
+        }
+        PassParameters parameters;
+        parameters.SetTexture(ParameterId::Literal("gDepth"),
+                              context.scene_outputs->depth);
+        parameters.SetVector2(ParameterId::Literal("texelSize"),
+                              Vec2(1.0f / context.width,
+                                   1.0f / context.height));
+        parameters.SetFloat(ParameterId::Literal("focusDistance"),
+                            std::max(depth_of_field_.focus_distance, 0.001f));
+        parameters.SetFloat(ParameterId::Literal("focusRange"),
+                            std::max(depth_of_field_.focus_range, 0.001f));
+        parameters.SetFloat(ParameterId::Literal("aperture"),
+                            std::max(depth_of_field_.aperture, 0.0f));
+        parameters.SetFloat(ParameterId::Literal("maxBlurRadius"),
+                            std::clamp(depth_of_field_.max_blur_radius,
+                                       0.0f, 32.0f));
+        const Mat4 &projection = context.frame_data->frame.projection;
+        parameters.SetVector2(ParameterId::Literal("projectionZ"),
+                              Vec2(projection[2][2], projection[3][2]));
+        return context.add_fullscreen_pass(
+            "Depth of Field", depth_of_field_pipeline_, source,
+            context.default_output_desc, std::move(parameters));
+      });
   auto vignette = std::make_unique<BuiltinPostProcessEffect>(
       PostProcessEffectMetadata{
           .id = "builtin.vignette",
@@ -394,7 +433,9 @@ bool PostProcessing::Initialize(IRenderer *renderer) {
             "Tone Mapping", tone_mapping_pipeline_, source,
             context.default_output_desc, std::move(parameters));
       });
-  if (!AddEffect(std::move(bloom)) || !AddEffect(std::move(vignette)) ||
+  if (!AddEffect(std::move(bloom)) ||
+      !AddEffect(std::move(depth_of_field)) ||
+      !AddEffect(std::move(vignette)) ||
       !AddEffect(std::move(tone_map))) {
     LOG_ERROR("Failed to initialize built-in post-process effects");
     Cleanup();
@@ -412,7 +453,8 @@ void PostProcessing::Cleanup() {
     }
     for (TechniqueHandle pipeline :
          {bloom_extract_pipeline_, bloom_blur_pipeline_,
-          bloom_composite_pipeline_, vignette_pipeline_,
+          bloom_composite_pipeline_, depth_of_field_pipeline_,
+          vignette_pipeline_,
           tone_mapping_pipeline_}) {
       if (pipeline != INVALID_TECHNIQUE) {
         renderer_->DestroyTechnique(pipeline);
@@ -420,7 +462,8 @@ void PostProcessing::Cleanup() {
     }
     for (ShaderModuleHandle shader :
          {bloom_extract_fragment_, bloom_blur_fragment_,
-          bloom_composite_fragment_, vignette_fragment_, tone_mapping_fragment_,
+          bloom_composite_fragment_, depth_of_field_fragment_,
+          vignette_fragment_, tone_mapping_fragment_,
           fullscreen_vertex_}) {
       if (shader != INVALID_SHADER_MODULE) {
         renderer_->DestroyShaderModule(shader);
@@ -435,11 +478,13 @@ void PostProcessing::Cleanup() {
   bloom_extract_fragment_ = INVALID_SHADER_MODULE;
   bloom_blur_fragment_ = INVALID_SHADER_MODULE;
   bloom_composite_fragment_ = INVALID_SHADER_MODULE;
+  depth_of_field_fragment_ = INVALID_SHADER_MODULE;
   vignette_fragment_ = INVALID_SHADER_MODULE;
   tone_mapping_fragment_ = INVALID_SHADER_MODULE;
   bloom_extract_pipeline_ = INVALID_TECHNIQUE;
   bloom_blur_pipeline_ = INVALID_TECHNIQUE;
   bloom_composite_pipeline_ = INVALID_TECHNIQUE;
+  depth_of_field_pipeline_ = INVALID_TECHNIQUE;
   vignette_pipeline_ = INVALID_TECHNIQUE;
   tone_mapping_pipeline_ = INVALID_TECHNIQUE;
   color_attachment_format_ = Format::R16G16B16A16_SFLOAT;
@@ -606,6 +651,7 @@ DisplayRenderGraphOutput PostProcessing::AddRenderGraphPasses(
 
     PostProcessEffectBuildContext context;
     context.scene_outputs = &scene_outputs;
+    context.frame_data = &frame_data;
     context.width = width;
     context.height = height;
     context.view_id = scene_outputs.view_id;

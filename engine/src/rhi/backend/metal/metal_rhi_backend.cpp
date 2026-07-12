@@ -708,21 +708,30 @@ bool MetalRHISwapchain::Initialize(IRHIDevice *device,
   width_ = std::max(1u, config.width);
   height_ = std::max(1u, config.height);
   vsync_ = config.vsync;
-  if (surface.type != RHINativeSurfaceType::GLFW || !surface.handle) {
-    LOG_ERROR("Metal swapchain requires a valid GLFW window handle");
+  if (surface.type == RHINativeSurfaceType::MacOSMetalLayer) {
+    external_layer_ = true;
+    layer_ = static_cast<CA::MetalLayer *>(surface.handle);
+    layer_->setDevice(device_->NativeDevice());
+    layer_->setPixelFormat(MTL::PixelFormatBGRA8Unorm_sRGB);
+    layer_->setFramebufferOnly(false);
+    layer_->setDisplaySyncEnabled(vsync_);
+    layer_->setDrawableSize(CGSizeMake(width_, height_));
+  } else if (surface.type == RHINativeSurfaceType::GLFW) {
+    glfw_window_ = surface.handle;
+    auto *glfw_window = static_cast<GLFWwindow *>(glfw_window_);
+    platform::GLFWMetalLayerDesc layer_desc;
+    layer_desc.mtl_device = device_->NativeDevice();
+    layer_desc.width = width_;
+    layer_desc.height = height_;
+    layer_desc.srgb = true;
+    layer_desc.framebuffer_only = false;
+    layer_desc.vsync = vsync_;
+    layer_ = static_cast<CA::MetalLayer *>(
+        platform::CreateOrGetMetalLayerFromGLFWWindow(glfw_window, layer_desc));
+  } else {
+    LOG_ERROR("Metal swapchain requires GLFW or a macOS CAMetalLayer");
     return false;
   }
-  glfw_window_ = surface.handle;
-  auto *glfw_window = static_cast<GLFWwindow *>(glfw_window_);
-  platform::GLFWMetalLayerDesc layer_desc;
-  layer_desc.mtl_device = device_->NativeDevice();
-  layer_desc.width = width_;
-  layer_desc.height = height_;
-  layer_desc.srgb = true;
-  layer_desc.framebuffer_only = false;
-  layer_desc.vsync = vsync_;
-  layer_ = static_cast<CA::MetalLayer *>(
-      platform::CreateOrGetMetalLayerFromGLFWWindow(glfw_window, layer_desc));
   if (!layer_) {
     LOG_ERROR("Failed to create CAMetalLayer for GLFW window");
     return false;
@@ -750,12 +759,15 @@ bool MetalRHISwapchain::AcquireNextImage(uint32_t &image_index, IRHISemaphore *,
   }
   ReleaseCurrentDrawable();
   ResizeLayerDrawable();
+  NS::AutoreleasePool *pool = NS::AutoreleasePool::alloc()->init();
   current_drawable_ = layer_->nextDrawable();
   if (!current_drawable_) {
+    pool->drain();
     LOG_WARN("CAMetalLayer nextDrawable returned null");
     return false;
   }
   current_drawable_->retain();
+  pool->drain();
   device_->SetCurrentDrawable(current_drawable_);
   image_index = 0;
   if (auto *fence = dynamic_cast<MetalRHIFence *>(fence_to_signal)) {
@@ -849,6 +861,10 @@ void MetalRHISwapchain::ReleaseCurrentDrawable() {
 }
 
 void MetalRHISwapchain::ResizeLayerDrawable() {
+  if (external_layer_ && layer_) {
+    layer_->setDrawableSize(CGSizeMake(width_, height_));
+    return;
+  }
   if (!glfw_window_ || !layer_) {
     return;
   }
@@ -1345,7 +1361,11 @@ void MetalRHIBindGroupPool::WriteImageSampler(
   if (!descriptor_set) {
     return;
   }
-  descriptor_set->resources()[binding] = MetalDescriptorResource{
+  const uint64_t key =
+      (static_cast<uint64_t>(RHIDescriptorType::CombinedImageSampler) << 32) |
+      binding;
+  descriptor_set->resources()[key] = MetalDescriptorResource{
+      .binding = binding,
       .type = RHIDescriptorType::CombinedImageSampler,
       .texture = texture,
       .sampler = sampler,
@@ -1371,7 +1391,10 @@ void MetalRHIBindGroupPool::WriteBuffer(MetalDescriptorSet *descriptor_set,
   if (!descriptor_set) {
     return;
   }
-  descriptor_set->resources()[binding] = MetalDescriptorResource{
+  const uint64_t key = (static_cast<uint64_t>(descriptor_type) << 32) |
+                       binding;
+  descriptor_set->resources()[key] = MetalDescriptorResource{
+      .binding = binding,
       .type = descriptor_type,
       .buffer = buffer,
       .offset = offset,
@@ -1544,12 +1567,17 @@ MetalRHIPipeline::NativeBindGroupLayout(uint32_t set_index) const {
 MetalRHICommandBuffer::MetalRHICommandBuffer(MetalRHIDevice *device)
     : device_(device) {}
 
-MetalRHICommandBuffer::~MetalRHICommandBuffer() = default;
+MetalRHICommandBuffer::~MetalRHICommandBuffer() {
+  Reset();
+  DrainAutoreleasePool();
+}
 
 bool MetalRHICommandBuffer::Begin() {
   if (!device_ || !device_->NativeQueue()) {
     return false;
   }
+  DrainAutoreleasePool();
+  autorelease_pool_ = NS::AutoreleasePool::alloc()->init();
   command_buffer_.reset(device_->NativeQueue()->commandBuffer());
   if (!command_buffer_) {
     return false;
@@ -2008,6 +2036,7 @@ bool MetalRHICommandBuffer::Submit(IRHISemaphore *, IRHISemaphore *,
   }
   device_->TrackSubmittedCommandBuffer(command_buffer_.get());
   command_buffer_->commit();
+  DrainAutoreleasePool();
   return true;
 }
 
@@ -2034,6 +2063,14 @@ void MetalRHICommandBuffer::Reset() {
   index_buffer_ = nullptr;
   index_buffer_offset_ = 0;
   should_present_current_drawable_ = false;
+  DrainAutoreleasePool();
+}
+
+void MetalRHICommandBuffer::DrainAutoreleasePool() {
+  if (autorelease_pool_) {
+    autorelease_pool_->drain();
+    autorelease_pool_ = nullptr;
+  }
 }
 
 bool MetalRHICommandBuffer::BeginRenderPassWithTextures(
@@ -2112,39 +2149,41 @@ void MetalRHICommandBuffer::ApplyDescriptorSet(
   if (!set) {
     return;
   }
-  for (const auto &[binding, resource] : set->resources()) {
+  for (const auto &[key, resource] : set->resources()) {
+    (void)key;
+    const uint32_t native_binding = resource.binding;
     if (resource.type == RHIDescriptorType::CombinedImageSampler) {
       auto *texture = AsMetalTexture(resource.texture);
       auto *sampler = AsMetalSampler(resource.sampler);
       if (bind_point == RHIPipelineBindPoint::Graphics && render_encoder_) {
         render_encoder_->setVertexTexture(
-            texture ? texture->NativeTexture() : nullptr, binding);
+            texture ? texture->NativeTexture() : nullptr, native_binding);
         render_encoder_->setFragmentTexture(
-            texture ? texture->NativeTexture() : nullptr, binding);
+            texture ? texture->NativeTexture() : nullptr, native_binding);
         render_encoder_->setVertexSamplerState(
-            sampler ? sampler->NativeSampler() : nullptr, binding);
+            sampler ? sampler->NativeSampler() : nullptr, native_binding);
         render_encoder_->setFragmentSamplerState(
-            sampler ? sampler->NativeSampler() : nullptr, binding);
+            sampler ? sampler->NativeSampler() : nullptr, native_binding);
       } else if (bind_point == RHIPipelineBindPoint::Compute &&
                  compute_encoder_) {
         compute_encoder_->setTexture(
-            texture ? texture->NativeTexture() : nullptr, binding);
+            texture ? texture->NativeTexture() : nullptr, native_binding);
         compute_encoder_->setSamplerState(
-            sampler ? sampler->NativeSampler() : nullptr, binding);
+            sampler ? sampler->NativeSampler() : nullptr, native_binding);
       }
     } else {
       auto *buffer = AsMetalBuffer(resource.buffer);
       if (bind_point == RHIPipelineBindPoint::Graphics && render_encoder_) {
         render_encoder_->setVertexBuffer(buffer ? buffer->NativeBuffer()
                                                 : nullptr,
-                                         resource.offset, binding);
+                                         resource.offset, native_binding);
         render_encoder_->setFragmentBuffer(buffer ? buffer->NativeBuffer()
                                                   : nullptr,
-                                           resource.offset, binding);
+                                           resource.offset, native_binding);
       } else if (bind_point == RHIPipelineBindPoint::Compute &&
                  compute_encoder_) {
         compute_encoder_->setBuffer(buffer ? buffer->NativeBuffer() : nullptr,
-                                    resource.offset, binding);
+                                    resource.offset, native_binding);
       }
     }
   }

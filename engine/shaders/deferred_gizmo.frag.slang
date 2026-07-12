@@ -22,6 +22,8 @@ GBufferOutput main(PSInput input) {
     output.albedo = float4(input.color * baseColorFactor.rgb,
                            baseColorFactor.a);
     output.normal = float4(float3(0.5, 1.0, 0.5), 0.35);
-    output.material = float4(0.0, 1.0, 0.0, 0.0);
+    // Alpha marks an editor/debug visualization as unlit. This keeps gizmos
+    // out of high-intensity local-light response and therefore out of bloom.
+    output.material = float4(0.0, 1.0, 0.0, 1.0);
     return output;
 }

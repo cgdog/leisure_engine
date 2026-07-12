@@ -134,6 +134,12 @@ namespace leisure {
         void SetLayerMask(LayerMask layer_mask) { layer_mask_ = layer_mask; }
         LayerMask GetLayerMask() const { return layer_mask_; }
 
+        /** Sets a local-space sphere used by CPU scene picking. */
+        void SetPickingBounds(const BoundingSphere& bounds) {
+            picking_bounds_ = bounds;
+        }
+        const BoundingSphere& GetPickingBounds() const { return picking_bounds_; }
+
         /** Sets the legacy per-frame node callback. */
         void SetUpdateCallback(std::function<void(float delta_time)> callback) {
             update_callback_ = std::move(callback);
@@ -247,6 +253,7 @@ namespace leisure {
         bool visible_ = true;
         bool frustum_culling_enabled_ = true;
         LayerMask layer_mask_ = kDefaultLayer;
+        BoundingSphere picking_bounds_{};
 
         // Update logic
         std::function<void(float delta_time)> update_callback_;

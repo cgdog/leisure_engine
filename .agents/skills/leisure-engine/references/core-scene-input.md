@@ -4,8 +4,9 @@
 
 - `EngineConfig` controls windowing, backend, VSync/FPS limiting, frames in flight, UI, shader hot reload, performance sampling, physics, audio, cascaded shadows, input, runtime paths, and render threading.
 - Use `Application::OnStart/OnUpdate/OnShutdown` or Engine callbacks. Per-frame order is update, physics, component scripts, immutable render extraction, overlay, RenderGraph, scene/post passes, overlay/ToolUI, present.
-- Use `RequestShutdown`, close-request interception, screenshots, time/performance accessors, and subsystem getters from `core/engine.h`.
+- Use `RequestShutdown`, close-request interception, PNG/JPEG/BMP screenshots, time/performance accessors, and subsystem getters from `core/engine.h`. Runtime desktop integration uses `IWindow` for windowed/borderless-fullscreen mode, decoration, always-on-top, mouse passthrough, and transparent-framebuffer queries; transparency is selected at creation.
 - Runtime paths and logical resource lookup live in `runtime_paths.h`, `resource_locator.h`, and `docs/RUNTIME_RESOURCE_PATH_ARCHITECTURE.md`.
+- macOS AppKit/screen-saver hosts can supply an external `CAMetalLayer`, drive frames with `Engine::Tick`, forward input, and notify framebuffer resizing. Follow `docs/MACOS_EXTERNAL_SURFACE_HOST.md`; the host retains the layer and owns AppKit events.
 
 ## Scene and components
 
@@ -13,6 +14,7 @@
 - Built-ins include `MeshRenderer`, `CameraComponent`, `LightComponent`, native `Component` lifecycle/callback components, audio listener/source integration, and camera/controller helpers.
 - The scene extracts immutable `RenderFrameData`; do not retain mutable scene pointers in render-thread work.
 - Frustum culling, multiple cameras/viewports, split screen, local/directional lights, instancing, and world transforms have runnable examples.
+- CPU scene picking uses per-node local-space bounding spheres with `Scene::PickRay` or camera-aware `PickScreenPoint`; results contain a stable node handle, distance, and world hit position. See `examples/scene_picking`.
 
 ## Input and events
 
@@ -27,4 +29,4 @@
 
 ## Primary examples
 
-Use `examples/input_system`, `events`, `frustum_culling`, `split_screen`, `multithreaded_rendering`, and the game examples as patterns.
+Use `examples/input_system`, `events`, `scene_picking`, `frustum_culling`, `split_screen`, `multithreaded_rendering`, and the game examples as patterns.

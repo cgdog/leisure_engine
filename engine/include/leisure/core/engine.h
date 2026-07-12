@@ -20,6 +20,7 @@
 #include "leisure/ui/overlay_ui.h"
 #include "leisure/ui/tool_ui.h"
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
@@ -52,6 +53,13 @@ namespace leisure {
         uint32_t window_width = 1280;
         uint32_t window_height = 720;
         bool vsync = true;
+        WindowMode window_mode = WindowMode::Windowed;
+        bool window_decorated = true;
+        bool window_transparent = false;
+        bool window_always_on_top = false;
+        bool window_mouse_passthrough = false;
+        /** Optional externally owned CAMetalLayer for macOS host embedding. */
+        void* external_macos_metal_layer = nullptr;
         /**
          * @brief CPU-side frame-rate limit in frames per second.
          *
@@ -156,16 +164,24 @@ namespace leisure {
          */
         void Run();
 
+        /** Advances one frame for an externally driven native host loop.
+         *
+         * The first call starts Application lifecycle callbacks. Return false
+         * after shutdown or an accepted host/window close request.
+         */
+        bool Tick();
+
         /**
          * @brief Requests the main loop to exit at the next safe point.
          */
         void RequestShutdown();
 
         /**
-         * @brief Captures the next presented frame to an uncompressed BMP file.
+         * @brief Captures the next presented frame as PNG, JPEG, or BMP.
          *
          * Intended for visual tests, screenshots, and documentation tooling.
-         * The capture stalls the GPU on the requested frame.
+         * The output format is selected from `.png`, `.jpg`/`.jpeg`, or
+         * `.bmp`. The capture stalls the GPU on the requested frame.
          */
         void RequestScreenshot(std::string output_path);
 
@@ -451,6 +467,7 @@ namespace leisure {
         uint32_t physics_step_requests_ = 0;
         float physics_fixed_step_accumulator_ = 0.0f;
         std::string screenshot_request_path_;
+        std::chrono::high_resolution_clock::time_point tick_last_time_{};
         std::vector<std::unique_ptr<IRHICommandBuffer>> command_buffers_;
         std::vector<std::unique_ptr<IRHISemaphore>> image_available_semaphores_;
         std::vector<std::unique_ptr<IRHISemaphore>> render_finished_semaphores_;
