@@ -948,6 +948,17 @@ void RenderGraphPassBuilder::WriteDepth(TextureHandle texture,
 }
 
 RenderGraphTextureView
+RenderGraphPassBuilder::WriteDepth(RenderGraphTextureView texture,
+                                   RenderGraphAttachmentOps ops) {
+  if (texture.IsImported()) {
+    WriteDepth(texture.imported_texture, ops);
+    texture.access = RenderGraphTextureAccess::DepthWrite;
+    return texture;
+  }
+  return WriteDepth(texture.texture, ops);
+}
+
+RenderGraphTextureView
 RenderGraphPassBuilder::WriteDepth(RenderGraphTextureHandle texture,
                                    RenderGraphAttachmentOps ops) {
   const RenderGraphTextureHandle output =
@@ -1160,6 +1171,18 @@ RenderGraph::DependencyEdges RenderGraph::BuildDependencies() const {
       const auto writer = last_writer.find(key);
       if (writer != last_writer.end()) {
         add_edge(writer->second, pass_index);
+      }
+      if (use.resource.type == RenderGraphResourceType::TransientTexture &&
+          use_writes &&
+          use.attachment_ops.load_op == RenderGraphLoadOp::Load &&
+          use.resource.transient_texture.version > 0) {
+        RenderGraphResource predecessor = use.resource;
+        --predecessor.transient_texture.version;
+        const auto predecessor_writer =
+            last_writer.find(ResourceKey(predecessor));
+        if (predecessor_writer != last_writer.end()) {
+          add_edge(predecessor_writer->second, pass_index);
+        }
       }
 
       if (use_writes) {
@@ -1412,10 +1435,21 @@ RenderGraphCompiler::Compile(const RenderGraph &graph) const {
       if (transient_texture && use_writes &&
           use.attachment_ops.load_op == RenderGraphLoadOp::Load &&
           !initialized_transients.contains(key)) {
+        RenderGraphResource predecessor = use.resource;
+        bool predecessor_initialized = false;
+        if (predecessor.transient_texture.version > 0) {
+          --predecessor.transient_texture.version;
+          predecessor_initialized =
+              initialized_transients.contains(ResourceKey(predecessor));
+        }
+        if (predecessor_initialized) {
+          initialized_transients.insert(key);
+        } else {
         add_error(RenderGraphDiagnosticCode::InvalidAttachmentLoad, pass_index,
                   use.resource,
                   "A transient attachment cannot Load before it has "
                   "defined contents");
+        }
       }
       const bool imported_texture =
           use.resource.type == RenderGraphResourceType::Texture;

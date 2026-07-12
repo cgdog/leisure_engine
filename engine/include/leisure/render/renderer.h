@@ -173,6 +173,13 @@ struct ShaderDesc {
   std::vector<ShaderPassDesc> passes;
 };
 
+/** Optional material queue subset rendered by a scene pass. */
+enum class SceneRenderQueueFilter : uint8_t {
+  All,
+  Opaque,
+  Transparent,
+};
+
 /** Targets, view, clear/load/store, and culling for one scene pass. */
 struct SceneRenderPassDesc {
   TextureHandle color_target = BACKBUFFER_TEXTURE;
@@ -189,6 +196,7 @@ struct SceneRenderPassDesc {
   bool render_overlay = false;
   bool frustum_culling = true;
   ShaderPassType shader_pass = ShaderPassType::Forward;
+  SceneRenderQueueFilter queue_filter = SceneRenderQueueFilter::All;
 
   /** Overrides the pass camera with a complete RenderView. */
   void SetRenderView(const RenderView &view) {

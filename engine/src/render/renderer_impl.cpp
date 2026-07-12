@@ -3560,6 +3560,10 @@ TextureHandle
 Renderer::ResolveMaterialTextureBinding(const ShaderParameterBlock &parameters,
                                         ParameterId id, const std::string &name,
                                         bool use_environment_fallback) const {
+  if (use_environment_fallback && name == "gSceneColor" &&
+      active_scene_color_texture_ != INVALID_TEXTURE) {
+    return active_scene_color_texture_;
+  }
   if (use_environment_fallback && IsRendererOwnedTextureBinding(name)) {
     if (name == "gIrradianceMap") {
       return current_frame_data_->environment.irradiance;
@@ -4799,7 +4803,8 @@ bool Renderer::RenderScenePassInternal(
     const RenderView *render_view_override, const Vec4 &clear_color,
     const RenderGraphAttachmentOps &color_attachment_ops,
     const RenderGraphAttachmentOps &depth_attachment_ops, bool render_overlay,
-    bool frustum_culling, ShaderPassType shader_pass) {
+    bool frustum_culling, ShaderPassType shader_pass,
+    SceneRenderQueueFilter queue_filter) {
   if (color_targets.empty()) {
     return false;
   }
@@ -4842,6 +4847,25 @@ bool Renderer::RenderScenePassInternal(
         render_threading_stats_.visible_draw_count += visible_count;
         render_threading_stats_.submitted_draw_count += visible_draws.size();
       }
+    }
+
+    if (queue_filter != SceneRenderQueueFilter::All) {
+      std::erase_if(visible_draws, [&](const DrawCall *draw) {
+        if (!draw) {
+          return true;
+        }
+        const auto pipeline =
+            pipelines_.find(ResolveDrawPipelineHandle(*draw));
+        const RenderQueue queue =
+            pipeline != pipelines_.end()
+                ? ResolveRenderQueue(pipeline->second.render_queue,
+                                     pipeline->second.blend_enable)
+                : RenderQueue::Opaque;
+        const bool transparent = queue == RenderQueue::Transparent;
+        return queue_filter == SceneRenderQueueFilter::Transparent
+                   ? !transparent
+                   : transparent;
+      });
     }
 
     std::vector<DrawCall> render_draws;
@@ -4912,7 +4936,8 @@ bool Renderer::RenderScenePass(IRHICommandBuffer *command_buffer,
       desc.layer_mask, desc.frame_override,
       desc.use_render_view_override ? &desc.render_view_override : nullptr,
       desc.clear_color, desc.color_attachment_ops, desc.depth_attachment_ops,
-      desc.render_overlay, desc.frustum_culling, desc.shader_pass);
+      desc.render_overlay, desc.frustum_culling, desc.shader_pass,
+      desc.queue_filter);
 }
 
 bool Renderer::RenderScenePassMRT(IRHICommandBuffer *command_buffer,
@@ -4923,7 +4948,8 @@ bool Renderer::RenderScenePassMRT(IRHICommandBuffer *command_buffer,
       desc.layer_mask, desc.frame_override,
       desc.use_render_view_override ? &desc.render_view_override : nullptr,
       desc.clear_color, desc.color_attachment_ops, desc.depth_attachment_ops,
-      false, desc.frustum_culling, desc.shader_pass);
+      false, desc.frustum_culling, desc.shader_pass,
+      SceneRenderQueueFilter::All);
 }
 
 bool Renderer::RenderFullscreenPass(IRHICommandBuffer *command_buffer,
@@ -5079,6 +5105,118 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
   depth_desc.filter = RHISamplerFilter::Nearest;
   const RenderGraphTextureHandle depth = graph->CreateTexture(depth_desc);
 
+  if (FrameUsesSceneColor()) {
+    const RenderGraphTextureHandle scene_snapshot =
+        graph->CreateTexture(color_desc);
+    const RenderGraphTextureHandle composited_color =
+        graph->CreateTexture(color_desc);
+
+    struct OpaquePassData {
+      RenderGraphTextureView color;
+      RenderGraphTextureView depth;
+    };
+    const OpaquePassData opaque = graph->AddPass<OpaquePassData>(
+        "Forward Opaque Scene",
+        [this, scene_snapshot, depth](RenderGraphPassBuilder &builder,
+                                     OpaquePassData &data) {
+          for (const DrawCall &draw : current_frame_data_->draws) {
+            for (const auto &[id, texture] : draw.material.GetTexturesById()) {
+              (void)id;
+              builder.ReadSampledTexture(texture);
+            }
+          }
+          builder.ReadSampledTexture(current_frame_data_->environment.skybox);
+          builder.ReadSampledTexture(
+              current_frame_data_->environment.irradiance);
+          builder.ReadSampledTexture(
+              current_frame_data_->environment.prefiltered);
+          builder.ReadSampledTexture(
+              current_frame_data_->environment.brdf_lut);
+          const Vec4 &clear = current_frame_data_->clear_color;
+          data.color = builder.WriteColor(
+              scene_snapshot, RenderGraphAttachmentOps::ClearColorStore(
+                                  clear.r, clear.g, clear.b, clear.a));
+          data.depth = builder.WriteDepth(
+              depth, RenderGraphAttachmentOps::ClearDepthStore(1.0f));
+        },
+        [this, image_index](const OpaquePassData &data,
+                            const RenderGraphContext &context) {
+          SceneRenderPassDesc desc;
+          desc.color_target = context.ResolveTexture(data.color);
+          desc.depth_target = context.ResolveTexture(data.depth);
+          desc.clear_color = current_frame_data_->clear_color;
+          desc.color_attachment_ops = RenderGraphAttachmentOps::ClearColorStore(
+              desc.clear_color.r, desc.clear_color.g, desc.clear_color.b,
+              desc.clear_color.a);
+          desc.depth_attachment_ops =
+              RenderGraphAttachmentOps::ClearDepthStore(1.0f);
+          desc.queue_filter = SceneRenderQueueFilter::Opaque;
+          return RenderScenePass(context.command_buffer, image_index, desc);
+        });
+
+    struct CopyPassData {
+      RenderGraphTextureView source;
+      RenderGraphTextureView output;
+    };
+    const CopyPassData copied = graph->AddPass<CopyPassData>(
+        "Scene Color Snapshot",
+        [opaque, composited_color](RenderGraphPassBuilder &builder,
+                                   CopyPassData &data) {
+          data.source = builder.ReadSampledTexture(opaque.color);
+          data.output = builder.WriteColor(
+              composited_color, RenderGraphAttachmentOps::DontCareStore());
+        },
+        [this, image_index](const CopyPassData &data,
+                            const RenderGraphContext &context) {
+          PassParameters parameters;
+          parameters.SetTexture(leisure::ParameterId::Literal("gSource"),
+                                context.ResolveTexture(data.source));
+          FullscreenPassDesc desc;
+          desc.technique = presentation_pipeline_;
+          desc.color_target = context.ResolveTexture(data.output);
+          desc.parameters = std::move(parameters);
+          desc.color_attachment_ops =
+              RenderGraphAttachmentOps::DontCareStore();
+          return RenderFullscreenPass(context.command_buffer, image_index,
+                                      desc);
+        });
+
+    struct TransparentPassData {
+      RenderGraphTextureView scene_color;
+      RenderGraphTextureView output;
+      RenderGraphTextureView depth;
+    };
+    const TransparentPassData transparent =
+        graph->AddPass<TransparentPassData>(
+            "Forward Transparent Scene",
+            [opaque, copied](RenderGraphPassBuilder &builder,
+                             TransparentPassData &data) {
+              data.scene_color = builder.ReadSampledTexture(opaque.color);
+              data.output = builder.WriteColor(
+                  copied.output, RenderGraphAttachmentOps::LoadStore());
+              data.depth = builder.WriteDepth(
+                  opaque.depth, RenderGraphAttachmentOps::LoadStore());
+            },
+            [this, image_index](const TransparentPassData &data,
+                                const RenderGraphContext &context) {
+              active_scene_color_texture_ =
+                  context.ResolveTexture(data.scene_color);
+              SceneRenderPassDesc desc;
+              desc.color_target = context.ResolveTexture(data.output);
+              desc.depth_target = context.ResolveTexture(data.depth);
+              desc.color_attachment_ops =
+                  RenderGraphAttachmentOps::LoadStore();
+              desc.depth_attachment_ops =
+                  RenderGraphAttachmentOps::LoadStore();
+              desc.queue_filter = SceneRenderQueueFilter::Transparent;
+              const bool rendered = RenderScenePass(
+                  context.command_buffer, image_index, desc);
+              active_scene_color_texture_ = INVALID_TEXTURE;
+              return rendered;
+            });
+    return {.color_hdr = transparent.output, .depth = transparent.depth};
+  }
+
   struct ForwardScenePassData {
     RenderGraphTextureView color;
     RenderGraphTextureView depth;
@@ -5127,6 +5265,26 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
   return {.color_hdr = pass_data.color, .depth = pass_data.depth};
 }
 
+bool Renderer::FrameUsesSceneColor() const {
+  if (!current_frame_data_) {
+    return false;
+  }
+  for (const DrawCall &draw : current_frame_data_->draws) {
+    Material material;
+    if (!ResolveMaterialResource(draw.material_handle, &material)) {
+      continue;
+    }
+    const auto shader = material_shaders_.find(material.GetShader());
+    if (shader == material_shaders_.end()) {
+      continue;
+    }
+    if (shader->second.desc.name == "Builtin/PBRRefraction") {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool Renderer::AddPresentationPass(RenderGraph *graph, uint32_t image_index,
                                    DisplayRenderGraphOutput display_output) {
   if (!graph || !display_output.IsValid() ||
@@ -5171,6 +5329,9 @@ void Renderer::AddDefaultFramePasses(RenderGraph *graph, uint32_t image_index) {
   }
   if (!scene_outputs.IsValid() && post_processing_ &&
       post_processing_->IsEnabled()) {
+    scene_outputs = AddForwardScenePasses(graph, image_index);
+  }
+  if (!scene_outputs.IsValid() && FrameUsesSceneColor()) {
     scene_outputs = AddForwardScenePasses(graph, image_index);
   }
   if (scene_outputs.IsValid()) {

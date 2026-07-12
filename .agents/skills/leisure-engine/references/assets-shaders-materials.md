@@ -13,7 +13,7 @@
 - Author Slang stages under `engine/shaders/` and compile to backend artifacts with `engine/shaders/compile_shaders.sh`.
 - `.leshader` assets describe named techniques/passes, stages, render state, variants, reflected properties, and dependencies. Runtime hot reload polls shader assets/stages when enabled.
 - `Shader`, `ShaderLayout`, `Material`, and `MaterialInstance` form the high-level API. Set typed scalar/vector/matrix/texture/buffer parameters; let reflection and pipeline variants select compatible layouts.
-- Built-in material paths cover simple color/texturing, PBR/IBL, transparency, refraction/scattering, skinning, instancing, shadow/depth passes, deferred G-buffer, particles, UI, and post effects.
+- Built-in material paths cover simple color/texturing, PBR/IBL, transparency, scene-color PBR refraction, scattering, skinning, instancing, shadow/depth passes, deferred G-buffer, particles, UI, and post effects. Refraction materials composite their sampled opaque scene snapshot in-shader and therefore stay in the Transparent queue with fixed-function alpha blending disabled.
 - Read `docs/SHADER_MATERIAL_ARCHITECTURE.md` and ADRs before changing shader/material ownership or contracts.
 
 ## Asset/build contract

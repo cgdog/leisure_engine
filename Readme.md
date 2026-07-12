@@ -27,6 +27,7 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It cu
 - Directional lights with 1-4 cascade shadow maps, stable texel snapping, configurable bias, and 3x3 PCF.
 - Local-light shadows and validation paths for point, spot, and area lights.
 - Forward+ local-light culling and deferred geometry/lighting validation paths.
+- Screen-space PBR refraction backed by an opaque scene-color snapshot; environment cubemaps remain IBL/reflection inputs rather than transmitted color.
 - A backend-independent `ToolUI` layer for development controls, currently implemented internally with Dear ImGui 1.92.6.
 - A backend-independent runtime `OverlayUI` layer for HUD drawing, including
   panels, labels, progress bars, safe-area reservation, linear and wrapping

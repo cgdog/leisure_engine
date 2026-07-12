@@ -1,5 +1,5 @@
-// Opt-in PBR refraction variant.
-// Default pbr.frag.slang stays free of this extra environment sampling path.
+// Opt-in screen-space scene-color refraction variant.
+// Default pbr.frag.slang stays free of this extra framebuffer sampling path.
 
 struct PSInput {
     float4 position : SV_Position;
@@ -25,6 +25,11 @@ SamplerState gPrefilteredSampler;
 Texture2D gBRDFLUT : register(t7);
 [[vk::binding(7, 0)]]
 SamplerState gBRDFLUTSampler;
+
+[[vk::binding(9, 0)]]
+Texture2D gSceneColor : register(t9);
+[[vk::binding(9, 0)]]
+SamplerState gSceneColorSampler;
 
 [[vk::push_constant]]
 cbuffer PBRRefractionConstants {
@@ -148,12 +153,35 @@ float4 main(PSInput input) : SV_Target0 {
     float refractionLod = clamp(
         roughness * MAX_REFLECTION_LOD + refractionParams.w,
         0.0, MAX_REFLECTION_LOD);
-    float3 refractedColor = useIBL != 0 ?
-        gPrefilteredMap.SampleLevel(
-            gPrefilteredSampler, refractedDirection, refractionLod).rgb :
-        ambientColor;
 
     float thickness = max(refractionParams.y, 0.0);
+    uint sceneWidth;
+    uint sceneHeight;
+    gSceneColor.GetDimensions(sceneWidth, sceneHeight);
+    float2 refractedUv = input.position.xy /
+        max(float2(sceneWidth, sceneHeight), float2(1.0));
+    // Project a point reached by following the world-space refracted ray.
+    // Using refractedDirection.xy directly as a UV offset mixes world and
+    // screen coordinate spaces, making a rotating mesh produce periodic
+    // folds even when its shape and smooth normals are rotationally
+    // symmetric.
+    float rayLength = max(thickness, 0.02);
+    float4 surfaceClip = mul(
+        viewProjMatrix, float4(input.world_pos, 1.0));
+    float4 refractedClip = mul(
+        viewProjMatrix,
+        float4(input.world_pos + refractedDirection * rayLength, 1.0));
+    float2 surfaceNdc = surfaceClip.xy /
+        max(abs(surfaceClip.w), 0.0001);
+    float2 refractedNdc = refractedClip.xy /
+        max(abs(refractedClip.w), 0.0001);
+    float2 screenUvDelta =
+        (refractedNdc - surfaceNdc) * float2(0.5, -0.5);
+    refractedUv += screenUvDelta;
+    refractedUv = clamp(refractedUv, float2(0.001), float2(0.999));
+    float3 refractedColor = gSceneColor.SampleLevel(
+        gSceneColorSampler, refractedUv, refractionLod).rgb;
+
     float attenuationDistance = max(refractionParams.z, 0.001);
     float3 tint = saturate(refractionTintStrength.rgb);
     float3 absorption = max(float3(1.0) - tint, float3(0.0));
@@ -161,14 +189,14 @@ float4 main(PSInput input) : SV_Target0 {
         exp(-absorption * thickness / attenuationDistance);
     refractedColor *= transmittance * lerp(float3(1.0), albedo, 0.16);
 
-    float3 viewFresnel = FresnelSchlick(max(dot(N, V), 0.0), F0);
-    float transmissionWeight = transmission * (1.0 - Max3(viewFresnel));
-    float3 color = surface * (1.0 - transmission * 0.55) +
-        refractedColor * transmissionWeight;
-
-    color = color / (color + float3(1.0));
-    float transparentAlpha = min(baseColorFactor.a, 0.34 + roughness * 0.44);
-    float outputAlpha =
-        saturate(lerp(baseColorFactor.a, transparentAlpha, transmission));
-    return float4(color, outputAlpha);
+    float viewCosine = saturate(abs(dot(N, V)));
+    float dielectricFresnel =
+        0.04 + 0.96 * pow(1.0 - viewCosine, 5.0);
+    float transmissionWeight =
+        transmission * (1.0 - dielectricFresnel);
+    float3 mappedSurface = max(surface, float3(0.0));
+    mappedSurface = mappedSurface / (mappedSurface + float3(1.0));
+    float3 color = lerp(mappedSurface, refractedColor,
+                        transmissionWeight);
+    return float4(color, 1.0);
 }

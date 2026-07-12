@@ -1687,6 +1687,35 @@ TEST(RenderGraphTest, CompileRejectsLoadOfUndefinedTransientAttachment) {
   EXPECT_EQ(compiled.diagnostics[0].pass_index, 0u);
 }
 
+TEST(RenderGraphTest, TransientAttachmentLoadConsumesPreviousVersion) {
+  RenderGraph graph;
+  const RenderGraphTextureHandle texture =
+      graph.CreateTexture(RenderTextureDesc{});
+  RenderGraphTextureView cleared;
+  graph.AddPass(
+      "clear",
+      [texture, &cleared](RenderGraphPassBuilder &builder) {
+        cleared = builder.WriteColor(
+            texture, RenderGraphAttachmentOps::ClearColorStore(0, 0, 0, 1));
+      },
+      [](const RenderGraphContext &) { return true; });
+  RenderGraphTextureView loaded;
+  graph.AddPass(
+      "load",
+      [&cleared, &loaded](RenderGraphPassBuilder &builder) {
+        loaded = builder.WriteColor(cleared,
+                                    RenderGraphAttachmentOps::LoadStore());
+      },
+      [](const RenderGraphContext &) { return true; });
+  graph.ExportTexture(loaded);
+
+  const RenderGraphCompileResult compiled = graph.Compile();
+  ASSERT_TRUE(compiled.valid);
+  ASSERT_EQ(compiled.passes.size(), 2u);
+  EXPECT_EQ(compiled.passes[0].name, "clear");
+  EXPECT_EQ(compiled.passes[1].name, "load");
+}
+
 TEST(RenderGraphTest, CompileRejectsAttachmentFormatMismatch) {
   RenderGraph graph;
   RenderTextureDesc depth_desc;

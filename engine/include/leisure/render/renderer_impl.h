@@ -387,7 +387,9 @@ private:
       const FrameParams *frame_override, const RenderView *render_view_override,
       const Vec4 &clear_color, const RenderGraphAttachmentOps &color_ops,
       const RenderGraphAttachmentOps &depth_ops, bool render_overlay,
-      bool frustum_culling, ShaderPassType shader_pass);
+      bool frustum_culling, ShaderPassType shader_pass,
+      SceneRenderQueueFilter queue_filter);
+  bool FrameUsesSceneColor() const;
   bool IsDrawVisible(const DrawCall &draw, const MeshResource &mesh,
                      const FrameParams &frame) const;
   void PrepareVisibleDrawsSerial(LayerMask view_layer_mask,
@@ -527,6 +529,7 @@ private:
 
   // Valid only while RenderFrame synchronously records the frame.
   const RenderFrameData *current_frame_data_ = nullptr;
+  TextureHandle active_scene_color_texture_ = INVALID_TEXTURE;
 
   // Per-frame bind-group tracking (for deferred freeing)
   // Indexed by frame-in-flight slot; freed when fence for that slot

@@ -12,6 +12,7 @@
 #include <leisure/scene/scene.h>
 
 #include <cmath>
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -64,6 +65,10 @@ int main(int argc, char* argv[]) {
     }
     leisure::examples::ExampleRuntime runtime(
         std::move(runtime_options));
+    const bool no_environment = std::find(
+        runtime.Options().positional_args.begin(),
+        runtime.Options().positional_args.end(), "no-environment") !=
+        runtime.Options().positional_args.end();
 
     EngineConfig config;
     config.window_title = "Leisure Engine - PBR Refraction";
@@ -93,7 +98,8 @@ int main(int argc, char* argv[]) {
     }
 
     const std::string environment_path = "game://pbr_refraction/environment.hdr";
-    if (!engine.LoadEnvironmentMap(environment_path, 512, 1.15f, true)) {
+    if (!no_environment &&
+        !engine.LoadEnvironmentMap(environment_path, 512, 1.15f, true)) {
         LOG_WARN("Could not load environment map '{}'", environment_path);
     }
 

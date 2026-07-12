@@ -398,13 +398,13 @@
     },
     {
       "artifact": "pbr_refraction.frag.spv",
-      "artifact_sha256": "deceb0e1b497097de18ad5f98804e4e2af6d4c89f8808305e81134a6e27fc38d",
-      "artifact_size_bytes": 8608,
+      "artifact_sha256": "0b6da773ad9506c3a6733b5de36b0139a507dfcc1c9f36dcb1b9e9eb26183910",
+      "artifact_size_bytes": 9320,
       "dependencies": [],
       "entry_point": "main",
       "source": "pbr_refraction.frag.slang",
-      "source_sha256": "6cb019983a4568fa32aa255b6f9270b5c780bbdfeb85709982be4240fa68ed26",
-      "source_size_bytes": 6119,
+      "source_sha256": "be3286a5ba58add63e90b9aa9b831fb38a40398dcdd2e24b382c15bcc2d068d9",
+      "source_size_bytes": 7281,
       "target": "spirv"
     },
     {

@@ -258,7 +258,7 @@ struct PBRMaterialDesc {
   bool use_ibl = false;
 };
 
-/** PBR base plus screen-space refraction parameters. */
+/** PBR base plus opaque scene-color refraction parameters. */
 struct PBRRefractionMaterialDesc {
   PBRMaterialDesc base;
   Vec3 refraction_tint = Vec3(0.78f, 0.92f, 1.0f);
@@ -329,9 +329,15 @@ CreatePBRRefractionMaterial(const PBRRefractionMaterialDesc &desc) {
                            desc.refraction_lod_bias));
   RenderState &state = material.GetRenderState();
   state.render_queue = RenderQueue::Transparent;
-  state.cull_mode = CullMode::None;
+  // This screen-space model composites one refracted scene-color sample for
+  // the visible entry surface. Rendering back faces as well makes front and
+  // back triangles overwrite each other while depth writes are disabled,
+  // producing rotation-dependent folds across closed transparent meshes.
+  state.cull_mode = CullMode::Back;
   state.depth_write_enable = false;
-  state.blend_enable = true;
+  // The shader composites surface lighting and transmitted scene color, so
+  // alpha blending would apply the background a second time.
+  state.blend_enable = false;
   return material;
 }
 

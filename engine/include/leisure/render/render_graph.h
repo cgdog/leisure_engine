@@ -784,6 +784,8 @@ public:
                                     RenderGraphAttachmentOps ops = {});
   /** Declares a persistent or transient depth attachment write. */
   void WriteDepth(TextureHandle texture, RenderGraphAttachmentOps ops = {});
+  RenderGraphTextureView WriteDepth(RenderGraphTextureView texture,
+                                    RenderGraphAttachmentOps ops = {});
   RenderGraphTextureView WriteDepth(RenderGraphTextureHandle texture,
                                     RenderGraphAttachmentOps ops = {});
   /** Declares a swapchain backbuffer color write. */
