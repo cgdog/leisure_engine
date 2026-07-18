@@ -63,7 +63,6 @@ cbuffer PBRConstants {
     int useOcclusionTexture;
     int useEmissiveTexture;
     int useIBL;
-    float2 paddingEnd;
 };
 
 static const float PI = 3.14159265359;

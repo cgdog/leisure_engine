@@ -189,14 +189,14 @@ bool LoadFloatImageRGBA(const std::string &path, std::vector<float> *out_pixels,
   return true;
 }
 
-bool TextureFormatFromVkFormat(uint32_t vk_format, RHITextureFormat *out) {
+bool TextureFormatFromVkFormat(uint32_t vk_format, RHIFormat *out) {
   if (!out) {
     return false;
   }
 
   // KTX2 stores texture format identifiers using VkFormat numbers.
   // Keep those file-format values explicit instead of coupling
-  // RHITextureFormat's public enum values to Vulkan.
+  // RHIFormat's public enum values to Vulkan.
   constexpr uint32_t kVkFormatR8Unorm = 9;
   constexpr uint32_t kVkFormatR8G8B8A8Unorm = 37;
   constexpr uint32_t kVkFormatR8G8B8A8Srgb = 43;
@@ -228,129 +228,129 @@ bool TextureFormatFromVkFormat(uint32_t vk_format, RHITextureFormat *out) {
 
   switch (vk_format) {
   case kVkFormatR8Unorm:
-    *out = RHITextureFormat::R8_UNORM;
+    *out = RHIFormat::R8_UNORM;
     return true;
   case kVkFormatR8G8B8A8Unorm:
-    *out = RHITextureFormat::R8G8B8A8_UNORM;
+    *out = RHIFormat::R8G8B8A8_UNORM;
     return true;
   case kVkFormatR8G8B8A8Srgb:
-    *out = RHITextureFormat::R8G8B8A8_SRGB;
+    *out = RHIFormat::R8G8B8A8_SRGB;
     return true;
   case kVkFormatB8G8R8A8Unorm:
-    *out = RHITextureFormat::B8G8R8A8_UNORM;
+    *out = RHIFormat::B8G8R8A8_UNORM;
     return true;
   case kVkFormatB8G8R8A8Srgb:
-    *out = RHITextureFormat::B8G8R8A8_SRGB;
+    *out = RHIFormat::B8G8R8A8_SRGB;
     return true;
   case kVkFormatR16G16B16A16Sfloat:
-    *out = RHITextureFormat::R16G16B16A16_SFLOAT;
+    *out = RHIFormat::R16G16B16A16_SFLOAT;
     return true;
   case kVkFormatR16G16Sfloat:
-    *out = RHITextureFormat::R16G16_SFLOAT;
+    *out = RHIFormat::R16G16_SFLOAT;
     return true;
   case kVkFormatR32G32B32A32Sfloat:
-    *out = RHITextureFormat::R32G32B32A32_SFLOAT;
+    *out = RHIFormat::R32G32B32A32_SFLOAT;
     return true;
   case kVkFormatBc1RgbUnormBlock:
-    *out = RHITextureFormat::BC1_RGB_UNORM_BLOCK;
+    *out = RHIFormat::BC1_RGB_UNORM_BLOCK;
     return true;
   case kVkFormatBc1RgbSrgbBlock:
-    *out = RHITextureFormat::BC1_RGB_SRGB_BLOCK;
+    *out = RHIFormat::BC1_RGB_SRGB_BLOCK;
     return true;
   case kVkFormatBc1RgbaUnormBlock:
-    *out = RHITextureFormat::BC1_RGBA_UNORM_BLOCK;
+    *out = RHIFormat::BC1_RGBA_UNORM_BLOCK;
     return true;
   case kVkFormatBc1RgbaSrgbBlock:
-    *out = RHITextureFormat::BC1_RGBA_SRGB_BLOCK;
+    *out = RHIFormat::BC1_RGBA_SRGB_BLOCK;
     return true;
   case kVkFormatBc2UnormBlock:
-    *out = RHITextureFormat::BC2_UNORM_BLOCK;
+    *out = RHIFormat::BC2_UNORM_BLOCK;
     return true;
   case kVkFormatBc2SrgbBlock:
-    *out = RHITextureFormat::BC2_SRGB_BLOCK;
+    *out = RHIFormat::BC2_SRGB_BLOCK;
     return true;
   case kVkFormatBc3UnormBlock:
-    *out = RHITextureFormat::BC3_UNORM_BLOCK;
+    *out = RHIFormat::BC3_UNORM_BLOCK;
     return true;
   case kVkFormatBc3SrgbBlock:
-    *out = RHITextureFormat::BC3_SRGB_BLOCK;
+    *out = RHIFormat::BC3_SRGB_BLOCK;
     return true;
   case kVkFormatBc4UnormBlock:
-    *out = RHITextureFormat::BC4_UNORM_BLOCK;
+    *out = RHIFormat::BC4_UNORM_BLOCK;
     return true;
   case kVkFormatBc5UnormBlock:
-    *out = RHITextureFormat::BC5_UNORM_BLOCK;
+    *out = RHIFormat::BC5_UNORM_BLOCK;
     return true;
   case kVkFormatBc6hUfloatBlock:
-    *out = RHITextureFormat::BC6H_UFLOAT_BLOCK;
+    *out = RHIFormat::BC6H_UFLOAT_BLOCK;
     return true;
   case kVkFormatBc6hSfloatBlock:
-    *out = RHITextureFormat::BC6H_SFLOAT_BLOCK;
+    *out = RHIFormat::BC6H_SFLOAT_BLOCK;
     return true;
   case kVkFormatBc7UnormBlock:
-    *out = RHITextureFormat::BC7_UNORM_BLOCK;
+    *out = RHIFormat::BC7_UNORM_BLOCK;
     return true;
   case kVkFormatBc7SrgbBlock:
-    *out = RHITextureFormat::BC7_SRGB_BLOCK;
+    *out = RHIFormat::BC7_SRGB_BLOCK;
     return true;
   case kVkFormatEtc2R8G8B8UnormBlock:
-    *out = RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK;
+    *out = RHIFormat::ETC2_R8G8B8_UNORM_BLOCK;
     return true;
   case kVkFormatEtc2R8G8B8SrgbBlock:
-    *out = RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK;
+    *out = RHIFormat::ETC2_R8G8B8_SRGB_BLOCK;
     return true;
   case kVkFormatEtc2R8G8B8A8UnormBlock:
-    *out = RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK;
+    *out = RHIFormat::ETC2_R8G8B8A8_UNORM_BLOCK;
     return true;
   case kVkFormatEtc2R8G8B8A8SrgbBlock:
-    *out = RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK;
+    *out = RHIFormat::ETC2_R8G8B8A8_SRGB_BLOCK;
     return true;
   case kVkFormatAstc4x4UnormBlock:
-    *out = RHITextureFormat::ASTC_4x4_UNORM_BLOCK;
+    *out = RHIFormat::ASTC_4x4_UNORM_BLOCK;
     return true;
   case kVkFormatAstc4x4SrgbBlock:
-    *out = RHITextureFormat::ASTC_4x4_SRGB_BLOCK;
+    *out = RHIFormat::ASTC_4x4_SRGB_BLOCK;
     return true;
   default:
     return false;
   }
 }
 
-bool LinearEquivalentTextureFormat(RHITextureFormat format,
-                                   RHITextureFormat *out) {
+bool LinearEquivalentTextureFormat(RHIFormat format,
+                                   RHIFormat *out) {
   if (!out) {
     return false;
   }
   switch (format) {
-  case RHITextureFormat::R8G8B8A8_SRGB:
-    *out = RHITextureFormat::R8G8B8A8_UNORM;
+  case RHIFormat::R8G8B8A8_SRGB:
+    *out = RHIFormat::R8G8B8A8_UNORM;
     return true;
-  case RHITextureFormat::B8G8R8A8_SRGB:
-    *out = RHITextureFormat::B8G8R8A8_UNORM;
+  case RHIFormat::B8G8R8A8_SRGB:
+    *out = RHIFormat::B8G8R8A8_UNORM;
     return true;
-  case RHITextureFormat::BC1_RGB_SRGB_BLOCK:
-    *out = RHITextureFormat::BC1_RGB_UNORM_BLOCK;
+  case RHIFormat::BC1_RGB_SRGB_BLOCK:
+    *out = RHIFormat::BC1_RGB_UNORM_BLOCK;
     return true;
-  case RHITextureFormat::BC1_RGBA_SRGB_BLOCK:
-    *out = RHITextureFormat::BC1_RGBA_UNORM_BLOCK;
+  case RHIFormat::BC1_RGBA_SRGB_BLOCK:
+    *out = RHIFormat::BC1_RGBA_UNORM_BLOCK;
     return true;
-  case RHITextureFormat::BC2_SRGB_BLOCK:
-    *out = RHITextureFormat::BC2_UNORM_BLOCK;
+  case RHIFormat::BC2_SRGB_BLOCK:
+    *out = RHIFormat::BC2_UNORM_BLOCK;
     return true;
-  case RHITextureFormat::BC3_SRGB_BLOCK:
-    *out = RHITextureFormat::BC3_UNORM_BLOCK;
+  case RHIFormat::BC3_SRGB_BLOCK:
+    *out = RHIFormat::BC3_UNORM_BLOCK;
     return true;
-  case RHITextureFormat::BC7_SRGB_BLOCK:
-    *out = RHITextureFormat::BC7_UNORM_BLOCK;
+  case RHIFormat::BC7_SRGB_BLOCK:
+    *out = RHIFormat::BC7_UNORM_BLOCK;
     return true;
-  case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK:
-    *out = RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK;
+  case RHIFormat::ETC2_R8G8B8_SRGB_BLOCK:
+    *out = RHIFormat::ETC2_R8G8B8_UNORM_BLOCK;
     return true;
-  case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
-    *out = RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK;
+  case RHIFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
+    *out = RHIFormat::ETC2_R8G8B8A8_UNORM_BLOCK;
     return true;
-  case RHITextureFormat::ASTC_4x4_SRGB_BLOCK:
-    *out = RHITextureFormat::ASTC_4x4_UNORM_BLOCK;
+  case RHIFormat::ASTC_4x4_SRGB_BLOCK:
+    *out = RHIFormat::ASTC_4x4_UNORM_BLOCK;
     return true;
   default:
     return false;
@@ -358,8 +358,8 @@ bool LinearEquivalentTextureFormat(RHITextureFormat format,
 }
 
 bool SupportsKTX2TranscodeOutput(const IRHIDevice *device,
-                                 RHITextureFormat linear,
-                                 RHITextureFormat srgb) {
+                                 RHIFormat linear,
+                                 RHIFormat srgb) {
   if (!device) {
     return false;
   }
@@ -373,10 +373,10 @@ constexpr RHITextureFormatFeatureFlags RequiredTextureUploadFeatures() {
 }
 
 std::string DescribeTextureFormatFeatureState(const IRHIDevice *device,
-                                              RHITextureFormat format) {
+                                              RHIFormat format) {
   const RHITextureFormatFeatureFlags features =
       device ? device->GetTextureFormatFeatures(format) : 0u;
-  return std::string(RHITextureFormatName(format)) + "=" +
+  return std::string(RHIFormatName(format)) + "=" +
          RHITextureFormatFeatureFlagsToString(features);
 }
 
@@ -384,8 +384,8 @@ std::string DescribeTextureUploadFormatChoice(
     const IRHIDevice *device,
     const ResourceManager::TextureUploadFormatChoice &choice) {
   return "requested format " +
-         std::string(RHITextureFormatName(choice.requested_format)) +
-         ", selected format " + RHITextureFormatName(choice.selected_format) +
+         std::string(RHIFormatName(choice.requested_format)) +
+         ", selected format " + RHIFormatName(choice.selected_format) +
          ", required features " +
          RHITextureFormatFeatureFlagsToString(RequiredTextureUploadFeatures()) +
          ", selected features " +
@@ -399,10 +399,10 @@ std::string DescribeRGBA32KTXFallbackFeatureState(const IRHIDevice *device) {
          RHITextureFormatFeatureFlagsToString(RequiredTextureUploadFeatures()) +
          ", " +
          DescribeTextureFormatFeatureState(device,
-                                           RHITextureFormat::R8G8B8A8_UNORM) +
+                                           RHIFormat::R8G8B8A8_UNORM) +
          ", " +
          DescribeTextureFormatFeatureState(device,
-                                           RHITextureFormat::R8G8B8A8_SRGB);
+                                           RHIFormat::R8G8B8A8_SRGB);
 }
 
 ktx_transcode_fmt_e
@@ -860,19 +860,19 @@ ResourceManager::ChooseTextureUploadFormat(const IRHIDevice *device,
                                            bool srgb) {
   TextureUploadFormatChoice choice;
   choice.requested_format =
-      srgb ? RHITextureFormat::R8G8B8A8_SRGB : RHITextureFormat::R8G8B8A8_UNORM;
+      srgb ? RHIFormat::R8G8B8A8_SRGB : RHIFormat::R8G8B8A8_UNORM;
   choice.selected_format = choice.requested_format;
   if (!device) {
     return choice;
   }
 
   const RHITextureFormatFeatureFlags required = RequiredTextureUploadFeatures();
-  std::vector<RHITextureFormat> candidates{choice.requested_format};
+  std::vector<RHIFormat> candidates{choice.requested_format};
   if (srgb) {
-    candidates.push_back(RHITextureFormat::R8G8B8A8_UNORM);
+    candidates.push_back(RHIFormat::R8G8B8A8_UNORM);
   }
 
-  const RHITextureFormat selected = ChooseSupportedTextureFormat(
+  const RHIFormat selected = ChooseSupportedTextureFormat(
       *device, candidates, required, choice.requested_format);
   choice.selected_format = selected;
   choice.supported = HasTextureFormatFeatures(
@@ -885,17 +885,17 @@ ResourceManager::ChooseTextureUploadFormat(const IRHIDevice *device,
 ResourceManager::TextureUploadFormatChoice
 ResourceManager::ChooseFloatTextureUploadFormat(const IRHIDevice *device) {
   TextureUploadFormatChoice choice;
-  choice.requested_format = RHITextureFormat::R32G32B32A32_SFLOAT;
+  choice.requested_format = RHIFormat::R32G32B32A32_SFLOAT;
   choice.selected_format = choice.requested_format;
   if (!device) {
     return choice;
   }
 
   const RHITextureFormatFeatureFlags required = RequiredTextureUploadFeatures();
-  const RHITextureFormat selected =
+  const RHIFormat selected =
       ChooseSupportedTextureFormat(*device,
-                                   {RHITextureFormat::R32G32B32A32_SFLOAT,
-                                    RHITextureFormat::R16G16B16A16_SFLOAT},
+                                   {RHIFormat::R32G32B32A32_SFLOAT,
+                                    RHIFormat::R16G16B16A16_SFLOAT},
                                    required, choice.requested_format);
   choice.selected_format = selected;
   choice.supported = HasTextureFormatFeatures(
@@ -907,7 +907,7 @@ ResourceManager::ChooseFloatTextureUploadFormat(const IRHIDevice *device) {
 
 ResourceManager::TextureUploadFormatChoice
 ResourceManager::ChooseKTX2UploadFormat(const IRHIDevice *device,
-                                        RHITextureFormat file_format) {
+                                        RHIFormat file_format) {
   TextureUploadFormatChoice choice;
   choice.requested_format = file_format;
   choice.selected_format = file_format;
@@ -916,13 +916,13 @@ ResourceManager::ChooseKTX2UploadFormat(const IRHIDevice *device,
   }
 
   const RHITextureFormatFeatureFlags required = RequiredTextureUploadFeatures();
-  std::vector<RHITextureFormat> candidates{file_format};
-  RHITextureFormat linear_fallback = file_format;
+  std::vector<RHIFormat> candidates{file_format};
+  RHIFormat linear_fallback = file_format;
   if (LinearEquivalentTextureFormat(file_format, &linear_fallback)) {
     candidates.push_back(linear_fallback);
   }
 
-  const RHITextureFormat selected =
+  const RHIFormat selected =
       ChooseSupportedTextureFormat(*device, candidates, required, file_format);
   choice.selected_format = selected;
   choice.supported = HasTextureFormatFeatures(
@@ -935,25 +935,25 @@ ResourceManager::ChooseKTX2UploadFormat(const IRHIDevice *device,
 ResourceManager::KTX2TranscodeTargetChoice
 ResourceManager::ChooseKTX2TranscodeTarget(const IRHIDevice *device) {
   if (SupportsKTX2TranscodeOutput(device,
-                                  RHITextureFormat::ASTC_4x4_UNORM_BLOCK,
-                                  RHITextureFormat::ASTC_4x4_SRGB_BLOCK)) {
+                                  RHIFormat::ASTC_4x4_UNORM_BLOCK,
+                                  RHIFormat::ASTC_4x4_SRGB_BLOCK)) {
     return {KTX2TranscodeTarget::ASTC_4x4_RGBA, "ASTC_4x4_RGBA", true, true};
   }
   if (SupportsKTX2TranscodeOutput(device,
-                                  RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK,
-                                  RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK)) {
+                                  RHIFormat::ETC2_R8G8B8A8_UNORM_BLOCK,
+                                  RHIFormat::ETC2_R8G8B8A8_SRGB_BLOCK)) {
     return {KTX2TranscodeTarget::ETC2_RGBA, "ETC2_RGBA", true, true};
   }
-  if (SupportsKTX2TranscodeOutput(device, RHITextureFormat::BC7_UNORM_BLOCK,
-                                  RHITextureFormat::BC7_SRGB_BLOCK)) {
+  if (SupportsKTX2TranscodeOutput(device, RHIFormat::BC7_UNORM_BLOCK,
+                                  RHIFormat::BC7_SRGB_BLOCK)) {
     return {KTX2TranscodeTarget::BC7_RGBA, "BC7_RGBA", true, true};
   }
-  if (SupportsKTX2TranscodeOutput(device, RHITextureFormat::BC3_UNORM_BLOCK,
-                                  RHITextureFormat::BC3_SRGB_BLOCK)) {
+  if (SupportsKTX2TranscodeOutput(device, RHIFormat::BC3_UNORM_BLOCK,
+                                  RHIFormat::BC3_SRGB_BLOCK)) {
     return {KTX2TranscodeTarget::BC3_RGBA, "BC3_RGBA", true, true};
   }
-  if (SupportsKTX2TranscodeOutput(device, RHITextureFormat::R8G8B8A8_UNORM,
-                                  RHITextureFormat::R8G8B8A8_SRGB)) {
+  if (SupportsKTX2TranscodeOutput(device, RHIFormat::R8G8B8A8_UNORM,
+                                  RHIFormat::R8G8B8A8_SRGB)) {
     return {KTX2TranscodeTarget::RGBA32, "RGBA32", false, true};
   }
   return {};
@@ -1083,10 +1083,8 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
     if (filename.empty()) {
       filename = logical_filename;
     }
-    std::replace(filename.begin(), filename.end(), '\\',
-                 std::filesystem::path::preferred_separator);
-    std::replace(logical_filename.begin(), logical_filename.end(), '\\',
-                 std::filesystem::path::preferred_separator);
+    std::replace(filename.begin(), filename.end(), '\\', '/');
+    std::replace(logical_filename.begin(), logical_filename.end(), '\\', '/');
     std::filesystem::path resolved = filename;
     if (!resolved.is_absolute()) {
       resolved = std::filesystem::path(path).parent_path() / resolved;
@@ -1693,8 +1691,8 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
         LOG_WARN("Falling back embedded glTF texture upload format for {} "
                  "from {} to {}",
                  texture->path_,
-                 RHITextureFormatName(upload_format.requested_format),
-                 RHITextureFormatName(upload_format.selected_format));
+                 RHIFormatName(upload_format.requested_format),
+                 RHIFormatName(upload_format.selected_format));
       }
 
       texture->rhi_texture_ =
@@ -2778,8 +2776,8 @@ ResourceManager::LoadTextureFromFile(const std::string &path, bool srgb) {
   }
   if (upload_format.used_fallback) {
     LOG_WARN("Falling back texture upload format for {} from {} to {}", path,
-             RHITextureFormatName(upload_format.requested_format),
-             RHITextureFormatName(upload_format.selected_format));
+             RHIFormatName(upload_format.requested_format),
+             RHIFormatName(upload_format.selected_format));
   }
 
   // Create GPU texture
@@ -2891,13 +2889,13 @@ ResourceManager::LoadEXRTextureFromFile(const std::string &path) {
   }
   if (upload_format.used_fallback) {
     LOG_WARN("Falling back EXR/HDR texture upload format for {} from {} to {}",
-             path, RHITextureFormatName(upload_format.requested_format),
-             RHITextureFormatName(upload_format.selected_format));
+             path, RHIFormatName(upload_format.requested_format),
+             RHIFormatName(upload_format.selected_format));
   }
 
   std::vector<uint16_t> half_pixels;
   const void *upload_pixels = pixels.data();
-  if (upload_format.selected_format == RHITextureFormat::R16G16B16A16_SFLOAT) {
+  if (upload_format.selected_format == RHIFormat::R16G16B16A16_SFLOAT) {
     half_pixels = ConvertFloatRGBA32ToFloatRGBA16(pixels);
     upload_pixels = half_pixels.data();
   }
@@ -2966,7 +2964,7 @@ ResourceManager::LoadKTX2TextureFromFile(const std::string &path) {
     }
   }
 
-  RHITextureFormat format = RHITextureFormat::R8G8B8A8_UNORM;
+  RHIFormat format = RHIFormat::R8G8B8A8_UNORM;
   if (!TextureFormatFromVkFormat(ktx_texture->vkFormat, &format)) {
     SetLastError("Unsupported KTX2 vkFormat " +
                  std::to_string(ktx_texture->vkFormat) + " in " + path);
@@ -2979,19 +2977,19 @@ ResourceManager::LoadKTX2TextureFromFile(const std::string &path) {
   if (!upload_format.supported) {
     SetLastError(
         "KTX2 format " +
-        std::string(RHITextureFormatName(upload_format.requested_format)) +
+        std::string(RHIFormatName(upload_format.requested_format)) +
         " is not supported for sampled uploads by this RHI device for " + path +
         " (" + DescribeTextureUploadFormatChoice(device_, upload_format) + ")");
     LOG_ERROR("KTX2 format {} is not supported for sampled uploads by this RHI "
               "device for {} ({})",
-              RHITextureFormatName(upload_format.requested_format), path,
+              RHIFormatName(upload_format.requested_format), path,
               DescribeTextureUploadFormatChoice(device_, upload_format));
     return nullptr;
   }
   if (upload_format.used_fallback) {
     LOG_WARN("Falling back KTX2 texture upload format for {} from {} to {}",
-             path, RHITextureFormatName(upload_format.requested_format),
-             RHITextureFormatName(upload_format.selected_format));
+             path, RHIFormatName(upload_format.requested_format),
+             RHIFormatName(upload_format.selected_format));
     format = upload_format.selected_format;
   }
   if (ktx_texture->baseDepth > 1) {

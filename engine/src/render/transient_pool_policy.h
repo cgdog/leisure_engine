@@ -22,14 +22,16 @@ inline bool SameRenderTextureDesc(const RenderTextureDesc &a,
   return a.width == b.width && a.height == b.height &&
          a.mip_levels == b.mip_levels && a.array_layers == b.array_layers &&
          a.format == b.format && a.sampled == b.sampled &&
-         a.filter == b.filter && a.address_mode == b.address_mode;
+         a.filter == b.filter && a.address_mode == b.address_mode &&
+         a.optimized_clear_value == b.optimized_clear_value;
 }
 
 inline bool SameRenderTextureViewDesc(const RenderTextureDesc &a,
                                       const RenderTextureDesc &b) {
   return a.format == b.format && a.sampled == b.sampled &&
          a.mip_levels == b.mip_levels && a.array_layers == b.array_layers &&
-         a.filter == b.filter && a.address_mode == b.address_mode;
+         a.filter == b.filter && a.address_mode == b.address_mode &&
+         a.optimized_clear_value == b.optimized_clear_value;
 }
 
 inline TransientTextureReuseDecision EvaluateTransientTextureReuse(
@@ -148,7 +150,10 @@ CanReuseTransientBuffer(const RenderGraphBufferDesc &cached,
   if (oversized_reuse) {
     *oversized_reuse = false;
   }
-  if (cached.usage != requested.usage || cached.size < requested.size) {
+  if (cached.usage != requested.usage ||
+      cached.structure_stride != requested.structure_stride ||
+      cached.memory_class != requested.memory_class ||
+      cached.size < requested.size) {
     return false;
   }
   if (cached.size == requested.size) {

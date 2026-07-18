@@ -1,5 +1,23 @@
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/LeisureRHIBackends.cmake")
 
+function(leisure_suppress_third_party_warnings target)
+    if(MSVC)
+        # Some vendored projects add their own /W level. Remove it before
+        # selecting /W0 so cl does not emit D9025 for every source file.
+        get_target_property(_leisure_compile_options
+            ${target} COMPILE_OPTIONS)
+        if(_leisure_compile_options)
+            list(FILTER _leisure_compile_options
+                EXCLUDE REGEX "^/W[0-4]$")
+            set_property(TARGET ${target} PROPERTY COMPILE_OPTIONS
+                ${_leisure_compile_options})
+        endif()
+        target_compile_options(${target} PRIVATE /W0)
+    else()
+        target_compile_options(${target} PRIVATE -w)
+    endif()
+endfunction()
+
 add_subdirectory(glfw-3.4)
 if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
     add_subdirectory(VulkanMemoryAllocator-3.3.0)
@@ -9,14 +27,14 @@ set(SPDLOG_SYSTEM_INCLUDES ON)
 add_subdirectory(spdlog-1.17.0)
 add_subdirectory(googletest-1.17.0)
 add_subdirectory(tinyobjloader-release)
+target_compile_definitions(tinyobjloader PRIVATE
+    $<$<CXX_COMPILER_ID:MSVC>:TINYOBJLOADER_DISABLE_FAST_FLOAT>)
 add_subdirectory(tinygltf-release)
 
 # Fixed ufbx snapshot fcc5d6ba444cfd3eb80677dba5e37e493941abe5.
 add_library(leisure_ufbx STATIC ufbx-fcc5d6b/ufbx.c)
 target_include_directories(leisure_ufbx PUBLIC ufbx-fcc5d6b)
-target_compile_options(leisure_ufbx PRIVATE
-    $<$<C_COMPILER_ID:MSVC>:/W0>
-    $<$<NOT:$<C_COMPILER_ID:MSVC>>:-w>)
+leisure_suppress_third_party_warnings(leisure_ufbx)
 
 set(LEISURE_TINYEXR_SOURCE_DIR
     "${CMAKE_CURRENT_SOURCE_DIR}/tinyexr-1.0.12")
@@ -29,10 +47,7 @@ target_include_directories(leisure_tinyexr
         ${LEISURE_TINYEXR_SOURCE_DIR}
         ${LEISURE_TINYEXR_SOURCE_DIR}/deps/miniz
 )
-target_compile_options(leisure_tinyexr PRIVATE
-    $<$<CXX_COMPILER_ID:MSVC>:/W0>
-    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>
-)
+leisure_suppress_third_party_warnings(leisure_tinyexr)
 
 set(KTX_FEATURE_TESTS OFF CACHE BOOL "" FORCE)
 set(KTX_FEATURE_TOOLS OFF CACHE BOOL "" FORCE)
@@ -60,10 +75,7 @@ else()
 endif()
 foreach(_leisure_ktx_target IN ITEMS ktx ktx_read)
     if(TARGET ${_leisure_ktx_target})
-        target_compile_options(${_leisure_ktx_target} PRIVATE
-            $<$<CXX_COMPILER_ID:MSVC>:/W0>
-            $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>
-        )
+        leisure_suppress_third_party_warnings(${_leisure_ktx_target})
     endif()
 endforeach()
 
@@ -74,10 +86,12 @@ set(GENERATE_DEBUG_SYMBOLS OFF CACHE BOOL "" FORCE)
 set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
 set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
 set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
 add_subdirectory(JoltPhysics-5.5.0/Build EXCLUDE_FROM_ALL)
 
 if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS OR
-   "METAL" IN_LIST LEISURE_RHI_BACKENDS)
+   "METAL" IN_LIST LEISURE_RHI_BACKENDS OR
+   "D3D12" IN_LIST LEISURE_RHI_BACKENDS)
     add_library(leisure_imgui STATIC
         imgui-1.92.6/imgui.cpp
         imgui-1.92.6/imgui_draw.cpp
@@ -100,6 +114,10 @@ if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS OR
             imgui-1.92.6/backends/imgui_impl_metal.mm)
         target_compile_definitions(leisure_imgui PUBLIC IMGUI_IMPL_METAL_CPP)
     endif()
+    if("D3D12" IN_LIST LEISURE_RHI_BACKENDS)
+        target_sources(leisure_imgui PRIVATE
+            imgui-1.92.6/backends/imgui_impl_dx12.cpp)
+    endif()
     target_include_directories(leisure_imgui
         PUBLIC
             ${CMAKE_CURRENT_SOURCE_DIR}/imgui-1.92.6
@@ -118,8 +136,8 @@ if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS OR
             "-framework QuartzCore"
             "-framework Metal")
     endif()
-    target_compile_options(leisure_imgui PRIVATE
-        $<$<CXX_COMPILER_ID:MSVC>:/W0>
-        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>
-    )
+    if("D3D12" IN_LIST LEISURE_RHI_BACKENDS)
+        target_link_libraries(leisure_imgui PUBLIC glfw d3d12 dxgi)
+    endif()
+    leisure_suppress_third_party_warnings(leisure_imgui)
 endif()

@@ -15,9 +15,47 @@ void SetError(std::string* destination, std::string message) {
     }
 }
 
+std::filesystem::path CanonicalizeExistingPrefix(
+    const std::filesystem::path& path, std::error_code& error) {
+    error.clear();
+    std::filesystem::path existing = path;
+    std::filesystem::path missing_suffix;
+
+    while (!existing.empty()) {
+        const auto status = std::filesystem::symlink_status(existing, error);
+        if (!error && status.type() != std::filesystem::file_type::not_found) {
+            const auto canonical = std::filesystem::canonical(existing, error);
+            if (error) {
+                return {};
+            }
+            return missing_suffix.empty()
+                ? canonical
+                : (canonical / missing_suffix).lexically_normal();
+        }
+        if (error && error != std::errc::no_such_file_or_directory) {
+            return {};
+        }
+        error.clear();
+
+        const auto parent = existing.parent_path();
+        if (parent == existing) {
+            error = std::make_error_code(std::errc::no_such_file_or_directory);
+            return {};
+        }
+        const auto component = existing.filename();
+        missing_suffix = missing_suffix.empty()
+            ? component
+            : component / missing_suffix;
+        existing = parent;
+    }
+
+    error = std::make_error_code(std::errc::no_such_file_or_directory);
+    return {};
+}
+
 std::filesystem::path Normalize(const std::filesystem::path& path) {
     std::error_code error;
-    const auto canonical = std::filesystem::weakly_canonical(path, error);
+    const auto canonical = CanonicalizeExistingPrefix(path, error);
     return error ? path.lexically_normal() : canonical;
 }
 
@@ -174,7 +212,17 @@ ResourceLocation ResourceLocator::Resolve(std::string_view identifier) const {
         return result;
     }
 
-    result.physical_path = Normalize(mount->root / result.relative_path);
+    const auto candidate = mount->root / result.relative_path;
+    std::error_code canonical_error;
+    result.physical_path =
+        CanonicalizeExistingPrefix(candidate, canonical_error);
+    if (canonical_error) {
+        // Containment cannot be proven safely when canonicalization fails
+        // (notably for inaccessible or unsupported directory symlinks).
+        result.physical_path = candidate.lexically_normal();
+        result.error = ResourceLocationError::EscapesMount;
+        return result;
+    }
     if (!IsInsideRoot(result.physical_path, mount->root)) {
         result.error = ResourceLocationError::EscapesMount;
         return result;

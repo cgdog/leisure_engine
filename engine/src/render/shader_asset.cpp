@@ -100,6 +100,7 @@ bool ValidateDependencyRecursive(const ResourceLocator &locator,
     }
     const std::filesystem::path include(include_path);
     if (include.is_absolute() || include.has_root_name() ||
+        include.has_root_directory() ||
         include_path.find("://") != std::string::npos) {
       result->error = ShaderAssetError::InvalidReference;
       result->message = "Shader include must be relative at '" +

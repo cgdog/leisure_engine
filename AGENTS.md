@@ -26,9 +26,9 @@ reviewed and required no content change.
 - Build system: CMake.
 - IDE: VS Code.
 - Shader language: Slang (`.slang`), currently compiled to SPIR-V for Vulkan.
-- Current graphics backend: Vulkan only.
+- Current graphics backends: Vulkan and Metal.
 - Current physics backend: Jolt Physics 5.5.0.
-- Planned graphics backends: Metal, D3D12, and potentially others.
+- Planned graphics backends: D3D12 and potentially others.
 
 Do not use C++20 modules.
 
@@ -85,8 +85,8 @@ Do not use C++20 modules.
 
 ## Build And Run
 
-Typical build (the `Default` preset selects Metal on macOS, D3D12 on Windows,
-and Vulkan on other platforms):
+Typical build (the `Default` preset selects Metal on macOS and Vulkan on
+Windows and Linux):
 
 ```sh
 cmake --preset Default
@@ -112,7 +112,8 @@ The RHI backend is selected with the `LEISURE_RHI_BACKEND` CMake cache variable:
 cmake -S . -B build -DLEISURE_RHI_BACKEND=VULKAN
 ```
 
-`VULKAN` is the only implemented backend today. `METAL` and `D3D12` are placeholders in the factory layer.
+`VULKAN` and `METAL` are implemented. `D3D12` remains a future backend and is
+rejected at configure time.
 
 Compile shaders with:
 
@@ -122,10 +123,11 @@ engine/shaders/compile_shaders.sh
 
 This script expects `slangc` either on `PATH` or under `$VULKAN_SDK/bin/slangc`.
 
-CMake itself discovers Slang through `slangConfig.cmake`. It searches
-`LEISURE_SLANG_ROOT`, `SLANG_ROOT`, `VULKAN_SDK`, repository-local Slang
-installations, and normal CMake package paths. Configuration must fail if the
-Slang package, runtime, compiler, or required compiler plugins are missing.
+CMake discovers Slang either through `slangConfig.cmake` or through a complete
+SDK binary layout containing headers, the runtime library, `slangc`, and the
+required compiler plugins. It searches `LEISURE_SLANG_ROOT`, `SLANG_ROOT`,
+`VULKAN_SDK`, repository-local Slang installations, and normal CMake package
+paths. Configuration must fail if any required component is missing.
 Runtime C++ code must not reconstruct the SDK path from environment variables.
 
 Create the distributable ZIP with:
@@ -136,7 +138,9 @@ cmake --build build --target package
 
 The package keeps executables, `slangc`, dynamically loaded Slang plugins, and
 runtime libraries together at its top level. Keep shaders and assets in their
-existing subdirectories.
+existing subdirectories. On Windows, package project-owned runtime components
+explicitly; do not recursively copy OS, API-set, Vulkan-loader, or MSVC-runtime
+DLLs discovered on the build machine.
 
 External game targets can include `cmake/LeisureRuntimeAssets.cmake` and call
 `leisure_copy_runtime_assets(target ASSET_ROOT /path/to/assets)` to copy engine
@@ -1025,8 +1029,8 @@ Some examples currently use local absolute paths and direct GLFW input. That is 
 
 ## Known State And Priorities
 
-- Vulkan is the only working RHI backend.
-- Metal and D3D12 are future targets, so design new rendering APIs around abstract RHI concepts.
+- Vulkan and Metal are working RHI backends.
+- D3D12 is a future target, so design new rendering APIs around abstract RHI concepts.
 - Primitive rendering is implemented for quad, sphere, capsule, cylinder, cube, icosphere, cone, and related meshes.
 - Jolt rigid bodies and `CharacterVirtual`-based capsule character control are integrated behind the public physics wrapper.
 - Instanced rendering supports per-instance transforms/colors through backend-independent renderer and scene APIs.

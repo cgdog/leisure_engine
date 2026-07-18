@@ -18,7 +18,8 @@ namespace leisure {
     enum class RHIDescriptorType : uint32_t {
         CombinedImageSampler = 0,
         UniformBuffer = 1,
-        StorageBuffer = 2,
+        ReadOnlyStorageBuffer = 2,
+        ReadWriteStorageBuffer = 3,
     };
 
     /**
@@ -27,6 +28,9 @@ namespace leisure {
     struct RHIBindGroupLayoutBinding {
         uint32_t set = 0;
         uint32_t binding = 0;
+        // Separate texture/sampler namespaces (D3D12 t#/s#) may assign the
+        // sampler a different native register. UINT32_MAX means `binding`.
+        uint32_t sampler_binding = UINT32_MAX;
         RHIDescriptorType descriptor_type = RHIDescriptorType::CombinedImageSampler;
         uint32_t descriptor_count = 1;
         uint32_t stage_flags = 0;  // Shader stage visibility flags

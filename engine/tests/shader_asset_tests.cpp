@@ -803,11 +803,15 @@ TEST(BuiltinShaderSchemaTest, SkyboxShaderContainsNoMaterialRenderState) {
 
 TEST(PipelineVariantKeyTest, DistinguishesEveryCompatibilityDimension) {
   PipelineVariantKey base;
-  base.color_attachment_format = Format::R16G16B16A16_SFLOAT;
+  base.color_attachment_format = RHIFormat::R16G16B16A16_SFLOAT;
   base.color_attachment_count = 2;
-  base.depth_attachment_format = Format::D32_SFLOAT;
+  base.depth_attachment_format = RHIFormat::D32_SFLOAT;
   base.vertex_bindings = {{0, 32, InputRate::Vertex}};
-  base.vertex_attributes = {{0, 0, 0, RHIFormat::R32G32B32_SFLOAT}};
+  base.vertex_attributes = {{.location = 0,
+                             .semantic = RHIVertexSemantic::Position,
+                             .binding = 0,
+                             .offset = 0,
+                             .format = RHIFormat::R32G32B32_SFLOAT}};
   base.sample_count = 1;
   base.backend_compatibility_bits = 1;
 
@@ -820,12 +824,12 @@ TEST(PipelineVariantKeyTest, DistinguishesEveryCompatibilityDimension) {
     keys.emplace(std::move(changed), static_cast<int>(keys.size()));
   };
   add_mutation([](PipelineVariantKey *key) {
-    key->color_attachment_format = Format::B8G8R8A8_SRGB;
+    key->color_attachment_format = RHIFormat::B8G8R8A8_SRGB;
   });
   add_mutation(
       [](PipelineVariantKey *key) { key->color_attachment_count = 3; });
   add_mutation([](PipelineVariantKey *key) {
-    key->depth_attachment_format = Format::Undefined;
+    key->depth_attachment_format = RHIFormat::Undefined;
   });
   add_mutation(
       [](PipelineVariantKey *key) { key->vertex_bindings[0].stride = 48; });

@@ -104,12 +104,16 @@ void AppendDefineArguments(std::vector<std::string>* arguments,
 
 const char* SlangTargetName(RHIShaderTarget target) {
     switch (target) {
+        case RHIShaderTarget::DXIL:
+            return "dxil";
         case RHIShaderTarget::MetalMSL:
             return "metal";
         case RHIShaderTarget::SPIRV:
-        case RHIShaderTarget::BackendDefault:
-        default:
             return "spirv";
+        case RHIShaderTarget::Unknown:
+        default:
+            throw std::invalid_argument(
+                "A concrete Slang shader target is required");
     }
 }
 
@@ -495,8 +499,9 @@ std::vector<std::string> ShaderCompiler::BuildSlangCompileArguments(
         input_path,
         "-target",
         SlangTargetName(target),
-        "-entry",
-        entry_point,
+         "-entry",
+         entry_point,
+         "-matrix-layout-column-major",
     };
     if (options.enable_debug_info) {
         arguments.push_back("-g");
@@ -505,6 +510,16 @@ std::vector<std::string> ShaderCompiler::BuildSlangCompileArguments(
         arguments.push_back("-DLE_SHADER_TARGET_METAL=1");
         arguments.push_back("-DLE_SHADER_TARGET_VULKAN=0");
         arguments.push_back("-Wno-40100");
+    } else if (target == RHIShaderTarget::DXIL) {
+        arguments.push_back("-profile");
+        arguments.push_back("sm_6_0");
+        arguments.push_back("-DLE_SHADER_TARGET_D3D12=1");
+        arguments.push_back("-DLE_SHADER_TARGET_VULKAN=0");
+        arguments.push_back("-DLE_SHADER_TARGET_METAL=0");
+    } else if (target == RHIShaderTarget::SPIRV) {
+        arguments.push_back("-DLE_SHADER_TARGET_VULKAN=1");
+        arguments.push_back("-DLE_SHADER_TARGET_METAL=0");
+        arguments.push_back("-DLE_SHADER_TARGET_D3D12=0");
     }
     AppendDefineArguments(&arguments, options.defines);
     arguments.push_back("-o");
@@ -634,47 +649,55 @@ int ShaderCompiler::ExecuteCompiler(
 #endif
 }
 
-std::vector<uint32_t> ShaderCompiler::CompileSlangToSPIRV(
+std::vector<uint8_t> ShaderCompiler::CompileSlangToBinary(
     const std::string& input_path,
+    RHIShaderTarget target,
     const std::string& entry_point,
     const std::string& output_path,
     const ShaderCompileOptions& options) {
     const std::filesystem::path slangc = GetSlangcPath();
     const bool uses_temporary_output = output_path.empty();
 
-    std::filesystem::path spv_output = output_path;
+    if (target != RHIShaderTarget::SPIRV &&
+        target != RHIShaderTarget::DXIL) {
+        throw std::invalid_argument(
+            "CompileSlangToBinary requires SPIR-V or DXIL target");
+    }
+    std::filesystem::path binary_output = output_path;
     if (uses_temporary_output) {
         const auto timestamp =
             std::chrono::steady_clock::now().time_since_epoch().count();
         const auto hash = std::hash<std::string>{}(
             input_path + entry_point + std::to_string(timestamp));
-        spv_output = std::filesystem::temp_directory_path() /
-            ("leisure_shader_" + std::to_string(hash) + ".spv");
+        const char* extension =
+            target == RHIShaderTarget::DXIL ? ".dxil" : ".spv";
+        binary_output = std::filesystem::temp_directory_path() /
+            ("leisure_shader_" + std::to_string(hash) + extension);
     } else {
-        CleanupArtifactCacheOnceIfNeeded(spv_output);
+        CleanupArtifactCacheOnceIfNeeded(binary_output);
         if (!options.force_recompile &&
-            IsCachedArtifactCurrent(input_path, spv_output)) {
-            LOG_DEBUG("Using cached SPIR-V shader artifact: {}",
-                      spv_output.string());
-            return ReadSPIRVFile(spv_output.string());
+            IsCachedArtifactCurrent(input_path, binary_output)) {
+            LOG_DEBUG("Using cached shader artifact: {}",
+                      binary_output.string());
+            return ReadBinaryFile(binary_output.string());
         }
-        if (spv_output.has_parent_path()) {
+        if (binary_output.has_parent_path()) {
             std::error_code error;
             std::filesystem::create_directories(
-                spv_output.parent_path(), error);
+                binary_output.parent_path(), error);
         }
     }
 
     const std::vector<std::string> arguments =
         BuildSlangCompileArguments(
             input_path,
-            RHIShaderTarget::SPIRV,
+            target,
             entry_point,
-            spv_output.string(),
+            binary_output.string(),
             options);
 
     LOG_INFO(
-        "Compiling shader: {} -> {}", input_path, spv_output.string());
+        "Compiling shader: {} -> {}", input_path, binary_output.string());
 
     try {
         const int result = ExecuteCompiler(slangc, arguments);
@@ -684,21 +707,21 @@ std::vector<uint32_t> ShaderCompiler::CompileSlangToSPIRV(
                 std::to_string(result) + ": " + input_path);
         }
 
-        std::vector<uint32_t> bytecode =
-            ReadSPIRVFile(spv_output.string());
+        std::vector<uint8_t> bytecode =
+            ReadBinaryFile(binary_output.string());
         LOG_INFO(
             "Shader compiled successfully: {} bytes",
-            bytecode.size() * sizeof(uint32_t));
+            bytecode.size());
 
         if (uses_temporary_output) {
             std::error_code error;
-            std::filesystem::remove(spv_output, error);
+            std::filesystem::remove(binary_output, error);
         }
         return bytecode;
     } catch (...) {
         if (uses_temporary_output) {
             std::error_code error;
-            std::filesystem::remove(spv_output, error);
+            std::filesystem::remove(binary_output, error);
         }
         throw;
     }
@@ -787,27 +810,26 @@ std::string ShaderCompiler::CompileSlangToMSL(
     }
 }
 
-std::vector<uint32_t> ShaderCompiler::ReadSPIRVFile(
+std::vector<uint8_t> ShaderCompiler::ReadBinaryFile(
     const std::string& filepath) {
     std::ifstream file(filepath, std::ios::binary | std::ios::ate);
     if (!file.is_open()) {
-        LOG_ERROR("Failed to open SPIR-V file: {}", filepath);
-        throw std::runtime_error("Cannot open SPIR-V file: " + filepath);
+        LOG_ERROR("Failed to open shader artifact: {}", filepath);
+        throw std::runtime_error("Cannot open shader artifact: " + filepath);
     }
 
     const std::streamsize size = file.tellg();
     file.seekg(0, std::ios::beg);
 
-    if (size < 0 || size % sizeof(uint32_t) != 0) {
-        LOG_ERROR("Invalid SPIR-V file size: {} bytes", size);
-        throw std::runtime_error("Invalid SPIR-V file size");
+    if (size <= 0) {
+        LOG_ERROR("Invalid shader artifact size: {} bytes", size);
+        throw std::runtime_error("Invalid shader artifact size");
     }
 
-    std::vector<uint32_t> bytecode(
-        static_cast<size_t>(size) / sizeof(uint32_t));
+    std::vector<uint8_t> bytecode(static_cast<size_t>(size));
     if (!file.read(reinterpret_cast<char*>(bytecode.data()), size)) {
-        LOG_ERROR("Failed to read SPIR-V file: {}", filepath);
-        throw std::runtime_error("Failed to read SPIR-V file");
+        LOG_ERROR("Failed to read shader artifact: {}", filepath);
+        throw std::runtime_error("Failed to read shader artifact");
     }
 
     return bytecode;

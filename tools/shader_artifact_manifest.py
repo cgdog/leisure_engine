@@ -30,6 +30,17 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _source_bytes(path: Path) -> bytes:
+    """Return canonical source bytes independent of checkout line endings."""
+    data = path.read_bytes()
+    return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
+def _source_fingerprint(path: Path) -> tuple[str, int]:
+    data = _source_bytes(path)
+    return hashlib.sha256(data).hexdigest(), len(data)
+
+
 def _relative_to_root(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix()
 
@@ -118,14 +129,14 @@ def _dependency_records(
     source_path: Path, shader_root: Path
 ) -> tuple[list[dict[str, object]], list[str]]:
     dependencies, errors = _source_dependencies(source_path, shader_root)
-    records = [
-        {
+    records = []
+    for path in dependencies:
+        source_hash, source_size = _source_fingerprint(path)
+        records.append({
             "path": _relative_to_root(path, shader_root),
-            "sha256": _sha256_file(path),
-            "size_bytes": path.stat().st_size,
-        }
-        for path in dependencies
-    ]
+            "sha256": source_hash,
+            "size_bytes": source_size,
+        })
     return records, errors
 
 
@@ -149,13 +160,14 @@ def build_manifest(shader_root: Path) -> tuple[dict[str, object], list[str]]:
             source_path, shader_root
         )
         errors.extend(dependency_errors)
+        source_hash, source_size = _source_fingerprint(source_path)
         artifacts.append({
             "source": _relative_to_root(source_path, shader_root),
             "entry_point": DEFAULT_ENTRY_POINT,
             "target": DEFAULT_TARGET,
             "artifact": _relative_to_root(artifact_path, shader_root),
-            "source_sha256": _sha256_file(source_path),
-            "source_size_bytes": source_path.stat().st_size,
+            "source_sha256": source_hash,
+            "source_size_bytes": source_size,
             "artifact_sha256": _sha256_file(artifact_path),
             "artifact_size_bytes": artifact_path.stat().st_size,
             "dependencies": dependencies,
@@ -278,9 +290,10 @@ def validate_manifest(
             errors.append(f"{source}: missing artifact {artifact}")
             continue
 
+        source_hash, source_size = _source_fingerprint(source_path)
         expected_values = {
-            "source_sha256": _sha256_file(source_path),
-            "source_size_bytes": source_path.stat().st_size,
+            "source_sha256": source_hash,
+            "source_size_bytes": source_size,
             "artifact_sha256": _sha256_file(artifact_path),
             "artifact_size_bytes": artifact_path.stat().st_size,
         }

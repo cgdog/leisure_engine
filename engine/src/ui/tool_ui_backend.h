@@ -40,6 +40,7 @@ std::unique_ptr<ToolUIBackend> CreateToolUIBackend(RHIBackend backend);
 std::unique_ptr<ToolUIBackend> CreateToolUIBackend();
 std::unique_ptr<ToolUIBackend> CreateVulkanToolUIBackend();
 std::unique_ptr<ToolUIBackend> CreateMetalToolUIBackend();
+std::unique_ptr<ToolUIBackend> CreateD3D12ToolUIBackend();
 std::unique_ptr<ToolUIBackend> CreateNullToolUIBackend();
 
 }  // namespace leisure

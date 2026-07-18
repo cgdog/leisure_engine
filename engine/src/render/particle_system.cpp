@@ -298,9 +298,14 @@ bool GPUParticleSystem::CreateBuffers() {
                           kParticleThreadsPerGroup;
 
   std::vector<GPUParticleState> initial_states(desc_.max_particles);
-  particle_state_buffer_ =
-      renderer_->CreateBuffer(particle_state_buffer_size_,
-                              RHIBufferUsage::Storage, initial_states.data());
+  particle_state_buffer_ = renderer_->CreateBuffer({
+      .size = particle_state_buffer_size_,
+      .usage = RHIBufferUsage::Storage,
+      .structure_stride = sizeof(GPUParticleState),
+      .memory_class = RHIMemoryClass::GpuOnly,
+      .initial_data = initial_states.data(),
+      .debug_name = "Particle state buffer",
+  });
   if (particle_state_buffer_ == INVALID_BUFFER) {
     return false;
   }
@@ -323,8 +328,13 @@ bool GPUParticleSystem::CreateBuffers() {
   GPUParticleDispatchParams initial_params;
   parameter_buffers_.assign(frames_in_flight_, INVALID_BUFFER);
   for (BufferHandle &buffer : parameter_buffers_) {
-    buffer = renderer_->CreateBuffer(sizeof(GPUParticleDispatchParams),
-                                     RHIBufferUsage::Uniform, &initial_params);
+    buffer = renderer_->CreateBuffer({
+        .size = sizeof(GPUParticleDispatchParams),
+        .usage = RHIBufferUsage::Uniform,
+        .memory_class = RHIMemoryClass::CpuToGpu,
+        .initial_data = &initial_params,
+        .debug_name = "Particle dispatch parameters",
+    });
     if (buffer == INVALID_BUFFER) {
       DestroyBuffers();
       return false;

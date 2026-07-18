@@ -23,6 +23,10 @@
 #include "backend/metal/metal_rhi_backend.h"
 #endif
 
+#ifdef LEISURE_RHI_D3D12
+#include "backend/d3d12/d3d12_rhi_backend.h"
+#endif
+
 namespace leisure {
 namespace {
 
@@ -81,14 +85,13 @@ std::string GetRHIBackendSupportError(RHIBackend backend) {
             return NotCompiledMessage(backend);
 #endif
         case RHIBackend::D3D12:
-#ifdef __APPLE__
+#if !defined(_WIN32)
             return
-                "D3D12 RHI backend is not supported on macOS. "
-                "Select Metal or Vulkan instead.";
-#elif !defined(_WIN32)
-            return "D3D12 RHI backend is only supported on Windows.";
+                "D3D12 RHI backend is only supported on Windows.";
+#elif defined(LEISURE_RHI_D3D12)
+            return {};
 #else
-            return "D3D12 RHI backend is not implemented yet.";
+            return NotCompiledMessage(backend);
 #endif
         default:
             return "Unknown RHI backend.";
@@ -132,7 +135,11 @@ std::unique_ptr<IRHIDevice> CreateRHIDevice(const RHIDeviceConfig& config) {
             break;
 #endif
         case RHIBackend::D3D12:
+#ifdef LEISURE_RHI_D3D12
+            return CreateD3D12RHIDevice(config);
+#else
             break;
+#endif
     }
     LOG_ERROR("No implementation is available for {} RHI backend",
               GetRHIBackendName(config.backend));
@@ -160,7 +167,11 @@ std::unique_ptr<IRHISwapchain> CreateRHISwapchain(RHIBackend backend) {
             break;
 #endif
         case RHIBackend::D3D12:
+#ifdef LEISURE_RHI_D3D12
+            return CreateD3D12RHISwapchain();
+#else
             break;
+#endif
     }
     LOG_ERROR("No swapchain implementation is available for {} RHI backend",
               GetRHIBackendName(backend));
@@ -171,76 +182,30 @@ std::unique_ptr<IRHISwapchain> CreateRHISwapchain() {
     return CreateRHISwapchain(GetBuildDefaultRHIBackend());
 }
 
-std::unique_ptr<IRHISemaphore> CreateRHISemaphore(IRHIDevice* device) {
-    if (!ValidateDevice(device, "RHI semaphore")) {
-        return nullptr;
-    }
-    switch (device->GetBackend()) {
-        case RHIBackend::Vulkan:
-#ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHISemaphore>(device);
-#else
-            break;
-#endif
-        case RHIBackend::Metal:
-#ifdef LEISURE_RHI_METAL
-            return std::make_unique<MetalRHISemaphore>(device);
-#else
-            break;
-#endif
-        case RHIBackend::D3D12:
-            break;
-    }
-    return nullptr;
-}
-
-std::unique_ptr<IRHIFence> CreateRHIFence(IRHIDevice* device,
-                                          bool signaled) {
-    if (!ValidateDevice(device, "RHI fence")) {
-        return nullptr;
-    }
-    switch (device->GetBackend()) {
-        case RHIBackend::Vulkan:
-#ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHIFence>(device, signaled);
-#else
-            break;
-#endif
-        case RHIBackend::Metal:
-#ifdef LEISURE_RHI_METAL
-            return std::make_unique<MetalRHIFence>(device, signaled);
-#else
-            break;
-#endif
-        case RHIBackend::D3D12:
-            break;
-    }
-    return nullptr;
-}
-
-std::unique_ptr<IRHIBuffer> CreateRHIBuffer(IRHIDevice* device, size_t size,
-                                            RHIBufferUsage usage,
-                                            const void* data) {
+std::unique_ptr<IRHIBuffer> CreateRHIBuffer(
+    IRHIDevice* device, const RHIBufferDesc& desc) {
     if (!ValidateDevice(device, "RHI buffer")) {
         return nullptr;
     }
     switch (device->GetBackend()) {
         case RHIBackend::Vulkan:
 #ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHIBuffer>(
-                device, size, usage, data);
+            return std::make_unique<VulkanRHIBuffer>(device, desc);
 #else
             break;
 #endif
         case RHIBackend::Metal:
 #ifdef LEISURE_RHI_METAL
-            return std::make_unique<MetalRHIBuffer>(
-                device, size, usage, data);
+            return std::make_unique<MetalRHIBuffer>(device, desc);
 #else
             break;
 #endif
         case RHIBackend::D3D12:
+#ifdef LEISURE_RHI_D3D12
+            return CreateD3D12RHIBuffer(device, desc);
+#else
             break;
+#endif
     }
     return nullptr;
 }
@@ -266,18 +231,13 @@ std::unique_ptr<IRHIShader> CreateRHIShader(
             break;
 #endif
         case RHIBackend::D3D12:
+#ifdef LEISURE_RHI_D3D12
+            return CreateD3D12RHIShader(device, artifact);
+#else
             break;
+#endif
     }
     return nullptr;
-}
-
-std::unique_ptr<IRHIShader> CreateRHIShader(IRHIDevice* device,
-                                            const std::string& file_path,
-                                            RHIShaderStage stage) {
-    RHIShaderArtifact artifact;
-    artifact.stage = stage;
-    artifact.compiled_path = file_path;
-    return CreateRHIShader(device, artifact);
 }
 
 std::unique_ptr<IRHIPipeline> CreateRHIPipeline(
@@ -299,7 +259,11 @@ std::unique_ptr<IRHIPipeline> CreateRHIPipeline(
             break;
 #endif
         case RHIBackend::D3D12:
+#ifdef LEISURE_RHI_D3D12
+            return CreateD3D12RHIPipeline(device, desc);
+#else
             break;
+#endif
     }
     return nullptr;
 }
@@ -308,7 +272,7 @@ std::unique_ptr<IRHITexture> CreateRHITexture(
     IRHIDevice* device,
     uint32_t width,
     uint32_t height,
-    RHITextureFormat format,
+    RHIFormat format,
     RHITextureUsage usage,
     const void* data) {
     if (!ValidateDevice(device, "RHI texture")) {
@@ -330,7 +294,12 @@ std::unique_ptr<IRHITexture> CreateRHITexture(
             break;
 #endif
         case RHIBackend::D3D12:
+#ifdef LEISURE_RHI_D3D12
+            return CreateD3D12RHITexture2D(
+                device, width, height, format, usage, data);
+#else
             break;
+#endif
     }
     return nullptr;
 }
@@ -338,7 +307,7 @@ std::unique_ptr<IRHITexture> CreateRHITexture(
 std::unique_ptr<IRHITexture> CreateRHICubeMap(
     IRHIDevice* device,
     uint32_t face_size,
-    RHITextureFormat format,
+    RHIFormat format,
     RHITextureUsage usage,
     uint32_t mip_levels,
     const CubeMapFaceData* faces) {
@@ -361,7 +330,12 @@ std::unique_ptr<IRHITexture> CreateRHICubeMap(
             break;
 #endif
         case RHIBackend::D3D12:
+#ifdef LEISURE_RHI_D3D12
+            return CreateD3D12RHICubeMap(
+                device, face_size, format, usage, mip_levels, faces);
+#else
             break;
+#endif
     }
     return nullptr;
 }
@@ -386,7 +360,11 @@ std::unique_ptr<IRHITexture> CreateRHITexture(
             break;
 #endif
         case RHIBackend::D3D12:
+#ifdef LEISURE_RHI_D3D12
+            return CreateD3D12RHITexture(device, desc);
+#else
             break;
+#endif
     }
     return nullptr;
 }
@@ -396,7 +374,7 @@ std::unique_ptr<IRHITexture> CreateRHITextureArray(
     uint32_t width,
     uint32_t height,
     uint32_t layers,
-    RHITextureFormat format,
+    RHIFormat format,
     RHITextureUsage usage) {
     if (!ValidateDevice(device, "RHI texture array")) {
         return nullptr;
@@ -417,7 +395,12 @@ std::unique_ptr<IRHITexture> CreateRHITextureArray(
             break;
 #endif
         case RHIBackend::D3D12:
+#ifdef LEISURE_RHI_D3D12
+            return CreateD3D12RHITextureArray(
+                device, width, height, layers, format, usage);
+#else
             break;
+#endif
     }
     return nullptr;
 }
@@ -441,7 +424,11 @@ std::unique_ptr<IRHISampler> CreateRHISampler(
             break;
 #endif
         case RHIBackend::D3D12:
+#ifdef LEISURE_RHI_D3D12
+            return CreateD3D12RHISampler(device, desc);
+#else
             break;
+#endif
     }
     return nullptr;
 }
@@ -468,7 +455,11 @@ std::unique_ptr<IRHIBindGroupLayout> CreateRHIBindGroupLayout(
             break;
 #endif
         case RHIBackend::D3D12:
+#ifdef LEISURE_RHI_D3D12
+            return CreateD3D12RHIBindGroupLayout(device, bindings);
+#else
             break;
+#endif
     }
     return nullptr;
 }
@@ -496,7 +487,12 @@ std::unique_ptr<IRHIBindGroupPool> CreateRHIBindGroupPool(
             break;
 #endif
         case RHIBackend::D3D12:
+#ifdef LEISURE_RHI_D3D12
+            return CreateD3D12RHIBindGroupPool(
+                device, max_sets, pool_types);
+#else
             break;
+#endif
     }
     return nullptr;
 }
@@ -564,7 +560,13 @@ bool BakeEnvironmentIBL(IRHIDevice* device,
             break;
 #endif
         case RHIBackend::D3D12:
+#ifdef LEISURE_RHI_D3D12
+            return BakeEnvironmentIBLWithD3D12(
+                device, engine_shader_directory, hdr_data, hdr_width,
+                hdr_height, env_cube_size, out_result);
+#else
             break;
+#endif
     }
     return false;
 }

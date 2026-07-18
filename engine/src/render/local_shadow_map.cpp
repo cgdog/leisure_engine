@@ -67,7 +67,7 @@ bool LocalShadowMap::Initialize(IRHIDevice *device, IRenderer *renderer,
 
   depth_texture_ = CreateRHITextureArray(
       device_, config_.resolution, config_.resolution, config_.max_layers,
-      RHITextureFormat::D32_SFLOAT,
+      RHIFormat::D32_SFLOAT,
       RHITextureUsage::DepthAttachment | RHITextureUsage::Sampled);
   RHISamplerDesc sampler_desc;
   sampler_desc.min_filter = RHISamplerFilter::Nearest;
@@ -86,8 +86,13 @@ bool LocalShadowMap::Initialize(IRHIDevice *device, IRenderer *renderer,
       renderer_->RegisterTexture(depth_texture_.get(), depth_sampler_.get());
   data_buffer_handles_.resize(std::max(1u, frames_in_flight), INVALID_BUFFER);
   for (BufferHandle &handle : data_buffer_handles_) {
-    handle = renderer_->CreateBuffer(sizeof(GPUData), RHIBufferUsage::Uniform,
-                                     &gpu_data_);
+    handle = renderer_->CreateBuffer({
+        .size = sizeof(GPUData),
+        .usage = RHIBufferUsage::Uniform,
+        .memory_class = RHIMemoryClass::CpuToGpu,
+        .initial_data = &gpu_data_,
+        .debug_name = "Local shadow parameters",
+    });
   }
   current_data_buffer_handle_ = data_buffer_handles_.front();
   const bool buffers_valid =
@@ -100,7 +105,7 @@ bool LocalShadowMap::Initialize(IRHIDevice *device, IRenderer *renderer,
   pipeline_desc.fragment_shader = INVALID_SHADER_MODULE;
   pipeline_desc.color_attachment_count = 0;
   pipeline_desc.color_write_mask = 0;
-  pipeline_desc.depth_attachment_format = Format::D32_SFLOAT;
+  pipeline_desc.depth_attachment_format = RHIFormat::D32_SFLOAT;
   pipeline_desc.cull_mode = CullMode::Back;
   pipeline_desc.depth_test_enable = true;
   pipeline_desc.depth_write_enable = true;

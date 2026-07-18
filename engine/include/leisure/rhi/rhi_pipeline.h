@@ -2,6 +2,8 @@
 
 #include <memory>
 #include <cstdint>
+#include <string>
+#include <string_view>
 #include <vector>
 #include "leisure/rhi/rhi_constants.h"
 #include "leisure/rhi/rhi_descriptor.h"
@@ -16,18 +18,59 @@ namespace leisure {
         Compute,
     };
 
+    /** Backend-independent vertex input semantic. */
+    enum class RHIVertexSemantic : uint8_t {
+        Position,
+        Normal,
+        Tangent,
+        Color,
+        TexCoord,
+        Joints,
+        Weights,
+        Custom,
+    };
+
+    /** Returns the canonical shader semantic for a built-in vertex semantic. */
+    inline std::string_view RHIVertexSemanticName(
+        RHIVertexSemantic semantic) {
+        switch (semantic) {
+            case RHIVertexSemantic::Position: return "POSITION";
+            case RHIVertexSemantic::Normal: return "NORMAL";
+            case RHIVertexSemantic::Tangent: return "TANGENT";
+            case RHIVertexSemantic::Color: return "COLOR";
+            case RHIVertexSemantic::TexCoord: return "TEXCOORD";
+            case RHIVertexSemantic::Joints: return "JOINTS";
+            case RHIVertexSemantic::Weights: return "WEIGHTS";
+            case RHIVertexSemantic::Custom: return {};
+            default: return {};
+        }
+    }
+
     /**
      * @brief Vertex input attribute description.
      */
     struct RHIVertexAttribute {
         /** Shader input location. */
         uint32_t location = 0;
+        /** Shader input semantic shared with Slang/HLSL declarations. */
+        RHIVertexSemantic semantic = RHIVertexSemantic::Custom;
+        /** Semantic index, such as the zero in TEXCOORD0. */
+        uint32_t semantic_index = 0;
+        /** Semantic name used when semantic is Custom. */
+        std::string custom_semantic;
         /** Source vertex-buffer binding. */
         uint32_t binding = 0;
         /** Byte offset within one element. */
         uint32_t offset = 0;
         /** Attribute storage format. */
         RHIFormat format = RHIFormat::Undefined;
+
+        /** Returns the semantic name used by shader input layout creation. */
+        std::string_view GetSemanticName() const {
+            return semantic == RHIVertexSemantic::Custom
+                ? std::string_view(custom_semantic)
+                : RHIVertexSemanticName(semantic);
+        }
 
         bool operator==(const RHIVertexAttribute&) const = default;
     };
@@ -81,6 +124,27 @@ namespace leisure {
         Max,
     };
 
+    /** Format and blend state for one graphics pipeline color attachment. */
+    struct RHIColorAttachmentDesc {
+        /** Format required at this render-target slot. */
+        RHIFormat format = RHIFormat::Undefined;
+        /** Enabled color-channel writes. */
+        uint32_t write_mask = ColorComponent::RGBA;
+        /** Enables independent blending for this attachment. */
+        bool blend_enable = false;
+        RHIBlendFactor source_color_blend_factor =
+            RHIBlendFactor::SourceAlpha;
+        RHIBlendFactor destination_color_blend_factor =
+            RHIBlendFactor::OneMinusSourceAlpha;
+        RHIBlendOp color_blend_op = RHIBlendOp::Add;
+        RHIBlendFactor source_alpha_blend_factor = RHIBlendFactor::One;
+        RHIBlendFactor destination_alpha_blend_factor =
+            RHIBlendFactor::OneMinusSourceAlpha;
+        RHIBlendOp alpha_blend_op = RHIBlendOp::Add;
+
+        bool operator==(const RHIColorAttachmentDesc&) const = default;
+    };
+
     /**
      * @brief Pipeline creation description.
      */
@@ -107,31 +171,18 @@ namespace leisure {
         uint32_t cull_mode = 0;     // 0 = back, backend-specific
         uint32_t front_face = 0;    // 0 = clockwise, backend-specific
         
-        /** Color write mask and independent color/alpha blending. */
-        uint32_t color_write_mask = 0xF;  // RGBA all bits
-        bool blend_enable = false;
-        RHIBlendFactor source_color_blend_factor = RHIBlendFactor::SourceAlpha;
-        RHIBlendFactor destination_color_blend_factor =
-            RHIBlendFactor::OneMinusSourceAlpha;
-        RHIBlendOp color_blend_op = RHIBlendOp::Add;
-        RHIBlendFactor source_alpha_blend_factor = RHIBlendFactor::One;
-        RHIBlendFactor destination_alpha_blend_factor =
-            RHIBlendFactor::OneMinusSourceAlpha;
-        RHIBlendOp alpha_blend_op = RHIBlendOp::Add;
-        
         // Dynamic states (bitmask: bit 0 = viewport, bit 1 = scissor)
         uint32_t dynamic_states = 0x3;    // Enable viewport and scissor by default
         
-        /** Push-constant size, visibility, and backend binding indices. */
-        uint32_t push_constant_size = 0;
-        uint32_t push_constant_stage_flags = 0;
-        uint32_t vertex_push_constant_binding = 0;
-        uint32_t fragment_push_constant_binding = 0;
-        uint32_t compute_push_constant_binding = 0;
+        /** Transient shader-data size, visibility, and reflected bindings. */
+        uint32_t transient_shader_data_size = 0;
+        uint32_t transient_shader_data_stage_flags = 0;
+        uint32_t vertex_transient_data_binding = 0;
+        uint32_t fragment_transient_data_binding = 0;
+        uint32_t compute_transient_data_binding = 0;
         
-        /** Compatible color/depth formats and color attachment count. */
-        RHIFormat color_attachment_format = RHIFormat::Undefined;
-        uint32_t color_attachment_count = 1;
+        /** Ordered color formats and independent blend state. */
+        std::vector<RHIColorAttachmentDesc> color_attachments;
         RHIFormat depth_attachment_format = RHIFormat::Undefined;
         /** Rasterization sample count; currently render targets use one sample. */
         uint32_t sample_count = 1;

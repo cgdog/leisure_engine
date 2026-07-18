@@ -44,7 +44,7 @@ bool DeferredRendering::Initialize(IRenderer *renderer) {
   lighting_desc.vertex_shader = fullscreen_vertex_;
   lighting_desc.fragment_shader = lighting_fragment_;
   lighting_desc.color_attachment_format =
-      Format::R16G16B16A16_SFLOAT;
+      RHIFormat::R16G16B16A16_SFLOAT;
   lighting_desc.color_attachment_count = 1;
   lighting_desc.depth_test_enable = false;
   lighting_desc.depth_write_enable = false;
@@ -89,10 +89,10 @@ DeferredRendering::AddRenderGraphPasses(RenderGraph &graph,
   RenderTextureDesc color_desc;
   color_desc.width = width;
   color_desc.height = height;
-  color_desc.format = RHITextureFormat::R16G16B16A16_SFLOAT;
+  color_desc.format = RHIFormat::R16G16B16A16_SFLOAT;
   color_desc.sampled = true;
   RenderTextureDesc depth_desc = color_desc;
-  depth_desc.format = RHITextureFormat::D32_SFLOAT;
+  depth_desc.format = RHIFormat::D32_SFLOAT;
   depth_desc.filter = RHISamplerFilter::Nearest;
 
   const RenderGraphTextureHandle gbuffer_albedo =

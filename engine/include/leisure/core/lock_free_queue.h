@@ -47,7 +47,7 @@ public:
     bool Emplace(Args&&... args) {
         Cell* cell = nullptr;
         std::size_t position =
-            enqueue_position_.load(std::memory_order_relaxed);
+            enqueue_position_.value.load(std::memory_order_relaxed);
         for (;;) {
             cell = &cells_[position & kMask];
             const std::size_t sequence =
@@ -56,7 +56,7 @@ public:
                 static_cast<intptr_t>(sequence) -
                 static_cast<intptr_t>(position);
             if (difference == 0) {
-                if (enqueue_position_.compare_exchange_weak(
+                if (enqueue_position_.value.compare_exchange_weak(
                         position, position + 1, std::memory_order_relaxed,
                         std::memory_order_relaxed)) {
                     break;
@@ -65,7 +65,7 @@ public:
                 return false;
             } else {
                 position =
-                    enqueue_position_.load(std::memory_order_relaxed);
+                    enqueue_position_.value.load(std::memory_order_relaxed);
             }
         }
 
@@ -82,7 +82,7 @@ public:
 
         Cell* cell = nullptr;
         std::size_t position =
-            dequeue_position_.load(std::memory_order_relaxed);
+            dequeue_position_.value.load(std::memory_order_relaxed);
         for (;;) {
             cell = &cells_[position & kMask];
             const std::size_t sequence =
@@ -91,7 +91,7 @@ public:
                 static_cast<intptr_t>(sequence) -
                 static_cast<intptr_t>(position + 1);
             if (difference == 0) {
-                if (dequeue_position_.compare_exchange_weak(
+                if (dequeue_position_.value.compare_exchange_weak(
                         position, position + 1, std::memory_order_relaxed,
                         std::memory_order_relaxed)) {
                     break;
@@ -100,7 +100,7 @@ public:
                 return false;
             } else {
                 position =
-                    dequeue_position_.load(std::memory_order_relaxed);
+                    dequeue_position_.value.load(std::memory_order_relaxed);
             }
         }
 
@@ -117,9 +117,9 @@ public:
     /** Returns a concurrency-safe approximate number of queued values. */
     std::size_t ApproxSize() const {
         const std::size_t enqueue =
-            enqueue_position_.load(std::memory_order_acquire);
+            enqueue_position_.value.load(std::memory_order_acquire);
         const std::size_t dequeue =
-            dequeue_position_.load(std::memory_order_acquire);
+            dequeue_position_.value.load(std::memory_order_acquire);
         return enqueue >= dequeue ? enqueue - dequeue : 0;
     }
 
@@ -132,6 +132,7 @@ public:
 private:
     static constexpr std::size_t kMask = Capacity - 1;
     static constexpr std::size_t kCacheLineSize = 64;
+    static_assert(sizeof(std::atomic<std::size_t>) <= kCacheLineSize);
 
     struct Cell {
         std::atomic<std::size_t> sequence;
@@ -142,10 +143,18 @@ private:
         }
     };
 
+    struct alignas(kCacheLineSize) CacheLinePosition {
+        std::atomic<std::size_t> value{0};
+        std::array<std::byte,
+                   kCacheLineSize - sizeof(std::atomic<std::size_t>)>
+            padding{};
+    };
+    static_assert(sizeof(CacheLinePosition) == kCacheLineSize);
+
     bool ClaimForPop(Cell** out_cell, std::size_t* out_position) {
         Cell* cell = nullptr;
         std::size_t position =
-            dequeue_position_.load(std::memory_order_relaxed);
+            dequeue_position_.value.load(std::memory_order_relaxed);
         for (;;) {
             cell = &cells_[position & kMask];
             const std::size_t sequence =
@@ -154,7 +163,7 @@ private:
                 static_cast<intptr_t>(sequence) -
                 static_cast<intptr_t>(position + 1);
             if (difference == 0) {
-                if (dequeue_position_.compare_exchange_weak(
+                if (dequeue_position_.value.compare_exchange_weak(
                         position, position + 1, std::memory_order_relaxed,
                         std::memory_order_relaxed)) {
                     *out_cell = cell;
@@ -165,7 +174,7 @@ private:
                 return false;
             } else {
                 position =
-                    dequeue_position_.load(std::memory_order_relaxed);
+                    dequeue_position_.value.load(std::memory_order_relaxed);
             }
         }
     }
@@ -182,8 +191,8 @@ private:
     }
 
     alignas(kCacheLineSize) std::array<Cell, Capacity> cells_;
-    alignas(kCacheLineSize) std::atomic<std::size_t> enqueue_position_{0};
-    alignas(kCacheLineSize) std::atomic<std::size_t> dequeue_position_{0};
+    CacheLinePosition enqueue_position_;
+    CacheLinePosition dequeue_position_;
 };
 
 }  // namespace leisure

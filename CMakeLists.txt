@@ -8,6 +8,10 @@ endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+if(MSVC AND NOT CMAKE_MSVC_RUNTIME_LIBRARY)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY
+        "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+endif()
 
 # Set output directories
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
@@ -42,74 +46,14 @@ endif()
 
 include(cmake/LeisureRHIBackends.cmake)
 include(cmake/LeisureRuntimeAssets.cmake)
-
-set(LEISURE_SLANG_ROOT "" CACHE PATH
-    "Slang SDK root. Defaults to SLANG_ROOT, VULKAN_SDK, or a discoverable Slang package.")
-
-set(_leisure_slang_hints)
-if(LEISURE_SLANG_ROOT)
-    list(APPEND _leisure_slang_hints "${LEISURE_SLANG_ROOT}")
-endif()
-if(DEFINED ENV{SLANG_ROOT})
-    list(APPEND _leisure_slang_hints "$ENV{SLANG_ROOT}")
-endif()
-if(DEFINED ENV{VULKAN_SDK})
-    list(APPEND _leisure_slang_hints "$ENV{VULKAN_SDK}")
-endif()
-list(APPEND _leisure_slang_hints
-    "${PROJECT_SOURCE_DIR}/third_party/slang"
-    "${PROJECT_SOURCE_DIR}/third_party/Slang")
-
-find_package(slang CONFIG QUIET
-    HINTS ${_leisure_slang_hints}
-    PATH_SUFFIXES lib/cmake/slang)
-
-if(NOT slang_FOUND OR
-   NOT TARGET slang::slang OR
-   NOT TARGET slang::slangc OR
-   NOT TARGET slang::slang-glslang OR
-   NOT TARGET slang::slang-glsl-module)
-    message(FATAL_ERROR
-        "Slang SDK not found. Set LEISURE_SLANG_ROOT to a Slang installation "
-        "that provides slangConfig.cmake, slang::slang, slang::slangc, "
-        "slang::slang-glslang, and slang::slang-glsl-module. "
-        "The Vulkan SDK can still be used by setting VULKAN_SDK.")
-endif()
-
-if(NOT SLANGC_EXECUTABLE)
-    get_target_property(SLANGC_EXECUTABLE slang::slangc IMPORTED_LOCATION)
-    if(NOT SLANGC_EXECUTABLE)
-        get_target_property(
-            _leisure_slangc_configurations
-            slang::slangc IMPORTED_CONFIGURATIONS)
-        foreach(_leisure_slangc_configuration
-                IN LISTS _leisure_slangc_configurations)
-            string(TOUPPER
-                "${_leisure_slangc_configuration}"
-                _leisure_slangc_configuration_upper)
-            get_target_property(
-                SLANGC_EXECUTABLE slang::slangc
-                "IMPORTED_LOCATION_${_leisure_slangc_configuration_upper}")
-            if(SLANGC_EXECUTABLE)
-                break()
-            endif()
-        endforeach()
-    endif()
-endif()
-
-set(LEISURE_SLANGC_EXECUTABLE "${SLANGC_EXECUTABLE}" CACHE FILEPATH
-    "slangc executable used for runtime Slang shader compilation")
-if(NOT EXISTS "${LEISURE_SLANGC_EXECUTABLE}")
-    message(FATAL_ERROR
-        "slangc was not found at '${LEISURE_SLANGC_EXECUTABLE}'. "
-        "Set LEISURE_SLANGC_EXECUTABLE to a valid compiler executable.")
-endif()
+include(cmake/LeisureSlang.cmake)
+leisure_configure_slang()
 
 add_executable(leisure_slangc IMPORTED GLOBAL)
 set_target_properties(leisure_slangc PROPERTIES
     IMPORTED_LOCATION "${LEISURE_SLANGC_EXECUTABLE}")
 
-message(STATUS "Slang package: ${slang_DIR}")
+message(STATUS "Slang source: ${LEISURE_SLANG_SOURCE}")
 message(STATUS "slangc: ${LEISURE_SLANGC_EXECUTABLE}")
 
 # Embedded dependencies are runtime implementation details, not package payload.

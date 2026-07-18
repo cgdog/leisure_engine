@@ -50,6 +50,9 @@ namespace leisure {
 #else
             RHIBackend::Vulkan;
 #endif
+        RHIAdapterPreference graphics_adapter_preference =
+            RHIAdapterPreference::Default;
+        bool enable_graphics_debug_validation = true;
         uint32_t window_width = 1280;
         uint32_t window_height = 720;
         bool vsync = true;
@@ -469,8 +472,9 @@ namespace leisure {
         std::string screenshot_request_path_;
         std::chrono::high_resolution_clock::time_point tick_last_time_{};
         std::vector<std::unique_ptr<IRHICommandBuffer>> command_buffers_;
-        std::vector<std::unique_ptr<IRHISemaphore>> image_available_semaphores_;
-        std::vector<std::unique_ptr<IRHISemaphore>> render_finished_semaphores_;
-        std::vector<std::unique_ptr<IRHIFence>> in_flight_fences_;
+        IRHICommandQueue* graphics_queue_ = nullptr;
+        std::unique_ptr<IRHITimelineFence> frame_fence_;
+        std::vector<uint64_t> frame_fence_values_;
+        uint64_t next_frame_fence_value_ = 1;
     };
 }

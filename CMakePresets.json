@@ -9,7 +9,7 @@
     {
       "name": "Default",
       "displayName": "Default (Platform RHI)",
-      "description": "Metal on macOS, D3D12 on Windows, Vulkan elsewhere",
+      "description": "Metal on macOS, Vulkan on Windows and Linux",
       "inherits": "base",
       "binaryDir": "${sourceDir}/build/default",
       "cacheVariables": {
@@ -66,6 +66,58 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "LEISURE_RHI_BACKEND": "VULKAN"
+      }
+    },
+    {
+      "name": "d3d12-debug",
+      "displayName": "D3D12 Debug",
+      "description": "Windows D3D12-only debug build",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build/d3d12-debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "LEISURE_RHI_BACKEND": "D3D12",
+        "LEISURE_RHI_BACKENDS": "D3D12"
+      }
+    },
+    {
+      "name": "d3d12-release",
+      "displayName": "D3D12 Release",
+      "description": "Windows D3D12-only release build",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build/d3d12-release",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "LEISURE_RHI_BACKEND": "D3D12",
+        "LEISURE_RHI_BACKENDS": "D3D12"
+      }
+    },
+    {
+      "name": "windows-rhi-debug",
+      "displayName": "Windows Vulkan + D3D12 Debug",
+      "description": "Build both Windows RHI backends for runtime switching and regression",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build/windows-rhi-debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "LEISURE_BUILD_TESTS": "ON",
+        "LEISURE_RHI_BACKEND": "VULKAN",
+        "LEISURE_RHI_BACKENDS": "VULKAN;D3D12"
       }
     },
     {
@@ -126,6 +178,18 @@
     {
       "name": "vulkan-release",
       "configurePreset": "vulkan-release"
+    },
+    {
+      "name": "d3d12-debug",
+      "configurePreset": "d3d12-debug"
+    },
+    {
+      "name": "d3d12-release",
+      "configurePreset": "d3d12-release"
+    },
+    {
+      "name": "windows-rhi-debug",
+      "configurePreset": "windows-rhi-debug"
     },
     {
       "name": "metal-debug",

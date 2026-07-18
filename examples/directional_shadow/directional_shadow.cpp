@@ -63,8 +63,14 @@ int main(int argc, char *argv[]) {
       assets->LoadComputeTechnique("engine://shaders/compute_scale.comp.slang");
   std::array<float, 64> compute_values{};
   compute_values.fill(1.0f);
-  const BufferHandle compute_buffer = renderer->CreateBuffer(
-      sizeof(compute_values), RHIBufferUsage::Storage, compute_values.data());
+  const BufferHandle compute_buffer = renderer->CreateBuffer({
+      .size = sizeof(compute_values),
+      .usage = RHIBufferUsage::Storage,
+      .structure_stride = sizeof(float),
+      .memory_class = RHIMemoryClass::GpuOnly,
+      .initial_data = compute_values.data(),
+      .debug_name = "Compute scale values",
+  });
   PassParameters compute_parameters;
   compute_parameters.SetBuffer(leisure::ParameterId::Literal("gValues"),
                                compute_buffer);

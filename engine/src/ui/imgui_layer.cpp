@@ -164,7 +164,7 @@ bool ImGuiLayer::Initialize(IWindow* window, IRHIDevice* device,
         init_info.Instance = vulkan_device->NativeInstance();
         init_info.PhysicalDevice = vulkan_device->NativePhysicalDevice();
         init_info.Device = vulkan_device->NativeDevice();
-    init_info.QueueFamily = device->GetGraphicsQueueFamilyIndex();
+    init_info.QueueFamily = vulkan_device->NativeGraphicsQueueFamilyIndex();
         init_info.Queue = vulkan_device->NativeGraphicsQueue();
     init_info.DescriptorPoolSize = 64;
     init_info.MinImageCount = std::max(2u, swapchain->GetImageCount());

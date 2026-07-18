@@ -9,6 +9,7 @@ struct VmaAllocator_T;
 typedef struct VmaAllocator_T* VmaAllocator;
 
 namespace leisure {
+    class VulkanRHICommandQueue;
     /**
      * @brief Vulkan-based RHI device implementation.
      * 
@@ -50,10 +51,12 @@ namespace leisure {
          */
         std::string GetDeviceName() const override;
 
-        uint32_t GetGraphicsQueueFamilyIndex() const override;
-        bool SupportsTextureFormat(RHITextureFormat format) const override;
+        IRHICommandQueue* GetQueue(RHIQueueType type) const override;
+        std::unique_ptr<IRHITimelineFence>
+        CreateTimelineFence(uint64_t initial_value = 0) override;
+        bool SupportsTextureFormat(RHIFormat format) const override;
         RHITextureFormatFeatureFlags GetTextureFormatFeatures(
-            RHITextureFormat format) const override;
+            RHIFormat format) const override;
         RHIBackendCapabilities GetCapabilities() const override;
 
         /**
@@ -75,6 +78,7 @@ namespace leisure {
         VkInstance NativeInstance() const;
         VkDevice NativeDevice() const;
         VkQueue NativeGraphicsQueue() const;
+        uint32_t NativeGraphicsQueueFamilyIndex() const;
         VkPhysicalDevice NativePhysicalDevice() const;
         VkCommandPool NativeCommandPool() const;
         VmaAllocator NativeVmaAllocator() const;
@@ -83,6 +87,7 @@ namespace leisure {
 
         class Impl;
         std::unique_ptr<Impl> impl_;
+        std::unique_ptr<VulkanRHICommandQueue> graphics_queue_;
     };
 
     class VulkanRHITimestampQueryPool final : public IRHITimestampQueryPool {

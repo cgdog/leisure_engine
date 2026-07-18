@@ -6,12 +6,23 @@
 #include <vector>
 
 #include "leisure/rhi/rhi_texture.h"
+#include "leisure/rhi/rhi_queue.h"
+#include "leisure/rhi/rhi_sync.h"
 
 namespace leisure {
     enum class RHIBackend {
         Vulkan,
         Metal,
         D3D12,
+    };
+
+    /** Portable adapter-selection intent. Backends may use their closest
+     * native match; Software is intended for validation and CI. */
+    enum class RHIAdapterPreference {
+        Default,
+        HighPerformance,
+        MinimumPower,
+        Software,
     };
 
     enum class RHITextureFormatFeature : uint32_t {
@@ -167,7 +178,9 @@ namespace leisure {
 #endif
         std::string application_name = "Leisure Engine";
         uint32_t application_version = 1;
-        bool validation_layers = true;
+        RHIAdapterPreference adapter_preference =
+            RHIAdapterPreference::Default;
+        bool enable_debug_validation = true;
         // Request platform surface and swapchain support. Disable for
         // headless/offscreen tests and tools.
         bool enable_presentation = true;
@@ -212,18 +225,23 @@ namespace leisure {
          */
         virtual std::string GetDeviceName() const = 0;
 
-        virtual uint32_t GetGraphicsQueueFamilyIndex() const = 0;
+        /** Returns a non-owning queue with the requested capabilities. */
+        virtual IRHICommandQueue* GetQueue(RHIQueueType type) const = 0;
+
+        /** Creates a monotonic timeline fence with an initial completed value. */
+        virtual std::unique_ptr<IRHITimelineFence>
+        CreateTimelineFence(uint64_t initial_value = 0) = 0;
 
         /**
          * @brief Returns whether the backend can sample from this texture format.
          */
-        virtual bool SupportsTextureFormat(RHITextureFormat format) const = 0;
+        virtual bool SupportsTextureFormat(RHIFormat format) const = 0;
 
         /**
          * @brief Returns backend-supported features for a texture format.
          */
         virtual RHITextureFormatFeatureFlags GetTextureFormatFeatures(
-            RHITextureFormat format) const = 0;
+            RHIFormat format) const = 0;
 
         /**
          * @brief Returns a conservative snapshot of backend feature support.
@@ -267,12 +285,12 @@ namespace leisure {
      */
     std::unique_ptr<IRHIDevice> CreateRHIDevice(const RHIDeviceConfig& config);
 
-    inline RHITextureFormat ChooseSupportedTextureFormat(
+    inline RHIFormat ChooseSupportedTextureFormat(
         const IRHIDevice& device,
-        const std::vector<RHITextureFormat>& candidates,
+        const std::vector<RHIFormat>& candidates,
         RHITextureFormatFeatureFlags required_features,
-        RHITextureFormat fallback) {
-        for (RHITextureFormat format : candidates) {
+        RHIFormat fallback) {
+        for (RHIFormat format : candidates) {
             if (HasTextureFormatFeatures(
                     device.GetTextureFormatFeatures(format),
                     required_features)) {

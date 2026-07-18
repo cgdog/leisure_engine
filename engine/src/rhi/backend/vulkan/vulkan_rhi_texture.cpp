@@ -61,28 +61,28 @@ static VkImageViewType ViewTypeForTexture(bool cube, uint32_t layers) {
   return layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
 }
 
-static bool IsBlockCompressedFormat(RHITextureFormat format) {
+static bool IsBlockCompressedFormat(RHIFormat format) {
   switch (format) {
-  case RHITextureFormat::BC1_RGB_UNORM_BLOCK:
-  case RHITextureFormat::BC1_RGB_SRGB_BLOCK:
-  case RHITextureFormat::BC1_RGBA_UNORM_BLOCK:
-  case RHITextureFormat::BC1_RGBA_SRGB_BLOCK:
-  case RHITextureFormat::BC2_UNORM_BLOCK:
-  case RHITextureFormat::BC2_SRGB_BLOCK:
-  case RHITextureFormat::BC3_UNORM_BLOCK:
-  case RHITextureFormat::BC3_SRGB_BLOCK:
-  case RHITextureFormat::BC4_UNORM_BLOCK:
-  case RHITextureFormat::BC5_UNORM_BLOCK:
-  case RHITextureFormat::BC6H_UFLOAT_BLOCK:
-  case RHITextureFormat::BC6H_SFLOAT_BLOCK:
-  case RHITextureFormat::BC7_UNORM_BLOCK:
-  case RHITextureFormat::BC7_SRGB_BLOCK:
-  case RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK:
-  case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK:
-  case RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
-  case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
-  case RHITextureFormat::ASTC_4x4_UNORM_BLOCK:
-  case RHITextureFormat::ASTC_4x4_SRGB_BLOCK:
+  case RHIFormat::BC1_RGB_UNORM_BLOCK:
+  case RHIFormat::BC1_RGB_SRGB_BLOCK:
+  case RHIFormat::BC1_RGBA_UNORM_BLOCK:
+  case RHIFormat::BC1_RGBA_SRGB_BLOCK:
+  case RHIFormat::BC2_UNORM_BLOCK:
+  case RHIFormat::BC2_SRGB_BLOCK:
+  case RHIFormat::BC3_UNORM_BLOCK:
+  case RHIFormat::BC3_SRGB_BLOCK:
+  case RHIFormat::BC4_UNORM_BLOCK:
+  case RHIFormat::BC5_UNORM_BLOCK:
+  case RHIFormat::BC6H_UFLOAT_BLOCK:
+  case RHIFormat::BC6H_SFLOAT_BLOCK:
+  case RHIFormat::BC7_UNORM_BLOCK:
+  case RHIFormat::BC7_SRGB_BLOCK:
+  case RHIFormat::ETC2_R8G8B8_UNORM_BLOCK:
+  case RHIFormat::ETC2_R8G8B8_SRGB_BLOCK:
+  case RHIFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
+  case RHIFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
+  case RHIFormat::ASTC_4x4_UNORM_BLOCK:
+  case RHIFormat::ASTC_4x4_SRGB_BLOCK:
     return true;
   default:
     return false;
@@ -94,7 +94,7 @@ static size_t AlignUp(size_t value, size_t alignment) {
 }
 
 VulkanRHITexture::VulkanRHITexture(IRHIDevice *device, uint32_t width,
-                                   uint32_t height, RHITextureFormat format,
+                                   uint32_t height, RHIFormat format,
                                    RHITextureUsage usage, const void *data)
     : width_(width), height_(height), format_(format), usage_(usage) {
 
@@ -194,7 +194,7 @@ VulkanRHITexture::VulkanRHITexture(IRHIDevice *device,
   view_info.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
   view_info.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
   view_info.subresourceRange.aspectMask =
-      format_ == RHITextureFormat::D32_SFLOAT ? VK_IMAGE_ASPECT_DEPTH_BIT
+      format_ == RHIFormat::D32_SFLOAT ? VK_IMAGE_ASPECT_DEPTH_BIT
                                               : VK_IMAGE_ASPECT_COLOR_BIT;
   view_info.subresourceRange.baseMipLevel = 0;
   view_info.subresourceRange.levelCount = mip_levels_;
@@ -208,7 +208,7 @@ VulkanRHITexture::VulkanRHITexture(IRHIDevice *device,
 }
 
 VulkanRHITexture::VulkanRHITexture(IRHIDevice *device, uint32_t face_size,
-                                   RHITextureFormat format,
+                                   RHIFormat format,
                                    RHITextureUsage usage, uint32_t mip_levels,
                                    const CubeMapFaceData *faces)
     : width_(face_size), height_(face_size), format_(format), usage_(usage),
@@ -306,7 +306,7 @@ VulkanRHITexture::VulkanRHITexture(IRHIDevice *device, uint32_t face_size,
 
 VulkanRHITexture::VulkanRHITexture(IRHIDevice *device, uint32_t width,
                                    uint32_t height, uint32_t layers,
-                                   RHITextureFormat format,
+                                   RHIFormat format,
                                    RHITextureUsage usage)
     : width_(width), height_(height), format_(format), usage_(usage),
       layer_count_(std::max(1u, layers)) {
@@ -318,7 +318,7 @@ VulkanRHITexture::VulkanRHITexture(IRHIDevice *device, uint32_t width,
   command_pool_ = static_cast<VulkanRHIDevice *>(device)->NativeCommandPool();
 
   const VkFormat vk_format = ToVulkanFormat(format);
-  const bool is_depth = format == RHITextureFormat::D32_SFLOAT;
+  const bool is_depth = format == RHIFormat::D32_SFLOAT;
   VkImageUsageFlags vk_usage = 0;
   const uint32_t usage_bits = static_cast<uint32_t>(usage);
   if (usage_bits & static_cast<uint32_t>(RHITextureUsage::Sampled)) {
@@ -453,23 +453,23 @@ void VulkanRHITexture::CreateImage(VkFormat vk_format,
   }
 }
 
-static size_t BytesPerPixel(RHITextureFormat format) {
+static size_t BytesPerPixel(RHIFormat format) {
   switch (format) {
-  case RHITextureFormat::R8_UNORM:
+  case RHIFormat::R8_UNORM:
     return 1;
-  case RHITextureFormat::R8G8B8A8_UNORM:
+  case RHIFormat::R8G8B8A8_UNORM:
     return 4;
-  case RHITextureFormat::R8G8B8A8_SRGB:
+  case RHIFormat::R8G8B8A8_SRGB:
     return 4;
-  case RHITextureFormat::B8G8R8A8_UNORM:
+  case RHIFormat::B8G8R8A8_UNORM:
     return 4;
-  case RHITextureFormat::B8G8R8A8_SRGB:
+  case RHIFormat::B8G8R8A8_SRGB:
     return 4;
-  case RHITextureFormat::R16G16B16A16_SFLOAT:
+  case RHIFormat::R16G16B16A16_SFLOAT:
     return 8;
-  case RHITextureFormat::R16G16_SFLOAT:
+  case RHIFormat::R16G16_SFLOAT:
     return 4;
-  case RHITextureFormat::R32G32B32A32_SFLOAT:
+  case RHIFormat::R32G32B32A32_SFLOAT:
     return 16;
   default:
     return 4;
@@ -481,10 +481,18 @@ static VkImageLayout LayoutForState(RHITextureState state, bool depth) {
   case RHITextureState::ShaderRead:
     return depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
                  : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  case RHITextureState::ShaderWrite:
+    return VK_IMAGE_LAYOUT_GENERAL;
   case RHITextureState::ColorAttachment:
     return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-  case RHITextureState::DepthAttachment:
+  case RHITextureState::DepthRead:
+    return VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+  case RHITextureState::DepthWrite:
     return VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+  case RHITextureState::CopySource:
+    return VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  case RHITextureState::CopyDestination:
+    return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
   case RHITextureState::Present:
     return VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
   case RHITextureState::Undefined:
@@ -497,10 +505,19 @@ static VkAccessFlags AccessForState(RHITextureState state) {
   switch (state) {
   case RHITextureState::ShaderRead:
     return VK_ACCESS_SHADER_READ_BIT;
+  case RHITextureState::ShaderWrite:
+    return VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
   case RHITextureState::ColorAttachment:
     return VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-  case RHITextureState::DepthAttachment:
+  case RHITextureState::DepthRead:
+    return VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+           VK_ACCESS_SHADER_READ_BIT;
+  case RHITextureState::DepthWrite:
     return VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+  case RHITextureState::CopySource:
+    return VK_ACCESS_TRANSFER_READ_BIT;
+  case RHITextureState::CopyDestination:
+    return VK_ACCESS_TRANSFER_WRITE_BIT;
   case RHITextureState::Present:
     return 0;
   case RHITextureState::Undefined:
@@ -512,12 +529,22 @@ static VkAccessFlags AccessForState(RHITextureState state) {
 static VkPipelineStageFlags StageForState(RHITextureState state) {
   switch (state) {
   case RHITextureState::ShaderRead:
-    return VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+  case RHITextureState::ShaderWrite:
+    return VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
   case RHITextureState::ColorAttachment:
     return VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-  case RHITextureState::DepthAttachment:
+  case RHITextureState::DepthRead:
+    return VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+           VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+           VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+  case RHITextureState::DepthWrite:
     return VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
            VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+  case RHITextureState::CopySource:
+  case RHITextureState::CopyDestination:
+    return VK_PIPELINE_STAGE_TRANSFER_BIT;
   case RHITextureState::Present:
     return VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
   case RHITextureState::Undefined:
@@ -589,7 +616,7 @@ bool VulkanRHITexture::ReadData(void *out_data, size_t data_size,
     LOG_ERROR("Failed to allocate command buffer for texture readback");
   }
 
-  const bool depth = format_ == RHITextureFormat::D32_SFLOAT;
+  const bool depth = format_ == RHIFormat::D32_SFLOAT;
   const VkImageAspectFlags aspect =
       depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
   const VkImageLayout old_layout = LayoutForState(source_state, depth);
@@ -953,7 +980,7 @@ void VulkanRHITexture::CreateImageView(VkFormat vk_format) {
   view_info.components.b = VK_COMPONENT_SWIZZLE_IDENTITY;
   view_info.components.a = VK_COMPONENT_SWIZZLE_IDENTITY;
   view_info.subresourceRange.aspectMask =
-      format_ == RHITextureFormat::D32_SFLOAT ? VK_IMAGE_ASPECT_DEPTH_BIT
+      format_ == RHIFormat::D32_SFLOAT ? VK_IMAGE_ASPECT_DEPTH_BIT
                                               : VK_IMAGE_ASPECT_COLOR_BIT;
   view_info.subresourceRange.baseMipLevel = 0;
   view_info.subresourceRange.levelCount = 1;

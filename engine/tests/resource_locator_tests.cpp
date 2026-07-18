@@ -84,6 +84,7 @@ TEST_F(ResourceLocatorTests, RejectsUnknownSchemesAndDuplicateMounts) {
 TEST_F(ResourceLocatorTests, AtomicallyReplacesNamedMount) {
     ResourceLocator locator = MakeLocator();
     const std::filesystem::path replacement = root_ / "replacement";
+    std::filesystem::create_directories(replacement);
 
     ASSERT_TRUE(locator.SetMount(
         {"game", replacement, ResourceMountAccess::ReadWrite}));

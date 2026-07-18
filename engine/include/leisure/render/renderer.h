@@ -81,9 +81,9 @@ struct GraphicsPipelineDesc {
   uint32_t color_write_mask = ColorComponent::RGBA;
   uint32_t dynamic_states = DynamicState::Viewport | DynamicState::Scissor;
   /** Compatible color/depth attachment formats and MRT count. */
-  RHIFormat color_attachment_format = Format::B8G8R8A8_SRGB;
+  RHIFormat color_attachment_format = RHIFormat::B8G8R8A8_SRGB;
   uint32_t color_attachment_count = 1;
-  RHIFormat depth_attachment_format = Format::D32_SFLOAT;
+  RHIFormat depth_attachment_format = RHIFormat::D32_SFLOAT;
   /** Rasterization sample count participating in PSO compatibility. */
   uint32_t sample_count = 1;
   /** Backend/device compatibility bits participating in PSO identity. */
@@ -111,9 +111,9 @@ struct GraphicsPipelineDesc {
 
 /** Render-context identity for one concrete graphics pipeline variant. */
 struct PipelineVariantKey {
-  RHIFormat color_attachment_format = Format::B8G8R8A8_SRGB;
+  RHIFormat color_attachment_format = RHIFormat::B8G8R8A8_SRGB;
   uint32_t color_attachment_count = 1;
-  RHIFormat depth_attachment_format = Format::D32_SFLOAT;
+  RHIFormat depth_attachment_format = RHIFormat::D32_SFLOAT;
   std::vector<RHIVertexBinding> vertex_bindings;
   std::vector<RHIVertexAttribute> vertex_attributes;
   uint32_t sample_count = 1;
@@ -457,8 +457,7 @@ public:
     return {CreateComputePipeline(compute_shader)};
   }
   /** Creates, updates, and reads renderer buffers. */
-  virtual BufferHandle CreateBuffer(size_t size, RHIBufferUsage usage,
-                                    const void *data = nullptr) = 0;
+  virtual BufferHandle CreateBuffer(const RHIBufferDesc &desc) = 0;
   virtual bool UpdateBuffer(BufferHandle buffer, const void *data, size_t size,
                             size_t offset = 0) = 0;
   virtual bool ReadBuffer(BufferHandle buffer, void *out_data, size_t size,
@@ -524,7 +523,7 @@ public:
   /** Returns current render extent and backbuffer format. */
   virtual uint32_t GetRenderWidth() const = 0;
   virtual uint32_t GetRenderHeight() const = 0;
-  virtual RHITextureFormat GetBackbufferFormat() const = 0;
+  virtual RHIFormat GetBackbufferFormat() const = 0;
 };
 } // namespace leisure
 

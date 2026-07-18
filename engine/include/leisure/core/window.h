@@ -222,5 +222,5 @@ namespace leisure {
      * @param config Window configuration parameters.
      * @return std::unique_ptr<IWindow> Platform-specific window implementation.
      */
-    std::unique_ptr<IWindow> CreateWindow(const WindowConfig& config);
+    std::unique_ptr<IWindow> CreatePlatformWindow(const WindowConfig& config);
 } // namespace leisure

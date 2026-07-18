@@ -17,7 +17,7 @@ public:
    * @brief Constructs a Vulkan texture.
    */
   VulkanRHITexture(IRHIDevice *device, uint32_t width, uint32_t height,
-                   RHITextureFormat format, RHITextureUsage usage,
+                   RHIFormat format, RHITextureUsage usage,
                    const void *data);
 
   VulkanRHITexture(IRHIDevice *device, const RHITextureDataDesc &desc);
@@ -26,11 +26,11 @@ public:
    * @brief Constructs a Vulkan cube map texture.
    */
   VulkanRHITexture(IRHIDevice *device, uint32_t face_size,
-                   RHITextureFormat format, RHITextureUsage usage,
+                   RHIFormat format, RHITextureUsage usage,
                    uint32_t mip_levels, const CubeMapFaceData *faces);
 
   VulkanRHITexture(IRHIDevice *device, uint32_t width, uint32_t height,
-                   uint32_t layers, RHITextureFormat format,
+                   uint32_t layers, RHIFormat format,
                    RHITextureUsage usage);
 
   /**
@@ -40,7 +40,7 @@ public:
 
   uint32_t GetWidth() const override { return width_; }
   uint32_t GetHeight() const override { return height_; }
-  RHITextureFormat GetFormat() const override { return format_; }
+  RHIFormat GetFormat() const override { return format_; }
   bool IsValid() const override {
     return image_ != VK_NULL_HANDLE && image_view_ != VK_NULL_HANDLE;
   }
@@ -89,7 +89,7 @@ private:
   VkImageView image_view_ = VK_NULL_HANDLE;
   uint32_t width_ = 0;
   uint32_t height_ = 0;
-  RHITextureFormat format_;
+  RHIFormat format_;
   RHITextureUsage usage_ = RHITextureUsage::Sampled;
   VkQueue graphics_queue_ = VK_NULL_HANDLE;
   VkCommandPool command_pool_ = VK_NULL_HANDLE;

@@ -161,7 +161,11 @@ std::unique_ptr<ToolUIBackend> CreateToolUIBackend(RHIBackend backend) {
             break;
 #endif
         case RHIBackend::D3D12:
+#ifdef LEISURE_RHI_D3D12
+            return CreateD3D12ToolUIBackend();
+#else
             break;
+#endif
     }
 
     LOG_WARN("Using null ToolUI backend for {}", GetRHIBackendName(backend));

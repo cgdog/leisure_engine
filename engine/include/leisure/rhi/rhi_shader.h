@@ -24,7 +24,7 @@ namespace leisure {
      * @brief Backend shader artifact target.
      */
     enum class RHIShaderTarget : uint32_t {
-        BackendDefault,
+        Unknown,
         SPIRV,
         MetalMSL,
         DXIL,
@@ -41,21 +41,20 @@ namespace leisure {
     /**
      * @brief Backend-independent description of a shader artifact.
      *
-     * source_path names the authoring shader source when available, while
-     * compiled_path names a backend artifact such as SPIR-V. Backends may also
-     * consume in-memory target data through spirv_bytecode or target_source.
+     * source_path names the authoring source when available. artifact_path and
+     * the in-memory payload describe exactly one target selected by target.
      */
     struct RHIShaderArtifact {
         RHIShaderStage stage = RHIShaderStage::Vertex;
-        RHIShaderTarget target = RHIShaderTarget::BackendDefault;
+        RHIShaderTarget target = RHIShaderTarget::Unknown;
         std::string source_path;
-        std::string compiled_path;
+        std::string artifact_path;
         std::string entry_point = "main";
         std::string permutation_key;
         std::vector<RHIShaderDefine> defines;
         bool enable_debug_info = false;
-        std::vector<uint32_t> spirv_bytecode;
-        std::string target_source;
+        std::vector<uint8_t> binary;
+        std::string source_code;
     };
 
     namespace shader_artifact_detail {
@@ -74,13 +73,10 @@ namespace leisure {
             return hash;
         }
 
-        inline uint64_t HashWords(const std::vector<uint32_t>& words) {
+        inline uint64_t HashBytes(const std::vector<uint8_t>& bytes) {
             uint64_t hash = kFnvOffset;
-            for (uint32_t word : words) {
-                for (uint32_t shift = 0; shift < 32u; shift += 8u) {
-                    hash = HashByte(
-                        hash, static_cast<uint8_t>((word >> shift) & 0xffu));
-                }
+            for (uint8_t byte : bytes) {
+                hash = HashByte(hash, byte);
             }
             return hash;
         }
@@ -97,7 +93,7 @@ namespace leisure {
         stream << "stage=" << static_cast<uint32_t>(artifact.stage) << '|';
         stream << "target=" << static_cast<uint32_t>(artifact.target) << '|';
         shader_artifact_detail::AppendKeyField(stream, artifact.source_path);
-        shader_artifact_detail::AppendKeyField(stream, artifact.compiled_path);
+        shader_artifact_detail::AppendKeyField(stream, artifact.artifact_path);
         shader_artifact_detail::AppendKeyField(stream, artifact.entry_point);
         shader_artifact_detail::AppendKeyField(
             stream, artifact.permutation_key);
@@ -118,14 +114,14 @@ namespace leisure {
             shader_artifact_detail::AppendKeyField(stream, define.value);
         }
 
-        stream << "spirv_words=" << artifact.spirv_bytecode.size() << '|';
-        stream << "spirv_hash="
-               << shader_artifact_detail::HashWords(artifact.spirv_bytecode)
+        stream << "binary_bytes=" << artifact.binary.size() << '|';
+        stream << "binary_hash="
+               << shader_artifact_detail::HashBytes(artifact.binary)
                << '|';
-        stream << "target_source_size=" << artifact.target_source.size()
+        stream << "source_code_size=" << artifact.source_code.size()
                << '|';
-        stream << "target_source_hash="
-               << shader_artifact_detail::HashString(artifact.target_source)
+        stream << "source_code_hash="
+               << shader_artifact_detail::HashString(artifact.source_code)
                << '|';
         return stream.str();
     }
@@ -168,15 +164,4 @@ namespace leisure {
     std::unique_ptr<IRHIShader> CreateRHIShader(
         IRHIDevice* device, const RHIShaderArtifact& artifact);
 
-    /**
-     * @brief Compatibility wrapper for creating a shader from a compiled file path.
-     * 
-     * @param device RHI device for resource creation.
-     * @param file_path Path to compiled shader binary.
-     * @param stage Shader stage.
-     * @return std::unique_ptr<IRHIShader> Backend-specific shader implementation.
-     */
-    std::unique_ptr<IRHIShader> CreateRHIShader(
-        IRHIDevice* device, const std::string& file_path,
-        RHIShaderStage stage);
 }

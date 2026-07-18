@@ -3,65 +3,72 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <string_view>
 
 namespace leisure {
 namespace {
 
+std::filesystem::path AbsoluteTestPath(std::string_view relative) {
+    return std::filesystem::temp_directory_path() /
+           std::filesystem::path(relative);
+}
+
 TEST(RuntimePathsTests, BuildsStandardLayoutFromExecutable) {
+    const auto executable = AbsoluteTestPath("package/bin/game");
+    const auto writable = AbsoluteTestPath("writable");
     RuntimePathOverrides overrides;
-    overrides.user_data_root = "/writable/user";
-    overrides.cache_root = "/writable/cache";
-    overrides.log_root = "/writable/logs";
+    overrides.user_data_root = writable / "user";
+    overrides.cache_root = writable / "cache";
+    overrides.log_root = writable / "logs";
 
     std::string error;
     const auto paths = RuntimePaths::FromExecutable(
-        "PathTest", "/package/bin/game", overrides, &error);
+        "PathTest", executable, overrides, &error);
 
     ASSERT_TRUE(paths.has_value()) << error;
-    EXPECT_EQ(paths->ExecutableDirectory(),
-              std::filesystem::path("/package/bin"));
-    EXPECT_EQ(paths->RuntimeRoot(), std::filesystem::path("/package/bin"));
+    EXPECT_EQ(paths->ExecutableDirectory(), executable.parent_path());
+    EXPECT_EQ(paths->RuntimeRoot(), executable.parent_path());
     EXPECT_EQ(paths->EngineResourceRoot(),
-              std::filesystem::path("/package/bin/resources/engine"));
+              executable.parent_path() / "resources/engine");
     EXPECT_EQ(paths->GameResourceRoot(),
-              std::filesystem::path("/package/bin/resources/game"));
-    EXPECT_EQ(paths->UserDataRoot(), std::filesystem::path("/writable/user"));
-    EXPECT_EQ(paths->CacheRoot(), std::filesystem::path("/writable/cache"));
-    EXPECT_EQ(paths->LogRoot(), std::filesystem::path("/writable/logs"));
+              executable.parent_path() / "resources/game");
+    EXPECT_EQ(paths->UserDataRoot(), writable / "user");
+    EXPECT_EQ(paths->CacheRoot(), writable / "cache");
+    EXPECT_EQ(paths->LogRoot(), writable / "logs");
 }
 
 TEST(RuntimePathsTests, AppliesIndependentResourceRootOverrides) {
+    const auto test_root = AbsoluteTestPath("runtime_paths_overrides");
     RuntimePathOverrides overrides;
-    overrides.runtime_root = "/runtime";
-    overrides.engine_resource_root = "/source/engine-assets";
-    overrides.game_resource_root = "/project/assets";
-    overrides.user_data_root = "/writable/user";
-    overrides.cache_root = "/writable/cache";
-    overrides.log_root = "/writable/logs";
+    overrides.runtime_root = test_root / "runtime";
+    overrides.engine_resource_root = test_root / "source/engine-assets";
+    overrides.game_resource_root = test_root / "project/assets";
+    overrides.user_data_root = test_root / "writable/user";
+    overrides.cache_root = test_root / "writable/cache";
+    overrides.log_root = test_root / "writable/logs";
 
     const auto paths = RuntimePaths::FromExecutable(
-        "PathTest", "/package/game", overrides);
+        "PathTest", test_root / "package/game", overrides);
 
     ASSERT_TRUE(paths.has_value());
-    EXPECT_EQ(paths->RuntimeRoot(), std::filesystem::path("/runtime"));
-    EXPECT_EQ(paths->EngineResourceRoot(),
-              std::filesystem::path("/source/engine-assets"));
-    EXPECT_EQ(paths->GameResourceRoot(),
-              std::filesystem::path("/project/assets"));
+    EXPECT_EQ(paths->RuntimeRoot(), test_root / "runtime");
+    EXPECT_EQ(paths->EngineResourceRoot(), test_root / "source/engine-assets");
+    EXPECT_EQ(paths->GameResourceRoot(), test_root / "project/assets");
 }
 
 TEST(RuntimePathsTests, RejectsInvalidConstructionInputs) {
+    const auto executable = AbsoluteTestPath("package/game");
     RuntimePathOverrides overrides;
     std::string error;
 
     EXPECT_FALSE(RuntimePaths::FromExecutable(
-        "", "/package/game", overrides, &error));
+        "", executable, overrides, &error));
     EXPECT_FALSE(error.empty());
 
     for (const char* invalid_name : {"../PathTest", "Path/Test", "/PathTest"}) {
         error.clear();
         EXPECT_FALSE(RuntimePaths::FromExecutable(
-            invalid_name, "/package/game", overrides, &error));
+            invalid_name, executable, overrides, &error));
         EXPECT_FALSE(error.empty());
     }
 

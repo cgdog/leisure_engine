@@ -63,7 +63,45 @@ private:
   T *ptr_ = nullptr;
 };
 
-class MetalRHIFence;
+class MetalRHIDevice;
+class MetalRHICommandBuffer;
+class MetalRHISwapchain;
+
+class MetalRHITimelineFence final : public IRHITimelineFence {
+public:
+  MetalRHITimelineFence(MTL::Device *device, uint64_t initial_value);
+  uint64_t GetCompletedValue() const override;
+  bool Wait(uint64_t value, uint64_t timeout = UINT64_MAX) override;
+  MTL::SharedEvent *NativeEvent() const { return event_.get(); }
+  bool IsValid() const { return event_.get() != nullptr; }
+
+private:
+  MetalPtr<MTL::SharedEvent> event_;
+};
+
+class MetalRHICommandQueue final : public IRHICommandQueue {
+public:
+  explicit MetalRHICommandQueue(MetalRHIDevice *device) : device_(device) {}
+  RHIQueueType GetType() const override { return RHIQueueType::Graphics; }
+  bool Submit(const RHISubmitInfo &submit_info) override;
+  bool WaitIdle() override;
+
+private:
+  MetalRHIDevice *device_ = nullptr;
+};
+
+class MetalRHIPresentToken final : public IRHIPresentToken {
+public:
+  MetalRHIPresentToken(MetalRHISwapchain *owner, uint32_t image_index)
+      : owner_(owner), image_index_(image_index) {}
+
+private:
+  friend class MetalRHICommandQueue;
+  friend class MetalRHISwapchain;
+  MetalRHISwapchain *owner_ = nullptr;
+  uint32_t image_index_ = 0;
+  bool submitted_ = false;
+};
 
 class MetalRHIDevice final : public IRHIDevice {
 public:
@@ -74,10 +112,12 @@ public:
   RHIBackend GetBackend() const override { return RHIBackend::Metal; }
   void WaitIdle() override;
   std::string GetDeviceName() const override;
-  uint32_t GetGraphicsQueueFamilyIndex() const override;
-  bool SupportsTextureFormat(RHITextureFormat format) const override;
+  IRHICommandQueue *GetQueue(RHIQueueType type) const override;
+  std::unique_ptr<IRHITimelineFence>
+  CreateTimelineFence(uint64_t initial_value = 0) override;
+  bool SupportsTextureFormat(RHIFormat format) const override;
   RHITextureFormatFeatureFlags
-  GetTextureFormatFeatures(RHITextureFormat format) const override;
+  GetTextureFormatFeatures(RHIFormat format) const override;
   RHIBackendCapabilities GetCapabilities() const override;
   std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer() override;
   std::unique_ptr<IRenderer> CreateRenderer() override;
@@ -94,6 +134,7 @@ private:
   RHIDeviceConfig config_;
   MetalPtr<MTL::Device> device_;
   MetalPtr<MTL::CommandQueue> command_queue_;
+  std::unique_ptr<MetalRHICommandQueue> graphics_queue_;
   std::string device_name_ = "Metal Device";
   std::vector<MetalPtr<MTL::CommandBuffer>> submitted_command_buffers_;
   CA::MetalDrawable *current_drawable_ = nullptr;
@@ -107,11 +148,8 @@ public:
   bool Initialize(IRHIDevice *device, const RHINativeSurface &surface,
                   const SwapchainConfig &config) override;
   bool Recreate(uint32_t new_width, uint32_t new_height) override;
-  bool AcquireNextImage(uint32_t &image_index,
-                        IRHISemaphore *semaphore_to_signal = nullptr,
-                        IRHIFence *fence_to_signal = nullptr) override;
-  bool Present(uint32_t image_index,
-               IRHISemaphore *wait_semaphore = nullptr) override;
+  bool AcquireNextImage(RHIAcquiredImage *out_image) override;
+  bool Present(RHIAcquiredImage &&image) override;
   bool IsValid() const override;
   void *NativeImage(uint32_t image_index) const;
   void *NativeImageView(uint32_t image_index) const;
@@ -122,7 +160,7 @@ public:
   uint32_t GetHeight() const override;
   void *NativeDepthImage() const;
   void *NativeDepthImageView() const;
-  RHITextureFormat GetColorFormat() const override;
+  RHIFormat GetColorFormat() const override;
 
 private:
   bool CreateDepthTexture();
@@ -140,29 +178,9 @@ private:
   bool external_layer_ = false;
 };
 
-class MetalRHISemaphore final : public IRHISemaphore {
-public:
-  explicit MetalRHISemaphore(IRHIDevice *device);
-};
-
-class MetalRHIFence final : public IRHIFence {
-public:
-  MetalRHIFence(IRHIDevice *device, bool signaled);
-  ~MetalRHIFence() override;
-
-  bool Wait(uint64_t timeout = UINT64_MAX) override;
-  void Reset() override;
-  void Track(MTL::CommandBuffer *command_buffer);
-
-private:
-  MetalPtr<MTL::CommandBuffer> command_buffer_;
-  bool signaled_ = false;
-};
-
 class MetalRHIBuffer final : public IRHIBuffer {
 public:
-  MetalRHIBuffer(IRHIDevice *device, size_t size, RHIBufferUsage usage,
-                 const void *data);
+  MetalRHIBuffer(IRHIDevice *device, const RHIBufferDesc &desc);
   size_t GetSize() const override { return size_; }
   bool UpdateData(const void *data, size_t size, size_t offset = 0) override;
   bool ReadData(void *out_data, size_t size, size_t offset = 0) const override;
@@ -170,27 +188,33 @@ public:
   MTL::Buffer *NativeBuffer() const { return buffer_.get(); }
 
 private:
+  bool CopyBuffer(MTL::Buffer *source, size_t source_offset,
+                  MTL::Buffer *destination, size_t destination_offset,
+                  size_t size) const;
+
+  MetalRHIDevice *device_ = nullptr;
   MetalPtr<MTL::Buffer> buffer_;
   size_t size_ = 0;
+  RHIMemoryClass memory_class_ = RHIMemoryClass::GpuOnly;
 };
 
 class MetalRHITexture final : public IRHITexture {
 public:
   MetalRHITexture(IRHIDevice *device, uint32_t width, uint32_t height,
-                  RHITextureFormat format, RHITextureUsage usage,
+                  RHIFormat format, RHITextureUsage usage,
                   const void *data);
   MetalRHITexture(IRHIDevice *device, uint32_t face_size,
-                  RHITextureFormat format, RHITextureUsage usage,
+                  RHIFormat format, RHITextureUsage usage,
                   uint32_t mip_levels, const CubeMapFaceData *faces);
   MetalRHITexture(IRHIDevice *device, const RHITextureDataDesc &desc);
   MetalRHITexture(IRHIDevice *device, uint32_t width, uint32_t height,
-                  uint32_t layers, RHITextureFormat format,
+                  uint32_t layers, RHIFormat format,
                   RHITextureUsage usage);
   ~MetalRHITexture() override;
 
   uint32_t GetWidth() const override { return width_; }
   uint32_t GetHeight() const override { return height_; }
-  RHITextureFormat GetFormat() const override { return format_; }
+  RHIFormat GetFormat() const override { return format_; }
   bool IsValid() const override { return texture_.get() != nullptr; }
   MTL::Texture *NativeLayerTexture(uint32_t layer) const;
   uint32_t GetLayerCount() const override { return layer_count_; }
@@ -218,7 +242,7 @@ private:
   uint32_t height_ = 0;
   uint32_t layer_count_ = 1;
   uint32_t mip_levels_ = 1;
-  RHITextureFormat format_ = RHITextureFormat::R8G8B8A8_UNORM;
+  RHIFormat format_ = RHIFormat::R8G8B8A8_UNORM;
   RHITextureUsage usage_ = RHITextureUsage::Sampled;
   std::vector<RHITextureState> states_{RHITextureState::Undefined};
 };
@@ -236,8 +260,6 @@ private:
 class MetalRHIShader final : public IRHIShader {
 public:
   MetalRHIShader(IRHIDevice *device, const RHIShaderArtifact &artifact);
-  MetalRHIShader(IRHIDevice *device, const std::string &file_path,
-                 RHIShaderStage stage);
   RHIShaderStage GetStage() const override { return stage_; }
   bool IsValid() const override { return function_.get() != nullptr; }
   MTL::Function *NativeFunction() const { return function_.get(); }
@@ -419,8 +441,9 @@ public:
                    float min_depth = 0.0f, float max_depth = 1.0f) override;
   bool SetScissor(int32_t x, int32_t y, uint32_t width,
                   uint32_t height) override;
-  bool PushConstants(IRHIPipeline *pipeline, uint32_t stage_flags,
-                     uint32_t offset, uint32_t size, const void *data) override;
+  bool SetTransientShaderData(IRHIPipeline *pipeline, uint32_t stage_flags,
+                              uint32_t offset, uint32_t size,
+                              const void *data) override;
   bool Draw(uint32_t vertex_count, uint32_t instance_count = 1,
             uint32_t first_vertex = 0, uint32_t first_instance = 0) override;
   bool DrawIndexed(uint32_t index_count, uint32_t instance_count = 1,
@@ -467,8 +490,6 @@ public:
                            IRHITexture *depth_texture) override;
   bool EndTextureRendering(const std::vector<IRHITexture *> &color_textures,
                            IRHITexture *depth_texture) override;
-  bool Submit(IRHISemaphore *wait_semaphore, IRHISemaphore *semaphore_to_signal,
-              IRHIFence *fence_to_signal) override;
   void Reset() override;
 
   MTL::CommandBuffer *NativeCommandBuffer() const {
@@ -479,6 +500,7 @@ public:
   }
 
 private:
+  friend class MetalRHICommandQueue;
   bool BindNativePipeline(void *pipeline, RHIPipelineBindPoint bind_point);
   bool PushNativeConstants(uint32_t stage_flags, uint32_t offset, uint32_t size,
                            const void *data);
@@ -520,8 +542,8 @@ private:
   NS::AutoreleasePool *autorelease_pool_ = nullptr;
 };
 
-MTL::PixelFormat ToMetalPixelFormat(RHITextureFormat format);
 MTL::PixelFormat ToMetalPixelFormat(RHIFormat format);
-uint32_t BytesPerPixel(RHITextureFormat format);
+MTL::PixelFormat ToMetalPixelFormat(RHIFormat format);
+uint32_t BytesPerPixel(RHIFormat format);
 
 } // namespace leisure

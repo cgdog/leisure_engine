@@ -1,7 +1,6 @@
 #include "vulkan_rhi_swapchain.h"
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_format.h"
-#include "vulkan_rhi_sync.h"
 #include <leisure/core/logger.h>
 #include <vk_mem_alloc.h>
 #include <vulkan/vulkan.h>
@@ -23,6 +22,11 @@ namespace leisure {
      */
     class VulkanRHISwapchain::Impl {
     public:
+        struct PresentationSync {
+            VkSemaphore acquire_semaphore = VK_NULL_HANDLE;
+            VkSemaphore render_finished_semaphore = VK_NULL_HANDLE;
+        };
+
         /**
          * @brief Constructs the implementation.
          */
@@ -64,6 +68,10 @@ namespace leisure {
                 LOG_ERROR("Failed to create swapchain");
                 return false;
             }
+            if (!CreatePresentationSync()) {
+                LOG_ERROR("Failed to create swapchain synchronization");
+                return false;
+            }
 
             LOG_INFO("Swapchain created: {}x{}", config_.width, config_.height);
             return true;
@@ -79,7 +87,8 @@ namespace leisure {
         bool Recreate(uint32_t new_width, uint32_t new_height) {
             // Wait for all in-flight frames to complete before recreating swapchain
             vkDeviceWaitIdle(logical_device_);
-            
+            DestroyPresentationSync();
+
             // Clean up existing swapchain resources
             CleanupSwapchainOnly();
             
@@ -87,6 +96,9 @@ namespace leisure {
             config_.height = new_height;
 
             if (!CreateSwapchain()) {
+                return false;
+            }
+            if (!CreatePresentationSync()) {
                 return false;
             }
 
@@ -103,29 +115,24 @@ namespace leisure {
          * @return true if acquisition succeeds.
          */
         bool AcquireNextImage(uint32_t& image_index,
-                              IRHISemaphore* semaphore_to_signal = nullptr,
-                              IRHIFence* fence_to_signal = nullptr) {
+                              VkSemaphore* out_acquire_semaphore,
+                              VkSemaphore* out_render_finished_semaphore) {
             if (!swapchain_) {
                 LOG_ERROR("AcquireNextImage: swapchain is null");
                 return false;
             }
-
-            VkSemaphore semaphore = VK_NULL_HANDLE;
-            if (semaphore_to_signal) {
-                semaphore = static_cast<VulkanRHISemaphore*>(semaphore_to_signal)
-                                ->NativeHandle();
+            if (!out_acquire_semaphore || !out_render_finished_semaphore ||
+                presentation_sync_.empty()) {
+                return false;
             }
-
-            VkFence fence = VK_NULL_HANDLE;
-            if (fence_to_signal) {
-                fence =
-                    static_cast<VulkanRHIFence*>(fence_to_signal)->NativeHandle();
-            }
+            PresentationSync& acquire_sync =
+                presentation_sync_[next_presentation_sync_];
+            next_presentation_sync_ =
+                (next_presentation_sync_ + 1) % presentation_sync_.size();
 
             VkResult result = vkAcquireNextImageKHR(
                 logical_device_, swapchain_, UINT64_MAX,
-                semaphore,  // Signal this semaphore when image is ready
-                fence, &image_index);
+                acquire_sync.acquire_semaphore, VK_NULL_HANDLE, &image_index);
 
             // LOG_DEBUG("AcquireNextImage: result={}, image_index={},
             // swapchain_images_size={}",
@@ -141,6 +148,18 @@ namespace leisure {
                 return false;
             }
 
+            if (image_index >= presentation_sync_.size()) {
+                LOG_ERROR("Acquired swapchain image index {} exceeds sync "
+                          "object count {}",
+                          image_index, presentation_sync_.size());
+                return false;
+            }
+            *out_acquire_semaphore = acquire_sync.acquire_semaphore;
+            // Presentation waits may outlive the submitting frame slot. Key
+            // render-finished semaphores by swapchain image so a semaphore is
+            // reused only after that image has been acquired again.
+            *out_render_finished_semaphore =
+                presentation_sync_[image_index].render_finished_semaphore;
             return true;
         }
 
@@ -151,8 +170,7 @@ namespace leisure {
          * @param wait_semaphore Semaphore to wait on before presenting.
          * @return true if presentation succeeds.
          */
-        bool Present(uint32_t image_index,
-                     IRHISemaphore* wait_semaphore = nullptr) {
+        bool Present(uint32_t image_index, VkSemaphore wait_semaphore) {
             VkPresentInfoKHR present_info{};
             present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
             present_info.swapchainCount = 1;
@@ -160,10 +178,9 @@ namespace leisure {
             present_info.pImageIndices = &image_index;
             
             // Wait for render to finish before presenting (if semaphore provided)
-            VkSemaphore semaphore = ToVulkanSemaphore(wait_semaphore);
-            if (semaphore) {
+            if (wait_semaphore != VK_NULL_HANDLE) {
                 present_info.waitSemaphoreCount = 1;
-                present_info.pWaitSemaphores = &semaphore;
+                present_info.pWaitSemaphores = &wait_semaphore;
             }
 
             VkResult result = vkQueuePresentKHR(present_queue_, &present_info);
@@ -177,6 +194,39 @@ namespace leisure {
             }
 
             return true;
+        }
+
+        bool CreatePresentationSync() {
+            const uint32_t count = std::max(1u, swapchain_image_count_);
+            presentation_sync_.resize(count);
+            VkSemaphoreCreateInfo create_info{};
+            create_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+            for (PresentationSync& sync : presentation_sync_) {
+                if (vkCreateSemaphore(logical_device_, &create_info, nullptr,
+                                      &sync.acquire_semaphore) != VK_SUCCESS ||
+                    vkCreateSemaphore(logical_device_, &create_info, nullptr,
+                                      &sync.render_finished_semaphore) !=
+                        VK_SUCCESS) {
+                    return false;
+                }
+            }
+            next_presentation_sync_ = 0;
+            return true;
+        }
+
+        void DestroyPresentationSync() {
+            for (PresentationSync& sync : presentation_sync_) {
+                if (sync.acquire_semaphore != VK_NULL_HANDLE) {
+                    vkDestroySemaphore(logical_device_, sync.acquire_semaphore,
+                                       nullptr);
+                }
+                if (sync.render_finished_semaphore != VK_NULL_HANDLE) {
+                    vkDestroySemaphore(logical_device_,
+                                       sync.render_finished_semaphore, nullptr);
+                }
+            }
+            presentation_sync_.clear();
+            next_presentation_sync_ = 0;
         }
 
         /**
@@ -242,7 +292,7 @@ namespace leisure {
         void* NativeDepthImageView() const {
             return depth_image_view_;
         }
-        RHITextureFormat GetColorFormat() const {
+        RHIFormat GetColorFormat() const {
             return color_format_;
         }
 
@@ -753,6 +803,8 @@ namespace leisure {
         void Cleanup() {
             CleanupSwapchainOnly();
 
+            DestroyPresentationSync();
+
             if (surface_ != VK_NULL_HANDLE) {
                 vkDestroySurfaceKHR(instance_, surface_, nullptr);
                 surface_ = VK_NULL_HANDLE;
@@ -805,6 +857,9 @@ namespace leisure {
         VkPhysicalDevice physical_device_ = VK_NULL_HANDLE;
         VkDevice logical_device_ = VK_NULL_HANDLE;
         VkQueue present_queue_ = VK_NULL_HANDLE;
+
+        std::vector<PresentationSync> presentation_sync_;
+        size_t next_presentation_sync_ = 0;
         
         // Surface and Swapchain
         VkSurfaceKHR surface_ = VK_NULL_HANDLE;
@@ -821,7 +876,7 @@ namespace leisure {
         VkImageView depth_image_view_ = VK_NULL_HANDLE;
         VmaAllocation depth_allocation_ = VK_NULL_HANDLE;
         VkFormat depth_format_ = VK_FORMAT_D32_SFLOAT;
-        RHITextureFormat color_format_ = RHITextureFormat::B8G8R8A8_SRGB;
+        RHIFormat color_format_ = RHIFormat::B8G8R8A8_SRGB;
     };
 
     VulkanRHISwapchain::VulkanRHISwapchain() : impl_(std::make_unique<Impl>()) {
@@ -839,16 +894,35 @@ namespace leisure {
         return impl_->Recreate(new_width, new_height);
     }
 
-    bool VulkanRHISwapchain::AcquireNextImage(uint32_t& image_index,
-                                              IRHISemaphore* semaphore_to_signal,
-                                              IRHIFence* fence_to_signal) {
-        return impl_->AcquireNextImage(image_index, semaphore_to_signal,
-                                       fence_to_signal);
+    bool VulkanRHISwapchain::AcquireNextImage(RHIAcquiredImage* out_image) {
+        if (!out_image) {
+            return false;
+        }
+        uint32_t image_index = 0;
+        VkSemaphore acquire_semaphore = VK_NULL_HANDLE;
+        VkSemaphore render_finished_semaphore = VK_NULL_HANDLE;
+        if (!impl_->AcquireNextImage(image_index, &acquire_semaphore,
+                                     &render_finished_semaphore)) {
+            return false;
+        }
+        out_image->image_index = image_index;
+        out_image->present_token = std::make_unique<VulkanRHIPresentToken>(
+            this, image_index, acquire_semaphore, render_finished_semaphore);
+        return true;
     }
 
-    bool VulkanRHISwapchain::Present(uint32_t image_index,
-                                     IRHISemaphore* wait_semaphore) {
-        return impl_->Present(image_index, wait_semaphore);
+    bool VulkanRHISwapchain::Present(RHIAcquiredImage&& image) {
+        auto* token =
+            dynamic_cast<VulkanRHIPresentToken*>(image.present_token.get());
+        if (!token || token->owner_ != this ||
+            token->image_index_ != image.image_index || !token->submitted_) {
+            LOG_ERROR("Cannot present an invalid or unsubmitted Vulkan image");
+            return false;
+        }
+        const bool presented = impl_->Present(
+            image.image_index, token->render_finished_semaphore_);
+        image.present_token.reset();
+        return presented;
     }
 
     bool VulkanRHISwapchain::IsValid() const {
@@ -898,7 +972,7 @@ namespace leisure {
         return impl_->NativeDepthImageView();
     }
 
-    RHITextureFormat VulkanRHISwapchain::GetColorFormat() const {
+    RHIFormat VulkanRHISwapchain::GetColorFormat() const {
         return impl_->GetColorFormat();
     }
 } // namespace leisure

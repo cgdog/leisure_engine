@@ -80,10 +80,10 @@ int main(int argc, char *argv[]) {
   RenderTextureDesc color_desc;
   color_desc.width = 512;
   color_desc.height = 512;
-  color_desc.format = RHITextureFormat::R8G8B8A8_UNORM;
+  color_desc.format = RHIFormat::R8G8B8A8_UNORM;
   const TextureHandle color_target = renderer->CreateRenderTexture(color_desc);
   RenderTextureDesc depth_desc = color_desc;
-  depth_desc.format = RHITextureFormat::D32_SFLOAT;
+  depth_desc.format = RHIFormat::D32_SFLOAT;
   depth_desc.filter = RHISamplerFilter::Nearest;
   const TextureHandle depth_target = renderer->CreateRenderTexture(depth_desc);
   if (color_target == INVALID_TEXTURE || depth_target == INVALID_TEXTURE) {

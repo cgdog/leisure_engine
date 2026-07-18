@@ -35,9 +35,20 @@ foreach(_leisure_target IN LISTS LEISURE_PACKAGE_TARGETS)
     endif()
 endforeach()
 
+# Windows dependencies are intentionally explicit: all engine dependencies are
+# static except the Slang runtime and compiler plugins installed below. Runtime
+# dependency scanning on Windows walks into OS/API-set DLLs and is both
+# non-deterministic and liable to package components that must remain provided
+# by Windows, the Vulkan loader installation, or the MSVC runtime installation.
+set(_leisure_runtime_dependency_set_arguments)
+if(NOT WIN32)
+    list(APPEND _leisure_runtime_dependency_set_arguments
+        RUNTIME_DEPENDENCY_SET leisure_runtime_dependencies)
+endif()
+
 install(
     TARGETS ${_leisure_install_targets}
-    RUNTIME_DEPENDENCY_SET leisure_runtime_dependencies
+    ${_leisure_runtime_dependency_set_arguments}
     RUNTIME DESTINATION "."
     LIBRARY DESTINATION "."
     BUNDLE DESTINATION ".")
@@ -48,52 +59,47 @@ install(
         slang::slang
         slang::slang-glslang
         slang::slang-glsl-module
-    RUNTIME_DEPENDENCY_SET leisure_runtime_dependencies
+    ${_leisure_runtime_dependency_set_arguments}
     RUNTIME DESTINATION "."
     LIBRARY DESTINATION "."
     FRAMEWORK DESTINATION ".")
 
-set(_leisure_runtime_dependency_directories
-    "$<TARGET_FILE_DIR:slang::slang>")
-if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
-    list(APPEND _leisure_runtime_dependency_directories
-        "$<TARGET_FILE_DIR:Vulkan::Vulkan>")
+if(NOT WIN32)
+    set(_leisure_runtime_dependency_directories
+        "$<TARGET_FILE_DIR:slang::slang>")
+    if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
+        list(APPEND _leisure_runtime_dependency_directories
+            "$<TARGET_FILE_DIR:Vulkan::Vulkan>")
+    endif()
+
+    set(_leisure_runtime_dependency_arguments
+        DIRECTORIES
+            ${_leisure_runtime_dependency_directories})
+
+    if(APPLE)
+        list(APPEND _leisure_runtime_dependency_arguments
+            PRE_EXCLUDE_REGEXES
+                "^@rpath/libslang.*"
+                "^@rpath/libvulkan.*"
+            POST_EXCLUDE_REGEXES
+                "^/System/Library/.*"
+                "^/usr/lib/.*")
+    elseif(UNIX)
+        list(APPEND _leisure_runtime_dependency_arguments
+            POST_EXCLUDE_REGEXES
+                "^/lib/.*"
+                "^/lib64/.*"
+                "^/usr/lib/.*"
+                "^/usr/lib64/.*")
+    endif()
+
+    install(
+        RUNTIME_DEPENDENCY_SET leisure_runtime_dependencies
+        ${_leisure_runtime_dependency_arguments}
+        RUNTIME DESTINATION "."
+        LIBRARY DESTINATION "."
+        FRAMEWORK DESTINATION ".")
 endif()
-
-set(_leisure_runtime_dependency_arguments
-    DIRECTORIES
-        ${_leisure_runtime_dependency_directories})
-
-if(WIN32)
-    list(APPEND _leisure_runtime_dependency_arguments
-        PRE_EXCLUDE_REGEXES
-            "api-ms-win-.*"
-            "ext-ms-win-.*"
-        POST_EXCLUDE_REGEXES
-            ".*[\\\\/]Windows[\\\\/]System32[\\\\/].*")
-elseif(APPLE)
-    list(APPEND _leisure_runtime_dependency_arguments
-        PRE_EXCLUDE_REGEXES
-            "^@rpath/libslang.*"
-            "^@rpath/libvulkan.*"
-        POST_EXCLUDE_REGEXES
-            "^/System/Library/.*"
-            "^/usr/lib/.*")
-elseif(UNIX)
-    list(APPEND _leisure_runtime_dependency_arguments
-        POST_EXCLUDE_REGEXES
-            "^/lib/.*"
-            "^/lib64/.*"
-            "^/usr/lib/.*"
-            "^/usr/lib64/.*")
-endif()
-
-install(
-    RUNTIME_DEPENDENCY_SET leisure_runtime_dependencies
-    ${_leisure_runtime_dependency_arguments}
-    RUNTIME DESTINATION "."
-    LIBRARY DESTINATION "."
-    FRAMEWORK DESTINATION ".")
 
 install(
     DIRECTORY "${PROJECT_SOURCE_DIR}/engine/shaders/"

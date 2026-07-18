@@ -2,6 +2,7 @@
 
 #include "leisure/rhi/rhi_constants.h"
 #include "leisure/rhi/rhi_device.h"
+#include "vulkan_rhi_conversions.h"
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_shader.h"
 
@@ -58,26 +59,6 @@ VkBlendOp ToVkBlendOp(RHIBlendOp op) {
     return VK_BLEND_OP_ADD;
 }
 
-VkShaderStageFlags ToVkShaderStages(uint32_t stage_flags) {
-    VkShaderStageFlags result = 0;
-    if (stage_flags & ShaderStage::Vertex) result |= VK_SHADER_STAGE_VERTEX_BIT;
-    if (stage_flags & ShaderStage::Fragment) result |= VK_SHADER_STAGE_FRAGMENT_BIT;
-    if (stage_flags & ShaderStage::Compute) result |= VK_SHADER_STAGE_COMPUTE_BIT;
-    return result;
-}
-
-VkDescriptorType ToVkDescriptorType(RHIDescriptorType type) {
-    switch (type) {
-        case RHIDescriptorType::CombinedImageSampler:
-            return VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        case RHIDescriptorType::UniformBuffer:
-            return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        case RHIDescriptorType::StorageBuffer:
-            return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    }
-    return VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-}
-
 VkFrontFace ToVkFrontFace(uint32_t front_face) {
     // Engine and Vulkan front-face enums use opposite numeric values.
     return front_face == FrontFace::Clockwise ?
@@ -86,28 +67,28 @@ VkFrontFace ToVkFrontFace(uint32_t front_face) {
 
 VkFormat ToVkAttachmentFormat(RHIFormat format) {
     switch (format) {
-        case Format::B8G8R8A8_SRGB: return VK_FORMAT_B8G8R8A8_SRGB;
-        case Format::B8G8R8A8_UNORM: return VK_FORMAT_B8G8R8A8_UNORM;
-        case Format::R8G8B8A8_UNORM: return VK_FORMAT_R8G8B8A8_UNORM;
-        case Format::R8G8B8A8_SRGB: return VK_FORMAT_R8G8B8A8_SRGB;
-        case Format::R16G16B16A16_SFLOAT:
+        case RHIFormat::B8G8R8A8_SRGB: return VK_FORMAT_B8G8R8A8_SRGB;
+        case RHIFormat::B8G8R8A8_UNORM: return VK_FORMAT_B8G8R8A8_UNORM;
+        case RHIFormat::R8G8B8A8_UNORM: return VK_FORMAT_R8G8B8A8_UNORM;
+        case RHIFormat::R8G8B8A8_SRGB: return VK_FORMAT_R8G8B8A8_SRGB;
+        case RHIFormat::R16G16B16A16_SFLOAT:
             return VK_FORMAT_R16G16B16A16_SFLOAT;
-        case Format::D32_SFLOAT: return VK_FORMAT_D32_SFLOAT;
+        case RHIFormat::D32_SFLOAT: return VK_FORMAT_D32_SFLOAT;
         default: return VK_FORMAT_UNDEFINED;
     }
 }
 
 VkFormat ToVkAttributeFormat(RHIFormat format) {
     switch (format) {
-        case Format::R32G32B32A32_UINT:
+        case RHIFormat::R32G32B32A32_UINT:
             return VK_FORMAT_R32G32B32A32_UINT;
-        case Format::R32G32B32A32_SFLOAT:
+        case RHIFormat::R32G32B32A32_SFLOAT:
             return VK_FORMAT_R32G32B32A32_SFLOAT;
-        case Format::R32G32B32_SFLOAT:
+        case RHIFormat::R32G32B32_SFLOAT:
             return VK_FORMAT_R32G32B32_SFLOAT;
-        case Format::R32G32_SFLOAT:
+        case RHIFormat::R32G32_SFLOAT:
             return VK_FORMAT_R32G32_SFLOAT;
-        case Format::R32_SFLOAT:
+        case RHIFormat::R32_SFLOAT:
             return VK_FORMAT_R32_SFLOAT;
         default:
             return VK_FORMAT_UNDEFINED;
@@ -123,9 +104,24 @@ VkShaderModule GetShaderModule(IRHIShader* shader) {
 }  // namespace
 
 VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& desc) {
-    logical_device_ = static_cast<VulkanRHIDevice*>(device)->NativeDevice();
+    auto* vulkan_device = static_cast<VulkanRHIDevice*>(device);
+    logical_device_ = vulkan_device->NativeDevice();
     bind_point_ = desc.compute_shader ?
         RHIPipelineBindPoint::Compute : RHIPipelineBindPoint::Graphics;
+
+    if (desc.transient_shader_data_size > 0) {
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(vulkan_device->NativePhysicalDevice(),
+                                      &properties);
+        if (desc.transient_shader_data_size >
+            properties.limits.maxPushConstantsSize) {
+            LOG_ERROR("Vulkan transient shader data size {} exceeds device "
+                      "push-constant limit {}",
+                      desc.transient_shader_data_size,
+                      properties.limits.maxPushConstantsSize);
+            return;
+        }
+    }
 
     uint32_t max_set = 0;
     const bool has_descriptors = !desc.bind_group_bindings.empty();
@@ -164,15 +160,16 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
     }
 
     VkPushConstantRange push_range{};
-    if (desc.push_constant_size > 0) {
-        push_range.stageFlags = ToVkShaderStages(desc.push_constant_stage_flags);
+    if (desc.transient_shader_data_size > 0) {
+        push_range.stageFlags =
+            ToVkShaderStages(desc.transient_shader_data_stage_flags);
         if (push_range.stageFlags == 0) {
             push_range.stageFlags = bind_point_ == RHIPipelineBindPoint::Compute ?
                 VK_SHADER_STAGE_COMPUTE_BIT :
                 VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
         }
         push_range.offset = 0;
-        push_range.size = desc.push_constant_size;
+        push_range.size = desc.transient_shader_data_size;
     }
 
     VkPipelineLayoutCreateInfo pipeline_layout_info{};
@@ -180,7 +177,7 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
     pipeline_layout_info.setLayoutCount = static_cast<uint32_t>(set_layouts.size());
     pipeline_layout_info.pSetLayouts =
         set_layouts.empty() ? nullptr : set_layouts.data();
-    if (desc.push_constant_size > 0) {
+    if (desc.transient_shader_data_size > 0) {
         pipeline_layout_info.pushConstantRangeCount = 1;
         pipeline_layout_info.pPushConstantRanges = &push_range;
     }
@@ -217,7 +214,8 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
     const VkShaderModule vertex_module = GetShaderModule(desc.vertex_shader);
     const VkShaderModule fragment_module = GetShaderModule(desc.fragment_shader);
     if (vertex_module == VK_NULL_HANDLE ||
-        (desc.color_attachment_count > 0 && fragment_module == VK_NULL_HANDLE)) {
+        (!desc.color_attachments.empty() &&
+         fragment_module == VK_NULL_HANDLE)) {
         LOG_ERROR("Invalid shaders for graphics pipeline creation");
         return;
     }
@@ -257,9 +255,9 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
         vk_attribute.offset = attribute.offset;
         vk_attribute.format = ToVkAttributeFormat(attribute.format);
         if (vk_attribute.format == VK_FORMAT_UNDEFINED) {
-            LOG_WARN("Unsupported Vulkan vertex attribute format {}, using Float3",
-                     static_cast<uint32_t>(attribute.format));
-            vk_attribute.format = VK_FORMAT_R32G32B32_SFLOAT;
+            LOG_ERROR("Unsupported Vulkan vertex attribute format {}",
+                      RHIFormatName(attribute.format));
+            return;
         }
     }
 
@@ -317,24 +315,28 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
             break;
     }
 
-    VkPipelineColorBlendAttachmentState blend_attachment{};
-    blend_attachment.colorWriteMask = desc.color_write_mask;
-    blend_attachment.blendEnable = desc.blend_enable ? VK_TRUE : VK_FALSE;
-    blend_attachment.srcColorBlendFactor =
-        ToVkBlendFactor(desc.source_color_blend_factor);
-    blend_attachment.dstColorBlendFactor =
-        ToVkBlendFactor(desc.destination_color_blend_factor);
-    blend_attachment.colorBlendOp = ToVkBlendOp(desc.color_blend_op);
-    blend_attachment.srcAlphaBlendFactor =
-        ToVkBlendFactor(desc.source_alpha_blend_factor);
-    blend_attachment.dstAlphaBlendFactor =
-        ToVkBlendFactor(desc.destination_alpha_blend_factor);
-    blend_attachment.alphaBlendOp = ToVkBlendOp(desc.alpha_blend_op);
-    std::vector<VkPipelineColorBlendAttachmentState> blend_attachments(
-        desc.color_attachment_count, blend_attachment);
+    std::vector<VkPipelineColorBlendAttachmentState> blend_attachments;
+    blend_attachments.reserve(desc.color_attachments.size());
+    for (const RHIColorAttachmentDesc& attachment : desc.color_attachments) {
+        VkPipelineColorBlendAttachmentState native{};
+        native.colorWriteMask = attachment.write_mask;
+        native.blendEnable = attachment.blend_enable ? VK_TRUE : VK_FALSE;
+        native.srcColorBlendFactor =
+            ToVkBlendFactor(attachment.source_color_blend_factor);
+        native.dstColorBlendFactor =
+            ToVkBlendFactor(attachment.destination_color_blend_factor);
+        native.colorBlendOp = ToVkBlendOp(attachment.color_blend_op);
+        native.srcAlphaBlendFactor =
+            ToVkBlendFactor(attachment.source_alpha_blend_factor);
+        native.dstAlphaBlendFactor =
+            ToVkBlendFactor(attachment.destination_alpha_blend_factor);
+        native.alphaBlendOp = ToVkBlendOp(attachment.alpha_blend_op);
+        blend_attachments.push_back(native);
+    }
     VkPipelineColorBlendStateCreateInfo color_blending{};
     color_blending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    color_blending.attachmentCount = desc.color_attachment_count;
+    color_blending.attachmentCount =
+        static_cast<uint32_t>(blend_attachments.size());
     color_blending.pAttachments =
         blend_attachments.empty() ? nullptr : blend_attachments.data();
 
@@ -357,13 +359,22 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
     depth_stencil.depthWriteEnable = desc.depth_write_enable ? VK_TRUE : VK_FALSE;
     depth_stencil.depthCompareOp = ToVkCompareOp(desc.depth_compare_op);
 
-    const VkFormat color_format = ToVkAttachmentFormat(desc.color_attachment_format);
     const VkFormat depth_format = ToVkAttachmentFormat(desc.depth_attachment_format);
-    std::vector<VkFormat> color_formats(
-        desc.color_attachment_count, color_format);
+    std::vector<VkFormat> color_formats;
+    color_formats.reserve(desc.color_attachments.size());
+    for (const RHIColorAttachmentDesc& attachment : desc.color_attachments) {
+        const VkFormat format = ToVkAttachmentFormat(attachment.format);
+        if (format == VK_FORMAT_UNDEFINED) {
+            LOG_ERROR("Unsupported Vulkan color attachment format {}",
+                      RHIFormatName(attachment.format));
+            return;
+        }
+        color_formats.push_back(format);
+    }
     VkPipelineRenderingCreateInfo rendering_info{};
     rendering_info.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-    rendering_info.colorAttachmentCount = desc.color_attachment_count;
+    rendering_info.colorAttachmentCount =
+        static_cast<uint32_t>(color_formats.size());
     rendering_info.pColorAttachmentFormats =
         color_formats.empty() ? nullptr : color_formats.data();
     rendering_info.depthAttachmentFormat = depth_format;

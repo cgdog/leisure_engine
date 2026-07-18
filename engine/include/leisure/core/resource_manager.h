@@ -466,8 +466,8 @@ public:
   const Texture *GetTexture(TextureResourceHandle handle) const;
 
   struct TextureUploadFormatChoice {
-    RHITextureFormat requested_format = RHITextureFormat::R8G8B8A8_UNORM;
-    RHITextureFormat selected_format = RHITextureFormat::R8G8B8A8_UNORM;
+    RHIFormat requested_format = RHIFormat::R8G8B8A8_UNORM;
+    RHIFormat selected_format = RHIFormat::R8G8B8A8_UNORM;
     bool supported = false;
     bool used_fallback = false;
   };
@@ -514,7 +514,7 @@ public:
    */
   static TextureUploadFormatChoice
   ChooseKTX2UploadFormat(const IRHIDevice *device,
-                         RHITextureFormat file_format);
+                         RHIFormat file_format);
 
   /**
    * @brief Selects a BasisU KTX2 transcode target from typed RHI features.

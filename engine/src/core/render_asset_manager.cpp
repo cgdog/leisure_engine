@@ -459,26 +459,32 @@ RenderAssetManager::CreateMaterialHandle(ShaderHandle shader,
     return CreateMaterialHandle(material);
   }
   for (const ShaderPropertyDesc &property : shader_desc->properties) {
-    if (const auto *value = std::get_if<float>(&property.default_value)) {
-      material.SetFloatDynamic(property.name, *value);
-    } else if (const auto *value =
+    if (const auto *float_value =
+            std::get_if<float>(&property.default_value)) {
+      material.SetFloatDynamic(property.name, *float_value);
+    } else if (const auto *int_value =
                    std::get_if<int32_t>(&property.default_value)) {
-      material.SetIntDynamic(property.name, *value);
-    } else if (const auto *value = std::get_if<Vec2>(&property.default_value)) {
-      material.SetVector2Dynamic(property.name, *value);
-    } else if (const auto *value = std::get_if<Vec3>(&property.default_value)) {
-      material.SetVector3Dynamic(property.name, *value);
-    } else if (const auto *value = std::get_if<Vec4>(&property.default_value)) {
-      material.SetVector4Dynamic(property.name, *value);
-    } else if (const auto *value = std::get_if<Mat4>(&property.default_value)) {
-      material.SetMatrix4Dynamic(property.name, *value);
-    } else if (const auto *value =
+      material.SetIntDynamic(property.name, *int_value);
+    } else if (const auto *vector2_value =
+                   std::get_if<Vec2>(&property.default_value)) {
+      material.SetVector2Dynamic(property.name, *vector2_value);
+    } else if (const auto *vector3_value =
+                   std::get_if<Vec3>(&property.default_value)) {
+      material.SetVector3Dynamic(property.name, *vector3_value);
+    } else if (const auto *vector4_value =
+                   std::get_if<Vec4>(&property.default_value)) {
+      material.SetVector4Dynamic(property.name, *vector4_value);
+    } else if (const auto *matrix4_value =
+                   std::get_if<Mat4>(&property.default_value)) {
+      material.SetMatrix4Dynamic(property.name, *matrix4_value);
+    } else if (const auto *texture_path =
                    std::get_if<std::string>(&property.default_value);
-               value && value->find("://") != std::string::npos) {
-      const TextureHandle texture = LoadTexture(*value);
+               texture_path &&
+               texture_path->find("://") != std::string::npos) {
+      const TextureHandle texture = LoadTexture(*texture_path);
       if (texture != INVALID_TEXTURE) {
         material.SetTextureDynamic(property.name, texture);
-        material.SetTexturePath(property.name, *value);
+        material.SetTexturePath(property.name, *texture_path);
       }
     }
   }

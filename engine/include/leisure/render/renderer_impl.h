@@ -98,6 +98,12 @@ public:
       const std::string &file_path, const std::string &entry_point,
       ShaderLayout *out_layout, RHIShaderStage *out_stage,
       const std::vector<RHIShaderDefine> &defines = {}) override;
+  /** Reflects layout for an explicit code-generation backend. This supports
+   * offline tooling that has no initialized render device. */
+  bool ReflectShaderModuleLayoutForBackend(
+      const std::string &file_path, const std::string &entry_point,
+      RHIBackend backend, ShaderLayout *out_layout, RHIShaderStage *out_stage,
+      const std::vector<RHIShaderDefine> &defines = {});
   ShaderHandle CreateShader(const ShaderDesc &desc) override;
   bool ReloadShader(ShaderHandle shader, const ShaderDesc &desc) override;
   uint64_t GetShaderVersion(ShaderHandle shader) const override;
@@ -130,8 +136,7 @@ public:
   CreateGraphicsPipeline(const GraphicsPipelineDesc &desc) override;
   PipelineHandle
   CreateComputePipeline(ShaderModuleHandle compute_shader) override;
-  BufferHandle CreateBuffer(size_t size, RHIBufferUsage usage,
-                            const void *data = nullptr) override;
+  BufferHandle CreateBuffer(const RHIBufferDesc &desc) override;
   bool UpdateBuffer(BufferHandle buffer, const void *data, size_t size,
                     size_t offset = 0) override;
   bool ReadBuffer(BufferHandle buffer, void *out_data, size_t size,
@@ -186,7 +191,7 @@ public:
   void DestroyTexture(TextureHandle texture) override;
   uint32_t GetRenderWidth() const override;
   uint32_t GetRenderHeight() const override;
-  RHITextureFormat GetBackbufferFormat() const override;
+  RHIFormat GetBackbufferFormat() const override;
 
 private:
   // Internal resource structures
@@ -325,7 +330,7 @@ private:
                        const DrawCall &draw_call, uint32_t render_width,
                        uint32_t render_height, const RenderViewport &viewport,
                        const FrameParams *frame_override,
-                       RHITextureFormat color_format,
+                       RHIFormat color_format,
                        uint32_t color_attachment_count, bool has_depth,
                        ShaderPassType shader_pass = ShaderPassType::Forward,
                        PipelineHandle technique_pipeline = INVALID_PIPELINE);
@@ -333,7 +338,7 @@ private:
   CreateGraphicsRHIPipeline(const GraphicsPipelineDesc &pipeline_desc,
                             const ShaderLayout &pipeline_layout);
   IRHIPipeline *ResolveGraphicsPipeline(PipelineResource *resource,
-                                        RHITextureFormat color_format,
+                                        RHIFormat color_format,
                                         uint32_t color_attachment_count,
                                         bool has_depth);
   ShaderLayout MergeShaderLayouts(const ShaderLayout &vertex_layout,
@@ -362,7 +367,7 @@ private:
   bool GetTextureLogicalExtent(TextureHandle texture, uint32_t *width,
                                uint32_t *height) const;
   IRHIBuffer *ResolveBuffer(BufferHandle buffer) const;
-  RHITextureFormat ResolveTargetFormat(TextureHandle texture) const;
+  RHIFormat ResolveTargetFormat(TextureHandle texture) const;
   bool BeginColorPass(IRHICommandBuffer *command_buffer, uint32_t image_index,
                       TextureHandle color_target, TextureHandle depth_target,
                       const Vec4 &clear_color,
@@ -416,18 +421,18 @@ private:
   ResolveDrawRange(const MeshResource &mesh, uint32_t submesh_index) const;
   PipelineHandle ResolveDrawPipelineHandle(
       const DrawCall &draw, ShaderPassType pass_type = ShaderPassType::Forward,
-      RHITextureFormat color_format = RHITextureFormat::B8G8R8A8_SRGB,
+      RHIFormat color_format = RHIFormat::B8G8R8A8_SRGB,
       uint32_t color_attachment_count = 1, bool has_depth = true);
   PipelineHandle ResolveShaderPassVariant(
       MaterialShaderResource &shader, MaterialShaderResource::Pass &pass,
       const std::vector<std::string> &keywords, const RenderState &render_state,
       const PipelineVariantKey &pipeline_key);
   PipelineVariantKey BuildPipelineVariantKey(
-      RHITextureFormat color_format, uint32_t color_attachment_count,
+      RHIFormat color_format, uint32_t color_attachment_count,
       bool has_depth,
       const GraphicsPipelineDesc *pipeline_desc = nullptr) const;
   PipelineHandle ResolveErrorShaderPipeline(ShaderPassType requested_pass,
-                                            RHITextureFormat color_format,
+                                            RHIFormat color_format,
                                             uint32_t color_attachment_count,
                                             bool has_depth);
   void ReportShaderDiagnosticOnce(const std::string &key,

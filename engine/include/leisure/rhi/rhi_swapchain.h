@@ -8,8 +8,22 @@
 #include "leisure/rhi/rhi_texture.h"
 
 namespace leisure {
-    class IRHISemaphore;
-    class IRHIFence;
+    /** Backend-owned synchronization attached to one acquired image. */
+    class IRHIPresentToken {
+    public:
+        virtual ~IRHIPresentToken() = default;
+
+    protected:
+        IRHIPresentToken() = default;
+    };
+
+    /** Move-only result of acquiring one presentable swapchain image. */
+    struct RHIAcquiredImage {
+        uint32_t image_index = 0;
+        std::unique_ptr<IRHIPresentToken> present_token;
+
+        explicit operator bool() const { return present_token != nullptr; }
+    };
 
     enum class RHINativeSurfaceType {
         Unknown,
@@ -90,24 +104,11 @@ namespace leisure {
          */
         virtual bool Recreate(uint32_t new_width, uint32_t new_height) = 0;
 
-        /**
-         * @brief Acquires the next image from the swapchain.
-         * 
-         * @param image_index Output parameter for the acquired image index.
-         * @param semaphore_to_signal Optional semaphore to signal when image is acquired (can be nullptr).
-         * @param fence_to_signal Optional fence to signal when image is acquired (can be nullptr).
-         * @return true if acquisition succeeds, false otherwise.
-         */
-        virtual bool AcquireNextImage(uint32_t& image_index, IRHISemaphore* semaphore_to_signal = nullptr, IRHIFence* fence_to_signal = nullptr) = 0;
+        /** Acquires an image and its opaque queue/present synchronization. */
+        virtual bool AcquireNextImage(RHIAcquiredImage* out_image) = 0;
 
-        /**
-         * @brief Presents the acquired image to the screen.
-         * 
-         * @param image_index Index of the image to present.
-         * @param wait_semaphore Semaphore to wait on before presenting (can be nullptr).
-         * @return true if presentation succeeds, false otherwise.
-         */
-        virtual bool Present(uint32_t image_index, IRHISemaphore* wait_semaphore = nullptr) = 0;
+        /** Presents a previously acquired and submitted image. */
+        virtual bool Present(RHIAcquiredImage&& image) = 0;
 
         /**
          * @brief Returns whether the backend swapchain was created successfully.
@@ -144,7 +145,7 @@ namespace leisure {
          */
         virtual uint32_t GetHeight() const = 0;
 
-        virtual RHITextureFormat GetColorFormat() const = 0;
+        virtual RHIFormat GetColorFormat() const = 0;
 
     protected:
         IRHISwapchain() = default;

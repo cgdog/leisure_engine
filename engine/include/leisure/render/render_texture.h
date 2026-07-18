@@ -18,13 +18,15 @@ struct RenderTextureDesc {
   uint32_t mip_levels = 1;
   uint32_t array_layers = 1;
   /** Storage/attachment pixel format. */
-  RHITextureFormat format = RHITextureFormat::R16G16B16A16_SFLOAT;
+  RHIFormat format = RHIFormat::R16G16B16A16_SFLOAT;
   /** Whether shaders may sample the resulting texture. */
   bool sampled = true;
   /** Minification and magnification filter. */
   RHISamplerFilter filter = RHISamplerFilter::Linear;
   /** Address mode used on all sampler axes. */
   RHISamplerAddressMode address_mode = RHISamplerAddressMode::ClampToEdge;
+  /** Backend optimization hint. This does not cause an attachment clear. */
+  std::optional<RHITextureOptimizedClearValue> optimized_clear_value;
 };
 
 /** Logical sample rectangle within a physical texture allocation. */
@@ -46,7 +48,7 @@ struct TextureSamplingRegion {
 struct TextureInfo {
   uint32_t width = 0;
   uint32_t height = 0;
-  RHITextureFormat format = RHITextureFormat::R8G8B8A8_UNORM;
+  RHIFormat format = RHIFormat::R8G8B8A8_UNORM;
   bool render_texture = false;
   bool depth = false;
   TextureSamplingRegion sampling_region;
@@ -63,8 +65,8 @@ struct TextureBindingInfo {
 
 /** Result of resolving a requested render-texture format. */
 struct RenderTextureFormatChoice {
-  RHITextureFormat requested_format = RHITextureFormat::R16G16B16A16_SFLOAT;
-  RHITextureFormat selected_format = RHITextureFormat::R16G16B16A16_SFLOAT;
+  RHIFormat requested_format = RHIFormat::R16G16B16A16_SFLOAT;
+  RHIFormat selected_format = RHIFormat::R16G16B16A16_SFLOAT;
   bool sampled = true;
   bool supported = false;
 };
@@ -75,6 +77,6 @@ ChooseRenderTextureFormat(const IRHIDevice *device,
                           const RenderTextureDesc &desc);
 
 /** Maps an RHI texture format to its pipeline attachment format. */
-RHIFormat ToPipelineAttachmentFormat(RHITextureFormat format);
+RHIFormat ToPipelineAttachmentFormat(RHIFormat format);
 
 } // namespace leisure

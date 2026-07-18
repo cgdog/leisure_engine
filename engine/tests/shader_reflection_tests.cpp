@@ -123,14 +123,14 @@ TEST(ShaderArtifactCacheKeyTest, PermutationAndDebugInfoAffectKey) {
 TEST(ShaderArtifactCacheKeyTest, InMemoryArtifactContentAffectsKey) {
   RHIShaderArtifact first;
   first.target = RHIShaderTarget::SPIRV;
-  first.spirv_bytecode = {0x07230203u, 1u, 2u, 3u};
-  first.target_source = "fragment main() {}";
+  first.binary = {0x03u, 0x02u, 0x23u, 0x07u, 1u, 2u, 3u};
+  first.source_code = "fragment main() {}";
 
   RHIShaderArtifact second = first;
-  second.spirv_bytecode.back() = 4u;
+  second.binary.back() = 4u;
 
   RHIShaderArtifact third = first;
-  third.target_source = "fragment other() {}";
+  third.source_code = "fragment other() {}";
 
   const std::string first_key = BuildRHIShaderArtifactCacheKey(first);
   EXPECT_NE(first_key, BuildRHIShaderArtifactCacheKey(second));
@@ -393,6 +393,81 @@ TEST(ShaderCompilerArgumentsTest, SortsUserDefinesForStableArguments) {
             std::distance(arguments.begin(), z_define));
   EXPECT_EQ(std::find(arguments.begin(), arguments.end(),
                       "-DLE_SHADER_TARGET_METAL=1"),
+            arguments.end());
+}
+
+TEST(ShaderReflectionTest, BuiltinPBRLayoutsFitCommonVulkanPushConstantLimit) {
+  const ResourceLocator locator = MakeShaderLocator();
+  Renderer renderer(locator);
+
+  for (const std::string &shader_path : {
+           "engine://shaders/pbr.frag.slang",
+           "engine://shaders/physics_pbr.frag.slang",
+       }) {
+    ShaderLayout layout;
+    RHIShaderStage stage = RHIShaderStage::Vertex;
+    ASSERT_TRUE(renderer.ReflectShaderModuleLayout(shader_path, "main",
+                                                   &layout, &stage))
+        << shader_path;
+    EXPECT_EQ(stage, RHIShaderStage::Fragment);
+    EXPECT_EQ(layout.push_constant_size, 256u) << shader_path;
+  }
+}
+
+TEST(ShaderReflectionTest, PreservesSeparateDXILSamplerRegister) {
+  const ResourceLocator locator = MakeShaderLocator();
+  Renderer renderer(locator);
+
+  ShaderLayout layout;
+  RHIShaderStage stage = RHIShaderStage::Vertex;
+  ASSERT_TRUE(renderer.ReflectShaderModuleLayoutForBackend(
+      "engine://shaders/pbr_refraction.frag.slang", "main",
+      RHIBackend::D3D12, &layout, &stage));
+
+  ASSERT_EQ(stage, RHIShaderStage::Fragment);
+  const auto reflected = std::find_if(
+      layout.descriptor_bindings.begin(), layout.descriptor_bindings.end(),
+      [](const ShaderDescriptorBinding &binding) {
+        return binding.binding == 5u;
+      });
+  ASSERT_NE(reflected, layout.descriptor_bindings.end());
+  const auto &binding = *reflected;
+  EXPECT_EQ(binding.descriptor_type,
+            RHIDescriptorType::CombinedImageSampler);
+  EXPECT_EQ(binding.binding, 5u);
+  EXPECT_EQ(binding.sampler_binding, 0u);
+}
+
+TEST(ShaderCompilerArgumentsTest, BuildsDXILArgumentsWithShaderModel) {
+  const std::vector<std::string> arguments =
+      ShaderCompiler::BuildSlangCompileArguments(
+          "shader.slang", RHIShaderTarget::DXIL, "main", "shader.dxil");
+
+  EXPECT_NE(std::find(arguments.begin(), arguments.end(), "dxil"),
+            arguments.end());
+  EXPECT_NE(std::find(arguments.begin(), arguments.end(), "sm_6_0"),
+            arguments.end());
+  EXPECT_NE(std::find(arguments.begin(), arguments.end(),
+                      "-matrix-layout-column-major"),
+            arguments.end());
+  EXPECT_NE(std::find(arguments.begin(), arguments.end(),
+                      "-DLE_SHADER_TARGET_D3D12=1"),
+            arguments.end());
+  EXPECT_NE(std::find(arguments.begin(), arguments.end(),
+                      "-DLE_SHADER_TARGET_VULKAN=0"),
+            arguments.end());
+  EXPECT_NE(std::find(arguments.begin(), arguments.end(),
+                      "-DLE_SHADER_TARGET_METAL=0"),
+            arguments.end());
+}
+
+TEST(ShaderCompilerArgumentsTest, MakesMatrixLayoutExplicitForSPIRV) {
+  const std::vector<std::string> arguments =
+      ShaderCompiler::BuildSlangCompileArguments(
+          "shader.slang", RHIShaderTarget::SPIRV, "main", "shader.spv");
+
+  EXPECT_NE(std::find(arguments.begin(), arguments.end(),
+                      "-matrix-layout-column-major"),
             arguments.end());
 }
 

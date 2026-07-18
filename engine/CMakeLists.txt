@@ -54,8 +54,8 @@ target_sources(${engine_name}
 set_source_files_properties(
     src/audio/backend/miniaudio/miniaudio_impl.cpp
     PROPERTIES
-    COMPILE_OPTIONS
-        "$<$<CXX_COMPILER_ID:MSVC>:/W0>;$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>")
+        COMPILE_OPTIONS
+        "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>")
 
 # Platform detection and definitions
 if(APPLE)
@@ -89,7 +89,6 @@ if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
         src/rhi/backend/vulkan/vulkan_rhi_texture.cpp
         src/rhi/backend/vulkan/vulkan_rhi_descriptor.cpp
         src/rhi/backend/vulkan/vulkan_ibl_baker.cpp
-        src/render/vulkan_shader_module.cpp
         src/ui/imgui_layer.cpp
     )
 endif()
@@ -115,10 +114,21 @@ if("METAL" IN_LIST LEISURE_RHI_BACKENDS)
 endif()
 
 if("D3D12" IN_LIST LEISURE_RHI_BACKENDS)
-    if(APPLE)
-        message(FATAL_ERROR "D3D12 RHI backend is not supported on macOS")
+    if(NOT WIN32)
+        message(FATAL_ERROR "D3D12 RHI backend is only available on Windows")
     endif()
     target_compile_definitions(${engine_name} PRIVATE LEISURE_RHI_D3D12)
+    target_sources(${engine_name}
+        PRIVATE
+        src/rhi/backend/d3d12/d3d12_rhi_backend.cpp
+        src/ui/d3d12_imgui_layer.cpp
+        ${LEISURE_ENGINE_ROOT_DIR}/third_party/D3D12MemoryAllocator-3.2.0/src/D3D12MemAlloc.cpp
+    )
+    target_include_directories(${engine_name} SYSTEM PRIVATE
+        ${LEISURE_ENGINE_ROOT_DIR}/third_party/D3D12MemoryAllocator-3.2.0/include
+    )
+    target_link_libraries(${engine_name} PRIVATE
+        d3d12 dxgi dxguid glfw leisure_imgui)
 endif()
 
 message(STATUS "Compiled RHI backends: ${LEISURE_RHI_BACKENDS}")
@@ -165,7 +175,8 @@ if("METAL" IN_LIST LEISURE_RHI_BACKENDS)
 endif()
 set(_leisure_has_window_rhi_backend FALSE)
 if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS OR
-   "METAL" IN_LIST LEISURE_RHI_BACKENDS)
+   "METAL" IN_LIST LEISURE_RHI_BACKENDS OR
+   "D3D12" IN_LIST LEISURE_RHI_BACKENDS)
     set(_leisure_has_window_rhi_backend TRUE)
 endif()
 if(NOT _leisure_has_window_rhi_backend)
@@ -599,6 +610,35 @@ if(LEISURE_BUILD_TESTS)
             PROPERTIES
                 LABELS
                     "rhi_conformance_offscreen;rhi_conformance_backend_vulkan"
+        )
+    endif()
+    if("D3D12" IN_LIST LEISURE_RHI_BACKENDS)
+        add_test(
+            NAME leisure_rhi_conformance_d3d12
+            COMMAND leisure_rhi_conformance_tests
+                --artifact-dir
+                ${CMAKE_BINARY_DIR}/test_artifacts/rhi_conformance/d3d12
+                --gtest_filter=CompiledBackends/RHIConformanceTest.*/*D3D12
+        )
+        set_tests_properties(
+            leisure_rhi_conformance_d3d12
+            PROPERTIES
+                LABELS
+                    "rhi_conformance_offscreen;rhi_conformance_backend_d3d12"
+        )
+        add_test(
+            NAME leisure_rhi_conformance_d3d12_warp
+            COMMAND leisure_rhi_conformance_tests
+                --artifact-dir
+                ${CMAKE_BINARY_DIR}/test_artifacts/rhi_conformance/d3d12_warp
+                --gtest_filter=CompiledBackends/RHIConformanceTest.*/*D3D12
+        )
+        set_tests_properties(
+            leisure_rhi_conformance_d3d12_warp
+            PROPERTIES
+                ENVIRONMENT "LEISURE_D3D12_ADAPTER=warp"
+                LABELS
+                    "rhi_conformance_offscreen;rhi_conformance_backend_d3d12;rhi_conformance_adapter_warp"
         )
     endif()
     if("METAL" IN_LIST LEISURE_RHI_BACKENDS)

@@ -1,5 +1,6 @@
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/core/resource_manager.h>
+#include <leisure/rhi/rhi_command_buffer.h>
 #include <leisure/scene/scene.h>
 
 #include <array>
@@ -22,14 +23,16 @@ public:
   RHIBackend GetBackend() const override { return backend_; }
   void WaitIdle() override {}
   std::string GetDeviceName() const override { return "Fake RHI Device"; }
-  uint32_t GetGraphicsQueueFamilyIndex() const override { return 0; }
-  bool SupportsTextureFormat(RHITextureFormat format) const override {
+  IRHICommandQueue* GetQueue(RHIQueueType) const override { return nullptr; }
+  std::unique_ptr<IRHITimelineFence>
+  CreateTimelineFence(uint64_t) override { return nullptr; }
+  bool SupportsTextureFormat(RHIFormat format) const override {
     return HasTextureFormatFeatures(
         GetTextureFormatFeatures(format),
         TextureFormatFeature(RHITextureFormatFeature::Sampled));
   }
   RHITextureFormatFeatureFlags
-  GetTextureFormatFeatures(RHITextureFormat format) const override {
+  GetTextureFormatFeatures(RHIFormat format) const override {
     auto iter = format_features_.find(format);
     return iter != format_features_.end() ? iter->second : 0u;
   }
@@ -39,20 +42,20 @@ public:
   }
   std::unique_ptr<IRenderer> CreateRenderer() override { return nullptr; }
 
-  void SetUploadable(RHITextureFormat format) {
+  void SetUploadable(RHIFormat format) {
     format_features_[format] =
         TextureFormatFeature(RHITextureFormatFeature::Sampled) |
         TextureFormatFeature(RHITextureFormatFeature::TransferDst);
   }
 
-  void SetSampledOnly(RHITextureFormat format) {
+  void SetSampledOnly(RHIFormat format) {
     format_features_[format] =
         TextureFormatFeature(RHITextureFormatFeature::Sampled);
   }
 
 private:
   RHIBackend backend_ = RHIBackend::Vulkan;
-  std::unordered_map<RHITextureFormat, RHITextureFormatFeatureFlags>
+  std::unordered_map<RHIFormat, RHITextureFormatFeatureFlags>
       format_features_;
 };
 
@@ -160,10 +163,10 @@ void ExpectMissingPathDiagnostics(const std::string &error,
                                   const std::string &requested_path) {
   const std::string relative_path =
       requested_path.substr(requested_path.find("://") + 3);
-  const std::string normalized_root =
-      std::filesystem::weakly_canonical(root).string();
+  const auto normalized_root_path = std::filesystem::canonical(root);
+  const std::string normalized_root = normalized_root_path.string();
   const std::string expected_resolved =
-      std::filesystem::weakly_canonical(root / relative_path).string();
+      (normalized_root_path / relative_path).lexically_normal().string();
   EXPECT_NE(error.find("resource '" + requested_path + "'"), std::string::npos);
   EXPECT_NE(error.find("resolved '" + expected_resolved + "'"),
             std::string::npos);
@@ -220,42 +223,42 @@ TEST(ResourceManagerTest, TextureCacheKeyKeepsDifferentPathsDistinct) {
 
 TEST(ResourceManagerTest, TextureUploadFormatPrefersRequestedSrgb) {
   FakeRHIDevice device;
-  device.SetUploadable(RHITextureFormat::R8G8B8A8_SRGB);
-  device.SetUploadable(RHITextureFormat::R8G8B8A8_UNORM);
+  device.SetUploadable(RHIFormat::R8G8B8A8_SRGB);
+  device.SetUploadable(RHIFormat::R8G8B8A8_UNORM);
 
   const ResourceManager::TextureUploadFormatChoice choice =
       ResourceManager::ChooseTextureUploadFormat(&device, true);
 
   EXPECT_TRUE(choice.supported);
   EXPECT_FALSE(choice.used_fallback);
-  EXPECT_EQ(choice.requested_format, RHITextureFormat::R8G8B8A8_SRGB);
-  EXPECT_EQ(choice.selected_format, RHITextureFormat::R8G8B8A8_SRGB);
+  EXPECT_EQ(choice.requested_format, RHIFormat::R8G8B8A8_SRGB);
+  EXPECT_EQ(choice.selected_format, RHIFormat::R8G8B8A8_SRGB);
 }
 
 TEST(ResourceManagerTest, TextureUploadFormatFallsBackFromSrgbToUnorm) {
   FakeRHIDevice device;
-  device.SetUploadable(RHITextureFormat::R8G8B8A8_UNORM);
+  device.SetUploadable(RHIFormat::R8G8B8A8_UNORM);
 
   const ResourceManager::TextureUploadFormatChoice choice =
       ResourceManager::ChooseTextureUploadFormat(&device, true);
 
   EXPECT_TRUE(choice.supported);
   EXPECT_TRUE(choice.used_fallback);
-  EXPECT_EQ(choice.requested_format, RHITextureFormat::R8G8B8A8_SRGB);
-  EXPECT_EQ(choice.selected_format, RHITextureFormat::R8G8B8A8_UNORM);
+  EXPECT_EQ(choice.requested_format, RHIFormat::R8G8B8A8_SRGB);
+  EXPECT_EQ(choice.selected_format, RHIFormat::R8G8B8A8_UNORM);
 }
 
 TEST(ResourceManagerTest, TextureUploadFormatKeepsLinearUnorm) {
   FakeRHIDevice device;
-  device.SetUploadable(RHITextureFormat::R8G8B8A8_UNORM);
+  device.SetUploadable(RHIFormat::R8G8B8A8_UNORM);
 
   const ResourceManager::TextureUploadFormatChoice choice =
       ResourceManager::ChooseTextureUploadFormat(&device, false);
 
   EXPECT_TRUE(choice.supported);
   EXPECT_FALSE(choice.used_fallback);
-  EXPECT_EQ(choice.requested_format, RHITextureFormat::R8G8B8A8_UNORM);
-  EXPECT_EQ(choice.selected_format, RHITextureFormat::R8G8B8A8_UNORM);
+  EXPECT_EQ(choice.requested_format, RHIFormat::R8G8B8A8_UNORM);
+  EXPECT_EQ(choice.selected_format, RHIFormat::R8G8B8A8_UNORM);
 }
 
 TEST(ResourceManagerTest, TextureUploadFormatReportsUnsupported) {
@@ -266,22 +269,22 @@ TEST(ResourceManagerTest, TextureUploadFormatReportsUnsupported) {
 
   EXPECT_FALSE(choice.supported);
   EXPECT_FALSE(choice.used_fallback);
-  EXPECT_EQ(choice.requested_format, RHITextureFormat::R8G8B8A8_SRGB);
-  EXPECT_EQ(choice.selected_format, RHITextureFormat::R8G8B8A8_SRGB);
+  EXPECT_EQ(choice.requested_format, RHIFormat::R8G8B8A8_SRGB);
+  EXPECT_EQ(choice.selected_format, RHIFormat::R8G8B8A8_SRGB);
 }
 
 TEST(ResourceManagerTest, TextureUploadFormatRequiresTransferDst) {
   FakeRHIDevice device;
-  device.SetSampledOnly(RHITextureFormat::R8G8B8A8_SRGB);
-  device.SetSampledOnly(RHITextureFormat::R8G8B8A8_UNORM);
+  device.SetSampledOnly(RHIFormat::R8G8B8A8_SRGB);
+  device.SetSampledOnly(RHIFormat::R8G8B8A8_UNORM);
 
   const ResourceManager::TextureUploadFormatChoice choice =
       ResourceManager::ChooseTextureUploadFormat(&device, true);
 
   EXPECT_FALSE(choice.supported);
   EXPECT_FALSE(choice.used_fallback);
-  EXPECT_EQ(choice.requested_format, RHITextureFormat::R8G8B8A8_SRGB);
-  EXPECT_EQ(choice.selected_format, RHITextureFormat::R8G8B8A8_SRGB);
+  EXPECT_EQ(choice.requested_format, RHIFormat::R8G8B8A8_SRGB);
+  EXPECT_EQ(choice.selected_format, RHIFormat::R8G8B8A8_SRGB);
 }
 
 TEST(ResourceManagerTest, TextureLoadUnsupportedFormatReportsFeatureNames) {
@@ -320,8 +323,8 @@ TEST(ResourceManagerTest,
   WriteTinyBmp(root / "textures" / "albedo.bmp");
 
   FakeRHIDevice device(RHIBackend::D3D12);
-  device.SetUploadable(RHITextureFormat::R8G8B8A8_SRGB);
-  device.SetUploadable(RHITextureFormat::R8G8B8A8_UNORM);
+  device.SetUploadable(RHIFormat::R8G8B8A8_SRGB);
+  device.SetUploadable(RHIFormat::R8G8B8A8_UNORM);
 
   ResourceLocator locator;
   ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
@@ -769,29 +772,29 @@ TEST(ResourceManagerTest, EnvironmentBakeFailureReportsPathResolutionContext) {
 
 TEST(ResourceManagerTest, FloatTextureUploadFormatPrefersRgba32Float) {
   FakeRHIDevice device;
-  device.SetUploadable(RHITextureFormat::R32G32B32A32_SFLOAT);
-  device.SetUploadable(RHITextureFormat::R16G16B16A16_SFLOAT);
+  device.SetUploadable(RHIFormat::R32G32B32A32_SFLOAT);
+  device.SetUploadable(RHIFormat::R16G16B16A16_SFLOAT);
 
   const ResourceManager::TextureUploadFormatChoice choice =
       ResourceManager::ChooseFloatTextureUploadFormat(&device);
 
   EXPECT_TRUE(choice.supported);
   EXPECT_FALSE(choice.used_fallback);
-  EXPECT_EQ(choice.requested_format, RHITextureFormat::R32G32B32A32_SFLOAT);
-  EXPECT_EQ(choice.selected_format, RHITextureFormat::R32G32B32A32_SFLOAT);
+  EXPECT_EQ(choice.requested_format, RHIFormat::R32G32B32A32_SFLOAT);
+  EXPECT_EQ(choice.selected_format, RHIFormat::R32G32B32A32_SFLOAT);
 }
 
 TEST(ResourceManagerTest, FloatTextureUploadFormatFallsBackToRgba16Float) {
   FakeRHIDevice device;
-  device.SetUploadable(RHITextureFormat::R16G16B16A16_SFLOAT);
+  device.SetUploadable(RHIFormat::R16G16B16A16_SFLOAT);
 
   const ResourceManager::TextureUploadFormatChoice choice =
       ResourceManager::ChooseFloatTextureUploadFormat(&device);
 
   EXPECT_TRUE(choice.supported);
   EXPECT_TRUE(choice.used_fallback);
-  EXPECT_EQ(choice.requested_format, RHITextureFormat::R32G32B32A32_SFLOAT);
-  EXPECT_EQ(choice.selected_format, RHITextureFormat::R16G16B16A16_SFLOAT);
+  EXPECT_EQ(choice.requested_format, RHIFormat::R32G32B32A32_SFLOAT);
+  EXPECT_EQ(choice.selected_format, RHIFormat::R16G16B16A16_SFLOAT);
 }
 
 TEST(ResourceManagerTest, FloatTextureUploadFormatReportsUnsupported) {
@@ -802,74 +805,74 @@ TEST(ResourceManagerTest, FloatTextureUploadFormatReportsUnsupported) {
 
   EXPECT_FALSE(choice.supported);
   EXPECT_FALSE(choice.used_fallback);
-  EXPECT_EQ(choice.requested_format, RHITextureFormat::R32G32B32A32_SFLOAT);
-  EXPECT_EQ(choice.selected_format, RHITextureFormat::R32G32B32A32_SFLOAT);
+  EXPECT_EQ(choice.requested_format, RHIFormat::R32G32B32A32_SFLOAT);
+  EXPECT_EQ(choice.selected_format, RHIFormat::R32G32B32A32_SFLOAT);
 }
 
 TEST(ResourceManagerTest, FloatTextureUploadFormatRequiresTransferDst) {
   FakeRHIDevice device;
-  device.SetSampledOnly(RHITextureFormat::R32G32B32A32_SFLOAT);
-  device.SetSampledOnly(RHITextureFormat::R16G16B16A16_SFLOAT);
+  device.SetSampledOnly(RHIFormat::R32G32B32A32_SFLOAT);
+  device.SetSampledOnly(RHIFormat::R16G16B16A16_SFLOAT);
 
   const ResourceManager::TextureUploadFormatChoice choice =
       ResourceManager::ChooseFloatTextureUploadFormat(&device);
 
   EXPECT_FALSE(choice.supported);
   EXPECT_FALSE(choice.used_fallback);
-  EXPECT_EQ(choice.requested_format, RHITextureFormat::R32G32B32A32_SFLOAT);
-  EXPECT_EQ(choice.selected_format, RHITextureFormat::R32G32B32A32_SFLOAT);
+  EXPECT_EQ(choice.requested_format, RHIFormat::R32G32B32A32_SFLOAT);
+  EXPECT_EQ(choice.selected_format, RHIFormat::R32G32B32A32_SFLOAT);
 }
 
 TEST(ResourceManagerTest, KTX2UploadFormatPrefersRequestedFormat) {
   FakeRHIDevice device;
-  device.SetUploadable(RHITextureFormat::BC7_SRGB_BLOCK);
-  device.SetUploadable(RHITextureFormat::BC7_UNORM_BLOCK);
+  device.SetUploadable(RHIFormat::BC7_SRGB_BLOCK);
+  device.SetUploadable(RHIFormat::BC7_UNORM_BLOCK);
 
   const ResourceManager::TextureUploadFormatChoice choice =
       ResourceManager::ChooseKTX2UploadFormat(&device,
-                                              RHITextureFormat::BC7_SRGB_BLOCK);
+                                              RHIFormat::BC7_SRGB_BLOCK);
 
   EXPECT_TRUE(choice.supported);
   EXPECT_FALSE(choice.used_fallback);
-  EXPECT_EQ(choice.requested_format, RHITextureFormat::BC7_SRGB_BLOCK);
-  EXPECT_EQ(choice.selected_format, RHITextureFormat::BC7_SRGB_BLOCK);
+  EXPECT_EQ(choice.requested_format, RHIFormat::BC7_SRGB_BLOCK);
+  EXPECT_EQ(choice.selected_format, RHIFormat::BC7_SRGB_BLOCK);
 }
 
 TEST(ResourceManagerTest, KTX2UploadFormatFallsBackToLinearEquivalent) {
   FakeRHIDevice device;
-  device.SetUploadable(RHITextureFormat::BC7_UNORM_BLOCK);
+  device.SetUploadable(RHIFormat::BC7_UNORM_BLOCK);
 
   const ResourceManager::TextureUploadFormatChoice choice =
       ResourceManager::ChooseKTX2UploadFormat(&device,
-                                              RHITextureFormat::BC7_SRGB_BLOCK);
+                                              RHIFormat::BC7_SRGB_BLOCK);
 
   EXPECT_TRUE(choice.supported);
   EXPECT_TRUE(choice.used_fallback);
-  EXPECT_EQ(choice.requested_format, RHITextureFormat::BC7_SRGB_BLOCK);
-  EXPECT_EQ(choice.selected_format, RHITextureFormat::BC7_UNORM_BLOCK);
+  EXPECT_EQ(choice.requested_format, RHIFormat::BC7_SRGB_BLOCK);
+  EXPECT_EQ(choice.selected_format, RHIFormat::BC7_UNORM_BLOCK);
 }
 
 TEST(ResourceManagerTest, KTX2UploadFormatRequiresTransferDst) {
   FakeRHIDevice device;
-  device.SetSampledOnly(RHITextureFormat::BC7_SRGB_BLOCK);
-  device.SetSampledOnly(RHITextureFormat::BC7_UNORM_BLOCK);
+  device.SetSampledOnly(RHIFormat::BC7_SRGB_BLOCK);
+  device.SetSampledOnly(RHIFormat::BC7_UNORM_BLOCK);
 
   const ResourceManager::TextureUploadFormatChoice choice =
       ResourceManager::ChooseKTX2UploadFormat(&device,
-                                              RHITextureFormat::BC7_SRGB_BLOCK);
+                                              RHIFormat::BC7_SRGB_BLOCK);
 
   EXPECT_FALSE(choice.supported);
   EXPECT_FALSE(choice.used_fallback);
-  EXPECT_EQ(choice.requested_format, RHITextureFormat::BC7_SRGB_BLOCK);
-  EXPECT_EQ(choice.selected_format, RHITextureFormat::BC7_SRGB_BLOCK);
+  EXPECT_EQ(choice.requested_format, RHIFormat::BC7_SRGB_BLOCK);
+  EXPECT_EQ(choice.selected_format, RHIFormat::BC7_SRGB_BLOCK);
 }
 
 TEST(ResourceManagerTest, KTX2TranscodeTargetPrefersUploadableASTC) {
   FakeRHIDevice device;
-  device.SetUploadable(RHITextureFormat::ASTC_4x4_UNORM_BLOCK);
-  device.SetUploadable(RHITextureFormat::ASTC_4x4_SRGB_BLOCK);
-  device.SetUploadable(RHITextureFormat::BC7_UNORM_BLOCK);
-  device.SetUploadable(RHITextureFormat::BC7_SRGB_BLOCK);
+  device.SetUploadable(RHIFormat::ASTC_4x4_UNORM_BLOCK);
+  device.SetUploadable(RHIFormat::ASTC_4x4_SRGB_BLOCK);
+  device.SetUploadable(RHIFormat::BC7_UNORM_BLOCK);
+  device.SetUploadable(RHIFormat::BC7_SRGB_BLOCK);
 
   const ResourceManager::KTX2TranscodeTargetChoice choice =
       ResourceManager::ChooseKTX2TranscodeTarget(&device);
@@ -882,10 +885,10 @@ TEST(ResourceManagerTest, KTX2TranscodeTargetPrefersUploadableASTC) {
 
 TEST(ResourceManagerTest, KTX2TranscodeTargetSkipsSampledOnlyFormats) {
   FakeRHIDevice device;
-  device.SetSampledOnly(RHITextureFormat::ASTC_4x4_UNORM_BLOCK);
-  device.SetSampledOnly(RHITextureFormat::ASTC_4x4_SRGB_BLOCK);
-  device.SetUploadable(RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK);
-  device.SetUploadable(RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK);
+  device.SetSampledOnly(RHIFormat::ASTC_4x4_UNORM_BLOCK);
+  device.SetSampledOnly(RHIFormat::ASTC_4x4_SRGB_BLOCK);
+  device.SetUploadable(RHIFormat::ETC2_R8G8B8A8_UNORM_BLOCK);
+  device.SetUploadable(RHIFormat::ETC2_R8G8B8A8_SRGB_BLOCK);
 
   const ResourceManager::KTX2TranscodeTargetChoice choice =
       ResourceManager::ChooseKTX2TranscodeTarget(&device);
@@ -898,7 +901,7 @@ TEST(ResourceManagerTest, KTX2TranscodeTargetSkipsSampledOnlyFormats) {
 
 TEST(ResourceManagerTest, KTX2TranscodeTargetUsesLinearFallbackForSrgbVariant) {
   FakeRHIDevice device;
-  device.SetUploadable(RHITextureFormat::BC7_UNORM_BLOCK);
+  device.SetUploadable(RHIFormat::BC7_UNORM_BLOCK);
 
   const ResourceManager::KTX2TranscodeTargetChoice choice =
       ResourceManager::ChooseKTX2TranscodeTarget(&device);
@@ -911,8 +914,8 @@ TEST(ResourceManagerTest, KTX2TranscodeTargetUsesLinearFallbackForSrgbVariant) {
 
 TEST(ResourceManagerTest, KTX2TranscodeTargetFallsBackToUploadableRGBA32) {
   FakeRHIDevice device;
-  device.SetUploadable(RHITextureFormat::R8G8B8A8_UNORM);
-  device.SetUploadable(RHITextureFormat::R8G8B8A8_SRGB);
+  device.SetUploadable(RHIFormat::R8G8B8A8_UNORM);
+  device.SetUploadable(RHIFormat::R8G8B8A8_SRGB);
 
   const ResourceManager::KTX2TranscodeTargetChoice choice =
       ResourceManager::ChooseKTX2TranscodeTarget(&device);
@@ -937,8 +940,8 @@ TEST(ResourceManagerTest, KTX2TranscodeTargetReportsUnsupportedFallback) {
 
 TEST(ResourceManagerTest, KTX2TranscodeTargetRequiresUploadableRGBA32Fallback) {
   FakeRHIDevice device;
-  device.SetSampledOnly(RHITextureFormat::R8G8B8A8_UNORM);
-  device.SetSampledOnly(RHITextureFormat::R8G8B8A8_SRGB);
+  device.SetSampledOnly(RHIFormat::R8G8B8A8_UNORM);
+  device.SetSampledOnly(RHIFormat::R8G8B8A8_SRGB);
 
   const ResourceManager::KTX2TranscodeTargetChoice choice =
       ResourceManager::ChooseKTX2TranscodeTarget(&device);

@@ -200,7 +200,7 @@ private:
 
   IRenderer *renderer_ = nullptr;
   bool enabled_ = true;
-  RHIFormat color_attachment_format_ = Format::R16G16B16A16_SFLOAT;
+  RHIFormat color_attachment_format_ = RHIFormat::R16G16B16A16_SFLOAT;
 
   ShaderModuleHandle fullscreen_vertex_ = INVALID_SHADER_MODULE;
   ShaderModuleHandle bloom_extract_fragment_ = INVALID_SHADER_MODULE;

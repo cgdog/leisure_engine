@@ -194,6 +194,7 @@ struct Engine::FrameRunContext {
   std::chrono::high_resolution_clock::time_point cpu_frame_start;
   RenderFrameData *frame_data = nullptr;
   RenderGraph *render_graph = nullptr;
+  RHIAcquiredImage acquired_image;
   std::vector<PhaseTiming> phase_timings;
 
   bool Execute() {
@@ -410,7 +411,12 @@ struct Engine::FrameRunContext {
   }
 
   bool WaitForFrameSlot() {
-    engine->in_flight_fences_[engine->current_frame_]->Wait(UINT64_MAX);
+    if (!engine->frame_fence_->Wait(
+            engine->frame_fence_values_[engine->current_frame_],
+            UINT64_MAX)) {
+      LOG_ERROR("Failed to wait for frame slot {}", engine->current_frame_);
+      return false;
+    }
     if (engine->renderer_) {
       engine->renderer_->ResetBindGroupPool(engine->current_frame_);
     }
@@ -421,18 +427,15 @@ struct Engine::FrameRunContext {
   }
 
   bool AcquireSwapchainImage() {
-    if (!engine->swapchain_->AcquireNextImage(
-            *image_index,
-            engine->image_available_semaphores_[engine->current_frame_].get(),
-            nullptr)) {
+    if (!engine->swapchain_->AcquireNextImage(&acquired_image)) {
       LOG_WARN("Failed to acquire swapchain image");
       return false;
     }
+    *image_index = acquired_image.image_index;
     return true;
   }
 
   bool BeginCommandRecording() {
-    engine->in_flight_fences_[engine->current_frame_]->Reset();
     command_buffer->Reset();
     if (!command_buffer->Begin()) {
       LOG_ERROR("Failed to begin command buffer");
@@ -619,16 +622,23 @@ struct Engine::FrameRunContext {
   }
 
   bool SubmitFrame() {
-    command_buffer->Submit(
-        engine->image_available_semaphores_[engine->current_frame_].get(),
-        engine->render_finished_semaphores_[engine->current_frame_].get(),
-        engine->in_flight_fences_[engine->current_frame_].get());
+    const uint64_t signal_value = engine->next_frame_fence_value_++;
+    if (!engine->graphics_queue_->Submit({
+            .command_buffers = {command_buffer},
+            .signal_fences = {{engine->frame_fence_.get(), signal_value}},
+            .present_token = acquired_image.present_token.get(),
+        })) {
+      LOG_ERROR("Failed to submit frame {}", engine->current_frame_);
+      return false;
+    }
+    engine->frame_fence_values_[engine->current_frame_] = signal_value;
     return true;
   }
 
   bool CaptureScreenshot() {
     if (!engine->screenshot_request_path_.empty()) {
-      engine->in_flight_fences_[engine->current_frame_]->Wait(UINT64_MAX);
+      engine->frame_fence_->Wait(
+          engine->frame_fence_values_[engine->current_frame_], UINT64_MAX);
       RHISwapchainCapture capture;
       if (engine->swapchain_->CaptureImage(*image_index, &capture) &&
           SaveRGBA8Screenshot(engine->screenshot_request_path_, capture)) {
@@ -643,10 +653,7 @@ struct Engine::FrameRunContext {
   }
 
   bool PresentFrame() {
-    if (!engine->swapchain_->Present(
-            *image_index,
-            engine->render_finished_semaphores_[engine->current_frame_]
-                .get())) {
+    if (!engine->swapchain_->Present(std::move(acquired_image))) {
       LOG_WARN("Failed to present frame");
     }
     return true;
@@ -766,7 +773,7 @@ bool Engine::Initialize(const EngineConfig &config) {
     window_config.external_surface = config.external_macos_metal_layer;
   }
 
-  window_ = CreateWindow(window_config);
+  window_ = CreatePlatformWindow(window_config);
   if (!window_) {
     LOG_ERROR("Failed to create platform window");
     return false;
@@ -860,7 +867,9 @@ bool Engine::Initialize(const EngineConfig &config) {
                                     ? config.window_title
                                     : config.application_name;
   rhi_config.application_version = 1;
-  rhi_config.validation_layers = true;
+  rhi_config.adapter_preference = config.graphics_adapter_preference;
+  rhi_config.enable_debug_validation =
+      config.enable_graphics_debug_validation;
 
   rhi_device_ = CreateRHIDevice(rhi_config);
   if (!rhi_device_) {
@@ -1011,28 +1020,22 @@ bool Engine::CreateSyncObjects() {
   command_buffers_.resize(max_frames);
   for (uint32_t i = 0; i < max_frames; ++i) {
     command_buffers_[i] = rhi_device_->CreateCommandBuffer();
-  }
-
-  // Create semaphores and fences using RHI abstraction
-  image_available_semaphores_.resize(max_frames);
-  render_finished_semaphores_.resize(max_frames);
-  in_flight_fences_.resize(max_frames);
-
-  for (size_t i = 0; i < max_frames; ++i) {
-    // Create semaphores
-    image_available_semaphores_[i] = CreateRHISemaphore(rhi_device_.get());
-    render_finished_semaphores_[i] = CreateRHISemaphore(rhi_device_.get());
-
-    // Create fence (start signaled so first frame can proceed)
-    in_flight_fences_[i] = CreateRHIFence(rhi_device_.get(), true);
-
-    if (!image_available_semaphores_[i] || !render_finished_semaphores_[i] ||
-        !in_flight_fences_[i]) {
-      LOG_ERROR("Failed to create synchronization objects for frame {}", i);
+    if (!command_buffers_[i]) {
+      LOG_ERROR("Failed to create command buffer for frame {}", i);
       CleanupSyncObjects();
       return false;
     }
   }
+
+  graphics_queue_ = rhi_device_->GetQueue(RHIQueueType::Graphics);
+  frame_fence_ = rhi_device_->CreateTimelineFence(0);
+  if (!graphics_queue_ || !frame_fence_) {
+    LOG_ERROR("Failed to create graphics queue timeline synchronization");
+    CleanupSyncObjects();
+    return false;
+  }
+  frame_fence_values_.assign(max_frames, 0);
+  next_frame_fence_value_ = 1;
 
   current_frame_ = 0;
   LOG_INFO("Created {} frames in flight", max_frames);
@@ -1040,11 +1043,9 @@ bool Engine::CreateSyncObjects() {
 }
 
 void Engine::CleanupSyncObjects() {
-  // Clear all sync objects (they will be destroyed automatically via
-  // unique_ptr)
-  image_available_semaphores_.clear();
-  render_finished_semaphores_.clear();
-  in_flight_fences_.clear();
+  frame_fence_.reset();
+  frame_fence_values_.clear();
+  graphics_queue_ = nullptr;
   command_buffers_.clear();
 }
 
@@ -1077,15 +1078,25 @@ void Engine::Run() {
 }
 
 bool Engine::Tick() {
-  if (shutdown_requested_) {
-    if (running_) {
-      running_ = false;
-      if (application_ && application_started_) {
-        application_->OnShutdown(*this);
-        application_started_ = false;
-      }
-      if (renderer_) renderer_->WaitIdle();
+  const auto stop_running_application = [this]() {
+    if (!running_) {
+      return;
     }
+
+    // GPU work submitted by the final frame must be complete before the
+    // application releases renderer-owned resources in OnShutdown().
+    if (renderer_) {
+      renderer_->WaitIdle();
+    }
+    running_ = false;
+    if (application_ && application_started_) {
+      application_->OnShutdown(*this);
+      application_started_ = false;
+    }
+  };
+
+  if (shutdown_requested_) {
+    stop_running_application();
     return false;
   }
   if (!running_) {
@@ -1095,26 +1106,36 @@ bool Engine::Tick() {
     if (application_ && !application_started_) {
       application_->OnStart(*this);
       application_started_ = true;
+      // Application startup may synchronously load assets and compile shaders.
+      // Do not report that setup time as the first simulation-frame delta.
+      tick_last_time_ = std::chrono::high_resolution_clock::now();
     }
   }
-  const uint32_t max_frames = static_cast<uint32_t>(command_buffers_.size());
-  uint32_t image_index = 0;
-  IRHICommandBuffer *command_buffer = command_buffers_[current_frame_].get();
-  RenderFrameData frame_data;
-  RenderGraph render_graph;
-  FrameRunContext phase_context;
-  phase_context.engine = this;
-  phase_context.last_time = &tick_last_time_;
-  phase_context.max_frames = max_frames;
-  phase_context.image_index = &image_index;
-  phase_context.command_buffer = command_buffer;
-  phase_context.frame_data = &frame_data;
-  phase_context.render_graph = &render_graph;
-  const bool executed = phase_context.Execute();
-  if (shutdown_requested_) {
-    return Tick();
+  bool executed = false;
+  {
+    const uint32_t max_frames = static_cast<uint32_t>(command_buffers_.size());
+    uint32_t image_index = 0;
+    IRHICommandBuffer *command_buffer = command_buffers_[current_frame_].get();
+    RenderFrameData frame_data;
+    RenderGraph render_graph;
+    FrameRunContext phase_context;
+    phase_context.engine = this;
+    phase_context.last_time = &tick_last_time_;
+    phase_context.max_frames = max_frames;
+    phase_context.image_index = &image_index;
+    phase_context.command_buffer = command_buffer;
+    phase_context.frame_data = &frame_data;
+    phase_context.render_graph = &render_graph;
+    executed = phase_context.Execute();
   }
-  return executed || !shutdown_requested_;
+
+  if (shutdown_requested_) {
+    // Destroy frame-local graph data before application shutdown. OnShutdown()
+    // is allowed to release the renderer resources referenced by that data.
+    stop_running_application();
+    return false;
+  }
+  return executed;
 }
 
 void Engine::RequestShutdown() {

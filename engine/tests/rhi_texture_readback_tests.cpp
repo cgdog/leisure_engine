@@ -22,7 +22,7 @@ TEST_P(RHITextureReadbackTest, UploadAndReadbackRoundTrip) {
     RHIDeviceConfig config{};
     config.backend = GetParam();
     config.application_name = "leisure_rhi_texture_readback_tests";
-    config.validation_layers = false;
+    config.enable_debug_validation = false;
     config.enable_presentation = false;
 
     auto device = CreateRHIDevice(config);
@@ -47,7 +47,7 @@ TEST_P(RHITextureReadbackTest, UploadAndReadbackRoundTrip) {
         0x50, 0x51, 0x52, 0xff, 0x60, 0x61, 0x62, 0xff};
 
     auto texture = CreateRHITexture(
-        device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+        device.get(), width, height, RHIFormat::R8G8B8A8_UNORM,
         RHITextureUsage::Sampled | RHITextureUsage::TransferSrc,
         pixels.data());
     ASSERT_NE(texture, nullptr);
@@ -79,7 +79,7 @@ TEST_P(RHITextureReadbackTest, ReadbackRequiresTransferSrcUsage) {
     RHIDeviceConfig config{};
     config.backend = GetParam();
     config.application_name = "leisure_rhi_texture_readback_tests";
-    config.validation_layers = false;
+    config.enable_debug_validation = false;
     config.enable_presentation = false;
 
     auto device = CreateRHIDevice(config);
@@ -91,7 +91,7 @@ TEST_P(RHITextureReadbackTest, ReadbackRequiresTransferSrcUsage) {
 
     constexpr std::array<uint8_t, 4> pixel = {0x01, 0x02, 0x03, 0xff};
     auto texture = CreateRHITexture(
-        device.get(), 1, 1, RHITextureFormat::R8G8B8A8_UNORM,
+        device.get(), 1, 1, RHIFormat::R8G8B8A8_UNORM,
         RHITextureUsage::Sampled, pixel.data());
     ASSERT_NE(texture, nullptr);
 
@@ -103,7 +103,7 @@ TEST_P(RHITextureReadbackTest, RenderTargetClearReadbackRoundTrip) {
     RHIDeviceConfig config{};
     config.backend = GetParam();
     config.application_name = "leisure_rhi_texture_readback_tests";
-    config.validation_layers = false;
+    config.enable_debug_validation = false;
     config.enable_presentation = false;
 
     auto device = CreateRHIDevice(config);
@@ -123,7 +123,7 @@ TEST_P(RHITextureReadbackTest, RenderTargetClearReadbackRoundTrip) {
     constexpr uint32_t height = 3;
     constexpr size_t pixel_size = 4;
     auto texture = CreateRHITexture(
-        device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+        device.get(), width, height, RHIFormat::R8G8B8A8_UNORM,
         RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
             RHITextureUsage::TransferSrc);
     ASSERT_NE(texture, nullptr);
@@ -138,10 +138,15 @@ TEST_P(RHITextureReadbackTest, RenderTargetClearReadbackRoundTrip) {
     ASSERT_TRUE(command_buffer->EndTextureRendering(texture.get(), nullptr));
     ASSERT_TRUE(command_buffer->End());
 
-    auto fence = CreateRHIFence(device.get(), false);
+    auto fence = device->CreateTimelineFence(0);
     ASSERT_NE(fence, nullptr);
-    ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-    ASSERT_TRUE(fence->Wait());
+    auto* queue = device->GetQueue(RHIQueueType::Graphics);
+    ASSERT_NE(queue, nullptr);
+    ASSERT_TRUE(queue->Submit({
+        .command_buffers = {command_buffer.get()},
+        .signal_fences = {{fence.get(), 1}},
+    }));
+    ASSERT_TRUE(fence->Wait(1));
 
     std::vector<uint8_t> readback(width * height * pixel_size, 0);
     ASSERT_TRUE(texture->ReadData(readback.data(), readback.size()));

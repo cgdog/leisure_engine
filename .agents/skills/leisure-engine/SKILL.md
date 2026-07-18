@@ -1,6 +1,6 @@
 ---
 name: leisure-engine
-description: Build, extend, debug, review, test, package, or use the C++20 Leisure Engine and its public APIs. Use for engine/runtime/game/example work involving lifecycle, scenes/components, resources and model loading, shaders/materials, Vulkan RHI, RenderGraph, forward/deferred rendering, shadows, post processing, render textures, instancing, particles, transparency, animation, physics, input/events, UI, audio, terrain, serialization, localization, performance, threading, packaging, or backend conformance.
+description: Build, extend, debug, review, test, package, or use the C++20 Leisure Engine and its public APIs. Use for engine/runtime/game/example work involving lifecycle, scenes/components, resources and model loading, shaders/materials, Vulkan/Metal RHI, RenderGraph, forward/deferred rendering, shadows, post processing, render textures, instancing, particles, transparency, animation, physics, input/events, UI, audio, terrain, serialization, localization, performance, threading, packaging, or backend conformance.
 ---
 
 # Leisure Engine
@@ -20,7 +20,9 @@ description: Build, extend, debug, review, test, package, or use the C++20 Leisu
 ## Work in the correct layer
 
 - Add user-facing contracts under `engine/include/leisure/`; keep backend details private under `engine/src/`.
-- Keep renderer-facing code backend-independent. Route backend construction through the RHI factory; Vulkan is the only complete backend.
+- Keep renderer-facing code backend-independent. Route backend construction
+  through the RHI factory; Vulkan and Metal are implemented and D3D12 remains
+  a future backend.
 - Prefer handles and explicit ownership. Do not introduce `shared_ptr` outside the repository allowlist without architectural justification.
 - Use C++20 without modules. Preserve offline configuration: required third-party source must be vendored under `third_party/`.
 - Prefer `Application`/`Engine` lifecycle APIs, Scene components, `RenderAssetManager`, shader assets, and RenderGraph over backend-specific shortcuts.

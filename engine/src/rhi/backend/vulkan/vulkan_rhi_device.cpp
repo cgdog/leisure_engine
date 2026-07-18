@@ -1,4 +1,5 @@
 #include "vulkan_rhi_device.h"
+#include "vulkan_rhi_sync.h"
 #include "vulkan_rhi_command_buffer.h"
 #include "vulkan_rhi_format.h"
 #include "leisure/render/renderer.h"
@@ -164,14 +165,14 @@ namespace leisure {
             return graphics_queue_family_index_;
         }
 
-        bool SupportsTextureFormat(RHITextureFormat format) const {
+        bool SupportsTextureFormat(RHIFormat format) const {
             return HasTextureFormatFeatures(
                 GetTextureFormatFeatures(format),
                 TextureFormatFeature(RHITextureFormatFeature::Sampled));
         }
 
         RHITextureFormatFeatureFlags GetTextureFormatFeatures(
-            RHITextureFormat format) const {
+            RHIFormat format) const {
             if (physical_device_ == VK_NULL_HANDLE) {
                 return 0;
             }
@@ -258,7 +259,7 @@ namespace leisure {
             }
 
             capabilities.supports_depth_sampling =
-                SupportsTextureFormat(RHITextureFormat::D32_SFLOAT);
+                SupportsTextureFormat(RHIFormat::D32_SFLOAT);
             capabilities.supports_buffer_readback = true;
             capabilities.supports_texture_readback = true;
             capabilities.supports_mrt =
@@ -276,13 +277,13 @@ namespace leisure {
                 config_.enable_presentation;
             capabilities.supports_compressed_texture_family_bc =
                 SupportsTextureFormat(
-                    RHITextureFormat::BC1_RGBA_UNORM_BLOCK);
+                    RHIFormat::BC1_RGBA_UNORM_BLOCK);
             capabilities.supports_compressed_texture_family_etc2 =
                 SupportsTextureFormat(
-                    RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK);
+                    RHIFormat::ETC2_R8G8B8A8_UNORM_BLOCK);
             capabilities.supports_compressed_texture_family_astc =
                 SupportsTextureFormat(
-                    RHITextureFormat::ASTC_4x4_UNORM_BLOCK);
+                    RHIFormat::ASTC_4x4_UNORM_BLOCK);
             capabilities.max_color_attachments =
                 properties.limits.maxColorAttachments;
             capabilities.max_texture_dimension_2d =
@@ -299,7 +300,7 @@ namespace leisure {
          * @return true if all required validation layers are available.
          */
         bool CheckValidationLayerSupport() {
-            if (!config_.validation_layers) {
+            if (!config_.enable_debug_validation) {
                 return true;
             }
 
@@ -357,7 +358,7 @@ namespace leisure {
             extensions->push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
 #endif
 
-            if (config_.validation_layers) {
+            if (config_.enable_debug_validation) {
                 extensions->push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             }
 
@@ -370,7 +371,7 @@ namespace leisure {
          * @return true if instance creation succeeds.
          */
         bool CreateInstance() {
-            if (config_.validation_layers && !CheckValidationLayerSupport()) {
+            if (config_.enable_debug_validation && !CheckValidationLayerSupport()) {
                 LOG_ERROR("Validation layers requested but not available");
                 return false;
             }
@@ -401,7 +402,7 @@ namespace leisure {
             create_info.ppEnabledExtensionNames =
                 extensions.empty() ? nullptr : extensions.data();
 
-            if (config_.validation_layers) {
+            if (config_.enable_debug_validation) {
                 create_info.enabledLayerCount = static_cast<uint32_t>(validation_layers_.size());
                 create_info.ppEnabledLayerNames = validation_layers_.data();
             } else {
@@ -605,6 +606,11 @@ namespace leisure {
             VkPhysicalDeviceVulkan11Features supported_vulkan11_features{};
             supported_vulkan11_features.sType =
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
+            VkPhysicalDeviceVulkan12Features supported_vulkan12_features{};
+            supported_vulkan12_features.sType =
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+            supported_vulkan11_features.pNext =
+                &supported_vulkan12_features;
             VkPhysicalDeviceFeatures2 supported_features{};
             supported_features.sType =
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
@@ -618,6 +624,10 @@ namespace leisure {
             if (!supported_features.features.fillModeNonSolid) {
                 LOG_ERROR(
                     "Selected device does not support non-solid polygon modes");
+                return false;
+            }
+            if (!supported_vulkan12_features.timelineSemaphore) {
+                LOG_ERROR("Selected device does not support timeline semaphores");
                 return false;
             }
 
@@ -637,6 +647,7 @@ namespace leisure {
             vulkan12_features.bufferDeviceAddress = VK_TRUE;
             vulkan12_features.descriptorBindingPartiallyBound = VK_TRUE;
             vulkan12_features.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+            vulkan12_features.timelineSemaphore = VK_TRUE;
 
             // Enable Dynamic Rendering feature
             VkPhysicalDeviceDynamicRenderingFeatures dynamic_rendering_feature{};
@@ -664,13 +675,6 @@ namespace leisure {
             create_info.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
             create_info.ppEnabledExtensionNames = device_extensions.data();
 
-            if (config_.validation_layers) {
-                create_info.enabledLayerCount = static_cast<uint32_t>(validation_layers_.size());
-                create_info.ppEnabledLayerNames = validation_layers_.data();
-            } else {
-                create_info.enabledLayerCount = 0;
-            }
-
             if (vkCreateDevice(physical_device_, &create_info, nullptr, &device_) != VK_SUCCESS) {
                 LOG_ERROR("Failed to create logical device");
                 return false;
@@ -692,7 +696,7 @@ namespace leisure {
 
             LOG_INFO(
                 "Logical device created with Dynamic Rendering, "
-                "Synchronization2, Buffer Device Address, Descriptor "
+                "Synchronization2, Timeline Semaphores, Buffer Device Address, Descriptor "
                 "Indexing, Shader Draw Parameters, and Non-solid Polygon "
                 "Mode support");
             return true;
@@ -761,7 +765,12 @@ namespace leisure {
     VulkanRHIDevice::~VulkanRHIDevice() = default;
 
     bool VulkanRHIDevice::Initialize() {
-        return impl_->Initialize();
+        if (!impl_->Initialize()) {
+            return false;
+        }
+        graphics_queue_ = std::make_unique<VulkanRHICommandQueue>(
+            this, NativeGraphicsQueue());
+        return true;
     }
 
     void VulkanRHIDevice::WaitIdle() {
@@ -772,16 +781,23 @@ namespace leisure {
         return impl_->GetDeviceName();
     }
 
-    uint32_t VulkanRHIDevice::GetGraphicsQueueFamilyIndex() const {
-        return impl_->GetGraphicsQueueFamilyIndex();
+    IRHICommandQueue* VulkanRHIDevice::GetQueue(RHIQueueType type) const {
+        return type == RHIQueueType::Graphics ? graphics_queue_.get() : nullptr;
     }
 
-    bool VulkanRHIDevice::SupportsTextureFormat(RHITextureFormat format) const {
+    std::unique_ptr<IRHITimelineFence>
+    VulkanRHIDevice::CreateTimelineFence(uint64_t initial_value) {
+        auto fence = std::make_unique<VulkanRHITimelineFence>(
+            NativeDevice(), initial_value);
+        return fence->IsValid() ? std::move(fence) : nullptr;
+    }
+
+    bool VulkanRHIDevice::SupportsTextureFormat(RHIFormat format) const {
         return impl_->SupportsTextureFormat(format);
     }
 
     RHITextureFormatFeatureFlags VulkanRHIDevice::GetTextureFormatFeatures(
-        RHITextureFormat format) const {
+        RHIFormat format) const {
         return impl_->GetTextureFormatFeatures(format);
     }
 
@@ -878,6 +894,10 @@ namespace leisure {
 
     VkQueue VulkanRHIDevice::NativeGraphicsQueue() const {
         return impl_->NativeGraphicsQueue();
+    }
+
+    uint32_t VulkanRHIDevice::NativeGraphicsQueueFamilyIndex() const {
+        return impl_->GetGraphicsQueueFamilyIndex();
     }
 
     VkPhysicalDevice VulkanRHIDevice::NativePhysicalDevice() const {

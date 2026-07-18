@@ -1,0 +1,198 @@
+include_guard(GLOBAL)
+
+function(_leisure_get_imported_target_location target output_variable)
+    get_target_property(_leisure_location ${target} IMPORTED_LOCATION)
+    if(NOT _leisure_location OR _leisure_location MATCHES "-NOTFOUND$")
+        get_target_property(
+            _leisure_configurations ${target} IMPORTED_CONFIGURATIONS)
+        foreach(_leisure_configuration IN LISTS _leisure_configurations)
+            string(TOUPPER
+                "${_leisure_configuration}" _leisure_configuration_upper)
+            get_target_property(
+                _leisure_location ${target}
+                "IMPORTED_LOCATION_${_leisure_configuration_upper}")
+            if(_leisure_location AND
+               NOT _leisure_location MATCHES "-NOTFOUND$")
+                break()
+            endif()
+        endforeach()
+    endif()
+    set(${output_variable} "${_leisure_location}" PARENT_SCOPE)
+endfunction()
+
+function(_leisure_find_slang_runtime_file
+         output_variable base_name search_roots)
+    if(WIN32)
+        set(_leisure_names "${base_name}.dll")
+        set(_leisure_path_suffixes bin Bin)
+    elseif(APPLE)
+        set(_leisure_names "lib${base_name}.dylib")
+        set(_leisure_path_suffixes lib lib64 Lib)
+    else()
+        set(_leisure_names "lib${base_name}.so")
+        set(_leisure_path_suffixes lib lib64 Lib)
+    endif()
+
+    find_file(_leisure_runtime_file
+        NAMES ${_leisure_names}
+        HINTS ${search_roots}
+        PATH_SUFFIXES ${_leisure_path_suffixes}
+        NO_CACHE)
+    set(${output_variable} "${_leisure_runtime_file}" PARENT_SCOPE)
+endfunction()
+
+function(_leisure_add_slang_runtime_target
+         target_name base_name search_roots)
+    if(TARGET ${target_name})
+        return()
+    endif()
+
+    _leisure_find_slang_runtime_file(
+        _leisure_runtime_file "${base_name}" "${search_roots}")
+    if(_leisure_runtime_file)
+        add_library(${target_name} SHARED IMPORTED GLOBAL)
+        set_target_properties(${target_name} PROPERTIES
+            IMPORTED_LOCATION "${_leisure_runtime_file}")
+    endif()
+endfunction()
+
+function(leisure_configure_slang)
+    set(LEISURE_SLANG_ROOT "" CACHE PATH
+        "Slang SDK root. Defaults to SLANG_ROOT, VULKAN_SDK, or a discoverable Slang package.")
+    set(LEISURE_SLANGC_EXECUTABLE "" CACHE FILEPATH
+        "slangc executable used for runtime Slang shader compilation")
+
+    set(_leisure_slang_roots)
+    if(LEISURE_SLANG_ROOT)
+        list(APPEND _leisure_slang_roots "${LEISURE_SLANG_ROOT}")
+    endif()
+    if(DEFINED ENV{SLANG_ROOT})
+        list(APPEND _leisure_slang_roots "$ENV{SLANG_ROOT}")
+    endif()
+    if(DEFINED ENV{VULKAN_SDK})
+        list(APPEND _leisure_slang_roots "$ENV{VULKAN_SDK}")
+    endif()
+    list(APPEND _leisure_slang_roots
+        "${PROJECT_SOURCE_DIR}/third_party/slang"
+        "${PROJECT_SOURCE_DIR}/third_party/Slang")
+    list(REMOVE_DUPLICATES _leisure_slang_roots)
+
+    find_package(slang CONFIG QUIET
+        HINTS ${_leisure_slang_roots}
+        PATH_SUFFIXES lib/cmake/slang)
+
+    if(slang_DIR)
+        get_filename_component(
+            _leisure_slang_package_root "${slang_DIR}/../../.." ABSOLUTE)
+        list(APPEND _leisure_slang_roots "${_leisure_slang_package_root}")
+        list(REMOVE_DUPLICATES _leisure_slang_roots)
+    endif()
+
+    # LunarG's Vulkan SDK ships a complete Slang binary SDK on some platforms
+    # without a slangConfig.cmake package. Model that layout with the same
+    # imported target names used by the official Slang CMake package.
+    if(NOT TARGET slang::slang)
+        find_path(_leisure_slang_include_dir
+            NAMES slang/slang.h
+            HINTS ${_leisure_slang_roots}
+            PATH_SUFFIXES include Include
+            NO_CACHE)
+        _leisure_find_slang_runtime_file(
+            _leisure_slang_runtime "slang" "${_leisure_slang_roots}")
+
+        if(WIN32)
+            find_library(_leisure_slang_import_library
+                NAMES slang
+                HINTS ${_leisure_slang_roots}
+                PATH_SUFFIXES lib Lib
+                NO_CACHE)
+        else()
+            set(_leisure_slang_import_library
+                "${_leisure_slang_runtime}")
+        endif()
+
+        if(_leisure_slang_include_dir AND
+           _leisure_slang_runtime AND
+           _leisure_slang_import_library)
+            add_library(slang::slang SHARED IMPORTED GLOBAL)
+            set_target_properties(slang::slang PROPERTIES
+                IMPORTED_LOCATION "${_leisure_slang_runtime}"
+                INTERFACE_INCLUDE_DIRECTORIES
+                    "${_leisure_slang_include_dir}")
+            if(WIN32)
+                set_target_properties(slang::slang PROPERTIES
+                    IMPORTED_IMPLIB "${_leisure_slang_import_library}")
+            endif()
+            set(_leisure_slang_source "SDK layout")
+        endif()
+    else()
+        set(_leisure_slang_source "CMake package")
+    endif()
+
+    if(NOT TARGET slang::slangc)
+        if(LEISURE_SLANGC_EXECUTABLE AND
+           EXISTS "${LEISURE_SLANGC_EXECUTABLE}")
+            set(_leisure_slangc "${LEISURE_SLANGC_EXECUTABLE}")
+        else()
+            find_program(_leisure_slangc
+                NAMES slangc
+                HINTS ${_leisure_slang_roots}
+                PATH_SUFFIXES bin Bin
+                NO_CACHE)
+        endif()
+        if(_leisure_slangc)
+            add_executable(slang::slangc IMPORTED GLOBAL)
+            set_target_properties(slang::slangc PROPERTIES
+                IMPORTED_LOCATION "${_leisure_slangc}")
+        endif()
+    endif()
+
+    _leisure_add_slang_runtime_target(
+        slang::slang-glslang "slang-glslang" "${_leisure_slang_roots}")
+    _leisure_add_slang_runtime_target(
+        slang::slang-glsl-module "slang-glsl-module"
+        "${_leisure_slang_roots}")
+
+    set(_leisure_missing_slang_components)
+    foreach(_leisure_target IN ITEMS
+            slang::slang
+            slang::slangc
+            slang::slang-glslang
+            slang::slang-glsl-module)
+        if(NOT TARGET ${_leisure_target})
+            list(APPEND _leisure_missing_slang_components
+                "${_leisure_target}")
+        endif()
+    endforeach()
+    if(_leisure_missing_slang_components)
+        list(JOIN _leisure_missing_slang_components ", "
+            _leisure_missing_slang_components_text)
+        message(FATAL_ERROR
+            "Slang SDK is incomplete (missing: "
+            "${_leisure_missing_slang_components_text}). Set "
+            "LEISURE_SLANG_ROOT to a Slang installation, or VULKAN_SDK to a "
+            "Vulkan SDK containing Slang headers, libraries, slangc, and the "
+            "required compiler plugins.")
+    endif()
+
+    if(NOT LEISURE_SLANGC_EXECUTABLE OR
+       NOT EXISTS "${LEISURE_SLANGC_EXECUTABLE}")
+        _leisure_get_imported_target_location(
+            slang::slangc _leisure_slangc)
+        set(LEISURE_SLANGC_EXECUTABLE "${_leisure_slangc}" CACHE FILEPATH
+            "slangc executable used for runtime Slang shader compilation"
+            FORCE)
+    endif()
+    if(NOT EXISTS "${LEISURE_SLANGC_EXECUTABLE}")
+        message(FATAL_ERROR
+            "slangc was not found at '${LEISURE_SLANGC_EXECUTABLE}'. Set "
+            "LEISURE_SLANGC_EXECUTABLE to a valid compiler executable.")
+    endif()
+
+    if(NOT _leisure_slang_source)
+        set(_leisure_slang_source "CMake package with SDK supplements")
+    endif()
+    set(LEISURE_SLANG_SOURCE "${_leisure_slang_source}" PARENT_SCOPE)
+    set(LEISURE_SLANGC_EXECUTABLE
+        "${LEISURE_SLANGC_EXECUTABLE}" PARENT_SCOPE)
+endfunction()

@@ -1,5 +1,6 @@
 #include "vulkan_rhi_descriptor.h"
 #include "vulkan_rhi_buffer.h"
+#include "vulkan_rhi_conversions.h"
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_pipeline.h"
 #include "vulkan_rhi_texture.h"
@@ -9,15 +10,6 @@
 #include <leisure/core/logger.h>
 
 namespace leisure {
-
-    static VkDescriptorType ToVkDescriptorType(RHIDescriptorType type) {
-        switch (type) {
-            case RHIDescriptorType::CombinedImageSampler: return VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-            case RHIDescriptorType::UniformBuffer:        return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-            case RHIDescriptorType::StorageBuffer:        return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            default: return VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        }
-    }
 
     // ========== DescriptorSetLayout ==========
 
@@ -35,10 +27,9 @@ namespace leisure {
             vk_b.binding = b.binding;
             vk_b.descriptorType = ToVkDescriptorType(b.descriptor_type);
             vk_b.descriptorCount = b.descriptor_count;
-            vk_b.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-            if (b.stage_flags != 0) {
-                vk_b.stageFlags = b.stage_flags;
-            }
+            vk_b.stageFlags = b.stage_flags == 0
+                ? VK_SHADER_STAGE_FRAGMENT_BIT
+                : ToVkShaderStages(b.stage_flags);
             vk_bindings.push_back(vk_b);
         }
 
@@ -174,7 +165,7 @@ namespace leisure {
 
         VkDescriptorImageInfo image_info{};
         image_info.imageLayout =
-            texture->GetFormat() == RHITextureFormat::D32_SFLOAT ?
+            texture->GetFormat() == RHIFormat::D32_SFLOAT ?
                 VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL :
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         auto* vulkan_texture = dynamic_cast<VulkanRHITexture*>(texture);

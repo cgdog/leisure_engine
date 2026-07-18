@@ -2,8 +2,37 @@
 
 #include "leisure/rhi/rhi_swapchain.h"
 #include <memory>
+#include <vulkan/vulkan.h>
 
 namespace leisure {
+    class VulkanRHICommandQueue;
+    class VulkanRHISwapchain;
+
+    /** Vulkan acquire/present synchronization hidden behind the RHI token. */
+    class VulkanRHIPresentToken final : public IRHIPresentToken {
+    public:
+        VulkanRHIPresentToken(VulkanRHISwapchain* owner, uint32_t image_index,
+                              VkSemaphore acquire_semaphore,
+                              VkSemaphore render_finished_semaphore)
+            : owner_(owner), image_index_(image_index),
+              acquire_semaphore_(acquire_semaphore),
+              render_finished_semaphore_(render_finished_semaphore) {}
+        uint32_t ImageIndex() const { return image_index_; }
+        VkSemaphore AcquireSemaphore() const { return acquire_semaphore_; }
+        VkSemaphore RenderFinishedSemaphore() const {
+            return render_finished_semaphore_;
+        }
+
+    private:
+        friend class VulkanRHICommandQueue;
+        friend class VulkanRHISwapchain;
+        VulkanRHISwapchain* owner_ = nullptr;
+        uint32_t image_index_ = 0;
+        VkSemaphore acquire_semaphore_ = VK_NULL_HANDLE;
+        VkSemaphore render_finished_semaphore_ = VK_NULL_HANDLE;
+        bool submitted_ = false;
+    };
+
     /**
      * @brief Vulkan-based swapchain implementation.
      * 
@@ -43,24 +72,9 @@ namespace leisure {
          */
         bool Recreate(uint32_t new_width, uint32_t new_height) override;
 
-        /**
-         * @brief Acquires the next image from the swapchain.
-         * 
-         * @param image_index Output parameter for the acquired image index.
-         * @param semaphore_to_signal Optional semaphore to signal when image is acquired (can be nullptr).
-         * @param fence_to_signal Optional fence to signal when image is acquired (can be nullptr).
-         * @return true if acquisition succeeds, false otherwise.
-         */
-        bool AcquireNextImage(uint32_t& image_index, IRHISemaphore* semaphore_to_signal = nullptr, IRHIFence* fence_to_signal = nullptr) override;
+        bool AcquireNextImage(RHIAcquiredImage* out_image) override;
 
-        /**
-         * @brief Presents the acquired image to the screen.
-         * 
-         * @param image_index Index of the image to present.
-         * @param wait_semaphore Semaphore to wait on before presenting (can be nullptr).
-         * @return true if presentation succeeds, false otherwise.
-         */
-        bool Present(uint32_t image_index, IRHISemaphore* wait_semaphore = nullptr) override;
+        bool Present(RHIAcquiredImage&& image) override;
 
         bool IsValid() const override;
         void* NativeImage(uint32_t image_index) const;
@@ -100,7 +114,7 @@ namespace leisure {
          * @brief Gets the native depth image view handle.
          */
         void* NativeDepthImageView() const;
-        RHITextureFormat GetColorFormat() const override;
+        RHIFormat GetColorFormat() const override;
 
     private:
         class Impl;

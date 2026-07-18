@@ -82,6 +82,8 @@ enum class ShaderTextureDimension : uint8_t {
 struct ShaderDescriptorBinding {
   std::string name;
   uint32_t binding = 0;
+  /** Native sampler register paired with a combined sampled texture. */
+  uint32_t sampler_binding = UINT32_MAX;
   uint32_t set = 0;
   RHIDescriptorType descriptor_type = RHIDescriptorType::CombinedImageSampler;
   ShaderTextureDimension texture_dimension = ShaderTextureDimension::Unknown;

@@ -22,7 +22,7 @@ TEST_P(RHIBufferReadbackTest, UploadUpdateAndReadbackRoundTrip) {
     RHIDeviceConfig config{};
     config.backend = GetParam();
     config.application_name = "leisure_rhi_buffer_readback_tests";
-    config.validation_layers = false;
+    config.enable_debug_validation = false;
     config.enable_presentation = false;
 
     auto device = CreateRHIDevice(config);
@@ -41,9 +41,14 @@ TEST_P(RHIBufferReadbackTest, UploadUpdateAndReadbackRoundTrip) {
     constexpr std::array<uint8_t, 16> initial = {
         0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
         0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f};
-    auto buffer = CreateRHIBuffer(
-        device.get(), initial.size(), RHIBufferUsage::Storage,
-        initial.data());
+    auto buffer = CreateRHIBuffer(device.get(), {
+        .size = initial.size(),
+        .usage = RHIBufferUsage::Storage,
+        .structure_stride = sizeof(uint8_t),
+        .memory_class = RHIMemoryClass::CpuToGpu,
+        .initial_data = initial.data(),
+        .debug_name = "Host-visible readback test buffer",
+    });
     ASSERT_NE(buffer, nullptr);
     ASSERT_TRUE(buffer->IsValid());
 

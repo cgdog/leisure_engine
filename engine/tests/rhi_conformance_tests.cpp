@@ -2,12 +2,15 @@
 #include <leisure/rhi/rhi_constants.h>
 #include <leisure/rhi/rhi_factory.h>
 
+#include "../src/render/shader_compiler.h"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -166,7 +169,7 @@ RHIShaderTarget ShaderTargetForBackend(RHIBackend backend) {
   case RHIBackend::D3D12:
     return RHIShaderTarget::DXIL;
   default:
-    return RHIShaderTarget::BackendDefault;
+    return RHIShaderTarget::Unknown;
   }
 }
 
@@ -184,7 +187,12 @@ RHIShaderArtifact ConformanceShaderArtifact(const char *compiled_shader_name,
   artifact.stage = stage;
   artifact.target = ShaderTargetForBackend(backend);
   artifact.source_path = source_path.string();
-  artifact.compiled_path = compiled_path.string();
+  if (backend == RHIBackend::Vulkan) {
+    artifact.artifact_path = compiled_path.string();
+  } else if (backend == RHIBackend::D3D12) {
+    artifact.binary = ShaderCompiler::CompileSlangToBinary(
+        artifact.source_path, artifact.target, artifact.entry_point);
+  }
   artifact.entry_point = "main";
   return artifact;
 }
@@ -305,37 +313,37 @@ bool WriteRGBA8AsBMP(const std::filesystem::path &path, uint32_t width,
   return output.good();
 }
 
-const std::array<RHITextureFormat, 29> &AllTextureFormats() {
-  static constexpr std::array<RHITextureFormat, 29> kFormats = {
-      RHITextureFormat::R8G8B8A8_UNORM,
-      RHITextureFormat::R8G8B8A8_SRGB,
-      RHITextureFormat::B8G8R8A8_UNORM,
-      RHITextureFormat::B8G8R8A8_SRGB,
-      RHITextureFormat::R8_UNORM,
-      RHITextureFormat::R16G16B16A16_SFLOAT,
-      RHITextureFormat::R16G16_SFLOAT,
-      RHITextureFormat::R32G32B32A32_SFLOAT,
-      RHITextureFormat::BC1_RGB_UNORM_BLOCK,
-      RHITextureFormat::BC1_RGB_SRGB_BLOCK,
-      RHITextureFormat::BC1_RGBA_UNORM_BLOCK,
-      RHITextureFormat::BC1_RGBA_SRGB_BLOCK,
-      RHITextureFormat::BC2_UNORM_BLOCK,
-      RHITextureFormat::BC2_SRGB_BLOCK,
-      RHITextureFormat::BC3_UNORM_BLOCK,
-      RHITextureFormat::BC3_SRGB_BLOCK,
-      RHITextureFormat::BC4_UNORM_BLOCK,
-      RHITextureFormat::BC5_UNORM_BLOCK,
-      RHITextureFormat::BC6H_UFLOAT_BLOCK,
-      RHITextureFormat::BC6H_SFLOAT_BLOCK,
-      RHITextureFormat::BC7_UNORM_BLOCK,
-      RHITextureFormat::BC7_SRGB_BLOCK,
-      RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK,
-      RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK,
-      RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK,
-      RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK,
-      RHITextureFormat::ASTC_4x4_UNORM_BLOCK,
-      RHITextureFormat::ASTC_4x4_SRGB_BLOCK,
-      RHITextureFormat::D32_SFLOAT,
+const std::array<RHIFormat, 29> &AllTextureFormats() {
+  static constexpr std::array<RHIFormat, 29> kFormats = {
+      RHIFormat::R8G8B8A8_UNORM,
+      RHIFormat::R8G8B8A8_SRGB,
+      RHIFormat::B8G8R8A8_UNORM,
+      RHIFormat::B8G8R8A8_SRGB,
+      RHIFormat::R8_UNORM,
+      RHIFormat::R16G16B16A16_SFLOAT,
+      RHIFormat::R16G16_SFLOAT,
+      RHIFormat::R32G32B32A32_SFLOAT,
+      RHIFormat::BC1_RGB_UNORM_BLOCK,
+      RHIFormat::BC1_RGB_SRGB_BLOCK,
+      RHIFormat::BC1_RGBA_UNORM_BLOCK,
+      RHIFormat::BC1_RGBA_SRGB_BLOCK,
+      RHIFormat::BC2_UNORM_BLOCK,
+      RHIFormat::BC2_SRGB_BLOCK,
+      RHIFormat::BC3_UNORM_BLOCK,
+      RHIFormat::BC3_SRGB_BLOCK,
+      RHIFormat::BC4_UNORM_BLOCK,
+      RHIFormat::BC5_UNORM_BLOCK,
+      RHIFormat::BC6H_UFLOAT_BLOCK,
+      RHIFormat::BC6H_SFLOAT_BLOCK,
+      RHIFormat::BC7_UNORM_BLOCK,
+      RHIFormat::BC7_SRGB_BLOCK,
+      RHIFormat::ETC2_R8G8B8_UNORM_BLOCK,
+      RHIFormat::ETC2_R8G8B8_SRGB_BLOCK,
+      RHIFormat::ETC2_R8G8B8A8_UNORM_BLOCK,
+      RHIFormat::ETC2_R8G8B8A8_SRGB_BLOCK,
+      RHIFormat::ASTC_4x4_UNORM_BLOCK,
+      RHIFormat::ASTC_4x4_SRGB_BLOCK,
+      RHIFormat::D32_SFLOAT,
   };
   return kFormats;
 }
@@ -362,13 +370,14 @@ bool WriteBackendCapabilitiesArtifact(const IRHIDevice &device) {
 
   const RHIBackendCapabilities capabilities = device.GetCapabilities();
   out << "{\n";
-  out << "  \"schema\": \"leisure.rhi_capabilities.v1\",\n";
+  out << "  \"schema\": \"leisure.rhi_capabilities.v2\",\n";
   out << "  \"backend\": \""
       << EscapeJson(GetRHIBackendName(device.GetBackend())) << "\",\n";
   out << "  \"device_name\": \"" << EscapeJson(device.GetDeviceName())
       << "\",\n";
-  out << "  \"graphics_queue_family_index\": "
-      << device.GetGraphicsQueueFamilyIndex() << ",\n";
+  out << "  \"graphics_queue_available\": "
+      << JsonBool(device.GetQueue(RHIQueueType::Graphics) != nullptr)
+      << ",\n";
   out << "  \"capabilities\": {\n";
   out << "    \"supports_compute\": " << JsonBool(capabilities.supports_compute)
       << ",\n";
@@ -406,11 +415,11 @@ bool WriteBackendCapabilitiesArtifact(const IRHIDevice &device) {
   out << "  \"texture_formats\": [\n";
   const auto &formats = AllTextureFormats();
   for (size_t i = 0; i < formats.size(); ++i) {
-    const RHITextureFormat format = formats[i];
+    const RHIFormat format = formats[i];
     const RHITextureFormatFeatureFlags features =
         device.GetTextureFormatFeatures(format);
     out << "    {\n";
-    out << "      \"format\": \"" << RHITextureFormatName(format) << "\",\n";
+    out << "      \"format\": \"" << RHIFormatName(format) << "\",\n";
     out << "      \"supports_sampled\": "
         << JsonBool(device.SupportsTextureFormat(format)) << ",\n";
     out << "      \"feature_mask\": " << features << ",\n";
@@ -703,14 +712,37 @@ std::unique_ptr<IRHIDevice> CreateInitializedDevice(RHIBackend backend) {
   RHIDeviceConfig config{};
   config.backend = backend;
   config.application_name = "leisure_rhi_conformance_tests";
-  config.validation_layers = false;
+  config.enable_debug_validation = false;
   config.enable_presentation = false;
+  if (backend == RHIBackend::D3D12) {
+    const char *adapter = std::getenv("LEISURE_D3D12_ADAPTER");
+    if (adapter &&
+        (std::string_view(adapter) == "warp" ||
+         std::string_view(adapter) == "software")) {
+      config.adapter_preference = RHIAdapterPreference::Software;
+    }
+  }
 
   auto device = CreateRHIDevice(config);
   if (!device || !device->Initialize()) {
     return nullptr;
   }
   return device;
+}
+
+bool SubmitAndWait(IRHIDevice *device, IRHICommandBuffer *command_buffer,
+                   uint64_t timeout = UINT64_MAX) {
+  if (!device || !command_buffer) {
+    return false;
+  }
+  IRHICommandQueue *queue = device->GetQueue(RHIQueueType::Graphics);
+  auto fence = device->CreateTimelineFence(0);
+  return queue && fence &&
+         queue->Submit({
+             .command_buffers = {command_buffer},
+             .signal_fences = {{fence.get(), 1}},
+         }) &&
+         fence->Wait(1, timeout);
 }
 
 class RHIConformanceTest : public ::testing::TestWithParam<RHIBackend> {};
@@ -724,28 +756,28 @@ TEST_P(RHIConformanceTest, DeviceAndCapabilitiesAreConsistent) {
 
   EXPECT_EQ(device->GetBackend(), GetParam());
   EXPECT_FALSE(device->GetDeviceName().empty());
-  EXPECT_TRUE(device->SupportsTextureFormat(RHITextureFormat::R8G8B8A8_UNORM));
-  EXPECT_TRUE(device->SupportsTextureFormat(RHITextureFormat::R8G8B8A8_SRGB));
+  EXPECT_TRUE(device->SupportsTextureFormat(RHIFormat::R8G8B8A8_UNORM));
+  EXPECT_TRUE(device->SupportsTextureFormat(RHIFormat::R8G8B8A8_SRGB));
   EXPECT_TRUE(
-      device->SupportsTextureFormat(RHITextureFormat::R16G16B16A16_SFLOAT));
-  EXPECT_TRUE(device->SupportsTextureFormat(RHITextureFormat::D32_SFLOAT));
+      device->SupportsTextureFormat(RHIFormat::R16G16B16A16_SFLOAT));
+  EXPECT_TRUE(device->SupportsTextureFormat(RHIFormat::D32_SFLOAT));
   EXPECT_TRUE(HasTextureFormatFeatures(
-      device->GetTextureFormatFeatures(RHITextureFormat::R8G8B8A8_UNORM),
+      device->GetTextureFormatFeatures(RHIFormat::R8G8B8A8_UNORM),
       TextureFormatFeature(RHITextureFormatFeature::Sampled) |
           TextureFormatFeature(RHITextureFormatFeature::TransferSrc) |
           TextureFormatFeature(RHITextureFormatFeature::TransferDst)));
   EXPECT_TRUE(HasTextureFormatFeatures(
-      device->GetTextureFormatFeatures(RHITextureFormat::D32_SFLOAT),
+      device->GetTextureFormatFeatures(RHIFormat::D32_SFLOAT),
       TextureFormatFeature(RHITextureFormatFeature::Sampled) |
           TextureFormatFeature(RHITextureFormatFeature::DepthAttachment)));
   EXPECT_TRUE(WriteBackendCapabilitiesArtifact(*device));
   EXPECT_EQ(
       ChooseSupportedTextureFormat(
           *device,
-          {RHITextureFormat::R8G8B8A8_UNORM, RHITextureFormat::B8G8R8A8_UNORM},
+          {RHIFormat::R8G8B8A8_UNORM, RHIFormat::B8G8R8A8_UNORM},
           TextureFormatFeature(RHITextureFormatFeature::Sampled),
-          RHITextureFormat::B8G8R8A8_UNORM),
-      RHITextureFormat::R8G8B8A8_UNORM);
+          RHIFormat::B8G8R8A8_UNORM),
+      RHIFormat::R8G8B8A8_UNORM);
 
   const RHIBackendCapabilities capabilities = device->GetCapabilities();
   EXPECT_GE(capabilities.max_color_attachments, 1u);
@@ -758,6 +790,47 @@ TEST_P(RHIConformanceTest, DeviceAndCapabilitiesAreConsistent) {
   if (capabilities.supports_texture_readback) {
     EXPECT_GT(capabilities.max_texture_dimension_2d, 0u);
   }
+}
+
+TEST_P(RHIConformanceTest, QueueWaitsAndSignalsMonotonicTimelineValues) {
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
+
+  IRHICommandQueue *queue = device->GetQueue(RHIQueueType::Graphics);
+  auto producer = device->CreateCommandBuffer();
+  auto consumer = device->CreateCommandBuffer();
+  auto producer_fence = device->CreateTimelineFence(0);
+  auto completion_fence = device->CreateTimelineFence(0);
+  ASSERT_NE(queue, nullptr);
+  ASSERT_NE(producer, nullptr);
+  ASSERT_NE(consumer, nullptr);
+  ASSERT_NE(producer_fence, nullptr);
+  ASSERT_NE(completion_fence, nullptr);
+  EXPECT_EQ(producer_fence->GetCompletedValue(), 0u);
+  EXPECT_EQ(completion_fence->GetCompletedValue(), 0u);
+
+  ASSERT_TRUE(producer->Begin());
+  ASSERT_TRUE(producer->End());
+  ASSERT_TRUE(consumer->Begin());
+  ASSERT_TRUE(consumer->End());
+
+  ASSERT_TRUE(queue->Submit({
+      .command_buffers = {producer.get()},
+      .signal_fences = {{producer_fence.get(), 3}},
+  }));
+  ASSERT_TRUE(queue->Submit({
+      .command_buffers = {consumer.get()},
+      .wait_fences = {{producer_fence.get(), 3}},
+      .signal_fences = {{producer_fence.get(), 7},
+                        {completion_fence.get(), 11}},
+  }));
+
+  ASSERT_TRUE(completion_fence->Wait(11));
+  EXPECT_GE(producer_fence->GetCompletedValue(), 7u);
+  EXPECT_GE(completion_fence->GetCompletedValue(), 11u);
 }
 
 TEST_P(RHIConformanceTest, TimestampQueryPoolRecordsMonotonicTicks) {
@@ -786,10 +859,7 @@ TEST_P(RHIConformanceTest, TimestampQueryPoolRecordsMonotonicTicks) {
   ASSERT_TRUE(command_buffer->WriteTimestamp(query_pool.get(), 1));
   ASSERT_TRUE(command_buffer->End());
 
-  auto fence = CreateRHIFence(device.get(), false);
-  ASSERT_NE(fence, nullptr);
-  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-  ASSERT_TRUE(fence->Wait());
+  ASSERT_TRUE(SubmitAndWait(device.get(), command_buffer.get()));
 
   std::vector<uint64_t> ticks;
   ASSERT_TRUE(query_pool->GetResults(&ticks));
@@ -813,8 +883,14 @@ TEST_P(RHIConformanceTest, BufferUploadAndReadback) {
   constexpr std::array<uint8_t, 16> initial = {
       0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
       0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f};
-  auto buffer = CreateRHIBuffer(device.get(), initial.size(),
-                                RHIBufferUsage::Storage, initial.data());
+  auto buffer = CreateRHIBuffer(device.get(), {
+      .size = initial.size(),
+      .usage = RHIBufferUsage::Storage,
+      .structure_stride = sizeof(uint8_t),
+      .memory_class = RHIMemoryClass::GpuOnly,
+      .initial_data = initial.data(),
+      .debug_name = "Conformance upload/readback buffer",
+  });
   ASSERT_NE(buffer, nullptr);
 
   std::array<uint8_t, initial.size()> readback{};
@@ -852,7 +928,7 @@ TEST_P(RHIConformanceTest, TextureUploadAndReadback) {
       0x40, 0x41, 0x42, 0xff, 0x50, 0x51, 0x52, 0xff, 0x60, 0x61, 0x62, 0xff};
 
   auto texture = CreateRHITexture(
-      device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+      device.get(), width, height, RHIFormat::R8G8B8A8_UNORM,
       RHITextureUsage::Sampled | RHITextureUsage::TransferSrc, pixels.data());
   ASSERT_NE(texture, nullptr);
 
@@ -869,10 +945,16 @@ TEST_P(RHIConformanceTest, ResourceBarrierUpdatesTextureStateAndAcceptsBuffer) {
   }
 
   auto texture = CreateRHITexture(
-      device.get(), 2, 2, RHITextureFormat::R8G8B8A8_UNORM,
+      device.get(), 2, 2, RHIFormat::R8G8B8A8_UNORM,
       RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment);
   ASSERT_NE(texture, nullptr);
-  auto buffer = CreateRHIBuffer(device.get(), 64, RHIBufferUsage::Storage);
+  auto buffer = CreateRHIBuffer(device.get(), {
+      .size = 64,
+      .usage = RHIBufferUsage::Storage,
+      .structure_stride = sizeof(uint32_t),
+      .memory_class = RHIMemoryClass::GpuOnly,
+      .debug_name = "Conformance barrier buffer",
+  });
   ASSERT_NE(buffer, nullptr);
 
   auto command_buffer = device->CreateCommandBuffer();
@@ -901,8 +983,8 @@ TEST_P(RHIConformanceTest, ResourceBarrierUpdatesTextureStateAndAcceptsBuffer) {
       }},
       {RHIBufferBarrier{
           .buffer = buffer.get(),
-          .before_state = RHIBufferState::Write,
-          .after_state = RHIBufferState::Read,
+          .before_state = RHIBufferState::ShaderWrite,
+          .after_state = RHIBufferState::ShaderRead,
       }}));
   EXPECT_EQ(texture->GetState(), RHITextureState::ShaderRead);
   ASSERT_TRUE(command_buffer->ResourceBarrier({}, {}));
@@ -962,7 +1044,7 @@ TEST_P(RHIConformanceTest, RenderTargetClearAndReadback) {
   constexpr uint32_t height = 3;
   constexpr size_t pixel_size = 4;
   auto texture = CreateRHITexture(
-      device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+      device.get(), width, height, RHIFormat::R8G8B8A8_UNORM,
       RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
           RHITextureUsage::TransferSrc);
   ASSERT_NE(texture, nullptr);
@@ -976,10 +1058,7 @@ TEST_P(RHIConformanceTest, RenderTargetClearAndReadback) {
   ASSERT_TRUE(command_buffer->EndTextureRendering(texture.get(), nullptr));
   ASSERT_TRUE(command_buffer->End());
 
-  auto fence = CreateRHIFence(device.get(), false);
-  ASSERT_NE(fence, nullptr);
-  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-  ASSERT_TRUE(fence->Wait());
+  ASSERT_TRUE(SubmitAndWait(device.get(), command_buffer.get()));
 
   std::vector<uint8_t> readback(width * height * pixel_size, 0);
   ASSERT_TRUE(texture->ReadData(readback.data(), readback.size()));
@@ -1014,7 +1093,7 @@ TEST_P(RHIConformanceTest, ExplicitAttachmentOpsClearAndLoadStore) {
   constexpr uint32_t height = 2;
   constexpr size_t pixel_size = 4;
   auto texture = CreateRHITexture(
-      device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+      device.get(), width, height, RHIFormat::R8G8B8A8_UNORM,
       RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
           RHITextureUsage::TransferSrc);
   ASSERT_NE(texture, nullptr);
@@ -1031,10 +1110,7 @@ TEST_P(RHIConformanceTest, ExplicitAttachmentOpsClearAndLoadStore) {
   ASSERT_TRUE(command_buffer->EndTextureRendering(texture.get(), nullptr));
   ASSERT_TRUE(command_buffer->End());
 
-  auto fence = CreateRHIFence(device.get(), false);
-  ASSERT_NE(fence, nullptr);
-  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-  ASSERT_TRUE(fence->Wait());
+  ASSERT_TRUE(SubmitAndWait(device.get(), command_buffer.get()));
 
   std::vector<uint8_t> readback(width * height * pixel_size, 0);
   ASSERT_TRUE(texture->ReadData(readback.data(), readback.size()));
@@ -1073,11 +1149,11 @@ TEST_P(RHIConformanceTest, MultipleRenderTargetsClearAndReadback) {
   constexpr uint32_t height = 2;
   constexpr size_t pixel_size = 4;
   auto color_a = CreateRHITexture(
-      device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+      device.get(), width, height, RHIFormat::R8G8B8A8_UNORM,
       RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
           RHITextureUsage::TransferSrc);
   auto color_b = CreateRHITexture(
-      device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+      device.get(), width, height, RHIFormat::R8G8B8A8_UNORM,
       RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
           RHITextureUsage::TransferSrc);
   ASSERT_NE(color_a, nullptr);
@@ -1093,10 +1169,7 @@ TEST_P(RHIConformanceTest, MultipleRenderTargetsClearAndReadback) {
   ASSERT_TRUE(command_buffer->EndTextureRendering(color_textures, nullptr));
   ASSERT_TRUE(command_buffer->End());
 
-  auto fence = CreateRHIFence(device.get(), false);
-  ASSERT_NE(fence, nullptr);
-  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-  ASSERT_TRUE(fence->Wait());
+  ASSERT_TRUE(SubmitAndWait(device.get(), command_buffer.get()));
 
   std::vector<uint8_t> expected(width * height * pixel_size, 0);
   for (size_t offset = 0; offset < expected.size(); offset += pixel_size) {
@@ -1163,20 +1236,24 @@ TEST_P(RHIConformanceTest, ShaderWrittenMultipleRenderTargets) {
   });
   pipeline_desc.vertex_attributes.push_back({
       .location = 0,
+      .semantic = RHIVertexSemantic::Position,
       .binding = 0,
       .offset = offsetof(ConformanceVertex, position),
-      .format = Format::R32G32B32_SFLOAT,
+      .format = RHIFormat::R32G32B32_SFLOAT,
   });
   pipeline_desc.vertex_attributes.push_back({
       .location = 1,
+      .semantic = RHIVertexSemantic::Color,
       .binding = 0,
       .offset = offsetof(ConformanceVertex, color),
-      .format = Format::R32G32B32_SFLOAT,
+      .format = RHIFormat::R32G32B32_SFLOAT,
   });
   pipeline_desc.topology = Topology::TriangleList;
   pipeline_desc.cull_mode = CullMode::None;
-  pipeline_desc.color_attachment_format = Format::R8G8B8A8_UNORM;
-  pipeline_desc.color_attachment_count = 2;
+  pipeline_desc.color_attachments = {
+      {.format = RHIFormat::R8G8B8A8_UNORM},
+      {.format = RHIFormat::R8G8B8A8_UNORM},
+  };
   pipeline_desc.depth_attachment_format = RHIFormat::Undefined;
   pipeline_desc.depth_test_enable = false;
   pipeline_desc.depth_write_enable = false;
@@ -1189,20 +1266,24 @@ TEST_P(RHIConformanceTest, ShaderWrittenMultipleRenderTargets) {
       {{3.0f, -1.0f, 0.0f}, {1.0f, 1.0f, 1.0f}},
       {{-1.0f, 3.0f, 0.0f}, {1.0f, 1.0f, 1.0f}},
   }};
-  auto vertex_buffer =
-      CreateRHIBuffer(device.get(), sizeof(ConformanceVertex) * vertices.size(),
-                      RHIBufferUsage::Vertex, vertices.data());
+  auto vertex_buffer = CreateRHIBuffer(device.get(), {
+      .size = sizeof(ConformanceVertex) * vertices.size(),
+      .usage = RHIBufferUsage::Vertex,
+      .memory_class = RHIMemoryClass::GpuOnly,
+      .initial_data = vertices.data(),
+      .debug_name = "Conformance MRT vertex buffer",
+  });
   ASSERT_NE(vertex_buffer, nullptr);
 
   constexpr uint32_t width = 4;
   constexpr uint32_t height = 4;
   constexpr size_t pixel_size = 4;
   auto color_a = CreateRHITexture(
-      device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+      device.get(), width, height, RHIFormat::R8G8B8A8_UNORM,
       RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
           RHITextureUsage::TransferSrc);
   auto color_b = CreateRHITexture(
-      device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+      device.get(), width, height, RHIFormat::R8G8B8A8_UNORM,
       RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
           RHITextureUsage::TransferSrc);
   ASSERT_NE(color_a, nullptr);
@@ -1224,10 +1305,7 @@ TEST_P(RHIConformanceTest, ShaderWrittenMultipleRenderTargets) {
   ASSERT_TRUE(command_buffer->EndTextureRendering(color_textures, nullptr));
   ASSERT_TRUE(command_buffer->End());
 
-  auto fence = CreateRHIFence(device.get(), false);
-  ASSERT_NE(fence, nullptr);
-  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-  ASSERT_TRUE(fence->Wait());
+  ASSERT_TRUE(SubmitAndWait(device.get(), command_buffer.get()));
 
   std::vector<uint8_t> expected_red(width * height * pixel_size, 0);
   std::vector<uint8_t> expected_green(width * height * pixel_size, 0);
@@ -1264,7 +1342,7 @@ TEST_P(RHIConformanceTest, DepthTargetClearAndReadback) {
 
   const RHIBackendCapabilities capabilities = device->GetCapabilities();
   if (!capabilities.supports_depth_sampling ||
-      !device->SupportsTextureFormat(RHITextureFormat::D32_SFLOAT)) {
+      !device->SupportsTextureFormat(RHIFormat::D32_SFLOAT)) {
     GTEST_SKIP() << GetRHIBackendName(GetParam())
                  << " does not report D32 depth support";
   }
@@ -1277,7 +1355,7 @@ TEST_P(RHIConformanceTest, DepthTargetClearAndReadback) {
   constexpr uint32_t height = 2;
   constexpr float clear_depth = 0.25f;
   auto depth_texture = CreateRHITexture(
-      device.get(), width, height, RHITextureFormat::D32_SFLOAT,
+      device.get(), width, height, RHIFormat::D32_SFLOAT,
       RHITextureUsage::DepthAttachment | RHITextureUsage::TransferSrc);
   ASSERT_NE(depth_texture, nullptr);
 
@@ -1289,10 +1367,7 @@ TEST_P(RHIConformanceTest, DepthTargetClearAndReadback) {
   ASSERT_TRUE(command_buffer->EndDepthRendering(depth_texture.get(), 0));
   ASSERT_TRUE(command_buffer->End());
 
-  auto fence = CreateRHIFence(device.get(), false);
-  ASSERT_NE(fence, nullptr);
-  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-  ASSERT_TRUE(fence->Wait());
+  ASSERT_TRUE(SubmitAndWait(device.get(), command_buffer.get()));
 
   std::vector<float> readback(width * height, 0.0f);
   ASSERT_TRUE(depth_texture->ReadData(readback.data(),
@@ -1311,7 +1386,7 @@ TEST_P(RHIConformanceTest, ExplicitDepthAttachmentOpsClearAndLoadStore) {
 
   const RHIBackendCapabilities capabilities = device->GetCapabilities();
   if (!capabilities.supports_depth_sampling ||
-      !device->SupportsTextureFormat(RHITextureFormat::D32_SFLOAT)) {
+      !device->SupportsTextureFormat(RHIFormat::D32_SFLOAT)) {
     GTEST_SKIP() << GetRHIBackendName(GetParam())
                  << " does not report D32 depth support";
   }
@@ -1324,7 +1399,7 @@ TEST_P(RHIConformanceTest, ExplicitDepthAttachmentOpsClearAndLoadStore) {
   constexpr uint32_t height = 2;
   constexpr float clear_depth = 0.375f;
   auto depth_texture = CreateRHITexture(
-      device.get(), width, height, RHITextureFormat::D32_SFLOAT,
+      device.get(), width, height, RHIFormat::D32_SFLOAT,
       RHITextureUsage::DepthAttachment | RHITextureUsage::TransferSrc);
   ASSERT_NE(depth_texture, nullptr);
 
@@ -1340,10 +1415,7 @@ TEST_P(RHIConformanceTest, ExplicitDepthAttachmentOpsClearAndLoadStore) {
   ASSERT_TRUE(command_buffer->EndDepthRendering(depth_texture.get(), 0));
   ASSERT_TRUE(command_buffer->End());
 
-  auto fence = CreateRHIFence(device.get(), false);
-  ASSERT_NE(fence, nullptr);
-  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-  ASSERT_TRUE(fence->Wait());
+  ASSERT_TRUE(SubmitAndWait(device.get(), command_buffer.get()));
 
   std::vector<float> readback(width * height, 0.0f);
   ASSERT_TRUE(depth_texture->ReadData(readback.data(),
@@ -1362,7 +1434,7 @@ TEST_P(RHIConformanceTest, GeometryDepthTestAndWrite) {
 
   const RHIBackendCapabilities capabilities = device->GetCapabilities();
   if (!capabilities.supports_depth_sampling ||
-      !device->SupportsTextureFormat(RHITextureFormat::D32_SFLOAT)) {
+      !device->SupportsTextureFormat(RHIFormat::D32_SFLOAT)) {
     GTEST_SKIP() << GetRHIBackendName(GetParam())
                  << " does not report D32 depth support";
   }
@@ -1394,21 +1466,24 @@ TEST_P(RHIConformanceTest, GeometryDepthTestAndWrite) {
   });
   pipeline_desc.vertex_attributes.push_back({
       .location = 0,
+      .semantic = RHIVertexSemantic::Position,
       .binding = 0,
       .offset = offsetof(ConformanceVertex, position),
-      .format = Format::R32G32B32_SFLOAT,
+      .format = RHIFormat::R32G32B32_SFLOAT,
   });
   pipeline_desc.vertex_attributes.push_back({
       .location = 1,
+      .semantic = RHIVertexSemantic::Color,
       .binding = 0,
       .offset = offsetof(ConformanceVertex, color),
-      .format = Format::R32G32B32_SFLOAT,
+      .format = RHIFormat::R32G32B32_SFLOAT,
   });
   pipeline_desc.topology = Topology::TriangleList;
   pipeline_desc.cull_mode = CullMode::None;
-  pipeline_desc.color_attachment_format = Format::R8G8B8A8_UNORM;
-  pipeline_desc.color_attachment_count = 1;
-  pipeline_desc.depth_attachment_format = Format::D32_SFLOAT;
+  pipeline_desc.color_attachments = {
+      {.format = RHIFormat::R8G8B8A8_UNORM},
+  };
+  pipeline_desc.depth_attachment_format = RHIFormat::D32_SFLOAT;
   pipeline_desc.depth_test_enable = true;
   pipeline_desc.depth_write_enable = true;
   pipeline_desc.depth_compare_op = RHIDepthCompareOp::Less;
@@ -1424,20 +1499,24 @@ TEST_P(RHIConformanceTest, GeometryDepthTestAndWrite) {
       {{3.0f, -1.0f, 0.75f}, {1.0f, 0.0f, 0.0f}},
       {{-1.0f, 3.0f, 0.75f}, {1.0f, 0.0f, 0.0f}},
   }};
-  auto vertex_buffer =
-      CreateRHIBuffer(device.get(), sizeof(ConformanceVertex) * vertices.size(),
-                      RHIBufferUsage::Vertex, vertices.data());
+  auto vertex_buffer = CreateRHIBuffer(device.get(), {
+      .size = sizeof(ConformanceVertex) * vertices.size(),
+      .usage = RHIBufferUsage::Vertex,
+      .memory_class = RHIMemoryClass::GpuOnly,
+      .initial_data = vertices.data(),
+      .debug_name = "Conformance depth vertex buffer",
+  });
   ASSERT_NE(vertex_buffer, nullptr);
 
   constexpr uint32_t width = 8;
   constexpr uint32_t height = 8;
   constexpr size_t pixel_size = 4;
   auto color_texture = CreateRHITexture(
-      device.get(), width, height, RHITextureFormat::R8G8B8A8_UNORM,
+      device.get(), width, height, RHIFormat::R8G8B8A8_UNORM,
       RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
           RHITextureUsage::TransferSrc);
   auto depth_texture = CreateRHITexture(
-      device.get(), width, height, RHITextureFormat::D32_SFLOAT,
+      device.get(), width, height, RHIFormat::D32_SFLOAT,
       RHITextureUsage::DepthAttachment | RHITextureUsage::TransferSrc);
   ASSERT_NE(color_texture, nullptr);
   ASSERT_NE(depth_texture, nullptr);
@@ -1460,10 +1539,7 @@ TEST_P(RHIConformanceTest, GeometryDepthTestAndWrite) {
                                                   depth_texture.get()));
   ASSERT_TRUE(command_buffer->End());
 
-  auto fence = CreateRHIFence(device.get(), false);
-  ASSERT_NE(fence, nullptr);
-  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-  ASSERT_TRUE(fence->Wait());
+  ASSERT_TRUE(SubmitAndWait(device.get(), command_buffer.get()));
 
   std::vector<uint8_t> color_readback(width * height * pixel_size, 0);
   ASSERT_TRUE(
@@ -1521,7 +1597,7 @@ TEST_P(RHIConformanceTest, ComputeWriteBufferAndReadback) {
   const RHIBindGroupLayoutBinding storage_binding{
       .set = 0,
       .binding = 0,
-      .descriptor_type = RHIDescriptorType::StorageBuffer,
+      .descriptor_type = RHIDescriptorType::ReadWriteStorageBuffer,
       .descriptor_count = 1,
       .stage_flags = ShaderStage::Compute,
   };
@@ -1537,22 +1613,28 @@ TEST_P(RHIConformanceTest, ComputeWriteBufferAndReadback) {
   ASSERT_EQ(bind_group_layout->GetBindings().size(), 1u);
   EXPECT_EQ(bind_group_layout->GetBindings()[0].binding, 0u);
   EXPECT_EQ(bind_group_layout->GetBindings()[0].descriptor_type,
-            RHIDescriptorType::StorageBuffer);
+            RHIDescriptorType::ReadWriteStorageBuffer);
 
   auto bind_group_pool = CreateRHIBindGroupPool(
-      device.get(), 1, {RHIDescriptorType::StorageBuffer});
+      device.get(), 1, {RHIDescriptorType::ReadWriteStorageBuffer});
   ASSERT_NE(bind_group_pool, nullptr);
   auto bind_group = bind_group_pool->AllocateBindGroup(bind_group_layout.get());
   ASSERT_NE(bind_group, nullptr);
 
   constexpr size_t value_count = 16;
   std::array<uint32_t, value_count> initial{};
-  auto buffer = CreateRHIBuffer(device.get(), sizeof(uint32_t) * initial.size(),
-                                RHIBufferUsage::Storage, initial.data());
+  auto buffer = CreateRHIBuffer(device.get(), {
+      .size = sizeof(uint32_t) * initial.size(),
+      .usage = RHIBufferUsage::Storage,
+      .structure_stride = sizeof(uint32_t),
+      .memory_class = RHIMemoryClass::GpuOnly,
+      .initial_data = initial.data(),
+      .debug_name = "Conformance compute storage buffer",
+  });
   ASSERT_NE(buffer, nullptr);
   bind_group_pool->WriteBuffer(bind_group.get(), 0, buffer.get(), 0,
                                buffer->GetSize(),
-                               RHIDescriptorType::StorageBuffer);
+                               RHIDescriptorType::ReadWriteStorageBuffer);
 
   auto command_buffer = device->CreateCommandBuffer();
   ASSERT_NE(command_buffer, nullptr);
@@ -1564,10 +1646,7 @@ TEST_P(RHIConformanceTest, ComputeWriteBufferAndReadback) {
   ASSERT_TRUE(command_buffer->ComputeMemoryBarrier());
   ASSERT_TRUE(command_buffer->End());
 
-  auto fence = CreateRHIFence(device.get(), false);
-  ASSERT_NE(fence, nullptr);
-  ASSERT_TRUE(command_buffer->Submit(nullptr, nullptr, fence.get()));
-  ASSERT_TRUE(fence->Wait());
+  ASSERT_TRUE(SubmitAndWait(device.get(), command_buffer.get()));
 
   std::array<uint32_t, value_count> readback{};
   ASSERT_TRUE(buffer->ReadData(readback.data(), sizeof(readback)));

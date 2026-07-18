@@ -75,8 +75,8 @@ public:
   bool SetScissor(int32_t, int32_t, uint32_t, uint32_t) override {
     return true;
   }
-  bool PushConstants(IRHIPipeline *, uint32_t, uint32_t, uint32_t,
-                     const void *) override {
+  bool SetTransientShaderData(IRHIPipeline *, uint32_t, uint32_t, uint32_t,
+                              const void *) override {
     return true;
   }
   bool Draw(uint32_t, uint32_t, uint32_t, uint32_t) override { return true; }
@@ -140,9 +140,6 @@ public:
   }
   bool EndTextureRendering(const std::vector<IRHITexture *> &,
                            IRHITexture *) override {
-    return true;
-  }
-  bool Submit(IRHISemaphore *, IRHISemaphore *, IRHIFence *) override {
     return true;
   }
   void Reset() override {}
@@ -525,7 +522,7 @@ TEST(RenderGraphTest, CompileReportsTransientTextureDescriptorAndLifetime) {
   RenderTextureDesc desc;
   desc.width = 640;
   desc.height = 360;
-  desc.format = RHITextureFormat::R8G8B8A8_UNORM;
+  desc.format = RHIFormat::R8G8B8A8_UNORM;
   desc.sampled = true;
   desc.filter = RHISamplerFilter::Nearest;
   desc.address_mode = RHISamplerAddressMode::Repeat;
@@ -554,7 +551,7 @@ TEST(RenderGraphTest, CompileReportsTransientTextureDescriptorAndLifetime) {
             RenderGraphResource::TransientTexture(declaration));
   EXPECT_EQ(transient.desc.width, 640u);
   EXPECT_EQ(transient.desc.height, 360u);
-  EXPECT_EQ(transient.desc.format, RHITextureFormat::R8G8B8A8_UNORM);
+  EXPECT_EQ(transient.desc.format, RHIFormat::R8G8B8A8_UNORM);
   EXPECT_TRUE(transient.desc.sampled);
   EXPECT_EQ(transient.desc.filter, RHISamplerFilter::Nearest);
   EXPECT_EQ(transient.desc.address_mode, RHISamplerAddressMode::Repeat);
@@ -596,7 +593,7 @@ TEST(RenderGraphTest, CompileReportsImportedTextureUsesOnce) {
   RenderTextureDesc history_desc;
   history_desc.width = 128;
   history_desc.height = 64;
-  history_desc.format = RHITextureFormat::R16G16B16A16_SFLOAT;
+  history_desc.format = RHIFormat::R16G16B16A16_SFLOAT;
   history_desc.sampled = true;
 
   graph.ImportTexture(
@@ -635,7 +632,7 @@ TEST(RenderGraphTest, CompileReportsImportedTextureUsesOnce) {
   EXPECT_EQ(compiled.imported_textures[1].desc.width, 128u);
   EXPECT_EQ(compiled.imported_textures[1].desc.height, 64u);
   EXPECT_EQ(compiled.imported_textures[1].desc.format,
-            RHITextureFormat::R16G16B16A16_SFLOAT);
+            RHIFormat::R16G16B16A16_SFLOAT);
 }
 
 TEST(RenderGraphTest, CompileReportsAttachmentLoadStoreClearOps) {
@@ -645,13 +642,13 @@ TEST(RenderGraphTest, CompileReportsAttachmentLoadStoreClearOps) {
   RenderTextureDesc color_desc;
   color_desc.width = 320;
   color_desc.height = 180;
-  color_desc.format = RHITextureFormat::R8G8B8A8_UNORM;
+  color_desc.format = RHIFormat::R8G8B8A8_UNORM;
   RenderGraphTextureHandle color = graph.CreateTexture(color_desc);
 
   RenderTextureDesc depth_desc;
   depth_desc.width = 320;
   depth_desc.height = 180;
-  depth_desc.format = RHITextureFormat::D32_SFLOAT;
+  depth_desc.format = RHIFormat::D32_SFLOAT;
   depth_desc.sampled = false;
   RenderGraphTextureHandle depth = graph.CreateTexture(depth_desc);
 
@@ -890,7 +887,7 @@ TEST(RenderGraphTest, CompileBuildsAliasingPlanForNonOverlappingTransients) {
   RenderTextureDesc texture_desc;
   texture_desc.width = 128;
   texture_desc.height = 64;
-  texture_desc.format = RHITextureFormat::R8G8B8A8_UNORM;
+  texture_desc.format = RHIFormat::R8G8B8A8_UNORM;
   RenderGraphTextureHandle texture_a = graph.CreateTexture(texture_desc);
   RenderGraphTextureHandle texture_b = graph.CreateTexture(texture_desc);
 
@@ -987,7 +984,7 @@ TEST(RenderGraphTest, ExecuteAllocatesAndResolvesTransientResources) {
   RenderTextureDesc texture_desc;
   texture_desc.width = 128;
   texture_desc.height = 64;
-  texture_desc.format = RHITextureFormat::R8G8B8A8_UNORM;
+  texture_desc.format = RHIFormat::R8G8B8A8_UNORM;
   RenderGraphTextureHandle texture_a = graph.CreateTexture(texture_desc);
   RenderGraphTextureHandle texture_b = graph.CreateTexture(texture_desc);
 
@@ -1245,7 +1242,7 @@ TEST(RenderGraphTest, DebugDumpIncludesCompiledGraphSections) {
   RenderTextureDesc color_desc;
   color_desc.width = 64;
   color_desc.height = 32;
-  color_desc.format = RHITextureFormat::R8G8B8A8_UNORM;
+  color_desc.format = RHIFormat::R8G8B8A8_UNORM;
   RenderGraphTextureHandle color = graph.CreateTexture(color_desc);
 
   RenderGraphBufferDesc buffer_desc;
@@ -1719,7 +1716,7 @@ TEST(RenderGraphTest, TransientAttachmentLoadConsumesPreviousVersion) {
 TEST(RenderGraphTest, CompileRejectsAttachmentFormatMismatch) {
   RenderGraph graph;
   RenderTextureDesc depth_desc;
-  depth_desc.format = RHITextureFormat::D32_SFLOAT;
+  depth_desc.format = RHIFormat::D32_SFLOAT;
   const RenderGraphTextureHandle depth = graph.CreateTexture(depth_desc);
   graph.AddPass(
       "depth as color",
@@ -2137,7 +2134,7 @@ TEST(RenderGraphTest, PostProcessEffectOrderHonorsBeforeAndAfterEdges) {
 
 TEST(RenderGraphTest, BloomPyramidBuildsMonotonicMipDescriptions) {
   RenderTextureDesc base;
-  base.format = RHITextureFormat::R16G16B16A16_SFLOAT;
+  base.format = RHIFormat::R16G16B16A16_SFLOAT;
   const auto levels =
       BuildBloomPyramidDescriptions(base, 1920, 1080, 0.5f, 5);
   ASSERT_EQ(levels.size(), 5u);

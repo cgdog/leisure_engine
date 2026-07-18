@@ -10,8 +10,6 @@
 
 namespace leisure {
 
-class IRHISemaphore;
-class IRHIFence;
 class IRHIPipeline;
 class IRHIBindGroup;
 class IRHISwapchain;
@@ -19,8 +17,15 @@ class IRHITimestampQueryPool;
 enum class RHIPipelineBindPoint : uint32_t;
 
 enum class RHIBufferState : uint8_t {
-  Read,
-  Write,
+  Undefined,
+  VertexRead,
+  IndexRead,
+  ConstantRead,
+  ShaderRead,
+  ShaderWrite,
+  CopySource,
+  CopyDestination,
+  IndirectArgument,
 };
 
 enum class RHIAttachmentLoadOp : uint8_t {
@@ -101,8 +106,8 @@ struct RHIBackbufferBarrier {
 
 struct RHIBufferBarrier {
   IRHIBuffer *buffer = nullptr;
-  RHIBufferState before_state = RHIBufferState::Read;
-  RHIBufferState after_state = RHIBufferState::Read;
+  RHIBufferState before_state = RHIBufferState::Undefined;
+  RHIBufferState after_state = RHIBufferState::Undefined;
   size_t offset = 0;
   /** Zero selects every remaining byte. */
   size_t size = 0;
@@ -245,14 +250,15 @@ public:
                           uint32_t height) = 0;
 
   /**
-   * @brief Pushes constant data using the pipeline object's layout.
+   * @brief Binds short-lived per-draw or per-dispatch shader data.
    *
-   * This is the preferred backend-neutral path for ordinary renderer and
-   * conformance code.
+   * The bytes remain an engine-level transient-data contract. Backends may use
+   * native push constants, set-bytes storage, or frame-local constant buffers;
+   * callers must not infer a native binding mechanism from this operation.
    */
-  virtual bool PushConstants(IRHIPipeline *pipeline, uint32_t stage_flags,
-                             uint32_t offset, uint32_t size,
-                             const void *data) = 0;
+  virtual bool SetTransientShaderData(IRHIPipeline *pipeline,
+                                      uint32_t stage_flags, uint32_t offset,
+                                      uint32_t size, const void *data) = 0;
 
   /**
    * @brief Executes a draw command.
@@ -382,20 +388,6 @@ public:
   virtual bool
   EndTextureRendering(const std::vector<IRHITexture *> &color_textures,
                       IRHITexture *depth_texture) = 0;
-
-  /**
-   * @brief Submits the command buffer to the GPU queue.
-   *
-   * @param wait_semaphore Semaphore to wait on before execution (can be
-   * nullptr).
-   * @param semaphore_to_signal Semaphore to signal after execution (can be
-   * nullptr).
-   * @param fence_to_signal Fence to signal when GPU finishes (can be nullptr).
-   * @return true if submission succeeds.
-   */
-  virtual bool Submit(IRHISemaphore *wait_semaphore,
-                      IRHISemaphore *semaphore_to_signal,
-                      IRHIFence *fence_to_signal) = 0;
 
   /**
    * @brief Resets the command buffer to initial state.

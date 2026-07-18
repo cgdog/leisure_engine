@@ -3,11 +3,11 @@
 #include "leisure/rhi/rhi_pipeline.h"
 #include "leisure/rhi/rhi_swapchain.h"
 #include "vulkan_rhi_buffer.h"
+#include "vulkan_rhi_conversions.h"
 #include "vulkan_rhi_descriptor.h"
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_pipeline.h"
 #include "vulkan_rhi_swapchain.h"
-#include "vulkan_rhi_sync.h"
 #include "vulkan_rhi_texture.h"
 #include <leisure/core/logger.h>
 #include <vulkan/vulkan.h>
@@ -30,10 +30,18 @@ VkImageLayout ToVkImageLayout(RHITextureState state, bool depth) {
   case RHITextureState::ShaderRead:
     return depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
                  : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  case RHITextureState::ShaderWrite:
+    return VK_IMAGE_LAYOUT_GENERAL;
   case RHITextureState::ColorAttachment:
     return VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-  case RHITextureState::DepthAttachment:
+  case RHITextureState::DepthRead:
+    return VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+  case RHITextureState::DepthWrite:
     return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+  case RHITextureState::CopySource:
+    return VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  case RHITextureState::CopyDestination:
+    return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
   case RHITextureState::Present:
     return VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
   case RHITextureState::Undefined:
@@ -75,12 +83,21 @@ VkAccessFlags AccessForState(RHITextureState state) {
   switch (state) {
   case RHITextureState::ShaderRead:
     return VK_ACCESS_SHADER_READ_BIT;
+  case RHITextureState::ShaderWrite:
+    return VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
   case RHITextureState::ColorAttachment:
     return VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-  case RHITextureState::DepthAttachment:
+  case RHITextureState::DepthRead:
+    return VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+           VK_ACCESS_SHADER_READ_BIT;
+  case RHITextureState::DepthWrite:
     return VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+  case RHITextureState::CopySource:
+    return VK_ACCESS_TRANSFER_READ_BIT;
+  case RHITextureState::CopyDestination:
+    return VK_ACCESS_TRANSFER_WRITE_BIT;
   case RHITextureState::Present:
     return 0;
   case RHITextureState::Undefined:
@@ -91,10 +108,24 @@ VkAccessFlags AccessForState(RHITextureState state) {
 
 VkAccessFlags AccessForState(RHIBufferState state) {
   switch (state) {
-  case RHIBufferState::Read:
-    return VK_ACCESS_MEMORY_READ_BIT;
-  case RHIBufferState::Write:
-    return VK_ACCESS_MEMORY_WRITE_BIT;
+  case RHIBufferState::VertexRead:
+    return VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+  case RHIBufferState::IndexRead:
+    return VK_ACCESS_INDEX_READ_BIT;
+  case RHIBufferState::ConstantRead:
+    return VK_ACCESS_UNIFORM_READ_BIT;
+  case RHIBufferState::ShaderRead:
+    return VK_ACCESS_SHADER_READ_BIT;
+  case RHIBufferState::ShaderWrite:
+    return VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+  case RHIBufferState::CopySource:
+    return VK_ACCESS_TRANSFER_READ_BIT;
+  case RHIBufferState::CopyDestination:
+    return VK_ACCESS_TRANSFER_WRITE_BIT;
+  case RHIBufferState::IndirectArgument:
+    return VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+  case RHIBufferState::Undefined:
+    return 0;
   }
   return 0;
 }
@@ -151,12 +182,22 @@ VkImage NativeSwapchainImage(IRHISwapchain *swapchain, uint32_t image_index) {
 VkPipelineStageFlags StageForState(RHITextureState state) {
   switch (state) {
   case RHITextureState::ShaderRead:
-    return VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+  case RHITextureState::ShaderWrite:
+    return VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
   case RHITextureState::ColorAttachment:
     return VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-  case RHITextureState::DepthAttachment:
+  case RHITextureState::DepthRead:
+    return VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+           VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+           VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+  case RHITextureState::DepthWrite:
     return VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
            VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+  case RHITextureState::CopySource:
+  case RHITextureState::CopyDestination:
+    return VK_PIPELINE_STAGE_TRANSFER_BIT;
   case RHITextureState::Present:
     return VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
   case RHITextureState::Undefined:
@@ -165,8 +206,26 @@ VkPipelineStageFlags StageForState(RHITextureState state) {
   }
 }
 
-VkPipelineStageFlags StageForState(RHIBufferState) {
-  return VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+VkPipelineStageFlags StageForState(RHIBufferState state) {
+  switch (state) {
+  case RHIBufferState::VertexRead:
+  case RHIBufferState::IndexRead:
+    return VK_PIPELINE_STAGE_VERTEX_INPUT_BIT;
+  case RHIBufferState::ConstantRead:
+  case RHIBufferState::ShaderRead:
+  case RHIBufferState::ShaderWrite:
+    return VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+  case RHIBufferState::CopySource:
+  case RHIBufferState::CopyDestination:
+    return VK_PIPELINE_STAGE_TRANSFER_BIT;
+  case RHIBufferState::IndirectArgument:
+    return VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
+  case RHIBufferState::Undefined:
+  default:
+    return VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+  }
 }
 } // namespace
 
@@ -548,21 +607,10 @@ public:
    */
   bool PushConstants(void *pipeline_layout, uint32_t stage_flags,
                      uint32_t offset, uint32_t size, const void *data) {
-    // Map RHI stage flags to Vulkan shader stage flags
-    VkShaderStageFlags vk_stage_flags = 0;
-    if (stage_flags & 0x1) { // Assuming bit 0 is vertex
-      vk_stage_flags |= VK_SHADER_STAGE_VERTEX_BIT;
-    }
-    if (stage_flags & 0x2) { // Assuming bit 1 is fragment
-      vk_stage_flags |= VK_SHADER_STAGE_FRAGMENT_BIT;
-    }
-    if (stage_flags & 0x4) {
-      vk_stage_flags |= VK_SHADER_STAGE_COMPUTE_BIT;
-    }
-
     VkPipelineLayout vk_pipeline_layout =
         static_cast<VkPipelineLayout>(pipeline_layout);
-    vkCmdPushConstants(command_buffer_, vk_pipeline_layout, vk_stage_flags,
+    vkCmdPushConstants(command_buffer_, vk_pipeline_layout,
+                       ToVkShaderStages(stage_flags),
                        offset, size, data);
     return true;
   }
@@ -772,7 +820,7 @@ public:
     if (old_state == state) {
       return true;
     }
-    const bool depth = texture->GetFormat() == RHITextureFormat::D32_SFLOAT;
+    const bool depth = texture->GetFormat() == RHIFormat::D32_SFLOAT;
     VkImageMemoryBarrier barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     barrier.srcAccessMask = AccessForState(old_state);
@@ -832,7 +880,7 @@ public:
       return false;
     }
 
-    if (!TransitionTexture(texture, layer, RHITextureState::DepthAttachment)) {
+    if (!TransitionTexture(texture, layer, RHITextureState::DepthWrite)) {
       return false;
     }
 
@@ -886,7 +934,7 @@ public:
     }
     for (IRHITexture *color_texture : color_textures) {
       if (!color_texture ||
-          color_texture->GetFormat() == RHITextureFormat::D32_SFLOAT) {
+          color_texture->GetFormat() == RHIFormat::D32_SFLOAT) {
         return false;
       }
       if (!TransitionTexture(color_texture, 0,
@@ -894,8 +942,8 @@ public:
         return false;
       }
     }
-    if (depth_texture && !TransitionTexture(depth_texture, 0,
-                                            RHITextureState::DepthAttachment)) {
+    if (depth_texture &&
+        !TransitionTexture(depth_texture, 0, RHITextureState::DepthWrite)) {
       return false;
     }
 
@@ -982,70 +1030,6 @@ public:
                            IRHITexture *depth_texture) {
     std::vector<IRHITexture *> color_textures = {color_texture};
     return EndTextureRendering(color_textures, depth_texture);
-  }
-
-  /**
-   * @brief Submits the command buffer to the GPU queue using Synchronization2.
-   *
-   * @param wait_semaphore Semaphore to wait on before execution.
-   * @param semaphore_to_signal Semaphore to signal after execution.
-   * @param fence_to_signal Fence to signal when GPU finishes.
-   * @return true if submission succeeds.
-   */
-  bool Submit(IRHISemaphore *wait_semaphore, IRHISemaphore *semaphore_to_signal,
-              IRHIFence *fence_to_signal) {
-    VkSemaphore wait_sem =
-        wait_semaphore
-            ? static_cast<VulkanRHISemaphore *>(wait_semaphore)->NativeHandle()
-            : VK_NULL_HANDLE;
-    VkSemaphore signal_sem =
-        semaphore_to_signal
-            ? static_cast<VulkanRHISemaphore *>(semaphore_to_signal)
-                  ->NativeHandle()
-            : VK_NULL_HANDLE;
-    VkFence submit_fence =
-        fence_to_signal
-            ? static_cast<VulkanRHIFence *>(fence_to_signal)->NativeHandle()
-            : VK_NULL_HANDLE;
-
-    // Prepare semaphore wait info
-    VkSemaphoreSubmitInfo wait_submit_info{};
-    wait_submit_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-
-    VkCommandBufferSubmitInfo cmd_submit_info{};
-    cmd_submit_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
-    cmd_submit_info.commandBuffer = command_buffer_;
-
-    VkSemaphoreSubmitInfo signal_submit_info{};
-    signal_submit_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-
-    VkSubmitInfo2 submit_info{};
-    submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
-    submit_info.commandBufferInfoCount = 1;
-    submit_info.pCommandBufferInfos = &cmd_submit_info;
-
-    if (wait_sem != VK_NULL_HANDLE) {
-      wait_submit_info.semaphore = wait_sem;
-      wait_submit_info.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-      submit_info.waitSemaphoreInfoCount = 1;
-      submit_info.pWaitSemaphoreInfos = &wait_submit_info;
-    }
-
-    if (signal_sem != VK_NULL_HANDLE) {
-      signal_submit_info.semaphore = signal_sem;
-      signal_submit_info.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-      submit_info.signalSemaphoreInfoCount = 1;
-      submit_info.pSignalSemaphoreInfos = &signal_submit_info;
-    }
-
-    VkQueue graphics_queue = vulkan_device_->NativeGraphicsQueue();
-    if (vkQueueSubmit2(graphics_queue, 1, &submit_info, submit_fence) !=
-        VK_SUCCESS) {
-      LOG_ERROR("Failed to submit command buffer with Synchronization2");
-      return false;
-    }
-
-    return true;
   }
 
 private:
@@ -1145,10 +1129,9 @@ bool VulkanRHICommandBuffer::SetScissor(int32_t x, int32_t y, uint32_t width,
   return impl_->SetScissor(x, y, width, height);
 }
 
-bool VulkanRHICommandBuffer::PushConstants(IRHIPipeline *pipeline,
-                                           uint32_t stage_flags,
-                                           uint32_t offset, uint32_t size,
-                                           const void *data) {
+bool VulkanRHICommandBuffer::SetTransientShaderData(
+    IRHIPipeline *pipeline, uint32_t stage_flags, uint32_t offset,
+    uint32_t size, const void *data) {
   auto *vulkan_pipeline = dynamic_cast<VulkanRHIPipeline *>(pipeline);
   if (!vulkan_pipeline) {
     return false;
@@ -1312,12 +1295,6 @@ bool VulkanRHICommandBuffer::EndTextureRendering(
     const std::vector<IRHITexture *> &color_textures,
     IRHITexture *depth_texture) {
   return impl_->EndTextureRendering(color_textures, depth_texture);
-}
-
-bool VulkanRHICommandBuffer::Submit(IRHISemaphore *wait_semaphore,
-                                    IRHISemaphore *semaphore_to_signal,
-                                    IRHIFence *fence_to_signal) {
-  return impl_->Submit(wait_semaphore, semaphore_to_signal, fence_to_signal);
 }
 
 VkCommandBuffer VulkanRHICommandBuffer::NativeHandle() const {

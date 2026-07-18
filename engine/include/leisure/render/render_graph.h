@@ -298,6 +298,12 @@ struct RenderGraphBufferDesc {
   size_t size = 0;
   /** Required RHI usage flags. */
   RHIBufferUsage usage = RHIBufferUsage::Storage;
+  /** Element stride for structured storage views. */
+  uint32_t structure_stride = 0;
+  /** Physical memory class required by the graph user. */
+  RHIMemoryClass memory_class = RHIMemoryClass::GpuOnly;
+  /** Optional backend debug label for the physical allocation. */
+  std::string debug_name;
 };
 
 /** Tagged reference to a persistent, transient, or backbuffer resource. */

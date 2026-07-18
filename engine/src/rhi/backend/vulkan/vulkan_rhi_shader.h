@@ -20,9 +20,6 @@ namespace leisure {
          */
         VulkanRHIShader(IRHIDevice* device,
                         const RHIShaderArtifact& artifact);
-        VulkanRHIShader(IRHIDevice* device, const std::string& file_path,
-                        RHIShaderStage stage);
-
         /**
          * @brief Destroys the shader module.
          */

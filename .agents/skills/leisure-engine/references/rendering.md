@@ -29,9 +29,43 @@
 
 ## RHI
 
-- Public RHI contracts cover device, swapchain, command buffers, buffers, textures/samplers, shaders, pipelines, descriptors/bind groups, sync, vertex layouts, constants, and environment baking.
-- Construct backends only through `rhi_factory`. Vulkan is complete; Metal and D3D12 remain factory placeholders unless current code proves otherwise.
+- Public RHI contracts cover device/queues, swapchain, command buffers, buffers,
+  textures/samplers, shaders, pipelines, descriptors/bind groups, timeline sync,
+  vertex layouts, transient shader data, and environment baking.
+- Submit command buffers through `IRHICommandQueue` with monotonic
+  `RHIFencePoint` waits/signals. Swapchain acquire returns a move-only
+  `RHIAcquiredImage`; pass its opaque present token through submission and
+  consume it with presentation. Binary semaphores and queue-family indices are
+  backend-private. Vulkan enables timeline-semaphore device features for RHI
+  fences and keys render-finished binary semaphores by swapchain image so they
+  are not reused while a presentation wait may still own them.
+- Use the single `RHIFormat` namespace, explicit vertex semantics, per-color
+  attachment pipeline descriptions, `RHIBufferDesc` memory classes, and precise
+  buffer/texture states. Do not recreate backend-shaped convenience overloads.
+- `SetTransientShaderData` describes per-draw/dispatch bytes, not a guaranteed
+  native push/root-constant mechanism. Each backend chooses its safe transient
+  storage implementation.
+- Vulkan currently maps reflected transient shader data to native push
+  constants. Pipeline creation validates the reflected byte size against the
+  selected device's `maxPushConstantsSize`; keep built-in shader layouts within
+  that limit and treat an oversized custom layout as a pipeline-creation error.
+- Combined sampled-texture reflection carries separate texture and sampler
+  bindings. DXIL `t#` and `s#` namespaces can differ; never derive a D3D12
+  sampler register from the texture binding. D3D12 sampler descriptors are
+  cached globally within the bind-group pool rather than copied per draw.
+- `RHITextureOptimizedClearValue` is an optional resource-creation performance
+  hint. It never implies a render-pass clear; attachment load/clear behavior
+  remains explicit in command/RenderGraph attachment ops.
+- Translate engine-owned flags and enums, including `ShaderStage`, explicitly
+  in every backend; numeric compatibility with Vulkan, Metal, or another native
+  API is never part of the RHI contract.
+- Construct backends only through `rhi_factory`. Vulkan, Metal, and D3D12
+  implement the hardened contract; compile only the platform-supported
+  backends and select among compiled backends through engine configuration.
 - Follow ADR 0004 and run RHI conformance tests for contract changes.
+- For D3D12 changes, follow `docs/D3D12_RHI_INTEGRATION_PLAN.md`; it records the
+  implemented design, validation evidence, remaining cross-platform gates, and
+  acceptance matrix.
 
 ## Primary examples
 

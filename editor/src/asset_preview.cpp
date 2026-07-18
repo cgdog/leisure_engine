@@ -197,8 +197,10 @@ std::string ShaderDescriptorTypeName(RHIDescriptorType type) {
     return "CombinedImageSampler";
   case RHIDescriptorType::UniformBuffer:
     return "UniformBuffer";
-  case RHIDescriptorType::StorageBuffer:
-    return "StorageBuffer";
+  case RHIDescriptorType::ReadOnlyStorageBuffer:
+    return "ReadOnlyStorageBuffer";
+  case RHIDescriptorType::ReadWriteStorageBuffer:
+    return "ReadWriteStorageBuffer";
   }
   return "Unknown";
 }

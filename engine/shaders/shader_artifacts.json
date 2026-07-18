@@ -376,13 +376,13 @@
     },
     {
       "artifact": "pbr.frag.spv",
-      "artifact_sha256": "e1e9b649d1800f4a0024f97191a3e52eed9947bb106688822d989b40e744ede0",
-      "artifact_size_bytes": 10540,
+      "artifact_sha256": "9c68f438982880ec6c7308503189549cd497bb7515336495b09a7006e2d37559",
+      "artifact_size_bytes": 10572,
       "dependencies": [],
       "entry_point": "main",
       "source": "pbr.frag.slang",
-      "source_sha256": "475f02d0cc99faf181adf573700c692b8d73a5f6ab23f7506aee4f608fce02bd",
-      "source_size_bytes": 9112,
+      "source_sha256": "4cfccbe2e59c3a520b48cd2570fb14967bae4840b4997b02044aab6aa5d48969",
+      "source_size_bytes": 9089,
       "target": "spirv"
     },
     {
@@ -420,13 +420,13 @@
     },
     {
       "artifact": "physics_pbr.frag.spv",
-      "artifact_sha256": "0c28059f8db4b74e971ea263ecbabd486ac6d3f156264eee278d0d26b42061e4",
-      "artifact_size_bytes": 11228,
+      "artifact_sha256": "a3280c8ad1aed9f198f58daecbe9e56f272d79b318e62bc4abc97bddbd8d8c2d",
+      "artifact_size_bytes": 11196,
       "dependencies": [],
       "entry_point": "main",
       "source": "physics_pbr.frag.slang",
-      "source_sha256": "033a9e58a9c8877bd75005475bf695417c41cdc826feb3a8b3924c2f7811a93e",
-      "source_size_bytes": 6140,
+      "source_sha256": "393c313a552b81b2d1a9d1d3da7216b3dc2c6378845bc36d315511c47fe2c0e0",
+      "source_size_bytes": 6117,
       "target": "spirv"
     },
     {

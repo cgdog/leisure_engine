@@ -32,8 +32,9 @@ struct ShaderArtifactCacheCleanupResult {
 
 class ShaderCompiler {
 public:
-    static std::vector<uint32_t> CompileSlangToSPIRV(
+    static std::vector<uint8_t> CompileSlangToBinary(
         const std::string& input_path,
+        RHIShaderTarget target,
         const std::string& entry_point,
         const std::string& output_path = "",
         const ShaderCompileOptions& options = {});
@@ -44,7 +45,7 @@ public:
         const std::string& output_path = "",
         const ShaderCompileOptions& options = {});
 
-    static std::vector<uint32_t> ReadSPIRVFile(
+    static std::vector<uint8_t> ReadBinaryFile(
         const std::string& filepath);
 
     static std::filesystem::path BuildArtifactCacheDirectory();

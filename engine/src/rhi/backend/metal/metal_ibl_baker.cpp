@@ -123,7 +123,7 @@ MetalPipelineResource CreateFullscreenPipeline(
     MetalRHIDevice* device,
     const std::filesystem::path& vertex_shader_path,
     const std::filesystem::path& fragment_shader_path,
-    RHITextureFormat color_format) {
+    RHIFormat color_format) {
     MetalPipelineResource resource;
     if (!device || !device->NativeDevice()) {
         return resource;
@@ -198,7 +198,7 @@ MetalPtr<MTL::Buffer> CreateFullscreenVertexBuffer(MetalRHIDevice* device) {
 }
 
 MetalPtr<MTL::Texture> CreateFaceMipView(MetalRHITexture* texture,
-                                         RHITextureFormat format,
+                                         RHIFormat format,
                                          uint32_t face,
                                          uint32_t mip) {
     if (!texture || !texture->NativeTexture()) {
@@ -280,7 +280,7 @@ bool RenderFullscreen(MTL::CommandBuffer* command_buffer,
 
 bool RenderCubeMapPass(MTL::CommandBuffer* command_buffer,
                        MetalRHITexture* target,
-                       RHITextureFormat target_format,
+                       RHIFormat target_format,
                        uint32_t base_size,
                        uint32_t mip_levels,
                        const MetalPipelineResource& pipeline,
@@ -365,8 +365,8 @@ bool BakeEnvironmentIBLWithMetal(IRHIDevice* device,
         return false;
     }
 
-    const RHITextureFormat env_format = RHITextureFormat::R16G16B16A16_SFLOAT;
-    const RHITextureFormat lut_format = RHITextureFormat::R16G16_SFLOAT;
+    const RHIFormat env_format = RHIFormat::R16G16B16A16_SFLOAT;
+    const RHIFormat lut_format = RHIFormat::R16G16_SFLOAT;
     constexpr uint32_t kIrradianceSize = 32;
     constexpr uint32_t kPrefilteredSize = 128;
     constexpr uint32_t kPrefilteredMipLevels = 5;
@@ -381,7 +381,7 @@ bool BakeEnvironmentIBLWithMetal(IRHIDevice* device,
     auto equirect_texture = CreateRHITexture(
         device, static_cast<uint32_t>(hdr_width),
         static_cast<uint32_t>(hdr_height),
-        RHITextureFormat::R32G32B32A32_SFLOAT, RHITextureUsage::Sampled,
+        RHIFormat::R32G32B32A32_SFLOAT, RHITextureUsage::Sampled,
         hdr_data);
 
     RHISamplerDesc clamp_sampler_desc;

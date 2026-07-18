@@ -184,22 +184,30 @@ bool ToRHITextureState(RenderGraphResourceState state,
   switch (state) {
   case RenderGraphResourceState::SampledTextureRead:
   case RenderGraphResourceState::StorageTextureRead:
-  case RenderGraphResourceState::DepthRead:
     *out_state = RHITextureState::ShaderRead;
+    return true;
+  case RenderGraphResourceState::StorageTextureWrite:
+    *out_state = RHITextureState::ShaderWrite;
     return true;
   case RenderGraphResourceState::ColorAttachment:
     *out_state = RHITextureState::ColorAttachment;
     return true;
+  case RenderGraphResourceState::DepthRead:
+    *out_state = RHITextureState::DepthRead;
+    return true;
   case RenderGraphResourceState::DepthWrite:
-    *out_state = RHITextureState::DepthAttachment;
+    *out_state = RHITextureState::DepthWrite;
+    return true;
+  case RenderGraphResourceState::TransferTextureSource:
+    *out_state = RHITextureState::CopySource;
+    return true;
+  case RenderGraphResourceState::TransferTextureDestination:
+    *out_state = RHITextureState::CopyDestination;
     return true;
   case RenderGraphResourceState::Present:
     *out_state = RHITextureState::Present;
     return true;
   case RenderGraphResourceState::Unknown:
-  case RenderGraphResourceState::StorageTextureWrite:
-  case RenderGraphResourceState::TransferTextureSource:
-  case RenderGraphResourceState::TransferTextureDestination:
   case RenderGraphResourceState::UniformBufferRead:
   case RenderGraphResourceState::StorageBufferRead:
   case RenderGraphResourceState::StorageBufferWrite:
@@ -220,16 +228,28 @@ bool ToRHIBufferState(RenderGraphResourceState state,
   }
   switch (state) {
   case RenderGraphResourceState::UniformBufferRead:
+    *out_state = RHIBufferState::ConstantRead;
+    return true;
   case RenderGraphResourceState::StorageBufferRead:
+    *out_state = RHIBufferState::ShaderRead;
+    return true;
   case RenderGraphResourceState::VertexBufferRead:
+    *out_state = RHIBufferState::VertexRead;
+    return true;
   case RenderGraphResourceState::IndexBufferRead:
+    *out_state = RHIBufferState::IndexRead;
+    return true;
   case RenderGraphResourceState::IndirectBufferRead:
+    *out_state = RHIBufferState::IndirectArgument;
+    return true;
   case RenderGraphResourceState::TransferBufferSource:
-    *out_state = RHIBufferState::Read;
+    *out_state = RHIBufferState::CopySource;
     return true;
   case RenderGraphResourceState::StorageBufferWrite:
+    *out_state = RHIBufferState::ShaderWrite;
+    return true;
   case RenderGraphResourceState::TransferBufferDestination:
-    *out_state = RHIBufferState::Write;
+    *out_state = RHIBufferState::CopyDestination;
     return true;
   case RenderGraphResourceState::Unknown:
   case RenderGraphResourceState::SampledTextureRead:
@@ -310,43 +330,43 @@ RHIAttachmentOps ToRHIDepthOps(const RenderGraphAttachmentOps &graph_ops,
   return ops;
 }
 
-size_t EstimateTextureFormatBytesPerPixel(RHITextureFormat format) {
+size_t EstimateTextureFormatBytesPerPixel(RHIFormat format) {
   switch (format) {
-  case RHITextureFormat::R8_UNORM:
+  case RHIFormat::R8_UNORM:
     return 1;
-  case RHITextureFormat::R16G16_SFLOAT:
-  case RHITextureFormat::D32_SFLOAT:
+  case RHIFormat::R16G16_SFLOAT:
+  case RHIFormat::D32_SFLOAT:
     return 4;
-  case RHITextureFormat::R8G8B8A8_UNORM:
-  case RHITextureFormat::R8G8B8A8_SRGB:
-  case RHITextureFormat::B8G8R8A8_UNORM:
-  case RHITextureFormat::B8G8R8A8_SRGB:
+  case RHIFormat::R8G8B8A8_UNORM:
+  case RHIFormat::R8G8B8A8_SRGB:
+  case RHIFormat::B8G8R8A8_UNORM:
+  case RHIFormat::B8G8R8A8_SRGB:
     return 4;
-  case RHITextureFormat::R16G16B16A16_SFLOAT:
+  case RHIFormat::R16G16B16A16_SFLOAT:
     return 8;
-  case RHITextureFormat::R32G32B32A32_SFLOAT:
+  case RHIFormat::R32G32B32A32_SFLOAT:
     return 16;
-  case RHITextureFormat::BC1_RGB_UNORM_BLOCK:
-  case RHITextureFormat::BC1_RGB_SRGB_BLOCK:
-  case RHITextureFormat::BC1_RGBA_UNORM_BLOCK:
-  case RHITextureFormat::BC1_RGBA_SRGB_BLOCK:
-  case RHITextureFormat::BC4_UNORM_BLOCK:
+  case RHIFormat::BC1_RGB_UNORM_BLOCK:
+  case RHIFormat::BC1_RGB_SRGB_BLOCK:
+  case RHIFormat::BC1_RGBA_UNORM_BLOCK:
+  case RHIFormat::BC1_RGBA_SRGB_BLOCK:
+  case RHIFormat::BC4_UNORM_BLOCK:
     return 1;
-  case RHITextureFormat::BC2_UNORM_BLOCK:
-  case RHITextureFormat::BC2_SRGB_BLOCK:
-  case RHITextureFormat::BC3_UNORM_BLOCK:
-  case RHITextureFormat::BC3_SRGB_BLOCK:
-  case RHITextureFormat::BC5_UNORM_BLOCK:
-  case RHITextureFormat::BC6H_UFLOAT_BLOCK:
-  case RHITextureFormat::BC6H_SFLOAT_BLOCK:
-  case RHITextureFormat::BC7_UNORM_BLOCK:
-  case RHITextureFormat::BC7_SRGB_BLOCK:
-  case RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK:
-  case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK:
-  case RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
-  case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
-  case RHITextureFormat::ASTC_4x4_UNORM_BLOCK:
-  case RHITextureFormat::ASTC_4x4_SRGB_BLOCK:
+  case RHIFormat::BC2_UNORM_BLOCK:
+  case RHIFormat::BC2_SRGB_BLOCK:
+  case RHIFormat::BC3_UNORM_BLOCK:
+  case RHIFormat::BC3_SRGB_BLOCK:
+  case RHIFormat::BC5_UNORM_BLOCK:
+  case RHIFormat::BC6H_UFLOAT_BLOCK:
+  case RHIFormat::BC6H_SFLOAT_BLOCK:
+  case RHIFormat::BC7_UNORM_BLOCK:
+  case RHIFormat::BC7_SRGB_BLOCK:
+  case RHIFormat::ETC2_R8G8B8_UNORM_BLOCK:
+  case RHIFormat::ETC2_R8G8B8_SRGB_BLOCK:
+  case RHIFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
+  case RHIFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
+  case RHIFormat::ASTC_4x4_UNORM_BLOCK:
+  case RHIFormat::ASTC_4x4_SRGB_BLOCK:
     return 2;
   }
   return 4;
@@ -400,15 +420,17 @@ uint32_t StageFlagsForRHIShaderStage(RHIShaderStage stage) {
   }
 }
 
-std::string CompiledSPIRVPathForSource(const std::string &source_path) {
-  std::string spv_path = source_path;
-  const size_t ext_pos = spv_path.find_last_of('.');
+std::string CompiledArtifactPathForSource(const std::string &source_path,
+                                          RHIShaderTarget target) {
+  std::string artifact_path = source_path;
+  const size_t ext_pos = artifact_path.find_last_of('.');
+  const char *extension = target == RHIShaderTarget::DXIL ? ".dxil" : ".spv";
   if (ext_pos != std::string::npos) {
-    spv_path.replace(ext_pos, std::string::npos, ".spv");
+    artifact_path.replace(ext_pos, std::string::npos, extension);
   } else {
-    spv_path += ".spv";
+    artifact_path += extension;
   }
-  return spv_path;
+  return artifact_path;
 }
 
 std::string BuildShaderReflectionCacheKey(
@@ -453,7 +475,7 @@ RHIShaderTarget ShaderTargetForBackend(RHIBackend backend) {
   case RHIBackend::D3D12:
     return RHIShaderTarget::DXIL;
   default:
-    return RHIShaderTarget::BackendDefault;
+    return RHIShaderTarget::Unknown;
   }
 }
 
@@ -469,22 +491,22 @@ RHIBlendOp ToRHIBlendOp(BlendOp op) {
   return static_cast<RHIBlendOp>(static_cast<uint32_t>(op));
 }
 
-RHIFormat ToRenderFormat(RHITextureFormat format) {
+RHIFormat ToRenderFormat(RHIFormat format) {
   switch (format) {
-  case RHITextureFormat::R8G8B8A8_UNORM:
-    return Format::R8G8B8A8_UNORM;
-  case RHITextureFormat::R8G8B8A8_SRGB:
-    return Format::R8G8B8A8_SRGB;
-  case RHITextureFormat::B8G8R8A8_UNORM:
-    return Format::B8G8R8A8_UNORM;
-  case RHITextureFormat::B8G8R8A8_SRGB:
-    return Format::B8G8R8A8_SRGB;
-  case RHITextureFormat::R16G16B16A16_SFLOAT:
-    return Format::R16G16B16A16_SFLOAT;
-  case RHITextureFormat::D32_SFLOAT:
-    return Format::D32_SFLOAT;
+  case RHIFormat::R8G8B8A8_UNORM:
+    return RHIFormat::R8G8B8A8_UNORM;
+  case RHIFormat::R8G8B8A8_SRGB:
+    return RHIFormat::R8G8B8A8_SRGB;
+  case RHIFormat::B8G8R8A8_UNORM:
+    return RHIFormat::B8G8R8A8_UNORM;
+  case RHIFormat::B8G8R8A8_SRGB:
+    return RHIFormat::B8G8R8A8_SRGB;
+  case RHIFormat::R16G16B16A16_SFLOAT:
+    return RHIFormat::R16G16B16A16_SFLOAT;
+  case RHIFormat::D32_SFLOAT:
+    return RHIFormat::D32_SFLOAT;
   default:
-    return Format::R8G8B8A8_UNORM;
+    return RHIFormat::R8G8B8A8_UNORM;
   }
 }
 
@@ -787,8 +809,11 @@ std::string BuildPipelineCacheKey(const GraphicsPipelineDesc &desc) {
         << binding.input_rate;
   }
   for (const RHIVertexAttribute &attribute : desc.vertex_attributes) {
-    key << '|' << attribute.location << ':' << attribute.binding << ':'
-        << attribute.offset << ':' << static_cast<uint32_t>(attribute.format);
+    key << '|' << attribute.location << ':'
+        << static_cast<uint32_t>(attribute.semantic) << ':'
+        << attribute.semantic_index << ':' << attribute.custom_semantic << ':'
+        << attribute.binding << ':' << attribute.offset << ':'
+        << static_cast<uint32_t>(attribute.format);
   }
   return key.str();
 }
@@ -958,7 +983,8 @@ bool ReadShaderSource(const std::string &file_path, std::string *out_source) {
 std::unordered_set<std::string>
 CollectSlangPushConstantNames(const std::string &file_path,
                               const std::string &entry_point,
-                              const std::string &source) {
+                              const std::string &source,
+                              const std::vector<RHIShaderDefine> &defines) {
   std::unordered_set<std::string> names;
 
   Slang::ComPtr<slang::IGlobalSession> global_session;
@@ -976,10 +1002,18 @@ CollectSlangPushConstantNames(const std::string &file_path,
   const char *search_paths[] = {search_path.c_str()};
 
   slang::SessionDesc session_desc{};
+  session_desc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
   session_desc.targets = &target_desc;
   session_desc.targetCount = 1;
   session_desc.searchPaths = search_paths;
   session_desc.searchPathCount = 1;
+  std::vector<slang::PreprocessorMacroDesc> macros;
+  macros.reserve(defines.size());
+  for (const RHIShaderDefine &define : defines) {
+    macros.push_back({define.name.c_str(), define.value.c_str()});
+  }
+  session_desc.preprocessorMacros = macros.data();
+  session_desc.preprocessorMacroCount = static_cast<SlangInt>(macros.size());
 
   Slang::ComPtr<slang::ISession> session;
   if (SLANG_FAILED(
@@ -1068,7 +1102,12 @@ bool ReflectShaderModuleLayoutWithSlang(
   if (backend == RHIBackend::Metal) {
     target_desc.format = SLANG_METAL;
     push_constant_names =
-        CollectSlangPushConstantNames(file_path, entry_point, source);
+        CollectSlangPushConstantNames(file_path, entry_point, source, defines);
+  } else if (backend == RHIBackend::D3D12) {
+    target_desc.format = SLANG_DXIL;
+    target_desc.profile = global_session->findProfile("sm_6_0");
+    push_constant_names =
+        CollectSlangPushConstantNames(file_path, entry_point, source, defines);
   } else {
     target_desc.format = SLANG_SPIRV;
     target_desc.profile = global_session->findProfile("spirv_1_5");
@@ -1079,6 +1118,7 @@ bool ReflectShaderModuleLayoutWithSlang(
   const char *search_paths[] = {search_path.c_str()};
 
   slang::SessionDesc session_desc{};
+  session_desc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
   session_desc.targets = &target_desc;
   session_desc.targetCount = 1;
   session_desc.searchPaths = search_paths;
@@ -1183,6 +1223,7 @@ bool ReflectShaderModuleLayoutWithSlang(
 
   const unsigned parameter_count = program_layout->getParameterCount();
   std::unordered_set<uint64_t> descriptor_keys;
+  std::unordered_map<uint32_t, std::vector<size_t>> unpaired_textures_by_set;
   for (unsigned i = 0; i < parameter_count; ++i) {
     auto *param = program_layout->getParameterByIndex(i);
     if (!param || !param->getName()) {
@@ -1209,9 +1250,20 @@ bool ReflectShaderModuleLayoutWithSlang(
     }
 
     auto *param_type = param->getType();
-    if (category == slang::ParameterCategory::DescriptorTableSlot &&
+    if ((category == slang::ParameterCategory::SamplerState ||
+         category == slang::ParameterCategory::DescriptorTableSlot) &&
         param_type &&
         param_type->getKind() == slang::TypeReflection::Kind::SamplerState) {
+      const uint32_t set = static_cast<uint32_t>(
+          param->getBindingSpace(slang::ParameterCategory::RegisterSpace));
+      auto pending = unpaired_textures_by_set.find(set);
+      if (pending != unpaired_textures_by_set.end() &&
+          !pending->second.empty()) {
+        const size_t texture_index = pending->second.front();
+        pending->second.erase(pending->second.begin());
+        layout.descriptor_bindings[texture_index].sampler_binding =
+            param->getBindingIndex();
+      }
       continue;
     }
 
@@ -1231,12 +1283,12 @@ bool ReflectShaderModuleLayoutWithSlang(
     } else if (category == slang::ParameterCategory::ShaderResource ||
                category == slang::ParameterCategory::DescriptorTableSlot) {
       if (IsWritableResource(param_type)) {
-        descriptor.descriptor_type = RHIDescriptorType::StorageBuffer;
+        descriptor.descriptor_type = RHIDescriptorType::ReadWriteStorageBuffer;
       } else {
         descriptor.descriptor_type = RHIDescriptorType::CombinedImageSampler;
       }
       if (!IsTextureResource(param_type) && !IsWritableResource(param_type)) {
-        descriptor.descriptor_type = RHIDescriptorType::StorageBuffer;
+        descriptor.descriptor_type = RHIDescriptorType::ReadOnlyStorageBuffer;
       }
       if (descriptor.descriptor_type !=
           RHIDescriptorType::CombinedImageSampler) {
@@ -1255,7 +1307,7 @@ bool ReflectShaderModuleLayoutWithSlang(
     } else if (category == slang::ParameterCategory::ConstantBuffer) {
       descriptor.descriptor_type = RHIDescriptorType::UniformBuffer;
     } else if (category == slang::ParameterCategory::UnorderedAccess) {
-      descriptor.descriptor_type = RHIDescriptorType::StorageBuffer;
+      descriptor.descriptor_type = RHIDescriptorType::ReadOnlyStorageBuffer;
     } else {
       continue;
     }
@@ -1266,6 +1318,11 @@ bool ReflectShaderModuleLayoutWithSlang(
         descriptor.binding;
     if (descriptor_keys.insert(key).second) {
       layout.descriptor_bindings.push_back(std::move(descriptor));
+      if (layout.descriptor_bindings.back().descriptor_type ==
+          RHIDescriptorType::CombinedImageSampler) {
+        unpaired_textures_by_set[layout.descriptor_bindings.back().set]
+            .push_back(layout.descriptor_bindings.size() - 1);
+      }
     }
   }
 
@@ -1292,6 +1349,9 @@ size_t PipelineVariantKeyHash::operator()(
   HashCombine(&hash, key.vertex_bindings.size());
   for (const RHIVertexAttribute &attribute : key.vertex_attributes) {
     HashCombine(&hash, attribute.location);
+    HashCombine(&hash, static_cast<size_t>(attribute.semantic));
+    HashCombine(&hash, attribute.semantic_index);
+    HashCombine(&hash, std::hash<std::string>{}(attribute.custom_semantic));
     HashCombine(&hash, attribute.binding);
     HashCombine(&hash, attribute.offset);
     HashCombine(&hash, static_cast<size_t>(attribute.format));
@@ -1476,7 +1536,9 @@ bool Renderer::Initialize(IRHIDevice *device, IRHISwapchain *swapchain,
   bind_group_pool_ = CreateRHIBindGroupPool(
       device_, kTransientBindGroupPoolSize,
       {RHIDescriptorType::CombinedImageSampler,
-       RHIDescriptorType::UniformBuffer, RHIDescriptorType::StorageBuffer});
+       RHIDescriptorType::UniformBuffer,
+       RHIDescriptorType::ReadOnlyStorageBuffer,
+       RHIDescriptorType::ReadWriteStorageBuffer});
   if (!bind_group_pool_) {
     LOG_ERROR("Failed to create bind-group pool");
     return false;
@@ -1488,16 +1550,28 @@ bool Renderer::Initialize(IRHIDevice *device, IRHISwapchain *swapchain,
   default_layout_initialized_ = true;
 
   const Mat4 identity_joint(1.0f);
-  default_skinning_buffer_ = CreateBuffer(
-      sizeof(identity_joint), RHIBufferUsage::Storage, &identity_joint);
+  default_skinning_buffer_ = CreateBuffer({
+      .size = sizeof(identity_joint),
+      .usage = RHIBufferUsage::Storage,
+      .structure_stride = sizeof(Mat4),
+      .memory_class = RHIMemoryClass::GpuOnly,
+      .initial_data = &identity_joint,
+      .debug_name = "Default skinning buffer",
+  });
   if (default_skinning_buffer_ == INVALID_BUFFER) {
     LOG_ERROR("Failed to create default skinning buffer");
     return false;
   }
 
   const InstanceData identity_instance{};
-  default_instance_buffer_ = CreateBuffer(
-      sizeof(identity_instance), RHIBufferUsage::Storage, &identity_instance);
+  default_instance_buffer_ = CreateBuffer({
+      .size = sizeof(identity_instance),
+      .usage = RHIBufferUsage::Storage,
+      .structure_stride = sizeof(InstanceData),
+      .memory_class = RHIMemoryClass::GpuOnly,
+      .initial_data = &identity_instance,
+      .debug_name = "Default instance buffer",
+  });
   if (default_instance_buffer_ == INVALID_BUFFER) {
     LOG_ERROR("Failed to create default instance buffer");
     return false;
@@ -1505,7 +1579,7 @@ bool Renderer::Initialize(IRHIDevice *device, IRHISwapchain *swapchain,
 
   const uint8_t white_pixel[4] = {255, 255, 255, 255};
   fallback_texture_2d_ =
-      CreateRHITexture(device_, 1, 1, RHITextureFormat::R8G8B8A8_UNORM,
+      CreateRHITexture(device_, 1, 1, RHIFormat::R8G8B8A8_UNORM,
                        RHITextureUsage::Sampled, white_pixel);
   CubeMapFaceData fallback_faces[6];
   for (auto &face : fallback_faces) {
@@ -1514,7 +1588,7 @@ bool Renderer::Initialize(IRHIDevice *device, IRHISwapchain *swapchain,
     face.height = 1;
   }
   fallback_texture_cube_ =
-      CreateRHICubeMap(device_, 1, RHITextureFormat::R8G8B8A8_UNORM,
+      CreateRHICubeMap(device_, 1, RHIFormat::R8G8B8A8_UNORM,
                        RHITextureUsage::Sampled, 1, fallback_faces);
   RHISamplerDesc fallback_sampler_desc;
   fallback_sampler_desc.min_filter = RHISamplerFilter::Linear;
@@ -1549,7 +1623,7 @@ bool Renderer::Initialize(IRHIDevice *device, IRHISwapchain *swapchain,
   presentation_desc.vertex_shader = presentation_vertex_;
   presentation_desc.fragment_shader = presentation_fragment_;
   presentation_desc.cull_mode = CullMode::None;
-  presentation_desc.color_attachment_format = Format::R8G8B8A8_UNORM;
+  presentation_desc.color_attachment_format = RHIFormat::R8G8B8A8_UNORM;
   presentation_desc.depth_attachment_format = RHIFormat::Undefined;
   presentation_desc.depth_test_enable = false;
   presentation_desc.depth_write_enable = false;
@@ -1765,19 +1839,25 @@ ShaderModuleHandle Renderer::LoadShaderModule(
   artifact.stage = stage;
   artifact.target = ShaderTargetForBackend(device_->GetBackend());
   artifact.source_path = file_path;
-  artifact.compiled_path = CompiledSPIRVPathForSource(file_path);
   artifact.entry_point = entry_point;
   artifact.defines = defines;
-  if ((force_runtime_compile || !defines.empty()) &&
-      device_->GetBackend() == RHIBackend::Vulkan) {
+  if (artifact.target == RHIShaderTarget::SPIRV) {
+    artifact.artifact_path =
+        CompiledArtifactPathForSource(file_path, artifact.target);
+  }
+  if (artifact.target == RHIShaderTarget::DXIL ||
+      ((force_runtime_compile || !defines.empty()) &&
+       artifact.target == RHIShaderTarget::SPIRV)) {
+    const char *extension =
+        artifact.target == RHIShaderTarget::DXIL ? ".dxil" : ".spv";
     const std::filesystem::path cache_path =
-        ShaderCompiler::BuildArtifactCachePath(artifact, ".spv");
-    artifact.spirv_bytecode = ShaderCompiler::CompileSlangToSPIRV(
-        file_path, entry_point, cache_path.string(),
+        ShaderCompiler::BuildArtifactCachePath(artifact, extension);
+    artifact.binary = ShaderCompiler::CompileSlangToBinary(
+        file_path, artifact.target, entry_point, cache_path.string(),
         ShaderCompileOptions{.defines = defines,
                              .force_recompile = force_runtime_compile});
-    artifact.compiled_path = cache_path.string();
-    if (artifact.spirv_bytecode.empty()) {
+    artifact.artifact_path = cache_path.string();
+    if (artifact.binary.empty()) {
       return INVALID_SHADER_MODULE;
     }
   }
@@ -1786,8 +1866,8 @@ ShaderModuleHandle Renderer::LoadShaderModule(
 
   auto shader = CreateRHIShader(device_, artifact);
   if (!shader || !shader->IsValid()) {
-    LOG_ERROR("Failed to load shader artifact: source={}, compiled={}",
-              artifact.source_path, artifact.compiled_path);
+    LOG_ERROR("Failed to load shader artifact: source={}, artifact={}",
+              artifact.source_path, artifact.artifact_path);
     return INVALID_SHADER_MODULE;
   }
 
@@ -1903,17 +1983,17 @@ ShaderHandle Renderer::CreateShader(const ShaderDesc &desc) {
 }
 
 PipelineVariantKey Renderer::BuildPipelineVariantKey(
-    RHITextureFormat color_format, uint32_t color_attachment_count,
+    RHIFormat color_format, uint32_t color_attachment_count,
     bool has_depth, const GraphicsPipelineDesc *pipeline_desc) const {
   PipelineVariantKey key;
   key.color_attachment_format = ToRenderFormat(color_format);
   key.color_attachment_count = color_attachment_count;
   key.depth_attachment_format =
       has_depth ? (pipeline_desc && pipeline_desc->depth_attachment_format !=
-                                        Format::Undefined
+                                        RHIFormat::Undefined
                        ? pipeline_desc->depth_attachment_format
-                       : Format::D32_SFLOAT)
-                : Format::Undefined;
+                       : RHIFormat::D32_SFLOAT)
+                : RHIFormat::Undefined;
   if (pipeline_desc && !pipeline_desc->vertex_bindings.empty()) {
     key.vertex_bindings = pipeline_desc->vertex_bindings;
   } else {
@@ -2042,7 +2122,7 @@ PipelineHandle Renderer::ResolveShaderPassVariant(
   pipeline_desc.destination_alpha_blend_factor =
       state.destination_alpha_blend_factor;
   pipeline_desc.alpha_blend_op = state.alpha_blend_op;
-  if (pipeline_key.depth_attachment_format == Format::Undefined) {
+  if (pipeline_key.depth_attachment_format == RHIFormat::Undefined) {
     pipeline_desc.depth_test_enable = false;
     pipeline_desc.depth_write_enable = false;
   }
@@ -2069,7 +2149,7 @@ PipelineHandle Renderer::GetMaterialPassPipeline(MaterialHandle material,
       return ResolveShaderPassVariant(
           found->second, pass, resolved.GetEnabledKeywords(),
           resolved.GetRenderState(),
-          BuildPipelineVariantKey(RHITextureFormat::B8G8R8A8_SRGB, 1, true));
+          BuildPipelineVariantKey(RHIFormat::B8G8R8A8_SRGB, 1, true));
     }
   }
   return INVALID_PIPELINE;
@@ -2380,7 +2460,7 @@ PipelineHandle Renderer::GetMaterialPassPipeline(MaterialHandle material,
       return ResolveShaderPassVariant(
           found->second, pass, resolved.GetEnabledKeywords(),
           resolved.GetRenderState(),
-          BuildPipelineVariantKey(RHITextureFormat::B8G8R8A8_SRGB, 1, true));
+          BuildPipelineVariantKey(RHIFormat::B8G8R8A8_SRGB, 1, true));
     }
   }
   return INVALID_PIPELINE;
@@ -2444,9 +2524,13 @@ MeshHandle Renderer::CreateMesh(const MeshData &mesh_data) {
   }
 
   size_t vertex_buffer_size = sizeof(Vertex) * mesh_data.vertices.size();
-  auto vertex_buffer =
-      CreateRHIBuffer(device_, vertex_buffer_size, RHIBufferUsage::Vertex,
-                      mesh_data.vertices.data());
+  auto vertex_buffer = CreateRHIBuffer(device_, {
+      .size = vertex_buffer_size,
+      .usage = RHIBufferUsage::Vertex,
+      .memory_class = RHIMemoryClass::GpuOnly,
+      .initial_data = mesh_data.vertices.data(),
+      .debug_name = "Mesh vertex buffer",
+  });
 
   if (!vertex_buffer) {
     LOG_ERROR("Failed to create vertex buffer");
@@ -2458,9 +2542,13 @@ MeshHandle Renderer::CreateMesh(const MeshData &mesh_data) {
 
   if (!mesh_data.indices.empty()) {
     size_t index_buffer_size = sizeof(uint32_t) * mesh_data.indices.size();
-    index_buffer =
-        CreateRHIBuffer(device_, index_buffer_size, RHIBufferUsage::Index,
-                        mesh_data.indices.data());
+    index_buffer = CreateRHIBuffer(device_, {
+        .size = index_buffer_size,
+        .usage = RHIBufferUsage::Index,
+        .memory_class = RHIMemoryClass::GpuOnly,
+        .initial_data = mesh_data.indices.data(),
+        .debug_name = "Mesh index buffer",
+    });
 
     if (!index_buffer) {
       LOG_ERROR("Failed to create index buffer");
@@ -2533,18 +2621,34 @@ Renderer::CreateGraphicsRHIPipeline(const GraphicsPipelineDesc &pipeline_desc,
   desc.polygon_mode = pipeline_desc.polygon_mode;
   desc.cull_mode = pipeline_desc.cull_mode;
   desc.front_face = pipeline_desc.front_face;
-  desc.color_write_mask = pipeline_desc.color_write_mask;
   desc.dynamic_states = pipeline_desc.dynamic_states;
-  desc.push_constant_size = pipeline_layout.push_constant_size;
-  desc.push_constant_stage_flags = pipeline_layout.push_constant_stage_flags;
-  desc.vertex_push_constant_binding =
+  desc.transient_shader_data_size = pipeline_layout.push_constant_size;
+  desc.transient_shader_data_stage_flags =
+      pipeline_layout.push_constant_stage_flags;
+  desc.vertex_transient_data_binding =
       pipeline_layout.vertex_push_constant_binding;
-  desc.fragment_push_constant_binding =
+  desc.fragment_transient_data_binding =
       pipeline_layout.fragment_push_constant_binding;
-  desc.compute_push_constant_binding =
+  desc.compute_transient_data_binding =
       pipeline_layout.compute_push_constant_binding;
-  desc.color_attachment_format = pipeline_desc.color_attachment_format;
-  desc.color_attachment_count = pipeline_desc.color_attachment_count;
+  RHIColorAttachmentDesc color_attachment;
+  color_attachment.format = pipeline_desc.color_attachment_format;
+  color_attachment.write_mask = pipeline_desc.color_write_mask;
+  color_attachment.blend_enable = pipeline_desc.blend_enable;
+  color_attachment.source_color_blend_factor =
+      ToRHIBlendFactor(pipeline_desc.source_color_blend_factor);
+  color_attachment.destination_color_blend_factor =
+      ToRHIBlendFactor(pipeline_desc.destination_color_blend_factor);
+  color_attachment.color_blend_op =
+      ToRHIBlendOp(pipeline_desc.color_blend_op);
+  color_attachment.source_alpha_blend_factor =
+      ToRHIBlendFactor(pipeline_desc.source_alpha_blend_factor);
+  color_attachment.destination_alpha_blend_factor =
+      ToRHIBlendFactor(pipeline_desc.destination_alpha_blend_factor);
+  color_attachment.alpha_blend_op =
+      ToRHIBlendOp(pipeline_desc.alpha_blend_op);
+  desc.color_attachments.assign(
+      pipeline_desc.color_attachment_count, color_attachment);
   desc.depth_attachment_format = pipeline_desc.depth_attachment_format;
   desc.sample_count = std::max(1u, pipeline_desc.sample_count);
   desc.backend_compatibility_bits =
@@ -2555,21 +2659,11 @@ Renderer::CreateGraphicsRHIPipeline(const GraphicsPipelineDesc &pipeline_desc,
   desc.depth_test_enable = pipeline_desc.depth_test_enable;
   desc.depth_write_enable = pipeline_desc.depth_write_enable;
   desc.depth_compare_op = ToRHIDepthCompareOp(pipeline_desc.depth_compare_op);
-  desc.blend_enable = pipeline_desc.blend_enable;
-  desc.source_color_blend_factor =
-      ToRHIBlendFactor(pipeline_desc.source_color_blend_factor);
-  desc.destination_color_blend_factor =
-      ToRHIBlendFactor(pipeline_desc.destination_color_blend_factor);
-  desc.color_blend_op = ToRHIBlendOp(pipeline_desc.color_blend_op);
-  desc.source_alpha_blend_factor =
-      ToRHIBlendFactor(pipeline_desc.source_alpha_blend_factor);
-  desc.destination_alpha_blend_factor =
-      ToRHIBlendFactor(pipeline_desc.destination_alpha_blend_factor);
-  desc.alpha_blend_op = ToRHIBlendOp(pipeline_desc.alpha_blend_op);
   for (const auto &binding : pipeline_layout.descriptor_bindings) {
     desc.bind_group_bindings.push_back({
         .set = binding.set,
         .binding = binding.binding,
+        .sampler_binding = binding.sampler_binding,
         .descriptor_type = binding.descriptor_type,
         .descriptor_count = binding.descriptor_count,
         .stage_flags = binding.stage_flags,
@@ -2662,7 +2756,7 @@ Renderer::CreateGraphicsPipeline(const GraphicsPipelineDesc &pipeline_desc) {
 }
 
 IRHIPipeline *Renderer::ResolveGraphicsPipeline(PipelineResource *resource,
-                                                RHITextureFormat color_format,
+                                                RHIFormat color_format,
                                                 uint32_t color_attachment_count,
                                                 bool has_depth) {
   if (!resource || resource->compute_shader != INVALID_SHADER_MODULE) {
@@ -2691,6 +2785,10 @@ IRHIPipeline *Renderer::ResolveGraphicsPipeline(PipelineResource *resource,
   }
   auto pipeline = CreateGraphicsRHIPipeline(desc, resource->layout);
   if (!pipeline || !pipeline->IsValid()) {
+    // A render-target variant is immutable for the lifetime of its shader
+    // modules. Cache a failed build as well, so a bad variant cannot trigger
+    // expensive PSO creation and validation output once per draw call.
+    resource->variants.emplace(key, nullptr);
     return nullptr;
   }
   IRHIPipeline *result = pipeline.get();
@@ -2711,19 +2809,20 @@ Renderer::CreateComputePipeline(ShaderModuleHandle compute_shader) {
 
   RHIPipelineDesc desc;
   desc.compute_shader = shader_it->second.shader.get();
-  desc.push_constant_size = shader_it->second.layout.push_constant_size;
-  desc.push_constant_stage_flags =
+  desc.transient_shader_data_size = shader_it->second.layout.push_constant_size;
+  desc.transient_shader_data_stage_flags =
       shader_it->second.layout.push_constant_stage_flags;
-  desc.vertex_push_constant_binding =
+  desc.vertex_transient_data_binding =
       shader_it->second.layout.vertex_push_constant_binding;
-  desc.fragment_push_constant_binding =
+  desc.fragment_transient_data_binding =
       shader_it->second.layout.fragment_push_constant_binding;
-  desc.compute_push_constant_binding =
+  desc.compute_transient_data_binding =
       shader_it->second.layout.compute_push_constant_binding;
   for (const auto &binding : shader_it->second.layout.descriptor_bindings) {
     desc.bind_group_bindings.push_back({
         .set = binding.set,
         .binding = binding.binding,
+        .sampler_binding = binding.sampler_binding,
         .descriptor_type = binding.descriptor_type,
         .descriptor_count = binding.descriptor_count,
         .stage_flags = binding.stage_flags,
@@ -2748,9 +2847,8 @@ Renderer::CreateComputePipeline(ShaderModuleHandle compute_shader) {
   return handle;
 }
 
-BufferHandle Renderer::CreateBuffer(size_t size, RHIBufferUsage usage,
-                                    const void *data) {
-  auto buffer = CreateRHIBuffer(device_, size, usage, data);
+BufferHandle Renderer::CreateBuffer(const RHIBufferDesc &desc) {
+  auto buffer = CreateRHIBuffer(device_, desc);
   if (!buffer || !buffer->IsValid())
     return INVALID_BUFFER;
   const BufferHandle handle = next_buffer_id_++;
@@ -2777,8 +2875,14 @@ Renderer::CreateInstanceBuffer(const std::vector<InstanceData> &instances) {
   if (instances.empty()) {
     return INVALID_INSTANCE_BUFFER;
   }
-  return CreateBuffer(sizeof(InstanceData) * instances.size(),
-                      RHIBufferUsage::Storage, instances.data());
+  return CreateBuffer({
+      .size = sizeof(InstanceData) * instances.size(),
+      .usage = RHIBufferUsage::Storage,
+      .structure_stride = sizeof(InstanceData),
+      .memory_class = RHIMemoryClass::CpuToGpu,
+      .initial_data = instances.data(),
+      .debug_name = "Instance data buffer",
+  });
 }
 
 bool Renderer::UpdateInstanceBuffer(
@@ -2850,7 +2954,7 @@ TextureHandle Renderer::CreateRenderTexture(const RenderTextureDesc &desc) {
              desc.sampled);
   }
   const bool depth =
-      format_choice.selected_format == RHITextureFormat::D32_SFLOAT;
+      format_choice.selected_format == RHIFormat::D32_SFLOAT;
   RHITextureUsage usage = depth ? RHITextureUsage::DepthAttachment
                                 : RHITextureUsage::ColorAttachment;
   if (desc.sampled) {
@@ -2863,6 +2967,7 @@ TextureHandle Renderer::CreateRenderTexture(const RenderTextureDesc &desc) {
   texture_desc.mip_levels = desc.mip_levels;
   texture_desc.format = format_choice.selected_format;
   texture_desc.usage = usage;
+  texture_desc.optimized_clear_value = desc.optimized_clear_value;
   auto texture = CreateRHITexture(device_, texture_desc);
   RHISamplerDesc sampler_desc;
   sampler_desc.min_filter = desc.filter;
@@ -2916,7 +3021,7 @@ bool Renderer::ResizeRenderTexture(TextureHandle texture, uint32_t width,
              desc.sampled);
   }
   const bool depth =
-      format_choice.selected_format == RHITextureFormat::D32_SFLOAT;
+      format_choice.selected_format == RHIFormat::D32_SFLOAT;
   RHITextureUsage usage = depth ? RHITextureUsage::DepthAttachment
                                 : RHITextureUsage::ColorAttachment;
   if (desc.sampled) {
@@ -2953,7 +3058,7 @@ bool Renderer::GetTextureInfo(TextureHandle texture, TextureInfo *info) const {
   info->sampling_region = sampling_region;
   info->format = it->second.rhi_texture->GetFormat();
   info->render_texture = it->second.render_texture;
-  info->depth = info->format == RHITextureFormat::D32_SFLOAT;
+  info->depth = info->format == RHIFormat::D32_SFLOAT;
   return true;
 }
 
@@ -2980,7 +3085,7 @@ bool Renderer::GetTextureBinding(TextureHandle texture,
   binding->sampler = it->second.rhi_sampler;
   binding->render_texture = it->second.render_texture;
   binding->depth =
-      it->second.rhi_texture->GetFormat() == RHITextureFormat::D32_SFLOAT;
+      it->second.rhi_texture->GetFormat() == RHIFormat::D32_SFLOAT;
   binding->sampling_region = sampling_region;
   return true;
 }
@@ -3073,7 +3178,13 @@ BufferHandle Renderer::AllocateRenderGraphTransientBuffer(
   }
 
   PooledTransientBuffer pooled;
-  pooled.buffer = CreateBuffer(desc.size, desc.usage);
+  pooled.buffer = CreateBuffer({
+      .size = desc.size,
+      .usage = desc.usage,
+      .structure_stride = desc.structure_stride,
+      .memory_class = desc.memory_class,
+      .debug_name = desc.debug_name,
+  });
   pooled.desc = desc;
   pooled.estimated_bytes = desc.size;
   if (pooled.buffer != INVALID_BUFFER) {
@@ -3374,9 +3485,9 @@ uint32_t Renderer::GetRenderHeight() const {
   return swapchain_ ? swapchain_->GetHeight() : 0;
 }
 
-RHITextureFormat Renderer::GetBackbufferFormat() const {
+RHIFormat Renderer::GetBackbufferFormat() const {
   return swapchain_ ? swapchain_->GetColorFormat()
-                    : RHITextureFormat::B8G8R8A8_SRGB;
+                    : RHIFormat::B8G8R8A8_SRGB;
 }
 
 IRHITexture *Renderer::ResolveTexture(TextureHandle texture) const {
@@ -3548,12 +3659,12 @@ bool Renderer::EmitBackbufferBarrier(IRHICommandBuffer *command_buffer,
   return command_buffer->ResourceBarrier({}, {}, barriers);
 }
 
-RHITextureFormat Renderer::ResolveTargetFormat(TextureHandle texture) const {
+RHIFormat Renderer::ResolveTargetFormat(TextureHandle texture) const {
   if (texture == BACKBUFFER_TEXTURE) {
     return GetBackbufferFormat();
   }
   IRHITexture *target = ResolveTexture(texture);
-  return target ? target->GetFormat() : RHITextureFormat::R8G8B8A8_UNORM;
+  return target ? target->GetFormat() : RHIFormat::R8G8B8A8_UNORM;
 }
 
 TextureHandle
@@ -3757,7 +3868,7 @@ bool Renderer::DispatchCompute(IRHICommandBuffer *command_buffer,
   if (resource.layout.push_constant_size > 0) {
     std::vector<uint8_t> data(resource.layout.push_constant_size, 0);
     ApplyMaterialPushConstants(data, resource.layout, resolved_parameters);
-    command_buffer->PushConstants(
+    command_buffer->SetTransientShaderData(
         resource.pipeline.get(), resource.layout.push_constant_stage_flags, 0,
         static_cast<uint32_t>(data.size()), data.data());
   }
@@ -3802,7 +3913,7 @@ bool Renderer::RenderDepthPass(IRHICommandBuffer *command_buffer,
             ? desc.instanced_technique.pipeline
             : desc.technique.pipeline;
     ExecuteDrawCall(command_buffer, draw, desc.width, desc.height,
-                    RenderViewport{}, nullptr, RHITextureFormat::B8G8R8A8_SRGB,
+                    RenderViewport{}, nullptr, RHIFormat::B8G8R8A8_SRGB,
                     0, true, ShaderPassType::DepthOnly, technique_pipeline);
   }
   return command_buffer->EndDepthRendering(desc.depth_texture, desc.layer);
@@ -3987,12 +4098,20 @@ void Renderer::UpdateForwardPlusBuffers() {
            1.0f / static_cast<float>(render_height));
 
   auto ensure_buffer = [&](BufferHandle *handle, size_t *capacity, size_t size,
-                           RHIBufferUsage usage, const void *data) {
+                           RHIBufferUsage usage, uint32_t structure_stride,
+                           const void *data) {
     if (*handle == INVALID_BUFFER || *capacity < size) {
       if (*handle != INVALID_BUFFER) {
         DestroyBuffer(*handle);
       }
-      *handle = CreateBuffer(size, usage, data);
+      *handle = CreateBuffer({
+          .size = size,
+          .usage = usage,
+          .structure_stride = structure_stride,
+          .memory_class = RHIMemoryClass::CpuToGpu,
+          .initial_data = data,
+          .debug_name = "Forward+ frame buffer",
+      });
       *capacity = *handle == INVALID_BUFFER ? 0 : size;
     } else {
       UpdateBuffer(*handle, data, size);
@@ -4000,16 +4119,19 @@ void Renderer::UpdateForwardPlusBuffers() {
   };
 
   ensure_buffer(&forward_plus_frame_buffer_, &forward_plus_frame_capacity_,
-                sizeof(gpu_frame), RHIBufferUsage::Uniform, &gpu_frame);
+                 sizeof(gpu_frame), RHIBufferUsage::Uniform, 0, &gpu_frame);
   const size_t lights_size = sizeof(GPUForwardLight) * lights.size();
   ensure_buffer(&forward_plus_lights_buffer_, &forward_plus_lights_capacity_,
-                lights_size, RHIBufferUsage::Storage, lights.data());
+                 lights_size, RHIBufferUsage::Storage,
+                 sizeof(GPUForwardLight), lights.data());
   const size_t tiles_size = sizeof(GPUForwardTile) * tiles.size();
   ensure_buffer(&forward_plus_tiles_buffer_, &forward_plus_tiles_capacity_,
-                tiles_size, RHIBufferUsage::Storage, tiles.data());
+                 tiles_size, RHIBufferUsage::Storage,
+                 sizeof(GPUForwardTile), tiles.data());
   const size_t indices_size = sizeof(uint32_t) * indices.size();
   ensure_buffer(&forward_plus_indices_buffer_, &forward_plus_indices_capacity_,
-                indices_size, RHIBufferUsage::Storage, indices.data());
+                 indices_size, RHIBufferUsage::Storage, sizeof(uint32_t),
+                 indices.data());
 }
 
 bool Renderer::BeginColorPass(
@@ -4240,7 +4362,7 @@ Renderer::ResolveDrawRange(const MeshResource &mesh,
 
 PipelineHandle Renderer::ResolveDrawPipelineHandle(
     const DrawCall &draw, ShaderPassType pass_type,
-    RHITextureFormat color_format, uint32_t color_attachment_count,
+    RHIFormat color_format, uint32_t color_attachment_count,
     bool has_depth) {
   RenderState render_state;
   ShaderHandle shader_handle = INVALID_SHADER;
@@ -4295,7 +4417,7 @@ PipelineHandle Renderer::ResolveDrawPipelineHandle(
 }
 
 PipelineHandle Renderer::ResolveErrorShaderPipeline(
-    ShaderPassType requested_pass, RHITextureFormat color_format,
+    ShaderPassType requested_pass, RHIFormat color_format,
     uint32_t color_attachment_count, bool has_depth) {
   if (error_shader_ == INVALID_SHADER ||
       requested_pass == ShaderPassType::ShadowCaster ||
@@ -4751,6 +4873,9 @@ Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
     const RenderGraphBufferDesc desc{
         .size = sizeof(InstanceData) * batch.instances.size(),
         .usage = RHIBufferUsage::Storage,
+        .structure_stride = sizeof(InstanceData),
+        .memory_class = RHIMemoryClass::CpuToGpu,
+        .debug_name = "Transient instance buffer",
     };
     const BufferHandle instance_buffer =
         AllocateRenderGraphTransientBuffer(desc);
@@ -4823,7 +4948,7 @@ bool Renderer::RenderScenePassInternal(
   if (!began) {
     return false;
   }
-  const RHITextureFormat color_format =
+  const RHIFormat color_format =
       ResolveTargetFormat(color_targets.front());
   const uint32_t color_attachment_count =
       static_cast<uint32_t>(color_targets.size());
@@ -4848,7 +4973,6 @@ bool Renderer::RenderScenePassInternal(
         render_threading_stats_.submitted_draw_count += visible_draws.size();
       }
     }
-
     if (queue_filter != SceneRenderQueueFilter::All) {
       std::erase_if(visible_draws, [&](const DrawCall *draw) {
         if (!draw) {
@@ -4988,7 +5112,7 @@ bool Renderer::RenderFullscreenPass(IRHICommandBuffer *command_buffer,
   if (resource.layout.push_constant_size > 0) {
     std::vector<uint8_t> push_data(resource.layout.push_constant_size, 0);
     ApplyMaterialPushConstants(push_data, resource.layout, resolved_parameters);
-    command_buffer->PushConstants(
+    command_buffer->SetTransientShaderData(
         pipeline, resource.layout.push_constant_stage_flags, 0,
         static_cast<uint32_t>(push_data.size()), push_data.data());
   }
@@ -5095,13 +5219,13 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
   RenderTextureDesc color_desc;
   color_desc.width = std::max(1u, GetRenderWidth());
   color_desc.height = std::max(1u, GetRenderHeight());
-  color_desc.format = RHITextureFormat::R16G16B16A16_SFLOAT;
+  color_desc.format = RHIFormat::R16G16B16A16_SFLOAT;
   const RenderGraphTextureHandle color_hdr = graph->CreateTexture(color_desc);
 
   RenderTextureDesc depth_desc;
   depth_desc.width = color_desc.width;
   depth_desc.height = color_desc.height;
-  depth_desc.format = RHITextureFormat::D32_SFLOAT;
+  depth_desc.format = RHIFormat::D32_SFLOAT;
   depth_desc.filter = RHISamplerFilter::Nearest;
   const RenderGraphTextureHandle depth = graph->CreateTexture(depth_desc);
 
@@ -5482,7 +5606,7 @@ void Renderer::ExecuteDrawCall(IRHICommandBuffer *command_buffer,
                                uint32_t render_height,
                                const RenderViewport &viewport,
                                const FrameParams *frame_override,
-                               RHITextureFormat color_format,
+                               RHIFormat color_format,
                                uint32_t color_attachment_count, bool has_depth,
                                ShaderPassType shader_pass,
                                PipelineHandle technique_pipeline) {
@@ -5631,7 +5755,7 @@ void Renderer::ExecuteDrawCall(IRHICommandBuffer *command_buffer,
     ApplyMaterialPushConstants(push_data, pipeline_resource.layout,
                                resolved_draw_material);
 
-    command_buffer->PushConstants(
+    command_buffer->SetTransientShaderData(
         pipeline,
         pipeline_resource.layout.push_constant_stage_flags != 0
             ? pipeline_resource.layout.push_constant_stage_flags
@@ -5686,44 +5810,62 @@ void Renderer::CreateDefaultVertexLayout(
   binding.input_rate = InputRate::Vertex;
 
   attributes.push_back({.location = 0,
+                        .semantic = RHIVertexSemantic::Position,
                         .binding = 0,
                         .offset = offsetof(Vertex, position),
-                        .format = Format::R32G32B32_SFLOAT});
+                        .format = RHIFormat::R32G32B32_SFLOAT});
 
   attributes.push_back({.location = 1,
+                        .semantic = RHIVertexSemantic::Color,
                         .binding = 0,
                         .offset = offsetof(Vertex, color),
-                        .format = Format::R32G32B32_SFLOAT});
+                        .format = RHIFormat::R32G32B32_SFLOAT});
 
   attributes.push_back({.location = 2,
+                        .semantic = RHIVertexSemantic::TexCoord,
                         .binding = 0,
                         .offset = offsetof(Vertex, texcoord),
-                        .format = Format::R32G32_SFLOAT});
+                        .format = RHIFormat::R32G32_SFLOAT});
 
   attributes.push_back({.location = 3,
+                        .semantic = RHIVertexSemantic::Normal,
                         .binding = 0,
                         .offset = offsetof(Vertex, normal),
-                        .format = Format::R32G32B32_SFLOAT});
+                        .format = RHIFormat::R32G32B32_SFLOAT});
 
   attributes.push_back({.location = 4,
+                        .semantic = RHIVertexSemantic::Tangent,
                         .binding = 0,
                         .offset = offsetof(Vertex, tangent),
-                        .format = Format::R32G32B32A32_SFLOAT});
+                        .format = RHIFormat::R32G32B32A32_SFLOAT});
 
   attributes.push_back({.location = 5,
+                        .semantic = RHIVertexSemantic::Joints,
                         .binding = 0,
                         .offset = offsetof(Vertex, joints),
-                        .format = Format::R32G32B32A32_UINT});
+                        .format = RHIFormat::R32G32B32A32_UINT});
 
   attributes.push_back({.location = 6,
+                        .semantic = RHIVertexSemantic::Weights,
                         .binding = 0,
                         .offset = offsetof(Vertex, weights),
-                        .format = Format::R32G32B32A32_SFLOAT});
+                        .format = RHIFormat::R32G32B32A32_SFLOAT});
 }
 
 bool Renderer::ReflectShaderModuleLayout(
     const std::string &resource_identifier, const std::string &entry_point,
     ShaderLayout *out_layout, RHIShaderStage *out_stage,
+    const std::vector<RHIShaderDefine> &defines) {
+  const RHIBackend backend =
+      device_ ? device_->GetBackend() : RHIBackend::Vulkan;
+  return ReflectShaderModuleLayoutForBackend(
+      resource_identifier, entry_point, backend, out_layout, out_stage,
+      defines);
+}
+
+bool Renderer::ReflectShaderModuleLayoutForBackend(
+    const std::string &resource_identifier, const std::string &entry_point,
+    RHIBackend backend, ShaderLayout *out_layout, RHIShaderStage *out_stage,
     const std::vector<RHIShaderDefine> &defines) {
   if (!out_layout || !out_stage || !resource_locator_) {
     return false;
@@ -5743,8 +5885,6 @@ bool Renderer::ReflectShaderModuleLayout(
     return false;
   }
   const std::string file_path = location.physical_path.string();
-  const RHIBackend backend =
-      device_ ? device_->GetBackend() : RHIBackend::Vulkan;
   const std::string cache_key =
       BuildShaderReflectionCacheKey(file_path, entry_point, backend, defines);
   auto cached = shader_reflection_cache_.find(cache_key);
@@ -5809,20 +5949,36 @@ ShaderLayout Renderer::MergeShaderLayouts(const ShaderLayout &vertex_layout,
   merged.push_constant_stage_flags |= fragment_layout.push_constant_stage_flags;
 
   merged.descriptor_bindings = vertex_layout.descriptor_bindings;
-  std::unordered_set<uint64_t> descriptor_keys;
-  for (const auto &binding : merged.descriptor_bindings) {
-    descriptor_keys.insert(
+  std::unordered_map<uint64_t, size_t> descriptor_indices;
+  for (size_t i = 0; i < merged.descriptor_bindings.size(); ++i) {
+    const auto &binding = merged.descriptor_bindings[i];
+    descriptor_indices.emplace(
         (static_cast<uint64_t>(binding.set) << 32) |
-        (static_cast<uint64_t>(binding.descriptor_type) << 24) |
-        binding.binding);
+            (static_cast<uint64_t>(binding.descriptor_type) << 24) |
+            binding.binding,
+        i);
   }
   for (const auto &binding : fragment_layout.descriptor_bindings) {
     const uint64_t key =
         (static_cast<uint64_t>(binding.set) << 32) |
         (static_cast<uint64_t>(binding.descriptor_type) << 24) |
         binding.binding;
-    if (descriptor_keys.insert(key).second) {
+    const auto existing = descriptor_indices.find(key);
+    if (existing == descriptor_indices.end()) {
+      descriptor_indices.emplace(key, merged.descriptor_bindings.size());
       merged.descriptor_bindings.push_back(binding);
+      continue;
+    }
+    auto &merged_binding = merged.descriptor_bindings[existing->second];
+    merged_binding.stage_flags |= binding.stage_flags;
+    if (merged_binding.sampler_binding == UINT32_MAX) {
+      merged_binding.sampler_binding = binding.sampler_binding;
+    } else if (binding.sampler_binding != UINT32_MAX &&
+               merged_binding.sampler_binding != binding.sampler_binding) {
+      LOG_ERROR("Shader stages disagree on sampler register for set {} "
+                "binding {} (s{} versus s{})",
+                binding.set, binding.binding, merged_binding.sampler_binding,
+                binding.sampler_binding);
     }
   }
 

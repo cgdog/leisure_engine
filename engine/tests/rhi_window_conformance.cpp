@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -173,7 +174,7 @@ BackendResult RunBackend(RHIBackend backend, uint32_t width, uint32_t height) {
     window_config.resizable = false;
     window_config.vsync = false;
 
-    auto window = CreateWindow(window_config);
+    auto window = CreatePlatformWindow(window_config);
     if (!window || !window->Initialize()) {
         result.messages.push_back("failed to initialize platform window");
         return result;
@@ -183,8 +184,17 @@ BackendResult RunBackend(RHIBackend backend, uint32_t width, uint32_t height) {
     RHIDeviceConfig device_config;
     device_config.backend = backend;
     device_config.application_name = "leisure_rhi_window_conformance";
-    device_config.validation_layers = false;
+    device_config.enable_debug_validation = false;
     device_config.enable_presentation = true;
+    if (backend == RHIBackend::D3D12) {
+        const char* adapter = std::getenv("LEISURE_D3D12_ADAPTER");
+        if (adapter &&
+            (std::string_view(adapter) == "warp" ||
+             std::string_view(adapter) == "software")) {
+            device_config.adapter_preference =
+                RHIAdapterPreference::Software;
+        }
+    }
 
     auto device = CreateRHIDevice(device_config);
     if (!device || !device->Initialize()) {
@@ -222,21 +232,20 @@ BackendResult RunBackend(RHIBackend backend, uint32_t width, uint32_t height) {
     result.swapchain_height = swapchain->GetHeight();
     result.swapchain_images = swapchain->GetImageCount();
 
-    auto image_available = CreateRHISemaphore(device.get());
-    auto render_finished = CreateRHISemaphore(device.get());
-    auto fence = CreateRHIFence(device.get(), false);
+    auto fence = device->CreateTimelineFence(0);
+    auto* queue = device->GetQueue(RHIQueueType::Graphics);
     auto command_buffer = device->CreateCommandBuffer();
-    if (!image_available || !render_finished || !fence || !command_buffer) {
+    if (!queue || !fence || !command_buffer) {
         result.messages.push_back("failed to create frame sync objects");
         return result;
     }
 
-    uint32_t image_index = 0;
-    if (!swapchain->AcquireNextImage(
-            image_index, image_available.get(), nullptr)) {
+    RHIAcquiredImage acquired_image;
+    if (!swapchain->AcquireNextImage(&acquired_image)) {
         result.messages.push_back("failed to acquire swapchain image");
         return result;
     }
+    const uint32_t image_index = acquired_image.image_index;
 
     command_buffer->Reset();
     if (!command_buffer->Begin()) {
@@ -277,12 +286,15 @@ BackendResult RunBackend(RHIBackend backend, uint32_t width, uint32_t height) {
         result.messages.push_back("failed to end command buffer");
         return result;
     }
-    if (!command_buffer->Submit(
-            image_available.get(), render_finished.get(), fence.get())) {
+    if (!queue->Submit({
+            .command_buffers = {command_buffer.get()},
+            .signal_fences = {{fence.get(), 1}},
+            .present_token = acquired_image.present_token.get(),
+        })) {
         result.messages.push_back("failed to submit command buffer");
         return result;
     }
-    if (!fence->Wait(kFrameFenceTimeoutNs)) {
+    if (!fence->Wait(1, kFrameFenceTimeoutNs)) {
         result.messages.push_back("timed out waiting for frame fence");
         return result;
     }
@@ -305,7 +317,7 @@ BackendResult RunBackend(RHIBackend backend, uint32_t width, uint32_t height) {
         }
     }
 
-    if (!swapchain->Present(image_index, render_finished.get())) {
+    if (!swapchain->Present(std::move(acquired_image))) {
         result.messages.push_back("failed to present swapchain image");
         return result;
     }
@@ -444,6 +456,7 @@ int RunSelfTest() {
     std::ifstream summary(summary_path);
     const std::string text((std::istreambuf_iterator<char>(summary)),
                            std::istreambuf_iterator<char>());
+    summary.close();
     std::filesystem::remove_all(artifact_dir);
     if (text.find(kSummarySchema) == std::string::npos ||
         text.find("\"mode\": \"self-test\"") == std::string::npos) {

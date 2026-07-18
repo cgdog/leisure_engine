@@ -8,49 +8,49 @@
 namespace leisure {
 namespace {
 
-bool IsDepthFormat(RHITextureFormat format) {
-    return format == RHITextureFormat::D32_SFLOAT;
+bool IsDepthFormat(RHIFormat format) {
+    return format == RHIFormat::D32_SFLOAT;
 }
 
-void AddCandidate(std::vector<RHITextureFormat>& candidates,
-                  RHITextureFormat format) {
+void AddCandidate(std::vector<RHIFormat>& candidates,
+                  RHIFormat format) {
     if (std::find(candidates.begin(), candidates.end(), format) ==
         candidates.end()) {
         candidates.push_back(format);
     }
 }
 
-std::vector<RHITextureFormat> BuildColorCandidates(RHITextureFormat requested) {
-    std::vector<RHITextureFormat> candidates;
+std::vector<RHIFormat> BuildColorCandidates(RHIFormat requested) {
+    std::vector<RHIFormat> candidates;
     AddCandidate(candidates, requested);
 
     switch (requested) {
-    case RHITextureFormat::R16G16B16A16_SFLOAT:
-        AddCandidate(candidates, RHITextureFormat::R8G8B8A8_UNORM);
-        AddCandidate(candidates, RHITextureFormat::B8G8R8A8_UNORM);
+    case RHIFormat::R16G16B16A16_SFLOAT:
+        AddCandidate(candidates, RHIFormat::R8G8B8A8_UNORM);
+        AddCandidate(candidates, RHIFormat::B8G8R8A8_UNORM);
         break;
-    case RHITextureFormat::R8G8B8A8_UNORM:
-        AddCandidate(candidates, RHITextureFormat::B8G8R8A8_UNORM);
-        AddCandidate(candidates, RHITextureFormat::R16G16B16A16_SFLOAT);
+    case RHIFormat::R8G8B8A8_UNORM:
+        AddCandidate(candidates, RHIFormat::B8G8R8A8_UNORM);
+        AddCandidate(candidates, RHIFormat::R16G16B16A16_SFLOAT);
         break;
-    case RHITextureFormat::B8G8R8A8_UNORM:
-        AddCandidate(candidates, RHITextureFormat::R8G8B8A8_UNORM);
-        AddCandidate(candidates, RHITextureFormat::R16G16B16A16_SFLOAT);
+    case RHIFormat::B8G8R8A8_UNORM:
+        AddCandidate(candidates, RHIFormat::R8G8B8A8_UNORM);
+        AddCandidate(candidates, RHIFormat::R16G16B16A16_SFLOAT);
         break;
-    case RHITextureFormat::R8G8B8A8_SRGB:
-        AddCandidate(candidates, RHITextureFormat::R8G8B8A8_UNORM);
-        AddCandidate(candidates, RHITextureFormat::B8G8R8A8_UNORM);
-        AddCandidate(candidates, RHITextureFormat::R16G16B16A16_SFLOAT);
+    case RHIFormat::R8G8B8A8_SRGB:
+        AddCandidate(candidates, RHIFormat::R8G8B8A8_UNORM);
+        AddCandidate(candidates, RHIFormat::B8G8R8A8_UNORM);
+        AddCandidate(candidates, RHIFormat::R16G16B16A16_SFLOAT);
         break;
-    case RHITextureFormat::B8G8R8A8_SRGB:
-        AddCandidate(candidates, RHITextureFormat::B8G8R8A8_UNORM);
-        AddCandidate(candidates, RHITextureFormat::R8G8B8A8_UNORM);
-        AddCandidate(candidates, RHITextureFormat::R16G16B16A16_SFLOAT);
+    case RHIFormat::B8G8R8A8_SRGB:
+        AddCandidate(candidates, RHIFormat::B8G8R8A8_UNORM);
+        AddCandidate(candidates, RHIFormat::R8G8B8A8_UNORM);
+        AddCandidate(candidates, RHIFormat::R16G16B16A16_SFLOAT);
         break;
     default:
-        AddCandidate(candidates, RHITextureFormat::R16G16B16A16_SFLOAT);
-        AddCandidate(candidates, RHITextureFormat::R8G8B8A8_UNORM);
-        AddCandidate(candidates, RHITextureFormat::B8G8R8A8_UNORM);
+        AddCandidate(candidates, RHIFormat::R16G16B16A16_SFLOAT);
+        AddCandidate(candidates, RHIFormat::R8G8B8A8_UNORM);
+        AddCandidate(candidates, RHIFormat::B8G8R8A8_UNORM);
         break;
     }
     return candidates;
@@ -88,8 +88,8 @@ ChooseRenderTextureFormat(const IRHIDevice* device,
 
     const RHITextureFormatFeatureFlags required =
         RequiredFeaturesForRenderTexture(desc);
-    const std::vector<RHITextureFormat> candidates =
-        IsDepthFormat(desc.format) ? std::vector<RHITextureFormat>{desc.format}
+    const std::vector<RHIFormat> candidates =
+        IsDepthFormat(desc.format) ? std::vector<RHIFormat>{desc.format}
                                    : BuildColorCandidates(desc.format);
 
     choice.selected_format = ChooseSupportedTextureFormat(
@@ -99,19 +99,19 @@ ChooseRenderTextureFormat(const IRHIDevice* device,
     return choice;
 }
 
-RHIFormat ToPipelineAttachmentFormat(RHITextureFormat format) {
+RHIFormat ToPipelineAttachmentFormat(RHIFormat format) {
     switch (format) {
-    case RHITextureFormat::R8G8B8A8_UNORM:
+    case RHIFormat::R8G8B8A8_UNORM:
         return RHIFormat::R8G8B8A8_UNORM;
-    case RHITextureFormat::R8G8B8A8_SRGB:
+    case RHIFormat::R8G8B8A8_SRGB:
         return RHIFormat::R8G8B8A8_SRGB;
-    case RHITextureFormat::B8G8R8A8_UNORM:
+    case RHIFormat::B8G8R8A8_UNORM:
         return RHIFormat::B8G8R8A8_UNORM;
-    case RHITextureFormat::B8G8R8A8_SRGB:
+    case RHIFormat::B8G8R8A8_SRGB:
         return RHIFormat::B8G8R8A8_SRGB;
-    case RHITextureFormat::R16G16B16A16_SFLOAT:
+    case RHIFormat::R16G16B16A16_SFLOAT:
         return RHIFormat::R16G16B16A16_SFLOAT;
-    case RHITextureFormat::D32_SFLOAT:
+    case RHIFormat::D32_SFLOAT:
         return RHIFormat::D32_SFLOAT;
     default:
         return RHIFormat::R8G8B8A8_UNORM;

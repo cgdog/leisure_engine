@@ -487,7 +487,7 @@ void PostProcessing::Cleanup() {
   depth_of_field_pipeline_ = INVALID_TECHNIQUE;
   vignette_pipeline_ = INVALID_TECHNIQUE;
   tone_mapping_pipeline_ = INVALID_TECHNIQUE;
-  color_attachment_format_ = Format::R16G16B16A16_SFLOAT;
+  color_attachment_format_ = RHIFormat::R16G16B16A16_SFLOAT;
 }
 
 TechniqueHandle
@@ -558,11 +558,17 @@ RenderGraphTextureView PostProcessing::AddFullscreenPass(
     std::vector<std::pair<ParameterId, RenderGraphTextureView>> graph_textures;
     std::vector<std::pair<ParameterId, RenderGraphBufferView>> graph_buffers;
   };
+  // Function argument evaluation order is not guaranteed. Snapshot graph
+  // dependencies before moving the execution parameters into the pass lambda;
+  // otherwise MSVC may evaluate the move first and erase the producer chain.
+  auto graph_textures = parameters.GetGraphTexturesById();
+  auto graph_buffers = parameters.GetGraphBuffersById();
+  PassParameters execution_parameters = std::move(parameters);
   const FullscreenPassData pass_data = graph.AddPass<FullscreenPassData>(
       name,
       [reads = std::move(reads), output,
-       graph_textures = parameters.GetGraphTexturesById(),
-       graph_buffers = parameters.GetGraphBuffersById()](
+       graph_textures = std::move(graph_textures),
+       graph_buffers = std::move(graph_buffers)](
           RenderGraphPassBuilder &builder, FullscreenPassData &data) {
         data.graph_textures.reserve(graph_textures.size());
         for (const auto &[parameter_id, texture] : graph_textures) {
@@ -581,7 +587,7 @@ RenderGraphTextureView PostProcessing::AddFullscreenPass(
             RenderGraphAttachmentOps::DontCareStore();
         data.output = builder.WriteColor(output, target_ops);
       },
-      [this, pipeline, parameters = std::move(parameters),
+      [this, pipeline, parameters = std::move(execution_parameters),
        image_index](const FullscreenPassData &data,
                     const RenderGraphContext &context) mutable {
         for (const auto &[parameter_id, texture] : data.graph_textures) {
@@ -619,7 +625,7 @@ DisplayRenderGraphOutput PostProcessing::AddRenderGraphPasses(
   RenderTextureDesc color_desc;
   color_desc.width = width;
   color_desc.height = height;
-  color_desc.format = RHITextureFormat::R16G16B16A16_SFLOAT;
+  color_desc.format = RHIFormat::R16G16B16A16_SFLOAT;
   auto add_fullscreen = [&](const std::string &name, TechniqueHandle pipeline,
                             RenderGraphTextureView input,
                             const RenderTextureDesc &desc,
@@ -686,7 +692,7 @@ DisplayRenderGraphOutput PostProcessing::AddRenderGraphPasses(
   }
 
   RenderTextureDesc display_desc = color_desc;
-  display_desc.format = RHITextureFormat::R8G8B8A8_UNORM;
+  display_desc.format = RHIFormat::R8G8B8A8_UNORM;
   RenderGraphTextureView display_color =
       run_effect_domain(PostProcessDomain::ToneMap, current, display_desc);
   if (!display_color.IsValid()) {

@@ -1213,14 +1213,15 @@ std::string ResolveReferencedPath(
     namespace fs = std::filesystem;
     fs::path ref_path{std::string(reference)};
     if (ref_path.is_absolute() || source_name.empty()) {
-        return ref_path.lexically_normal().string();
+        return ref_path.lexically_normal().generic_string();
     }
 
     const fs::path source_path{std::string(source_name)};
     if (!source_path.has_parent_path()) {
-        return ref_path.lexically_normal().string();
+        return ref_path.lexically_normal().generic_string();
     }
-    return (source_path.parent_path() / ref_path).lexically_normal().string();
+    return (source_path.parent_path() / ref_path)
+        .lexically_normal().generic_string();
 }
 
 bool IsDescendantOrSelf(const UiTree& tree, NodeId node, NodeId ancestor) {

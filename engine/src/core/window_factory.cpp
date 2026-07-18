@@ -92,7 +92,8 @@ namespace leisure {
      * @param config Window configuration parameters.
      * @return std::unique_ptr<IWindow> Platform-specific window implementation.
      */
-    std::unique_ptr<IWindow> CreateWindow(const WindowConfig& config) {
+    std::unique_ptr<IWindow> CreatePlatformWindow(
+        const WindowConfig& config) {
         if (config.external_surface_type != WindowNativeHandleType::Unknown ||
             config.external_surface != nullptr) {
             return std::make_unique<ExternalSurfaceWindow>(config);

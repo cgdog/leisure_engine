@@ -117,7 +117,7 @@ TEST(RendererTransientPoolTest, TextureReuseDefaultsToExactDescriptor) {
     RenderTextureDesc cached;
     cached.width = 256;
     cached.height = 128;
-    cached.format = RHITextureFormat::R8G8B8A8_UNORM;
+    cached.format = RHIFormat::R8G8B8A8_UNORM;
     cached.sampled = true;
     cached.filter = RHISamplerFilter::Linear;
 
@@ -146,7 +146,7 @@ TEST(RendererTransientPoolTest, TextureReuseCanAllowBoundedOversizedAllocation) 
     RenderTextureDesc cached;
     cached.width = 256;
     cached.height = 256;
-    cached.format = RHITextureFormat::R8G8B8A8_UNORM;
+    cached.format = RHIFormat::R8G8B8A8_UNORM;
     cached.sampled = false;
     cached.filter = RHISamplerFilter::Linear;
 
@@ -179,7 +179,7 @@ TEST(RendererTransientPoolTest, TextureReuseCanAllowBoundedOversizedAllocation) 
     EXPECT_FALSE(oversized);
 
     requested = cached;
-    requested.format = RHITextureFormat::R8G8B8A8_SRGB;
+    requested.format = RHIFormat::R8G8B8A8_SRGB;
     EXPECT_EQ(
         render_detail::EvaluateTransientTextureReuse(
             cached, requested, policy),
@@ -197,7 +197,7 @@ TEST(RendererTransientPoolTest, TextureOversizedReuseRejectsSampledSubrects) {
     RenderTextureDesc cached;
     cached.width = 256;
     cached.height = 256;
-    cached.format = RHITextureFormat::R8G8B8A8_UNORM;
+    cached.format = RHIFormat::R8G8B8A8_UNORM;
     cached.sampled = true;
     cached.filter = RHISamplerFilter::Linear;
 
@@ -227,7 +227,7 @@ TEST(RendererTransientPoolTest,
     RenderTextureDesc cached;
     cached.width = 128;
     cached.height = 128;
-    cached.format = RHITextureFormat::R8G8B8A8_UNORM;
+    cached.format = RHIFormat::R8G8B8A8_UNORM;
     cached.sampled = false;
 
     RenderTextureDesc requested = cached;

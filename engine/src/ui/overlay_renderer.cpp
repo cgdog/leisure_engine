@@ -875,27 +875,32 @@ bool OverlayRenderer::CreatePipeline() {
   desc.vertex_attributes = {
       {
           .location = 0,
+          .semantic = RHIVertexSemantic::Position,
           .binding = 0,
           .offset = offsetof(OverlayGpuVertex, position),
-          .format = Format::R32G32_SFLOAT,
+          .format = RHIFormat::R32G32_SFLOAT,
       },
       {
           .location = 1,
+          .semantic = RHIVertexSemantic::TexCoord,
           .binding = 0,
           .offset = offsetof(OverlayGpuVertex, uv),
-          .format = Format::R32G32_SFLOAT,
+          .format = RHIFormat::R32G32_SFLOAT,
       },
       {
           .location = 2,
+          .semantic = RHIVertexSemantic::Color,
           .binding = 0,
           .offset = offsetof(OverlayGpuVertex, color),
-          .format = Format::R32G32B32A32_SFLOAT,
+          .format = RHIFormat::R32G32B32A32_SFLOAT,
       },
       {
           .location = 3,
+          .semantic = RHIVertexSemantic::TexCoord,
+          .semantic_index = 1,
           .binding = 0,
           .offset = offsetof(OverlayGpuVertex, params),
-          .format = Format::R32G32B32A32_SFLOAT,
+          .format = RHIFormat::R32G32B32A32_SFLOAT,
       },
   };
   pipeline_ = renderer_->CreateGraphicsPipeline(desc);
@@ -906,7 +911,7 @@ bool OverlayRenderer::CreateBuiltinTextures(
     const std::vector<std::string> &font_paths) {
   const uint8_t white_pixel[4] = {255, 255, 255, 255};
   white_texture_ =
-      CreateRHITexture(device_, 1, 1, RHITextureFormat::R8G8B8A8_UNORM,
+      CreateRHITexture(device_, 1, 1, RHIFormat::R8G8B8A8_UNORM,
                        RHITextureUsage::Sampled, white_pixel);
 
   const bool loaded_true_type = LoadTrueTypeFont(font_paths);
@@ -996,7 +1001,7 @@ bool OverlayRenderer::CreateBuiltinTextures(
   }
 
   font_texture_ = CreateRHITexture(device_, kGlyphAtlasWidth, kGlyphAtlasHeight,
-                                   RHITextureFormat::R8G8B8A8_UNORM,
+                                   RHIFormat::R8G8B8A8_UNORM,
                                    RHITextureUsage::Sampled, atlas.data());
 
   if (!font_texture_) {
@@ -1204,7 +1209,7 @@ bool OverlayRenderer::UploadFontTextureIfNeeded() {
 
   font_texture_ =
       CreateRHITexture(device_, kDynamicFontAtlasWidth, kDynamicFontAtlasHeight,
-                       RHITextureFormat::R8G8B8A8_UNORM,
+                       RHIFormat::R8G8B8A8_UNORM,
                        RHITextureUsage::Sampled, font_atlas_.data());
   if (!font_texture_) {
     return false;
@@ -1228,8 +1233,14 @@ bool OverlayRenderer::EnsureBuffers() {
       renderer_->DestroyBuffer(vertex_buffer_);
     }
     vertex_buffer_capacity_ = static_cast<size_t>(NextCapacity(vertex_size));
-    vertex_buffer_ = renderer_->CreateBuffer(
-        vertex_buffer_capacity_, RHIBufferUsage::Vertex, vertices_.data());
+    vertex_buffer_ = renderer_->CreateBuffer({
+        .size = vertex_buffer_capacity_,
+        .usage = RHIBufferUsage::Vertex,
+        .memory_class = RHIMemoryClass::CpuToGpu,
+        .initial_data = vertices_.data(),
+        .initial_data_size = vertex_size,
+        .debug_name = "Overlay vertex buffer",
+    });
   } else {
     renderer_->UpdateBuffer(vertex_buffer_, vertices_.data(), vertex_size);
   }
@@ -1239,8 +1250,14 @@ bool OverlayRenderer::EnsureBuffers() {
       renderer_->DestroyBuffer(index_buffer_);
     }
     index_buffer_capacity_ = static_cast<size_t>(NextCapacity(index_size));
-    index_buffer_ = renderer_->CreateBuffer(
-        index_buffer_capacity_, RHIBufferUsage::Index, indices_.data());
+    index_buffer_ = renderer_->CreateBuffer({
+        .size = index_buffer_capacity_,
+        .usage = RHIBufferUsage::Index,
+        .memory_class = RHIMemoryClass::CpuToGpu,
+        .initial_data = indices_.data(),
+        .initial_data_size = index_size,
+        .debug_name = "Overlay index buffer",
+    });
   } else {
     renderer_->UpdateBuffer(index_buffer_, indices_.data(), index_size);
   }

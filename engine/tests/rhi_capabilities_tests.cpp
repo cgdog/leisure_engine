@@ -18,14 +18,16 @@ public:
     RHIBackend GetBackend() const override { return RHIBackend::Vulkan; }
     void WaitIdle() override {}
     std::string GetDeviceName() const override { return "Fake RHI Device"; }
-    uint32_t GetGraphicsQueueFamilyIndex() const override { return 0; }
-    bool SupportsTextureFormat(RHITextureFormat format) const override {
+    IRHICommandQueue* GetQueue(RHIQueueType) const override { return nullptr; }
+    std::unique_ptr<IRHITimelineFence>
+    CreateTimelineFence(uint64_t) override { return nullptr; }
+    bool SupportsTextureFormat(RHIFormat format) const override {
         return HasTextureFormatFeatures(
             GetTextureFormatFeatures(format),
             TextureFormatFeature(RHITextureFormatFeature::Sampled));
     }
     RHITextureFormatFeatureFlags GetTextureFormatFeatures(
-        RHITextureFormat format) const override {
+        RHIFormat format) const override {
         auto iter = format_features_.find(format);
         return iter != format_features_.end() ? iter->second : 0u;
     }
@@ -39,14 +41,14 @@ public:
         return nullptr;
     }
     void SetTextureFormatFeatures(
-        RHITextureFormat format,
+        RHIFormat format,
         RHITextureFormatFeatureFlags features) {
         format_features_[format] = features;
     }
 
 private:
     RHIBackendCapabilities capabilities_{};
-    std::unordered_map<RHITextureFormat, RHITextureFormatFeatureFlags>
+    std::unordered_map<RHIFormat, RHITextureFormatFeatureFlags>
         format_features_;
 };
 
@@ -121,10 +123,10 @@ TEST(RHITextureFormatFeaturesTest, HelpersCheckRequiredFeatureSets) {
 }
 
 TEST(RHITextureFormatFeaturesTest, FormatsAndFeaturesHaveStableNames) {
-    EXPECT_STREQ(RHITextureFormatName(RHITextureFormat::R8G8B8A8_SRGB),
+    EXPECT_STREQ(RHIFormatName(RHIFormat::R8G8B8A8_SRGB),
                  "R8G8B8A8_SRGB");
     EXPECT_STREQ(
-        RHITextureFormatName(RHITextureFormat::BC7_UNORM_BLOCK),
+        RHIFormatName(RHIFormat::BC7_UNORM_BLOCK),
         "BC7_UNORM_BLOCK");
     EXPECT_STREQ(
         RHITextureFormatFeatureName(RHITextureFormatFeature::TransferDst),
@@ -142,38 +144,38 @@ TEST(RHITextureFormatFeaturesTest, ChoosesFirstCandidateWithRequiredFeatures) {
     RHIBackendCapabilities capabilities{};
     FakeRHIDevice device(capabilities);
     device.SetTextureFormatFeatures(
-        RHITextureFormat::R16G16B16A16_SFLOAT,
+        RHIFormat::R16G16B16A16_SFLOAT,
         TextureFormatFeature(RHITextureFormatFeature::Sampled));
     device.SetTextureFormatFeatures(
-        RHITextureFormat::R8G8B8A8_UNORM,
+        RHIFormat::R8G8B8A8_UNORM,
         TextureFormatFeature(RHITextureFormatFeature::Sampled) |
             TextureFormatFeature(RHITextureFormatFeature::ColorAttachment));
 
-    const RHITextureFormat selected = ChooseSupportedTextureFormat(
+    const RHIFormat selected = ChooseSupportedTextureFormat(
         device,
-        {RHITextureFormat::R16G16B16A16_SFLOAT,
-         RHITextureFormat::R8G8B8A8_UNORM},
+        {RHIFormat::R16G16B16A16_SFLOAT,
+         RHIFormat::R8G8B8A8_UNORM},
         TextureFormatFeature(RHITextureFormatFeature::Sampled) |
             TextureFormatFeature(RHITextureFormatFeature::ColorAttachment),
-        RHITextureFormat::B8G8R8A8_UNORM);
+        RHIFormat::B8G8R8A8_UNORM);
 
-    EXPECT_EQ(selected, RHITextureFormat::R8G8B8A8_UNORM);
+    EXPECT_EQ(selected, RHIFormat::R8G8B8A8_UNORM);
 }
 
 TEST(RHITextureFormatFeaturesTest, ChoosesFallbackWhenNoCandidateMatches) {
     RHIBackendCapabilities capabilities{};
     FakeRHIDevice device(capabilities);
     device.SetTextureFormatFeatures(
-        RHITextureFormat::R16G16B16A16_SFLOAT,
+        RHIFormat::R16G16B16A16_SFLOAT,
         TextureFormatFeature(RHITextureFormatFeature::Sampled));
 
-    const RHITextureFormat selected = ChooseSupportedTextureFormat(
+    const RHIFormat selected = ChooseSupportedTextureFormat(
         device,
-        {RHITextureFormat::R16G16B16A16_SFLOAT},
+        {RHIFormat::R16G16B16A16_SFLOAT},
         TextureFormatFeature(RHITextureFormatFeature::ColorAttachment),
-        RHITextureFormat::B8G8R8A8_UNORM);
+        RHIFormat::B8G8R8A8_UNORM);
 
-    EXPECT_EQ(selected, RHITextureFormat::B8G8R8A8_UNORM);
+    EXPECT_EQ(selected, RHIFormat::B8G8R8A8_UNORM);
 }
 
 }  // namespace

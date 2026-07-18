@@ -16,11 +16,9 @@ namespace leisure {
          * @brief Constructs a Vulkan buffer.
          * 
          * @param device RHI device for resource creation.
-         * @param size Buffer size in bytes.
-         * @param usage Buffer usage flags.
-         * @param data Initial data (can be nullptr).
+         * @param desc Complete buffer creation description.
          */
-        VulkanRHIBuffer(IRHIDevice* device, size_t size, RHIBufferUsage usage, const void* data);
+        VulkanRHIBuffer(IRHIDevice* device, const RHIBufferDesc& desc);
 
         /**
          * @brief Destroys the buffer.
@@ -41,10 +39,18 @@ namespace leisure {
         VkBuffer NativeBuffer() const { return buffer_; }
 
     private:
+        bool CopyFromHost(const void* data, size_t size, size_t offset);
+        bool CopyToHost(void* out_data, size_t size, size_t offset) const;
+        bool SubmitCopy(VkBuffer source, VkBuffer destination, size_t size,
+                        size_t source_offset, size_t destination_offset) const;
+
         VkDevice logical_device_ = VK_NULL_HANDLE;
+        VkQueue graphics_queue_ = VK_NULL_HANDLE;
+        VkCommandPool command_pool_ = VK_NULL_HANDLE;
         VmaAllocator allocator_ = VK_NULL_HANDLE;
         VkBuffer buffer_ = VK_NULL_HANDLE;
         VmaAllocation allocation_ = VK_NULL_HANDLE;
         size_t size_ = 0;
+        RHIMemoryClass memory_class_ = RHIMemoryClass::GpuOnly;
     };
 }

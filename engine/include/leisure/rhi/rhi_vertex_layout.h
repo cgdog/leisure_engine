@@ -31,15 +31,23 @@ namespace leisure {
          * @brief Adds a vertex attribute description.
          * 
          * @param location Shader input location.
+         * @param semantic Shader input semantic.
+         * @param semantic_index Semantic index, such as TEXCOORD0.
          * @param binding Vertex buffer binding.
          * @param format Format of the attribute data.
          * @param offset Offset in bytes from start of vertex.
          * @return Reference to this builder for chaining.
          */
-        VertexLayoutBuilder& AddAttribute(uint32_t location, uint32_t binding,
-                                          RHIFormat format,
-                                          uint32_t offset) {
-            attributes_.push_back({location, binding, offset, format});
+        VertexLayoutBuilder& AddAttribute(
+            uint32_t location, RHIVertexSemantic semantic,
+            uint32_t semantic_index, uint32_t binding, RHIFormat format,
+            uint32_t offset) {
+            attributes_.push_back({.location = location,
+                                   .semantic = semantic,
+                                   .semantic_index = semantic_index,
+                                   .binding = binding,
+                                   .offset = offset,
+                                   .format = format});
             return *this;
         }
 

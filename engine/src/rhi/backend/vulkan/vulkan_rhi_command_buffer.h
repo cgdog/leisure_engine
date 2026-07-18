@@ -124,9 +124,9 @@ namespace leisure {
          * @param data Pointer to the data.
          * @return true if pushing succeeds.
          */
-        bool PushConstants(IRHIPipeline* pipeline, uint32_t stage_flags,
-                           uint32_t offset, uint32_t size,
-                           const void* data) override;
+        bool SetTransientShaderData(IRHIPipeline* pipeline,
+                                    uint32_t stage_flags, uint32_t offset,
+                                    uint32_t size, const void* data) override;
 
         /**
          * @brief Executes a draw command.
@@ -205,16 +205,6 @@ namespace leisure {
         bool EndTextureRendering(
             const std::vector<IRHITexture*>& color_textures,
             IRHITexture* depth_texture) override;
-
-        /**
-         * @brief Submits the command buffer to the GPU queue.
-         * 
-         * @param wait_semaphore Semaphore to wait on before execution (can be nullptr).
-         * @param semaphore_to_signal Semaphore to signal after execution (can be nullptr).
-         * @param fence_to_signal Fence to signal when GPU finishes (can be nullptr).
-         * @return true if submission succeeds.
-         */
-        bool Submit(IRHISemaphore* wait_semaphore, IRHISemaphore* semaphore_to_signal, IRHIFence* fence_to_signal) override;
 
         /**
          * @brief Resets the command buffer for reuse.

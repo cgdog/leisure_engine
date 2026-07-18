@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 SUMMARY_SCHEMA = "leisure.rhi_conformance.summary.v1"
-CAPABILITIES_SCHEMA = "leisure.rhi_capabilities.v1"
+CAPABILITIES_SCHEMA = "leisure.rhi_capabilities.v2"
 
 REQUIRED_CAPABILITY_KEYS: dict[str, type] = {
     "supports_compute": bool,
@@ -103,8 +103,8 @@ def _validate_capability_artifact(
             f"{expected_backend!r}")
     if not isinstance(data.get("device_name"), str) or not data["device_name"]:
         errors.append(f"{path}: device_name must be a non-empty string")
-    if not isinstance(data.get("graphics_queue_family_index"), int):
-        errors.append(f"{path}: graphics_queue_family_index must be an int")
+    if not isinstance(data.get("graphics_queue_available"), bool):
+        errors.append(f"{path}: graphics_queue_available must be a bool")
 
     capabilities = data.get("capabilities")
     if not isinstance(capabilities, dict):
@@ -292,7 +292,7 @@ def _capability_artifact(backend: str) -> dict[str, object]:
         "schema": CAPABILITIES_SCHEMA,
         "backend": backend,
         "device_name": "Test Device",
-        "graphics_queue_family_index": 0,
+        "graphics_queue_available": True,
         "capabilities": {
             key: False if value_type is bool else 1
             for key, value_type in REQUIRED_CAPABILITY_KEYS.items()

@@ -342,9 +342,14 @@ bool GPUSkinningPalette::Initialize(IRenderer *renderer, uint32_t frame_count,
   std::vector<Mat4> identity_matrices(max_joint_count_, Mat4(1.0f));
   buffers_.reserve(frame_count);
   for (uint32_t i = 0; i < frame_count; ++i) {
-    BufferHandle buffer = renderer_->CreateBuffer(
-        sizeof(Mat4) * max_joint_count_, RHIBufferUsage::Storage,
-        identity_matrices.data());
+    BufferHandle buffer = renderer_->CreateBuffer({
+        .size = sizeof(Mat4) * max_joint_count_,
+        .usage = RHIBufferUsage::Storage,
+        .structure_stride = sizeof(Mat4),
+        .memory_class = RHIMemoryClass::CpuToGpu,
+        .initial_data = identity_matrices.data(),
+        .debug_name = "Skinning palette buffer",
+    });
     if (buffer == INVALID_BUFFER) {
       Cleanup();
       return false;

@@ -1,112 +1,16 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
+
+#include "leisure/rhi/rhi_constants.h"
 
 namespace leisure {
 class IRHIDevice;
-
-/**
- * @brief Backend-independent texture format enumeration.
- */
-enum class RHITextureFormat : uint32_t {
-  R8G8B8A8_UNORM = 1,
-  R8G8B8A8_SRGB = 2,
-  B8G8R8A8_UNORM = 3,
-  B8G8R8A8_SRGB = 4,
-  R8_UNORM = 5,
-  R16G16B16A16_SFLOAT = 6,
-  R16G16_SFLOAT = 7,
-  R32G32B32A32_SFLOAT = 8,
-  BC1_RGB_UNORM_BLOCK = 9,
-  BC1_RGB_SRGB_BLOCK = 10,
-  BC1_RGBA_UNORM_BLOCK = 11,
-  BC1_RGBA_SRGB_BLOCK = 12,
-  BC2_UNORM_BLOCK = 13,
-  BC2_SRGB_BLOCK = 14,
-  BC3_UNORM_BLOCK = 15,
-  BC3_SRGB_BLOCK = 16,
-  BC4_UNORM_BLOCK = 17,
-  BC5_UNORM_BLOCK = 18,
-  BC6H_UFLOAT_BLOCK = 19,
-  BC6H_SFLOAT_BLOCK = 20,
-  BC7_UNORM_BLOCK = 21,
-  BC7_SRGB_BLOCK = 22,
-  ETC2_R8G8B8_UNORM_BLOCK = 23,
-  ETC2_R8G8B8_SRGB_BLOCK = 24,
-  ETC2_R8G8B8A8_UNORM_BLOCK = 25,
-  ETC2_R8G8B8A8_SRGB_BLOCK = 26,
-  ASTC_4x4_UNORM_BLOCK = 27,
-  ASTC_4x4_SRGB_BLOCK = 28,
-  D32_SFLOAT = 29,
-};
-
-inline const char *RHITextureFormatName(RHITextureFormat format) {
-  switch (format) {
-  case RHITextureFormat::R8G8B8A8_UNORM:
-    return "R8G8B8A8_UNORM";
-  case RHITextureFormat::R8G8B8A8_SRGB:
-    return "R8G8B8A8_SRGB";
-  case RHITextureFormat::B8G8R8A8_UNORM:
-    return "B8G8R8A8_UNORM";
-  case RHITextureFormat::B8G8R8A8_SRGB:
-    return "B8G8R8A8_SRGB";
-  case RHITextureFormat::R8_UNORM:
-    return "R8_UNORM";
-  case RHITextureFormat::R16G16B16A16_SFLOAT:
-    return "R16G16B16A16_SFLOAT";
-  case RHITextureFormat::R16G16_SFLOAT:
-    return "R16G16_SFLOAT";
-  case RHITextureFormat::R32G32B32A32_SFLOAT:
-    return "R32G32B32A32_SFLOAT";
-  case RHITextureFormat::BC1_RGB_UNORM_BLOCK:
-    return "BC1_RGB_UNORM_BLOCK";
-  case RHITextureFormat::BC1_RGB_SRGB_BLOCK:
-    return "BC1_RGB_SRGB_BLOCK";
-  case RHITextureFormat::BC1_RGBA_UNORM_BLOCK:
-    return "BC1_RGBA_UNORM_BLOCK";
-  case RHITextureFormat::BC1_RGBA_SRGB_BLOCK:
-    return "BC1_RGBA_SRGB_BLOCK";
-  case RHITextureFormat::BC2_UNORM_BLOCK:
-    return "BC2_UNORM_BLOCK";
-  case RHITextureFormat::BC2_SRGB_BLOCK:
-    return "BC2_SRGB_BLOCK";
-  case RHITextureFormat::BC3_UNORM_BLOCK:
-    return "BC3_UNORM_BLOCK";
-  case RHITextureFormat::BC3_SRGB_BLOCK:
-    return "BC3_SRGB_BLOCK";
-  case RHITextureFormat::BC4_UNORM_BLOCK:
-    return "BC4_UNORM_BLOCK";
-  case RHITextureFormat::BC5_UNORM_BLOCK:
-    return "BC5_UNORM_BLOCK";
-  case RHITextureFormat::BC6H_UFLOAT_BLOCK:
-    return "BC6H_UFLOAT_BLOCK";
-  case RHITextureFormat::BC6H_SFLOAT_BLOCK:
-    return "BC6H_SFLOAT_BLOCK";
-  case RHITextureFormat::BC7_UNORM_BLOCK:
-    return "BC7_UNORM_BLOCK";
-  case RHITextureFormat::BC7_SRGB_BLOCK:
-    return "BC7_SRGB_BLOCK";
-  case RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK:
-    return "ETC2_R8G8B8_UNORM_BLOCK";
-  case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK:
-    return "ETC2_R8G8B8_SRGB_BLOCK";
-  case RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
-    return "ETC2_R8G8B8A8_UNORM_BLOCK";
-  case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
-    return "ETC2_R8G8B8A8_SRGB_BLOCK";
-  case RHITextureFormat::ASTC_4x4_UNORM_BLOCK:
-    return "ASTC_4x4_UNORM_BLOCK";
-  case RHITextureFormat::ASTC_4x4_SRGB_BLOCK:
-    return "ASTC_4x4_SRGB_BLOCK";
-  case RHITextureFormat::D32_SFLOAT:
-    return "D32_SFLOAT";
-  default:
-    return "Unknown";
-  }
-}
 
 /**
  * @brief Texture usage flags.
@@ -123,8 +27,12 @@ enum class RHITextureUsage : uint32_t {
 enum class RHITextureState : uint8_t {
   Undefined,
   ShaderRead,
+  ShaderWrite,
   ColorAttachment,
-  DepthAttachment,
+  DepthRead,
+  DepthWrite,
+  CopySource,
+  CopyDestination,
   Present,
 };
 
@@ -194,7 +102,7 @@ public:
   /**
    * @brief Gets the texture format.
    */
-  virtual RHITextureFormat GetFormat() const = 0;
+  virtual RHIFormat GetFormat() const = 0;
 
   /**
    * @brief Returns whether the backend texture was created successfully.
@@ -254,7 +162,7 @@ protected:
  */
 std::unique_ptr<IRHITexture> CreateRHITexture(IRHIDevice *device,
                                               uint32_t width, uint32_t height,
-                                              RHITextureFormat format,
+                                              RHIFormat format,
                                               RHITextureUsage usage,
                                               const void *data = nullptr);
 
@@ -280,6 +188,17 @@ struct RHITextureSubresourceData {
   uint32_t array_layer = 0;
 };
 
+/** Optional resource-creation hint for backends with optimized clear values.
+ * It does not define render-pass load behavior; callers must still request a
+ * clear explicitly when beginning an attachment. */
+struct RHITextureOptimizedClearValue {
+  std::array<float, 4> color = {0.0f, 0.0f, 0.0f, 0.0f};
+  float depth = 1.0f;
+  uint32_t stencil = 0;
+
+  bool operator==(const RHITextureOptimizedClearValue &) const = default;
+};
+
 /**
  * @brief Backend-independent texture data description.
  *
@@ -292,9 +211,10 @@ struct RHITextureDataDesc {
   uint32_t depth = 1;
   uint32_t layers = 1;
   uint32_t mip_levels = 1;
-  RHITextureFormat format = RHITextureFormat::R8G8B8A8_UNORM;
+  RHIFormat format = RHIFormat::R8G8B8A8_UNORM;
   RHITextureUsage usage = RHITextureUsage::Sampled;
   bool cube_compatible = false;
+  std::optional<RHITextureOptimizedClearValue> optimized_clear_value;
   std::vector<RHITextureSubresourceData> subresources;
 };
 
@@ -311,7 +231,7 @@ struct RHITextureDataDesc {
  */
 std::unique_ptr<IRHITexture>
 CreateRHICubeMap(IRHIDevice *device, uint32_t face_size,
-                 RHITextureFormat format, RHITextureUsage usage,
+                 RHIFormat format, RHITextureUsage usage,
                  uint32_t mip_levels = 1,
                  const CubeMapFaceData *faces = nullptr);
 
@@ -326,7 +246,7 @@ std::unique_ptr<IRHITexture> CreateRHITexture(IRHIDevice *device,
  */
 std::unique_ptr<IRHITexture>
 CreateRHITextureArray(IRHIDevice *device, uint32_t width, uint32_t height,
-                      uint32_t layers, RHITextureFormat format,
+                      uint32_t layers, RHIFormat format,
                       RHITextureUsage usage);
 
 /**

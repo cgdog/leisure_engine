@@ -265,8 +265,12 @@ TEST(AssetPreviewTest, NamesShaderLayoutTypes) {
             "CombinedImageSampler");
   EXPECT_EQ(ShaderDescriptorTypeName(RHIDescriptorType::UniformBuffer),
             "UniformBuffer");
-  EXPECT_EQ(ShaderDescriptorTypeName(RHIDescriptorType::StorageBuffer),
-            "StorageBuffer");
+  EXPECT_EQ(ShaderDescriptorTypeName(
+                RHIDescriptorType::ReadOnlyStorageBuffer),
+            "ReadOnlyStorageBuffer");
+  EXPECT_EQ(ShaderDescriptorTypeName(
+                RHIDescriptorType::ReadWriteStorageBuffer),
+            "ReadWriteStorageBuffer");
 }
 
 TEST(AssetPreviewTest, BuildsShaderLayoutPreviewDetails) {
@@ -286,7 +290,7 @@ TEST(AssetPreviewTest, BuildsShaderLayoutPreviewDetails) {
       "gInstanceData",
       5,
       0,
-      RHIDescriptorType::StorageBuffer,
+      RHIDescriptorType::ReadWriteStorageBuffer,
       ShaderTextureDimension::Unknown,
       1,
       0,

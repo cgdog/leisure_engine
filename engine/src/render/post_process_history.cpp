@@ -62,7 +62,8 @@ bool PostProcessHistoryRegistry::Compatible(
            lhs.mip_levels == rhs.mip_levels &&
            lhs.array_layers == rhs.array_layers && lhs.format == rhs.format &&
            lhs.sampled == rhs.sampled && lhs.filter == rhs.filter &&
-           lhs.address_mode == rhs.address_mode;
+           lhs.address_mode == rhs.address_mode &&
+           lhs.optimized_clear_value == rhs.optimized_clear_value;
 }
 
 void PostProcessHistoryRegistry::DestroyEntry(Entry* entry) {

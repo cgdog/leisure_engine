@@ -472,6 +472,15 @@ def _command_option_value(command: list[str], option: str) -> str | None:
     return command[value_index]
 
 
+def _paths_match(left: object, right: object) -> bool:
+    """Compare serialized paths without depending on a platform separator."""
+    return (
+        isinstance(left, str)
+        and isinstance(right, str)
+        and Path(left) == Path(right)
+    )
+
+
 def _validate_example_command_contract(
     result: dict[str, object],
     args: argparse.Namespace,
@@ -500,7 +509,7 @@ def _validate_example_command_contract(
             f"expected {args.fixed_dt!r}"
         )
     screenshot = _command_option_value(command, "--screenshot")
-    if screenshot != artifacts.get("screenshot"):
+    if not _paths_match(screenshot, artifacts.get("screenshot")):
         errors.append(
             f"{name}: --screenshot is {screenshot!r}, "
             f"expected {artifacts.get('screenshot')!r}"
@@ -508,7 +517,7 @@ def _validate_example_command_contract(
     if "--exit-after-screenshot" not in command:
         errors.append(f"{name}: missing --exit-after-screenshot")
     perf_report = _command_option_value(command, "--perf-report")
-    if perf_report != artifacts.get("perf_report"):
+    if not _paths_match(perf_report, artifacts.get("perf_report")):
         errors.append(
             f"{name}: --perf-report is {perf_report!r}, "
             f"expected {artifacts.get('perf_report')!r}"

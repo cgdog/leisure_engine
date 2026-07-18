@@ -309,12 +309,15 @@ bool TextureDescCompatible(const RenderTextureDesc &a,
   return a.width == b.width && a.height == b.height &&
          a.mip_levels == b.mip_levels && a.array_layers == b.array_layers &&
          a.format == b.format && a.sampled == b.sampled &&
-         a.filter == b.filter && a.address_mode == b.address_mode;
+         a.filter == b.filter && a.address_mode == b.address_mode &&
+         a.optimized_clear_value == b.optimized_clear_value;
 }
 
 bool BufferDescCompatible(const RenderGraphBufferDesc &a,
                           const RenderGraphBufferDesc &b) {
-  return a.size == b.size && a.usage == b.usage;
+  return a.size == b.size && a.usage == b.usage &&
+         a.structure_stride == b.structure_stride &&
+         a.memory_class == b.memory_class;
 }
 
 const RenderTextureDesc *FindTransientTextureDesc(
@@ -1480,7 +1483,7 @@ RenderGraphCompiler::Compile(const RenderGraph &graph) const {
                     "Texture view mip/layer range exceeds its "
                     "texture description");
         }
-        const bool depth_format = desc.format == RHITextureFormat::D32_SFLOAT;
+        const bool depth_format = desc.format == RHIFormat::D32_SFLOAT;
         const bool depth_aspect =
             use.texture_range.aspect == RenderGraphTextureAspect::Depth ||
             use.texture_range.aspect == RenderGraphTextureAspect::DepthStencil;

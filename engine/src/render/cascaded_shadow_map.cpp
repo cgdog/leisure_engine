@@ -103,7 +103,7 @@ bool CascadedShadowMap::Initialize(
 
   depth_texture_ = CreateRHITextureArray(
       device_, config_.resolution, config_.resolution, kMaxShadowCascades,
-      RHITextureFormat::D32_SFLOAT,
+      RHIFormat::D32_SFLOAT,
       RHITextureUsage::DepthAttachment | RHITextureUsage::Sampled);
   RHISamplerDesc sampler_desc;
   sampler_desc.min_filter = RHISamplerFilter::Nearest;
@@ -122,8 +122,13 @@ bool CascadedShadowMap::Initialize(
       renderer_->RegisterTexture(depth_texture_.get(), depth_sampler_.get());
   data_buffer_handles_.resize(std::max(1u, frames_in_flight), INVALID_BUFFER);
   for (BufferHandle &handle : data_buffer_handles_) {
-    handle = renderer_->CreateBuffer(sizeof(GPUData), RHIBufferUsage::Uniform,
-                                     &gpu_data_);
+    handle = renderer_->CreateBuffer({
+        .size = sizeof(GPUData),
+        .usage = RHIBufferUsage::Uniform,
+        .memory_class = RHIMemoryClass::CpuToGpu,
+        .initial_data = &gpu_data_,
+        .debug_name = "Cascaded shadow parameters",
+    });
   }
   current_data_buffer_handle_ = data_buffer_handles_.front();
   const bool all_data_buffers_valid =
@@ -136,7 +141,7 @@ bool CascadedShadowMap::Initialize(
   pipeline_desc.fragment_shader = INVALID_SHADER_MODULE;
   pipeline_desc.color_attachment_count = 0;
   pipeline_desc.color_write_mask = 0;
-  pipeline_desc.depth_attachment_format = Format::D32_SFLOAT;
+  pipeline_desc.depth_attachment_format = RHIFormat::D32_SFLOAT;
   pipeline_desc.cull_mode = CullMode::Front;
   pipeline_desc.depth_test_enable = true;
   pipeline_desc.depth_write_enable = true;

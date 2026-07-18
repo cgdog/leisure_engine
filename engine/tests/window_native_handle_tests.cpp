@@ -69,7 +69,7 @@ TEST(ExternalSurfaceWindowTest, PreservesHostHandleAndPublishesResize) {
     config.height = 360;
     config.external_surface_type = WindowNativeHandleType::MacOSMetalLayer;
     config.external_surface = &sentinel;
-    std::unique_ptr<IWindow> window = CreateWindow(config);
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
     ASSERT_NE(window, nullptr);
     ASSERT_TRUE(window->Initialize());
     EXPECT_EQ(window->GetNativeHandle().type,

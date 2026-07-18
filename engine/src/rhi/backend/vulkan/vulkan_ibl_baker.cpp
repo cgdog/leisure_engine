@@ -463,7 +463,7 @@ void RenderFullscreen(VkCommandBuffer cmd,
 
 bool RenderCubeMapPass(VkCommandBuffer cmd,
                        VulkanRHITexture* target,
-                       RHITextureFormat target_format,
+                       RHIFormat target_format,
                        uint32_t base_size,
                        uint32_t mip_levels,
                        const VulkanPipelineResource& pipeline,
@@ -522,7 +522,7 @@ bool RenderCubeMapPass(VkCommandBuffer cmd,
 
 bool RenderTexture2DPass(VkCommandBuffer cmd,
                          IRHITexture* target,
-                         RHITextureFormat target_format,
+                         RHIFormat target_format,
                          uint32_t width,
                          uint32_t height,
                          const VulkanPipelineResource& pipeline,
@@ -581,8 +581,8 @@ bool BakeEnvironmentIBLWithVulkan(IRHIDevice* device,
         return false;
     }
 
-    const RHITextureFormat env_format = RHITextureFormat::R16G16B16A16_SFLOAT;
-    const RHITextureFormat lut_format = RHITextureFormat::R16G16_SFLOAT;
+    const RHIFormat env_format = RHIFormat::R16G16B16A16_SFLOAT;
+    const RHIFormat lut_format = RHIFormat::R16G16_SFLOAT;
     const uint32_t irradiance_size = 32;
     const uint32_t prefiltered_size = 128;
     const uint32_t prefiltered_mip_levels = 5;
@@ -598,7 +598,7 @@ bool BakeEnvironmentIBLWithVulkan(IRHIDevice* device,
         device,
         static_cast<uint32_t>(hdr_width),
         static_cast<uint32_t>(hdr_height),
-        RHITextureFormat::R32G32B32A32_SFLOAT,
+        RHIFormat::R32G32B32A32_SFLOAT,
         RHITextureUsage::Sampled,
         hdr_data);
 

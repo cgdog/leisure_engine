@@ -57,43 +57,43 @@ bool HasUsage(RHITextureUsage usage, RHITextureUsage flag) {
   return (static_cast<uint32_t>(usage) & static_cast<uint32_t>(flag)) != 0;
 }
 
-bool IsBCTextureFormat(RHITextureFormat format) {
+bool IsBCTextureFormat(RHIFormat format) {
   switch (format) {
-  case RHITextureFormat::BC1_RGB_UNORM_BLOCK:
-  case RHITextureFormat::BC1_RGB_SRGB_BLOCK:
-  case RHITextureFormat::BC1_RGBA_UNORM_BLOCK:
-  case RHITextureFormat::BC1_RGBA_SRGB_BLOCK:
-  case RHITextureFormat::BC2_UNORM_BLOCK:
-  case RHITextureFormat::BC2_SRGB_BLOCK:
-  case RHITextureFormat::BC3_UNORM_BLOCK:
-  case RHITextureFormat::BC3_SRGB_BLOCK:
-  case RHITextureFormat::BC4_UNORM_BLOCK:
-  case RHITextureFormat::BC5_UNORM_BLOCK:
-  case RHITextureFormat::BC6H_UFLOAT_BLOCK:
-  case RHITextureFormat::BC6H_SFLOAT_BLOCK:
-  case RHITextureFormat::BC7_UNORM_BLOCK:
-  case RHITextureFormat::BC7_SRGB_BLOCK:
+  case RHIFormat::BC1_RGB_UNORM_BLOCK:
+  case RHIFormat::BC1_RGB_SRGB_BLOCK:
+  case RHIFormat::BC1_RGBA_UNORM_BLOCK:
+  case RHIFormat::BC1_RGBA_SRGB_BLOCK:
+  case RHIFormat::BC2_UNORM_BLOCK:
+  case RHIFormat::BC2_SRGB_BLOCK:
+  case RHIFormat::BC3_UNORM_BLOCK:
+  case RHIFormat::BC3_SRGB_BLOCK:
+  case RHIFormat::BC4_UNORM_BLOCK:
+  case RHIFormat::BC5_UNORM_BLOCK:
+  case RHIFormat::BC6H_UFLOAT_BLOCK:
+  case RHIFormat::BC6H_SFLOAT_BLOCK:
+  case RHIFormat::BC7_UNORM_BLOCK:
+  case RHIFormat::BC7_SRGB_BLOCK:
     return true;
   default:
     return false;
   }
 }
 
-bool IsETC2TextureFormat(RHITextureFormat format) {
+bool IsETC2TextureFormat(RHIFormat format) {
   switch (format) {
-  case RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK:
-  case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK:
-  case RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
-  case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
+  case RHIFormat::ETC2_R8G8B8_UNORM_BLOCK:
+  case RHIFormat::ETC2_R8G8B8_SRGB_BLOCK:
+  case RHIFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
+  case RHIFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
     return true;
   default:
     return false;
   }
 }
 
-bool IsASTCTextureFormat(RHITextureFormat format) {
-  return format == RHITextureFormat::ASTC_4x4_UNORM_BLOCK ||
-         format == RHITextureFormat::ASTC_4x4_SRGB_BLOCK;
+bool IsASTCTextureFormat(RHIFormat format) {
+  return format == RHIFormat::ASTC_4x4_UNORM_BLOCK ||
+         format == RHIFormat::ASTC_4x4_SRGB_BLOCK;
 }
 
 bool SupportsAppleTextureCompression(MTL::Device *device) {
@@ -122,15 +122,15 @@ std::string ToString(NS::String *value) {
 
 MTL::VertexFormat ToMetalAttributeFormat(RHIFormat format) {
   switch (format) {
-  case Format::R32G32B32A32_SFLOAT:
+  case RHIFormat::R32G32B32A32_SFLOAT:
     return MTL::VertexFormatFloat4;
-  case Format::R32G32B32A32_UINT:
+  case RHIFormat::R32G32B32A32_UINT:
     return MTL::VertexFormatUInt4;
-  case Format::R32G32B32_SFLOAT:
+  case RHIFormat::R32G32B32_SFLOAT:
     return MTL::VertexFormatFloat3;
-  case Format::R32G32_SFLOAT:
+  case RHIFormat::R32G32_SFLOAT:
     return MTL::VertexFormatFloat2;
-  case Format::R32_SFLOAT:
+  case RHIFormat::R32_SFLOAT:
     return MTL::VertexFormatFloat;
   default:
     LOG_WARN("Unsupported Metal attribute format {}, using Float4",
@@ -359,64 +359,64 @@ MTL::Function *NewFunctionWithFallback(MTL::Library *library,
   return nullptr;
 }
 
-MTL::PixelFormat ToMetalPixelFormatImpl(RHITextureFormat format,
+MTL::PixelFormat ToMetalPixelFormatImpl(RHIFormat format,
                                         bool log_unsupported) {
   switch (format) {
-  case RHITextureFormat::R8_UNORM:
+  case RHIFormat::R8_UNORM:
     return MTL::PixelFormatR8Unorm;
-  case RHITextureFormat::R8G8B8A8_UNORM:
+  case RHIFormat::R8G8B8A8_UNORM:
     return MTL::PixelFormatRGBA8Unorm;
-  case RHITextureFormat::R8G8B8A8_SRGB:
+  case RHIFormat::R8G8B8A8_SRGB:
     return MTL::PixelFormatRGBA8Unorm_sRGB;
-  case RHITextureFormat::B8G8R8A8_UNORM:
+  case RHIFormat::B8G8R8A8_UNORM:
     return MTL::PixelFormatBGRA8Unorm;
-  case RHITextureFormat::B8G8R8A8_SRGB:
+  case RHIFormat::B8G8R8A8_SRGB:
     return MTL::PixelFormatBGRA8Unorm_sRGB;
-  case RHITextureFormat::R16G16B16A16_SFLOAT:
+  case RHIFormat::R16G16B16A16_SFLOAT:
     return MTL::PixelFormatRGBA16Float;
-  case RHITextureFormat::R16G16_SFLOAT:
+  case RHIFormat::R16G16_SFLOAT:
     return MTL::PixelFormatRG16Float;
-  case RHITextureFormat::R32G32B32A32_SFLOAT:
+  case RHIFormat::R32G32B32A32_SFLOAT:
     return MTL::PixelFormatRGBA32Float;
-  case RHITextureFormat::BC1_RGB_UNORM_BLOCK:
-  case RHITextureFormat::BC1_RGBA_UNORM_BLOCK:
+  case RHIFormat::BC1_RGB_UNORM_BLOCK:
+  case RHIFormat::BC1_RGBA_UNORM_BLOCK:
     return MTL::PixelFormatBC1_RGBA;
-  case RHITextureFormat::BC1_RGB_SRGB_BLOCK:
-  case RHITextureFormat::BC1_RGBA_SRGB_BLOCK:
+  case RHIFormat::BC1_RGB_SRGB_BLOCK:
+  case RHIFormat::BC1_RGBA_SRGB_BLOCK:
     return MTL::PixelFormatBC1_RGBA_sRGB;
-  case RHITextureFormat::BC2_UNORM_BLOCK:
+  case RHIFormat::BC2_UNORM_BLOCK:
     return MTL::PixelFormatBC2_RGBA;
-  case RHITextureFormat::BC2_SRGB_BLOCK:
+  case RHIFormat::BC2_SRGB_BLOCK:
     return MTL::PixelFormatBC2_RGBA_sRGB;
-  case RHITextureFormat::BC3_UNORM_BLOCK:
+  case RHIFormat::BC3_UNORM_BLOCK:
     return MTL::PixelFormatBC3_RGBA;
-  case RHITextureFormat::BC3_SRGB_BLOCK:
+  case RHIFormat::BC3_SRGB_BLOCK:
     return MTL::PixelFormatBC3_RGBA_sRGB;
-  case RHITextureFormat::BC4_UNORM_BLOCK:
+  case RHIFormat::BC4_UNORM_BLOCK:
     return MTL::PixelFormatBC4_RUnorm;
-  case RHITextureFormat::BC5_UNORM_BLOCK:
+  case RHIFormat::BC5_UNORM_BLOCK:
     return MTL::PixelFormatBC5_RGUnorm;
-  case RHITextureFormat::BC6H_UFLOAT_BLOCK:
+  case RHIFormat::BC6H_UFLOAT_BLOCK:
     return MTL::PixelFormatBC6H_RGBUfloat;
-  case RHITextureFormat::BC6H_SFLOAT_BLOCK:
+  case RHIFormat::BC6H_SFLOAT_BLOCK:
     return MTL::PixelFormatBC6H_RGBFloat;
-  case RHITextureFormat::BC7_UNORM_BLOCK:
+  case RHIFormat::BC7_UNORM_BLOCK:
     return MTL::PixelFormatBC7_RGBAUnorm;
-  case RHITextureFormat::BC7_SRGB_BLOCK:
+  case RHIFormat::BC7_SRGB_BLOCK:
     return MTL::PixelFormatBC7_RGBAUnorm_sRGB;
-  case RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK:
+  case RHIFormat::ETC2_R8G8B8_UNORM_BLOCK:
     return MTL::PixelFormatETC2_RGB8;
-  case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK:
+  case RHIFormat::ETC2_R8G8B8_SRGB_BLOCK:
     return MTL::PixelFormatETC2_RGB8_sRGB;
-  case RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
+  case RHIFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
     return MTL::PixelFormatEAC_RGBA8;
-  case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
+  case RHIFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
     return MTL::PixelFormatEAC_RGBA8_sRGB;
-  case RHITextureFormat::ASTC_4x4_UNORM_BLOCK:
+  case RHIFormat::ASTC_4x4_UNORM_BLOCK:
     return MTL::PixelFormatASTC_4x4_LDR;
-  case RHITextureFormat::ASTC_4x4_SRGB_BLOCK:
+  case RHIFormat::ASTC_4x4_SRGB_BLOCK:
     return MTL::PixelFormatASTC_4x4_sRGB;
-  case RHITextureFormat::D32_SFLOAT:
+  case RHIFormat::D32_SFLOAT:
     return MTL::PixelFormatDepth32Float;
   default:
     if (log_unsupported) {
@@ -429,7 +429,7 @@ MTL::PixelFormat ToMetalPixelFormatImpl(RHITextureFormat format,
 
 } // namespace
 
-MTL::PixelFormat ToMetalPixelFormat(RHITextureFormat format) {
+MTL::PixelFormat ToMetalPixelFormat(RHIFormat format) {
   return ToMetalPixelFormatImpl(format, true);
 }
 
@@ -437,38 +437,38 @@ MTL::PixelFormat ToMetalPixelFormat(RHIFormat format) {
   switch (format) {
   case RHIFormat::Undefined:
     return MTL::PixelFormatInvalid;
-  case Format::R8G8B8A8_UNORM:
+  case RHIFormat::R8G8B8A8_UNORM:
     return MTL::PixelFormatRGBA8Unorm;
-  case Format::R8G8B8A8_SRGB:
+  case RHIFormat::R8G8B8A8_SRGB:
     return MTL::PixelFormatRGBA8Unorm_sRGB;
-  case Format::B8G8R8A8_UNORM:
+  case RHIFormat::B8G8R8A8_UNORM:
     return MTL::PixelFormatBGRA8Unorm;
-  case Format::B8G8R8A8_SRGB:
+  case RHIFormat::B8G8R8A8_SRGB:
     return MTL::PixelFormatBGRA8Unorm_sRGB;
-  case Format::R16G16B16A16_SFLOAT:
+  case RHIFormat::R16G16B16A16_SFLOAT:
     return MTL::PixelFormatRGBA16Float;
-  case Format::D32_SFLOAT:
+  case RHIFormat::D32_SFLOAT:
     return MTL::PixelFormatDepth32Float;
   default:
     return MTL::PixelFormatInvalid;
   }
 }
 
-uint32_t BytesPerPixel(RHITextureFormat format) {
+uint32_t BytesPerPixel(RHIFormat format) {
   switch (format) {
-  case RHITextureFormat::R8_UNORM:
+  case RHIFormat::R8_UNORM:
     return 1;
-  case RHITextureFormat::R16G16_SFLOAT:
+  case RHIFormat::R16G16_SFLOAT:
     return 4;
-  case RHITextureFormat::R8G8B8A8_UNORM:
-  case RHITextureFormat::R8G8B8A8_SRGB:
-  case RHITextureFormat::B8G8R8A8_UNORM:
-  case RHITextureFormat::B8G8R8A8_SRGB:
-  case RHITextureFormat::D32_SFLOAT:
+  case RHIFormat::R8G8B8A8_UNORM:
+  case RHIFormat::R8G8B8A8_SRGB:
+  case RHIFormat::B8G8R8A8_UNORM:
+  case RHIFormat::B8G8R8A8_SRGB:
+  case RHIFormat::D32_SFLOAT:
     return 4;
-  case RHITextureFormat::R16G16B16A16_SFLOAT:
+  case RHIFormat::R16G16B16A16_SFLOAT:
     return 8;
-  case RHITextureFormat::R32G32B32A32_SFLOAT:
+  case RHIFormat::R32G32B32A32_SFLOAT:
     return 16;
   default:
     return 4;
@@ -481,43 +481,43 @@ struct TextureMemoryLayout {
   uint32_t bytes_per_block = 4;
 };
 
-TextureMemoryLayout TextureLayoutForFormat(RHITextureFormat format) {
+TextureMemoryLayout TextureLayoutForFormat(RHIFormat format) {
   switch (format) {
-  case RHITextureFormat::BC1_RGB_UNORM_BLOCK:
-  case RHITextureFormat::BC1_RGB_SRGB_BLOCK:
-  case RHITextureFormat::BC1_RGBA_UNORM_BLOCK:
-  case RHITextureFormat::BC1_RGBA_SRGB_BLOCK:
-  case RHITextureFormat::BC4_UNORM_BLOCK:
-  case RHITextureFormat::ETC2_R8G8B8_UNORM_BLOCK:
-  case RHITextureFormat::ETC2_R8G8B8_SRGB_BLOCK:
+  case RHIFormat::BC1_RGB_UNORM_BLOCK:
+  case RHIFormat::BC1_RGB_SRGB_BLOCK:
+  case RHIFormat::BC1_RGBA_UNORM_BLOCK:
+  case RHIFormat::BC1_RGBA_SRGB_BLOCK:
+  case RHIFormat::BC4_UNORM_BLOCK:
+  case RHIFormat::ETC2_R8G8B8_UNORM_BLOCK:
+  case RHIFormat::ETC2_R8G8B8_SRGB_BLOCK:
     return {4, 4, 8};
-  case RHITextureFormat::BC2_UNORM_BLOCK:
-  case RHITextureFormat::BC2_SRGB_BLOCK:
-  case RHITextureFormat::BC3_UNORM_BLOCK:
-  case RHITextureFormat::BC3_SRGB_BLOCK:
-  case RHITextureFormat::BC5_UNORM_BLOCK:
-  case RHITextureFormat::BC6H_UFLOAT_BLOCK:
-  case RHITextureFormat::BC6H_SFLOAT_BLOCK:
-  case RHITextureFormat::BC7_UNORM_BLOCK:
-  case RHITextureFormat::BC7_SRGB_BLOCK:
-  case RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
-  case RHITextureFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
-  case RHITextureFormat::ASTC_4x4_UNORM_BLOCK:
-  case RHITextureFormat::ASTC_4x4_SRGB_BLOCK:
+  case RHIFormat::BC2_UNORM_BLOCK:
+  case RHIFormat::BC2_SRGB_BLOCK:
+  case RHIFormat::BC3_UNORM_BLOCK:
+  case RHIFormat::BC3_SRGB_BLOCK:
+  case RHIFormat::BC5_UNORM_BLOCK:
+  case RHIFormat::BC6H_UFLOAT_BLOCK:
+  case RHIFormat::BC6H_SFLOAT_BLOCK:
+  case RHIFormat::BC7_UNORM_BLOCK:
+  case RHIFormat::BC7_SRGB_BLOCK:
+  case RHIFormat::ETC2_R8G8B8A8_UNORM_BLOCK:
+  case RHIFormat::ETC2_R8G8B8A8_SRGB_BLOCK:
+  case RHIFormat::ASTC_4x4_UNORM_BLOCK:
+  case RHIFormat::ASTC_4x4_SRGB_BLOCK:
     return {4, 4, 16};
   default:
     return {1, 1, BytesPerPixel(format)};
   }
 }
 
-size_t TextureRowBytes(RHITextureFormat format, uint32_t width) {
+size_t TextureRowBytes(RHIFormat format, uint32_t width) {
   const TextureMemoryLayout layout = TextureLayoutForFormat(format);
   const uint32_t blocks =
       (std::max(1u, width) + layout.block_width - 1) / layout.block_width;
   return static_cast<size_t>(blocks) * layout.bytes_per_block;
 }
 
-size_t TextureImageBytes(RHITextureFormat format, uint32_t width,
+size_t TextureImageBytes(RHIFormat format, uint32_t width,
                          uint32_t height) {
   const TextureMemoryLayout layout = TextureLayoutForFormat(format);
   const uint32_t rows =
@@ -544,6 +544,7 @@ bool MetalRHIDevice::Initialize() {
     LOG_ERROR("Failed to create Metal command queue");
     return false;
   }
+  graphics_queue_ = std::make_unique<MetalRHICommandQueue>(this);
   device_name_ = ToString(device_->name());
   LOG_INFO("Metal device initialized: {}", device_name_);
   return true;
@@ -560,16 +561,25 @@ void MetalRHIDevice::WaitIdle() {
 
 std::string MetalRHIDevice::GetDeviceName() const { return device_name_; }
 
-uint32_t MetalRHIDevice::GetGraphicsQueueFamilyIndex() const { return 0; }
+IRHICommandQueue *MetalRHIDevice::GetQueue(RHIQueueType type) const {
+  return type == RHIQueueType::Graphics ? graphics_queue_.get() : nullptr;
+}
 
-bool MetalRHIDevice::SupportsTextureFormat(RHITextureFormat format) const {
+std::unique_ptr<IRHITimelineFence>
+MetalRHIDevice::CreateTimelineFence(uint64_t initial_value) {
+  auto fence =
+      std::make_unique<MetalRHITimelineFence>(device_.get(), initial_value);
+  return fence->IsValid() ? std::move(fence) : nullptr;
+}
+
+bool MetalRHIDevice::SupportsTextureFormat(RHIFormat format) const {
   return HasTextureFormatFeatures(
       GetTextureFormatFeatures(format),
       TextureFormatFeature(RHITextureFormatFeature::Sampled));
 }
 
 RHITextureFormatFeatureFlags
-MetalRHIDevice::GetTextureFormatFeatures(RHITextureFormat format) const {
+MetalRHIDevice::GetTextureFormatFeatures(RHIFormat format) const {
   if (ToMetalPixelFormatImpl(format, false) == MTL::PixelFormatInvalid) {
     return 0;
   }
@@ -590,7 +600,7 @@ MetalRHIDevice::GetTextureFormatFeatures(RHITextureFormat format) const {
       TextureFormatFeature(RHITextureFormatFeature::BlitSrc) |
       TextureFormatFeature(RHITextureFormatFeature::BlitDst);
 
-  if (format == RHITextureFormat::D32_SFLOAT) {
+  if (format == RHIFormat::D32_SFLOAT) {
     return features |
            TextureFormatFeature(RHITextureFormatFeature::DepthAttachment);
   }
@@ -601,13 +611,13 @@ MetalRHIDevice::GetTextureFormatFeatures(RHITextureFormat format) const {
   if (!compressed) {
     features |= TextureFormatFeature(RHITextureFormatFeature::LinearFiltering);
     switch (format) {
-    case RHITextureFormat::R8_UNORM:
-    case RHITextureFormat::R8G8B8A8_UNORM:
-    case RHITextureFormat::R8G8B8A8_SRGB:
-    case RHITextureFormat::B8G8R8A8_UNORM:
-    case RHITextureFormat::B8G8R8A8_SRGB:
-    case RHITextureFormat::R16G16_SFLOAT:
-    case RHITextureFormat::R16G16B16A16_SFLOAT:
+    case RHIFormat::R8_UNORM:
+    case RHIFormat::R8G8B8A8_UNORM:
+    case RHIFormat::R8G8B8A8_SRGB:
+    case RHIFormat::B8G8R8A8_UNORM:
+    case RHIFormat::B8G8R8A8_SRGB:
+    case RHIFormat::R16G16_SFLOAT:
+    case RHIFormat::R16G16B16A16_SFLOAT:
       features |=
           TextureFormatFeature(RHITextureFormatFeature::ColorAttachment);
       break;
@@ -616,12 +626,12 @@ MetalRHIDevice::GetTextureFormatFeatures(RHITextureFormat format) const {
     }
 
     switch (format) {
-    case RHITextureFormat::R8_UNORM:
-    case RHITextureFormat::R8G8B8A8_UNORM:
-    case RHITextureFormat::B8G8R8A8_UNORM:
-    case RHITextureFormat::R16G16_SFLOAT:
-    case RHITextureFormat::R16G16B16A16_SFLOAT:
-    case RHITextureFormat::R32G32B32A32_SFLOAT:
+    case RHIFormat::R8_UNORM:
+    case RHIFormat::R8G8B8A8_UNORM:
+    case RHIFormat::B8G8R8A8_UNORM:
+    case RHIFormat::R16G16_SFLOAT:
+    case RHIFormat::R16G16B16A16_SFLOAT:
+    case RHIFormat::R32G32B32A32_SFLOAT:
       features |= TextureFormatFeature(RHITextureFormatFeature::Storage);
       break;
     default:
@@ -641,15 +651,15 @@ RHIBackendCapabilities MetalRHIDevice::GetCapabilities() const {
   capabilities.supports_buffer_readback = true;
   capabilities.supports_texture_readback = true;
   capabilities.supports_depth_sampling =
-      SupportsTextureFormat(RHITextureFormat::D32_SFLOAT);
+      SupportsTextureFormat(RHIFormat::D32_SFLOAT);
   capabilities.supports_mrt = true;
   capabilities.supports_swapchain_capture = true;
   capabilities.supports_compressed_texture_family_bc =
       device_->supportsBCTextureCompression();
   capabilities.supports_compressed_texture_family_etc2 =
-      SupportsTextureFormat(RHITextureFormat::ETC2_R8G8B8A8_UNORM_BLOCK);
+      SupportsTextureFormat(RHIFormat::ETC2_R8G8B8A8_UNORM_BLOCK);
   capabilities.supports_compressed_texture_family_astc =
-      SupportsTextureFormat(RHITextureFormat::ASTC_4x4_UNORM_BLOCK);
+      SupportsTextureFormat(RHIFormat::ASTC_4x4_UNORM_BLOCK);
   capabilities.max_color_attachments = 8;
   capabilities.max_texture_dimension_2d =
       device_->supportsFamily(MTL::GPUFamilyMac1) ||
@@ -752,9 +762,8 @@ bool MetalRHISwapchain::Recreate(uint32_t new_width, uint32_t new_height) {
   return CreateDepthTexture();
 }
 
-bool MetalRHISwapchain::AcquireNextImage(uint32_t &image_index, IRHISemaphore *,
-                                         IRHIFence *fence_to_signal) {
-  if (!layer_ || !device_) {
+bool MetalRHISwapchain::AcquireNextImage(RHIAcquiredImage *out_image) {
+  if (!out_image || !layer_ || !device_) {
     return false;
   }
   ReleaseCurrentDrawable();
@@ -769,14 +778,19 @@ bool MetalRHISwapchain::AcquireNextImage(uint32_t &image_index, IRHISemaphore *,
   current_drawable_->retain();
   pool->drain();
   device_->SetCurrentDrawable(current_drawable_);
-  image_index = 0;
-  if (auto *fence = dynamic_cast<MetalRHIFence *>(fence_to_signal)) {
-    fence->Reset();
-  }
+  out_image->image_index = 0;
+  out_image->present_token =
+      std::make_unique<MetalRHIPresentToken>(this, 0);
   return true;
 }
 
-bool MetalRHISwapchain::Present(uint32_t, IRHISemaphore *) {
+bool MetalRHISwapchain::Present(RHIAcquiredImage &&image) {
+  auto *token = dynamic_cast<MetalRHIPresentToken *>(
+      image.present_token.get());
+  if (!token || token->owner_ != this ||
+      token->image_index_ != image.image_index || !token->submitted_) {
+    return false;
+  }
   ReleaseCurrentDrawable();
   if (device_) {
     device_->ClearCurrentDrawable();
@@ -837,8 +851,8 @@ void *MetalRHISwapchain::NativeDepthImageView() const {
   return depth_texture_.get();
 }
 
-RHITextureFormat MetalRHISwapchain::GetColorFormat() const {
-  return RHITextureFormat::B8G8R8A8_SRGB;
+RHIFormat MetalRHISwapchain::GetColorFormat() const {
+  return RHIFormat::B8G8R8A8_SRGB;
 }
 
 bool MetalRHISwapchain::CreateDepthTexture() {
@@ -872,57 +886,138 @@ void MetalRHISwapchain::ResizeLayerDrawable() {
       static_cast<GLFWwindow *>(glfw_window_), layer_);
 }
 
-MetalRHISemaphore::MetalRHISemaphore(IRHIDevice *) {}
-
-MetalRHIFence::MetalRHIFence(IRHIDevice *, bool signaled)
-    : signaled_(signaled) {}
-
-MetalRHIFence::~MetalRHIFence() = default;
-
-bool MetalRHIFence::Wait(uint64_t) {
-  if (command_buffer_) {
-    command_buffer_->waitUntilCompleted();
-    command_buffer_.reset();
+MetalRHITimelineFence::MetalRHITimelineFence(MTL::Device *device,
+                                             uint64_t initial_value) {
+  if (device) {
+    event_.reset(device->newSharedEvent());
   }
-  signaled_ = true;
+  if (event_) {
+    event_->setSignaledValue(initial_value);
+  }
+}
+
+uint64_t MetalRHITimelineFence::GetCompletedValue() const {
+  return event_ ? event_->signaledValue() : 0;
+}
+
+bool MetalRHITimelineFence::Wait(uint64_t value, uint64_t timeout) {
+  if (!event_) {
+    return false;
+  }
+  const uint64_t timeout_ms =
+      timeout == UINT64_MAX
+          ? UINT64_MAX
+          : timeout / 1000000u + (timeout % 1000000u != 0 ? 1u : 0u);
+  return event_->waitUntilSignaledValue(value, timeout_ms);
+}
+
+bool MetalRHICommandQueue::Submit(const RHISubmitInfo &submit_info) {
+  if (!device_ || submit_info.command_buffers.empty()) {
+    return false;
+  }
+  std::vector<MetalRHICommandBuffer *> command_buffers;
+  command_buffers.reserve(submit_info.command_buffers.size());
+  for (IRHICommandBuffer *command_buffer : submit_info.command_buffers) {
+    auto *metal_command_buffer =
+        dynamic_cast<MetalRHICommandBuffer *>(command_buffer);
+    if (!metal_command_buffer || !metal_command_buffer->command_buffer_) {
+      return false;
+    }
+    command_buffers.push_back(metal_command_buffer);
+  }
+
+  MTL::CommandBuffer *first = command_buffers.front()->command_buffer_.get();
+  MTL::CommandBuffer *last = command_buffers.back()->command_buffer_.get();
+  for (const RHIFencePoint &point : submit_info.wait_fences) {
+    auto *fence = dynamic_cast<MetalRHITimelineFence *>(point.fence);
+    if (!fence || !fence->IsValid()) {
+      return false;
+    }
+    first->encodeWait(fence->NativeEvent(), point.value);
+  }
+  for (const RHIFencePoint &point : submit_info.signal_fences) {
+    auto *fence = dynamic_cast<MetalRHITimelineFence *>(point.fence);
+    if (!fence || !fence->IsValid()) {
+      return false;
+    }
+    last->encodeSignalEvent(fence->NativeEvent(), point.value);
+  }
+
+  MetalRHIPresentToken *present_token = nullptr;
+  if (submit_info.present_token) {
+    present_token =
+        dynamic_cast<MetalRHIPresentToken *>(submit_info.present_token);
+    if (!present_token || present_token->submitted_) {
+      return false;
+    }
+  }
+
+  for (MetalRHICommandBuffer *command_buffer : command_buffers) {
+    device_->TrackSubmittedCommandBuffer(command_buffer->command_buffer_.get());
+    command_buffer->command_buffer_->commit();
+    command_buffer->DrainAutoreleasePool();
+  }
+  if (present_token) {
+    present_token->submitted_ = true;
+  }
   return true;
 }
 
-void MetalRHIFence::Reset() {
-  command_buffer_.reset();
-  signaled_ = false;
-}
-
-void MetalRHIFence::Track(MTL::CommandBuffer *command_buffer) {
-  command_buffer_.reset();
-  if (command_buffer) {
-    command_buffer->retain();
-    command_buffer_.reset(command_buffer);
-    signaled_ = false;
+bool MetalRHICommandQueue::WaitIdle() {
+  if (!device_) {
+    return false;
   }
+  device_->WaitIdle();
+  return true;
 }
 
-MetalRHIBuffer::MetalRHIBuffer(IRHIDevice *device, size_t size, RHIBufferUsage,
-                               const void *data)
-    : size_(size) {
-  auto *metal_device = AsMetalDevice(device);
-  if (!metal_device || size == 0) {
+MetalRHIBuffer::MetalRHIBuffer(IRHIDevice *device, const RHIBufferDesc &desc)
+    : device_(AsMetalDevice(device)), size_(desc.size),
+      memory_class_(desc.memory_class) {
+  if (!device_ || desc.size == 0) {
+    LOG_ERROR("Cannot create Metal buffer with an invalid device or size");
     return;
   }
-  buffer_.reset(metal_device->NativeDevice()->newBuffer(
-      static_cast<NS::UInteger>(size), MTL::ResourceStorageModeShared));
+  const MTL::ResourceOptions storage_mode =
+      memory_class_ == RHIMemoryClass::GpuOnly
+          ? MTL::ResourceStorageModePrivate
+          : MTL::ResourceStorageModeShared;
+  buffer_.reset(device_->NativeDevice()->newBuffer(
+      static_cast<NS::UInteger>(desc.size), storage_mode));
   if (!buffer_) {
-    LOG_ERROR("Failed to create Metal buffer");
+    LOG_ERROR("Failed to create Metal buffer '{}', size={}", desc.debug_name,
+              desc.size);
     return;
   }
-  if (data) {
-    UpdateData(data, size, 0);
+  if (!desc.debug_name.empty()) {
+    buffer_->setLabel(NS::String::string(desc.debug_name.c_str(),
+                                         NS::UTF8StringEncoding));
+  }
+  if (desc.initial_data) {
+    const size_t initial_size =
+        desc.initial_data_size == 0 ? desc.size : desc.initial_data_size;
+    if (initial_size > desc.size ||
+        !UpdateData(desc.initial_data, initial_size, 0)) {
+      LOG_ERROR("Failed to upload initial data for Metal buffer '{}'",
+                desc.debug_name);
+      buffer_.reset();
+    }
   }
 }
 
 bool MetalRHIBuffer::UpdateData(const void *data, size_t size, size_t offset) {
   if (!data || !buffer_ || offset > size_ || size > size_ - offset) {
     return false;
+  }
+  if (memory_class_ == RHIMemoryClass::GpuOnly) {
+    MetalPtr<MTL::Buffer> staging(device_->NativeDevice()->newBuffer(
+        static_cast<NS::UInteger>(size), MTL::ResourceStorageModeShared));
+    if (!staging) {
+      return false;
+    }
+    std::memcpy(staging->contents(), data, size);
+    staging->didModifyRange(NS::Range::Make(0, size));
+    return CopyBuffer(staging.get(), 0, buffer_.get(), offset, size);
   }
   std::memcpy(static_cast<uint8_t *>(buffer_->contents()) + offset, data, size);
   buffer_->didModifyRange(NS::Range::Make(offset, size));
@@ -934,13 +1029,52 @@ bool MetalRHIBuffer::ReadData(void *out_data, size_t size,
   if (!out_data || !buffer_ || offset > size_ || size > size_ - offset) {
     return false;
   }
+  if (memory_class_ == RHIMemoryClass::GpuOnly) {
+    MetalPtr<MTL::Buffer> staging(device_->NativeDevice()->newBuffer(
+        static_cast<NS::UInteger>(size), MTL::ResourceStorageModeShared));
+    if (!staging ||
+        !CopyBuffer(buffer_.get(), offset, staging.get(), 0, size)) {
+      return false;
+    }
+    std::memcpy(out_data, staging->contents(), size);
+    return true;
+  }
   std::memcpy(out_data,
               static_cast<const uint8_t *>(buffer_->contents()) + offset, size);
   return true;
 }
 
+bool MetalRHIBuffer::CopyBuffer(MTL::Buffer *source, size_t source_offset,
+                                MTL::Buffer *destination,
+                                size_t destination_offset, size_t size) const {
+  if (!device_ || !device_->NativeQueue() || !source || !destination) {
+    return false;
+  }
+  MTL::CommandBuffer *command_buffer = device_->NativeQueue()->commandBuffer();
+  if (!command_buffer) {
+    return false;
+  }
+  command_buffer->retain();
+  MTL::BlitCommandEncoder *blit_encoder = command_buffer->blitCommandEncoder();
+  if (!blit_encoder) {
+    command_buffer->release();
+    return false;
+  }
+  blit_encoder->copyFromBuffer(
+      source, static_cast<NS::UInteger>(source_offset), destination,
+      static_cast<NS::UInteger>(destination_offset),
+      static_cast<NS::UInteger>(size));
+  blit_encoder->endEncoding();
+  command_buffer->commit();
+  command_buffer->waitUntilCompleted();
+  const bool succeeded =
+      command_buffer->status() == MTL::CommandBufferStatusCompleted;
+  command_buffer->release();
+  return succeeded;
+}
+
 MetalRHITexture::MetalRHITexture(IRHIDevice *device, uint32_t width,
-                                 uint32_t height, RHITextureFormat format,
+                                 uint32_t height, RHIFormat format,
                                  RHITextureUsage usage, const void *data)
     : width_(width), height_(height), layer_count_(1), format_(format),
       usage_(usage) {
@@ -951,7 +1085,7 @@ MetalRHITexture::MetalRHITexture(IRHIDevice *device, uint32_t width,
 }
 
 MetalRHITexture::MetalRHITexture(IRHIDevice *device, uint32_t face_size,
-                                 RHITextureFormat format, RHITextureUsage usage,
+                                 RHIFormat format, RHITextureUsage usage,
                                  uint32_t mip_levels,
                                  const CubeMapFaceData *faces)
     : width_(face_size), height_(face_size), layer_count_(6),
@@ -978,7 +1112,7 @@ MetalRHITexture::MetalRHITexture(IRHIDevice *device,
 
 MetalRHITexture::MetalRHITexture(IRHIDevice *device, uint32_t width,
                                  uint32_t height, uint32_t layers,
-                                 RHITextureFormat format, RHITextureUsage usage)
+                                 RHIFormat format, RHITextureUsage usage)
     : width_(width), height_(height), layer_count_(std::max(1u, layers)),
       format_(format), usage_(usage) {
   CreateTexture(device, usage, 1, false);
@@ -1085,6 +1219,10 @@ void MetalRHITexture::CreateTexture(IRHIDevice *device, RHITextureUsage usage,
                                     uint32_t mip_levels, bool cube) {
   auto *metal_device = AsMetalDevice(device);
   if (!metal_device) {
+    return;
+  }
+  if (artifact.target != RHIShaderTarget::MetalMSL) {
+    LOG_ERROR("Metal requires an explicitly typed MSL artifact");
     return;
   }
   device_ = metal_device;
@@ -1240,15 +1378,15 @@ MetalRHIShader::MetalRHIShader(IRHIDevice *device,
       artifact.entry_point.empty() ? std::string("main") : artifact.entry_point;
 
   std::filesystem::path source_path = artifact.source_path;
-  if (source_path.empty() && !artifact.compiled_path.empty()) {
-    source_path = SlangSourceForCompiledPath(artifact.compiled_path);
+  if (source_path.empty() && !artifact.artifact_path.empty()) {
+    source_path = SlangSourceForCompiledPath(artifact.artifact_path);
   }
 
-  std::string msl_source = artifact.target_source;
+  std::string msl_source = artifact.source_code;
   if (msl_source.empty()) {
     if (source_path.empty() || !std::filesystem::exists(source_path)) {
       LOG_ERROR("Metal shader source '{}' not found for artifact '{}'",
-                source_path.string(), artifact.compiled_path);
+                source_path.string(), artifact.artifact_path);
       return;
     }
 
@@ -1284,13 +1422,6 @@ MetalRHIShader::MetalRHIShader(IRHIDevice *device,
               entry_point, source_path.string());
   }
 }
-
-MetalRHIShader::MetalRHIShader(IRHIDevice *device, const std::string &file_path,
-                               RHIShaderStage stage)
-    : MetalRHIShader(device,
-                     RHIShaderArtifact{.stage = stage,
-                                       .target = RHIShaderTarget::MetalMSL,
-                                       .compiled_path = file_path}) {}
 
 MetalRHIBindGroupLayout::MetalRHIBindGroupLayout(
     std::vector<RHIBindGroupLayoutBinding> bindings)
@@ -1429,9 +1560,9 @@ MetalRHIPipeline::MetalRHIPipeline(IRHIDevice *device,
   if (!metal_device) {
     return;
   }
-  vertex_push_constant_binding_ = desc.vertex_push_constant_binding;
-  fragment_push_constant_binding_ = desc.fragment_push_constant_binding;
-  compute_push_constant_binding_ = desc.compute_push_constant_binding;
+  vertex_push_constant_binding_ = desc.vertex_transient_data_binding;
+  fragment_push_constant_binding_ = desc.fragment_transient_data_binding;
+  compute_push_constant_binding_ = desc.compute_transient_data_binding;
 
   std::unordered_map<uint32_t, std::vector<RHIBindGroupLayoutBinding>>
       bindings_by_set;
@@ -1479,27 +1610,27 @@ MetalRHIPipeline::MetalRHIPipeline(IRHIDevice *device,
   pipeline_desc->setDepthAttachmentPixelFormat(
       ToMetalPixelFormat(desc.depth_attachment_format));
 
-  const uint32_t color_count = desc.color_attachment_count;
-  for (uint32_t i = 0; i < color_count; ++i) {
+  for (size_t i = 0; i < desc.color_attachments.size(); ++i) {
+    const RHIColorAttachmentDesc &attachment = desc.color_attachments[i];
     auto *color_attachment = pipeline_desc->colorAttachments()->object(i);
     color_attachment->setPixelFormat(
-        ToMetalPixelFormat(desc.color_attachment_format));
+        ToMetalPixelFormat(attachment.format));
     color_attachment->setWriteMask(
-        ToMetalColorWriteMask(desc.color_write_mask));
-    color_attachment->setBlendingEnabled(desc.blend_enable);
-    if (desc.blend_enable) {
+        ToMetalColorWriteMask(attachment.write_mask));
+    color_attachment->setBlendingEnabled(attachment.blend_enable);
+    if (attachment.blend_enable) {
       color_attachment->setSourceRGBBlendFactor(
-          ToMetalBlendFactor(desc.source_color_blend_factor));
+          ToMetalBlendFactor(attachment.source_color_blend_factor));
       color_attachment->setDestinationRGBBlendFactor(
-          ToMetalBlendFactor(desc.destination_color_blend_factor));
+          ToMetalBlendFactor(attachment.destination_color_blend_factor));
       color_attachment->setRgbBlendOperation(
-          ToMetalBlendOperation(desc.color_blend_op));
+          ToMetalBlendOperation(attachment.color_blend_op));
       color_attachment->setSourceAlphaBlendFactor(
-          ToMetalBlendFactor(desc.source_alpha_blend_factor));
+          ToMetalBlendFactor(attachment.source_alpha_blend_factor));
       color_attachment->setDestinationAlphaBlendFactor(
-          ToMetalBlendFactor(desc.destination_alpha_blend_factor));
+          ToMetalBlendFactor(attachment.destination_alpha_blend_factor));
       color_attachment->setAlphaBlendOperation(
-          ToMetalBlendOperation(desc.alpha_blend_op));
+          ToMetalBlendOperation(attachment.alpha_blend_op));
     }
   }
 
@@ -1790,9 +1921,9 @@ bool MetalRHICommandBuffer::PushNativeConstants(uint32_t stage_flags,
   return true;
 }
 
-bool MetalRHICommandBuffer::PushConstants(IRHIPipeline *pipeline,
-                                          uint32_t stage_flags, uint32_t offset,
-                                          uint32_t size, const void *data) {
+bool MetalRHICommandBuffer::SetTransientShaderData(
+    IRHIPipeline *pipeline, uint32_t stage_flags, uint32_t offset,
+    uint32_t size, const void *data) {
   if (!pipeline) {
     return false;
   }
@@ -2023,20 +2154,6 @@ bool MetalRHICommandBuffer::EndTextureRendering(
   if (depth_texture) {
     depth_texture->SetState(RHITextureState::ShaderRead);
   }
-  return true;
-}
-
-bool MetalRHICommandBuffer::Submit(IRHISemaphore *, IRHISemaphore *,
-                                   IRHIFence *fence_to_signal) {
-  if (!command_buffer_) {
-    return false;
-  }
-  if (auto *fence = dynamic_cast<MetalRHIFence *>(fence_to_signal)) {
-    fence->Track(command_buffer_.get());
-  }
-  device_->TrackSubmittedCommandBuffer(command_buffer_.get());
-  command_buffer_->commit();
-  DrainAutoreleasePool();
   return true;
 }
 

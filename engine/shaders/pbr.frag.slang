@@ -84,7 +84,6 @@ cbuffer PBRConstants {
     int useOcclusionTexture;        // offset 240
     int useEmissiveTexture;         // offset 244
     int useIBL;                     // offset 248
-    float2 paddingEnd;
 };
 
 // Constants

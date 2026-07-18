@@ -1,6 +1,9 @@
 # Leisure Engine
 
-Leisure Engine is an experimental C++20 rendering and game-engine project. It currently uses Vulkan as its graphics backend and Slang for shader authoring and reflection, while keeping public rendering APIs suitable for future Metal and D3D12 backends.
+Leisure Engine is an experimental C++20 rendering and game-engine project. It
+supports Vulkan and Metal graphics backends and uses Slang for shader authoring
+and reflection, while keeping public rendering APIs suitable for future D3D12
+and other backends.
 
 ## Current Features
 
@@ -10,7 +13,7 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It cu
 - Depth-aware Depth of Field post processing with focus distance, focus range, aperture strength, and maximum blur radius controls.
 - macOS external `CAMetalLayer` hosting for Metal or MoltenVK, with host-driven `Engine::Tick()` lifecycle and explicit resize notification; see `docs/MACOS_EXTERNAL_SURFACE_HOST.md`.
 
-- Backend-independent RHI interfaces with a Vulkan implementation.
+- Backend-independent RHI interfaces with Vulkan and Metal implementations.
 - Graphics and compute pipelines.
 - Renderer-owned Render Textures consumed through the same `TextureHandle`
   material API as loaded textures.
@@ -72,9 +75,9 @@ backend and is not supported on macOS.
 - A C++20 compiler.
 - Ninja, Make, Visual Studio, or another CMake-supported build tool.
 - A Vulkan SDK.
-- A Slang installation that provides `slangConfig.cmake`, the Slang runtime,
-  `slangc`, and the standard compiler plugins. The Vulkan SDK currently
-  supplies this installation.
+- A Slang installation containing headers, the Slang runtime, `slangc`, and
+  the standard compiler plugins. It may provide `slangConfig.cmake`, but CMake
+  also supports the standard binary layout shipped by the Vulkan SDK.
 
 The usual setup points `VULKAN_SDK` at the installed SDK:
 
@@ -94,8 +97,9 @@ set PATH=%VULKAN_SDK%\Bin;%PATH%
 All other primary dependencies are vendored under `third_party/`, including the
 `stb_vorbis` source used by miniaudio's OGG decoder.
 
-CMake discovers Slang through its config package. To use a standalone or
-repository-local Slang build later, set:
+CMake first uses a discoverable Slang config package and otherwise constructs
+equivalent imported targets from a complete SDK layout. To use a standalone or
+repository-local Slang installation, set:
 
 ```sh
 cmake -S . -B build \
@@ -103,10 +107,10 @@ cmake -S . -B build \
 ```
 
 `LEISURE_SLANGC_EXECUTABLE` can override the compiler executable. Configuration
-fails immediately when the Slang package or `slangc` is unavailable. Runtime
-code does not inspect `VULKAN_SDK`; packaged applications first look for
-`slangc` beside their executable and development builds use the path selected
-by CMake.
+fails immediately when any required Slang header, runtime, compiler, or plugin
+is unavailable. Runtime code does not inspect `VULKAN_SDK`; packaged
+applications first look for `slangc` beside their executable and development
+builds use the path selected by CMake.
 
 ## Build
 
@@ -125,9 +129,13 @@ cmake --preset Default-release
 cmake --build --preset Default-release
 ```
 
-The `Default` preset selects Metal on macOS, D3D12 on Windows, and Vulkan on
-other platforms. Runtime binaries, shaders, and example assets are copied to
-`build/default/bin`.
+The `Default` preset selects Metal on macOS and Vulkan on Windows and Linux.
+D3D12 is rejected at configure time until that backend is implemented. Runtime
+binaries, shaders, and example assets are copied to `build/default/bin`.
+On Windows, the repository VS Code settings make CMake Tools load the installed
+Visual Studio developer environment automatically, so VS Code can be launched
+normally instead of from a Developer Command Prompt. Command-line Ninja builds
+still need a configured compiler environment.
 `LEISURE_RHI_BACKEND` selects the default backend for newly constructed engine
 configs. `LEISURE_RHI_BACKENDS` selects which backends are compiled in; macOS
 compiles `VULKAN;METAL` by default.
@@ -277,8 +285,13 @@ cpack --config build/CPackConfig.cmake -G ZIP
 
 The archive is written under `build/`. Its top-level application directory
 contains all example executables, `slangc`, Slang compiler plugins, and dynamic
-libraries in the same directory. Shaders and example assets remain in
-`shaders/` and `assets/`.
+libraries in the same directory. Engine shaders and example assets remain under
+`resources/engine/shaders/` and `resources/game/`.
+
+Windows packages copy only project-owned runtime components explicitly. They
+use the Vulkan loader and MSVC runtime supplied by the operating system or the
+documented platform prerequisites instead of redistributing arbitrary DLLs
+discovered from the build machine.
 
 On macOS the package also contains the Vulkan loader, MoltenVK, and a local ICD
 manifest, so it does not rely on `VULKAN_SDK` at runtime.
@@ -637,7 +650,9 @@ The current pre-game readiness review is tracked in
 
 ## Known Limitations
 
-- Vulkan is the only implemented backend.
+- Vulkan and Metal are implemented. D3D12 is planned; the implementation
+  architecture, milestones, and acceptance criteria are tracked in
+  [`docs/D3D12_RHI_INTEGRATION_PLAN.md`](docs/D3D12_RHI_INTEGRATION_PLAN.md).
 - Jolt is the only implemented physics backend.
 - The renderer and resource APIs are still evolving.
 - The current internal `ToolUI` backend uses Dear ImGui with GLFW and Vulkan.
