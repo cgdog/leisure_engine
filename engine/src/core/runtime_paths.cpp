@@ -62,9 +62,15 @@ std::optional<std::filesystem::path> DiscoverExecutable(std::string* error) {
 
 std::optional<std::filesystem::path> HomeDirectory() {
 #ifdef _WIN32
-    if (const char* value = std::getenv("USERPROFILE")) {
-        return Normalize(value);
+    char* value = nullptr;
+    size_t value_size = 0;
+    if (_dupenv_s(&value, &value_size, "USERPROFILE") == 0 && value &&
+        value_size > 1) {
+        const std::filesystem::path home = Normalize(value);
+        std::free(value);
+        return home;
     }
+    std::free(value);
 #else
     if (const char* value = std::getenv("HOME")) {
         return Normalize(value);

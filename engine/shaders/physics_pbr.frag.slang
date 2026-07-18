@@ -3,9 +3,7 @@ struct PSInput {
     float3 color : COLOR;
     float2 texcoord : TEXCOORD;
     float3 world_pos : TEXCOORD1;
-    float3 world_normal : NORMAL;
-    float3 world_tangent : TANGENT;
-    float3 world_bitangent : BITANGENT;
+    float3 world_normal : TEXCOORD2;
 };
 
 [[vk::binding(5, 0)]]
@@ -37,7 +35,7 @@ struct ShadowData {
 };
 
 [[vk::binding(10, 0)]]
-ConstantBuffer<ShadowData> gShadowData;
+ConstantBuffer<ShadowData> gShadowData : register(b10);
 
 [[vk::push_constant]]
 cbuffer PBRConstants {

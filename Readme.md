@@ -1,19 +1,18 @@
 # Leisure Engine
 
 Leisure Engine is an experimental C++20 rendering and game-engine project. It
-supports Vulkan and Metal graphics backends and uses Slang for shader authoring
-and reflection, while keeping public rendering APIs suitable for future D3D12
-and other backends.
+supports D3D12, Vulkan, and Metal graphics backends and uses Slang for shader
+authoring and reflection behind backend-neutral public rendering APIs.
 
 ## Current Features
 
-- Runtime windowed/borderless-fullscreen switching plus border, transparent-framebuffer, always-on-top, and mouse-passthrough controls through the backend-independent `IWindow` API.
+- Runtime windowed/borderless-fullscreen switching through `Engine::SetFullscreen` and `Engine::SetWindowMode`, plus lower-level border, transparent-framebuffer, always-on-top, and mouse-passthrough controls through the backend-independent `IWindow` API.
 - CPU scene picking from world rays or camera screen points with stable node-handle results; see `examples/scene_picking`.
 - Screenshot output encodes PNG, JPEG, or BMP according to the requested extension.
 - Depth-aware Depth of Field post processing with focus distance, focus range, aperture strength, and maximum blur radius controls.
 - macOS external `CAMetalLayer` hosting for Metal or MoltenVK, with host-driven `Engine::Tick()` lifecycle and explicit resize notification; see `docs/MACOS_EXTERNAL_SURFACE_HOST.md`.
 
-- Backend-independent RHI interfaces with Vulkan and Metal implementations.
+- Backend-independent RHI interfaces with D3D12, Vulkan, and Metal implementations.
 - Graphics and compute pipelines.
 - Renderer-owned Render Textures consumed through the same `TextureHandle`
   material API as loaded textures.
@@ -65,19 +64,20 @@ and other backends.
 - CMake helper `leisure_copy_runtime_assets` for attaching engine shaders and
   game asset directories to external runtime targets.
 
-Vulkan and Metal can be compiled into the same macOS build and selected at
-startup through `EngineConfig::graphics_backend`. D3D12 remains a future
-backend and is not supported on macOS.
+Vulkan and D3D12 can be compiled into the same Windows build, while Vulkan and
+Metal can be compiled into the same macOS build. Compiled backends are selected
+at startup through `EngineConfig::graphics_backend`.
 
 ## Requirements
 
 - CMake 3.26 or newer.
 - A C++20 compiler.
 - Ninja, Make, Visual Studio, or another CMake-supported build tool.
-- A Vulkan SDK.
 - A Slang installation containing headers, the Slang runtime, `slangc`, and
   the standard compiler plugins. It may provide `slangConfig.cmake`, but CMake
   also supports the standard binary layout shipped by the Vulkan SDK.
+- A Vulkan SDK when building the Vulkan backend. The Windows platform-default
+  D3D12 build does not require Vulkan headers or the Vulkan loader.
 
 The usual setup points `VULKAN_SDK` at the installed SDK:
 
@@ -87,7 +87,8 @@ export VULKAN_SDK="/path/to/VulkanSDK/<version>/<platform>"
 export PATH="$VULKAN_SDK/bin:$PATH"
 ```
 
-On Windows, set `VULKAN_SDK` through the Vulkan SDK installer or the developer shell:
+On Windows, set `VULKAN_SDK` only when compiling Vulkan or when using the
+Vulkan SDK's bundled Slang installation:
 
 ```bat
 set VULKAN_SDK=C:\VulkanSDK\<version>
@@ -129,20 +130,21 @@ cmake --preset Default-release
 cmake --build --preset Default-release
 ```
 
-The `Default` preset selects Metal on macOS and Vulkan on Windows and Linux.
-D3D12 is rejected at configure time until that backend is implemented. Runtime
-binaries, shaders, and example assets are copied to `build/default/bin`.
+The `Default` preset selects D3D12 on Windows, Metal on macOS, and Vulkan on
+Linux. Runtime binaries, shaders, and example assets are copied to
+`build/default/bin`.
 On Windows, the repository VS Code settings make CMake Tools load the installed
 Visual Studio developer environment automatically, so VS Code can be launched
 normally instead of from a Developer Command Prompt. Command-line Ninja builds
 still need a configured compiler environment.
 `LEISURE_RHI_BACKEND` selects the default backend for newly constructed engine
-configs. `LEISURE_RHI_BACKENDS` selects which backends are compiled in; macOS
+configs. `LEISURE_RHI_BACKENDS` selects which backends are compiled in; use
+`windows-rhi-debug` for a combined `VULKAN;D3D12` regression build, while macOS
 compiles `VULKAN;METAL` by default.
 
 ```cpp
 leisure::EngineConfig config;
-config.graphics_backend = leisure::RHIBackend::Metal;
+config.graphics_backend = leisure::RHIBackend::D3D12;
 ```
 
 After editing a Slang shader, regenerate checked-in SPIR-V files before rebuilding:
@@ -272,6 +274,8 @@ targets into concrete pipeline variants when needed.
 Set `EngineConfig::application_name` for the game name reported to the RHI and
 call `Engine::RequestShutdown()` from game logic when the main loop should
 exit without reaching through the platform window API.
+Call `Engine::SetFullscreen(true)` to enter borderless desktop fullscreen and
+`Engine::SetFullscreen(false)` to restore the previous windowed bounds.
 
 ## Packaging
 
@@ -650,12 +654,13 @@ The current pre-game readiness review is tracked in
 
 ## Known Limitations
 
-- Vulkan and Metal are implemented. D3D12 is planned; the implementation
-  architecture, milestones, and acceptance criteria are tracked in
-  [`docs/D3D12_RHI_INTEGRATION_PLAN.md`](docs/D3D12_RHI_INTEGRATION_PLAN.md).
+- D3D12, Vulkan, and Metal are implemented. Windows/D3D12 is the primary
+  development target; Linux and macOS native regression work is deferred to
+  later platform passes.
 - Jolt is the only implemented physics backend.
 - The renderer and resource APIs are still evolving.
-- The current internal `ToolUI` backend uses Dear ImGui with GLFW and Vulkan.
+- The internal `ToolUI` backends use Dear ImGui with GLFW and the active D3D12,
+  Vulkan, or Metal RHI.
 - `ToolUI` intentionally exposes a small common widget set rather than every Dear ImGui feature.
 - Runtime `OverlayUI` currently exposes draw primitives and HUD helpers, not
   input hit testing, focus, scrolling, clipping, rich text, or a global scale setting.

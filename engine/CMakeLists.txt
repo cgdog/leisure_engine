@@ -118,12 +118,19 @@ if("D3D12" IN_LIST LEISURE_RHI_BACKENDS)
         message(FATAL_ERROR "D3D12 RHI backend is only available on Windows")
     endif()
     target_compile_definitions(${engine_name} PRIVATE LEISURE_RHI_D3D12)
+    set(_leisure_d3d12ma_source
+        ${LEISURE_ENGINE_ROOT_DIR}/third_party/D3D12MemoryAllocator-3.2.0/src/D3D12MemAlloc.cpp)
     target_sources(${engine_name}
         PRIVATE
         src/rhi/backend/d3d12/d3d12_rhi_backend.cpp
         src/ui/d3d12_imgui_layer.cpp
-        ${LEISURE_ENGINE_ROOT_DIR}/third_party/D3D12MemoryAllocator-3.2.0/src/D3D12MemAlloc.cpp
+        ${_leisure_d3d12ma_source}
     )
+    if(MSVC)
+        set_source_files_properties(${_leisure_d3d12ma_source}
+            PROPERTIES COMPILE_OPTIONS
+                "/wd4100;/wd4189;/wd4324;/wd4505;/wd4701")
+    endif()
     target_include_directories(${engine_name} SYSTEM PRIVATE
         ${LEISURE_ENGINE_ROOT_DIR}/third_party/D3D12MemoryAllocator-3.2.0/include
     )
@@ -187,6 +194,9 @@ target_link_libraries(${engine_name} PRIVATE leisure_tinyexr ktx_read leisure_uf
 target_link_libraries(${engine_name} PRIVATE slang::slang)
 find_package(Threads REQUIRED)
 target_link_libraries(${engine_name} PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+if(WIN32)
+    target_link_libraries(${engine_name} PRIVATE winmm)
+endif()
 if(UNIX AND NOT APPLE)
     target_link_libraries(${engine_name} PRIVATE m)
 endif()

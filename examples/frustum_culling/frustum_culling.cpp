@@ -1,4 +1,5 @@
 #include "../common/gizmo_utils.h"
+#include "../common/example_runtime_options.h"
 
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
@@ -31,6 +32,14 @@ Material MakeMaterial(const Vec4 &color) {
 
 int main(int argc, char *argv[]) {
   SetLogLevel(LogLevel::Debug);
+
+  auto runtime_options =
+      leisure::examples::ParseExampleRuntimeOptions(argc, argv);
+  if (!runtime_options.valid) {
+    LOG_ERROR("{}", runtime_options.error_message);
+    return -1;
+  }
+  leisure::examples::ExampleRuntime runtime(runtime_options);
 
   EngineConfig config;
   config.window_title = "Leisure Engine - Frustum Culling";
@@ -171,6 +180,8 @@ int main(int argc, char *argv[]) {
   MeshHandle current_frustum_mesh = camera_frustum_mesh;
   scene->CreateUpdateScript(
       "update_controller", [&](SceneNode &, float delta_time) {
+        runtime.Update(engine);
+        delta_time = runtime.DeltaTime(delta_time);
         const IKeyboardDevice *keyboard = input->GetKeyboard();
         const IMouseDevice *mouse = input->GetMouse();
         if (keyboard->IsKeyDown(KeyCode::Escape)) {
@@ -269,5 +280,10 @@ int main(int argc, char *argv[]) {
       });
 
   engine.Run();
+  std::string report_error;
+  if (!runtime.WritePerformanceReport(engine, &report_error)) {
+    LOG_ERROR("{}", report_error);
+    return -1;
+  }
   return 0;
 }

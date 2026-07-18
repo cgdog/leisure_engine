@@ -3,6 +3,10 @@
   "properties": {
     "gTexture": {
       "type": "texture2D"
+    },
+    "gTextureUvTransform": {
+      "type": "vector4",
+      "default": [0, 0, 1, 1]
     }
   },
   "passes": [

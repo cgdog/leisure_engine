@@ -2,11 +2,11 @@
 
 namespace leisure {
 
-/** Published after the platform window content size changes. */
+/** Published after the drawable framebuffer size changes. */
 struct WindowResizeEvent {
-    /** New content width in logical window units. */
+    /** New drawable width in pixels. */
     int width = 0;
-    /** New content height in logical window units. */
+    /** New drawable height in pixels. */
     int height = 0;
 };
 

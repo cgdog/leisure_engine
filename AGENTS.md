@@ -25,10 +25,25 @@ reviewed and required no content change.
 - Language: C++20.
 - Build system: CMake.
 - IDE: VS Code.
-- Shader language: Slang (`.slang`), currently compiled to SPIR-V for Vulkan.
-- Current graphics backends: Vulkan and Metal.
+- Primary development platform: Windows 11 with D3D12. Prioritize Windows and
+  D3D12 implementation, debugging, and validation unless the user explicitly
+  requests another platform. Linux and macOS development and native regression
+  work are deferred to later platform passes; keep public APIs backend-neutral
+  so those backends remain maintainable.
+- Shader language: Slang (`.slang`), compiled to DXIL for D3D12 and SPIR-V for
+  Vulkan.
+- Current graphics backends: D3D12, Vulkan, and Metal.
 - Current physics backend: Jolt Physics 5.5.0.
-- Planned graphics backends: D3D12 and potentially others.
+- Potential future graphics backends may be added behind the existing RHI.
+
+Every graphics feature or fix must preserve the engine's backend-neutral
+rendering contract across D3D12, Vulkan, and Metal. Define the canonical
+coordinate, texture/UV, resource-state, shader-binding, and synchronization
+behavior first, then audit each backend's explicit native mapping. Do not fix
+one backend by introducing an unexplained shader-space flip, winding change,
+binding alias, or other behavior that makes the remaining backends diverge.
+See `docs/RENDERING_COORDINATE_CONVENTIONS.md` for the coordinate and UV
+contract.
 
 Do not use C++20 modules.
 
@@ -45,9 +60,12 @@ Do not use C++20 modules.
 - `engine/src/`: engine implementation.
 - `engine/src/animation/`: animation evaluation and GPU skinning-palette implementation.
 - `engine/src/physics/backend/jolt/`: private Jolt integration.
+- `engine/src/rhi/backend/d3d12/`: D3D12 RHI implementation details.
 - `engine/src/rhi/backend/vulkan/`: Vulkan RHI implementation details.
-- `engine/src/ui/`: internal `ToolUI` backend, currently Dear ImGui with
-  GLFW and Vulkan, plus the lightweight runtime overlay renderer.
+- `engine/src/rhi/backend/metal/`: Metal RHI implementation details.
+- `engine/src/ui/`: internal `ToolUI` backends, currently Dear ImGui with
+  GLFW plus D3D12, Vulkan, or Metal, and the lightweight runtime overlay
+  renderer.
 - `cmake/LeisureRuntimeAssets.cmake`: helper function for attaching engine
   shaders and game asset roots to external executable targets.
 - `cmake/LeisurePackaging.cmake`: runtime installation and ZIP/CPack rules.
@@ -85,8 +103,8 @@ Do not use C++20 modules.
 
 ## Build And Run
 
-Typical build (the `Default` preset selects Metal on macOS and Vulkan on
-Windows and Linux):
+Typical build (the `Default` preset selects D3D12 on Windows, Metal on macOS,
+and Vulkan on Linux):
 
 ```sh
 cmake --preset Default
@@ -112,8 +130,9 @@ The RHI backend is selected with the `LEISURE_RHI_BACKEND` CMake cache variable:
 cmake -S . -B build -DLEISURE_RHI_BACKEND=VULKAN
 ```
 
-`VULKAN` and `METAL` are implemented. `D3D12` remains a future backend and is
-rejected at configure time.
+`D3D12`, `VULKAN`, and `METAL` are implemented on their supported platforms.
+Use `LEISURE_RHI_BACKENDS` when a Windows regression build must compile both
+`D3D12` and `VULKAN` for runtime selection.
 
 Compile shaders with:
 
@@ -156,6 +175,9 @@ Main public layers:
 - `EngineConfig::application_name` names the application for backend tools,
   and `Engine::RequestShutdown` is the preferred game-level way to exit the
   main loop.
+- `Engine::SetFullscreen` enters or exits borderless desktop fullscreen while
+  preserving the previous windowed bounds. Runtime framebuffer resize is
+  applied at a safe frame boundary before acquiring the next swapchain image.
 - `leisure::PerformanceStats`: records FPS, frame/CPU time, executed draw calls, and triangle counts.
 - `leisure::Scene` / `leisure::SceneNode`: simple scene hierarchy and draw-call submission layer.
 - `leisure::IRenderer`: renderer-facing resource handles, graphics/compute pipeline creation, draw submission, compute dispatch, and depth-pass recording API.
@@ -204,7 +226,9 @@ Current implementation flow:
    `SetRenderGraphCallback`, and the renderer appends the main scene or
    post-processing passes.
 5. Backend-specific objects are created through factory functions in `engine/src/rhi/rhi_factory.cpp`.
-6. HDR environment maps are uploaded by `ResourceManager` and baked by the Vulkan backend into irradiance, prefiltered specular, and BRDF LUT textures for PBR IBL.
+6. HDR environment maps are uploaded by `ResourceManager` and baked by the
+   active RHI backend into irradiance, prefiltered specular, and BRDF LUT
+   textures for PBR IBL.
 7. Optional `ToolUI` rendering is owned by `Engine`; examples enable it through `EngineConfig::enable_tool_ui` and register `Engine::SetToolUICallback`.
 8. Optional runtime overlay rendering is owned by `Engine`; applications enable it through `EngineConfig::enable_overlay_ui` and register `Engine::SetOverlayUICallback`.
 9. Directional-shadow and physics examples add CSM depth passes through
@@ -1029,14 +1053,19 @@ Some examples currently use local absolute paths and direct GLFW input. That is 
 
 ## Known State And Priorities
 
-- Vulkan and Metal are working RHI backends.
-- D3D12 is a future target, so design new rendering APIs around abstract RHI concepts.
+- D3D12, Vulkan, and Metal are working RHI backends. Windows/D3D12 is the
+  primary development and validation target; Linux and macOS native work is
+  deferred until a later platform pass unless explicitly requested.
+- Continue designing rendering APIs around abstract RHI concepts even while
+  prioritizing D3D12 implementation work.
 - Primitive rendering is implemented for quad, sphere, capsule, cylinder, cube, icosphere, cone, and related meshes.
 - Jolt rigid bodies and `CharacterVirtual`-based capsule character control are integrated behind the public physics wrapper.
 - Instanced rendering supports per-instance transforms/colors through backend-independent renderer and scene APIs.
 - Performance statistics can be enabled through `EngineConfig::enable_performance_stats`; the shared overlay automatically enables `ToolUI`.
-- glTF loading and PBR material rendering exist, including GPU-baked diffuse irradiance and specular IBL in the Vulkan backend.
-- Compute pipelines, reflected storage-buffer binding, dispatch, and compute memory barriers are implemented by the renderer and Vulkan RHI.
+- glTF loading and PBR material rendering exist, including GPU-baked diffuse
+  irradiance and specular IBL in the active RHI backend.
+- Compute pipelines, reflected storage-buffer binding, dispatch, and compute
+  memory barriers are implemented by the renderer and current RHI backends.
 - `ToolUI` is the user-facing development/tooling UI API. Dear ImGui 1.92.6 is the current private backend and can be enabled per `Engine` instance.
 - `OverlayUI` is the user-facing runtime HUD drawing API. It renders after the
   scene/post-processing path and before Tool UI, and currently supports per-widget sizing rather than a global scale setting.

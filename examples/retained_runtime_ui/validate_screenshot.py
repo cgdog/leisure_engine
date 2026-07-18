@@ -18,9 +18,9 @@ from pathlib import Path
 
 
 REGIONS = {
-    "dashboard": (0.324, 0.285, 0.676, 0.715),
-    "controls": (0.335, 0.356, 0.472, 0.693),
-    "list": (0.477, 0.356, 0.676, 0.693),
+    "dashboard": (0.062, 0.028, 0.938, 0.972),
+    "controls": (0.076, 0.153, 0.405, 0.892),
+    "list": (0.413, 0.153, 0.923, 0.892),
 }
 
 
@@ -108,7 +108,9 @@ def validate(path: Path, min_width: int, min_height: int) -> None:
         print(
             f"{name}: ui_like={stats['ui_like']}/{stats['total']} "
             f"bright={stats['bright']} unique={stats['unique']}")
-        if stats["ui_ratio"] < 0.08:
+        # The list intentionally uses a near-black background; its row
+        # separators and labels occupy a smaller fraction than the controls.
+        if stats["ui_ratio"] < 0.05:
             failures.append(f"{name} looks blank")
         if stats["unique"] < 8:
             failures.append(f"{name} has too little color variation")

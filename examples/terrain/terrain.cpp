@@ -1,4 +1,6 @@
 
+#include "../common/example_runtime_options.h"
+
 #include <leisure/core/engine.h>
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/input/input_system.h>
@@ -46,6 +48,13 @@ Material MakeObjectMaterial(const Vec4 &color) {
 
 int main(int argc, char *argv[]) {
   SetLogLevel(LogLevel::Debug);
+  auto runtime_options =
+      leisure::examples::ParseExampleRuntimeOptions(argc, argv);
+  if (!runtime_options.valid) {
+    LOG_ERROR("{}", runtime_options.error_message);
+    return -1;
+  }
+  leisure::examples::ExampleRuntime runtime(runtime_options);
 
   EngineConfig config;
   config.window_title = "Leisure Engine - Terrain";
@@ -209,6 +218,8 @@ int main(int argc, char *argv[]) {
   Vec2 last_mouse_position(0.0f);
   scene->CreateUpdateScript("update_controller", [&](SceneNode &,
                                                      float delta_time) {
+    runtime.Update(engine);
+    delta_time = runtime.DeltaTime(delta_time);
     const IKeyboardDevice *keyboard = input->GetKeyboard();
     const IMouseDevice *mouse = input->GetMouse();
     if (keyboard->IsKeyDown(KeyCode::Escape)) {
@@ -319,6 +330,13 @@ int main(int argc, char *argv[]) {
   });
 
   engine.Run();
+  std::string perf_report_error;
+  const bool wrote_perf_report =
+      runtime.WritePerformanceReport(engine, &perf_report_error);
   terrain.Cleanup();
+  if (!wrote_perf_report) {
+    LOG_ERROR("{}", perf_report_error);
+    return -1;
+  }
   return 0;
 }

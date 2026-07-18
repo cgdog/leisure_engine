@@ -180,6 +180,28 @@ namespace leisure {
         void RequestShutdown();
 
         /**
+         * @brief Changes the engine-owned desktop window presentation mode.
+         *
+         * Runtime mode changes preserve the previous windowed bounds. The
+         * fullscreen mode is borderless desktop fullscreen rather than an
+         * exclusive display-mode switch.
+         * @return false when no compatible engine-owned window is available.
+         */
+        bool SetWindowMode(WindowMode mode);
+
+        /** Returns the active engine window presentation mode. */
+        WindowMode GetWindowMode() const;
+
+        /**
+         * @brief Enters or exits borderless desktop fullscreen mode.
+         * @return false when the window mode could not be changed.
+         */
+        bool SetFullscreen(bool fullscreen);
+
+        /** Returns whether the engine window is in borderless fullscreen. */
+        bool IsFullscreen() const;
+
+        /**
          * @brief Captures the next presented frame as PNG, JPEG, or BMP.
          *
          * Intended for visual tests, screenshots, and documentation tooling.
@@ -424,6 +446,8 @@ namespace leisure {
          */
         bool CreateSyncObjects();
         bool InitializeCascadedShadows();
+        void QueueFramebufferResize(int width, int height);
+        bool ApplyPendingFramebufferResize();
         
         /**
          * @brief Cleans up synchronization objects.
@@ -464,6 +488,7 @@ namespace leisure {
         uint32_t current_frame_ = 0;
         float elapsed_time_ = 0.0f;
         std::atomic<uint32_t> target_fps_{0};
+        std::atomic<uint64_t> pending_framebuffer_resize_{0};
         bool running_ = false;
         bool shutdown_requested_ = false;
         bool physics_paused_ = false;

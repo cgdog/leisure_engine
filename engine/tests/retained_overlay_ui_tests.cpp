@@ -1081,6 +1081,31 @@ TEST(RetainedOverlayUiTest, ButtonClickExecutesCommandOnce) {
     EXPECT_EQ(calls, 1);
 }
 
+TEST(RetainedOverlayUiTest, DpiScaleUsesLogicalLayoutAndPhysicalInput) {
+    UiContext ui;
+    ui.SetViewportSize(Vec2(400.0f, 200.0f));
+    ui.SetDpiScale(2.0f);
+    NodeId button = ui.CreateButton("ScaledButton");
+    ui.SetLayout(button, FixedLayout(100.0f, 10.0f, 40.0f, 30.0f));
+    ui.Tree().AddChild(ui.Tree().GetRoot(), button);
+    ui.SetCommand(button, "scaled-click");
+    int calls = 0;
+    ui.Commands().Register(
+        "scaled-click", [&](const CommandContext&) { ++calls; });
+
+    ui.LayoutIfNeeded();
+    const LayoutBox* root_layout = ui.GetLayout(ui.Tree().GetRoot());
+    ASSERT_NE(root_layout, nullptr);
+    EXPECT_FLOAT_EQ(root_layout->border_box.max.x, 200.0f);
+    EXPECT_FLOAT_EQ(root_layout->border_box.max.y, 100.0f);
+
+    ui.ProcessInput(ClickFrame(Vec2(220.0f, 40.0f),
+                               UiPointerEventType::Down));
+    ui.ProcessInput(ClickFrame(Vec2(220.0f, 40.0f),
+                               UiPointerEventType::Up));
+    EXPECT_EQ(calls, 1);
+}
+
 TEST(RetainedOverlayUiTest, PointerCaptureIsTrackedPerPointerId) {
     UiContext ui;
     NodeId left = ui.CreateButton("Left");

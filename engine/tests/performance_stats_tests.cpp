@@ -41,6 +41,20 @@ TEST(PerformanceStatsTest, BeginFrameClearsCpuScopeSamples) {
     EXPECT_TRUE(stats.GetSnapshot().cpu_scope_timings.empty());
 }
 
+TEST(PerformanceStatsTest, FpsIsDerivedFromSmoothedFrameTime) {
+    PerformanceStats stats({.smoothing_factor = 0.1f});
+
+    stats.BeginFrame(0.001f);
+    stats.EndFrame(0.5f);
+    stats.BeginFrame(0.100f);
+    stats.EndFrame(100.0f);
+
+    const PerformanceSnapshot& snapshot = stats.GetSnapshot();
+    EXPECT_NEAR(snapshot.frame_time_ms, 10.9f, 0.001f);
+    EXPECT_NEAR(snapshot.fps, 1000.0f / snapshot.frame_time_ms, 0.001f);
+    EXPECT_LT(snapshot.fps, 100.0f);
+}
+
 TEST(PerformanceStatsTest, ScopedCpuTimerRecordsOnDestruction) {
     PerformanceStats stats;
 

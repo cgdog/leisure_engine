@@ -20,9 +20,9 @@
 
 ## UI
 
-- `ToolUI` is backend-neutral immediate-mode development UI with windows, menus, widgets, tables, trees, canvas, images, child regions, drag/drop, and capture queries; Dear ImGui/GLFW/Vulkan stays internal.
+- `ToolUI` is backend-neutral immediate-mode development UI with windows, menus, widgets, tables, trees, canvas, images, child regions, drag/drop, and capture queries; Dear ImGui/GLFW plus D3D12, Vulkan, or Metal integration stays internal.
 - `OverlayUI` is lightweight runtime HUD drawing: panels, styled/localized text, progress bars, images, screen/world lines and labels, anchors, linear/flow layouts, and world projection.
-- Retained runtime UI builds interactive retained widgets/layout over the runtime UI path. Use `examples/runtime_overlay` and `retained_runtime_ui`.
+- Retained runtime UI builds interactive retained widgets/layout over the runtime UI path. Authored layout coordinates are logical pixels: `UiContext` divides the physical viewport and input by DPI for layout/hit testing, then the overlay renderer scales retained draw commands back to physical pixels. Use an anchor wrapper when a panel needs anchored placement and vertical/horizontal child layout, because one node's `LayoutMode` controls both its placement behavior and its children. Use `examples/runtime_overlay` and `retained_runtime_ui`.
 
 ## Terrain
 

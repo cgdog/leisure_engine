@@ -69,7 +69,7 @@ int main() {
   node->SetMesh(result.handle);
   Material material;
   material.SetShader(shader);
-  material.SetVector4(ParameterId::FromName("baseColorFactor"),
+  material.SetVector4(ParameterId::Literal("baseColor"),
                       Vec4(0.15f, 0.65f, 0.95f, 1.0f));
   node->SetMaterialHandle(assets->CreateMaterialHandle(material));
 

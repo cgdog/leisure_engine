@@ -36,7 +36,7 @@ struct ForwardTile {
 };
 
 [[vk::binding(11, 0)]]
-ConstantBuffer<ForwardPlusFrame> gForwardPlusFrame;
+ConstantBuffer<ForwardPlusFrame> gForwardPlusFrame : register(b11);
 
 [[vk::binding(12, 0)]]
 StructuredBuffer<ForwardLight> gForwardPlusLights;
@@ -59,7 +59,7 @@ struct LocalShadowData {
 };
 
 [[vk::binding(16, 0)]]
-ConstantBuffer<LocalShadowData> gLocalShadowData;
+ConstantBuffer<LocalShadowData> gLocalShadowData : register(b16);
 
 [[vk::push_constant]]
 cbuffer ForwardPlusMaterial {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -100,10 +101,13 @@ private:
   TextureHandle texture_handle_ = INVALID_TEXTURE;
   std::vector<BufferHandle> data_buffer_handles_;
   BufferHandle current_data_buffer_handle_ = INVALID_BUFFER;
-  GPUData gpu_data_;
   uint32_t rendered_layer_count_ = 0;
   std::vector<DrawCall> graph_shadow_draws_;
   std::vector<DrawCall> graph_empty_draws_;
+  std::array<std::byte, 8> gpu_data_alignment_padding_{};
+  // Keep the explicitly aligned GPU upload block last and make its required
+  // cache-independent object-layout padding visible to warning-enabled builds.
+  GPUData gpu_data_;
 };
 
 } // namespace leisure

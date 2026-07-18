@@ -438,6 +438,52 @@ TEST(ShaderReflectionTest, PreservesSeparateDXILSamplerRegister) {
   EXPECT_EQ(binding.sampler_binding, 0u);
 }
 
+TEST(ShaderReflectionTest, ClassifiesDXILUnorderedAccessAsWritableStorage) {
+  const ResourceLocator locator = MakeShaderLocator();
+  Renderer renderer(locator);
+
+  ShaderLayout layout;
+  RHIShaderStage stage = RHIShaderStage::Vertex;
+  ASSERT_TRUE(renderer.ReflectShaderModuleLayoutForBackend(
+      "engine://shaders/compute_scale.comp.slang", "main",
+      RHIBackend::D3D12, &layout, &stage));
+
+  ASSERT_EQ(stage, RHIShaderStage::Compute);
+  const auto reflected = std::find_if(
+      layout.descriptor_bindings.begin(), layout.descriptor_bindings.end(),
+      [](const ShaderDescriptorBinding &binding) {
+        return binding.name == "gValues";
+      });
+  ASSERT_NE(reflected, layout.descriptor_bindings.end());
+  EXPECT_EQ(reflected->binding, 0u);
+  EXPECT_EQ(reflected->descriptor_type,
+            RHIDescriptorType::ReadWriteStorageBuffer);
+}
+
+TEST(ShaderReflectionTest, KeepsDXILFrameCBVAwayFromTransientDataRegister) {
+  const ResourceLocator locator = MakeShaderLocator();
+  Renderer renderer(locator);
+
+  ShaderLayout layout;
+  RHIShaderStage stage = RHIShaderStage::Vertex;
+  ASSERT_TRUE(renderer.ReflectShaderModuleLayoutForBackend(
+      "engine://shaders/deferred_lighting.frag.slang", "main",
+      RHIBackend::D3D12, &layout, &stage));
+
+  ASSERT_EQ(stage, RHIShaderStage::Fragment);
+  ASSERT_GT(layout.push_constant_size, 0u);
+  EXPECT_EQ(layout.fragment_push_constant_binding, 0u);
+  const auto frame = std::find_if(
+      layout.descriptor_bindings.begin(), layout.descriptor_bindings.end(),
+      [](const ShaderDescriptorBinding &binding) {
+        return binding.name == "gForwardPlusFrame";
+      });
+  ASSERT_NE(frame, layout.descriptor_bindings.end());
+  EXPECT_EQ(frame->descriptor_type, RHIDescriptorType::UniformBuffer);
+  EXPECT_EQ(frame->binding, 11u);
+  EXPECT_NE(frame->binding, layout.fragment_push_constant_binding);
+}
+
 TEST(ShaderCompilerArgumentsTest, BuildsDXILArgumentsWithShaderModel) {
   const std::vector<std::string> arguments =
       ShaderCompiler::BuildSlangCompileArguments(

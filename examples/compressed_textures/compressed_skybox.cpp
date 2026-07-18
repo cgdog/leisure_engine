@@ -1,4 +1,6 @@
 
+#include "../common/example_runtime_options.h"
+
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
 #include <leisure/core/logger.h>
@@ -16,9 +18,17 @@ using namespace leisure;
 int main(int argc, char* argv[]) {
     SetLogLevel(LogLevel::Debug);
 
+    auto runtime_options =
+        leisure::examples::ParseExampleRuntimeOptions(argc, argv);
+    if (!runtime_options.valid) {
+        LOG_ERROR("{}", runtime_options.error_message);
+        return -1;
+    }
+    leisure::examples::ExampleRuntime runtime(runtime_options);
+
     std::string skybox_path = "game://compressed_textures/cubemap_yokohama_basis_rd.ktx2";
-    if (argc > 1) {
-        skybox_path = argv[1];
+    if (!runtime_options.positional_args.empty()) {
+        skybox_path = runtime_options.positional_args.front();
     }
 
     EngineConfig config;
@@ -59,16 +69,28 @@ int main(int argc, char* argv[]) {
     Camera camera(camera_config);
     scene->SetActiveCamera(&camera);
 
-    float yaw = 0.0f;
+    CameraController::Config controller_config;
+    controller_config.mode = CameraControlMode::Orbit;
+    controller_config.enable_movement = false;
+    controller_config.look_sensitivity = 0.004f;
+    controller_config.zoom_sensitivity = 0.2f;
+    controller_config.min_distance = 0.5f;
+    controller_config.max_distance = 5.0f;
+    auto *camera_controller_node =
+        scene->CreateNodeForSetup("camera_controller");
+    CameraController *camera_controller =
+        camera_controller_node->AddScript<CameraController>(
+            &camera, input, controller_config);
+    camera_controller->SetTarget(Vec3(0.0f));
+    camera_controller->SetDistance(1.0f);
+
     scene->CreateUpdateScript("update_controller", [&](SceneNode&, float delta_time) {
+        (void)delta_time;
+        runtime.Update(engine);
         if (input->GetKeyboard()->IsKeyDown(KeyCode::Escape)) {
             window->RequestClose();
             return;
         }
-
-        yaw += Radians(6.0f) * delta_time;
-        camera.SetPosition(Vec3(std::sin(yaw), 0.1f, std::cos(yaw)));
-        camera.LookAt(Vec3(0.0f));
 
         const int width = std::max(1, window->GetFramebufferWidth());
         const int height = std::max(1, window->GetFramebufferHeight());
@@ -77,5 +99,10 @@ int main(int argc, char* argv[]) {
     });
 
     engine.Run();
+    std::string perf_report_error;
+    if (!runtime.WritePerformanceReport(engine, &perf_report_error)) {
+        LOG_ERROR("{}", perf_report_error);
+        return -1;
+    }
     return 0;
 }

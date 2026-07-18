@@ -1,3 +1,4 @@
+#include <leisure/core/engine.h>
 #include <leisure/core/window.h>
 #include <leisure/rhi/rhi_swapchain.h>
 
@@ -86,6 +87,15 @@ TEST(ExternalSurfaceWindowTest, PreservesHostHandleAndPublishesResize) {
     EXPECT_EQ(window->GetFramebufferWidth(), 1000);
     EXPECT_EQ(callback_width, 1000);
     EXPECT_EQ(callback_height, 500);
+}
+
+TEST(EngineWindowModeTest, UninitializedEngineRejectsRuntimeModeChanges) {
+    Engine engine;
+
+    EXPECT_EQ(engine.GetWindowMode(), WindowMode::Windowed);
+    EXPECT_FALSE(engine.IsFullscreen());
+    EXPECT_FALSE(engine.SetFullscreen(true));
+    EXPECT_FALSE(engine.SetWindowMode(WindowMode::BorderlessFullscreen));
 }
 
 } // namespace

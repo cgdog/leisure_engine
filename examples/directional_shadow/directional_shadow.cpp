@@ -1,4 +1,6 @@
 
+#include "../common/example_runtime_options.h"
+
 #include <leisure/core/engine.h>
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/core/window.h>
@@ -33,6 +35,13 @@ Vec3 DirectionFromAngles(float azimuth, float elevation) {
 
 int main(int argc, char *argv[]) {
   SetLogLevel(LogLevel::Debug);
+  auto runtime_options =
+      leisure::examples::ParseExampleRuntimeOptions(argc, argv);
+  if (!runtime_options.valid) {
+    LOG_ERROR("{}", runtime_options.error_message);
+    return -1;
+  }
+  leisure::examples::ExampleRuntime runtime(runtime_options);
 
   EngineConfig config;
   config.window_title = "Leisure Engine - Cascaded Directional Shadows";
@@ -200,6 +209,8 @@ int main(int argc, char *argv[]) {
 
   scene->CreateUpdateScript(
       "update_controller", [&](SceneNode &, float delta_time) {
+        runtime.Update(engine);
+        delta_time = runtime.DeltaTime(delta_time);
         const IKeyboardDevice *keyboard = input->GetKeyboard();
         if (keyboard->IsKeyDown(KeyCode::Left)) {
           camera_azimuth -= delta_time;
@@ -258,7 +269,10 @@ int main(int argc, char *argv[]) {
             compute_buffer != INVALID_BUFFER) {
           graph.AddPass(
               "Compute Validation",
-              [](RenderGraphPassBuilder &builder) { builder.SetSideEffect(); },
+              [compute_buffer](RenderGraphPassBuilder &builder) {
+                builder.WriteStorageBuffer(compute_buffer);
+                builder.SetSideEffect();
+              },
               [&](const RenderGraphContext &context) {
                 return renderer->DispatchCompute(context.command_buffer,
                                                  compute_pipeline, 1, 1, 1,
@@ -268,6 +282,13 @@ int main(int argc, char *argv[]) {
       });
 
   engine.Run();
+  std::string perf_report_error;
+  const bool wrote_perf_report =
+      runtime.WritePerformanceReport(engine, &perf_report_error);
   renderer->DestroyBuffer(compute_buffer);
+  if (!wrote_perf_report) {
+    LOG_ERROR("{}", perf_report_error);
+    return -1;
+  }
   return 0;
 }

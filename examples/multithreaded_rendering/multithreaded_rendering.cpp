@@ -9,6 +9,7 @@
 #include <leisure/ui/tool_ui.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <memory>
@@ -134,6 +135,15 @@ int main(int argc, char *argv[]) {
   constexpr int kRows = (kMaxObjectCount + kColumns - 1) / kColumns;
   const std::vector<int> grid_order =
       MakeCenteredGridOrder(kColumns, kRows, kMaxObjectCount);
+  std::array<MaterialHandle, 16> palette_materials{};
+  for (int z = 0; z < 4; ++z) {
+    for (int x = 0; x < 4; ++x) {
+      const int palette_index = z * 4 + x;
+      palette_materials[static_cast<size_t>(palette_index)] =
+          assets->CreateMaterialHandle(
+              MakeMaterial(shader, MakeObjectColor(palette_index, 4, 4)));
+    }
+  }
 
   int active_object_count = kDefaultObjectCount;
   bool animate_objects = false;
@@ -157,9 +167,9 @@ int main(int argc, char *argv[]) {
 
       SceneNode *node = scene->CreateNodeForSetup("render_stress_object");
       node->SetMesh(use_sphere ? sphere : cube);
-      const Vec4 color = MakeObjectColor(grid_index, kColumns, kRows);
+      const int palette_index = (z % 4) * 4 + (x % 4);
       node->SetMaterialHandle(
-          assets->CreateMaterialHandle(MakeMaterial(shader, color)));
+          palette_materials[static_cast<size_t>(palette_index)]);
       node->SetFrustumCullingEnabled(frustum_culling);
       node->GetTransform().SetPosition(Vec3(
           fx * 1.15f, 0.35f * std::sin(fx * 0.27f + fz * 0.19f), fz * 1.15f));

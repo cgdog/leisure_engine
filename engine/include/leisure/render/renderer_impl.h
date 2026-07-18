@@ -24,6 +24,7 @@ namespace leisure {
 class IRHICommandBuffer;
 class IRHITimestampQueryPool;
 class DeferredRendering;
+class RenderGraphPassBuilder;
 struct RenderGraphBarrierBatch;
 struct RenderGraphGpuTimestampSample;
 struct RuntimeOverlayDrawData;
@@ -410,9 +411,12 @@ private:
                                    std::vector<const DrawCall *> *visible_draws,
                                    size_t *visible_count);
   bool ExecutePrepareDrawJob(PrepareDrawContext *context, uint32_t job_index);
-  bool CanAutoInstanceDraw(const DrawCall &draw);
+  bool CanAutoInstanceDraw(const DrawCall &draw,
+                           PipelineHandle pipeline) const;
   AutoInstanceBatchResult
   BuildAutoInstancedDraws(const std::vector<const DrawCall *> &visible_draws,
+                          ShaderPassType pass_type, RHIFormat color_format,
+                          uint32_t color_attachment_count, bool has_depth,
                           std::vector<DrawCall> *render_draws);
   std::vector<MeshResource::SubmeshRange>
   BuildSubmeshRanges(const MeshData &mesh_data,
@@ -423,6 +427,7 @@ private:
       const DrawCall &draw, ShaderPassType pass_type = ShaderPassType::Forward,
       RHIFormat color_format = RHIFormat::B8G8R8A8_SRGB,
       uint32_t color_attachment_count = 1, bool has_depth = true);
+  RenderQueue ResolveDrawRenderQueue(const DrawCall &draw) const;
   PipelineHandle ResolveShaderPassVariant(
       MaterialShaderResource &shader, MaterialShaderResource::Pass &pass,
       const std::vector<std::string> &keywords, const RenderState &render_state,
@@ -453,6 +458,7 @@ private:
   bool EndBackbufferPass(IRHICommandBuffer *command_buffer,
                          uint32_t image_index);
   void UpdateForwardPlusBuffers();
+  void DeclareFrameSampledTextures(RenderGraphPassBuilder &builder) const;
   void AddDefaultFramePasses(RenderGraph *graph, uint32_t image_index);
   SceneRenderGraphOutputs AddForwardScenePasses(RenderGraph *graph,
                                                 uint32_t image_index);

@@ -1237,7 +1237,7 @@ public:
     void SetLimits(const UiLimits& limits);
     const UiLimits& GetLimits() const { return limits_; }
 
-    /** Sets physical viewport size and DPI scale used by layout. */
+    /** Sets the physical viewport and logical-to-physical DPI scale. */
     void SetViewportSize(Vec2 size);
     Vec2 GetViewportSize() const { return viewport_size_; }
     void SetDpiScale(float scale);

@@ -648,6 +648,7 @@ TEST(MaterialSchemaMigrationTest, PreservesResetsAddsAndRemovesParameters) {
   EXPECT_EQ(report.type_resets, 1u);
   EXPECT_EQ(report.removed, 2u);
   EXPECT_TRUE(report.Changed());
+  EXPECT_TRUE(report.IsLossy());
   ASSERT_NE(migrated.GetValue("kept"), nullptr);
   EXPECT_EQ(migrated.GetValue("kept")->type, ShaderPropertyType::Float);
   ASSERT_NE(migrated.GetValue("changed"), nullptr);
@@ -658,6 +659,14 @@ TEST(MaterialSchemaMigrationTest, PreservesResetsAddsAndRemovesParameters) {
   ASSERT_NE(migrated.GetBuffers().find("gSkinning"),
             migrated.GetBuffers().end());
   EXPECT_NE(diagnostic.find("type_resets=1"), std::string::npos);
+}
+
+TEST(MaterialSchemaMigrationTest, DefaultsOnlyMigrationIsNotLossy) {
+  MaterialSchemaMigrationReport report;
+  report.defaults_added = 3;
+
+  EXPECT_TRUE(report.Changed());
+  EXPECT_FALSE(report.IsLossy());
 }
 
 TEST(MaterialSchemaMigrationTest, EmptySchemaPreservesOpenParameterSet) {

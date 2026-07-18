@@ -4,7 +4,7 @@
 
 - `EngineConfig` controls windowing, backend, VSync/FPS limiting, frames in flight, UI, shader hot reload, performance sampling, physics, audio, cascaded shadows, input, runtime paths, and render threading.
 - Use `Application::OnStart/OnUpdate/OnShutdown` or Engine callbacks. Per-frame order is update, physics, component scripts, immutable render extraction, overlay, RenderGraph, scene/post passes, overlay/ToolUI, present.
-- Use `RequestShutdown`, close-request interception, PNG/JPEG/BMP screenshots, time/performance accessors, and subsystem getters from `core/engine.h`. Runtime desktop integration uses `IWindow` for windowed/borderless-fullscreen mode, decoration, always-on-top, mouse passthrough, and transparent-framebuffer queries; transparency is selected at creation. Standalone window/RHI tools create the platform implementation through `CreatePlatformWindow`.
+- Use `RequestShutdown`, `SetWindowMode` / `SetFullscreen`, close-request interception, PNG/JPEG/BMP screenshots, time/performance accessors, and subsystem getters from `core/engine.h`. Runtime desktop integration uses `IWindow` for windowed/borderless-fullscreen mode, decoration, always-on-top, mouse passthrough, and transparent-framebuffer queries; transparency is selected at creation. Engine defers framebuffer-triggered swapchain and frame-sync recreation until event polling has returned, before acquiring the next image, so resize/fullscreen callbacks cannot invalidate current-frame pointers. Standalone window/RHI tools create the platform implementation through `CreatePlatformWindow`.
 - Runtime paths and logical resource lookup live in `runtime_paths.h`, `resource_locator.h`, and `docs/RUNTIME_RESOURCE_PATH_ARCHITECTURE.md`. Missing resource candidates canonicalize their deepest existing prefix and then append the missing suffix, while existing symlinks are still resolved before mount-boundary validation.
 - macOS AppKit/screen-saver hosts can supply an external `CAMetalLayer`, drive frames with `Engine::Tick`, forward input, and notify framebuffer resizing. Follow `docs/MACOS_EXTERNAL_SURFACE_HOST.md`; the host retains the layer and owns AppKit events.
 
@@ -25,7 +25,7 @@
 ## Localization and utilities
 
 - `Localization` and `LocalizedText` manage locale-keyed strings used by runtime UI.
-- Core utilities include logging, time, transforms/cameras, lock-free queues, layers, performance snapshots, and CPU/GPU pass timing.
+- Core utilities include logging, time, transforms/cameras, lock-free queues, layers, performance snapshots, and CPU/GPU pass timing. `PerformanceStats` smooths wall-clock frame time and derives FPS from that value so both fields remain reciprocal; do not independently smooth instantaneous `1/delta`, which lets a short startup frame create a false FPS decay. Explicit `EngineConfig::target_fps` / `Engine::SetTargetFPS` pacing is independent of VSync; Windows requests 1 ms timer resolution only while a capped `Engine::Run` is active so high-rate caps do not quantize to the default scheduler tick.
 
 ## Primary examples
 

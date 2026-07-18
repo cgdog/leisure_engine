@@ -235,8 +235,8 @@ bool ParsePropertyDefault(ShaderPropertyType type, const Json &value,
     if (!ReadVector(value, 16, components))
       return false;
     Mat4 matrix(1.0f);
-    for (size_t column = 0; column < 4; ++column) {
-      for (size_t row = 0; row < 4; ++row) {
+    for (int column = 0; column < 4; ++column) {
+      for (int row = 0; row < 4; ++row) {
         matrix[column][row] = components[column * 4 + row];
       }
     }

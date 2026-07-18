@@ -7,12 +7,15 @@ cmake --preset Default
 cmake --build --preset Default
 ```
 
-`Default` selects Metal on macOS and Vulkan on Windows and Linux. D3D12 is
-rejected during configuration until its backend is implemented.
+`Default` selects D3D12 on Windows, Metal on macOS, and Vulkan on Linux.
 Use the paired `Default-debug` and `Default-release` configure/build presets
 when the configuration must be explicit; they use separate build directories.
 Use an explicit `LEISURE_RHI_BACKEND` configuration only for backend-specific
 validation.
+Windows/D3D12 is the primary development and validation platform. Defer Linux
+and macOS native implementation/regression work until a later platform pass
+unless the user explicitly requests it, while keeping source contracts
+backend-neutral.
 On Windows, the tracked VS Code settings force CMake Tools to load the installed
 Visual Studio developer environment for preset configure and build operations,
 so launching VS Code normally is sufficient. Ninja builds started directly from
@@ -32,11 +35,14 @@ do not copy a recursive dependency scan from the developer machine.
 
 - Public/core change: focused unit tests plus affected examples.
 - Renderer/RenderGraph/RHI change: renderer tests, RHI conformance, and relevant display smoke screenshots.
-- Public RHI changes require Windows/Linux Vulkan and macOS Vulkan/Metal build
-  coverage; backend-native headers must not be parsed on unsupported platforms.
+- Public RHI changes prioritize Windows D3D12 coverage. Run Linux Vulkan and
+  macOS Vulkan/Metal native coverage during their later platform pass or when
+  explicitly requested; backend-native headers still must not be parsed on
+  unsupported platforms.
   Queue/timeline or swapchain changes also require token ownership and window
   conformance coverage.
 - Visual feature: build/run its example with fixed-frame options and compare artifacts using `tools/example_smoke_runner.py` and `tools/screenshot_diff.py`.
+- `compressed_skybox`, `compressed_texture_quad`, `directional_shadow`, `terrain`, `frustum_culling`, `runtime_overlay`, and `multithreaded_rendering` accept the shared fixed-frame screenshot/performance options. For performance-decay reports, compare `cpu_frame_time_ms` and named CPU scopes at an early and a late fixed frame in an optimized build; the displayed FPS alone is not leak evidence.
 - Ownership/hot path: shared-pointer allowlist check and benchmarks where relevant.
 - Packaging/runtime paths: clean configure and packaging/runtime-asset tests; preserve offline builds.
 

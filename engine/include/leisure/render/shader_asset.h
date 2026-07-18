@@ -98,6 +98,9 @@ struct MaterialSchemaMigrationReport {
     bool Changed() const {
         return defaults_added != 0 || type_resets != 0 || removed != 0;
     }
+
+    /** Returns true when migration discarded or reset authored data. */
+    bool IsLossy() const { return type_resets != 0 || removed != 0; }
 };
 
 /**

@@ -155,11 +155,13 @@ size_t HashMaterialParameters(const MaterialParameters &material) {
 struct AutoInstanceBatchKey {
   PipelineHandle pipeline = INVALID_PIPELINE;
   MeshHandle mesh = INVALID_MESH;
+  MaterialHandle material = INVALID_MATERIAL;
   uint32_t submesh_index = 0;
   size_t material_hash = 0;
 
   bool operator==(const AutoInstanceBatchKey &other) const {
     return pipeline == other.pipeline && mesh == other.mesh &&
+           material == other.material &&
            submesh_index == other.submesh_index &&
            material_hash == other.material_hash;
   }
@@ -170,6 +172,7 @@ struct AutoInstanceBatchKeyHash {
     size_t hash = 0;
     HashCombine(&hash, static_cast<size_t>(key.pipeline));
     HashCombine(&hash, static_cast<size_t>(key.mesh));
+    HashCombine(&hash, static_cast<size_t>(key.material));
     HashCombine(&hash, static_cast<size_t>(key.submesh_index));
     HashCombine(&hash, key.material_hash);
     return hash;
@@ -1307,7 +1310,10 @@ bool ReflectShaderModuleLayoutWithSlang(
     } else if (category == slang::ParameterCategory::ConstantBuffer) {
       descriptor.descriptor_type = RHIDescriptorType::UniformBuffer;
     } else if (category == slang::ParameterCategory::UnorderedAccess) {
-      descriptor.descriptor_type = RHIDescriptorType::ReadOnlyStorageBuffer;
+      // Slang reports RWStructuredBuffer and other UAV declarations through
+      // UnorderedAccess on DXIL. Treating this category as an SRV produces a
+      // D3D12 root signature without the shader's required u# range.
+      descriptor.descriptor_type = RHIDescriptorType::ReadWriteStorageBuffer;
     } else {
       continue;
     }
@@ -2202,7 +2208,7 @@ bool Renderer::UpdateMaterialResource(MaterialHandle handle,
         normalized.DisableKeyword(keyword);
       }
     }
-    if (report.Changed()) {
+    if (report.IsLossy()) {
       ReportMaterialMigrationOnce("resource-update:" + std::to_string(handle) +
                                       ':' +
                                       std::to_string(shader->second.version),
@@ -2264,6 +2270,16 @@ Renderer::GetMaterialInstanceResource(MaterialHandle handle) const {
 
 bool Renderer::ResolveMaterialResource(MaterialHandle handle,
                                        Material *resolved) const {
+  if (!resolved || handle == INVALID_MATERIAL) {
+    return false;
+  }
+  // Concrete materials do not need recursive cycle detection. This is the
+  // hot path for scene draws, so avoid allocating an unordered_set per lookup.
+  const auto base = materials_.find(handle);
+  if (base != materials_.end()) {
+    *resolved = base->second;
+    return true;
+  }
   std::unordered_set<MaterialHandle> resolving;
   return ResolveMaterialResourceRecursive(handle, resolved, &resolving);
 }
@@ -2387,7 +2403,7 @@ bool Renderer::ReloadShader(ShaderHandle shader, const ShaderDesc &desc) {
         material.DisableKeyword(keyword);
       }
     }
-    if (report.Changed()) {
+    if (report.IsLossy()) {
       ReportMaterialMigrationOnce(
           "resource-reload:" + std::to_string(material_handle) + ':' +
               std::to_string(current->second.version),
@@ -2419,7 +2435,7 @@ bool Renderer::ReloadShader(ShaderHandle shader, const ShaderDesc &desc) {
                                        instance.GetOverrides(),
                                        &migrated_overrides, &override_report)) {
       instance.GetOverrides() = std::move(migrated_overrides);
-      if (override_report.Changed()) {
+      if (override_report.IsLossy()) {
         ReportMaterialMigrationOnce(
             "instance-reload:" + std::to_string(instance_handle) + ':' +
                 std::to_string(current->second.version),
@@ -4364,16 +4380,25 @@ PipelineHandle Renderer::ResolveDrawPipelineHandle(
     const DrawCall &draw, ShaderPassType pass_type,
     RHIFormat color_format, uint32_t color_attachment_count,
     bool has_depth) {
+  static const std::vector<std::string> kNoKeywords;
   RenderState render_state;
   ShaderHandle shader_handle = INVALID_SHADER;
-  std::vector<std::string> shader_keywords;
+  const std::vector<std::string> *shader_keywords = &kNoKeywords;
+  Material resolved_parameters;
+  const Material *material = nullptr;
   if (draw.material_handle != INVALID_MATERIAL) {
-    Material resolved_parameters;
-    if (ResolveMaterialResource(draw.material_handle, &resolved_parameters)) {
-      render_state = resolved_parameters.GetRenderState();
-      shader_handle = resolved_parameters.GetShader();
-      shader_keywords = resolved_parameters.GetEnabledKeywords();
+    const auto concrete = materials_.find(draw.material_handle);
+    if (concrete != materials_.end()) {
+      material = &concrete->second;
+    } else if (ResolveMaterialResource(draw.material_handle,
+                                       &resolved_parameters)) {
+      material = &resolved_parameters;
     }
+  }
+  if (material) {
+    render_state = material->GetRenderState();
+    shader_handle = material->GetShader();
+    shader_keywords = &material->GetEnabledKeywords();
   }
   auto found = material_shaders_.find(shader_handle);
   if (found == material_shaders_.end()) {
@@ -4388,7 +4413,7 @@ PipelineHandle Renderer::ResolveDrawPipelineHandle(
   for (auto &pass : found->second.passes) {
     if (pass.desc.type == pass_type) {
       const PipelineHandle pipeline = ResolveShaderPassVariant(
-          found->second, pass, shader_keywords, render_state,
+          found->second, pass, *shader_keywords, render_state,
           BuildPipelineVariantKey(color_format, color_attachment_count,
                                   has_depth));
       if (pipeline != INVALID_PIPELINE || shader_handle == error_shader_) {
@@ -4397,7 +4422,7 @@ PipelineHandle Renderer::ResolveDrawPipelineHandle(
       ReportShaderDiagnosticOnce(
           "variant-failed:" + std::to_string(shader_handle) + ':' +
               std::to_string(static_cast<uint32_t>(pass_type)) + ':' +
-              BuildShaderKeywordVariantKey(shader_keywords),
+              BuildShaderKeywordVariantKey(*shader_keywords),
           "Shader '" + found->second.desc.name +
               "' failed to create a pass variant; using the built-in "
               "error Shader");
@@ -4409,11 +4434,32 @@ PipelineHandle Renderer::ResolveDrawPipelineHandle(
       "missing-pass:" + std::to_string(shader_handle) + ':' +
           std::to_string(static_cast<uint32_t>(pass_type)),
       "Shader '" + found->second.desc.name +
-          "' does not provide the requested pass; using the built-in "
+          "' does not provide requested pass " +
+          std::to_string(static_cast<uint32_t>(pass_type)) +
+          "; using the built-in "
           "error "
           "Shader when the pass is color-visible");
   return ResolveErrorShaderPipeline(pass_type, color_format,
                                     color_attachment_count, has_depth);
+}
+
+RenderQueue Renderer::ResolveDrawRenderQueue(const DrawCall &draw) const {
+  if (draw.material_handle == INVALID_MATERIAL) {
+    return RenderQueue::Opaque;
+  }
+  const Material *material = nullptr;
+  Material resolved;
+  const auto concrete = materials_.find(draw.material_handle);
+  if (concrete != materials_.end()) {
+    material = &concrete->second;
+  } else if (ResolveMaterialResource(draw.material_handle, &resolved)) {
+    material = &resolved;
+  }
+  if (!material) {
+    return RenderQueue::Opaque;
+  }
+  const RenderState &state = material->GetRenderState();
+  return ResolveRenderQueue(state.render_queue, state.blend_enable);
 }
 
 PipelineHandle Renderer::ResolveErrorShaderPipeline(
@@ -4492,12 +4538,7 @@ void Renderer::PrepareVisibleDrawsSerial(
     if (visible_count) {
       ++(*visible_count);
     }
-    const auto pipeline = pipelines_.find(ResolveDrawPipelineHandle(draw));
-    const RenderQueue render_queue =
-        pipeline != pipelines_.end()
-            ? ResolveRenderQueue(pipeline->second.render_queue,
-                                 pipeline->second.blend_enable)
-            : RenderQueue::Opaque;
+    const RenderQueue render_queue = ResolveDrawRenderQueue(draw);
     if (render_queue != RenderQueue::Transparent) {
       if (render_queue == RenderQueue::Skybox) {
         skybox_draws.push_back(&draw);
@@ -4564,12 +4605,7 @@ bool Renderer::ExecutePrepareDrawJob(PrepareDrawContext *context,
     }
 
     ++chunk.visible_count;
-    const auto pipeline = pipelines_.find(ResolveDrawPipelineHandle(draw));
-    const RenderQueue render_queue =
-        pipeline != pipelines_.end()
-            ? ResolveRenderQueue(pipeline->second.render_queue,
-                                 pipeline->second.blend_enable)
-            : RenderQueue::Opaque;
+    const RenderQueue render_queue = ResolveDrawRenderQueue(draw);
     if (render_queue != RenderQueue::Transparent) {
       if (render_queue == RenderQueue::Skybox) {
         chunk.skybox_draws.push_back(&draw);
@@ -4776,13 +4812,14 @@ bool Renderer::PrepareVisibleDrawsParallel(
   return true;
 }
 
-bool Renderer::CanAutoInstanceDraw(const DrawCall &draw) {
+bool Renderer::CanAutoInstanceDraw(const DrawCall &draw,
+                                   PipelineHandle pipeline) const {
   if (draw.instance_buffer != INVALID_INSTANCE_BUFFER ||
       draw.instance_count != 1 || !draw.material.GetBuffersById().empty()) {
     return false;
   }
 
-  const auto pipeline_it = pipelines_.find(ResolveDrawPipelineHandle(draw));
+  const auto pipeline_it = pipelines_.find(pipeline);
   if (pipeline_it == pipelines_.end() || pipeline_it->second.blend_enable) {
     return false;
   }
@@ -4799,6 +4836,8 @@ bool Renderer::CanAutoInstanceDraw(const DrawCall &draw) {
 
 Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
     const std::vector<const DrawCall *> &visible_draws,
+    ShaderPassType pass_type, RHIFormat color_format,
+    uint32_t color_attachment_count, bool has_depth,
     std::vector<DrawCall> *render_draws) {
   AutoInstanceBatchResult result;
   if (!render_draws) {
@@ -4824,13 +4863,19 @@ Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
 
   for (size_t draw_index = 0; draw_index < visible_draws.size(); ++draw_index) {
     const DrawCall *draw = visible_draws[draw_index];
-    if (!draw || !CanAutoInstanceDraw(*draw)) {
+    if (!draw) {
+      continue;
+    }
+    const PipelineHandle pipeline = ResolveDrawPipelineHandle(
+        *draw, pass_type, color_format, color_attachment_count, has_depth);
+    if (!CanAutoInstanceDraw(*draw, pipeline)) {
       continue;
     }
 
     const AutoInstanceBatchKey key{
-        .pipeline = ResolveDrawPipelineHandle(*draw),
+        .pipeline = pipeline,
         .mesh = draw->mesh,
+        .material = draw->material_handle,
         .submesh_index = draw->submesh_index,
         .material_hash = HashMaterialParameters(draw->material),
     };
@@ -4978,13 +5023,7 @@ bool Renderer::RenderScenePassInternal(
         if (!draw) {
           return true;
         }
-        const auto pipeline =
-            pipelines_.find(ResolveDrawPipelineHandle(*draw));
-        const RenderQueue queue =
-            pipeline != pipelines_.end()
-                ? ResolveRenderQueue(pipeline->second.render_queue,
-                                     pipeline->second.blend_enable)
-                : RenderQueue::Opaque;
+        const RenderQueue queue = ResolveDrawRenderQueue(*draw);
         const bool transparent = queue == RenderQueue::Transparent;
         return queue_filter == SceneRenderQueueFilter::Transparent
                    ? !transparent
@@ -4997,7 +5036,9 @@ bool Renderer::RenderScenePassInternal(
       const auto auto_instance_start =
           std::chrono::high_resolution_clock::now();
       const AutoInstanceBatchResult batch_result =
-          BuildAutoInstancedDraws(visible_draws, &render_draws);
+          BuildAutoInstancedDraws(visible_draws, shader_pass, color_format,
+                                  color_attachment_count, has_depth,
+                                  &render_draws);
       const double auto_instance_ms =
           std::chrono::duration<double, std::milli>(
               std::chrono::high_resolution_clock::now() - auto_instance_start)
@@ -5243,19 +5284,7 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
         "Forward Opaque Scene",
         [this, scene_snapshot, depth](RenderGraphPassBuilder &builder,
                                      OpaquePassData &data) {
-          for (const DrawCall &draw : current_frame_data_->draws) {
-            for (const auto &[id, texture] : draw.material.GetTexturesById()) {
-              (void)id;
-              builder.ReadSampledTexture(texture);
-            }
-          }
-          builder.ReadSampledTexture(current_frame_data_->environment.skybox);
-          builder.ReadSampledTexture(
-              current_frame_data_->environment.irradiance);
-          builder.ReadSampledTexture(
-              current_frame_data_->environment.prefiltered);
-          builder.ReadSampledTexture(
-              current_frame_data_->environment.brdf_lut);
+          DeclareFrameSampledTextures(builder);
           const Vec4 &clear = current_frame_data_->clear_color;
           data.color = builder.WriteColor(
               scene_snapshot, RenderGraphAttachmentOps::ClearColorStore(
@@ -5349,17 +5378,7 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
       "Forward HDR Scene",
       [this, color_hdr, depth](RenderGraphPassBuilder &builder,
                                ForwardScenePassData &data) {
-        for (const DrawCall &draw : current_frame_data_->draws) {
-          for (const auto &[id, texture] : draw.material.GetTexturesById()) {
-            (void)id;
-            builder.ReadSampledTexture(texture);
-          }
-        }
-        builder.ReadSampledTexture(current_frame_data_->environment.skybox);
-        builder.ReadSampledTexture(current_frame_data_->environment.irradiance);
-        builder.ReadSampledTexture(
-            current_frame_data_->environment.prefiltered);
-        builder.ReadSampledTexture(current_frame_data_->environment.brdf_lut);
+        DeclareFrameSampledTextures(builder);
         const Vec4 &clear = current_frame_data_->clear_color;
         data.color = builder.WriteColor(
             color_hdr, RenderGraphAttachmentOps::ClearColorStore(
@@ -5407,6 +5426,45 @@ bool Renderer::FrameUsesSceneColor() const {
     }
   }
   return false;
+}
+
+void Renderer::DeclareFrameSampledTextures(
+    RenderGraphPassBuilder &builder) const {
+  if (!current_frame_data_) {
+    return;
+  }
+  std::unordered_set<TextureHandle> textures;
+  const auto collect = [&textures](const MaterialParameters &parameters) {
+    for (const auto &[id, texture] : parameters.GetTexturesById()) {
+      (void)id;
+      if (texture != INVALID_TEXTURE && texture != BACKBUFFER_TEXTURE) {
+        textures.insert(texture);
+      }
+    }
+  };
+  for (const DrawCall &draw : current_frame_data_->draws) {
+    const auto concrete = materials_.find(draw.material_handle);
+    if (concrete != materials_.end()) {
+      collect(concrete->second.GetParameters());
+    } else {
+      Material material;
+      if (ResolveMaterialResource(draw.material_handle, &material)) {
+        collect(material.GetParameters());
+      }
+    }
+    collect(draw.material);
+  }
+  const RenderEnvironment &environment = current_frame_data_->environment;
+  for (TextureHandle texture : {environment.skybox, environment.irradiance,
+                                environment.prefiltered,
+                                environment.brdf_lut}) {
+    if (texture != INVALID_TEXTURE && texture != BACKBUFFER_TEXTURE) {
+      textures.insert(texture);
+    }
+  }
+  for (TextureHandle texture : textures) {
+    builder.ReadSampledTexture(texture);
+  }
 }
 
 bool Renderer::AddPresentationPass(RenderGraph *graph, uint32_t image_index,
@@ -5471,17 +5529,7 @@ void Renderer::AddDefaultFramePasses(RenderGraph *graph, uint32_t image_index) {
   graph->AddPass(
       "Main Scene",
       [&](RenderGraphPassBuilder &builder) {
-        for (const DrawCall &draw : current_frame_data_->draws) {
-          for (const auto &[id, texture] : draw.material.GetTexturesById()) {
-            (void)id;
-            builder.ReadSampledTexture(texture);
-          }
-        }
-        builder.ReadSampledTexture(current_frame_data_->environment.skybox);
-        builder.ReadSampledTexture(current_frame_data_->environment.irradiance);
-        builder.ReadSampledTexture(
-            current_frame_data_->environment.prefiltered);
-        builder.ReadSampledTexture(current_frame_data_->environment.brdf_lut);
+        DeclareFrameSampledTextures(builder);
         const Vec4 &clear_color = current_frame_data_->clear_color;
         builder.WriteBackbuffer(RenderGraphAttachmentOps::ClearColorStore(
             clear_color.r, clear_color.g, clear_color.b, clear_color.a));
@@ -5647,7 +5695,7 @@ void Renderer::ExecuteDrawCall(IRHICommandBuffer *command_buffer,
         MigrateShaderMaterialParameters(*shader_desc, source_draw.material,
                                         &migrated, &migration_report,
                                         &migration_diagnostic) &&
-        migration_report.Changed()) {
+        migration_report.IsLossy()) {
       fallback_draw = source_draw;
       fallback_draw.material = std::move(migrated);
       effective_draw = &fallback_draw;

@@ -21,8 +21,9 @@ description: Build, extend, debug, review, test, package, or use the C++20 Leisu
 
 - Add user-facing contracts under `engine/include/leisure/`; keep backend details private under `engine/src/`.
 - Keep renderer-facing code backend-independent. Route backend construction
-  through the RHI factory; Vulkan and Metal are implemented and D3D12 remains
-  a future backend.
+  through the RHI factory; D3D12, Vulkan, and Metal are implemented. Treat
+  Windows/D3D12 as the primary development target unless another platform is
+  explicitly requested.
 - Prefer handles and explicit ownership. Do not introduce `shared_ptr` outside the repository allowlist without architectural justification.
 - Use C++20 without modules. Preserve offline configuration: required third-party source must be vendored under `third_party/`.
 - Prefer `Application`/`Engine` lifecycle APIs, Scene components, `RenderAssetManager`, shader assets, and RenderGraph over backend-specific shortcuts.

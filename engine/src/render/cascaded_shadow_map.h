@@ -4,6 +4,7 @@
 #include "leisure/render/handles.h"
 
 #include <array>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>
@@ -70,8 +71,11 @@ private:
   BufferHandle current_data_buffer_handle_ = INVALID_BUFFER;
   std::array<Mat4, kMaxShadowCascades> light_view_proj_{};
   std::array<float, kMaxShadowCascades> cascade_splits_{};
-  GPUData gpu_data_;
   bool depth_layers_initialized_ = false;
+  std::array<std::byte, 3> gpu_data_alignment_padding_{};
+  // Keep the explicitly aligned block last so CascadedShadowMap does not need
+  // hidden padding solely to satisfy GPUData's alignment.
+  GPUData gpu_data_;
 };
 
 } // namespace leisure

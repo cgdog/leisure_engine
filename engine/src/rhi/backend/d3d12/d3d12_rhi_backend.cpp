@@ -3472,6 +3472,14 @@ void D3D12RHIBindGroupPool::WriteBuffer(
               "structure_stride");
     return;
   }
+  if (descriptor_type == RHIDescriptorType::ReadWriteStorageBuffer &&
+      (native_buffer->NativeResource()->GetDesc().Flags &
+       D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) == 0) {
+    LOG_ERROR("Cannot bind D3D12 buffer at binding {} as a UAV because the "
+              "resource was not created for unordered access",
+              binding);
+    return;
+  }
   if (descriptor_type == RHIDescriptorType::ReadOnlyStorageBuffer) {
     D3D12_SHADER_RESOURCE_VIEW_DESC view{};
     view.Format = DXGI_FORMAT_UNKNOWN;
@@ -4254,9 +4262,13 @@ bool BakeEnvironmentIBLWithD3D12(
     return false;
   }
 
+  // D3D12 maps NDC +Y to the framebuffer's top edge. Assign v=0 there so
+  // native IBL render targets retain the engine's canonical top-left UV
+  // orientation. Metal uses the same mapping; Vulkan's native IBL bake uses
+  // a positive-height viewport, where NDC -Y maps to the top instead.
   constexpr std::array<float, 12> fullscreen_vertices = {
-      -1.0f, -1.0f, 0.0f, 0.0f, 3.0f, -1.0f,
-      2.0f,  0.0f,  -1.0f, 3.0f, 0.0f, 2.0f,
+      -1.0f, -1.0f, 0.0f, 1.0f, 3.0f, -1.0f,
+      2.0f,  1.0f,  -1.0f, 3.0f, 0.0f, -1.0f,
   };
   RHIBufferDesc vertex_desc;
   vertex_desc.size = sizeof(fullscreen_vertices);

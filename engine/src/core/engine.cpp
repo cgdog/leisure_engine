@@ -23,6 +23,17 @@
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <Windows.h>
+#include <timeapi.h>
+#endif
+
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
 
@@ -176,6 +187,31 @@ RHINativeSurface ToRHINativeSurface(const WindowNativeHandle &window_handle) {
   }
   return surface;
 }
+
+#if defined(_WIN32)
+class ScopedWindowsTimerResolution {
+public:
+  ~ScopedWindowsTimerResolution() { Disable(); }
+
+  void Disable() {
+    if (active_) {
+      timeEndPeriod(kResolutionMilliseconds);
+      active_ = false;
+    }
+  }
+
+  void Enable() {
+    if (!active_) {
+      active_ =
+          timeBeginPeriod(kResolutionMilliseconds) == TIMERR_NOERROR;
+    }
+  }
+
+private:
+  static constexpr UINT kResolutionMilliseconds = 1;
+  bool active_ = false;
+};
+#endif
 
 } // namespace
 
@@ -374,6 +410,23 @@ struct Engine::FrameRunContext {
   bool PlatformEvents() {
     if (!engine->window_->Update()) {
       engine->shutdown_requested_ = true;
+      return false;
+    }
+    if (!engine->ApplyPendingFramebufferResize()) {
+      engine->shutdown_requested_ = true;
+      return false;
+    }
+    max_frames = static_cast<uint32_t>(engine->command_buffers_.size());
+    if (max_frames == 0) {
+      LOG_ERROR("No command buffers are available after processing window events");
+      return false;
+    }
+    if (engine->current_frame_ >= max_frames) {
+      engine->current_frame_ = 0;
+    }
+    command_buffer = engine->command_buffers_[engine->current_frame_].get();
+    if (!command_buffer) {
+      LOG_ERROR("Current frame command buffer is unavailable");
       return false;
     }
     return true;
@@ -697,6 +750,7 @@ bool Engine::Initialize(const EngineConfig &config) {
   LOG_INFO("Engine Initialize()");
 
   config_ = config;
+  pending_framebuffer_resize_.store(0, std::memory_order_relaxed);
   std::string runtime_path_error;
   std::optional<RuntimePaths> discovered_paths = RuntimePaths::Discover(
       config.application_name, config.runtime_path_overrides,
@@ -792,30 +846,7 @@ bool Engine::Initialize(const EngineConfig &config) {
       });
     }
     LOG_INFO("Window resized: {}x{}", width, height);
-    if (width > 0 && height > 0 && swapchain_) {
-      // Wait for GPU before recreating swapchain
-      renderer_->WaitIdle();
-
-      // Recreate swapchain with new dimensions
-      if (swapchain_->Recreate(static_cast<uint32_t>(width),
-                               static_cast<uint32_t>(height))) {
-        LOG_INFO("Swapchain recreated: {}x{}", width, height);
-
-        // Recreate sync objects to match new image count
-        CleanupSyncObjects();
-        if (!CreateSyncObjects()) {
-          LOG_ERROR("Failed to recreate sync objects after resize");
-        } else if (config_.enable_cascaded_shadows &&
-                   !InitializeCascadedShadows()) {
-          LOG_ERROR("Failed to recreate cascaded shadows after resize");
-        }
-        if (tool_ui_backend_) {
-          tool_ui_backend_->OnSwapchainRecreated(swapchain_.get());
-        }
-      } else {
-        LOG_ERROR("Failed to recreate swapchain on resize");
-      }
-    }
+    QueueFramebufferResize(width, height);
   });
 
   window_->SetCloseCallback([this]() {
@@ -1051,6 +1082,9 @@ void Engine::CleanupSyncObjects() {
 
 void Engine::Run() {
   LOG_DEBUG("Engine Run()");
+#if defined(_WIN32)
+  ScopedWindowsTimerResolution timer_resolution;
+#endif
   while (!shutdown_requested_) {
     const auto frame_start = std::chrono::high_resolution_clock::now();
     if (!Tick()) {
@@ -1058,15 +1092,31 @@ void Engine::Run() {
     }
     const uint32_t target_fps = GetTargetFPS();
     if (target_fps == 0) {
+#if defined(_WIN32)
+      timer_resolution.Disable();
+#endif
       continue;
     }
+#if defined(_WIN32)
+    // Windows commonly defaults to a roughly 15.6 ms scheduler tick. Request
+    // 1 ms timing only while this Run invocation uses an explicit frame cap;
+    // otherwise sleep_until can turn a 120 FPS target into about 64 FPS.
+    timer_resolution.Enable();
+#endif
     const auto frame_interval =
         std::chrono::duration<double>(1.0 / static_cast<double>(target_fps));
     const auto deadline =
         frame_start +
         std::chrono::duration_cast<
             std::chrono::high_resolution_clock::duration>(frame_interval);
-    const auto coarse_deadline = deadline - std::chrono::microseconds(750);
+#if defined(_WIN32)
+    // Leave enough headroom for the 1 ms Windows scheduler quantum, then use
+    // the short yield loop to land on the requested deadline.
+    constexpr auto coarse_guard = std::chrono::microseconds(1500);
+#else
+    constexpr auto coarse_guard = std::chrono::microseconds(750);
+#endif
+    const auto coarse_deadline = deadline - coarse_guard;
     if (std::chrono::high_resolution_clock::now() < coarse_deadline) {
       std::this_thread::sleep_until(coarse_deadline);
     }
@@ -1113,17 +1163,13 @@ bool Engine::Tick() {
   }
   bool executed = false;
   {
-    const uint32_t max_frames = static_cast<uint32_t>(command_buffers_.size());
     uint32_t image_index = 0;
-    IRHICommandBuffer *command_buffer = command_buffers_[current_frame_].get();
     RenderFrameData frame_data;
     RenderGraph render_graph;
     FrameRunContext phase_context;
     phase_context.engine = this;
     phase_context.last_time = &tick_last_time_;
-    phase_context.max_frames = max_frames;
     phase_context.image_index = &image_index;
-    phase_context.command_buffer = command_buffer;
     phase_context.frame_data = &frame_data;
     phase_context.render_graph = &render_graph;
     executed = phase_context.Execute();
@@ -1143,6 +1189,76 @@ void Engine::RequestShutdown() {
   if (window_) {
     window_->RequestClose();
   }
+}
+
+bool Engine::SetWindowMode(WindowMode mode) {
+  if (!window_ || !window_->SetWindowMode(mode)) {
+    return false;
+  }
+  config_.window_mode = mode;
+  return true;
+}
+
+WindowMode Engine::GetWindowMode() const {
+  return window_ ? window_->GetWindowMode() : config_.window_mode;
+}
+
+bool Engine::SetFullscreen(bool fullscreen) {
+  return SetWindowMode(fullscreen ? WindowMode::BorderlessFullscreen
+                                  : WindowMode::Windowed);
+}
+
+bool Engine::IsFullscreen() const {
+  return GetWindowMode() == WindowMode::BorderlessFullscreen;
+}
+
+void Engine::QueueFramebufferResize(int width, int height) {
+  uint64_t packed_extent = 0;
+  if (width > 0 && height > 0) {
+    packed_extent =
+        (static_cast<uint64_t>(static_cast<uint32_t>(width)) << 32u) |
+        static_cast<uint32_t>(height);
+  }
+  pending_framebuffer_resize_.store(packed_extent, std::memory_order_release);
+}
+
+bool Engine::ApplyPendingFramebufferResize() {
+  const uint64_t packed_extent =
+      pending_framebuffer_resize_.exchange(0, std::memory_order_acq_rel);
+  if (packed_extent == 0) {
+    return true;
+  }
+
+  const uint32_t width = static_cast<uint32_t>(packed_extent >> 32u);
+  const uint32_t height = static_cast<uint32_t>(packed_extent);
+  if (!renderer_ || !swapchain_) {
+    return true;
+  }
+
+  // Resize callbacks run during event polling. Recreate only after polling has
+  // returned so no frame-local pointer can outlive the synchronization objects
+  // that are replaced below.
+  renderer_->WaitIdle();
+  if (!swapchain_->Recreate(width, height)) {
+    LOG_ERROR("Failed to recreate swapchain on resize to {}x{}", width,
+              height);
+    return false;
+  }
+
+  CleanupSyncObjects();
+  if (!CreateSyncObjects()) {
+    LOG_ERROR("Failed to recreate sync objects after resize");
+    return false;
+  }
+  if (config_.enable_cascaded_shadows && !InitializeCascadedShadows()) {
+    LOG_ERROR("Failed to recreate cascaded shadows after resize");
+    return false;
+  }
+  if (tool_ui_backend_) {
+    tool_ui_backend_->OnSwapchainRecreated(swapchain_.get());
+  }
+  LOG_INFO("Swapchain recreated: {}x{}", width, height);
+  return true;
 }
 
 void Engine::RequestScreenshot(std::string output_path) {

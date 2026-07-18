@@ -4757,8 +4757,10 @@ void UiContext::LayoutIfNeeded() {
         return;
     }
     ScopedStatsTimer timer(stats_.layout_ms);
-    MeasureNode(tree_.GetRoot(), {viewport_size_});
-    ArrangeNode(tree_.GetRoot(), {Vec2(0.0f), viewport_size_});
+    const Vec2 logical_viewport =
+        viewport_size_ / std::max(0.01f, dpi_scale_);
+    MeasureNode(tree_.GetRoot(), {logical_viewport});
+    ArrangeNode(tree_.GetRoot(), {Vec2(0.0f), logical_viewport});
     layout_dirty_ = false;
     paint_dirty_ = true;
 }
@@ -6275,7 +6277,13 @@ UiInputResult UiContext::ProcessInput(const UiInputFrame& input) {
     LayoutIfNeeded();
     BeginMutationDeferral();
     UiInputResult result;
-    for (const UiPointerEvent& pointer : input.pointer_events) {
+    for (const UiPointerEvent& input_pointer : input.pointer_events) {
+        UiPointerEvent pointer = input_pointer;
+        const float inverse_dpi = 1.0f / std::max(0.01f, dpi_scale_);
+        pointer.position *= inverse_dpi;
+        if (pointer.type != UiPointerEventType::Wheel) {
+            pointer.delta *= inverse_dpi;
+        }
         const NodeId pointer_capture =
             GetPointerCapture(pointer.pointer_id);
         NodeId hit = pointer_capture.IsValid() ?

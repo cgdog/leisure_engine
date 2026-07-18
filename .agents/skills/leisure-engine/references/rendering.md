@@ -5,12 +5,16 @@
 - `IRenderer` exposes handle-based meshes, textures, shaders, materials, pipelines, buffers, graphics/compute dispatch, scene/depth/fullscreen recording, and statistics.
 - Scene submission becomes immutable `RenderFrameData`. Render-thread mode uses snapshot/queue ownership; consult ADR 0002 and threading tests before altering it.
 - Supported paths include forward, Forward+ local-light culling, deferred geometry/lighting, instancing, transparency, custom meshes, and multiple viewports.
+- The canonical cross-backend coordinate, clip-space, viewport, UV, cubemap-face, skybox, shadow, and render-texture contract is documented in `docs/RENDERING_COORDINATE_CONVENTIONS.md`. Keep shared shader math canonical and isolate native viewport adaptation in each RHI backend; do not add unexplained backend-specific flips.
+- Defaults added while conforming a Material to a Shader schema are non-lossy and should not emit migration warnings. Warn when authored values are removed or reset because of a type mismatch.
+- CPU auto-instancing is conservative: compatible draws must share the same Material resource and sparse draw overrides as well as pipeline, mesh, and submesh. Reuse palette Material handles in stress scenes instead of manufacturing one equivalent resource per node.
 
 ## RenderGraph and textures
 
 - Declare passes and explicit versioned texture/buffer reads/writes with subresources, access/state, attachment load/store ops, imports, transients, exports, and present.
 - Compiler/executor provide dependency ordering, diagnostics, barriers, transient lifetime/aliasing plans, profiling, and GPU timestamps. Follow ADR 0003 resource-state contracts.
 - Create renderer-owned render textures through `CreateRenderTexture`; sample them through normal material texture bindings.
+- Default forward Scene RenderGraph passes declare sampled textures from resolved renderer-owned Materials plus per-draw overrides. Keep this dependency collection in sync with material resolution so a produced render texture is not culled merely because its binding lives on a Material handle.
 - Post processing builds HDR graph chains with fullscreen/custom effects, bloom, depth-aware Depth of Field, vignette, temporal history, tone mapping, and final presentation. `DepthOfFieldSettings` exposes focus distance/range, aperture strength, and maximum blur radius.
 - Deferred lighting writes linear HDR color to an explicit `R16G16B16A16_SFLOAT` attachment. Tone-map only in the post-processing present pass, which dithers before sRGB quantization, and keep vertex/fragment varying semantics identical for Metal validation.
 - Metal reflection uses separate native binding namespaces for textures and buffers. Preserve descriptor identity by type as well as set/binding; equal numeric texture and buffer slots must not overwrite or deduplicate one another.
@@ -20,7 +24,7 @@
 
 - Directional cascaded shadows can be Engine-managed or added explicitly with `CascadedShadowMap`.
 - `LocalShadowMap` supports point, spot, and area-light validation paths.
-- `GPUParticleSystem` uses compute simulation and indirect/instanced rendering through RenderGraph.
+- `GPUParticleSystem` uses compute simulation and indirect/instanced rendering through RenderGraph. Particle state and instance outputs are GPU-only storage/UAV buffers initialized at creation; do not create writable outputs through CPU-upload instance-buffer helpers.
 - Runtime paths cover alpha blending/transparency, PBR refraction/scattering, skyboxes/IBL, deferred materials, and compute pipelines.
 - Built-in PBR refraction is screen-space scene-color refraction, not cubemap transmission. Frames containing `Builtin/PBRRefraction` split forward rendering into opaque scene capture, scene-color copy, and transparent composition; `gSceneColor` samples the opaque snapshot while IBL cubemaps remain reflection/ambient inputs only.
 - PBR refraction projects a world-space refracted-ray endpoint through the active view-projection matrix to derive its scene-color UV. Keep world-space directions out of direct UV arithmetic; doing so causes camera-dependent and rotation-periodic distortion artifacts. The built-in material culls back faces because this is a single-entry-surface composite; rendering both sides with depth writes disabled causes triangle-order folds on closed meshes.
@@ -53,6 +57,9 @@
   bindings. DXIL `t#` and `s#` namespaces can differ; never derive a D3D12
   sampler register from the texture binding. D3D12 sampler descriptors are
   cached globally within the bind-group pool rather than copied per draw.
+- DXIL reflection must preserve unordered-access bindings as writable storage buffers. Transient shader data owns `b0`, so ordinary reflected constant buffers use explicit nonzero registers; keep the shader reflection tests covering UAV mutability and CBV separation when editing built-in shaders.
+- KTX2/Basis uploads use top-left 2D UV orientation and the canonical cubemap layer order `+X, -X, +Y, -Y, +Z, -Z`. Noncanonical compressed KTX orientation is rejected because block-compressed payloads cannot be flipped safely without decode/re-encode; do not compensate with backend shader flips.
+- Native HDR-to-cubemap, irradiance, prefilter, and BRDF-LUT bake triangles must interpolate `v=0` at the framebuffer top. D3D12/Metal positive-height viewports put NDC `+Y` there, while the Vulkan native IBL bake's positive-height viewport puts NDC `-Y` there; backend vertex UVs may differ only to preserve identical top-left-oriented outputs.
 - `RHITextureOptimizedClearValue` is an optional resource-creation performance
   hint. It never implies a render-pass clear; attachment load/clear behavior
   remains explicit in command/RenderGraph attachment ops.
@@ -62,6 +69,9 @@
 - Construct backends only through `rhi_factory`. Vulkan, Metal, and D3D12
   implement the hardened contract; compile only the platform-supported
   backends and select among compiled backends through engine configuration.
+- Platform-default builds select D3D12 on Windows, Metal on macOS, and Vulkan
+  on Linux. Windows/D3D12 is the primary development and validation target;
+  keep backend contracts portable while Linux/macOS native work is deferred.
 - Follow ADR 0004 and run RHI conformance tests for contract changes.
 - For D3D12 changes, follow `docs/D3D12_RHI_INTEGRATION_PLAN.md`; it records the
   implemented design, validation evidence, remaining cross-platform gates, and

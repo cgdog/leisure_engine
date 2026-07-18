@@ -9,7 +9,7 @@
     {
       "name": "Default",
       "displayName": "Default (Platform RHI)",
-      "description": "Metal on macOS, Vulkan on Windows and Linux",
+      "description": "D3D12 on Windows, Metal on macOS, Vulkan on Linux",
       "inherits": "base",
       "binaryDir": "${sourceDir}/build/default",
       "cacheVariables": {

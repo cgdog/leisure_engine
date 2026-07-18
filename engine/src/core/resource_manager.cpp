@@ -633,8 +633,8 @@ bool ReadMatrixAccessor(const tinygltf::Model &gltf,
   values->resize(accessor.count, Mat4(1.0f));
   for (size_t i = 0; i < accessor.count; ++i) {
     const float *matrix = reinterpret_cast<const float *>(data + i * stride);
-    for (size_t column = 0; column < 4; ++column) {
-      for (size_t row = 0; row < 4; ++row) {
+    for (int column = 0; column < 4; ++column) {
+      for (int row = 0; row < 4; ++row) {
         (*values)[i][column][row] = matrix[column * 4 + row];
       }
     }
@@ -646,8 +646,8 @@ ModelNodeTransform ReadNodeTransform(const tinygltf::Node &node) {
   ModelNodeTransform transform;
   if (node.matrix.size() == 16) {
     transform.uses_matrix = true;
-    for (size_t column = 0; column < 4; ++column) {
-      for (size_t row = 0; row < 4; ++row) {
+    for (int column = 0; column < 4; ++column) {
+      for (int row = 0; row < 4; ++row) {
         transform.matrix[column][row] =
             static_cast<float>(node.matrix[column * 4 + row]);
       }
@@ -1655,9 +1655,12 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
       } else {
         // Expand 1/2/3-channel data to RGBA
         pixel_data.resize(static_cast<size_t>(width) * height * 4, 255);
-        for (size_t i = 0; i < static_cast<size_t>(width) * height; ++i) {
+        for (size_t pixel_index = 0;
+             pixel_index < static_cast<size_t>(width) * height;
+             ++pixel_index) {
           for (int c = 0; c < channels; ++c) {
-            pixel_data[i * 4 + c] = image.image[i * channels + c];
+            pixel_data[pixel_index * 4 + c] =
+                image.image[pixel_index * channels + c];
           }
         }
       }
@@ -2190,8 +2193,8 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
         std::vector<Vec3> btan_accum(vertex_count, Vec3(0.0f));
 
         uint32_t idx_count = submesh.index_count;
-        uint32_t idx_begin = mesh.indices_.size() - idx_count;
-        for (uint32_t i = idx_begin; i < mesh.indices_.size(); i += 3) {
+        const size_t idx_begin = mesh.indices_.size() - idx_count;
+        for (size_t i = idx_begin; i < mesh.indices_.size(); i += 3) {
           uint32_t i0 = mesh.indices_[i] - base_vertex;
           uint32_t i1 = mesh.indices_[i + 1] - base_vertex;
           uint32_t i2 = mesh.indices_[i + 2] - base_vertex;
@@ -2939,6 +2942,25 @@ ResourceManager::LoadKTX2TextureFromFile(const std::string &path) {
   };
   std::unique_ptr<ktxTexture2, decltype(destroy_ktx_texture)> ktx_texture(
       raw_texture, destroy_ktx_texture);
+
+  // Leisure's canonical sampled-texture convention is S right, T down. KTX
+  // metadata describes logical orientation, but block-compressed payloads
+  // cannot be flipped in place without a decode/re-encode path. Reject a
+  // non-canonical asset explicitly instead of applying backend-specific UV or
+  // cube-face fixes that would diverge across D3D12, Vulkan, and Metal.
+  if (ktx_texture->orientation.x != KTX_ORIENT_X_RIGHT ||
+      (ktx_texture->numDimensions >= 2 &&
+       ktx_texture->orientation.y != KTX_ORIENT_Y_DOWN)) {
+    const std::string orientation =
+        std::string("S=") +
+        static_cast<char>(ktx_texture->orientation.x) + ",T=" +
+        static_cast<char>(ktx_texture->orientation.y);
+    SetLastError("Unsupported KTX2 orientation " + orientation + " in " +
+                 path + "; Leisure requires S=r,T=d");
+    LOG_ERROR("Unsupported KTX2 orientation {} in {}; expected S=r,T=d",
+              orientation, path);
+    return nullptr;
+  }
 
   if (ktxTexture2_NeedsTranscoding(ktx_texture.get())) {
     const KTX2TranscodeTargetChoice target = ChooseKTX2TranscodeTarget(device_);

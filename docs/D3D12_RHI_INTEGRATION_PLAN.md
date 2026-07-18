@@ -17,7 +17,8 @@ D3D12 不应作为现有 Vulkan 接口的机械翻译层接入。当前 RHI 已�
 
 关键技术决策如下：
 
-- Windows 初期仍默认 Vulkan；只有 D3D12 完成全部基线验收后，才单独评估是否改变默认后端。
+- Windows 默认后端已在 D3D12 完成基线验收后切换为 D3D12；Vulkan
+  作为显式回归后端和双后端构建选项继续保留。
 - D3D12 基线为 Feature Level 12_0、Root Signature 1.1、Shader Model 6.0。更高特性必须通过能力查询启用。
 - 初期使用 Windows SDK 自带的 D3D12/DXGI，暂不引入 Agility SDK；未来若确有现代特性需求，另立 ADR。
 - 资源内存使用固定版本、源码随仓库管理的 D3D12 Memory Allocator；禁止 CMake 配置阶段下载依赖。
@@ -469,7 +470,8 @@ IBL baker：
 - `windows-rhi-debug`：同时编译 `VULKAN;D3D12`，用于运行时切换和回归。
 - 可选 `d3d12-warp-test`：只用于自动化测试，不作为发布配置。
 
-Windows 默认仍为 Vulkan；用户显式选择 D3D12，或 D3D12 达到第 10 节全部门槛后再单独决策默认值。
+Windows 平台默认使用 D3D12；`vulkan-debug` 和 `windows-rhi-debug` 分别
+保留 Vulkan-only 与 Vulkan+D3D12 回归路径。
 
 ### 7.2 Shader 与运行时包
 
@@ -561,7 +563,7 @@ Windows 默认仍为 Vulkan；用户显式选择 D3D12，或 D3D12 达到第 10 
 - 第 10 节验收矩阵全部满足；
 - Windows clean machine 安装包不依赖开发机 Vulkan SDK/Slang/DXC 路径；
 - 连续运行、resize 和场景切换无 GPU lifetime 错误；
-- 再决定 Windows 默认后端，不把“接入完成”与“切换默认”绑定。
+- Windows 默认后端已在接入验收完成后独立切换为 D3D12。
 
 ## 9. 测试策略
 

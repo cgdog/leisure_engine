@@ -21,9 +21,9 @@ using namespace leisure;
  * Renders Cube, Quad, Sphere, Icosphere, Capsule, Cylinder, and Cone in a row
  * with a checkerboard texture and directional lighting.
  * Each primitive auto-rotates around its Y axis.
- * Press SPACE to toggle rotation. Drag with the left mouse button to orbit,
- * use WASD/QE to pan, and use the mouse wheel, two-finger trackpad scroll,
- * or +/- to zoom.
+ * Press SPACE to toggle rotation and F11 to toggle borderless fullscreen.
+ * Drag with the left mouse button to orbit, use WASD/QE to pan, and use the
+ * mouse wheel, two-finger trackpad scroll, or +/- to zoom.
  */
 
 int main(int argc, char *argv[]) {
@@ -216,6 +216,15 @@ int main(int argc, char *argv[]) {
     if (jump && jump->WasPressedThisFrame()) {
       rotating = !rotating;
       LOG_INFO("Rotation: {}", rotating ? "ON" : "OFF");
+    }
+    if (input->GetKeyboard()->WasKeyPressedThisFrame(KeyCode::F11)) {
+      const bool fullscreen = !engine.IsFullscreen();
+      if (!engine.SetFullscreen(fullscreen)) {
+        LOG_ERROR("Failed to {} fullscreen mode",
+                  fullscreen ? "enter" : "exit");
+      } else {
+        LOG_INFO("Fullscreen: {}", fullscreen ? "ON" : "OFF");
+      }
     }
 
     if (rotating) {

@@ -80,10 +80,9 @@ void PerformanceStats::BeginFrame(float delta_time) {
     }
 
     const float frame_time_ms = delta_time * 1000.0f;
-    const float fps = 1.0f / delta_time;
     if (!has_timing_sample_) {
         current_frame_time_ms_ = frame_time_ms;
-        current_fps_ = fps;
+        current_fps_ = 1000.0f / current_frame_time_ms_;
         has_timing_sample_ = true;
         return;
     }
@@ -91,7 +90,7 @@ void PerformanceStats::BeginFrame(float delta_time) {
     const float blend = config_.smoothing_factor;
     current_frame_time_ms_ +=
         (frame_time_ms - current_frame_time_ms_) * blend;
-    current_fps_ += (fps - current_fps_) * blend;
+    current_fps_ = 1000.0f / std::max(current_frame_time_ms_, 0.0001f);
 }
 
 void PerformanceStats::EndFrame(float cpu_frame_time_ms) {

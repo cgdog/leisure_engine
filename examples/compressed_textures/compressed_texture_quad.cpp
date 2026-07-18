@@ -1,4 +1,6 @@
 
+#include "../common/example_runtime_options.h"
+
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
 #include <leisure/core/logger.h>
@@ -14,10 +16,18 @@ using namespace leisure;
 int main(int argc, char *argv[]) {
   SetLogLevel(LogLevel::Debug);
 
+  auto runtime_options =
+      leisure::examples::ParseExampleRuntimeOptions(argc, argv);
+  if (!runtime_options.valid) {
+    LOG_ERROR("{}", runtime_options.error_message);
+    return -1;
+  }
+  leisure::examples::ExampleRuntime runtime(runtime_options);
+
   std::string texture_path =
       "game://compressed_textures/FlightHelmet_baseColor_basis.ktx2";
-  if (argc > 1) {
-    texture_path = argv[1];
+  if (!runtime_options.positional_args.empty()) {
+    texture_path = runtime_options.positional_args.front();
   }
 
   EngineConfig config;
@@ -85,11 +95,17 @@ int main(int argc, char *argv[]) {
   scene->SetActiveCamera(&camera);
 
   scene->CreateUpdateScript("update_controller", [&](SceneNode &, float) {
+    runtime.Update(engine);
     if (input->GetKeyboard()->IsKeyDown(KeyCode::Escape)) {
       window->RequestClose();
     }
   });
 
   engine.Run();
+  std::string perf_report_error;
+  if (!runtime.WritePerformanceReport(engine, &perf_report_error)) {
+    LOG_ERROR("{}", perf_report_error);
+    return -1;
+  }
   return 0;
 }

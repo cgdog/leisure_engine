@@ -1,4 +1,6 @@
 
+#include "../common/example_runtime_options.h"
+
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
 #include <leisure/core/localization.h>
@@ -92,12 +94,21 @@ int main(int argc, char *argv[]) {
   SetLogLevel(LogLevel::Debug);
   LOG_INFO("=== Runtime Overlay UI Example ===");
 
+  auto runtime_options =
+      leisure::examples::ParseExampleRuntimeOptions(argc, argv);
+  if (!runtime_options.valid) {
+    LOG_ERROR("{}", runtime_options.error_message);
+    return -1;
+  }
+  leisure::examples::ExampleRuntime runtime(runtime_options);
+
   EngineConfig config;
   config.window_title = "Leisure Engine - Runtime Overlay UI";
   config.window_width = 1280;
   config.window_height = 720;
   config.enable_tool_ui = true;
   config.enable_overlay_ui = true;
+  config.enable_performance_stats = !runtime_options.perf_report_path.empty();
   Engine engine;
   if (!engine.Initialize(config)) {
     LOG_ERROR("Failed to initialize engine");
@@ -171,6 +182,8 @@ int main(int argc, char *argv[]) {
   };
   scene->CreateUpdateScript("update_controller", [&](SceneNode &,
                                                      float delta_time) {
+    runtime.Update(engine);
+    delta_time = runtime.DeltaTime(delta_time);
     elapsed += delta_time;
     for (size_t i = 0; i < actors.size(); ++i) {
       Actor &actor = actors[i];
@@ -213,6 +226,7 @@ int main(int argc, char *argv[]) {
     ui.EndWindow();
   });
 
+  NodeId retained_shell;
   NodeId retained_panel;
   NodeId retained_counter;
   NodeId retained_list_scroll;
@@ -226,13 +240,29 @@ int main(int argc, char *argv[]) {
     auto tr = [localization](std::string_view key) {
       return localization ? localization->Translate(key) : key;
     };
-    constexpr float kHudScale = 1.45f;
-    auto px = [hud_scale = kHudScale](float value) {
+    const Vec2 display_size = ui.GetDisplaySize();
+    const float hud_scale = std::clamp(
+        std::min(display_size.x / 1280.0f, display_size.y / 720.0f),
+        0.75f, 1.25f);
+    auto px = [hud_scale](float value) {
       return value * hud_scale;
     };
 
     UiContext &runtime_ui = ui.Retained();
     if (!retained_ui_ready || !runtime_ui.Tree().IsAlive(retained_panel)) {
+      retained_shell = runtime_ui.CreatePanel("RetainedRuntimeShell");
+      UiStyle retained_shell_style;
+      retained_shell_style.layout.mode = LayoutMode::Anchor;
+      retained_shell_style.layout.width = UiLength::Px(px(300.0f));
+      retained_shell_style.layout.height = UiLength::Px(px(232.0f));
+      retained_shell_style.layout.anchor.min = Vec2(1.0f, 0.0f);
+      retained_shell_style.layout.anchor.max = Vec2(1.0f, 0.0f);
+      retained_shell_style.layout.anchor.pivot = Vec2(1.0f, 0.0f);
+      retained_shell_style.layout.absolute_position =
+          Vec2(-px(20.0f), px(104.0f));
+      runtime_ui.SetStyle(retained_shell, retained_shell_style);
+      runtime_ui.Tree().AddChild(runtime_ui.Tree().GetRoot(), retained_shell);
+
       retained_panel = runtime_ui.CreatePanel("RetainedRuntimePanel");
       UiStyle retained_panel_style;
       retained_panel_style.layout.mode = LayoutMode::Vertical;
@@ -241,17 +271,12 @@ int main(int argc, char *argv[]) {
       retained_panel_style.layout.padding = {px(12.0f), px(10.0f), px(12.0f),
                                              px(10.0f)};
       retained_panel_style.layout.gap = px(8.0f);
-      retained_panel_style.layout.anchor.min = Vec2(1.0f, 0.0f);
-      retained_panel_style.layout.anchor.max = Vec2(1.0f, 0.0f);
-      retained_panel_style.layout.anchor.pivot = Vec2(1.0f, 0.0f);
-      retained_panel_style.layout.absolute_position =
-          Vec2(-px(20.0f), px(104.0f));
       retained_panel_style.background_color = {0.015f, 0.03f, 0.04f, 0.82f};
       retained_panel_style.border_color = {0.35f, 0.78f, 1.0f, 0.28f};
       retained_panel_style.border_width = px(1.0f);
       retained_panel_style.border_radius = px(6.0f);
       runtime_ui.SetStyle(retained_panel, retained_panel_style);
-      runtime_ui.Tree().AddChild(runtime_ui.Tree().GetRoot(), retained_panel);
+      runtime_ui.Tree().AddChild(retained_shell, retained_panel);
 
       NodeId title =
           runtime_ui.CreateText("RetainedTitle", "Retained Runtime UI");
@@ -506,5 +531,10 @@ int main(int argc, char *argv[]) {
   });
 
   engine.Run();
+  std::string report_error;
+  if (!runtime.WritePerformanceReport(engine, &report_error)) {
+    LOG_ERROR("{}", report_error);
+    return -1;
+  }
   return 0;
 }

@@ -318,7 +318,17 @@ bool GPUParticleSystem::CreateBuffers() {
 
   instance_buffers_.assign(frames_in_flight_, INVALID_INSTANCE_BUFFER);
   for (InstanceBufferHandle &buffer : instance_buffers_) {
-    buffer = renderer_->CreateInstanceBuffer(initial_instances);
+    // These instance buffers are compute outputs, not CPU-streamed instance
+    // inputs. D3D12 upload-heap buffers cannot be UAV resources, so keep the
+    // particle output device-local on every backend.
+    buffer = renderer_->CreateBuffer({
+        .size = instance_buffer_size_,
+        .usage = RHIBufferUsage::Storage,
+        .structure_stride = sizeof(InstanceData),
+        .memory_class = RHIMemoryClass::GpuOnly,
+        .initial_data = initial_instances.data(),
+        .debug_name = "Particle instance output buffer",
+    });
     if (buffer == INVALID_INSTANCE_BUFFER) {
       DestroyBuffers();
       return false;
@@ -351,7 +361,7 @@ void GPUParticleSystem::DestroyBuffers() {
       renderer_->DestroyBuffer(particle_state_buffer_);
     }
     for (InstanceBufferHandle buffer : instance_buffers_) {
-      renderer_->DestroyInstanceBuffer(buffer);
+      renderer_->DestroyBuffer(buffer);
     }
     for (BufferHandle buffer : parameter_buffers_) {
       if (buffer != INVALID_BUFFER) {
