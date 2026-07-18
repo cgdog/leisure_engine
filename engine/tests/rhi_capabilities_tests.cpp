@@ -34,7 +34,8 @@ public:
     RHIBackendCapabilities GetCapabilities() const override {
         return capabilities_;
     }
-    std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer() override {
+    std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer(
+        const RHICommandBufferDesc&) override {
         return nullptr;
     }
     std::unique_ptr<IRenderer> CreateRenderer() override {
@@ -61,6 +62,7 @@ TEST(RHIBackendCapabilitiesTest, DefaultsAreConservative) {
     EXPECT_FALSE(capabilities.supports_depth_sampling);
     EXPECT_FALSE(capabilities.supports_mrt);
     EXPECT_FALSE(capabilities.supports_timestamp_queries);
+    EXPECT_FALSE(capabilities.supports_secondary_command_buffers);
     EXPECT_FALSE(capabilities.supports_descriptor_indexing);
     EXPECT_FALSE(capabilities.supports_bindless_resources);
     EXPECT_FALSE(capabilities.supports_swapchain_capture);
@@ -85,6 +87,7 @@ TEST(RHIBackendCapabilitiesTest, DeviceExposesBackendReportedCapabilities) {
     expected.supports_compute = true;
     expected.supports_depth_sampling = true;
     expected.supports_mrt = true;
+    expected.supports_secondary_command_buffers = true;
     expected.supports_descriptor_indexing = true;
     expected.supports_bindless_resources = true;
     expected.supports_swapchain_capture = true;
@@ -99,6 +102,7 @@ TEST(RHIBackendCapabilitiesTest, DeviceExposesBackendReportedCapabilities) {
     EXPECT_TRUE(actual.supports_compute);
     EXPECT_TRUE(actual.supports_depth_sampling);
     EXPECT_TRUE(actual.supports_mrt);
+    EXPECT_TRUE(actual.supports_secondary_command_buffers);
     EXPECT_TRUE(actual.supports_descriptor_indexing);
     EXPECT_TRUE(actual.supports_bindless_resources);
     EXPECT_TRUE(actual.supports_swapchain_capture);

@@ -107,7 +107,7 @@ PerformanceStats、RenderGraph CPU/GPU pass timing、fixed-frame perf artifact�
 
 ### 2. Shader/Material 已改善身份模型，但每 draw 绑定仍不适合大规模 GPU command generation
 
-当前 `DrawCall` 已可引用稳定 `MaterialHandle`，Shader 也有 semantic pass、variant 和稳定 `ParameterId`；这是重要进步。但 `DrawCall` 仍携带 transform 和可选参数覆盖，`ExecuteDrawCall` 仍会逐 draw 解析 Shader/Material/Technique、绑定资源并填 push constants。Indirect command 只能携带固定的几何参数，不能替 GPU 改 descriptor set 或 pipeline。
+当前 `DrawCall` 已可引用稳定 `MaterialHandle`，并携带计算完成的 `model_matrix` 而非可变场景 `Transform`；Shader 也有 semantic pass、variant 和稳定 `ParameterId`。但 `DrawCall` 仍携带可选参数覆盖，`ExecuteDrawCall` 仍会逐 draw 解析 Shader/Material/Technique、绑定资源并填 push constants。Indirect command 只能携带固定的几何参数，不能替 GPU 改 descriptor set 或 pipeline。
 
 因此 GPU-driven 不能只是“把 `DrawIndexed` 换成 indirect”。必须先把可见实例、draw metadata、object/material parameters 搬进 GPU tables，并按兼容 pipeline/material domain 形成少量 CPU 提交的 batches。
 

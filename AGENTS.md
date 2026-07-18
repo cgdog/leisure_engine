@@ -179,6 +179,7 @@ Main public layers:
   preserving the previous windowed bounds. Runtime framebuffer resize is
   applied at a safe frame boundary before acquiring the next swapchain image.
 - `leisure::PerformanceStats`: records FPS, frame/CPU time, executed draw calls, and triangle counts.
+- `leisure::MemorySystem`: owns tagged general allocation, a resettable frame arena, and CPU process/allocation telemetry consumed by `PerformanceStats`.
 - `leisure::Scene` / `leisure::SceneNode`: simple scene hierarchy and draw-call submission layer.
 - `leisure::IRenderer`: renderer-facing resource handles, graphics/compute pipeline creation, draw submission, compute dispatch, and depth-pass recording API.
 - `leisure::RenderGraph`: per-frame pass graph with explicit texture reads,
@@ -216,6 +217,7 @@ Main public layers:
   data with migrations, checksums, asynchronous I/O, temporary-file commits,
   and `.bak` recovery.
 - `leisure::IRHI*`: backend-independent rendering hardware interface.
+- RHI secondary graphics recording maps to D3D12 bundles, Vulkan secondary command buffers, and Metal parallel child render encoders; primary command buffers retain render-pass, barrier, timestamp, submission, and presentation ownership.
 
 Current implementation flow:
 

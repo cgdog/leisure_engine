@@ -322,6 +322,11 @@ private:
 
   struct PreparedDrawChunk;
   struct PrepareDrawContext;
+  struct PreparedBindGroup;
+  struct PreparedDrawCommand;
+  struct RecordDrawContext;
+  struct SecondaryFramePool;
+  struct AutoInstanceScratch;
   class RenderWorkerPool;
 
 private:
@@ -335,6 +340,17 @@ private:
                        uint32_t color_attachment_count, bool has_depth,
                        ShaderPassType shader_pass = ShaderPassType::Forward,
                        PipelineHandle technique_pipeline = INVALID_PIPELINE);
+  bool PrepareDrawCommand(const DrawCall &draw_call, uint32_t render_width,
+                          uint32_t render_height,
+                          const RenderViewport &viewport,
+                          const FrameParams *frame_override,
+                          RHIFormat color_format,
+                          uint32_t color_attachment_count, bool has_depth,
+                          ShaderPassType shader_pass,
+                          PipelineHandle technique_pipeline,
+                          PreparedDrawCommand *prepared);
+  bool RecordPreparedDrawCommand(IRHICommandBuffer *command_buffer,
+                                 const PreparedDrawCommand &prepared) const;
   std::unique_ptr<IRHIPipeline>
   CreateGraphicsRHIPipeline(const GraphicsPipelineDesc &pipeline_desc,
                             const ShaderLayout &pipeline_layout);
@@ -364,6 +380,11 @@ private:
                              const PipelineResource &pipeline_resource,
                              IRHIPipeline *pipeline,
                              bool use_environment_fallback);
+  bool PrepareMaterialResources(
+      const ShaderParameterBlock &parameters,
+      const PipelineResource &pipeline_resource, IRHIPipeline *pipeline,
+      bool use_environment_fallback,
+      std::vector<PreparedBindGroup> *prepared_bind_groups);
   IRHITexture *ResolveTexture(TextureHandle texture) const;
   bool GetTextureLogicalExtent(TextureHandle texture, uint32_t *width,
                                uint32_t *height) const;
@@ -374,13 +395,17 @@ private:
                       const Vec4 &clear_color,
                       const RenderGraphAttachmentOps &color_ops,
                       const RenderGraphAttachmentOps &depth_ops,
-                      uint32_t *width, uint32_t *height);
+                      uint32_t *width, uint32_t *height,
+                      RHIRenderingContents contents =
+                          RHIRenderingContents::Inline);
   bool BeginColorPassMRT(IRHICommandBuffer *command_buffer,
                          const std::vector<TextureHandle> &color_targets,
                          TextureHandle depth_target, const Vec4 &clear_color,
                          const RenderGraphAttachmentOps &color_ops,
                          const RenderGraphAttachmentOps &depth_ops,
-                         uint32_t *width, uint32_t *height);
+                         uint32_t *width, uint32_t *height,
+                         RHIRenderingContents contents =
+                             RHIRenderingContents::Inline);
   bool EndColorPass(IRHICommandBuffer *command_buffer, uint32_t image_index,
                     TextureHandle color_target, TextureHandle depth_target);
   bool EndColorPassMRT(IRHICommandBuffer *command_buffer,
@@ -411,6 +436,13 @@ private:
                                    std::vector<const DrawCall *> *visible_draws,
                                    size_t *visible_count);
   bool ExecutePrepareDrawJob(PrepareDrawContext *context, uint32_t job_index);
+  bool ExecuteRecordDrawJob(RecordDrawContext *context, uint32_t job_index);
+  bool RecordPreparedDrawsParallel(
+      IRHICommandBuffer *primary,
+      const std::vector<PreparedDrawCommand> &prepared_draws,
+      const RHIRenderingInheritanceInfo &inheritance,
+      std::vector<IRHICommandBuffer *> *executed_secondaries);
+  IRHICommandBuffer *AcquireSecondaryCommandBuffer(uint32_t frame_index);
   bool CanAutoInstanceDraw(const DrawCall &draw,
                            PipelineHandle pipeline) const;
   AutoInstanceBatchResult
@@ -554,6 +586,15 @@ private:
   RenderThreadingConfig render_threading_config_;
   RenderThreadingStats render_threading_stats_;
   std::unique_ptr<RenderWorkerPool> render_worker_pool_;
+  std::unique_ptr<PrepareDrawContext> prepare_draw_context_;
+  std::unique_ptr<RecordDrawContext> record_draw_context_;
+  std::vector<SecondaryFramePool> secondary_frame_pools_;
+  std::unique_ptr<AutoInstanceScratch> auto_instance_scratch_;
+  // Select secondary recording from the prior frame's real post-instancing
+  // workload so thousands of source objects that collapse into a few draws
+  // stay on the cheaper inline path.
+  size_t previous_frame_max_post_batch_draw_count_ = 0;
+  size_t current_frame_max_post_batch_draw_count_ = 0;
   size_t free_transient_texture_bytes_ = 0;
   size_t free_transient_buffer_bytes_ = 0;
   uint64_t transient_pool_release_serial_ = 0;

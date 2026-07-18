@@ -71,6 +71,8 @@ bool VulkanRHICommandQueue::Submit(const RHISubmitInfo& submit_info) {
         auto* vulkan_command_buffer =
             dynamic_cast<VulkanRHICommandBuffer*>(command_buffer);
         if (!vulkan_command_buffer ||
+            vulkan_command_buffer->GetLevel() !=
+                RHICommandBufferLevel::Primary ||
             vulkan_command_buffer->NativeHandle() == VK_NULL_HANDLE) {
             return false;
         }

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -14,7 +15,52 @@ class IRHIPipeline;
 class IRHIBindGroup;
 class IRHISwapchain;
 class IRHITimestampQueryPool;
+class IRHICommandBuffer;
 enum class RHIPipelineBindPoint : uint32_t;
+
+/** Native recording level hidden behind the backend-neutral RHI. */
+enum class RHICommandBufferLevel : uint8_t {
+  /** Queue-submittable command buffer that owns pass and barrier commands. */
+  Primary,
+  /** Graphics-only command buffer executed by an active primary render pass. */
+  Secondary,
+};
+
+/** Immutable command-buffer allocation request. */
+struct RHICommandBufferDesc {
+  /** Primary buffers are queue-submittable; secondary buffers are not. */
+  RHICommandBufferLevel level = RHICommandBufferLevel::Primary;
+  /** Optional backend object/debug label. */
+  std::string debug_name;
+};
+
+/** Declares where draw commands for an active render pass are recorded. */
+enum class RHIRenderingContents : uint8_t {
+  /** Draw commands are recorded directly into the primary command buffer. */
+  Inline,
+  /** Draw commands come only from executed secondary command buffers. */
+  SecondaryCommandBuffers,
+};
+
+/** Render-target compatibility inherited by one secondary command buffer. */
+struct RHIRenderingInheritanceInfo {
+  /** Ordered color attachment formats for the active render pass. */
+  std::vector<RHIFormat> color_attachment_formats;
+  /** Active depth format, or Undefined when no depth attachment is bound. */
+  RHIFormat depth_attachment_format = RHIFormat::Undefined;
+  /** Rasterization sample count shared by attachments and pipelines. */
+  uint32_t sample_count = 1;
+  /** Multiview mask; zero selects ordinary single-view rendering. */
+  uint32_t view_mask = 0;
+};
+
+/** Begin parameters for a primary or secondary command buffer. */
+struct RHICommandBufferBeginInfo {
+  /** Active primary owner; required only for secondary recording. */
+  IRHICommandBuffer *primary = nullptr;
+  /** Active render-target compatibility for secondary recording. */
+  RHIRenderingInheritanceInfo rendering;
+};
 
 enum class RHIBufferState : uint8_t {
   Undefined,
@@ -125,6 +171,12 @@ struct RHIBufferBarrier {
 class IRHICommandBuffer {
 public:
   /**
+   * Secondary buffers are graphics-only: debug labels, graphics pipeline and
+   * resource binding, dynamic viewport/scissor state, transient shader data,
+   * and draw calls are valid. Render-pass ownership, clears, barriers,
+   * compute dispatch, and timestamp commands remain primary-only.
+   */
+  /**
    * @brief Virtual destructor.
    */
   virtual ~IRHICommandBuffer() = default;
@@ -134,7 +186,10 @@ public:
    *
    * @return true if recording begins successfully.
    */
-  virtual bool Begin() = 0;
+  virtual bool Begin(const RHICommandBufferBeginInfo &begin_info = {}) = 0;
+
+  /** Returns the immutable allocation level of this command buffer. */
+  virtual RHICommandBufferLevel GetLevel() const = 0;
 
   /**
    * @brief Ends recording commands.
@@ -173,19 +228,27 @@ public:
   virtual bool BeginSwapchainRendering(IRHISwapchain *swapchain,
                                        uint32_t image_index,
                                        const float clear_color[4] = nullptr,
-                                       bool use_depth_attachment = false) = 0;
+                                       bool use_depth_attachment = false,
+                                       RHIRenderingContents contents =
+                                           RHIRenderingContents::Inline) = 0;
   virtual bool
   BeginSwapchainRendering(IRHISwapchain *swapchain, uint32_t image_index,
                           const RHIAttachmentOps &color_ops,
                           bool use_depth_attachment = false,
                           const RHIAttachmentOps &depth_ops =
-                              RHIAttachmentOps::ClearDepthStore(1.0f)) = 0;
+                              RHIAttachmentOps::ClearDepthStore(1.0f),
+                          RHIRenderingContents contents =
+                              RHIRenderingContents::Inline) = 0;
 
   /**
    * @brief Ends rendering into a swapchain image.
    */
   virtual bool EndSwapchainRendering(IRHISwapchain *swapchain,
                                      uint32_t image_index) = 0;
+
+  /** Executes closed secondary buffers in the supplied draw order. */
+  virtual bool ExecuteSecondaryCommandBuffers(
+      const std::vector<IRHICommandBuffer *> &command_buffers) = 0;
 
   /**
    * @brief Sets or clears the active swapchain depth attachment.
@@ -344,10 +407,14 @@ public:
    */
   virtual bool BeginDepthRendering(IRHITexture *texture, uint32_t layer,
                                    uint32_t width, uint32_t height,
-                                   float clear_depth = 1.0f) = 0;
+                                   float clear_depth = 1.0f,
+                                   RHIRenderingContents contents =
+                                       RHIRenderingContents::Inline) = 0;
   virtual bool BeginDepthRendering(IRHITexture *texture, uint32_t layer,
                                    uint32_t width, uint32_t height,
-                                   const RHIAttachmentOps &depth_ops) = 0;
+                                   const RHIAttachmentOps &depth_ops,
+                                   RHIRenderingContents contents =
+                                       RHIRenderingContents::Inline) = 0;
 
   /**
    * @brief Ends a depth-only pass and makes the layer shader-readable.
@@ -361,24 +428,32 @@ public:
                                      IRHITexture *depth_texture, uint32_t width,
                                      uint32_t height,
                                      const float clear_color[4] = nullptr,
-                                     float clear_depth = 1.0f) = 0;
+                                     float clear_depth = 1.0f,
+                                     RHIRenderingContents contents =
+                                         RHIRenderingContents::Inline) = 0;
   virtual bool
   BeginTextureRendering(IRHITexture *color_texture, IRHITexture *depth_texture,
                         uint32_t width, uint32_t height,
                         const RHIAttachmentOps &color_ops,
                         const RHIAttachmentOps &depth_ops =
-                            RHIAttachmentOps::ClearDepthStore(1.0f)) = 0;
+                            RHIAttachmentOps::ClearDepthStore(1.0f),
+                        RHIRenderingContents contents =
+                            RHIRenderingContents::Inline) = 0;
   virtual bool
   BeginTextureRendering(const std::vector<IRHITexture *> &color_textures,
                         IRHITexture *depth_texture, uint32_t width,
                         uint32_t height, const float clear_color[4] = nullptr,
-                        float clear_depth = 1.0f) = 0;
+                        float clear_depth = 1.0f,
+                        RHIRenderingContents contents =
+                            RHIRenderingContents::Inline) = 0;
   virtual bool
   BeginTextureRendering(const std::vector<IRHITexture *> &color_textures,
                         IRHITexture *depth_texture, uint32_t width,
                         uint32_t height, const RHIAttachmentOps &color_ops,
                         const RHIAttachmentOps &depth_ops =
-                            RHIAttachmentOps::ClearDepthStore(1.0f)) = 0;
+                            RHIAttachmentOps::ClearDepthStore(1.0f),
+                        RHIRenderingContents contents =
+                            RHIRenderingContents::Inline) = 0;
 
   /**
    * @brief Ends texture rendering and makes written attachments readable.

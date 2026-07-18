@@ -266,6 +266,7 @@ namespace leisure {
                 properties.limits.maxColorAttachments >= 2;
             capabilities.supports_timestamp_queries =
                 properties.limits.timestampComputeAndGraphics == VK_TRUE;
+            capabilities.supports_secondary_command_buffers = true;
             capabilities.supports_descriptor_indexing =
                 vulkan12_features.descriptorIndexing == VK_TRUE;
             capabilities.supports_bindless_resources =
@@ -805,6 +806,36 @@ namespace leisure {
         return impl_->GetCapabilities();
     }
 
+    RHIMemorySnapshot VulkanRHIDevice::GetMemorySnapshot() const {
+        RHIMemorySnapshot snapshot;
+        const VmaAllocator allocator = NativeVmaAllocator();
+        const VkPhysicalDevice physical_device = NativePhysicalDevice();
+        if (!allocator || physical_device == VK_NULL_HANDLE) {
+            return snapshot;
+        }
+        VkPhysicalDeviceMemoryProperties properties{};
+        vkGetPhysicalDeviceMemoryProperties(physical_device, &properties);
+        std::vector<VmaBudget> budgets(properties.memoryHeapCount);
+        vmaGetHeapBudgets(allocator, budgets.data());
+        snapshot.available = true;
+        snapshot.allocator_details_available = true;
+        for (uint32_t i = 0; i < properties.memoryHeapCount; ++i) {
+            if ((properties.memoryHeaps[i].flags &
+                 VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) == 0) {
+                continue;
+            }
+            const VmaBudget &budget = budgets[i];
+            snapshot.usage_bytes += budget.usage;
+            snapshot.budget_bytes += budget.budget;
+            snapshot.allocator_block_bytes += budget.statistics.blockBytes;
+            snapshot.allocator_allocation_bytes +=
+                budget.statistics.allocationBytes;
+            snapshot.allocation_count += budget.statistics.allocationCount;
+            snapshot.block_count += budget.statistics.blockCount;
+        }
+        return snapshot;
+    }
+
     VulkanRHITimestampQueryPool::VulkanRHITimestampQueryPool(
         VkDevice device, double timestamp_period_nanoseconds,
         uint32_t query_count)
@@ -856,8 +887,9 @@ namespace leisure {
         return result == VK_SUCCESS;
     }
 
-    std::unique_ptr<IRHICommandBuffer> VulkanRHIDevice::CreateCommandBuffer() {
-        return std::make_unique<VulkanRHICommandBuffer>(this, NativeCommandPool());
+    std::unique_ptr<IRHICommandBuffer> VulkanRHIDevice::CreateCommandBuffer(
+        const RHICommandBufferDesc& desc) {
+        return std::make_unique<VulkanRHICommandBuffer>(this, desc);
     }
 
     std::unique_ptr<IRHITimestampQueryPool>

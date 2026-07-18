@@ -391,6 +391,8 @@ bool WriteBackendCapabilitiesArtifact(const IRHIDevice &device) {
       << ",\n";
   out << "    \"supports_timestamp_queries\": "
       << JsonBool(capabilities.supports_timestamp_queries) << ",\n";
+  out << "    \"supports_secondary_command_buffers\": "
+      << JsonBool(capabilities.supports_secondary_command_buffers) << ",\n";
   out << "    \"supports_descriptor_indexing\": "
       << JsonBool(capabilities.supports_descriptor_indexing) << ",\n";
   out << "    \"supports_bindless_resources\": "
@@ -712,7 +714,8 @@ std::unique_ptr<IRHIDevice> CreateInitializedDevice(RHIBackend backend) {
   RHIDeviceConfig config{};
   config.backend = backend;
   config.application_name = "leisure_rhi_conformance_tests";
-  config.enable_debug_validation = false;
+  config.enable_debug_validation =
+      std::getenv("LEISURE_RHI_CONFORMANCE_DEBUG_VALIDATION") != nullptr;
   config.enable_presentation = false;
   if (backend == RHIBackend::D3D12) {
     const char *adapter = std::getenv("LEISURE_D3D12_ADAPTER");
@@ -789,6 +792,21 @@ TEST_P(RHIConformanceTest, DeviceAndCapabilitiesAreConsistent) {
   }
   if (capabilities.supports_texture_readback) {
     EXPECT_GT(capabilities.max_texture_dimension_2d, 0u);
+  }
+}
+
+TEST_P(RHIConformanceTest, MemorySnapshotIsInternallyConsistent) {
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
+  const RHIMemorySnapshot snapshot = device->GetMemorySnapshot();
+  EXPECT_TRUE(snapshot.available);
+  EXPECT_GT(snapshot.budget_bytes, 0u);
+  if (snapshot.allocator_details_available) {
+    EXPECT_LE(snapshot.allocator_allocation_bytes,
+              snapshot.allocator_block_bytes);
   }
 }
 
@@ -1074,6 +1092,153 @@ TEST_P(RHIConformanceTest, RenderTargetClearAndReadback) {
                                               "render_target");
     ADD_FAILURE() << "Render target clear/readback image mismatch";
   }
+}
+
+TEST_P(RHIConformanceTest, SecondaryCommandBuffersPreserveOrderedRendering) {
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
+  const RHIBackendCapabilities capabilities = device->GetCapabilities();
+  if (!capabilities.supports_secondary_command_buffers) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report secondary command-buffer support";
+  }
+  if (!capabilities.supports_texture_readback) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report texture readback support";
+  }
+
+  auto vertex_shader = CreateRHIShader(
+      device.get(),
+      ConformanceShaderArtifact("depth_test.vert.spv", RHIShaderStage::Vertex,
+                                GetParam()));
+  auto fragment_shader = CreateRHIShader(
+      device.get(),
+      ConformanceShaderArtifact("depth_test.frag.spv",
+                                RHIShaderStage::Fragment, GetParam()));
+  ASSERT_NE(vertex_shader, nullptr);
+  ASSERT_NE(fragment_shader, nullptr);
+  ASSERT_TRUE(vertex_shader->IsValid());
+  ASSERT_TRUE(fragment_shader->IsValid());
+
+  RHIPipelineDesc pipeline_desc{};
+  pipeline_desc.vertex_shader = vertex_shader.get();
+  pipeline_desc.fragment_shader = fragment_shader.get();
+  pipeline_desc.vertex_bindings.push_back({
+      .binding = 0,
+      .stride = sizeof(ConformanceVertex),
+      .input_rate = InputRate::Vertex,
+  });
+  pipeline_desc.vertex_attributes.push_back({
+      .location = 0,
+      .semantic = RHIVertexSemantic::Position,
+      .binding = 0,
+      .offset = offsetof(ConformanceVertex, position),
+      .format = RHIFormat::R32G32B32_SFLOAT,
+  });
+  pipeline_desc.vertex_attributes.push_back({
+      .location = 1,
+      .semantic = RHIVertexSemantic::Color,
+      .binding = 0,
+      .offset = offsetof(ConformanceVertex, color),
+      .format = RHIFormat::R32G32B32_SFLOAT,
+  });
+  pipeline_desc.topology = Topology::TriangleList;
+  pipeline_desc.cull_mode = CullMode::None;
+  pipeline_desc.color_attachments = {
+      {.format = RHIFormat::R8G8B8A8_UNORM},
+  };
+  pipeline_desc.depth_attachment_format = RHIFormat::Undefined;
+  pipeline_desc.depth_test_enable = false;
+  pipeline_desc.depth_write_enable = false;
+  auto pipeline = CreateRHIPipeline(device.get(), pipeline_desc);
+  ASSERT_NE(pipeline, nullptr);
+  ASSERT_TRUE(pipeline->IsValid());
+
+  constexpr std::array<ConformanceVertex, 12> vertices = {{
+      {{-1.0f, -1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}},
+      {{0.0f, -1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}},
+      {{0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}},
+      {{-1.0f, -1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}},
+      {{0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}},
+      {{-1.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}},
+      {{0.0f, -1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+      {{1.0f, -1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+      {{1.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+      {{0.0f, -1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+      {{1.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+      {{0.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+  }};
+  auto vertex_buffer = CreateRHIBuffer(device.get(), {
+      .size = sizeof(vertices),
+      .usage = RHIBufferUsage::Vertex,
+      .memory_class = RHIMemoryClass::GpuOnly,
+      .initial_data = vertices.data(),
+      .debug_name = "Conformance secondary vertex buffer",
+  });
+  ASSERT_NE(vertex_buffer, nullptr);
+
+  constexpr uint32_t width = 8;
+  constexpr uint32_t height = 8;
+  constexpr size_t pixel_size = 4;
+  auto color = CreateRHITexture(
+      device.get(), width, height, RHIFormat::R8G8B8A8_UNORM,
+      RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
+          RHITextureUsage::TransferSrc);
+  ASSERT_NE(color, nullptr);
+
+  auto primary = device->CreateCommandBuffer();
+  RHICommandBufferDesc secondary_desc;
+  secondary_desc.level = RHICommandBufferLevel::Secondary;
+  auto left = device->CreateCommandBuffer(secondary_desc);
+  auto right = device->CreateCommandBuffer(secondary_desc);
+  ASSERT_NE(primary, nullptr);
+  ASSERT_NE(left, nullptr);
+  ASSERT_NE(right, nullptr);
+  EXPECT_EQ(primary->GetLevel(), RHICommandBufferLevel::Primary);
+  EXPECT_EQ(left->GetLevel(), RHICommandBufferLevel::Secondary);
+
+  constexpr float clear_color[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+  ASSERT_TRUE(primary->Begin());
+  ASSERT_TRUE(primary->BeginTextureRendering(
+      color.get(), nullptr, width, height, clear_color, 1.0f,
+      RHIRenderingContents::SecondaryCommandBuffers));
+  RHICommandBufferBeginInfo secondary_begin;
+  secondary_begin.primary = primary.get();
+  secondary_begin.rendering.color_attachment_formats = {
+      RHIFormat::R8G8B8A8_UNORM};
+
+  for (auto *secondary : {left.get(), right.get()}) {
+    ASSERT_TRUE(secondary->Begin(secondary_begin));
+    ASSERT_TRUE(secondary->BindPipeline(pipeline.get()));
+    ASSERT_TRUE(secondary->SetViewport(0.0f, 0.0f,
+                                       static_cast<float>(width),
+                                       static_cast<float>(height)));
+    ASSERT_TRUE(secondary->SetScissor(0, 0, width, height));
+    ASSERT_TRUE(secondary->BindVertexBuffer(0, vertex_buffer.get(), 0));
+  }
+  ASSERT_TRUE(left->Draw(6, 1, 0, 0));
+  ASSERT_TRUE(right->Draw(6, 1, 6, 0));
+  ASSERT_TRUE(left->End());
+  ASSERT_TRUE(right->End());
+  ASSERT_TRUE(primary->ExecuteSecondaryCommandBuffers(
+      std::vector<IRHICommandBuffer *>{left.get(), right.get()}));
+  ASSERT_TRUE(primary->EndTextureRendering(color.get(), nullptr));
+  ASSERT_TRUE(primary->End());
+  ASSERT_TRUE(SubmitAndWait(device.get(), primary.get()));
+
+  std::vector<uint8_t> readback(width * height * pixel_size, 0);
+  ASSERT_TRUE(color->ReadData(readback.data(), readback.size()));
+  const auto pixel = [&](uint32_t x, uint32_t y, uint32_t channel) {
+    return readback[(static_cast<size_t>(y) * width + x) * pixel_size +
+                    channel];
+  };
+  EXPECT_EQ(pixel(1, height / 2, 0), 0xff);
+  EXPECT_EQ(pixel(1, height / 2, 1), 0x00);
+  EXPECT_EQ(pixel(width - 2, height / 2, 0), 0x00);
+  EXPECT_EQ(pixel(width - 2, height / 2, 1), 0xff);
 }
 
 TEST_P(RHIConformanceTest, ExplicitAttachmentOpsClearAndLoadStore) {

@@ -158,7 +158,7 @@ DrawCall MeshRenderer::CreateDrawCall(const Transform &transform,
 
   draw_call.material_handle = submesh->material_handle;
   draw_call.mesh = ResolveSlotMesh(*submesh);
-  draw_call.transform = transform;
+  draw_call.model_matrix = transform.GetWorldMatrix();
   draw_call.material = submesh->material_parameters;
   draw_call.frame = frame_;
   draw_call.layer_mask = layer_mask;

@@ -653,6 +653,7 @@ RHIBackendCapabilities MetalRHIDevice::GetCapabilities() const {
   capabilities.supports_depth_sampling =
       SupportsTextureFormat(RHIFormat::D32_SFLOAT);
   capabilities.supports_mrt = true;
+  capabilities.supports_secondary_command_buffers = true;
   capabilities.supports_swapchain_capture = true;
   capabilities.supports_compressed_texture_family_bc =
       device_->supportsBCTextureCompression();
@@ -673,8 +674,21 @@ RHIBackendCapabilities MetalRHIDevice::GetCapabilities() const {
   return capabilities;
 }
 
-std::unique_ptr<IRHICommandBuffer> MetalRHIDevice::CreateCommandBuffer() {
-  return std::make_unique<MetalRHICommandBuffer>(this);
+RHIMemorySnapshot MetalRHIDevice::GetMemorySnapshot() const {
+  RHIMemorySnapshot snapshot;
+  if (!device_) {
+    return snapshot;
+  }
+  snapshot.available = true;
+  snapshot.usage_bytes =
+      static_cast<uint64_t>(device_->currentAllocatedSize());
+  snapshot.budget_bytes = device_->recommendedMaxWorkingSetSize();
+  return snapshot;
+}
+
+std::unique_ptr<IRHICommandBuffer> MetalRHIDevice::CreateCommandBuffer(
+    const RHICommandBufferDesc &desc) {
+  return std::make_unique<MetalRHICommandBuffer>(this, desc);
 }
 
 std::unique_ptr<IRenderer> MetalRHIDevice::CreateRenderer() {
@@ -920,7 +934,10 @@ bool MetalRHICommandQueue::Submit(const RHISubmitInfo &submit_info) {
   for (IRHICommandBuffer *command_buffer : submit_info.command_buffers) {
     auto *metal_command_buffer =
         dynamic_cast<MetalRHICommandBuffer *>(command_buffer);
-    if (!metal_command_buffer || !metal_command_buffer->command_buffer_) {
+    if (!metal_command_buffer ||
+        metal_command_buffer->GetLevel() != RHICommandBufferLevel::Primary ||
+        metal_command_buffer->recording_ ||
+        !metal_command_buffer->command_buffer_) {
       return false;
     }
     command_buffers.push_back(metal_command_buffer);
@@ -1695,16 +1712,40 @@ MetalRHIPipeline::NativeBindGroupLayout(uint32_t set_index) const {
   return descriptor_layouts_[set_index].get();
 }
 
-MetalRHICommandBuffer::MetalRHICommandBuffer(MetalRHIDevice *device)
-    : device_(device) {}
+MetalRHICommandBuffer::MetalRHICommandBuffer(
+    MetalRHIDevice *device, const RHICommandBufferDesc &desc)
+    : device_(device), desc_(desc) {}
 
 MetalRHICommandBuffer::~MetalRHICommandBuffer() {
   Reset();
   DrainAutoreleasePool();
 }
 
-bool MetalRHICommandBuffer::Begin() {
-  if (!device_ || !device_->NativeQueue()) {
+bool MetalRHICommandBuffer::Begin(
+    const RHICommandBufferBeginInfo &begin_info) {
+  if (recording_) {
+    return false;
+  }
+  if (desc_.level == RHICommandBufferLevel::Secondary) {
+    auto *primary = dynamic_cast<MetalRHICommandBuffer *>(begin_info.primary);
+    if (!primary || primary == this ||
+        primary->GetLevel() != RHICommandBufferLevel::Primary ||
+        primary->device_ != device_ || !primary->recording_) {
+      return false;
+    }
+    render_encoder_ = primary->CreateSecondaryRenderEncoder(this);
+    if (!render_encoder_) {
+      return false;
+    }
+    primary_owner_ = primary;
+    current_pipeline_ = nullptr;
+    index_buffer_ = nullptr;
+    index_buffer_offset_ = 0;
+    recording_ = true;
+    return true;
+  }
+
+  if (begin_info.primary || !device_ || !device_->NativeQueue()) {
     return false;
   }
   DrainAutoreleasePool();
@@ -1715,19 +1756,42 @@ bool MetalRHICommandBuffer::Begin() {
   }
   command_buffer_->retain();
   should_present_current_drawable_ = false;
+  active_secondaries_.clear();
+  executed_secondary_count_ = 0;
+  recording_ = true;
   return true;
 }
 
 bool MetalRHICommandBuffer::End() {
+  if (!recording_) {
+    return false;
+  }
+  if (desc_.level == RHICommandBufferLevel::Secondary) {
+    if (!render_encoder_) {
+      return false;
+    }
+    render_encoder_->endEncoding();
+    render_encoder_ = nullptr;
+    recording_ = false;
+    return true;
+  }
+  if (parallel_render_encoder_ &&
+      executed_secondary_count_ != active_secondaries_.size()) {
+    return false;
+  }
   EndCurrentEncoder();
   if (should_present_current_drawable_ && device_->CurrentDrawable() &&
       command_buffer_) {
     command_buffer_->presentDrawable(device_->CurrentDrawable());
   }
+  recording_ = false;
   return command_buffer_.get() != nullptr;
 }
 
 bool MetalRHICommandBuffer::Clear(const float clear_color[4]) {
+  if (desc_.level != RHICommandBufferLevel::Primary) {
+    return false;
+  }
   MTL::Texture *texture = device_ ? device_->CurrentDrawableTexture() : nullptr;
   if (!texture) {
     return false;
@@ -1745,22 +1809,32 @@ bool MetalRHICommandBuffer::EndDebugLabel() { return true; }
 bool MetalRHICommandBuffer::BeginNativeRendering(void *image_view, void *,
                                                  uint32_t width,
                                                  uint32_t height,
-                                                 const float clear_color[4]) {
+                                                 const float clear_color[4],
+                                                 RHIRenderingContents contents) {
   return BeginNativeRendering(image_view, nullptr, width, height,
                               ColorOpsFromClear(clear_color),
-                              RHIAttachmentOps::ClearDepthStore(1.0f));
+                              RHIAttachmentOps::ClearDepthStore(1.0f),
+                              contents);
 }
 
 bool MetalRHICommandBuffer::BeginNativeRendering(
     void *image_view, void *, uint32_t width, uint32_t height,
-    const RHIAttachmentOps &color_ops, const RHIAttachmentOps &depth_ops) {
+    const RHIAttachmentOps &color_ops, const RHIAttachmentOps &depth_ops,
+    RHIRenderingContents contents) {
   std::vector<MTL::Texture *> colors = {TextureFromImageView(image_view)};
   return BeginRenderPassWithTextures(
       colors, TextureFromImageView(depth_image_view_), width, height, color_ops,
-      depth_ops, false);
+      depth_ops, false, contents);
 }
 
 bool MetalRHICommandBuffer::EndNativeRendering(void *image) {
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_) {
+    return false;
+  }
+  if (parallel_render_encoder_ &&
+      executed_secondary_count_ != active_secondaries_.size()) {
+    return false;
+  }
   EndCurrentEncoder();
   if (device_ && image == device_->CurrentDrawableTexture()) {
     should_present_current_drawable_ = true;
@@ -1771,16 +1845,17 @@ bool MetalRHICommandBuffer::EndNativeRendering(void *image) {
 bool MetalRHICommandBuffer::BeginSwapchainRendering(IRHISwapchain *swapchain,
                                                     uint32_t image_index,
                                                     const float clear_color[4],
-                                                    bool use_depth_attachment) {
+                                                    bool use_depth_attachment,
+                                                    RHIRenderingContents contents) {
   return BeginSwapchainRendering(
       swapchain, image_index, ColorOpsFromClear(clear_color),
-      use_depth_attachment, RHIAttachmentOps::ClearDepthStore(1.0f));
+      use_depth_attachment, RHIAttachmentOps::ClearDepthStore(1.0f), contents);
 }
 
 bool MetalRHICommandBuffer::BeginSwapchainRendering(
     IRHISwapchain *swapchain, uint32_t image_index,
     const RHIAttachmentOps &color_ops, bool use_depth_attachment,
-    const RHIAttachmentOps &depth_ops) {
+    const RHIAttachmentOps &depth_ops, RHIRenderingContents contents) {
   auto *metal_swapchain = dynamic_cast<MetalRHISwapchain *>(swapchain);
   if (!metal_swapchain || !metal_swapchain->IsValid()) {
     return false;
@@ -1789,7 +1864,7 @@ bool MetalRHICommandBuffer::BeginSwapchainRendering(
   return BeginNativeRendering(metal_swapchain->NativeImageView(image_index),
                               metal_swapchain->NativeImage(image_index),
                               swapchain->GetWidth(), swapchain->GetHeight(),
-                              color_ops, depth_ops);
+                              color_ops, depth_ops, contents);
 }
 
 bool MetalRHICommandBuffer::EndSwapchainRendering(IRHISwapchain *swapchain,
@@ -1801,6 +1876,31 @@ bool MetalRHICommandBuffer::EndSwapchainRendering(IRHISwapchain *swapchain,
   return EndNativeRendering(metal_swapchain->NativeImage(image_index));
 }
 
+bool MetalRHICommandBuffer::ExecuteSecondaryCommandBuffers(
+    const std::vector<IRHICommandBuffer *> &command_buffers) {
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
+      !parallel_render_encoder_ || command_buffers.empty() ||
+      executed_secondary_count_ + command_buffers.size() >
+          active_secondaries_.size()) {
+    return false;
+  }
+  for (size_t index = 0; index < command_buffers.size(); ++index) {
+    auto *secondary =
+        dynamic_cast<MetalRHICommandBuffer *>(command_buffers[index]);
+    if (!secondary || secondary->device_ != device_ ||
+        secondary->GetLevel() != RHICommandBufferLevel::Secondary ||
+        secondary->primary_owner_ != this || secondary->recording_ ||
+        active_secondaries_[executed_secondary_count_ + index] != secondary) {
+      return false;
+    }
+  }
+  // Metal executes child render encoders in creation order when the parallel
+  // encoder ends; this call advances the backend-neutral ordered-execution
+  // contract after validating every child has finished recording.
+  executed_secondary_count_ += command_buffers.size();
+  return true;
+}
+
 bool MetalRHICommandBuffer::BindNativePipeline(
     void *pipeline, RHIPipelineBindPoint bind_point) {
   current_pipeline_ = static_cast<MetalRHIPipeline *>(pipeline);
@@ -1808,6 +1908,9 @@ bool MetalRHICommandBuffer::BindNativePipeline(
     return false;
   }
   if (bind_point == RHIPipelineBindPoint::Compute) {
+    if (desc_.level != RHICommandBufferLevel::Primary || !command_buffer_) {
+      return false;
+    }
     EndCurrentEncoder();
     compute_encoder_ = command_buffer_->computeCommandEncoder();
     if (!compute_encoder_ || !current_pipeline_->NativeComputePipeline()) {
@@ -1974,7 +2077,7 @@ bool MetalRHICommandBuffer::BindBindGroup(IRHIPipeline *pipeline,
 bool MetalRHICommandBuffer::Dispatch(uint32_t group_count_x,
                                      uint32_t group_count_y,
                                      uint32_t group_count_z) {
-  if (!compute_encoder_) {
+  if (desc_.level != RHICommandBufferLevel::Primary || !compute_encoder_) {
     return false;
   }
   compute_encoder_->dispatchThreadgroups(
@@ -1984,6 +2087,9 @@ bool MetalRHICommandBuffer::Dispatch(uint32_t group_count_x,
 }
 
 bool MetalRHICommandBuffer::ComputeMemoryBarrier() {
+  if (desc_.level != RHICommandBufferLevel::Primary) {
+    return false;
+  }
   if (compute_encoder_) {
     compute_encoder_->memoryBarrier(MTL::BarrierScopeBuffers |
                                     MTL::BarrierScopeTextures);
@@ -1995,6 +2101,9 @@ bool MetalRHICommandBuffer::ResourceBarrier(
     const std::vector<RHITextureBarrier> &texture_barriers,
     const std::vector<RHIBufferBarrier> &buffer_barriers,
     const std::vector<RHIBackbufferBarrier> &backbuffer_barriers) {
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_) {
+    return false;
+  }
   if (compute_encoder_ &&
       (!texture_barriers.empty() || !buffer_barriers.empty() ||
        !backbuffer_barriers.empty())) {
@@ -2056,14 +2165,16 @@ bool MetalRHICommandBuffer::ResourceBarrier(
 bool MetalRHICommandBuffer::BeginDepthRendering(IRHITexture *texture,
                                                 uint32_t layer, uint32_t width,
                                                 uint32_t height,
-                                                float clear_depth) {
+                                                float clear_depth,
+                                                RHIRenderingContents contents) {
   return BeginDepthRendering(texture, layer, width, height,
-                             RHIAttachmentOps::ClearDepthStore(clear_depth));
+                             RHIAttachmentOps::ClearDepthStore(clear_depth),
+                             contents);
 }
 
 bool MetalRHICommandBuffer::BeginDepthRendering(
     IRHITexture *texture, uint32_t layer, uint32_t width, uint32_t height,
-    const RHIAttachmentOps &depth_ops) {
+    const RHIAttachmentOps &depth_ops, RHIRenderingContents contents) {
   auto *metal_texture = AsMetalTexture(texture);
   if (!metal_texture) {
     return false;
@@ -2071,11 +2182,18 @@ bool MetalRHICommandBuffer::BeginDepthRendering(
   auto *depth_texture = metal_texture->NativeLayerTexture(layer);
   return BeginRenderPassWithTextures({}, depth_texture, width, height,
                                      RHIAttachmentOps::DontCare(), depth_ops,
-                                     true);
+                                     true, contents);
 }
 
 bool MetalRHICommandBuffer::EndDepthRendering(IRHITexture *texture,
                                               uint32_t layer) {
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_) {
+    return false;
+  }
+  if (parallel_render_encoder_ &&
+      executed_secondary_count_ != active_secondaries_.size()) {
+    return false;
+  }
   EndCurrentEncoder();
   if (texture) {
     texture->SetState(RHITextureState::ShaderRead, layer);
@@ -2085,37 +2203,42 @@ bool MetalRHICommandBuffer::EndDepthRendering(IRHITexture *texture,
 
 bool MetalRHICommandBuffer::BeginTextureRendering(
     IRHITexture *color_texture, IRHITexture *depth_texture, uint32_t width,
-    uint32_t height, const float clear_color[4], float clear_depth) {
+    uint32_t height, const float clear_color[4], float clear_depth,
+    RHIRenderingContents contents) {
   return BeginTextureRendering(color_texture, depth_texture, width, height,
                                ColorOpsFromClear(clear_color),
-                               RHIAttachmentOps::ClearDepthStore(clear_depth));
+                               RHIAttachmentOps::ClearDepthStore(clear_depth),
+                               contents);
 }
 
 bool MetalRHICommandBuffer::BeginTextureRendering(
     IRHITexture *color_texture, IRHITexture *depth_texture, uint32_t width,
     uint32_t height, const RHIAttachmentOps &color_ops,
-    const RHIAttachmentOps &depth_ops) {
+    const RHIAttachmentOps &depth_ops, RHIRenderingContents contents) {
   std::vector<IRHITexture *> color_textures;
   if (color_texture) {
     color_textures.push_back(color_texture);
   }
   return BeginTextureRendering(color_textures, depth_texture, width, height,
-                               color_ops, depth_ops);
+                               color_ops, depth_ops, contents);
 }
 
 bool MetalRHICommandBuffer::BeginTextureRendering(
     const std::vector<IRHITexture *> &color_textures,
     IRHITexture *depth_texture, uint32_t width, uint32_t height,
-    const float clear_color[4], float clear_depth) {
+    const float clear_color[4], float clear_depth,
+    RHIRenderingContents contents) {
   return BeginTextureRendering(color_textures, depth_texture, width, height,
                                ColorOpsFromClear(clear_color),
-                               RHIAttachmentOps::ClearDepthStore(clear_depth));
+                               RHIAttachmentOps::ClearDepthStore(clear_depth),
+                               contents);
 }
 
 bool MetalRHICommandBuffer::BeginTextureRendering(
     const std::vector<IRHITexture *> &color_textures,
     IRHITexture *depth_texture, uint32_t width, uint32_t height,
-    const RHIAttachmentOps &color_ops, const RHIAttachmentOps &depth_ops) {
+    const RHIAttachmentOps &color_ops, const RHIAttachmentOps &depth_ops,
+    RHIRenderingContents contents) {
   std::vector<MTL::Texture *> metal_colors;
   metal_colors.reserve(color_textures.size());
   for (IRHITexture *texture : color_textures) {
@@ -2130,7 +2253,7 @@ bool MetalRHICommandBuffer::BeginTextureRendering(
   }
   return BeginRenderPassWithTextures(metal_colors, metal_depth, width, height,
                                      color_ops, depth_ops,
-                                     metal_colors.empty());
+                                     metal_colors.empty(), contents);
 }
 
 bool MetalRHICommandBuffer::EndTextureRendering(IRHITexture *color_texture,
@@ -2145,6 +2268,13 @@ bool MetalRHICommandBuffer::EndTextureRendering(IRHITexture *color_texture,
 bool MetalRHICommandBuffer::EndTextureRendering(
     const std::vector<IRHITexture *> &color_textures,
     IRHITexture *depth_texture) {
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_) {
+    return false;
+  }
+  if (parallel_render_encoder_ &&
+      executed_secondary_count_ != active_secondaries_.size()) {
+    return false;
+  }
   EndCurrentEncoder();
   for (IRHITexture *texture : color_textures) {
     if (texture) {
@@ -2165,6 +2295,9 @@ void MetalRHICommandBuffer::SetNativeDepthAttachment(void *depth_image,
 
 void MetalRHICommandBuffer::SetSwapchainDepthAttachment(
     IRHISwapchain *swapchain, bool enabled) {
+  if (desc_.level != RHICommandBufferLevel::Primary) {
+    return;
+  }
   auto *metal_swapchain = dynamic_cast<MetalRHISwapchain *>(swapchain);
   SetNativeDepthAttachment(
       enabled && metal_swapchain ? metal_swapchain->NativeDepthImage()
@@ -2180,6 +2313,10 @@ void MetalRHICommandBuffer::Reset() {
   index_buffer_ = nullptr;
   index_buffer_offset_ = 0;
   should_present_current_drawable_ = false;
+  primary_owner_ = nullptr;
+  active_secondaries_.clear();
+  executed_secondary_count_ = 0;
+  recording_ = false;
   DrainAutoreleasePool();
 }
 
@@ -2193,19 +2330,21 @@ void MetalRHICommandBuffer::DrainAutoreleasePool() {
 bool MetalRHICommandBuffer::BeginRenderPassWithTextures(
     const std::vector<MTL::Texture *> &color_textures,
     MTL::Texture *depth_texture, uint32_t width, uint32_t height,
-    const float clear_color[4], float clear_depth, bool depth_only) {
+    const float clear_color[4], float clear_depth, bool depth_only,
+    RHIRenderingContents contents) {
   return BeginRenderPassWithTextures(
       color_textures, depth_texture, width, height,
       ColorOpsFromClear(clear_color),
-      RHIAttachmentOps::ClearDepthStore(clear_depth), depth_only);
+      RHIAttachmentOps::ClearDepthStore(clear_depth), depth_only, contents);
 }
 
 bool MetalRHICommandBuffer::BeginRenderPassWithTextures(
     const std::vector<MTL::Texture *> &color_textures,
     MTL::Texture *depth_texture, uint32_t width, uint32_t height,
     const RHIAttachmentOps &color_ops, const RHIAttachmentOps &depth_ops,
-    bool depth_only) {
-  if (!command_buffer_) {
+    bool depth_only, RHIRenderingContents contents) {
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
+      !command_buffer_) {
     return false;
   }
   EndCurrentEncoder();
@@ -2235,15 +2374,39 @@ bool MetalRHICommandBuffer::BeginRenderPassWithTextures(
     attachment->setStoreAction(ToMetalStoreAction(depth_ops.store_op));
     attachment->setClearDepth(depth_ops.clear_value.depth);
   }
-  render_encoder_ = command_buffer_->renderCommandEncoder(desc);
-  if (!render_encoder_) {
-    return false;
+  active_secondaries_.clear();
+  executed_secondary_count_ = 0;
+  if (contents == RHIRenderingContents::SecondaryCommandBuffers) {
+    parallel_render_encoder_ =
+        command_buffer_->parallelRenderCommandEncoder(desc);
+    if (!parallel_render_encoder_) {
+      return false;
+    }
+  } else {
+    render_encoder_ = command_buffer_->renderCommandEncoder(desc);
+    if (!render_encoder_) {
+      return false;
+    }
+    SetViewport(0.0f, 0.0f, static_cast<float>(width),
+                static_cast<float>(height), 0.0f, 1.0f);
+    SetScissor(0, 0, width, height);
   }
-  SetViewport(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height),
-              0.0f, 1.0f);
-  SetScissor(0, 0, width, height);
   (void)depth_only;
   return true;
+}
+
+MTL::RenderCommandEncoder *MetalRHICommandBuffer::CreateSecondaryRenderEncoder(
+    MetalRHICommandBuffer *secondary) {
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
+      !parallel_render_encoder_ || !secondary) {
+    return nullptr;
+  }
+  MTL::RenderCommandEncoder *encoder =
+      parallel_render_encoder_->renderCommandEncoder();
+  if (encoder) {
+    active_secondaries_.push_back(secondary);
+  }
+  return encoder;
 }
 
 void MetalRHICommandBuffer::EndCurrentEncoder() {
@@ -2258,6 +2421,10 @@ void MetalRHICommandBuffer::EndCurrentEncoder() {
   if (blit_encoder_) {
     blit_encoder_->endEncoding();
     blit_encoder_ = nullptr;
+  }
+  if (parallel_render_encoder_) {
+    parallel_render_encoder_->endEncoding();
+    parallel_render_encoder_ = nullptr;
   }
 }
 

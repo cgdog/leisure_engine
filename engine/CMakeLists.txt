@@ -17,6 +17,7 @@ target_sources(${engine_name}
     src/core/resource_manager.cpp
     src/core/camera.cpp
     src/core/transform.cpp
+    src/core/memory.cpp
     src/core/performance_stats.cpp
     src/core/localization.cpp
     src/audio/audio_system.cpp
@@ -51,6 +52,13 @@ target_sources(${engine_name}
     src/serialization/serialization_value.cpp
     src/serialization/save_system.cpp
 )
+if(MSVC)
+    # The backend-neutral renderer intentionally compiles all shader/material,
+    # RenderGraph, and threaded-recording paths into one implementation unit.
+    # Combined-backend Debug builds exceed COFF's default section limit.
+    set_source_files_properties(src/render/renderer_impl.cpp
+        PROPERTIES COMPILE_OPTIONS "/bigobj")
+endif()
 set_source_files_properties(
     src/audio/backend/miniaudio/miniaudio_impl.cpp
     PROPERTIES
@@ -135,7 +143,7 @@ if("D3D12" IN_LIST LEISURE_RHI_BACKENDS)
         ${LEISURE_ENGINE_ROOT_DIR}/third_party/D3D12MemoryAllocator-3.2.0/include
     )
     target_link_libraries(${engine_name} PRIVATE
-        d3d12 dxgi dxguid glfw leisure_imgui)
+        d3d12 dxgi dxguid Psapi glfw leisure_imgui)
 endif()
 
 message(STATUS "Compiled RHI backends: ${LEISURE_RHI_BACKENDS}")
@@ -484,6 +492,21 @@ if(LEISURE_BUILD_TESTS)
     add_test(
         NAME leisure_performance_stats_tests
         COMMAND leisure_performance_stats_tests
+    )
+
+    add_executable(leisure_memory_tests)
+    target_sources(leisure_memory_tests
+        PRIVATE
+            tests/memory_tests.cpp
+    )
+    target_link_libraries(leisure_memory_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_memory_tests
+        COMMAND leisure_memory_tests
     )
 
     add_executable(leisure_lock_free_queue_tests)

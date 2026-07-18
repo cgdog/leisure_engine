@@ -58,13 +58,15 @@ namespace leisure {
         RHITextureFormatFeatureFlags GetTextureFormatFeatures(
             RHIFormat format) const override;
         RHIBackendCapabilities GetCapabilities() const override;
+        RHIMemorySnapshot GetMemorySnapshot() const override;
 
         /**
          * @brief Creates a new Vulkan command buffer.
          * 
          * @return std::unique_ptr<IRHICommandBuffer> New command buffer instance.
          */
-        std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer() override;
+        std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer(
+            const RHICommandBufferDesc& desc = {}) override;
         std::unique_ptr<IRHITimestampQueryPool>
         CreateTimestampQueryPool(uint32_t query_count) override;
 

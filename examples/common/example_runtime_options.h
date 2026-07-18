@@ -326,7 +326,7 @@ public:
 
         output << std::fixed << std::setprecision(4);
         output << "{\n";
-        output << "  \"schema_version\": 5,\n";
+        output << "  \"schema_version\": 6,\n";
         output << "  \"frames\": " << frame_count_ << ",\n";
         output << "  \"fixed_frame_mode\": "
                << (options_.fixed_frame_mode ? "true" : "false") << ",\n";
@@ -354,6 +354,47 @@ public:
                << snapshot.other_draw_calls << ",\n";
         output << "  \"other_triangles\": "
                << snapshot.other_triangles << ",\n";
+        output << "  \"memory\": {\n";
+        output << "    \"cpu\": {\n";
+        output << "      \"process_metrics_available\": "
+               << (snapshot.cpu_memory.process_metrics_available ? "true"
+                                                                  : "false")
+               << ",\n";
+        output << "      \"process_resident_bytes\": "
+               << snapshot.cpu_memory.process_resident_bytes << ",\n";
+        output << "      \"process_private_bytes\": "
+               << snapshot.cpu_memory.process_private_bytes << ",\n";
+        output << "      \"tracked_live_bytes\": "
+               << snapshot.cpu_memory.tracked_live_bytes << ",\n";
+        output << "      \"tracked_peak_bytes\": "
+               << snapshot.cpu_memory.tracked_peak_bytes << ",\n";
+        output << "      \"tracked_live_allocations\": "
+               << snapshot.cpu_memory.tracked_live_allocations << ",\n";
+        output << "      \"tracked_total_allocations\": "
+               << snapshot.cpu_memory.tracked_total_allocations << "\n";
+        output << "    },\n";
+        output << "    \"gpu\": {\n";
+        output << "      \"available\": "
+               << (snapshot.gpu_memory.available ? "true" : "false")
+               << ",\n";
+        output << "      \"allocator_details_available\": "
+               << (snapshot.gpu_memory.allocator_details_available ? "true"
+                                                                    : "false")
+               << ",\n";
+        output << "      \"usage_bytes\": "
+               << snapshot.gpu_memory.usage_bytes << ",\n";
+        output << "      \"budget_bytes\": "
+               << snapshot.gpu_memory.budget_bytes << ",\n";
+        output << "      \"allocator_block_bytes\": "
+               << snapshot.gpu_memory.allocator_block_bytes << ",\n";
+        output << "      \"allocator_allocation_bytes\": "
+               << snapshot.gpu_memory.allocator_allocation_bytes << ",\n";
+        output << "      \"allocation_count\": "
+               << snapshot.gpu_memory.allocation_count << ",\n";
+        output << "      \"block_count\": "
+               << snapshot.gpu_memory.block_count << "\n";
+        output << "    }\n";
+        output << "  },\n";
         output << "  \"render_graph_profile_summary\": {\n";
         output << "    \"cpu_pass_count\": "
                << snapshot.render_graph_pass_timings.size() << ",\n";
@@ -516,6 +557,10 @@ public:
                << render_threading.worker_count << ",\n";
         output << "    \"job_count\": "
                << render_threading.job_count << ",\n";
+        output << "    \"visibility_job_count\": "
+               << render_threading.visibility_job_count << ",\n";
+        output << "    \"command_recording_job_count\": "
+               << render_threading.command_recording_job_count << ",\n";
         output << "    \"source_draw_count\": "
                << render_threading.source_draw_count << ",\n";
         output << "    \"visible_draw_count\": "
@@ -530,12 +575,22 @@ public:
                << render_threading.draw_reduction_count << ",\n";
         output << "    \"queue_high_watermark\": "
                << render_threading.queue_high_watermark << ",\n";
+        output << "    \"prepared_draw_count\": "
+               << render_threading.prepared_draw_count << ",\n";
+        output << "    \"secondary_command_buffer_count\": "
+               << render_threading.secondary_command_buffer_count << ",\n";
         output << "    \"prepare_cpu_time_ms\": "
                << render_threading.prepare_cpu_time_ms << ",\n";
         output << "    \"worker_wait_time_ms\": "
                << render_threading.worker_wait_time_ms << ",\n";
         output << "    \"auto_instancing_cpu_time_ms\": "
-               << render_threading.auto_instancing_cpu_time_ms << "\n";
+               << render_threading.auto_instancing_cpu_time_ms << ",\n";
+        output << "    \"command_prepare_cpu_time_ms\": "
+               << render_threading.command_prepare_cpu_time_ms << ",\n";
+        output << "    \"command_record_cpu_time_ms\": "
+               << render_threading.command_record_cpu_time_ms << ",\n";
+        output << "    \"command_record_wait_time_ms\": "
+               << render_threading.command_record_wait_time_ms << "\n";
         output << "  }\n";
         output << "}\n";
 

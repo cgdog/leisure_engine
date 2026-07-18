@@ -1,6 +1,6 @@
 # RHI conformance test plan
 
-Status: 2026-07-04
+Status: 2026-07-19
 
 This document defines the first backend conformance plan for `leisure_engine`.
 The goal is to make Vulkan, Metal, and future D3D12 obey one observable RHI
@@ -56,6 +56,14 @@ contract pieces rather than blockers for the initial suite:
   and `D32_SFLOAT` texture readback. Geometry depth test/write coverage now
   draws overlapping triangles through a minimal conformance pipeline and
   verifies that the near primitive wins and writes depth.
+- Graphics secondary command buffers now have a backend-neutral allocation,
+  inheritance, render-contents, ordered-execution, and primary-only submission
+  contract. D3D12 Bundles, Vulkan secondary command buffers, and Metal parallel
+  child encoders implement it; the offscreen ordered red/green rendering case
+  validates D3D12 and Vulkan on Windows, including opt-in debug validation.
+- `IRHIDevice::GetMemorySnapshot()` now exposes device usage/budget plus
+  allocator details when available. The conformance consistency case validates
+  positive budgets and allocator allocation/block relationships.
 - The first conformance target writes `summary.json` when run with
   `--artifact-dir`; CTest writes it under
   `build/test_artifacts/rhi_conformance`, plus backend-specific summaries under
@@ -389,6 +397,7 @@ deciding whether to run or skip a case. The first capability snapshot includes:
 - `supports_depth_sampling`
 - `supports_mrt`
 - `supports_timestamp_queries`
+- `supports_secondary_command_buffers`
 - `supports_descriptor_indexing`
 - `supports_bindless_resources`
 - `supports_swapchain_capture`
@@ -1045,6 +1054,11 @@ Each skip must include a reason in `summary.json`.
       runtime overlay remain follow-up paths because they need a push-constant
       budget or backend texture-view decision before enabling sampled
       oversized transient texture reuse broadly.
+    - Done ninety-sixth slice: add backend-neutral graphics secondary command
+      buffers, ordered offscreen conformance coverage, capability artifacts,
+      and D3D12/Vulkan/Metal native mappings.
+    - Done ninety-seventh slice: add backend-neutral GPU memory snapshots and
+      a conformance consistency case for device budgets and allocator details.
     - Next: apply format fallback to remaining import edge cases, add
       PBR/runtime overlay or backend texture-view consumption for sampled
       transient texture subrects before enabling sampled oversized reuse, add

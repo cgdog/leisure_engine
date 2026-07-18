@@ -640,7 +640,9 @@ public:
   RHITextureFormatFeatureFlags
   GetTextureFormatFeatures(RHIFormat format) const override;
   RHIBackendCapabilities GetCapabilities() const override;
-  std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer() override;
+  RHIMemorySnapshot GetMemorySnapshot() const override;
+  std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer(
+      const RHICommandBufferDesc &desc = {}) override;
   std::unique_ptr<IRHITimestampQueryPool>
   CreateTimestampQueryPool(uint32_t query_count) override;
   std::unique_ptr<IRenderer> CreateRenderer() override {
@@ -907,12 +909,37 @@ RHIBackendCapabilities D3D12RHIDevice::GetCapabilities() const {
       SupportsTextureFormat(RHIFormat::D32_SFLOAT);
   capabilities.supports_mrt = true;
   capabilities.supports_timestamp_queries = timestamp_frequency_ != 0;
+  capabilities.supports_secondary_command_buffers = true;
   capabilities.supports_swapchain_capture = true;
   capabilities.supports_compressed_texture_family_bc = true;
   capabilities.max_color_attachments = D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT;
   capabilities.max_texture_dimension_2d = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
   capabilities.max_storage_buffer_range = 128ull * 1024ull * 1024ull;
   return capabilities;
+}
+
+RHIMemorySnapshot D3D12RHIDevice::GetMemorySnapshot() const {
+  RHIMemorySnapshot snapshot;
+  if (!allocator_) {
+    return snapshot;
+  }
+  D3D12MA::Budget local{};
+  D3D12MA::Budget non_local{};
+  allocator_->GetBudget(&local, &non_local);
+  snapshot.available = true;
+  snapshot.allocator_details_available = true;
+  snapshot.usage_bytes = local.UsageBytes + non_local.UsageBytes;
+  snapshot.budget_bytes = local.BudgetBytes + non_local.BudgetBytes;
+  snapshot.allocator_block_bytes =
+      local.Stats.BlockBytes + non_local.Stats.BlockBytes;
+  snapshot.allocator_allocation_bytes =
+      local.Stats.AllocationBytes + non_local.Stats.AllocationBytes;
+  snapshot.allocation_count =
+      static_cast<uint64_t>(local.Stats.AllocationCount) +
+      non_local.Stats.AllocationCount;
+  snapshot.block_count = static_cast<uint64_t>(local.Stats.BlockCount) +
+                         non_local.Stats.BlockCount;
+  return snapshot;
 }
 
 bool D3D12RHIDevice::ExecuteImmediate(
@@ -944,12 +971,18 @@ bool D3D12RHIDevice::ExecuteImmediate(
 
 class D3D12RHICommandBuffer final : public IRHICommandBuffer {
 public:
-  explicit D3D12RHICommandBuffer(D3D12RHIDevice *device) : device_(device) {
+  D3D12RHICommandBuffer(D3D12RHIDevice *device,
+                        const RHICommandBufferDesc &desc)
+      : device_(device), desc_(desc) {
+    const D3D12_COMMAND_LIST_TYPE native_type =
+        desc_.level == RHICommandBufferLevel::Secondary
+            ? D3D12_COMMAND_LIST_TYPE_BUNDLE
+            : D3D12_COMMAND_LIST_TYPE_DIRECT;
     if (!device_ ||
         FAILED(device_->NativeDevice()->CreateCommandAllocator(
-            D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator_))) ||
+            native_type, IID_PPV_ARGS(&allocator_))) ||
         FAILED(device_->NativeDevice()->CreateCommandList(
-            0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator_.Get(), nullptr,
+            0, native_type, allocator_.Get(), nullptr,
             IID_PPV_ARGS(&list_)))) {
       return;
     }
@@ -957,7 +990,24 @@ public:
   }
   ~D3D12RHICommandBuffer() override = default;
 
-  bool Begin() override {
+  bool Begin(const RHICommandBufferBeginInfo &begin_info = {}) override {
+    if (recording_) {
+      return false;
+    }
+    if (desc_.level == RHICommandBufferLevel::Primary) {
+      if (begin_info.primary) {
+        return false;
+      }
+    } else {
+      auto *primary = dynamic_cast<D3D12RHICommandBuffer *>(begin_info.primary);
+      if (!primary || primary == this ||
+          primary->GetLevel() != RHICommandBufferLevel::Primary ||
+          primary->device_ != device_ || !primary->recording_ ||
+          primary->active_rendering_contents_ !=
+              RHIRenderingContents::SecondaryCommandBuffers) {
+        return false;
+      }
+    }
     if (!allocator_ || !list_ || FAILED(allocator_->Reset()) ||
         FAILED(list_->Reset(allocator_.Get(), nullptr))) {
       return false;
@@ -971,14 +1021,22 @@ public:
     active_swapchain_rtv_ = {};
     discard_texture_colors_on_end_ = false;
     discard_texture_depth_on_end_ = false;
+    active_rendering_contents_ = RHIRenderingContents::Inline;
+    has_bundle_viewport_ = false;
+    has_bundle_scissor_ = false;
+    bundle_descriptor_heap_count_ = 0;
     transient_allocations_.clear();
     for (auto &page : transient_pages_) {
       page->cursor = 0;
     }
     return true;
   }
+  RHICommandBufferLevel GetLevel() const override { return desc_.level; }
   bool End() override {
-    if (!recording_ || FAILED(list_->Close())) {
+    if (!recording_ ||
+        !CheckHR(list_->Close(), desc_.level == RHICommandBufferLevel::Secondary
+                                     ? "D3D12 bundle close"
+                                     : "D3D12 command list close")) {
       return false;
     }
     recording_ = false;
@@ -990,13 +1048,17 @@ public:
   bool EndDebugLabel() override { return true; }
   bool BeginSwapchainRendering(IRHISwapchain *swapchain, uint32_t image_index,
                                const float *clear_color,
-                               bool use_depth_attachment) override;
+                               bool use_depth_attachment,
+                               RHIRenderingContents contents) override;
   bool BeginSwapchainRendering(
       IRHISwapchain *swapchain, uint32_t image_index,
       const RHIAttachmentOps &color_ops, bool use_depth_attachment,
-      const RHIAttachmentOps &depth_ops) override;
+      const RHIAttachmentOps &depth_ops,
+      RHIRenderingContents contents) override;
   bool EndSwapchainRendering(IRHISwapchain *swapchain,
                              uint32_t image_index) override;
+  bool ExecuteSecondaryCommandBuffers(
+      const std::vector<IRHICommandBuffer *> &command_buffers) override;
   void SetSwapchainDepthAttachment(IRHISwapchain *swapchain,
                                    bool enabled) override;
   bool BindPipeline(IRHIPipeline *pipeline) override;
@@ -1020,7 +1082,7 @@ public:
   bool Dispatch(uint32_t group_count_x, uint32_t group_count_y,
                 uint32_t group_count_z) override;
   bool ComputeMemoryBarrier() override {
-    if (!recording_) {
+    if (desc_.level != RHICommandBufferLevel::Primary || !recording_) {
       return false;
     }
     D3D12_RESOURCE_BARRIER barrier{};
@@ -1035,35 +1097,41 @@ public:
       const std::vector<RHIBackbufferBarrier> &backbuffer_barriers) override;
   bool ResetTimestampQueries(IRHITimestampQueryPool *, uint32_t,
                              uint32_t) override {
-    return recording_;
+    return desc_.level == RHICommandBufferLevel::Primary && recording_;
   }
   bool WriteTimestamp(IRHITimestampQueryPool *query_pool,
                       uint32_t query_index) override;
   bool BeginDepthRendering(IRHITexture *texture, uint32_t layer,
                            uint32_t width, uint32_t height,
-                           float clear_depth) override;
+                           float clear_depth,
+                           RHIRenderingContents contents) override;
   bool BeginDepthRendering(IRHITexture *texture, uint32_t layer,
                            uint32_t width, uint32_t height,
-                           const RHIAttachmentOps &depth_ops) override;
+                           const RHIAttachmentOps &depth_ops,
+                           RHIRenderingContents contents) override;
   bool EndDepthRendering(IRHITexture *texture, uint32_t layer) override;
   bool BeginTextureRendering(IRHITexture *color_texture,
                              IRHITexture *depth_texture, uint32_t width,
                              uint32_t height, const float *clear_color,
-                             float clear_depth) override;
+                             float clear_depth,
+                             RHIRenderingContents contents) override;
   bool BeginTextureRendering(IRHITexture *color_texture,
                              IRHITexture *depth_texture, uint32_t width,
                              uint32_t height,
                              const RHIAttachmentOps &color_ops,
-                             const RHIAttachmentOps &depth_ops) override;
+                             const RHIAttachmentOps &depth_ops,
+                             RHIRenderingContents contents) override;
   bool BeginTextureRendering(
       const std::vector<IRHITexture *> &color_textures,
       IRHITexture *depth_texture, uint32_t width, uint32_t height,
-      const float *clear_color, float clear_depth) override;
+      const float *clear_color, float clear_depth,
+      RHIRenderingContents contents) override;
   bool BeginTextureRendering(
       const std::vector<IRHITexture *> &color_textures,
       IRHITexture *depth_texture, uint32_t width, uint32_t height,
       const RHIAttachmentOps &color_ops,
-      const RHIAttachmentOps &depth_ops) override;
+      const RHIAttachmentOps &depth_ops,
+      RHIRenderingContents contents) override;
   bool EndTextureRendering(IRHITexture *color_texture,
                            IRHITexture *depth_texture) override;
   bool EndTextureRendering(
@@ -1102,6 +1170,7 @@ private:
   bool AllocateTransient(uint32_t size, TransientAllocation *out);
 
   D3D12RHIDevice *device_ = nullptr;
+  RHICommandBufferDesc desc_;
   ComPtr<ID3D12CommandAllocator> allocator_;
   ComPtr<ID3D12GraphicsCommandList> list_;
   std::vector<D3D12RHITexture *> active_color_textures_;
@@ -1121,6 +1190,14 @@ private:
       transient_allocations_;
   bool recording_ = false;
   bool closed_ = false;
+  bool has_bundle_viewport_ = false;
+  bool has_bundle_scissor_ = false;
+  D3D12_VIEWPORT bundle_viewport_{};
+  D3D12_RECT bundle_scissor_{};
+  std::array<ID3D12DescriptorHeap *, 2> bundle_descriptor_heaps_{};
+  UINT bundle_descriptor_heap_count_ = 0;
+  RHIRenderingContents active_rendering_contents_ =
+      RHIRenderingContents::Inline;
 };
 
 bool D3D12RHICommandQueue::Submit(const RHISubmitInfo &submit_info) {
@@ -1151,7 +1228,8 @@ bool D3D12RHICommandQueue::Submit(const RHISubmitInfo &submit_info) {
   lists.reserve(submit_info.command_buffers.size());
   for (IRHICommandBuffer *command_buffer : submit_info.command_buffers) {
     auto *native = dynamic_cast<D3D12RHICommandBuffer *>(command_buffer);
-    if (!native || !native->IsClosed()) {
+    if (!native || native->GetLevel() != RHICommandBufferLevel::Primary ||
+        !native->IsClosed()) {
       return false;
     }
     lists.push_back(native->NativeList());
@@ -1190,8 +1268,9 @@ bool D3D12RHICommandQueue::WaitIdle() {
   return native->Wait(1, UINT64_MAX);
 }
 
-std::unique_ptr<IRHICommandBuffer> D3D12RHIDevice::CreateCommandBuffer() {
-  auto result = std::make_unique<D3D12RHICommandBuffer>(this);
+std::unique_ptr<IRHICommandBuffer> D3D12RHIDevice::CreateCommandBuffer(
+    const RHICommandBufferDesc &desc) {
+  auto result = std::make_unique<D3D12RHICommandBuffer>(this, desc);
   return result->NativeList() ? std::move(result) : nullptr;
 }
 
@@ -1271,7 +1350,8 @@ D3D12RHIDevice::CreateTimestampQueryPool(uint32_t query_count) {
 bool D3D12RHICommandBuffer::WriteTimestamp(IRHITimestampQueryPool *query_pool,
                                             uint32_t query_index) {
   auto *native = dynamic_cast<D3D12RHITimestampQueryPool *>(query_pool);
-  if (!recording_ || !native || query_index >= native->GetQueryCount()) {
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_ || !native ||
+      query_index >= native->GetQueryCount()) {
     return false;
   }
   list_->EndQuery(native->NativeHeap(), D3D12_QUERY_TYPE_TIMESTAMP,
@@ -2351,7 +2431,7 @@ D3D12RHIPresentToken::~D3D12RHIPresentToken() {
 
 bool D3D12RHICommandBuffer::BeginSwapchainRendering(
     IRHISwapchain *swapchain, uint32_t image_index, const float *clear_color,
-    bool use_depth_attachment) {
+    bool use_depth_attachment, RHIRenderingContents contents) {
   RHIAttachmentOps color_ops = RHIAttachmentOps::LoadStore();
   if (clear_color) {
     color_ops = RHIAttachmentOps::ClearColorStore(
@@ -2359,15 +2439,16 @@ bool D3D12RHICommandBuffer::BeginSwapchainRendering(
   }
   return BeginSwapchainRendering(
       swapchain, image_index, color_ops, use_depth_attachment,
-      RHIAttachmentOps::ClearDepthStore(1.0f));
+      RHIAttachmentOps::ClearDepthStore(1.0f), contents);
 }
 
 bool D3D12RHICommandBuffer::BeginSwapchainRendering(
     IRHISwapchain *swapchain, uint32_t image_index,
     const RHIAttachmentOps &color_ops, bool use_depth_attachment,
-    const RHIAttachmentOps &depth_ops) {
+    const RHIAttachmentOps &depth_ops, RHIRenderingContents contents) {
   auto *native = dynamic_cast<D3D12RHISwapchain *>(swapchain);
-  if (!recording_ || !native || !native->IsValid() ||
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
+      !native || !native->IsValid() ||
       image_index >= native->GetImageCount() ||
       native->State(image_index) != RHITextureState::ColorAttachment) {
     return false;
@@ -2377,6 +2458,7 @@ bool D3D12RHICommandBuffer::BeginSwapchainRendering(
   active_swapchain_ = native;
   active_swapchain_image_ = image_index;
   active_swapchain_rtv_ = native->RTV(image_index);
+  active_rendering_contents_ = contents;
   discard_swapchain_color_on_end_ =
       color_ops.store_op == RHIAttachmentStoreOp::DontCare;
   discard_swapchain_depth_on_end_ =
@@ -2428,7 +2510,8 @@ bool D3D12RHICommandBuffer::BeginSwapchainRendering(
 bool D3D12RHICommandBuffer::EndSwapchainRendering(IRHISwapchain *swapchain,
                                                    uint32_t image_index) {
   auto *native = dynamic_cast<D3D12RHISwapchain *>(swapchain);
-  if (!recording_ || native != active_swapchain_ ||
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
+      native != active_swapchain_ ||
       image_index != active_swapchain_image_) {
     return false;
   }
@@ -2442,11 +2525,48 @@ bool D3D12RHICommandBuffer::EndSwapchainRendering(IRHISwapchain *swapchain,
   active_swapchain_rtv_ = {};
   discard_swapchain_color_on_end_ = false;
   discard_swapchain_depth_on_end_ = false;
+  active_rendering_contents_ = RHIRenderingContents::Inline;
+  return true;
+}
+
+bool D3D12RHICommandBuffer::ExecuteSecondaryCommandBuffers(
+    const std::vector<IRHICommandBuffer *> &command_buffers) {
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
+      active_rendering_contents_ !=
+          RHIRenderingContents::SecondaryCommandBuffers ||
+      command_buffers.empty()) {
+    return false;
+  }
+  for (IRHICommandBuffer *command_buffer : command_buffers) {
+    auto *secondary = dynamic_cast<D3D12RHICommandBuffer *>(command_buffer);
+    if (!secondary || secondary->device_ != device_ ||
+        secondary->GetLevel() != RHICommandBufferLevel::Secondary ||
+        !secondary->IsClosed()) {
+      return false;
+    }
+  }
+  for (IRHICommandBuffer *command_buffer : command_buffers) {
+    auto *secondary = static_cast<D3D12RHICommandBuffer *>(command_buffer);
+    if (secondary->has_bundle_viewport_) {
+      list_->RSSetViewports(1, &secondary->bundle_viewport_);
+    }
+    if (secondary->has_bundle_scissor_) {
+      list_->RSSetScissorRects(1, &secondary->bundle_scissor_);
+    }
+    if (secondary->bundle_descriptor_heap_count_ > 0) {
+      list_->SetDescriptorHeaps(secondary->bundle_descriptor_heap_count_,
+                                secondary->bundle_descriptor_heaps_.data());
+    }
+    list_->ExecuteBundle(secondary->NativeList());
+  }
   return true;
 }
 
 void D3D12RHICommandBuffer::SetSwapchainDepthAttachment(
     IRHISwapchain *swapchain, bool enabled) {
+  if (desc_.level != RHICommandBufferLevel::Primary) {
+    return;
+  }
   if (!swapchain) {
     swapchain_depth_enabled_ = enabled;
     return;
@@ -2488,7 +2608,8 @@ void DiscardTextureSubresource(ID3D12GraphicsCommandList *list,
 }
 
 bool D3D12RHICommandBuffer::Clear(const float clear_color[4]) {
-  if (!recording_ || !clear_color ||
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
+      !clear_color ||
       (active_color_textures_.empty() && !active_swapchain_)) {
     return false;
   }
@@ -2505,7 +2626,8 @@ bool D3D12RHICommandBuffer::Clear(const float clear_color[4]) {
 
 bool D3D12RHICommandBuffer::BeginTextureRendering(
     IRHITexture *color_texture, IRHITexture *depth_texture, uint32_t width,
-    uint32_t height, const float *clear_color, float clear_depth) {
+    uint32_t height, const float *clear_color, float clear_depth,
+    RHIRenderingContents contents) {
   std::vector<IRHITexture *> colors;
   if (color_texture) {
     colors.push_back(color_texture);
@@ -2517,25 +2639,26 @@ bool D3D12RHICommandBuffer::BeginTextureRendering(
   }
   return BeginTextureRendering(
       colors, depth_texture, width, height, color_ops,
-      RHIAttachmentOps::ClearDepthStore(clear_depth));
+      RHIAttachmentOps::ClearDepthStore(clear_depth), contents);
 }
 
 bool D3D12RHICommandBuffer::BeginTextureRendering(
     IRHITexture *color_texture, IRHITexture *depth_texture, uint32_t width,
     uint32_t height, const RHIAttachmentOps &color_ops,
-    const RHIAttachmentOps &depth_ops) {
+    const RHIAttachmentOps &depth_ops, RHIRenderingContents contents) {
   std::vector<IRHITexture *> colors;
   if (color_texture) {
     colors.push_back(color_texture);
   }
   return BeginTextureRendering(colors, depth_texture, width, height, color_ops,
-                               depth_ops);
+                               depth_ops, contents);
 }
 
 bool D3D12RHICommandBuffer::BeginTextureRendering(
     const std::vector<IRHITexture *> &color_textures,
     IRHITexture *depth_texture, uint32_t width, uint32_t height,
-    const float *clear_color, float clear_depth) {
+    const float *clear_color, float clear_depth,
+    RHIRenderingContents contents) {
   RHIAttachmentOps color_ops = RHIAttachmentOps::LoadStore();
   if (clear_color) {
     color_ops = RHIAttachmentOps::ClearColorStore(
@@ -2543,14 +2666,16 @@ bool D3D12RHICommandBuffer::BeginTextureRendering(
   }
   return BeginTextureRendering(
       color_textures, depth_texture, width, height, color_ops,
-      RHIAttachmentOps::ClearDepthStore(clear_depth));
+      RHIAttachmentOps::ClearDepthStore(clear_depth), contents);
 }
 
 bool D3D12RHICommandBuffer::BeginTextureRendering(
     const std::vector<IRHITexture *> &color_textures,
     IRHITexture *depth_texture, uint32_t width, uint32_t height,
-    const RHIAttachmentOps &color_ops, const RHIAttachmentOps &depth_ops) {
-  if (!recording_ || width == 0 || height == 0 ||
+    const RHIAttachmentOps &color_ops, const RHIAttachmentOps &depth_ops,
+    RHIRenderingContents contents) {
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
+      width == 0 || height == 0 ||
       color_textures.size() > D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT ||
       (color_textures.empty() && !depth_texture)) {
     return false;
@@ -2560,6 +2685,7 @@ bool D3D12RHICommandBuffer::BeginTextureRendering(
       color_ops.store_op == RHIAttachmentStoreOp::DontCare;
   discard_texture_depth_on_end_ =
       depth_ops.store_op == RHIAttachmentStoreOp::DontCare;
+  active_rendering_contents_ = contents;
   std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> rtvs;
   rtvs.reserve(color_textures.size());
   for (IRHITexture *texture : color_textures) {
@@ -2632,7 +2758,7 @@ bool D3D12RHICommandBuffer::EndTextureRendering(
 bool D3D12RHICommandBuffer::EndTextureRendering(
     const std::vector<IRHITexture *> &color_textures,
     IRHITexture *depth_texture) {
-  if (!recording_) {
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_) {
     return false;
   }
   for (IRHITexture *texture : color_textures) {
@@ -2661,6 +2787,7 @@ bool D3D12RHICommandBuffer::EndTextureRendering(
   active_depth_texture_ = nullptr;
   discard_texture_colors_on_end_ = false;
   discard_texture_depth_on_end_ = false;
+  active_rendering_contents_ = RHIRenderingContents::Inline;
   return true;
 }
 
@@ -2668,17 +2795,19 @@ bool D3D12RHICommandBuffer::BeginDepthRendering(IRHITexture *texture,
                                                  uint32_t layer,
                                                  uint32_t width,
                                                  uint32_t height,
-                                                 float clear_depth) {
+                                                 float clear_depth,
+                                                 RHIRenderingContents contents) {
   return BeginDepthRendering(
       texture, layer, width, height,
-      RHIAttachmentOps::ClearDepthStore(clear_depth));
+      RHIAttachmentOps::ClearDepthStore(clear_depth), contents);
 }
 
 bool D3D12RHICommandBuffer::BeginDepthRendering(
     IRHITexture *texture, uint32_t layer, uint32_t width, uint32_t height,
-    const RHIAttachmentOps &depth_ops) {
+    const RHIAttachmentOps &depth_ops, RHIRenderingContents contents) {
   auto *native = dynamic_cast<D3D12RHITexture *>(texture);
-  if (!recording_ || !native || width == 0 || height == 0 ||
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_ || !native ||
+      width == 0 || height == 0 ||
       layer >= native->GetLayerCount() || native->DSV(layer).ptr == 0) {
     return false;
   }
@@ -2688,6 +2817,7 @@ bool D3D12RHICommandBuffer::BeginDepthRendering(
   discard_texture_colors_on_end_ = false;
   discard_texture_depth_on_end_ =
       depth_ops.store_op == RHIAttachmentStoreOp::DontCare;
+  active_rendering_contents_ = contents;
   RecordTextureTransition(list_.Get(), native, layer, 0,
                           RHITextureState::DepthWrite);
   D3D12_CPU_DESCRIPTOR_HANDLE dsv = native->DSV(layer);
@@ -2707,7 +2837,8 @@ bool D3D12RHICommandBuffer::BeginDepthRendering(
 bool D3D12RHICommandBuffer::EndDepthRendering(IRHITexture *texture,
                                                uint32_t layer) {
   auto *native = dynamic_cast<D3D12RHITexture *>(texture);
-  if (!recording_ || !native || layer >= native->GetLayerCount()) {
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_ || !native ||
+      layer >= native->GetLayerCount()) {
     return false;
   }
   if (discard_texture_depth_on_end_) {
@@ -2717,6 +2848,7 @@ bool D3D12RHICommandBuffer::EndDepthRendering(IRHITexture *texture,
                           RHITextureState::DepthRead);
   active_depth_texture_ = nullptr;
   discard_texture_depth_on_end_ = false;
+  active_rendering_contents_ = RHIRenderingContents::Inline;
   return true;
 }
 
@@ -3561,6 +3693,10 @@ bool D3D12RHICommandBuffer::BindPipeline(IRHIPipeline *pipeline) {
   if (!recording_ || !native || !native->IsValid()) {
     return false;
   }
+  if (desc_.level == RHICommandBufferLevel::Secondary &&
+      native->GetBindPoint() != RHIPipelineBindPoint::Graphics) {
+    return false;
+  }
   list_->SetPipelineState(native->NativePipelineState());
   if (native->GetBindPoint() == RHIPipelineBindPoint::Compute) {
     list_->SetComputeRootSignature(native->NativeRootSignature());
@@ -3618,6 +3754,15 @@ bool D3D12RHICommandBuffer::SetViewport(float x, float y, float width,
     return false;
   }
   const D3D12_VIEWPORT viewport{x, y, width, height, min_depth, max_depth};
+  if (desc_.level == RHICommandBufferLevel::Secondary) {
+    if (has_bundle_viewport_ &&
+        std::memcmp(&bundle_viewport_, &viewport, sizeof(viewport)) != 0) {
+      return false;
+    }
+    bundle_viewport_ = viewport;
+    has_bundle_viewport_ = true;
+    return true;
+  }
   list_->RSSetViewports(1, &viewport);
   return true;
 }
@@ -3634,6 +3779,15 @@ bool D3D12RHICommandBuffer::SetScissor(int32_t x, int32_t y, uint32_t width,
   }
   const D3D12_RECT scissor{x, y, static_cast<LONG>(right),
                            static_cast<LONG>(bottom)};
+  if (desc_.level == RHICommandBufferLevel::Secondary) {
+    if (has_bundle_scissor_ &&
+        std::memcmp(&bundle_scissor_, &scissor, sizeof(scissor)) != 0) {
+      return false;
+    }
+    bundle_scissor_ = scissor;
+    has_bundle_scissor_ = true;
+    return true;
+  }
   list_->RSSetScissorRects(1, &scissor);
   return true;
 }
@@ -3714,8 +3868,18 @@ bool D3D12RHICommandBuffer::BindBindGroup(IRHIPipeline *pipeline,
   std::array<ID3D12DescriptorHeap *, 2> heaps{};
   UINT heap_count = 0;
   heaps[heap_count++] = group->Pool()->ResourceHeap();
-  if (group->HasSamplers()) {
+  if (group->Pool()->SamplerHeap()) {
     heaps[heap_count++] = group->Pool()->SamplerHeap();
+  }
+  if (desc_.level == RHICommandBufferLevel::Secondary) {
+    if (bundle_descriptor_heap_count_ > 0 &&
+        (bundle_descriptor_heap_count_ != heap_count ||
+         !std::equal(heaps.begin(), heaps.begin() + heap_count,
+                     bundle_descriptor_heaps_.begin()))) {
+      return false;
+    }
+    bundle_descriptor_heaps_ = heaps;
+    bundle_descriptor_heap_count_ = heap_count;
   }
   list_->SetDescriptorHeaps(heap_count, heaps.data());
   if (native_pipeline->GetBindPoint() == RHIPipelineBindPoint::Compute) {
@@ -3751,7 +3915,8 @@ bool D3D12RHICommandBuffer::BindBindGroup(IRHIPipeline *pipeline,
 bool D3D12RHICommandBuffer::Dispatch(uint32_t group_count_x,
                                      uint32_t group_count_y,
                                      uint32_t group_count_z) {
-  if (!recording_ || !current_pipeline_ ||
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
+      !current_pipeline_ ||
       current_pipeline_->GetBindPoint() != RHIPipelineBindPoint::Compute ||
       group_count_x == 0 || group_count_y == 0 || group_count_z == 0) {
     return false;
@@ -3908,7 +4073,7 @@ bool D3D12RHICommandBuffer::ResourceBarrier(
     const std::vector<RHITextureBarrier> &texture_barriers,
     const std::vector<RHIBufferBarrier> &buffer_barriers,
     const std::vector<RHIBackbufferBarrier> &backbuffer_barriers) {
-  if (!recording_) {
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_) {
     return false;
   }
   std::vector<D3D12_RESOURCE_BARRIER> native_barriers;
@@ -4300,7 +4465,9 @@ bool BakeEnvironmentIBLWithD3D12(
                                     environment.get(),
                                     environment_sampler.get());
 
-  auto command_buffer = std::make_unique<D3D12RHICommandBuffer>(native_device);
+  auto command_buffer =
+      std::make_unique<D3D12RHICommandBuffer>(native_device,
+                                              RHICommandBufferDesc{});
   if (!command_buffer->NativeList() || !command_buffer->Begin()) {
     return false;
   }

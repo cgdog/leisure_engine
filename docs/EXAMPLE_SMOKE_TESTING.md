@@ -72,10 +72,12 @@ Expected files:
 - `artifacts/example_smoke/current/<example>.run.log`
 - `artifacts/example_smoke/current/summary.json`
 
-The perf report uses `schema_version: 5`. The runner fails the example if the
+The perf report uses `schema_version: 6`. The runner fails the example if the
 report is missing required draw-count, CPU/GPU RenderGraph timing,
 RenderGraph timing summary, CPU scope timing summary, or transient-pool
-telemetry fields. The summary objects record CPU/GPU pass counts, CPU scope
+telemetry fields. Schema 6 also requires CPU process/tracked allocation memory
+and GPU usage/budget fields, with allocator-detail availability reported
+explicitly. The summary objects record CPU/GPU pass counts, CPU scope
 counts, total time, max time, and whether GPU timing data was available for
 that frame. Transient-pool telemetry also records sampled oversized texture
 reuse rejections, which marks missed reuse opportunities that still need

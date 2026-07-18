@@ -119,7 +119,9 @@ public:
   RHITextureFormatFeatureFlags
   GetTextureFormatFeatures(RHIFormat format) const override;
   RHIBackendCapabilities GetCapabilities() const override;
-  std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer() override;
+  RHIMemorySnapshot GetMemorySnapshot() const override;
+  std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer(
+      const RHICommandBufferDesc &desc = {}) override;
   std::unique_ptr<IRenderer> CreateRenderer() override;
 
   MTL::Device *NativeDevice() const { return device_.get(); }
@@ -412,25 +414,33 @@ private:
 
 class MetalRHICommandBuffer final : public IRHICommandBuffer {
 public:
-  explicit MetalRHICommandBuffer(MetalRHIDevice *device);
+  MetalRHICommandBuffer(MetalRHIDevice *device,
+                        const RHICommandBufferDesc &desc);
   ~MetalRHICommandBuffer() override;
 
-  bool Begin() override;
+  bool Begin(const RHICommandBufferBeginInfo &begin_info = {}) override;
+  RHICommandBufferLevel GetLevel() const override { return desc_.level; }
   bool End() override;
   bool Clear(const float clear_color[4]) override;
   bool BeginDebugLabel(std::string_view label) override;
   bool EndDebugLabel() override;
   bool BeginSwapchainRendering(IRHISwapchain *swapchain, uint32_t image_index,
                                const float clear_color[4] = nullptr,
-                               bool use_depth_attachment = false) override;
+                               bool use_depth_attachment = false,
+                               RHIRenderingContents contents =
+                                   RHIRenderingContents::Inline) override;
   bool
   BeginSwapchainRendering(IRHISwapchain *swapchain, uint32_t image_index,
                           const RHIAttachmentOps &color_ops,
                           bool use_depth_attachment = false,
                           const RHIAttachmentOps &depth_ops =
-                              RHIAttachmentOps::ClearDepthStore(1.0f)) override;
+                              RHIAttachmentOps::ClearDepthStore(1.0f),
+                          RHIRenderingContents contents =
+                              RHIRenderingContents::Inline) override;
   bool EndSwapchainRendering(IRHISwapchain *swapchain,
                              uint32_t image_index) override;
+  bool ExecuteSecondaryCommandBuffers(
+      const std::vector<IRHICommandBuffer *> &command_buffers) override;
   void SetSwapchainDepthAttachment(IRHISwapchain *swapchain,
                                    bool enabled = true) override;
   bool BindPipeline(IRHIPipeline *pipeline) override;
@@ -459,33 +469,45 @@ public:
       const std::vector<RHIBufferBarrier> &buffer_barriers,
       const std::vector<RHIBackbufferBarrier> &backbuffer_barriers) override;
   bool BeginDepthRendering(IRHITexture *texture, uint32_t layer, uint32_t width,
-                           uint32_t height, float clear_depth = 1.0f) override;
+                           uint32_t height, float clear_depth = 1.0f,
+                           RHIRenderingContents contents =
+                               RHIRenderingContents::Inline) override;
   bool BeginDepthRendering(IRHITexture *texture, uint32_t layer, uint32_t width,
                            uint32_t height,
-                           const RHIAttachmentOps &depth_ops) override;
+                           const RHIAttachmentOps &depth_ops,
+                           RHIRenderingContents contents =
+                               RHIRenderingContents::Inline) override;
   bool EndDepthRendering(IRHITexture *texture, uint32_t layer) override;
   bool BeginTextureRendering(IRHITexture *color_texture,
                              IRHITexture *depth_texture, uint32_t width,
                              uint32_t height,
                              const float clear_color[4] = nullptr,
-                             float clear_depth = 1.0f) override;
+                             float clear_depth = 1.0f,
+                             RHIRenderingContents contents =
+                                 RHIRenderingContents::Inline) override;
   bool
   BeginTextureRendering(IRHITexture *color_texture, IRHITexture *depth_texture,
                         uint32_t width, uint32_t height,
                         const RHIAttachmentOps &color_ops,
                         const RHIAttachmentOps &depth_ops =
-                            RHIAttachmentOps::ClearDepthStore(1.0f)) override;
+                            RHIAttachmentOps::ClearDepthStore(1.0f),
+                        RHIRenderingContents contents =
+                            RHIRenderingContents::Inline) override;
   bool BeginTextureRendering(const std::vector<IRHITexture *> &color_textures,
                              IRHITexture *depth_texture, uint32_t width,
                              uint32_t height,
                              const float clear_color[4] = nullptr,
-                             float clear_depth = 1.0f) override;
+                             float clear_depth = 1.0f,
+                             RHIRenderingContents contents =
+                                 RHIRenderingContents::Inline) override;
   bool
   BeginTextureRendering(const std::vector<IRHITexture *> &color_textures,
                         IRHITexture *depth_texture, uint32_t width,
                         uint32_t height, const RHIAttachmentOps &color_ops,
                         const RHIAttachmentOps &depth_ops =
-                            RHIAttachmentOps::ClearDepthStore(1.0f)) override;
+                            RHIAttachmentOps::ClearDepthStore(1.0f),
+                        RHIRenderingContents contents =
+                            RHIRenderingContents::Inline) override;
   bool EndTextureRendering(IRHITexture *color_texture,
                            IRHITexture *depth_texture) override;
   bool EndTextureRendering(const std::vector<IRHITexture *> &color_textures,
@@ -506,31 +528,40 @@ private:
                            const void *data);
   bool BeginNativeRendering(void *image_view, void *image, uint32_t width,
                             uint32_t height,
-                            const float clear_color[4] = nullptr);
+                            const float clear_color[4] = nullptr,
+                            RHIRenderingContents contents =
+                                RHIRenderingContents::Inline);
   bool BeginNativeRendering(void *image_view, void *image, uint32_t width,
                             uint32_t height, const RHIAttachmentOps &color_ops,
                             const RHIAttachmentOps &depth_ops =
-                                RHIAttachmentOps::ClearDepthStore(1.0f));
+                                RHIAttachmentOps::ClearDepthStore(1.0f),
+                            RHIRenderingContents contents =
+                                RHIRenderingContents::Inline);
   bool EndNativeRendering(void *image);
   void SetNativeDepthAttachment(void *depth_image, void *depth_image_view);
   bool
   BeginRenderPassWithTextures(const std::vector<MTL::Texture *> &color_textures,
                               MTL::Texture *depth_texture, uint32_t width,
                               uint32_t height, const float clear_color[4],
-                              float clear_depth, bool depth_only);
+                              float clear_depth, bool depth_only,
+                              RHIRenderingContents contents);
   bool BeginRenderPassWithTextures(
       const std::vector<MTL::Texture *> &color_textures,
       MTL::Texture *depth_texture, uint32_t width, uint32_t height,
       const RHIAttachmentOps &color_ops, const RHIAttachmentOps &depth_ops,
-      bool depth_only);
+      bool depth_only, RHIRenderingContents contents);
+  MTL::RenderCommandEncoder *CreateSecondaryRenderEncoder(
+      MetalRHICommandBuffer *secondary);
   void EndCurrentEncoder();
   void DrainAutoreleasePool();
   void ApplyDescriptorSet(MetalDescriptorSet *set,
                           RHIPipelineBindPoint bind_point);
 
   MetalRHIDevice *device_ = nullptr;
+  RHICommandBufferDesc desc_;
   MetalPtr<MTL::CommandBuffer> command_buffer_;
   MTL::RenderCommandEncoder *render_encoder_ = nullptr;
+  MTL::ParallelRenderCommandEncoder *parallel_render_encoder_ = nullptr;
   MTL::ComputeCommandEncoder *compute_encoder_ = nullptr;
   MTL::BlitCommandEncoder *blit_encoder_ = nullptr;
   MetalRHIPipeline *current_pipeline_ = nullptr;
@@ -540,6 +571,10 @@ private:
   void *depth_image_view_ = nullptr;
   bool should_present_current_drawable_ = false;
   NS::AutoreleasePool *autorelease_pool_ = nullptr;
+  MetalRHICommandBuffer *primary_owner_ = nullptr;
+  std::vector<MetalRHICommandBuffer *> active_secondaries_;
+  size_t executed_secondary_count_ = 0;
+  bool recording_ = false;
 };
 
 MTL::PixelFormat ToMetalPixelFormat(RHIFormat format);

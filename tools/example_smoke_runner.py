@@ -149,7 +149,7 @@ def _validate_baseline_manifest_entry(
         )
     return ("fail" if errors else "pass"), errors
 
-PERF_SCHEMA_VERSION = 5
+PERF_SCHEMA_VERSION = 6
 REQUIRED_PERF_KEYS = {
     "schema_version",
     "frames",
@@ -169,6 +169,7 @@ REQUIRED_PERF_KEYS = {
     "ui_triangles",
     "other_draw_calls",
     "other_triangles",
+    "memory",
     "render_graph_profile_summary",
     "render_graph_passes",
     "render_graph_gpu_passes",
@@ -189,6 +190,25 @@ REQUIRED_CPU_SCOPE_SUMMARY_KEYS = {
     "scope_count",
     "total_time_ms",
     "max_time_ms",
+}
+REQUIRED_CPU_MEMORY_KEYS = {
+    "process_metrics_available",
+    "process_resident_bytes",
+    "process_private_bytes",
+    "tracked_live_bytes",
+    "tracked_peak_bytes",
+    "tracked_live_allocations",
+    "tracked_total_allocations",
+}
+REQUIRED_GPU_MEMORY_KEYS = {
+    "available",
+    "allocator_details_available",
+    "usage_bytes",
+    "budget_bytes",
+    "allocator_block_bytes",
+    "allocator_allocation_bytes",
+    "allocation_count",
+    "block_count",
 }
 REQUIRED_TRANSIENT_POOL_KEYS = {
     "texture_budget_bytes",
@@ -339,6 +359,34 @@ def _validate_perf_report_data(data: object) -> list[str]:
                 "missing transient pool key(s): " +
                 ", ".join(missing_pool_keys)
             )
+    memory = data.get("memory")
+    if not isinstance(memory, dict):
+        errors.append("memory must be an object")
+    else:
+        cpu_memory = memory.get("cpu")
+        gpu_memory = memory.get("gpu")
+        if not isinstance(cpu_memory, dict):
+            errors.append("memory.cpu must be an object")
+        else:
+            missing_cpu_memory = sorted(
+                REQUIRED_CPU_MEMORY_KEYS.difference(cpu_memory)
+            )
+            if missing_cpu_memory:
+                errors.append(
+                    "missing CPU memory key(s): " +
+                    ", ".join(missing_cpu_memory)
+                )
+        if not isinstance(gpu_memory, dict):
+            errors.append("memory.gpu must be an object")
+        else:
+            missing_gpu_memory = sorted(
+                REQUIRED_GPU_MEMORY_KEYS.difference(gpu_memory)
+            )
+            if missing_gpu_memory:
+                errors.append(
+                    "missing GPU memory key(s): " +
+                    ", ".join(missing_gpu_memory)
+                )
     return errors
 
 
@@ -749,6 +797,27 @@ def run_self_test() -> int:
         "ui_triangles": 0,
         "other_draw_calls": 0,
         "other_triangles": 0,
+        "memory": {
+            "cpu": {
+                "process_metrics_available": True,
+                "process_resident_bytes": 1024,
+                "process_private_bytes": 2048,
+                "tracked_live_bytes": 256,
+                "tracked_peak_bytes": 512,
+                "tracked_live_allocations": 1,
+                "tracked_total_allocations": 2,
+            },
+            "gpu": {
+                "available": True,
+                "allocator_details_available": True,
+                "usage_bytes": 4096,
+                "budget_bytes": 8192,
+                "allocator_block_bytes": 4096,
+                "allocator_allocation_bytes": 3072,
+                "allocation_count": 3,
+                "block_count": 1,
+            },
+        },
         "render_graph_profile_summary": {
             "cpu_pass_count": 0,
             "cpu_total_time_ms": 0.0,

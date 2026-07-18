@@ -88,6 +88,12 @@ void RegisterPerformanceStatsUILocalization(Localization* localization) {
         {"engine.perf.render_graph_cpu", "RenderGraph CPU"},
         {"engine.perf.render_graph_gpu", "RenderGraph GPU"},
         {"engine.perf.cpu_scopes", "CPU scopes"},
+        {"engine.perf.cpu_memory", "CPU memory"},
+        {"engine.perf.gpu_memory", "GPU memory"},
+        {"engine.perf.resident", "resident"},
+        {"engine.perf.private", "private"},
+        {"engine.perf.tracked", "tracked"},
+        {"engine.perf.allocator", "allocator"},
         {"engine.perf.timings_unavailable", "unavailable"},
     };
 
@@ -108,6 +114,12 @@ void RegisterPerformanceStatsUILocalization(Localization* localization) {
         {"engine.perf.render_graph_cpu", "RenderGraph CPU"},
         {"engine.perf.render_graph_gpu", "RenderGraph GPU"},
         {"engine.perf.cpu_scopes", "CPU scope"},
+        {"engine.perf.cpu_memory", "CPU memory"},
+        {"engine.perf.gpu_memory", "GPU memory"},
+        {"engine.perf.resident", "resident"},
+        {"engine.perf.private", "private"},
+        {"engine.perf.tracked", "tracked"},
+        {"engine.perf.allocator", "allocator"},
         {"engine.perf.timings_unavailable", "不可用"},
     };
 
@@ -156,6 +168,18 @@ void DrawPerformanceStatsUI(
               "RenderGraph GPU");
         const std::string cpu_scopes =
             T(localization, "engine.perf.cpu_scopes", "CPU scopes");
+        const std::string cpu_memory =
+            T(localization, "engine.perf.cpu_memory", "CPU memory");
+        const std::string gpu_memory =
+            T(localization, "engine.perf.gpu_memory", "GPU memory");
+        const std::string resident =
+            T(localization, "engine.perf.resident", "resident");
+        const std::string private_memory =
+            T(localization, "engine.perf.private", "private");
+        const std::string tracked =
+            T(localization, "engine.perf.tracked", "tracked");
+        const std::string allocator =
+            T(localization, "engine.perf.allocator", "allocator");
         const std::string timings_unavailable =
             T(localization, "engine.perf.timings_unavailable",
               "unavailable");
@@ -177,6 +201,51 @@ void DrawPerformanceStatsUI(
             "%s: %.2f ms", frame_time.c_str(), snapshot.frame_time_ms);
         ui.TextFormat(
             "%s: %.2f ms", cpu_frame.c_str(), snapshot.cpu_frame_time_ms);
+        constexpr double kBytesPerMiB = 1024.0 * 1024.0;
+        ui.Separator();
+        if (snapshot.cpu_memory.process_metrics_available) {
+            ui.TextFormat(
+                "%s: %.1f MiB %s, %.1f MiB %s", cpu_memory.c_str(),
+                snapshot.cpu_memory.process_resident_bytes / kBytesPerMiB,
+                resident.c_str(),
+                snapshot.cpu_memory.process_private_bytes / kBytesPerMiB,
+                private_memory.c_str());
+        } else {
+            ui.TextFormat("%s: %s", cpu_memory.c_str(),
+                          timings_unavailable.c_str());
+        }
+        ui.TextFormat(
+            "  %s: %.2f MiB live / %.2f MiB peak, %llu allocs",
+            tracked.c_str(),
+            snapshot.cpu_memory.tracked_live_bytes / kBytesPerMiB,
+            snapshot.cpu_memory.tracked_peak_bytes / kBytesPerMiB,
+            static_cast<unsigned long long>(
+                snapshot.cpu_memory.tracked_live_allocations));
+        if (snapshot.gpu_memory.available) {
+            const double budget_percent =
+                snapshot.gpu_memory.budget_bytes > 0
+                    ? 100.0 * snapshot.gpu_memory.usage_bytes /
+                          snapshot.gpu_memory.budget_bytes
+                    : 0.0;
+            ui.TextFormat(
+                "%s: %.1f / %.1f MiB (%.1f%%)", gpu_memory.c_str(),
+                snapshot.gpu_memory.usage_bytes / kBytesPerMiB,
+                snapshot.gpu_memory.budget_bytes / kBytesPerMiB,
+                budget_percent);
+            if (snapshot.gpu_memory.allocator_details_available) {
+                ui.TextFormat(
+                    "  %s: %.1f / %.1f MiB, %llu allocations",
+                    allocator.c_str(),
+                    snapshot.gpu_memory.allocator_allocation_bytes /
+                        kBytesPerMiB,
+                    snapshot.gpu_memory.allocator_block_bytes / kBytesPerMiB,
+                    static_cast<unsigned long long>(
+                        snapshot.gpu_memory.allocation_count));
+            }
+        } else {
+            ui.TextFormat("%s: %s", gpu_memory.c_str(),
+                          timings_unavailable.c_str());
+        }
         ui.Separator();
         ui.TextFormat(
             "%s: %llu", draw_calls.c_str(),

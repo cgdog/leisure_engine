@@ -7,7 +7,6 @@
 #include <leisure/math/math.h>
 
 #include "leisure/core/layer.h"
-#include "leisure/core/transform.h"
 #include "leisure/render/handles.h"
 #include "leisure/render/material.h"
 
@@ -253,8 +252,8 @@ struct DrawCall {
   /** Explicit low-level pipeline override for specialized render passes. */
   /** Mesh resource to draw. */
   MeshHandle mesh = INVALID_MESH;
-  /** Object transform used by non-instanced draws. */
-  Transform transform;
+  /** Immutable object-to-world matrix used by non-instanced draws. */
+  Mat4 model_matrix = Mat4(1.0f);
   /** Material bindings and scalar parameters. */
   MaterialParameters material;
   /** Camera state associated with this draw. */

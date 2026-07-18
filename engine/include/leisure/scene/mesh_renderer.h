@@ -5,6 +5,7 @@
 
 #include "leisure/render/frame_data.h"
 #include "leisure/render/material.h"
+#include "leisure/core/transform.h"
 #include "leisure/scene/component.h"
 
 namespace leisure {

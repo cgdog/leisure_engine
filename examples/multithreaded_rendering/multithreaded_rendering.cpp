@@ -11,9 +11,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <memory>
 #include <numeric>
+#include <string>
 #include <vector>
 
 using namespace leisure;
@@ -23,6 +27,330 @@ namespace {
 constexpr int kMinObjectCount = 1000;
 constexpr int kMaxObjectCount = 20000;
 constexpr int kDefaultObjectCount = 8000;
+constexpr uint32_t kBenchmarkWarmupFrames = 30;
+constexpr uint32_t kBenchmarkSampleFrames = 120;
+
+enum class BenchmarkPhase {
+  Idle,
+  SerialWarmup,
+  SerialSample,
+  ParallelWarmup,
+  ParallelSample,
+  Complete,
+};
+
+struct RenderWorkSignature {
+  size_t source_draw_count = 0;
+  size_t visible_draw_count = 0;
+  size_t submitted_draw_count = 0;
+  size_t instanced_batch_count = 0;
+  size_t instanced_instance_count = 0;
+  size_t draw_reduction_count = 0;
+
+  bool operator==(const RenderWorkSignature &) const = default;
+};
+
+struct BenchmarkSamples {
+  uint32_t count = 0;
+  double cpu_frame_time_ms = 0.0;
+  double scene_extraction_cpu_time_ms = 0.0;
+  double render_frame_cpu_time_ms = 0.0;
+  double visibility_prepare_cpu_time_ms = 0.0;
+  double auto_instancing_cpu_time_ms = 0.0;
+  double command_prepare_cpu_time_ms = 0.0;
+  double command_record_cpu_time_ms = 0.0;
+  double command_record_wait_time_ms = 0.0;
+  double secondary_command_buffer_count = 0.0;
+  RenderWorkSignature signature;
+  bool signature_initialized = false;
+  bool signature_stable = true;
+  bool expected_path_used = true;
+
+  double Average(double total) const {
+    return count > 0 ? total / static_cast<double>(count) : 0.0;
+  }
+};
+
+double FindCpuScopeTime(const PerformanceSnapshot &snapshot,
+                        const char *scope_name) {
+  for (const PerformanceCpuScopeTiming &scope : snapshot.cpu_scope_timings) {
+    if (scope.scope_name == scope_name) {
+      return scope.cpu_time_ms;
+    }
+  }
+  return 0.0;
+}
+
+RenderWorkSignature MakeRenderWorkSignature(
+    const RenderThreadingStats &stats) {
+  return {
+      .source_draw_count = stats.source_draw_count,
+      .visible_draw_count = stats.visible_draw_count,
+      .submitted_draw_count = stats.submitted_draw_count,
+      .instanced_batch_count = stats.instanced_batch_count,
+      .instanced_instance_count = stats.instanced_instance_count,
+      .draw_reduction_count = stats.draw_reduction_count,
+  };
+}
+
+class ControlledBenchmark {
+public:
+  void Start(Engine &engine, bool exit_when_complete) {
+    serial_ = BenchmarkSamples{};
+    parallel_ = BenchmarkSamples{};
+    phase_ = BenchmarkPhase::SerialWarmup;
+    phase_frame_ = 0;
+    exit_when_complete_ = exit_when_complete;
+    engine.SetMultithreadedRenderingEnabled(false);
+  }
+
+  void Update(Engine &engine) {
+    if (phase_ == BenchmarkPhase::Idle ||
+        phase_ == BenchmarkPhase::Complete) {
+      return;
+    }
+
+    const bool expect_parallel =
+        phase_ == BenchmarkPhase::ParallelWarmup ||
+        phase_ == BenchmarkPhase::ParallelSample;
+    const RenderThreadingStats stats = engine.GetRenderThreadingStats();
+    if (stats.requested_enabled != expect_parallel) {
+      return;
+    }
+
+    const bool warming_up = phase_ == BenchmarkPhase::SerialWarmup ||
+                            phase_ == BenchmarkPhase::ParallelWarmup;
+    ++phase_frame_;
+    if (warming_up) {
+      if (phase_frame_ >= kBenchmarkWarmupFrames) {
+        phase_ = expect_parallel ? BenchmarkPhase::ParallelSample
+                                 : BenchmarkPhase::SerialSample;
+        phase_frame_ = 0;
+      }
+      return;
+    }
+
+    const PerformanceStats *performance = engine.GetPerformanceStats();
+    if (!performance) {
+      return;
+    }
+    BenchmarkSamples &samples = expect_parallel ? parallel_ : serial_;
+    const PerformanceSnapshot &snapshot = performance->GetSnapshot();
+    const RenderWorkSignature signature = MakeRenderWorkSignature(stats);
+    if (!samples.signature_initialized) {
+      samples.signature = signature;
+      samples.signature_initialized = true;
+    } else if (!(samples.signature == signature)) {
+      samples.signature_stable = false;
+    }
+    samples.expected_path_used &=
+        expect_parallel ? stats.active : !stats.active;
+    ++samples.count;
+    samples.cpu_frame_time_ms += snapshot.cpu_frame_time_ms;
+    samples.scene_extraction_cpu_time_ms +=
+        FindCpuScopeTime(snapshot, "SceneUpdateAndExtraction");
+    samples.render_frame_cpu_time_ms +=
+        FindCpuScopeTime(snapshot, "RenderFrame");
+    samples.visibility_prepare_cpu_time_ms += stats.prepare_cpu_time_ms;
+    samples.auto_instancing_cpu_time_ms +=
+        stats.auto_instancing_cpu_time_ms;
+    samples.command_prepare_cpu_time_ms +=
+        stats.command_prepare_cpu_time_ms;
+    samples.command_record_cpu_time_ms += stats.command_record_cpu_time_ms;
+    samples.command_record_wait_time_ms +=
+        stats.command_record_wait_time_ms;
+    samples.secondary_command_buffer_count +=
+        static_cast<double>(stats.secondary_command_buffer_count);
+
+    if (samples.count < kBenchmarkSampleFrames) {
+      return;
+    }
+    if (!expect_parallel) {
+      phase_ = BenchmarkPhase::ParallelWarmup;
+      phase_frame_ = 0;
+      engine.SetMultithreadedRenderingEnabled(true);
+      return;
+    }
+
+    phase_ = BenchmarkPhase::Complete;
+    if (exit_when_complete_) {
+      engine.RequestShutdown();
+    }
+  }
+
+  bool IsRunning() const {
+    return phase_ != BenchmarkPhase::Idle &&
+           phase_ != BenchmarkPhase::Complete;
+  }
+
+  bool HasResult() const { return phase_ == BenchmarkPhase::Complete; }
+
+  bool IsSampling() const {
+    return phase_ == BenchmarkPhase::SerialSample ||
+           phase_ == BenchmarkPhase::ParallelSample;
+  }
+
+  bool IsComparable() const {
+    return HasResult() && serial_.count == kBenchmarkSampleFrames &&
+           parallel_.count == kBenchmarkSampleFrames &&
+           serial_.signature_initialized && parallel_.signature_initialized &&
+           serial_.signature_stable && parallel_.signature_stable &&
+           serial_.expected_path_used && parallel_.expected_path_used &&
+           serial_.signature == parallel_.signature;
+  }
+
+  const char *PhaseName() const {
+    switch (phase_) {
+    case BenchmarkPhase::Idle:
+      return "Idle";
+    case BenchmarkPhase::SerialWarmup:
+      return "Single-threaded warm-up";
+    case BenchmarkPhase::SerialSample:
+      return "Single-threaded sample";
+    case BenchmarkPhase::ParallelWarmup:
+      return "Multithreaded warm-up";
+    case BenchmarkPhase::ParallelSample:
+      return "Multithreaded sample";
+    case BenchmarkPhase::Complete:
+      return "Complete";
+    }
+    return "Unknown";
+  }
+
+  uint32_t PhaseFrame() const { return phase_frame_; }
+  const BenchmarkSamples &Serial() const { return serial_; }
+  const BenchmarkSamples &Parallel() const { return parallel_; }
+
+private:
+  BenchmarkPhase phase_ = BenchmarkPhase::Idle;
+  uint32_t phase_frame_ = 0;
+  bool exit_when_complete_ = false;
+  BenchmarkSamples serial_;
+  BenchmarkSamples parallel_;
+};
+
+double CpuFrameAverage(const BenchmarkSamples &samples) {
+  return samples.Average(samples.cpu_frame_time_ms);
+}
+
+double CpuFrameSpeedup(const ControlledBenchmark &benchmark) {
+  const double parallel_ms = CpuFrameAverage(benchmark.Parallel());
+  return parallel_ms > 0.0
+             ? CpuFrameAverage(benchmark.Serial()) / parallel_ms
+             : 0.0;
+}
+
+double VisibilityPrepareSpeedup(const ControlledBenchmark &benchmark) {
+  const BenchmarkSamples &serial = benchmark.Serial();
+  const BenchmarkSamples &parallel = benchmark.Parallel();
+  const double parallel_ms =
+      parallel.Average(parallel.visibility_prepare_cpu_time_ms);
+  return parallel_ms > 0.0
+             ? serial.Average(serial.visibility_prepare_cpu_time_ms) /
+                   parallel_ms
+             : 0.0;
+}
+
+bool WriteBenchmarkReport(const std::filesystem::path &path,
+                          const ControlledBenchmark &benchmark,
+                          std::string *error_message) {
+  std::error_code error;
+  if (path.has_parent_path()) {
+    std::filesystem::create_directories(path.parent_path(), error);
+    if (error) {
+      if (error_message) {
+        *error_message = "Failed to create benchmark report directory: " +
+                         error.message();
+      }
+      return false;
+    }
+  }
+  std::ofstream output(path);
+  if (!output) {
+    if (error_message) {
+      *error_message = "Failed to open benchmark report: " + path.string();
+    }
+    return false;
+  }
+
+  const BenchmarkSamples &serial = benchmark.Serial();
+  const BenchmarkSamples &parallel = benchmark.Parallel();
+  auto average = [](const BenchmarkSamples &samples, double value) {
+    return samples.Average(value);
+  };
+  output << std::fixed << std::setprecision(4);
+  output << "{\n";
+  output << "  \"schema_version\": 2,\n";
+  output << "  \"comparable\": "
+         << (benchmark.IsComparable() ? "true" : "false") << ",\n";
+  output << "  \"cpu_frame_speedup\": " << CpuFrameSpeedup(benchmark)
+         << ",\n";
+  output << "  \"visibility_prepare_speedup\": "
+         << VisibilityPrepareSpeedup(benchmark) << ",\n";
+  output << "  \"single_threaded\": {\n";
+  output << "    \"samples\": " << serial.count << ",\n";
+  output << "    \"cpu_frame_time_ms\": " << CpuFrameAverage(serial)
+         << ",\n";
+  output << "    \"scene_extraction_cpu_time_ms\": "
+         << average(serial, serial.scene_extraction_cpu_time_ms) << ",\n";
+  output << "    \"render_frame_cpu_time_ms\": "
+         << average(serial, serial.render_frame_cpu_time_ms) << ",\n";
+  output << "    \"visibility_prepare_cpu_time_ms\": "
+         << average(serial, serial.visibility_prepare_cpu_time_ms) << ",\n";
+  output << "    \"auto_instancing_cpu_time_ms\": "
+         << average(serial, serial.auto_instancing_cpu_time_ms) << ",\n";
+  output << "    \"command_prepare_cpu_time_ms\": "
+         << average(serial, serial.command_prepare_cpu_time_ms) << ",\n";
+  output << "    \"command_record_cpu_time_ms\": "
+         << average(serial, serial.command_record_cpu_time_ms) << ",\n";
+  output << "    \"secondary_command_buffers\": "
+         << average(serial, serial.secondary_command_buffer_count) << "\n";
+  output << "  },\n";
+  output << "  \"multithreaded\": {\n";
+  output << "    \"samples\": " << parallel.count << ",\n";
+  output << "    \"cpu_frame_time_ms\": " << CpuFrameAverage(parallel)
+         << ",\n";
+  output << "    \"scene_extraction_cpu_time_ms\": "
+         << average(parallel, parallel.scene_extraction_cpu_time_ms) << ",\n";
+  output << "    \"render_frame_cpu_time_ms\": "
+         << average(parallel, parallel.render_frame_cpu_time_ms) << ",\n";
+  output << "    \"visibility_prepare_cpu_time_ms\": "
+         << average(parallel, parallel.visibility_prepare_cpu_time_ms)
+         << ",\n";
+  output << "    \"auto_instancing_cpu_time_ms\": "
+         << average(parallel, parallel.auto_instancing_cpu_time_ms) << ",\n";
+  output << "    \"command_prepare_cpu_time_ms\": "
+         << average(parallel, parallel.command_prepare_cpu_time_ms) << ",\n";
+  output << "    \"command_record_cpu_time_ms\": "
+         << average(parallel, parallel.command_record_cpu_time_ms) << ",\n";
+  output << "    \"command_record_wait_time_ms\": "
+         << average(parallel, parallel.command_record_wait_time_ms) << ",\n";
+  output << "    \"secondary_command_buffers\": "
+         << average(parallel, parallel.secondary_command_buffer_count) << "\n";
+  output << "  },\n";
+  const RenderWorkSignature &signature = serial.signature;
+  output << "  \"render_work\": {\n";
+  output << "    \"source_draws\": " << signature.source_draw_count << ",\n";
+  output << "    \"visible_draws\": " << signature.visible_draw_count
+         << ",\n";
+  output << "    \"submitted_draws\": " << signature.submitted_draw_count
+         << ",\n";
+  output << "    \"instanced_batches\": "
+         << signature.instanced_batch_count << ",\n";
+  output << "    \"instanced_objects\": "
+         << signature.instanced_instance_count << ",\n";
+  output << "    \"draw_reduction\": " << signature.draw_reduction_count
+         << "\n";
+  output << "  }\n";
+  output << "}\n";
+  if (!output) {
+    if (error_message) {
+      *error_message = "Failed to write benchmark report: " + path.string();
+    }
+    return false;
+  }
+  return true;
+}
 
 Material MakeMaterial(ShaderHandle shader, const Vec4 &color) {
   Material material;
@@ -89,11 +417,27 @@ int main(int argc, char *argv[]) {
     return -1;
   }
   examples::ExampleRuntime runtime(runtime_options);
-  const bool start_multithreaded =
+  const bool request_multithreaded =
       std::find(runtime_options.positional_args.begin(),
                 runtime_options.positional_args.end(),
                 "--enable-multithreaded-rendering") !=
       runtime_options.positional_args.end();
+  bool run_cli_benchmark =
+      std::find(runtime_options.positional_args.begin(),
+                runtime_options.positional_args.end(), "--benchmark-ab") !=
+      runtime_options.positional_args.end();
+  std::filesystem::path benchmark_report_path;
+  constexpr const char *kBenchmarkReportPrefix = "--benchmark-ab-report=";
+  for (const std::string &argument : runtime_options.positional_args) {
+    if (argument.starts_with(kBenchmarkReportPrefix)) {
+      benchmark_report_path =
+          argument.substr(std::char_traits<char>::length(
+              kBenchmarkReportPrefix));
+      run_cli_benchmark = true;
+    }
+  }
+  const bool start_multithreaded =
+      request_multithreaded && !run_cli_benchmark;
 
   EngineConfig config;
   config.window_title = "Leisure Engine - Multithreaded Rendering";
@@ -105,6 +449,9 @@ int main(int argc, char *argv[]) {
   config.render_threading.worker_count = 0;
   config.render_threading.min_draws_per_job = 128;
   config.render_threading.max_jobs_per_pass = 64;
+  config.render_threading.record_secondary_command_buffers = true;
+  config.render_threading.min_draws_per_recording_job = 64;
+  config.render_threading.max_secondary_command_buffers_per_pass = 8;
 
   Engine engine;
   if (!engine.Initialize(config)) {
@@ -135,17 +482,22 @@ int main(int argc, char *argv[]) {
   constexpr int kRows = (kMaxObjectCount + kColumns - 1) / kColumns;
   const std::vector<int> grid_order =
       MakeCenteredGridOrder(kColumns, kRows, kMaxObjectCount);
-  std::array<MaterialHandle, 16> palette_materials{};
-  for (int z = 0; z < 4; ++z) {
-    for (int x = 0; x < 4; ++x) {
-      const int palette_index = z * 4 + x;
+  const int palette_side = run_cli_benchmark ? 16 : 4;
+  std::vector<MaterialHandle> palette_materials(
+      static_cast<size_t>(palette_side * palette_side));
+  for (int z = 0; z < palette_side; ++z) {
+    for (int x = 0; x < palette_side; ++x) {
+      const int palette_index = z * palette_side + x;
       palette_materials[static_cast<size_t>(palette_index)] =
           assets->CreateMaterialHandle(
-              MakeMaterial(shader, MakeObjectColor(palette_index, 4, 4)));
+              MakeMaterial(shader, MakeObjectColor(
+                                       palette_index, palette_side,
+                                       palette_side)));
     }
   }
 
-  int active_object_count = kDefaultObjectCount;
+  int active_object_count =
+      run_cli_benchmark ? kMaxObjectCount : kDefaultObjectCount;
   bool animate_objects = false;
   bool frustum_culling = true;
   bool applied_frustum_culling = frustum_culling;
@@ -167,7 +519,8 @@ int main(int argc, char *argv[]) {
 
       SceneNode *node = scene->CreateNodeForSetup("render_stress_object");
       node->SetMesh(use_sphere ? sphere : cube);
-      const int palette_index = (z % 4) * 4 + (x % 4);
+      const int palette_index =
+          (z % palette_side) * palette_side + (x % palette_side);
       node->SetMaterialHandle(
           palette_materials[static_cast<size_t>(palette_index)]);
       node->SetFrustumCullingEnabled(frustum_culling);
@@ -184,6 +537,8 @@ int main(int argc, char *argv[]) {
   int worker_count = 0;
   int min_draws_per_job = 128;
   int max_jobs_per_pass = 64;
+  int min_draws_per_recording_job = 64;
+  int max_secondary_command_buffers = 8;
 
   Camera::Config camera_config;
   camera_config.position = Vec3(0.0f, 54.0f, 86.0f);
@@ -198,9 +553,18 @@ int main(int argc, char *argv[]) {
     camera.LookAt(Vec3(0.0f, 0.0f, 0.0f));
   };
 
+  ControlledBenchmark benchmark;
+  if (run_cli_benchmark) {
+    animate_objects = false;
+    reset_camera();
+    benchmark.Start(engine, true);
+    multithreaded_rendering = false;
+  }
+
   engine.SetToolUICallback([&](ToolUI &ui) {
     ui.SetNextWindowSize(520.0f, 0.0f);
     if (ui.BeginWindow("Multithreaded Rendering")) {
+      ui.BeginDisabled(benchmark.IsRunning());
       if (ui.Checkbox("Enable multithreaded rendering",
                       &multithreaded_rendering)) {
         engine.SetMultithreadedRenderingEnabled(multithreaded_rendering);
@@ -222,6 +586,10 @@ int main(int argc, char *argv[]) {
           ui.SliderInt("Min draws per job", &min_draws_per_job, 32, 1024);
       threading_config_changed |=
           ui.SliderInt("Max jobs per pass", &max_jobs_per_pass, 2, 128);
+      threading_config_changed |= ui.SliderInt(
+          "Min draws per command job", &min_draws_per_recording_job, 8, 512);
+      threading_config_changed |= ui.SliderInt(
+          "Max secondary lists", &max_secondary_command_buffers, 1, 32);
       if (threading_config_changed) {
         RenderThreadingConfig threading = engine.GetRenderThreadingConfig();
         threading.worker_count =
@@ -230,11 +598,70 @@ int main(int argc, char *argv[]) {
             static_cast<uint32_t>(std::max(1, min_draws_per_job));
         threading.max_jobs_per_pass =
             static_cast<uint32_t>(std::max(1, max_jobs_per_pass));
+        threading.min_draws_per_recording_job = static_cast<uint32_t>(
+            std::max(1, min_draws_per_recording_job));
+        threading.max_secondary_command_buffers_per_pass =
+            static_cast<uint32_t>(
+                std::max(1, max_secondary_command_buffers));
         engine.SetRenderThreadingConfig(threading);
         multithreaded_rendering = engine.IsMultithreadedRenderingEnabled();
       }
       if (ui.Button("Reset camera")) {
         reset_camera();
+      }
+      ui.EndDisabled();
+
+      ui.Separator();
+      if (!benchmark.IsRunning() &&
+          ui.Button(benchmark.HasResult() ? "Run fair stress A/B again"
+                                          : "Run fair stress A/B (20k)")) {
+        animate_objects = false;
+        reset_camera();
+        active_object_count = kMaxObjectCount;
+        ensure_object_capacity(active_object_count);
+        ApplyObjectVisibility(scene, objects, active_object_count);
+        applied_object_count = active_object_count;
+        benchmark.Start(engine, false);
+        multithreaded_rendering = false;
+      }
+      ui.TextFormat("Benchmark: %s", benchmark.PhaseName());
+      if (benchmark.IsRunning()) {
+        ui.TextFormat("Phase progress: %u / %u", benchmark.PhaseFrame(),
+                      benchmark.IsSampling() ? kBenchmarkSampleFrames
+                                             : kBenchmarkWarmupFrames);
+        ui.Text("Controls are locked; animation is disabled.");
+      }
+      if (benchmark.HasResult()) {
+        const BenchmarkSamples &serial = benchmark.Serial();
+        const BenchmarkSamples &parallel = benchmark.Parallel();
+        const double serial_cpu = CpuFrameAverage(serial);
+        const double parallel_cpu = CpuFrameAverage(parallel);
+        ui.TextFormat("Comparable work: %s",
+                      benchmark.IsComparable() ? "PASS" : "FAIL");
+        ui.TextFormat("Single CPU: %.3f ms (%.1f FPS equivalent)",
+                      serial_cpu, serial_cpu > 0.0 ? 1000.0 / serial_cpu : 0.0);
+        ui.TextFormat("Multi CPU: %.3f ms (%.1f FPS equivalent)", parallel_cpu,
+                      parallel_cpu > 0.0 ? 1000.0 / parallel_cpu : 0.0);
+        ui.TextFormat("CPU frame speedup: %.3fx",
+                      CpuFrameSpeedup(benchmark));
+        ui.TextFormat("Visibility speedup: %.3fx",
+                      VisibilityPrepareSpeedup(benchmark));
+        ui.TextFormat(
+            "Visibility prepare: %.3f ms -> %.3f ms",
+            serial.Average(serial.visibility_prepare_cpu_time_ms),
+            parallel.Average(parallel.visibility_prepare_cpu_time_ms));
+        ui.TextFormat(
+            "Auto instancing: %.3f ms -> %.3f ms",
+            serial.Average(serial.auto_instancing_cpu_time_ms),
+            parallel.Average(parallel.auto_instancing_cpu_time_ms));
+        ui.TextFormat(
+            "Command prepare: %.3f ms -> %.3f ms",
+            serial.Average(serial.command_prepare_cpu_time_ms),
+            parallel.Average(parallel.command_prepare_cpu_time_ms));
+        ui.TextFormat(
+            "Parallel command record: %.3f ms (%0.1f secondary lists)",
+            parallel.Average(parallel.command_record_cpu_time_ms),
+            parallel.Average(parallel.secondary_command_buffer_count));
       }
 
       ui.Separator();
@@ -248,16 +675,28 @@ int main(int argc, char *argv[]) {
       ui.TextFormat("Path: %s", path);
       ui.TextFormat("Workers: %u", stats.worker_count);
       ui.TextFormat("Jobs: %u", stats.job_count);
+      ui.TextFormat("  Visibility jobs: %u", stats.visibility_job_count);
+      ui.TextFormat("  Command jobs: %u",
+                    stats.command_recording_job_count);
       ui.TextFormat("Source draws: %zu", stats.source_draw_count);
       ui.TextFormat("Visible draws: %zu", stats.visible_draw_count);
       ui.TextFormat("Submitted draws: %zu", stats.submitted_draw_count);
       ui.TextFormat("Instanced batches: %zu", stats.instanced_batch_count);
       ui.TextFormat("Instanced objects: %zu", stats.instanced_instance_count);
       ui.TextFormat("Draw reduction: %zu", stats.draw_reduction_count);
-      ui.TextFormat("Prepare CPU: %.3f ms", stats.prepare_cpu_time_ms);
+      ui.TextFormat("Visibility prepare: %.3f ms",
+                    stats.prepare_cpu_time_ms);
       ui.TextFormat("Main wait: %.3f ms", stats.worker_wait_time_ms);
       ui.TextFormat("Auto instancing: %.3f ms",
                     stats.auto_instancing_cpu_time_ms);
+      ui.TextFormat("Command prepare: %.3f ms",
+                    stats.command_prepare_cpu_time_ms);
+      ui.TextFormat("Command record: %.3f ms",
+                    stats.command_record_cpu_time_ms);
+      ui.TextFormat("Command wait: %.3f ms",
+                    stats.command_record_wait_time_ms);
+      ui.TextFormat("Secondary lists: %zu",
+                    stats.secondary_command_buffer_count);
       ui.TextFormat("Queue high-water: %zu", stats.queue_high_watermark);
       if (stats.fallback && !stats.fallback_reason.empty()) {
         ui.TextFormat("Fallback: %s", stats.fallback_reason.c_str());
@@ -276,6 +715,11 @@ int main(int argc, char *argv[]) {
       "multithreaded_rendering_controller",
       [&](SceneNode &, float real_delta_time) {
         runtime.Update(engine);
+        benchmark.Update(engine);
+        if (benchmark.IsRunning() || benchmark.HasResult()) {
+          multithreaded_rendering =
+              engine.IsMultithreadedRenderingEnabled();
+        }
         const float delta_time = runtime.DeltaTime(real_delta_time);
         elapsed_time += delta_time;
 
@@ -329,6 +773,28 @@ int main(int argc, char *argv[]) {
   std::string report_error;
   if (!runtime.WritePerformanceReport(engine, &report_error)) {
     std::cerr << report_error << "\n";
+    return -1;
+  }
+  if (benchmark.HasResult()) {
+    std::cout << std::fixed << std::setprecision(3)
+              << "Controlled A/B comparable: "
+              << (benchmark.IsComparable() ? "PASS" : "FAIL") << "\n"
+              << "Single-threaded CPU frame: "
+              << CpuFrameAverage(benchmark.Serial()) << " ms\n"
+              << "Multithreaded CPU frame: "
+              << CpuFrameAverage(benchmark.Parallel()) << " ms\n"
+              << "CPU frame speedup: " << CpuFrameSpeedup(benchmark)
+              << "x\n"
+              << "Visibility prepare speedup: "
+              << VisibilityPrepareSpeedup(benchmark) << "x\n";
+  }
+  if (!benchmark_report_path.empty() &&
+      !WriteBenchmarkReport(benchmark_report_path, benchmark, &report_error)) {
+    std::cerr << report_error << "\n";
+    return -1;
+  }
+  if (run_cli_benchmark && !benchmark.IsComparable()) {
+    std::cerr << "Controlled A/B benchmark did not execute comparable work\n";
     return -1;
   }
   return 0;

@@ -1,5 +1,15 @@
 # leisure_engine 多线程渲染方案
 
+> 状态说明：本文保留早期架构演进记录。Vulkan secondary command buffer、
+> D3D12 bundle 和 Metal parallel render encoder 已于 2026-07 落地；当前
+> RHI 契约、线程所有权和跨后端映射以
+> [`PARALLEL_COMMAND_RECORDING_DESIGN.md`](PARALLEL_COMMAND_RECORDING_DESIGN.md)
+> 为准，受控实验约束和 Release 数据以
+> [`MULTITHREADED_RENDERING_OPTIMIZATION.md`](MULTITHREADED_RENDERING_OPTIMIZATION.md)
+> 为准。特别是自动实例化现已与多线程开关解耦，单线程和多线程路径提交
+> 完全相同的实例化批次；旧版“关闭时逐 draw、开启时自动实例化”的 FPS
+> 对比不再视为有效的线程性能数据。
+
 ## 当前结论
 
 leisure_engine 在本方案落地前还不支持真正的多线程渲染。
@@ -20,7 +30,7 @@ leisure_engine 在本方案落地前还不支持真正的多线程渲染。
 - `Engine::SetMultithreadedRenderingEnabled` 可在运行时打开或关闭。
 - 开启后，scene pass 的 draw 可见性过滤、透明物排序准备和结果合并会
   通过 `RenderWorkerPool` 分发到 worker 线程。
-- 对于支持 `gInstanceData` 的非透明 draw，开启多线程后会按
+- 对于支持 `gInstanceData` 的非透明 draw，无论多线程是否开启都会按
   pipeline、mesh、submesh 和完整 material 参数分组，自动生成 per-frame
   transient instance buffer，并把同组 draw 合成 instanced draw。
 - 不支持实例数据、透明、已有手动 instance buffer 或带额外 material
@@ -30,17 +40,18 @@ leisure_engine 在本方案落地前还不支持真正的多线程渲染。
 - GPU command buffer 录制仍在主线程执行，实例化走现有 backend-neutral
   RHI `Draw/DrawIndexed(..., instance_count)` 和 storage buffer 绑定。因此
   Vulkan、Metal，以及未来增加的 D3D12 backend 都能沿用同一条安全路径。
-- `examples/multithreaded_rendering` 提供大量独立 scene nodes 和 ToolUI
-  开关。默认关闭时保留逐 draw 渲染；开启后通过 worker 准备和自动实例
-  化批处理展示多线程路径优势。
+- `examples/multithreaded_rendering` 提供大量独立 scene nodes、ToolUI
+  开关和公平的 20,000-object 自动 A/B。两阶段使用相同的自动实例化、
+  可见性、提交计数和场景状态，只通过 worker 准备展示多线程路径优势。
 - `Renderer::RenderFrame` 在同步命令录制期间直接读取 engine-owned immutable
   `RenderFrameData`，不再通过 `SubmitFrameData` 深拷贝整批 material/draw 数据。
 - material batch hash 不分配临时字符串数组，draw 到 batch 的映射使用连续 index
   数组；统计中单独暴露 `auto_instancing_cpu_time_ms`。
 
-Vulkan secondary command buffer、Metal parallel command encoder 和 D3D12
-command list 并行录制仍保留为后续阶段。这些后端专用优化可以在当前
-跨后端调度与统计 API 之上继续扩展。
+主场景 pass 现会先在主线程解析 pipeline、bind group 和 transient shader
+data，生成不可变 prepared draw packet，再由 worker 分块录制 Vulkan
+secondary command buffer、D3D12 bundle 或 Metal parallel child encoder。
+primary command buffer 保留 attachment、barrier、RenderGraph 和提交所有权。
 
 ## 目标
 
@@ -86,7 +97,9 @@ struct RenderThreadingConfig {
     uint32_t worker_count = 0;       // 0 means auto
     uint32_t min_draws_per_job = 128;
     uint32_t max_jobs_per_pass = 64;
-    bool record_secondary_command_buffers = false;
+    bool record_secondary_command_buffers = true;
+    uint32_t min_draws_per_recording_job = 64;
+    uint32_t max_secondary_command_buffers_per_pass = 8;
 };
 
 struct EngineConfig {
@@ -278,7 +291,7 @@ backend acceleration，而不是替代当前跨后端路径。
 - 多线程路径只处理足够大的 pass；小 pass 自动走单线程。
 - 队列只传小对象和索引，不传大 vector。
 - completion 收集按 chunk id 稳定排序，保证渲染结果和调试复现稳定。
-- `PerformanceStats` 记录 `render.threading.prepare`、
+- `PerformanceStats` 记录 `render.visibility.prepare`、
   `render.threading.wait` 和 `render.auto_instancing` CPU scope，并记录 job 数、
   worker 数、queue high-water mark、fallback reason、batch 数和 draw reduction。
 
@@ -295,9 +308,8 @@ examples/multithreaded_rendering/
 example 目标：
 
 - 渲染很多独立 scene nodes，例如 5,000 到 20,000 个 cube 或 sphere。
-- 默认关闭多线程时，每个 visible node 仍产生独立 draw，用作传统路径基线。
-- 开启多线程后，worker 先并行准备可见 draw，再把重复 mesh/material 的
-  opaque draw 合并为 instanced draw。
+- 单线程和多线程都把重复 mesh/material 的 opaque draw 合并为相同的
+  instanced draw；两者唯一差异是可见 draw 是否由 worker 并行准备。
 - 每个物体有独立 transform 和可选旋转动画；材质使用小调色板重复分布，
   让批处理能形成稳定的大 batch。
 - 摄像机俯视大规模网格，支持 frustum culling 开关，以观察不同瓶颈。
@@ -323,20 +335,22 @@ UI 指标：
 - submitted draw count、instanced batch count、instanced object count、
   draw reduction count。
 - queue high-water mark 和 fallback reason。
-- speedup：以最近 N 帧单线程均值和多线程均值估算。
+- 自动公平 A/B：锁定 20,000-object 静态场景，分别预热和采样两个路径，
+  展示 CPU frame speedup、visibility speedup 和工作量一致性 PASS/FAIL。
 
 验收方式：
 
 1. 默认启动为单线程，视觉输出正确。
 2. UI 勾选多线程后，下一帧或下一个 frame boundary 生效。
 3. 关闭多线程后回到原单线程路径。
-4. 在 draw-heavy 场景中，开启多线程后 submitted scene draws 应明显少于
-   visible draws，FPS 或 RenderGraph scene-pass CPU 时间应改善；低 draw
-   数时不应明显变慢。
+4. 两种模式的 source、visible、submitted、instanced batch/object 和 draw
+   reduction 计数必须一致；draw-heavy 场景的 visibility prepare 时间应改善，
+   低 draw 数时不应明显变慢。
 5. example 加入 `examples/CMakeLists.txt`，并纳入 smoke runner 的可选
    GPU example 列表。
 
-当前 macOS Vulkan Release 固定帧基线（8,000 objects）：
+以下旧 macOS Vulkan Release 固定帧数字使用了不公平的实例化条件，仅作为
+历史记录，不可作为多线程 speedup 基线（8,000 objects）：
 
 - 单线程约 `12.41 FPS`，约 7,878 个 scene draws。
 - 多线程约 `119.23 FPS`，7,874 个 visible objects 合并为 32 个 instanced draws。

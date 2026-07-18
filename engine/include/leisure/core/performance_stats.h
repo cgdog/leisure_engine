@@ -1,5 +1,8 @@
 #pragma once
 
+#include "leisure/core/memory.h"
+#include "leisure/rhi/rhi_device.h"
+
 #include <chrono>
 #include <cstdint>
 #include <string>
@@ -78,6 +81,10 @@ struct PerformanceSnapshot {
     /** Unclassified draw calls and triangles. */
     uint64_t other_draw_calls = 0;
     uint64_t other_triangles = 0;
+    /** CPU process/tracked allocation memory captured at frame end. */
+    CPUMemorySnapshot cpu_memory;
+    /** Backend allocator and device residency memory captured at frame end. */
+    RHIMemorySnapshot gpu_memory;
     /** Per-pass CPU timings for the frame. */
     std::vector<PerformancePassTiming> render_graph_pass_timings;
     /** Per-pass GPU timings for the frame. */
@@ -152,6 +159,8 @@ public:
         uint32_t depth = 0);
     /** Sets the backend name published in subsequent snapshots. */
     void SetRHIBackendName(std::string name);
+    /** Publishes CPU and GPU memory telemetry with the next frame snapshot. */
+    void SetMemorySnapshots(CPUMemorySnapshot cpu, RHIMemorySnapshot gpu);
 
     /** Returns the most recently completed frame snapshot. */
     const PerformanceSnapshot& GetSnapshot() const { return snapshot_; }
@@ -178,6 +187,8 @@ private:
     std::vector<PerformanceGpuPassTiming>
         current_render_graph_gpu_pass_timings_;
     std::vector<PerformanceCpuScopeTiming> current_cpu_scope_timings_;
+    CPUMemorySnapshot current_cpu_memory_;
+    RHIMemorySnapshot current_gpu_memory_;
     bool has_timing_sample_ = false;
 };
 

@@ -100,5 +100,28 @@ TEST(PerformanceStatsTest, ScopedCpuTimerCanBeCanceled) {
     EXPECT_TRUE(stats.GetSnapshot().cpu_scope_timings.empty());
 }
 
+TEST(PerformanceStatsTest, MemorySnapshotsArePublishedAtFrameEnd) {
+    PerformanceStats stats;
+    CPUMemorySnapshot cpu;
+    cpu.process_metrics_available = true;
+    cpu.process_resident_bytes = 1234;
+    cpu.tracked_live_bytes = 567;
+    RHIMemorySnapshot gpu;
+    gpu.available = true;
+    gpu.usage_bytes = 4096;
+    gpu.budget_bytes = 8192;
+
+    stats.BeginFrame(1.0f / 60.0f);
+    stats.SetMemorySnapshots(cpu, gpu);
+    stats.EndFrame(1.0f);
+
+    EXPECT_TRUE(stats.GetSnapshot().cpu_memory.process_metrics_available);
+    EXPECT_EQ(stats.GetSnapshot().cpu_memory.process_resident_bytes, 1234u);
+    EXPECT_EQ(stats.GetSnapshot().cpu_memory.tracked_live_bytes, 567u);
+    EXPECT_TRUE(stats.GetSnapshot().gpu_memory.available);
+    EXPECT_EQ(stats.GetSnapshot().gpu_memory.usage_bytes, 4096u);
+    EXPECT_EQ(stats.GetSnapshot().gpu_memory.budget_bytes, 8192u);
+}
+
 }  // namespace
 }  // namespace leisure

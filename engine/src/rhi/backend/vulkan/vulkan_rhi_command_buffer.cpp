@@ -6,6 +6,7 @@
 #include "vulkan_rhi_conversions.h"
 #include "vulkan_rhi_descriptor.h"
 #include "vulkan_rhi_device.h"
+#include "vulkan_rhi_format.h"
 #include "vulkan_rhi_pipeline.h"
 #include "vulkan_rhi_swapchain.h"
 #include "vulkan_rhi_texture.h"
@@ -237,11 +238,10 @@ public:
    * @param device Parent Vulkan RHI device.
    * @param command_pool Vulkan command pool to allocate from.
    */
-  Impl(VulkanRHIDevice *device, void *command_pool)
+  Impl(VulkanRHIDevice *device, const RHICommandBufferDesc &desc)
       : vulkan_device_(device),
         logical_device_(static_cast<VulkanRHIDevice *>(device)->NativeDevice()),
-        command_pool_(static_cast<VkCommandPool>(command_pool)),
-        command_buffer_(VK_NULL_HANDLE) {
+        desc_(desc), command_buffer_(VK_NULL_HANDLE) {
     begin_debug_label_ = reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(
         vkGetInstanceProcAddr(vulkan_device_->NativeInstance(),
                               "vkCmdBeginDebugUtilsLabelEXT"));
@@ -249,11 +249,25 @@ public:
         reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(vkGetInstanceProcAddr(
             vulkan_device_->NativeInstance(), "vkCmdEndDebugUtilsLabelEXT"));
 
-    // Allocate command buffer from pool
+    VkCommandPoolCreateInfo pool_info{};
+    pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    pool_info.queueFamilyIndex =
+        vulkan_device_->NativeGraphicsQueueFamilyIndex();
+    if (vkCreateCommandPool(logical_device_, &pool_info, nullptr,
+                            &command_pool_) != VK_SUCCESS) {
+      LOG_ERROR("Failed to create command-buffer-owned Vulkan command pool");
+      return;
+    }
+
+    // Each command buffer owns its command pool so worker recording never
+    // externally synchronizes a pool shared with another thread.
     VkCommandBufferAllocateInfo alloc_info{};
     alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     alloc_info.commandPool = command_pool_;
-    alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    alloc_info.level = desc_.level == RHICommandBufferLevel::Secondary
+                           ? VK_COMMAND_BUFFER_LEVEL_SECONDARY
+                           : VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     alloc_info.commandBufferCount = 1;
 
     if (vkAllocateCommandBuffers(logical_device_, &alloc_info,
@@ -270,6 +284,10 @@ public:
       vkFreeCommandBuffers(logical_device_, command_pool_, 1, &command_buffer_);
       command_buffer_ = VK_NULL_HANDLE;
     }
+    if (command_pool_ != VK_NULL_HANDLE) {
+      vkDestroyCommandPool(logical_device_, command_pool_, nullptr);
+      command_pool_ = VK_NULL_HANDLE;
+    }
   }
 
   /**
@@ -277,16 +295,58 @@ public:
    *
    * @return true if recording begins successfully.
    */
-  bool Begin() {
-    VkCommandBufferBeginInfo begin_info{};
-    begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    // Don't use ONE_TIME_SUBMIT_BIT - we reuse command buffers across frames
+  bool Begin(const RHICommandBufferBeginInfo &rhi_begin_info) {
+    if (command_buffer_ == VK_NULL_HANDLE || recording_) {
+      return false;
+    }
+    VkCommandBufferBeginInfo native_begin_info{};
+    native_begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
 
-    if (vkBeginCommandBuffer(command_buffer_, &begin_info) != VK_SUCCESS) {
+    std::vector<VkFormat> color_formats;
+    VkCommandBufferInheritanceRenderingInfo rendering_inheritance{};
+    VkCommandBufferInheritanceInfo inheritance{};
+    if (desc_.level == RHICommandBufferLevel::Secondary) {
+      if (!rhi_begin_info.primary) {
+        return false;
+      }
+      color_formats.reserve(
+          rhi_begin_info.rendering.color_attachment_formats.size());
+      for (RHIFormat format :
+           rhi_begin_info.rendering.color_attachment_formats) {
+        const VkFormat native_format = ToVulkanFormat(format);
+        if (native_format == VK_FORMAT_UNDEFINED) {
+          return false;
+        }
+        color_formats.push_back(native_format);
+      }
+      rendering_inheritance.sType =
+          VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO;
+      rendering_inheritance.viewMask = rhi_begin_info.rendering.view_mask;
+      rendering_inheritance.colorAttachmentCount =
+          static_cast<uint32_t>(color_formats.size());
+      rendering_inheritance.pColorAttachmentFormats = color_formats.data();
+      rendering_inheritance.depthAttachmentFormat =
+          ToVulkanFormat(rhi_begin_info.rendering.depth_attachment_format);
+      rendering_inheritance.stencilAttachmentFormat = VK_FORMAT_UNDEFINED;
+      rendering_inheritance.rasterizationSamples =
+          static_cast<VkSampleCountFlagBits>(
+              std::max(1u, rhi_begin_info.rendering.sample_count));
+      inheritance.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO;
+      inheritance.pNext = &rendering_inheritance;
+      native_begin_info.flags =
+          VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
+      native_begin_info.pInheritanceInfo = &inheritance;
+    } else if (rhi_begin_info.primary) {
+      return false;
+    }
+
+    if (vkBeginCommandBuffer(command_buffer_, &native_begin_info) !=
+        VK_SUCCESS) {
       LOG_ERROR("Failed to begin command buffer recording");
       return false;
     }
 
+    recording_ = true;
     return true;
   }
 
@@ -301,7 +361,11 @@ public:
   /**
    * @brief Resets the command buffer.
    */
-  void Reset() { vkResetCommandBuffer(command_buffer_, 0); }
+  void Reset() {
+    vkResetCommandBuffer(command_buffer_, 0);
+    recording_ = false;
+    active_rendering_contents_ = RHIRenderingContents::Inline;
+  }
 
   /**
    * @brief Ends recording commands.
@@ -309,11 +373,12 @@ public:
    * @return true if recording ends successfully.
    */
   bool End() {
-    if (vkEndCommandBuffer(command_buffer_) != VK_SUCCESS) {
+    if (!recording_ || vkEndCommandBuffer(command_buffer_) != VK_SUCCESS) {
       LOG_ERROR("Failed to end command buffer recording");
       return false;
     }
 
+    recording_ = false;
     return true;
   }
 
@@ -367,15 +432,20 @@ public:
    * @return true if begin succeeds.
    */
   bool BeginRendering(void *image_view, void *image, uint32_t width,
-                      uint32_t height, const float clear_color[4]) {
+                      uint32_t height, const float clear_color[4],
+                      RHIRenderingContents contents) {
     return BeginRendering(image_view, image, width, height,
                           ColorOpsFromClear(clear_color),
-                          RHIAttachmentOps::ClearDepthStore(1.0f));
+                          RHIAttachmentOps::ClearDepthStore(1.0f), contents);
   }
 
   bool BeginRendering(void *image_view, void *image, uint32_t width,
                       uint32_t height, const RHIAttachmentOps &color_ops,
-                      const RHIAttachmentOps &depth_ops) {
+                      const RHIAttachmentOps &depth_ops,
+                      RHIRenderingContents contents) {
+    if (desc_.level != RHICommandBufferLevel::Primary || !recording_) {
+      return false;
+    }
     VkImageView vk_image_view = static_cast<VkImageView>(image_view);
     (void)image;
 
@@ -438,7 +508,10 @@ public:
 
     VkRenderingInfo rendering_info{};
     rendering_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    rendering_info.flags = 0;
+    rendering_info.flags =
+        contents == RHIRenderingContents::SecondaryCommandBuffers
+            ? VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT
+            : 0;
     rendering_info.renderArea.offset = {0, 0};
     rendering_info.renderArea.extent = {width, height};
     rendering_info.layerCount = 1;
@@ -448,6 +521,7 @@ public:
     rendering_info.pDepthAttachment = p_depth_attachment;
 
     vkCmdBeginRendering(command_buffer_, &rendering_info);
+    active_rendering_contents_ = contents;
     return true;
   }
 
@@ -459,8 +533,12 @@ public:
    * @return true if end succeeds.
    */
   bool EndRendering(void *image) {
+    if (desc_.level != RHICommandBufferLevel::Primary || !recording_) {
+      return false;
+    }
     (void)image;
     vkCmdEndRendering(command_buffer_);
+    active_rendering_contents_ = RHIRenderingContents::Inline;
     return true;
   }
 
@@ -863,14 +941,18 @@ public:
   }
 
   bool BeginDepthRendering(IRHITexture *texture, uint32_t layer, uint32_t width,
-                           uint32_t height, float clear_depth) {
+                           uint32_t height, float clear_depth,
+                           RHIRenderingContents contents) {
     return BeginDepthRendering(texture, layer, width, height,
-                               RHIAttachmentOps::ClearDepthStore(clear_depth));
+                               RHIAttachmentOps::ClearDepthStore(clear_depth),
+                               contents);
   }
 
   bool BeginDepthRendering(IRHITexture *texture, uint32_t layer, uint32_t width,
-                           uint32_t height, const RHIAttachmentOps &depth_ops) {
-    if (!texture || layer >= texture->GetLayerCount()) {
+                           uint32_t height, const RHIAttachmentOps &depth_ops,
+                           RHIRenderingContents contents) {
+    if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
+        !texture || layer >= texture->GetLayerCount()) {
       return false;
     }
 
@@ -898,19 +980,26 @@ public:
 
     VkRenderingInfo rendering_info{};
     rendering_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    rendering_info.flags =
+        contents == RHIRenderingContents::SecondaryCommandBuffers
+            ? VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT
+            : 0;
     rendering_info.renderArea.extent = {width, height};
     rendering_info.layerCount = 1;
     rendering_info.colorAttachmentCount = 0;
     rendering_info.pDepthAttachment = &depth_attachment;
     vkCmdBeginRendering(command_buffer_, &rendering_info);
+    active_rendering_contents_ = contents;
     return true;
   }
 
   bool EndDepthRendering(IRHITexture *texture, uint32_t layer) {
-    if (!texture || layer >= texture->GetLayerCount()) {
+    if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
+        !texture || layer >= texture->GetLayerCount()) {
       return false;
     }
     vkCmdEndRendering(command_buffer_);
+    active_rendering_contents_ = RHIRenderingContents::Inline;
 
     return TransitionTexture(texture, layer, RHITextureState::ShaderRead);
   }
@@ -918,18 +1007,21 @@ public:
   bool BeginTextureRendering(const std::vector<IRHITexture *> &color_textures,
                              IRHITexture *depth_texture, uint32_t width,
                              uint32_t height, const float clear_color[4],
-                             float clear_depth) {
+                             float clear_depth,
+                             RHIRenderingContents contents) {
     return BeginTextureRendering(
         color_textures, depth_texture, width, height,
         ColorOpsFromClear(clear_color),
-        RHIAttachmentOps::ClearDepthStore(clear_depth));
+        RHIAttachmentOps::ClearDepthStore(clear_depth), contents);
   }
 
   bool BeginTextureRendering(const std::vector<IRHITexture *> &color_textures,
                              IRHITexture *depth_texture, uint32_t width,
                              uint32_t height, const RHIAttachmentOps &color_ops,
-                             const RHIAttachmentOps &depth_ops) {
-    if (color_textures.empty()) {
+                             const RHIAttachmentOps &depth_ops,
+                             RHIRenderingContents contents) {
+    if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
+        color_textures.empty()) {
       return false;
     }
     for (IRHITexture *color_texture : color_textures) {
@@ -982,6 +1074,10 @@ public:
 
     VkRenderingInfo rendering_info{};
     rendering_info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    rendering_info.flags =
+        contents == RHIRenderingContents::SecondaryCommandBuffers
+            ? VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT
+            : 0;
     rendering_info.renderArea.extent = {width, height};
     rendering_info.layerCount = 1;
     rendering_info.colorAttachmentCount =
@@ -990,33 +1086,38 @@ public:
     rendering_info.pDepthAttachment =
         depth_texture ? &depth_attachment : nullptr;
     vkCmdBeginRendering(command_buffer_, &rendering_info);
+    active_rendering_contents_ = contents;
     return true;
   }
 
   bool BeginTextureRendering(IRHITexture *color_texture,
                              IRHITexture *depth_texture, uint32_t width,
                              uint32_t height, const float clear_color[4],
-                             float clear_depth) {
+                             float clear_depth,
+                             RHIRenderingContents contents) {
     std::vector<IRHITexture *> color_textures = {color_texture};
     return BeginTextureRendering(color_textures, depth_texture, width, height,
-                                 clear_color, clear_depth);
+                                 clear_color, clear_depth, contents);
   }
 
   bool BeginTextureRendering(IRHITexture *color_texture,
                              IRHITexture *depth_texture, uint32_t width,
                              uint32_t height, const RHIAttachmentOps &color_ops,
-                             const RHIAttachmentOps &depth_ops) {
+                             const RHIAttachmentOps &depth_ops,
+                             RHIRenderingContents contents) {
     std::vector<IRHITexture *> color_textures = {color_texture};
     return BeginTextureRendering(color_textures, depth_texture, width, height,
-                                 color_ops, depth_ops);
+                                 color_ops, depth_ops, contents);
   }
 
   bool EndTextureRendering(const std::vector<IRHITexture *> &color_textures,
                            IRHITexture *depth_texture) {
-    if (color_textures.empty()) {
+    if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
+        color_textures.empty()) {
       return false;
     }
     vkCmdEndRendering(command_buffer_);
+    active_rendering_contents_ = RHIRenderingContents::Inline;
     for (IRHITexture *color_texture : color_textures) {
       if (!TransitionTexture(color_texture, 0, RHITextureState::ShaderRead)) {
         return false;
@@ -1035,29 +1136,83 @@ public:
 private:
   VulkanRHIDevice *vulkan_device_ = nullptr;
   VkDevice logical_device_ = VK_NULL_HANDLE;
+  RHICommandBufferDesc desc_;
   VkCommandPool command_pool_ = VK_NULL_HANDLE;
   VkCommandBuffer command_buffer_ = VK_NULL_HANDLE;
   PFN_vkCmdBeginDebugUtilsLabelEXT begin_debug_label_ = nullptr;
   PFN_vkCmdEndDebugUtilsLabelEXT end_debug_label_ = nullptr;
   VkImage depth_image_ = VK_NULL_HANDLE;
   VkImageView depth_image_view_ = VK_NULL_HANDLE;
+  bool recording_ = false;
+  RHIRenderingContents active_rendering_contents_ =
+      RHIRenderingContents::Inline;
 
 public:
   VkCommandBuffer NativeHandle() const { return command_buffer_; }
+  RHICommandBufferLevel Level() const { return desc_.level; }
+  bool IsRecording() const { return recording_; }
+  bool IsParallelRenderingActive() const {
+    return active_rendering_contents_ ==
+           RHIRenderingContents::SecondaryCommandBuffers;
+  }
+  VulkanRHIDevice *Device() const { return vulkan_device_; }
+  bool ExecuteSecondary(
+      const std::vector<VulkanRHICommandBuffer *> &command_buffers) {
+    if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
+        !IsParallelRenderingActive() || command_buffers.empty()) {
+      return false;
+    }
+    std::vector<VkCommandBuffer> native_buffers;
+    native_buffers.reserve(command_buffers.size());
+    for (VulkanRHICommandBuffer *command_buffer : command_buffers) {
+      if (!command_buffer ||
+          command_buffer->GetLevel() != RHICommandBufferLevel::Secondary ||
+          command_buffer->impl_->Device() != vulkan_device_ ||
+          command_buffer->impl_->IsRecording()) {
+        return false;
+      }
+      native_buffers.push_back(command_buffer->impl_->NativeHandle());
+    }
+    vkCmdExecuteCommands(command_buffer_,
+                         static_cast<uint32_t>(native_buffers.size()),
+                         native_buffers.data());
+    return true;
+  }
 };
 
-VulkanRHICommandBuffer::VulkanRHICommandBuffer(VulkanRHIDevice *device,
-                                               void *command_pool)
-    : impl_(std::make_unique<Impl>(device, command_pool)) {}
+VulkanRHICommandBuffer::VulkanRHICommandBuffer(
+    VulkanRHIDevice *device, const RHICommandBufferDesc &desc)
+    : impl_(std::make_unique<Impl>(device, desc)) {}
 
 VulkanRHICommandBuffer::~VulkanRHICommandBuffer() = default;
 
-bool VulkanRHICommandBuffer::Begin() { return impl_->Begin(); }
+bool VulkanRHICommandBuffer::Begin(
+    const RHICommandBufferBeginInfo &begin_info) {
+  if (impl_->Level() == RHICommandBufferLevel::Secondary) {
+    auto *primary =
+        dynamic_cast<VulkanRHICommandBuffer *>(begin_info.primary);
+    if (!primary || primary == this ||
+        primary->GetLevel() != RHICommandBufferLevel::Primary ||
+        primary->impl_->Device() != impl_->Device() ||
+        !primary->impl_->IsRecording() ||
+        !primary->impl_->IsParallelRenderingActive()) {
+      return false;
+    }
+  } else if (begin_info.primary) {
+    return false;
+  }
+  return impl_->Begin(begin_info);
+}
+
+RHICommandBufferLevel VulkanRHICommandBuffer::GetLevel() const {
+  return impl_->Level();
+}
 
 bool VulkanRHICommandBuffer::End() { return impl_->End(); }
 
 bool VulkanRHICommandBuffer::Clear(const float clear_color[4]) {
-  return impl_->Clear(clear_color);
+  return impl_->Level() == RHICommandBufferLevel::Primary &&
+         impl_->Clear(clear_color);
 }
 
 bool VulkanRHICommandBuffer::BeginDebugLabel(std::string_view label) {
@@ -1068,16 +1223,16 @@ bool VulkanRHICommandBuffer::EndDebugLabel() { return impl_->EndDebugLabel(); }
 
 bool VulkanRHICommandBuffer::BeginSwapchainRendering(
     IRHISwapchain *swapchain, uint32_t image_index, const float clear_color[4],
-    bool use_depth_attachment) {
+    bool use_depth_attachment, RHIRenderingContents contents) {
   return BeginSwapchainRendering(
       swapchain, image_index, ColorOpsFromClear(clear_color),
-      use_depth_attachment, RHIAttachmentOps::ClearDepthStore(1.0f));
+      use_depth_attachment, RHIAttachmentOps::ClearDepthStore(1.0f), contents);
 }
 
 bool VulkanRHICommandBuffer::BeginSwapchainRendering(
     IRHISwapchain *swapchain, uint32_t image_index,
     const RHIAttachmentOps &color_ops, bool use_depth_attachment,
-    const RHIAttachmentOps &depth_ops) {
+    const RHIAttachmentOps &depth_ops, RHIRenderingContents contents) {
   auto *vulkan_swapchain = dynamic_cast<VulkanRHISwapchain *>(swapchain);
   if (!vulkan_swapchain || !vulkan_swapchain->IsValid()) {
     return false;
@@ -1086,7 +1241,7 @@ bool VulkanRHICommandBuffer::BeginSwapchainRendering(
   return impl_->BeginRendering(vulkan_swapchain->NativeImageView(image_index),
                                vulkan_swapchain->NativeImage(image_index),
                                swapchain->GetWidth(), swapchain->GetHeight(),
-                               color_ops, depth_ops);
+                               color_ops, depth_ops, contents);
 }
 
 bool VulkanRHICommandBuffer::EndSwapchainRendering(IRHISwapchain *swapchain,
@@ -1098,9 +1253,27 @@ bool VulkanRHICommandBuffer::EndSwapchainRendering(IRHISwapchain *swapchain,
   return impl_->EndRendering(vulkan_swapchain->NativeImage(image_index));
 }
 
+bool VulkanRHICommandBuffer::ExecuteSecondaryCommandBuffers(
+    const std::vector<IRHICommandBuffer *> &command_buffers) {
+  std::vector<VulkanRHICommandBuffer *> native_buffers;
+  native_buffers.reserve(command_buffers.size());
+  for (IRHICommandBuffer *command_buffer : command_buffers) {
+    auto *native = dynamic_cast<VulkanRHICommandBuffer *>(command_buffer);
+    if (!native) {
+      return false;
+    }
+    native_buffers.push_back(native);
+  }
+  return impl_->ExecuteSecondary(native_buffers);
+}
+
 bool VulkanRHICommandBuffer::BindPipeline(IRHIPipeline *pipeline) {
   auto *vulkan_pipeline = dynamic_cast<VulkanRHIPipeline *>(pipeline);
   if (!vulkan_pipeline) {
+    return false;
+  }
+  if (impl_->Level() == RHICommandBufferLevel::Secondary &&
+      vulkan_pipeline->GetBindPoint() != RHIPipelineBindPoint::Graphics) {
     return false;
   }
   return impl_->BindPipeline(vulkan_pipeline->NativePipeline(),
@@ -1185,18 +1358,21 @@ bool VulkanRHICommandBuffer::BindBindGroup(IRHIPipeline *pipeline,
 bool VulkanRHICommandBuffer::Dispatch(uint32_t group_count_x,
                                       uint32_t group_count_y,
                                       uint32_t group_count_z) {
-  return impl_->Dispatch(group_count_x, group_count_y, group_count_z);
+  return impl_->Level() == RHICommandBufferLevel::Primary &&
+         impl_->Dispatch(group_count_x, group_count_y, group_count_z);
 }
 
 bool VulkanRHICommandBuffer::ComputeMemoryBarrier() {
-  return impl_->ComputeMemoryBarrier();
+  return impl_->Level() == RHICommandBufferLevel::Primary &&
+         impl_->ComputeMemoryBarrier();
 }
 
 bool VulkanRHICommandBuffer::ResourceBarrier(
     const std::vector<RHITextureBarrier> &texture_barriers,
     const std::vector<RHIBufferBarrier> &buffer_barriers,
     const std::vector<RHIBackbufferBarrier> &backbuffer_barriers) {
-  return impl_->ResourceBarrier(texture_barriers, buffer_barriers,
+  return impl_->Level() == RHICommandBufferLevel::Primary &&
+         impl_->ResourceBarrier(texture_barriers, buffer_barriers,
                                 backbuffer_barriers);
 }
 
@@ -1205,7 +1381,8 @@ bool VulkanRHICommandBuffer::ResetTimestampQueries(
     uint32_t query_count) {
   auto *vulkan_query_pool =
       dynamic_cast<VulkanRHITimestampQueryPool *>(query_pool);
-  if (!vulkan_query_pool || !vulkan_query_pool->IsValid() ||
+  if (impl_->Level() != RHICommandBufferLevel::Primary || !vulkan_query_pool ||
+      !vulkan_query_pool->IsValid() ||
       first_query >= vulkan_query_pool->GetQueryCount()) {
     return false;
   }
@@ -1226,7 +1403,8 @@ bool VulkanRHICommandBuffer::WriteTimestamp(IRHITimestampQueryPool *query_pool,
                                             uint32_t query_index) {
   auto *vulkan_query_pool =
       dynamic_cast<VulkanRHITimestampQueryPool *>(query_pool);
-  if (!vulkan_query_pool || !vulkan_query_pool->IsValid() ||
+  if (impl_->Level() != RHICommandBufferLevel::Primary || !vulkan_query_pool ||
+      !vulkan_query_pool->IsValid() ||
       query_index >= vulkan_query_pool->GetQueryCount()) {
     return false;
   }
@@ -1240,14 +1418,17 @@ bool VulkanRHICommandBuffer::WriteTimestamp(IRHITimestampQueryPool *query_pool,
 bool VulkanRHICommandBuffer::BeginDepthRendering(IRHITexture *texture,
                                                  uint32_t layer, uint32_t width,
                                                  uint32_t height,
-                                                 float clear_depth) {
-  return impl_->BeginDepthRendering(texture, layer, width, height, clear_depth);
+                                                 float clear_depth,
+                                                 RHIRenderingContents contents) {
+  return impl_->BeginDepthRendering(texture, layer, width, height, clear_depth,
+                                    contents);
 }
 
 bool VulkanRHICommandBuffer::BeginDepthRendering(
     IRHITexture *texture, uint32_t layer, uint32_t width, uint32_t height,
-    const RHIAttachmentOps &depth_ops) {
-  return impl_->BeginDepthRendering(texture, layer, width, height, depth_ops);
+    const RHIAttachmentOps &depth_ops, RHIRenderingContents contents) {
+  return impl_->BeginDepthRendering(texture, layer, width, height, depth_ops,
+                                    contents);
 }
 
 bool VulkanRHICommandBuffer::EndDepthRendering(IRHITexture *texture,
@@ -1257,33 +1438,38 @@ bool VulkanRHICommandBuffer::EndDepthRendering(IRHITexture *texture,
 
 bool VulkanRHICommandBuffer::BeginTextureRendering(
     IRHITexture *color_texture, IRHITexture *depth_texture, uint32_t width,
-    uint32_t height, const float clear_color[4], float clear_depth) {
+    uint32_t height, const float clear_color[4], float clear_depth,
+    RHIRenderingContents contents) {
   return impl_->BeginTextureRendering(color_texture, depth_texture, width,
-                                      height, clear_color, clear_depth);
+                                      height, clear_color, clear_depth,
+                                      contents);
 }
 
 bool VulkanRHICommandBuffer::BeginTextureRendering(
     IRHITexture *color_texture, IRHITexture *depth_texture, uint32_t width,
     uint32_t height, const RHIAttachmentOps &color_ops,
-    const RHIAttachmentOps &depth_ops) {
+    const RHIAttachmentOps &depth_ops, RHIRenderingContents contents) {
   return impl_->BeginTextureRendering(color_texture, depth_texture, width,
-                                      height, color_ops, depth_ops);
+                                      height, color_ops, depth_ops, contents);
 }
 
 bool VulkanRHICommandBuffer::BeginTextureRendering(
     const std::vector<IRHITexture *> &color_textures,
     IRHITexture *depth_texture, uint32_t width, uint32_t height,
-    const float clear_color[4], float clear_depth) {
+    const float clear_color[4], float clear_depth,
+    RHIRenderingContents contents) {
   return impl_->BeginTextureRendering(color_textures, depth_texture, width,
-                                      height, clear_color, clear_depth);
+                                      height, clear_color, clear_depth,
+                                      contents);
 }
 
 bool VulkanRHICommandBuffer::BeginTextureRendering(
     const std::vector<IRHITexture *> &color_textures,
     IRHITexture *depth_texture, uint32_t width, uint32_t height,
-    const RHIAttachmentOps &color_ops, const RHIAttachmentOps &depth_ops) {
+    const RHIAttachmentOps &color_ops, const RHIAttachmentOps &depth_ops,
+    RHIRenderingContents contents) {
   return impl_->BeginTextureRendering(color_textures, depth_texture, width,
-                                      height, color_ops, depth_ops);
+                                      height, color_ops, depth_ops, contents);
 }
 
 bool VulkanRHICommandBuffer::EndTextureRendering(IRHITexture *color_texture,

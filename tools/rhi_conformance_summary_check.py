@@ -20,6 +20,7 @@ REQUIRED_CAPABILITY_KEYS: dict[str, type] = {
     "supports_depth_sampling": bool,
     "supports_mrt": bool,
     "supports_timestamp_queries": bool,
+    "supports_secondary_command_buffers": bool,
     "supports_descriptor_indexing": bool,
     "supports_bindless_resources": bool,
     "supports_swapchain_capture": bool,

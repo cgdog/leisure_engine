@@ -23,7 +23,8 @@ namespace leisure {
          * @param device Parent Vulkan RHI device.
          * @param command_pool Vulkan command pool to allocate from.
          */
-        VulkanRHICommandBuffer(VulkanRHIDevice* device, void* command_pool);
+        VulkanRHICommandBuffer(VulkanRHIDevice* device,
+                               const RHICommandBufferDesc& desc);
 
         /**
          * @brief Destroys the VulkanRHICommandBuffer object.
@@ -35,7 +36,8 @@ namespace leisure {
          * 
          * @return true if recording begins successfully.
          */
-        bool Begin() override;
+        bool Begin(const RHICommandBufferBeginInfo& begin_info = {}) override;
+        RHICommandBufferLevel GetLevel() const override;
 
         /**
          * @brief Ends recording commands.
@@ -57,15 +59,21 @@ namespace leisure {
         bool BeginSwapchainRendering(
             IRHISwapchain* swapchain, uint32_t image_index,
             const float clear_color[4] = nullptr,
-            bool use_depth_attachment = false) override;
+            bool use_depth_attachment = false,
+            RHIRenderingContents contents =
+                RHIRenderingContents::Inline) override;
         bool BeginSwapchainRendering(
             IRHISwapchain* swapchain, uint32_t image_index,
             const RHIAttachmentOps& color_ops,
             bool use_depth_attachment = false,
             const RHIAttachmentOps& depth_ops =
-                RHIAttachmentOps::ClearDepthStore(1.0f)) override;
+                RHIAttachmentOps::ClearDepthStore(1.0f),
+            RHIRenderingContents contents =
+                RHIRenderingContents::Inline) override;
         bool EndSwapchainRendering(
             IRHISwapchain* swapchain, uint32_t image_index) override;
+        bool ExecuteSecondaryCommandBuffers(
+            const std::vector<IRHICommandBuffer*>& command_buffers) override;
         void SetSwapchainDepthAttachment(
             IRHISwapchain* swapchain, bool enabled = true) override;
 
@@ -172,34 +180,46 @@ namespace leisure {
             uint32_t query_index) override;
         bool BeginDepthRendering(IRHITexture* texture, uint32_t layer,
                                  uint32_t width, uint32_t height,
-                                 float clear_depth = 1.0f) override;
+                                 float clear_depth = 1.0f,
+                                 RHIRenderingContents contents =
+                                     RHIRenderingContents::Inline) override;
         bool BeginDepthRendering(
             IRHITexture* texture, uint32_t layer,
-            uint32_t width, uint32_t height,
-            const RHIAttachmentOps& depth_ops) override;
+                                 uint32_t width, uint32_t height,
+                                 const RHIAttachmentOps& depth_ops,
+                                 RHIRenderingContents contents =
+                                     RHIRenderingContents::Inline) override;
         bool EndDepthRendering(IRHITexture* texture, uint32_t layer) override;
         bool BeginTextureRendering(
             IRHITexture* color_texture, IRHITexture* depth_texture,
-            uint32_t width, uint32_t height,
-            const float clear_color[4] = nullptr,
-            float clear_depth = 1.0f) override;
+                                   uint32_t width, uint32_t height,
+                                   const float clear_color[4] = nullptr,
+                                   float clear_depth = 1.0f,
+                                   RHIRenderingContents contents =
+                                       RHIRenderingContents::Inline) override;
         bool BeginTextureRendering(
             IRHITexture* color_texture, IRHITexture* depth_texture,
             uint32_t width, uint32_t height,
             const RHIAttachmentOps& color_ops,
             const RHIAttachmentOps& depth_ops =
-                RHIAttachmentOps::ClearDepthStore(1.0f)) override;
+                RHIAttachmentOps::ClearDepthStore(1.0f),
+            RHIRenderingContents contents =
+                RHIRenderingContents::Inline) override;
         bool BeginTextureRendering(
             const std::vector<IRHITexture*>& color_textures,
             IRHITexture* depth_texture, uint32_t width, uint32_t height,
             const float clear_color[4] = nullptr,
-            float clear_depth = 1.0f) override;
+            float clear_depth = 1.0f,
+            RHIRenderingContents contents =
+                RHIRenderingContents::Inline) override;
         bool BeginTextureRendering(
             const std::vector<IRHITexture*>& color_textures,
             IRHITexture* depth_texture, uint32_t width, uint32_t height,
             const RHIAttachmentOps& color_ops,
             const RHIAttachmentOps& depth_ops =
-                RHIAttachmentOps::ClearDepthStore(1.0f)) override;
+                RHIAttachmentOps::ClearDepthStore(1.0f),
+            RHIRenderingContents contents =
+                RHIRenderingContents::Inline) override;
         bool EndTextureRendering(
             IRHITexture* color_texture, IRHITexture* depth_texture) override;
         bool EndTextureRendering(

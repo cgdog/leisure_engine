@@ -309,13 +309,22 @@ struct RenderGraphTransientPoolTelemetry {
   uint64_t buffer_evictions = 0;
 };
 
-/** Worker partitioning and command-recording settings. */
+/** Worker partitioning settings for visibility and graphics command recording. */
 struct RenderThreadingConfig {
+  /** Enables worker-assisted visibility preparation and command recording. */
   bool enabled = false;
+  /** Worker count, or zero to reserve two hardware threads automatically. */
   uint32_t worker_count = 0;
+  /** Minimum source draws assigned to a useful worker job. */
   uint32_t min_draws_per_job = 128;
+  /** Hard upper bound for jobs emitted by one scene pass. */
   uint32_t max_jobs_per_pass = 64;
-  bool record_secondary_command_buffers = false;
+  /** Records prepared graphics draws into backend-native secondary lists. */
+  bool record_secondary_command_buffers = true;
+  /** Minimum prepared draws assigned to one secondary recording job. */
+  uint32_t min_draws_per_recording_job = 64;
+  /** Hard upper bound for secondary command buffers emitted by one pass. */
+  uint32_t max_secondary_command_buffers_per_pass = 8;
 };
 
 /** Latest worker, fallback, visibility, instancing, queue, and timing data. */
@@ -325,6 +334,11 @@ struct RenderThreadingStats {
   bool fallback = false;
   std::string fallback_reason;
   uint32_t worker_count = 0;
+  /** Visibility jobs completed this frame. */
+  uint32_t visibility_job_count = 0;
+  /** Secondary graphics recording jobs completed this frame. */
+  uint32_t command_recording_job_count = 0;
+  /** Total worker jobs retained for compatibility with existing tooling. */
   uint32_t job_count = 0;
   size_t source_draw_count = 0;
   size_t visible_draw_count = 0;
@@ -333,9 +347,20 @@ struct RenderThreadingStats {
   size_t instanced_instance_count = 0;
   size_t draw_reduction_count = 0;
   size_t queue_high_watermark = 0;
+  size_t prepared_draw_count = 0;
+  size_t secondary_command_buffer_count = 0;
+  /** Serial or worker-assisted visibility preparation wall time. */
   double prepare_cpu_time_ms = 0.0;
+  /** Calling-thread wait/help interval; included in prepare_cpu_time_ms. */
   double worker_wait_time_ms = 0.0;
+  /** Calling-thread automatic-instancing and transient-upload wall time. */
   double auto_instancing_cpu_time_ms = 0.0;
+  /** Main-thread pipeline, descriptor, and push-data preparation wall time. */
+  double command_prepare_cpu_time_ms = 0.0;
+  /** Parallel secondary recording wall time, including caller wait/help. */
+  double command_record_cpu_time_ms = 0.0;
+  /** Caller wait/help interval for secondary recording jobs. */
+  double command_record_wait_time_ms = 0.0;
 };
 
 /**

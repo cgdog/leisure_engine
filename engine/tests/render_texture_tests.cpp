@@ -30,7 +30,8 @@ public:
         return iter != format_features_.end() ? iter->second : 0u;
     }
     RHIBackendCapabilities GetCapabilities() const override { return {}; }
-    std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer() override {
+    std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer(
+        const RHICommandBufferDesc&) override {
         return nullptr;
     }
     std::unique_ptr<IRenderer> CreateRenderer() override { return nullptr; }

@@ -2,6 +2,7 @@
 
 #include "leisure/audio/audio_system.h"
 #include "leisure/core/localization.h"
+#include "leisure/core/memory.h"
 #include "leisure/core/resource_manager.h"
 #include "leisure/core/resource_locator.h"
 #include "leisure/core/runtime_paths.h"
@@ -82,6 +83,8 @@ namespace leisure {
         RuntimePathOverrides runtime_path_overrides;
         bool enable_performance_stats = false;
         PerformanceStatsConfig performance_stats;
+        /** Engine-owned tagged allocators and frame arena settings. */
+        MemorySystemConfig memory;
         bool enable_physics = false;
         PhysicsWorldConfig physics;
         bool enable_audio = false;
@@ -313,6 +316,8 @@ namespace leisure {
         PerformanceStats* GetPerformanceStats() const {
             return performance_stats_.get();
         }
+        /** Returns the engine-owned CPU memory system. */
+        MemorySystem* GetMemorySystem() const { return memory_system_.get(); }
         /** Returns the engine localization registry. */
         Localization* GetLocalization() { return &localization_; }
         /** Returns the engine localization registry. */
@@ -461,6 +466,7 @@ namespace leisure {
         std::unique_ptr<InputSystem> input_system_;
         std::unique_ptr<AudioSystem> audio_system_;
         std::unique_ptr<PhysicsWorld> physics_world_;
+        std::unique_ptr<MemorySystem> memory_system_;
         std::unique_ptr<PerformanceStats> performance_stats_;
         std::unique_ptr<IRHIDevice> rhi_device_;
         std::unique_ptr<IRHISwapchain> swapchain_;

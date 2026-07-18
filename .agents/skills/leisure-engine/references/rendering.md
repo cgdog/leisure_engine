@@ -3,11 +3,12 @@
 ## Renderer and frame data
 
 - `IRenderer` exposes handle-based meshes, textures, shaders, materials, pipelines, buffers, graphics/compute dispatch, scene/depth/fullscreen recording, and statistics.
-- Scene submission becomes immutable `RenderFrameData`. Render-thread mode uses snapshot/queue ownership; consult ADR 0002 and threading tests before altering it.
+- Scene submission becomes immutable `RenderFrameData`. Each `DrawCall` stores a computed `model_matrix`, not a mutable scene `Transform` or hierarchy pointers. Render-thread mode uses snapshot/queue ownership; consult ADR 0002 and threading tests before altering it.
 - Supported paths include forward, Forward+ local-light culling, deferred geometry/lighting, instancing, transparency, custom meshes, and multiple viewports.
 - The canonical cross-backend coordinate, clip-space, viewport, UV, cubemap-face, skybox, shadow, and render-texture contract is documented in `docs/RENDERING_COORDINATE_CONVENTIONS.md`. Keep shared shader math canonical and isolate native viewport adaptation in each RHI backend; do not add unexplained backend-specific flips.
 - Defaults added while conforming a Material to a Shader schema are non-lossy and should not emit migration warnings. Warn when authored values are removed or reset because of a type mismatch.
-- CPU auto-instancing is conservative: compatible draws must share the same Material resource and sparse draw overrides as well as pipeline, mesh, and submesh. Reuse palette Material handles in stress scenes instead of manufacturing one equivalent resource per node.
+- CPU auto-instancing is conservative: compatible draws must share the same Material resource and sparse draw overrides as well as pipeline, mesh, and submesh. It runs independently of `RenderThreadingConfig::enabled`; never use a threading toggle to change instancing or submitted-draw semantics. Reuse palette Material handles in stress scenes instead of manufacturing one equivalent resource per node.
+- Multithreaded rendering worker-partitions immutable draw visibility preparation and native graphics recording. The calling thread resolves pipelines, allocates/writes bind groups, uploads automatic-instance data, and builds immutable prepared draw packets; workers only consume those packets and record backend commands. Secondary eligibility uses the prior completed frame's maximum post-instancing draw count, so heavily instanced scenes with only a few submitted draws stay inline. `RenderThreadingStats` separates visibility, automatic instancing, command preparation, command recording, wait, and secondary-list counts. `worker_wait_time_ms` is included within visibility `prepare_cpu_time_ms`. See `docs/PARALLEL_COMMAND_RECORDING_DESIGN.md` and use the controlled `multithreaded_rendering --benchmark-ab` path for comparisons.
 
 ## RenderGraph and textures
 
@@ -36,6 +37,8 @@
 - Public RHI contracts cover device/queues, swapchain, command buffers, buffers,
   textures/samplers, shaders, pipelines, descriptors/bind groups, timeline sync,
   vertex layouts, transient shader data, and environment baking.
+- `RHICommandBufferLevel::Secondary` is a graphics-only, non-submittable recording level executed inside a primary pass begun with `SecondaryCommandBuffers` contents. Secondary begin requires primary ownership plus color/depth/sample inheritance. D3D12 maps this to bundles (with viewport/scissor replayed by the primary), Vulkan to secondary command buffers with command-buffer-owned pools, and Metal to parallel child render encoders. Barriers, attachment begin/end, compute, timestamps, and queue submission remain primary-only.
+- `IRHIDevice::GetMemorySnapshot` reports backend-neutral GPU usage and budget, plus allocator block/allocation bytes and counts when `allocator_details_available` is true. D3D12 uses D3D12MA segment budgets, Vulkan uses VMA device-local heap budgets, and Metal exposes device current allocation/recommended working-set telemetry without claiming allocator-detail counters.
 - Submit command buffers through `IRHICommandQueue` with monotonic
   `RHIFencePoint` waits/signals. Swapchain acquire returns a move-only
   `RHIAcquiredImage`; pass its opaque present token through submission and

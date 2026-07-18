@@ -105,6 +105,8 @@ void PerformanceStats::EndFrame(float cpu_frame_time_ms) {
     snapshot_.ui_triangles = current_ui_triangles_;
     snapshot_.other_draw_calls = current_other_draw_calls_;
     snapshot_.other_triangles = current_other_triangles_;
+    snapshot_.cpu_memory = current_cpu_memory_;
+    snapshot_.gpu_memory = current_gpu_memory_;
     snapshot_.render_graph_pass_timings =
         current_render_graph_pass_timings_;
     snapshot_.render_graph_gpu_pass_timings =
@@ -184,6 +186,12 @@ PerformanceStats::ScopedCpuTimer PerformanceStats::MeasureCpuScope(
 
 void PerformanceStats::SetRHIBackendName(std::string name) {
     snapshot_.rhi_backend_name = std::move(name);
+}
+
+void PerformanceStats::SetMemorySnapshots(CPUMemorySnapshot cpu,
+                                          RHIMemorySnapshot gpu) {
+    current_cpu_memory_ = std::move(cpu);
+    current_gpu_memory_ = std::move(gpu);
 }
 
 }  // namespace leisure

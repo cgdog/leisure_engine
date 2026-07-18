@@ -12,7 +12,7 @@ authoring and reflection behind backend-neutral public rendering APIs.
 - Depth-aware Depth of Field post processing with focus distance, focus range, aperture strength, and maximum blur radius controls.
 - macOS external `CAMetalLayer` hosting for Metal or MoltenVK, with host-driven `Engine::Tick()` lifecycle and explicit resize notification; see `docs/MACOS_EXTERNAL_SURFACE_HOST.md`.
 
-- Backend-independent RHI interfaces with D3D12, Vulkan, and Metal implementations.
+- Backend-independent RHI interfaces with D3D12, Vulkan, and Metal implementations, including worker-recorded D3D12 bundles, Vulkan secondary command buffers, and Metal parallel render encoders.
 - Graphics and compute pipelines.
 - Renderer-owned Render Textures consumed through the same `TextureHandle`
   material API as loaded textures.
@@ -37,7 +37,8 @@ authoring and reflection behind backend-neutral public rendering APIs.
   world-space labels.
 - Jolt-backed rigid-body physics and a backend-independent character controller.
 - GPU instanced rendering with per-instance transforms and colors.
-- Built-in FPS, frame-time, CPU-time, draw-call, and triangle statistics.
+- Built-in FPS, frame-time, CPU-time, draw-call, triangle, CPU process/allocation memory, and GPU budget/allocation statistics.
+- Tagged general, linear-arena, fixed-block-pool, and `std::pmr` CPU allocator APIs through the Engine-owned `MemorySystem`.
 - Height-grid terrain mesh generation and sampling.
 - Procedural meshes including cube, quad, sphere, icosphere, capsule, cylinder, and cone.
 - Event, keyboard, mouse, and camera-controller systems.
@@ -623,7 +624,8 @@ config.enable_performance_stats = true;
 ```
 
 This automatically enables the `ToolUI` backend and displays FPS, smoothed
-frame time, CPU frame time, executed draw calls, and rendered triangles.
+frame time, CPU frame time, executed draw calls, rendered triangles, OS process
+memory, engine-tracked allocations, and backend GPU memory usage/budget.
 Renderer statistics include additional views, instance counts, and shadow
 passes. The latest values are available through
 `Engine::GetPerformanceStats()`.

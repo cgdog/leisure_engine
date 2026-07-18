@@ -1,6 +1,6 @@
 ---
 name: leisure-engine
-description: Build, extend, debug, review, test, package, or use the C++20 Leisure Engine and its public APIs. Use for engine/runtime/game/example work involving lifecycle, scenes/components, resources and model loading, shaders/materials, Vulkan/Metal RHI, RenderGraph, forward/deferred rendering, shadows, post processing, render textures, instancing, particles, transparency, animation, physics, input/events, UI, audio, terrain, serialization, localization, performance, threading, packaging, or backend conformance.
+description: Build, extend, debug, review, test, package, or use the C++20 Leisure Engine and its public APIs. Use for engine/runtime/game/example work involving lifecycle, scenes/components, resources and model loading, shaders/materials, Vulkan/Metal/D3D12 RHI, RenderGraph, forward/deferred rendering, shadows, post processing, render textures, instancing, particles, transparency, animation, physics, input/events, UI, audio, terrain, serialization, localization, memory allocation, performance, threading, packaging, or backend conformance.
 ---
 
 # Leisure Engine

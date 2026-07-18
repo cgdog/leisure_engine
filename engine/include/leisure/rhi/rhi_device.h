@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "leisure/rhi/rhi_command_buffer.h"
 #include "leisure/rhi/rhi_texture.h"
 #include "leisure/rhi/rhi_queue.h"
 #include "leisure/rhi/rhi_sync.h"
@@ -153,6 +154,8 @@ namespace leisure {
         bool supports_depth_sampling = false;
         bool supports_mrt = false;
         bool supports_timestamp_queries = false;
+        /** Supports graphics secondary command buffers inside render passes. */
+        bool supports_secondary_command_buffers = false;
         bool supports_descriptor_indexing = false;
         bool supports_bindless_resources = false;
         bool supports_swapchain_capture = false;
@@ -162,6 +165,23 @@ namespace leisure {
         uint32_t max_color_attachments = 1;
         uint32_t max_texture_dimension_2d = 0;
         uint64_t max_storage_buffer_range = 0;
+    };
+
+    /** Backend-neutral GPU allocator and residency budget snapshot. */
+    struct RHIMemorySnapshot {
+        bool available = false;
+        /** Allocator block/allocation counters below are supported. */
+        bool allocator_details_available = false;
+        /** Current device/driver-reported memory usage. */
+        uint64_t usage_bytes = 0;
+        /** Current process budget or recommended working-set size. */
+        uint64_t budget_bytes = 0;
+        /** Bytes reserved in backend allocator blocks when available. */
+        uint64_t allocator_block_bytes = 0;
+        /** Bytes assigned to live backend allocations when available. */
+        uint64_t allocator_allocation_bytes = 0;
+        uint64_t allocation_count = 0;
+        uint64_t block_count = 0;
     };
 
     /**
@@ -248,12 +268,16 @@ namespace leisure {
          */
         virtual RHIBackendCapabilities GetCapabilities() const = 0;
 
+        /** Returns current GPU memory use/budget without synchronizing the GPU. */
+        virtual RHIMemorySnapshot GetMemorySnapshot() const { return {}; }
+
         /**
          * @brief Creates a new command buffer.
          *
          * @return std::unique_ptr<IRHICommandBuffer> New command buffer instance.
          */
-        virtual std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer() = 0;
+        virtual std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer(
+            const RHICommandBufferDesc& desc = {}) = 0;
 
         /**
          * @brief Creates a timestamp query pool when supported.

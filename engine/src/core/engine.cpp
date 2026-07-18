@@ -470,6 +470,11 @@ struct Engine::FrameRunContext {
       LOG_ERROR("Failed to wait for frame slot {}", engine->current_frame_);
       return false;
     }
+    // Frame-local memory may only be recycled after the frame-slot fence has
+    // proved that no in-flight GPU work can still reference it.
+    if (engine->memory_system_) {
+      engine->memory_system_->BeginFrame();
+    }
     if (engine->renderer_) {
       engine->renderer_->ResetBindGroupPool(engine->current_frame_);
     }
@@ -727,6 +732,11 @@ struct Engine::FrameRunContext {
       const float cpu_frame_time_ms = std::chrono::duration<float, std::milli>(
                                           cpu_frame_end - cpu_frame_start)
                                           .count();
+      engine->performance_stats_->SetMemorySnapshots(
+          engine->memory_system_ ? engine->memory_system_->GetSnapshot()
+                                 : CPUMemorySnapshot{},
+          engine->rhi_device_ ? engine->rhi_device_->GetMemorySnapshot()
+                              : RHIMemorySnapshot{});
       engine->performance_stats_->EndFrame(cpu_frame_time_ms);
     }
     return true;
@@ -788,6 +798,7 @@ bool Engine::Initialize(const EngineConfig &config) {
   physics_step_requests_ = 0;
   physics_fixed_step_accumulator_ = 0.0f;
   event_bus_ = std::make_unique<EventBus>();
+  memory_system_ = std::make_unique<MemorySystem>(config.memory);
   input_system_ = std::make_unique<InputSystem>(config.input);
   if (config.enable_audio) {
     audio_system_ = std::make_unique<AudioSystem>();
@@ -1601,6 +1612,10 @@ void Engine::Shutdown() {
 
   input_system_.reset();
   event_bus_.reset();
+  // Keep the allocator alive until every possible engine allocation owner has
+  // been destroyed. This also makes future subsystem migration safe by
+  // construction.
+  memory_system_.reset();
 
   LOG_INFO("Engine shutdown complete");
 }
