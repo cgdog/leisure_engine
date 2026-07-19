@@ -16,6 +16,8 @@
 namespace leisure {
     class Scene;
     class SceneNode;
+    class CameraComponent;
+    class LightComponent;
     class MeshRenderer;
 
     /**
@@ -258,6 +260,11 @@ namespace leisure {
         // Update logic
         std::function<void(float delta_time)> update_callback_;
         std::vector<std::unique_ptr<Component>> components_;
+        // Built-in render components are queried on every frame extraction.
+        // Cache their stable object addresses instead of repeating RTTI scans.
+        CameraComponent* camera_component_ = nullptr;
+        LightComponent* light_component_ = nullptr;
+        MeshRenderer* mesh_renderer_ = nullptr;
         std::vector<std::unique_ptr<SceneScript>> scripts_;
         
         // Hierarchy

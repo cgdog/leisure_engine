@@ -1,3 +1,4 @@
+#include <leisure/scene/camera_component.h>
 #include <leisure/scene/light_component.h>
 #include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
@@ -110,6 +111,51 @@ TEST(MeshRendererShaderTest, StableMaterialHandleReachesDrawCall) {
   const DrawCall draw =
       renderer.CreateDrawCall(Transform{}, kDefaultLayer, true);
   EXPECT_EQ(draw.material_handle, 42u);
+}
+
+TEST(SceneExtractionTest, CachedBuiltinsPreserveFrameDataSemantics) {
+  Scene scene;
+  SceneNode *light_node = scene.CreateNodeForSetup("Light");
+  light_node->GetTransform().SetPosition(Vec3(1.0f, 2.0f, 3.0f));
+  LightComponent *light =
+      light_node->AddComponent<LightComponent>(LightComponentType::Point);
+
+  SceneNode *mesh_node = scene.CreateNodeForSetup("Mesh");
+  MeshRenderer *mesh = mesh_node->AddComponent<MeshRenderer>();
+  ASSERT_EQ(mesh_node->GetMeshRenderer(), mesh);
+  mesh->SetMesh(11);
+  mesh->SetMaterialHandle(42);
+
+  RenderFrameData frame_data;
+  frame_data.draws.push_back({});
+  scene.Update(0.0f);
+  scene.BuildRenderFrameData(&frame_data);
+
+  ASSERT_EQ(frame_data.point_lights.size(), 1u);
+  EXPECT_EQ(frame_data.point_lights.front().position,
+            Vec3(1.0f, 2.0f, 3.0f));
+  ASSERT_EQ(frame_data.draws.size(), 1u);
+  EXPECT_EQ(frame_data.draws.front().mesh, 11u);
+  EXPECT_EQ(frame_data.draws.front().material_handle, 42u);
+
+  light->SetEnabled(false);
+  mesh_node->SetVisible(false);
+  scene.BuildRenderFrameData(&frame_data);
+  EXPECT_TRUE(frame_data.point_lights.empty());
+  EXPECT_TRUE(frame_data.draws.empty());
+}
+
+TEST(SceneExtractionTest, CachedCameraCreatesRenderView) {
+  Scene scene;
+  SceneNode *camera_node = scene.CreateNodeForSetup("Camera");
+  CameraComponent *camera = camera_node->AddComponent<CameraComponent>();
+  camera->SetPerspective(Radians(60.0f), 1.0f, 0.1f, 100.0f);
+
+  scene.UpdateActiveCameraRenderView(1600, 900, 2.0f);
+
+  ASSERT_EQ(scene.GetRenderViews().size(), 1u);
+  EXPECT_FLOAT_EQ(scene.GetRenderViews().front().frame.time, 2.0f);
+  EXPECT_FLOAT_EQ(camera->GetConfig().aspect_ratio, 1.0f);
 }
 
 TEST(SceneHierarchyTest, AddNodeReparentsNestedNodeToSceneRoot) {

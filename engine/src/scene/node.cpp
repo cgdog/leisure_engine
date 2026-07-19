@@ -1,6 +1,8 @@
 #include "leisure/scene/node.h"
 
 #include "leisure/scene/mesh_renderer.h"
+#include "leisure/scene/camera_component.h"
+#include "leisure/scene/light_component.h"
 #include "leisure/scene/scene.h"
 
 #include <algorithm>
@@ -97,6 +99,16 @@ namespace leisure {
         }
 
         Component* raw_component = component.get();
+        if (auto* camera = dynamic_cast<CameraComponent*>(raw_component)) {
+            camera_component_ = camera;
+        }
+        if (auto* light = dynamic_cast<LightComponent*>(raw_component)) {
+            light_component_ = light;
+        }
+        if (auto* mesh_renderer =
+                dynamic_cast<MeshRenderer*>(raw_component)) {
+            mesh_renderer_ = mesh_renderer;
+        }
         raw_component->node_ = this;
         components_.push_back(std::move(component));
         raw_component->OnAttach(*this);
@@ -104,11 +116,11 @@ namespace leisure {
     }
 
     MeshRenderer* SceneNode::GetMeshRenderer() {
-        return GetComponent<MeshRenderer>();
+        return mesh_renderer_;
     }
 
     const MeshRenderer* SceneNode::GetMeshRenderer() const {
-        return GetComponent<MeshRenderer>();
+        return mesh_renderer_;
     }
 
     SceneScript* SceneNode::AddScript(std::unique_ptr<SceneScript> script) {

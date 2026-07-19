@@ -1482,6 +1482,7 @@ struct Renderer::AutoInstanceScratch {
     std::fill(batch_by_draw.begin(), batch_by_draw.end(),
               kInvalidBatchIndex);
     pipeline_by_material.clear();
+    packed_instances.clear();
   }
 
   size_t AddBatch(const DrawCall &representative) {
@@ -1504,6 +1505,7 @@ struct Renderer::AutoInstanceScratch {
       batch_candidates;
   std::vector<size_t> batch_by_draw;
   std::unordered_map<MaterialHandle, PipelineHandle> pipeline_by_material;
+  std::vector<InstanceData> packed_instances;
 };
 
 class Renderer::RenderWorkerPool {
@@ -5278,35 +5280,64 @@ Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
     scratch.batch_by_draw[draw_index] = batch_index;
   }
 
+  size_t packed_instance_count = 0;
   for (size_t batch_index = 0; batch_index < scratch.batch_count;
        ++batch_index) {
-    AutoInstanceScratch::Batch &batch = scratch.batches[batch_index];
-    if (batch.instances.size() < 2) {
-      continue;
+    const AutoInstanceScratch::Batch &batch = scratch.batches[batch_index];
+    if (batch.instances.size() >= 2) {
+      packed_instance_count += batch.instances.size();
+    }
+  }
+
+  BufferHandle packed_instance_buffer = INVALID_BUFFER;
+  if (packed_instance_count > 0) {
+    scratch.packed_instances.reserve(packed_instance_count);
+    for (size_t batch_index = 0; batch_index < scratch.batch_count;
+         ++batch_index) {
+      const AutoInstanceScratch::Batch &batch = scratch.batches[batch_index];
+      if (batch.instances.size() >= 2) {
+        scratch.packed_instances.insert(scratch.packed_instances.end(),
+                                        batch.instances.begin(),
+                                        batch.instances.end());
+      }
     }
 
     const RenderGraphBufferDesc desc{
-        .size = sizeof(InstanceData) * batch.instances.size(),
+        .size = sizeof(InstanceData) * scratch.packed_instances.size(),
         .usage = RHIBufferUsage::Storage,
         .structure_stride = sizeof(InstanceData),
         .memory_class = RHIMemoryClass::CpuToGpu,
-        .debug_name = "Transient instance buffer",
+        .debug_name = "Transient automatic instance buffer",
     };
-    const BufferHandle instance_buffer =
-        AllocateRenderGraphTransientBuffer(desc);
-    if (instance_buffer == INVALID_BUFFER ||
-        !UpdateBuffer(instance_buffer, batch.instances.data(), desc.size)) {
-      continue;
+    packed_instance_buffer = AllocateRenderGraphTransientBuffer(desc);
+    if (packed_instance_buffer == INVALID_BUFFER ||
+        !UpdateBuffer(packed_instance_buffer,
+                      scratch.packed_instances.data(), desc.size)) {
+      packed_instance_buffer = INVALID_BUFFER;
     }
+  }
 
-    batch.active = true;
-    batch.representative.model_matrix = Mat4(1.0f);
-    batch.representative.instance_buffer = instance_buffer;
-    batch.representative.instance_count =
-        static_cast<uint32_t>(batch.instances.size());
-    ++result.instanced_batch_count;
-    result.instanced_instance_count += batch.instances.size();
-    result.draw_reduction_count += batch.instances.size() - 1;
+  if (packed_instance_buffer != INVALID_BUFFER) {
+    size_t instance_offset = 0;
+    for (size_t batch_index = 0; batch_index < scratch.batch_count;
+         ++batch_index) {
+      AutoInstanceScratch::Batch &batch = scratch.batches[batch_index];
+      if (batch.instances.size() < 2) {
+        continue;
+      }
+
+      batch.active = true;
+      batch.representative.model_matrix = Mat4(1.0f);
+      batch.representative.instance_buffer = packed_instance_buffer;
+      batch.representative.instance_buffer_offset =
+          instance_offset * sizeof(InstanceData);
+      batch.representative.instance_count =
+          static_cast<uint32_t>(batch.instances.size());
+      instance_offset += batch.instances.size();
+      ++result.instanced_batch_count;
+      result.instanced_instance_count += batch.instances.size();
+      result.draw_reduction_count += batch.instances.size() - 1;
+    }
   }
 
   for (size_t draw_index = 0; draw_index < visible_draws.size(); ++draw_index) {
@@ -6263,18 +6294,22 @@ bool Renderer::PrepareDrawCommand(
       return false;
     }
     const size_t required_size = sizeof(InstanceData) * draw.instance_count;
+    const size_t buffer_size = instance_buffer->second.buffer
+                                   ? instance_buffer->second.buffer->GetSize()
+                                   : 0;
     if (!instance_buffer->second.buffer ||
-        required_size > instance_buffer->second.buffer->GetSize()) {
-      LOG_WARN("Instance draw requires {} bytes, but the buffer has {}",
-               required_size,
-               instance_buffer->second.buffer
-                   ? instance_buffer->second.buffer->GetSize()
-                   : 0);
+        draw.instance_buffer_offset > buffer_size ||
+        required_size > buffer_size - draw.instance_buffer_offset) {
+      LOG_WARN(
+          "Instance draw range [{}..{}) exceeds the {} byte buffer",
+          draw.instance_buffer_offset,
+          draw.instance_buffer_offset + required_size, buffer_size);
       return false;
     }
     instance_count = draw.instance_count;
     draw_material.SetBuffer(leisure::ParameterId::Literal("gInstanceData"),
-                            draw.instance_buffer, 0, required_size);
+                            draw.instance_buffer,
+                            draw.instance_buffer_offset, required_size);
   } else if (draw.instance_count > 1) {
     LOG_WARN("Draw call requests {} instances without an instance buffer",
              draw.instance_count);

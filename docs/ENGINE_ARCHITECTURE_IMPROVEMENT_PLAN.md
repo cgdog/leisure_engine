@@ -2,6 +2,11 @@
 
 Status: 2026-07-04
 
+2026-07-19 focused follow-up: `RuntimeWorld` 的职责边界、命名、迁移阶段和验收
+门槛已在 [WORLD_ARCHITECTURE_REVIEW.md](WORLD_ARCHITECTURE_REVIEW.md) 中复核。
+结论仍是保留 public `Engine`/`Scene` facade，先引入 internal `RuntimeWorld`；
+本轮未实现 World 代码。
+
 本文是对当前 `leisure_engine` 的长期架构 review。目标不是立刻重写引擎，而是识别未来 6-18 个月最可能限制性能、可扩展性、可移植性和开发灵活性的结构问题，并把它们拆成可以验证、可以渐进落地的改进计划。
 
 结论：当前引擎已经有可继续演进的骨架。`Engine`、`Scene`、`Renderer`、`RHI`、`ResourceManager`、`ToolUI`、`OverlayUI`、physics、audio、serialization、examples 和 editor 都已经形成工作流。长期不建议推倒重来，建议用“护栏先行、边界收缩、内部替换”的方式演进。

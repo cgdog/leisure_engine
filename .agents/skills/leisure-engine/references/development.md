@@ -10,8 +10,10 @@ cmake --build --preset Default
 `Default` selects D3D12 on Windows, Metal on macOS, and Vulkan on Linux.
 Use the paired `Default-debug` and `Default-release` configure/build presets
 when the configuration must be explicit; they use separate build directories.
-Use an explicit `LEISURE_RHI_BACKEND` configuration only for backend-specific
-validation.
+Use an explicit `LEISURE_RHI_BACKEND` plus matching `LEISURE_RHI_BACKENDS`
+configuration only for backend-specific validation. The Vulkan and D3D12
+presets set both values so a fresh Windows build never requests a default
+backend that is absent from its compiled-backend list.
 Windows/D3D12 is the primary development and validation platform. Defer Linux
 and macOS native implementation/regression work until a later platform pass
 unless the user explicitly requests it, while keeping source contracts
@@ -43,7 +45,8 @@ do not copy a recursive dependency scan from the developer machine.
   conformance coverage.
 - Visual feature: build/run its example with fixed-frame options and compare artifacts using `tools/example_smoke_runner.py` and `tools/screenshot_diff.py`.
 - `compressed_skybox`, `compressed_texture_quad`, `directional_shadow`, `terrain`, `frustum_culling`, `runtime_overlay`, and `multithreaded_rendering` accept the shared fixed-frame screenshot/performance options. For performance-decay reports, compare `cpu_frame_time_ms` and named CPU scopes at an early and a late fixed frame in an optimized build; the displayed FPS alone is not leak evidence.
-- For a controlled multithreaded-rendering comparison, run `multithreaded_rendering --benchmark-ab --benchmark-ab-report=<path>`. It warms up and samples single-threaded and multithreaded phases at the same 20,000-object stress load, locks controls, changes only `SetMultithreadedRenderingEnabled`, and fails the CLI run if source/visible/submitted/instanced work differs. Evaluate CPU-frame, visibility, command-prepare, command-record, command-wait, and secondary-list data; scene extraction and descriptor/pipeline preparation remain serial and can dominate total FPS.
+- For a controlled multithreaded-rendering comparison, run `multithreaded_rendering --benchmark-ab --benchmark-ab-report=<path>`. The performance example explicitly disables VSync and graphics validation for backend parity. It warms up and samples single-threaded and multithreaded phases at the same 20,000-object stress load, locks controls, changes only `SetMultithreadedRenderingEnabled`, and fails the CLI run if source/visible/submitted/instanced work differs. Evaluate CPU-frame, visibility, command-prepare, command-record, command-wait, and secondary-list data; scene extraction and descriptor/pipeline preparation remain serial and can dominate total FPS.
+- Cross-backend FPS evidence must use the same optimized build, adapter, resolution, fixed-frame workload, VSync state, validation state, UI state, and capture timing. Use `gltf_demo --no-vsync` for uncapped backend cost; use default VSync only to validate equal pacing. Prefer GPU pass timings and named CPU scopes over a screenshot frame's total CPU time because the final capture phase includes readback and file encoding.
 - Allocator/performance-memory changes require `leisure_memory_tests`, `leisure_performance_stats_tests`, both D3D12/Vulkan builds, and the perf-report schema self-test. Secondary-command changes additionally require the ordered-rendering RHI conformance case on every locally available backend; enable `LEISURE_RHI_CONFORMANCE_DEBUG_VALIDATION=1` when diagnosing D3D12 bundle restrictions.
 - Ownership/hot path: shared-pointer allowlist check and benchmarks where relevant.
 - Packaging/runtime paths: clean configure and packaging/runtime-asset tests; preserve offline builds.

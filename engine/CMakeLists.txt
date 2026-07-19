@@ -20,6 +20,7 @@ target_sources(${engine_name}
     src/core/memory.cpp
     src/core/performance_stats.cpp
     src/core/localization.cpp
+    src/tooling/screenshot_writer.cpp
     src/audio/audio_system.cpp
     src/audio/backend/miniaudio/miniaudio_impl.cpp
     src/input/input_system.cpp
@@ -792,4 +793,44 @@ if(LEISURE_BUILD_TESTS)
         NAME leisure_frame_scheduler_tests
         COMMAND leisure_frame_scheduler_tests
     )
+
+    add_executable(leisure_screenshot_writer_tests)
+    target_sources(leisure_screenshot_writer_tests
+        PRIVATE
+            tests/screenshot_writer_tests.cpp
+    )
+    target_include_directories(leisure_screenshot_writer_tests
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(leisure_screenshot_writer_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_screenshot_writer_tests
+        COMMAND leisure_screenshot_writer_tests
+    )
+
+    if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
+        add_executable(leisure_rhi_swapchain_policy_tests)
+        target_sources(leisure_rhi_swapchain_policy_tests
+            PRIVATE
+                tests/rhi_swapchain_policy_tests.cpp
+        )
+        target_include_directories(leisure_rhi_swapchain_policy_tests
+            PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/src
+        )
+        target_link_libraries(leisure_rhi_swapchain_policy_tests
+            PRIVATE
+                Vulkan::Vulkan
+                GTest::gtest_main
+        )
+        add_test(
+            NAME leisure_rhi_swapchain_policy_tests
+            COMMAND leisure_rhi_swapchain_policy_tests
+        )
+    endif()
 endif()

@@ -84,6 +84,39 @@ gain is the important result: serial scene extraction remained approximately
 command preparation, recording, wait, and secondary-list counts separately so
 future scene-extraction and descriptor-cache work can be measured honestly.
 
+### 2026-07-19 cross-backend follow-up
+
+The performance example now explicitly disables VSync and graphics validation,
+so Vulkan and D3D12 measure the same Release presentation policy. A default
+interactive configuration must not be used to compare an uncapped Vulkan
+MAILBOX path with a synchronized D3D12 swap interval.
+
+The follow-up pass also made two backend-neutral hot-path changes:
+
+- Scene caches stable built-in Camera/Light/MeshRenderer component addresses,
+  collects lights and draws in one hierarchy traversal, and reuses
+  `RenderFrameData` vector capacity across frames.
+- All compatible automatic-instance batches in a pass are packed into one
+  transient buffer. Each representative draw binds a validated byte range via
+  `instance_buffer_offset`. This replaces one transient GPU allocation per
+  batch without changing submitted-draw semantics.
+
+The controlled 20,000-object A/B comparison remained comparable after the
+change:
+
+| Backend | Before MT CPU | After MT CPU | After scene extraction | After RenderFrame |
+| --- | ---: | ---: | ---: | ---: |
+| Vulkan | 221.52 ms | 106.43 ms | 60.99 ms | 44.99 ms |
+| D3D12 | 217.81 ms | 117.10 ms | 62.74 ms | 53.26 ms |
+
+At the normal 8,000-object workload, the packed upload reduced in-flight
+transient buffers from 96 to 3 on both backends. D3D12 GPU allocations fell
+from 112 to 19 and allocator blocks from 58 to 10. Measured FPS changed from
+14.66/13.93 (Vulkan/D3D12) to 21.94/21.67, leaving no material backend FPS gap
+for that workload. Scene extraction remains the largest serial cost and is the
+next architecture target; see `WORLD_ARCHITECTURE_REVIEW.md` and
+`HYBRID_ECS_DESIGN.md`.
+
 ## Implemented optimization plan
 
 ### 1. Decouple automatic instancing from threading
@@ -115,6 +148,10 @@ Pipeline handles are cached by material handle within a scene pass. A scene
 with thousands of draws sharing a small material palette resolves each material
 pipeline once rather than once per visible draw. Batch scratch vectors and maps
 are also retained between sequential scene passes.
+
+Compatible batches share one packed transient instance buffer per pass. Draws
+bind only their own byte range, so the transient pool retains one buffer per
+frame slot instead of one allocation per material/mesh batch.
 
 ### 5. Improve observability
 

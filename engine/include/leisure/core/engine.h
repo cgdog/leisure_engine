@@ -501,6 +501,9 @@ namespace leisure {
         uint32_t physics_step_requests_ = 0;
         float physics_fixed_step_accumulator_ = 0.0f;
         std::string screenshot_request_path_;
+        // Reused extraction storage. Renderer workers consume it completely
+        // within Tick(), so retaining capacity across frames is fence-safe.
+        RenderFrameData render_frame_data_;
         std::chrono::high_resolution_clock::time_point tick_last_time_{};
         std::vector<std::unique_ptr<IRHICommandBuffer>> command_buffers_;
         IRHICommandQueue* graphics_queue_ = nullptr;

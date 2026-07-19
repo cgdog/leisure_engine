@@ -307,8 +307,7 @@ namespace leisure {
             uint32_t render_height, float time,
             std::vector<RenderView>* views) const;
 
-        void CollectDrawCallsRecursive(const SceneNode& node, std::vector<DrawCall>* draws) const;
-        void CollectLightComponentsRecursive(
+        void CollectFrameDataRecursive(
             const SceneNode& node, RenderFrameData* frame_data) const;
 
         /**

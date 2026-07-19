@@ -1,0 +1,211 @@
+#include "tooling/screenshot_writer.h"
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <limits>
+#include <utility>
+#include <vector>
+
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+
+namespace leisure::tooling {
+namespace {
+
+void SetError(std::string* error_message, std::string message) {
+  if (error_message) {
+    *error_message = std::move(message);
+  }
+}
+
+void WriteLE16(std::ofstream& output, uint16_t value) {
+  const char bytes[2] = {
+      static_cast<char>(value & 0xff),
+      static_cast<char>((value >> 8) & 0xff),
+  };
+  output.write(bytes, sizeof(bytes));
+}
+
+void WriteLE32(std::ofstream& output, uint32_t value) {
+  const char bytes[4] = {
+      static_cast<char>(value & 0xff),
+      static_cast<char>((value >> 8) & 0xff),
+      static_cast<char>((value >> 16) & 0xff),
+      static_cast<char>((value >> 24) & 0xff),
+  };
+  output.write(bytes, sizeof(bytes));
+}
+
+std::string LowercaseExtension(const std::filesystem::path& path) {
+  std::string extension = path.extension().string();
+  std::transform(extension.begin(), extension.end(), extension.begin(),
+                 [](unsigned char character) {
+                   return static_cast<char>(std::tolower(character));
+                 });
+  return extension;
+}
+
+bool ValidateImage(uint32_t width, uint32_t height,
+                   std::span<const uint8_t> rgba8,
+                   std::string* error_message) {
+  if (width == 0 || height == 0) {
+    SetError(error_message, "Screenshot dimensions must be non-zero");
+    return false;
+  }
+  constexpr size_t kBytesPerPixel = 4;
+  if (width > std::numeric_limits<size_t>::max() / kBytesPerPixel ||
+      height > std::numeric_limits<size_t>::max() /
+                   (static_cast<size_t>(width) * kBytesPerPixel)) {
+    SetError(error_message, "Screenshot dimensions overflow the image size");
+    return false;
+  }
+  const size_t expected_size =
+      static_cast<size_t>(width) * height * kBytesPerPixel;
+  if (rgba8.size() != expected_size) {
+    SetError(error_message,
+             "Screenshot pixel data does not match its dimensions");
+    return false;
+  }
+  return true;
+}
+
+bool PrepareOutputDirectory(const std::filesystem::path& output_path,
+                            std::string* error_message) {
+  if (output_path.empty()) {
+    SetError(error_message, "Screenshot output path is empty");
+    return false;
+  }
+  if (!output_path.has_parent_path()) {
+    return true;
+  }
+  std::error_code error;
+  std::filesystem::create_directories(output_path.parent_path(), error);
+  if (!error) {
+    return true;
+  }
+  SetError(error_message,
+           "Failed to create screenshot directory '" +
+               output_path.parent_path().string() + "': " + error.message());
+  return false;
+}
+
+bool WriteBMP(const std::filesystem::path& output_path, uint32_t width,
+              uint32_t height, std::span<const uint8_t> rgba8,
+              std::string* error_message) {
+  constexpr uint32_t kFileHeaderBytes = 14;
+  constexpr uint32_t kDibHeaderBytes = 40;
+  constexpr uint32_t kBytesPerPixel = 4;
+  const uint64_t row_bytes_64 = static_cast<uint64_t>(width) * kBytesPerPixel;
+  const uint64_t image_bytes_64 = row_bytes_64 * height;
+  const uint64_t pixel_offset_64 = kFileHeaderBytes + kDibHeaderBytes;
+  const uint64_t file_bytes_64 = pixel_offset_64 + image_bytes_64;
+  if (file_bytes_64 > std::numeric_limits<uint32_t>::max()) {
+    SetError(error_message, "BMP screenshot exceeds the 32-bit file limit");
+    return false;
+  }
+
+  std::ofstream output(output_path, std::ios::binary);
+  if (!output) {
+    SetError(error_message,
+             "Failed to open screenshot file '" + output_path.string() +
+                 "'");
+    return false;
+  }
+
+  const uint32_t row_bytes = static_cast<uint32_t>(row_bytes_64);
+  const uint32_t image_bytes = static_cast<uint32_t>(image_bytes_64);
+  const uint32_t pixel_offset = static_cast<uint32_t>(pixel_offset_64);
+  const uint32_t file_bytes = static_cast<uint32_t>(file_bytes_64);
+  output.put('B');
+  output.put('M');
+  WriteLE32(output, file_bytes);
+  WriteLE16(output, 0);
+  WriteLE16(output, 0);
+  WriteLE32(output, pixel_offset);
+
+  WriteLE32(output, kDibHeaderBytes);
+  WriteLE32(output, width);
+  WriteLE32(output, height);
+  WriteLE16(output, 1);
+  WriteLE16(output, 32);
+  WriteLE32(output, 0);
+  WriteLE32(output, image_bytes);
+  WriteLE32(output, 2835);
+  WriteLE32(output, 2835);
+  WriteLE32(output, 0);
+  WriteLE32(output, 0);
+
+  std::vector<uint8_t> row(row_bytes);
+  for (uint32_t y = 0; y < height; ++y) {
+    const uint32_t source_y = height - 1u - y;
+    const size_t source_offset = static_cast<size_t>(source_y) * row_bytes;
+    for (uint32_t x = 0; x < width; ++x) {
+      const size_t source = source_offset + static_cast<size_t>(x) * 4;
+      const size_t destination = static_cast<size_t>(x) * 4;
+      row[destination + 0] = rgba8[source + 2];
+      row[destination + 1] = rgba8[source + 1];
+      row[destination + 2] = rgba8[source + 0];
+      row[destination + 3] = 255;
+    }
+    output.write(reinterpret_cast<const char*>(row.data()), row.size());
+  }
+  if (output.good()) {
+    return true;
+  }
+  SetError(error_message,
+           "Failed while writing BMP screenshot '" + output_path.string() +
+               "'");
+  return false;
+}
+
+}  // namespace
+
+bool WriteScreenshot(const std::filesystem::path& output_path,
+                     uint32_t width, uint32_t height,
+                     std::span<const uint8_t> rgba8,
+                     std::string* error_message) {
+  if (error_message) {
+    error_message->clear();
+  }
+  if (!ValidateImage(width, height, rgba8, error_message) ||
+      !PrepareOutputDirectory(output_path, error_message)) {
+    return false;
+  }
+
+  if (width > static_cast<uint32_t>(std::numeric_limits<int>::max() / 4) ||
+      height > static_cast<uint32_t>(std::numeric_limits<int>::max())) {
+    SetError(error_message,
+             "Screenshot dimensions exceed the image codec limit");
+    return false;
+  }
+  const std::string extension = LowercaseExtension(output_path);
+  const int image_width = static_cast<int>(width);
+  const int image_height = static_cast<int>(height);
+  int write_result = 0;
+  if (extension == ".png") {
+    write_result = stbi_write_png(output_path.string().c_str(), image_width,
+                                  image_height, 4, rgba8.data(),
+                                  image_width * 4);
+  } else if (extension == ".jpg" || extension == ".jpeg") {
+    write_result = stbi_write_jpg(output_path.string().c_str(), image_width,
+                                  image_height, 4, rgba8.data(), 95);
+  } else if (extension == ".bmp") {
+    return WriteBMP(output_path, width, height, rgba8, error_message);
+  } else {
+    SetError(error_message,
+             "Unsupported screenshot extension '" + extension +
+                 "'; use .png, .jpg, .jpeg, or .bmp");
+    return false;
+  }
+
+  if (write_result != 0) {
+    return true;
+  }
+  SetError(error_message,
+           "Image codec failed to write screenshot '" +
+               output_path.string() + "'");
+  return false;
+}
+
+}  // namespace leisure::tooling

@@ -46,7 +46,8 @@
       "inherits": "base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "LEISURE_RHI_BACKEND": "VULKAN"
+        "LEISURE_RHI_BACKEND": "VULKAN",
+        "LEISURE_RHI_BACKENDS": "VULKAN"
       }
     },
     {
@@ -65,7 +66,8 @@
       "inherits": "base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "LEISURE_RHI_BACKEND": "VULKAN"
+        "LEISURE_RHI_BACKEND": "VULKAN",
+        "LEISURE_RHI_BACKENDS": "VULKAN"
       }
     },
     {

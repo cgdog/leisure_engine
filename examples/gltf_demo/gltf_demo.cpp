@@ -136,6 +136,7 @@ int main(int argc, char* argv[]) {
     std::string env_path = hdr_env_path;
     bool render_skybox = true;
     bool auto_rotate = true;
+    bool vsync = true;
 
     std::vector<std::string> positional_args;
     for (const std::string& arg : runtime.Options().positional_args) {
@@ -145,6 +146,8 @@ int main(int argc, char* argv[]) {
             auto_rotate = false;
         } else if (arg == "--exr-env") {
             env_path = exr_env_path;
+        } else if (arg == "--no-vsync") {
+            vsync = false;
         } else {
             positional_args.push_back(arg);
         }
@@ -164,11 +167,13 @@ int main(int argc, char* argv[]) {
     LOG_INFO("Model path: {}", model_path);
     LOG_INFO("Env map path: {}", env_path);
     LOG_INFO("Skybox: {}", render_skybox ? "enabled" : "disabled");
+    LOG_INFO("VSync: {}", vsync ? "enabled" : "disabled");
 
     EngineConfig config;
     config.window_title = "Leisure Engine - glTF PBR Demo (DamagedHelmet)";
     config.window_width = 1280;
     config.window_height = 720;
+    config.vsync = vsync;
     config.enable_performance_stats = true;
     config.input.default_actions.secondary = {
         InputBinding::CreateMouseButton(MouseButton::Left)};

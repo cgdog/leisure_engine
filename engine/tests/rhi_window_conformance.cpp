@@ -143,6 +143,11 @@ bool CaptureHasPixels(const RHISwapchainCapture& capture) {
                static_cast<size_t>(capture.width) * capture.height * 4u;
 }
 
+bool IsSrgbPresentationFormat(RHIFormat format) {
+    return format == RHIFormat::R8G8B8A8_SRGB ||
+           format == RHIFormat::B8G8R8A8_SRGB;
+}
+
 BackendResult PlannedBackendResult(RHIBackend backend,
                                    uint32_t width,
                                    uint32_t height) {
@@ -225,6 +230,11 @@ BackendResult RunBackend(RHIBackend backend, uint32_t width, uint32_t height) {
     swapchain_config.vsync = false;
     if (!swapchain->Initialize(device.get(), surface, swapchain_config)) {
         result.messages.push_back("failed to initialize swapchain");
+        return result;
+    }
+    if (!IsSrgbPresentationFormat(swapchain->GetColorFormat())) {
+        result.messages.push_back(
+            "swapchain does not expose the canonical sRGB presentation format");
         return result;
     }
 

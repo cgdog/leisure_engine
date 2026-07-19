@@ -1,4 +1,5 @@
 #include "vulkan_rhi_swapchain.h"
+#include "vulkan_swapchain_policy.h"
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_format.h"
 #include <leisure/core/logger.h>
@@ -543,11 +544,16 @@ namespace leisure {
             }
 
             // Choose surface format
-            VkSurfaceFormatKHR surface_format = ChooseSwapSurfaceFormat();
-            swapchain_format_ = surface_format.format;
-            if (!FromVulkanFormat(surface_format.format, &color_format_)) {
+            const std::optional<VkSurfaceFormatKHR> surface_format =
+                ChooseSwapSurfaceFormat();
+            if (!surface_format) {
+                LOG_ERROR("Vulkan surface exposes no supported sRGB format");
+                return false;
+            }
+            swapchain_format_ = surface_format->format;
+            if (!FromVulkanFormat(surface_format->format, &color_format_)) {
                 LOG_ERROR("Unsupported Vulkan swapchain format: {}",
-                          static_cast<uint32_t>(surface_format.format));
+                          static_cast<uint32_t>(surface_format->format));
                 return false;
             }
             
@@ -571,8 +577,8 @@ namespace leisure {
             create_info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
             create_info.surface = surface_;
             create_info.minImageCount = image_count;
-            create_info.imageFormat = surface_format.format;
-            create_info.imageColorSpace = surface_format.colorSpace;
+            create_info.imageFormat = surface_format->format;
+            create_info.imageColorSpace = surface_format->colorSpace;
             create_info.imageExtent = extent;
             create_info.imageArrayLayers = 1;
             create_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
@@ -611,7 +617,7 @@ namespace leisure {
             image_views_.resize(image_count);
             for (uint32_t i = 0; i < image_count; ++i) {
                 image_views_[i] =
-                    CreateImageView(swapchain_images_[i], surface_format.format,
+                    CreateImageView(swapchain_images_[i], surface_format->format,
                                     VK_IMAGE_ASPECT_COLOR_BIT);
                 if (image_views_[i] == VK_NULL_HANDLE) {
                     LOG_ERROR("Failed to create image view {}", i);
@@ -637,7 +643,7 @@ namespace leisure {
          * 
          * @return VkSurfaceFormatKHR Chosen format.
          */
-        VkSurfaceFormatKHR ChooseSwapSurfaceFormat() {
+        std::optional<VkSurfaceFormatKHR> ChooseSwapSurfaceFormat() {
             uint32_t format_count;
             vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device_, surface_,
                                                  &format_count, nullptr);
@@ -646,14 +652,7 @@ namespace leisure {
             vkGetPhysicalDeviceSurfaceFormatsKHR(physical_device_, surface_,
                                                  &format_count, formats.data());
 
-            for (const auto& format : formats) {
-                if (format.format == VK_FORMAT_B8G8R8A8_SRGB && 
-                    format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-                    return format;
-                }
-            }
-
-            return formats[0];
+            return vulkan_detail::SelectSrgbSurfaceFormat(formats);
         }
 
         /**
@@ -671,15 +670,8 @@ namespace leisure {
                                                       &present_mode_count,
                                                       present_modes.data());
 
-            // Prefer MAILBOX for low latency without tearing
-            for (const auto& mode : present_modes) {
-                if (mode == VK_PRESENT_MODE_MAILBOX_KHR) {
-                    return mode;
-                }
-            }
-
-            // Fallback to FIFO (vsync)
-            return VK_PRESENT_MODE_FIFO_KHR;
+            return vulkan_detail::SelectPresentMode(config_.vsync,
+                                                     present_modes);
         }
 
         /**

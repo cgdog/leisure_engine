@@ -443,6 +443,10 @@ int main(int argc, char *argv[]) {
   config.window_title = "Leisure Engine - Multithreaded Rendering";
   config.window_width = 1440;
   config.window_height = 900;
+  // This is a performance comparison example. Keep presentation uncapped and
+  // disable validation so Vulkan and D3D12 measure the same release workload.
+  config.vsync = false;
+  config.enable_graphics_debug_validation = false;
   config.enable_tool_ui = true;
   config.enable_performance_stats = true;
   config.render_threading.enabled = start_multithreaded;

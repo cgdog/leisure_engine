@@ -173,7 +173,28 @@ canonical NDC；不能根据后端单独翻转 `ndc.y`。
 - fullscreen/post-processing vertex shader 输出 canonical clip position；Vulkan Y
   转换仍只由负 viewport 完成。
 
-## 6. 验证矩阵
+## 6. 呈现色彩空间与帧节奏
+
+Renderer、RenderGraph 和 shader 的场景输出使用线性色彩。最终 backbuffer 必须
+通过 sRGB attachment/view 完成线性到显示编码，不能让某个后端使用 UNORM view
+直接显示线性值，也不能在共享 shader 中增加后端专用 gamma 补偿。
+
+| 项目 | D3D12 | Vulkan | Metal |
+| --- | --- | --- | --- |
+| swapchain native resource | flip-model `B8G8R8A8_UNORM` | sRGB surface image | sRGB drawable |
+| renderer attachment format | compatible `B8G8R8A8_UNORM_SRGB` RTV | `B8G8R8A8_SRGB` 或 `R8G8B8A8_SRGB` view | sRGB color attachment |
+| RHI reported format | `B8G8R8A8_SRGB` | selected sRGB format | sRGB format |
+| capture bytes | 已编码的 RGBA8 presented image | 已编码的 RGBA8 presented image | 已编码的 presented image |
+
+D3D12 flip-model 对 swapchain resource format 的限制不改变引擎契约：resource
+保持 UNORM，兼容的 RTV 使用 sRGB view。Vulkan surface 如果没有引擎支持的 sRGB
+format，应明确初始化失败，不能静默回退到 UNORM 后产生跨后端亮度差。
+
+`EngineConfig::vsync` 也具有后端一致语义：开启时使用同步呈现（Vulkan FIFO、
+D3D12 sync interval 1）；关闭时请求 uncapped 呈现（Vulkan 优先 Immediate、再
+Mailbox，D3D12 sync interval 0）。性能对比必须固定相同 VSync 策略。
+
+## 7. 验证矩阵
 
 坐标或纹理路径发生变化时，至少验证：
 
@@ -185,6 +206,8 @@ canonical NDC；不能根据后端单独翻转 `ndc.y`。
 6. 一个 fullscreen post-processing pass；
 7. Windows/D3D12 实跑，并检查 Vulkan/Metal 映射代码和对应 conformance/test；有
    可用原生环境时再运行其 display smoke。
+8. 固定 camera 的 Vulkan/D3D12 sRGB backbuffer 截图，排除动态 UI 后比较亮度和
+   像素差；同时分别验证 VSync on 的帧节奏与 VSync off 的 uncapped 性能。
 
 任何为了修复单一后端而加入的 shader/backend 条件分支，都必须解释它映射的是
 哪一个原生 API 差异，以及为什么 canonical input/output 不变。

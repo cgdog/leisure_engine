@@ -1,7 +1,7 @@
 # Leisure Engine D3D12 RHI 接入方案
 
 - 状态：Windows 实现与游戏验收已完成；macOS Metal、Linux Vulkan 的原生 CI 回归待执行
-- 日期：2026-07-18
+- 日期：2026-07-19
 - 适用平台：Windows 11；不得改变 Vulkan/Metal 在 Windows、macOS、Linux 上的可用性
 - 相关决策：[ADR 0003：RenderGraph 资源状态契约](ARCHITECTURE_DECISIONS/0003-render-graph-resource-state-contract.md)、[ADR 0004：RHI 后端契约](ARCHITECTURE_DECISIONS/0004-rhi-backend-contract.md)
 - 测试基线：[RHI Conformance Test Plan](RHI_CONFORMANCE_TEST_PLAN.md)
@@ -41,6 +41,20 @@ D3D12 不应作为现有 Vulkan 接口的机械翻译层接入。当前 RHI 已�
 
 1. Slang 的逻辑 `CombinedImageSampler` 在 DXIL 中会拆为独立的 `t#` 和 `s#` 命名空间，例如纹理 `t6` 可能配对 sampler `s0`。规范化反射必须同时记录两个寄存器，D3D12 root signature 不得假定二者编号相同。
 2. D3D12 shader-visible sampler heap 的硬件上限为 2048。不能为每次 draw/bind group 复制一整张 sampler 表；后端必须缓存唯一 sampler descriptor，只在 bind group 中引用其 GPU handle。
+
+### 1.2 2026-07-19 呈现一致性与性能复核
+
+- 修复 D3D12 flip-model backbuffer 使用默认 UNORM RTV 的问题：native resource
+  仍为 `B8G8R8A8_UNORM`，renderer attachment 改用兼容的
+  `B8G8R8A8_UNORM_SRGB` RTV，并向上层报告 sRGB RHI format。
+- Vulkan 的 VSync policy 改为 enabled=`FIFO`，disabled=`Immediate`/`Mailbox`
+  fallback，避免默认 Vulkan uncapped 与 D3D12 interval-one 的无效 FPS 对比。
+- 固定 camera 的 `gltf_demo` 场景区域跨后端 MAE 从 `61.190/255` 降为
+  `0.040/255`；VSync on 为 232.40/237.23 FPS，VSync off 为
+  1196.37/1143.89 FPS（Vulkan/D3D12）。
+- 8,000-object `multithreaded_rendering` 在相同 uncapped Release 策略下为
+  21.94/21.67 FPS；自动实例数据合并后，D3D12 allocator allocation/block 数从
+  112/58 降为 19/10。
 
 ## 2. 目标与非目标
 
@@ -399,6 +413,9 @@ Texture：
 - private format table 同时返回 resource、SRV、RTV、DSV、UAV 格式和允许的 view 类型。
 - depth sampling 使用 typeless resource + depth view + shader view 的正确组合。
 - sRGB 明确区分资源兼容格式和 view 格式；交换链同样不能把 gamma 行为交给隐式猜测。
+- flip-model swapchain resource 保持 `B8G8R8A8_UNORM`，但 backbuffer RTV 必须
+  显式使用兼容的 `B8G8R8A8_UNORM_SRGB`，使 renderer 的线性输出与 Vulkan/
+  Metal 的 sRGB presentation 一致。
 - BC family 按能力映射；ETC2/ASTC 在 D3D12 capability 中明确为 unsupported。
 - swapchain capture 把纹理复制到 readback buffer，并处理 row pitch 以及 BGRA/RGBA 转换。
 
@@ -422,6 +439,8 @@ RHI command buffer 对应可录制的 D3D12 graphics command list。实现需覆
 - public surface 继续接受 GLFW 窗口，不在公共 RHI 暴露 `HWND`。
 - Windows 私有 bridge 通过 GLFW native access 得到 `HWND`，与 macOS Metal layer bridge 的职责对称。
 - 创建 flip-discard DXGI swapchain，使用 2 或 3 个 back buffers。
+- 对上层报告 `B8G8R8A8_SRGB` attachment format；ToolUI 和 graphics pipeline
+  使用相同格式，不能把 native UNORM resource format 当作呈现色彩语义。
 - 当前 back buffer 使用 `IDXGISwapChain3::GetCurrentBackBufferIndex()`。
 - VSync 开启时使用 sync interval 1；关闭时只在系统支持 tearing 且创建 flags 匹配时启用 tearing。
 - resize 只等待相关 frame/queue，释放 backbuffer 引用，调用 `ResizeBuffers`，重建 RTV/depth/capture 状态。

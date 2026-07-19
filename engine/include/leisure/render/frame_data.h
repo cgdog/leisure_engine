@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -266,6 +267,8 @@ struct DrawCall {
   uint32_t submesh_index = 0;
   /** Optional buffer containing per-instance data. */
   InstanceBufferHandle instance_buffer = INVALID_INSTANCE_BUFFER;
+  /** Byte offset of the first instance within instance_buffer. */
+  size_t instance_buffer_offset = 0;
   /** Number of instances emitted by the draw. */
   uint32_t instance_count = 1;
 };

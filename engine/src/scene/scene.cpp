@@ -289,10 +289,7 @@ size_t SceneNodeDepth(const SceneNode* node) {
         frame_data->draws.clear();
 
         for (const auto& root : root_nodes_) {
-            CollectLightComponentsRecursive(*root, frame_data);
-        }
-        for (const auto& root : root_nodes_) {
-            CollectDrawCallsRecursive(*root, &frame_data->draws);
+            CollectFrameDataRecursive(*root, frame_data);
         }
     }
 
@@ -418,7 +415,7 @@ size_t SceneNodeDepth(const SceneNode* node) {
             return;
         }
 
-        if (const auto* camera = node.GetComponent<CameraComponent>()) {
+        if (const auto* camera = node.camera_component_) {
             if (camera->IsEnabled()) {
                 views->push_back(
                     camera->CreateRenderView(
@@ -435,16 +432,21 @@ size_t SceneNodeDepth(const SceneNode* node) {
             });
     }
 
-    void Scene::CollectDrawCallsRecursive(const SceneNode& node, std::vector<DrawCall>* draws) const {
-        if (!draws || !traversal_filter_(node)) {
+    void Scene::CollectFrameDataRecursive(
+        const SceneNode& node, RenderFrameData* frame_data) const {
+        if (!frame_data || !traversal_filter_(node)) {
             return;
         }
 
+        if (const auto* light = node.light_component_) {
+            light->AppendToFrameData(node.GetTransform(), frame_data);
+        }
+
         if (node.IsVisible()) {
-            const size_t old_size = draws->size();
-            node.AppendDrawCalls(draws);
-            for (size_t i = old_size; i < draws->size(); ++i) {
-                DrawCall& draw_call = (*draws)[i];
+            const size_t old_size = frame_data->draws.size();
+            node.AppendDrawCalls(&frame_data->draws);
+            for (size_t i = old_size; i < frame_data->draws.size(); ++i) {
+                DrawCall& draw_call = frame_data->draws[i];
                 if (draw_call.frame.view_proj == Mat4(1.0f)) {
                     draw_call.frame = frame_;
                 }
@@ -452,24 +454,8 @@ size_t SceneNodeDepth(const SceneNode* node) {
         }
 
         node.ForEachChild(
-            [this, draws](const SceneNode& child) {
-                CollectDrawCallsRecursive(child, draws);
-            });
-    }
-
-    void Scene::CollectLightComponentsRecursive(
-        const SceneNode& node, RenderFrameData* frame_data) const {
-        if (!frame_data || !traversal_filter_(node)) {
-            return;
-        }
-
-        if (const auto* light = node.GetComponent<LightComponent>()) {
-            light->AppendToFrameData(node.GetTransform(), frame_data);
-        }
-
-        node.ForEachChild(
             [this, frame_data](const SceneNode& child) {
-                CollectLightComponentsRecursive(child, frame_data);
+                CollectFrameDataRecursive(child, frame_data);
             });
     }
 

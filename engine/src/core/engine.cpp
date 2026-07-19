@@ -8,15 +8,13 @@
 #include "leisure/rhi/rhi_factory.h"
 #include "leisure/ui/performance_stats_ui.h"
 #include "render/cascaded_shadow_map.h"
+#include "tooling/screenshot_writer.h"
 #include "ui/overlay_renderer.h"
 #include "ui/tool_ui_backend.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cctype>
 #include <cstdint>
-#include <filesystem>
-#include <fstream>
 #include <leisure/core/logger.h>
 #include <string>
 #include <thread>
@@ -34,142 +32,8 @@
 #include <timeapi.h>
 #endif
 
-#define STB_IMAGE_WRITE_IMPLEMENTATION
-#include "stb_image_write.h"
-
 namespace leisure {
 namespace {
-void WriteLE16(std::ofstream &output, uint16_t value) {
-  const char bytes[2] = {
-      static_cast<char>(value & 0xff),
-      static_cast<char>((value >> 8) & 0xff),
-  };
-  output.write(bytes, sizeof(bytes));
-}
-
-void WriteLE32(std::ofstream &output, uint32_t value) {
-  const char bytes[4] = {
-      static_cast<char>(value & 0xff),
-      static_cast<char>((value >> 8) & 0xff),
-      static_cast<char>((value >> 16) & 0xff),
-      static_cast<char>((value >> 24) & 0xff),
-  };
-  output.write(bytes, sizeof(bytes));
-}
-
-bool SaveRGBA8AsBMP(const std::string &path,
-                    const RHISwapchainCapture &capture) {
-  if (path.empty() || capture.width == 0 || capture.height == 0 ||
-      capture.rgba8.size() !=
-          static_cast<size_t>(capture.width) * capture.height * 4) {
-    return false;
-  }
-
-  std::error_code error;
-  const std::filesystem::path output_path(path);
-  if (output_path.has_parent_path()) {
-    std::filesystem::create_directories(output_path.parent_path(), error);
-    if (error) {
-      LOG_ERROR("Failed to create screenshot directory '{}': {}",
-                output_path.parent_path().string(), error.message());
-      return false;
-    }
-  }
-
-  std::ofstream output(path, std::ios::binary);
-  if (!output) {
-    LOG_ERROR("Failed to open screenshot file '{}'", path);
-    return false;
-  }
-
-  const uint32_t row_bytes = capture.width * 4;
-  const uint32_t image_bytes = row_bytes * capture.height;
-  const uint32_t file_header_bytes = 14;
-  const uint32_t dib_header_bytes = 40;
-  const uint32_t pixel_offset = file_header_bytes + dib_header_bytes;
-  const uint32_t file_bytes = pixel_offset + image_bytes;
-
-  output.put('B');
-  output.put('M');
-  WriteLE32(output, file_bytes);
-  WriteLE16(output, 0);
-  WriteLE16(output, 0);
-  WriteLE32(output, pixel_offset);
-
-  WriteLE32(output, dib_header_bytes);
-  WriteLE32(output, capture.width);
-  WriteLE32(output, capture.height);
-  WriteLE16(output, 1);
-  WriteLE16(output, 32);
-  WriteLE32(output, 0);
-  WriteLE32(output, image_bytes);
-  WriteLE32(output, 2835);
-  WriteLE32(output, 2835);
-  WriteLE32(output, 0);
-  WriteLE32(output, 0);
-
-  std::vector<uint8_t> row(row_bytes);
-  for (uint32_t y = 0; y < capture.height; ++y) {
-    const uint32_t src_y = capture.height - 1u - y;
-    const size_t src_offset = static_cast<size_t>(src_y) * row_bytes;
-    for (uint32_t x = 0; x < capture.width; ++x) {
-      const size_t src = src_offset + static_cast<size_t>(x) * 4;
-      const size_t dst = static_cast<size_t>(x) * 4;
-      row[dst + 0] = capture.rgba8[src + 2];
-      row[dst + 1] = capture.rgba8[src + 1];
-      row[dst + 2] = capture.rgba8[src + 0];
-      row[dst + 3] = 255;
-    }
-    output.write(reinterpret_cast<const char *>(row.data()), row.size());
-  }
-
-  return output.good();
-}
-
-std::string LowercaseExtension(const std::filesystem::path &path) {
-  std::string extension = path.extension().string();
-  std::transform(extension.begin(), extension.end(), extension.begin(),
-                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return extension;
-}
-
-bool SaveRGBA8Screenshot(const std::string &path,
-                         const RHISwapchainCapture &capture) {
-  if (path.empty() || capture.width == 0 || capture.height == 0 ||
-      capture.rgba8.size() !=
-          static_cast<size_t>(capture.width) * capture.height * 4) {
-    return false;
-  }
-  std::error_code error;
-  const std::filesystem::path output_path(path);
-  if (output_path.has_parent_path()) {
-    std::filesystem::create_directories(output_path.parent_path(), error);
-    if (error) {
-      LOG_ERROR("Failed to create screenshot directory '{}': {}",
-                output_path.parent_path().string(), error.message());
-      return false;
-    }
-  }
-
-  const int width = static_cast<int>(capture.width);
-  const int height = static_cast<int>(capture.height);
-  const std::string extension = LowercaseExtension(output_path);
-  if (extension == ".png") {
-    return stbi_write_png(path.c_str(), width, height, 4,
-                          capture.rgba8.data(), width * 4) != 0;
-  }
-  if (extension == ".jpg" || extension == ".jpeg") {
-    return stbi_write_jpg(path.c_str(), width, height, 4,
-                          capture.rgba8.data(), 95) != 0;
-  }
-  if (extension == ".bmp") {
-    return SaveRGBA8AsBMP(path, capture);
-  }
-  LOG_ERROR("Unsupported screenshot extension '{}'; use .png, .jpg, .jpeg, "
-            "or .bmp", extension);
-  return false;
-}
-
 RHINativeSurface ToRHINativeSurface(const WindowNativeHandle &window_handle) {
   RHINativeSurface surface;
   surface.handle = window_handle.handle;
@@ -698,12 +562,17 @@ struct Engine::FrameRunContext {
       engine->frame_fence_->Wait(
           engine->frame_fence_values_[engine->current_frame_], UINT64_MAX);
       RHISwapchainCapture capture;
+      std::string write_error;
       if (engine->swapchain_->CaptureImage(*image_index, &capture) &&
-          SaveRGBA8Screenshot(engine->screenshot_request_path_, capture)) {
+          tooling::WriteScreenshot(engine->screenshot_request_path_,
+                                   capture.width, capture.height,
+                                   capture.rgba8, &write_error)) {
         LOG_INFO("Saved screenshot '{}'", engine->screenshot_request_path_);
       } else {
-        LOG_ERROR("Failed to save screenshot '{}'",
-                  engine->screenshot_request_path_);
+        LOG_ERROR("Failed to save screenshot '{}': {}",
+                  engine->screenshot_request_path_,
+                  write_error.empty() ? "swapchain capture failed"
+                                      : write_error);
       }
       engine->screenshot_request_path_.clear();
     }
@@ -778,7 +647,8 @@ bool Engine::Initialize(const EngineConfig &config) {
   }
   resource_locator_ = std::make_unique<ResourceLocator>(*runtime_paths_);
   LOG_INFO("Runtime root: {}", runtime_paths_->RuntimeRoot().string());
-  for (const ResourceMount &mount : resource_locator_->GetMounts()) {
+  for ([[maybe_unused]] const ResourceMount &mount :
+       resource_locator_->GetMounts()) {
     LOG_INFO("Resource mount {}:// -> {}", mount.scheme, mount.root.string());
   }
   target_fps_.store(config.target_fps, std::memory_order_relaxed);
@@ -1175,13 +1045,12 @@ bool Engine::Tick() {
   bool executed = false;
   {
     uint32_t image_index = 0;
-    RenderFrameData frame_data;
     RenderGraph render_graph;
     FrameRunContext phase_context;
     phase_context.engine = this;
     phase_context.last_time = &tick_last_time_;
     phase_context.image_index = &image_index;
-    phase_context.frame_data = &frame_data;
+    phase_context.frame_data = &render_frame_data_;
     phase_context.render_graph = &render_graph;
     executed = phase_context.Execute();
   }
@@ -1584,6 +1453,7 @@ void Engine::Shutdown() {
     scene_->Clear();
     scene_.reset();
   }
+  render_frame_data_ = RenderFrameData{};
 
   render_assets_.reset();
   resource_manager_.reset();

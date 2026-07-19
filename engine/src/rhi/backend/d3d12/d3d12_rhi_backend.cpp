@@ -2303,7 +2303,7 @@ public:
   uint32_t GetWidth() const override { return config_.width; }
   uint32_t GetHeight() const override { return config_.height; }
   RHIFormat GetColorFormat() const override {
-    return RHIFormat::B8G8R8A8_UNORM;
+    return RHIFormat::B8G8R8A8_SRGB;
   }
 
   ID3D12Resource *Backbuffer(uint32_t index) const {
@@ -2352,8 +2352,17 @@ private:
       if (!rtv) {
         return false;
       }
+      // Flip-model swapchains require a non-sRGB resource format, but the RTV
+      // may use the compatible sRGB view. The renderer writes canonical linear
+      // color, so this view performs the same presentation encoding as the
+      // Vulkan sRGB swapchain and Metal drawable path.
+      D3D12_RENDER_TARGET_VIEW_DESC view{};
+      view.Format = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+      view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+      view.Texture2D.MipSlice = 0;
+      view.Texture2D.PlaneSlice = 0;
       device_->NativeDevice()->CreateRenderTargetView(
-          backbuffers_[index].Get(), nullptr, rtv.cpu);
+          backbuffers_[index].Get(), &view, rtv.cpu);
       rtvs_[index] = rtv.cpu;
     }
 

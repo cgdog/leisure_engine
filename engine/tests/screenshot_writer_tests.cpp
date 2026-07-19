@@ -1,0 +1,100 @@
+#include "tooling/screenshot_writer.h"
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+namespace leisure::tooling {
+namespace {
+
+class ScreenshotWriterTest : public testing::Test {
+protected:
+  void SetUp() override {
+    output_directory_ = std::filesystem::temp_directory_path() /
+                        "leisure_screenshot_writer_tests" /
+                        testing::UnitTest::GetInstance()
+                            ->current_test_info()
+                            ->name();
+    std::error_code error;
+    std::filesystem::remove_all(output_directory_, error);
+  }
+
+  void TearDown() override {
+    std::error_code error;
+    std::filesystem::remove_all(output_directory_, error);
+  }
+
+  std::filesystem::path output_directory_;
+};
+
+std::vector<uint8_t> ReadBytes(const std::filesystem::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  return std::vector<uint8_t>(std::istreambuf_iterator<char>(input), {});
+}
+
+TEST_F(ScreenshotWriterTest, RejectsInvalidImageData) {
+  const std::array<uint8_t, 3> invalid_pixels = {1, 2, 3};
+  std::string error;
+  EXPECT_FALSE(WriteScreenshot(output_directory_ / "invalid.png", 1, 1,
+                               invalid_pixels, &error));
+  EXPECT_NE(error.find("does not match"), std::string::npos);
+}
+
+TEST_F(ScreenshotWriterTest, RejectsUnsupportedExtension) {
+  const std::array<uint8_t, 4> pixel = {1, 2, 3, 255};
+  std::string error;
+  EXPECT_FALSE(WriteScreenshot(output_directory_ / "invalid.tga", 1, 1,
+                               pixel, &error));
+  EXPECT_NE(error.find("Unsupported screenshot extension"),
+            std::string::npos);
+}
+
+TEST_F(ScreenshotWriterTest, WritesPngAndCreatesParentDirectories) {
+  const std::array<uint8_t, 4> pixel = {12, 34, 56, 255};
+  const std::filesystem::path path = output_directory_ / "nested" / "test.PNG";
+  std::string error;
+  ASSERT_TRUE(WriteScreenshot(path, 1, 1, pixel, &error)) << error;
+  const std::vector<uint8_t> bytes = ReadBytes(path);
+  ASSERT_GE(bytes.size(), 8u);
+  EXPECT_EQ(std::vector<uint8_t>(bytes.begin(), bytes.begin() + 8),
+            (std::vector<uint8_t>{137, 80, 78, 71, 13, 10, 26, 10}));
+}
+
+TEST_F(ScreenshotWriterTest, WritesJpeg) {
+  const std::array<uint8_t, 4> pixel = {12, 34, 56, 255};
+  const std::filesystem::path path = output_directory_ / "test.jpeg";
+  std::string error;
+  ASSERT_TRUE(WriteScreenshot(path, 1, 1, pixel, &error)) << error;
+  const std::vector<uint8_t> bytes = ReadBytes(path);
+  ASSERT_GE(bytes.size(), 2u);
+  EXPECT_EQ(bytes[0], 0xff);
+  EXPECT_EQ(bytes[1], 0xd8);
+}
+
+TEST_F(ScreenshotWriterTest, WritesBottomUpBgraBmp) {
+  // Top row is red, bottom row is blue. BMP stores the bottom row first.
+  const std::array<uint8_t, 8> pixels = {
+      255, 0, 0, 255,
+      0, 0, 255, 255,
+  };
+  const std::filesystem::path path = output_directory_ / "test.bmp";
+  std::string error;
+  ASSERT_TRUE(WriteScreenshot(path, 1, 2, pixels, &error)) << error;
+  const std::vector<uint8_t> bytes = ReadBytes(path);
+  ASSERT_EQ(bytes.size(), 62u);
+  EXPECT_EQ(bytes[0], 'B');
+  EXPECT_EQ(bytes[1], 'M');
+  EXPECT_EQ(std::vector<uint8_t>(bytes.begin() + 54, bytes.begin() + 58),
+            (std::vector<uint8_t>{255, 0, 0, 255}));
+  EXPECT_EQ(std::vector<uint8_t>(bytes.begin() + 58, bytes.begin() + 62),
+            (std::vector<uint8_t>{0, 0, 255, 255}));
+}
+
+}  // namespace
+}  // namespace leisure::tooling
