@@ -32,7 +32,7 @@ D3D12 不应作为现有 Vulkan 接口的机械翻译层接入。当前 RHI 已�
 
 - 原生 D3D12 device/queue/fence、D3D12MA 3.2.0、buffer/texture、graphics/compute、descriptor、swapchain、readback/capture、timestamp、ToolUI 与 IBL 已接入；
 - Debug Layer、InfoQueue、DRED、硬件 adapter 选择和显式 WARP 路径已接入；
-- D3D12 硬件 conformance 15/15、WARP conformance 15/15、Vulkan conformance 15/15 通过；`windows-rhi-debug` 已在同一构建中编入两套后端并通过 D3D12/Vulkan 窗口交换链测试；
+- D3D12 硬件 conformance 15/15、WARP conformance 15/15、Vulkan conformance 15/15 通过；同一 Windows 构建已编入两套后端并通过 D3D12/Vulkan 窗口交换链测试；
 - D3D12 全量引擎目标和全部示例已编译，`primitives` 与 `gltf_demo` 固定帧截图 smoke 通过；
 - `leisure_aquarium` 已使用 D3D12 完整运行和截图，实际场景为 325 次 scene draw，Debug Layer 无 correctness error；
 - 尚未在当前 Windows 主机上执行 macOS Metal 与 Linux Vulkan 原生构建，因此它们仍是合并/发布前的 CI 门槛，不能以源码审查替代。
@@ -47,8 +47,9 @@ D3D12 不应作为现有 Vulkan 接口的机械翻译层接入。当前 RHI 已�
 - 修复 D3D12 flip-model backbuffer 使用默认 UNORM RTV 的问题：native resource
   仍为 `B8G8R8A8_UNORM`，renderer attachment 改用兼容的
   `B8G8R8A8_UNORM_SRGB` RTV，并向上层报告 sRGB RHI format。
-- Vulkan 的 VSync policy 改为 enabled=`FIFO`，disabled=`Immediate`/`Mailbox`
-  fallback，避免默认 Vulkan uncapped 与 D3D12 interval-one 的无效 FPS 对比。
+- 呈现配置已统一为后端中立 `PresentationPolicy`：`Synchronized`、
+  `LowLatencyNoTearing` 和 `UncappedAllowTearing`，再由 Vulkan/D3D12/Metal 映射
+  到 native present mode；frame-rate limit 与呈现策略独立。
 - 固定 camera 的 `gltf_demo` 场景区域跨后端 MAE 从 `61.190/255` 降为
   `0.040/255`；VSync on 为 232.40/237.23 FPS，VSync off 为
   1196.37/1143.89 FPS（Vulkan/D3D12）。
@@ -442,7 +443,9 @@ RHI command buffer 对应可录制的 D3D12 graphics command list。实现需覆
 - 对上层报告 `B8G8R8A8_SRGB` attachment format；ToolUI 和 graphics pipeline
   使用相同格式，不能把 native UNORM resource format 当作呈现色彩语义。
 - 当前 back buffer 使用 `IDXGISwapChain3::GetCurrentBackBufferIndex()`。
-- VSync 开启时使用 sync interval 1；关闭时只在系统支持 tearing 且创建 flags 匹配时启用 tearing。
+- `Synchronized` 使用 sync interval 1；`LowLatencyNoTearing` 使用 interval 0
+  但不传 tearing flag；`UncappedAllowTearing` 使用 interval 0，并且只在系统支持
+  tearing 且 swapchain 创建 flags 匹配时传 `DXGI_PRESENT_ALLOW_TEARING`。
 - resize 只等待相关 frame/queue，释放 backbuffer 引用，调用 `ResizeBuffers`，重建 RTV/depth/capture 状态。
 - resize、minimize、restore、DPI change 和连续拖拽必须有窗口测试覆盖。
 
@@ -483,14 +486,11 @@ IBL baker：
 - D3D12MA 源码、许可证、版本说明放入固定 third-party 目录；不使用 `FetchContent` 在线下载。
 - 当最小 backend 验收完成后，删除当前 CMake 中“D3D12 未实现”的拒绝分支，并由 backend availability 决定 factory 注册。
 
-建议增加 preset：
-
-- `d3d12-debug` / `d3d12-release`：只编译 D3D12，便于发现隐式 Vulkan 依赖。
-- `windows-rhi-debug`：同时编译 `VULKAN;D3D12`，用于运行时切换和回归。
-- 可选 `d3d12-warp-test`：只用于自动化测试，不作为发布配置。
-
-Windows 平台默认使用 D3D12；`vulkan-debug` 和 `windows-rhi-debug` 分别
-保留 Vulkan-only 与 Vulkan+D3D12 回归路径。
+当前构建策略不再提供 backend-specific CMake preset 或用 CMake cache
+选择默认后端。普通 Windows 配置始终同时编译 D3D12 与 Vulkan，避免发布
+可执行文件因构建裁剪而无法响应运行时选择；`EngineConfig::graphics_backend`
+默认使用 D3D12，也可在 `Engine::Initialize` 前切换为 Vulkan。WARP 仍通过
+运行时 adapter preference 或测试环境配置选择，不作为发布构建类型。
 
 ### 7.2 Shader 与运行时包
 
@@ -722,7 +722,7 @@ M0 已按三个可独立验证的切片实施：格式/vertex semantic/pipeline 
 | D3D12 WARP conformance | 15/15 通过，Microsoft Basic Render Driver |
 | Windows Vulkan conformance | 15/15 通过 |
 | Window/swapchain | D3D12 与 Vulkan 均通过 acquire、clear、submit、present 基线 |
-| Windows dual-backend | `windows-rhi-debug` 同时编译 `VULKAN;D3D12`；共享离屏测试和两种真实窗口/交换链运行通过 |
+| Windows dual-backend | 普通 Windows 构建同时编译 `VULKAN;D3D12`；共享离屏测试和两种真实窗口/交换链运行通过 |
 | Engine CTest | D3D12-only 38/38 通过；包含可独立筛选的 D3D12 hardware 与 WARP 回归项 |
 | Example smoke | `primitives`、`gltf_demo` 固定帧截图与性能报告通过；截图非均匀清屏图 |
 | Aquarium | CTest 51/51；9 秒 D3D12 完整运行、截图、正常 shutdown；325 scene draws；Debug Layer correctness error 为 0 |
@@ -733,6 +733,6 @@ M0 已按三个可独立验证的切片实施：格式/vertex semantic/pipeline 
 - Linux：GCC/Clang 下编译 Vulkan-only 配置，运行 headless/window conformance 与核心示例；
 - Windows Release：验证离线 DXIL、安装/打包产物和不依赖开发机绝对路径；
 - 长时间运行：descriptor churn、resize storm、场景切换和 device removal 诊断；
-- 性能：Release + validation off 下采集 CPU/GPU frame time、descriptor 峰值与显存占用，再决定 Windows 默认 backend。
+- 性能：Release + validation off 下持续采集 CPU/GPU frame time、descriptor 峰值与显存占用，验证 Windows 默认 D3D12 的回归表现。
 
 在上述发布门槛完成前，可将 D3D12 视为“Windows 开发与游戏运行已可用”，但不应宣称三平台发布矩阵全部完成。

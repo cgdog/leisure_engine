@@ -36,7 +36,10 @@ public:
   explicit RecordingCommandBuffer(std::vector<std::string> *events)
       : events_(events) {}
 
-  bool Begin() override { return true; }
+  bool Begin(const RHICommandBufferBeginInfo &) override { return true; }
+  RHICommandBufferLevel GetLevel() const override {
+    return RHICommandBufferLevel::Primary;
+  }
   bool End() override { return true; }
   bool Clear(const float[4]) override { return true; }
   bool BeginDebugLabel(std::string_view label) override {
@@ -51,16 +54,21 @@ public:
     }
     return true;
   }
-  bool BeginSwapchainRendering(IRHISwapchain *, uint32_t, const float[4],
-                               bool) override {
+  bool BeginSwapchainRendering(IRHISwapchain *, uint32_t, const float[4], bool,
+                               RHIRenderingContents) override {
     return true;
   }
   bool BeginSwapchainRendering(IRHISwapchain *, uint32_t,
                                const RHIAttachmentOps &, bool,
-                               const RHIAttachmentOps &) override {
+                               const RHIAttachmentOps &,
+                               RHIRenderingContents) override {
     return true;
   }
   bool EndSwapchainRendering(IRHISwapchain *, uint32_t) override {
+    return true;
+  }
+  bool ExecuteSecondaryCommandBuffers(
+      const std::vector<IRHICommandBuffer *> &) override {
     return true;
   }
   void SetSwapchainDepthAttachment(IRHISwapchain *, bool) override {}
@@ -108,31 +116,35 @@ public:
     return true;
   }
   bool BeginDepthRendering(IRHITexture *, uint32_t, uint32_t, uint32_t,
-                           float) override {
+                            float, RHIRenderingContents) override {
     return true;
   }
   bool BeginDepthRendering(IRHITexture *, uint32_t, uint32_t, uint32_t,
-                           const RHIAttachmentOps &) override {
+                            const RHIAttachmentOps &,
+                            RHIRenderingContents) override {
     return true;
   }
   bool EndDepthRendering(IRHITexture *, uint32_t) override { return true; }
   bool BeginTextureRendering(IRHITexture *, IRHITexture *, uint32_t, uint32_t,
-                             const float[4], float) override {
+                              const float[4], float,
+                              RHIRenderingContents) override {
     return true;
   }
   bool BeginTextureRendering(IRHITexture *, IRHITexture *, uint32_t, uint32_t,
-                             const RHIAttachmentOps &,
-                             const RHIAttachmentOps &) override {
+                              const RHIAttachmentOps &,
+                              const RHIAttachmentOps &,
+                              RHIRenderingContents) override {
     return true;
   }
   bool BeginTextureRendering(const std::vector<IRHITexture *> &, IRHITexture *,
-                             uint32_t, uint32_t, const float[4],
-                             float) override {
+                              uint32_t, uint32_t, const float[4],
+                              float, RHIRenderingContents) override {
     return true;
   }
   bool BeginTextureRendering(const std::vector<IRHITexture *> &, IRHITexture *,
-                             uint32_t, uint32_t, const RHIAttachmentOps &,
-                             const RHIAttachmentOps &) override {
+                              uint32_t, uint32_t, const RHIAttachmentOps &,
+                              const RHIAttachmentOps &,
+                              RHIRenderingContents) override {
     return true;
   }
   bool EndTextureRendering(IRHITexture *, IRHITexture *) override {

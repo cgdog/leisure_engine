@@ -119,34 +119,43 @@ builds use the path selected by CMake.
 From the repository root:
 
 ```sh
-cmake --preset Default
-cmake --build --preset Default
+cmake -S . -B build
+cmake --build build --config Debug
 ```
 
-Use the platform-selected backend with an explicit configuration through
-`Default-debug` or `Default-release`:
+Build an optimized configuration from the same generated build tree:
 
 ```sh
-cmake --preset Default-release
-cmake --build --preset Default-release
+cmake --build build --config Release
 ```
 
-The `Default` preset selects D3D12 on Windows, Metal on macOS, and Vulkan on
-Linux. Runtime binaries, shaders, and example assets are copied to
-`build/default/bin`.
+Ordinary builds compile every RHI supported by the target platform: D3D12 and
+Vulkan on Windows, Metal and Vulkan on macOS, and Vulkan on Linux. Runtime
+binaries, shaders, and example assets are copied under `build/bin`; a
+multi-configuration generator adds the selected configuration directory.
 On Windows, the repository VS Code settings make CMake Tools load the installed
 Visual Studio developer environment automatically, so VS Code can be launched
 normally instead of from a Developer Command Prompt. Command-line Ninja builds
 still need a configured compiler environment.
-`LEISURE_RHI_BACKEND` selects the default backend for newly constructed engine
-configs. `LEISURE_RHI_BACKENDS` selects which backends are compiled in; use
-`windows-rhi-debug` for a combined `VULKAN;D3D12` regression build, while macOS
-compiles `VULKAN;METAL` by default.
+
+`EngineConfig::graphics_backend` is the only runtime backend selection. Its
+default is D3D12 on Windows, Metal on macOS, and Vulkan on Linux; applications
+can override it before `Engine::Initialize` without rebuilding:
 
 ```cpp
 leisure::EngineConfig config;
-config.graphics_backend = leisure::RHIBackend::D3D12;
+config.graphics_backend = leisure::RHIBackend::Vulkan;
 ```
+
+Examples that use the shared runtime options expose this through the command
+line, so the same executable can launch either Windows backend:
+
+```sh
+./build/bin/Release/gltf_demo.exe --graphics-backend=d3d12
+./build/bin/Release/gltf_demo.exe --graphics-backend=vulkan
+```
+
+Single-configuration generators place the executable directly in `build/bin`.
 
 After editing a Slang shader, regenerate checked-in SPIR-V files before rebuilding:
 
@@ -162,10 +171,13 @@ usable development preview rather than a finished production editor, so it is
 not built by default:
 
 ```sh
-cmake --preset editor-vulkan-debug
-cmake --build --preset editor-vulkan-debug
-./build/editor-vulkan-debug/bin/leisure_editor
+cmake -S . -B build/editor -DLEISURE_BUILD_EDITOR=ON -DLEISURE_BUILD_EXAMPLES=OFF
+cmake --build build/editor --config Debug --target leisure_editor
+./build/editor/bin/leisure_editor
 ```
+
+With a Visual Studio generator, run the editor from
+`build/editor/bin/Debug/leisure_editor.exe` instead.
 
 The current editor can create/open projects, save/load `.lescene` files, edit
 hierarchy and core components, preview the scene in a render-texture viewport,

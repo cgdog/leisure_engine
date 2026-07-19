@@ -5,6 +5,8 @@
 
 #include <vulkan/vulkan.h>
 
+#include <leisure/rhi/rhi_swapchain.h>
+
 namespace leisure::vulkan_detail {
 
 /** Selects the sRGB surface format required by the presentation contract. */
@@ -25,12 +27,20 @@ inline std::optional<VkSurfaceFormatKHR> SelectSrgbSurfaceFormat(
   return std::nullopt;
 }
 
-/** Selects the native present mode that implements EngineConfig::vsync. */
+/** Selects the native present mode for a product-level presentation goal. */
 inline VkPresentModeKHR SelectPresentMode(
-    bool vsync, std::span<const VkPresentModeKHR> supported_modes) {
-  // FIFO is guaranteed by Vulkan and is the only mode whose pacing contract
-  // matches swap-interval-one presentation on D3D12 and display sync on Metal.
-  if (vsync) {
+    PresentationPolicy policy,
+    std::span<const VkPresentModeKHR> supported_modes) {
+  if (policy == PresentationPolicy::Synchronized) {
+    return VK_PRESENT_MODE_FIFO_KHR;
+  }
+
+  if (policy == PresentationPolicy::LowLatencyNoTearing) {
+    for (VkPresentModeKHR mode : supported_modes) {
+      if (mode == VK_PRESENT_MODE_MAILBOX_KHR) {
+        return mode;
+      }
+    }
     return VK_PRESENT_MODE_FIFO_KHR;
   }
 
@@ -39,8 +49,6 @@ inline VkPresentModeKHR SelectPresentMode(
       return mode;
     }
   }
-  // MAILBOX remains an uncapped, tear-free fallback when immediate present is
-  // unavailable. FIFO is the specification-mandated final fallback.
   for (VkPresentModeKHR mode : supported_modes) {
     if (mode == VK_PRESENT_MODE_MAILBOX_KHR) {
       return mode;

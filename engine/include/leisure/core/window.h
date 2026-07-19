@@ -33,8 +33,6 @@ namespace leisure {
         int height = 720;
         /** Allows the user to resize the window. */
         bool resizable = true;
-        /** Requests presentation synchronized to the display refresh. */
-        bool vsync = true;
         /** Initial desktop presentation mode. */
         WindowMode mode = WindowMode::Windowed;
         bool decorated = true;

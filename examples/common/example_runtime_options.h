@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -29,6 +30,8 @@ struct ExampleRuntimeOptions {
     std::string screenshot_path;
     std::string perf_report_path;
     bool exit_after_screenshot = false;
+    bool has_graphics_backend = false;
+    RHIBackend graphics_backend = GetPlatformDefaultRHIBackend();
     std::vector<std::string> positional_args;
 };
 
@@ -71,6 +74,32 @@ inline bool ParseFloat(const std::string& value, float* out_value) {
 
     *out_value = parsed;
     return true;
+}
+
+inline bool ParseGraphicsBackend(const std::string& value,
+                                 RHIBackend* out_backend) {
+    if (!out_backend) {
+        return false;
+    }
+
+    std::string normalized = value;
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                   [](unsigned char ch) {
+                       return static_cast<char>(std::tolower(ch));
+                   });
+    if (normalized == "vulkan") {
+        *out_backend = RHIBackend::Vulkan;
+        return true;
+    }
+    if (normalized == "d3d12") {
+        *out_backend = RHIBackend::D3D12;
+        return true;
+    }
+    if (normalized == "metal") {
+        *out_backend = RHIBackend::Metal;
+        return true;
+    }
+    return false;
 }
 
 inline std::string JsonEscape(const std::string& value) {
@@ -143,6 +172,24 @@ inline ExampleRuntimeOptions ParseExampleRuntimeOptions(
 
         if (arg == "--exit-after-screenshot") {
             options.exit_after_screenshot = true;
+            continue;
+        }
+
+        if (detail::ConsumeOptionValue(argc, argv, &i, arg,
+                                       "--graphics-backend", &value,
+                                       &options)) {
+            if (!options.valid) {
+                return options;
+            }
+            if (!detail::ParseGraphicsBackend(value,
+                                              &options.graphics_backend)) {
+                options.valid = false;
+                options.error_message =
+                    "Invalid --graphics-backend value '" + value +
+                    "' (expected vulkan, d3d12, or metal)";
+                return options;
+            }
+            options.has_graphics_backend = true;
             continue;
         }
 
@@ -244,6 +291,13 @@ inline ExampleRuntimeOptions ParseExampleRuntimeOptions(
     }
 
     return options;
+}
+
+inline void ApplyExampleRuntimeOptions(const ExampleRuntimeOptions& options,
+                                       EngineConfig* config) {
+    if (config && options.has_graphics_backend) {
+        config->graphics_backend = options.graphics_backend;
+    }
 }
 
 class ExampleRuntime {

@@ -97,22 +97,17 @@ Do not use C++20 modules.
   tone-mapping, and post-process example shaders.
 - `third_party/`: vendored dependencies.
 - `editor/`: standalone editor application, built only when
-  `LEISURE_BUILD_EDITOR=ON`. Use the `editor-vulkan-debug` CMake preset for a
-  quick local editor experience build.
+  `LEISURE_BUILD_EDITOR=ON`.
 - `editor/docs/`: editor architecture and implementation planning documents.
 
 ## Build And Run
 
-Typical build (the `Default` preset selects D3D12 on Windows, Metal on macOS,
-and Vulkan on Linux):
+Typical build:
 
 ```sh
-cmake --preset Default
-cmake --build --preset Default
+cmake -S . -B build
+cmake --build build --config Debug
 ```
-
-For an explicit platform-default configuration, use the paired
-`Default-debug` or `Default-release` configure and build preset.
 
 The root `CMakeLists.txt` sets C++20, builds `engine`, `examples`, and `third_party`, and writes runtime binaries to `build/bin`.
 
@@ -124,15 +119,18 @@ offline, run `cmake -S . -B build`, and configure successfully without network
 access. When adding or updating a dependency, place the needed source and
 license files under `third_party/` and wire it into CMake from that local path.
 
-The RHI backend is selected with the `LEISURE_RHI_BACKEND` CMake cache variable:
+Normal builds compile every backend supported by the target platform: D3D12
+and Vulkan on Windows, Metal and Vulkan on macOS, and Vulkan on Linux. The
+runtime backend is selected only through `EngineConfig::graphics_backend`:
 
-```sh
-cmake -S . -B build -DLEISURE_RHI_BACKEND=VULKAN
+```cpp
+leisure::EngineConfig config;
+config.graphics_backend = leisure::RHIBackend::Vulkan;
 ```
 
-`D3D12`, `VULKAN`, and `METAL` are implemented on their supported platforms.
-Use `LEISURE_RHI_BACKENDS` when a Windows regression build must compile both
-`D3D12` and `VULKAN` for runtime selection.
+The shared example command line maps `--graphics-backend=d3d12`, `vulkan`, or
+`metal` into that field; a single Windows executable can therefore launch with
+D3D12 or Vulkan without rebuilding.
 
 Compile shaders with:
 
@@ -175,6 +173,10 @@ Main public layers:
 - `EngineConfig::application_name` names the application for backend tools,
   and `Engine::RequestShutdown` is the preferred game-level way to exit the
   main loop.
+- `EngineConfig::presentation_policy` expresses synchronized, low-latency
+  tear-free, or uncapped/tearing-allowed product goals; each RHI maps that goal
+  to native presentation behavior. `EngineConfig::frame_rate_limit` and
+  `Engine::SetFrameRateLimit` provide independent CPU pacing.
 - `Engine::SetFullscreen` enters or exits borderless desktop fullscreen while
   preserving the previous windowed bounds. Runtime framebuffer resize is
   applied at a safe frame boundary before acquiring the next swapchain image.
@@ -269,7 +271,7 @@ Planned editor direction:
 - Build and iterate on the standalone `leisure_editor` executable under
   `editor/`, gated by `LEISURE_BUILD_EDITOR`.
 - Current editor work is parked at a buildable preview baseline: keep it
-  compiling with `LEISURE_BUILD_EDITOR=ON` and the `editor-vulkan-debug` preset,
+  compiling with `LEISURE_BUILD_EDITOR=ON` through a plain CMake build,
   keep `editor/docs/EDITOR_USER_GUIDE.md` current for practical usage, and
   avoid starting large editor feature slices while engine refactoring is the
   priority.

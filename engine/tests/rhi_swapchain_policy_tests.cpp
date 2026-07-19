@@ -27,36 +27,63 @@ TEST(VulkanSwapchainPolicyTest, RejectsLinearSurfaceFallback) {
   EXPECT_FALSE(SelectSrgbSurfaceFormat(formats).has_value());
 }
 
-TEST(VulkanSwapchainPolicyTest, VsyncAlwaysSelectsFifo) {
+TEST(VulkanSwapchainPolicyTest, SynchronizedPresentationAlwaysSelectsFifo) {
   const std::array modes = {
       VK_PRESENT_MODE_IMMEDIATE_KHR,
       VK_PRESENT_MODE_MAILBOX_KHR,
       VK_PRESENT_MODE_FIFO_KHR,
   };
-  EXPECT_EQ(SelectPresentMode(true, modes), VK_PRESENT_MODE_FIFO_KHR);
+  EXPECT_EQ(SelectPresentMode(PresentationPolicy::Synchronized, modes),
+            VK_PRESENT_MODE_FIFO_KHR);
 }
 
-TEST(VulkanSwapchainPolicyTest, UncappedPresentationPrefersImmediate) {
+TEST(VulkanSwapchainPolicyTest, LowLatencyNoTearingPrefersMailbox) {
+  const std::array modes = {
+      VK_PRESENT_MODE_FIFO_KHR,
+      VK_PRESENT_MODE_IMMEDIATE_KHR,
+      VK_PRESENT_MODE_MAILBOX_KHR,
+  };
+  EXPECT_EQ(
+      SelectPresentMode(PresentationPolicy::LowLatencyNoTearing, modes),
+      VK_PRESENT_MODE_MAILBOX_KHR);
+}
+
+TEST(VulkanSwapchainPolicyTest, LowLatencyNoTearingFallsBackToFifo) {
+  const std::array modes = {
+      VK_PRESENT_MODE_FIFO_KHR,
+      VK_PRESENT_MODE_IMMEDIATE_KHR,
+  };
+  EXPECT_EQ(
+      SelectPresentMode(PresentationPolicy::LowLatencyNoTearing, modes),
+      VK_PRESENT_MODE_FIFO_KHR);
+}
+
+TEST(VulkanSwapchainPolicyTest, UncappedAllowTearingPrefersImmediate) {
   const std::array modes = {
       VK_PRESENT_MODE_FIFO_KHR,
       VK_PRESENT_MODE_MAILBOX_KHR,
       VK_PRESENT_MODE_IMMEDIATE_KHR,
   };
-  EXPECT_EQ(SelectPresentMode(false, modes),
+  EXPECT_EQ(SelectPresentMode(
+                PresentationPolicy::UncappedAllowTearing, modes),
             VK_PRESENT_MODE_IMMEDIATE_KHR);
 }
 
-TEST(VulkanSwapchainPolicyTest, UncappedPresentationFallsBackToMailbox) {
+TEST(VulkanSwapchainPolicyTest, UncappedAllowTearingFallsBackToMailbox) {
   const std::array modes = {
       VK_PRESENT_MODE_FIFO_KHR,
       VK_PRESENT_MODE_MAILBOX_KHR,
   };
-  EXPECT_EQ(SelectPresentMode(false, modes), VK_PRESENT_MODE_MAILBOX_KHR);
+  EXPECT_EQ(SelectPresentMode(
+                PresentationPolicy::UncappedAllowTearing, modes),
+            VK_PRESENT_MODE_MAILBOX_KHR);
 }
 
 TEST(VulkanSwapchainPolicyTest, FifoIsTheRequiredFinalFallback) {
   const std::array modes = {VK_PRESENT_MODE_FIFO_KHR};
-  EXPECT_EQ(SelectPresentMode(false, modes), VK_PRESENT_MODE_FIFO_KHR);
+  EXPECT_EQ(SelectPresentMode(
+                PresentationPolicy::UncappedAllowTearing, modes),
+            VK_PRESENT_MODE_FIFO_KHR);
 }
 
 }  // namespace

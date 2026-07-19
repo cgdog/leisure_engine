@@ -2109,7 +2109,8 @@ public:
                                2u, static_cast<uint32_t>(
                                        DXGI_MAX_SWAP_CHAIN_BUFFERS));
     BOOL allow_tearing = FALSE;
-    if (!config_.vsync &&
+    if (config_.presentation_policy ==
+            PresentationPolicy::UncappedAllowTearing &&
         SUCCEEDED(device_->NativeFactory()->CheckFeatureSupport(
             DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow_tearing,
             sizeof(allow_tearing))) &&
@@ -2194,10 +2195,16 @@ public:
       LOG_ERROR("Cannot present an invalid, unsubmitted, or unready D3D12 image");
       return false;
     }
-    const UINT interval = config_.vsync ? 1u : 0u;
-    const UINT flags = !config_.vsync && allow_tearing_
-                           ? DXGI_PRESENT_ALLOW_TEARING
-                           : 0u;
+    const UINT interval =
+        config_.presentation_policy == PresentationPolicy::Synchronized
+            ? 1u
+            : 0u;
+    const UINT flags =
+        config_.presentation_policy ==
+                    PresentationPolicy::UncappedAllowTearing &&
+                allow_tearing_
+            ? DXGI_PRESENT_ALLOW_TEARING
+            : 0u;
     const HRESULT result = swapchain_->Present(interval, flags);
     if (FAILED(result)) {
       CheckHR(result, "swapchain present");

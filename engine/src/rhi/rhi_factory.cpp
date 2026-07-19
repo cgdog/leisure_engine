@@ -30,16 +30,6 @@
 namespace leisure {
 namespace {
 
-RHIBackend GetBuildDefaultRHIBackend() {
-#if defined(LEISURE_DEFAULT_RHI_BACKEND_METAL)
-    return RHIBackend::Metal;
-#elif defined(LEISURE_DEFAULT_RHI_BACKEND_D3D12)
-    return RHIBackend::D3D12;
-#else
-    return RHIBackend::Vulkan;
-#endif
-}
-
 [[maybe_unused]] std::string NotCompiledMessage(RHIBackend backend) {
     return std::string(GetRHIBackendName(backend)) +
         " RHI backend is not compiled into this build.";
@@ -176,10 +166,6 @@ std::unique_ptr<IRHISwapchain> CreateRHISwapchain(RHIBackend backend) {
     LOG_ERROR("No swapchain implementation is available for {} RHI backend",
               GetRHIBackendName(backend));
     return nullptr;
-}
-
-std::unique_ptr<IRHISwapchain> CreateRHISwapchain() {
-    return CreateRHISwapchain(GetBuildDefaultRHIBackend());
 }
 
 std::unique_ptr<IRHIBuffer> CreateRHIBuffer(

@@ -83,6 +83,7 @@ int main(int argc, char* argv[]) {
     config.window_height = 720;
     config.enable_performance_stats = true;
 
+    leisure::examples::ApplyExampleRuntimeOptions(runtime.Options(), &config);
     Engine engine;
     if (!engine.Initialize(config)) {
         return -1;

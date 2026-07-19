@@ -4,8 +4,8 @@
 
 This document defines the current CPU-rendering optimization pass and the
 controlled experiment used by `multithreaded_rendering`. The benchmark must
-measure worker-assisted draw visibility preparation, not a mixture of
-threading and unrelated batching changes.
+measure worker-assisted draw visibility preparation and native command
+recording, not a mixture of threading and unrelated batching changes.
 
 The renderer's current multithreaded path partitions immutable `DrawCall`
 snapshots across a persistent worker pool. Workers perform layer filtering,
@@ -48,25 +48,30 @@ identical:
 
 - scene contents, transforms, camera, resolution, backend, and build type;
 - active object count, culling settings, animation settings, and materials;
-- render passes, queue filtering, automatic-instancing eligibility, and
-  transient instance-buffer uploads;
-- source, visible, submitted, instanced-batch, and instanced-object counts;
+- render passes, queue filtering, and the disabled automatic-instancing state;
+- source, visible, and submitted counts, with no instanced batches, instanced
+  objects, or draw reduction;
 - worker-count and job-size configuration, except that workers are inactive in
   the single-threaded phase.
 
-The only mode-changing operation is
-`Engine::SetMultithreadedRenderingEnabled(bool)`. Automatic instancing is an
-independent renderer optimization and therefore runs in both modes.
+The only phase-changing operation is
+`Engine::SetMultithreadedRenderingEnabled(bool)`. Automatic instancing remains
+an independent renderer optimization, but this profiling example disables it
+for its whole lifetime through `IRenderer::SetAutomaticInstancingEnabled`.
 
-The example provides an automated A/B run with a warm-up period for each phase,
-a fixed sample window, locked comparison controls, and a result table. The
-stress action establishes 20,000 static objects before either phase begins. A
-result is comparable only if source, visible, submitted, instanced-batch,
-instanced-object, and draw-reduction counts match between phases. The reported
-speedup is single-threaded average CPU frame time divided by multithreaded
-average CPU frame time. The renderer's visibility-prepare scope is also
-reported because total FPS includes non-parallel scene extraction, automatic
-instancing, RHI recording, and presentation.
+The example provides an automated comparison with warm-up after every mode
+change, locked controls, and a result table. It establishes 4,096 static
+objects with a dedicated non-instanced vertex shader. Sampling uses a symmetric
+single-threaded 60 / multithreaded 120 / single-threaded 60 frame order so a
+linear thermal or scheduling drift does not always penalize the second mode.
+A result is comparable only if both modes keep 4,096 source, visible, and
+submitted draws and all instancing counters remain zero. The reported speedup
+is the combined single-threaded average CPU frame time divided by the
+multithreaded average. RenderFrame and visibility speedups are also reported
+because total FPS includes non-parallel scene extraction, command preparation,
+RHI recording, and presentation.
+
+### Previous automatic-instancing-aware benchmark
 
 The final Windows D3D12 Release validation intentionally expands the CLI
 benchmark material palette so the same 20,000 source objects and 14,821 visible
@@ -117,14 +122,32 @@ for that workload. Scene extraction remains the largest serial cost and is the
 next architecture target; see `WORLD_ARCHITECTURE_REVIEW.md` and
 `HYBRID_ECS_DESIGN.md`.
 
+### 2026-07-19 independent-draw benchmark
+
+The final benchmark uses `PresentationPolicy::UncappedAllowTearing`, Release,
+validation off, automatic instancing off, 4,096 visible/submitted draws, the
+dedicated non-instanced shader, automatic worker selection, and eight native
+secondary command buffers. Both reports passed the work-signature checks:
+
+| Backend | Single CPU | Multi CPU | CPU speedup | Single RenderFrame | Multi RenderFrame | RenderFrame speedup |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| D3D12 | 99.304 ms | 90.627 ms | 1.096x | 84.842 ms | 77.596 ms | 1.093x |
+| Vulkan | 108.933 ms | 95.494 ms | 1.141x | 94.351 ms | 80.693 ms | 1.169x |
+
+D3D12 bundle recording remains less scalable than Vulkan secondary command
+recording for this workload, but both backends now show a measurable
+end-to-end benefit without relying on draw-call reduction or an extraction
+cliff.
+
 ## Implemented optimization plan
 
 ### 1. Decouple automatic instancing from threading
 
-Both the serial and parallel visibility paths feed the same queue filter and
-the same `BuildAutoInstancedDraws` stage. Threading statistics are populated in
-both modes so the controlled comparison can validate equal work. Automatic-
-instancing CPU time is recorded independently from visibility preparation.
+Both the serial and parallel visibility paths feed the same queue filter and,
+when enabled, the same `BuildAutoInstancedDraws` stage. Threading statistics are
+populated in both modes so comparisons can validate equal work. Automatic-
+instancing CPU time is recorded independently from visibility preparation, and
+the profiling example explicitly disables the stage for both modes.
 
 ### 2. Make draw snapshots cheaper and safer
 
@@ -164,8 +187,9 @@ of presenting unlike draw counts as a threading speedup.
 ## Acceptance criteria
 
 1. Toggling threading does not change visible or submitted rendering semantics.
-2. A/B phases report matching source, visible, submitted, instanced-batch,
-   instanced-object, and draw-reduction counts.
+2. The profiling A/B reports matching source, visible, and submitted counts,
+   requires `visible == submitted`, and rejects any instanced batch/object or
+   draw reduction.
 3. Transparent ordering remains stable by distance and original source index.
 4. Small scenes and unavailable worker pools fall back to the serial path.
 5. D3D12 Release builds and the fixed-frame example complete without renderer

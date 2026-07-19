@@ -3,6 +3,7 @@
 #include <leisure/core/engine.h>
 
 #include <string>
+#include <limits>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -379,13 +380,24 @@ TEST(FrameSchedulerTest, FixedStepPlanAccumulatesAutomaticSteps) {
 
 }  // namespace
 
-TEST(EnginePublicApiTest, TargetFpsCanChangeBeforeInitialization) {
+TEST(EnginePublicApiTest, FrameRateLimitCanChangeBeforeInitialization) {
     Engine engine;
-    EXPECT_EQ(engine.GetTargetFPS(), 0u);
-    engine.SetTargetFPS(144);
-    EXPECT_EQ(engine.GetTargetFPS(), 144u);
-    engine.SetTargetFPS(0);
-    EXPECT_EQ(engine.GetTargetFPS(), 0u);
+    EXPECT_DOUBLE_EQ(engine.GetFrameRateLimit(), 0.0);
+    engine.SetFrameRateLimit(144.0);
+    EXPECT_DOUBLE_EQ(engine.GetFrameRateLimit(), 144.0);
+    engine.SetFrameRateLimit(59.94);
+    EXPECT_DOUBLE_EQ(engine.GetFrameRateLimit(), 59.94);
+    engine.SetFrameRateLimit(-1.0);
+    EXPECT_DOUBLE_EQ(engine.GetFrameRateLimit(), 0.0);
+    engine.SetFrameRateLimit(std::numeric_limits<double>::infinity());
+    EXPECT_DOUBLE_EQ(engine.GetFrameRateLimit(), 0.0);
+}
+
+TEST(EnginePublicApiTest, PresentationAndFrameLimitDefaultsAreIndependent) {
+    const EngineConfig config;
+
+    EXPECT_EQ(config.presentation_policy, PresentationPolicy::Synchronized);
+    EXPECT_DOUBLE_EQ(config.frame_rate_limit, 0.0);
 }
 
 TEST(CameraControllerTest, SceneUpdateTracksTransformTargetAutomatically) {

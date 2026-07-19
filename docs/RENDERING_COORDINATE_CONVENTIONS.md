@@ -190,9 +190,13 @@ D3D12 flip-model 对 swapchain resource format 的限制不改变引擎契约：
 保持 UNORM，兼容的 RTV 使用 sRGB view。Vulkan surface 如果没有引擎支持的 sRGB
 format，应明确初始化失败，不能静默回退到 UNORM 后产生跨后端亮度差。
 
-`EngineConfig::vsync` 也具有后端一致语义：开启时使用同步呈现（Vulkan FIFO、
-D3D12 sync interval 1）；关闭时请求 uncapped 呈现（Vulkan 优先 Immediate、再
-Mailbox，D3D12 sync interval 0）。性能对比必须固定相同 VSync 策略。
+`EngineConfig::presentation_policy` 通过后端中立的 `PresentationPolicy` 表达产品
+目标：`Synchronized` 映射到 Vulkan FIFO、D3D12 sync interval 1 和 Metal display
+sync；`LowLatencyNoTearing` 优先 Vulkan Mailbox，D3D12 使用不带 tearing flag 的
+flip-model interval 0，Metal 安全回退到 display sync；`UncappedAllowTearing`
+优先 Vulkan Immediate（再回退 Mailbox/FIFO）、D3D12 interval 0 + 可用时 tearing，
+并关闭 Metal display sync。`EngineConfig::frame_rate_limit` 是独立 CPU limiter。
+性能对比必须固定相同的 presentation policy 和 frame-rate limit。
 
 ## 7. 验证矩阵
 
@@ -207,7 +211,8 @@ Mailbox，D3D12 sync interval 0）。性能对比必须固定相同 VSync 策略
 7. Windows/D3D12 实跑，并检查 Vulkan/Metal 映射代码和对应 conformance/test；有
    可用原生环境时再运行其 display smoke。
 8. 固定 camera 的 Vulkan/D3D12 sRGB backbuffer 截图，排除动态 UI 后比较亮度和
-   像素差；同时分别验证 VSync on 的帧节奏与 VSync off 的 uncapped 性能。
+   像素差；同时分别验证 `Synchronized` 的帧节奏与
+   `UncappedAllowTearing` 的 uncapped 性能。
 
 任何为了修复单一后端而加入的 shader/backend 条件分支，都必须解释它映射的是
 哪一个原生 API 差异，以及为什么 canonical input/output 不变。

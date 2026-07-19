@@ -670,7 +670,8 @@ namespace leisure {
                                                       &present_mode_count,
                                                       present_modes.data());
 
-            return vulkan_detail::SelectPresentMode(config_.vsync,
+            return vulkan_detail::SelectPresentMode(
+                config_.presentation_policy,
                                                      present_modes);
         }
 

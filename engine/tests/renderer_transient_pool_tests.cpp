@@ -8,6 +8,16 @@
 namespace leisure {
 namespace {
 
+TEST(RendererOptimizationPolicyTest, AutomaticInstancingCanBeDisabled) {
+    Renderer renderer;
+
+    EXPECT_TRUE(renderer.IsAutomaticInstancingEnabled());
+    renderer.SetAutomaticInstancingEnabled(false);
+    EXPECT_FALSE(renderer.IsAutomaticInstancingEnabled());
+    renderer.SetAutomaticInstancingEnabled(true);
+    EXPECT_TRUE(renderer.IsAutomaticInstancingEnabled());
+}
+
 TEST(RendererTransientPoolTest, ExposesDefaultPolicyAndEmptyTelemetry) {
     Renderer renderer;
 

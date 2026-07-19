@@ -88,6 +88,12 @@ public:
   RenderThreadingStats GetRenderThreadingStats() const override {
     return render_threading_stats_;
   }
+  void SetAutomaticInstancingEnabled(bool enabled) override {
+    automatic_instancing_enabled_ = enabled;
+  }
+  bool IsAutomaticInstancingEnabled() const override {
+    return automatic_instancing_enabled_;
+  }
 
   // ========== Resource Management (IRenderer interface) ==========
 
@@ -585,6 +591,7 @@ private:
   RenderGraphTransientPoolPolicy transient_pool_policy_;
   RenderThreadingConfig render_threading_config_;
   RenderThreadingStats render_threading_stats_;
+  bool automatic_instancing_enabled_ = true;
   std::unique_ptr<RenderWorkerPool> render_worker_pool_;
   std::unique_ptr<PrepareDrawContext> prepare_draw_context_;
   std::unique_ptr<RecordDrawContext> record_draw_context_;

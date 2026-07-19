@@ -26,6 +26,7 @@ int main(int argc, char** argv) {
   config.window_title = "Leisure Engine - Scene Picking";
   config.window_width = 1280;
   config.window_height = 720;
+  leisure::examples::ApplyExampleRuntimeOptions(runtime.Options(), &config);
   Engine engine;
   if (!engine.Initialize(config)) return 1;
 

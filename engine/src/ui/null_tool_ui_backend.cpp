@@ -172,14 +172,4 @@ std::unique_ptr<ToolUIBackend> CreateToolUIBackend(RHIBackend backend) {
     return CreateNullToolUIBackend();
 }
 
-std::unique_ptr<ToolUIBackend> CreateToolUIBackend() {
-#if defined(LEISURE_DEFAULT_RHI_BACKEND_METAL)
-    return CreateToolUIBackend(RHIBackend::Metal);
-#elif defined(LEISURE_DEFAULT_RHI_BACKEND_D3D12)
-    return CreateToolUIBackend(RHIBackend::D3D12);
-#else
-    return CreateToolUIBackend(RHIBackend::Vulkan);
-#endif
-}
-
 }  // namespace leisure

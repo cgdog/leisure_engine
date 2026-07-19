@@ -14,15 +14,18 @@ are deferred so engine refactoring can continue.
 Configure and build the editor:
 
 ```sh
-cmake --preset editor-vulkan-debug
-cmake --build --preset editor-vulkan-debug
+cmake -S . -B build/editor -DLEISURE_BUILD_EDITOR=ON -DLEISURE_BUILD_EXAMPLES=OFF
+cmake --build build/editor --config Debug --target leisure_editor
 ```
 
 Run the editor:
 
 ```sh
-./build/editor-vulkan-debug/bin/leisure_editor
+./build/editor/bin/leisure_editor
 ```
+
+Visual Studio generators place the Debug executable at
+`build/editor/bin/Debug/leisure_editor.exe`.
 
 The editor is a standalone executable. It uses the engine runtime preview path
 and backend-neutral `leisure::ToolUI` panels.

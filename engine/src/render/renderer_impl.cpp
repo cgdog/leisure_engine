@@ -5465,15 +5465,26 @@ bool Renderer::RenderScenePassInternal(
     }
 
     std::vector<DrawCall> render_draws;
-    const auto auto_instance_start =
-        std::chrono::high_resolution_clock::now();
-    const AutoInstanceBatchResult batch_result = BuildAutoInstancedDraws(
-        visible_draws, shader_pass, color_format, color_attachment_count,
-        has_depth, &render_draws);
-    const double auto_instance_ms =
-        std::chrono::duration<double, std::milli>(
-            std::chrono::high_resolution_clock::now() - auto_instance_start)
-            .count();
+    AutoInstanceBatchResult batch_result;
+    double auto_instance_ms = 0.0;
+    if (automatic_instancing_enabled_) {
+      const auto auto_instance_start =
+          std::chrono::high_resolution_clock::now();
+      batch_result = BuildAutoInstancedDraws(
+          visible_draws, shader_pass, color_format, color_attachment_count,
+          has_depth, &render_draws);
+      auto_instance_ms =
+          std::chrono::duration<double, std::milli>(
+              std::chrono::high_resolution_clock::now() - auto_instance_start)
+              .count();
+    } else {
+      render_draws.reserve(visible_draws.size());
+      for (const DrawCall *draw : visible_draws) {
+        if (draw) {
+          render_draws.push_back(*draw);
+        }
+      }
+    }
     render_threading_stats_.submitted_draw_count += render_draws.size();
     current_frame_max_post_batch_draw_count_ =
         std::max(current_frame_max_post_batch_draw_count_, render_draws.size());
@@ -5484,7 +5495,7 @@ bool Renderer::RenderScenePassInternal(
     render_threading_stats_.draw_reduction_count +=
         batch_result.draw_reduction_count;
     render_threading_stats_.auto_instancing_cpu_time_ms += auto_instance_ms;
-    if (performance_stats_) {
+    if (performance_stats_ && automatic_instancing_enabled_) {
       performance_stats_->RecordCpuScope(
           "render.auto_instancing", "render.visibility", 1,
           auto_instance_ms);

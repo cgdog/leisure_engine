@@ -17,6 +17,17 @@ namespace leisure {
         D3D12,
     };
 
+    /** Returns the default graphics backend for the target platform. */
+    constexpr RHIBackend GetPlatformDefaultRHIBackend() {
+#if defined(_WIN32)
+        return RHIBackend::D3D12;
+#elif defined(__APPLE__)
+        return RHIBackend::Metal;
+#else
+        return RHIBackend::Vulkan;
+#endif
+    }
+
     /** Portable adapter-selection intent. Backends may use their closest
      * native match; Software is intended for validation and CI. */
     enum class RHIAdapterPreference {
@@ -188,14 +199,7 @@ namespace leisure {
      * @brief RHI Device configuration structure.
      */
     struct RHIDeviceConfig {
-        RHIBackend backend =
-#if defined(LEISURE_DEFAULT_RHI_BACKEND_METAL)
-            RHIBackend::Metal;
-#elif defined(LEISURE_DEFAULT_RHI_BACKEND_D3D12)
-            RHIBackend::D3D12;
-#else
-            RHIBackend::Vulkan;
-#endif
+        RHIBackend backend = GetPlatformDefaultRHIBackend();
         std::string application_name = "Leisure Engine";
         uint32_t application_version = 1;
         RHIAdapterPreference adapter_preference =

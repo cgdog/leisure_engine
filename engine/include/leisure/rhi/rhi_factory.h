@@ -34,8 +34,6 @@ namespace leisure {
      * @brief Factory function to create a backend-specific swapchain instance.
      * 
      * @return std::unique_ptr<IRHISwapchain> Backend-specific swapchain implementation.
-     */
+    */
     std::unique_ptr<IRHISwapchain> CreateRHISwapchain(RHIBackend backend);
-    /** Creates a swapchain for the build's default backend. */
-    std::unique_ptr<IRHISwapchain> CreateRHISwapchain();
 }

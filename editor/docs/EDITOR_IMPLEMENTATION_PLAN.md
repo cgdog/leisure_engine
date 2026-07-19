@@ -6,8 +6,7 @@ Implementation progress:
 
 - Editor work is intentionally parked at a buildable, usable preview baseline:
   `LEISURE_BUILD_EDITOR=ON` builds `leisure_editor`, the executable can be
-  launched from `build/editor-vulkan-debug/bin/leisure_editor` when using the
-  `editor-vulkan-debug` preset, and the documented project/scene/asset
+  launched from the configured build directory, and the documented project/scene/asset
   workflows are ready for smoke testing while engine refactoring continues.
 - M1 editor shell is implemented behind `LEISURE_BUILD_EDITOR`.
 - `leisure_editor` starts as a standalone executable, creates a default edit
@@ -988,15 +987,14 @@ LEISURE_BUILD_EDITOR，默认 OFF
 验证：
 
 ```sh
-cmake --preset editor-vulkan-debug
-cmake --build --preset editor-vulkan-debug
-./build/editor-vulkan-debug/bin/leisure_editor
+cmake -S . -B build/editor -DLEISURE_BUILD_EDITOR=ON -DLEISURE_BUILD_EXAMPLES=OFF
+cmake --build build/editor --config Debug --target leisure_editor
+./build/editor/bin/leisure_editor
 ```
 
 当前收尾策略：editor 已进入根 CMake 编译体系，但默认仍为 OFF，避免普通引擎
-重构构建被 editor 目标拖慢或引入额外 UI 面。需要体验 editor 时使用
-`editor-vulkan-debug` preset；需要自定义构建目录时再显式打开
-`LEISURE_BUILD_EDITOR=ON`。
+重构构建被 editor 目标拖慢或引入额外 UI 面。需要体验 editor 时使用独立
+build 目录并显式打开 `LEISURE_BUILD_EDITOR=ON`。
 
 ## 10. 里程碑
 
@@ -1014,8 +1012,8 @@ Status: implemented as the initial standalone shell.
 
 验收：
 
-- `cmake --preset editor-vulkan-debug` 成功。
-- `cmake --build --preset editor-vulkan-debug` 成功。
+- 普通 `cmake -S . -B <build-dir> -DLEISURE_BUILD_EDITOR=ON` 配置成功。
+- `cmake --build <build-dir> --config Debug --target leisure_editor` 成功。
 - 启动后看到场景背景和编辑器面板。
 
 当前实现说明：

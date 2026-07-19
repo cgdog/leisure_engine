@@ -731,14 +731,16 @@ bool MetalRHISwapchain::Initialize(IRHIDevice *device,
   }
   width_ = std::max(1u, config.width);
   height_ = std::max(1u, config.height);
-  vsync_ = config.vsync;
+  display_sync_enabled_ =
+      config.presentation_policy !=
+      PresentationPolicy::UncappedAllowTearing;
   if (surface.type == RHINativeSurfaceType::MacOSMetalLayer) {
     external_layer_ = true;
     layer_ = static_cast<CA::MetalLayer *>(surface.handle);
     layer_->setDevice(device_->NativeDevice());
     layer_->setPixelFormat(MTL::PixelFormatBGRA8Unorm_sRGB);
     layer_->setFramebufferOnly(false);
-    layer_->setDisplaySyncEnabled(vsync_);
+    layer_->setDisplaySyncEnabled(display_sync_enabled_);
     layer_->setDrawableSize(CGSizeMake(width_, height_));
   } else if (surface.type == RHINativeSurfaceType::GLFW) {
     glfw_window_ = surface.handle;
@@ -749,7 +751,7 @@ bool MetalRHISwapchain::Initialize(IRHIDevice *device,
     layer_desc.height = height_;
     layer_desc.srgb = true;
     layer_desc.framebuffer_only = false;
-    layer_desc.vsync = vsync_;
+    layer_desc.display_sync_enabled = display_sync_enabled_;
     layer_ = static_cast<CA::MetalLayer *>(
         platform::CreateOrGetMetalLayerFromGLFWWindow(glfw_window, layer_desc));
   } else {

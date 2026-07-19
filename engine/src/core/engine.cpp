@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <leisure/core/logger.h>
 #include <string>
@@ -651,7 +652,7 @@ bool Engine::Initialize(const EngineConfig &config) {
        resource_locator_->GetMounts()) {
     LOG_INFO("Resource mount {}:// -> {}", mount.scheme, mount.root.string());
   }
-  target_fps_.store(config.target_fps, std::memory_order_relaxed);
+  SetFrameRateLimit(config.frame_rate_limit);
   const std::string backend_error =
       GetRHIBackendSupportError(config.graphics_backend);
   if (!backend_error.empty()) {
@@ -696,7 +697,6 @@ bool Engine::Initialize(const EngineConfig &config) {
   window_config.width = config.window_width;
   window_config.height = config.window_height;
   window_config.resizable = true;
-  window_config.vsync = config.vsync;
   window_config.mode = config.window_mode;
   window_config.decorated = config.window_decorated;
   window_config.transparent = config.window_transparent;
@@ -807,7 +807,7 @@ bool Engine::Initialize(const EngineConfig &config) {
   swapchain_config.height =
       static_cast<uint32_t>(window_->GetFramebufferHeight());
   swapchain_config.max_frames_in_flight = config.max_frames_in_flight;
-  swapchain_config.vsync = window_config.vsync;
+  swapchain_config.presentation_policy = config.presentation_policy;
 
   swapchain_ = CreateRHISwapchain(config.graphics_backend);
   if (!swapchain_) {
@@ -971,8 +971,8 @@ void Engine::Run() {
     if (!Tick()) {
       break;
     }
-    const uint32_t target_fps = GetTargetFPS();
-    if (target_fps == 0) {
+    const double frame_rate_limit = GetFrameRateLimit();
+    if (frame_rate_limit <= 0.0) {
 #if defined(_WIN32)
       timer_resolution.Disable();
 #endif
@@ -985,7 +985,7 @@ void Engine::Run() {
     timer_resolution.Enable();
 #endif
     const auto frame_interval =
-        std::chrono::duration<double>(1.0 / static_cast<double>(target_fps));
+        std::chrono::duration<double>(1.0 / frame_rate_limit);
     const auto deadline =
         frame_start +
         std::chrono::duration_cast<
@@ -1006,6 +1006,17 @@ void Engine::Run() {
     }
   }
   LOG_INFO("Engine loop ended");
+}
+
+void Engine::SetFrameRateLimit(double frames_per_second) {
+  if (!std::isfinite(frames_per_second) || frames_per_second <= 0.0) {
+    frames_per_second = 0.0;
+  }
+  frame_rate_limit_.store(frames_per_second, std::memory_order_relaxed);
+}
+
+double Engine::GetFrameRateLimit() const {
+  return frame_rate_limit_.load(std::memory_order_relaxed);
 }
 
 bool Engine::Tick() {

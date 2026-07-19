@@ -48,11 +48,13 @@ int main(int argc, char *argv[]) {
   config.window_width = 1440;
   config.window_height = 900;
   // The Target FPS control is the sole pacing source in this example.
-  config.vsync = false;
+  config.presentation_policy =
+      PresentationPolicy::UncappedAllowTearing;
   config.enable_tool_ui = true;
   config.enable_performance_stats = true;
   config.enable_cascaded_shadows = true;
 
+  leisure::examples::ApplyExampleRuntimeOptions(runtime.Options(), &config);
   Engine engine;
   if (!engine.Initialize(config))
     return -1;
@@ -158,8 +160,8 @@ int main(int argc, char *argv[]) {
   camera_config.far_plane = far_plane;
   Camera camera(camera_config);
   scene->SetActiveCamera(&camera);
-  int target_fps = 120;
-  engine.SetTargetFPS(static_cast<uint32_t>(target_fps));
+  int frame_rate_limit = 120;
+  engine.SetFrameRateLimit(static_cast<double>(frame_rate_limit));
 
   engine.SetToolUICallback([&](ToolUI &ui) {
     ui.SetNextWindowSize(330.0f, 0.0f);
@@ -200,8 +202,8 @@ int main(int argc, char *argv[]) {
       ui.SliderAngle("Light elevation", &light_elevation, 5.0f, 85.0f);
       ui.SliderFloat("Intensity", &light_intensity, 0.0f, 3.0f);
       ui.SliderFloat("Camera distance", &camera_distance, 8.0f, 40.0f);
-      if (ui.SliderInt("Target FPS", &target_fps, 30, 240)) {
-        engine.SetTargetFPS(static_cast<uint32_t>(target_fps));
+      if (ui.SliderInt("Frame Rate Limit", &frame_rate_limit, 30, 240)) {
+        engine.SetFrameRateLimit(static_cast<double>(frame_rate_limit));
       }
     }
     ui.EndWindow();

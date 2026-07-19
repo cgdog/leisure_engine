@@ -177,7 +177,6 @@ BackendResult RunBackend(RHIBackend backend, uint32_t width, uint32_t height) {
     window_config.width = static_cast<int>(width);
     window_config.height = static_cast<int>(height);
     window_config.resizable = false;
-    window_config.vsync = false;
 
     auto window = CreatePlatformWindow(window_config);
     if (!window || !window->Initialize()) {
@@ -227,7 +226,8 @@ BackendResult RunBackend(RHIBackend backend, uint32_t width, uint32_t height) {
     swapchain_config.height =
         static_cast<uint32_t>(std::max(1, window->GetFramebufferHeight()));
     swapchain_config.max_frames_in_flight = 2;
-    swapchain_config.vsync = false;
+    swapchain_config.presentation_policy =
+        PresentationPolicy::UncappedAllowTearing;
     if (!swapchain->Initialize(device.get(), surface, swapchain_config)) {
         result.messages.push_back("failed to initialize swapchain");
         return result;

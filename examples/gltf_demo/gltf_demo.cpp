@@ -136,7 +136,8 @@ int main(int argc, char* argv[]) {
     std::string env_path = hdr_env_path;
     bool render_skybox = true;
     bool auto_rotate = true;
-    bool vsync = true;
+    PresentationPolicy presentation_policy =
+        PresentationPolicy::Synchronized;
 
     std::vector<std::string> positional_args;
     for (const std::string& arg : runtime.Options().positional_args) {
@@ -147,7 +148,8 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--exr-env") {
             env_path = exr_env_path;
         } else if (arg == "--no-vsync") {
-            vsync = false;
+            presentation_policy =
+                PresentationPolicy::UncappedAllowTearing;
         } else {
             positional_args.push_back(arg);
         }
@@ -167,17 +169,20 @@ int main(int argc, char* argv[]) {
     LOG_INFO("Model path: {}", model_path);
     LOG_INFO("Env map path: {}", env_path);
     LOG_INFO("Skybox: {}", render_skybox ? "enabled" : "disabled");
-    LOG_INFO("VSync: {}", vsync ? "enabled" : "disabled");
+    LOG_INFO("Presentation: {}",
+             presentation_policy == PresentationPolicy::Synchronized
+                 ? "synchronized"
+                 : "uncapped, tearing allowed");
 
     EngineConfig config;
     config.window_title = "Leisure Engine - glTF PBR Demo (DamagedHelmet)";
     config.window_width = 1280;
     config.window_height = 720;
-    config.vsync = vsync;
+    config.presentation_policy = presentation_policy;
     config.enable_performance_stats = true;
     config.input.default_actions.secondary = {
         InputBinding::CreateMouseButton(MouseButton::Left)};
-    // config.graphics_backend = RHIBackend::D3D12;
+    leisure::examples::ApplyExampleRuntimeOptions(runtime.Options(), &config);
 
     Engine engine;
     if (!engine.Initialize(config)) {

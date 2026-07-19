@@ -1,6 +1,8 @@
+#include <leisure/core/engine.h>
 #include <leisure/render/renderer.h>
 #include <leisure/rhi/rhi_command_buffer.h>
 #include <leisure/rhi/rhi_device.h>
+#include <leisure/rhi/rhi_factory.h>
 
 #include <gtest/gtest.h>
 
@@ -8,6 +10,31 @@
 
 namespace leisure {
 namespace {
+
+TEST(RHIBackendSelectionTest, ConfigDefaultsToPlatformBackend) {
+    const EngineConfig engine_config;
+    const RHIDeviceConfig device_config;
+
+    EXPECT_EQ(engine_config.graphics_backend,
+              GetPlatformDefaultRHIBackend());
+    EXPECT_EQ(device_config.backend, GetPlatformDefaultRHIBackend());
+}
+
+TEST(RHIBackendSelectionTest, BuildIncludesEveryPlatformBackend) {
+#if defined(_WIN32)
+    EXPECT_TRUE(IsRHIBackendSupported(RHIBackend::D3D12));
+    EXPECT_TRUE(IsRHIBackendSupported(RHIBackend::Vulkan));
+    EXPECT_FALSE(IsRHIBackendSupported(RHIBackend::Metal));
+#elif defined(__APPLE__)
+    EXPECT_TRUE(IsRHIBackendSupported(RHIBackend::Metal));
+    EXPECT_TRUE(IsRHIBackendSupported(RHIBackend::Vulkan));
+    EXPECT_FALSE(IsRHIBackendSupported(RHIBackend::D3D12));
+#else
+    EXPECT_TRUE(IsRHIBackendSupported(RHIBackend::Vulkan));
+    EXPECT_FALSE(IsRHIBackendSupported(RHIBackend::Metal));
+    EXPECT_FALSE(IsRHIBackendSupported(RHIBackend::D3D12));
+#endif
+}
 
 class FakeRHIDevice final : public IRHIDevice {
 public:

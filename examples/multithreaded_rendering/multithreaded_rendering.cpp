@@ -24,18 +24,23 @@ using namespace leisure;
 
 namespace {
 
-constexpr int kMinObjectCount = 1000;
-constexpr int kMaxObjectCount = 20000;
-constexpr int kDefaultObjectCount = 8000;
+constexpr int kMinObjectCount = 512;
+constexpr int kMaxObjectCount = 8192;
+constexpr int kDefaultObjectCount = 4096;
+constexpr int kBenchmarkObjectCount = 4096;
 constexpr uint32_t kBenchmarkWarmupFrames = 30;
-constexpr uint32_t kBenchmarkSampleFrames = 120;
+constexpr uint32_t kBenchmarkEdgeSampleFrames = 60;
+constexpr uint32_t kBenchmarkCenterSampleFrames = 120;
+constexpr uint32_t kBenchmarkSamplesPerMode = 120;
 
 enum class BenchmarkPhase {
   Idle,
-  SerialWarmup,
-  SerialSample,
+  FirstSerialWarmup,
+  FirstSerialSample,
   ParallelWarmup,
   ParallelSample,
+  FinalSerialWarmup,
+  FinalSerialSample,
   Complete,
 };
 
@@ -98,7 +103,7 @@ public:
   void Start(Engine &engine, bool exit_when_complete) {
     serial_ = BenchmarkSamples{};
     parallel_ = BenchmarkSamples{};
-    phase_ = BenchmarkPhase::SerialWarmup;
+    phase_ = BenchmarkPhase::FirstSerialWarmup;
     phase_frame_ = 0;
     exit_when_complete_ = exit_when_complete;
     engine.SetMultithreadedRenderingEnabled(false);
@@ -110,21 +115,27 @@ public:
       return;
     }
 
-    const bool expect_parallel =
-        phase_ == BenchmarkPhase::ParallelWarmup ||
-        phase_ == BenchmarkPhase::ParallelSample;
+    const bool expect_parallel = phase_ == BenchmarkPhase::ParallelWarmup ||
+                                 phase_ == BenchmarkPhase::ParallelSample;
     const RenderThreadingStats stats = engine.GetRenderThreadingStats();
     if (stats.requested_enabled != expect_parallel) {
       return;
     }
 
-    const bool warming_up = phase_ == BenchmarkPhase::SerialWarmup ||
-                            phase_ == BenchmarkPhase::ParallelWarmup;
+    const bool warming_up =
+        phase_ == BenchmarkPhase::FirstSerialWarmup ||
+        phase_ == BenchmarkPhase::ParallelWarmup ||
+        phase_ == BenchmarkPhase::FinalSerialWarmup;
     ++phase_frame_;
     if (warming_up) {
       if (phase_frame_ >= kBenchmarkWarmupFrames) {
-        phase_ = expect_parallel ? BenchmarkPhase::ParallelSample
-                                 : BenchmarkPhase::SerialSample;
+        if (phase_ == BenchmarkPhase::FirstSerialWarmup) {
+          phase_ = BenchmarkPhase::FirstSerialSample;
+        } else if (phase_ == BenchmarkPhase::ParallelWarmup) {
+          phase_ = BenchmarkPhase::ParallelSample;
+        } else {
+          phase_ = BenchmarkPhase::FinalSerialSample;
+        }
         phase_frame_ = 0;
       }
       return;
@@ -162,13 +173,23 @@ public:
     samples.secondary_command_buffer_count +=
         static_cast<double>(stats.secondary_command_buffer_count);
 
-    if (samples.count < kBenchmarkSampleFrames) {
+    const uint32_t phase_sample_count =
+        phase_ == BenchmarkPhase::ParallelSample
+            ? kBenchmarkCenterSampleFrames
+            : kBenchmarkEdgeSampleFrames;
+    if (phase_frame_ < phase_sample_count) {
       return;
     }
-    if (!expect_parallel) {
+    if (phase_ == BenchmarkPhase::FirstSerialSample) {
       phase_ = BenchmarkPhase::ParallelWarmup;
       phase_frame_ = 0;
       engine.SetMultithreadedRenderingEnabled(true);
+      return;
+    }
+    if (phase_ == BenchmarkPhase::ParallelSample) {
+      phase_ = BenchmarkPhase::FinalSerialWarmup;
+      phase_frame_ = 0;
+      engine.SetMultithreadedRenderingEnabled(false);
       return;
     }
 
@@ -186,31 +207,52 @@ public:
   bool HasResult() const { return phase_ == BenchmarkPhase::Complete; }
 
   bool IsSampling() const {
-    return phase_ == BenchmarkPhase::SerialSample ||
-           phase_ == BenchmarkPhase::ParallelSample;
+    return phase_ == BenchmarkPhase::FirstSerialSample ||
+           phase_ == BenchmarkPhase::ParallelSample ||
+           phase_ == BenchmarkPhase::FinalSerialSample;
+  }
+
+  uint32_t PhaseTargetFrames() const {
+    if (!IsSampling()) {
+      return kBenchmarkWarmupFrames;
+    }
+    return phase_ == BenchmarkPhase::ParallelSample
+               ? kBenchmarkCenterSampleFrames
+               : kBenchmarkEdgeSampleFrames;
   }
 
   bool IsComparable() const {
-    return HasResult() && serial_.count == kBenchmarkSampleFrames &&
-           parallel_.count == kBenchmarkSampleFrames &&
+    const bool uses_independent_draws =
+        serial_.signature.visible_draw_count ==
+            serial_.signature.submitted_draw_count &&
+        serial_.signature.instanced_batch_count == 0 &&
+        serial_.signature.instanced_instance_count == 0 &&
+        serial_.signature.draw_reduction_count == 0;
+    return HasResult() && serial_.count == kBenchmarkSamplesPerMode &&
+           parallel_.count == kBenchmarkSamplesPerMode &&
            serial_.signature_initialized && parallel_.signature_initialized &&
            serial_.signature_stable && parallel_.signature_stable &&
            serial_.expected_path_used && parallel_.expected_path_used &&
-           serial_.signature == parallel_.signature;
+           serial_.signature == parallel_.signature &&
+           uses_independent_draws;
   }
 
   const char *PhaseName() const {
     switch (phase_) {
     case BenchmarkPhase::Idle:
       return "Idle";
-    case BenchmarkPhase::SerialWarmup:
-      return "Single-threaded warm-up";
-    case BenchmarkPhase::SerialSample:
-      return "Single-threaded sample";
+    case BenchmarkPhase::FirstSerialWarmup:
+      return "First single-threaded warm-up";
+    case BenchmarkPhase::FirstSerialSample:
+      return "First single-threaded sample";
     case BenchmarkPhase::ParallelWarmup:
       return "Multithreaded warm-up";
     case BenchmarkPhase::ParallelSample:
       return "Multithreaded sample";
+    case BenchmarkPhase::FinalSerialWarmup:
+      return "Final single-threaded warm-up";
+    case BenchmarkPhase::FinalSerialSample:
+      return "Final single-threaded sample";
     case BenchmarkPhase::Complete:
       return "Complete";
     }
@@ -251,6 +293,16 @@ double VisibilityPrepareSpeedup(const ControlledBenchmark &benchmark) {
              : 0.0;
 }
 
+double RenderFrameSpeedup(const ControlledBenchmark &benchmark) {
+  const BenchmarkSamples &serial = benchmark.Serial();
+  const BenchmarkSamples &parallel = benchmark.Parallel();
+  const double parallel_ms =
+      parallel.Average(parallel.render_frame_cpu_time_ms);
+  return parallel_ms > 0.0
+             ? serial.Average(serial.render_frame_cpu_time_ms) / parallel_ms
+             : 0.0;
+}
+
 bool WriteBenchmarkReport(const std::filesystem::path &path,
                           const ControlledBenchmark &benchmark,
                           std::string *error_message) {
@@ -280,13 +332,16 @@ bool WriteBenchmarkReport(const std::filesystem::path &path,
   };
   output << std::fixed << std::setprecision(4);
   output << "{\n";
-  output << "  \"schema_version\": 2,\n";
+  output << "  \"schema_version\": 4,\n";
   output << "  \"comparable\": "
          << (benchmark.IsComparable() ? "true" : "false") << ",\n";
   output << "  \"cpu_frame_speedup\": " << CpuFrameSpeedup(benchmark)
          << ",\n";
   output << "  \"visibility_prepare_speedup\": "
          << VisibilityPrepareSpeedup(benchmark) << ",\n";
+  output << "  \"render_frame_speedup\": "
+         << RenderFrameSpeedup(benchmark) << ",\n";
+  output << "  \"automatic_instancing_enabled\": false,\n";
   output << "  \"single_threaded\": {\n";
   output << "    \"samples\": " << serial.count << ",\n";
   output << "    \"cpu_frame_time_ms\": " << CpuFrameAverage(serial)
@@ -445,7 +500,8 @@ int main(int argc, char *argv[]) {
   config.window_height = 900;
   // This is a performance comparison example. Keep presentation uncapped and
   // disable validation so Vulkan and D3D12 measure the same release workload.
-  config.vsync = false;
+  config.presentation_policy =
+      PresentationPolicy::UncappedAllowTearing;
   config.enable_graphics_debug_validation = false;
   config.enable_tool_ui = true;
   config.enable_performance_stats = true;
@@ -457,6 +513,7 @@ int main(int argc, char *argv[]) {
   config.render_threading.min_draws_per_recording_job = 64;
   config.render_threading.max_secondary_command_buffers_per_pass = 8;
 
+  examples::ApplyExampleRuntimeOptions(runtime.Options(), &config);
   Engine engine;
   if (!engine.Initialize(config)) {
     return -1;
@@ -468,6 +525,9 @@ int main(int argc, char *argv[]) {
   IWindow *window = engine.GetWindow();
   InputSystem *input = engine.GetInputSystem();
   scene->SetAutoRenderViewEnabled(false);
+  // This example measures worker visibility and native command recording.
+  // Keep every visible object as one submitted draw in both A/B phases.
+  renderer->SetAutomaticInstancingEnabled(false);
 
   auto shader =
       assets->LoadShader("engine://shaders/multithreaded_color.leshader");
@@ -486,7 +546,7 @@ int main(int argc, char *argv[]) {
   constexpr int kRows = (kMaxObjectCount + kColumns - 1) / kColumns;
   const std::vector<int> grid_order =
       MakeCenteredGridOrder(kColumns, kRows, kMaxObjectCount);
-  const int palette_side = run_cli_benchmark ? 16 : 4;
+  constexpr int palette_side = 4;
   std::vector<MaterialHandle> palette_materials(
       static_cast<size_t>(palette_side * palette_side));
   for (int z = 0; z < palette_side; ++z) {
@@ -500,8 +560,8 @@ int main(int argc, char *argv[]) {
     }
   }
 
-  int active_object_count =
-      run_cli_benchmark ? kMaxObjectCount : kDefaultObjectCount;
+  int active_object_count = run_cli_benchmark ? kBenchmarkObjectCount
+                                               : kDefaultObjectCount;
   bool animate_objects = false;
   bool frustum_culling = true;
   bool applied_frustum_culling = frustum_culling;
@@ -616,12 +676,13 @@ int main(int argc, char *argv[]) {
       ui.EndDisabled();
 
       ui.Separator();
+      ui.Text("Automatic instancing: disabled for this example");
       if (!benchmark.IsRunning() &&
           ui.Button(benchmark.HasResult() ? "Run fair stress A/B again"
-                                          : "Run fair stress A/B (20k)")) {
+                                          : "Run independent-draw A/B (4k)")) {
         animate_objects = false;
         reset_camera();
-        active_object_count = kMaxObjectCount;
+        active_object_count = kBenchmarkObjectCount;
         ensure_object_capacity(active_object_count);
         ApplyObjectVisibility(scene, objects, active_object_count);
         applied_object_count = active_object_count;
@@ -631,8 +692,7 @@ int main(int argc, char *argv[]) {
       ui.TextFormat("Benchmark: %s", benchmark.PhaseName());
       if (benchmark.IsRunning()) {
         ui.TextFormat("Phase progress: %u / %u", benchmark.PhaseFrame(),
-                      benchmark.IsSampling() ? kBenchmarkSampleFrames
-                                             : kBenchmarkWarmupFrames);
+                      benchmark.PhaseTargetFrames());
         ui.Text("Controls are locked; animation is disabled.");
       }
       if (benchmark.HasResult()) {
@@ -650,6 +710,8 @@ int main(int argc, char *argv[]) {
                       CpuFrameSpeedup(benchmark));
         ui.TextFormat("Visibility speedup: %.3fx",
                       VisibilityPrepareSpeedup(benchmark));
+        ui.TextFormat("RenderFrame speedup: %.3fx",
+                      RenderFrameSpeedup(benchmark));
         ui.TextFormat(
             "Visibility prepare: %.3f ms -> %.3f ms",
             serial.Average(serial.visibility_prepare_cpu_time_ms),
@@ -790,7 +852,9 @@ int main(int argc, char *argv[]) {
               << "CPU frame speedup: " << CpuFrameSpeedup(benchmark)
               << "x\n"
               << "Visibility prepare speedup: "
-              << VisibilityPrepareSpeedup(benchmark) << "x\n";
+              << VisibilityPrepareSpeedup(benchmark) << "x\n"
+              << "RenderFrame speedup: " << RenderFrameSpeedup(benchmark)
+              << "x\n";
   }
   if (!benchmark_report_path.empty() &&
       !WriteBenchmarkReport(benchmark_report_path, benchmark, &report_error)) {

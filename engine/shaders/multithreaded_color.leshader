@@ -3,7 +3,7 @@
   "properties": {"baseColor": {"type": "vector4", "default": [1, 1, 1, 1]}},
   "passes": [{
     "name": "Forward", "type": "Forward",
-    "vertex": {"source": "./instanced_color.vert.slang"},
+    "vertex": {"source": "./multithreaded_color.vert.slang"},
     "fragment": {"source": "./multithreaded_color.frag.slang"}
   }]
 }

@@ -109,6 +109,7 @@ int main(int argc, char *argv[]) {
   config.enable_tool_ui = true;
   config.enable_overlay_ui = true;
   config.enable_performance_stats = !runtime_options.perf_report_path.empty();
+  leisure::examples::ApplyExampleRuntimeOptions(runtime.Options(), &config);
   Engine engine;
   if (!engine.Initialize(config)) {
     LOG_ERROR("Failed to initialize engine");

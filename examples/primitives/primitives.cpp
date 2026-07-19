@@ -46,6 +46,7 @@ int main(int argc, char *argv[]) {
   config.input.default_actions.secondary = {
       InputBinding::CreateMouseButton(MouseButton::Left)};
 
+  leisure::examples::ApplyExampleRuntimeOptions(runtime.Options(), &config);
   Engine engine;
   if (!engine.Initialize(config)) {
     LOG_ERROR("Failed to initialize engine");

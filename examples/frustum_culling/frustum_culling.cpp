@@ -48,6 +48,7 @@ int main(int argc, char *argv[]) {
   config.enable_tool_ui = true;
   config.enable_performance_stats = true;
 
+  leisure::examples::ApplyExampleRuntimeOptions(runtime.Options(), &config);
   Engine engine;
   if (!engine.Initialize(config))
     return -1;

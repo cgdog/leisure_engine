@@ -7,7 +7,7 @@
 - Supported paths include forward, Forward+ local-light culling, deferred geometry/lighting, instancing, transparency, custom meshes, and multiple viewports.
 - The canonical cross-backend coordinate, clip-space, viewport, UV, cubemap-face, skybox, shadow, and render-texture contract is documented in `docs/RENDERING_COORDINATE_CONVENTIONS.md`. Keep shared shader math canonical and isolate native viewport adaptation in each RHI backend; do not add unexplained backend-specific flips.
 - Defaults added while conforming a Material to a Shader schema are non-lossy and should not emit migration warnings. Warn when authored values are removed or reset because of a type mismatch.
-- CPU auto-instancing is conservative: compatible draws must share the same Material resource and sparse draw overrides as well as pipeline, mesh, and submesh. It runs independently of `RenderThreadingConfig::enabled`; never use a threading toggle to change instancing or submitted-draw semantics. Compatible batches for a pass are packed into one transient `InstanceData` buffer and bind byte ranges through `DrawCall::instance_buffer_offset`; do not regress to one transient allocation per batch. Reuse palette Material handles in stress scenes instead of manufacturing one equivalent resource per node.
+- CPU auto-instancing is conservative: compatible draws must share the same Material resource and sparse draw overrides as well as pipeline, mesh, and submesh. It runs independently of `RenderThreadingConfig::enabled` and can be explicitly controlled through `IRenderer::SetAutomaticInstancingEnabled`; never use a threading toggle to change instancing or submitted-draw semantics. Compatible batches for a pass are packed into one transient `InstanceData` buffer and bind byte ranges through `DrawCall::instance_buffer_offset`; do not regress to one transient allocation per batch. The `multithreaded_rendering` benchmark disables it for both phases so every visible object remains an independent submitted draw.
 - Multithreaded rendering worker-partitions immutable draw visibility preparation and native graphics recording. The calling thread resolves pipelines, allocates/writes bind groups, uploads automatic-instance data, and builds immutable prepared draw packets; workers only consume those packets and record backend commands. Secondary eligibility uses the prior completed frame's maximum post-instancing draw count, so heavily instanced scenes with only a few submitted draws stay inline. `RenderThreadingStats` separates visibility, automatic instancing, command preparation, command recording, wait, and secondary-list counts. `worker_wait_time_ms` is included within visibility `prepare_cpu_time_ms`. See `docs/PARALLEL_COMMAND_RECORDING_DESIGN.md` and use the controlled `multithreaded_rendering --benchmark-ab` path for comparisons.
 
 ## RenderGraph and textures
@@ -67,15 +67,16 @@
   hint. It never implies a render-pass clear; attachment load/clear behavior
   remains explicit in command/RenderGraph attachment ops.
 - Presentation consumes canonical linear renderer output through an sRGB swapchain attachment on every backend. D3D12 flip-model resources remain `B8G8R8A8_UNORM` but use a compatible `B8G8R8A8_UNORM_SRGB` RTV and report the sRGB RHI format; Vulkan selects an sRGB surface format rather than silently falling back to UNORM. Captures represent the encoded presented image.
-- `EngineConfig::vsync` has the same policy on every backend: enabled maps to synchronized presentation (Vulkan FIFO and D3D12 interval one); disabled requests uncapped presentation (Vulkan Immediate, then Mailbox fallback, and D3D12 interval zero). Never compare backend FPS with different present policies.
+- `EngineConfig::presentation_policy` and `SwapchainConfig::presentation_policy` express product goals through `PresentationPolicy`: `Synchronized` maps to Vulkan FIFO, D3D12 interval one, and Metal display sync; `LowLatencyNoTearing` prefers Vulkan Mailbox, uses D3D12 flip-model interval zero without the tearing flag, and falls back to display-synchronized Metal; `UncappedAllowTearing` prefers Vulkan Immediate then Mailbox/FIFO, uses D3D12 interval zero with tearing when supported, and disables Metal display sync. `EngineConfig::frame_rate_limit` is an independent CPU limiter. Never compare backend FPS with different presentation policies or frame limits.
 - Translate engine-owned flags and enums, including `ShaderStage`, explicitly
   in every backend; numeric compatibility with Vulkan, Metal, or another native
   API is never part of the RHI contract.
 - Construct backends only through `rhi_factory`. Vulkan, Metal, and D3D12
-  implement the hardened contract; compile only the platform-supported
-  backends and select among compiled backends through engine configuration.
-- Platform-default builds select D3D12 on Windows, Metal on macOS, and Vulkan
-  on Linux. Windows/D3D12 is the primary development and validation target;
+  implement the hardened contract. Ordinary builds compile every backend
+  supported by the target platform, and `EngineConfig::graphics_backend`
+  selects one when an Engine instance starts.
+- `EngineConfig::graphics_backend` defaults to D3D12 on Windows, Metal on
+  macOS, and Vulkan on Linux. Windows/D3D12 is the primary development and validation target;
   keep backend contracts portable while Linux/macOS native work is deferred.
 - Follow ADR 0004 and run RHI conformance tests for contract changes.
 - For D3D12 changes, follow `docs/D3D12_RHI_INTEGRATION_PLAN.md`; it records the

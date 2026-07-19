@@ -65,7 +65,7 @@ void* CreateOrGetMetalLayerFromGLFWWindow(GLFWwindow* window,
     layer.pixelFormat =
         desc.srgb ? MTLPixelFormatBGRA8Unorm_sRGB : MTLPixelFormatBGRA8Unorm;
     layer.framebufferOnly = desc.framebuffer_only ? YES : NO;
-    layer.displaySyncEnabled = desc.vsync ? YES : NO;
+    layer.displaySyncEnabled = desc.display_sync_enabled ? YES : NO;
     layer.contentsScale = view.window ?
         view.window.backingScaleFactor : NSScreen.mainScreen.backingScaleFactor;
     if (desc.debug_name) {

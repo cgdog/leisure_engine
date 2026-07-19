@@ -8,6 +8,22 @@
 #include "leisure/rhi/rhi_texture.h"
 
 namespace leisure {
+    /**
+     * @brief Backend-neutral presentation behavior requested by a product.
+     *
+     * Backends map these goals to their native present modes. A policy may
+     * fall back to the next safest supported behavior, but native API enums
+     * and platform-specific queue semantics are never exposed to applications.
+     */
+    enum class PresentationPolicy {
+        /** Tear-free display synchronization with stable FIFO-like pacing. */
+        Synchronized,
+        /** Prefer the newest ready frame without tearing or running FIFO-deep. */
+        LowLatencyNoTearing,
+        /** Present without display synchronization; visible tearing is allowed. */
+        UncappedAllowTearing,
+    };
+
     /** Backend-owned synchronization attached to one acquired image. */
     class IRHIPresentToken {
     public:
@@ -47,7 +63,9 @@ namespace leisure {
         uint32_t width = 0;
         uint32_t height = 0;
         uint32_t max_frames_in_flight = 3;
-        bool vsync = true;
+        /** Product-level presentation goal mapped by the active RHI backend. */
+        PresentationPolicy presentation_policy =
+            PresentationPolicy::Synchronized;
     };
 
     /**
@@ -155,7 +173,6 @@ namespace leisure {
      * @brief Factory function to create a backend-specific swapchain instance.
      * 
      * @return std::unique_ptr<IRHISwapchain> Backend-specific swapchain implementation.
-     */
+    */
     std::unique_ptr<IRHISwapchain> CreateRHISwapchain(RHIBackend backend);
-    std::unique_ptr<IRHISwapchain> CreateRHISwapchain();
 }

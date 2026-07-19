@@ -70,6 +70,7 @@ int main(int argc, char *argv[]) {
   config.cascaded_shadows.bias = 0.00045f;
   config.cascaded_shadows.normal_bias = 0.0010f;
 
+  leisure::examples::ApplyExampleRuntimeOptions(runtime.Options(), &config);
   Engine engine;
   if (!engine.Initialize(config))
     return -1;

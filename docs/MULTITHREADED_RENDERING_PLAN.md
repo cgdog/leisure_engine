@@ -40,9 +40,10 @@ leisure_engine 在本方案落地前还不支持真正的多线程渲染。
 - GPU command buffer 录制仍在主线程执行，实例化走现有 backend-neutral
   RHI `Draw/DrawIndexed(..., instance_count)` 和 storage buffer 绑定。因此
   Vulkan、Metal，以及未来增加的 D3D12 backend 都能沿用同一条安全路径。
-- `examples/multithreaded_rendering` 提供大量独立 scene nodes、ToolUI
-  开关和公平的 20,000-object 自动 A/B。两阶段使用相同的自动实例化、
-  可见性、提交计数和场景状态，只通过 worker 准备展示多线程路径优势。
+- `examples/multithreaded_rendering` 提供中等规模的独立 scene nodes、ToolUI
+  开关和公平的 4,096-object 自动 A/B。example 通过
+  `IRenderer::SetAutomaticInstancingEnabled(false)` 和专用非实例化 vertex shader
+  保证每个 visible object 都对应一个 submitted draw；两种模式只改变 worker 路径。
 - `Renderer::RenderFrame` 在同步命令录制期间直接读取 engine-owned immutable
   `RenderFrameData`，不再通过 `SubmitFrameData` 深拷贝整批 material/draw 数据。
 - material batch hash 不分配临时字符串数组，draw 到 batch 的映射使用连续 index
@@ -318,9 +319,9 @@ ToolUI 控件：
 
 - `Enable multithreaded rendering` checkbox：调用
   `Engine::SetMultithreadedRenderingEnabled`，默认关闭。
-- `Object count` slider：调整物体数量，建议范围 1,000 到 20,000。
-  example 启动时只创建默认 8,000 个节点；向上调整时按需扩容，避免为了 slider
-  上限让每帧无意义地更新和遍历 20,000 个节点。
+- `Object count` slider：调整物体数量，范围 512 到 8,192。
+  example 默认和 benchmark 都使用 4,096 个节点；向上调整时按需扩容，避免以
+  20,000 级极端 scene extraction 负载掩盖并行命令录制收益。
 - `Worker count` slider：0 表示自动，1 到 N 表示固定 worker 数。
 - `Min draws per job` slider：调整 job 粒度。
 - `Frustum culling` checkbox。
@@ -335,17 +336,19 @@ UI 指标：
 - submitted draw count、instanced batch count、instanced object count、
   draw reduction count。
 - queue high-water mark 和 fallback reason。
-- 自动公平 A/B：锁定 20,000-object 静态场景，分别预热和采样两个路径，
-  展示 CPU frame speedup、visibility speedup 和工作量一致性 PASS/FAIL。
+- 自动公平 A/B：锁定 4,096 个独立 draw，禁用动画、validation、VSync 和自动
+  实例化；按 single 60 帧、multi 120 帧、single 60 帧的对称顺序采样，并在每次
+  模式切换后预热。展示 CPU frame、RenderFrame、visibility speedup 和工作量
+  一致性 PASS/FAIL。
 
 验收方式：
 
 1. 默认启动为单线程，视觉输出正确。
 2. UI 勾选多线程后，下一帧或下一个 frame boundary 生效。
 3. 关闭多线程后回到原单线程路径。
-4. 两种模式的 source、visible、submitted、instanced batch/object 和 draw
-   reduction 计数必须一致；draw-heavy 场景的 visibility prepare 时间应改善，
-   低 draw 数时不应明显变慢。
+4. 两种模式的 source、visible、submitted 计数必须一致，且 `visible == submitted`、
+   instanced batch/object 与 draw reduction 必须全部为零；draw-heavy 场景的
+   RenderFrame 或 visibility prepare 时间应改善，低 draw 数时不应明显变慢。
 5. example 加入 `examples/CMakeLists.txt`，并纳入 smoke runner 的可选
    GPU example 列表。
 

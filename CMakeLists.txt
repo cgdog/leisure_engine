@@ -17,6 +17,14 @@ endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
+get_property(_leisure_is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(_leisure_is_multi_config)
+    set(LEISURE_RUNTIME_OUTPUT_DIRECTORY
+        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>")
+else()
+    set(LEISURE_RUNTIME_OUTPUT_DIRECTORY
+        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+endif()
 
 option(LEISURE_BUILD_EXAMPLES "Build Leisure Engine development examples" ON)
 option(LEISURE_BUILD_EDITOR "Build Leisure Engine editor" OFF)
@@ -70,6 +78,16 @@ if(LEISURE_BUILD_EDITOR)
 endif()
 
 if(LEISURE_BUILD_TESTS)
+    add_executable(leisure_example_runtime_options_tests
+        examples/common/example_runtime_options_tests.cpp)
+    target_include_directories(leisure_example_runtime_options_tests
+        PRIVATE examples/common)
+    target_link_libraries(leisure_example_runtime_options_tests
+        PRIVATE leisure_engine GTest::gtest_main)
+    add_test(
+        NAME leisure_example_runtime_options_tests
+        COMMAND leisure_example_runtime_options_tests)
+
     add_test(
         NAME leisure_shared_ptr_allowlist_check
         COMMAND
@@ -134,7 +152,7 @@ if(LEISURE_BUILD_TESTS)
             "${PROJECT_SOURCE_DIR}/tools/example_smoke_runner.py"
             --dry-run
             --bin-dir
-            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+            "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}"
             --artifact-dir
             "${CMAKE_BINARY_DIR}/test_artifacts/example_smoke_display_dry_run"
             --summary
@@ -232,7 +250,7 @@ if(LEISURE_BUILD_TESTS)
 
         set(_leisure_display_smoke_args
             --bin-dir
-            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+            "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}"
             --artifact-dir
             "${CMAKE_BINARY_DIR}/test_artifacts/example_smoke_display"
             --summary
@@ -278,68 +296,68 @@ if(LEISURE_BUILD_TESTS)
 endif()
 
 add_custom_target(leisure_runtime_assets ALL
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/engine/shaders"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/engine/shaders"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${PROJECT_SOURCE_DIR}/engine/shaders"
-            "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/engine/shaders"
+            "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/engine/shaders"
     COMMENT "Copying runtime shaders"
 )
 
 if(LEISURE_BUILD_EXAMPLES)
     add_custom_target(leisure_example_assets ALL
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/gltf_demo"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/gltf_demo"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/gltf_demo/DamagedHelmet.glb"
-                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/gltf_demo/DamagedHelmet.glb"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/gltf_demo/DamagedHelmet.glb"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
-                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/gltf_demo/environment.hdr"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/gltf_demo/environment.hdr"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/gltf_demo/quarry_01_1k.exr"
-                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/gltf_demo/quarry_01_1k.exr"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/gltf_demo/quarry_01_1k.exr"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/gltf_demo/ENVIRONMENT_ASSET_LICENSE.md"
-                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/gltf_demo/ENVIRONMENT_ASSET_LICENSE.md"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/compressed_textures"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/gltf_demo/ENVIRONMENT_ASSET_LICENSE.md"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/compressed_textures"
         COMMAND ${CMAKE_COMMAND} -E copy_directory
                 "${PROJECT_SOURCE_DIR}/examples/compressed_textures/assets"
-                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/compressed_textures"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/compressed_textures"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/compressed_textures/ASSET_LICENSE.md"
-                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/compressed_textures/ASSET_LICENSE.md"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/primitives"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/compressed_textures/ASSET_LICENSE.md"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/primitives"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/primitives/checkerboard.png"
-                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/primitives/checkerboard.png"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/animation_demo"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/primitives/checkerboard.png"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/animation_demo"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/animation_demo/Fox.glb"
-                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/animation_demo/Fox.glb"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/animation_demo/Fox.glb"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/animation_demo/ASSET_LICENSE.md"
-                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/animation_demo/ASSET_LICENSE.md"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/physics"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/animation_demo/ASSET_LICENSE.md"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/physics"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
-                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/physics/environment.hdr"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/pbr_refraction"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/physics/environment.hdr"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/pbr_refraction"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
-                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/pbr_refraction/environment.hdr"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/pbr_scattering"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/pbr_refraction/environment.hdr"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/pbr_scattering"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
-                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/pbr_scattering/environment.hdr"
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/audio"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/pbr_scattering/environment.hdr"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/audio"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/audio/bgm.ogg"
-                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/audio/bgm.ogg"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/audio/bgm.ogg"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/audio/sfx.wav"
-                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/audio/sfx.wav"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/audio/sfx.wav"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/audio/ui.mp3"
-                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/audio/ui.mp3"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/audio/ui.mp3"
         COMMENT "Copying example assets"
     )
     add_dependencies(leisure_example_assets leisure_runtime_assets)

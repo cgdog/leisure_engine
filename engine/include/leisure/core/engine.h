@@ -43,20 +43,16 @@ namespace leisure {
     struct EngineConfig {
         std::string application_name = "Leisure Engine";
         std::string window_title = "Leisure Engine";
-        RHIBackend graphics_backend =
-#if defined(LEISURE_DEFAULT_RHI_BACKEND_METAL)
-            RHIBackend::Metal;
-#elif defined(LEISURE_DEFAULT_RHI_BACKEND_D3D12)
-            RHIBackend::D3D12;
-#else
-            RHIBackend::Vulkan;
-#endif
+        /** Graphics backend selected when this Engine instance starts. */
+        RHIBackend graphics_backend = GetPlatformDefaultRHIBackend();
         RHIAdapterPreference graphics_adapter_preference =
             RHIAdapterPreference::Default;
         bool enable_graphics_debug_validation = true;
         uint32_t window_width = 1280;
         uint32_t window_height = 720;
-        bool vsync = true;
+        /** Backend-neutral swapchain presentation goal. */
+        PresentationPolicy presentation_policy =
+            PresentationPolicy::Synchronized;
         WindowMode window_mode = WindowMode::Windowed;
         bool window_decorated = true;
         bool window_transparent = false;
@@ -67,10 +63,10 @@ namespace leisure {
         /**
          * @brief CPU-side frame-rate limit in frames per second.
          *
-         * A value of 0 disables the explicit limit. Vertical synchronization
-         * may still limit presentation independently.
+         * A non-positive value disables the explicit limit. Presentation
+         * policy remains independent and may impose its own display pacing.
          */
-        uint32_t target_fps = 0;
+        double frame_rate_limit = 0.0;
         bool enable_tool_ui = false;
         bool enable_overlay_ui = false;
         /** Enables development-time `.leshader` and stage dependency polling. */
@@ -224,22 +220,19 @@ namespace leisure {
         bool IsShutdownRequested() const { return shutdown_requested_; }
 
         /**
-         * @brief Changes the CPU-side frame-rate limit at runtime.
+         * @brief Changes the independent CPU-side frame-rate limit at runtime.
          *
-         * @param target_fps Frames per second, or 0 to disable the limit.
-         * Vertical synchronization remains independent of this setting.
+         * @param frames_per_second Positive frames per second, or zero to
+         * disable the limit. Non-finite and negative values are normalized to
+         * zero. Presentation policy remains independent of this setting.
          */
-        void SetTargetFPS(uint32_t target_fps) {
-            target_fps_.store(target_fps, std::memory_order_relaxed);
-        }
+        void SetFrameRateLimit(double frames_per_second);
 
         /**
          * @brief Returns the current CPU-side frame-rate limit.
-         * @return Frames per second, or 0 when no explicit limit is active.
+         * @return Frames per second, or zero when no explicit limit is active.
          */
-        uint32_t GetTargetFPS() const {
-            return target_fps_.load(std::memory_order_relaxed);
-        }
+        double GetFrameRateLimit() const;
 
         /**
          * @brief Enables or disables engine-managed directional shadows.
@@ -493,7 +486,7 @@ namespace leisure {
         // Frame management (managed by Engine, not Swapchain)
         uint32_t current_frame_ = 0;
         float elapsed_time_ = 0.0f;
-        std::atomic<uint32_t> target_fps_{0};
+        std::atomic<double> frame_rate_limit_{0.0};
         std::atomic<uint64_t> pending_framebuffer_resize_{0};
         bool running_ = false;
         bool shutdown_requested_ = false;

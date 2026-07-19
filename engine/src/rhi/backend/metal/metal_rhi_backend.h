@@ -176,7 +176,7 @@ private:
   MetalPtr<MTL::Texture> depth_texture_;
   uint32_t width_ = 0;
   uint32_t height_ = 0;
-  bool vsync_ = true;
+  bool display_sync_enabled_ = true;
   bool external_layer_ = false;
 };
 

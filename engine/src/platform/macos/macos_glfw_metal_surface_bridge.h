@@ -12,7 +12,7 @@ struct GLFWMetalLayerDesc {
     uint32_t height = 0;
     bool srgb = true;
     bool framebuffer_only = true;
-    bool vsync = true;
+    bool display_sync_enabled = true;
     const char* debug_name = "leisure_engine CAMetalLayer";
 };
 

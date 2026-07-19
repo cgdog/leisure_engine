@@ -75,15 +75,8 @@ elseif(UNIX AND NOT APPLE)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
 endif()
 
-# RHI backend compilation. Runtime selection is controlled by EngineConfig.
-if(LEISURE_RHI_BACKEND STREQUAL "METAL")
-    target_compile_definitions(${engine_name}
-        PUBLIC LEISURE_DEFAULT_RHI_BACKEND_METAL)
-elseif(LEISURE_RHI_BACKEND STREQUAL "D3D12")
-    target_compile_definitions(${engine_name}
-        PUBLIC LEISURE_DEFAULT_RHI_BACKEND_D3D12)
-endif()
-
+# Compile every backend supported by the target platform. Runtime selection is
+# controlled exclusively by EngineConfig::graphics_backend.
 if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_RHI_VULKAN)
     target_sources(${engine_name}
@@ -148,7 +141,6 @@ if("D3D12" IN_LIST LEISURE_RHI_BACKENDS)
 endif()
 
 message(STATUS "Compiled RHI backends: ${LEISURE_RHI_BACKENDS}")
-message(STATUS "Default RHI backend: ${LEISURE_RHI_BACKEND}")
 
 target_include_directories(${engine_name}
     PUBLIC
@@ -821,6 +813,7 @@ if(LEISURE_BUILD_TESTS)
         )
         target_include_directories(leisure_rhi_swapchain_policy_tests
             PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/include
                 ${CMAKE_CURRENT_SOURCE_DIR}/src
         )
         target_link_libraries(leisure_rhi_swapchain_policy_tests

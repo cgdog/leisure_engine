@@ -415,6 +415,16 @@ public:
   virtual void SetMultithreadedRenderingEnabled(bool enabled) = 0;
   virtual bool IsMultithreadedRenderingEnabled() const = 0;
   virtual RenderThreadingStats GetRenderThreadingStats() const = 0;
+  /**
+   * Enables or disables conservative CPU automatic instancing.
+   *
+   * This optimization is independent of worker-assisted rendering. Disabling
+   * it preserves one submitted draw per visible source draw, which is useful
+   * for profiling native command-recording scalability.
+   */
+  virtual void SetAutomaticInstancingEnabled(bool enabled) = 0;
+  /** Returns whether conservative CPU automatic instancing is enabled. */
+  virtual bool IsAutomaticInstancingEnabled() const = 0;
 
 protected:
   IRenderer() = default;

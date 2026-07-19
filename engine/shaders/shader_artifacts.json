@@ -353,6 +353,17 @@
       "target": "spirv"
     },
     {
+      "artifact": "multithreaded_color.vert.spv",
+      "artifact_sha256": "75156c11cdf68d94182be6bc1aaa120bd2b89eb8330f9ecd178f9453892eccfa",
+      "artifact_size_bytes": 1496,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "multithreaded_color.vert.slang",
+      "source_sha256": "f110c1db9beef6a2b17735d4d5510228959dce7330e0d3b0b330fa8a0eb2f546",
+      "source_size_bytes": 730,
+      "target": "spirv"
+    },
+    {
       "artifact": "particle_billboard.frag.spv",
       "artifact_sha256": "f5f7c3e09b0ce39ba0138a6d5095b6fda624ccf794408af9c48bc62ce715fe21",
       "artifact_size_bytes": 2180,
