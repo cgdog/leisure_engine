@@ -4051,14 +4051,17 @@ void UiContext::ArrangeListView(NodeId id) {
 
     list->first_visible_index = first;
     list->visible_count = visible;
+    const float default_item_height =
+        SanitizeListItemHeight(list->item_height);
 
     while (std::get_if<ListViewData>(&tree_.GetChecked(id).data)
                ->pooled_items.size() < visible) {
         NodeId item = tree_.CreateNode(WidgetType::Text, "ListItem");
         UiNode& item_node = tree_.GetChecked(item);
         item_node.data = TextData{};
-        item_node.style.layout.height =
-            UiLength::Px(SanitizeListItemHeight(list->item_height));
+        // CreateNode can grow UiTree's slot vector and invalidate `list`.
+        // Keep the scalar value captured before allocating pooled rows.
+        item_node.style.layout.height = UiLength::Px(default_item_height);
         item_node.style.layout.width = UiLength::Stretch();
         item_node.resolved_style = item_node.style;
         tree_.AddChild(id, item);

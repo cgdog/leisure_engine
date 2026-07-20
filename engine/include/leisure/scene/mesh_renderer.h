@@ -33,6 +33,8 @@ public:
         uint32_t instance_count = 1;
         /** Whether this slot contributes a draw. */
         bool visible = true;
+        /** Whether this slot contributes to shadow depth passes. */
+        bool casts_shadow = true;
     };
 
     /** Creates a renderer with one default submesh slot. */
@@ -74,6 +76,11 @@ public:
     void SetSubmeshIndex(uint32_t index);
     uint32_t GetSubmeshIndex() const;
     void SetSubmeshIndex(size_t slot, uint32_t index);
+
+    /** Enables or disables shadow casting for the default or selected slot. */
+    void SetCastsShadow(bool casts_shadow);
+    bool GetCastsShadow() const;
+    void SetSubmeshCastsShadow(size_t slot, bool casts_shadow);
 
     /** Configures or clears default and per-slot instanced drawing. */
     void SetInstanceBuffer(InstanceBufferHandle buffer,

@@ -14,6 +14,14 @@ longer selects a default or prunes a supported backend. Set
 shared examples map `--graphics-backend=<d3d12|vulkan|metal>` into that field.
 Runtime shaders and example assets are copied beside the executable for both
 single-configuration and multi-configuration generators.
+Runtime-asset targets freshly compile and stage engine SPIR-V on every
+platform; on Windows they also stage engine DXIL. Opted-in games compile both
+backend artifacts for their own Slang sources. Validate a Release startup with a fresh
+`TEMP`/`TMP`: invariant packaged stages should produce no `Compiling shader`
+messages. Reflection should reuse the process-wide global/session caches. Keep
+the native client area painted dark and pump window events between expensive
+initialization phases so a cold launch does not present a white, unresponsive
+window.
 Windows/D3D12 is the primary development and validation platform. Defer Linux
 and macOS native implementation/regression work until a later platform pass
 unless the user explicitly requests it, while keeping source contracts
@@ -25,6 +33,18 @@ shell still require a configured compiler environment.
 
 Useful options: `LEISURE_BUILD_EXAMPLES`, `LEISURE_BUILD_TESTS`, `LEISURE_BUILD_BENCHMARKS`, `LEISURE_BUILD_EDITOR`, display smoke options, and RHI window conformance. Use a separate plain-CMake editor build directory with `LEISURE_BUILD_EDITOR=ON` to ensure engine changes did not break the parked editor baseline.
 
+For targeted memory diagnostics without instrumenting fetched third-party
+targets, configure with `LEISURE_ENABLE_ADDRESS_SANITIZER=ON`. The option
+instruments Leisure Engine-owned sources and propagates the required linker
+settings to executables that consume the static library. Applications may
+independently instrument their own sources; Leisure Aquarium uses
+`AQUARIUM_ENABLE_ADDRESS_SANITIZER=ON`. Keep both options off for normal
+development and release builds.
+For a much faster D3D12-backend-only pass, use
+`LEISURE_ENABLE_D3D12_ADDRESS_SANITIZER=ON` instead; it is intended to isolate
+CPU-side descriptor, upload, swapchain, and command-recording memory faults
+without slowing scene import and renderer preparation.
+
 Compile shaders with `engine/shaders/compile_shaders.sh`. Slang may be
 discovered through its CMake package or a complete SDK binary layout; headers,
 the runtime, `slangc`, and required compiler plugins must all be present.
@@ -32,6 +52,11 @@ Package with `cmake --build build --target package`.
 Windows packages install the known Slang runtime/compiler/plugins explicitly
 and rely on platform prerequisites for OS, Vulkan-loader, and MSVC-runtime DLLs;
 do not copy a recursive dependency scan from the developer machine.
+
+`EngineConfig::enable_graphics_debug_validation` defaults on in Debug and off
+when `NDEBUG` is defined. Explicitly enable it in an optimized diagnostic run
+when native validation or DRED evidence is required; release games and examples
+must not pay validation startup and per-command costs by default.
 
 ## Validation selection
 
@@ -47,6 +72,27 @@ do not copy a recursive dependency scan from the developer machine.
 - `compressed_skybox`, `compressed_texture_quad`, `directional_shadow`, `terrain`, `frustum_culling`, `runtime_overlay`, and `multithreaded_rendering` accept the shared fixed-frame screenshot/performance options. For performance-decay reports, compare `cpu_frame_time_ms` and named CPU scopes at an early and a late fixed frame in an optimized build; the displayed FPS alone is not leak evidence.
 - For a controlled multithreaded-rendering comparison, run `multithreaded_rendering --benchmark-ab --benchmark-ab-report=<path>`. The performance example uses `PresentationPolicy::UncappedAllowTearing`, disables graphics validation and automatic instancing, and holds 4,096 independent visible/submitted draws constant. Its symmetric sample order is single-threaded 60 frames, multithreaded 120 frames, then single-threaded 60 frames, with warm-up after every mode change. The CLI fails if source/visible/submitted work differs, any instancing occurs, or either expected path is not used. Evaluate CPU-frame, RenderFrame, visibility, command-prepare, command-record, command-wait, and secondary-list data; scene extraction and descriptor/pipeline preparation remain serial and can dominate total FPS.
 - Cross-backend FPS evidence must use the same optimized build, adapter, resolution, fixed-frame workload, `PresentationPolicy`, frame-rate limit, validation state, UI state, and capture timing. Use `gltf_demo --no-vsync` for `UncappedAllowTearing` backend cost; use the default synchronized policy only to validate equal pacing. Prefer GPU pass timings and named CPU scopes over a screenshot frame's total CPU time because the final capture phase includes readback and file encoding.
+- Treat a severe `frame_slot.fence_wait` as queue/scheduling evidence, not as
+  proof that a RenderGraph pass is slow. The Engine emits a rate-limited
+  optimized-build warning after 100 ms with the target/completed timeline
+  values and submission age. Correlate it with GPU pass timestamps and repeat
+  on an unoccluded machine before changing frame-slot count or render quality.
+- `PerformancePassTiming` attributes draw calls and triangles to each sequential
+  RenderGraph pass. Use these per-pass counters before changing instancing,
+  shadow submission, or content batching; a frame total alone cannot distinguish
+  main-view work from repeated shadow cascades and fullscreen passes.
+- For maximum-throughput evidence, set `frame_rate_limit` to zero and record
+  that uncapped state explicitly. Pacing comparisons must still use identical
+  60/30/15 limits; do not mix an uncapped development ceiling with a
+  synchronized release-tier measurement.
+- `PerformanceSnapshot::frame_time_ms` is EMA-smoothed for the HUD;
+  percentile and outlier reports must aggregate `raw_frame_time_ms`. Keep
+  `PerformanceStatsConfig::enable_gpu_timestamps` and
+  `enable_memory_snapshots` disabled for a maximum-throughput run, then enable
+  them explicitly in separate diagnostic captures. D3D12 timestamp recording
+  must batch one query-range resolve after the RenderGraph, not resolve every
+  timestamp individually. Treat driver memory-budget queries as measured work
+  and record their CPU scope when enabled.
 - Allocator/performance-memory changes require `leisure_memory_tests`, `leisure_performance_stats_tests`, both D3D12/Vulkan builds, and the perf-report schema self-test. Secondary-command changes additionally require the ordered-rendering RHI conformance case on every locally available backend; enable `LEISURE_RHI_CONFORMANCE_DEBUG_VALIDATION=1` when diagnosing D3D12 bundle restrictions.
 - Ownership/hot path: shared-pointer allowlist check and benchmarks where relevant.
 - Packaging/runtime paths: clean configure and packaging/runtime-asset tests; preserve offline builds.

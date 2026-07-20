@@ -113,6 +113,25 @@ TEST(MeshRendererShaderTest, StableMaterialHandleReachesDrawCall) {
   EXPECT_EQ(draw.material_handle, 42u);
 }
 
+TEST(MeshRendererShadowTest, ShadowCastingStateReachesEachDrawSlot) {
+  MeshRenderer renderer;
+  renderer.SetMesh(11);
+  renderer.SetMaterialHandle(42);
+  EXPECT_TRUE(renderer.GetCastsShadow());
+
+  renderer.SetCastsShadow(false);
+  EXPECT_FALSE(renderer.GetCastsShadow());
+  EXPECT_FALSE(
+      renderer.CreateDrawCall(Transform{}, kDefaultLayer, true).casts_shadow);
+
+  renderer.SetSubmeshCount(2);
+  renderer.SetSubmeshMesh(1, 12);
+  renderer.SetSubmeshMaterialHandle(1, 43);
+  renderer.SetSubmeshCastsShadow(1, true);
+  EXPECT_TRUE(renderer.CreateDrawCall(Transform{}, kDefaultLayer, true, 1)
+                  .casts_shadow);
+}
+
 TEST(SceneExtractionTest, CachedBuiltinsPreserveFrameDataSemantics) {
   Scene scene;
   SceneNode *light_node = scene.CreateNodeForSetup("Light");

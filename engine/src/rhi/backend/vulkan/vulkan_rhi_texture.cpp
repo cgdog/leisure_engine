@@ -1,6 +1,7 @@
 #include "vulkan_rhi_texture.h"
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_format.h"
+#include <algorithm>
 #include <cstring>
 #include <leisure/core/logger.h>
 
@@ -1234,7 +1235,22 @@ void VulkanRHITexture::GenerateMipmaps() {
 
 VulkanRHISampler::VulkanRHISampler(IRHIDevice *device,
                                    const RHISamplerDesc &desc) {
-  logical_device_ = static_cast<VulkanRHIDevice *>(device)->NativeDevice();
+  auto *vulkan_device = static_cast<VulkanRHIDevice *>(device);
+  logical_device_ = vulkan_device->NativeDevice();
+  VkPhysicalDeviceFeatures supported_features{};
+  VkPhysicalDeviceProperties properties{};
+  vkGetPhysicalDeviceFeatures(vulkan_device->NativePhysicalDevice(),
+                              &supported_features);
+  vkGetPhysicalDeviceProperties(vulkan_device->NativePhysicalDevice(),
+                                &properties);
+  const bool anisotropy_enabled =
+      supported_features.samplerAnisotropy == VK_TRUE &&
+      desc.max_anisotropy > 1.0f;
+  const float max_anisotropy =
+      anisotropy_enabled
+          ? std::clamp(desc.max_anisotropy, 1.0f,
+                       properties.limits.maxSamplerAnisotropy)
+          : 1.0f;
 
   VkSamplerCreateInfo sampler_info{};
   sampler_info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -1243,9 +1259,8 @@ VulkanRHISampler::VulkanRHISampler(IRHIDevice *device,
   sampler_info.addressModeU = ToVkAddressMode(desc.address_mode_u);
   sampler_info.addressModeV = ToVkAddressMode(desc.address_mode_v);
   sampler_info.addressModeW = ToVkAddressMode(desc.address_mode_w);
-  sampler_info.anisotropyEnable =
-      desc.max_anisotropy > 1.0f ? VK_TRUE : VK_FALSE;
-  sampler_info.maxAnisotropy = desc.max_anisotropy;
+  sampler_info.anisotropyEnable = anisotropy_enabled ? VK_TRUE : VK_FALSE;
+  sampler_info.maxAnisotropy = max_anisotropy;
   sampler_info.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK;
   sampler_info.unnormalizedCoordinates = VK_FALSE;
   sampler_info.compareEnable = VK_FALSE;

@@ -6,10 +6,11 @@ every `.slang` file under `engine/shaders/` must have a matching `.spv`
 artifact. Schema version 2 records source and artifact size/SHA-256 together
 with the normalized path, size, and SHA-256 of every recursive literal include.
 
-This manifest is separate from the runtime shader artifact cache. Runtime cache
-entries are backend/permutation specific and can be rebuilt on demand. The
-offline manifest tracks the shader files shipped with examples, tests, and
-packages so stale or missing `.spv` files are caught before runtime.
+This manifest is separate from the runtime shader packaging step. The offline
+manifest tracks the checked-in Vulkan baseline used by examples and CI so stale
+or missing adjacent `.spv` files are caught before runtime. Consumer builds use
+`LeisureRuntimeAssets.cmake` to compile every engine Slang source freshly into
+the build artifact root: SPIR-V for Vulkan and, on Windows, DXIL for D3D12.
 
 ## Update
 
@@ -52,7 +53,9 @@ The check fails when:
 
 ## Future Work
 
-The current manifest is SPIR-V-only because Vulkan is the implemented graphics
-backend. As Metal and D3D12 become first-class, extend the schema with per-target
-artifact records, compiler identity, debug/release policy, and reflection
-metadata rather than adding backend-specific ad hoc lists.
+The checked-in manifest remains SPIR-V-only even though Vulkan and D3D12 are
+both first-class runtime backends. If reproducible DXIL baselines become a CI
+requirement, extend this schema with per-target artifact records, compiler
+identity, debug/release policy, and reflection metadata. Apply the same model to
+Metal when that backend is implemented rather than adding backend-specific ad
+hoc lists.

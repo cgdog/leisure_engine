@@ -1,5 +1,16 @@
 #include "glfw_window.h"
 #include <GLFW/glfw3.h>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
+#include <windows.h>
+#endif
 #include <leisure/core/logger.h>
 
 namespace leisure {
@@ -333,6 +344,28 @@ namespace leisure {
                 return false;
             }
 
+#if defined(_WIN32)
+            // GLFW's default Win32 class brush exposes a bright client area
+            // before the first swapchain present. Paint a stable dark startup
+            // surface immediately so shader/resource initialization never
+            // appears as a frozen white window.
+            if (HWND native_window = glfwGetWin32Window(window_)) {
+                SetClassLongPtrW(
+                    native_window, GCLP_HBRBACKGROUND,
+                    reinterpret_cast<LONG_PTR>(GetStockObject(BLACK_BRUSH)));
+                RECT client_rect{};
+                HDC device_context = GetDC(native_window);
+                if (device_context && GetClientRect(native_window,
+                                                     &client_rect)) {
+                    FillRect(device_context, &client_rect,
+                             static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+                }
+                if (device_context) {
+                    ReleaseDC(native_window, device_context);
+                }
+            }
+#endif
+
             glfwSetWindowUserPointer(window_, this);
             glfwGetWindowSize(window_, &content_width_, &content_height_);
             glfwGetFramebufferSize(window_, &framebuffer_width_,
@@ -485,6 +518,26 @@ namespace leisure {
         bool IsMousePassthrough() const {
             return window_ &&
                    glfwGetWindowAttrib(window_, GLFW_MOUSE_PASSTHROUGH);
+        }
+
+        bool SetCursorCaptured(bool captured) {
+            if (!window_) {
+                return false;
+            }
+            glfwSetInputMode(window_, GLFW_CURSOR,
+                             captured ? GLFW_CURSOR_DISABLED
+                                      : GLFW_CURSOR_NORMAL);
+            if (glfwRawMouseMotionSupported()) {
+                glfwSetInputMode(window_, GLFW_RAW_MOUSE_MOTION,
+                                 captured ? GLFW_TRUE : GLFW_FALSE);
+            }
+            return IsCursorCaptured() == captured;
+        }
+
+        bool IsCursorCaptured() const {
+            return window_ &&
+                   glfwGetInputMode(window_, GLFW_CURSOR) ==
+                       GLFW_CURSOR_DISABLED;
         }
         bool IsTransparent() const {
             return window_ &&
@@ -739,6 +792,14 @@ namespace leisure {
     }
     bool GLFWWindow::IsMousePassthrough() const {
         return impl_->IsMousePassthrough();
+    }
+
+    bool GLFWWindow::SetCursorCaptured(bool captured) {
+        return impl_->SetCursorCaptured(captured);
+    }
+
+    bool GLFWWindow::IsCursorCaptured() const {
+        return impl_->IsCursorCaptured();
     }
     bool GLFWWindow::IsTransparent() const { return impl_->IsTransparent(); }
 

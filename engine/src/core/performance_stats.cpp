@@ -71,10 +71,13 @@ void PerformanceStats::BeginFrame(float delta_time) {
     current_ui_triangles_ = 0;
     current_other_draw_calls_ = 0;
     current_other_triangles_ = 0;
+    current_render_graph_attributed_draw_calls_ = 0;
+    current_render_graph_attributed_triangles_ = 0;
     current_render_graph_pass_timings_.clear();
     current_render_graph_gpu_pass_timings_.clear();
     current_cpu_scope_timings_.clear();
 
+    current_raw_frame_time_ms_ = std::max(delta_time, 0.0f) * 1000.0f;
     if (delta_time <= 0.0f) {
         return;
     }
@@ -96,6 +99,7 @@ void PerformanceStats::BeginFrame(float delta_time) {
 void PerformanceStats::EndFrame(float cpu_frame_time_ms) {
     snapshot_.fps = current_fps_;
     snapshot_.frame_time_ms = current_frame_time_ms_;
+    snapshot_.raw_frame_time_ms = current_raw_frame_time_ms_;
     snapshot_.cpu_frame_time_ms = std::max(cpu_frame_time_ms, 0.0f);
     snapshot_.draw_calls = current_draw_calls_;
     snapshot_.triangles = current_triangles_;
@@ -146,12 +150,20 @@ void PerformanceStats::RecordDrawCalls(
 void PerformanceStats::RecordRenderGraphPass(
     std::string pass_name, std::string profiling_label,
     uint32_t pass_order, uint32_t pass_index, double cpu_time_ms) {
+    const uint64_t draw_calls =
+        current_draw_calls_ - current_render_graph_attributed_draw_calls_;
+    const uint64_t triangles =
+        current_triangles_ - current_render_graph_attributed_triangles_;
+    current_render_graph_attributed_draw_calls_ = current_draw_calls_;
+    current_render_graph_attributed_triangles_ = current_triangles_;
     current_render_graph_pass_timings_.push_back({
         .pass_name = std::move(pass_name),
         .profiling_label = std::move(profiling_label),
         .pass_order = pass_order,
         .pass_index = pass_index,
         .cpu_time_ms = std::max(cpu_time_ms, 0.0),
+        .draw_calls = draw_calls,
+        .triangles = triangles,
     });
 }
 

@@ -1,9 +1,12 @@
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/core/resource_manager.h>
+#include <leisure/core/texture_mip_chain.h>
 #include <leisure/rhi/rhi_command_buffer.h>
 #include <leisure/scene/scene.h>
 
 #include <array>
+#include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <unordered_map>
@@ -13,6 +16,71 @@
 
 namespace leisure {
 namespace {
+
+TEST(TextureMipChainTest, BuildsCompleteLinearRgba8Chain) {
+  std::vector<uint8_t> pixels(4u * 2u * 4u, 0u);
+  for (size_t pixel = 0; pixel < 8u; ++pixel) {
+    pixels[pixel * 4u + 0u] = static_cast<uint8_t>(pixel * 16u);
+    pixels[pixel * 4u + 3u] = 255u;
+  }
+
+  const auto levels = BuildTextureMipChainRGBA8(
+      pixels.data(), pixels.size(), 4u, 2u, TextureMipSemantic::Linear);
+  ASSERT_EQ(levels.size(), 3u);
+  EXPECT_EQ(levels[0].width, 4u);
+  EXPECT_EQ(levels[0].height, 2u);
+  EXPECT_EQ(levels[1].width, 2u);
+  EXPECT_EQ(levels[1].height, 1u);
+  EXPECT_EQ(levels[2].width, 1u);
+  EXPECT_EQ(levels[2].height, 1u);
+  EXPECT_EQ(levels[2].pixels.size(), 4u);
+  EXPECT_EQ(levels[2].pixels[3], 255u);
+}
+
+TEST(TextureMipChainTest, AveragesSrgbColorInLinearLight) {
+  constexpr std::array<uint8_t, 8> pixels = {
+      0u, 0u, 0u, 255u, 255u, 255u, 255u, 255u,
+  };
+  const auto linear = BuildTextureMipChainRGBA8(
+      pixels.data(), pixels.size(), 2u, 1u, TextureMipSemantic::Linear);
+  const auto srgb = BuildTextureMipChainRGBA8(
+      pixels.data(), pixels.size(), 2u, 1u, TextureMipSemantic::Srgb);
+  ASSERT_EQ(linear.size(), 2u);
+  ASSERT_EQ(srgb.size(), 2u);
+  EXPECT_EQ(linear[1].pixels[0], 128u);
+  EXPECT_NEAR(static_cast<int>(srgb[1].pixels[0]), 188, 1);
+  EXPECT_GT(srgb[1].pixels[0], linear[1].pixels[0]);
+}
+
+TEST(TextureMipChainTest, RejectsInsufficientSourceData) {
+  constexpr std::array<uint8_t, 4> pixel = {0u, 0u, 0u, 255u};
+  EXPECT_TRUE(BuildTextureMipChainRGBA8(pixel.data(), pixel.size(), 2u, 2u,
+                                       TextureMipSemantic::Linear)
+                  .empty());
+}
+
+TEST(TextureMipChainTest, RenormalizesNormalMapMips) {
+  constexpr std::array<uint8_t, 16> pixels = {
+      255u, 128u, 128u,  64u, 128u, 255u, 128u, 128u,
+      128u, 128u, 255u, 192u, 128u, 128u, 255u, 255u,
+  };
+  const auto normal = BuildTextureMipChainRGBA8(
+      pixels.data(), pixels.size(), 2u, 2u, TextureMipSemantic::NormalMap);
+  const auto linear = BuildTextureMipChainRGBA8(
+      pixels.data(), pixels.size(), 2u, 2u, TextureMipSemantic::Linear);
+  ASSERT_EQ(normal.size(), 2u);
+  ASSERT_EQ(linear.size(), 2u);
+
+  auto decoded_length = [](const std::vector<uint8_t> &rgba) {
+    const float x = static_cast<float>(rgba[0]) / 127.5f - 1.0f;
+    const float y = static_cast<float>(rgba[1]) / 127.5f - 1.0f;
+    const float z = static_cast<float>(rgba[2]) / 127.5f - 1.0f;
+    return std::sqrt(x * x + y * y + z * z);
+  };
+  EXPECT_NEAR(decoded_length(normal[1].pixels), 1.0f, 0.015f);
+  EXPECT_LT(decoded_length(linear[1].pixels), 0.75f);
+  EXPECT_EQ(normal[1].pixels[3], linear[1].pixels[3]);
+}
 
 class FakeRHIDevice final : public IRHIDevice {
 public:
@@ -155,6 +223,49 @@ void WriteMinimalTriangleGLTFWithInvalidTextureSource(
   "scenes": [
     {"nodes": [0]}
   ],
+  "scene": 0
+})";
+}
+
+void WriteMinimalTriangleGLTFWithAlphaMaterials(
+    const std::filesystem::path &path) {
+  const std::filesystem::path buffer_path = path.parent_path() / "mesh.bin";
+  {
+    std::ofstream buffer(buffer_path, std::ios::binary);
+    const float positions[] = {
+        0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+    };
+    const uint16_t indices[] = {0, 1, 2};
+    buffer.write(reinterpret_cast<const char *>(positions),
+                 static_cast<std::streamsize>(sizeof(positions)));
+    buffer.write(reinterpret_cast<const char *>(indices),
+                 static_cast<std::streamsize>(sizeof(indices)));
+  }
+
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  file << R"({
+  "asset": {"version": "2.0"},
+  "buffers": [{"uri": "mesh.bin", "byteLength": 42}],
+  "bufferViews": [
+    {"buffer": 0, "byteOffset": 0, "byteLength": 36, "target": 34962},
+    {"buffer": 0, "byteOffset": 36, "byteLength": 6, "target": 34963}
+  ],
+  "accessors": [
+    {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+     "min": [0, 0, 0], "max": [1, 1, 0]},
+    {"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"}
+  ],
+  "materials": [
+    {"name": "opaque"},
+    {"name": "masked", "alphaMode": "MASK", "alphaCutoff": 0.37,
+     "doubleSided": true},
+    {"name": "blended", "alphaMode": "BLEND", "doubleSided": true}
+  ],
+  "meshes": [{"primitives": [{
+    "attributes": {"POSITION": 0}, "indices": 1, "material": 0
+  }]}],
+  "nodes": [{"mesh": 0}],
+  "scenes": [{"nodes": [0]}],
   "scene": 0
 })";
 }
@@ -542,6 +653,67 @@ TEST(ResourceManagerTest,
   EXPECT_EQ(resources.GetTextureCount(), 0u);
 
   std::filesystem::remove_all(root);
+}
+
+TEST(ResourceManagerTest, ModelLoadPreservesGltfAlphaAndTwoSidedState) {
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() /
+      "leisure_resource_manager_gltf_alpha_tests";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root / "models");
+  WriteMinimalTriangleGLTFWithAlphaMaterials(root / "models" / "alpha.gltf");
+
+  ResourceLocator locator;
+  ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+  ResourceManager resources(nullptr, locator);
+  const ModelResourceHandle handle =
+      resources.LoadModel("game://models/alpha.gltf");
+  const ModelResource *model = resources.GetModel(handle);
+  ASSERT_NE(model, nullptr) << resources.GetLastError();
+  ASSERT_EQ(model->GetMaterials().size(), 3u);
+
+  const Material &opaque = model->GetMaterials()[0];
+  EXPECT_EQ(opaque.GetAlphaMode(), MaterialAlphaMode::Opaque);
+  EXPECT_FALSE(opaque.IsDoubleSided());
+  EXPECT_EQ(opaque.GetRenderState().cull_mode, CullMode::Back);
+
+  const Material &masked = model->GetMaterials()[1];
+  EXPECT_EQ(masked.GetAlphaMode(), MaterialAlphaMode::Mask);
+  EXPECT_NEAR(masked.GetAlphaCutoff(), 0.37f, 0.0001f);
+  EXPECT_TRUE(masked.IsDoubleSided());
+  EXPECT_EQ(masked.GetRenderState().cull_mode, CullMode::None);
+  EXPECT_FALSE(masked.GetRenderState().blend_enable);
+  EXPECT_TRUE(masked.GetRenderState().depth_write_enable);
+
+  const Material &blended = model->GetMaterials()[2];
+  EXPECT_EQ(blended.GetAlphaMode(), MaterialAlphaMode::Blend);
+  EXPECT_TRUE(blended.IsDoubleSided());
+  EXPECT_EQ(blended.GetRenderState().render_queue, RenderQueue::Transparent);
+  EXPECT_TRUE(blended.GetRenderState().blend_enable);
+  EXPECT_FALSE(blended.GetRenderState().depth_write_enable);
+
+  const MaterialValue *alpha_state = masked.GetParameters().GetValue(
+      leisure::ParameterId::Literal("alphaPacked"));
+  ASSERT_NE(alpha_state, nullptr);
+  ASSERT_EQ(alpha_state->data.size(), sizeof(int32_t));
+  int32_t packed_alpha = 0;
+  std::memcpy(&packed_alpha, alpha_state->data.data(), sizeof(int32_t));
+  EXPECT_EQ(UnpackMaterialAlphaMode(packed_alpha), MaterialAlphaMode::Mask);
+  EXPECT_NEAR(UnpackMaterialAlphaCutoff(packed_alpha), 0.37f, 1.0f / 65535.0f);
+
+  std::filesystem::remove_all(root);
+}
+
+TEST(ResourceManagerTest, TextureCacheKeySeparatesNormalMapLoads) {
+  const std::string resolved_path = "/assets/textures/shared.png";
+  const std::string normal_key = ResourceManager::BuildTextureCacheKey(
+      resolved_path, TextureMipSemantic::NormalMap);
+
+  EXPECT_EQ(normal_key, "/assets/textures/shared.png#normal");
+  EXPECT_NE(normal_key, ResourceManager::BuildTextureCacheKey(
+                            resolved_path, TextureMipSemantic::Linear));
+  EXPECT_NE(normal_key, ResourceManager::BuildTextureCacheKey(
+                            resolved_path, TextureMipSemantic::Srgb));
 }
 
 TEST(ResourceManagerTest, ModelLoadRejectsUnsupportedFormat) {

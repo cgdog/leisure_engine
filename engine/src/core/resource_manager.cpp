@@ -1,4 +1,5 @@
 #include "leisure/core/resource_manager.h"
+#include "leisure/core/texture_mip_chain.h"
 #include "core/model_importer_registry.h"
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_environment.h"
@@ -74,6 +75,49 @@ std::optional<PrimitiveMeshType> ParsePrimitiveMeshType(std::string_view name) {
   return std::nullopt;
 }
 namespace {
+
+constexpr float kDefaultTextureAnisotropy = 8.0f;
+
+std::unique_ptr<IRHITexture> CreateRgba8TextureWithMipChain(
+    IRHIDevice *device, const uint8_t *pixels, size_t data_size,
+    uint32_t width, uint32_t height, RHIFormat format,
+    TextureMipSemantic semantic,
+    uint32_t *out_mip_levels) {
+  if (out_mip_levels) {
+    *out_mip_levels = 0;
+  }
+  std::vector<TextureMipLevelRGBA8> levels = BuildTextureMipChainRGBA8(
+      pixels, data_size, width, height, semantic);
+  if (levels.empty()) {
+    return nullptr;
+  }
+
+  RHITextureDataDesc desc;
+  desc.width = width;
+  desc.height = height;
+  desc.layers = 1;
+  desc.mip_levels = static_cast<uint32_t>(levels.size());
+  desc.format = format;
+  desc.usage = RHITextureUsage::Sampled;
+  desc.subresources.reserve(levels.size());
+  for (uint32_t mip = 0; mip < desc.mip_levels; ++mip) {
+    const TextureMipLevelRGBA8 &level = levels[mip];
+    desc.subresources.push_back({
+        .data = level.pixels.data(),
+        .data_size = level.pixels.size(),
+        .width = level.width,
+        .height = level.height,
+        .depth = 1,
+        .mip_level = mip,
+        .array_layer = 0,
+    });
+  }
+  std::unique_ptr<IRHITexture> texture = CreateRHITexture(device, desc);
+  if (texture && out_mip_levels) {
+    *out_mip_levels = desc.mip_levels;
+  }
+  return texture;
+}
 
 std::string LowercaseExtension(const std::string &path) {
   const std::filesystem::path fs_path(path);
@@ -846,13 +890,28 @@ ResourceManager::GetEnvironmentMap(EnvironmentMapResourceHandle handle) const {
 }
 
 TextureResourceHandle ResourceManager::LoadTexture(const std::string &path) {
-  return LoadTexture(path, true);
+  return LoadTexture(path, TextureMipSemantic::Srgb);
 }
 
 std::string
 ResourceManager::BuildTextureCacheKey(const std::string &resolved_path,
                                       bool srgb) {
-  return resolved_path + (srgb ? "#srgb" : "#linear");
+  return BuildTextureCacheKey(
+      resolved_path, srgb ? TextureMipSemantic::Srgb
+                          : TextureMipSemantic::Linear);
+}
+
+std::string ResourceManager::BuildTextureCacheKey(
+    const std::string &resolved_path, TextureMipSemantic semantic) {
+  switch (semantic) {
+  case TextureMipSemantic::Srgb:
+    return resolved_path + "#srgb";
+  case TextureMipSemantic::NormalMap:
+    return resolved_path + "#normal";
+  case TextureMipSemantic::Linear:
+    return resolved_path + "#linear";
+  }
+  return resolved_path + "#linear";
 }
 
 ResourceManager::TextureUploadFormatChoice
@@ -961,6 +1020,12 @@ ResourceManager::ChooseKTX2TranscodeTarget(const IRHIDevice *device) {
 
 TextureResourceHandle ResourceManager::LoadTexture(const std::string &path,
                                                    bool srgb) {
+  return LoadTexture(path, srgb ? TextureMipSemantic::Srgb
+                                : TextureMipSemantic::Linear);
+}
+
+TextureResourceHandle ResourceManager::LoadTexture(
+    const std::string &path, TextureMipSemantic semantic) {
   ClearLastError();
   const ResourceLocation resolution = Locate(path);
   if (!resolution.IsValid()) {
@@ -968,7 +1033,7 @@ TextureResourceHandle ResourceManager::LoadTexture(const std::string &path,
     return {};
   }
   const std::string resolved_path = resolution.physical_path.string();
-  const std::string cache_key = BuildTextureCacheKey(resolved_path, srgb);
+  const std::string cache_key = BuildTextureCacheKey(resolved_path, semantic);
 
   // Check cache first
   auto it = textures_.find(cache_key);
@@ -978,11 +1043,15 @@ TextureResourceHandle ResourceManager::LoadTexture(const std::string &path,
   }
 
   // Load from file
-  auto texture = LoadTextureFromFile(resolved_path, srgb);
+  auto texture = LoadTextureFromFile(resolved_path, semantic);
   if (texture) {
     LOG_INFO("Texture loaded and cached: {} ({}x{}, {} channels, {})",
              resolved_path, texture->GetInfo().width, texture->GetInfo().height,
-             texture->GetInfo().channels, srgb ? "sRGB" : "linear");
+             texture->GetInfo().channels,
+             semantic == TextureMipSemantic::Srgb
+                 ? "sRGB"
+                 : semantic == TextureMipSemantic::NormalMap ? "normal"
+                                                              : "linear");
     return StoreTextureResource(cache_key, std::move(texture));
   } else {
     if (last_error_.empty()) {
@@ -1057,7 +1126,8 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
   model->path_ = path;
 
   std::unordered_map<std::string, TextureResourceHandle> fbx_textures;
-  auto load_fbx_texture = [&](const ufbx_material_map &map, bool srgb,
+  auto load_fbx_texture = [&](const ufbx_material_map &map,
+                              TextureMipSemantic semantic,
                               const char *usage) -> const Texture * {
     if (!map.texture) {
       return nullptr;
@@ -1092,10 +1162,10 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
     resolved = resolved.lexically_normal();
     if (!std::filesystem::exists(resolved) &&
         source_texture->content.size > 0) {
-      const std::string embedded_key =
+      const std::string embedded_key = BuildTextureCacheKey(
           path + "#embedded-texture-" +
-          std::to_string(source_texture->typed_id) +
-          (srgb ? "#srgb" : "#linear");
+              std::to_string(source_texture->typed_id),
+          semantic);
       auto cached_resource = textures_.find(embedded_key);
       TextureResourceHandle handle;
       if (cached_resource != textures_.end()) {
@@ -1103,7 +1173,7 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
       } else {
         std::unique_ptr<Texture> embedded = LoadTextureFromMemory(
             static_cast<const uint8_t *>(source_texture->content.data),
-            source_texture->content.size, embedded_key, srgb);
+            source_texture->content.size, embedded_key, semantic);
         if (embedded) {
           handle = StoreTextureResource(embedded_key, std::move(embedded));
         }
@@ -1125,7 +1195,7 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
       return texture;
     }
     const std::string cache_key =
-        resolved.string() + (srgb ? "#srgb" : "#linear");
+        BuildTextureCacheKey(resolved.string(), semantic);
     auto cached = fbx_textures.find(cache_key);
     if (cached != fbx_textures.end()) {
       return GetTexture(cached->second);
@@ -1136,7 +1206,8 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
                                                        : logical_filename);
     const std::string texture_identifier =
         source_location.scheme + "://" + logical_path.generic_string();
-    const TextureResourceHandle handle = LoadTexture(texture_identifier, srgb);
+    const TextureResourceHandle handle =
+        LoadTexture(texture_identifier, semantic);
     const Texture *texture = GetTexture(handle);
     if (!texture) {
       model->subresource_diagnostics_.push_back({
@@ -1186,7 +1257,8 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
                                                     ? source->pbr.base_color
                                                     : source->fbx.diffuse_color;
     if (const Texture *texture =
-            load_fbx_texture(base_texture_map, true, "base color")) {
+            load_fbx_texture(base_texture_map, TextureMipSemantic::Srgb,
+                             "base color")) {
       material.SetTexturePath("gAlbedoMap", texture->GetPath());
       material.SetInt(ParameterId::Literal("useAlbedoTexture"), 1);
     }
@@ -1196,7 +1268,8 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
             : (source->fbx.normal_map.texture ? source->fbx.normal_map
                                               : source->fbx.bump);
     if (const Texture *texture =
-            load_fbx_texture(normal_texture_map, false, "normal")) {
+            load_fbx_texture(normal_texture_map,
+                             TextureMipSemantic::NormalMap, "normal")) {
       material.SetTexturePath("gNormalMap", texture->GetPath());
       material.SetInt(ParameterId::Literal("useNormalTexture"), 1);
     }
@@ -1204,13 +1277,15 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
         source->pbr.emission_color.texture ? source->pbr.emission_color
                                            : source->fbx.emission_color;
     if (const Texture *texture =
-            load_fbx_texture(emissive_texture_map, true, "emissive")) {
+            load_fbx_texture(emissive_texture_map, TextureMipSemantic::Srgb,
+                             "emissive")) {
       material.SetTexturePath("gEmissiveMap", texture->GetPath());
       material.SetInt(ParameterId::Literal("useEmissiveTexture"), 1);
       material.SetFloat(ParameterId::Literal("emissiveStrength"), 1.0f);
     }
-    if (const Texture *texture = load_fbx_texture(source->pbr.ambient_occlusion,
-                                                  false, "ambient occlusion")) {
+    if (const Texture *texture = load_fbx_texture(
+            source->pbr.ambient_occlusion, TextureMipSemantic::Linear,
+            "ambient occlusion")) {
       material.SetTexturePath("gOcclusionMap", texture->GetPath());
       material.SetInt(ParameterId::Literal("useOcclusionTexture"), 1);
     }
@@ -1218,7 +1293,8 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
     const ufbx_texture *roughness_texture = source->pbr.roughness.texture;
     if (metallic_texture && metallic_texture == roughness_texture) {
       if (const Texture *texture = load_fbx_texture(
-              source->pbr.metalness, false, "metallic-roughness")) {
+              source->pbr.metalness, TextureMipSemantic::Linear,
+              "metallic-roughness")) {
         material.SetTexturePath("gMetallicRoughnessMap", texture->GetPath());
         material.SetInt(ParameterId::Literal("useMetallicRoughnessTexture"), 1);
       }
@@ -1592,9 +1668,10 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
   }
 
   // ========== Load textures ==========
-  std::vector<bool> texture_is_srgb(gltf.textures.size(), false);
+  std::vector<TextureMipSemantic> texture_semantics(
+      gltf.textures.size(), TextureMipSemantic::Linear);
   for (const auto &gltf_mat : gltf.materials) {
-    auto mark_srgb = [&](const char *name) {
+    auto find_texture_index = [&](const char *name) {
       int tex_idx = -1;
       auto value_it = gltf_mat.values.find(name);
       if (value_it != gltf_mat.values.end()) {
@@ -1605,12 +1682,23 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
           tex_idx = additional_it->second.TextureIndex();
         }
       }
-      if (tex_idx >= 0 && tex_idx < static_cast<int>(texture_is_srgb.size())) {
-        texture_is_srgb[tex_idx] = true;
+      return tex_idx;
+    };
+    auto mark_srgb = [&](const char *name) {
+      const int tex_idx = find_texture_index(name);
+      if (tex_idx >= 0 &&
+          tex_idx < static_cast<int>(texture_semantics.size()) &&
+          texture_semantics[tex_idx] != TextureMipSemantic::NormalMap) {
+        texture_semantics[tex_idx] = TextureMipSemantic::Srgb;
       }
     };
     mark_srgb("baseColorTexture");
     mark_srgb("emissiveTexture");
+    const int normal_index = find_texture_index("normalTexture");
+    if (normal_index >= 0 &&
+        normal_index < static_cast<int>(texture_semantics.size())) {
+      texture_semantics[normal_index] = TextureMipSemantic::NormalMap;
+    }
   }
 
   std::vector<std::unique_ptr<Texture>> pending_textures;
@@ -1673,8 +1761,10 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
 
       // Base-color and emissive textures are sRGB. Normal, metallic-roughness,
       // and occlusion textures store linear data and must not be decoded.
+      const TextureMipSemantic semantic = texture_semantics[i];
+      const bool srgb = semantic == TextureMipSemantic::Srgb;
       const TextureUploadFormatChoice upload_format =
-          ChooseTextureUploadFormat(device_, texture_is_srgb[i]);
+          ChooseTextureUploadFormat(device_, srgb);
       if (!upload_format.supported) {
         const std::string detail =
             "No sampled uploadable R8G8B8A8 texture format is "
@@ -1698,17 +1788,19 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
                  RHIFormatName(upload_format.selected_format));
       }
 
-      texture->rhi_texture_ =
-          CreateRHITexture(device_, texture->info_.width, texture->info_.height,
-                           upload_format.selected_format,
-                           RHITextureUsage::Sampled, pixel_data.data());
+      texture->rhi_texture_ = CreateRgba8TextureWithMipChain(
+          device_, pixel_data.data(), pixel_data.size(), texture->info_.width,
+          texture->info_.height, upload_format.selected_format, semantic,
+          &texture->info_.mip_levels);
 
       RHISamplerDesc sampler_desc;
       sampler_desc.min_filter = RHISamplerFilter::Linear;
       sampler_desc.mag_filter = RHISamplerFilter::Linear;
       sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
       sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
-      sampler_desc.max_anisotropy = 1.0f;
+      sampler_desc.max_anisotropy = kDefaultTextureAnisotropy;
+      sampler_desc.max_lod = static_cast<float>(
+          std::max(1u, texture->info_.mip_levels) - 1u);
       texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
 
       texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
@@ -1736,7 +1828,7 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
         continue;
       }
       const std::string tex_path = texture_location.physical_path.string();
-      texture = LoadTextureFromFile(tex_path, texture_is_srgb[i]);
+      texture = LoadTextureFromFile(tex_path, texture_semantics[i]);
       if (!texture || !texture->IsLoaded()) {
         const std::string detail =
             last_error_.empty()
@@ -1755,7 +1847,7 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
 
     if (texture && texture->IsLoaded()) {
       const std::string cache_key =
-          BuildTextureCacheKey(texture->GetPath(), texture_is_srgb[i]);
+          BuildTextureCacheKey(texture->GetPath(), texture_semantics[i]);
       auto pending = pending_texture_indices.find(cache_key);
       if (pending != pending_texture_indices.end()) {
         gltf_tex_to_pending[i] = pending->second;
@@ -1798,6 +1890,28 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
     float roughness = 1.0f;
     float occlusion_strength = 1.0f;
     float emissive_strength = 0.0f;
+
+    MaterialAlphaMode alpha_mode = MaterialAlphaMode::Opaque;
+    if (gltf_mat.alphaMode == "MASK") {
+      alpha_mode = MaterialAlphaMode::Mask;
+    } else if (gltf_mat.alphaMode == "BLEND") {
+      alpha_mode = MaterialAlphaMode::Blend;
+    }
+    material.SetAlphaMode(alpha_mode);
+    material.SetAlphaCutoff(static_cast<float>(gltf_mat.alphaCutoff));
+    material.SetDoubleSided(gltf_mat.doubleSided);
+    RenderState &render_state = material.GetRenderState();
+    if (alpha_mode == MaterialAlphaMode::Blend) {
+      render_state.render_queue = RenderQueue::Transparent;
+      render_state.blend_enable = true;
+      render_state.depth_write_enable = false;
+      render_state.source_color_blend_factor = BlendFactor::SourceAlpha;
+      render_state.destination_color_blend_factor =
+          BlendFactor::OneMinusSourceAlpha;
+      render_state.source_alpha_blend_factor = BlendFactor::One;
+      render_state.destination_alpha_blend_factor =
+          BlendFactor::OneMinusSourceAlpha;
+    }
 
     // PBR Metallic-Roughness
     if (gltf_mat.values.find("baseColorFactor") != gltf_mat.values.end()) {
@@ -1896,6 +2010,9 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
                       emissive_strength);
     material.SetFloat(leisure::ParameterId::Literal("iblIntensity"), 1.0f);
     material.SetInt(leisure::ParameterId::Literal("useIBL"), 0);
+    material.SetInt(
+        leisure::ParameterId::Literal("alphaPacked"),
+        PackMaterialAlphaState(alpha_mode, material.GetAlphaCutoff()));
 
     material.loaded_ = true;
     LOG_DEBUG("glTF material loaded: {}", material.name_);
@@ -2735,7 +2852,9 @@ ResourceManager::LoadEnvironmentMap(const std::string &path,
 // Private implementation methods
 
 std::unique_ptr<Texture>
-ResourceManager::LoadTextureFromFile(const std::string &path, bool srgb) {
+ResourceManager::LoadTextureFromFile(const std::string &path,
+                                     TextureMipSemantic semantic) {
+  const bool srgb = semantic == TextureMipSemantic::Srgb;
   const std::string extension = LowercaseExtension(path);
   if (extension == ".exr") {
     return LoadEXRTextureFromFile(path);
@@ -2783,10 +2902,11 @@ ResourceManager::LoadTextureFromFile(const std::string &path, bool srgb) {
              RHIFormatName(upload_format.selected_format));
   }
 
-  // Create GPU texture
-  texture->rhi_texture_ = CreateRHITexture(
-      device_, texture->info_.width, texture->info_.height,
-      upload_format.selected_format, RHITextureUsage::Sampled, pixels);
+  texture->rhi_texture_ = CreateRgba8TextureWithMipChain(
+      device_, pixels,
+      static_cast<size_t>(texture->info_.width) * texture->info_.height * 4u,
+      texture->info_.width, texture->info_.height,
+      upload_format.selected_format, semantic, &texture->info_.mip_levels);
 
   // Create a sampler for this texture
   RHISamplerDesc sampler_desc;
@@ -2794,7 +2914,9 @@ ResourceManager::LoadTextureFromFile(const std::string &path, bool srgb) {
   sampler_desc.mag_filter = RHISamplerFilter::Linear;
   sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
   sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
-  sampler_desc.max_anisotropy = 1.0f;
+  sampler_desc.max_anisotropy = kDefaultTextureAnisotropy;
+  sampler_desc.max_lod =
+      static_cast<float>(std::max(1u, texture->info_.mip_levels) - 1u);
   texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
 
   stbi_image_free(pixels);
@@ -2810,7 +2932,8 @@ ResourceManager::LoadTextureFromFile(const std::string &path, bool srgb) {
 std::unique_ptr<Texture>
 ResourceManager::LoadTextureFromMemory(const uint8_t *data, size_t size,
                                        const std::string &cache_path,
-                                       bool srgb) {
+                                       TextureMipSemantic semantic) {
+  const bool srgb = semantic == TextureMipSemantic::Srgb;
   if (!data || size == 0 || size > static_cast<size_t>(INT_MAX)) {
     SetLastError("Invalid embedded texture data: " + cache_path);
     return nullptr;
@@ -2839,15 +2962,19 @@ ResourceManager::LoadTextureFromMemory(const uint8_t *data, size_t size,
                  cache_path + "'");
     return nullptr;
   }
-  texture->rhi_texture_ = CreateRHITexture(
-      device_, texture->info_.width, texture->info_.height,
-      upload_format.selected_format, RHITextureUsage::Sampled, pixels);
+  texture->rhi_texture_ = CreateRgba8TextureWithMipChain(
+      device_, pixels,
+      static_cast<size_t>(texture->info_.width) * texture->info_.height * 4u,
+      texture->info_.width, texture->info_.height,
+      upload_format.selected_format, semantic, &texture->info_.mip_levels);
   RHISamplerDesc sampler_desc;
   sampler_desc.min_filter = RHISamplerFilter::Linear;
   sampler_desc.mag_filter = RHISamplerFilter::Linear;
   sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
   sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
-  sampler_desc.max_anisotropy = 1.0f;
+  sampler_desc.max_anisotropy = kDefaultTextureAnisotropy;
+  sampler_desc.max_lod =
+      static_cast<float>(std::max(1u, texture->info_.mip_levels) - 1u);
   texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
   stbi_image_free(pixels);
   texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
@@ -3087,6 +3214,7 @@ ResourceManager::LoadKTX2TextureFromFile(const std::string &path) {
   texture->info_.width = desc.width;
   texture->info_.height = desc.height;
   texture->info_.channels = 4;
+  texture->info_.mip_levels = desc.mip_levels;
   texture->rhi_texture_ = CreateRHITexture(device_, desc);
 
   RHISamplerDesc sampler_desc;
@@ -3098,6 +3226,7 @@ ResourceManager::LoadKTX2TextureFromFile(const std::string &path) {
   sampler_desc.address_mode_v = sampler_desc.address_mode_u;
   sampler_desc.address_mode_w = sampler_desc.address_mode_u;
   sampler_desc.max_lod = static_cast<float>(desc.mip_levels - 1);
+  sampler_desc.max_anisotropy = kDefaultTextureAnisotropy;
   texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
   texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
   if (!texture->loaded_) {

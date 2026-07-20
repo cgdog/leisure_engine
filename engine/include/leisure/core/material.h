@@ -13,6 +13,30 @@
 
 namespace leisure {
 
+/** glTF-compatible surface alpha contract retained by imported materials. */
+enum class MaterialAlphaMode : int32_t {
+  Opaque = 0,
+  Mask = 1,
+  Blend = 2,
+};
+
+/** Packs alpha mode and a normalized 16-bit cutoff into one shader word. */
+inline int32_t PackMaterialAlphaState(MaterialAlphaMode mode, float cutoff) {
+  const auto cutoff_u16 = static_cast<uint32_t>(
+      std::clamp(cutoff, 0.0f, 1.0f) * 65535.0f + 0.5f);
+  return static_cast<int32_t>(
+      (cutoff_u16 << 8u) | (static_cast<uint32_t>(mode) & 0x3u));
+}
+
+inline MaterialAlphaMode UnpackMaterialAlphaMode(int32_t packed) {
+  return static_cast<MaterialAlphaMode>(static_cast<uint32_t>(packed) & 0x3u);
+}
+
+inline float UnpackMaterialAlphaCutoff(int32_t packed) {
+  return static_cast<float>((static_cast<uint32_t>(packed) >> 8u) & 0xffffu) /
+         65535.0f;
+}
+
 /**
  * @brief Generic material resource with shader-addressable parameters.
  */
@@ -33,6 +57,20 @@ public:
   const RenderState &GetRenderState() const { return render_state_; }
   RenderState &GetRenderState() { return render_state_; }
   void SetRenderState(const RenderState &state) { render_state_ = state; }
+  /** Selects opaque, cutout, or blended surface coverage. */
+  void SetAlphaMode(MaterialAlphaMode mode) { alpha_mode_ = mode; }
+  MaterialAlphaMode GetAlphaMode() const { return alpha_mode_; }
+  /** Alpha threshold used when GetAlphaMode() is Mask. */
+  void SetAlphaCutoff(float cutoff) {
+    alpha_cutoff_ = std::clamp(cutoff, 0.0f, 1.0f);
+  }
+  float GetAlphaCutoff() const { return alpha_cutoff_; }
+  /** Controls two-sided rasterization while retaining the material contract. */
+  void SetDoubleSided(bool double_sided) {
+    double_sided_ = double_sided;
+    render_state_.cull_mode = double_sided ? CullMode::None : CullMode::Back;
+  }
+  bool IsDoubleSided() const { return double_sided_; }
   /** Enables or disables a declared Shader compile keyword. */
   void EnableKeyword(const std::string &keyword) {
     if (keyword.empty() || IsKeywordEnabled(keyword)) {
@@ -122,6 +160,9 @@ private:
   ShaderHandle shader_ = INVALID_SHADER;
   uint64_t shader_version_ = 0;
   RenderState render_state_;
+  MaterialAlphaMode alpha_mode_ = MaterialAlphaMode::Opaque;
+  float alpha_cutoff_ = 0.5f;
+  bool double_sided_ = false;
   MaterialParameters parameters_;
   std::vector<std::string> keywords_;
   std::unordered_map<std::string, std::string> texture_paths_;

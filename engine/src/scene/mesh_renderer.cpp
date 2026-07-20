@@ -107,6 +107,18 @@ void MeshRenderer::SetSubmeshIndex(size_t slot, uint32_t index) {
   EnsureSubmeshSlot(slot).submesh_index = index;
 }
 
+void MeshRenderer::SetCastsShadow(bool casts_shadow) {
+  SetSubmeshCastsShadow(0, casts_shadow);
+}
+
+bool MeshRenderer::GetCastsShadow() const {
+  return DefaultSlot().casts_shadow;
+}
+
+void MeshRenderer::SetSubmeshCastsShadow(size_t slot, bool casts_shadow) {
+  EnsureSubmeshSlot(slot).casts_shadow = casts_shadow;
+}
+
 void MeshRenderer::SetInstanceBuffer(InstanceBufferHandle buffer,
                                      uint32_t instance_count) {
   SetSubmeshInstanceBuffer(0, buffer, instance_count);
@@ -163,6 +175,7 @@ DrawCall MeshRenderer::CreateDrawCall(const Transform &transform,
   draw_call.frame = frame_;
   draw_call.layer_mask = layer_mask;
   draw_call.frustum_culling = frustum_culling;
+  draw_call.casts_shadow = submesh->casts_shadow;
   draw_call.submesh_index = submesh->submesh_index;
   draw_call.instance_buffer = submesh->instance_buffer;
   draw_call.instance_count = submesh->instance_count;

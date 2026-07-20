@@ -49,6 +49,10 @@
       "type": "int",
       "default": 0
     },
+    "alphaPacked": {
+      "type": "int",
+      "default": 8388608
+    },
     "gAlbedoMap": {
       "type": "texture2D",
       "default": "white"

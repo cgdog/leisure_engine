@@ -266,6 +266,10 @@ struct FullscreenPassDesc {
 struct DepthRenderPassDesc {
   TechniqueHandle technique = INVALID_TECHNIQUE;
   TechniqueHandle instanced_technique = INVALID_TECHNIQUE;
+  /** Optional alpha-tested depth pipeline for MaterialAlphaMode::Mask. */
+  TechniqueHandle masked_technique = INVALID_TECHNIQUE;
+  /** Instanced variant of masked_technique. */
+  TechniqueHandle masked_instanced_technique = INVALID_TECHNIQUE;
   IRHITexture *depth_texture = nullptr;
   uint32_t layer = 0;
   uint32_t width = 0;

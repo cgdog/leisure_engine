@@ -47,7 +47,17 @@ namespace leisure {
         RHIBackend graphics_backend = GetPlatformDefaultRHIBackend();
         RHIAdapterPreference graphics_adapter_preference =
             RHIAdapterPreference::Default;
+        /**
+         * Enables native graphics validation layers and DRED diagnostics.
+         * Debug builds default on for development; optimized builds default
+         * off so shipped games and examples avoid validation startup, memory,
+         * and per-command costs. Applications may always override this.
+         */
+#if defined(NDEBUG)
+        bool enable_graphics_debug_validation = false;
+#else
         bool enable_graphics_debug_validation = true;
+#endif
         uint32_t window_width = 1280;
         uint32_t window_height = 720;
         /** Backend-neutral swapchain presentation goal. */
@@ -486,6 +496,7 @@ namespace leisure {
         // Frame management (managed by Engine, not Swapchain)
         uint32_t current_frame_ = 0;
         float elapsed_time_ = 0.0f;
+        float next_performance_memory_sample_time_ = 0.0f;
         std::atomic<double> frame_rate_limit_{0.0};
         std::atomic<uint64_t> pending_framebuffer_resize_{0};
         bool running_ = false;
@@ -502,6 +513,11 @@ namespace leisure {
         IRHICommandQueue* graphics_queue_ = nullptr;
         std::unique_ptr<IRHITimelineFence> frame_fence_;
         std::vector<uint64_t> frame_fence_values_;
+        std::vector<std::chrono::high_resolution_clock::time_point>
+            frame_submission_times_;
+        std::chrono::high_resolution_clock::time_point
+            last_frame_slot_stall_warning_{};
+        uint64_t severe_frame_slot_stall_count_ = 0;
         uint64_t next_frame_fence_value_ = 1;
     };
 }

@@ -733,6 +733,19 @@ std::unique_ptr<IRHIDevice> CreateInitializedDevice(RHIBackend backend) {
   return device;
 }
 
+bool CurrentBackendLogContains(std::string_view needle) {
+  const std::string key = CurrentTestKey();
+  std::lock_guard<std::mutex> lock(g_backend_logs_mutex);
+  const auto iter = g_test_backend_logs.find(key);
+  if (iter == g_test_backend_logs.end()) {
+    return false;
+  }
+  return std::any_of(iter->second.begin(), iter->second.end(),
+                     [needle](const std::string &line) {
+                       return line.find(needle) != std::string::npos;
+                     });
+}
+
 bool SubmitAndWait(IRHIDevice *device, IRHICommandBuffer *command_buffer,
                    uint64_t timeout = UINT64_MAX) {
   if (!device || !command_buffer) {
@@ -875,6 +888,7 @@ TEST_P(RHIConformanceTest, TimestampQueryPoolRecordsMonotonicTicks) {
   ASSERT_TRUE(command_buffer->ResetTimestampQueries(query_pool.get()));
   ASSERT_TRUE(command_buffer->WriteTimestamp(query_pool.get(), 0));
   ASSERT_TRUE(command_buffer->WriteTimestamp(query_pool.get(), 1));
+  ASSERT_TRUE(command_buffer->ResolveTimestampQueries(query_pool.get()));
   ASSERT_TRUE(command_buffer->End());
 
   ASSERT_TRUE(SubmitAndWait(device.get(), command_buffer.get()));
@@ -1239,6 +1253,73 @@ TEST_P(RHIConformanceTest, SecondaryCommandBuffersPreserveOrderedRendering) {
   EXPECT_EQ(pixel(1, height / 2, 1), 0x00);
   EXPECT_EQ(pixel(width - 2, height / 2, 0), 0x00);
   EXPECT_EQ(pixel(width - 2, height / 2, 1), 0xff);
+}
+
+TEST_P(RHIConformanceTest, ReusesEquivalentSamplerStateWithoutHeapExhaustion) {
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
+
+  constexpr std::array<uint8_t, 4> pixel = {0x40, 0x80, 0xc0, 0xff};
+  auto texture = CreateRHITexture(device.get(), 1, 1,
+                                  RHIFormat::R8G8B8A8_UNORM,
+                                  RHITextureUsage::Sampled, pixel.data());
+  ASSERT_NE(texture, nullptr);
+
+  const RHIBindGroupLayoutBinding sampler_binding{
+      .set = 0,
+      .binding = 0,
+      .descriptor_type = RHIDescriptorType::CombinedImageSampler,
+      .descriptor_count = 1,
+      .stage_flags = ShaderStage::Fragment,
+  };
+  auto layout = CreateRHIBindGroupLayout(device.get(), {sampler_binding});
+  ASSERT_NE(layout, nullptr);
+  auto pool = CreateRHIBindGroupPool(
+      device.get(), 1, {RHIDescriptorType::CombinedImageSampler});
+  ASSERT_NE(pool, nullptr);
+
+  RHISamplerDesc sampler_desc;
+  std::vector<std::unique_ptr<IRHISampler>> live_samplers;
+  live_samplers.reserve(4096);
+  for (size_t index = 0; index < 4096; ++index) {
+    auto sampler = CreateRHISampler(device.get(), sampler_desc);
+    ASSERT_NE(sampler, nullptr);
+    ASSERT_TRUE(sampler->IsValid());
+    auto group = pool->AllocateBindGroup(layout.get());
+    ASSERT_NE(group, nullptr);
+    pool->WriteImageSampler(group.get(), 0, texture.get(), sampler.get());
+    pool->FreeBindGroup(group.get());
+    live_samplers.push_back(std::move(sampler));
+  }
+  EXPECT_FALSE(CurrentBackendLogContains("descriptor heap exhausted"));
+
+  live_samplers.clear();
+  for (size_t index = 0; index < 9000; ++index) {
+    auto sampler = CreateRHISampler(device.get(), sampler_desc);
+    ASSERT_NE(sampler, nullptr);
+    ASSERT_TRUE(sampler->IsValid());
+  }
+  EXPECT_FALSE(CurrentBackendLogContains("descriptor heap exhausted"));
+}
+
+TEST_P(RHIConformanceTest, CreatesAnisotropicMipSampler) {
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
+
+  RHISamplerDesc sampler_desc;
+  sampler_desc.min_filter = RHISamplerFilter::Linear;
+  sampler_desc.mag_filter = RHISamplerFilter::Linear;
+  sampler_desc.max_anisotropy = 8.0f;
+  sampler_desc.max_lod = 8.0f;
+  auto sampler = CreateRHISampler(device.get(), sampler_desc);
+  ASSERT_NE(sampler, nullptr);
+  EXPECT_TRUE(sampler->IsValid());
 }
 
 TEST_P(RHIConformanceTest, ExplicitAttachmentOpsClearAndLoadStore) {

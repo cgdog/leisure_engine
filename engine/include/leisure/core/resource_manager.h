@@ -3,6 +3,7 @@
 #include "leisure/animation/animation.h"
 #include "leisure/core/material.h"
 #include "leisure/core/resource.h"
+#include "leisure/core/texture_mip_chain.h"
 #include "leisure/core/resource_locator.h"
 #include "leisure/render/renderer.h"
 #include "leisure/rhi/rhi_device.h"
@@ -141,6 +142,8 @@ public:
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t channels = 4;
+    /** Number of uploaded mip levels, including the base level. */
+    uint32_t mip_levels = 1;
   };
 
   const Info &GetInfo() const { return info_; }
@@ -461,6 +464,12 @@ public:
    * selection for ordinary 8-bit images.
    */
   TextureResourceHandle LoadTexture(const std::string &path, bool srgb);
+  /**
+   * Loads an ordinary image with an explicit mip-reduction semantic.
+   * NormalMap keeps downsampled tangent-space normals unit length.
+   */
+  TextureResourceHandle LoadTexture(const std::string &path,
+                                    TextureMipSemantic semantic);
   /** Resolves a live typed texture handle, or returns nullptr. */
   Texture *GetTexture(TextureResourceHandle handle);
   const Texture *GetTexture(TextureResourceHandle handle) const;
@@ -496,6 +505,8 @@ public:
    */
   static std::string BuildTextureCacheKey(const std::string &resolved_path,
                                           bool srgb);
+  static std::string BuildTextureCacheKey(const std::string &resolved_path,
+                                          TextureMipSemantic semantic);
 
   /**
    * @brief Selects the GPU format for ordinary 8-bit RGBA texture uploads.
@@ -669,11 +680,11 @@ private:
   StoreEnvironmentMapResource(const std::string &cache_key,
                               std::unique_ptr<EnvironmentMap> environment);
   std::unique_ptr<Texture> LoadTextureFromFile(const std::string &path,
-                                               bool srgb = true);
+                                               TextureMipSemantic semantic);
   std::unique_ptr<Texture> LoadTextureFromMemory(const uint8_t *data,
                                                  size_t size,
                                                  const std::string &cache_path,
-                                                 bool srgb);
+                                                 TextureMipSemantic semantic);
   std::unique_ptr<Texture> LoadEXRTextureFromFile(const std::string &path);
   std::unique_ptr<Texture> LoadKTX2TextureFromFile(const std::string &path);
   std::unique_ptr<Mesh> LoadMeshFromFile(const std::string &path);

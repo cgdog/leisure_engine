@@ -31,6 +31,10 @@ option(LEISURE_BUILD_EDITOR "Build Leisure Engine editor" OFF)
 option(LEISURE_BUILD_TESTS "Build Leisure Engine tests" OFF)
 option(LEISURE_BUILD_BENCHMARKS
     "Build Leisure Engine ownership and hot-path benchmarks" OFF)
+option(LEISURE_ENABLE_ADDRESS_SANITIZER
+    "Instrument Leisure Engine-owned sources with AddressSanitizer" OFF)
+option(LEISURE_ENABLE_D3D12_ADDRESS_SANITIZER
+    "Instrument only the Leisure D3D12 backend with AddressSanitizer" OFF)
 option(LEISURE_ENABLE_DISPLAY_SMOKE_TESTS
     "Register display-enabled fixed-frame example smoke tests" OFF)
 option(LEISURE_ENABLE_RHI_WINDOW_CONFORMANCE
@@ -302,6 +306,10 @@ add_custom_target(leisure_runtime_assets ALL
             "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/engine/shaders"
     COMMENT "Copying runtime shaders"
 )
+leisure_attach_engine_slang_dxil_assets(
+    leisure_runtime_assets
+    DESTINATION
+        "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/engine/shaders")
 
 if(LEISURE_BUILD_EXAMPLES)
     add_custom_target(leisure_example_assets ALL

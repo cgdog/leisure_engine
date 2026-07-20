@@ -667,6 +667,8 @@ namespace leisure {
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
             enabled_features.pNext = &sync2_feature;
             enabled_features.features.fillModeNonSolid = VK_TRUE;
+            enabled_features.features.samplerAnisotropy =
+                supported_features.features.samplerAnisotropy;
 
             VkDeviceCreateInfo create_info{};
             create_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -698,8 +700,8 @@ namespace leisure {
             LOG_INFO(
                 "Logical device created with Dynamic Rendering, "
                 "Synchronization2, Timeline Semaphores, Buffer Device Address, Descriptor "
-                "Indexing, Shader Draw Parameters, and Non-solid Polygon "
-                "Mode support");
+                "Indexing, Shader Draw Parameters, Non-solid Polygon Mode, "
+                "and optional Sampler Anisotropy support");
             return true;
         }
 
@@ -862,6 +864,20 @@ namespace leisure {
             vkDestroyQueryPool(device_, query_pool_, nullptr);
             query_pool_ = VK_NULL_HANDLE;
         }
+    }
+
+    bool VulkanRHITimestampQueryPool::Reset(
+        uint32_t first_query, uint32_t query_count) {
+        if (query_pool_ == VK_NULL_HANDLE || first_query >= query_count_ ||
+            query_count == 0 || query_count > query_count_ - first_query) {
+            return false;
+        }
+        // A query pool belongs to one frame slot and the engine waits for that
+        // slot's timeline value before ResetBindGroupPool reaches this call.
+        // Host reset therefore avoids an otherwise unnecessary GPU command
+        // and keeps timestamp instrumentation off the critical queue path.
+        vkResetQueryPool(device_, query_pool_, first_query, query_count);
+        return true;
     }
 
     bool VulkanRHITimestampQueryPool::GetResults(

@@ -18,6 +18,11 @@ TEST(RHIBackendSelectionTest, ConfigDefaultsToPlatformBackend) {
     EXPECT_EQ(engine_config.graphics_backend,
               GetPlatformDefaultRHIBackend());
     EXPECT_EQ(device_config.backend, GetPlatformDefaultRHIBackend());
+#if defined(NDEBUG)
+    EXPECT_FALSE(engine_config.enable_graphics_debug_validation);
+#else
+    EXPECT_TRUE(engine_config.enable_graphics_debug_validation);
+#endif
 }
 
 TEST(RHIBackendSelectionTest, BuildIncludesEveryPlatformBackend) {

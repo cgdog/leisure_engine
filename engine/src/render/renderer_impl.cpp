@@ -23,6 +23,7 @@
 #include <leisure/core/logger.h>
 #include <leisure/math/math.h>
 #include <limits>
+#include <mutex>
 #include <sstream>
 #include <system_error>
 #include <thread>
@@ -829,6 +830,89 @@ std::string BlobText(slang::IBlob *blob) {
                      blob->getBufferSize());
 }
 
+slang::IGlobalSession *SharedSlangGlobalSession() {
+  struct SharedSession {
+    SharedSession() {
+      if (SLANG_FAILED(slang::createGlobalSession(session.writeRef()))) {
+        session.setNull();
+      }
+    }
+
+    Slang::ComPtr<slang::IGlobalSession> session;
+  };
+  static SharedSession shared;
+  return shared.session.get();
+}
+
+std::string BuildSlangReflectionSessionKey(
+    const slang::TargetDesc &target_desc, const std::string &search_path,
+    const std::vector<RHIShaderDefine> &defines) {
+  std::vector<RHIShaderDefine> canonical_defines = defines;
+  std::sort(canonical_defines.begin(), canonical_defines.end(),
+            [](const RHIShaderDefine &lhs, const RHIShaderDefine &rhs) {
+              return lhs.name == rhs.name ? lhs.value < rhs.value
+                                          : lhs.name < rhs.name;
+            });
+  std::ostringstream key;
+  key << static_cast<uint32_t>(target_desc.format) << ':'
+      << static_cast<uint32_t>(target_desc.profile) << ':'
+      << search_path.size() << ':' << search_path;
+  for (const RHIShaderDefine &define : canonical_defines) {
+    key << '|' << define.name.size() << ':' << define.name << ':'
+        << define.value.size() << ':' << define.value;
+  }
+  return key.str();
+}
+
+Slang::ComPtr<slang::ISession> SharedSlangReflectionSession(
+    slang::IGlobalSession *global_session,
+    const slang::TargetDesc &target_desc, const std::string &search_path,
+    const std::vector<RHIShaderDefine> &defines) {
+  static std::mutex cache_mutex;
+  static std::unordered_map<std::string, Slang::ComPtr<slang::ISession>>
+      cache;
+  const std::string key =
+      BuildSlangReflectionSessionKey(target_desc, search_path, defines);
+  std::lock_guard<std::mutex> lock(cache_mutex);
+  const auto cached = cache.find(key);
+  if (cached != cache.end()) {
+    return cached->second;
+  }
+
+  const char *search_paths[] = {search_path.c_str()};
+  std::vector<slang::PreprocessorMacroDesc> macros;
+  macros.reserve(defines.size());
+  for (const RHIShaderDefine &define : defines) {
+    macros.push_back({define.name.c_str(), define.value.c_str()});
+  }
+  slang::SessionDesc session_desc{};
+  session_desc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
+  session_desc.targets = &target_desc;
+  session_desc.targetCount = 1;
+  session_desc.searchPaths = search_paths;
+  session_desc.searchPathCount = 1;
+  session_desc.preprocessorMacros = macros.data();
+  session_desc.preprocessorMacroCount = static_cast<SlangInt>(macros.size());
+
+  Slang::ComPtr<slang::ISession> session;
+  if (!global_session ||
+      SLANG_FAILED(
+          global_session->createSession(session_desc, session.writeRef())) ||
+      !session) {
+    return {};
+  }
+  cache.emplace(key, session);
+  return session;
+}
+
+std::string BuildSlangReflectionModuleName(
+    const std::string &file_path, const std::string &entry_point,
+    const std::string &source) {
+  const size_t hash =
+      std::hash<std::string>{}(file_path + '|' + entry_point + '|' + source);
+  return "leisure_reflection_" + std::to_string(hash);
+}
+
 ShaderPropertyType ToShaderPropertyType(slang::TypeReflection *type) {
   if (!type) {
     return ShaderPropertyType::Unknown;
@@ -990,9 +1074,8 @@ CollectSlangPushConstantNames(const std::string &file_path,
                               const std::vector<RHIShaderDefine> &defines) {
   std::unordered_set<std::string> names;
 
-  Slang::ComPtr<slang::IGlobalSession> global_session;
-  if (SLANG_FAILED(slang::createGlobalSession(global_session.writeRef())) ||
-      !global_session) {
+  slang::IGlobalSession *global_session = SharedSlangGlobalSession();
+  if (!global_session) {
     return names;
   }
 
@@ -1002,32 +1085,15 @@ CollectSlangPushConstantNames(const std::string &file_path,
 
   const std::filesystem::path shader_path(file_path);
   const std::string search_path = shader_path.parent_path().string();
-  const char *search_paths[] = {search_path.c_str()};
-
-  slang::SessionDesc session_desc{};
-  session_desc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
-  session_desc.targets = &target_desc;
-  session_desc.targetCount = 1;
-  session_desc.searchPaths = search_paths;
-  session_desc.searchPathCount = 1;
-  std::vector<slang::PreprocessorMacroDesc> macros;
-  macros.reserve(defines.size());
-  for (const RHIShaderDefine &define : defines) {
-    macros.push_back({define.name.c_str(), define.value.c_str()});
-  }
-  session_desc.preprocessorMacros = macros.data();
-  session_desc.preprocessorMacroCount = static_cast<SlangInt>(macros.size());
-
-  Slang::ComPtr<slang::ISession> session;
-  if (SLANG_FAILED(
-          global_session->createSession(session_desc, session.writeRef())) ||
-      !session) {
+  Slang::ComPtr<slang::ISession> session = SharedSlangReflectionSession(
+      global_session, target_desc, search_path, defines);
+  if (!session) {
     return names;
   }
 
   Slang::ComPtr<slang::IBlob> diagnostics;
-  std::string module_name = shader_path.stem().string();
-  std::replace(module_name.begin(), module_name.end(), '.', '_');
+  const std::string module_name =
+      BuildSlangReflectionModuleName(file_path, entry_point, source);
   slang::IModule *module = session->loadModuleFromSourceString(
       module_name.c_str(), file_path.c_str(), source.c_str(),
       diagnostics.writeRef());
@@ -1093,9 +1159,8 @@ bool ReflectShaderModuleLayoutWithSlang(
     return false;
   }
 
-  Slang::ComPtr<slang::IGlobalSession> global_session;
-  if (SLANG_FAILED(slang::createGlobalSession(global_session.writeRef())) ||
-      !global_session) {
+  slang::IGlobalSession *global_session = SharedSlangGlobalSession();
+  if (!global_session) {
     LOG_ERROR("Failed to create Slang global session");
     return false;
   }
@@ -1118,33 +1183,16 @@ bool ReflectShaderModuleLayoutWithSlang(
 
   const std::filesystem::path shader_path(file_path);
   const std::string search_path = shader_path.parent_path().string();
-  const char *search_paths[] = {search_path.c_str()};
-
-  slang::SessionDesc session_desc{};
-  session_desc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
-  session_desc.targets = &target_desc;
-  session_desc.targetCount = 1;
-  session_desc.searchPaths = search_paths;
-  session_desc.searchPathCount = 1;
-  std::vector<slang::PreprocessorMacroDesc> macros;
-  macros.reserve(defines.size());
-  for (const RHIShaderDefine &define : defines) {
-    macros.push_back({define.name.c_str(), define.value.c_str()});
-  }
-  session_desc.preprocessorMacros = macros.data();
-  session_desc.preprocessorMacroCount = static_cast<SlangInt>(macros.size());
-
-  Slang::ComPtr<slang::ISession> session;
-  if (SLANG_FAILED(
-          global_session->createSession(session_desc, session.writeRef())) ||
-      !session) {
+  Slang::ComPtr<slang::ISession> session = SharedSlangReflectionSession(
+      global_session, target_desc, search_path, defines);
+  if (!session) {
     LOG_ERROR("Failed to create Slang reflection session for {}", file_path);
     return false;
   }
 
   Slang::ComPtr<slang::IBlob> diagnostics;
-  std::string module_name = shader_path.stem().string();
-  std::replace(module_name.begin(), module_name.end(), '.', '_');
+  const std::string module_name =
+      BuildSlangReflectionModuleName(file_path, entry_point, source);
   slang::IModule *module = session->loadModuleFromSourceString(
       module_name.c_str(), file_path.c_str(), source.c_str(),
       diagnostics.writeRef());
@@ -1978,7 +2026,18 @@ ShaderModuleHandle Renderer::LoadShaderModule(
     artifact.artifact_path =
         CompiledArtifactPathForSource(file_path, artifact.target);
   }
-  if (artifact.target == RHIShaderTarget::DXIL ||
+  if (artifact.target == RHIShaderTarget::DXIL && !force_runtime_compile &&
+      defines.empty()) {
+    const std::filesystem::path packaged_path =
+        CompiledArtifactPathForSource(file_path, artifact.target);
+    if (ShaderCompiler::IsCachedArtifactCurrent(file_path, packaged_path)) {
+      artifact.binary = ShaderCompiler::ReadBinaryFile(packaged_path.string());
+      artifact.artifact_path = packaged_path.string();
+      LOG_DEBUG("Using packaged DXIL shader artifact: {}",
+                packaged_path.string());
+    }
+  }
+  if ((artifact.target == RHIShaderTarget::DXIL && artifact.binary.empty()) ||
       ((force_runtime_compile || !defines.empty()) &&
        artifact.target == RHIShaderTarget::SPIRV)) {
     const char *extension =
@@ -3496,7 +3555,8 @@ void Renderer::DestroyTransientResourcePool() {
 
 IRHITimestampQueryPool *
 Renderer::PrepareFrameGpuTimestamps(RenderGraph &graph, uint32_t frame_index) {
-  if (!performance_stats_ || !device_) {
+  if (!performance_stats_ || !performance_stats_->AreGpuTimestampsEnabled() ||
+      !device_) {
     return nullptr;
   }
   const RHIBackendCapabilities capabilities = device_->GetCapabilities();
@@ -4075,17 +4135,86 @@ bool Renderer::RenderDepthPass(IRHICommandBuffer *command_buffer,
           ToRHIDepthOps(desc.depth_attachment_ops))) {
     return false;
   }
-  for (const DrawCall &source : *desc.draws) {
-    DrawCall draw = source;
-    draw.material.MergeFrom(desc.pass_parameters);
-    const PipelineHandle technique_pipeline =
-        draw.instance_buffer != INVALID_INSTANCE_BUFFER &&
-                desc.instanced_technique.IsValid()
-            ? desc.instanced_technique.pipeline
-            : desc.technique.pipeline;
-    ExecuteDrawCall(command_buffer, draw, desc.width, desc.height,
-                    RenderViewport{}, nullptr, RHIFormat::B8G8R8A8_SRGB,
-                    0, true, ShaderPassType::DepthOnly, technique_pipeline);
+  std::vector<const DrawCall *> opaque_shadow_sources;
+  std::vector<const DrawCall *> masked_shadow_sources;
+  opaque_shadow_sources.reserve(desc.draws->size());
+  masked_shadow_sources.reserve(desc.draws->size());
+  for (const DrawCall &draw : *desc.draws) {
+    if (!draw.casts_shadow) {
+      continue;
+    }
+    const Material *material = nullptr;
+    Material resolved_material;
+    if (draw.material_handle != INVALID_MATERIAL) {
+      const auto concrete = materials_.find(draw.material_handle);
+      if (concrete != materials_.end()) {
+        material = &concrete->second;
+      } else if (ResolveMaterialResource(draw.material_handle,
+                                         &resolved_material)) {
+        material = &resolved_material;
+      }
+    }
+    if (material && material->GetAlphaMode() == MaterialAlphaMode::Mask &&
+        desc.masked_technique.IsValid()) {
+      masked_shadow_sources.push_back(&draw);
+    } else {
+      opaque_shadow_sources.push_back(&draw);
+    }
+  }
+
+  auto render_shadow_group =
+      [&](const std::vector<const DrawCall *> &sources,
+          TechniqueHandle technique, TechniqueHandle instanced_technique,
+          bool ignore_material_state) {
+        if (sources.empty()) {
+          return true;
+        }
+        std::vector<DrawCall> shadow_draws;
+        AutoInstanceBatchResult batch_result;
+        if (automatic_instancing_enabled_ && instanced_technique.IsValid()) {
+          batch_result = BuildAutoInstancedDraws(
+              sources, ShaderPassType::DepthOnly, RHIFormat::B8G8R8A8_SRGB,
+              0, true, &shadow_draws, instanced_technique.pipeline,
+              ignore_material_state);
+        } else {
+          shadow_draws.reserve(sources.size());
+          for (const DrawCall *draw : sources) {
+            shadow_draws.push_back(*draw);
+          }
+        }
+
+        render_threading_stats_.source_draw_count += sources.size();
+        render_threading_stats_.visible_draw_count += sources.size();
+        render_threading_stats_.submitted_draw_count += shadow_draws.size();
+        render_threading_stats_.instanced_batch_count +=
+            batch_result.instanced_batch_count;
+        render_threading_stats_.instanced_instance_count +=
+            batch_result.instanced_instance_count;
+        render_threading_stats_.draw_reduction_count +=
+            batch_result.draw_reduction_count;
+
+        for (const DrawCall &source : shadow_draws) {
+          DrawCall draw = source;
+          draw.material.MergeFrom(desc.pass_parameters);
+          const PipelineHandle technique_pipeline =
+              draw.instance_buffer != INVALID_INSTANCE_BUFFER &&
+                      instanced_technique.IsValid()
+                  ? instanced_technique.pipeline
+                  : technique.pipeline;
+          ExecuteDrawCall(command_buffer, draw, desc.width, desc.height,
+                          RenderViewport{}, nullptr,
+                          RHIFormat::B8G8R8A8_SRGB, 0, true,
+                          ShaderPassType::DepthOnly, technique_pipeline);
+        }
+        return true;
+      };
+
+  if (!render_shadow_group(opaque_shadow_sources, desc.technique,
+                           desc.instanced_technique, true) ||
+      !render_shadow_group(masked_shadow_sources, desc.masked_technique,
+                           desc.masked_instanced_technique, false)) {
+    command_buffer->EndDepthRendering(desc.depth_texture, desc.layer);
+    return false;
   }
   return command_buffer->EndDepthRendering(desc.depth_texture, desc.layer);
 }
@@ -5184,11 +5313,21 @@ bool Renderer::PrepareVisibleDrawsParallel(
 }
 
 bool Renderer::CanAutoInstanceDraw(const DrawCall &draw,
-                                   PipelineHandle pipeline) const {
+                                   PipelineHandle pipeline,
+                                   bool ignore_material_buffers) const {
   if (draw.instance_buffer != INVALID_INSTANCE_BUFFER ||
-      draw.instance_count != 1 || !draw.material.GetBuffersById().empty()) {
+      draw.instance_count != 1) {
     return false;
   }
+
+  // Buffer-backed material parameters are safe to batch when the complete
+  // MaterialParameters blocks compare equal.  The batch key and the exact
+  // equality check below include buffer handle, offset, and range, so skin
+  // palettes or other per-object buffers naturally remain separate while
+  // draws sharing frame/shadow buffers can still instance.  Keeping the
+  // blanket "has any buffer" rejection here prevented otherwise identical
+  // PBR scenery from batching as soon as a shared renderer buffer was bound.
+  (void)ignore_material_buffers;
 
   const auto pipeline_it = pipelines_.find(pipeline);
   if (pipeline_it == pipelines_.end() || pipeline_it->second.blend_enable) {
@@ -5209,7 +5348,8 @@ Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
     const std::vector<const DrawCall *> &visible_draws,
     ShaderPassType pass_type, RHIFormat color_format,
     uint32_t color_attachment_count, bool has_depth,
-    std::vector<DrawCall> *render_draws) {
+    std::vector<DrawCall> *render_draws, PipelineHandle pipeline_override,
+    bool ignore_material_state) {
   AutoInstanceBatchResult result;
   if (!render_draws) {
     return result;
@@ -5229,26 +5369,34 @@ Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
     if (!draw) {
       continue;
     }
-    PipelineHandle pipeline = INVALID_PIPELINE;
-    const auto cached_pipeline =
-        scratch.pipeline_by_material.find(draw->material_handle);
-    if (cached_pipeline != scratch.pipeline_by_material.end()) {
-      pipeline = cached_pipeline->second;
+    PipelineHandle pipeline = pipeline_override;
+    if (pipeline != INVALID_PIPELINE) {
+      // Specialized passes such as shadow depth use one explicit pipeline and
+      // do not need material-driven pipeline resolution.
     } else {
-      pipeline = ResolveDrawPipelineHandle(*draw, pass_type, color_format,
-                                           color_attachment_count, has_depth);
-      scratch.pipeline_by_material.emplace(draw->material_handle, pipeline);
+      const auto cached_pipeline =
+          scratch.pipeline_by_material.find(draw->material_handle);
+      if (cached_pipeline != scratch.pipeline_by_material.end()) {
+        pipeline = cached_pipeline->second;
+      } else {
+        pipeline = ResolveDrawPipelineHandle(*draw, pass_type, color_format,
+                                             color_attachment_count, has_depth);
+        scratch.pipeline_by_material.emplace(draw->material_handle, pipeline);
+      }
     }
-    if (!CanAutoInstanceDraw(*draw, pipeline)) {
+    if (!CanAutoInstanceDraw(*draw, pipeline, ignore_material_state)) {
       continue;
     }
 
     const AutoInstanceBatchKey key{
         .pipeline = pipeline,
         .mesh = draw->mesh,
-        .material = draw->material_handle,
+        .material = ignore_material_state ? INVALID_MATERIAL
+                                          : draw->material_handle,
         .submesh_index = draw->submesh_index,
-        .material_hash = HashMaterialParameters(draw->material),
+        .material_hash = ignore_material_state
+                             ? 0
+                             : HashMaterialParameters(draw->material),
     };
 
     size_t batch_index = scratch.batch_count;
@@ -5257,9 +5405,10 @@ Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
     if (candidates_it != scratch.batch_candidates.end()) {
       for (size_t candidate : candidates_it->second) {
         if (candidate < scratch.batch_count &&
-            MaterialParametersEqual(
-                scratch.batches[candidate].representative.material,
-                draw->material)) {
+            (ignore_material_state ||
+             MaterialParametersEqual(
+                 scratch.batches[candidate].representative.material,
+                 draw->material))) {
           batch_index = candidate;
           found_batch = true;
           break;

@@ -450,12 +450,15 @@ private:
       std::vector<IRHICommandBuffer *> *executed_secondaries);
   IRHICommandBuffer *AcquireSecondaryCommandBuffer(uint32_t frame_index);
   bool CanAutoInstanceDraw(const DrawCall &draw,
-                           PipelineHandle pipeline) const;
+                           PipelineHandle pipeline,
+                           bool ignore_material_buffers) const;
   AutoInstanceBatchResult
   BuildAutoInstancedDraws(const std::vector<const DrawCall *> &visible_draws,
                           ShaderPassType pass_type, RHIFormat color_format,
                           uint32_t color_attachment_count, bool has_depth,
-                          std::vector<DrawCall> *render_draws);
+                          std::vector<DrawCall> *render_draws,
+                          PipelineHandle pipeline_override = INVALID_PIPELINE,
+                          bool ignore_material_state = false);
   std::vector<MeshResource::SubmeshRange>
   BuildSubmeshRanges(const MeshData &mesh_data,
                      const BoundingSphere &full_bounds) const;

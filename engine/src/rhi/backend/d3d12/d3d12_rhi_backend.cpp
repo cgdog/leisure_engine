@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstring>
 #include <functional>
 #include <filesystem>
@@ -45,7 +46,7 @@ bool HasFlag(Enum value, Enum flag) {
   return (static_cast<U>(value) & static_cast<U>(flag)) != 0;
 }
 
-bool CheckHR(HRESULT result, std::string_view operation) {
+bool CheckHR(HRESULT result, [[maybe_unused]] std::string_view operation) {
   if (SUCCEEDED(result)) {
     return true;
   }
@@ -96,7 +97,7 @@ std::string D3D12DebugName(const char *narrow, const wchar_t *wide) {
 }
 
 void LogD3D12DeviceRemovedDiagnostics(ID3D12Device *device,
-                                      std::string_view operation,
+                                      [[maybe_unused]] std::string_view operation,
                                       HRESULT operation_result) {
   if (!device) {
     return;
@@ -127,9 +128,8 @@ void LogD3D12DeviceRemovedDiagnostics(ID3D12Device *device,
         breadcrumbs.pHeadAutoBreadcrumbNode;
     for (uint32_t node_index = 0; node && node_index < 16;
          ++node_index, node = node->pNext) {
-      const uint32_t completed = node->pLastBreadcrumbValue
-                                     ? *node->pLastBreadcrumbValue
-                                     : 0;
+      [[maybe_unused]] const uint32_t completed =
+          node->pLastBreadcrumbValue ? *node->pLastBreadcrumbValue : 0;
       LOG_ERROR(
           "DRED breadcrumb[{}]: queue='{}', list='{}', completed={}/{}",
           node_index,
@@ -139,7 +139,7 @@ void LogD3D12DeviceRemovedDiagnostics(ID3D12Device *device,
                          node->pCommandListDebugNameW),
           completed, node->BreadcrumbCount);
       if (node->BreadcrumbContextsCount > 0 && node->pBreadcrumbContexts) {
-        const D3D12_DRED_BREADCRUMB_CONTEXT &context =
+        [[maybe_unused]] const D3D12_DRED_BREADCRUMB_CONTEXT &context =
             node->pBreadcrumbContexts[node->BreadcrumbContextsCount - 1];
         LOG_ERROR("DRED breadcrumb context[{}]: {}", context.BreadcrumbIndex,
                   ToUTF8(context.pContextString));
@@ -183,7 +183,8 @@ void CALLBACK D3D12DebugMessageCallback(
       id == D3D12_MESSAGE_ID_CLEARDEPTHSTENCILVIEW_MISMATCHINGCLEARVALUE) {
     return;
   }
-  const char *message = description ? description : "<no description>";
+  [[maybe_unused]] const char *message =
+      description ? description : "<no description>";
   switch (severity) {
   case D3D12_MESSAGE_SEVERITY_CORRUPTION:
   case D3D12_MESSAGE_SEVERITY_ERROR:
@@ -1101,6 +1102,9 @@ public:
   }
   bool WriteTimestamp(IRHITimestampQueryPool *query_pool,
                       uint32_t query_index) override;
+  bool ResolveTimestampQueries(IRHITimestampQueryPool *query_pool,
+                               uint32_t first_query,
+                               uint32_t query_count) override;
   bool BeginDepthRendering(IRHITexture *texture, uint32_t layer,
                            uint32_t width, uint32_t height,
                            float clear_depth,
@@ -1356,9 +1360,27 @@ bool D3D12RHICommandBuffer::WriteTimestamp(IRHITimestampQueryPool *query_pool,
   }
   list_->EndQuery(native->NativeHeap(), D3D12_QUERY_TYPE_TIMESTAMP,
                   query_index);
+  return true;
+}
+
+bool D3D12RHICommandBuffer::ResolveTimestampQueries(
+    IRHITimestampQueryPool *query_pool, uint32_t first_query,
+    uint32_t query_count) {
+  auto *native = dynamic_cast<D3D12RHITimestampQueryPool *>(query_pool);
+  if (desc_.level != RHICommandBufferLevel::Primary || !recording_ || !native ||
+      first_query >= native->GetQueryCount()) {
+    return false;
+  }
+  const uint32_t resolved_count =
+      query_count == 0 ? native->GetQueryCount() - first_query : query_count;
+  if (resolved_count == 0 ||
+      resolved_count > native->GetQueryCount() - first_query) {
+    return false;
+  }
   list_->ResolveQueryData(native->NativeHeap(), D3D12_QUERY_TYPE_TIMESTAMP,
-                          query_index, 1, native->ReadbackResource(),
-                          static_cast<UINT64>(query_index) * sizeof(uint64_t));
+                          first_query, resolved_count,
+                          native->ReadbackResource(),
+                          static_cast<UINT64>(first_query) * sizeof(uint64_t));
   return true;
 }
 
@@ -2887,6 +2909,34 @@ private:
   std::vector<uint8_t> bytecode_;
 };
 
+struct D3D12SamplerCacheKey {
+  uint32_t filter = 0;
+  uint32_t address_u = 0;
+  uint32_t address_v = 0;
+  uint32_t address_w = 0;
+  uint32_t max_anisotropy = 0;
+  uint32_t min_lod_bits = 0;
+  uint32_t max_lod_bits = 0;
+
+  bool operator==(const D3D12SamplerCacheKey &) const = default;
+};
+
+struct D3D12SamplerCacheKeyHash {
+  size_t operator()(const D3D12SamplerCacheKey &key) const noexcept {
+    size_t result = 0xcbf29ce484222325ull;
+    const std::array<uint32_t, 7> values = {
+        key.filter,        key.address_u,    key.address_v,
+        key.address_w,     key.max_anisotropy,
+        key.min_lod_bits,  key.max_lod_bits,
+    };
+    for (const uint32_t value : values) {
+      result ^= static_cast<size_t>(value);
+      result *= 0x100000001b3ull;
+    }
+    return result;
+  }
+};
+
 class D3D12RHISampler final : public IRHISampler {
 public:
   D3D12RHISampler(D3D12RHIDevice *device, const RHISamplerDesc &desc)
@@ -2928,16 +2978,32 @@ public:
     native.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
     native.MinLOD = 0.0f;
     native.MaxLOD = desc.max_lod > 0.0f ? desc.max_lod : D3D12_FLOAT32_MAX;
+    cache_key_ = {
+        .filter = static_cast<uint32_t>(native.Filter),
+        .address_u = static_cast<uint32_t>(native.AddressU),
+        .address_v = static_cast<uint32_t>(native.AddressV),
+        .address_w = static_cast<uint32_t>(native.AddressW),
+        .max_anisotropy = native.MaxAnisotropy,
+        .min_lod_bits = std::bit_cast<uint32_t>(native.MinLOD),
+        .max_lod_bits = std::bit_cast<uint32_t>(native.MaxLOD),
+    };
     device_->NativeDevice()->CreateSampler(&native, descriptor_.cpu);
+  }
+  ~D3D12RHISampler() override {
+    if (device_ && descriptor_) {
+      device_->SamplerArena().Free(descriptor_);
+    }
   }
   bool IsValid() const override { return static_cast<bool>(descriptor_); }
   D3D12_CPU_DESCRIPTOR_HANDLE NativeDescriptor() const {
     return descriptor_.cpu;
   }
+  const D3D12SamplerCacheKey &CacheKey() const { return cache_key_; }
 
 private:
   D3D12RHIDevice *device_ = nullptr;
   DescriptorAllocation descriptor_;
+  D3D12SamplerCacheKey cache_key_;
 };
 
 class D3D12RHIBindGroupLayout final : public IRHIBindGroupLayout {
@@ -3514,7 +3580,7 @@ private:
     if (!sampler || !sampler->IsValid()) {
       return std::nullopt;
     }
-    const SIZE_T key = sampler->NativeDescriptor().ptr;
+    const D3D12SamplerCacheKey &key = sampler->CacheKey();
     std::lock_guard lock(sampler_cache_mutex_);
     if (auto found = sampler_cache_.find(key); found != sampler_cache_.end()) {
       return found->second.gpu;
@@ -3556,7 +3622,9 @@ private:
   DescriptorArena resource_heap_;
   DescriptorArena sampler_heap_;
   std::mutex sampler_cache_mutex_;
-  std::unordered_map<SIZE_T, DescriptorAllocation> sampler_cache_;
+  std::unordered_map<D3D12SamplerCacheKey, DescriptorAllocation,
+                     D3D12SamplerCacheKeyHash>
+      sampler_cache_;
 };
 
 void D3D12RHIBindGroupPool::WriteImageSampler(
@@ -3961,13 +4029,21 @@ CreateD3D12IBLShader(const std::filesystem::path &path,
   artifact.target = RHIShaderTarget::DXIL;
   artifact.source_path = path.string();
   artifact.entry_point = "main";
-  artifact.artifact_path =
-      ShaderCompiler::BuildArtifactCachePath(artifact, ".dxil").string();
+  std::filesystem::path packaged_path = path;
+  packaged_path.replace_extension(".dxil");
   try {
-    artifact.binary = ShaderCompiler::CompileSlangToBinary(
-        artifact.source_path, artifact.target, artifact.entry_point,
-        artifact.artifact_path);
-  } catch (const std::exception &error) {
+    if (ShaderCompiler::IsCachedArtifactCurrent(path, packaged_path)) {
+      artifact.artifact_path = packaged_path.string();
+      artifact.binary =
+          ShaderCompiler::ReadBinaryFile(artifact.artifact_path);
+    } else {
+      artifact.artifact_path =
+          ShaderCompiler::BuildArtifactCachePath(artifact, ".dxil").string();
+      artifact.binary = ShaderCompiler::CompileSlangToBinary(
+          artifact.source_path, artifact.target, artifact.entry_point,
+          artifact.artifact_path);
+    }
+  } catch ([[maybe_unused]] const std::exception &error) {
     LOG_ERROR("Failed to compile D3D12 IBL shader '{}': {}", path.string(),
               error.what());
     return nullptr;

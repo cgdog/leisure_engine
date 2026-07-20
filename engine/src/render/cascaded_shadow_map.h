@@ -32,7 +32,10 @@ public:
                   const std::string &depth_vertex_shader,
                   const CascadedShadowConfig &config = {},
                   uint32_t frames_in_flight = 3,
-                  const std::string &instanced_depth_vertex_shader = {});
+                  const std::string &instanced_depth_vertex_shader = {},
+                  const std::string &masked_depth_vertex_shader = {},
+                  const std::string &masked_instanced_depth_vertex_shader = {},
+                  const std::string &masked_depth_fragment_shader = {});
   void Cleanup();
   void Update(const Mat4 &view_matrix, float vertical_fov_radians,
               float aspect_ratio, float near_plane, float far_plane,
@@ -64,8 +67,13 @@ private:
   std::unique_ptr<IRHISampler> depth_sampler_;
   ShaderModuleHandle depth_shader_ = INVALID_SHADER_MODULE;
   ShaderModuleHandle instanced_depth_shader_ = INVALID_SHADER_MODULE;
+  ShaderModuleHandle masked_depth_shader_ = INVALID_SHADER_MODULE;
+  ShaderModuleHandle masked_instanced_depth_shader_ = INVALID_SHADER_MODULE;
+  ShaderModuleHandle masked_depth_fragment_shader_ = INVALID_SHADER_MODULE;
   TechniqueHandle depth_pipeline_ = INVALID_TECHNIQUE;
   TechniqueHandle instanced_depth_pipeline_ = INVALID_TECHNIQUE;
+  TechniqueHandle masked_depth_pipeline_ = INVALID_TECHNIQUE;
+  TechniqueHandle masked_instanced_depth_pipeline_ = INVALID_TECHNIQUE;
   TextureHandle texture_handle_ = INVALID_TEXTURE;
   std::vector<BufferHandle> data_buffer_handles_;
   BufferHandle current_data_buffer_handle_ = INVALID_BUFFER;

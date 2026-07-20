@@ -149,7 +149,11 @@ int main(int argc, char *argv[]) {
   shadow_config.caster_layer_mask = LayerBit(kWorldLayer);
   if (!local_shadows.Initialize(engine.GetDevice(), renderer,
                                 "engine://shaders/csm_depth.vert.slang",
-                                shadow_config, engine.GetFramesInFlight())) {
+                                shadow_config, engine.GetFramesInFlight(),
+                                "engine://shaders/csm_instanced_depth.vert.slang",
+                                "engine://shaders/csm_masked_depth.vert.slang",
+                                "engine://shaders/csm_masked_instanced_depth.vert.slang",
+                                "engine://shaders/csm_masked_depth.frag.slang")) {
     return -1;
   }
 

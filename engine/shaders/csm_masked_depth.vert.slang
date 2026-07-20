@@ -1,0 +1,27 @@
+struct VSInput {
+    float3 position : POSITION;
+    float2 texcoord : TEXCOORD;
+};
+
+struct VSOutput {
+    float4 position : SV_Position;
+    float2 texcoord : TEXCOORD;
+};
+
+[[vk::push_constant]]
+cbuffer ShadowPushConstants {
+    float4x4 modelMatrix;
+    float4x4 lightViewProjMatrix;
+    float4 baseColorFactor;
+    int alphaPacked;
+    int useAlbedoTexture;
+};
+
+[shader("vertex")]
+VSOutput main(VSInput input) {
+    VSOutput output;
+    float4 world_position = mul(modelMatrix, float4(input.position, 1.0));
+    output.position = mul(lightViewProjMatrix, world_position);
+    output.texcoord = input.texcoord;
+    return output;
+}

@@ -329,9 +329,58 @@ struct Engine::FrameRunContext {
   }
 
   bool WaitForFrameSlot() {
-    if (!engine->frame_fence_->Wait(
-            engine->frame_fence_values_[engine->current_frame_],
-            UINT64_MAX)) {
+    const uint64_t target_value =
+        engine->frame_fence_values_[engine->current_frame_];
+    const uint64_t completed_before =
+        engine->frame_fence_->GetCompletedValue();
+    const auto fence_wait_start = std::chrono::high_resolution_clock::now();
+    const bool fence_ready =
+        engine->frame_fence_->Wait(target_value, UINT64_MAX);
+    const double fence_wait_ms =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::high_resolution_clock::now() - fence_wait_start)
+            .count();
+    if (engine->performance_stats_) {
+      engine->performance_stats_->RecordCpuScope(
+          "frame_slot.fence_wait", "engine.frame_slot", 1,
+          fence_wait_ms);
+    }
+    if (fence_wait_ms >= 100.0) {
+      ++engine->severe_frame_slot_stall_count_;
+      const uint64_t completed_after =
+          engine->frame_fence_->GetCompletedValue();
+      const auto diagnostic_time =
+          std::chrono::high_resolution_clock::now();
+      double submission_age_ms = 0.0;
+      if (engine->current_frame_ < engine->frame_submission_times_.size() &&
+          engine->frame_submission_times_[engine->current_frame_]
+                  .time_since_epoch()
+                  .count() != 0) {
+        submission_age_ms =
+            std::chrono::duration<double, std::milli>(
+                std::chrono::high_resolution_clock::now() -
+                engine->frame_submission_times_[engine->current_frame_])
+                .count();
+      }
+      constexpr auto kWarningInterval = std::chrono::seconds(5);
+      if (engine->last_frame_slot_stall_warning_.time_since_epoch().count() ==
+              0 ||
+          diagnostic_time - engine->last_frame_slot_stall_warning_ >=
+              kWarningInterval) {
+        // This severe-stall diagnostic must remain available in optimized
+        // builds even when compile-time filtering removes ordinary warning
+        // macros. Rate limiting avoids log spam while an app is backgrounded.
+        spdlog::warn(
+            "Severe GPU frame-slot stall #{}: slot {} waited {:.2f} ms for "
+            "fence {} (completed {} -> {}, submission age {:.2f} ms, "
+            "slots={})",
+            engine->severe_frame_slot_stall_count_, engine->current_frame_,
+            fence_wait_ms, target_value, completed_before, completed_after,
+            submission_age_ms, engine->frame_fence_values_.size());
+        engine->last_frame_slot_stall_warning_ = diagnostic_time;
+      }
+    }
+    if (!fence_ready) {
       LOG_ERROR("Failed to wait for frame slot {}", engine->current_frame_);
       return false;
     }
@@ -555,6 +604,8 @@ struct Engine::FrameRunContext {
       return false;
     }
     engine->frame_fence_values_[engine->current_frame_] = signal_value;
+    engine->frame_submission_times_[engine->current_frame_] =
+        std::chrono::high_resolution_clock::now();
     return true;
   }
 
@@ -598,15 +649,34 @@ struct Engine::FrameRunContext {
             std::string(FramePhaseName(timing.phase)), "engine.frame_phase", 0,
             timing.cpu_time_ms);
       }
+      if (engine->config_.performance_stats.enable_memory_snapshots &&
+          engine->elapsed_time_ >=
+              engine->next_performance_memory_sample_time_) {
+        const auto memory_sample_start =
+            std::chrono::high_resolution_clock::now();
+        engine->performance_stats_->SetMemorySnapshots(
+            engine->memory_system_ ? engine->memory_system_->GetSnapshot()
+                                   : CPUMemorySnapshot{},
+            engine->rhi_device_ ? engine->rhi_device_->GetMemorySnapshot()
+                                : RHIMemorySnapshot{});
+        const float interval = std::max(
+            engine->config_.performance_stats.memory_snapshot_interval_seconds,
+            0.1f);
+        engine->next_performance_memory_sample_time_ =
+            engine->elapsed_time_ + interval;
+        const double memory_sample_ms =
+            std::chrono::duration<double, std::milli>(
+                std::chrono::high_resolution_clock::now() -
+                memory_sample_start)
+                .count();
+        engine->performance_stats_->RecordCpuScope(
+            "performance.memory_snapshot", "engine.performance", 1,
+            memory_sample_ms);
+      }
       const auto cpu_frame_end = std::chrono::high_resolution_clock::now();
       const float cpu_frame_time_ms = std::chrono::duration<float, std::milli>(
                                           cpu_frame_end - cpu_frame_start)
                                           .count();
-      engine->performance_stats_->SetMemorySnapshots(
-          engine->memory_system_ ? engine->memory_system_->GetSnapshot()
-                                 : CPUMemorySnapshot{},
-          engine->rhi_device_ ? engine->rhi_device_->GetMemorySnapshot()
-                              : RHIMemorySnapshot{});
       engine->performance_stats_->EndFrame(cpu_frame_time_ms);
     }
     return true;
@@ -668,6 +738,7 @@ bool Engine::Initialize(const EngineConfig &config) {
   physics_paused_ = false;
   physics_step_requests_ = 0;
   physics_fixed_step_accumulator_ = 0.0f;
+  next_performance_memory_sample_time_ = 0.0f;
   event_bus_ = std::make_unique<EventBus>();
   memory_system_ = std::make_unique<MemorySystem>(config.memory);
   input_system_ = std::make_unique<InputSystem>(config.input);
@@ -795,6 +866,12 @@ bool Engine::Initialize(const EngineConfig &config) {
   }
 
   LOG_INFO("RHI device: {}", rhi_device_->GetDeviceName());
+  // Keep the native event queue responsive during synchronous startup. This
+  // also lets the dark startup client surface repaint before shader creation.
+  if (!window_->Update()) {
+    LOG_INFO("Window closed during RHI initialization");
+    return false;
+  }
   if (performance_stats_) {
     performance_stats_->SetRHIBackendName(
         GetRHIBackendName(rhi_device_->GetBackend()));
@@ -851,6 +928,10 @@ bool Engine::Initialize(const EngineConfig &config) {
   });
 
   LOG_INFO("Renderer initialized successfully");
+  if (!window_->Update()) {
+    LOG_INFO("Window closed during renderer initialization");
+    return false;
+  }
 
   const bool needs_performance_overlay = config_.enable_performance_stats &&
                                          config_.performance_stats.show_overlay;
@@ -921,6 +1002,10 @@ bool Engine::Initialize(const EngineConfig &config) {
   if (config_.enable_cascaded_shadows && !InitializeCascadedShadows()) {
     return false;
   }
+  if (!window_->Update()) {
+    LOG_INFO("Window closed during final engine initialization");
+    return false;
+  }
 
   return true;
 }
@@ -947,6 +1032,9 @@ bool Engine::CreateSyncObjects() {
     return false;
   }
   frame_fence_values_.assign(max_frames, 0);
+  frame_submission_times_.assign(max_frames, {});
+  last_frame_slot_stall_warning_ = {};
+  severe_frame_slot_stall_count_ = 0;
   next_frame_fence_value_ = 1;
 
   current_frame_ = 0;
@@ -957,6 +1045,9 @@ bool Engine::CreateSyncObjects() {
 void Engine::CleanupSyncObjects() {
   frame_fence_.reset();
   frame_fence_values_.clear();
+  frame_submission_times_.clear();
+  last_frame_slot_stall_warning_ = {};
+  severe_frame_slot_stall_count_ = 0;
   graphics_queue_ = nullptr;
   command_buffers_.clear();
 }
@@ -1167,10 +1258,19 @@ bool Engine::InitializeCascadedShadows() {
   const std::string depth_shader = "engine://shaders/csm_depth.vert.slang";
   const std::string instanced_depth_shader =
       "engine://shaders/csm_instanced_depth.vert.slang";
+  const std::string masked_depth_shader =
+      "engine://shaders/csm_masked_depth.vert.slang";
+  const std::string masked_instanced_depth_shader =
+      "engine://shaders/csm_masked_instanced_depth.vert.slang";
+  const std::string masked_depth_fragment_shader =
+      "engine://shaders/csm_masked_depth.frag.slang";
   if (!cascaded_shadows_->Initialize(rhi_device_.get(), renderer_.get(),
                                      depth_shader, config_.cascaded_shadows,
                                      GetFramesInFlight(),
-                                     instanced_depth_shader)) {
+                                     instanced_depth_shader,
+                                     masked_depth_shader,
+                                     masked_instanced_depth_shader,
+                                     masked_depth_fragment_shader)) {
     cascaded_shadows_.reset();
     return false;
   }

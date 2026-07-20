@@ -7,7 +7,7 @@
 - Supported paths include forward, Forward+ local-light culling, deferred geometry/lighting, instancing, transparency, custom meshes, and multiple viewports.
 - The canonical cross-backend coordinate, clip-space, viewport, UV, cubemap-face, skybox, shadow, and render-texture contract is documented in `docs/RENDERING_COORDINATE_CONVENTIONS.md`. Keep shared shader math canonical and isolate native viewport adaptation in each RHI backend; do not add unexplained backend-specific flips.
 - Defaults added while conforming a Material to a Shader schema are non-lossy and should not emit migration warnings. Warn when authored values are removed or reset because of a type mismatch.
-- CPU auto-instancing is conservative: compatible draws must share the same Material resource and sparse draw overrides as well as pipeline, mesh, and submesh. It runs independently of `RenderThreadingConfig::enabled` and can be explicitly controlled through `IRenderer::SetAutomaticInstancingEnabled`; never use a threading toggle to change instancing or submitted-draw semantics. Compatible batches for a pass are packed into one transient `InstanceData` buffer and bind byte ranges through `DrawCall::instance_buffer_offset`; do not regress to one transient allocation per batch. The `multithreaded_rendering` benchmark disables it for both phases so every visible object remains an independent submitted draw.
+- CPU auto-instancing is conservative: compatible draws must share the same Material resource and sparse draw overrides as well as pipeline, mesh, and submesh. Material buffers are allowed only when the complete parameter blocks match exactly, including buffer handle, offset, and range; this lets scenery sharing frame/shadow buffers batch while distinct skin palettes remain separate. The selected vertex pipeline must expose `gInstanceData`. It runs independently of `RenderThreadingConfig::enabled` and can be explicitly controlled through `IRenderer::SetAutomaticInstancingEnabled`; never use a threading toggle to change instancing or submitted-draw semantics. Compatible batches for a pass are packed into one transient `InstanceData` buffer and bind byte ranges through `DrawCall::instance_buffer_offset`; do not regress to one transient allocation per batch. The `multithreaded_rendering` benchmark disables it for both phases so every visible object remains an independent submitted draw.
 - Multithreaded rendering worker-partitions immutable draw visibility preparation and native graphics recording. The calling thread resolves pipelines, allocates/writes bind groups, uploads automatic-instance data, and builds immutable prepared draw packets; workers only consume those packets and record backend commands. Secondary eligibility uses the prior completed frame's maximum post-instancing draw count, so heavily instanced scenes with only a few submitted draws stay inline. `RenderThreadingStats` separates visibility, automatic instancing, command preparation, command recording, wait, and secondary-list counts. `worker_wait_time_ms` is included within visibility `prepare_cpu_time_ms`. See `docs/PARALLEL_COMMAND_RECORDING_DESIGN.md` and use the controlled `multithreaded_rendering --benchmark-ab` path for comparisons.
 
 ## RenderGraph and textures
@@ -23,8 +23,20 @@
 
 ## Lighting and effects
 
-- Directional cascaded shadows can be Engine-managed or added explicitly with `CascadedShadowMap`.
-- `LocalShadowMap` supports point, spot, and area-light validation paths.
+- Directional cascaded shadows can be Engine-managed or added explicitly with
+  `CascadedShadowMap`. `MeshRenderer::SetCastsShadow` and
+  `SetSubmeshCastsShadow` propagate immutable per-draw caster state. The
+  engine-managed depth pass filters non-casters, partitions opaque from
+  `MaterialAlphaMode::Mask` casters, and may auto-instance compatible
+  mesh/submesh transforms. Opaque geometry uses the material-independent depth
+  pipeline; masked geometry retains material/texture state and uses dedicated
+  regular or instanced alpha-tested CSM stages so cutout silhouettes match the
+  forward pass.
+- `LocalShadowMap` supports point, spot, and area-light validation paths and
+  accepts the same optional ordinary/instanced/masked shader set as CSM. Pass
+  all four auxiliary depth shaders when alpha-tested local-light silhouettes
+  or automatic shadow instancing are required; omitting them preserves the
+  legacy ordinary-depth fallback.
 - `GPUParticleSystem` uses compute simulation and indirect/instanced rendering through RenderGraph. Particle state and instance outputs are GPU-only storage/UAV buffers initialized at creation; do not create writable outputs through CPU-upload instance-buffer helpers.
 - Runtime paths cover alpha blending/transparency, PBR refraction/scattering, skyboxes/IBL, deferred materials, and compute pipelines.
 - Built-in PBR refraction is screen-space scene-color refraction, not cubemap transmission. Frames containing `Builtin/PBRRefraction` split forward rendering into opaque scene capture, scene-color copy, and transparent composition; `gSceneColor` samples the opaque snapshot while IBL cubemaps remain reflection/ambient inputs only.
@@ -56,6 +68,10 @@
   constants. Pipeline creation validates the reflected byte size against the
   selected device's `maxPushConstantsSize`; keep built-in shader layouts within
   that limit and treat an oversized custom layout as a pipeline-creation error.
+  The cross-backend built-in PBR contract is exactly 256 bytes; its alpha mode
+  and cutoff share the final packed word. Fresh SPIR-V compilation and shader
+  reflection tests must accompany layout changes because stale adjacent
+  artifacts can otherwise hide an oversized source layout.
 - Combined sampled-texture reflection carries separate texture and sampler
   bindings. DXIL `t#` and `s#` namespaces can differ; never derive a D3D12
   sampler register from the texture binding. D3D12 sampler descriptors are

@@ -76,6 +76,8 @@ namespace leisure {
         bool IsAlwaysOnTop() const override;
         bool SetMousePassthrough(bool passthrough) override;
         bool IsMousePassthrough() const override;
+        bool SetCursorCaptured(bool captured) override;
+        bool IsCursorCaptured() const override;
         bool IsTransparent() const override;
 
         /**

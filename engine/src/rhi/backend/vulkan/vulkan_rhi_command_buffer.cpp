@@ -415,7 +415,7 @@ public:
    * @param clear_color RGBA color values (0.0 - 1.0).
    * @return true if clear command is recorded successfully.
    */
-  bool Clear(const float clear_color[4]) {
+  bool Clear([[maybe_unused]] const float clear_color[4]) {
     // Placeholder for future implementation
     return true;
   }
@@ -1394,9 +1394,7 @@ bool VulkanRHICommandBuffer::ResetTimestampQueries(
     return false;
   }
 
-  vkCmdResetQueryPool(impl_->NativeHandle(), vulkan_query_pool->NativeHandle(),
-                      first_query, resolved_count);
-  return true;
+  return vulkan_query_pool->Reset(first_query, resolved_count);
 }
 
 bool VulkanRHICommandBuffer::WriteTimestamp(IRHITimestampQueryPool *query_pool,

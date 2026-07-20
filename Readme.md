@@ -20,9 +20,18 @@ authoring and reflection behind backend-neutral public rendering APIs.
   post-processing, presentation, and custom passes.
 - HDR post processing with bloom, vignette, Reinhard/ACES tone mapping, and
   user-provided fragment-shader effects.
-- Slang shader compilation and reflection without source-parser fallbacks.
+- Slang shader compilation and reflection without source-parser fallbacks;
+  renderer instances reuse process-shared compiler sessions, and D3D12 prefers
+  adjacent packaged DXIL before invoking runtime source compilation. Runtime
+  asset targets freshly stage engine SPIR-V as well as Windows DXIL.
 - Reflected textures, samplers, uniform buffers, storage buffers, and push constants.
-- glTF loading and metallic-roughness PBR rendering.
+- glTF loading and metallic-roughness PBR rendering, including imported
+  OPAQUE/MASK/BLEND, alpha cutoff, and double-sided material state.
+- Complete semantic mip generation for ordinary RGBA8 images: sRGB color is
+  reduced in linear light, tangent-space normal maps are decoded and
+  renormalized, and data maps stay linear. File and embedded glTF/FBX images
+  use device-clamped 8x anisotropic sampling; authored KTX2 mip chains remain
+  intact.
 - CPU property animation for callback-bound float, vector, quaternion, transform, and material values.
 - glTF node, skin, and animation loading with CPU skeletal evaluation and GPU vertex skinning.
 - GPU-baked irradiance, prefiltered environment maps, BRDF LUTs, and optional skybox rendering.
@@ -36,7 +45,9 @@ authoring and reflection behind backend-neutral public rendering APIs.
   flow layout helpers, fitted/wrapped text, images, screen/world lines, and
   world-space labels.
 - Jolt-backed rigid-body physics and a backend-independent character controller.
-- GPU instanced rendering with per-instance transforms and colors.
+- Explicit and automatic GPU instanced rendering with per-instance transforms
+  and colors, including compatible buffer-backed material parameters and
+  depth-only shadow batches.
 - Built-in FPS, frame-time, CPU-time, draw-call, triangle, CPU process/allocation memory, and GPU budget/allocation statistics.
 - Tagged general, linear-arena, fixed-block-pool, and `std::pmr` CPU allocator APIs through the Engine-owned `MemorySystem`.
 - Height-grid terrain mesh generation and sampling.
@@ -157,10 +168,10 @@ line, so the same executable can launch either Windows backend:
 
 Single-configuration generators place the executable directly in `build/bin`.
 
-After editing a Slang shader, regenerate checked-in SPIR-V files before rebuilding:
+After editing a Slang shader, rebuild the consuming runtime target. Its asset
+dependencies freshly compile engine SPIR-V and, on Windows, DXIL:
 
 ```sh
-engine/shaders/compile_shaders.sh
 cmake --build build
 ```
 
@@ -204,7 +215,25 @@ target_link_libraries(leisure_game PRIVATE leisure_engine)
 leisure_copy_runtime_assets(
     leisure_game
     ASSET_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/assets")
+
+file(GLOB game_slang_sources CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/*.slang")
+leisure_compile_slang_spirv_assets(
+    leisure_game
+    SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders"
+    SOURCES ${game_slang_sources}
+    DESTINATION "$<TARGET_FILE_DIR:leisure_game>/resources/game/shaders")
+leisure_compile_slang_dxil_assets(
+    leisure_game
+    SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders"
+    SOURCES ${game_slang_sources}
+    DESTINATION "$<TARGET_FILE_DIR:leisure_game>/resources/game/shaders")
 ```
+
+`leisure_copy_runtime_assets` freshly compiles and attaches the engine's
+packaged SPIR-V plus Windows DXIL to the target. Shipping adjacent `.spv` and `.dxil` artifacts keeps Vulkan and D3D12
+startup off the runtime compiler path; Slang source remains available for
+reflection and development fallback.
 
 The engine discovers its executable and standard packaged resource roots.
 Game code uses logical resource identifiers and never derives paths from
@@ -588,6 +617,15 @@ shadows.Initialize(
 
 Call `shadows.Cleanup()` before the engine and renderer are destroyed.
 
+Scene meshes cast directional shadows by default. Use
+`MeshRenderer::SetCastsShadow(false)` or
+`SetSubmeshCastsShadow(slot, false)` for glass, water, particles, highlights,
+and other geometry that should not enter depth passes. The CSM renderer filters
+these draws and automatically instances compatible shadow casters. Opaque
+casters use the geometry-only depth path; `MaterialAlphaMode::Mask` casters use
+the material's base-color alpha and packed cutoff in dedicated regular or
+instanced alpha-tested CSM pipelines.
+
 ## Physics
 
 The public physics API is declared in `<leisure/physics/physics_world.h>`.
@@ -625,6 +663,12 @@ node->SetInstanceBuffer(buffer, static_cast<uint32_t>(instances.size()));
 
 Dynamic examples use one instance buffer per frame in flight before calling
 `UpdateInstanceBuffer`.
+
+Ordinary non-blended scene draws can also be batched automatically when their
+resolved pipeline, mesh, submesh, material, and complete parameter blocks are
+equal and the vertex layout exposes `gInstanceData`. Buffer parameters are
+compared by handle, offset, and range: shared frame/shadow buffers can batch,
+while distinct skinning palettes and other per-object buffers remain separate.
 
 ## Performance Statistics
 
@@ -680,5 +724,11 @@ The current pre-game readiness review is tracked in
   input hit testing, focus, scrolling, clipping, rich text, or a global scale setting.
 - Skeletal animation is evaluated on the CPU; skinning itself runs in the vertex shader.
 - Compute dispatch is currently exposed through the renderer's material/reflection binding model.
-- Performance statistics are CPU-side and command-recording based; GPU timestamp queries are not implemented yet.
-- There are no project-wide CTest tests yet; rendering regressions are validated through the examples.
+- `PerformanceSnapshot::frame_time_ms` is the EMA-smoothed HUD value;
+  `raw_frame_time_ms` is the latest unsmoothed wall-clock delta and is the
+  correct input for percentile/outlier reports. Per-pass GPU timestamp queries
+  and process/GPU memory snapshots are opt-in through `PerformanceStatsConfig`
+  because driver queries can perturb an uncapped workload. D3D12 resolves the
+  complete timestamp range once per frame rather than once per query.
+- The project-wide CTest suite covers core, asset, RHI, and renderer contracts;
+  display-enabled rendering regressions are additionally validated through the examples.

@@ -149,7 +149,7 @@ def _validate_baseline_manifest_entry(
         )
     return ("fail" if errors else "pass"), errors
 
-PERF_SCHEMA_VERSION = 6
+PERF_SCHEMA_VERSION = 7
 REQUIRED_PERF_KEYS = {
     "schema_version",
     "frames",
@@ -160,6 +160,7 @@ REQUIRED_PERF_KEYS = {
     "rhi_backend",
     "fps",
     "frame_time_ms",
+    "raw_frame_time_ms",
     "cpu_frame_time_ms",
     "draw_calls",
     "triangles",
@@ -788,6 +789,7 @@ def run_self_test() -> int:
         "rhi_backend": "Vulkan",
         "fps": 60.0,
         "frame_time_ms": 16.6667,
+        "raw_frame_time_ms": 16.6667,
         "cpu_frame_time_ms": 1.0,
         "draw_calls": 1,
         "triangles": 2,

@@ -783,26 +783,33 @@ RenderAssetManager::RegisterTexture(const Texture &texture,
 }
 
 TextureHandle RenderAssetManager::LoadTexture(const std::string &path) {
-  return LoadTexture(path, true);
+  return LoadTexture(path, TextureMipSemantic::Srgb);
 }
 
 TextureHandle RenderAssetManager::LoadTexture(const std::string &path,
                                               bool srgb) {
+  return LoadTexture(path, srgb ? TextureMipSemantic::Srgb
+                                : TextureMipSemantic::Linear);
+}
+
+TextureHandle RenderAssetManager::LoadTexture(
+    const std::string &path, TextureMipSemantic semantic) {
   if (!resources_) {
     LOG_ERROR("RenderAssetManager has no resource manager");
     return INVALID_TEXTURE;
   }
 
-  const std::string key =
-      "file:" + resources_->ResolvePhysicalPath(path).string() +
-      (srgb ? "#srgb" : "#linear");
+  const std::string key = "file:" + ResourceManager::BuildTextureCacheKey(
+                                         resources_->ResolvePhysicalPath(path)
+                                             .string(),
+                                         semantic);
   auto it = textures_.find(key);
   if (it != textures_.end()) {
     return it->second;
   }
 
   const TextureResourceHandle texture_handle =
-      resources_->LoadTexture(path, srgb);
+      resources_->LoadTexture(path, semantic);
   return RegisterTexture(texture_handle, key);
 }
 
@@ -925,22 +932,36 @@ ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
     for (uint32_t submesh_index = 0; submesh_index < mesh.GetSubMeshCount();
          ++submesh_index) {
       const SubMesh &submesh = mesh.GetSubMeshes()[submesh_index];
-      Material material;
-      material.SetShader(desc.shader);
-      if (submesh.material_index >= 0 &&
+      const bool has_source_material =
+          submesh.material_index >= 0 &&
           submesh.material_index <
-              static_cast<int>(model.GetMaterials().size())) {
-        material = model.GetMaterials()[submesh.material_index];
-        material.SetShader(desc.shader);
-        if (desc.bind_material_textures) {
-          BindMaterialTexturePaths(&material, texture_handles);
-        }
+              static_cast<int>(model.GetMaterials().size());
+      const std::string material_key =
+          "model-material:" + model.GetPath() + ":shader=" +
+          std::to_string(desc.shader) + ":source=" +
+          std::to_string(has_source_material ? submesh.material_index : -1) +
+          ":textures=" + (desc.bind_material_textures ? "1" : "0");
+      MaterialHandle material_handle = INVALID_MATERIAL;
+      const auto cached_material = model_materials_.find(material_key);
+      if (cached_material != model_materials_.end()) {
+        material_handle = cached_material->second;
       } else {
-        SetDefaultPBRMaterialValues(&material);
-      }
-      const MaterialHandle material_handle = CreateMaterialHandle(material);
-      if (material_handle == INVALID_MATERIAL) {
-        return false;
+        Material material;
+        material.SetShader(desc.shader);
+        if (has_source_material) {
+          material = model.GetMaterials()[submesh.material_index];
+          material.SetShader(desc.shader);
+          if (desc.bind_material_textures) {
+            BindMaterialTexturePaths(&material, texture_handles);
+          }
+        } else {
+          SetDefaultPBRMaterialValues(&material);
+        }
+        material_handle = CreateMaterialHandle(material);
+        if (material_handle == INVALID_MATERIAL) {
+          return false;
+        }
+        model_materials_[material_key] = material_handle;
       }
       renderer->SetSubmeshIndex(submesh_index, submesh_index);
       renderer->SetSubmeshMaterialHandle(submesh_index, material_handle);
@@ -1033,6 +1054,7 @@ void RenderAssetManager::ClearHandleCache() {
   shader_asset_records_.clear();
   compute_pipelines_.clear();
   meshes_.clear();
+  model_materials_.clear();
   textures_.clear();
   environments_.clear();
 }

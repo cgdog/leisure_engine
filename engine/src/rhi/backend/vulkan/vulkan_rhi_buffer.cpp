@@ -37,7 +37,7 @@ VkBufferUsageFlags ToVkBufferUsage(RHIBufferUsage usage) {
 }
 
 bool ValidateRange(size_t buffer_size, size_t size, size_t offset,
-                   const char* operation) {
+                   [[maybe_unused]] const char* operation) {
     if (offset <= buffer_size && size <= buffer_size - offset) {
         return true;
     }

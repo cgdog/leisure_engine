@@ -16,6 +16,12 @@ struct PerformanceStatsConfig {
     float smoothing_factor = 0.1f;
     /** Initial visibility of the built-in statistics overlay. */
     bool show_overlay = true;
+    /** Records per-pass GPU timestamps when the active RHI supports them. */
+    bool enable_gpu_timestamps = false;
+    /** Samples process and graphics-memory telemetry when enabled. */
+    bool enable_memory_snapshots = false;
+    /** Minimum time between comparatively expensive memory samples. */
+    float memory_snapshot_interval_seconds = 1.0f;
 };
 
 /** CPU timing recorded for one RenderGraph pass. */
@@ -30,6 +36,9 @@ struct PerformancePassTiming {
     uint32_t pass_index = 0;
     /** CPU duration in milliseconds. */
     double cpu_time_ms = 0.0;
+    /** Draw calls and triangles submitted while this pass executed. */
+    uint64_t draw_calls = 0;
+    uint64_t triangles = 0;
 };
 
 /** GPU timestamp duration recorded for one RenderGraph pass. */
@@ -66,6 +75,8 @@ struct PerformanceSnapshot {
     float fps = 0.0f;
     /** Smoothed wall-clock frame time in milliseconds. */
     float frame_time_ms = 0.0f;
+    /** Unsmoothed wall-clock delta supplied for the latest frame. */
+    float raw_frame_time_ms = 0.0f;
     /** CPU work duration for the latest frame. */
     float cpu_frame_time_ms = 0.0f;
     /** Total executed draw calls. */
@@ -164,16 +175,24 @@ public:
 
     /** Returns the most recently completed frame snapshot. */
     const PerformanceSnapshot& GetSnapshot() const { return snapshot_; }
+    /** Current-frame totals used to attribute work to sequential graph passes. */
+    uint64_t GetCurrentDrawCallCount() const { return current_draw_calls_; }
+    uint64_t GetCurrentTriangleCount() const { return current_triangles_; }
 
     /** Returns whether the built-in overlay should be drawn. */
     bool IsOverlayVisible() const { return config_.show_overlay; }
     /** Controls built-in overlay visibility. */
     void SetOverlayVisible(bool visible) { config_.show_overlay = visible; }
+    /** Returns whether the renderer should emit per-pass GPU timestamps. */
+    bool AreGpuTimestampsEnabled() const {
+        return config_.enable_gpu_timestamps;
+    }
 
 private:
     PerformanceStatsConfig config_;
     PerformanceSnapshot snapshot_;
     float current_frame_time_ms_ = 0.0f;
+    float current_raw_frame_time_ms_ = 0.0f;
     float current_fps_ = 0.0f;
     uint64_t current_draw_calls_ = 0;
     uint64_t current_triangles_ = 0;
@@ -183,6 +202,8 @@ private:
     uint64_t current_ui_triangles_ = 0;
     uint64_t current_other_draw_calls_ = 0;
     uint64_t current_other_triangles_ = 0;
+    uint64_t current_render_graph_attributed_draw_calls_ = 0;
+    uint64_t current_render_graph_attributed_triangles_ = 0;
     std::vector<PerformancePassTiming> current_render_graph_pass_timings_;
     std::vector<PerformanceGpuPassTiming>
         current_render_graph_gpu_pass_timings_;

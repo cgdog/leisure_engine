@@ -380,7 +380,7 @@ public:
 
         output << std::fixed << std::setprecision(4);
         output << "{\n";
-        output << "  \"schema_version\": 6,\n";
+        output << "  \"schema_version\": 7,\n";
         output << "  \"frames\": " << frame_count_ << ",\n";
         output << "  \"fixed_frame_mode\": "
                << (options_.fixed_frame_mode ? "true" : "false") << ",\n";
@@ -393,6 +393,8 @@ public:
                << detail::JsonEscape(snapshot.rhi_backend_name) << "\",\n";
         output << "  \"fps\": " << snapshot.fps << ",\n";
         output << "  \"frame_time_ms\": " << snapshot.frame_time_ms << ",\n";
+        output << "  \"raw_frame_time_ms\": "
+               << snapshot.raw_frame_time_ms << ",\n";
         output << "  \"cpu_frame_time_ms\": "
                << snapshot.cpu_frame_time_ms << ",\n";
         output << "  \"draw_calls\": " << snapshot.draw_calls << ",\n";
@@ -478,7 +480,9 @@ public:
                    << detail::JsonEscape(pass.profiling_label) << "\",\n";
             output << "      \"order\": " << pass.pass_order << ",\n";
             output << "      \"index\": " << pass.pass_index << ",\n";
-            output << "      \"cpu_time_ms\": " << pass.cpu_time_ms << "\n";
+            output << "      \"cpu_time_ms\": " << pass.cpu_time_ms << ",\n";
+            output << "      \"draw_calls\": " << pass.draw_calls << ",\n";
+            output << "      \"triangles\": " << pass.triangles << "\n";
             output << "    }";
             if (i + 1 < snapshot.render_graph_pass_timings.size()) {
                 output << ",";

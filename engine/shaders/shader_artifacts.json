@@ -2,8 +2,8 @@
   "artifacts": [
     {
       "artifact": "blinn_phong.frag.spv",
-      "artifact_sha256": "ac30d1ce7039de1a2702126577a64645177bd92cf613b195359fe28bf1e7136c",
-      "artifact_size_bytes": 3148,
+      "artifact_sha256": "1b4da5c9f00af1c1817984c52dd940bd999f7448eebe1bab9bf255ae583b2b42",
+      "artifact_size_bytes": 3164,
       "dependencies": [],
       "entry_point": "main",
       "source": "blinn_phong.frag.slang",
@@ -13,8 +13,8 @@
     },
     {
       "artifact": "blinn_phong.vert.spv",
-      "artifact_sha256": "b2c833702d2edb2402ab201f8716f44b7f6ecae6d8577e8dbc03aaca7763ae65",
-      "artifact_size_bytes": 4348,
+      "artifact_sha256": "c9a7eb0b6472387712197d103d8249b74b2227c6f847c26e5ae0672b600b597b",
+      "artifact_size_bytes": 4484,
       "dependencies": [],
       "entry_point": "main",
       "source": "blinn_phong.vert.slang",
@@ -24,8 +24,8 @@
     },
     {
       "artifact": "brdf_lut.frag.spv",
-      "artifact_sha256": "2d9c60228f4a50a3f3243e247cc7c12443bfb07e730b6554306c730d1f6cdc11",
-      "artifact_size_bytes": 4168,
+      "artifact_sha256": "0bc06e60334bbf131c347f48b31359b1137e4a7e95254bcee859c11044002dba",
+      "artifact_size_bytes": 4184,
       "dependencies": [],
       "entry_point": "main",
       "source": "brdf_lut.frag.slang",
@@ -35,7 +35,7 @@
     },
     {
       "artifact": "brdf_lut.vert.spv",
-      "artifact_sha256": "8efcd8bc697e6a30f3c3ecba91be2b8f674bd7781bdfdaaf04566fa700444243",
+      "artifact_sha256": "17225e3bfc706cef40ff29adba82c1b2d979c86580fc4b46148cfaae6ea9a721",
       "artifact_size_bytes": 580,
       "dependencies": [],
       "entry_point": "main",
@@ -46,8 +46,8 @@
     },
     {
       "artifact": "compute_scale.comp.spv",
-      "artifact_sha256": "494507a5c45337fa9f93839dec3da433fea613610cedff6bd16db5b6bf0e5eb0",
-      "artifact_size_bytes": 1160,
+      "artifact_sha256": "9d1ac6691a094ca1d292bb1fbcfa30e651c37f9e4a088d746f6061fe287ff960",
+      "artifact_size_bytes": 1220,
       "dependencies": [],
       "entry_point": "main",
       "source": "compute_scale.comp.slang",
@@ -57,8 +57,8 @@
     },
     {
       "artifact": "conformance/compute_write.comp.spv",
-      "artifact_sha256": "81c82e60398dcbe4694f3ee45356754b8b9ed83b8d3ace49d85b1304b808fcac",
-      "artifact_size_bytes": 784,
+      "artifact_sha256": "b0a8c6cd801330d39a75e79dfe3c009635649c61f86aac806c409f21ab7ba27b",
+      "artifact_size_bytes": 880,
       "dependencies": [],
       "entry_point": "main",
       "source": "conformance/compute_write.comp.slang",
@@ -79,7 +79,7 @@
     },
     {
       "artifact": "conformance/depth_test.vert.spv",
-      "artifact_sha256": "b71dd1c9d9dc977f555699574694914ecfad1c22b7b4070bea61ce191d3d0c3d",
+      "artifact_sha256": "85b04cd6f0cf226d0223f2bc93cdabb48fb5849e39ed1b03bdffdb3d5aaf22dd",
       "artifact_size_bytes": 552,
       "dependencies": [],
       "entry_point": "main",
@@ -101,7 +101,7 @@
     },
     {
       "artifact": "csm_depth.vert.spv",
-      "artifact_sha256": "0142bb34fc7186e0f05b01b5239f555068d1557fb4f71821c7fa732771f902de",
+      "artifact_sha256": "af05fc61f518e296b05f49a5fe74319960dfd36b2f0edcbc91c669374d161c17",
       "artifact_size_bytes": 888,
       "dependencies": [],
       "entry_point": "main",
@@ -112,8 +112,8 @@
     },
     {
       "artifact": "csm_instanced_depth.vert.spv",
-      "artifact_sha256": "e91636fcf92b52c06030ef419fe2ac5cc8ed59398518ab07e3444d46f3bfd20f",
-      "artifact_size_bytes": 1704,
+      "artifact_sha256": "921992b6e807dff82f655426be2d2f9d5c54117055b285a8f92fcb3f16c1b321",
+      "artifact_size_bytes": 1648,
       "dependencies": [],
       "entry_point": "main",
       "source": "csm_instanced_depth.vert.slang",
@@ -122,9 +122,42 @@
       "target": "spirv"
     },
     {
+      "artifact": "csm_masked_depth.frag.spv",
+      "artifact_sha256": "6d10a8b80af842c1abca46b79ab9e5c27fbfacabe428751badf9abdc0ad46350",
+      "artifact_size_bytes": 1888,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "csm_masked_depth.frag.slang",
+      "source_sha256": "786a5f0aad45601c6c88f63bad5930f40a170412125949bffa0771580f367128",
+      "source_size_bytes": 732,
+      "target": "spirv"
+    },
+    {
+      "artifact": "csm_masked_depth.vert.spv",
+      "artifact_sha256": "9c7ca315787eed365b042b057a4f10ea83a5c1d634ffb2abc5be71fd5e0a6685",
+      "artifact_size_bytes": 1256,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "csm_masked_depth.vert.slang",
+      "source_sha256": "5e1d73fe33d601371d52159abe1ff635d3536665ef7cc8840972a3d8cd2db59e",
+      "source_size_bytes": 634,
+      "target": "spirv"
+    },
+    {
+      "artifact": "csm_masked_instanced_depth.vert.spv",
+      "artifact_sha256": "0df849ad8fb0af0df9fefe4dc2e0603701f37d6a2d072d449bdb80a0050d7fc5",
+      "artifact_size_bytes": 2016,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "csm_masked_instanced_depth.vert.slang",
+      "source_sha256": "75c3dcf0b565767bf7f201984978ed23e30b006be34bad11f4bfdb402c4cff66",
+      "source_size_bytes": 951,
+      "target": "spirv"
+    },
+    {
       "artifact": "csm_scene.frag.spv",
-      "artifact_sha256": "4f16e36544f0d5332f0d26935312ccf0cde24a2bee177731a3172ea82aad3dea",
-      "artifact_size_bytes": 6904,
+      "artifact_sha256": "0825c53b47cb32e99cac941c349da867fdf85fb854fb87d897b414a9b2497a80",
+      "artifact_size_bytes": 6920,
       "dependencies": [],
       "entry_point": "main",
       "source": "csm_scene.frag.slang",
@@ -134,7 +167,7 @@
     },
     {
       "artifact": "csm_scene.vert.spv",
-      "artifact_sha256": "e7d9909b7c24b59a3c730a095c39c754ca8eb2b685a3a315028fe5b538019cc0",
+      "artifact_sha256": "6490584aae35f79b257375d12efa2b566a013b5c411ddf8100f935b5e455e609",
       "artifact_size_bytes": 1708,
       "dependencies": [],
       "entry_point": "main",
@@ -145,8 +178,8 @@
     },
     {
       "artifact": "custom_wave.frag.spv",
-      "artifact_sha256": "7cd5b1c03a55930bfac4993cfaf3461d6abc89aa6bda59228e286040afcf9e44",
-      "artifact_size_bytes": 1984,
+      "artifact_sha256": "3f04338d144b34f878a332469c27368ac5fc7a2653d4603b73ba98c12e95b20b",
+      "artifact_size_bytes": 2000,
       "dependencies": [],
       "entry_point": "main",
       "source": "custom_wave.frag.slang",
@@ -156,8 +189,8 @@
     },
     {
       "artifact": "custom_wave.vert.spv",
-      "artifact_sha256": "24e2da4368916b54acbc9db72550e041bc11e402febf691c4f0a02e1f85f4744",
-      "artifact_size_bytes": 2260,
+      "artifact_sha256": "9f97a6746d150305e76bbf1ead6dce39e5ec3bf1be3b211e647023eb38fc7ded",
+      "artifact_size_bytes": 2292,
       "dependencies": [],
       "entry_point": "main",
       "source": "custom_wave.vert.slang",
@@ -167,7 +200,7 @@
     },
     {
       "artifact": "deferred_gbuffer.frag.spv",
-      "artifact_sha256": "71cf44ea4222a60a8712b56014dfc98d9611eb463a2ccf5ae64ef8f80e9537b1",
+      "artifact_sha256": "a1d600c0ddbbe1dd3e193abea65e6b50314b20d2bdc91d6a08797b0a3a30be03",
       "artifact_size_bytes": 1992,
       "dependencies": [],
       "entry_point": "main",
@@ -178,7 +211,7 @@
     },
     {
       "artifact": "deferred_gizmo.frag.spv",
-      "artifact_sha256": "742d3b3642a5f39ae0f892fac7a92d23ad46189fa246d0606bc16b659ff47d36",
+      "artifact_sha256": "22813e56c807e5104d0181bfe24ed9c14e6d98cf908f0ed25c7886b54fe94e9b",
       "artifact_size_bytes": 1244,
       "dependencies": [],
       "entry_point": "main",
@@ -200,7 +233,7 @@
     },
     {
       "artifact": "equirect_to_cube.frag.spv",
-      "artifact_sha256": "bda345a40f53efcfc7f0d8fd5947439d4c7efbca85df5533475db1a909665397",
+      "artifact_sha256": "905ce7af9a604e1759eec96950e3de19e66429c8132bf09ca807679ab1f88f41",
       "artifact_size_bytes": 2832,
       "dependencies": [],
       "entry_point": "main",
@@ -211,7 +244,7 @@
     },
     {
       "artifact": "equirect_to_cube.vert.spv",
-      "artifact_sha256": "8efcd8bc697e6a30f3c3ecba91be2b8f674bd7781bdfdaaf04566fa700444243",
+      "artifact_sha256": "17225e3bfc706cef40ff29adba82c1b2d979c86580fc4b46148cfaae6ea9a721",
       "artifact_size_bytes": 580,
       "dependencies": [],
       "entry_point": "main",
@@ -222,8 +255,8 @@
     },
     {
       "artifact": "error.frag.spv",
-      "artifact_sha256": "9b518e2a8baffd87590f4e3e37a34e3e8ebabffd1bfa2eb3d1332f18f92022a3",
-      "artifact_size_bytes": 852,
+      "artifact_sha256": "23354501cef693cc87146f5e5a2ac3565fefb7ddfd23f1bd3d383f7e56f05599",
+      "artifact_size_bytes": 868,
       "dependencies": [],
       "entry_point": "main",
       "source": "error.frag.slang",
@@ -233,7 +266,7 @@
     },
     {
       "artifact": "error.vert.spv",
-      "artifact_sha256": "88274c18587d04203257cbe992fc88e3113f471e89b4947038e1c782854e1200",
+      "artifact_sha256": "e706a33f460a183cff162a712a9e4b2f45ee62ee027cd06bfc6d74eb38a691c0",
       "artifact_size_bytes": 876,
       "dependencies": [],
       "entry_point": "main",
@@ -244,8 +277,8 @@
     },
     {
       "artifact": "error_gbuffer.frag.spv",
-      "artifact_sha256": "e636966755f40403355ff2c8508f4bc370ea8147fc1f8b4ba0b7c06511f43e7e",
-      "artifact_size_bytes": 1100,
+      "artifact_sha256": "1aac0bdc22c06689ae877fd9560e2eb283b0178c17bc8b0d033daeaaebac514c",
+      "artifact_size_bytes": 1116,
       "dependencies": [],
       "entry_point": "main",
       "source": "error_gbuffer.frag.slang",
@@ -277,7 +310,7 @@
     },
     {
       "artifact": "gizmo.vert.spv",
-      "artifact_sha256": "2af2e72f410a1ca72069685736a9370fc591c9f46f24ee2de9282d47141b75f4",
+      "artifact_sha256": "8aa7438a588fc499ec87e82dbdcc242897133d3c132554c0b9556184a9191e86",
       "artifact_size_bytes": 1220,
       "dependencies": [],
       "entry_point": "main",
@@ -288,8 +321,8 @@
     },
     {
       "artifact": "gpu_particles_update.comp.spv",
-      "artifact_sha256": "6e864f845ed767b9fa5c15041584dfe0bace912c8b9a2eab6f2f127a66a96af9",
-      "artifact_size_bytes": 17816,
+      "artifact_sha256": "4b97c4ac5f9e378725a3e238896aa721a365dbce084ea82bc80268f6beda8759",
+      "artifact_size_bytes": 17740,
       "dependencies": [],
       "entry_point": "main",
       "source": "gpu_particles_update.comp.slang",
@@ -299,7 +332,7 @@
     },
     {
       "artifact": "instanced_color.frag.spv",
-      "artifact_sha256": "2fdb35041fcc44032f887daff336245b936efae90625a416dd9abe431a91811a",
+      "artifact_sha256": "9d1b04ab864c3b477bfd9ba1b70d5392e7e04e5922f2872424b05bbc389593df",
       "artifact_size_bytes": 1344,
       "dependencies": [],
       "entry_point": "main",
@@ -310,8 +343,8 @@
     },
     {
       "artifact": "instanced_color.vert.spv",
-      "artifact_sha256": "c584cdb12f143c64dc414849e6b4303d43357f018b108f561a2d1267f7285399",
-      "artifact_size_bytes": 2368,
+      "artifact_sha256": "a01203a5871bd151dcabb3ac17a01726dbfa0210e831af529f0d07bf3af00e2a",
+      "artifact_size_bytes": 2360,
       "dependencies": [],
       "entry_point": "main",
       "source": "instanced_color.vert.slang",
@@ -321,7 +354,7 @@
     },
     {
       "artifact": "irradiance_convolution.frag.spv",
-      "artifact_sha256": "89dcaf1f588d1e52c97d2d68da33b2c1ef3172b62def0a0cf19d5e8cf57abd3f",
+      "artifact_sha256": "7c9b1dd3ae84737810737a66eaa4255cbadfce300092b673489df698a32f1418",
       "artifact_size_bytes": 4536,
       "dependencies": [],
       "entry_point": "main",
@@ -332,7 +365,7 @@
     },
     {
       "artifact": "irradiance_convolution.vert.spv",
-      "artifact_sha256": "8efcd8bc697e6a30f3c3ecba91be2b8f674bd7781bdfdaaf04566fa700444243",
+      "artifact_sha256": "17225e3bfc706cef40ff29adba82c1b2d979c86580fc4b46148cfaae6ea9a721",
       "artifact_size_bytes": 580,
       "dependencies": [],
       "entry_point": "main",
@@ -343,7 +376,7 @@
     },
     {
       "artifact": "multithreaded_color.frag.spv",
-      "artifact_sha256": "56893c8558e723cfa98083ed8308d045eca828a242ad47df3bc3a7389afc20df",
+      "artifact_sha256": "30051739b6c3087437e16ab6b36ef2df6a85fdc2efa9a520bc68203de0709ad8",
       "artifact_size_bytes": 1324,
       "dependencies": [],
       "entry_point": "main",
@@ -365,8 +398,8 @@
     },
     {
       "artifact": "particle_billboard.frag.spv",
-      "artifact_sha256": "f5f7c3e09b0ce39ba0138a6d5095b6fda624ccf794408af9c48bc62ce715fe21",
-      "artifact_size_bytes": 2180,
+      "artifact_sha256": "0dc2e393f3d8d424bfbf0bab091e767772f19f44203caf3b428c048f6fac8a09",
+      "artifact_size_bytes": 2196,
       "dependencies": [],
       "entry_point": "main",
       "source": "particle_billboard.frag.slang",
@@ -376,8 +409,8 @@
     },
     {
       "artifact": "particle_billboard.vert.spv",
-      "artifact_sha256": "dc43bbc8ead54bc9fb4c15f995a54e678918805bff336f3ed79480675ecaf70e",
-      "artifact_size_bytes": 2120,
+      "artifact_sha256": "f21002433bf4ab86935adc314a1d09dae3526f3ea71435351b033ccc098d79bd",
+      "artifact_size_bytes": 2112,
       "dependencies": [],
       "entry_point": "main",
       "source": "particle_billboard.vert.slang",
@@ -387,19 +420,19 @@
     },
     {
       "artifact": "pbr.frag.spv",
-      "artifact_sha256": "9c68f438982880ec6c7308503189549cd497bb7515336495b09a7006e2d37559",
-      "artifact_size_bytes": 10572,
+      "artifact_sha256": "b5be27619dd2ae611fdb43f9e3673efbeffe929f032d9a70a0a8a419ff029383",
+      "artifact_size_bytes": 11396,
       "dependencies": [],
       "entry_point": "main",
       "source": "pbr.frag.slang",
-      "source_sha256": "4cfccbe2e59c3a520b48cd2570fb14967bae4840b4997b02044aab6aa5d48969",
-      "source_size_bytes": 9089,
+      "source_sha256": "214b46ad6459c6183d9628b1c11333dc15d0ba46406c78566ff9f56b015a15d7",
+      "source_size_bytes": 9384,
       "target": "spirv"
     },
     {
       "artifact": "pbr.vert.spv",
-      "artifact_sha256": "d136fa5ff86853e5d8ca9a0ec5d3f3f9a47dc0d82b2ee24824fb40079b0da9c1",
-      "artifact_size_bytes": 5060,
+      "artifact_sha256": "ccd1bf5cf382f141245d73851ccee8f5de48818151a1559e60654b0e58b63e7b",
+      "artifact_size_bytes": 5212,
       "dependencies": [],
       "entry_point": "main",
       "source": "pbr.vert.slang",
@@ -409,8 +442,8 @@
     },
     {
       "artifact": "pbr_refraction.frag.spv",
-      "artifact_sha256": "0b6da773ad9506c3a6733b5de36b0139a507dfcc1c9f36dcb1b9e9eb26183910",
-      "artifact_size_bytes": 9320,
+      "artifact_sha256": "4449ccb6d841dcb6e24207745e9dda347a67bbc5a13bde715bf51eee9d0d9077",
+      "artifact_size_bytes": 9352,
       "dependencies": [],
       "entry_point": "main",
       "source": "pbr_refraction.frag.slang",
@@ -420,7 +453,7 @@
     },
     {
       "artifact": "pbr_scattering.frag.spv",
-      "artifact_sha256": "3d4694c7f660e6f6717b2ff285b75e745c29c116ee6a073c52e4d0fabeff30ef",
+      "artifact_sha256": "b837f968d8237fd691966fb3e019a7e514fb03fafc6b12071e7163dec91b134e",
       "artifact_size_bytes": 7460,
       "dependencies": [],
       "entry_point": "main",
@@ -442,7 +475,7 @@
     },
     {
       "artifact": "post_processing/bloom_blur.frag.spv",
-      "artifact_sha256": "fa8e97eb4380e65ece8b176d7163032cf302ec6e6a82b0570eb053394d27edc9",
+      "artifact_sha256": "4f788843c53985fd99626e2a4d106386a5e9ed6e0b319890c1956a7062b7075b",
       "artifact_size_bytes": 2868,
       "dependencies": [],
       "entry_point": "main",
@@ -453,8 +486,8 @@
     },
     {
       "artifact": "post_processing/bloom_composite.frag.spv",
-      "artifact_sha256": "f898c99f04787bf8c8e1b44626be305a31a62fc6b8201375f7ba6ec61c1de2b0",
-      "artifact_size_bytes": 2068,
+      "artifact_sha256": "81c71a1b6ac65ecd07c951766f4bb90609386fc83eb075cbf8cafc6d1d83ee38",
+      "artifact_size_bytes": 2084,
       "dependencies": [],
       "entry_point": "main",
       "source": "post_processing/bloom_composite.frag.slang",
@@ -475,8 +508,8 @@
     },
     {
       "artifact": "post_processing/custom_chromatic.frag.spv",
-      "artifact_sha256": "6bb34f18bea854ca84569a698b94e2ae4f145fe736adcece958eb426285e4bb7",
-      "artifact_size_bytes": 2000,
+      "artifact_sha256": "43eea8679939eb252b08c285ada5547bbb06608d2c54bc537b444df14be9e884",
+      "artifact_size_bytes": 2016,
       "dependencies": [],
       "entry_point": "main",
       "source": "post_processing/custom_chromatic.frag.slang",
@@ -486,8 +519,8 @@
     },
     {
       "artifact": "post_processing/depth_of_field.frag.spv",
-      "artifact_sha256": "d82ea7c485460beb2513e4c863d75723a85fd6ac051c959a244f9d94c317d498",
-      "artifact_size_bytes": 4120,
+      "artifact_sha256": "b2fadae4427d8c2e97f166cd1f6c1862d04e66afcc46e51a018422ea756a2454",
+      "artifact_size_bytes": 4136,
       "dependencies": [],
       "entry_point": "main",
       "source": "post_processing/depth_of_field.frag.slang",
@@ -497,8 +530,8 @@
     },
     {
       "artifact": "post_processing/fullscreen.vert.spv",
-      "artifact_sha256": "e63486efa6c4fcf305827dfdb335fcc462247d72d5fe2661dff77c408174c465",
-      "artifact_size_bytes": 1216,
+      "artifact_sha256": "679389ca3457c392faed704d14220ac4a739c94f1ee2b160b84d1a3e7dc22445",
+      "artifact_size_bytes": 1284,
       "dependencies": [],
       "entry_point": "main",
       "source": "post_processing/fullscreen.vert.slang",
@@ -519,7 +552,7 @@
     },
     {
       "artifact": "post_processing/tone_mapping.frag.spv",
-      "artifact_sha256": "5f315336aeb8e57d7f3949aca20c761e0ea12da9e3e1aca1c4c97ffb68c966ce",
+      "artifact_sha256": "d36313d76485604eaf796aabd488adf9da96db8b150b03d93e21c63b72a9021a",
       "artifact_size_bytes": 2872,
       "dependencies": [],
       "entry_point": "main",
@@ -530,8 +563,8 @@
     },
     {
       "artifact": "post_processing/vignette.frag.spv",
-      "artifact_sha256": "66875a2c1b95da1791d0d2e99c679c3cfff9a3505fb1a6c52a520be3977653fd",
-      "artifact_size_bytes": 2080,
+      "artifact_sha256": "4ed90be7cfdf7bc128d345c7b64702d8ef7ce6ba234437e1b92129bfb26adef6",
+      "artifact_size_bytes": 2096,
       "dependencies": [],
       "entry_point": "main",
       "source": "post_processing/vignette.frag.slang",
@@ -541,7 +574,7 @@
     },
     {
       "artifact": "prefilter.frag.spv",
-      "artifact_sha256": "760aad03857a381b3ef13f1080b804129de3b0f6240594d05e6d47542ef3480d",
+      "artifact_sha256": "b13f7833b6352e49bbc6020fc19129c40b8e866012dab113ad1cf255bdc1c7aa",
       "artifact_size_bytes": 5740,
       "dependencies": [],
       "entry_point": "main",
@@ -552,7 +585,7 @@
     },
     {
       "artifact": "prefilter.vert.spv",
-      "artifact_sha256": "8efcd8bc697e6a30f3c3ecba91be2b8f674bd7781bdfdaaf04566fa700444243",
+      "artifact_sha256": "17225e3bfc706cef40ff29adba82c1b2d979c86580fc4b46148cfaae6ea9a721",
       "artifact_size_bytes": 580,
       "dependencies": [],
       "entry_point": "main",
@@ -563,7 +596,7 @@
     },
     {
       "artifact": "simple_color.frag.spv",
-      "artifact_sha256": "32ece54f520e4111e504b0417fe34a8a8d13e02776d180c94ee7b8eb0bbaaf24",
+      "artifact_sha256": "30a72a2c5a8253040d72e6917e1c93ddd48910515e2a9db155c9e274dde4e49e",
       "artifact_size_bytes": 3372,
       "dependencies": [
         {
@@ -580,7 +613,7 @@
     },
     {
       "artifact": "simple_color.vert.spv",
-      "artifact_sha256": "ba352ed2478a2fc1eabced92186b96aa17fee5b195ca18b1dc45f17b49c8df77",
+      "artifact_sha256": "5b3075ceebb9be66f8cd17cf1e3562cf339fb114fc81359890c998cf76e9018a",
       "artifact_size_bytes": 1708,
       "dependencies": [],
       "entry_point": "main",
@@ -591,7 +624,7 @@
     },
     {
       "artifact": "skybox.frag.spv",
-      "artifact_sha256": "103da843ca0554b21c1df97b929d5744e4d276ff1ea5674f5da247ba6ba2f6ce",
+      "artifact_sha256": "f5f6193c62fe16946b1ac06a6797aed2821f8ce08c0f319736d7752c504ed614",
       "artifact_size_bytes": 1652,
       "dependencies": [],
       "entry_point": "main",
@@ -613,7 +646,7 @@
     },
     {
       "artifact": "textured_quad.frag.spv",
-      "artifact_sha256": "4ac97f8544c9ae538de753ff19aacc3bb6a663e087e6a04510bf405c2f30d923",
+      "artifact_sha256": "006f47ce060d96c52f0069b5b4dcec5db90e00e73268b4bc4f7d78b83cf5adce",
       "artifact_size_bytes": 1392,
       "dependencies": [],
       "entry_point": "main",
@@ -624,7 +657,7 @@
     },
     {
       "artifact": "textured_quad.vert.spv",
-      "artifact_sha256": "743ee92c5cd57998b8f8a2b763ac77cacac57be80cd8b28af54752ea14fbd075",
+      "artifact_sha256": "f44cb086f0629ecab12f1aa370082261f9e9148cff1bb28118ec60c980e7e137",
       "artifact_size_bytes": 1156,
       "dependencies": [],
       "entry_point": "main",
@@ -646,7 +679,7 @@
     },
     {
       "artifact": "triangle.vert.spv",
-      "artifact_sha256": "24f0e2f10b64ecbd4feb113e3cc83e526cbbfd6b7df3be6f5127cab6bc85e846",
+      "artifact_sha256": "4e4f1ebcc065e0cf82793bf547e5252dd08795543fa24862d2d915363ed16897",
       "artifact_size_bytes": 888,
       "dependencies": [],
       "entry_point": "main",
@@ -657,8 +690,8 @@
     },
     {
       "artifact": "triangle_bindless.frag.spv",
-      "artifact_sha256": "6b3339e350f03c79c11078d66c072f57848d02e09febdbfe92ede4801a4a6fe5",
-      "artifact_size_bytes": 1052,
+      "artifact_sha256": "4ccb938bf5100d11870f527f78b611528fcb8f8283475d98e5b2a6080fc76382",
+      "artifact_size_bytes": 1040,
       "dependencies": [],
       "entry_point": "main",
       "source": "triangle_bindless.frag.slang",
@@ -668,7 +701,7 @@
     },
     {
       "artifact": "ui/overlay.frag.spv",
-      "artifact_sha256": "196963aecf88f019d3ffc68be904b094a7f11cf8c09298d81a54084c3d9942e3",
+      "artifact_sha256": "67853f36d1b7381100f7d36f4593bb47b8f6bf3f5a90ad500463668eb58a30bf",
       "artifact_size_bytes": 844,
       "dependencies": [],
       "entry_point": "main",
@@ -679,7 +712,7 @@
     },
     {
       "artifact": "ui/overlay.vert.spv",
-      "artifact_sha256": "17a1497d0093aeca1b8f8a0ad3a9c066a4a1e41b19f52f2e7bcbaa602142787c",
+      "artifact_sha256": "427b54952ba84433739da3f82338ac9577e30d474f398121b72e5c5497b3e950",
       "artifact_size_bytes": 900,
       "dependencies": [],
       "entry_point": "main",

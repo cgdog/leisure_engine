@@ -150,6 +150,14 @@ namespace leisure {
         virtual bool IsAlwaysOnTop() const = 0;
         virtual bool SetMousePassthrough(bool passthrough) = 0;
         virtual bool IsMousePassthrough() const = 0;
+
+        /** Locks and hides the cursor for relative mouse-look input. */
+        virtual bool SetCursorCaptured(bool captured) {
+            (void)captured;
+            return false;
+        }
+        /** Returns whether the platform cursor is currently locked. */
+        virtual bool IsCursorCaptured() const { return false; }
         /** Returns whether the window was created with a transparent framebuffer. */
         virtual bool IsTransparent() const = 0;
         /** Updates dimensions for an externally hosted surface. */

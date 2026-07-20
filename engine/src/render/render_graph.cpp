@@ -2044,6 +2044,12 @@ bool RenderGraphExecutor::Execute(RenderGraph &graph,
       return false;
     }
   }
+  if (timestamp_queries_active &&
+      !runtime_context.command_buffer->ResolveTimestampQueries(
+          runtime_context.timestamp_query_pool, 0, timestamp_query_count)) {
+    LOG_WARN("RenderGraph timestamp query resolve failed");
+    return false;
+  }
   return true;
 }
 

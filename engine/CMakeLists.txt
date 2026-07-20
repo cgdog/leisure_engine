@@ -15,6 +15,7 @@ target_sources(${engine_name}
     src/core/model_importer_registry.cpp
     src/core/render_asset_manager.cpp
     src/core/resource_manager.cpp
+    src/core/texture_mip_chain.cpp
     src/core/camera.cpp
     src/core/transform.cpp
     src/core/memory.cpp
@@ -138,6 +139,18 @@ if("D3D12" IN_LIST LEISURE_RHI_BACKENDS)
     )
     target_link_libraries(${engine_name} PRIVATE
         d3d12 dxgi dxguid Psapi glfw leisure_imgui)
+    if(LEISURE_ENABLE_D3D12_ADDRESS_SANITIZER)
+        if(NOT MSVC)
+            message(FATAL_ERROR
+                "LEISURE_ENABLE_D3D12_ADDRESS_SANITIZER requires MSVC")
+        endif()
+        set_source_files_properties(
+            src/rhi/backend/d3d12/d3d12_rhi_backend.cpp
+            PROPERTIES
+                COMPILE_OPTIONS "/fsanitize=address"
+                COMPILE_DEFINITIONS "_DISABLE_STL_ANNOTATION")
+        target_link_options(${engine_name} INTERFACE /INCREMENTAL:NO)
+    endif()
 endif()
 
 message(STATUS "Compiled RHI backends: ${LEISURE_RHI_BACKENDS}")
@@ -236,6 +249,26 @@ target_compile_options(${engine_name} PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/W4>
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wpedantic>
 )
+
+if(LEISURE_ENABLE_ADDRESS_SANITIZER)
+    if(MSVC)
+        target_compile_options(${engine_name} PRIVATE /fsanitize=address)
+        # Keep MSVC STL ABI annotations consistent with uninstrumented fetched
+        # libraries while still instrumenting all engine-owned memory accesses.
+        target_compile_definitions(${engine_name} PRIVATE
+            _DISABLE_STL_ANNOTATION)
+        # Consumers of the static library perform the final link. Incremental
+        # linking is incompatible with MSVC AddressSanitizer.
+        target_link_options(${engine_name} INTERFACE /INCREMENTAL:NO)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(${engine_name} PRIVATE
+            -fsanitize=address -fno-omit-frame-pointer)
+        target_link_options(${engine_name} INTERFACE -fsanitize=address)
+    else()
+        message(FATAL_ERROR
+            "LEISURE_ENABLE_ADDRESS_SANITIZER is unsupported by ${CMAKE_CXX_COMPILER_ID}")
+    endif()
+endif()
 
 if(LEISURE_BUILD_BENCHMARKS)
     add_executable(leisure_ownership_benchmarks)

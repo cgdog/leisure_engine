@@ -107,7 +107,8 @@ install(
     FILES_MATCHING
         PATTERN "*.leshader"
         PATTERN "*.slang"
-        PATTERN "*.spv")
+        PATTERN "*.spv"
+        PATTERN "*.dxil")
 
 install(
     FILES "${PROJECT_SOURCE_DIR}/cmake/LeisureRuntimeAssets.cmake"

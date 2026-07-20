@@ -35,7 +35,8 @@ namespace {
         " RHI backend is not compiled into this build.";
 }
 
-bool ValidateDevice(const IRHIDevice* device, const char* resource_name) {
+bool ValidateDevice(const IRHIDevice* device,
+                    [[maybe_unused]] const char* resource_name) {
     if (device) {
         return true;
     }

@@ -1374,8 +1374,8 @@ MetalRHISampler::MetalRHISampler(IRHIDevice *device,
   sampler_desc->setSAddressMode(ToMetalAddressMode(desc.address_mode_u));
   sampler_desc->setTAddressMode(ToMetalAddressMode(desc.address_mode_v));
   sampler_desc->setRAddressMode(ToMetalAddressMode(desc.address_mode_w));
-  sampler_desc->setMaxAnisotropy(
-      static_cast<NS::UInteger>(std::max(1.0f, desc.max_anisotropy)));
+  sampler_desc->setMaxAnisotropy(static_cast<NS::UInteger>(
+      std::clamp(desc.max_anisotropy, 1.0f, 16.0f)));
   sampler_desc->setLodMinClamp(0.0f);
   if (desc.max_lod > 0.0f) {
     sampler_desc->setMipFilter(ToMetalMipFilter(desc.min_filter));

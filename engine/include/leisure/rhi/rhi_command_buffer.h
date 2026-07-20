@@ -403,6 +403,22 @@ public:
   }
 
   /**
+   * @brief Resolves a completed timestamp range for later CPU readback.
+   *
+   * Backends whose query results are directly readable may keep the default
+   * no-op. Backends such as D3D12 override this to batch one resolve after all
+   * timestamps have been written instead of resolving every individual query.
+   */
+  virtual bool ResolveTimestampQueries(IRHITimestampQueryPool *query_pool,
+                                       uint32_t first_query = 0,
+                                       uint32_t query_count = 0) {
+    (void)query_pool;
+    (void)first_query;
+    (void)query_count;
+    return true;
+  }
+
+  /**
    * @brief Begins a depth-only rendering pass targeting one texture layer.
    */
   virtual bool BeginDepthRendering(IRHITexture *texture, uint32_t layer,

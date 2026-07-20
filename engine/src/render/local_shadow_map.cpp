@@ -55,7 +55,11 @@ LocalShadowMap::~LocalShadowMap() { Cleanup(); }
 bool LocalShadowMap::Initialize(IRHIDevice *device, IRenderer *renderer,
                                 const std::string &depth_vertex_shader,
                                 const LocalShadowConfig &config,
-                                uint32_t frames_in_flight) {
+                                uint32_t frames_in_flight,
+                                const std::string &instanced_depth_vertex_shader,
+                                const std::string &masked_depth_vertex_shader,
+                                const std::string &masked_instanced_depth_vertex_shader,
+                                const std::string &masked_depth_fragment_shader) {
   Cleanup();
   if (!device || !renderer)
     return false;
@@ -112,9 +116,56 @@ bool LocalShadowMap::Initialize(IRHIDevice *device, IRenderer *renderer,
   pipeline_desc.depth_compare_op = DepthCompareOp::LessOrEqual;
   depth_pipeline_ = renderer_->CreateGraphicsTechnique(pipeline_desc);
 
+  if (!instanced_depth_vertex_shader.empty()) {
+    instanced_depth_shader_ =
+        renderer_->LoadShaderModule(instanced_depth_vertex_shader, "main");
+    GraphicsPipelineDesc instanced_pipeline_desc = pipeline_desc;
+    instanced_pipeline_desc.vertex_shader = instanced_depth_shader_;
+    instanced_depth_pipeline_ =
+        renderer_->CreateGraphicsTechnique(instanced_pipeline_desc);
+  }
+
+  const bool wants_masked_depth = !masked_depth_vertex_shader.empty() &&
+                                  !masked_depth_fragment_shader.empty();
+  if (wants_masked_depth) {
+    masked_depth_shader_ =
+        renderer_->LoadShaderModule(masked_depth_vertex_shader, "main");
+    masked_depth_fragment_shader_ =
+        renderer_->LoadShaderModule(masked_depth_fragment_shader, "main");
+    GraphicsPipelineDesc masked_pipeline_desc = pipeline_desc;
+    masked_pipeline_desc.vertex_shader = masked_depth_shader_;
+    masked_pipeline_desc.fragment_shader = masked_depth_fragment_shader_;
+    // Alpha-masked foliage is commonly double-sided. Its texture alpha, not
+    // triangle orientation, defines the local-shadow silhouette.
+    masked_pipeline_desc.cull_mode = CullMode::None;
+    masked_depth_pipeline_ =
+        renderer_->CreateGraphicsTechnique(masked_pipeline_desc);
+
+    if (!masked_instanced_depth_vertex_shader.empty()) {
+      masked_instanced_depth_shader_ = renderer_->LoadShaderModule(
+          masked_instanced_depth_vertex_shader, "main");
+      GraphicsPipelineDesc masked_instanced_pipeline_desc =
+          masked_pipeline_desc;
+      masked_instanced_pipeline_desc.vertex_shader =
+          masked_instanced_depth_shader_;
+      masked_instanced_depth_pipeline_ = renderer_->CreateGraphicsTechnique(
+          masked_instanced_pipeline_desc);
+    }
+  }
+
   if (texture_handle_ == INVALID_TEXTURE || !buffers_valid ||
       depth_shader_ == INVALID_SHADER_MODULE ||
-      depth_pipeline_ == INVALID_TECHNIQUE) {
+      depth_pipeline_ == INVALID_TECHNIQUE ||
+      (!instanced_depth_vertex_shader.empty() &&
+       (instanced_depth_shader_ == INVALID_SHADER_MODULE ||
+        instanced_depth_pipeline_ == INVALID_TECHNIQUE)) ||
+      (wants_masked_depth &&
+       (masked_depth_shader_ == INVALID_SHADER_MODULE ||
+        masked_depth_fragment_shader_ == INVALID_SHADER_MODULE ||
+        masked_depth_pipeline_ == INVALID_TECHNIQUE)) ||
+      (!masked_instanced_depth_vertex_shader.empty() &&
+       (masked_instanced_depth_shader_ == INVALID_SHADER_MODULE ||
+        masked_instanced_depth_pipeline_ == INVALID_TECHNIQUE))) {
     LOG_ERROR("Failed to initialize local shadow map");
     Cleanup();
     return false;
@@ -124,6 +175,27 @@ bool LocalShadowMap::Initialize(IRHIDevice *device, IRenderer *renderer,
 
 void LocalShadowMap::Cleanup() {
   if (renderer_) {
+    if (masked_instanced_depth_pipeline_ != INVALID_TECHNIQUE) {
+      renderer_->DestroyTechnique(masked_instanced_depth_pipeline_);
+    }
+    if (masked_depth_pipeline_ != INVALID_TECHNIQUE) {
+      renderer_->DestroyTechnique(masked_depth_pipeline_);
+    }
+    if (masked_depth_fragment_shader_ != INVALID_SHADER_MODULE) {
+      renderer_->DestroyShaderModule(masked_depth_fragment_shader_);
+    }
+    if (masked_instanced_depth_shader_ != INVALID_SHADER_MODULE) {
+      renderer_->DestroyShaderModule(masked_instanced_depth_shader_);
+    }
+    if (masked_depth_shader_ != INVALID_SHADER_MODULE) {
+      renderer_->DestroyShaderModule(masked_depth_shader_);
+    }
+    if (instanced_depth_pipeline_ != INVALID_TECHNIQUE) {
+      renderer_->DestroyTechnique(instanced_depth_pipeline_);
+    }
+    if (instanced_depth_shader_ != INVALID_SHADER_MODULE) {
+      renderer_->DestroyShaderModule(instanced_depth_shader_);
+    }
     if (depth_pipeline_ != INVALID_TECHNIQUE) {
       renderer_->DestroyTechnique(depth_pipeline_);
     }
@@ -139,7 +211,14 @@ void LocalShadowMap::Cleanup() {
     }
   }
   depth_pipeline_ = INVALID_TECHNIQUE;
+  instanced_depth_pipeline_ = INVALID_TECHNIQUE;
+  masked_depth_pipeline_ = INVALID_TECHNIQUE;
+  masked_instanced_depth_pipeline_ = INVALID_TECHNIQUE;
   depth_shader_ = INVALID_SHADER_MODULE;
+  instanced_depth_shader_ = INVALID_SHADER_MODULE;
+  masked_depth_shader_ = INVALID_SHADER_MODULE;
+  masked_instanced_depth_shader_ = INVALID_SHADER_MODULE;
+  masked_depth_fragment_shader_ = INVALID_SHADER_MODULE;
   texture_handle_ = INVALID_TEXTURE;
   data_buffer_handles_.clear();
   current_data_buffer_handle_ = INVALID_BUFFER;
@@ -259,9 +338,18 @@ bool LocalShadowMap::Render(IRHICommandBuffer *command_buffer,
     PassParameters parameters;
     parameters.SetMatrix4(leisure::ParameterId::Literal("lightViewProjMatrix"),
                           gpu_data_.light_view_proj[layer]);
-    if (!renderer_->RenderDepthPass(
-            command_buffer, depth_pipeline_, depth_texture_.get(), layer,
-            config_.resolution, config_.resolution, shadow_draws, parameters)) {
+    DepthRenderPassDesc desc;
+    desc.technique = depth_pipeline_;
+    desc.instanced_technique = instanced_depth_pipeline_;
+    desc.masked_technique = masked_depth_pipeline_;
+    desc.masked_instanced_technique = masked_instanced_depth_pipeline_;
+    desc.depth_texture = depth_texture_.get();
+    desc.layer = layer;
+    desc.width = config_.resolution;
+    desc.height = config_.resolution;
+    desc.draws = &shadow_draws;
+    desc.pass_parameters = parameters;
+    if (!renderer_->RenderDepthPass(command_buffer, desc)) {
       return false;
     }
   }
@@ -303,6 +391,9 @@ bool LocalShadowMap::AddRenderGraphPasses(RenderGraph &graph,
               gpu_data_.light_view_proj[layer]);
           DepthRenderPassDesc desc;
           desc.technique = depth_pipeline_;
+          desc.instanced_technique = instanced_depth_pipeline_;
+          desc.masked_technique = masked_depth_pipeline_;
+          desc.masked_instanced_technique = masked_instanced_depth_pipeline_;
           desc.depth_texture = depth_texture_.get();
           desc.layer = layer;
           desc.width = config_.resolution;

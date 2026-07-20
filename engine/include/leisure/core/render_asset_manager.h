@@ -185,6 +185,8 @@ public:
                                 const std::string &cache_key = {});
   TextureHandle LoadTexture(const std::string &path);
   TextureHandle LoadTexture(const std::string &path, bool srgb);
+  TextureHandle LoadTexture(const std::string &path,
+                            TextureMipSemantic semantic);
   EnvironmentTextureHandles LoadEnvironmentMap(const std::string &path,
                                                uint32_t cube_face_size);
   /** Creates a hierarchy of renderable Scene nodes from a model resource. */
@@ -248,6 +250,10 @@ private:
   std::unordered_map<std::string, ShaderAssetRecord> shader_asset_records_;
   std::unordered_map<std::string, TechniqueHandle> compute_pipelines_;
   std::unordered_map<std::string, MeshHandle> meshes_;
+  // Model imports are immutable after loading. Reuse their resolved material
+  // resources across scene instances so repeated props remain eligible for
+  // conservative automatic instancing.
+  std::unordered_map<std::string, MaterialHandle> model_materials_;
   std::unordered_map<std::string, TextureHandle> textures_;
   std::unordered_map<std::string, EnvironmentTextureHandles> environments_;
   std::string last_shader_error_;

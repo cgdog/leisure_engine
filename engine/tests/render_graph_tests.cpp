@@ -115,6 +115,15 @@ public:
     }
     return true;
   }
+  bool ResolveTimestampQueries(IRHITimestampQueryPool *, uint32_t first_query,
+                               uint32_t query_count) override {
+    if (events_) {
+      events_->push_back("resolve-timestamps:" +
+                         std::to_string(first_query) + ":" +
+                         std::to_string(query_count));
+    }
+    return true;
+  }
   bool BeginDepthRendering(IRHITexture *, uint32_t, uint32_t, uint32_t,
                             float, RHIRenderingContents) override {
     return true;
@@ -473,7 +482,8 @@ TEST(RenderGraphTest, ExecuteWritesGpuTimestampQueriesAroundPasses) {
             (std::vector<std::string>{
                 "reset-timestamps:0:4", "begin:GPU/Shadow", "timestamp:0",
                 "execute:shadow", "timestamp:1", "end", "begin:GPU/Lighting",
-                "timestamp:2", "execute:lighting", "timestamp:3", "end"}));
+                "timestamp:2", "execute:lighting", "timestamp:3", "end",
+                "resolve-timestamps:0:4"}));
   ASSERT_EQ(samples.size(), 2u);
   EXPECT_EQ(samples[0].pass_name, "shadow pass");
   EXPECT_EQ(samples[0].profiling_label, "GPU/Shadow");

@@ -263,6 +263,8 @@ struct DrawCall {
   LayerMask layer_mask = kDefaultLayer;
   /** Enables view-frustum rejection for this draw. */
   bool frustum_culling = true;
+  /** Whether depth-only shadow passes include this draw. */
+  bool casts_shadow = true;
   /** Mesh subresource selected for rendering. */
   uint32_t submesh_index = 0;
   /** Optional buffer containing per-instance data. */

@@ -55,7 +55,11 @@ public:
   bool Initialize(IRHIDevice *device, IRenderer *renderer,
                   const std::string &depth_vertex_shader,
                   const LocalShadowConfig &config = {},
-                  uint32_t frames_in_flight = 3);
+                  uint32_t frames_in_flight = 3,
+                  const std::string &instanced_depth_vertex_shader = {},
+                  const std::string &masked_depth_vertex_shader = {},
+                  const std::string &masked_instanced_depth_vertex_shader = {},
+                  const std::string &masked_depth_fragment_shader = {});
   /** Releases all renderer resources. */
   void Cleanup();
 
@@ -97,7 +101,14 @@ private:
   std::unique_ptr<IRHITexture> depth_texture_;
   std::unique_ptr<IRHISampler> depth_sampler_;
   ShaderModuleHandle depth_shader_ = INVALID_SHADER_MODULE;
+  ShaderModuleHandle instanced_depth_shader_ = INVALID_SHADER_MODULE;
+  ShaderModuleHandle masked_depth_shader_ = INVALID_SHADER_MODULE;
+  ShaderModuleHandle masked_instanced_depth_shader_ = INVALID_SHADER_MODULE;
+  ShaderModuleHandle masked_depth_fragment_shader_ = INVALID_SHADER_MODULE;
   TechniqueHandle depth_pipeline_ = INVALID_TECHNIQUE;
+  TechniqueHandle instanced_depth_pipeline_ = INVALID_TECHNIQUE;
+  TechniqueHandle masked_depth_pipeline_ = INVALID_TECHNIQUE;
+  TechniqueHandle masked_instanced_depth_pipeline_ = INVALID_TECHNIQUE;
   TextureHandle texture_handle_ = INVALID_TEXTURE;
   std::vector<BufferHandle> data_buffer_handles_;
   BufferHandle current_data_buffer_handle_ = INVALID_BUFFER;

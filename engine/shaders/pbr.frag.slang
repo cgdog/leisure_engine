@@ -84,6 +84,7 @@ cbuffer PBRConstants {
     int useOcclusionTexture;        // offset 240
     int useEmissiveTexture;         // offset 244
     int useIBL;                     // offset 248
+    int alphaPacked;                // offset 252: mode bits 0..1, cutoff 8..23
 };
 
 // Constants
@@ -205,6 +206,10 @@ float3 SimpleAmbient(float3 albedo, float3 ambientColor, float ao) {
 
 [shader("fragment")]
 float4 main(PSInput input) : SV_Target0 {
+    const uint alphaState = uint(alphaPacked);
+    const int alphaMode = int(alphaState & 0x3u);
+    const float alphaCutoff =
+        float((alphaState >> 8u) & 0xffffu) / 65535.0;
     // Sample base color / albedo
     float4 albedo;
     if (useAlbedoTexture != 0) {
@@ -214,6 +219,9 @@ float4 main(PSInput input) : SV_Target0 {
         albedo = baseColorFactor;
     }
     albedo.rgb *= input.color;
+    if (alphaMode == 1 && albedo.a < alphaCutoff) {
+        discard;
+    }
 
     // Sample metallic-roughness
     float metallic = metallicFactor;
@@ -275,6 +283,5 @@ float4 main(PSInput input) : SV_Target0 {
     color = color / (color + float3(1.0, 1.0, 1.0));
 
     // Keep output linear; the sRGB swapchain attachment performs final encoding.
-    // This pipeline currently implements glTF OPAQUE materials only.
-    return float4(color, 1.0);
+    return float4(color, alphaMode == 2 ? albedo.a : 1.0);
 }

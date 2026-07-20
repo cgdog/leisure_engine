@@ -91,7 +91,10 @@ bool CascadedShadowMap::Initialize(
     IRHIDevice *device, IRenderer *renderer,
     const std::string &depth_vertex_shader, const CascadedShadowConfig &config,
     uint32_t frames_in_flight,
-    const std::string &instanced_depth_vertex_shader) {
+    const std::string &instanced_depth_vertex_shader,
+    const std::string &masked_depth_vertex_shader,
+    const std::string &masked_instanced_depth_vertex_shader,
+    const std::string &masked_depth_fragment_shader) {
   Cleanup();
   if (!device || !renderer)
     return false;
@@ -155,13 +158,47 @@ bool CascadedShadowMap::Initialize(
     instanced_depth_pipeline_ =
         renderer_->CreateGraphicsTechnique(instanced_pipeline_desc);
   }
+  const bool wants_masked_depth = !masked_depth_vertex_shader.empty() &&
+                                  !masked_depth_fragment_shader.empty();
+  if (wants_masked_depth) {
+    masked_depth_shader_ =
+        renderer_->LoadShaderModule(masked_depth_vertex_shader, "main");
+    masked_depth_fragment_shader_ =
+        renderer_->LoadShaderModule(masked_depth_fragment_shader, "main");
+    GraphicsPipelineDesc masked_pipeline_desc = pipeline_desc;
+    masked_pipeline_desc.vertex_shader = masked_depth_shader_;
+    masked_pipeline_desc.fragment_shader = masked_depth_fragment_shader_;
+    // Foliage cards are conventionally double-sided. The alpha mask, rather
+    // than back-face culling, defines their shadow silhouette.
+    masked_pipeline_desc.cull_mode = CullMode::None;
+    masked_depth_pipeline_ =
+        renderer_->CreateGraphicsTechnique(masked_pipeline_desc);
+
+    if (!masked_instanced_depth_vertex_shader.empty()) {
+      masked_instanced_depth_shader_ = renderer_->LoadShaderModule(
+          masked_instanced_depth_vertex_shader, "main");
+      GraphicsPipelineDesc masked_instanced_pipeline_desc =
+          masked_pipeline_desc;
+      masked_instanced_pipeline_desc.vertex_shader =
+          masked_instanced_depth_shader_;
+      masked_instanced_depth_pipeline_ = renderer_->CreateGraphicsTechnique(
+          masked_instanced_pipeline_desc);
+    }
+  }
 
   if (texture_handle_ == INVALID_TEXTURE || !all_data_buffers_valid ||
       depth_shader_ == INVALID_SHADER_MODULE ||
       depth_pipeline_ == INVALID_TECHNIQUE ||
       (!instanced_depth_vertex_shader.empty() &&
        (instanced_depth_shader_ == INVALID_SHADER_MODULE ||
-        instanced_depth_pipeline_ == INVALID_TECHNIQUE))) {
+        instanced_depth_pipeline_ == INVALID_TECHNIQUE)) ||
+      (wants_masked_depth &&
+       (masked_depth_shader_ == INVALID_SHADER_MODULE ||
+        masked_depth_fragment_shader_ == INVALID_SHADER_MODULE ||
+        masked_depth_pipeline_ == INVALID_TECHNIQUE)) ||
+      (!masked_instanced_depth_vertex_shader.empty() &&
+       (masked_instanced_depth_shader_ == INVALID_SHADER_MODULE ||
+        masked_instanced_depth_pipeline_ == INVALID_TECHNIQUE))) {
     LOG_ERROR("Failed to initialize cascaded shadow map");
     Cleanup();
     return false;
@@ -171,6 +208,21 @@ bool CascadedShadowMap::Initialize(
 
 void CascadedShadowMap::Cleanup() {
   if (renderer_) {
+    if (masked_instanced_depth_pipeline_ != INVALID_TECHNIQUE) {
+      renderer_->DestroyTechnique(masked_instanced_depth_pipeline_);
+    }
+    if (masked_depth_pipeline_ != INVALID_TECHNIQUE) {
+      renderer_->DestroyTechnique(masked_depth_pipeline_);
+    }
+    if (masked_depth_fragment_shader_ != INVALID_SHADER_MODULE) {
+      renderer_->DestroyShaderModule(masked_depth_fragment_shader_);
+    }
+    if (masked_instanced_depth_shader_ != INVALID_SHADER_MODULE) {
+      renderer_->DestroyShaderModule(masked_instanced_depth_shader_);
+    }
+    if (masked_depth_shader_ != INVALID_SHADER_MODULE) {
+      renderer_->DestroyShaderModule(masked_depth_shader_);
+    }
     if (instanced_depth_pipeline_ != INVALID_TECHNIQUE) {
       renderer_->DestroyTechnique(instanced_depth_pipeline_);
     }
@@ -193,8 +245,13 @@ void CascadedShadowMap::Cleanup() {
   }
   depth_pipeline_ = INVALID_TECHNIQUE;
   instanced_depth_pipeline_ = INVALID_TECHNIQUE;
+  masked_depth_pipeline_ = INVALID_TECHNIQUE;
+  masked_instanced_depth_pipeline_ = INVALID_TECHNIQUE;
   depth_shader_ = INVALID_SHADER_MODULE;
   instanced_depth_shader_ = INVALID_SHADER_MODULE;
+  masked_depth_shader_ = INVALID_SHADER_MODULE;
+  masked_instanced_depth_shader_ = INVALID_SHADER_MODULE;
+  masked_depth_fragment_shader_ = INVALID_SHADER_MODULE;
   texture_handle_ = INVALID_TEXTURE;
   data_buffer_handles_.clear();
   current_data_buffer_handle_ = INVALID_BUFFER;
@@ -289,6 +346,8 @@ bool CascadedShadowMap::Render(IRHICommandBuffer *command_buffer,
     desc.technique = depth_pipeline_;
     desc.instanced_technique =
         has_instanced_pipeline ? instanced_depth_pipeline_ : INVALID_TECHNIQUE;
+    desc.masked_technique = masked_depth_pipeline_;
+    desc.masked_instanced_technique = masked_instanced_depth_pipeline_;
     desc.depth_texture = depth_texture_.get();
     desc.layer = cascade;
     desc.width = config_.resolution;
@@ -333,6 +392,9 @@ bool CascadedShadowMap::AddRenderGraphPasses(
           desc.instanced_technique = has_instanced_pipeline
                                          ? instanced_depth_pipeline_
                                          : INVALID_TECHNIQUE;
+          desc.masked_technique = masked_depth_pipeline_;
+          desc.masked_instanced_technique =
+              masked_instanced_depth_pipeline_;
           desc.depth_texture = depth_texture_.get();
           desc.layer = cascade;
           desc.width = config_.resolution;
