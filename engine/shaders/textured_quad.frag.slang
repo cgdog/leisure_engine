@@ -8,10 +8,7 @@ struct PSInput {
 };
 
 // Combined image sampler at binding 0
-[[vk::binding(0, 0)]]
-Texture2D gTexture : register(t0);
-[[vk::binding(0, 0)]]
-SamplerState gSampler;
+[[vk::binding(0, 0)]] Sampler2D gTexture : register(t0) : register(s0);
 
 [[vk::push_constant]]
 cbuffer PushConstants {
@@ -23,7 +20,7 @@ cbuffer PushConstants {
 float4 main(PSInput input) : SV_Target0 {
     float2 uv = input.texcoord * gTextureUvTransform.zw +
         gTextureUvTransform.xy;
-    float4 tex_color = gTexture.Sample(gSampler, uv);
+    float4 tex_color = gTexture.Sample(uv);
     // Multiply texture color with vertex color for tinting
     return tex_color * float4(input.color, 1.0);
 }

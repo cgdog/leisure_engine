@@ -3,10 +3,7 @@ struct PSInput {
     float2 ndc : TEXCOORD0;
 };
 
-[[vk::binding(0, 0)]]
-TextureCube gSkyboxMap : register(t0);
-[[vk::binding(0, 0)]]
-SamplerState gSkyboxSampler;
+[[vk::binding(0, 0)]] SamplerCube gSkyboxMap : register(t0) : register(s0);
 
 [[vk::push_constant]]
 cbuffer SkyboxConstants {
@@ -19,7 +16,7 @@ cbuffer SkyboxConstants {
 float4 main(PSInput input) : SV_Target0 {
     float4 world_pos = mul(inverseViewProjMatrix, float4(input.ndc, 1.0, 1.0));
     float3 direction = normalize(world_pos.xyz / world_pos.w);
-    float3 color = gSkyboxMap.SampleLevel(gSkyboxSampler, direction, 0.0).rgb;
+    float3 color = gSkyboxMap.SampleLevel(direction, 0.0).rgb;
     color *= skyboxIntensity;
     color = color / (color + float3(1.0, 1.0, 1.0));
     return float4(color, 1.0);

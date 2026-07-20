@@ -158,12 +158,32 @@ leisure::EngineConfig config;
 config.graphics_backend = leisure::RHIBackend::Vulkan;
 ```
 
+Adapter selection is also backend-neutral. The default is
+`RHIAdapterPreference::HighPerformance`, so a compatible discrete GPU is
+preferred over an integrated GPU. Applications may request minimum-power or
+software selection, or choose a zero-based entry from the compatible adapters
+after they have been ordered by that preference:
+
+```cpp
+leisure::EngineConfig config;
+config.graphics_adapter_preference =
+    leisure::RHIAdapterPreference::HighPerformance;
+config.graphics_adapter_index = 0;  // Best compatible high-performance GPU.
+```
+
+D3D12 logs every compatible DXGI adapter and its dedicated memory; Vulkan logs
+the compatible physical-device order. An out-of-range index fails startup with
+a diagnostic instead of silently choosing another GPU. Metal uses the system
+selected device and currently accepts only index 0; software selection is not
+available there.
+
 Examples that use the shared runtime options expose this through the command
 line, so the same executable can launch either Windows backend:
 
 ```sh
 ./build/bin/Release/gltf_demo.exe --graphics-backend=d3d12
 ./build/bin/Release/gltf_demo.exe --graphics-backend=vulkan
+./build/bin/Release/gltf_demo.exe --gpu-preference=high-performance --gpu-index=0
 ```
 
 Single-configuration generators place the executable directly in `build/bin`.

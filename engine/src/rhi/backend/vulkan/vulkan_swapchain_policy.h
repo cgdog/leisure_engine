@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cstdint>
 #include <optional>
 #include <span>
 
@@ -8,6 +10,15 @@
 #include <leisure/rhi/rhi_swapchain.h>
 
 namespace leisure::vulkan_detail {
+
+/** Chooses a legal swapchain image count; max=0 means no implementation cap. */
+inline uint32_t SelectImageCount(uint32_t requested, uint32_t minimum,
+                                 uint32_t maximum) {
+  const uint32_t lower_bound = std::max(1u, minimum);
+  const uint32_t requested_count = std::max(requested, lower_bound);
+  return maximum == 0 ? requested_count
+                      : std::clamp(requested_count, lower_bound, maximum);
+}
 
 /** Selects the sRGB surface format required by the presentation contract. */
 inline std::optional<VkSurfaceFormatKHR> SelectSrgbSurfaceFormat(

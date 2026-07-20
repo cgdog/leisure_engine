@@ -4,10 +4,7 @@ struct PSInput {
     float2 texcoord : TEXCOORD;
 };
 
-[[vk::binding(1, 0)]]
-Texture2D gParticleTexture : register(t1);
-[[vk::binding(1, 0)]]
-SamplerState gParticleSampler;
+[[vk::binding(1, 0)]] Sampler2D gParticleTexture : register(t1) : register(s1);
 
 [[vk::push_constant]]
 cbuffer PushConstants {
@@ -22,7 +19,7 @@ cbuffer PushConstants {
 float4 main(PSInput input) : SV_Target0 {
     float4 sprite = float4(1.0, 1.0, 1.0, 1.0);
     if (useParticleTexture != 0) {
-        sprite = gParticleTexture.Sample(gParticleSampler, input.texcoord);
+        sprite = gParticleTexture.Sample(input.texcoord);
     }
 
     float2 centered_uv = input.texcoord * 2.0 - 1.0;

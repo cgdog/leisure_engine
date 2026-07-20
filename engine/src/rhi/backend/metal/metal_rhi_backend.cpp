@@ -534,6 +534,15 @@ MetalRHIDevice::~MetalRHIDevice() {
 }
 
 bool MetalRHIDevice::Initialize() {
+  if (config_.adapter_preference == RHIAdapterPreference::Software) {
+    LOG_ERROR("Metal does not expose a software graphics adapter");
+    return false;
+  }
+  if (config_.adapter_index && *config_.adapter_index != 0u) {
+    LOG_ERROR("Metal currently exposes the system-selected adapter as index 0; "
+              "requested index {}", *config_.adapter_index);
+    return false;
+  }
   device_.reset(MTL::CreateSystemDefaultDevice());
   if (!device_) {
     LOG_ERROR("Failed to create default Metal device");

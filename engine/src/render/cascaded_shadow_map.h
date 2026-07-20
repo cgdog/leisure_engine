@@ -52,13 +52,15 @@ public:
   const CascadedShadowConfig &GetConfig() const { return config_; }
 
 private:
-  struct alignas(16) GPUData {
+  struct GPUData {
     Mat4 light_view_proj[kMaxShadowCascades];
     Mat4 view_matrix = Mat4(1.0f);
     Vec4 cascade_splits = Vec4(0.0f);
     Vec4 shadow_params = Vec4(0.0f);
     IVec4 shadow_options = IVec4(0);
   };
+  static_assert(sizeof(GPUData) % 16 == 0,
+                "Cascade-shadow upload data must stay 16-byte packed");
 
   IRHIDevice *device_ = nullptr;
   IRenderer *renderer_ = nullptr;
@@ -80,9 +82,6 @@ private:
   std::array<Mat4, kMaxShadowCascades> light_view_proj_{};
   std::array<float, kMaxShadowCascades> cascade_splits_{};
   bool depth_layers_initialized_ = false;
-  std::array<std::byte, 3> gpu_data_alignment_padding_{};
-  // Keep the explicitly aligned block last so CascadedShadowMap does not need
-  // hidden padding solely to satisfy GPUData's alignment.
   GPUData gpu_data_;
 };
 

@@ -6,10 +6,7 @@ struct PSInput {
     float2 texcoord : TEXCOORD0;
 };
 
-[[vk::binding(0, 0)]]
-TextureCube gEnvironmentMap : register(t0);
-[[vk::binding(0, 0)]]
-SamplerState gEnvSampler;
+[[vk::binding(0, 0)]] SamplerCube gEnvironmentMap : register(t0) : register(s0);
 
 [[vk::push_constant]]
 cbuffer PrefilterConstants {
@@ -86,7 +83,7 @@ float4 main(PSInput input) : SV_Target0 {
 
         float NdotL = max(dot(N, L), 0.0);
         if (NdotL > 0.0) {
-            prefiltered_color += gEnvironmentMap.Sample(gEnvSampler, L).rgb * NdotL;
+            prefiltered_color += gEnvironmentMap.Sample(L).rgb * NdotL;
             total_weight += NdotL;
         }
     }

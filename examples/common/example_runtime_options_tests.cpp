@@ -52,5 +52,34 @@ TEST(ExampleRuntimeOptionsTest, AppliesOnlyExplicitGraphicsBackend) {
     EXPECT_EQ(config.graphics_backend, RHIBackend::Vulkan);
 }
 
+TEST(ExampleRuntimeOptionsTest, ParsesAndAppliesGpuSelection) {
+    const ExampleRuntimeOptions options = Parse(
+        {"example", "--gpu-preference=minimum-power", "--gpu-index", "2"});
+    ASSERT_TRUE(options.valid) << options.error_message;
+    EXPECT_TRUE(options.has_gpu_preference);
+    EXPECT_EQ(options.gpu_preference, RHIAdapterPreference::MinimumPower);
+    EXPECT_TRUE(options.has_gpu_index);
+    EXPECT_EQ(options.gpu_index, 2u);
+
+    EngineConfig config;
+    ApplyExampleRuntimeOptions(options, &config);
+    EXPECT_EQ(config.graphics_adapter_preference,
+              RHIAdapterPreference::MinimumPower);
+    ASSERT_TRUE(config.graphics_adapter_index.has_value());
+    EXPECT_EQ(*config.graphics_adapter_index, 2u);
+}
+
+TEST(ExampleRuntimeOptionsTest, DefaultsToHighPerformanceGpu) {
+    EngineConfig config;
+    EXPECT_EQ(config.graphics_adapter_preference,
+              RHIAdapterPreference::HighPerformance);
+    EXPECT_FALSE(config.graphics_adapter_index.has_value());
+}
+
+TEST(ExampleRuntimeOptionsTest, RejectsInvalidGpuSelection) {
+    EXPECT_FALSE(Parse({"example", "--gpu-preference=balanced"}).valid);
+    EXPECT_FALSE(Parse({"example", "--gpu-index=-1"}).valid);
+}
+
 }  // namespace
 }  // namespace leisure::examples

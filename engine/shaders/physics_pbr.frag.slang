@@ -6,25 +6,13 @@ struct PSInput {
     float3 world_normal : TEXCOORD2;
 };
 
-[[vk::binding(5, 0)]]
-TextureCube gIrradianceMap;
-[[vk::binding(5, 0)]]
-SamplerState gIrradianceSampler;
+[[vk::binding(5, 0)]] SamplerCube gIrradianceMap : register(t5) : register(s5);
 
-[[vk::binding(6, 0)]]
-TextureCube gPrefilteredMap;
-[[vk::binding(6, 0)]]
-SamplerState gPrefilteredSampler;
+[[vk::binding(6, 0)]] SamplerCube gPrefilteredMap : register(t6) : register(s6);
 
-[[vk::binding(7, 0)]]
-Texture2D gBRDFLUT;
-[[vk::binding(7, 0)]]
-SamplerState gBRDFLUTSampler;
+[[vk::binding(7, 0)]] Sampler2D gBRDFLUT : register(t7) : register(s7);
 
-[[vk::binding(9, 0)]]
-Texture2DArray<float> gShadowMap;
-[[vk::binding(9, 0)]]
-SamplerState gShadowSampler;
+[[vk::binding(9, 0)]] Sampler2DArray<float> gShadowMap : register(t9) : register(s9);
 
 struct ShadowData {
     float4x4 lightViewProj[4];
@@ -135,9 +123,7 @@ float SampleShadow(float3 worldPosition, float3 normal) {
     float shadow = 0.0;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
-            float depth = gShadowMap.SampleLevel(
-                gShadowSampler,
-                float3(uv + float2(x, y) * texel, float(cascade)),
+            float depth = gShadowMap.SampleLevel(float3(uv + float2(x, y) * texel, float(cascade)),
                 0.0);
             shadow += ndc.z - bias > depth ? 1.0 : 0.0;
         }
@@ -177,13 +163,10 @@ float4 main(PSInput input) : SV_Target0 {
         float3 ambientDiffuseWeight =
             (float3(1.0) - ambientFresnel) * (1.0 - metallic);
         float3 irradiance =
-            gIrradianceMap.Sample(gIrradianceSampler, N).rgb;
+            gIrradianceMap.Sample(N).rgb;
         float3 reflected = reflect(-V, N);
-        float3 prefiltered = gPrefilteredMap.SampleLevel(
-            gPrefilteredSampler, reflected, roughness * 4.0).rgb;
-        float2 brdf = gBRDFLUT.Sample(
-            gBRDFLUTSampler,
-            float2(max(dot(N, V), 0.0), roughness)).rg;
+        float3 prefiltered = gPrefilteredMap.SampleLevel(reflected, roughness * 4.0).rgb;
+        float2 brdf = gBRDFLUT.Sample(float2(max(dot(N, V), 0.0), roughness)).rg;
         ambient =
             (ambientDiffuseWeight * irradiance * albedo +
              prefiltered *

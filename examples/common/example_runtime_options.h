@@ -32,6 +32,11 @@ struct ExampleRuntimeOptions {
     bool exit_after_screenshot = false;
     bool has_graphics_backend = false;
     RHIBackend graphics_backend = GetPlatformDefaultRHIBackend();
+    bool has_gpu_preference = false;
+    RHIAdapterPreference gpu_preference =
+        RHIAdapterPreference::HighPerformance;
+    bool has_gpu_index = false;
+    uint32_t gpu_index = 0;
     std::vector<std::string> positional_args;
 };
 
@@ -97,6 +102,31 @@ inline bool ParseGraphicsBackend(const std::string& value,
     }
     if (normalized == "metal") {
         *out_backend = RHIBackend::Metal;
+        return true;
+    }
+    return false;
+}
+
+inline bool ParseGpuPreference(const std::string& value,
+                               RHIAdapterPreference* out_preference) {
+    if (!out_preference) {
+        return false;
+    }
+    std::string normalized = value;
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                   [](unsigned char ch) {
+                       return static_cast<char>(std::tolower(ch));
+                   });
+    if (normalized == "high-performance") {
+        *out_preference = RHIAdapterPreference::HighPerformance;
+        return true;
+    }
+    if (normalized == "minimum-power") {
+        *out_preference = RHIAdapterPreference::MinimumPower;
+        return true;
+    }
+    if (normalized == "software") {
+        *out_preference = RHIAdapterPreference::Software;
         return true;
     }
     return false;
@@ -190,6 +220,41 @@ inline ExampleRuntimeOptions ParseExampleRuntimeOptions(
                 return options;
             }
             options.has_graphics_backend = true;
+            continue;
+        }
+
+        if (detail::ConsumeOptionValue(argc, argv, &i, arg,
+                                       "--gpu-preference", &value,
+                                       &options)) {
+            if (!options.valid) {
+                return options;
+            }
+            if (!detail::ParseGpuPreference(value,
+                                            &options.gpu_preference)) {
+                options.valid = false;
+                options.error_message =
+                    "Invalid --gpu-preference value '" + value +
+                    "' (expected high-performance, minimum-power, or software)";
+                return options;
+            }
+            options.has_gpu_preference = true;
+            continue;
+        }
+
+        if (detail::ConsumeOptionValue(argc, argv, &i, arg,
+                                       "--gpu-index", &value, &options)) {
+            if (!options.valid) {
+                return options;
+            }
+            uint64_t gpu_index = 0;
+            if (!detail::ParseUnsigned(value, &gpu_index) ||
+                gpu_index > std::numeric_limits<uint32_t>::max()) {
+                options.valid = false;
+                options.error_message = "Invalid --gpu-index value";
+                return options;
+            }
+            options.gpu_index = static_cast<uint32_t>(gpu_index);
+            options.has_gpu_index = true;
             continue;
         }
 
@@ -295,8 +360,17 @@ inline ExampleRuntimeOptions ParseExampleRuntimeOptions(
 
 inline void ApplyExampleRuntimeOptions(const ExampleRuntimeOptions& options,
                                        EngineConfig* config) {
-    if (config && options.has_graphics_backend) {
+    if (!config) {
+        return;
+    }
+    if (options.has_graphics_backend) {
         config->graphics_backend = options.graphics_backend;
+    }
+    if (options.has_gpu_preference) {
+        config->graphics_adapter_preference = options.gpu_preference;
+    }
+    if (options.has_gpu_index) {
+        config->graphics_adapter_index = options.gpu_index;
     }
 }
 

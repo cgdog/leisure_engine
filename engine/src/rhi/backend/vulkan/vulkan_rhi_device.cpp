@@ -7,6 +7,7 @@
 #include <leisure/core/logger.h>
 #include <leisure/core/runtime_paths.h>
 #include <algorithm>
+#include <cstring>
 #include <cstdlib>
 #include <filesystem>
 #include <set>
@@ -427,28 +428,64 @@ namespace leisure {
          * @return true if device meets requirements.
          */
         bool IsDeviceSuitable(VkPhysicalDevice device) {
-            // TODO: optimize device selection criteria (e.g. check for required features, queue families, etc.)
-            VkPhysicalDeviceProperties device_properties;
-            VkPhysicalDeviceFeatures device_features;
-            vkGetPhysicalDeviceProperties(device, &device_properties);
-            vkGetPhysicalDeviceFeatures(device, &device_features);
-
-            if (!device_features.fillModeNonSolid) {
-                LOG_DEBUG("Device does not support non-solid polygon modes");
+            if (FindGraphicsQueueFamily(device) == UINT32_MAX) {
+                LOG_DEBUG("Device has no graphics queue family");
                 return false;
             }
 
-#ifdef __APPLE__
-            return true;
-#else
-            bool has_discrete_gpu = device_properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
-            
-            if (!has_discrete_gpu) {
-                LOG_DEBUG("Device is not discrete GPU");
+            uint32_t extension_count = 0;
+            vkEnumerateDeviceExtensionProperties(
+                device, nullptr, &extension_count, nullptr);
+            std::vector<VkExtensionProperties> available_extensions(
+                extension_count);
+            vkEnumerateDeviceExtensionProperties(
+                device, nullptr, &extension_count,
+                available_extensions.data());
+            for (const char* required : GetDeviceExtensions()) {
+                const bool found = std::any_of(
+                    available_extensions.begin(), available_extensions.end(),
+                    [required](const VkExtensionProperties& extension) {
+                        return std::strcmp(extension.extensionName,
+                                           required) == 0;
+                    });
+                if (!found) {
+                    LOG_DEBUG("Device is missing required extension {}",
+                              required);
+                    return false;
+                }
             }
-            
-            return has_discrete_gpu;
-#endif
+
+            VkPhysicalDeviceVulkan11Features vulkan11{};
+            vulkan11.sType =
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
+            VkPhysicalDeviceVulkan12Features vulkan12{};
+            vulkan12.sType =
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+            vulkan12.pNext = &vulkan11;
+            VkPhysicalDeviceDynamicRenderingFeatures dynamic_rendering{};
+            dynamic_rendering.sType =
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
+            dynamic_rendering.pNext = &vulkan12;
+            VkPhysicalDeviceSynchronization2Features synchronization2{};
+            synchronization2.sType =
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES;
+            synchronization2.pNext = &dynamic_rendering;
+            VkPhysicalDeviceFeatures2 features{};
+            features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+            features.pNext = &synchronization2;
+            vkGetPhysicalDeviceFeatures2(device, &features);
+            return features.features.fillModeNonSolid &&
+                   vulkan11.shaderDrawParameters &&
+                   vulkan12.descriptorIndexing &&
+                   vulkan12.shaderSampledImageArrayNonUniformIndexing &&
+                   vulkan12.descriptorBindingVariableDescriptorCount &&
+                   vulkan12.runtimeDescriptorArray &&
+                   vulkan12.bufferDeviceAddress &&
+                   vulkan12.descriptorBindingPartiallyBound &&
+                   vulkan12.descriptorBindingSampledImageUpdateAfterBind &&
+                   vulkan12.timelineSemaphore &&
+                   dynamic_rendering.dynamicRendering &&
+                   synchronization2.synchronization2;
         }
 
         /**
@@ -522,21 +559,83 @@ namespace leisure {
 
             PrintDeviceDetails(devices);
 
-            for (size_t i = 0; i < devices.size(); ++i) {
-                VkPhysicalDeviceProperties properties;
-                vkGetPhysicalDeviceProperties(devices[i], &properties);
-
-                if (IsDeviceSuitable(devices[i])) {
-                    physical_device_ = devices[i];
-                    LOG_INFO("Selected physical device {}: {}", i, properties.deviceName);
-                    return true;
-                } else {
-                    LOG_DEBUG("Device {} is not suitable", i);
+            struct Candidate {
+                VkPhysicalDevice device = VK_NULL_HANDLE;
+                uint32_t native_index = 0;
+                VkPhysicalDeviceProperties properties{};
+                uint32_t preference_rank = 0;
+            };
+            auto preference_rank = [this](VkPhysicalDeviceType type) {
+                if (config_.adapter_preference ==
+                    RHIAdapterPreference::MinimumPower) {
+                    switch (type) {
+                        case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return 0u;
+                        case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return 1u;
+                        case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return 2u;
+                        case VK_PHYSICAL_DEVICE_TYPE_CPU: return 3u;
+                        default: return 4u;
+                    }
                 }
+                switch (type) {
+                    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return 0u;
+                    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return 1u;
+                    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return 2u;
+                    case VK_PHYSICAL_DEVICE_TYPE_CPU: return 3u;
+                    default: return 4u;
+                }
+            };
+            std::vector<Candidate> candidates;
+            for (uint32_t native_index = 0;
+                 native_index < static_cast<uint32_t>(devices.size());
+                 ++native_index) {
+                VkPhysicalDeviceProperties properties{};
+                vkGetPhysicalDeviceProperties(devices[native_index],
+                                              &properties);
+                if (config_.adapter_preference == RHIAdapterPreference::Software &&
+                    properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) {
+                    continue;
+                }
+                if (!IsDeviceSuitable(devices[native_index])) {
+                    LOG_DEBUG("Vulkan device {} is not compatible",
+                              native_index);
+                    continue;
+                }
+                candidates.push_back({devices[native_index], native_index,
+                                      properties,
+                                      preference_rank(properties.deviceType)});
             }
-
-            LOG_ERROR("Failed to find a suitable GPU");
-            return false;
+            std::stable_sort(
+                candidates.begin(), candidates.end(),
+                [](const Candidate& left, const Candidate& right) {
+                    if (left.preference_rank != right.preference_rank) {
+                        return left.preference_rank < right.preference_rank;
+                    }
+                    return left.native_index < right.native_index;
+                });
+            for (std::size_t index = 0; index < candidates.size(); ++index) {
+                LOG_INFO("Vulkan compatible adapter [{}]: {} ({}, native {})",
+                         index, candidates[index].properties.deviceName,
+                         GetDeviceTypeString(
+                             candidates[index].properties.deviceType),
+                         candidates[index].native_index);
+            }
+            const std::size_t selected_index = config_.adapter_index
+                ? static_cast<std::size_t>(*config_.adapter_index)
+                : 0u;
+            if (selected_index >= candidates.size()) {
+                if (config_.adapter_index) {
+                    LOG_ERROR("Vulkan compatible adapter index {} was not found",
+                              *config_.adapter_index);
+                } else {
+                    LOG_ERROR("Failed to find a suitable Vulkan GPU");
+                }
+                return false;
+            }
+            physical_device_ = candidates[selected_index].device;
+            LOG_INFO("Selected Vulkan adapter [{}]: {}",
+                     selected_index,
+                     candidates[selected_index].properties.deviceName);
+            return true;
         }
 
         /**

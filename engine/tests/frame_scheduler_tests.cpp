@@ -3,6 +3,7 @@
 #include <leisure/core/engine.h>
 
 #include <string>
+#include <cmath>
 #include <limits>
 #include <vector>
 
@@ -428,5 +429,48 @@ TEST(CameraControllerTest, SceneUpdateTracksTransformTargetAutomatically) {
     controller_node.Update(0.0f);
     EXPECT_NEAR(Length(camera.GetPosition() - target.GetWorldPosition()),
                 5.0f, 0.0001f);
+}
+
+TEST(CameraControllerTest, PresetSynchronizationAndExtremeInputStayFinite) {
+    Camera camera(Camera::Config{});
+    CameraController::Config controller_config;
+    controller_config.mode = CameraControlMode::Orbit;
+    controller_config.min_distance = 2.2f;
+    controller_config.max_distance = 7.5f;
+    controller_config.min_pitch = Radians(-80.0f);
+    controller_config.max_pitch = Radians(80.0f);
+    CameraController controller(&camera, controller_config);
+
+    const Vec3 target(0.2f, -0.3f, -0.1f);
+    camera.SetPosition(Vec3(1.5f, 0.8f, 4.0f));
+    camera.LookAt(target);
+    controller.SynchronizeOrbitPose(&camera, target);
+
+    for (int iteration = 0; iteration < 100000; ++iteration) {
+        const float sign = (iteration & 1) == 0 ? 1.0f : -1.0f;
+        controller.ProcessMouseMovement(sign * 10000.0f,
+                                        -sign * 7000.0f);
+        controller.ProcessScroll(sign * 100.0f);
+        controller.Update(1.0f / 60.0f);
+    }
+
+    const Vec3 position = camera.GetPosition();
+    const Vec3 rotation = camera.GetRotation();
+    EXPECT_TRUE(std::isfinite(position.x));
+    EXPECT_TRUE(std::isfinite(position.y));
+    EXPECT_TRUE(std::isfinite(position.z));
+    EXPECT_TRUE(std::isfinite(rotation.x));
+    EXPECT_TRUE(std::isfinite(rotation.y));
+    EXPECT_TRUE(std::isfinite(rotation.z));
+    EXPECT_GE(controller.GetDistance(), controller_config.min_distance);
+    EXPECT_LE(controller.GetDistance(), controller_config.max_distance);
+
+    const Vec3 stable_position = camera.GetPosition();
+    controller.ProcessMouseMovement(
+        std::numeric_limits<float>::infinity(), 1.0f);
+    controller.ProcessScroll(std::numeric_limits<float>::quiet_NaN());
+    controller.SetDistance(std::numeric_limits<float>::quiet_NaN());
+    controller.Update(std::numeric_limits<float>::infinity());
+    EXPECT_EQ(camera.GetPosition(), stable_position);
 }
 }  // namespace leisure

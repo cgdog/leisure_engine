@@ -3,8 +3,7 @@ struct PSInput {
     float2 texcoord : TEXCOORD0;
 };
 
-[[vk::binding(0, 0)]] Texture2D gSource;
-[[vk::binding(0, 0)]] SamplerState gSourceSampler;
+[[vk::binding(0, 0)]] Sampler2D gSource : register(t0) : register(s0);
 
 [[vk::push_constant]]
 cbuffer VignetteConstants {
@@ -19,7 +18,7 @@ cbuffer VignetteConstants {
 float4 main(PSInput input) : SV_Target0 {
     float2 sourceUv = input.texcoord * gSourceUvTransform.zw +
         gSourceUvTransform.xy;
-    float3 color = gSource.Sample(gSourceSampler, sourceUv).rgb;
+    float3 color = gSource.Sample(sourceUv).rgb;
     float2 centered = input.texcoord * 2.0 - 1.0;
     centered.x *= lerp(1.0, 0.75, saturate(roundness));
     float distance_from_center = dot(centered, centered);

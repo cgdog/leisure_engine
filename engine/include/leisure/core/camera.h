@@ -71,6 +71,12 @@ public:
 
     /** Assigns the non-owning camera controlled by this script. */
     void SetCamera(Camera* camera);
+    /**
+     * Atomically assigns a camera and fixed orbit target, then derives the
+     * controller state from the camera's current pose. This avoids an
+     * intermediate orbit update when applying a complete camera preset.
+     */
+    void SynchronizeOrbitPose(Camera* camera, const Vec3& target);
     /** Returns the non-owning controlled camera, or nullptr when detached. */
     Camera* GetCamera() const { return camera_; }
     /** Assigns the input source used by automatic default-action handling. */

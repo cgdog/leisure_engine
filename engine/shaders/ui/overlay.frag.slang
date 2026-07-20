@@ -5,13 +5,10 @@ struct PSInput {
     float4 params : TEXCOORD1;
 };
 
-[[vk::binding(0, 0)]]
-Texture2D gTexture;
-[[vk::binding(0, 0)]]
-SamplerState gTextureSampler;
+[[vk::binding(0, 0)]] Sampler2D gTexture : register(t0) : register(s0);
 
 [shader("fragment")]
 float4 main(PSInput input) : SV_Target0 {
-    float4 sampled = gTexture.Sample(gTextureSampler, input.uv);
+    float4 sampled = gTexture.Sample(input.uv);
     return sampled * input.color;
 }

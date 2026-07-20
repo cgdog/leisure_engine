@@ -3,10 +3,8 @@ struct PSInput {
     float2 texcoord : TEXCOORD0;
 };
 
-[[vk::binding(0, 0)]] Texture2D gSource;
-[[vk::binding(0, 0)]] SamplerState gSourceSampler;
-[[vk::binding(1, 0)]] Texture2D gBloom;
-[[vk::binding(1, 0)]] SamplerState gBloomSampler;
+[[vk::binding(0, 0)]] Sampler2D gSource : register(t0) : register(s0);
+[[vk::binding(1, 0)]] Sampler2D gBloom : register(t1) : register(s1);
 
 [[vk::push_constant]]
 cbuffer BloomCompositeConstants {
@@ -22,7 +20,7 @@ float4 main(PSInput input) : SV_Target0 {
         gSourceUvTransform.xy;
     float2 bloomUv = input.texcoord * gBloomUvTransform.zw +
         gBloomUvTransform.xy;
-    float3 scene = gSource.Sample(gSourceSampler, sourceUv).rgb;
-    float3 bloom = gBloom.Sample(gBloomSampler, bloomUv).rgb;
+    float3 scene = gSource.Sample(sourceUv).rgb;
+    float3 bloom = gBloom.Sample(bloomUv).rgb;
     return float4(scene + bloom * max(intensity, 0.0), 1.0);
 }

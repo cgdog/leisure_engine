@@ -3,8 +3,7 @@ struct VSOutput {
     float2 texcoord : TEXCOORD0;
 };
 
-[[vk::binding(0, 0)]] Texture2D gSource;
-[[vk::binding(0, 0)]] SamplerState gSourceSampler;
+[[vk::binding(0, 0)]] Sampler2D gSource : register(t0) : register(s0);
 
 [[vk::push_constant]]
 cbuffer PresentConstants {
@@ -14,5 +13,5 @@ cbuffer PresentConstants {
 [shader("fragment")] float4 main(VSOutput input) : SV_Target {
     float2 sourceUv = input.texcoord * gSourceUvTransform.zw +
         gSourceUvTransform.xy;
-    return gSource.Sample(gSourceSampler, sourceUv);
+    return gSource.Sample(sourceUv);
 }

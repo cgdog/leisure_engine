@@ -732,21 +732,37 @@ bool D3D12RHIDevice::Initialize() {
   }
 
   if (config_.adapter_preference == RHIAdapterPreference::Software) {
+    if (config_.adapter_index && *config_.adapter_index != 0u) {
+      LOG_ERROR("D3D12 software adapter index {} is invalid; WARP is index 0",
+                *config_.adapter_index);
+      return false;
+    }
     if (!CheckHR(factory_->EnumWarpAdapter(IID_PPV_ARGS(&adapter_)),
                  "WARP adapter enumeration")) {
       return false;
     }
+    DXGI_ADAPTER_DESC1 desc{};
+    adapter_->GetDesc1(&desc);
+    LOG_INFO("D3D12 compatible adapter [0]: {} (software/WARP)",
+             ToUTF8(desc.Description));
   } else {
     const DXGI_GPU_PREFERENCE preference =
         config_.adapter_preference == RHIAdapterPreference::MinimumPower
             ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
             : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE;
-    for (UINT index = 0;; ++index) {
+    uint32_t compatible_index = 0;
+    for (UINT native_index = 0;; ++native_index) {
       ComPtr<IDXGIAdapter1> candidate;
-      if (factory_->EnumAdapterByGpuPreference(
-              index, preference,
-              IID_PPV_ARGS(&candidate)) == DXGI_ERROR_NOT_FOUND) {
+      const HRESULT enumeration = factory_->EnumAdapterByGpuPreference(
+          native_index, preference, IID_PPV_ARGS(&candidate));
+      if (enumeration == DXGI_ERROR_NOT_FOUND) {
         break;
+      }
+      if (FAILED(enumeration)) {
+        LOG_ERROR("D3D12 adapter enumeration failed at native index {} "
+                  "(HRESULT=0x{:08x})", native_index,
+                  static_cast<uint32_t>(enumeration));
+        return false;
       }
       DXGI_ADAPTER_DESC1 desc{};
       candidate->GetDesc1(&desc);
@@ -755,13 +771,26 @@ bool D3D12RHIDevice::Initialize() {
       }
       if (SUCCEEDED(D3D12CreateDevice(candidate.Get(), D3D_FEATURE_LEVEL_12_0,
                                       __uuidof(ID3D12Device), nullptr))) {
-        adapter_ = std::move(candidate);
-        break;
+        LOG_INFO("D3D12 compatible adapter [{}]: {} (dedicated {:.0f} MiB)",
+                 compatible_index, ToUTF8(desc.Description),
+                 static_cast<double>(desc.DedicatedVideoMemory) /
+                     (1024.0 * 1024.0));
+        if (!config_.adapter_index ||
+            *config_.adapter_index == compatible_index) {
+          adapter_ = std::move(candidate);
+          break;
+        }
+        ++compatible_index;
       }
     }
   }
   if (!adapter_) {
-    LOG_ERROR("No requested D3D12 adapter supports Feature Level 12_0");
+    if (config_.adapter_index) {
+      LOG_ERROR("D3D12 compatible adapter index {} was not found",
+                *config_.adapter_index);
+    } else {
+      LOG_ERROR("No requested D3D12 adapter supports Feature Level 12_0");
+    }
     return false;
   }
   if (!CheckHR(D3D12CreateDevice(adapter_.Get(), D3D_FEATURE_LEVEL_12_0,
@@ -804,14 +833,7 @@ bool D3D12RHIDevice::Initialize() {
 
   DXGI_ADAPTER_DESC1 adapter_desc{};
   adapter_->GetDesc1(&adapter_desc);
-  const int utf8_count = WideCharToMultiByte(
-      CP_UTF8, 0, adapter_desc.Description, -1, nullptr, 0, nullptr, nullptr);
-  if (utf8_count > 1) {
-    device_name_.resize(static_cast<size_t>(utf8_count));
-    WideCharToMultiByte(CP_UTF8, 0, adapter_desc.Description, -1,
-                        device_name_.data(), utf8_count, nullptr, nullptr);
-    device_name_.pop_back();
-  }
+  device_name_ = ToUTF8(adapter_desc.Description);
 
   D3D12_COMMAND_QUEUE_DESC queue_desc{};
   queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;

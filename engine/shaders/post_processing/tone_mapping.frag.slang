@@ -3,8 +3,7 @@ struct PSInput {
     float2 texcoord : TEXCOORD0;
 };
 
-[[vk::binding(0, 0)]] Texture2D gSource;
-[[vk::binding(0, 0)]] SamplerState gSourceSampler;
+[[vk::binding(0, 0)]] Sampler2D gSource : register(t0) : register(s0);
 
 [[vk::push_constant]]
 cbuffer ToneMappingConstants {
@@ -34,7 +33,7 @@ float4 main(PSInput input) : SV_Target0 {
     float2 sourceUv = input.texcoord * gSourceUvTransform.zw +
         gSourceUvTransform.xy;
     float3 color =
-        gSource.Sample(gSourceSampler, sourceUv).rgb *
+        gSource.Sample(sourceUv).rgb *
         max(exposure, 0.0);
     if (enabled != 0) {
         color = operatorType == 0 ?

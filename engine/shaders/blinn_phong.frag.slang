@@ -10,10 +10,7 @@ struct PSInput {
 };
 
 // Combined image sampler at binding 0 (only used when texture is bound)
-[[vk::binding(0, 0)]]
-Texture2D gTexture : register(t0);
-[[vk::binding(0, 0)]]
-SamplerState gSampler;
+[[vk::binding(0, 0)]] Sampler2D gTexture : register(t0) : register(s0);
 
 // Light and material parameters as push constants (after model matrix and view-projection matrix)
 [[vk::push_constant]]
@@ -72,7 +69,7 @@ float4 main(PSInput input) : SV_Target0 {
     // Base color: from texture if available, otherwise from vertex color
     float3 diffuse_color;
     if (use_texture) {
-        float4 tex_color = gTexture.Sample(gSampler, input.texcoord);
+        float4 tex_color = gTexture.Sample(input.texcoord);
         diffuse_color = tex_color.rgb * input.color;
     } else {
         diffuse_color = input.color;

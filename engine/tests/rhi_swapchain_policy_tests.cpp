@@ -7,6 +7,15 @@
 namespace leisure::vulkan_detail {
 namespace {
 
+TEST(VulkanSwapchainPolicyTest, UnboundedMaximumKeepsRequestedImageCount) {
+  EXPECT_EQ(SelectImageCount(3, 2, 0), 3u);
+}
+
+TEST(VulkanSwapchainPolicyTest, ImageCountRespectsSurfaceRange) {
+  EXPECT_EQ(SelectImageCount(1, 2, 4), 2u);
+  EXPECT_EQ(SelectImageCount(6, 2, 4), 4u);
+}
+
 TEST(VulkanSwapchainPolicyTest, PrefersBgraSrgbSurfaceFormat) {
   const std::array formats = {
       VkSurfaceFormatKHR{VK_FORMAT_R8G8B8A8_SRGB,

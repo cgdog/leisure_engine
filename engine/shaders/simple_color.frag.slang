@@ -7,10 +7,7 @@ struct PSInput {
     float3 worldNormal : NORMAL;
 };
 
-[[vk::binding(0, 0)]]
-Texture2D gAlbedoMap : register(t0);
-[[vk::binding(0, 0)]]
-SamplerState gAlbedoSampler;
+[[vk::binding(0, 0)]] Sampler2D gAlbedoMap : register(t0) : register(s0);
 
 [[vk::push_constant]]
 cbuffer PushConstants {
@@ -36,7 +33,7 @@ float4 main(PSInput input) : SV_Target0 {
     if (useAlbedoTexture != 0) {
         float2 albedoUv = input.texcoord * gAlbedoMapUvTransform.zw +
             gAlbedoMapUvTransform.xy;
-        albedo *= gAlbedoMap.Sample(gAlbedoSampler, albedoUv);
+        albedo *= gAlbedoMap.Sample(albedoUv);
     }
     float diffuse = max(dot(normal, lightDirection), 0.0);
     float specularPower = lerp(96.0, 8.0, roughness);

@@ -3,10 +3,8 @@ struct PSInput {
     float2 texcoord : TEXCOORD0;
 };
 
-[[vk::binding(0, 0)]] Texture2D gSource;
-[[vk::binding(0, 0)]] SamplerState gSourceSampler;
-[[vk::binding(1, 0)]] Texture2D gDepth;
-[[vk::binding(1, 0)]] SamplerState gDepthSampler;
+[[vk::binding(0, 0)]] Sampler2D gSource : register(t0) : register(s0);
+[[vk::binding(1, 0)]] Sampler2D gDepth : register(t1) : register(s1);
 
 [[vk::push_constant]]
 cbuffer DepthOfFieldConstants {
@@ -30,7 +28,7 @@ float4 main(PSInput input) : SV_Target0 {
                       gSourceUvTransform.xy;
     float2 depthUv = input.texcoord * gDepthUvTransform.zw +
                      gDepthUvTransform.xy;
-    float distance = ViewDistance(gDepth.Sample(gDepthSampler, depthUv).r);
+    float distance = ViewDistance(gDepth.Sample(depthUv).r);
     float coc = saturate(abs(distance - focusDistance) /
                          max(focusRange, 0.0001) * aperture);
     float2 stepUv = texelSize * (coc * maxBlurRadius);
@@ -42,11 +40,10 @@ float4 main(PSInput input) : SV_Target0 {
         float2(0.5, 0.0), float2(-0.5, 0.0),
         float2(0.0, 0.5), float2(0.0, -0.5)
     };
-    float3 color = gSource.Sample(gSourceSampler, sourceUv).rgb;
+    float3 color = gSource.Sample(sourceUv).rgb;
     [unroll]
     for (int i = 0; i < 12; ++i) {
-        color += gSource.Sample(gSourceSampler,
-                                sourceUv + taps[i] * stepUv).rgb;
+        color += gSource.Sample(sourceUv + taps[i] * stepUv).rgb;
     }
     return float4(color / 13.0, 1.0);
 }

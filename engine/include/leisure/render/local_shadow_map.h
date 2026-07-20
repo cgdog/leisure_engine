@@ -87,11 +87,13 @@ public:
   const LocalShadowConfig &GetConfig() const { return config_; }
 
 private:
-  struct alignas(16) GPUData {
+  struct GPUData {
     Mat4 light_view_proj[kMaxLocalShadowLayers];
     Vec4 shadow_params[kMaxLocalShadowLayers];
     IVec4 options = IVec4(0);
   };
+  static_assert(sizeof(GPUData) % 16 == 0,
+                "Local-shadow upload data must stay 16-byte packed");
 
   bool AddShadowView(const Mat4 &light_view_proj, float far_plane, float bias);
 
@@ -115,9 +117,6 @@ private:
   uint32_t rendered_layer_count_ = 0;
   std::vector<DrawCall> graph_shadow_draws_;
   std::vector<DrawCall> graph_empty_draws_;
-  std::array<std::byte, 8> gpu_data_alignment_padding_{};
-  // Keep the explicitly aligned GPU upload block last and make its required
-  // cache-independent object-layout padding visible to warning-enabled builds.
   GPUData gpu_data_;
 };
 

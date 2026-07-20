@@ -1724,7 +1724,10 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
 
     std::unique_ptr<Texture> texture;
     if (!image.uri.empty() && !image.image.empty()) {
-      LOG_WARN("glTF image has both uri and embedded data, using embedded");
+      // TinyGLTF retains an external image URI after decoding that image into
+      // `image.image`. This is its normal successful-load representation, not
+      // two conflicting sources.
+      LOG_DEBUG("glTF image '{}' decoded to in-memory pixels", image.uri);
     }
 
     if (!image.image.empty()) {

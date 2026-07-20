@@ -24,6 +24,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -46,7 +47,10 @@ namespace leisure {
         /** Graphics backend selected when this Engine instance starts. */
         RHIBackend graphics_backend = GetPlatformDefaultRHIBackend();
         RHIAdapterPreference graphics_adapter_preference =
-            RHIAdapterPreference::Default;
+            RHIAdapterPreference::HighPerformance;
+        /** Optional zero-based index in the selected backend's ordered list
+         * of compatible graphics adapters. */
+        std::optional<uint32_t> graphics_adapter_index;
         /**
          * Enables native graphics validation layers and DRED diagnostics.
          * Debug builds default on for development; optimized builds default

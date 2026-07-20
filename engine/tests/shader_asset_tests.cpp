@@ -661,6 +661,46 @@ TEST(MaterialSchemaMigrationTest, PreservesResetsAddsAndRemovesParameters) {
   EXPECT_NE(diagnostic.find("type_resets=1"), std::string::npos);
 }
 
+TEST(SpecializedPBRMaterialTest, RefractionUsesOnlyItsDeclaredSchema) {
+  PBRRefractionMaterialDesc material_desc;
+  material_desc.base.use_albedo_texture = true;
+  material_desc.base.use_normal_texture = true;
+  material_desc.base.use_ibl = true;
+  const Material material = CreatePBRRefractionMaterial(material_desc);
+
+  EXPECT_EQ(material.GetParameters().GetValuesById().size(), 6u);
+  EXPECT_NE(material.GetParameters().GetValue("baseColorFactor"), nullptr);
+  EXPECT_NE(material.GetParameters().GetValue("metallicFactor"), nullptr);
+  EXPECT_NE(material.GetParameters().GetValue("roughnessFactor"), nullptr);
+  EXPECT_NE(material.GetParameters().GetValue("useIBL"), nullptr);
+  EXPECT_NE(material.GetParameters().GetValue("refractionTintStrength"),
+            nullptr);
+  EXPECT_NE(material.GetParameters().GetValue("refractionParams"), nullptr);
+  EXPECT_EQ(material.GetParameters().GetValue("useAlbedoTexture"), nullptr);
+  EXPECT_EQ(material.GetParameters().GetValue("useNormalTexture"), nullptr);
+}
+
+TEST(SpecializedPBRMaterialTest, ScatteringUsesOnlyItsDeclaredSchema) {
+  PBRScatteringMaterialDesc material_desc;
+  material_desc.base.use_metallic_roughness_texture = true;
+  material_desc.base.use_occlusion_texture = true;
+  const Material material = CreatePBRScatteringMaterial(material_desc);
+
+  EXPECT_EQ(material.GetParameters().GetValuesById().size(), 6u);
+  EXPECT_NE(material.GetParameters().GetValue("baseColorFactor"), nullptr);
+  EXPECT_NE(material.GetParameters().GetValue("metallicFactor"), nullptr);
+  EXPECT_NE(material.GetParameters().GetValue("roughnessFactor"), nullptr);
+  EXPECT_NE(material.GetParameters().GetValue("useIBL"), nullptr);
+  EXPECT_NE(material.GetParameters().GetValue("scatteringColorStrength"),
+            nullptr);
+  EXPECT_NE(material.GetParameters().GetValue("scatteringParams"), nullptr);
+  EXPECT_EQ(material.GetParameters().GetValue(
+                "useMetallicRoughnessTexture"),
+            nullptr);
+  EXPECT_EQ(material.GetParameters().GetValue("useOcclusionTexture"),
+            nullptr);
+}
+
 TEST(MaterialSchemaMigrationTest, DefaultsOnlyMigrationIsNotLossy) {
   MaterialSchemaMigrationReport report;
   report.defaults_added = 3;

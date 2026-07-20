@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -203,7 +204,10 @@ namespace leisure {
         std::string application_name = "Leisure Engine";
         uint32_t application_version = 1;
         RHIAdapterPreference adapter_preference =
-            RHIAdapterPreference::Default;
+            RHIAdapterPreference::HighPerformance;
+        /** Zero-based index in the backend's preference-ordered compatible
+         * adapter list. Omit to select the first (best) adapter. */
+        std::optional<uint32_t> adapter_index;
         bool enable_debug_validation = true;
         // Request platform surface and swapchain support. Disable for
         // headless/offscreen tests and tools.

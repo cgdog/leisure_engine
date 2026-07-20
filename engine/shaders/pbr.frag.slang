@@ -12,46 +12,22 @@ struct PSInput {
 };
 
 // PBR textures
-[[vk::binding(0, 0)]]
-Texture2D gAlbedoMap : register(t0);
-[[vk::binding(0, 0)]]
-SamplerState gAlbedoSampler;
+[[vk::binding(0, 0)]] Sampler2D gAlbedoMap : register(t0) : register(s0);
 
-[[vk::binding(1, 0)]]
-Texture2D gNormalMap : register(t1);
-[[vk::binding(1, 0)]]
-SamplerState gNormalSampler;
+[[vk::binding(1, 0)]] Sampler2D gNormalMap : register(t1) : register(s1);
 
-[[vk::binding(2, 0)]]
-Texture2D gMetallicRoughnessMap : register(t2);
-[[vk::binding(2, 0)]]
-SamplerState gMetallicRoughnessSampler;
+[[vk::binding(2, 0)]] Sampler2D gMetallicRoughnessMap : register(t2) : register(s2);
 
-[[vk::binding(3, 0)]]
-Texture2D gOcclusionMap : register(t3);
-[[vk::binding(3, 0)]]
-SamplerState gOcclusionSampler;
+[[vk::binding(3, 0)]] Sampler2D gOcclusionMap : register(t3) : register(s3);
 
-[[vk::binding(4, 0)]]
-Texture2D gEmissiveMap : register(t4);
-[[vk::binding(4, 0)]]
-SamplerState gEmissiveSampler;
+[[vk::binding(4, 0)]] Sampler2D gEmissiveMap : register(t4) : register(s4);
 
 // IBL textures
-[[vk::binding(5, 0)]]
-TextureCube gIrradianceMap : register(t5);
-[[vk::binding(5, 0)]]
-SamplerState gIrradianceSampler;
+[[vk::binding(5, 0)]] SamplerCube gIrradianceMap : register(t5) : register(s5);
 
-[[vk::binding(6, 0)]]
-TextureCube gPrefilteredMap : register(t6);
-[[vk::binding(6, 0)]]
-SamplerState gPrefilteredSampler;
+[[vk::binding(6, 0)]] SamplerCube gPrefilteredMap : register(t6) : register(s6);
 
-[[vk::binding(7, 0)]]
-Texture2D gBRDFLUT : register(t7);
-[[vk::binding(7, 0)]]
-SamplerState gBRDFLUTSampler;
+[[vk::binding(7, 0)]] Sampler2D gBRDFLUT : register(t7) : register(s7);
 
 // Material and lighting parameters as push constants
 [[vk::push_constant]]
@@ -186,13 +162,13 @@ float3 IBLAmbient(
     float3 kD = (float3(1.0, 1.0, 1.0) - kS) * (1.0 - metallic);
 
     // Diffuse IBL: sample irradiance map
-    float3 irradiance = gIrradianceMap.Sample(gIrradianceSampler, N).rgb;
+    float3 irradiance = gIrradianceMap.Sample(N).rgb;
 
     // Specular IBL: sample prefiltered environment map and BRDF LUT
     float3 R = reflect(-V, N);
     const float MAX_REFLECTION_LOD = 4.0;  // number of mip levels in prefiltered map minus 1
-    float3 prefilteredColor = gPrefilteredMap.SampleLevel(gPrefilteredSampler, R, roughness * MAX_REFLECTION_LOD).rgb;
-    float2 brdf = gBRDFLUT.Sample(gBRDFLUTSampler, float2(max(dot(N, V), 0.0), roughness)).rg;
+    float3 prefilteredColor = gPrefilteredMap.SampleLevel(R, roughness * MAX_REFLECTION_LOD).rgb;
+    float2 brdf = gBRDFLUT.Sample(float2(max(dot(N, V), 0.0), roughness)).rg;
     float3 specular = prefilteredColor * (kS * brdf.x + brdf.y);
 
     float3 ambient = (kD * irradiance * albedo + specular) * ao * ibl_intensity;
@@ -213,7 +189,7 @@ float4 main(PSInput input) : SV_Target0 {
     // Sample base color / albedo
     float4 albedo;
     if (useAlbedoTexture != 0) {
-        albedo = gAlbedoMap.Sample(gAlbedoSampler, input.texcoord);
+        albedo = gAlbedoMap.Sample(input.texcoord);
         albedo *= baseColorFactor;
     } else {
         albedo = baseColorFactor;
@@ -227,7 +203,7 @@ float4 main(PSInput input) : SV_Target0 {
     float metallic = metallicFactor;
     float roughness = roughnessFactor;
     if (useMetallicRoughnessTexture != 0) {
-        float3 mr = gMetallicRoughnessMap.Sample(gMetallicRoughnessSampler, input.texcoord).rgb;
+        float3 mr = gMetallicRoughnessMap.Sample(input.texcoord).rgb;
         metallic = mr.b * metallicFactor;   // Blue channel = metallic
         roughness = mr.g * roughnessFactor; // Green channel = roughness
     }
@@ -236,21 +212,21 @@ float4 main(PSInput input) : SV_Target0 {
     // Sample normal map
     float3 N = normalize(input.world_normal);
     if (useNormalTexture != 0) {
-        float3 texNormal = gNormalMap.Sample(gNormalSampler, input.texcoord).rgb;
+        float3 texNormal = gNormalMap.Sample(input.texcoord).rgb;
         N = PerturbNormal(input.world_normal, input.world_tangent, input.tangent_w, texNormal);
     }
 
     // Sample occlusion
     float ao = 1.0;
     if (useOcclusionTexture != 0) {
-        ao = gOcclusionMap.Sample(gOcclusionSampler, input.texcoord).r;
+        ao = gOcclusionMap.Sample(input.texcoord).r;
         ao = 1.0 + (ao - 1.0) * occlusionStrength; // Lerp towards 1.0
     }
 
     // Sample emissive
     float3 emissive = float3(0.0, 0.0, 0.0);
     if (useEmissiveTexture != 0) {
-        emissive = gEmissiveMap.Sample(gEmissiveSampler, input.texcoord).rgb * emissiveStrength;
+        emissive = gEmissiveMap.Sample(input.texcoord).rgb * emissiveStrength;
     }
 
     // View direction

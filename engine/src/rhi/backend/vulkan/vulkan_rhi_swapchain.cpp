@@ -564,13 +564,9 @@ namespace leisure {
             VkExtent2D extent = ChooseSwapExtent(capabilities);
 
             // Determine image count
-            uint32_t image_count =
-                std::clamp(config_.max_frames_in_flight, capabilities.minImageCount,
-                           capabilities.maxImageCount);
-            if (capabilities.maxImageCount > 0 &&
-                image_count > capabilities.maxImageCount) {
-                image_count = capabilities.maxImageCount;
-            }
+            uint32_t image_count = vulkan_detail::SelectImageCount(
+                config_.max_frames_in_flight, capabilities.minImageCount,
+                capabilities.maxImageCount);
 
             // Create swapchain
             VkSwapchainCreateInfoKHR create_info{};

@@ -361,7 +361,19 @@ inline Material CreatePBRMaterial(const Vec4 &base_color_factor,
 
 inline Material
 CreatePBRRefractionMaterial(const PBRRefractionMaterialDesc &desc) {
-  Material material = CreatePBRMaterial(desc.base);
+  // Refraction uses a deliberately smaller schema than the full opaque PBR
+  // material. Populate only parameters consumed by pbr_refraction.leshader so
+  // creating the resource does not immediately require a lossy schema
+  // migration for the opaque-only texture and occlusion controls.
+  Material material;
+  material.SetVector4(leisure::ParameterId::Literal("baseColorFactor"),
+                      desc.base.base_color_factor);
+  material.SetFloat(leisure::ParameterId::Literal("metallicFactor"),
+                    desc.base.metallic_factor);
+  material.SetFloat(leisure::ParameterId::Literal("roughnessFactor"),
+                    desc.base.roughness_factor);
+  material.SetInt(leisure::ParameterId::Literal("useIBL"),
+                  desc.base.use_ibl ? 1 : 0);
   material.SetVector4(leisure::ParameterId::Literal("refractionTintStrength"),
                       Vec4(desc.refraction_tint, desc.refraction_strength));
   material.SetVector4(leisure::ParameterId::Literal("refractionParams"),
@@ -384,7 +396,17 @@ CreatePBRRefractionMaterial(const PBRRefractionMaterialDesc &desc) {
 
 inline Material
 CreatePBRScatteringMaterial(const PBRScatteringMaterialDesc &desc) {
-  Material material = CreatePBRMaterial(desc.base);
+  // Scattering shares the compact material schema used by the specialized
+  // shader rather than the full opaque PBR texture schema.
+  Material material;
+  material.SetVector4(leisure::ParameterId::Literal("baseColorFactor"),
+                      desc.base.base_color_factor);
+  material.SetFloat(leisure::ParameterId::Literal("metallicFactor"),
+                    desc.base.metallic_factor);
+  material.SetFloat(leisure::ParameterId::Literal("roughnessFactor"),
+                    desc.base.roughness_factor);
+  material.SetInt(leisure::ParameterId::Literal("useIBL"),
+                  desc.base.use_ibl ? 1 : 0);
   material.SetVector4(leisure::ParameterId::Literal("scatteringColorStrength"),
                       Vec4(desc.scattering_color, desc.scattering_strength));
   material.SetVector4(leisure::ParameterId::Literal("scatteringParams"),

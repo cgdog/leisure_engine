@@ -6,6 +6,17 @@
 
 namespace leisure {
 
+namespace {
+
+bool IsFinite(const Vec3& value) {
+    return std::isfinite(value.x) && std::isfinite(value.y) &&
+           std::isfinite(value.z);
+}
+
+constexpr float kTwoPi = 6.28318530717958647692f;
+
+}  // namespace
+
 // CameraController implementation
 
 CameraController::CameraController() = default;
@@ -41,12 +52,26 @@ void CameraController::SetCamera(Camera* camera) {
     SyncFromCamera();
 }
 
+void CameraController::SynchronizeOrbitPose(Camera* camera,
+                                            const Vec3& target) {
+    if (!IsFinite(target)) {
+        return;
+    }
+    target_transform_ = nullptr;
+    target_ = target;
+    camera_ = camera;
+    SyncFromCamera();
+}
+
 void CameraController::SetMode(CameraControlMode mode) {
     config_.mode = mode;
     SyncFromCamera();
 }
 
 void CameraController::SetTarget(const Vec3& target) {
+    if (!IsFinite(target)) {
+        return;
+    }
     target_transform_ = nullptr;
     target_ = target;
     if (config_.mode != CameraControlMode::FirstPerson) {
@@ -70,6 +95,9 @@ void CameraController::ClearTargetTransform() {
 }
 
 void CameraController::SetDistance(float distance) {
+    if (!std::isfinite(distance)) {
+        return;
+    }
     distance_ = Clamp(distance, config_.min_distance, config_.max_distance);
     if (config_.mode != CameraControlMode::FirstPerson) {
         UpdateOrbitCamera();
@@ -77,9 +105,10 @@ void CameraController::SetDistance(float distance) {
 }
 
 void CameraController::Update(float delta_time) {
-    if (!camera_) {
+    if (!camera_ || !std::isfinite(delta_time)) {
         return;
     }
+    delta_time = Clamp(delta_time, 0.0f, 0.1f);
 
     Vec3 movement(0.0f);
     if (keys_[0]) movement.z += 1.0f;
@@ -175,11 +204,13 @@ void CameraController::ProcessKeyboard(bool forward, bool backward, bool left,
 }
 
 void CameraController::ProcessMouseMovement(float xoffset, float yoffset) {
-    if (!camera_ || !config_.enable_mouse_look) {
+    if (!camera_ || !config_.enable_mouse_look ||
+        !std::isfinite(xoffset) || !std::isfinite(yoffset)) {
         return;
     }
 
-    yaw_ += xoffset * config_.look_sensitivity;
+    yaw_ = std::remainder(yaw_ + xoffset * config_.look_sensitivity,
+                          kTwoPi);
     pitch_ = Clamp(
         pitch_ + yoffset * config_.look_sensitivity,
         config_.min_pitch, config_.max_pitch);
@@ -192,7 +223,8 @@ void CameraController::ProcessMouseMovement(float xoffset, float yoffset) {
 }
 
 void CameraController::ProcessScroll(float offset) {
-    if (config_.mode == CameraControlMode::FirstPerson) {
+    if (config_.mode == CameraControlMode::FirstPerson ||
+        !std::isfinite(offset)) {
         return;
     }
     SetDistance(distance_ - offset * config_.zoom_sensitivity);
@@ -209,6 +241,10 @@ void CameraController::SetConfig(const Config& config) {
 
 void CameraController::SyncFromCamera() {
     if (!camera_) {
+        return;
+    }
+    if (!IsFinite(camera_->GetPosition()) ||
+        !IsFinite(camera_->GetRotation()) || !IsFinite(target_)) {
         return;
     }
     pitch_ = camera_->GetRotation().x;

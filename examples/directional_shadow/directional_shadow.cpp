@@ -160,7 +160,9 @@ int main(int argc, char *argv[]) {
   camera_config.far_plane = far_plane;
   Camera camera(camera_config);
   scene->SetActiveCamera(&camera);
-  int frame_rate_limit = 120;
+  // Keep the performance example uncapped by default. The previous 120 FPS
+  // ceiling was an example-local setting, not performance-statistics cost.
+  int frame_rate_limit = 0;
   engine.SetFrameRateLimit(static_cast<double>(frame_rate_limit));
 
   engine.SetToolUICallback([&](ToolUI &ui) {
@@ -202,7 +204,8 @@ int main(int argc, char *argv[]) {
       ui.SliderAngle("Light elevation", &light_elevation, 5.0f, 85.0f);
       ui.SliderFloat("Intensity", &light_intensity, 0.0f, 3.0f);
       ui.SliderFloat("Camera distance", &camera_distance, 8.0f, 40.0f);
-      if (ui.SliderInt("Frame Rate Limit", &frame_rate_limit, 30, 240)) {
+      ui.Text("Frame Rate Limit: 0 = uncapped");
+      if (ui.SliderInt("Frame Rate Limit", &frame_rate_limit, 0, 240)) {
         engine.SetFrameRateLimit(static_cast<double>(frame_rate_limit));
       }
     }

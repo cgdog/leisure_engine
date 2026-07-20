@@ -6,10 +6,7 @@ struct PSInput {
     float2 texcoord : TEXCOORD0;
 };
 
-[[vk::binding(0, 0)]]
-Texture2D gEquirectMap : register(t0);
-[[vk::binding(0, 0)]]
-SamplerState gEquirectSampler;
+[[vk::binding(0, 0)]] Sampler2D gEquirectMap : register(t0) : register(s0);
 
 static const float PI = 3.14159265359;
 
@@ -42,6 +39,6 @@ float2 DirToEquirectUV(float3 dir) {
 float4 main(PSInput input) : SV_Target0 {
     float3 dir = CubeDirectionFromFaceUV(faceIndex, input.texcoord);
     float2 uv = DirToEquirectUV(dir);
-    float3 color = gEquirectMap.Sample(gEquirectSampler, uv).rgb;
+    float3 color = gEquirectMap.Sample(uv).rgb;
     return float4(color, 1.0);
 }

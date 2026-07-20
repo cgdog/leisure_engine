@@ -94,6 +94,14 @@
 - `EngineConfig::graphics_backend` defaults to D3D12 on Windows, Metal on
   macOS, and Vulkan on Linux. Windows/D3D12 is the primary development and validation target;
   keep backend contracts portable while Linux/macOS native work is deferred.
+- `EngineConfig::graphics_adapter_preference` defaults to
+  `RHIAdapterPreference::HighPerformance`; D3D12 and Vulkan order compatible
+  adapters by that intent and select entry zero unless
+  `graphics_adapter_index` explicitly chooses another entry. Treat the index
+  as preference-ordered and backend-local, log candidates and selection, and
+  fail an invalid explicit request rather than silently falling back. Shared
+  example runtime options expose the same contract through
+  `--gpu-preference` and `--gpu-index`.
 - Follow ADR 0004 and run RHI conformance tests for contract changes.
 - For D3D12 changes, follow `docs/D3D12_RHI_INTEGRATION_PLAN.md`; it records the
   implemented design, validation evidence, remaining cross-platform gates, and

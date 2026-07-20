@@ -414,7 +414,7 @@ TEST(ShaderReflectionTest, BuiltinPBRLayoutsFitCommonVulkanPushConstantLimit) {
   }
 }
 
-TEST(ShaderReflectionTest, PreservesSeparateDXILSamplerRegister) {
+TEST(ShaderReflectionTest, PreservesSeparateDXILTextureAndSamplerRegisters) {
   const ResourceLocator locator = MakeShaderLocator();
   Renderer renderer(locator);
 
@@ -428,13 +428,33 @@ TEST(ShaderReflectionTest, PreservesSeparateDXILSamplerRegister) {
   const auto reflected = std::find_if(
       layout.descriptor_bindings.begin(), layout.descriptor_bindings.end(),
       [](const ShaderDescriptorBinding &binding) {
-        return binding.binding == 5u;
+        return binding.name == "gSceneColor";
       });
   ASSERT_NE(reflected, layout.descriptor_bindings.end());
   const auto &binding = *reflected;
   EXPECT_EQ(binding.descriptor_type,
             RHIDescriptorType::CombinedImageSampler);
-  EXPECT_EQ(binding.binding, 5u);
+  EXPECT_EQ(binding.binding, 9u);
+  EXPECT_EQ(binding.sampler_binding, 9u);
+}
+
+TEST(ShaderReflectionTest, ReflectsCombinedDXILSamplerAsOneDescriptor) {
+  const ResourceLocator locator = MakeShaderLocator();
+  Renderer renderer(locator);
+
+  ShaderLayout layout;
+  RHIShaderStage stage = RHIShaderStage::Vertex;
+  ASSERT_TRUE(renderer.ReflectShaderModuleLayoutForBackend(
+      "engine://shaders/post_processing/present.frag.slang", "main",
+      RHIBackend::D3D12, &layout, &stage));
+
+  ASSERT_EQ(stage, RHIShaderStage::Fragment);
+  ASSERT_EQ(layout.descriptor_bindings.size(), 1u);
+  const ShaderDescriptorBinding &binding = layout.descriptor_bindings.front();
+  EXPECT_EQ(binding.name, "gSource");
+  EXPECT_EQ(binding.descriptor_type,
+            RHIDescriptorType::CombinedImageSampler);
+  EXPECT_EQ(binding.binding, 0u);
   EXPECT_EQ(binding.sampler_binding, 0u);
 }
 

@@ -4,10 +4,7 @@ struct PSInput {
     float3 worldNormal : NORMAL;
 };
 
-[[vk::binding(0, 0)]]
-Texture2DArray<float> gShadowMap : register(t0);
-[[vk::binding(0, 0)]]
-SamplerState gShadowSampler;
+[[vk::binding(0, 0)]] Sampler2DArray<float> gShadowMap : register(t0) : register(s0);
 
 struct ShadowData {
     float4x4 lightViewProj[4];
@@ -73,9 +70,7 @@ float SampleShadow(float3 world_position, float3 normal, int cascade) {
     float shadow = 0.0;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
-            float depth = gShadowMap.SampleLevel(
-                gShadowSampler,
-                float3(uv + float2(x, y) * texel, float(cascade)),
+            float depth = gShadowMap.SampleLevel(float3(uv + float2(x, y) * texel, float(cascade)),
                 0.0);
             shadow += ndc.z - bias > depth ? 1.0 : 0.0;
         }

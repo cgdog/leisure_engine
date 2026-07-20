@@ -851,6 +851,7 @@ bool Engine::Initialize(const EngineConfig &config) {
                                     : config.application_name;
   rhi_config.application_version = 1;
   rhi_config.adapter_preference = config.graphics_adapter_preference;
+  rhi_config.adapter_index = config.graphics_adapter_index;
   rhi_config.enable_debug_validation =
       config.enable_graphics_debug_validation;
 

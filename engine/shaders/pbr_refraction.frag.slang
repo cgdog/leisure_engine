@@ -11,25 +11,18 @@ struct PSInput {
     float tangent_w : TEXCOORD4;
 };
 
-[[vk::binding(5, 0)]]
-TextureCube gIrradianceMap : register(t5);
-[[vk::binding(5, 0)]]
-SamplerState gIrradianceSampler;
+[[vk::binding(5, 0)]] SamplerCube gIrradianceMap : register(t5) : register(s5);
 
-[[vk::binding(6, 0)]]
-TextureCube gPrefilteredMap : register(t6);
-[[vk::binding(6, 0)]]
-SamplerState gPrefilteredSampler;
+[[vk::binding(6, 0)]] SamplerCube gPrefilteredMap : register(t6) : register(s6);
 
-[[vk::binding(7, 0)]]
-Texture2D gBRDFLUT : register(t7);
-[[vk::binding(7, 0)]]
-SamplerState gBRDFLUTSampler;
+[[vk::binding(7, 0)]] Sampler2D gBRDFLUT : register(t7) : register(s7);
 
-[[vk::binding(9, 0)]]
+#if LE_SHADER_TARGET_D3D12
 Texture2D gSceneColor : register(t9);
-[[vk::binding(9, 0)]]
-SamplerState gSceneColorSampler;
+SamplerState gSceneColorSampler : register(s9);
+#else
+[[vk::binding(9, 0)]] Sampler2D gSceneColor : register(t9) : register(s9);
+#endif
 
 [[vk::push_constant]]
 cbuffer PBRRefractionConstants {
@@ -108,13 +101,10 @@ float3 IBLAmbient(float3 N, float3 V, float3 albedo,
         max(dot(N, V), 0.0), F0, roughness);
     float3 diffuseWeight =
         (float3(1.0) - fresnel) * (1.0 - metallic) * diffuseScale;
-    float3 irradiance = gIrradianceMap.Sample(gIrradianceSampler, N).rgb;
+    float3 irradiance = gIrradianceMap.Sample(N).rgb;
     float3 reflected = reflect(-V, N);
-    float3 prefiltered = gPrefilteredMap.SampleLevel(
-        gPrefilteredSampler, reflected, roughness * MAX_REFLECTION_LOD).rgb;
-    float2 brdf = gBRDFLUT.Sample(
-        gBRDFLUTSampler,
-        float2(max(dot(N, V), 0.0), roughness)).rg;
+    float3 prefiltered = gPrefilteredMap.SampleLevel(reflected, roughness * MAX_REFLECTION_LOD).rgb;
+    float2 brdf = gBRDFLUT.Sample(float2(max(dot(N, V), 0.0), roughness)).rg;
     return (diffuseWeight * irradiance * albedo +
             prefiltered * (fresnel * brdf.x + brdf.y)) * iblIntensity;
 }
@@ -179,8 +169,13 @@ float4 main(PSInput input) : SV_Target0 {
         (refractedNdc - surfaceNdc) * float2(0.5, -0.5);
     refractedUv += screenUvDelta;
     refractedUv = clamp(refractedUv, float2(0.001), float2(0.999));
+#if LE_SHADER_TARGET_D3D12
     float3 refractedColor = gSceneColor.SampleLevel(
         gSceneColorSampler, refractedUv, refractionLod).rgb;
+#else
+    float3 refractedColor =
+        gSceneColor.SampleLevel(refractedUv, refractionLod).rgb;
+#endif
 
     float attenuationDistance = max(refractionParams.z, 0.001);
     float3 tint = saturate(refractionTintStrength.rgb);

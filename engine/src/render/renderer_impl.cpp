@@ -1035,6 +1035,19 @@ bool IsWritableResource(slang::TypeReflection *type) {
          access == SLANG_RESOURCE_ACCESS_WRITE;
 }
 
+bool HasParameterCategory(slang::VariableLayoutReflection *parameter,
+                          slang::ParameterCategory expected) {
+  if (!parameter) {
+    return false;
+  }
+  for (unsigned index = 0; index < parameter->getCategoryCount(); ++index) {
+    if (parameter->getCategoryByIndex(index) == expected) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool ToRHIShaderStage(SlangStage stage, RHIShaderStage *out_stage) {
   if (!out_stage) {
     return false;
@@ -1282,9 +1295,16 @@ bool ReflectShaderModuleLayoutWithSlang(
     }
 
     const auto category = param->getCategory();
-    const bool is_push_constant =
-        category == slang::ParameterCategory::PushConstantBuffer ||
-        (category == slang::ParameterCategory::ConstantBuffer &&
+    const bool has_shader_resource =
+        HasParameterCategory(param, slang::ParameterCategory::ShaderResource);
+    const bool has_sampler_state =
+        HasParameterCategory(param, slang::ParameterCategory::SamplerState);
+    const bool has_descriptor_slot = HasParameterCategory(
+        param, slang::ParameterCategory::DescriptorTableSlot);
+    const bool is_push_constant = HasParameterCategory(
+        param, slang::ParameterCategory::PushConstantBuffer) ||
+        (HasParameterCategory(param,
+                              slang::ParameterCategory::ConstantBuffer) &&
          push_constant_names.find(param->getName()) !=
              push_constant_names.end());
     if (is_push_constant) {
@@ -1301,19 +1321,24 @@ bool ReflectShaderModuleLayoutWithSlang(
     }
 
     auto *param_type = param->getType();
-    if ((category == slang::ParameterCategory::SamplerState ||
-         category == slang::ParameterCategory::DescriptorTableSlot) &&
+    if ((has_sampler_state || has_descriptor_slot) &&
         param_type &&
         param_type->getKind() == slang::TypeReflection::Kind::SamplerState) {
       const uint32_t set = static_cast<uint32_t>(
-          param->getBindingSpace(slang::ParameterCategory::RegisterSpace));
+          has_sampler_state
+              ? param->getBindingSpace(
+                    slang::ParameterCategory::SamplerState)
+              : param->getBindingSpace(
+                    slang::ParameterCategory::RegisterSpace));
       auto pending = unpaired_textures_by_set.find(set);
       if (pending != unpaired_textures_by_set.end() &&
           !pending->second.empty()) {
         const size_t texture_index = pending->second.front();
         pending->second.erase(pending->second.begin());
         layout.descriptor_bindings[texture_index].sampler_binding =
-            param->getBindingIndex();
+            static_cast<uint32_t>(has_sampler_state
+                ? param->getOffset(slang::ParameterCategory::SamplerState)
+                : param->getBindingIndex());
       }
       continue;
     }
@@ -1321,18 +1346,20 @@ bool ReflectShaderModuleLayoutWithSlang(
     ShaderDescriptorBinding descriptor;
     descriptor.name = param->getName();
     descriptor.id = ParameterId::FromName(descriptor.name);
-    descriptor.binding = param->getBindingIndex();
-    descriptor.set = static_cast<uint32_t>(
-        param->getBindingSpace(slang::ParameterCategory::RegisterSpace));
+    descriptor.binding = static_cast<uint32_t>(has_shader_resource
+        ? param->getOffset(slang::ParameterCategory::ShaderResource)
+        : param->getBindingIndex());
+    descriptor.set = static_cast<uint32_t>(has_shader_resource
+        ? param->getBindingSpace(slang::ParameterCategory::ShaderResource)
+        : param->getBindingSpace(slang::ParameterCategory::RegisterSpace));
     descriptor.descriptor_count = 1;
     descriptor.stage_flags = stage_flags;
 
-    if (category == slang::ParameterCategory::DescriptorTableSlot &&
+    if (has_descriptor_slot &&
         param_type &&
         param_type->getKind() == slang::TypeReflection::Kind::ConstantBuffer) {
       descriptor.descriptor_type = RHIDescriptorType::UniformBuffer;
-    } else if (category == slang::ParameterCategory::ShaderResource ||
-               category == slang::ParameterCategory::DescriptorTableSlot) {
+    } else if (has_shader_resource || has_descriptor_slot) {
       if (IsWritableResource(param_type)) {
         descriptor.descriptor_type = RHIDescriptorType::ReadWriteStorageBuffer;
       } else {
@@ -1355,6 +1382,10 @@ bool ReflectShaderModuleLayoutWithSlang(
 
       descriptor.descriptor_type = RHIDescriptorType::CombinedImageSampler;
       descriptor.texture_dimension = GetTextureDimension(param_type);
+      if (has_sampler_state) {
+        descriptor.sampler_binding = static_cast<uint32_t>(
+            param->getOffset(slang::ParameterCategory::SamplerState));
+      }
     } else if (category == slang::ParameterCategory::ConstantBuffer) {
       descriptor.descriptor_type = RHIDescriptorType::UniformBuffer;
     } else if (category == slang::ParameterCategory::UnorderedAccess) {
@@ -1373,7 +1404,8 @@ bool ReflectShaderModuleLayoutWithSlang(
     if (descriptor_keys.insert(key).second) {
       layout.descriptor_bindings.push_back(std::move(descriptor));
       if (layout.descriptor_bindings.back().descriptor_type ==
-          RHIDescriptorType::CombinedImageSampler) {
+              RHIDescriptorType::CombinedImageSampler &&
+          layout.descriptor_bindings.back().sampler_binding == UINT32_MAX) {
         unpaired_textures_by_set[layout.descriptor_bindings.back().set]
             .push_back(layout.descriptor_bindings.size() - 1);
       }
@@ -6343,18 +6375,20 @@ bool Renderer::PrepareDrawCommand(
   }
   *prepared = PreparedDrawCommand{};
   DrawCall material_draw;
-  DrawCall fallback_draw;
   Material resolved_parameters;
-  ShaderHandle resolved_shader = INVALID_SHADER;
-  uint64_t resolved_shader_version = 0;
   const DrawCall *effective_draw = &draw_call;
   if (draw_call.material_handle != INVALID_MATERIAL) {
     if (ResolveMaterialResource(draw_call.material_handle,
                                 &resolved_parameters)) {
       material_draw = draw_call;
-      resolved_shader = resolved_parameters.GetShader();
-      resolved_shader_version = resolved_parameters.GetShaderVersion();
       material_draw.material = resolved_parameters.GetParameters();
+      // Per-draw parameters are deliberately an open set. They include
+      // transient animation buffers, pass parameters, and scene-owned values
+      // that are reflected by the active pipeline but are not persistent
+      // entries in the material asset schema. Persistent materials and
+      // instances are normalized when they are created, updated, or reloaded;
+      // applying schema migration after this merge would incorrectly delete
+      // valid transient overrides such as `time` and `gJointMatrices`.
       material_draw.material.MergeFrom(draw_call.material);
       effective_draw = &material_draw;
     } else {
@@ -6362,32 +6396,6 @@ bool Renderer::PrepareDrawCommand(
                                      std::to_string(draw_call.material_handle),
                                  "Draw references an invalid Material handle " +
                                      std::to_string(draw_call.material_handle));
-    }
-  }
-  const DrawCall &source_draw = *effective_draw;
-  // Explicit pass pipelines (depth, shadow, and similar overrides) consume
-  // pass-specific parameters that are intentionally absent from the source
-  // material schema. Migrating against that schema here would discard values
-  // such as lightViewProjMatrix before the override pipeline can bind them.
-  if (resolved_shader != INVALID_SHADER &&
-      technique_pipeline == INVALID_PIPELINE) {
-    const ShaderDesc *shader_desc = GetShaderDesc(resolved_shader);
-    MaterialParameters migrated;
-    MaterialSchemaMigrationReport migration_report;
-    std::string migration_diagnostic;
-    if (shader_desc &&
-        MigrateShaderMaterialParameters(*shader_desc, source_draw.material,
-                                        &migrated, &migration_report,
-                                        &migration_diagnostic) &&
-        migration_report.IsLossy()) {
-      fallback_draw = source_draw;
-      fallback_draw.material = std::move(migrated);
-      effective_draw = &fallback_draw;
-      ReportMaterialMigrationOnce(
-          std::to_string(resolved_shader) + ':' +
-              std::to_string(resolved_shader_version) + ':' +
-              std::to_string(GetShaderVersion(resolved_shader)),
-          migration_diagnostic);
     }
   }
   const DrawCall &draw = *effective_draw;

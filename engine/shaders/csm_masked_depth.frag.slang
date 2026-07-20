@@ -3,10 +3,7 @@ struct PSInput {
     float2 texcoord : TEXCOORD;
 };
 
-[[vk::binding(0, 0)]]
-Texture2D gAlbedoMap : register(t0);
-[[vk::binding(0, 0)]]
-SamplerState gAlbedoSampler;
+[[vk::binding(0, 0)]] Sampler2D gAlbedoMap : register(t0) : register(s0);
 
 [[vk::push_constant]]
 cbuffer ShadowPushConstants {
@@ -23,7 +20,7 @@ void main(PSInput input) {
         float((uint(alphaPacked) >> 8u) & 0xffffu) / 65535.0;
     float alpha = baseColorFactor.a;
     if (useAlbedoTexture != 0) {
-        alpha *= gAlbedoMap.Sample(gAlbedoSampler, input.texcoord).a;
+        alpha *= gAlbedoMap.Sample(input.texcoord).a;
     }
     if (alpha < alphaCutoff) {
         discard;

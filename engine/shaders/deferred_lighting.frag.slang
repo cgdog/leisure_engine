@@ -3,25 +3,13 @@ struct PSInput {
     float2 texcoord : TEXCOORD0;
 };
 
-[[vk::binding(0, 0)]]
-Texture2D gGBufferAlbedo;
-[[vk::binding(0, 0)]]
-SamplerState gGBufferAlbedoSampler;
+[[vk::binding(0, 0)]] Sampler2D gGBufferAlbedo : register(t0) : register(s0);
 
-[[vk::binding(1, 0)]]
-Texture2D gGBufferNormal;
-[[vk::binding(1, 0)]]
-SamplerState gGBufferNormalSampler;
+[[vk::binding(1, 0)]] Sampler2D gGBufferNormal : register(t1) : register(s1);
 
-[[vk::binding(2, 0)]]
-Texture2D gGBufferMaterial;
-[[vk::binding(2, 0)]]
-SamplerState gGBufferMaterialSampler;
+[[vk::binding(2, 0)]] Sampler2D gGBufferMaterial : register(t2) : register(s2);
 
-[[vk::binding(3, 0)]]
-Texture2D<float> gDepth;
-[[vk::binding(3, 0)]]
-SamplerState gDepthSampler;
+[[vk::binding(3, 0)]] Sampler2D<float> gDepth : register(t3) : register(s3);
 
 struct ForwardPlusFrame {
     uint4 lightCounts;
@@ -59,10 +47,7 @@ StructuredBuffer<ForwardTile> gForwardPlusTiles;
 [[vk::binding(14, 0)]]
 StructuredBuffer<uint> gForwardPlusLightIndices;
 
-[[vk::binding(15, 0)]]
-Texture2DArray<float> gLocalShadowMap;
-[[vk::binding(15, 0)]]
-SamplerState gLocalShadowSampler;
+[[vk::binding(15, 0)]] Sampler2DArray<float> gLocalShadowMap : register(t15) : register(s15);
 
 struct LocalShadowData {
     float4x4 lightViewProj[32];
@@ -157,9 +142,7 @@ float SampleShadowLayer(float3 worldPos, float3 N, float3 L, int layer) {
     float shadow = 0.0;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
-            float depth = gLocalShadowMap.SampleLevel(
-                gLocalShadowSampler,
-                float3(uv + float2(x, y) * texel, float(layer)), 0.0);
+            float depth = gLocalShadowMap.SampleLevel(float3(uv + float2(x, y) * texel, float(layer)), 0.0);
             shadow += ndc.z - bias > depth ? 1.0 : 0.0;
         }
     }
@@ -201,17 +184,17 @@ float3 AreaLightDirection(ForwardLight light, float3 worldPos,
 
 [shader("fragment")]
 float4 main(PSInput input) : SV_Target0 {
-    float depth = gDepth.SampleLevel(gDepthSampler, input.texcoord, 0.0);
+    float depth = gDepth.SampleLevel(input.texcoord, 0.0);
     if (depth >= 1.0) {
         return float4(gForwardPlusFrame.ambient.rgb *
                       gForwardPlusFrame.ambient.a, 1.0);
     }
     float4 albedoSample =
-        gGBufferAlbedo.SampleLevel(gGBufferAlbedoSampler, input.texcoord, 0.0);
+        gGBufferAlbedo.SampleLevel(input.texcoord, 0.0);
     float4 normalSample =
-        gGBufferNormal.SampleLevel(gGBufferNormalSampler, input.texcoord, 0.0);
+        gGBufferNormal.SampleLevel(input.texcoord, 0.0);
     float4 materialSample =
-        gGBufferMaterial.SampleLevel(gGBufferMaterialSampler, input.texcoord, 0.0);
+        gGBufferMaterial.SampleLevel(input.texcoord, 0.0);
 
     float3 worldPos = ReconstructWorld(input.texcoord, depth);
     float3 N = normalize(normalSample.rgb * 2.0 - 1.0);

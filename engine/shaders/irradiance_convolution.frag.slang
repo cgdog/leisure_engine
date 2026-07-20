@@ -6,10 +6,7 @@ struct PSInput {
     float2 texcoord : TEXCOORD0;
 };
 
-[[vk::binding(0, 0)]]
-TextureCube gEnvironmentMap : register(t0);
-[[vk::binding(0, 0)]]
-SamplerState gEnvSampler;
+[[vk::binding(0, 0)]] SamplerCube gEnvironmentMap : register(t0) : register(s0);
 
 static const float PI = 3.14159265359;
 
@@ -56,7 +53,7 @@ float4 main(PSInput input) : SV_Target0 {
 
             // Tangent space to world space
             float3 sample_vec = T * tangent_sample.x + B * tangent_sample.y + N * tangent_sample.z;
-            float3 sample_color = gEnvironmentMap.Sample(gEnvSampler, sample_vec).rgb;
+            float3 sample_color = gEnvironmentMap.Sample(sample_vec).rgb;
 
             irradiance += sample_color * cos(theta) * sin(theta);
             nr_samples++;

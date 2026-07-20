@@ -47,10 +47,7 @@ StructuredBuffer<ForwardTile> gForwardPlusTiles;
 [[vk::binding(14, 0)]]
 StructuredBuffer<uint> gForwardPlusLightIndices;
 
-[[vk::binding(15, 0)]]
-Texture2DArray<float> gLocalShadowMap;
-[[vk::binding(15, 0)]]
-SamplerState gLocalShadowSampler;
+[[vk::binding(15, 0)]] Sampler2DArray<float> gLocalShadowMap : register(t15) : register(s15);
 
 struct LocalShadowData {
     float4x4 lightViewProj[32];
@@ -140,9 +137,7 @@ float SampleShadowLayer(float3 worldPos, float3 N, float3 L, int layer) {
     float shadow = 0.0;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
-            float depth = gLocalShadowMap.SampleLevel(
-                gLocalShadowSampler,
-                float3(uv + float2(x, y) * texel, float(layer)), 0.0);
+            float depth = gLocalShadowMap.SampleLevel(float3(uv + float2(x, y) * texel, float(layer)), 0.0);
             shadow += ndc.z - bias > depth ? 1.0 : 0.0;
         }
     }

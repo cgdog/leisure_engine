@@ -54,6 +54,12 @@ void JoltTrace(const char* format, ...) {
 
 bool JoltAssertFailed(const char* expression, const char* message,
                       const char* file, uint32_t line) {
+    // Release logging may compile out at the configured active level while
+    // Jolt still type-checks this callback declaration.
+    (void)expression;
+    (void)message;
+    (void)file;
+    (void)line;
     LOG_ERROR("Jolt assertion failed: {} ({}:{}): {}",
                  expression ? expression : "", file ? file : "", line,
                  message ? message : "");

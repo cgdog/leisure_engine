@@ -3,8 +3,7 @@ struct PSInput {
     float2 texcoord : TEXCOORD0;
 };
 
-[[vk::binding(0, 0)]] Texture2D gSource;
-[[vk::binding(0, 0)]] SamplerState gSourceSampler;
+[[vk::binding(0, 0)]] Sampler2D gSource : register(t0) : register(s0);
 
 [[vk::push_constant]]
 cbuffer BloomBlurConstants {
@@ -22,14 +21,10 @@ float4 main(PSInput input) : SV_Target0 {
         gSourceUvTransform.xy;
     float2 sourceOffset = offset * gSourceUvTransform.zw;
     float3 color =
-        gSource.Sample(gSourceSampler, sourceUv).rgb * 0.227027;
-    color += gSource.Sample(
-        gSourceSampler, sourceUv + sourceOffset * 1.384615).rgb * 0.316216;
-    color += gSource.Sample(
-        gSourceSampler, sourceUv - sourceOffset * 1.384615).rgb * 0.316216;
-    color += gSource.Sample(
-        gSourceSampler, sourceUv + sourceOffset * 3.230769).rgb * 0.070270;
-    color += gSource.Sample(
-        gSourceSampler, sourceUv - sourceOffset * 3.230769).rgb * 0.070270;
+        gSource.Sample(sourceUv).rgb * 0.227027;
+    color += gSource.Sample(sourceUv + sourceOffset * 1.384615).rgb * 0.316216;
+    color += gSource.Sample(sourceUv - sourceOffset * 1.384615).rgb * 0.316216;
+    color += gSource.Sample(sourceUv + sourceOffset * 3.230769).rgb * 0.070270;
+    color += gSource.Sample(sourceUv - sourceOffset * 3.230769).rgb * 0.070270;
     return float4(color, 1.0);
 }
