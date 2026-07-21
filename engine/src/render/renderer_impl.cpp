@@ -3482,7 +3482,6 @@ void Renderer::ReleaseFrameTransientResources(uint32_t frame_index) {
   }
   resources.textures.clear();
   resources.buffers.clear();
-  PruneTransientResourcePool();
 }
 
 void Renderer::PruneTransientResourcePool() {
@@ -6325,6 +6324,12 @@ bool Renderer::RenderFrame(IRHICommandBuffer *command_buffer,
             DiscardRenderGraphTransientBuffer(buffer);
           },
   });
+  // The completed frame slot returns its transient resources immediately
+  // before this graph is built. Pruning at release time evicted matching
+  // full-resolution attachments before this allocator could reuse them when
+  // one frame's working set exceeded the free-pool budget. Now that this graph
+  // has reacquired its working set, only genuinely idle entries remain free.
+  PruneTransientResourcePool();
   render_graph_backbuffer_barriers_active_ =
       previous_graph_backbuffer_barriers_active;
   if (frame_index < frame_gpu_timestamps_.size()) {

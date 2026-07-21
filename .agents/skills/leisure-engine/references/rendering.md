@@ -14,6 +14,10 @@
 
 - Declare passes and explicit versioned texture/buffer reads/writes with subresources, access/state, attachment load/store ops, imports, transients, exports, and present.
 - Compiler/executor provide dependency ordering, diagnostics, barriers, transient lifetime/aliasing plans, profiling, and GPU timestamps. Follow ADR 0003 resource-state contracts.
+- Frame-slot transient resources return to the renderer pool after the slot
+  fence completes. Budget/age pruning runs after the next graph reacquires its
+  working set; do not prune between slot release and graph allocation, because
+  that recreates attachments every frame when the working set exceeds budget.
 - Create renderer-owned render textures through `CreateRenderTexture`; sample them through normal material texture bindings.
 - Default forward Scene RenderGraph passes declare sampled textures from resolved renderer-owned Materials plus per-draw overrides. Keep this dependency collection in sync with material resolution so a produced render texture is not culled merely because its binding lives on a Material handle.
 - Post processing builds HDR graph chains with fullscreen/custom effects, bloom, depth-aware Depth of Field, vignette, temporal history, tone mapping, and final presentation. `DepthOfFieldSettings` exposes focus distance/range, aperture strength, and maximum blur radius.
