@@ -8,6 +8,10 @@
 - The canonical cross-backend coordinate, clip-space, viewport, UV, cubemap-face, skybox, shadow, and render-texture contract is documented in `docs/RENDERING_COORDINATE_CONVENTIONS.md`. Keep shared shader math canonical and isolate native viewport adaptation in each RHI backend; do not add unexplained backend-specific flips.
 - Defaults added while conforming a Material to a Shader schema are non-lossy and should not emit migration warnings. Warn when authored values are removed or reset because of a type mismatch.
 - CPU auto-instancing is conservative: compatible draws must share the same Material resource and sparse draw overrides as well as pipeline, mesh, and submesh. Material buffers are allowed only when the complete parameter blocks match exactly, including buffer handle, offset, and range; this lets scenery sharing frame/shadow buffers batch while distinct skin palettes remain separate. The selected vertex pipeline must expose `gInstanceData`. It runs independently of `RenderThreadingConfig::enabled` and can be explicitly controlled through `IRenderer::SetAutomaticInstancingEnabled`; never use a threading toggle to change instancing or submitted-draw semantics. Compatible batches for a pass are packed into one transient `InstanceData` buffer and bind byte ranges through `DrawCall::instance_buffer_offset`; do not regress to one transient allocation per batch. The `multithreaded_rendering` benchmark disables it for both phases so every visible object remains an independent submitted draw.
+- Automatic-instancing candidate maps are operation-local scratch state. Clear
+  their keys between batching operations because material hashes can contain
+  frame-varying shadow or skinning parameters; retaining historical keys causes
+  linear CPU-time and memory growth even when draw counts remain constant.
 - Multithreaded rendering worker-partitions immutable draw visibility preparation and native graphics recording. The calling thread resolves pipelines, allocates/writes bind groups, uploads automatic-instance data, and builds immutable prepared draw packets; workers only consume those packets and record backend commands. Secondary eligibility uses the prior completed frame's maximum post-instancing draw count, so heavily instanced scenes with only a few submitted draws stay inline. `RenderThreadingStats` separates visibility, automatic instancing, command preparation, command recording, wait, and secondary-list counts. `worker_wait_time_ms` is included within visibility `prepare_cpu_time_ms`. See `docs/PARALLEL_COMMAND_RECORDING_DESIGN.md` and use the controlled `multithreaded_rendering --benchmark-ab` path for comparisons.
 
 ## RenderGraph and textures
@@ -80,6 +84,10 @@
   bindings. DXIL `t#` and `s#` namespaces can differ; never derive a D3D12
   sampler register from the texture binding. D3D12 sampler descriptors are
   cached globally within the bind-group pool rather than copied per draw.
+- D3D12 transient bind groups share a shader-visible descriptor heap across
+  in-flight frame slots. Descriptor free ranges remain sorted and coalesce
+  only with affected neighbours; avoid whole-list sorting/coalescing per freed
+  group because dynamic batches otherwise cause progressive CPU-frame decay.
 - DXIL reflection must preserve unordered-access bindings as writable storage buffers. Transient shader data owns `b0`, so ordinary reflected constant buffers use explicit nonzero registers; keep the shader reflection tests covering UAV mutability and CBV separation when editing built-in shaders.
 - KTX2/Basis uploads use top-left 2D UV orientation and the canonical cubemap layer order `+X, -X, +Y, -Y, +Z, -Z`. Noncanonical compressed KTX orientation is rejected because block-compressed payloads cannot be flipped safely without decode/re-encode; do not compensate with backend shader flips.
 - Native HDR-to-cubemap, irradiance, prefilter, and BRDF-LUT bake triangles must interpolate `v=0` at the framebuffer top. D3D12/Metal positive-height viewports put NDC `+Y` there, while the Vulkan native IBL bake's positive-height viewport puts NDC `-Y` there; backend vertex UVs may differ only to preserve identical top-left-oriented outputs.

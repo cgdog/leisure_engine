@@ -1554,10 +1554,12 @@ struct Renderer::AutoInstanceScratch {
 
   void Reset(size_t draw_count) {
     batch_count = 0;
-    for (auto &[key, candidates] : batch_candidates) {
-      (void)key;
-      candidates.clear();
-    }
+    // Material hashes include frame-varying overrides such as shadow matrices
+    // and skinning-buffer bindings. Keeping every historical key while merely
+    // clearing its candidate vector made this map grow for the lifetime of the
+    // renderer, and every subsequent reset walked all old keys. The scratch
+    // table is only valid for one batching operation, so discard its keys.
+    batch_candidates.clear();
     batch_by_draw.resize(draw_count);
     std::fill(batch_by_draw.begin(), batch_by_draw.end(),
               kInvalidBatchIndex);

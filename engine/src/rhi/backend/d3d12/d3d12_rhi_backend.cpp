@@ -427,26 +427,38 @@ public:
       return;
     }
     std::lock_guard lock(mutex_);
-    free_ranges_.push_back(
+    // The ranges are already ordered and non-overlapping. The old path
+    // appended one range, sorted the entire vector, and then coalesced the
+    // entire vector for every bind group freed. With multiple frames in
+    // flight, changing draw batches fragment this list; hundreds of frees per
+    // frame therefore became progressively more expensive. Insert once and
+    // merge only the two neighbours affected by this allocation.
+    const auto position = std::lower_bound(
+        free_ranges_.begin(), free_ranges_.end(), allocation.index,
+        [](const FreeRange &range, uint32_t index) {
+          return range.index < index;
+        });
+    auto current = free_ranges_.insert(
+        position,
         FreeRange{.index = allocation.index, .count = allocation.count});
-    std::sort(free_ranges_.begin(), free_ranges_.end(),
-              [](const FreeRange &left, const FreeRange &right) {
-                return left.index < right.index;
-              });
-    size_t write = 0;
-    for (const auto &range : free_ranges_) {
-      if (write != 0 &&
-          free_ranges_[write - 1].index + free_ranges_[write - 1].count >=
-              range.index) {
-        auto &previous = free_ranges_[write - 1];
-        const uint32_t end =
-            std::max(previous.index + previous.count, range.index + range.count);
-        previous.count = end - previous.index;
-      } else {
-        free_ranges_[write++] = range;
+    if (current != free_ranges_.begin()) {
+      auto previous = std::prev(current);
+      if (previous->index + previous->count >= current->index) {
+        const uint32_t end = std::max(previous->index + previous->count,
+                                      current->index + current->count);
+        previous->count = end - previous->index;
+        current = free_ranges_.erase(current);
+        current = previous;
       }
     }
-    free_ranges_.resize(write);
+    auto next = std::next(current);
+    if (next != free_ranges_.end() &&
+        current->index + current->count >= next->index) {
+      const uint32_t end = std::max(current->index + current->count,
+                                    next->index + next->count);
+      current->count = end - current->index;
+      free_ranges_.erase(next);
+    }
     while (!free_ranges_.empty()) {
       const auto &last = free_ranges_.back();
       if (last.index + last.count != cursor_) {
