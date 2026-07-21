@@ -20,7 +20,7 @@ float4 main(PSInput input) : SV_Target0 {
         gSourceUvTransform.xy;
     float2 bloomUv = input.texcoord * gBloomUvTransform.zw +
         gBloomUvTransform.xy;
-    float3 scene = gSource.Sample(sourceUv).rgb;
+    float4 scene = gSource.Sample(sourceUv);
     float3 bloom = gBloom.Sample(bloomUv).rgb;
-    return float4(scene + bloom * max(intensity, 0.0), 1.0);
+    return float4(scene.rgb + bloom * max(intensity, 0.0), scene.a);
 }

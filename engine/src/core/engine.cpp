@@ -701,6 +701,12 @@ bool Engine::Initialize(const EngineConfig &config) {
 
   config_ = config;
   pending_framebuffer_resize_.store(0, std::memory_order_relaxed);
+  return InitializeRuntimeServices(config) && InitializeWindow(config) &&
+         InitializeGraphics(config) && InitializeUserInterfaces(config) &&
+         FinalizeInitialization();
+}
+
+bool Engine::InitializeRuntimeServices(const EngineConfig &config) {
   std::string runtime_path_error;
   std::optional<RuntimePaths> discovered_paths = RuntimePaths::Discover(
       config.application_name, config.runtime_path_overrides,
@@ -762,7 +768,10 @@ bool Engine::Initialize(const EngineConfig &config) {
       return false;
     }
   }
+  return true;
+}
 
+bool Engine::InitializeWindow(const EngineConfig &config) {
   WindowConfig window_config;
   window_config.title = config.window_title;
   window_config.width = config.window_width;
@@ -773,6 +782,8 @@ bool Engine::Initialize(const EngineConfig &config) {
   window_config.transparent = config.window_transparent;
   window_config.always_on_top = config.window_always_on_top;
   window_config.mouse_passthrough = config.window_mouse_passthrough;
+  window_config.desktop_integration = config.desktop_integration;
+  window_config.tray_icon = config.tray_icon;
   if (config.external_macos_metal_layer) {
     window_config.external_surface_type =
         WindowNativeHandleType::MacOSMetalLayer;
@@ -843,7 +854,10 @@ bool Engine::Initialize(const EngineConfig &config) {
     if (event_bus_)
       event_bus_->Publish(event);
   });
+  return true;
+}
 
+bool Engine::InitializeGraphics(const EngineConfig &config) {
   RHIDeviceConfig rhi_config;
   rhi_config.backend = config.graphics_backend;
   rhi_config.application_name = config.application_name.empty()
@@ -885,6 +899,7 @@ bool Engine::Initialize(const EngineConfig &config) {
   swapchain_config.height =
       static_cast<uint32_t>(window_->GetFramebufferHeight());
   swapchain_config.max_frames_in_flight = config.max_frames_in_flight;
+  swapchain_config.transparent = config.window_transparent;
   swapchain_config.presentation_policy = config.presentation_policy;
 
   swapchain_ = CreateRHISwapchain(config.graphics_backend);
@@ -933,7 +948,10 @@ bool Engine::Initialize(const EngineConfig &config) {
     LOG_INFO("Window closed during renderer initialization");
     return false;
   }
+  return true;
+}
 
+bool Engine::InitializeUserInterfaces(const EngineConfig &config) {
   const bool needs_performance_overlay = config_.enable_performance_stats &&
                                          config_.performance_stats.show_overlay;
   if (config_.enable_tool_ui || needs_performance_overlay) {
@@ -990,7 +1008,10 @@ bool Engine::Initialize(const EngineConfig &config) {
       }
     });
   }
+  return true;
+}
 
+bool Engine::FinalizeInitialization() {
   // Initialize scene manager
   scene_ = std::make_unique<Scene>();
   LOG_INFO("Scene manager initialized");
@@ -1144,6 +1165,18 @@ bool Engine::Tick() {
       // Do not report that setup time as the first simulation-frame delta.
       tick_last_time_ = std::chrono::high_resolution_clock::now();
     }
+  }
+  if (window_ && !window_->IsVisible()) {
+    // A tray-hidden desktop companion must keep pumping shell messages, but it
+    // should consume no simulation or rendering work until shown again.
+    if (!window_->Update()) {
+      shutdown_requested_ = true;
+      stop_running_application();
+      return false;
+    }
+    tick_last_time_ = std::chrono::high_resolution_clock::now();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    return true;
   }
   bool executed = false;
   {

@@ -1276,6 +1276,17 @@ private:
                          const UiNode& node) const;
     Vec2 MeasureNode(NodeId id, LayoutConstraints constraints);
     void ArrangeNode(NodeId id, const UIRect& rect);
+    void ArrangeGridChildren(NodeId id, const UIRect& content,
+                             Vec2 content_size,
+                             const LayoutStyle& layout);
+    void ArrangeStackChildren(NodeId id, const UIRect& content,
+                              Vec2 content_size,
+                              const LayoutStyle& layout);
+    void ArrangeWrappedFlexChildren(NodeId id, const UIRect& content,
+                                    Vec2 content_size,
+                                    const LayoutStyle& layout);
+    void ArrangePositionedChildren(NodeId id, const UIRect& content,
+                                   Vec2 content_size);
     void PaintNode(NodeId id, UiDrawList& out);
     NodeId HitTestNode(NodeId id, Vec2 position);
     NodeId FindScrollAncestor(NodeId id) const;
@@ -1305,6 +1316,18 @@ private:
     bool HandleNavigationEvent(const UiNavigationEvent& event);
     bool SubmitFocused(const UiNavigationEvent& event);
     bool CancelNavigation(const UiNavigationEvent& event);
+    void ProcessPointerEvents(
+        std::span<const UiPointerEvent> events, UiInputResult* result);
+    void ProcessNavigationEvents(
+        std::span<const UiNavigationEvent> events, UiInputResult* result);
+    void ProcessKeyEvents(
+        std::span<const UiKeyEvent> events, UiInputResult* result);
+    bool HandleFocusedInputFieldKey(const UiKeyEvent& key);
+    void ProcessTextEvents(
+        std::span<const std::string> events, UiInputResult* result);
+    void ProcessTextCompositionEvents(
+        std::span<const UiTextCompositionEvent> events,
+        UiInputResult* result);
     void BeginMutationDeferral();
     void EndMutationDeferral();
     void DestroyNow(NodeId id);

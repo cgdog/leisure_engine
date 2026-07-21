@@ -270,6 +270,50 @@ void WriteMinimalTriangleGLTFWithAlphaMaterials(
 })";
 }
 
+void WriteMinimalTriangleGLTFWithNormalizedTexcoords(
+    const std::filesystem::path &path) {
+  const std::filesystem::path buffer_path =
+      path.parent_path() / "normalized_texcoords.bin";
+  {
+    std::ofstream buffer(buffer_path, std::ios::binary);
+    const float positions[] = {
+        0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+    };
+    const uint8_t texcoords[] = {0, 0, 255, 0, 0, 255};
+    const uint16_t indices[] = {0, 1, 2};
+    buffer.write(reinterpret_cast<const char *>(positions),
+                 static_cast<std::streamsize>(sizeof(positions)));
+    buffer.write(reinterpret_cast<const char *>(texcoords),
+                 static_cast<std::streamsize>(sizeof(texcoords)));
+    buffer.write(reinterpret_cast<const char *>(indices),
+                 static_cast<std::streamsize>(sizeof(indices)));
+  }
+
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  file << R"({
+  "asset": {"version": "2.0"},
+  "buffers": [{"uri": "normalized_texcoords.bin", "byteLength": 48}],
+  "bufferViews": [
+    {"buffer": 0, "byteOffset": 0, "byteLength": 36, "target": 34962},
+    {"buffer": 0, "byteOffset": 36, "byteLength": 6, "target": 34962},
+    {"buffer": 0, "byteOffset": 42, "byteLength": 6, "target": 34963}
+  ],
+  "accessors": [
+    {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+     "min": [0, 0, 0], "max": [1, 1, 0]},
+    {"bufferView": 1, "componentType": 5121, "normalized": true,
+     "count": 3, "type": "VEC2"},
+    {"bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR"}
+  ],
+  "meshes": [{"primitives": [{
+    "attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "indices": 2
+  }]}],
+  "nodes": [{"mesh": 0}],
+  "scenes": [{"nodes": [0]}],
+  "scene": 0
+})";
+}
+
 void ExpectMissingPathDiagnostics(const std::string &error,
                                   const std::filesystem::path &root,
                                   const std::string &requested_path) {
@@ -700,6 +744,36 @@ TEST(ResourceManagerTest, ModelLoadPreservesGltfAlphaAndTwoSidedState) {
   std::memcpy(&packed_alpha, alpha_state->data.data(), sizeof(int32_t));
   EXPECT_EQ(UnpackMaterialAlphaMode(packed_alpha), MaterialAlphaMode::Mask);
   EXPECT_NEAR(UnpackMaterialAlphaCutoff(packed_alpha), 0.37f, 1.0f / 65535.0f);
+
+  std::filesystem::remove_all(root);
+}
+
+TEST(ResourceManagerTest, ModelLoadDecodesNormalizedIntegerTexcoords) {
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() /
+      "leisure_resource_manager_normalized_texcoord_tests";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root / "models");
+  WriteMinimalTriangleGLTFWithNormalizedTexcoords(root / "models" /
+                                                   "triangle.gltf");
+
+  ResourceLocator locator;
+  ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+  ResourceManager resources(nullptr, locator);
+  const ModelResourceHandle handle =
+      resources.LoadModel("game://models/triangle.gltf");
+  const ModelResource *model = resources.GetModel(handle);
+  ASSERT_NE(model, nullptr) << resources.GetLastError();
+  ASSERT_EQ(model->GetMeshes().size(), 1u);
+
+  const MeshData mesh = model->GetMeshes()[0].ToMeshDataWithSubmeshes();
+  ASSERT_EQ(mesh.vertices.size(), 3u);
+  EXPECT_FLOAT_EQ(mesh.vertices[0].texcoord.x, 0.0f);
+  EXPECT_FLOAT_EQ(mesh.vertices[0].texcoord.y, 0.0f);
+  EXPECT_FLOAT_EQ(mesh.vertices[1].texcoord.x, 1.0f);
+  EXPECT_FLOAT_EQ(mesh.vertices[1].texcoord.y, 0.0f);
+  EXPECT_FLOAT_EQ(mesh.vertices[2].texcoord.x, 0.0f);
+  EXPECT_FLOAT_EQ(mesh.vertices[2].texcoord.y, 1.0f);
 
   std::filesystem::remove_all(root);
 }

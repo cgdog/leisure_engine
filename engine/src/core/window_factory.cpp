@@ -38,6 +38,9 @@ namespace leisure {
         bool IsAlwaysOnTop() const override { return false; }
         bool SetMousePassthrough(bool) override { return false; }
         bool IsMousePassthrough() const override { return false; }
+        bool SetVisible(bool visible) override { return visible; }
+        bool IsVisible() const override { return true; }
+        bool SetTransparent(bool transparent) override { return transparent; }
         bool IsTransparent() const override { return true; }
         bool SetExternalSurfaceSize(int content_width, int content_height,
                                     int framebuffer_width,

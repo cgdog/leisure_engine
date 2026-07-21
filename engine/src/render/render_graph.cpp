@@ -1294,17 +1294,41 @@ RenderGraph::CompileOrder(const DependencyEdges &edges,
 
 RenderGraphCompileResult
 RenderGraphCompiler::Compile(const RenderGraph &graph) const {
-  const auto &build_diagnostics_ = graph.build_diagnostics_;
+  RenderGraphCompileResult result;
+  result.diagnostics = graph.build_diagnostics_;
+  result.transient_textures = graph.transient_textures_;
+  result.transient_buffers = graph.transient_buffers_;
+  if (!Validate(graph, &result)) {
+    return result;
+  }
+
+  const RenderGraph::DependencyEdges dependencies = graph.BuildDependencies();
+  const std::vector<bool> live_passes = graph.FindLivePasses(dependencies);
+  const std::vector<uint32_t> order =
+      graph.CompileOrder(dependencies, live_passes);
+  const size_t live_count = static_cast<size_t>(
+      std::count(live_passes.begin(), live_passes.end(), true));
+  if (order.size() != live_count) {
+    return result;
+  }
+
+  AppendCulledPasses(graph, live_passes, &result);
+  result.valid = true;
+  BuildResourcePlan(graph, order, &result);
+  BuildBarrierPlan(&result);
+  BuildAliasingPlan(&result);
+  return result;
+}
+
+bool RenderGraphCompiler::Validate(
+    const RenderGraph &graph, RenderGraphCompileResult *output) const {
   const auto &transient_textures_ = graph.transient_textures_;
   const auto &imported_textures_ = graph.imported_textures_;
   const auto &transient_buffers_ = graph.transient_buffers_;
   const auto &imported_buffers_ = graph.imported_buffers_;
   const auto &passes_ = graph.passes_;
   const auto &exported_resources_ = graph.exported_resources_;
-  RenderGraphCompileResult result;
-  result.diagnostics = build_diagnostics_;
-  result.transient_textures = transient_textures_;
-  result.transient_buffers = transient_buffers_;
+  RenderGraphCompileResult &result = *output;
 
   auto add_error = [&](RenderGraphDiagnosticCode code, uint32_t pass_index,
                        RenderGraphResource resource, std::string message) {
@@ -1323,6 +1347,12 @@ RenderGraphCompiler::Compile(const RenderGraph &graph) const {
   std::unordered_map<uint32_t, RenderGraphBufferDesc> transient_buffer_descs;
   std::unordered_map<TextureHandle, RenderTextureDesc> imported_texture_descs;
   std::unordered_map<BufferHandle, RenderGraphBufferDesc> imported_buffer_descs;
+  declared_transient_textures.reserve(transient_textures_.size());
+  declared_transient_buffers.reserve(transient_buffers_.size());
+  transient_texture_descs.reserve(transient_textures_.size());
+  transient_buffer_descs.reserve(transient_buffers_.size());
+  imported_texture_descs.reserve(imported_textures_.size());
+  imported_buffer_descs.reserve(imported_buffers_.size());
   for (const RenderGraphTransientTexture &texture : transient_textures_) {
     declared_transient_textures.insert(texture.handle.id);
     transient_texture_descs.emplace(texture.handle.id, texture.desc);
@@ -1368,10 +1398,16 @@ RenderGraphCompiler::Compile(const RenderGraph &graph) const {
   }
 
   std::unordered_set<uint64_t> initialized_transients;
+  initialized_transients.reserve(
+      transient_textures_.size() + transient_buffers_.size());
+  std::unordered_map<uint64_t, bool> pass_accesses;
   for (uint32_t pass_index = 0;
        pass_index < static_cast<uint32_t>(passes_.size()); ++pass_index) {
     const RenderGraph::Pass &pass = passes_[pass_index];
-    std::unordered_map<uint64_t, bool> pass_accesses;
+    // Reuse buckets across passes; this validation runs every frame and most
+    // passes have a similarly small resource-use set.
+    pass_accesses.clear();
+    pass_accesses.reserve(pass.uses.size());
     for (const RenderGraphPassBuilder::ResourceUse &use : pass.uses) {
       const uint64_t key = ResourceKey(use.resource);
       const bool transient_texture =
@@ -1448,10 +1484,10 @@ RenderGraphCompiler::Compile(const RenderGraph &graph) const {
         if (predecessor_initialized) {
           initialized_transients.insert(key);
         } else {
-        add_error(RenderGraphDiagnosticCode::InvalidAttachmentLoad, pass_index,
-                  use.resource,
-                  "A transient attachment cannot Load before it has "
-                  "defined contents");
+          add_error(RenderGraphDiagnosticCode::InvalidAttachmentLoad,
+                    pass_index, use.resource,
+                    "A transient attachment cannot Load before it has "
+                    "defined contents");
         }
       }
       const bool imported_texture =
@@ -1537,20 +1573,14 @@ RenderGraphCompiler::Compile(const RenderGraph &graph) const {
       [](const RenderGraphDiagnostic &diagnostic) {
         return diagnostic.severity == RenderGraphDiagnosticSeverity::Error;
       });
-  if (has_validation_error) {
-    return result;
-  }
+  return !has_validation_error;
+}
 
-  const RenderGraph::DependencyEdges dependencies = graph.BuildDependencies();
-  const std::vector<bool> live_passes = graph.FindLivePasses(dependencies);
-  const std::vector<uint32_t> order =
-      graph.CompileOrder(dependencies, live_passes);
-  const size_t live_count = static_cast<size_t>(
-      std::count(live_passes.begin(), live_passes.end(), true));
-  if (order.size() != live_count) {
-    return result;
-  }
-
+void RenderGraphCompiler::AppendCulledPasses(
+    const RenderGraph &graph, const std::vector<bool> &live_passes,
+    RenderGraphCompileResult *output) const {
+  RenderGraphCompileResult &result = *output;
+  const auto &passes_ = graph.passes_;
   for (uint32_t pass_index = 0;
        pass_index < static_cast<uint32_t>(passes_.size()); ++pass_index) {
     if (!live_passes[pass_index]) {
@@ -1562,43 +1592,68 @@ RenderGraphCompiler::Compile(const RenderGraph &graph) const {
       });
     }
   }
+}
 
-  result.valid = true;
+void RenderGraphCompiler::BuildResourcePlan(
+    const RenderGraph &graph, std::span<const uint32_t> order,
+    RenderGraphCompileResult *output) const {
+  RenderGraphCompileResult &result = *output;
+  const auto &passes_ = graph.passes_;
+  const auto &imported_textures_ = graph.imported_textures_;
+  const auto &imported_buffers_ = graph.imported_buffers_;
+  size_t resource_use_count = 0;
+  for (uint32_t pass_index : order) {
+    resource_use_count += passes_[pass_index].uses.size();
+  }
   result.passes.reserve(order.size());
-  result.resource_lifetimes.reserve(passes_.size());
-  result.resource_transitions.reserve(passes_.size());
-  result.resource_barriers.reserve(passes_.size());
-  result.attachment_uses.reserve(passes_.size());
+  result.resource_lifetimes.reserve(resource_use_count);
+  result.resource_transitions.reserve(resource_use_count);
+  result.resource_barriers.reserve(resource_use_count);
+  result.attachment_uses.reserve(resource_use_count);
 
   std::unordered_map<uint64_t, size_t> lifetime_indices;
   std::unordered_map<uint64_t, CompiledResourceAccess> last_access;
   std::unordered_set<uint64_t> imported_texture_keys;
   std::unordered_set<uint64_t> imported_buffer_keys;
-  auto imported_texture_desc =
-      [&imported_textures_](
-          TextureHandle texture) -> RenderGraphImportedTexture {
-    for (const RenderGraphImportedTexture &imported : imported_textures_) {
-      if (imported.texture == texture) {
-        return imported;
-      }
-    }
-    return {
-        .texture = texture,
-        .resource = RenderGraphResource::Texture(texture),
-    };
-  };
-  auto imported_buffer_desc =
-      [&imported_buffers_](BufferHandle buffer) -> RenderGraphImportedBuffer {
-    for (const RenderGraphImportedBuffer &imported : imported_buffers_) {
-      if (imported.buffer == buffer) {
-        return imported;
-      }
-    }
-    return {
-        .buffer = buffer,
-        .resource = RenderGraphResource::Buffer(buffer),
-    };
-  };
+  std::unordered_map<TextureHandle, RenderGraphImportedTexture>
+      imported_texture_by_handle;
+  std::unordered_map<BufferHandle, RenderGraphImportedBuffer>
+      imported_buffer_by_handle;
+  lifetime_indices.reserve(resource_use_count);
+  last_access.reserve(resource_use_count);
+  imported_texture_keys.reserve(imported_textures_.size());
+  imported_buffer_keys.reserve(imported_buffers_.size());
+  imported_texture_by_handle.reserve(imported_textures_.size());
+  imported_buffer_by_handle.reserve(imported_buffers_.size());
+  for (const RenderGraphImportedTexture &imported : imported_textures_) {
+    // Preserve the graph's original first-import-wins lookup semantics while
+    // avoiding a linear search for every resource use.
+    imported_texture_by_handle.try_emplace(imported.texture, imported);
+  }
+  for (const RenderGraphImportedBuffer &imported : imported_buffers_) {
+    imported_buffer_by_handle.try_emplace(imported.buffer, imported);
+  }
+
+  const auto imported_texture_desc =
+      [&imported_texture_by_handle](TextureHandle texture) {
+        const auto found = imported_texture_by_handle.find(texture);
+        return found != imported_texture_by_handle.end()
+            ? found->second
+            : RenderGraphImportedTexture{
+                  .texture = texture,
+                  .resource = RenderGraphResource::Texture(texture),
+              };
+      };
+  const auto imported_buffer_desc =
+      [&imported_buffer_by_handle](BufferHandle buffer) {
+        const auto found = imported_buffer_by_handle.find(buffer);
+        return found != imported_buffer_by_handle.end()
+            ? found->second
+            : RenderGraphImportedBuffer{
+                  .buffer = buffer,
+                  .resource = RenderGraphResource::Buffer(buffer),
+              };
+      };
 
   for (uint32_t order_index = 0; order_index < order.size(); ++order_index) {
     const uint32_t pass_index = order[order_index];
@@ -1726,7 +1781,11 @@ RenderGraphCompiler::Compile(const RenderGraph &graph) const {
       };
     }
   }
+}
 
+void RenderGraphCompiler::BuildBarrierPlan(
+    RenderGraphCompileResult *output) const {
+  RenderGraphCompileResult &result = *output;
   result.barrier_plan.pass_barriers = result.resource_barriers;
   result.barrier_plan.resource_states.reserve(result.resource_lifetimes.size());
   for (const RenderGraphResourceLifetime &lifetime :
@@ -1774,7 +1833,14 @@ RenderGraphCompiler::Compile(const RenderGraph &graph) const {
     }
     result.barrier_plan.pass_barrier_batches.back().barriers.push_back(barrier);
   }
+}
 
+void RenderGraphCompiler::BuildAliasingPlan(
+    RenderGraphCompileResult *output) const {
+  RenderGraphCompileResult &result = *output;
+  result.aliasing_plan.allocations.reserve(result.resource_lifetimes.size());
+  result.aliasing_plan.resource_allocations.reserve(
+      result.resource_lifetimes.size());
   uint32_t next_allocation_index = 0;
   for (const RenderGraphResourceLifetime &lifetime :
        result.resource_lifetimes) {
@@ -1872,7 +1938,6 @@ RenderGraphCompiler::Compile(const RenderGraph &graph) const {
     }
   }
 
-  return result;
 }
 
 RenderGraphCompileResult RenderGraph::Compile() const {

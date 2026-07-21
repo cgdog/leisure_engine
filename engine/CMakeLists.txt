@@ -72,6 +72,7 @@ if(APPLE)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
 elseif(WIN32)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
+    target_link_libraries(${engine_name} PUBLIC Shell32)
 elseif(UNIX AND NOT APPLE)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
 endif()
@@ -138,7 +139,7 @@ if("D3D12" IN_LIST LEISURE_RHI_BACKENDS)
         ${LEISURE_ENGINE_ROOT_DIR}/third_party/D3D12MemoryAllocator-3.2.0/include
     )
     target_link_libraries(${engine_name} PRIVATE
-        d3d12 dxgi dxguid Psapi glfw leisure_imgui)
+        d3d12 dcomp dxgi dxguid Psapi glfw leisure_imgui)
     if(LEISURE_ENABLE_D3D12_ADDRESS_SANITIZER)
         if(NOT MSVC)
             message(FATAL_ERROR

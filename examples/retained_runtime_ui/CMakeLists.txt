@@ -1,10 +1,6 @@
 set(example_name retained_runtime_ui)
 add_executable(${example_name} retained_runtime_ui.cpp)
 target_link_libraries(${example_name} PRIVATE leisure_engine)
-leisure_copy_runtime_assets(
-    ${example_name}
-    ASSET_DIRECTORIES
-        "${PROJECT_SOURCE_DIR}/examples/primitives")
 
 if(LEISURE_BUILD_TESTS)
     add_test(

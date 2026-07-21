@@ -589,6 +589,16 @@ namespace leisure {
             create_info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
             create_info.preTransform = capabilities.currentTransform;
             create_info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+            if (config_.transparent) {
+                if ((capabilities.supportedCompositeAlpha &
+                     VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR) != 0) {
+                    create_info.compositeAlpha =
+                        VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
+                } else {
+                    LOG_WARN("Vulkan surface exposes no alpha composite mode; "
+                             "transparent presentation will be opaque");
+                }
+            }
             create_info.presentMode = present_mode;
             create_info.clipped = VK_TRUE;
             create_info.oldSwapchain = VK_NULL_HANDLE;

@@ -18,12 +18,12 @@ cbuffer VignetteConstants {
 float4 main(PSInput input) : SV_Target0 {
     float2 sourceUv = input.texcoord * gSourceUvTransform.zw +
         gSourceUvTransform.xy;
-    float3 color = gSource.Sample(sourceUv).rgb;
+    float4 source = gSource.Sample(sourceUv);
     float2 centered = input.texcoord * 2.0 - 1.0;
     centered.x *= lerp(1.0, 0.75, saturate(roundness));
     float distance_from_center = dot(centered, centered);
     float edge = smoothstep(
         max(0.0, 1.0 - smoothness), 1.0, distance_from_center);
     float vignette = 1.0 - edge * saturate(intensity);
-    return float4(color * vignette, 1.0);
+    return float4(source.rgb * vignette, source.a);
 }

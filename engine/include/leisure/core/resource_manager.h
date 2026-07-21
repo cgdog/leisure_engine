@@ -17,6 +17,10 @@
 #include <utility>
 #include <vector>
 
+namespace tinygltf {
+class Model;
+}
+
 namespace leisure {
 
 /** Built-in, engine-provided procedural mesh shapes. */
@@ -694,6 +698,27 @@ private:
   std::unique_ptr<ModelResource>
   ImportKhronosModel(const std::string &path,
                      const ResourceLocation &source_location);
+  struct KhronosTextureImport;
+  void ImportKhronosTextures(const tinygltf::Model &source,
+                              const std::string &source_path,
+                              const ResourceLocation &source_location,
+                              ModelResource *model,
+                              KhronosTextureImport *textures);
+  void ImportKhronosMaterials(const tinygltf::Model &source,
+                               const std::string &source_path,
+                               const KhronosTextureImport &textures,
+                               ModelResource *model);
+  bool ImportKhronosMeshes(const tinygltf::Model &source,
+                            const std::string &source_path,
+                            ModelResource *model);
+  void ImportKhronosSceneNodes(const tinygltf::Model &source,
+                               ModelResource *model);
+  void ImportKhronosSkins(const tinygltf::Model &source,
+                           ModelResource *model);
+  void ImportKhronosAnimations(const tinygltf::Model &source,
+                                ModelResource *model);
+  void ImportKhronosScene(const tinygltf::Model &source,
+                          ModelResource *model);
   void ClearLastError() { last_error_.clear(); }
   void SetLastError(std::string message) { last_error_ = std::move(message); }
   std::unique_ptr<Mesh> CreateCube();

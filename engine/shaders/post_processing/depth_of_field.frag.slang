@@ -40,10 +40,11 @@ float4 main(PSInput input) : SV_Target0 {
         float2(0.5, 0.0), float2(-0.5, 0.0),
         float2(0.0, 0.5), float2(0.0, -0.5)
     };
-    float3 color = gSource.Sample(sourceUv).rgb;
+    float4 center = gSource.Sample(sourceUv);
+    float3 color = center.rgb;
     [unroll]
     for (int i = 0; i < 12; ++i) {
         color += gSource.Sample(sourceUv + taps[i] * stepUv).rgb;
     }
-    return float4(color / 13.0, 1.0);
+    return float4(color / 13.0, center.a);
 }

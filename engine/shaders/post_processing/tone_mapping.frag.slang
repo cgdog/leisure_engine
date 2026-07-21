@@ -32,9 +32,8 @@ float InterleavedGradientNoise(float2 pixel) {
 float4 main(PSInput input) : SV_Target0 {
     float2 sourceUv = input.texcoord * gSourceUvTransform.zw +
         gSourceUvTransform.xy;
-    float3 color =
-        gSource.Sample(sourceUv).rgb *
-        max(exposure, 0.0);
+    float4 source = gSource.Sample(sourceUv);
+    float3 color = source.rgb * max(exposure, 0.0);
     if (enabled != 0) {
         color = operatorType == 0 ?
             color / (1.0 + color) : AcesFilm(color);
@@ -44,5 +43,5 @@ float4 main(PSInput input) : SV_Target0 {
     color = max(color +
         (InterleavedGradientNoise(input.position.xy) - 0.5) / 255.0, 0.0);
     // The swapchain attachment is sRGB, so this remains linear.
-    return float4(color, 1.0);
+    return float4(color, source.a);
 }

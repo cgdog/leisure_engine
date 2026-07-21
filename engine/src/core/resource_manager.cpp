@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <sstream>
 #include <unordered_map>
 #include <utility>
@@ -550,8 +551,42 @@ const uint8_t *AccessorData(const tinygltf::Model &gltf,
     return nullptr;
   }
   const auto &buffer = gltf.buffers[buffer_view.buffer];
+  if (accessor.byteOffset >
+      std::numeric_limits<size_t>::max() - buffer_view.byteOffset) {
+    return nullptr;
+  }
   const size_t offset = buffer_view.byteOffset + accessor.byteOffset;
-  return offset < buffer.data.size() ? buffer.data.data() + offset : nullptr;
+  const size_t component_size = ComponentSize(accessor.componentType);
+  const int component_count = tinygltf::GetNumComponentsInType(accessor.type);
+  if (component_size == 0 || component_count <= 0 ||
+      offset > buffer.data.size()) {
+    return nullptr;
+  }
+
+  const size_t element_size = component_size * component_count;
+  const int byte_stride = accessor.ByteStride(buffer_view);
+  const size_t stride =
+      byte_stride > 0 ? static_cast<size_t>(byte_stride) : element_size;
+  if (stride < element_size) {
+    return nullptr;
+  }
+
+  // Validate the complete accessor range here. Import code can then use the
+  // returned view without repeating fragile pointer arithmetic checks.
+  size_t required_size = 0;
+  if (accessor.count > 0) {
+    if (accessor.count - 1 >
+        (std::numeric_limits<size_t>::max() - element_size) / stride) {
+      return nullptr;
+    }
+    required_size = (accessor.count - 1) * stride + element_size;
+  }
+  if (required_size > buffer.data.size() - offset ||
+      accessor.byteOffset > buffer_view.byteLength ||
+      required_size > buffer_view.byteLength - accessor.byteOffset) {
+    return nullptr;
+  }
+  return buffer.data.data() + offset;
 }
 
 size_t AccessorStride(const tinygltf::Model &gltf,
@@ -569,15 +604,21 @@ size_t AccessorStride(const tinygltf::Model &gltf,
          static_cast<size_t>(tinygltf::GetNumComponentsInType(accessor.type));
 }
 
+template <typename T> T ReadUnaligned(const uint8_t *data) {
+  T value{};
+  std::memcpy(&value, data, sizeof(T));
+  return value;
+}
+
 float ReadFloatComponent(const uint8_t *data, int component_type,
                          bool normalized) {
   switch (component_type) {
   case TINYGLTF_COMPONENT_TYPE_FLOAT:
-    return *reinterpret_cast<const float *>(data);
+    return ReadUnaligned<float>(data);
   case TINYGLTF_COMPONENT_TYPE_DOUBLE:
-    return static_cast<float>(*reinterpret_cast<const double *>(data));
+    return static_cast<float>(ReadUnaligned<double>(data));
   case TINYGLTF_COMPONENT_TYPE_BYTE: {
-    const int8_t value = *reinterpret_cast<const int8_t *>(data);
+    const int8_t value = ReadUnaligned<int8_t>(data);
     return normalized ? std::max(-1.0f, value / 127.0f)
                       : static_cast<float>(value);
   }
@@ -586,18 +627,18 @@ float ReadFloatComponent(const uint8_t *data, int component_type,
     return normalized ? value / 255.0f : static_cast<float>(value);
   }
   case TINYGLTF_COMPONENT_TYPE_SHORT: {
-    const int16_t value = *reinterpret_cast<const int16_t *>(data);
+    const int16_t value = ReadUnaligned<int16_t>(data);
     return normalized ? std::max(-1.0f, value / 32767.0f)
                       : static_cast<float>(value);
   }
   case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT: {
-    const uint16_t value = *reinterpret_cast<const uint16_t *>(data);
+    const uint16_t value = ReadUnaligned<uint16_t>(data);
     return normalized ? value / 65535.0f : static_cast<float>(value);
   }
   case TINYGLTF_COMPONENT_TYPE_INT:
-    return static_cast<float>(*reinterpret_cast<const int32_t *>(data));
+    return static_cast<float>(ReadUnaligned<int32_t>(data));
   case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
-    return static_cast<float>(*reinterpret_cast<const uint32_t *>(data));
+    return static_cast<float>(ReadUnaligned<uint32_t>(data));
   default:
     return 0.0f;
   }
@@ -608,12 +649,58 @@ uint32_t ReadUnsignedComponent(const uint8_t *data, int component_type) {
   case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
     return *data;
   case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
-    return *reinterpret_cast<const uint16_t *>(data);
+    return ReadUnaligned<uint16_t>(data);
   case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
-    return *reinterpret_cast<const uint32_t *>(data);
+    return ReadUnaligned<uint32_t>(data);
   default:
     return 0;
   }
+}
+
+struct GltfAccessorView {
+  const tinygltf::Accessor *accessor = nullptr;
+  const uint8_t *data = nullptr;
+  size_t stride = 0;
+
+  explicit operator bool() const {
+    return accessor != nullptr && data != nullptr && stride != 0;
+  }
+
+  bool HasType(int expected_type) const {
+    return *this && accessor->type == expected_type;
+  }
+
+  float ReadFloat(size_t element, size_t component) const {
+    return ReadFloatComponent(
+        data + element * stride + component * ComponentSize(accessor->componentType),
+        accessor->componentType, accessor->normalized);
+  }
+
+  uint32_t ReadUnsigned(size_t element, size_t component) const {
+    return ReadUnsignedComponent(
+        data + element * stride + component * ComponentSize(accessor->componentType),
+        accessor->componentType);
+  }
+};
+
+GltfAccessorView MakeAccessorView(const tinygltf::Model &gltf,
+                                  int accessor_index) {
+  if (accessor_index < 0 ||
+      accessor_index >= static_cast<int>(gltf.accessors.size())) {
+    return {};
+  }
+  const auto &accessor = gltf.accessors[accessor_index];
+  return GltfAccessorView{&accessor, AccessorData(gltf, accessor),
+                          AccessorStride(gltf, accessor)};
+}
+
+GltfAccessorView FindAttributeView(const tinygltf::Model &gltf,
+                                   const tinygltf::Primitive &primitive,
+                                   const char *semantic) {
+  const auto attribute = primitive.attributes.find(semantic);
+  return attribute == primitive.attributes.end()
+             ? GltfAccessorView{}
+             : MakeAccessorView(gltf, attribute->second);
 }
 
 bool ReadScalarAccessor(const tinygltf::Model &gltf,
@@ -676,10 +763,10 @@ bool ReadMatrixAccessor(const tinygltf::Model &gltf,
   }
   values->resize(accessor.count, Mat4(1.0f));
   for (size_t i = 0; i < accessor.count; ++i) {
-    const float *matrix = reinterpret_cast<const float *>(data + i * stride);
     for (int column = 0; column < 4; ++column) {
       for (int row = 0; row < 4; ++row) {
-        (*values)[i][column][row] = matrix[column * 4 + row];
+        (*values)[i][column][row] = ReadUnaligned<float>(
+            data + i * stride + (column * 4 + row) * sizeof(float));
       }
     }
   }
@@ -1586,15 +1673,23 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
   return model;
 }
 
-std::unique_ptr<ModelResource>
-ResourceManager::ImportKhronosModel(const std::string &resolved_path,
-                                    const ResourceLocation &resolution) {
-  const std::string extension = LowercaseExtension(resolved_path);
-  auto model = std::make_unique<ModelResource>();
-  model->path_ = resolved_path;
+struct ResourceManager::KhronosTextureImport {
+  std::vector<std::unique_ptr<Texture>> textures;
+  std::vector<std::string> cache_keys;
+  std::unordered_map<std::string, int> indices_by_cache_key;
+  std::vector<int> source_to_pending;
+};
+
+void ResourceManager::ImportKhronosTextures(
+    const tinygltf::Model &gltf, const std::string &resolved_path,
+    const ResourceLocation &resolution, ModelResource *model,
+    KhronosTextureImport *texture_import) {
+  if (!model || !texture_import) {
+    return;
+  }
   auto add_subresource_diagnostic =
-      [&](std::string kind, int32_t source_index, std::string uri,
-          std::string resolved_subresource_path, std::string detail) {
+      [model](std::string kind, int32_t source_index, std::string uri,
+              std::string resolved_subresource_path, std::string detail) {
         model->subresource_diagnostics_.push_back(ModelSubresourceDiagnostic{
             .kind = std::move(kind),
             .source_index = source_index,
@@ -1603,70 +1698,6 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
             .detail = std::move(detail),
         });
       };
-
-  // Load glTF file
-  tinygltf::TinyGLTF loader;
-
-  // Set image loading callback using stb_image (required for embedded images)
-  loader.SetImageLoader(
-      [](tinygltf::Image *image, const int image_idx, std::string *err,
-         std::string *warn, int req_width, int req_height,
-         const unsigned char *bytes, int size, void *user_data) -> bool {
-        (void)image_idx;
-        (void)req_width;
-        (void)req_height;
-        (void)user_data;
-        (void)warn;
-        int w, h, comp;
-        unsigned char *data =
-            stbi_load_from_memory(bytes, size, &w, &h, &comp, 0);
-        if (!data) {
-          if (err)
-            *err = "stbi_load_from_memory failed: " +
-                   std::string(stbi_failure_reason());
-          return false;
-        }
-        image->width = w;
-        image->height = h;
-        image->component = comp;
-        image->image.resize(static_cast<size_t>(w) * h * comp);
-        memcpy(image->image.data(), data, image->image.size());
-        stbi_image_free(data);
-        return true;
-      },
-      nullptr);
-
-  tinygltf::Model gltf;
-  std::string err, warn;
-
-  bool success = false;
-  if (extension == ".glb") {
-    success = loader.LoadBinaryFromFile(&gltf, &err, &warn, resolved_path);
-  } else {
-    success = loader.LoadASCIIFromFile(&gltf, &err, &warn, resolved_path);
-  }
-
-  if (!warn.empty()) {
-    LOG_WARN("glTF warning for {}: {}", resolved_path, warn);
-  }
-
-  if (!err.empty()) {
-    LOG_ERROR("glTF error for {}: {}", resolved_path, err);
-  }
-
-  if (!success) {
-    std::string detail = "glTF parse failed for '" + resolved_path + "'";
-    if (!err.empty()) {
-      detail += ": " + err;
-    }
-    if (!warn.empty()) {
-      detail += " Warning: " + warn;
-    }
-    SetLastError(AppendResourcePathDiagnostics(detail, resolution));
-    LOG_ERROR("Failed to load glTF: {}", resolved_path);
-    return {};
-  }
-
   // ========== Load textures ==========
   std::vector<TextureMipSemantic> texture_semantics(
       gltf.textures.size(), TextureMipSemantic::Linear);
@@ -1701,10 +1732,11 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
     }
   }
 
-  std::vector<std::unique_ptr<Texture>> pending_textures;
-  std::vector<std::string> pending_texture_cache_keys;
-  std::unordered_map<std::string, int> pending_texture_indices;
-  std::vector<int> gltf_tex_to_pending(gltf.textures.size(), -1);
+  auto &pending_textures = texture_import->textures;
+  auto &pending_texture_cache_keys = texture_import->cache_keys;
+  auto &pending_texture_indices = texture_import->indices_by_cache_key;
+  auto &gltf_tex_to_pending = texture_import->source_to_pending;
+  gltf_tex_to_pending.assign(gltf.textures.size(), -1);
 
   for (size_t i = 0; i < gltf.textures.size(); ++i) {
     const auto &gltf_tex = gltf.textures[i];
@@ -1865,7 +1897,13 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
                 gltf_tex_to_pending[i]);
     }
   }
+}
 
+void ResourceManager::ImportKhronosMaterials(
+    const tinygltf::Model &gltf, const std::string &resolved_path,
+    const KhronosTextureImport &textures, ModelResource *model) {
+  const auto &pending_textures = textures.textures;
+  const auto &gltf_tex_to_pending = textures.source_to_pending;
   auto get_texture_path = [&](int gltf_texture_index) -> const std::string * {
     if (gltf_texture_index < 0 ||
         gltf_texture_index >= static_cast<int>(gltf_tex_to_pending.size())) {
@@ -2021,7 +2059,11 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
     LOG_DEBUG("glTF material loaded: {}", material.name_);
     model->materials_.push_back(std::move(material));
   }
+}
 
+bool ResourceManager::ImportKhronosMeshes(const tinygltf::Model &gltf,
+                                           const std::string &resolved_path,
+                                           ModelResource *model) {
   // ========== Load meshes ==========
   for (size_t mi = 0; mi < gltf.meshes.size(); ++mi) {
     const auto &gltf_mesh = gltf.meshes[mi];
@@ -2031,6 +2073,10 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
     // Collect all vertices and indices across primitives
     for (size_t pi = 0; pi < gltf_mesh.primitives.size(); ++pi) {
       const auto &prim = gltf_mesh.primitives[pi];
+      if (prim.mode != -1 && prim.mode != TINYGLTF_MODE_TRIANGLES) {
+        LOG_DEBUG("Ignoring non-triangle glTF mesh primitive {}:{}", mi, pi);
+        continue;
+      }
 
       SubMesh submesh;
       submesh.name = gltf_mesh.name.empty()
@@ -2039,101 +2085,56 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
       submesh.index_offset = static_cast<uint32_t>(mesh.indices_.size());
       submesh.material_index = prim.material;
 
-      auto get_byte_stride = [](const tinygltf::Accessor &accessor,
-                                const tinygltf::BufferView &buffer_view,
-                                size_t fallback) -> size_t {
-        int stride = accessor.ByteStride(buffer_view);
-        return stride > 0 ? static_cast<size_t>(stride) : fallback;
+      GltfAccessorView position = FindAttributeView(gltf, prim, "POSITION");
+      if (!position.HasType(TINYGLTF_TYPE_VEC3) ||
+          position.accessor->count > std::numeric_limits<uint32_t>::max()) {
+        LOG_WARN("glTF primitive has no valid POSITION attribute, skipping");
+        continue;
+      }
+      const uint32_t vertex_count =
+          static_cast<uint32_t>(position.accessor->count);
+
+      auto optional_attribute = [&](const char *semantic, int expected_type) {
+        GltfAccessorView view = FindAttributeView(gltf, prim, semantic);
+        if (!view.HasType(expected_type) ||
+            view.accessor->count < vertex_count) {
+          return GltfAccessorView{};
+        }
+        return view;
       };
-
-      // Get accessors
-      const uint8_t *pos_data = nullptr;
-      const uint8_t *normal_data = nullptr;
-      const uint8_t *uv_data = nullptr;
-      const uint8_t *tangent_data = nullptr;
-      const uint8_t *joints_data = nullptr;
-      const uint8_t *weights_data = nullptr;
-      const tinygltf::Accessor *joints_accessor = nullptr;
-      const tinygltf::Accessor *weights_accessor = nullptr;
-      size_t pos_stride = 3 * sizeof(float);
-      size_t normal_stride = 3 * sizeof(float);
-      size_t uv_stride = 2 * sizeof(float);
-      size_t tangent_stride = 4 * sizeof(float);
-      size_t joints_stride = 4 * sizeof(uint16_t);
-      size_t weights_stride = 4 * sizeof(float);
-      uint32_t vertex_count = 0;
-
-      // Position (required)
-      {
-        auto it = prim.attributes.find("POSITION");
-        if (it == prim.attributes.end()) {
-          LOG_WARN("glTF primitive missing POSITION attribute, skipping");
-          continue;
-        }
-        const auto &acc = gltf.accessors[it->second];
-        const auto &bv = gltf.bufferViews[acc.bufferView];
-        const auto &buf = gltf.buffers[bv.buffer];
-        pos_data = buf.data.data() + bv.byteOffset + acc.byteOffset;
-        pos_stride = get_byte_stride(acc, bv, 3 * sizeof(float));
-        vertex_count = static_cast<uint32_t>(acc.count);
+      const GltfAccessorView normal =
+          optional_attribute("NORMAL", TINYGLTF_TYPE_VEC3);
+      const GltfAccessorView texcoord =
+          optional_attribute("TEXCOORD_0", TINYGLTF_TYPE_VEC2);
+      const GltfAccessorView tangent =
+          optional_attribute("TANGENT", TINYGLTF_TYPE_VEC4);
+      const GltfAccessorView joints =
+          optional_attribute("JOINTS_0", TINYGLTF_TYPE_VEC4);
+      const GltfAccessorView weights =
+          optional_attribute("WEIGHTS_0", TINYGLTF_TYPE_VEC4);
+      const GltfAccessorView indices = MakeAccessorView(gltf, prim.indices);
+      const bool has_indices = prim.indices >= 0;
+      const bool supported_index_type =
+          indices &&
+          (indices.accessor->componentType ==
+               TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE ||
+           indices.accessor->componentType ==
+               TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT ||
+           indices.accessor->componentType ==
+               TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT);
+      if (has_indices &&
+          (!indices.HasType(TINYGLTF_TYPE_SCALAR) || !supported_index_type ||
+           indices.accessor->count >
+               std::numeric_limits<uint32_t>::max())) {
+        LOG_WARN("glTF primitive has invalid indices, skipping");
+        continue;
       }
-
-      // Normal (optional)
-      {
-        auto it = prim.attributes.find("NORMAL");
-        if (it != prim.attributes.end()) {
-          const auto &acc = gltf.accessors[it->second];
-          const auto &bv = gltf.bufferViews[acc.bufferView];
-          const auto &buf = gltf.buffers[bv.buffer];
-          normal_data = buf.data.data() + bv.byteOffset + acc.byteOffset;
-          normal_stride = get_byte_stride(acc, bv, 3 * sizeof(float));
-        }
-      }
-
-      // Texcoord (optional)
-      {
-        auto it = prim.attributes.find("TEXCOORD_0");
-        if (it != prim.attributes.end()) {
-          const auto &acc = gltf.accessors[it->second];
-          const auto &bv = gltf.bufferViews[acc.bufferView];
-          const auto &buf = gltf.buffers[bv.buffer];
-          uv_data = buf.data.data() + bv.byteOffset + acc.byteOffset;
-          uv_stride = get_byte_stride(acc, bv, 2 * sizeof(float));
-        }
-      }
-
-      // Tangent (optional)
-      {
-        auto it = prim.attributes.find("TANGENT");
-        if (it != prim.attributes.end()) {
-          const auto &acc = gltf.accessors[it->second];
-          const auto &bv = gltf.bufferViews[acc.bufferView];
-          const auto &buf = gltf.buffers[bv.buffer];
-          tangent_data = buf.data.data() + bv.byteOffset + acc.byteOffset;
-          tangent_stride = get_byte_stride(acc, bv, 4 * sizeof(float));
-        }
-      }
-
-      // Skin joints (optional)
-      {
-        auto it = prim.attributes.find("JOINTS_0");
-        if (it != prim.attributes.end()) {
-          const auto &acc = gltf.accessors[it->second];
-          joints_accessor = &acc;
-          joints_data = AccessorData(gltf, acc);
-          joints_stride = AccessorStride(gltf, acc);
-        }
-      }
-
-      // Skin weights (optional)
-      {
-        auto it = prim.attributes.find("WEIGHTS_0");
-        if (it != prim.attributes.end()) {
-          const auto &acc = gltf.accessors[it->second];
-          weights_accessor = &acc;
-          weights_data = AccessorData(gltf, acc);
-          weights_stride = AccessorStride(gltf, acc);
-        }
+      const size_t triangle_index_count =
+          has_indices ? indices.accessor->count : position.accessor->count;
+      if (triangle_index_count == 0 || triangle_index_count % 3 != 0) {
+        LOG_WARN("glTF triangle primitive has an invalid element count, "
+                 "skipping");
+        continue;
       }
 
       // Build vertices
@@ -2142,23 +2143,17 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
         Mesh::Vertex vertex{};
 
         // Position
-        if (pos_data) {
-          const float *position =
-              reinterpret_cast<const float *>(pos_data + v * pos_stride);
-          vertex.position[0] = position[0];
-          vertex.position[1] = position[1];
-          vertex.position[2] = position[2];
-          ExpandBounds(&mesh.bounds_,
-                       Vec3(position[0], position[1], position[2]));
-        }
+        vertex.position[0] = position.ReadFloat(v, 0);
+        vertex.position[1] = position.ReadFloat(v, 1);
+        vertex.position[2] = position.ReadFloat(v, 2);
+        ExpandBounds(&mesh.bounds_, Vec3(vertex.position[0], vertex.position[1],
+                                         vertex.position[2]));
 
         // Normal
-        if (normal_data) {
-          const float *normal =
-              reinterpret_cast<const float *>(normal_data + v * normal_stride);
-          vertex.normal[0] = normal[0];
-          vertex.normal[1] = normal[1];
-          vertex.normal[2] = normal[2];
+        if (normal) {
+          vertex.normal[0] = normal.ReadFloat(v, 0);
+          vertex.normal[1] = normal.ReadFloat(v, 1);
+          vertex.normal[2] = normal.ReadFloat(v, 2);
         } else {
           vertex.normal[0] = 0.0f;
           vertex.normal[1] = 1.0f;
@@ -2166,21 +2161,17 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
         }
 
         // Texcoord
-        if (uv_data) {
-          const float *uv =
-              reinterpret_cast<const float *>(uv_data + v * uv_stride);
-          vertex.uv[0] = uv[0];
-          vertex.uv[1] = uv[1];
+        if (texcoord) {
+          vertex.uv[0] = texcoord.ReadFloat(v, 0);
+          vertex.uv[1] = texcoord.ReadFloat(v, 1);
         }
 
         // Tangent
-        if (tangent_data) {
-          const float *tangent = reinterpret_cast<const float *>(
-              tangent_data + v * tangent_stride);
-          vertex.tangent[0] = tangent[0];
-          vertex.tangent[1] = tangent[1];
-          vertex.tangent[2] = tangent[2];
-          vertex.tangent[3] = tangent[3];
+        if (tangent) {
+          vertex.tangent[0] = tangent.ReadFloat(v, 0);
+          vertex.tangent[1] = tangent.ReadFloat(v, 1);
+          vertex.tangent[2] = tangent.ReadFloat(v, 2);
+          vertex.tangent[3] = tangent.ReadFloat(v, 3);
         } else {
           // Generate default tangent
           vertex.tangent[0] = 1.0f;
@@ -2189,26 +2180,16 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
           vertex.tangent[3] = 1.0f;
         }
 
-        if (joints_data && joints_accessor &&
-            joints_accessor->type == TINYGLTF_TYPE_VEC4) {
-          const size_t component_size =
-              ComponentSize(joints_accessor->componentType);
+        if (joints) {
           for (size_t component = 0; component < 4; ++component) {
-            vertex.joints[component] = ReadUnsignedComponent(
-                joints_data + v * joints_stride + component * component_size,
-                joints_accessor->componentType);
+            vertex.joints[component] = joints.ReadUnsigned(v, component);
           }
         }
 
-        if (weights_data && weights_accessor &&
-            weights_accessor->type == TINYGLTF_TYPE_VEC4) {
-          const size_t component_size =
-              ComponentSize(weights_accessor->componentType);
+        if (weights) {
           float weight_sum = 0.0f;
           for (size_t component = 0; component < 4; ++component) {
-            vertex.weights[component] = ReadFloatComponent(
-                weights_data + v * weights_stride + component * component_size,
-                weights_accessor->componentType, weights_accessor->normalized);
+            vertex.weights[component] = weights.ReadFloat(v, component);
             weight_sum += vertex.weights[component];
           }
           if (weight_sum > 0.0f) {
@@ -2222,48 +2203,26 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
       }
 
       // Indices
-      if (prim.indices >= 0) {
-        const auto &idx_acc = gltf.accessors[prim.indices];
-        const auto &idx_bv = gltf.bufferViews[idx_acc.bufferView];
-        const auto &idx_buf = gltf.buffers[idx_bv.buffer];
-
-        uint32_t idx_count = static_cast<uint32_t>(idx_acc.count);
-        const uint8_t *idx_base =
-            idx_buf.data.data() + idx_bv.byteOffset + idx_acc.byteOffset;
-        size_t idx_component_size =
-            idx_acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT
-                ? sizeof(uint32_t)
-            : idx_acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT
-                ? sizeof(uint16_t)
-                : sizeof(uint8_t);
-        size_t idx_stride =
-            get_byte_stride(idx_acc, idx_bv, idx_component_size);
-
-        if (idx_acc.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT) {
-          for (uint32_t i = 0; i < idx_count; ++i) {
-            const auto *idx_data =
-                reinterpret_cast<const uint16_t *>(idx_base + i * idx_stride);
-            mesh.indices_.push_back(static_cast<uint32_t>(*idx_data) +
-                                    base_vertex);
+      if (has_indices) {
+        const uint32_t index_count =
+            static_cast<uint32_t>(indices.accessor->count);
+        const size_t index_begin = mesh.indices_.size();
+        bool valid_indices = true;
+        for (uint32_t i = 0; i < index_count; ++i) {
+          const uint32_t index = indices.ReadUnsigned(i, 0);
+          if (index >= vertex_count) {
+            valid_indices = false;
+            break;
           }
-        } else if (idx_acc.componentType ==
-                   TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT) {
-          for (uint32_t i = 0; i < idx_count; ++i) {
-            const auto *idx_data =
-                reinterpret_cast<const uint32_t *>(idx_base + i * idx_stride);
-            mesh.indices_.push_back(*idx_data + base_vertex);
-          }
-        } else if (idx_acc.componentType ==
-                   TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE) {
-          for (uint32_t i = 0; i < idx_count; ++i) {
-            const auto *idx_data =
-                reinterpret_cast<const uint8_t *>(idx_base + i * idx_stride);
-            mesh.indices_.push_back(static_cast<uint32_t>(*idx_data) +
-                                    base_vertex);
-          }
+          mesh.indices_.push_back(base_vertex + index);
         }
-
-        submesh.index_count = idx_count;
+        if (!valid_indices) {
+          mesh.indices_.resize(index_begin);
+          mesh.vertices_.resize(base_vertex);
+          LOG_WARN("glTF primitive contains an out-of-range index, skipping");
+          continue;
+        }
+        submesh.index_count = index_count;
       } else {
         // Non-indexed: generate sequential indices
         uint32_t count = vertex_count;
@@ -2273,7 +2232,7 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
         submesh.index_count = count;
       }
 
-      if (!normal_data) {
+      if (!normal) {
         std::vector<Vec3> normal_accum(vertex_count, Vec3(0.0f));
         const uint32_t index_begin =
             static_cast<uint32_t>(mesh.indices_.size()) - submesh.index_count;
@@ -2293,28 +2252,28 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
           normal_accum[i2] += face_normal;
         }
         for (uint32_t v = 0; v < vertex_count; ++v) {
-          Vec3 normal = normal_accum[v];
-          if (Length(normal) < 0.0001f) {
-            normal = Vec3(0.0f, 1.0f, 0.0f);
+          Vec3 generated_normal = normal_accum[v];
+          if (Length(generated_normal) < 0.0001f) {
+            generated_normal = Vec3(0.0f, 1.0f, 0.0f);
           } else {
-            normal = Normalize(normal);
+            generated_normal = Normalize(generated_normal);
           }
           auto &vertex = mesh.vertices_[base_vertex + v];
-          vertex.normal[0] = normal.x;
-          vertex.normal[1] = normal.y;
-          vertex.normal[2] = normal.z;
+          vertex.normal[0] = generated_normal.x;
+          vertex.normal[1] = generated_normal.y;
+          vertex.normal[2] = generated_normal.z;
         }
       }
 
       // If no tangent data, compute tangents from position/normal/uv
-      if (!tangent_data && uv_data) {
+      if (!tangent && texcoord) {
         // Accumulate tangents per vertex
         std::vector<Vec3> tan_accum(vertex_count, Vec3(0.0f));
         std::vector<Vec3> btan_accum(vertex_count, Vec3(0.0f));
 
         uint32_t idx_count = submesh.index_count;
         const size_t idx_begin = mesh.indices_.size() - idx_count;
-        for (size_t i = idx_begin; i < mesh.indices_.size(); i += 3) {
+        for (size_t i = idx_begin; i + 2 < mesh.indices_.size(); i += 3) {
           uint32_t i0 = mesh.indices_[i] - base_vertex;
           uint32_t i1 = mesh.indices_[i + 1] - base_vertex;
           uint32_t i2 = mesh.indices_[i + 2] - base_vertex;
@@ -2383,6 +2342,10 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
       mesh.sub_meshes_.push_back(submesh);
     }
 
+    if (mesh.sub_meshes_.empty()) {
+      LOG_WARN("glTF mesh {} has no loadable triangle primitives", mi);
+      continue;
+    }
     mesh.loaded_ = true;
     LOG_INFO(
         "glTF mesh loaded: {} ({} vertices, {} indices, {} primitives)",
@@ -2396,6 +2359,11 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
     return {};
   }
 
+  return true;
+}
+
+void ResourceManager::ImportKhronosSceneNodes(const tinygltf::Model &gltf,
+                                               ModelResource *model) {
   // ========== Load scene nodes ==========
   model->nodes_.resize(gltf.nodes.size());
   for (size_t node_index = 0; node_index < gltf.nodes.size(); ++node_index) {
@@ -2429,6 +2397,10 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
     }
   }
 
+}
+
+void ResourceManager::ImportKhronosSkins(const tinygltf::Model &gltf,
+                                         ModelResource *model) {
   // ========== Load skins ==========
   model->skins_.reserve(gltf.skins.size());
   for (size_t skin_index = 0; skin_index < gltf.skins.size(); ++skin_index) {
@@ -2456,6 +2428,10 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
     model->skins_.push_back(std::move(skin));
   }
 
+}
+
+void ResourceManager::ImportKhronosAnimations(const tinygltf::Model &gltf,
+                                              ModelResource *model) {
   // ========== Load animations ==========
   model->animations_.reserve(gltf.animations.size());
   for (size_t animation_index = 0; animation_index < gltf.animations.size();
@@ -2545,6 +2521,16 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
       model->animations_.push_back(std::move(clip));
     }
   }
+}
+
+void ResourceManager::ImportKhronosScene(const tinygltf::Model &gltf,
+                                         ModelResource *model) {
+  ImportKhronosSceneNodes(gltf, model);
+
+  ImportKhronosSkins(gltf, model);
+
+  ImportKhronosAnimations(gltf, model);
+
 
   std::function<void(int, const Mat4 &)> collect_mesh_instances;
   collect_mesh_instances = [&](int node_index, const Mat4 &parent_transform) {
@@ -2593,6 +2579,93 @@ ResourceManager::ImportKhronosModel(const std::string &resolved_path,
     MergeTransformedBounds(&model->bounds_, mesh.GetBounds(),
                            instance.transform);
   }
+
+}
+
+std::unique_ptr<ModelResource>
+ResourceManager::ImportKhronosModel(const std::string &resolved_path,
+                                    const ResourceLocation &resolution) {
+  const std::string extension = LowercaseExtension(resolved_path);
+  auto model = std::make_unique<ModelResource>();
+  model->path_ = resolved_path;
+
+  // Load glTF file
+  tinygltf::TinyGLTF loader;
+
+  // Set image loading callback using stb_image (required for embedded images)
+  loader.SetImageLoader(
+      [](tinygltf::Image *image, const int image_idx, std::string *err,
+         std::string *warn, int req_width, int req_height,
+         const unsigned char *bytes, int size, void *user_data) -> bool {
+        (void)image_idx;
+        (void)req_width;
+        (void)req_height;
+        (void)user_data;
+        (void)warn;
+        int w, h, comp;
+        unsigned char *data =
+            stbi_load_from_memory(bytes, size, &w, &h, &comp, 0);
+        if (!data) {
+          if (err)
+            *err = "stbi_load_from_memory failed: " +
+                   std::string(stbi_failure_reason());
+          return false;
+        }
+        image->width = w;
+        image->height = h;
+        image->component = comp;
+        image->image.resize(static_cast<size_t>(w) * h * comp);
+        memcpy(image->image.data(), data, image->image.size());
+        stbi_image_free(data);
+        return true;
+      },
+      nullptr);
+
+  tinygltf::Model gltf;
+  std::string err, warn;
+
+  bool success = false;
+  if (extension == ".glb") {
+    success = loader.LoadBinaryFromFile(&gltf, &err, &warn, resolved_path);
+  } else {
+    success = loader.LoadASCIIFromFile(&gltf, &err, &warn, resolved_path);
+  }
+
+  if (!warn.empty()) {
+    LOG_WARN("glTF warning for {}: {}", resolved_path, warn);
+  }
+
+  if (!err.empty()) {
+    LOG_ERROR("glTF error for {}: {}", resolved_path, err);
+  }
+
+  if (!success) {
+    std::string detail = "glTF parse failed for '" + resolved_path + "'";
+    if (!err.empty()) {
+      detail += ": " + err;
+    }
+    if (!warn.empty()) {
+      detail += " Warning: " + warn;
+    }
+    SetLastError(AppendResourcePathDiagnostics(detail, resolution));
+    LOG_ERROR("Failed to load glTF: {}", resolved_path);
+    return {};
+  }
+
+  KhronosTextureImport pending_texture_import;
+  ImportKhronosTextures(gltf, resolved_path, resolution, model.get(),
+                        &pending_texture_import);
+  auto &pending_textures = pending_texture_import.textures;
+  const auto &pending_texture_cache_keys = pending_texture_import.cache_keys;
+
+  ImportKhronosMaterials(gltf, resolved_path, pending_texture_import,
+                         model.get());
+
+  if (!ImportKhronosMeshes(gltf, resolved_path, model.get())) {
+    return {};
+  }
+
+  ImportKhronosScene(gltf, model.get());
 
   model->textures_.reserve(pending_textures.size());
   for (size_t i = 0; i < pending_textures.size(); ++i) {
@@ -2668,24 +2741,28 @@ ResourceManager::CreateProceduralMesh(PrimitiveMeshType type) {
   }
 
   std::unique_ptr<Mesh> mesh;
-
-  if (type == PrimitiveMeshType::Cube) {
+  switch (type) {
+  case PrimitiveMeshType::Cube:
     mesh = CreateCube();
-  } else if (type == PrimitiveMeshType::Sphere) {
+    break;
+  case PrimitiveMeshType::Sphere:
     mesh = CreateSphere();
-  } else if (type == PrimitiveMeshType::Icosphere) {
+    break;
+  case PrimitiveMeshType::Icosphere:
     mesh = CreateIcosphere();
-  } else if (type == PrimitiveMeshType::Capsule) {
+    break;
+  case PrimitiveMeshType::Capsule:
     mesh = CreateCapsule();
-  } else if (type == PrimitiveMeshType::Quad) {
+    break;
+  case PrimitiveMeshType::Quad:
     mesh = CreateQuad();
-  } else if (type == PrimitiveMeshType::Cylinder) {
+    break;
+  case PrimitiveMeshType::Cylinder:
     mesh = CreateCylinder();
-  } else if (type == PrimitiveMeshType::Cone) {
+    break;
+  case PrimitiveMeshType::Cone:
     mesh = CreateCone();
-  } else {
-    LOG_WARN("Unknown procedural mesh type: {}", name);
-    return {};
+    break;
   }
 
   if (mesh) {

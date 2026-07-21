@@ -72,6 +72,9 @@ namespace leisure {
         bool window_transparent = false;
         bool window_always_on_top = false;
         bool window_mouse_passthrough = false;
+        DesktopIntegrationMode desktop_integration =
+            DesktopIntegrationMode::Normal;
+        TrayIconConfig tray_icon{};
         /** Optional externally owned CAMetalLayer for macOS host embedding. */
         void* external_macos_metal_layer = nullptr;
         /**
@@ -457,6 +460,11 @@ namespace leisure {
          * @brief Creates synchronization objects for frame management.
          */
         bool CreateSyncObjects();
+        bool InitializeRuntimeServices(const EngineConfig& config);
+        bool InitializeWindow(const EngineConfig& config);
+        bool InitializeGraphics(const EngineConfig& config);
+        bool InitializeUserInterfaces(const EngineConfig& config);
+        bool FinalizeInitialization();
         bool InitializeCascadedShadows();
         void QueueFramebufferResize(int width, int height);
         bool ApplyPendingFramebufferResize();

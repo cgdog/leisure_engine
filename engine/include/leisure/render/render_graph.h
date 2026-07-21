@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
@@ -952,6 +953,18 @@ private:
 class RenderGraphCompiler {
 public:
   RenderGraphCompileResult Compile(const RenderGraph &graph) const;
+
+private:
+  bool Validate(const RenderGraph &graph,
+                RenderGraphCompileResult *result) const;
+  void AppendCulledPasses(const RenderGraph &graph,
+                          const std::vector<bool> &live_passes,
+                          RenderGraphCompileResult *result) const;
+  void BuildResourcePlan(const RenderGraph &graph,
+                         std::span<const uint32_t> order,
+                         RenderGraphCompileResult *result) const;
+  void BuildBarrierPlan(RenderGraphCompileResult *result) const;
+  void BuildAliasingPlan(RenderGraphCompileResult *result) const;
 };
 
 /** Runtime allocator, synchronization, profiling, and pass executor. */

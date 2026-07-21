@@ -104,6 +104,8 @@ bool SkeletalAnimator::SetAnimation(uint32_t animation_index) {
     return false;
   }
   animation_index_ = animation_index;
+  playback_start_time_ = 0.0f;
+  playback_end_time_ = -1.0f;
   time_ = 0.0f;
   EvaluatePose();
   return true;
@@ -122,8 +124,32 @@ bool SkeletalAnimator::SetAnimation(const std::string &animation_name) {
   return false;
 }
 
+bool SkeletalAnimator::SetPlaybackRange(float start_time, float end_time) {
+  const float duration = GetDuration();
+  if (!std::isfinite(start_time) || !std::isfinite(end_time) ||
+      start_time < 0.0f || end_time <= start_time ||
+      end_time > duration + 1e-4f) {
+    return false;
+  }
+  playback_start_time_ = std::clamp(start_time, 0.0f, duration);
+  playback_end_time_ =
+      std::clamp(end_time, playback_start_time_, duration);
+  time_ = std::clamp(time_, playback_start_time_, playback_end_time_);
+  EvaluatePose();
+  return true;
+}
+
+void SkeletalAnimator::ClearPlaybackRange() {
+  playback_start_time_ = 0.0f;
+  playback_end_time_ = -1.0f;
+  time_ = std::clamp(time_, 0.0f, GetDuration());
+  EvaluatePose();
+}
+
 void SkeletalAnimator::Seek(float time) {
-  time_ = std::clamp(time, 0.0f, GetDuration());
+  const float end = playback_end_time_ > playback_start_time_
+                        ? playback_end_time_ : GetDuration();
+  time_ = std::clamp(time, playback_start_time_, end);
   EvaluatePose();
 }
 
@@ -132,19 +158,23 @@ void SkeletalAnimator::Update(float delta_time) {
     return;
   }
   const float duration = GetDuration();
-  if (playing_ && duration > 0.0f) {
+  const float range_end = playback_end_time_ > playback_start_time_
+                              ? playback_end_time_ : duration;
+  const float range_duration = range_end - playback_start_time_;
+  if (playing_ && range_duration > 0.0f) {
     time_ += delta_time * speed_;
     if (looping_) {
-      time_ = std::fmod(time_, duration);
-      if (time_ < 0.0f) {
-        time_ += duration;
+      time_ = playback_start_time_ +
+              std::fmod(time_ - playback_start_time_, range_duration);
+      if (time_ < playback_start_time_) {
+        time_ += range_duration;
       }
     } else {
-      if (time_ >= duration) {
-        time_ = duration;
+      if (time_ >= range_end) {
+        time_ = range_end;
         playing_ = false;
-      } else if (time_ <= 0.0f) {
-        time_ = 0.0f;
+      } else if (time_ <= playback_start_time_) {
+        time_ = playback_start_time_;
         playing_ = false;
       }
     }
@@ -155,17 +185,63 @@ void SkeletalAnimator::Update(float delta_time) {
 void SkeletalAnimator::ResetPose() {
   local_pose_.clear();
   node_world_transforms_.clear();
-  time_ = 0.0f;
+  time_ = playback_start_time_;
   if (!model_) {
     return;
   }
   const auto &nodes = model_->GetNodes();
+  if (node_scale_multipliers_.size() != nodes.size()) {
+    node_scale_multipliers_.assign(nodes.size(), Vec3(1.0f));
+  }
+  if (node_rotation_amplitudes_.size() != nodes.size()) {
+    node_rotation_amplitudes_.assign(nodes.size(), 1.0f);
+  }
   local_pose_.reserve(nodes.size());
   for (const auto &node : nodes) {
     local_pose_.push_back(node.transform);
   }
   node_world_transforms_.resize(nodes.size(), Mat4(1.0f));
   UpdateWorldTransforms();
+}
+
+bool SkeletalAnimator::SetNodeScaleMultiplier(uint32_t node_index,
+                                               const Vec3 &multiplier) {
+  if (!model_ || node_index >= model_->GetNodes().size() ||
+      model_->GetNodes()[node_index].transform.uses_matrix) {
+    return false;
+  }
+  if (node_scale_multipliers_.size() != model_->GetNodes().size()) {
+    node_scale_multipliers_.assign(model_->GetNodes().size(), Vec3(1.0f));
+  }
+  node_scale_multipliers_[node_index] = Clamp(
+      multiplier, Vec3(0.25f), Vec3(4.0f));
+  EvaluatePose();
+  return true;
+}
+
+bool SkeletalAnimator::SetNodeRotationAmplitude(uint32_t node_index,
+                                                float amplitude) {
+  if (!model_ || node_index >= model_->GetNodes().size() ||
+      model_->GetNodes()[node_index].transform.uses_matrix) {
+    return false;
+  }
+  if (node_rotation_amplitudes_.size() != model_->GetNodes().size()) {
+    node_rotation_amplitudes_.assign(model_->GetNodes().size(), 1.0f);
+  }
+  node_rotation_amplitudes_[node_index] = std::clamp(amplitude, 0.0f, 3.0f);
+  EvaluatePose();
+  return true;
+}
+
+void SkeletalAnimator::ClearNodePoseModifiers() {
+  if (!model_) {
+    node_scale_multipliers_.clear();
+    node_rotation_amplitudes_.clear();
+    return;
+  }
+  node_scale_multipliers_.assign(model_->GetNodes().size(), Vec3(1.0f));
+  node_rotation_amplitudes_.assign(model_->GetNodes().size(), 1.0f);
+  EvaluatePose();
 }
 
 float SkeletalAnimator::GetDuration() const {
@@ -242,6 +318,32 @@ void SkeletalAnimator::EvaluatePose() {
         transform.scale = Vec3(value);
         break;
       }
+    }
+  }
+  for (size_t i = 0; i < local_pose_.size(); ++i) {
+    auto &transform = local_pose_[i];
+    const bool modifies_rotation =
+        i < node_rotation_amplitudes_.size() &&
+        std::abs(node_rotation_amplitudes_[i] - 1.0f) > 1e-6f;
+    const bool modifies_scale =
+        i < node_scale_multipliers_.size() &&
+        (std::abs(node_scale_multipliers_[i].x - 1.0f) > 1e-6f ||
+         std::abs(node_scale_multipliers_[i].y - 1.0f) > 1e-6f ||
+         std::abs(node_scale_multipliers_[i].z - 1.0f) > 1e-6f);
+    if (!modifies_rotation && !modifies_scale) {
+      continue;
+    }
+    // Explicit matrix nodes cannot be safely modified without a full affine
+    // decomposition. Public setters reject them, preserving their authored
+    // transform instead of silently replacing it with identity TRS fields.
+    transform.uses_matrix = false;
+    if (modifies_rotation) {
+      const float amplitude = node_rotation_amplitudes_[i];
+      transform.rotation = Normalize(Slerp(
+          nodes[i].transform.rotation, transform.rotation, amplitude));
+    }
+    if (modifies_scale) {
+      transform.scale *= node_scale_multipliers_[i];
     }
   }
   UpdateWorldTransforms();

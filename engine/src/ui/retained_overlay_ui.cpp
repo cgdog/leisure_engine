@@ -4111,6 +4111,436 @@ void UiContext::ArrangeListView(NodeId id) {
     }
 }
 
+void UiContext::ArrangeWrappedFlexChildren(
+    NodeId id, const UIRect& content, Vec2 content_size,
+    const LayoutStyle& layout) {
+    UiNode& node = tree_.GetChecked(id);
+    struct FlexWrapItem {
+        NodeId node = {};
+        Vec2 measured = Vec2(0.0f);
+        float base_main = 0.0f;
+        float final_main = 0.0f;
+        float cross = 0.0f;
+        float weight = 0.0f;
+    };
+    struct FlexWrapLine {
+        size_t begin = 0;
+        size_t end = 0;
+        float base_main = 0.0f;
+        float cross = 0.0f;
+        float weight = 0.0f;
+    };
+
+    std::vector<FlexWrapItem> items;
+    std::vector<FlexWrapLine> lines;
+    FlexWrapLine current_line;
+    size_t line_count = 0;
+    const float gap_value = std::max(0.0f, layout.gap);
+    const float available_main = content_size.x;
+    auto finish_line = [&]() {
+        if (line_count == 0) {
+            return;
+        }
+        current_line.end = items.size();
+        lines.push_back(current_line);
+        current_line = FlexWrapLine{.begin = items.size()};
+        line_count = 0;
+    };
+
+    for (NodeId child : node.children) {
+        const UiNode& child_node = tree_.GetChecked(child);
+        if (!child_node.visible) {
+            continue;
+        }
+        const LayoutStyle& child_layout =
+            child_node.resolved_style.layout;
+        const Vec2 measured = child_node.layout.measured_size;
+        const float base = ClampMainLength(
+            child_layout,
+            ResolveFlexBasis(
+                child_layout, measured, available_main, true),
+            available_main, true);
+        const float gap = line_count > 0 ? gap_value : 0.0f;
+        if (line_count > 0 &&
+            current_line.base_main + gap + base > available_main) {
+            finish_line();
+        }
+
+        const float line_gap = line_count > 0 ? gap_value : 0.0f;
+        items.push_back(FlexWrapItem{
+            .node = child,
+            .measured = measured,
+            .base_main = base,
+            .final_main = base,
+            .cross = measured.y,
+            .weight = ResolveFlexWeight(child_layout, true),
+        });
+        current_line.base_main += line_gap + base;
+        current_line.cross =
+            std::max(current_line.cross, measured.y);
+        current_line.weight += items.back().weight;
+        ++line_count;
+    }
+    finish_line();
+
+    float row_y = content.min.y;
+    for (const FlexWrapLine& line : lines) {
+        const size_t item_count = line.end - line.begin;
+        const float gap_total = item_count > 1 ?
+            gap_value * static_cast<float>(item_count - 1) : 0.0f;
+        float total_base = 0.0f;
+        for (size_t i = line.begin; i < line.end; ++i) {
+            total_base += items[i].base_main;
+        }
+        const float remaining =
+            available_main - gap_total - total_base;
+        if (remaining > 0.0f && line.weight > 0.0f) {
+            for (size_t i = line.begin; i < line.end; ++i) {
+                const UiNode& child_node =
+                    tree_.GetChecked(items[i].node);
+                items[i].final_main = ClampMainLength(
+                    child_node.resolved_style.layout,
+                    items[i].base_main +
+                        remaining * (items[i].weight / line.weight),
+                    available_main, true);
+            }
+        } else if (remaining < 0.0f && total_base > 0.0f) {
+            const float deficit = -remaining;
+            for (size_t i = line.begin; i < line.end; ++i) {
+                const UiNode& child_node =
+                    tree_.GetChecked(items[i].node);
+                items[i].final_main = ClampMainLength(
+                    child_node.resolved_style.layout,
+                    items[i].base_main -
+                        deficit * (items[i].base_main / total_base),
+                    available_main, true);
+            }
+        }
+
+        float total_main = gap_total;
+        for (size_t i = line.begin; i < line.end; ++i) {
+            total_main += items[i].final_main;
+        }
+        float cursor = content.min.x;
+        if (layout.justify_content == JustifyContent::Center) {
+            cursor +=
+                std::max(0.0f, (available_main - total_main) * 0.5f);
+        } else if (layout.justify_content == JustifyContent::End) {
+            cursor += std::max(0.0f, available_main - total_main);
+        }
+
+        float item_gap = gap_value;
+        if (layout.justify_content == JustifyContent::SpaceBetween &&
+            item_count > 1 && total_main < available_main) {
+            const float child_main = total_main - gap_total;
+            item_gap = (available_main - child_main) /
+                static_cast<float>(item_count - 1);
+        }
+
+        for (size_t i = line.begin; i < line.end; ++i) {
+            Vec2 size = items[i].measured;
+            size.x = items[i].final_main;
+            float cross_offset = 0.0f;
+            if (layout.align_items == AlignItems::Stretch) {
+                size.y = line.cross;
+            } else if (layout.align_items == AlignItems::Center) {
+                cross_offset =
+                    std::max(0.0f, (line.cross - size.y) * 0.5f);
+            } else if (layout.align_items == AlignItems::End) {
+                cross_offset = std::max(0.0f, line.cross - size.y);
+            }
+            ArrangeNode(
+                items[i].node,
+                MakeRect(Vec2(cursor, row_y + cross_offset), size));
+            cursor += size.x + item_gap;
+        }
+        row_y += line.cross + gap_value;
+    }
+}
+
+void UiContext::ArrangeGridChildren(NodeId id, const UIRect& content,
+                                    Vec2 content_size,
+                                    const LayoutStyle& layout) {
+    UiNode& node = tree_.GetChecked(id);
+    std::vector<NodeId> visible_children;
+    visible_children.reserve(node.children.size());
+    for (NodeId child : node.children) {
+        const UiNode& child_node = tree_.GetChecked(child);
+        if (child_node.visible) {
+            visible_children.push_back(child);
+        }
+    }
+
+    const size_t columns =
+        GridColumnCount(layout, visible_children.size());
+    const size_t rows =
+        GridRowCount(layout, visible_children.size(), columns);
+    std::vector<GridPlacement> placements;
+    placements.reserve(visible_children.size());
+    size_t resolved_columns = columns;
+    size_t resolved_rows = rows;
+    for (size_t i = 0; i < visible_children.size(); ++i) {
+        const UiNode& child_node = tree_.GetChecked(visible_children[i]);
+        GridPlacement placement = ResolveGridPlacement(
+            child_node.resolved_style.layout, i, columns);
+        resolved_columns = std::max(
+            resolved_columns, placement.column + placement.column_span);
+        resolved_rows = std::max(
+            resolved_rows, placement.row + placement.row_span);
+        placements.push_back(placement);
+    }
+
+    std::vector<float> auto_columns(resolved_columns, 0.0f);
+    std::vector<float> auto_rows(resolved_rows, 0.0f);
+    for (size_t i = 0; i < visible_children.size(); ++i) {
+        const UiNode& child_node = tree_.GetChecked(visible_children[i]);
+        const LayoutStyle& child_layout =
+            child_node.resolved_style.layout;
+        const Vec2 child_size =
+            child_node.layout.measured_size + Vec2(
+                HorizontalEdges(child_layout.margin),
+                VerticalEdges(child_layout.margin));
+        AccumulateSpannedAutoTracks(
+            auto_columns, placements[i].column,
+            placements[i].column_span, child_size.x, layout.gap);
+        AccumulateSpannedAutoTracks(
+            auto_rows, placements[i].row, placements[i].row_span,
+            child_size.y, layout.gap);
+    }
+
+    const std::vector<float> column_sizes = ResolveGridTrackSizes(
+        layout.grid_columns, resolved_columns, content_size.x,
+        layout.gap, auto_columns);
+    const std::vector<float> row_sizes = ResolveGridTrackSizes(
+        layout.grid_rows, resolved_rows, content_size.y,
+        layout.gap, auto_rows);
+
+    std::vector<float> column_offsets(resolved_columns, content.min.x);
+    for (size_t i = 1; i < resolved_columns; ++i) {
+        column_offsets[i] = column_offsets[i - 1] +
+            column_sizes[i - 1] + std::max(0.0f, layout.gap);
+    }
+    std::vector<float> row_offsets(resolved_rows, content.min.y);
+    for (size_t i = 1; i < resolved_rows; ++i) {
+        row_offsets[i] = row_offsets[i - 1] +
+            row_sizes[i - 1] + std::max(0.0f, layout.gap);
+    }
+
+    for (size_t i = 0; i < visible_children.size(); ++i) {
+        NodeId child = visible_children[i];
+        UiNode& child_node = tree_.GetChecked(child);
+        const size_t column = placements[i].column;
+        const size_t row = placements[i].row;
+        if (column >= resolved_columns || row >= resolved_rows) {
+            continue;
+        }
+
+        Vec2 child_size = child_node.layout.measured_size;
+        const Vec2 cell_size(
+            TrackSpanSize(
+                column_sizes, column, placements[i].column_span,
+                layout.gap),
+            TrackSpanSize(
+                row_sizes, row, placements[i].row_span, layout.gap));
+        if (layout.align_items == AlignItems::Stretch) {
+            child_size = cell_size;
+        } else {
+            child_size = Min(child_size, cell_size);
+        }
+
+        float x = column_offsets[column];
+        if (layout.align_items != AlignItems::Stretch) {
+            if (layout.justify_content == JustifyContent::Center) {
+                x += std::max(0.0f, (cell_size.x - child_size.x) * 0.5f);
+            } else if (layout.justify_content == JustifyContent::End) {
+                x += std::max(0.0f, cell_size.x - child_size.x);
+            }
+        }
+        float y = row_offsets[row];
+        if (layout.align_items == AlignItems::Center) {
+            y += std::max(0.0f, (cell_size.y - child_size.y) * 0.5f);
+        } else if (layout.align_items == AlignItems::End) {
+            y += std::max(0.0f, cell_size.y - child_size.y);
+        }
+
+        ArrangeNode(child, MakeRect(Vec2(x, y), child_size));
+    }
+}
+
+void UiContext::ArrangeStackChildren(NodeId id, const UIRect& content,
+                                     Vec2 content_size,
+                                     const LayoutStyle& layout) {
+    UiNode& node = tree_.GetChecked(id);
+    const bool horizontal = layout.mode != LayoutMode::Vertical;
+    const bool flex = layout.mode == LayoutMode::Flex;
+    if (flex && layout.flex_wrap && horizontal) {
+        ArrangeWrappedFlexChildren(id, content, content_size, layout);
+        return;
+    }
+
+    std::vector<NodeId> visible_children;
+    std::vector<float> flex_base_main;
+    std::vector<float> flex_weight;
+    float total_main = 0.0f;
+    float total_base_main = 0.0f;
+    float total_flex_weight = 0.0f;
+    for (NodeId child : node.children) {
+        const UiNode& child_node = tree_.GetChecked(child);
+        if (!child_node.visible) {
+            continue;
+        }
+        visible_children.push_back(child);
+        const Vec2 measured = child_node.layout.measured_size;
+        float child_main = horizontal ? measured.x : measured.y;
+        float child_weight = 0.0f;
+        if (flex) {
+            const LayoutStyle& child_layout =
+                child_node.resolved_style.layout;
+            child_main = ResolveFlexBasis(
+                child_layout, measured,
+                horizontal ? content_size.x : content_size.y,
+                horizontal);
+            child_main = ClampMainLength(
+                child_layout, child_main,
+                horizontal ? content_size.x : content_size.y,
+                horizontal);
+            child_weight = ResolveFlexWeight(child_layout, horizontal);
+            flex_base_main.push_back(child_main);
+            flex_weight.push_back(child_weight);
+            total_base_main += child_main;
+            total_flex_weight += child_weight;
+        }
+        if (visible_children.size() > 1) {
+            total_main += std::max(0.0f, layout.gap);
+        }
+        total_main += child_main;
+    }
+
+    float cursor = horizontal ? content.min.x : content.min.y;
+    const float available_main =
+        horizontal ? content_size.x : content_size.y;
+    if (flex && !visible_children.empty()) {
+        const float gap_total = std::max(0.0f, layout.gap) *
+            static_cast<float>(visible_children.size() - 1);
+        const float remaining = available_main - gap_total -
+            total_base_main;
+        total_main = gap_total;
+        if (remaining > 0.0f && total_flex_weight > 0.0f) {
+            for (size_t i = 0; i < flex_base_main.size(); ++i) {
+                const UiNode& child_node =
+                    tree_.GetChecked(visible_children[i]);
+                flex_base_main[i] = ClampMainLength(
+                    child_node.resolved_style.layout,
+                    flex_base_main[i] +
+                        remaining * (flex_weight[i] / total_flex_weight),
+                    available_main, horizontal);
+            }
+        } else if (remaining < 0.0f && total_base_main > 0.0f) {
+            const float deficit = -remaining;
+            for (size_t i = 0; i < flex_base_main.size(); ++i) {
+                const UiNode& child_node =
+                    tree_.GetChecked(visible_children[i]);
+                flex_base_main[i] = ClampMainLength(
+                    child_node.resolved_style.layout,
+                    flex_base_main[i] -
+                        deficit * (flex_base_main[i] / total_base_main),
+                    available_main, horizontal);
+            }
+        }
+        for (float main : flex_base_main) {
+            total_main += main;
+        }
+    }
+    if (layout.justify_content == JustifyContent::Center) {
+        cursor += std::max(0.0f, (available_main - total_main) * 0.5f);
+    } else if (layout.justify_content == JustifyContent::End) {
+        cursor += std::max(0.0f, available_main - total_main);
+    }
+    float gap = std::max(0.0f, layout.gap);
+    if (layout.justify_content == JustifyContent::SpaceBetween &&
+        visible_children.size() > 1 && total_main < available_main) {
+        float child_main = total_main -
+            gap * static_cast<float>(visible_children.size() - 1);
+        gap = (available_main - child_main) /
+            static_cast<float>(visible_children.size() - 1);
+    }
+
+    for (size_t i = 0; i < visible_children.size(); ++i) {
+        NodeId child = visible_children[i];
+        UiNode& child_node = tree_.GetChecked(child);
+        Vec2 size = child_node.layout.measured_size;
+        if (flex) {
+            if (horizontal) {
+                size.x = flex_base_main[i];
+            } else {
+                size.y = flex_base_main[i];
+            }
+        }
+        const float cross_available =
+            horizontal ? content_size.y : content_size.x;
+        float cross_offset = 0.0f;
+        if (layout.align_items == AlignItems::Stretch) {
+            if (horizontal) {
+                size.y = cross_available;
+            } else {
+                size.x = cross_available;
+            }
+        } else {
+            const float child_cross = horizontal ? size.y : size.x;
+            if (layout.align_items == AlignItems::Center) {
+                cross_offset =
+                    std::max(0.0f, (cross_available - child_cross) * 0.5f);
+            } else if (layout.align_items == AlignItems::End) {
+                cross_offset =
+                    std::max(0.0f, cross_available - child_cross);
+            }
+        }
+
+        Vec2 child_min = horizontal ?
+            Vec2(cursor, content.min.y + cross_offset) :
+            Vec2(content.min.x + cross_offset, cursor);
+        ArrangeNode(child, MakeRect(child_min, size));
+        cursor += (horizontal ? size.x : size.y) + gap;
+    }
+}
+
+void UiContext::ArrangePositionedChildren(NodeId id, const UIRect& content,
+                                          Vec2 content_size) {
+    UiNode& node = tree_.GetChecked(id);
+for (NodeId child : node.children) {
+    UiNode& child_node = tree_.GetChecked(child);
+    if (!child_node.visible) {
+        continue;
+    }
+    const LayoutStyle& child_layout = child_node.resolved_style.layout;
+    Vec2 child_size = child_node.layout.measured_size;
+    Vec2 child_min = content.min + child_layout.absolute_position;
+    if (child_layout.mode == LayoutMode::Anchor) {
+        const Vec2 anchor_min =
+            content.min + content_size * child_layout.anchor.min;
+        const Vec2 anchor_max =
+            content.min + content_size * child_layout.anchor.max;
+        if (!SameVec2(child_layout.anchor.min,
+                      child_layout.anchor.max)) {
+            child_min = anchor_min + child_layout.anchor.offset_min;
+            child_size =
+                Max(anchor_max + child_layout.anchor.offset_max -
+                        child_min,
+                    Vec2(0.0f));
+        } else {
+            child_size.x = ResolveLengthOr(
+                child_layout.width, content_size.x, child_size.x);
+            child_size.y = ResolveLengthOr(
+                child_layout.height, content_size.y, child_size.y);
+            child_min = anchor_min +
+                child_layout.absolute_position -
+                child_size * child_layout.anchor.pivot;
+        }
+    }
+    ArrangeNode(child, MakeRect(child_min, child_size));
+}
+}
+
 void UiContext::ArrangeNode(NodeId id, const UIRect& rect) {
     UiNode& node = tree_.GetChecked(id);
     if (!node.visible) {
@@ -4140,419 +4570,16 @@ void UiContext::ArrangeNode(NodeId id, const UIRect& rect) {
     }
 
     if (layout.mode == LayoutMode::Grid) {
-        std::vector<NodeId> visible_children;
-        visible_children.reserve(node.children.size());
-        for (NodeId child : node.children) {
-            const UiNode& child_node = tree_.GetChecked(child);
-            if (child_node.visible) {
-                visible_children.push_back(child);
-            }
-        }
-
-        const size_t columns =
-            GridColumnCount(layout, visible_children.size());
-        const size_t rows =
-            GridRowCount(layout, visible_children.size(), columns);
-        std::vector<GridPlacement> placements;
-        placements.reserve(visible_children.size());
-        size_t resolved_columns = columns;
-        size_t resolved_rows = rows;
-        for (size_t i = 0; i < visible_children.size(); ++i) {
-            const UiNode& child_node = tree_.GetChecked(visible_children[i]);
-            GridPlacement placement = ResolveGridPlacement(
-                child_node.resolved_style.layout, i, columns);
-            resolved_columns = std::max(
-                resolved_columns, placement.column + placement.column_span);
-            resolved_rows = std::max(
-                resolved_rows, placement.row + placement.row_span);
-            placements.push_back(placement);
-        }
-
-        std::vector<float> auto_columns(resolved_columns, 0.0f);
-        std::vector<float> auto_rows(resolved_rows, 0.0f);
-        for (size_t i = 0; i < visible_children.size(); ++i) {
-            const UiNode& child_node = tree_.GetChecked(visible_children[i]);
-            const LayoutStyle& child_layout =
-                child_node.resolved_style.layout;
-            const Vec2 child_size =
-                child_node.layout.measured_size + Vec2(
-                    HorizontalEdges(child_layout.margin),
-                    VerticalEdges(child_layout.margin));
-            AccumulateSpannedAutoTracks(
-                auto_columns, placements[i].column,
-                placements[i].column_span, child_size.x, layout.gap);
-            AccumulateSpannedAutoTracks(
-                auto_rows, placements[i].row, placements[i].row_span,
-                child_size.y, layout.gap);
-        }
-
-        const std::vector<float> column_sizes = ResolveGridTrackSizes(
-            layout.grid_columns, resolved_columns, content_size.x,
-            layout.gap, auto_columns);
-        const std::vector<float> row_sizes = ResolveGridTrackSizes(
-            layout.grid_rows, resolved_rows, content_size.y,
-            layout.gap, auto_rows);
-
-        std::vector<float> column_offsets(resolved_columns, content.min.x);
-        for (size_t i = 1; i < resolved_columns; ++i) {
-            column_offsets[i] = column_offsets[i - 1] +
-                column_sizes[i - 1] + std::max(0.0f, layout.gap);
-        }
-        std::vector<float> row_offsets(resolved_rows, content.min.y);
-        for (size_t i = 1; i < resolved_rows; ++i) {
-            row_offsets[i] = row_offsets[i - 1] +
-                row_sizes[i - 1] + std::max(0.0f, layout.gap);
-        }
-
-        for (size_t i = 0; i < visible_children.size(); ++i) {
-            NodeId child = visible_children[i];
-            UiNode& child_node = tree_.GetChecked(child);
-            const size_t column = placements[i].column;
-            const size_t row = placements[i].row;
-            if (column >= resolved_columns || row >= resolved_rows) {
-                continue;
-            }
-
-            Vec2 child_size = child_node.layout.measured_size;
-            const Vec2 cell_size(
-                TrackSpanSize(
-                    column_sizes, column, placements[i].column_span,
-                    layout.gap),
-                TrackSpanSize(
-                    row_sizes, row, placements[i].row_span, layout.gap));
-            if (layout.align_items == AlignItems::Stretch) {
-                child_size = cell_size;
-            } else {
-                child_size = Min(child_size, cell_size);
-            }
-
-            float x = column_offsets[column];
-            if (layout.align_items != AlignItems::Stretch) {
-                if (layout.justify_content == JustifyContent::Center) {
-                    x += std::max(0.0f, (cell_size.x - child_size.x) * 0.5f);
-                } else if (layout.justify_content == JustifyContent::End) {
-                    x += std::max(0.0f, cell_size.x - child_size.x);
-                }
-            }
-            float y = row_offsets[row];
-            if (layout.align_items == AlignItems::Center) {
-                y += std::max(0.0f, (cell_size.y - child_size.y) * 0.5f);
-            } else if (layout.align_items == AlignItems::End) {
-                y += std::max(0.0f, cell_size.y - child_size.y);
-            }
-
-            ArrangeNode(child, MakeRect(Vec2(x, y), child_size));
-        }
+        ArrangeGridChildren(id, content, content_size, layout);
         return;
     }
 
     if (IsStackOrFlex(layout.mode)) {
-        const bool horizontal = layout.mode != LayoutMode::Vertical;
-        const bool flex = layout.mode == LayoutMode::Flex;
-        if (flex && layout.flex_wrap && horizontal) {
-            struct FlexWrapItem {
-                NodeId node = {};
-                Vec2 measured = Vec2(0.0f);
-                float base_main = 0.0f;
-                float final_main = 0.0f;
-                float cross = 0.0f;
-                float weight = 0.0f;
-            };
-            struct FlexWrapLine {
-                size_t begin = 0;
-                size_t end = 0;
-                float base_main = 0.0f;
-                float cross = 0.0f;
-                float weight = 0.0f;
-            };
-
-            std::vector<FlexWrapItem> items;
-            std::vector<FlexWrapLine> lines;
-            FlexWrapLine current_line;
-            size_t line_count = 0;
-            const float gap_value = std::max(0.0f, layout.gap);
-            const float available_main = content_size.x;
-            auto finish_line = [&]() {
-                if (line_count == 0) {
-                    return;
-                }
-                current_line.end = items.size();
-                lines.push_back(current_line);
-                current_line = FlexWrapLine{.begin = items.size()};
-                line_count = 0;
-            };
-
-            for (NodeId child : node.children) {
-                const UiNode& child_node = tree_.GetChecked(child);
-                if (!child_node.visible) {
-                    continue;
-                }
-                const LayoutStyle& child_layout =
-                    child_node.resolved_style.layout;
-                const Vec2 measured = child_node.layout.measured_size;
-                const float base = ClampMainLength(
-                    child_layout,
-                    ResolveFlexBasis(
-                        child_layout, measured, available_main, true),
-                    available_main, true);
-                const float gap = line_count > 0 ? gap_value : 0.0f;
-                if (line_count > 0 &&
-                    current_line.base_main + gap + base > available_main) {
-                    finish_line();
-                }
-
-                const float line_gap = line_count > 0 ? gap_value : 0.0f;
-                items.push_back(FlexWrapItem{
-                    .node = child,
-                    .measured = measured,
-                    .base_main = base,
-                    .final_main = base,
-                    .cross = measured.y,
-                    .weight = ResolveFlexWeight(child_layout, true),
-                });
-                current_line.base_main += line_gap + base;
-                current_line.cross =
-                    std::max(current_line.cross, measured.y);
-                current_line.weight += items.back().weight;
-                ++line_count;
-            }
-            finish_line();
-
-            float row_y = content.min.y;
-            for (const FlexWrapLine& line : lines) {
-                const size_t item_count = line.end - line.begin;
-                const float gap_total = item_count > 1 ?
-                    gap_value * static_cast<float>(item_count - 1) : 0.0f;
-                float total_base = 0.0f;
-                for (size_t i = line.begin; i < line.end; ++i) {
-                    total_base += items[i].base_main;
-                }
-                const float remaining =
-                    available_main - gap_total - total_base;
-                if (remaining > 0.0f && line.weight > 0.0f) {
-                    for (size_t i = line.begin; i < line.end; ++i) {
-                        const UiNode& child_node =
-                            tree_.GetChecked(items[i].node);
-                        items[i].final_main = ClampMainLength(
-                            child_node.resolved_style.layout,
-                            items[i].base_main +
-                                remaining * (items[i].weight / line.weight),
-                            available_main, true);
-                    }
-                } else if (remaining < 0.0f && total_base > 0.0f) {
-                    const float deficit = -remaining;
-                    for (size_t i = line.begin; i < line.end; ++i) {
-                        const UiNode& child_node =
-                            tree_.GetChecked(items[i].node);
-                        items[i].final_main = ClampMainLength(
-                            child_node.resolved_style.layout,
-                            items[i].base_main -
-                                deficit * (items[i].base_main / total_base),
-                            available_main, true);
-                    }
-                }
-
-                float total_main = gap_total;
-                for (size_t i = line.begin; i < line.end; ++i) {
-                    total_main += items[i].final_main;
-                }
-                float cursor = content.min.x;
-                if (layout.justify_content == JustifyContent::Center) {
-                    cursor +=
-                        std::max(0.0f, (available_main - total_main) * 0.5f);
-                } else if (layout.justify_content == JustifyContent::End) {
-                    cursor += std::max(0.0f, available_main - total_main);
-                }
-
-                float item_gap = gap_value;
-                if (layout.justify_content == JustifyContent::SpaceBetween &&
-                    item_count > 1 && total_main < available_main) {
-                    const float child_main = total_main - gap_total;
-                    item_gap = (available_main - child_main) /
-                        static_cast<float>(item_count - 1);
-                }
-
-                for (size_t i = line.begin; i < line.end; ++i) {
-                    Vec2 size = items[i].measured;
-                    size.x = items[i].final_main;
-                    float cross_offset = 0.0f;
-                    if (layout.align_items == AlignItems::Stretch) {
-                        size.y = line.cross;
-                    } else if (layout.align_items == AlignItems::Center) {
-                        cross_offset =
-                            std::max(0.0f, (line.cross - size.y) * 0.5f);
-                    } else if (layout.align_items == AlignItems::End) {
-                        cross_offset = std::max(0.0f, line.cross - size.y);
-                    }
-                    ArrangeNode(
-                        items[i].node,
-                        MakeRect(Vec2(cursor, row_y + cross_offset), size));
-                    cursor += size.x + item_gap;
-                }
-                row_y += line.cross + gap_value;
-            }
-            return;
-        }
-
-        std::vector<NodeId> visible_children;
-        std::vector<float> flex_base_main;
-        std::vector<float> flex_weight;
-        float total_main = 0.0f;
-        float total_base_main = 0.0f;
-        float total_flex_weight = 0.0f;
-        for (NodeId child : node.children) {
-            const UiNode& child_node = tree_.GetChecked(child);
-            if (!child_node.visible) {
-                continue;
-            }
-            visible_children.push_back(child);
-            const Vec2 measured = child_node.layout.measured_size;
-            float child_main = horizontal ? measured.x : measured.y;
-            float child_weight = 0.0f;
-            if (flex) {
-                const LayoutStyle& child_layout =
-                    child_node.resolved_style.layout;
-                child_main = ResolveFlexBasis(
-                    child_layout, measured,
-                    horizontal ? content_size.x : content_size.y,
-                    horizontal);
-                child_main = ClampMainLength(
-                    child_layout, child_main,
-                    horizontal ? content_size.x : content_size.y,
-                    horizontal);
-                child_weight = ResolveFlexWeight(child_layout, horizontal);
-                flex_base_main.push_back(child_main);
-                flex_weight.push_back(child_weight);
-                total_base_main += child_main;
-                total_flex_weight += child_weight;
-            }
-            if (visible_children.size() > 1) {
-                total_main += std::max(0.0f, layout.gap);
-            }
-            total_main += child_main;
-        }
-
-        float cursor = horizontal ? content.min.x : content.min.y;
-        const float available_main =
-            horizontal ? content_size.x : content_size.y;
-        if (flex && !visible_children.empty()) {
-            const float gap_total = std::max(0.0f, layout.gap) *
-                static_cast<float>(visible_children.size() - 1);
-            const float remaining = available_main - gap_total -
-                total_base_main;
-            total_main = gap_total;
-            if (remaining > 0.0f && total_flex_weight > 0.0f) {
-                for (size_t i = 0; i < flex_base_main.size(); ++i) {
-                    const UiNode& child_node =
-                        tree_.GetChecked(visible_children[i]);
-                    flex_base_main[i] = ClampMainLength(
-                        child_node.resolved_style.layout,
-                        flex_base_main[i] +
-                            remaining * (flex_weight[i] / total_flex_weight),
-                        available_main, horizontal);
-                }
-            } else if (remaining < 0.0f && total_base_main > 0.0f) {
-                const float deficit = -remaining;
-                for (size_t i = 0; i < flex_base_main.size(); ++i) {
-                    const UiNode& child_node =
-                        tree_.GetChecked(visible_children[i]);
-                    flex_base_main[i] = ClampMainLength(
-                        child_node.resolved_style.layout,
-                        flex_base_main[i] -
-                            deficit * (flex_base_main[i] / total_base_main),
-                        available_main, horizontal);
-                }
-            }
-            for (float main : flex_base_main) {
-                total_main += main;
-            }
-        }
-        if (layout.justify_content == JustifyContent::Center) {
-            cursor += std::max(0.0f, (available_main - total_main) * 0.5f);
-        } else if (layout.justify_content == JustifyContent::End) {
-            cursor += std::max(0.0f, available_main - total_main);
-        }
-        float gap = std::max(0.0f, layout.gap);
-        if (layout.justify_content == JustifyContent::SpaceBetween &&
-            visible_children.size() > 1 && total_main < available_main) {
-            float child_main = total_main -
-                gap * static_cast<float>(visible_children.size() - 1);
-            gap = (available_main - child_main) /
-                static_cast<float>(visible_children.size() - 1);
-        }
-
-        for (size_t i = 0; i < visible_children.size(); ++i) {
-            NodeId child = visible_children[i];
-            UiNode& child_node = tree_.GetChecked(child);
-            Vec2 size = child_node.layout.measured_size;
-            if (flex) {
-                if (horizontal) {
-                    size.x = flex_base_main[i];
-                } else {
-                    size.y = flex_base_main[i];
-                }
-            }
-            const float cross_available =
-                horizontal ? content_size.y : content_size.x;
-            float cross_offset = 0.0f;
-            if (layout.align_items == AlignItems::Stretch) {
-                if (horizontal) {
-                    size.y = cross_available;
-                } else {
-                    size.x = cross_available;
-                }
-            } else {
-                const float child_cross = horizontal ? size.y : size.x;
-                if (layout.align_items == AlignItems::Center) {
-                    cross_offset =
-                        std::max(0.0f, (cross_available - child_cross) * 0.5f);
-                } else if (layout.align_items == AlignItems::End) {
-                    cross_offset =
-                        std::max(0.0f, cross_available - child_cross);
-                }
-            }
-
-            Vec2 child_min = horizontal ?
-                Vec2(cursor, content.min.y + cross_offset) :
-                Vec2(content.min.x + cross_offset, cursor);
-            ArrangeNode(child, MakeRect(child_min, size));
-            cursor += (horizontal ? size.x : size.y) + gap;
-        }
+        ArrangeStackChildren(id, content, content_size, layout);
         return;
     }
 
-    for (NodeId child : node.children) {
-        UiNode& child_node = tree_.GetChecked(child);
-        if (!child_node.visible) {
-            continue;
-        }
-        const LayoutStyle& child_layout = child_node.resolved_style.layout;
-        Vec2 child_size = child_node.layout.measured_size;
-        Vec2 child_min = content.min + child_layout.absolute_position;
-        if (child_layout.mode == LayoutMode::Anchor) {
-            const Vec2 anchor_min =
-                content.min + content_size * child_layout.anchor.min;
-            const Vec2 anchor_max =
-                content.min + content_size * child_layout.anchor.max;
-            if (!SameVec2(child_layout.anchor.min,
-                          child_layout.anchor.max)) {
-                child_min = anchor_min + child_layout.anchor.offset_min;
-                child_size =
-                    Max(anchor_max + child_layout.anchor.offset_max -
-                            child_min,
-                        Vec2(0.0f));
-            } else {
-                child_size.x = ResolveLengthOr(
-                    child_layout.width, content_size.x, child_size.x);
-                child_size.y = ResolveLengthOr(
-                    child_layout.height, content_size.y, child_size.y);
-                child_min = anchor_min +
-                    child_layout.absolute_position -
-                    child_size * child_layout.anchor.pivot;
-            }
-        }
-        ArrangeNode(child, MakeRect(child_min, child_size));
-    }
+    ArrangePositionedChildren(id, content, content_size);
 }
 
 void UiContext::PaintScrollbars(const UiNode& node, UiDrawList& out) {
@@ -6278,9 +6305,26 @@ bool UiContext::HandleNavigationEvent(const UiNavigationEvent& event) {
 UiInputResult UiContext::ProcessInput(const UiInputFrame& input) {
     ScopedStatsTimer timer(stats_.event_ms);
     LayoutIfNeeded();
+
+    // Event handlers may enqueue hierarchy mutations. Keep all event groups in
+    // one deferral scope so a frame observes a stable tree from pointer input
+    // through IME composition, then commits mutations in submission order.
     BeginMutationDeferral();
     UiInputResult result;
-    for (const UiPointerEvent& input_pointer : input.pointer_events) {
+    ProcessPointerEvents(input.pointer_events, &result);
+    ProcessNavigationEvents(input.navigation_events, &result);
+    ProcessKeyEvents(input.key_events, &result);
+    ProcessTextEvents(input.text_events, &result);
+    ProcessTextCompositionEvents(input.text_composition_events, &result);
+    EndMutationDeferral();
+    last_input_result_ = result;
+    return result;
+}
+
+void UiContext::ProcessPointerEvents(
+    std::span<const UiPointerEvent> events, UiInputResult* output) {
+    UiInputResult& result = *output;
+    for (const UiPointerEvent& input_pointer : events) {
         UiPointerEvent pointer = input_pointer;
         const float inverse_dpi = 1.0f / std::max(0.01f, dpi_scale_);
         pointer.position *= inverse_dpi;
@@ -6371,7 +6415,11 @@ UiInputResult UiContext::ProcessInput(const UiInputFrame& input) {
                     };
                     DispatchEvent(event);
                 }
-                const NodeId clicked = HitTest(pointer.position);
+                // Without capture, hit already came from this position. Avoid
+                // walking the UI tree a second time on every pointer release.
+                const NodeId clicked = pointer_capture.IsValid()
+                    ? HitTest(pointer.position)
+                    : hit;
                 const NodeId pressed =
                     ReleasePointerPressed(pointer.pointer_id);
                 if (tree_.IsAlive(pressed)) {
@@ -6476,15 +6524,23 @@ UiInputResult UiContext::ProcessInput(const UiInputFrame& input) {
                 break;
         }
     }
+}
 
-    for (const UiNavigationEvent& navigation : input.navigation_events) {
+void UiContext::ProcessNavigationEvents(
+    std::span<const UiNavigationEvent> events, UiInputResult* output) {
+    UiInputResult& result = *output;
+    for (const UiNavigationEvent& navigation : events) {
         if (HandleNavigationEvent(navigation)) {
             result.keyboard_consumed = true;
             result.navigation_consumed = true;
         }
     }
+}
 
-    for (const UiKeyEvent& key : input.key_events) {
+void UiContext::ProcessKeyEvents(
+    std::span<const UiKeyEvent> events, UiInputResult* output) {
+    UiInputResult& result = *output;
+    for (const UiKeyEvent& key : events) {
         if (key.type == UiKeyEventType::Down) {
             if (key.key == KeyCode::Escape && tree_.IsAlive(focused_)) {
                 if (UiNode* node = tree_.Get(focused_)) {
@@ -6565,146 +6621,9 @@ UiInputResult UiContext::ProcessInput(const UiInputFrame& input) {
             .key = key,
         };
         DispatchEvent(event);
-        if (key.type == UiKeyEventType::Down) {
-            if (UiNode* node = tree_.Get(focused_)) {
-                if (auto* input_field =
-                        std::get_if<InputFieldData>(&node->data)) {
-                    bool text_changed = false;
-                    bool caret_changed = false;
-                    const bool extend_selection =
-                        (key.modifiers & ToMask(InputModifier::Shift)) != 0;
-                    input_field->caret_byte_index = ClampUtf8Boundary(
-                        input_field->text, input_field->caret_byte_index);
-                    input_field->selection_anchor_byte_index =
-                        ClampUtf8Boundary(
-                            input_field->text,
-                            input_field->selection_anchor_byte_index);
-                    const size_t before_caret =
-                        input_field->caret_byte_index;
-                    const InputSelectionRange before_selection =
-                        GetInputSelection(*input_field);
-                    const bool primary_shortcut =
-                        IsPrimaryShortcut(key.modifiers);
-                    bool shortcut_consumed = false;
-                    switch (key.key) {
-                        case KeyCode::A:
-                            if (primary_shortcut) {
-                                SelectAllInputText(*input_field);
-                                shortcut_consumed = true;
-                            }
-                            break;
-                        case KeyCode::C:
-                            if (primary_shortcut) {
-                                const std::string selected =
-                                    GetInputSelectionText(*input_field);
-                                if (!selected.empty()) {
-                                    WriteClipboardText(selected);
-                                }
-                                shortcut_consumed = true;
-                            }
-                            break;
-                        case KeyCode::X:
-                            if (primary_shortcut) {
-                                const std::string selected =
-                                    GetInputSelectionText(*input_field);
-                                if (!selected.empty()) {
-                                    WriteClipboardText(selected);
-                                }
-                                text_changed =
-                                    DeleteInputSelection(*input_field);
-                                caret_changed = text_changed;
-                                shortcut_consumed = true;
-                            }
-                            break;
-                        case KeyCode::V:
-                            if (primary_shortcut) {
-                                text_changed = InsertInputText(
-                                    *input_field, ReadClipboardText());
-                                caret_changed = text_changed;
-                                shortcut_consumed = true;
-                            }
-                            break;
-                        case KeyCode::Left: {
-                            const size_t next =
-                                before_selection.active && !extend_selection ?
-                                    before_selection.start :
-                                    PreviousUtf8Boundary(
-                                        input_field->text,
-                                        input_field->caret_byte_index);
-                            SetInputCaret(
-                                *input_field, next, extend_selection);
-                            break;
-                        }
-                        case KeyCode::Right: {
-                            const size_t next =
-                                before_selection.active && !extend_selection ?
-                                    before_selection.end :
-                                    NextUtf8Boundary(
-                                        input_field->text,
-                                        input_field->caret_byte_index);
-                            SetInputCaret(
-                                *input_field, next, extend_selection);
-                            break;
-                        }
-                        case KeyCode::Home:
-                            SetInputCaret(*input_field, 0, extend_selection);
-                            break;
-                        case KeyCode::End:
-                            SetInputCaret(
-                                *input_field, input_field->text.size(),
-                                extend_selection);
-                            break;
-                        case KeyCode::Backspace:
-                            text_changed =
-                                DeleteInputSelection(*input_field) ||
-                                DeletePreviousUtf8Codepoint(
-                                    input_field->text,
-                                    input_field->caret_byte_index);
-                            caret_changed = text_changed;
-                            break;
-                        case KeyCode::Delete:
-                            text_changed =
-                                DeleteInputSelection(*input_field) ||
-                                DeleteNextUtf8Codepoint(
-                                    input_field->text,
-                                    input_field->caret_byte_index);
-                            caret_changed = text_changed;
-                            break;
-                        case KeyCode::Enter:
-                            CommitTwoWayBinding(
-                                focused_, UiProperty::Text,
-                                std::string(input_field->text),
-                                BindingUpdateSourceTrigger::OnCommit);
-                            break;
-                        default:
-                            break;
-                    }
-                    const InputSelectionRange after_selection =
-                        GetInputSelection(*input_field);
-                    caret_changed = caret_changed ||
-                        before_caret != input_field->caret_byte_index ||
-                        before_selection.active != after_selection.active ||
-                        before_selection.start != after_selection.start ||
-                        before_selection.end != after_selection.end;
-                    if (text_changed || caret_changed) {
-                        tree_.MarkDirty(
-                            focused_,
-                            DirtyFlags::Text | DirtyFlags::Layout |
-                                DirtyFlags::Paint);
-                        layout_dirty_ = layout_dirty_ || text_changed;
-                        paint_dirty_ = true;
-                    }
-                    if (text_changed) {
-                        CommitTwoWayBinding(
-                            focused_, UiProperty::Text,
-                            std::string(input_field->text));
-                    }
-                    if (text_changed || caret_changed || shortcut_consumed ||
-                        key.key == KeyCode::Enter) {
-                        continue;
-                    }
-                }
-            }
+        if (key.type == UiKeyEventType::Down &&
+            HandleFocusedInputFieldKey(key)) {
+            continue;
         }
         if (key.type == UiKeyEventType::Down &&
             (key.key == KeyCode::Enter || key.key == KeyCode::Space)) {
@@ -6739,7 +6658,127 @@ UiInputResult UiContext::ProcessInput(const UiInputFrame& input) {
             }
         }
     }
-    if (!input.text_events.empty() && tree_.IsAlive(focused_)) {
+}
+
+bool UiContext::HandleFocusedInputFieldKey(const UiKeyEvent& key) {
+    UiNode* node = tree_.Get(focused_);
+    auto* input = node ? std::get_if<InputFieldData>(&node->data) : nullptr;
+    if (!input) {
+        return false;
+    }
+
+    bool text_changed = false;
+    bool caret_changed = false;
+    bool shortcut_consumed = false;
+    const bool extend_selection =
+        (key.modifiers & ToMask(InputModifier::Shift)) != 0;
+    input->caret_byte_index =
+        ClampUtf8Boundary(input->text, input->caret_byte_index);
+    input->selection_anchor_byte_index =
+        ClampUtf8Boundary(input->text, input->selection_anchor_byte_index);
+    const size_t before_caret = input->caret_byte_index;
+    const InputSelectionRange before_selection = GetInputSelection(*input);
+    const bool primary_shortcut = IsPrimaryShortcut(key.modifiers);
+
+    switch (key.key) {
+        case KeyCode::A:
+            if (primary_shortcut) {
+                SelectAllInputText(*input);
+                shortcut_consumed = true;
+            }
+            break;
+        case KeyCode::C:
+            if (primary_shortcut) {
+                const std::string selected = GetInputSelectionText(*input);
+                if (!selected.empty()) {
+                    WriteClipboardText(selected);
+                }
+                shortcut_consumed = true;
+            }
+            break;
+        case KeyCode::X:
+            if (primary_shortcut) {
+                const std::string selected = GetInputSelectionText(*input);
+                if (!selected.empty()) {
+                    WriteClipboardText(selected);
+                }
+                text_changed = DeleteInputSelection(*input);
+                caret_changed = text_changed;
+                shortcut_consumed = true;
+            }
+            break;
+        case KeyCode::V:
+            if (primary_shortcut) {
+                text_changed = InsertInputText(*input, ReadClipboardText());
+                caret_changed = text_changed;
+                shortcut_consumed = true;
+            }
+            break;
+        case KeyCode::Left: {
+            const size_t next = before_selection.active && !extend_selection
+                ? before_selection.start
+                : PreviousUtf8Boundary(input->text, input->caret_byte_index);
+            SetInputCaret(*input, next, extend_selection);
+            break;
+        }
+        case KeyCode::Right: {
+            const size_t next = before_selection.active && !extend_selection
+                ? before_selection.end
+                : NextUtf8Boundary(input->text, input->caret_byte_index);
+            SetInputCaret(*input, next, extend_selection);
+            break;
+        }
+        case KeyCode::Home:
+            SetInputCaret(*input, 0, extend_selection);
+            break;
+        case KeyCode::End:
+            SetInputCaret(*input, input->text.size(), extend_selection);
+            break;
+        case KeyCode::Backspace:
+            text_changed = DeleteInputSelection(*input) ||
+                           DeletePreviousUtf8Codepoint(
+                               input->text, input->caret_byte_index);
+            caret_changed = text_changed;
+            break;
+        case KeyCode::Delete:
+            text_changed = DeleteInputSelection(*input) ||
+                           DeleteNextUtf8Codepoint(
+                               input->text, input->caret_byte_index);
+            caret_changed = text_changed;
+            break;
+        case KeyCode::Enter:
+            CommitTwoWayBinding(
+                focused_, UiProperty::Text, std::string(input->text),
+                BindingUpdateSourceTrigger::OnCommit);
+            break;
+        default:
+            break;
+    }
+
+    const InputSelectionRange after_selection = GetInputSelection(*input);
+    caret_changed = caret_changed || before_caret != input->caret_byte_index ||
+                    before_selection.active != after_selection.active ||
+                    before_selection.start != after_selection.start ||
+                    before_selection.end != after_selection.end;
+    if (text_changed || caret_changed) {
+        tree_.MarkDirty(
+            focused_, DirtyFlags::Text | DirtyFlags::Layout |
+                          DirtyFlags::Paint);
+        layout_dirty_ = layout_dirty_ || text_changed;
+        paint_dirty_ = true;
+    }
+    if (text_changed) {
+        CommitTwoWayBinding(
+            focused_, UiProperty::Text, std::string(input->text));
+    }
+    return text_changed || caret_changed || shortcut_consumed ||
+           key.key == KeyCode::Enter;
+}
+
+void UiContext::ProcessTextEvents(
+    std::span<const std::string> events, UiInputResult* output) {
+    UiInputResult& result = *output;
+    if (!events.empty() && tree_.IsAlive(focused_)) {
         if (UiNode* node = tree_.Get(focused_)) {
             if (auto* input_field =
                     std::get_if<InputFieldData>(&node->data)) {
@@ -6747,7 +6786,7 @@ UiInputResult UiContext::ProcessInput(const UiInputFrame& input) {
                     input_field->text, input_field->caret_byte_index);
                 ClearInputComposition(*input_field);
                 bool text_changed = DeleteInputSelection(*input_field);
-                for (const std::string& text : input.text_events) {
+                for (const std::string& text : events) {
                     const std::string sanitized = SanitizeUtf8(text);
                     if (sanitized.empty()) {
                         continue;
@@ -6772,8 +6811,13 @@ UiInputResult UiContext::ProcessInput(const UiInputFrame& input) {
             }
         }
     }
-    if (!input.text_composition_events.empty() &&
-        tree_.IsAlive(focused_)) {
+}
+
+void UiContext::ProcessTextCompositionEvents(
+    std::span<const UiTextCompositionEvent> events,
+    UiInputResult* output) {
+    UiInputResult& result = *output;
+    if (!events.empty() && tree_.IsAlive(focused_)) {
         if (UiNode* node = tree_.Get(focused_)) {
             if (auto* input_field =
                     std::get_if<InputFieldData>(&node->data)) {
@@ -6789,8 +6833,7 @@ UiInputResult UiContext::ProcessInput(const UiInputFrame& input) {
                     ClampUtf8Boundary(
                         input_field->text,
                         input_field->composition_anchor_byte_index);
-                for (const UiTextCompositionEvent& composition :
-                     input.text_composition_events) {
+                for (const UiTextCompositionEvent& composition : events) {
                     result.keyboard_consumed = true;
                     switch (composition.type) {
                         case UiTextCompositionEventType::Update: {
@@ -6871,9 +6914,6 @@ UiInputResult UiContext::ProcessInput(const UiInputFrame& input) {
             }
         }
     }
-    EndMutationDeferral();
-    last_input_result_ = result;
-    return result;
 }
 
 bool UiContext::WantsPointerCapture() const {

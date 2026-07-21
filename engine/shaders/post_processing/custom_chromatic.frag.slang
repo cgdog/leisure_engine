@@ -22,5 +22,5 @@ float4 main(PSInput input) : SV_Target0 {
     float red = gSource.Sample(sourceUv + sourceOffset).r;
     float green = gSource.Sample(sourceUv).g;
     float blue = gSource.Sample(sourceUv - sourceOffset).b;
-    return float4(red, green, blue, 1.0);
+    return float4(red, green, blue, gSource.Sample(sourceUv).a);
 }

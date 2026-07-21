@@ -235,6 +235,10 @@ public:
     /** Selects a clip by index or name and resets its playback time. */
     bool SetAnimation(uint32_t animation_index);
     bool SetAnimation(const std::string& animation_name);
+    /** Restricts playback to a validated sub-range of the selected clip. */
+    bool SetPlaybackRange(float start_time, float end_time);
+    /** Restores playback across the selected clip's complete duration. */
+    void ClearPlaybackRange();
     /** Controls and queries clip playback, looping, and speed. */
     void SetPlaying(bool playing) { playing_ = playing; }
     bool IsPlaying() const { return playing_; }
@@ -246,6 +250,24 @@ public:
     void Seek(float time);
     void Update(float delta_time);
     void ResetPose();
+
+    /**
+     * Applies a persistent multiplicative scale to one animated model node.
+     * The multiplier is evaluated after clip sampling, so applications can
+     * layer procedural body-part proportions over an authored animation.
+     * Explicit-matrix nodes are rejected because they have no safe TRS base.
+     */
+    bool SetNodeScaleMultiplier(uint32_t node_index,
+                                const Vec3& multiplier);
+    /**
+     * Scales one node's authored rotational motion around its rest rotation.
+     * Zero freezes the node at rest, one preserves the clip, and values above
+     * one exaggerate its motion. The value is clamped to a safe range;
+     * explicit-matrix nodes are rejected.
+     */
+    bool SetNodeRotationAmplitude(uint32_t node_index, float amplitude);
+    /** Clears all procedural pose modifiers while preserving playback state. */
+    void ClearNodePoseModifiers();
 
     /** Returns current clip index, time, and duration. */
     uint32_t GetAnimationIndex() const { return animation_index_; }
@@ -270,8 +292,12 @@ private:
     const ModelResource* model_ = nullptr;
     std::vector<ModelNodeTransform> local_pose_;
     std::vector<Mat4> node_world_transforms_;
+    std::vector<Vec3> node_scale_multipliers_;
+    std::vector<float> node_rotation_amplitudes_;
     uint32_t animation_index_ = 0;
     float time_ = 0.0f;
+    float playback_start_time_ = 0.0f;
+    float playback_end_time_ = -1.0f;
     float speed_ = 1.0f;
     bool playing_ = true;
     bool looping_ = true;

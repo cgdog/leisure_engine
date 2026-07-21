@@ -312,6 +312,8 @@ leisure_attach_engine_slang_dxil_assets(
         "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/engine/shaders")
 
 if(LEISURE_BUILD_EXAMPLES)
+    # All examples share one runtime output directory. Prepare its assets in a
+    # single target so parallel example links never race on copy_directory.
     add_custom_target(leisure_example_assets ALL
         COMMAND ${CMAKE_COMMAND} -E make_directory "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/gltf_demo"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -366,6 +368,9 @@ if(LEISURE_BUILD_EXAMPLES)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/audio/ui.mp3"
                 "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/audio/ui.mp3"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${PROJECT_SOURCE_DIR}/examples/model_loading"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game"
         COMMENT "Copying example assets"
     )
     add_dependencies(leisure_example_assets leisure_runtime_assets)
@@ -377,7 +382,9 @@ if(LEISURE_BUILD_EXAMPLES)
             physics_falling physics_character instancing particles render_texture
             post_processing runtime_overlay frustum_culling forward_plus_lights
             deferred_rendering terrain pbr_refraction pbr_scattering
-            audio_demo serialization_demo)
+            audio_demo serialization_demo model_loading custom_mesh
+            multithreaded_rendering retained_runtime_ui scene_picking
+            tower_defense island_outpost)
         if(TARGET ${leisure_example_target})
             add_dependencies(${leisure_example_target} leisure_example_assets)
         endif()

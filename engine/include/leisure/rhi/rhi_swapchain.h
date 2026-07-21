@@ -63,6 +63,8 @@ namespace leisure {
         uint32_t width = 0;
         uint32_t height = 0;
         uint32_t max_frames_in_flight = 3;
+        /** Requests an alpha-composited native presentation surface. */
+        bool transparent = false;
         /** Product-level presentation goal mapped by the active RHI backend. */
         PresentationPolicy presentation_policy =
             PresentationPolicy::Synchronized;

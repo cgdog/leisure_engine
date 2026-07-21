@@ -9,6 +9,7 @@
 
 #include <D3D12MemAlloc.h>
 #include <d3d12.h>
+#include <dcomp.h>
 #include <dxgi1_6.h>
 #include <windows.h>
 #include <wrl/client.h>
@@ -2142,6 +2143,19 @@ public:
       device_->WaitIdle();
     }
     ReleaseBuffers();
+    if (uses_direct_composition_ && composition_device_) {
+      if (composition_visual_) {
+        composition_visual_->SetContent(nullptr);
+      }
+      if (composition_target_) {
+        composition_target_->SetRoot(nullptr);
+      }
+      composition_device_->Commit();
+    }
+    swapchain_.Reset();
+    composition_visual_.Reset();
+    composition_target_.Reset();
+    composition_device_.Reset();
   }
 
   bool Initialize(IRHIDevice *device, const RHINativeSurface &surface,
@@ -2184,19 +2198,53 @@ public:
     desc.BufferCount = buffer_count_;
     desc.Scaling = DXGI_SCALING_STRETCH;
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-    desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    const bool transparent_surface =
+        glfwGetWindowAttrib(window, GLFW_TRANSPARENT_FRAMEBUFFER) == GLFW_TRUE;
+    desc.AlphaMode = transparent_surface ? DXGI_ALPHA_MODE_PREMULTIPLIED
+                                         : DXGI_ALPHA_MODE_IGNORE;
     desc.Flags = swapchain_flags_;
     ComPtr<IDXGISwapChain1> base_swapchain;
-    if (!CheckHR(device_->NativeFactory()->CreateSwapChainForHwnd(
-                     device_->NativeGraphicsQueue(), hwnd_, &desc, nullptr,
-                     nullptr, &base_swapchain),
-                 "swapchain creation") ||
+    if (transparent_surface) {
+      if (!CheckHR(device_->NativeFactory()->CreateSwapChainForComposition(
+                       device_->NativeGraphicsQueue(), &desc, nullptr,
+                       &base_swapchain),
+                   "transparent composition swapchain creation") ||
+          !CheckHR(DCompositionCreateDevice(
+                       nullptr, IID_PPV_ARGS(&composition_device_)),
+                   "DirectComposition device creation") ||
+          !CheckHR(composition_device_->CreateTargetForHwnd(
+                       hwnd_, TRUE, &composition_target_),
+                   "DirectComposition target creation") ||
+          !CheckHR(composition_device_->CreateVisual(&composition_visual_),
+                   "DirectComposition visual creation") ||
+          !CheckHR(composition_visual_->SetContent(base_swapchain.Get()),
+                   "DirectComposition swapchain binding") ||
+          !CheckHR(composition_target_->SetRoot(composition_visual_.Get()),
+                   "DirectComposition root binding") ||
+          !CheckHR(composition_device_->Commit(),
+                   "DirectComposition initial commit")) {
+        return false;
+      }
+      SetWindowLongPtrW(
+          hwnd_, GWL_EXSTYLE,
+          GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) | WS_EX_NOREDIRECTIONBITMAP);
+      uses_direct_composition_ = true;
+      LOG_INFO("D3D12 transparent DirectComposition swapchain enabled");
+    } else if (!CheckHR(device_->NativeFactory()->CreateSwapChainForHwnd(
+                            device_->NativeGraphicsQueue(), hwnd_, &desc,
+                            nullptr, nullptr, &base_swapchain),
+                        "swapchain creation")) {
+      return false;
+    }
+    if (
         !CheckHR(base_swapchain.As(&swapchain_),
                  "IDXGISwapChain3 query")) {
       return false;
     }
-    device_->NativeFactory()->MakeWindowAssociation(
-        hwnd_, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
+    if (!uses_direct_composition_) {
+      device_->NativeFactory()->MakeWindowAssociation(
+          hwnd_, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
+    }
     return CreateBuffers();
   }
 
@@ -2481,8 +2529,12 @@ private:
   uint32_t buffer_count_ = 0;
   UINT swapchain_flags_ = 0;
   bool allow_tearing_ = false;
+  bool uses_direct_composition_ = false;
   const DXGI_FORMAT native_format_ = DXGI_FORMAT_B8G8R8A8_UNORM;
   ComPtr<IDXGISwapChain3> swapchain_;
+  ComPtr<IDCompositionDevice> composition_device_;
+  ComPtr<IDCompositionTarget> composition_target_;
+  ComPtr<IDCompositionVisual> composition_visual_;
   std::vector<ComPtr<ID3D12Resource>> backbuffers_;
   std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> rtvs_;
   std::vector<RHITextureState> states_;

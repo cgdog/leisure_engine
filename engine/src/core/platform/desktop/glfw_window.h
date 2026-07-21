@@ -76,9 +76,15 @@ namespace leisure {
         bool IsAlwaysOnTop() const override;
         bool SetMousePassthrough(bool passthrough) override;
         bool IsMousePassthrough() const override;
+        bool SetVisible(bool visible) override;
+        bool IsVisible() const override;
         bool SetCursorCaptured(bool captured) override;
         bool IsCursorCaptured() const override;
+        bool SetTransparent(bool transparent) override;
         bool IsTransparent() const override;
+        bool SetDesktopIntegration(DesktopIntegrationMode mode) override;
+        DesktopIntegrationMode GetDesktopIntegration() const override;
+        bool SetTrayIcon(const TrayIconConfig& config) override;
 
         /**
          * @brief Sets the callback for window resize events.

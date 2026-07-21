@@ -10,6 +10,7 @@
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 #include <windows.h>
+#include <shellapi.h>
 #endif
 #include <leisure/core/logger.h>
 
@@ -304,6 +305,27 @@ namespace leisure {
          * @brief Destroys the implementation and cleans up GLFW resources.
          */
         ~Impl() {
+#if defined(_WIN32)
+            if (tray_icon_visible_) {
+                SetTrayIcon({});
+            }
+            if (desktop_integration_ == DesktopIntegrationMode::DesktopBackground) {
+                SetDesktopIntegration(DesktopIntegrationMode::Normal);
+            }
+            if (window_) {
+                if (HWND hwnd = glfwGetWin32Window(window_)) {
+                    SetWindowLongPtrW(
+                        hwnd, GWL_EXSTYLE,
+                        GetWindowLongPtrW(hwnd, GWL_EXSTYLE) &
+                            ~static_cast<LONG_PTR>(WS_EX_NOREDIRECTIONBITMAP));
+                    if (original_window_proc_) {
+                        SetWindowLongPtrW(hwnd, GWLP_WNDPROC,
+                            reinterpret_cast<LONG_PTR>(original_window_proc_));
+                    }
+                    RemovePropW(hwnd, L"LeisureWindowImpl");
+                }
+            }
+#endif
             if (window_) {
                 glfwDestroyWindow(window_);
                 LOG_INFO("Window destroyed");
@@ -386,6 +408,15 @@ namespace leisure {
                 !SetWindowMode(config_.mode)) {
                 return false;
             }
+#if defined(_WIN32)
+            if (config_.desktop_integration != DesktopIntegrationMode::Normal &&
+                !SetDesktopIntegration(config_.desktop_integration)) {
+                return false;
+            }
+            if (config_.tray_icon.visible && !SetTrayIcon(config_.tray_icon)) {
+                return false;
+            }
+#endif
             
             return true;
         }
@@ -520,6 +551,20 @@ namespace leisure {
                    glfwGetWindowAttrib(window_, GLFW_MOUSE_PASSTHROUGH);
         }
 
+        bool SetVisible(bool visible) {
+            if (!window_) return false;
+            if (visible) {
+                glfwShowWindow(window_);
+            } else {
+                glfwHideWindow(window_);
+            }
+            return IsVisible() == visible;
+        }
+
+        bool IsVisible() const {
+            return window_ && glfwGetWindowAttrib(window_, GLFW_VISIBLE);
+        }
+
         bool SetCursorCaptured(bool captured) {
             if (!window_) {
                 return false;
@@ -539,10 +584,239 @@ namespace leisure {
                    glfwGetInputMode(window_, GLFW_CURSOR) ==
                        GLFW_CURSOR_DISABLED;
         }
-        bool IsTransparent() const {
-            return window_ &&
-                   glfwGetWindowAttrib(window_, GLFW_TRANSPARENT_FRAMEBUFFER);
+        bool SetTransparent(bool transparent) {
+            if (!window_ ||
+                (transparent && glfwGetWindowAttrib(
+                    window_, GLFW_TRANSPARENT_FRAMEBUFFER) != GLFW_TRUE)) {
+                return false;
+            }
+            transparent_enabled_ = transparent;
+            return true;
         }
+        bool IsTransparent() const {
+            return window_ && transparent_enabled_;
+        }
+
+        bool SetDesktopIntegration(DesktopIntegrationMode mode) {
+#if defined(_WIN32)
+            if (!window_) return false;
+            if (mode == desktop_integration_) return true;
+            HWND hwnd = glfwGetWin32Window(window_);
+            if (!hwnd) return false;
+            if (mode == DesktopIntegrationMode::DesktopBackground) {
+                HWND progman = FindWindowW(L"Progman", nullptr);
+                if (!progman) return false;
+                DWORD_PTR ignored = 0;
+                SendMessageTimeoutW(progman, 0x052Cu, 0, 0,
+                                    SMTO_NORMAL, 1000, &ignored);
+                struct Search { HWND worker = nullptr; } search;
+                EnumWindows([](HWND top, LPARAM data) -> BOOL {
+                    HWND def_view = FindWindowExW(top, nullptr,
+                                                  L"SHELLDLL_DefView", nullptr);
+                    if (!def_view) return TRUE;
+                    auto* result = reinterpret_cast<Search*>(data);
+                    result->worker = FindWindowExW(nullptr, top,
+                                                   L"WorkerW", nullptr);
+                    return FALSE;
+                }, reinterpret_cast<LPARAM>(&search));
+                HWND host = search.worker ? search.worker : progman;
+                RECT bounds{};
+                if (!GetClientRect(host, &bounds)) return false;
+                desktop_previous_parent_ = GetParent(hwnd);
+                desktop_previous_style_ = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                desktop_previous_ex_style_ =
+                    GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                glfwGetWindowPos(window_, &windowed_x_, &windowed_y_);
+                glfwGetWindowSize(window_, &windowed_width_, &windowed_height_);
+                SetLastError(ERROR_SUCCESS);
+                const HWND previous = SetParent(hwnd, host);
+                if (!previous && GetLastError() != ERROR_SUCCESS) return false;
+                SetWindowLongPtrW(
+                    hwnd, GWL_STYLE,
+                    (desktop_previous_style_ &
+                     ~(WS_OVERLAPPEDWINDOW | WS_POPUP)) |
+                        WS_CHILD | WS_VISIBLE);
+                SetWindowPos(hwnd, HWND_BOTTOM, 0, 0,
+                             bounds.right - bounds.left,
+                             bounds.bottom - bounds.top,
+                             SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+                LOG_INFO("Window attached to desktop {} host",
+                         search.worker ? "WorkerW" : "Progman fallback");
+            } else {
+                SetLastError(ERROR_SUCCESS);
+                const HWND previous = SetParent(hwnd, desktop_previous_parent_);
+                if (!previous && GetLastError() != ERROR_SUCCESS) return false;
+                SetWindowLongPtrW(
+                    hwnd, GWL_STYLE,
+                    desktop_previous_style_ != 0
+                        ? desktop_previous_style_
+                        : (config_.decorated ? WS_OVERLAPPEDWINDOW : WS_POPUP));
+                if (desktop_previous_ex_style_ != 0) {
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
+                                      desktop_previous_ex_style_);
+                }
+                SetWindowPos(hwnd, nullptr, windowed_x_, windowed_y_,
+                             std::max(windowed_width_, 1),
+                             std::max(windowed_height_, 1),
+                             SWP_FRAMECHANGED | SWP_NOZORDER | SWP_SHOWWINDOW);
+                desktop_previous_parent_ = nullptr;
+                desktop_previous_style_ = 0;
+                desktop_previous_ex_style_ = 0;
+                LOG_INFO("Window detached from desktop WorkerW host");
+            }
+            desktop_integration_ = mode;
+            return true;
+#else
+            (void)mode;
+            return false;
+#endif
+        }
+
+        DesktopIntegrationMode GetDesktopIntegration() const {
+            return desktop_integration_;
+        }
+
+        bool SetTrayIcon(const TrayIconConfig& config) {
+#if defined(_WIN32)
+            if (!window_) return false;
+            HWND hwnd = glfwGetWin32Window(window_);
+            if (!hwnd) return false;
+            config_.tray_icon = config;
+            if (!config.visible && !tray_icon_visible_ &&
+                !original_window_proc_) {
+                return true;
+            }
+            if (!original_window_proc_) {
+                SetPropW(hwnd, L"LeisureWindowImpl", this);
+                original_window_proc_ = reinterpret_cast<WNDPROC>(
+                    SetWindowLongPtrW(hwnd, GWLP_WNDPROC,
+                        reinterpret_cast<LONG_PTR>(&ShellWindowProc)));
+                taskbar_created_message_ = RegisterWindowMessageW(
+                    L"TaskbarCreated");
+            }
+            NOTIFYICONDATAW data{};
+            data.cbSize = sizeof(data);
+            data.hWnd = hwnd;
+            data.uID = 1;
+            if (!config.visible) {
+                const bool result = !tray_icon_visible_ ||
+                    Shell_NotifyIconW(NIM_DELETE, &data) != FALSE;
+                tray_icon_visible_ = false;
+                return result;
+            }
+            data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
+            data.uCallbackMessage = kTrayCallbackMessage;
+            data.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+            std::wstring tooltip;
+            if (!config.tooltip.empty()) {
+                const int count = MultiByteToWideChar(CP_UTF8, 0,
+                    config.tooltip.c_str(), -1, nullptr, 0);
+                if (count > 1) {
+                    tooltip.resize(static_cast<size_t>(count));
+                    MultiByteToWideChar(CP_UTF8, 0, config.tooltip.c_str(), -1,
+                                        tooltip.data(), count);
+                    tooltip.resize(static_cast<size_t>(count - 1));
+                }
+            }
+            wcsncpy_s(data.szTip, tooltip.empty() ? L"Leisure Engine" :
+                      tooltip.c_str(), _TRUNCATE);
+            const DWORD action = tray_icon_visible_ ? NIM_MODIFY : NIM_ADD;
+            if (!Shell_NotifyIconW(action, &data)) return false;
+            tray_icon_visible_ = true;
+            return true;
+#else
+            (void)config;
+            return false;
+#endif
+        }
+
+#if defined(_WIN32)
+        static constexpr UINT kTrayCallbackMessage = WM_APP + 0x36u;
+        static LRESULT CALLBACK ShellWindowProc(HWND hwnd, UINT message,
+                                                WPARAM wparam,
+                                                LPARAM lparam) {
+            auto* self = reinterpret_cast<Impl*>(
+                GetPropW(hwnd, L"LeisureWindowImpl"));
+            if (!self) return DefWindowProcW(hwnd, message, wparam, lparam);
+            if (self->taskbar_created_message_ != 0 &&
+                message == self->taskbar_created_message_) {
+                const bool restore_desktop = self->desktop_integration_ ==
+                    DesktopIntegrationMode::DesktopBackground;
+                self->tray_icon_visible_ = false;
+                if (self->config_.tray_icon.visible)
+                    self->SetTrayIcon(self->config_.tray_icon);
+                if (restore_desktop) {
+                    const HWND restore_parent = self->desktop_previous_parent_;
+                    const LONG_PTR restore_style =
+                        self->desktop_previous_style_;
+                    const LONG_PTR restore_ex_style =
+                        self->desktop_previous_ex_style_;
+                    const int restore_x = self->windowed_x_;
+                    const int restore_y = self->windowed_y_;
+                    const int restore_width = self->windowed_width_;
+                    const int restore_height = self->windowed_height_;
+                    self->desktop_integration_ = DesktopIntegrationMode::Normal;
+                    if (self->SetDesktopIntegration(
+                            DesktopIntegrationMode::DesktopBackground)) {
+                        // Reattachment captures the temporary child state.
+                        // Keep the original pre-desktop state so a later user
+                        // toggle still restores the actual normal window.
+                        self->desktop_previous_parent_ = restore_parent;
+                        self->desktop_previous_style_ = restore_style;
+                        self->desktop_previous_ex_style_ = restore_ex_style;
+                        self->windowed_x_ = restore_x;
+                        self->windowed_y_ = restore_y;
+                        self->windowed_width_ = restore_width;
+                        self->windowed_height_ = restore_height;
+                    }
+                }
+                return 0;
+            }
+            if (message == kTrayCallbackMessage &&
+                (static_cast<UINT>(lparam) == WM_LBUTTONUP ||
+                 static_cast<UINT>(lparam) == WM_LBUTTONDBLCLK)) {
+                self->SetVisible(true);
+                SetForegroundWindow(hwnd);
+                return 0;
+            }
+            if (message == kTrayCallbackMessage &&
+                static_cast<UINT>(lparam) == WM_RBUTTONUP) {
+                HMENU menu = CreatePopupMenu();
+                if (menu) {
+                    AppendMenuW(menu, MF_STRING, 1,
+                                IsWindowVisible(hwnd) ? L"Hide" : L"Show");
+                    AppendMenuW(menu, MF_STRING, 2,
+                        self->desktop_integration_ ==
+                                DesktopIntegrationMode::DesktopBackground
+                            ? L"Leave desktop background"
+                            : L"Use as desktop background");
+                    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                    AppendMenuW(menu, MF_STRING, 3, L"Exit");
+                    POINT point{};
+                    GetCursorPos(&point);
+                    SetForegroundWindow(hwnd);
+                    const UINT command = TrackPopupMenu(
+                        menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                        point.x, point.y, 0, hwnd, nullptr);
+                    DestroyMenu(menu);
+                    if (command == 1) {
+                        self->SetVisible(!self->IsVisible());
+                    } else if (command == 2) {
+                        self->SetDesktopIntegration(
+                            self->desktop_integration_ ==
+                                    DesktopIntegrationMode::DesktopBackground
+                                ? DesktopIntegrationMode::Normal
+                                : DesktopIntegrationMode::DesktopBackground);
+                    } else if (command == 3 && self->window_) {
+                        glfwSetWindowShouldClose(self->window_, GLFW_TRUE);
+                    }
+                }
+                return 0;
+            }
+            return CallWindowProcW(self->original_window_proc_, hwnd, message,
+                                   wparam, lparam);
+        }
+#endif
 
         /**
          * @brief Sets resize callback.
@@ -634,11 +908,22 @@ namespace leisure {
 
         static void WindowCloseCallback(GLFWwindow* window) {
             auto* self = static_cast<Impl*>(glfwGetWindowUserPointer(window));
-            if (!self || !self->close_callback_) {
+            if (!self) {
                 return;
             }
 
-            if (!self->close_callback_()) {
+#if defined(_WIN32)
+            // With a tray icon, the title-bar close button means "hide".
+            // The tray menu's Exit command sets the close flag directly and
+            // therefore remains the only shell action that terminates.
+            if (self->tray_icon_visible_) {
+                glfwSetWindowShouldClose(window, GLFW_FALSE);
+                self->SetVisible(false);
+                return;
+            }
+#endif
+
+            if (self->close_callback_ && !self->close_callback_()) {
                 glfwSetWindowShouldClose(window, GLFW_FALSE);
             }
         }
@@ -719,6 +1004,17 @@ namespace leisure {
         std::function<void(const MouseMoveEvent&)> mouse_move_callback_;
         std::function<void(const MouseScrollEvent&)> mouse_scroll_callback_;
         std::function<void(const TextInputEvent&)> text_input_callback_;
+        DesktopIntegrationMode desktop_integration_ =
+            DesktopIntegrationMode::Normal;
+        bool transparent_enabled_ = config_.transparent;
+#if defined(_WIN32)
+        HWND desktop_previous_parent_ = nullptr;
+        LONG_PTR desktop_previous_style_ = 0;
+        LONG_PTR desktop_previous_ex_style_ = 0;
+        bool tray_icon_visible_ = false;
+        WNDPROC original_window_proc_ = nullptr;
+        UINT taskbar_created_message_ = 0;
+#endif
     };
 
     GLFWWindow::GLFWWindow(const WindowConfig& config)
@@ -793,6 +1089,10 @@ namespace leisure {
     bool GLFWWindow::IsMousePassthrough() const {
         return impl_->IsMousePassthrough();
     }
+    bool GLFWWindow::SetVisible(bool visible) {
+        return impl_->SetVisible(visible);
+    }
+    bool GLFWWindow::IsVisible() const { return impl_->IsVisible(); }
 
     bool GLFWWindow::SetCursorCaptured(bool captured) {
         return impl_->SetCursorCaptured(captured);
@@ -801,7 +1101,19 @@ namespace leisure {
     bool GLFWWindow::IsCursorCaptured() const {
         return impl_->IsCursorCaptured();
     }
+    bool GLFWWindow::SetTransparent(bool transparent) {
+        return impl_->SetTransparent(transparent);
+    }
     bool GLFWWindow::IsTransparent() const { return impl_->IsTransparent(); }
+    bool GLFWWindow::SetDesktopIntegration(DesktopIntegrationMode mode) {
+        return impl_->SetDesktopIntegration(mode);
+    }
+    DesktopIntegrationMode GLFWWindow::GetDesktopIntegration() const {
+        return impl_->GetDesktopIntegration();
+    }
+    bool GLFWWindow::SetTrayIcon(const TrayIconConfig& config) {
+        return impl_->SetTrayIcon(config);
+    }
 
     void GLFWWindow::SetResizeCallback(std::function<void(int, int)> callback) {
         impl_->SetResizeCallback(std::move(callback));

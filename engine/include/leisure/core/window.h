@@ -13,6 +13,14 @@ namespace leisure {
         BorderlessFullscreen,
     };
 
+    /** Windows shell integration mode. Unsupported platforms return false. */
+    enum class DesktopIntegrationMode { Normal, DesktopBackground };
+
+    struct TrayIconConfig {
+        bool visible = false;
+        std::string tooltip;
+    };
+
     /** Platform family represented by a native window/surface handle. */
     enum class WindowNativeHandleType {
         Unknown,
@@ -39,6 +47,9 @@ namespace leisure {
         bool transparent = false;
         bool always_on_top = false;
         bool mouse_passthrough = false;
+        DesktopIntegrationMode desktop_integration =
+            DesktopIntegrationMode::Normal;
+        TrayIconConfig tray_icon{};
         /** Optional externally owned presentation surface. */
         WindowNativeHandleType external_surface_type =
             WindowNativeHandleType::Unknown;
@@ -150,6 +161,10 @@ namespace leisure {
         virtual bool IsAlwaysOnTop() const = 0;
         virtual bool SetMousePassthrough(bool passthrough) = 0;
         virtual bool IsMousePassthrough() const = 0;
+        /** Shows or hides the native window without changing application life. */
+        virtual bool SetVisible(bool visible) = 0;
+        /** Returns whether the native window is currently visible. */
+        virtual bool IsVisible() const = 0;
 
         /** Locks and hides the cursor for relative mouse-look input. */
         virtual bool SetCursorCaptured(bool captured) {
@@ -158,8 +173,23 @@ namespace leisure {
         }
         /** Returns whether the platform cursor is currently locked. */
         virtual bool IsCursorCaptured() const { return false; }
-        /** Returns whether the window was created with a transparent framebuffer. */
+        /** Enables/disables use of the window's transparent framebuffer. */
+        virtual bool SetTransparent(bool transparent) = 0;
+        /** Returns whether transparent presentation is currently enabled. */
         virtual bool IsTransparent() const = 0;
+        /** Parents the window behind desktop icons on Windows. */
+        virtual bool SetDesktopIntegration(DesktopIntegrationMode mode) {
+            (void)mode;
+            return false;
+        }
+        virtual DesktopIntegrationMode GetDesktopIntegration() const {
+            return DesktopIntegrationMode::Normal;
+        }
+        /** Adds, updates or removes the application's notification-area icon. */
+        virtual bool SetTrayIcon(const TrayIconConfig& config) {
+            (void)config;
+            return false;
+        }
         /** Updates dimensions for an externally hosted surface. */
         virtual bool SetExternalSurfaceSize(int content_width,
                                             int content_height,

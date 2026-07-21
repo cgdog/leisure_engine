@@ -2,6 +2,36 @@
 
 Status: 2026-07-04
 
+## 2026-07-21 可读性与热路径复核落地
+
+本轮针对当前可安全落地的局部坏味道完成了行为保持式重构，没有改变
+public gameplay/RHI API：
+
+- `Engine::Initialize` 从单一长流程拆为 runtime services、window、graphics、
+  user interfaces 和 finalization 五个有序阶段。阶段名现在直接表达依赖顺序，
+  任一阶段失败仍沿用原有 fail-fast 行为。
+- `RenderGraphCompiler::Compile` 拆为 validation、resource plan、barrier plan 和
+  aliasing plan。导入纹理/缓冲区由“每个 resource use 线性扫描全部 imports”改为
+  compile 内一次建表、常数时间查找；pass validation 的临时 hash map 也改为复用。
+- retained UI 的 `ProcessInput` 按 pointer/navigation/key/text/composition 分派；
+  `ArrangeNode` 按 grid、stack/flex、wrapped flex 和 positioned/anchor 分派。
+  PointerUp 在没有 pointer capture 时不再重复执行第二次整棵 UI 树 hit-test。
+- glTF importer 从约千行的单一过程拆为 texture、material、mesh、scene node、
+  skin、animation 和 instance 阶段。accessor 读取统一走有完整范围检查的 view，
+  通过 `memcpy` 读取可能未对齐的标量，并正确解码 normalized integer attributes；
+  非三角 primitive、非法 element count 和越界 index 会被诊断并跳过。
+- 新增 normalized `UNSIGNED_BYTE` texcoord 的真实 glTF 加载回归测试。完整 Release
+  CTest 43/43 通过；下游 `leisure_aquarium` Release 构建和 57/57 CTest 通过，
+  Windows D3D12/Vulkan 均完成定时启动、场景加载和正常退出。
+- standalone examples 原先会在并行构建时由多个 POST_BUILD 步骤同时写同一个
+  `resources` 目录，能随机触发 copy failure。共享 shader 和 example assets 现由
+  单一 `leisure_example_assets` 目标准备，相关 examples 只依赖该目标；Release
+  全目标并行构建已通过。
+
+没有为了减少文件行数机械拆分后端实现：D3D12/Vulkan backend 内的长函数仍按
+资源创建或命令提交等单一后端事务组织。下文列出的 Renderer 子系统化、异步资产
+管线和 hybrid ECS 属于需要独立设计与性能基线的长期演进，不适合混入本轮局部重构。
+
 2026-07-19 focused follow-up: `RuntimeWorld` 的职责边界、命名、迁移阶段和验收
 门槛已在 [WORLD_ARCHITECTURE_REVIEW.md](WORLD_ARCHITECTURE_REVIEW.md) 中复核。
 结论仍是保留 public `Engine`/`Scene` facade，先引入 internal `RuntimeWorld`；
