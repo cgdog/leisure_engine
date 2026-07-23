@@ -353,6 +353,8 @@ bool CascadedShadowMap::Render(IRHICommandBuffer *command_buffer,
     desc.width = config_.resolution;
     desc.height = config_.resolution;
     desc.draws = &frame_data.draws;
+    desc.frustum_culling = config_.enable_caster_culling;
+    desc.culling_view_projection = light_view_proj_[cascade];
     desc.pass_parameters = parameters;
     if (!renderer_->RenderDepthPass(command_buffer, desc)) {
       return false;
@@ -400,6 +402,8 @@ bool CascadedShadowMap::AddRenderGraphPasses(
           desc.width = config_.resolution;
           desc.height = config_.resolution;
           desc.draws = &frame_data.draws;
+          desc.frustum_culling = config_.enable_caster_culling;
+          desc.culling_view_projection = light_view_proj_[cascade];
           desc.pass_parameters = parameters;
           desc.depth_attachment_ops = context.GetAttachmentOps(
               RenderGraphResource::Texture(texture_handle_),

@@ -34,7 +34,7 @@ struct ExampleRuntimeOptions {
     RHIBackend graphics_backend = GetPlatformDefaultRHIBackend();
     bool has_gpu_preference = false;
     RHIAdapterPreference gpu_preference =
-        RHIAdapterPreference::HighPerformance;
+        RHIAdapterPreference::Default;
     bool has_gpu_index = false;
     uint32_t gpu_index = 0;
     std::vector<std::string> positional_args;
@@ -119,6 +119,10 @@ inline bool ParseGpuPreference(const std::string& value,
                    });
     if (normalized == "high-performance") {
         *out_preference = RHIAdapterPreference::HighPerformance;
+        return true;
+    }
+    if (normalized == "default") {
+        *out_preference = RHIAdapterPreference::Default;
         return true;
     }
     if (normalized == "minimum-power") {
@@ -234,7 +238,8 @@ inline ExampleRuntimeOptions ParseExampleRuntimeOptions(
                 options.valid = false;
                 options.error_message =
                     "Invalid --gpu-preference value '" + value +
-                    "' (expected high-performance, minimum-power, or software)";
+                    "' (expected default, high-performance, minimum-power, "
+                    "or software)";
                 return options;
             }
             options.has_gpu_preference = true;

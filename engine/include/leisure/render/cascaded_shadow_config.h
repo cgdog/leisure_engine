@@ -17,6 +17,13 @@ constexpr uint32_t kMaxShadowCascades = 4;
 struct CascadedShadowConfig {
     /** Colors each cascade differently for debugging. */
     bool visualize_cascades = false;
+    /**
+     * Rejects shadow casters outside each cascade's light-space volume.
+     *
+     * Draws that explicitly disable frustum culling remain conservative and
+     * are submitted to every active cascade.
+     */
+    bool enable_caster_culling = true;
     /** Width and height, in texels, of each cascade layer. */
     uint32_t resolution = 2048;
     /** Active cascade count in the range [1, kMaxShadowCascades]. */

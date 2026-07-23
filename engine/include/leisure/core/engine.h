@@ -47,7 +47,7 @@ namespace leisure {
         /** Graphics backend selected when this Engine instance starts. */
         RHIBackend graphics_backend = GetPlatformDefaultRHIBackend();
         RHIAdapterPreference graphics_adapter_preference =
-            RHIAdapterPreference::HighPerformance;
+            RHIAdapterPreference::Default;
         /** Optional zero-based index in the selected backend's ordered list
          * of compatible graphics adapters. */
         std::optional<uint32_t> graphics_adapter_index;
@@ -76,6 +76,9 @@ namespace leisure {
         bool window_transparency_capable = false;
         bool window_always_on_top = false;
         bool window_mouse_passthrough = false;
+        /** Initial focus/activation behavior for the desktop window. */
+        WindowActivationPolicy window_activation_policy =
+            WindowActivationPolicy::Normal;
         DesktopIntegrationMode desktop_integration =
             DesktopIntegrationMode::Normal;
         TrayIconConfig tray_icon{};
@@ -163,6 +166,14 @@ namespace leisure {
         using RenderGraphCallback =
             std::function<void(RenderGraph&, const RenderFrameData&)>;
         using CloseRequestCallback = std::function<bool()>;
+        /**
+         * @brief Low-frequency callback used while the window cannot render.
+         *
+         * This callback runs after native events are pumped when the window is
+         * hidden or minimized. It is intended for lightweight shell and power
+         * state checks only; simulation and GPU work remain suspended.
+         */
+        using SuspendedTickCallback = std::function<void()>;
         
         /**
          * @brief Constructs an Engine object.
@@ -456,6 +467,10 @@ namespace leisure {
         void SetCloseRequestCallback(CloseRequestCallback callback) {
             close_request_callback_ = std::move(callback);
         }
+        /** Sets the low-frequency callback used while rendering is suspended. */
+        void SetSuspendedTickCallback(SuspendedTickCallback callback) {
+            suspended_tick_callback_ = std::move(callback);
+        }
 
     private:
         struct FrameRunContext;
@@ -505,6 +520,7 @@ namespace leisure {
         PreRenderCallback pre_render_callback_;
         RenderGraphCallback render_graph_callback_;
         CloseRequestCallback close_request_callback_;
+        SuspendedTickCallback suspended_tick_callback_;
         std::unique_ptr<ToolUIBackend> tool_ui_backend_;
         std::unique_ptr<OverlayRenderer> overlay_renderer_;
         Localization localization_;

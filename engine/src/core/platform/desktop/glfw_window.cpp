@@ -1,5 +1,8 @@
 #include "glfw_window.h"
 #include <GLFW/glfw3.h>
+#include <algorithm>
+#include <cmath>
+#include <unordered_set>
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -392,6 +395,14 @@ namespace leisure {
                            config_.always_on_top ? GLFW_TRUE : GLFW_FALSE);
             glfwWindowHint(GLFW_MOUSE_PASSTHROUGH,
                            config_.mouse_passthrough ? GLFW_TRUE : GLFW_FALSE);
+            if (config_.activation_policy ==
+                WindowActivationPolicy::NeverActivate) {
+                // Keep the native window hidden until WS_EX_NOACTIVATE has
+                // been applied. This avoids a focus flash during creation.
+                glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+                glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
+                glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
+            }
             
             if (!config_.resizable) {
                 glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
@@ -452,6 +463,17 @@ namespace leisure {
                 }
             }
 #endif
+
+            if (!SetActivationPolicy(config_.activation_policy)) {
+                LOG_ERROR("Requested window activation policy is unavailable");
+                return false;
+            }
+            if (config_.activation_policy ==
+                    WindowActivationPolicy::NeverActivate &&
+                !SetVisible(true)) {
+                LOG_ERROR("Failed to show passive window without activation");
+                return false;
+            }
 
             LOG_INFO("Window created: {}x{} - {}", config_.width, config_.height,
                      config_.title);
@@ -591,11 +613,32 @@ namespace leisure {
         }
         bool SetAlwaysOnTop(bool always_on_top) {
             if (!window_) return false;
+#if defined(_WIN32)
+            if (activation_policy_ == WindowActivationPolicy::NeverActivate) {
+                HWND hwnd = glfwGetWin32Window(window_);
+                if (!hwnd) return false;
+                if (!SetWindowPos(
+                        hwnd, always_on_top ? HWND_TOPMOST : HWND_NOTOPMOST,
+                        0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) {
+                    return false;
+                }
+                return IsAlwaysOnTop() == always_on_top;
+            }
+#endif
             glfwSetWindowAttrib(window_, GLFW_FLOATING,
                                 always_on_top ? GLFW_TRUE : GLFW_FALSE);
             return true;
         }
         bool IsAlwaysOnTop() const {
+#if defined(_WIN32)
+            if (window_) {
+                if (HWND hwnd = glfwGetWin32Window(window_)) {
+                    return (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) &
+                            WS_EX_TOPMOST) != 0;
+                }
+            }
+#endif
             return window_ && glfwGetWindowAttrib(window_, GLFW_FLOATING);
         }
         bool SetMousePassthrough(bool passthrough) {
@@ -610,10 +653,176 @@ namespace leisure {
                    glfwGetWindowAttrib(window_, GLFW_MOUSE_PASSTHROUGH);
         }
 
+        bool SetActivationPolicy(WindowActivationPolicy policy) {
+            if (!window_) return false;
+            if (policy == activation_policy_) return true;
+#if defined(_WIN32)
+            HWND hwnd = glfwGetWin32Window(window_);
+            if (!hwnd) return false;
+            SetLastError(ERROR_SUCCESS);
+            const LONG_PTR current =
+                GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            if (current == 0 && GetLastError() != ERROR_SUCCESS) {
+                return false;
+            }
+            const LONG_PTR desired =
+                policy == WindowActivationPolicy::NeverActivate
+                    ? current | WS_EX_NOACTIVATE
+                    : current & ~static_cast<LONG_PTR>(WS_EX_NOACTIVATE);
+            if (desired != current) {
+                SetLastError(ERROR_SUCCESS);
+                const LONG_PTR previous =
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired);
+                if (previous == 0 && GetLastError() != ERROR_SUCCESS) {
+                    return false;
+                }
+                if (!SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                                  SWP_FRAMECHANGED | SWP_NOMOVE |
+                                      SWP_NOSIZE | SWP_NOZORDER |
+                                      SWP_NOACTIVATE)) {
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, current);
+                    return false;
+                }
+            }
+            activation_policy_ = policy;
+            if (policy == WindowActivationPolicy::NeverActivate &&
+                IsVisible()) {
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                SetWindowPos(
+                    hwnd, IsAlwaysOnTop() ? HWND_TOPMOST : HWND_TOP,
+                    0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
+                        SWP_SHOWWINDOW);
+            }
+            return ((GetWindowLongPtrW(hwnd, GWL_EXSTYLE) &
+                     WS_EX_NOACTIVATE) != 0) ==
+                   (policy == WindowActivationPolicy::NeverActivate);
+#else
+            if (policy == WindowActivationPolicy::NeverActivate) {
+                return false;
+            }
+            activation_policy_ = policy;
+            return true;
+#endif
+        }
+
+        WindowActivationPolicy GetActivationPolicy() const {
+            return activation_policy_;
+        }
+
+        std::optional<WindowBounds> GetBounds() const {
+            if (!window_) return std::nullopt;
+            WindowBounds bounds;
+            glfwGetWindowPos(window_, &bounds.x, &bounds.y);
+            glfwGetWindowSize(window_, &bounds.width, &bounds.height);
+            if (bounds.width <= 0 || bounds.height <= 0) {
+                return std::nullopt;
+            }
+            return bounds;
+        }
+
+        bool SetBounds(const WindowBounds& bounds) {
+            if (!window_ || bounds.width <= 0 || bounds.height <= 0 ||
+                mode_ != WindowMode::Windowed ||
+                desktop_integration_ != DesktopIntegrationMode::Normal) {
+                return false;
+            }
+            glfwSetWindowSize(window_, bounds.width, bounds.height);
+            glfwSetWindowPos(window_, bounds.x, bounds.y);
+#if defined(_WIN32)
+            if (activation_policy_ == WindowActivationPolicy::NeverActivate) {
+                if (HWND hwnd = glfwGetWin32Window(window_)) {
+                    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                                     SWP_NOACTIVATE);
+                }
+            }
+#endif
+            const auto applied = GetBounds();
+            if (!applied || *applied != bounds) {
+                return false;
+            }
+            windowed_x_ = bounds.x;
+            windowed_y_ = bounds.y;
+            windowed_width_ = bounds.width;
+            windowed_height_ = bounds.height;
+            return true;
+        }
+
+        std::vector<DisplayInfo> GetDisplays() const {
+            std::vector<DisplayInfo> displays;
+            if (!window_) return displays;
+            int count = 0;
+            GLFWmonitor** monitors = glfwGetMonitors(&count);
+            if (!monitors || count <= 0) return displays;
+            displays.reserve(static_cast<std::size_t>(count));
+            GLFWmonitor* primary = glfwGetPrimaryMonitor();
+            for (int i = 0; i < count; ++i) {
+                GLFWmonitor* monitor = monitors[i];
+                if (!monitor) continue;
+                DisplayInfo info;
+                const char* name = glfwGetMonitorName(monitor);
+                info.name = name ? name : "Display";
+                int x = 0;
+                int y = 0;
+                glfwGetMonitorPos(monitor, &x, &y);
+                const GLFWvidmode* video_mode = glfwGetVideoMode(monitor);
+                info.bounds = {
+                    .x = x,
+                    .y = y,
+                    .width = video_mode ? video_mode->width : 0,
+                    .height = video_mode ? video_mode->height : 0,
+                };
+                glfwGetMonitorWorkarea(
+                    monitor, &info.work_area.x, &info.work_area.y,
+                    &info.work_area.width, &info.work_area.height);
+                glfwGetMonitorContentScale(
+                    monitor, &info.content_scale_x, &info.content_scale_y);
+                if (!std::isfinite(info.content_scale_x) ||
+                    info.content_scale_x <= 0.0f) {
+                    info.content_scale_x = 1.0f;
+                }
+                if (!std::isfinite(info.content_scale_y) ||
+                    info.content_scale_y <= 0.0f) {
+                    info.content_scale_y = 1.0f;
+                }
+                info.primary = monitor == primary;
+#if defined(_WIN32)
+                if (const char* native_monitor =
+                        glfwGetWin32Monitor(monitor)) {
+                    info.id = native_monitor;
+                }
+#endif
+                if (info.id.empty()) {
+                    info.id = info.name + ":" + std::to_string(i) + ":" +
+                              std::to_string(info.bounds.x) + ":" +
+                              std::to_string(info.bounds.y);
+                }
+                displays.push_back(std::move(info));
+            }
+            return displays;
+        }
+
         bool SetVisible(bool visible) {
             if (!window_) return false;
             if (visible) {
+#if defined(_WIN32)
+                if (activation_policy_ ==
+                    WindowActivationPolicy::NeverActivate) {
+                    HWND hwnd = glfwGetWin32Window(window_);
+                    if (!hwnd) return false;
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    SetWindowPos(
+                        hwnd, IsAlwaysOnTop() ? HWND_TOPMOST : HWND_TOP,
+                        0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
+                            SWP_SHOWWINDOW);
+                } else {
+                    glfwShowWindow(window_);
+                }
+#else
                 glfwShowWindow(window_);
+#endif
             } else {
                 glfwHideWindow(window_);
             }
@@ -839,6 +1048,19 @@ namespace leisure {
             if (!window_) return false;
             HWND hwnd = glfwGetWin32Window(window_);
             if (!hwnd) return false;
+            if ((!config.menu_items.empty() ||
+                 config.primary_command_id != 0) &&
+                !config.command_callback) {
+                return false;
+            }
+            std::unordered_set<uint32_t> command_ids;
+            for (const TrayMenuItem& item : config.menu_items) {
+                if (item.type == TrayMenuItemType::Separator) continue;
+                if (item.id == 0 || item.id > 0xEFFFu ||
+                    !command_ids.insert(item.id).second) {
+                    return false;
+                }
+            }
             config_.tray_icon = config;
             if (!config.visible && !tray_icon_visible_ &&
                 !original_window_proc_) {
@@ -874,6 +1096,67 @@ namespace leisure {
 #else
             (void)config;
             return false;
+#endif
+        }
+
+        std::optional<UserAttentionState>
+        QueryUserAttentionState() const {
+#if defined(_WIN32)
+            QUERY_USER_NOTIFICATION_STATE native_state =
+                QUNS_ACCEPTS_NOTIFICATIONS;
+            if (FAILED(SHQueryUserNotificationState(&native_state))) {
+                return std::nullopt;
+            }
+            switch (native_state) {
+            case QUNS_ACCEPTS_NOTIFICATIONS:
+                return UserAttentionState::Available;
+            case QUNS_PRESENTATION_MODE:
+                return UserAttentionState::Presentation;
+            case QUNS_RUNNING_D3D_FULL_SCREEN:
+                return UserAttentionState::FullscreenApplication;
+            case QUNS_NOT_PRESENT:
+                return UserAttentionState::NotPresent;
+            case QUNS_BUSY:
+            case QUNS_QUIET_TIME:
+            case QUNS_APP:
+                return UserAttentionState::Busy;
+            default:
+                return std::nullopt;
+            }
+#else
+            return std::nullopt;
+#endif
+        }
+
+        std::optional<SystemPowerStatus>
+        QuerySystemPowerStatus() const {
+#if defined(_WIN32)
+            SYSTEM_POWER_STATUS native_status{};
+            if (!::GetSystemPowerStatus(&native_status)) {
+                return std::nullopt;
+            }
+            const bool battery_present =
+                native_status.BatteryFlag != 128 &&
+                native_status.BatteryFlag != 255;
+            const int battery_percent =
+                battery_present &&
+                        native_status.BatteryLifePercent != 255
+                    ? static_cast<int>(
+                          native_status.BatteryLifePercent)
+                    : -1;
+            return SystemPowerStatus{
+                .external_power = native_status.ACLineStatus == 1,
+                .battery_present = battery_present,
+                .battery_percent = battery_percent,
+                .battery_saver = native_status.SystemStatusFlag != 0,
+                .low_battery =
+                    battery_present &&
+                    (((native_status.BatteryFlag & 2u) != 0) ||
+                     ((native_status.BatteryFlag & 4u) != 0) ||
+                     (battery_percent >= 0 && battery_percent <= 20)),
+            };
+#else
+            return std::nullopt;
 #endif
         }
 
@@ -1012,33 +1295,72 @@ namespace leisure {
             if (message == kTrayCallbackMessage &&
                 (static_cast<UINT>(lparam) == WM_LBUTTONUP ||
                  static_cast<UINT>(lparam) == WM_LBUTTONDBLCLK)) {
-                self->SetVisible(true);
-                SetForegroundWindow(hwnd);
+                const uint32_t command_id =
+                    self->config_.tray_icon.primary_command_id;
+                const auto command_callback =
+                    self->config_.tray_icon.command_callback;
+                if (command_id != 0 && command_callback) {
+                    command_callback(command_id);
+                } else {
+                    self->SetVisible(true);
+                    if (self->activation_policy_ ==
+                        WindowActivationPolicy::Normal) {
+                        SetForegroundWindow(hwnd);
+                    }
+                }
                 return 0;
             }
             if (message == kTrayCallbackMessage &&
                 static_cast<UINT>(lparam) == WM_RBUTTONUP) {
                 HMENU menu = CreatePopupMenu();
                 if (menu) {
-                    const std::wstring show = Utf8ToWide(
-                        self->config_.tray_icon.show_label);
-                    const std::wstring hide = Utf8ToWide(
-                        self->config_.tray_icon.hide_label);
-                    const std::wstring use_desktop = Utf8ToWide(
-                        self->config_.tray_icon.use_desktop_background_label);
-                    const std::wstring leave_desktop = Utf8ToWide(
-                        self->config_.tray_icon.leave_desktop_background_label);
-                    const std::wstring exit = Utf8ToWide(
-                        self->config_.tray_icon.exit_label);
-                    AppendMenuW(menu, MF_STRING, 1,
-                                IsWindowVisible(hwnd) ? hide.c_str() :
-                                                       show.c_str());
-                    AppendMenuW(menu, MF_STRING, 2,
-                        self->desktop_integration_ ==
-                                DesktopIntegrationMode::DesktopBackground
-                            ? leave_desktop.c_str() : use_desktop.c_str());
-                    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-                    AppendMenuW(menu, MF_STRING, 3, exit.c_str());
+                    const bool data_driven =
+                        !self->config_.tray_icon.menu_items.empty();
+                    if (data_driven) {
+                        for (const TrayMenuItem& item :
+                             self->config_.tray_icon.menu_items) {
+                            if (item.type ==
+                                TrayMenuItemType::Separator) {
+                                AppendMenuW(
+                                    menu, MF_SEPARATOR, 0, nullptr);
+                                continue;
+                            }
+                            UINT flags = MF_STRING;
+                            if (!item.enabled) flags |= MF_GRAYED;
+                            if (item.checked) flags |= MF_CHECKED;
+                            const std::wstring label =
+                                Utf8ToWide(item.label);
+                            AppendMenuW(
+                                menu, flags, item.id, label.c_str());
+                        }
+                    } else {
+                        const std::wstring show = Utf8ToWide(
+                            self->config_.tray_icon.show_label);
+                        const std::wstring hide = Utf8ToWide(
+                            self->config_.tray_icon.hide_label);
+                        const std::wstring use_desktop = Utf8ToWide(
+                            self->config_.tray_icon
+                                .use_desktop_background_label);
+                        const std::wstring leave_desktop = Utf8ToWide(
+                            self->config_.tray_icon
+                                .leave_desktop_background_label);
+                        const std::wstring exit = Utf8ToWide(
+                            self->config_.tray_icon.exit_label);
+                        AppendMenuW(
+                            menu, MF_STRING, 1,
+                            IsWindowVisible(hwnd) ? hide.c_str()
+                                                  : show.c_str());
+                        AppendMenuW(
+                            menu, MF_STRING, 2,
+                            self->desktop_integration_ ==
+                                    DesktopIntegrationMode::
+                                        DesktopBackground
+                                ? leave_desktop.c_str()
+                                : use_desktop.c_str());
+                        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+                        AppendMenuW(
+                            menu, MF_STRING, 3, exit.c_str());
+                    }
                     POINT point{};
                     GetCursorPos(&point);
                     SetForegroundWindow(hwnd);
@@ -1046,7 +1368,14 @@ namespace leisure {
                         menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
                         point.x, point.y, 0, hwnd, nullptr);
                     DestroyMenu(menu);
-                    if (command == 1) {
+                    PostMessageW(hwnd, WM_NULL, 0, 0);
+                    if (data_driven && command != 0) {
+                        const auto command_callback =
+                            self->config_.tray_icon.command_callback;
+                        if (command_callback) {
+                            command_callback(command);
+                        }
+                    } else if (command == 1) {
                         self->SetVisible(!self->IsVisible());
                     } else if (command == 2) {
                         self->SetDesktopIntegration(
@@ -1326,6 +1655,8 @@ namespace leisure {
         // Preserve GLFW's historical always-active text input until a caller
         // explicitly starts/stops editor input through the new contract.
         bool text_input_active_ = true;
+        WindowActivationPolicy activation_policy_ =
+            WindowActivationPolicy::Normal;
         DesktopIntegrationMode desktop_integration_ =
             DesktopIntegrationMode::Normal;
         bool transparent_enabled_ = config_.transparent;
@@ -1416,6 +1747,21 @@ namespace leisure {
     bool GLFWWindow::IsMousePassthrough() const {
         return impl_->IsMousePassthrough();
     }
+    bool GLFWWindow::SetActivationPolicy(WindowActivationPolicy policy) {
+        return impl_->SetActivationPolicy(policy);
+    }
+    WindowActivationPolicy GLFWWindow::GetActivationPolicy() const {
+        return impl_->GetActivationPolicy();
+    }
+    std::optional<WindowBounds> GLFWWindow::GetBounds() const {
+        return impl_->GetBounds();
+    }
+    bool GLFWWindow::SetBounds(const WindowBounds& bounds) {
+        return impl_->SetBounds(bounds);
+    }
+    std::vector<DisplayInfo> GLFWWindow::GetDisplays() const {
+        return impl_->GetDisplays();
+    }
     bool GLFWWindow::SetVisible(bool visible) {
         return impl_->SetVisible(visible);
     }
@@ -1441,6 +1787,14 @@ namespace leisure {
     }
     bool GLFWWindow::SetTrayIcon(const TrayIconConfig& config) {
         return impl_->SetTrayIcon(config);
+    }
+    std::optional<UserAttentionState>
+    GLFWWindow::QueryUserAttentionState() const {
+        return impl_->QueryUserAttentionState();
+    }
+    std::optional<SystemPowerStatus>
+    GLFWWindow::QuerySystemPowerStatus() const {
+        return impl_->QuerySystemPowerStatus();
     }
 
     void GLFWWindow::SetResizeCallback(std::function<void(int, int)> callback) {

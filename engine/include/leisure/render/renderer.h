@@ -275,6 +275,10 @@ struct DepthRenderPassDesc {
   uint32_t width = 0;
   uint32_t height = 0;
   const std::vector<DrawCall> *draws = nullptr;
+  /** Enables bounding-sphere rejection for this depth-only pass. */
+  bool frustum_culling = false;
+  /** View-projection matrix defining the depth pass culling volume. */
+  Mat4 culling_view_projection = Mat4(1.0f);
   PassParameters pass_parameters;
   RenderGraphAttachmentOps depth_attachment_ops =
       RenderGraphAttachmentOps::ClearDepthStore(1.0f);

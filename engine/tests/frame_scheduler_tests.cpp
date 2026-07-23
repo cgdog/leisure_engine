@@ -399,6 +399,7 @@ TEST(EnginePublicApiTest, PresentationAndFrameLimitDefaultsAreIndependent) {
 
     EXPECT_EQ(config.presentation_policy, PresentationPolicy::Synchronized);
     EXPECT_DOUBLE_EQ(config.frame_rate_limit, 0.0);
+    EXPECT_TRUE(config.cascaded_shadows.enable_caster_culling);
 }
 
 TEST(CameraControllerTest, SceneUpdateTracksTransformTargetAutomatically) {

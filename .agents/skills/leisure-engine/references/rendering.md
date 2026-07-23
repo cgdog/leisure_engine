@@ -39,7 +39,9 @@
   mesh/submesh transforms. Opaque geometry uses the material-independent depth
   pipeline; masked geometry retains material/texture state and uses dedicated
   regular or instanced alpha-tested CSM stages so cutout silhouettes match the
-  forward pass.
+  forward pass. Per-cascade light-space caster culling is enabled by default
+  through `CascadedShadowConfig::enable_caster_culling`; draws that explicitly
+  disable frustum culling stay conservative and enter every active cascade.
 - `LocalShadowMap` supports point, spot, and area-light validation paths and
   accepts the same optional ordinary/instanced/masked shader set as CSM. Pass
   all four auxiliary depth shaders when alpha-tested local-light silhouettes
@@ -108,8 +110,10 @@
   macOS, and Vulkan on Linux. Windows/D3D12 is the primary development and validation target;
   keep backend contracts portable while Linux/macOS native work is deferred.
 - `EngineConfig::graphics_adapter_preference` defaults to
-  `RHIAdapterPreference::HighPerformance`; D3D12 and Vulkan order compatible
-  adapters by that intent and select entry zero unless
+  `RHIAdapterPreference::Default`; D3D12 and Vulkan preserve the native
+  system/driver order for that value so hybrid-GPU presentation is not forced
+  across adapters. Explicit `HighPerformance` and `MinimumPower` requests
+  reorder compatible adapters by that intent. Select entry zero unless
   `graphics_adapter_index` explicitly chooses another entry. Treat the index
   as preference-ordered and backend-local, log candidates and selection, and
   fail an invalid explicit request rather than silently falling back. Shared

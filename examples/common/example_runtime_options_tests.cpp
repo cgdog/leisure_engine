@@ -69,11 +69,19 @@ TEST(ExampleRuntimeOptionsTest, ParsesAndAppliesGpuSelection) {
     EXPECT_EQ(*config.graphics_adapter_index, 2u);
 }
 
-TEST(ExampleRuntimeOptionsTest, DefaultsToHighPerformanceGpu) {
+TEST(ExampleRuntimeOptionsTest, DefaultsToSystemSelectedGpu) {
     EngineConfig config;
     EXPECT_EQ(config.graphics_adapter_preference,
-              RHIAdapterPreference::HighPerformance);
+              RHIAdapterPreference::Default);
     EXPECT_FALSE(config.graphics_adapter_index.has_value());
+}
+
+TEST(ExampleRuntimeOptionsTest, ParsesExplicitDefaultGpuPreference) {
+    const ExampleRuntimeOptions options =
+        Parse({"example", "--gpu-preference=default"});
+    ASSERT_TRUE(options.valid) << options.error_message;
+    EXPECT_TRUE(options.has_gpu_preference);
+    EXPECT_EQ(options.gpu_preference, RHIAdapterPreference::Default);
 }
 
 TEST(ExampleRuntimeOptionsTest, RejectsInvalidGpuSelection) {

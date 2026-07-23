@@ -35,6 +35,54 @@ TEST(WindowNativeHandleTest, UnknownHandleTypeIsInvalidEvenWhenNonNull) {
     EXPECT_FALSE(handle.IsValid());
 }
 
+TEST(WindowDesktopContractTest, ValueTypesPreserveVirtualDesktopCoordinates) {
+    const WindowBounds bounds{
+        .x = -1920,
+        .y = 120,
+        .width = 420,
+        .height = 260,
+    };
+    const DisplayInfo display{
+        .id = R"(\\.\DISPLAY2)",
+        .name = "Secondary",
+        .bounds = {-1920, 0, 1920, 1080},
+        .work_area = {-1920, 0, 1920, 1040},
+        .content_scale_x = 1.5f,
+        .content_scale_y = 1.5f,
+        .primary = false,
+    };
+    const SystemPowerStatus power{
+        .external_power = false,
+        .battery_present = true,
+        .battery_percent = 18,
+        .battery_saver = true,
+        .low_battery = true,
+    };
+
+    EXPECT_EQ(bounds.x, -1920);
+    EXPECT_EQ(display.work_area.height, 1040);
+    EXPECT_FLOAT_EQ(display.content_scale_x, 1.5f);
+    EXPECT_EQ(power.battery_percent, 18);
+    EXPECT_TRUE(power.low_battery);
+}
+
+TEST(WindowDesktopContractTest, TrayMenuCarriesStableCommandsAndSeparators) {
+    TrayIconConfig tray;
+    tray.visible = true;
+    tray.primary_command_id = 41;
+    tray.menu_items = {
+        {.id = 41, .label = "Show fish"},
+        {.type = TrayMenuItemType::Separator},
+        {.id = 99, .label = "Exit", .enabled = false, .checked = true},
+    };
+
+    EXPECT_EQ(tray.menu_items.size(), 3u);
+    EXPECT_EQ(tray.menu_items.front().id, 41u);
+    EXPECT_EQ(tray.menu_items[1].type, TrayMenuItemType::Separator);
+    EXPECT_FALSE(tray.menu_items.back().enabled);
+    EXPECT_TRUE(tray.menu_items.back().checked);
+}
+
 TEST(RHINativeSurfaceTest, DefaultSurfaceIsInvalid) {
     const RHINativeSurface surface;
 
@@ -74,6 +122,12 @@ TEST(ExternalSurfaceWindowTest, PreservesHostHandleAndPublishesResize) {
     ASSERT_NE(window, nullptr);
     ASSERT_TRUE(window->Initialize());
     EXPECT_FALSE(window->IsMinimized());
+    EXPECT_EQ(window->GetActivationPolicy(),
+              WindowActivationPolicy::Normal);
+    EXPECT_EQ(window->GetBounds(), std::nullopt);
+    EXPECT_TRUE(window->GetDisplays().empty());
+    EXPECT_EQ(window->QueryUserAttentionState(), std::nullopt);
+    EXPECT_EQ(window->QuerySystemPowerStatus(), std::nullopt);
     EXPECT_EQ(window->GetNativeHandle().type,
               WindowNativeHandleType::MacOSMetalLayer);
     EXPECT_EQ(window->GetNativeHandle().handle, &sentinel);

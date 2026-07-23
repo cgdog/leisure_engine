@@ -18,6 +18,13 @@ TEST(RendererOptimizationPolicyTest, AutomaticInstancingCanBeDisabled) {
     EXPECT_TRUE(renderer.IsAutomaticInstancingEnabled());
 }
 
+TEST(RendererOptimizationPolicyTest, DepthPassCullingIsExplicitlyOptIn) {
+    DepthRenderPassDesc desc;
+
+    EXPECT_FALSE(desc.frustum_culling);
+    EXPECT_EQ(desc.culling_view_projection, Mat4(1.0f));
+}
+
 TEST(RendererTransientPoolTest, ExposesDefaultPolicyAndEmptyTelemetry) {
     Renderer renderer;
 

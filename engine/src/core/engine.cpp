@@ -179,6 +179,9 @@ struct Engine::FrameRunContext {
       return false;
     }
     if (rendering_suspended) {
+      if (engine->suspended_tick_callback_) {
+        engine->suspended_tick_callback_();
+      }
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
       *last_time = std::chrono::high_resolution_clock::now();
       return true;
@@ -398,13 +401,12 @@ struct Engine::FrameRunContext {
               0 ||
           diagnostic_time - engine->last_frame_slot_stall_warning_ >=
               kWarningInterval) {
-        // This severe-stall diagnostic must remain available in optimized
-        // builds even when compile-time filtering removes ordinary warning
-        // macros. Rate limiting avoids log spam while an app is backgrounded.
+        // Keep severe wait diagnostics available in optimized builds even
+        // when compile-time filtering removes ordinary warning macros.
         spdlog::warn(
-            "Severe GPU frame-slot stall #{}: slot {} waited {:.2f} ms for "
+            "Frame-slot wait warning #{}: slot {} waited {:.2f} ms for "
             "fence {} (completed {} -> {}, submission age {:.2f} ms, "
-            "slots={})",
+            "slots={}); correlate with queue/presentation scheduling",
             engine->severe_frame_slot_stall_count_, engine->current_frame_,
             fence_wait_ms, target_value, completed_before, completed_after,
             submission_age_ms, engine->frame_fence_values_.size());
@@ -841,6 +843,7 @@ bool Engine::InitializeWindow(const EngineConfig &config) {
       config.window_transparency_capable || config.window_transparent;
   window_config.always_on_top = config.window_always_on_top;
   window_config.mouse_passthrough = config.window_mouse_passthrough;
+  window_config.activation_policy = config.window_activation_policy;
   window_config.desktop_integration = config.desktop_integration;
   window_config.tray_icon = config.tray_icon;
   if (config.external_macos_metal_layer) {
@@ -1240,6 +1243,9 @@ bool Engine::Tick() {
       shutdown_requested_ = true;
       stop_running_application();
       return false;
+    }
+    if (suspended_tick_callback_) {
+      suspended_tick_callback_();
     }
     tick_last_time_ = std::chrono::high_resolution_clock::now();
     std::this_thread::sleep_for(std::chrono::milliseconds(50));

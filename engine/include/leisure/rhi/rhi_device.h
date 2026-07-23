@@ -204,7 +204,7 @@ namespace leisure {
         std::string application_name = "Leisure Engine";
         uint32_t application_version = 1;
         RHIAdapterPreference adapter_preference =
-            RHIAdapterPreference::HighPerformance;
+            RHIAdapterPreference::Default;
         /** Zero-based index in the backend's preference-ordered compatible
          * adapter list. Omit to select the first (best) adapter. */
         std::optional<uint32_t> adapter_index;

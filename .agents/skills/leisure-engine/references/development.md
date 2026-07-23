@@ -62,7 +62,7 @@ must not pay validation startup and per-command costs by default.
 
 - Public/core change: focused unit tests plus affected examples.
 - Skeletal-animation sampling change: use a deliberately non-seamless clip to verify the unmodified boundary, forward and reverse loop closure, disabled-blend compatibility, and any node pose modifiers used by the application. For a real asset, also measure the worst rendered frame crossing at its maximum supported playback speed; a static screenshot cannot prove temporal continuity.
-- Window-lifecycle or swapchain-suspension change: focused window/frame-scheduler tests plus real minimize/restore, background-input rejection, resume-input, and normal-shutdown runs on every locally available presentation backend. A restored title bar alone is insufficient; prove that a post-restore frame and input edge complete without device-loss diagnostics.
+- Window-lifecycle or swapchain-suspension change: focused window/frame-scheduler tests plus real minimize/restore, background-input rejection, resume-input, and normal-shutdown runs on every locally available presentation backend. Passive-overlay changes additionally require a Windows foreground-window/focus assertion across initial show, hide/show, bounds changes, and topmost changes; verify negative-coordinate displays, work areas at multiple DPI scales, data-driven tray command dispatch, and deterministic attention/power query fallbacks. A restored title bar alone is insufficient; prove that a post-restore frame and input edge complete without device-loss diagnostics.
 - Text-input or composition change: run focused input-system, retained-overlay, and window-contract tests; a committed-Unicode application/save/reload gate; and one manual Windows pass with an installed IME. The manual pass must show inline preedit, a candidate window beside the caret without covering the editor, selection with Enter, exactly one commit, cancel restoration, and native text input stopping after focus leaves the field. Synthetic Unicode injection proves the committed-text path only, not the native candidate interaction.
 - Renderer/RenderGraph/RHI change: renderer tests, RHI conformance, and relevant display smoke screenshots.
 - Public RHI changes prioritize Windows D3D12 coverage. Run Linux Vulkan and
@@ -77,9 +77,13 @@ must not pay validation startup and per-command costs by default.
 - Cross-backend FPS evidence must use the same optimized build, adapter, resolution, fixed-frame workload, `PresentationPolicy`, frame-rate limit, validation state, UI state, and capture timing. Use `gltf_demo --no-vsync` for `UncappedAllowTearing` backend cost; use the default synchronized policy only to validate equal pacing. Prefer GPU pass timings and named CPU scopes over a screenshot frame's total CPU time because the final capture phase includes readback and file encoding.
 - Treat a severe `frame_slot.fence_wait` as queue/scheduling evidence, not as
   proof that a RenderGraph pass is slow. The Engine emits a rate-limited
-  optimized-build warning after 100 ms with the target/completed timeline
-  values and submission age. Correlate it with GPU pass timestamps and repeat
-  on an unoccluded machine before changing frame-slot count or render quality.
+  optimized-build warning after 100 ms with target/completed timeline values
+  and submission age. WSI/OS scheduling can create the same wait without a
+  synchronization error, so preserve the warning but correlate it with pass
+  timings instead of assigning a cause from the wait alone.
+  `PerformanceStats` continues to record `frame_slot.fence_wait` when enabled.
+  Correlate it with GPU pass timestamps and repeat on an unoccluded machine
+  before changing frame-slot count or render quality.
 - `PerformancePassTiming` attributes draw calls and triangles to each sequential
   RenderGraph pass. Use these per-pass counters before changing instancing,
   shadow submission, or content batching; a frame total alone cannot distinguish

@@ -77,6 +77,11 @@ namespace leisure {
         bool IsAlwaysOnTop() const override;
         bool SetMousePassthrough(bool passthrough) override;
         bool IsMousePassthrough() const override;
+        bool SetActivationPolicy(WindowActivationPolicy policy) override;
+        WindowActivationPolicy GetActivationPolicy() const override;
+        std::optional<WindowBounds> GetBounds() const override;
+        bool SetBounds(const WindowBounds& bounds) override;
+        std::vector<DisplayInfo> GetDisplays() const override;
         bool SetVisible(bool visible) override;
         bool IsVisible() const override;
         bool IsMinimized() const override;
@@ -87,6 +92,10 @@ namespace leisure {
         bool SetDesktopIntegration(DesktopIntegrationMode mode) override;
         DesktopIntegrationMode GetDesktopIntegration() const override;
         bool SetTrayIcon(const TrayIconConfig& config) override;
+        std::optional<UserAttentionState>
+        QueryUserAttentionState() const override;
+        std::optional<SystemPowerStatus>
+        QuerySystemPowerStatus() const override;
 
         /**
          * @brief Sets the callback for window resize events.

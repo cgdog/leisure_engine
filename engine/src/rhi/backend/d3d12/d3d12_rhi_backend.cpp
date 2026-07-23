@@ -759,10 +759,14 @@ bool D3D12RHIDevice::Initialize() {
     LOG_INFO("D3D12 compatible adapter [0]: {} (software/WARP)",
              ToUTF8(desc.Description));
   } else {
-    const DXGI_GPU_PREFERENCE preference =
-        config_.adapter_preference == RHIAdapterPreference::MinimumPower
-            ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
-            : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE;
+    DXGI_GPU_PREFERENCE preference = DXGI_GPU_PREFERENCE_UNSPECIFIED;
+    if (config_.adapter_preference ==
+        RHIAdapterPreference::HighPerformance) {
+      preference = DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE;
+    } else if (config_.adapter_preference ==
+               RHIAdapterPreference::MinimumPower) {
+      preference = DXGI_GPU_PREFERENCE_MINIMUM_POWER;
+    }
     uint32_t compatible_index = 0;
     for (UINT native_index = 0;; ++native_index) {
       ComPtr<IDXGIAdapter1> candidate;

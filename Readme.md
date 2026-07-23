@@ -6,7 +6,7 @@ authoring and reflection behind backend-neutral public rendering APIs.
 
 ## Current Features
 
-- Runtime windowed/borderless-fullscreen switching through `Engine::SetFullscreen` and `Engine::SetWindowMode`, plus lower-level UTF-8 title, border, transparent-framebuffer, always-on-top, mouse-passthrough, minimized-state, and localized tray-menu controls through the backend-independent `IWindow` API. Minimized or zero-framebuffer windows keep pumping events while simulation and swapchain work pause, so Vulkan restore cannot deadlock behind image acquisition.
+- Runtime windowed/borderless-fullscreen switching through `Engine::SetFullscreen` and `Engine::SetWindowMode`, plus lower-level UTF-8 title, content bounds, connected-display/work-area enumeration, border, transparent-framebuffer, always-on-top, mouse-passthrough, never-activate overlays, minimized-state, data-driven localized tray commands, user-attention state, and power-state queries through the backend-independent `IWindow` API. Windows implements the passive-overlay and shell queries; unsupported hosts return explicit failure or `std::nullopt`. Hidden, minimized, or zero-framebuffer windows keep pumping events and may run an optional low-frequency suspended callback while normal simulation and swapchain work pause, so tray/power recovery remains responsive without deadlocking Vulkan restore behind image acquisition.
 - CPU scene picking from world rays or camera screen points with stable node-handle results; see `examples/scene_picking`.
 - Screenshot output encodes PNG, JPEG, or BMP according to the requested extension.
 - Depth-aware Depth of Field post processing with focus distance, focus range, aperture strength, and maximum blur radius controls.
@@ -37,7 +37,7 @@ authoring and reflection behind backend-neutral public rendering APIs.
   vertex skinning. Optional loop-boundary blending closes non-seamless authored
   clips before they wrap, while zero duration preserves exact source sampling.
 - GPU-baked irradiance, prefiltered environment maps, BRDF LUTs, and optional skybox rendering.
-- Directional lights with 1-4 cascade shadow maps, stable texel snapping, configurable bias, and 3x3 PCF.
+- Directional lights with 1-4 cascade shadow maps, stable texel snapping, per-cascade caster culling, configurable bias, and 3x3 PCF.
 - Local-light shadows and validation paths for point, spot, and area lights.
 - Forward+ local-light culling and deferred geometry/lighting validation paths.
 - Screen-space PBR refraction backed by an opaque scene-color snapshot; environment cubemaps remain IBL/reflection inputs rather than transmitted color.
@@ -168,8 +168,9 @@ config.graphics_backend = leisure::RHIBackend::Vulkan;
 ```
 
 Adapter selection is also backend-neutral. The default is
-`RHIAdapterPreference::HighPerformance`, so a compatible discrete GPU is
-preferred over an integrated GPU. Applications may request minimum-power or
+`RHIAdapterPreference::Default`, which preserves the system/driver adapter
+order and avoids forcing cross-adapter presentation on hybrid-GPU systems.
+Applications may explicitly request high-performance, minimum-power, or
 software selection, or choose a zero-based entry from the compatible adapters
 after they have been ordered by that preference:
 
@@ -192,6 +193,7 @@ line, so the same executable can launch either Windows backend:
 ```sh
 ./build/bin/Release/gltf_demo.exe --graphics-backend=d3d12
 ./build/bin/Release/gltf_demo.exe --graphics-backend=vulkan
+./build/bin/Release/gltf_demo.exe --gpu-preference=default
 ./build/bin/Release/gltf_demo.exe --gpu-preference=high-performance --gpu-index=0
 ```
 
@@ -653,7 +655,11 @@ and other geometry that should not enter depth passes. The CSM renderer filters
 these draws and automatically instances compatible shadow casters. Opaque
 casters use the geometry-only depth path; `MaterialAlphaMode::Mask` casters use
 the material's base-color alpha and packed cutoff in dedicated regular or
-instanced alpha-tested CSM pipelines.
+instanced alpha-tested CSM pipelines. Each cascade rejects caster bounds outside
+its light-space volume by default. Set
+`CascadedShadowConfig::enable_caster_culling` to `false` for capture or A/B
+diagnostics. Draws with frustum culling explicitly disabled remain conservative
+and are submitted to every active cascade.
 
 ## Physics
 

@@ -2,11 +2,13 @@
 
 #include "leisure/input/input_events.h"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace leisure {
     /** Runtime presentation mode for an engine-owned desktop window. */
@@ -18,9 +20,123 @@ namespace leisure {
     /** Windows shell integration mode. Unsupported platforms return false. */
     enum class DesktopIntegrationMode { Normal, DesktopBackground };
 
+    /** Whether showing or repositioning a window may activate it. */
+    enum class WindowActivationPolicy {
+        /** Ordinary application window activation behavior. */
+        Normal,
+        /** Passive overlay behavior that must not take keyboard focus. */
+        NeverActivate,
+    };
+
+    /**
+     * Content-area bounds in virtual-desktop logical coordinates.
+     *
+     * Positions may be negative on displays arranged left or above the
+     * primary display. Width and height use the same logical units as
+     * GetContentWidth() and GetContentHeight().
+     */
+    struct WindowBounds {
+        int x = 0;
+        int y = 0;
+        int width = 0;
+        int height = 0;
+
+        friend bool operator==(const WindowBounds&,
+                               const WindowBounds&) = default;
+    };
+
+    /** Backend-neutral description of one connected desktop display. */
+    struct DisplayInfo {
+        /** Platform-provided display identity suitable for saved preference. */
+        std::string id;
+        /** Human-readable display name. */
+        std::string name;
+        /** Full display bounds in virtual-desktop logical coordinates. */
+        WindowBounds bounds;
+        /** Usable bounds excluding taskbars and other reserved app bars. */
+        WindowBounds work_area;
+        /** Horizontal content scale relative to 96-DPI logical coordinates. */
+        float content_scale_x = 1.0f;
+        /** Vertical content scale relative to 96-DPI logical coordinates. */
+        float content_scale_y = 1.0f;
+        /** True for the desktop's primary display. */
+        bool primary = false;
+
+        friend bool operator==(const DisplayInfo&, const DisplayInfo&) =
+            default;
+    };
+
+    /** User-attention state reported by the desktop environment. */
+    enum class UserAttentionState {
+        /** Notifications and passive overlays are currently acceptable. */
+        Available,
+        /** The user is busy or the shell has entered quiet time. */
+        Busy,
+        /** A presentation is currently active. */
+        Presentation,
+        /** A full-screen application is currently active. */
+        FullscreenApplication,
+        /** The user is not present at the desktop. */
+        NotPresent,
+    };
+
+    /** Current system power source and battery-saving state. */
+    struct SystemPowerStatus {
+        /** True when external/AC power is connected. */
+        bool external_power = false;
+        /** True when the platform reports a usable battery. */
+        bool battery_present = false;
+        /** Remaining battery percentage, or -1 when unavailable. */
+        int battery_percent = -1;
+        /** True when the operating system's battery saver is active. */
+        bool battery_saver = false;
+        /** True when the platform reports low or critical battery charge. */
+        bool low_battery = false;
+
+        friend bool operator==(const SystemPowerStatus&,
+                               const SystemPowerStatus&) = default;
+    };
+
+    /** Kind of one notification-area context-menu row. */
+    enum class TrayMenuItemType {
+        /** Invokes command_callback with the row's stable command id. */
+        Command,
+        /** Non-interactive visual separator. */
+        Separator,
+    };
+
+    /** One data-driven notification-area context-menu row. */
+    struct TrayMenuItem {
+        /** Stable non-zero command identifier for Command rows. */
+        uint32_t id = 0;
+        /** UTF-8 menu label. */
+        std::string label;
+        /** Whether the command can currently be selected. */
+        bool enabled = true;
+        /** Whether the command displays a checked state. */
+        bool checked = false;
+        /** Row kind. */
+        TrayMenuItemType type = TrayMenuItemType::Command;
+    };
+
     struct TrayIconConfig {
         bool visible = false;
         std::string tooltip;
+        /**
+         * Optional data-driven context menu.
+         *
+         * When empty, the legacy show/hide, desktop-background, and exit
+         * menu below is retained.
+         */
+        std::vector<TrayMenuItem> menu_items;
+        /** Called on the window event thread for data-driven commands. */
+        std::function<void(uint32_t)> command_callback;
+        /**
+         * Optional data-driven command invoked by primary tray activation.
+         *
+         * Zero preserves the legacy show-and-focus behavior.
+         */
+        uint32_t primary_command_id = 0;
         /** Menu label used when the window is currently hidden. */
         std::string show_label = "Show";
         /** Menu label used when the window is currently visible. */
@@ -65,6 +181,9 @@ namespace leisure {
         bool transparent_framebuffer = false;
         bool always_on_top = false;
         bool mouse_passthrough = false;
+        /** Initial focus/activation policy. */
+        WindowActivationPolicy activation_policy =
+            WindowActivationPolicy::Normal;
         DesktopIntegrationMode desktop_integration =
             DesktopIntegrationMode::Normal;
         TrayIconConfig tray_icon{};
@@ -199,6 +318,35 @@ namespace leisure {
         virtual bool IsAlwaysOnTop() const = 0;
         virtual bool SetMousePassthrough(bool passthrough) = 0;
         virtual bool IsMousePassthrough() const = 0;
+        /**
+         * Changes whether passive window operations may activate the window.
+         *
+         * NeverActivate is intended for non-interactive desktop overlays.
+         */
+        virtual bool SetActivationPolicy(WindowActivationPolicy policy) {
+            (void)policy;
+            return false;
+        }
+        /** Returns the active window activation policy. */
+        virtual WindowActivationPolicy GetActivationPolicy() const {
+            return WindowActivationPolicy::Normal;
+        }
+        /** Returns the current content-area bounds when available. */
+        virtual std::optional<WindowBounds> GetBounds() const {
+            return std::nullopt;
+        }
+        /**
+         * Sets content-area bounds in virtual-desktop logical coordinates.
+         *
+         * Desktop-background and borderless-fullscreen hosts may reject this
+         * operation.
+         */
+        virtual bool SetBounds(const WindowBounds& bounds) {
+            (void)bounds;
+            return false;
+        }
+        /** Enumerates currently connected desktop displays. */
+        virtual std::vector<DisplayInfo> GetDisplays() const { return {}; }
         /** Shows or hides the native window without changing application life. */
         virtual bool SetVisible(bool visible) = 0;
         /** Returns whether the native window is currently visible. */
@@ -236,6 +384,24 @@ namespace leisure {
         virtual bool SetTrayIcon(const TrayIconConfig& config) {
             (void)config;
             return false;
+        }
+        /**
+         * Queries whether the desktop is available for passive attention.
+         *
+         * Unsupported platforms return std::nullopt.
+         */
+        virtual std::optional<UserAttentionState>
+        QueryUserAttentionState() const {
+            return std::nullopt;
+        }
+        /**
+         * Queries the current power source and battery-saving state.
+         *
+         * Unsupported platforms return std::nullopt.
+         */
+        virtual std::optional<SystemPowerStatus>
+        QuerySystemPowerStatus() const {
+            return std::nullopt;
         }
         /** Updates dimensions for an externally hosted surface. */
         virtual bool SetExternalSurfaceSize(int content_width,

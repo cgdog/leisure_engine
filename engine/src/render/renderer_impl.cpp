@@ -4172,9 +4172,18 @@ bool Renderer::RenderDepthPass(IRHICommandBuffer *command_buffer,
   std::vector<const DrawCall *> masked_shadow_sources;
   opaque_shadow_sources.reserve(desc.draws->size());
   masked_shadow_sources.reserve(desc.draws->size());
+  FrameParams culling_frame;
+  culling_frame.view_proj = desc.culling_view_projection;
   for (const DrawCall &draw : *desc.draws) {
     if (!draw.casts_shadow) {
       continue;
+    }
+    if (desc.frustum_culling) {
+      const auto mesh = meshes_.find(draw.mesh);
+      if (mesh != meshes_.end() &&
+          !IsDrawVisible(draw, mesh->second, culling_frame)) {
+        continue;
+      }
     }
     const Material *material = nullptr;
     Material resolved_material;

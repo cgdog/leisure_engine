@@ -566,6 +566,14 @@ namespace leisure {
                 uint32_t preference_rank = 0;
             };
             auto preference_rank = [this](VkPhysicalDeviceType type) {
+                // Default preserves the loader/driver order. On hybrid
+                // Windows systems this keeps presentation on the adapter
+                // chosen by the platform instead of forcing a cross-adapter
+                // path to the discrete GPU.
+                if (config_.adapter_preference ==
+                    RHIAdapterPreference::Default) {
+                    return 0u;
+                }
                 if (config_.adapter_preference ==
                     RHIAdapterPreference::MinimumPower) {
                     switch (type) {
