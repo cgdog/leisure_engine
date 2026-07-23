@@ -246,6 +246,13 @@ public:
     bool IsLooping() const { return looping_; }
     void SetSpeed(float speed) { speed_ = speed; }
     float GetSpeed() const { return speed_; }
+    /**
+     * Smooths a non-seamless looping clip toward the pose on the opposite
+     * playback boundary. Zero preserves authored sampling and the legacy hard
+     * wrap. The effective duration is capped at half the playback range.
+     */
+    void SetLoopBlendDuration(float duration);
+    float GetLoopBlendDuration() const { return loop_blend_duration_; }
     /** Seeks, advances, or resets the evaluated pose. */
     void Seek(float time);
     void Update(float delta_time);
@@ -259,6 +266,13 @@ public:
      */
     bool SetNodeScaleMultiplier(uint32_t node_index,
                                 const Vec3& multiplier);
+    /**
+     * Scales one node's authored translational motion around its rest position.
+     * Zero removes root motion by locking the node to its rest translation,
+     * one preserves the clip, and values above one exaggerate its motion. The
+     * value is clamped to a safe range; explicit-matrix nodes are rejected.
+     */
+    bool SetNodeTranslationAmplitude(uint32_t node_index, float amplitude);
     /**
      * Scales one node's authored rotational motion around its rest rotation.
      * Zero freezes the node at rest, one preserves the clip, and values above
@@ -293,11 +307,13 @@ private:
     std::vector<ModelNodeTransform> local_pose_;
     std::vector<Mat4> node_world_transforms_;
     std::vector<Vec3> node_scale_multipliers_;
+    std::vector<float> node_translation_amplitudes_;
     std::vector<float> node_rotation_amplitudes_;
     uint32_t animation_index_ = 0;
     float time_ = 0.0f;
     float playback_start_time_ = 0.0f;
     float playback_end_time_ = -1.0f;
+    float loop_blend_duration_ = 0.0f;
     float speed_ = 1.0f;
     bool playing_ = true;
     bool looping_ = true;

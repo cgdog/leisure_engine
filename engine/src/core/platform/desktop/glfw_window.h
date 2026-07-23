@@ -68,6 +68,7 @@ namespace leisure {
         int GetFramebufferHeight() const override;
         int GetContentWidth() const override;
         int GetContentHeight() const override;
+        bool SetTitle(std::string_view title) override;
         bool SetWindowMode(WindowMode mode) override;
         WindowMode GetWindowMode() const override;
         bool SetDecorated(bool decorated) override;
@@ -78,6 +79,7 @@ namespace leisure {
         bool IsMousePassthrough() const override;
         bool SetVisible(bool visible) override;
         bool IsVisible() const override;
+        bool IsMinimized() const override;
         bool SetCursorCaptured(bool captured) override;
         bool IsCursorCaptured() const override;
         bool SetTransparent(bool transparent) override;
@@ -109,6 +111,11 @@ namespace leisure {
             std::function<void(const MouseScrollEvent&)> callback) override;
         void SetTextInputCallback(
             std::function<void(const TextInputEvent&)> callback) override;
+        void SetTextCompositionCallback(
+            std::function<void(const TextCompositionEvent&)> callback) override;
+        void SetTextInputArea(
+            std::optional<TextInputArea> area) override;
+        void SetTextInputActive(bool active) override;
 
         /**
          * @brief Gets the native window handle for engine backend integration.

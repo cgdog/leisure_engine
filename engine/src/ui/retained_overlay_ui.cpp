@@ -1894,6 +1894,85 @@ OverlayTextStyle TextStyleFromResolved(const ResolvedStyle& style) {
     };
 }
 
+struct InputTextGeometry {
+    OverlayTextStyle text_style;
+    std::string display_text;
+    float text_start_x = 0.0f;
+    float text_y = 0.0f;
+    float line_height = 1.0f;
+    float caret_x = 0.0f;
+    float composition_start_x = 0.0f;
+    float composition_end_x = 0.0f;
+    bool composition_active = false;
+};
+
+float MeasureInputPrefixWidth(
+    const InputFieldData& input, size_t byte_index,
+    const OverlayTextStyle& text_style,
+    const std::function<Vec2(
+        std::string_view, const OverlayTextStyle&)>& measure_text) {
+    byte_index = ClampUtf8Boundary(input.text, byte_index);
+    return byte_index == 0 ?
+        0.0f :
+        measure_text(
+            std::string_view(input.text).substr(0, byte_index), text_style)
+            .x;
+}
+
+InputTextGeometry ResolveInputTextGeometry(
+    const UiNode& node, const InputFieldData& input,
+    const std::function<Vec2(
+        std::string_view, const OverlayTextStyle&)>& measure_text,
+    const std::function<float(const OverlayTextStyle&)>& measure_line_height) {
+    InputTextGeometry geometry;
+    geometry.text_style = TextStyleFromResolved(node.resolved_style);
+    geometry.display_text = BuildInputDisplayText(input);
+    geometry.composition_active =
+        input.composing && !input.composition_text.empty();
+
+    const float text_width = geometry.display_text.empty() ?
+        0.0f : measure_text(geometry.display_text, geometry.text_style).x;
+    const float content_width = RectWidth(node.layout.content_box);
+    geometry.text_start_x = node.layout.content_box.min.x;
+    if (node.resolved_style.text_align == TextAlign::Center) {
+        geometry.text_start_x +=
+            std::max(0.0f, (content_width - text_width) * 0.5f);
+    } else if (node.resolved_style.text_align == TextAlign::Right) {
+        geometry.text_start_x += std::max(0.0f, content_width - text_width);
+    }
+
+    geometry.line_height = std::min(
+        std::max(2.0f, RectHeight(node.layout.content_box)),
+        std::max(2.0f, measure_line_height(geometry.text_style)));
+    geometry.text_y =
+        node.layout.content_box.min.y +
+        std::max(
+            0.0f,
+            (RectHeight(node.layout.content_box) - geometry.line_height) *
+                0.5f);
+
+    const size_t caret =
+        ClampUtf8Boundary(input.text, input.caret_byte_index);
+    geometry.caret_x = geometry.text_start_x + MeasureInputPrefixWidth(
+        input, caret, geometry.text_style, measure_text);
+    if (geometry.composition_active) {
+        const size_t composition_anchor = ClampUtf8Boundary(
+            input.text, input.composition_anchor_byte_index);
+        geometry.composition_start_x =
+            geometry.text_start_x + MeasureInputPrefixWidth(
+                input, composition_anchor, geometry.text_style,
+                measure_text);
+        geometry.composition_end_x =
+            geometry.composition_start_x +
+            measure_text(input.composition_text, geometry.text_style).x;
+        geometry.caret_x = geometry.composition_end_x;
+    }
+    geometry.caret_x = std::clamp(
+        geometry.caret_x, node.layout.content_box.min.x,
+        node.layout.content_box.max.x);
+    return geometry;
+}
+
 void ApplyInlineStyle(ResolvedStyle& resolved, const UiStyle& style) {
     const UiStyle defaults;
     if (style.layout.mode != defaults.layout.mode) {
@@ -3363,6 +3442,36 @@ const LayoutBox* UiContext::GetLayout(NodeId id) const {
     return node ? &node->layout : nullptr;
 }
 
+std::optional<UiTextInputArea> UiContext::GetTextInputArea() {
+    if (!tree_.IsAlive(focused_) || !IsAllowedByModal(focused_)) {
+        return std::nullopt;
+    }
+
+    NodeId current = focused_;
+    while (tree_.IsAlive(current)) {
+        const UiNode& current_node = tree_.GetChecked(current);
+        if (!current_node.visible || !current_node.enabled) {
+            return std::nullopt;
+        }
+        current = current_node.parent;
+    }
+
+    LayoutIfNeeded();
+    const UiNode& node = tree_.GetChecked(focused_);
+    const auto* input = std::get_if<InputFieldData>(&node.data);
+    if (!input || RectWidth(node.layout.content_box) <= 0.0f ||
+        RectHeight(node.layout.content_box) <= 0.0f) {
+        return std::nullopt;
+    }
+
+    const InputTextGeometry geometry = ResolveInputTextGeometry(
+        node, *input, measure_text_, measure_line_height_);
+    return UiTextInputArea{
+        .rect = node.layout.content_box,
+        .cursor_offset = geometry.caret_x - node.layout.content_box.min.x,
+    };
+}
+
 void UiContext::SetViewportSize(Vec2 size) {
     size = Max(size, Vec2(1.0f));
     if (SameVec2(viewport_size_, size)) {
@@ -3999,10 +4108,8 @@ void UiContext::ArrangeScrollView(NodeId id) {
                             scroll->scroll_offset - child_min,
                         Vec2(0.0f));
             } else {
-                child_size.x = ResolveLengthOr(
-                    child_layout.width, viewport_size.x, child_size.x);
-                child_size.y = ResolveLengthOr(
-                    child_layout.height, viewport_size.y, child_size.y);
+                child_size = ApplyExplicitSize(
+                    child_layout, child_size, viewport_size);
                 child_min = anchor_min +
                     child_layout.absolute_position -
                     child_size * child_layout.anchor.pivot -
@@ -4513,7 +4620,12 @@ for (NodeId child : node.children) {
         continue;
     }
     const LayoutStyle& child_layout = child_node.resolved_style.layout;
-    Vec2 child_size = child_node.layout.measured_size;
+    // Measurement can happen before an anchored parent has its final size.
+    // Re-resolve explicit percent/stretch dimensions against the actual
+    // arranged content box so nested Flex/Vertical/Grid containers do not
+    // accidentally retain root-viewport dimensions.
+    Vec2 child_size = ApplyExplicitSize(
+        child_layout, child_node.layout.measured_size, content_size);
     Vec2 child_min = content.min + child_layout.absolute_position;
     if (child_layout.mode == LayoutMode::Anchor) {
         const Vec2 anchor_min =
@@ -4528,10 +4640,6 @@ for (NodeId child : node.children) {
                         child_min,
                     Vec2(0.0f));
         } else {
-            child_size.x = ResolveLengthOr(
-                child_layout.width, content_size.x, child_size.x);
-            child_size.y = ResolveLengthOr(
-                child_layout.height, content_size.y, child_size.y);
             child_min = anchor_min +
                 child_layout.absolute_position -
                 child_size * child_layout.anchor.pivot;
@@ -4932,104 +5040,68 @@ void UiContext::PaintNode(NodeId id, UiDrawList& out) {
                 with_opacity(UIColor{0.48f, 0.86f, 1.0f, 0.70f}),
                 style.border_radius, id, 1.0f);
         }
-        OverlayTextStyle text_style = TextStyleFromResolved(style);
-        const std::string display_text = BuildInputDisplayText(*input);
-        const bool composition_active =
-            input->composing && !input->composition_text.empty();
-        const float text_width = display_text.empty() ?
-            0.0f : measure_text_(display_text, text_style).x;
-        const float content_width = RectWidth(node.layout.content_box);
-        float text_start_x = node.layout.content_box.min.x;
-        if (style.text_align == TextAlign::Center) {
-            text_start_x +=
-                std::max(0.0f, (content_width - text_width) * 0.5f);
-        } else if (style.text_align == TextAlign::Right) {
-            text_start_x += std::max(0.0f, content_width - text_width);
-        }
-        const float line_height = std::min(
-            std::max(2.0f, RectHeight(node.layout.content_box)),
-            std::max(2.0f, measure_line_height_(text_style)));
-        const float text_y =
-            node.layout.content_box.min.y +
-            std::max(
-                0.0f,
-                (RectHeight(node.layout.content_box) - line_height) *
-                    0.5f);
+        const InputTextGeometry geometry = ResolveInputTextGeometry(
+            node, *input, measure_text_, measure_line_height_);
         auto prefix_width = [&](size_t byte_index) {
-            byte_index = ClampUtf8Boundary(input->text, byte_index);
-            return byte_index == 0 ?
-                0.0f :
-                measure_text_(
-                    std::string_view(input->text).substr(0, byte_index),
-                    text_style)
-                    .x;
+            return MeasureInputPrefixWidth(
+                *input, byte_index, geometry.text_style, measure_text_);
         };
         if (HasFlag(node.state, UiStateFlags::Focused)) {
             const InputSelectionRange selection = GetInputSelection(*input);
             if (selection.active) {
                 const float selection_min_x = std::clamp(
-                    text_start_x + prefix_width(selection.start),
+                    geometry.text_start_x + prefix_width(selection.start),
                     node.layout.content_box.min.x,
                     node.layout.content_box.max.x);
                 const float selection_max_x = std::clamp(
-                    text_start_x + prefix_width(selection.end),
+                    geometry.text_start_x + prefix_width(selection.end),
                     node.layout.content_box.min.x,
                     node.layout.content_box.max.x);
                 if (selection_max_x > selection_min_x) {
                     out.AddRect(
-                        {Vec2(selection_min_x, text_y),
-                         Vec2(selection_max_x, text_y + line_height)},
+                        {Vec2(selection_min_x, geometry.text_y),
+                         Vec2(
+                             selection_max_x,
+                             geometry.text_y + geometry.line_height)},
                         with_opacity(UIColor{0.24f, 0.58f, 0.86f, 0.58f}),
                         1.5f, id);
                 }
             }
         }
-        if (!display_text.empty()) {
+        if (!geometry.display_text.empty()) {
+            OverlayTextStyle text_style = geometry.text_style;
             text_style.color = with_opacity(text_style.color);
             out.AddText(
-                node.layout.content_box, display_text, text_style,
+                node.layout.content_box, geometry.display_text, text_style,
                 TextAnchorFromAlign(style.text_align), id);
         }
         if (HasFlag(node.state, UiStateFlags::Focused)) {
-            const size_t caret =
-                ClampUtf8Boundary(input->text, input->caret_byte_index);
-            float caret_x = text_start_x + prefix_width(caret);
-            if (composition_active) {
-                const size_t composition_anchor = ClampUtf8Boundary(
-                    input->text, input->composition_anchor_byte_index);
-                const float composition_start_x =
-                    text_start_x + prefix_width(composition_anchor);
-                const float composition_width =
-                    measure_text_(input->composition_text, text_style).x;
-                const float composition_end_x =
-                    composition_start_x + composition_width;
-                caret_x = composition_end_x;
+            if (geometry.composition_active) {
                 const float underline_y =
                     std::min(
                         node.layout.content_box.max.y - 1.0f,
-                        text_y + line_height - 2.0f);
+                        geometry.text_y + geometry.line_height - 2.0f);
                 out.AddLine(
                     Vec2(
                         std::clamp(
-                            composition_start_x,
+                            geometry.composition_start_x,
                             node.layout.content_box.min.x,
                             node.layout.content_box.max.x),
                         underline_y),
                     Vec2(
                         std::clamp(
-                            composition_end_x,
+                            geometry.composition_end_x,
                             node.layout.content_box.min.x,
                             node.layout.content_box.max.x),
                         underline_y),
                     with_opacity(UIColor{0.80f, 0.95f, 1.0f, 0.95f}),
                     1.5f, id);
             }
-            caret_x = std::clamp(
-                caret_x, node.layout.content_box.min.x,
-                node.layout.content_box.max.x);
             out.AddRect(
-                {Vec2(caret_x, text_y),
-                 Vec2(caret_x + 1.5f, text_y + line_height)},
+                {Vec2(geometry.caret_x, geometry.text_y),
+                 Vec2(
+                     geometry.caret_x + 1.5f,
+                     geometry.text_y + geometry.line_height)},
                 with_opacity(UIColor{0.88f, 0.98f, 1.0f, 0.95f}),
                 0.0f, id);
         }
@@ -6366,6 +6438,14 @@ void UiContext::ProcessPointerEvents(
                 break;
             }
             case UiPointerEventType::Down: {
+                const auto clear_focused_input = [this]() {
+                    const UiNode* focused_node = tree_.Get(focused_);
+                    if (focused_node &&
+                        std::holds_alternative<InputFieldData>(
+                            focused_node->data)) {
+                        ClearFocus();
+                    }
+                };
                 if (tree_.IsAlive(hit)) {
                     result.pointer_consumed = true;
                     CapturePointer(pointer.pointer_id, hit);
@@ -6373,6 +6453,8 @@ void UiContext::ProcessPointerEvents(
                     UiNode& node = tree_.GetChecked(hit);
                     if (node.focusable) {
                         SetFocused(hit);
+                    } else if (!IsDescendantOrSelf(tree_, hit, focused_)) {
+                        clear_focused_input();
                     }
                     if (auto* input_field =
                             std::get_if<InputFieldData>(&node.data)) {
@@ -6400,6 +6482,8 @@ void UiContext::ProcessPointerEvents(
                         .pointer = pointer,
                     };
                     DispatchEvent(event);
+                } else {
+                    clear_focused_input();
                 }
                 break;
             }

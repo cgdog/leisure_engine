@@ -146,6 +146,13 @@ void SkeletalAnimator::ClearPlaybackRange() {
   EvaluatePose();
 }
 
+void SkeletalAnimator::SetLoopBlendDuration(float duration) {
+  loop_blend_duration_ = std::isfinite(duration) && duration > 0.0f
+                             ? duration
+                             : 0.0f;
+  EvaluatePose();
+}
+
 void SkeletalAnimator::Seek(float time) {
   const float end = playback_end_time_ > playback_start_time_
                         ? playback_end_time_ : GetDuration();
@@ -193,6 +200,9 @@ void SkeletalAnimator::ResetPose() {
   if (node_scale_multipliers_.size() != nodes.size()) {
     node_scale_multipliers_.assign(nodes.size(), Vec3(1.0f));
   }
+  if (node_translation_amplitudes_.size() != nodes.size()) {
+    node_translation_amplitudes_.assign(nodes.size(), 1.0f);
+  }
   if (node_rotation_amplitudes_.size() != nodes.size()) {
     node_rotation_amplitudes_.assign(nodes.size(), 1.0f);
   }
@@ -219,8 +229,23 @@ bool SkeletalAnimator::SetNodeScaleMultiplier(uint32_t node_index,
   return true;
 }
 
+bool SkeletalAnimator::SetNodeTranslationAmplitude(uint32_t node_index,
+                                                   float amplitude) {
+  if (!model_ || node_index >= model_->GetNodes().size() ||
+      model_->GetNodes()[node_index].transform.uses_matrix) {
+    return false;
+  }
+  if (node_translation_amplitudes_.size() != model_->GetNodes().size()) {
+    node_translation_amplitudes_.assign(model_->GetNodes().size(), 1.0f);
+  }
+  node_translation_amplitudes_[node_index] =
+      std::clamp(amplitude, 0.0f, 3.0f);
+  EvaluatePose();
+  return true;
+}
+
 bool SkeletalAnimator::SetNodeRotationAmplitude(uint32_t node_index,
-                                                float amplitude) {
+                                                 float amplitude) {
   if (!model_ || node_index >= model_->GetNodes().size() ||
       model_->GetNodes()[node_index].transform.uses_matrix) {
     return false;
@@ -236,10 +261,12 @@ bool SkeletalAnimator::SetNodeRotationAmplitude(uint32_t node_index,
 void SkeletalAnimator::ClearNodePoseModifiers() {
   if (!model_) {
     node_scale_multipliers_.clear();
+    node_translation_amplitudes_.clear();
     node_rotation_amplitudes_.clear();
     return;
   }
   node_scale_multipliers_.assign(model_->GetNodes().size(), Vec3(1.0f));
+  node_translation_amplitudes_.assign(model_->GetNodes().size(), 1.0f);
   node_rotation_amplitudes_.assign(model_->GetNodes().size(), 1.0f);
   EvaluatePose();
 }
@@ -298,6 +325,35 @@ void SkeletalAnimator::EvaluatePose() {
 
   if (animation_index_ < model_->GetAnimations().size()) {
     const auto &animation = model_->GetAnimations()[animation_index_];
+    const float range_end = playback_end_time_ > playback_start_time_
+                                ? playback_end_time_
+                                : animation.duration;
+    const float range_duration = range_end - playback_start_time_;
+    const float blend_duration =
+        std::min(loop_blend_duration_, range_duration * 0.5f);
+    float blend_alpha = 0.0f;
+    float blend_target_time = playback_start_time_;
+    bool blend_loop_boundary = false;
+    if (looping_ && blend_duration > 0.0f && speed_ > 0.0f &&
+        time_ >= range_end - blend_duration) {
+      const float linear_alpha =
+          std::clamp((time_ - (range_end - blend_duration)) /
+                         blend_duration,
+                     0.0f, 1.0f);
+      blend_alpha =
+          linear_alpha * linear_alpha * (3.0f - 2.0f * linear_alpha);
+      blend_loop_boundary = true;
+    } else if (looping_ && blend_duration > 0.0f && speed_ < 0.0f &&
+               time_ <= playback_start_time_ + blend_duration) {
+      const float linear_alpha =
+          std::clamp((playback_start_time_ + blend_duration - time_) /
+                         blend_duration,
+                     0.0f, 1.0f);
+      blend_alpha =
+          linear_alpha * linear_alpha * (3.0f - 2.0f * linear_alpha);
+      blend_target_time = range_end;
+      blend_loop_boundary = true;
+    }
     for (const auto &channel : animation.channels) {
       if (channel.node_index >= local_pose_.size() || channel.times.empty() ||
           channel.values.empty()) {
@@ -305,7 +361,19 @@ void SkeletalAnimator::EvaluatePose() {
       }
       auto &transform = local_pose_[channel.node_index];
       transform.uses_matrix = false;
-      const Vec4 value = SampleChannel(channel, time_);
+      Vec4 value = SampleChannel(channel, time_);
+      if (blend_loop_boundary) {
+        const Vec4 target = SampleChannel(channel, blend_target_time);
+        if (channel.path == ModelAnimationPath::Rotation) {
+          const Quat rotation(value.w, value.x, value.y, value.z);
+          const Quat target_rotation(target.w, target.x, target.y, target.z);
+          const Quat blended =
+              Normalize(Slerp(rotation, target_rotation, blend_alpha));
+          value = Vec4(blended.x, blended.y, blended.z, blended.w);
+        } else {
+          value = Mix(value, target, blend_alpha);
+        }
+      }
       switch (channel.path) {
       case ModelAnimationPath::Translation:
         transform.translation = Vec3(value);
@@ -322,6 +390,9 @@ void SkeletalAnimator::EvaluatePose() {
   }
   for (size_t i = 0; i < local_pose_.size(); ++i) {
     auto &transform = local_pose_[i];
+    const bool modifies_translation =
+        i < node_translation_amplitudes_.size() &&
+        std::abs(node_translation_amplitudes_[i] - 1.0f) > 1e-6f;
     const bool modifies_rotation =
         i < node_rotation_amplitudes_.size() &&
         std::abs(node_rotation_amplitudes_[i] - 1.0f) > 1e-6f;
@@ -330,13 +401,18 @@ void SkeletalAnimator::EvaluatePose() {
         (std::abs(node_scale_multipliers_[i].x - 1.0f) > 1e-6f ||
          std::abs(node_scale_multipliers_[i].y - 1.0f) > 1e-6f ||
          std::abs(node_scale_multipliers_[i].z - 1.0f) > 1e-6f);
-    if (!modifies_rotation && !modifies_scale) {
+    if (!modifies_translation && !modifies_rotation && !modifies_scale) {
       continue;
     }
     // Explicit matrix nodes cannot be safely modified without a full affine
     // decomposition. Public setters reject them, preserving their authored
     // transform instead of silently replacing it with identity TRS fields.
     transform.uses_matrix = false;
+    if (modifies_translation) {
+      const float amplitude = node_translation_amplitudes_[i];
+      transform.translation = Mix(nodes[i].transform.translation,
+                                  transform.translation, amplitude);
+    }
     if (modifies_rotation) {
       const float amplitude = node_rotation_amplitudes_[i];
       transform.rotation = Normalize(Slerp(

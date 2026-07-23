@@ -4,7 +4,9 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 
 namespace leisure {
     /** Runtime presentation mode for an engine-owned desktop window. */
@@ -19,6 +21,18 @@ namespace leisure {
     struct TrayIconConfig {
         bool visible = false;
         std::string tooltip;
+        /** Menu label used when the window is currently hidden. */
+        std::string show_label = "Show";
+        /** Menu label used when the window is currently visible. */
+        std::string hide_label = "Hide";
+        /** Menu label that attaches the window behind desktop icons. */
+        std::string use_desktop_background_label =
+            "Use as desktop background";
+        /** Menu label that returns the window from the desktop background. */
+        std::string leave_desktop_background_label =
+            "Leave desktop background";
+        /** Menu label that exits the application. */
+        std::string exit_label = "Exit";
     };
 
     /** Platform family represented by a native window/surface handle. */
@@ -44,7 +58,11 @@ namespace leisure {
         /** Initial desktop presentation mode. */
         WindowMode mode = WindowMode::Windowed;
         bool decorated = true;
+        /** Initial logical transparency state. */
         bool transparent = false;
+        /** Requests an alpha-capable native framebuffer independently of the
+         * initial logical transparency state. */
+        bool transparent_framebuffer = false;
         bool always_on_top = false;
         bool mouse_passthrough = false;
         DesktopIntegrationMode desktop_integration =
@@ -67,6 +85,24 @@ namespace leisure {
         bool IsValid() const {
             return type != WindowNativeHandleType::Unknown && handle != nullptr;
         }
+    };
+
+    /**
+     * Client-coordinate rectangle used to place native text-input UI.
+     *
+     * The rectangle encloses the active editor line and cursor_offset is the
+     * horizontal insertion point measured from x. Platform hosts use this to
+     * keep IME composition and candidate windows beside the rendered caret.
+     */
+    struct TextInputArea {
+        int x = 0;
+        int y = 0;
+        int width = 1;
+        int height = 1;
+        int cursor_offset = 0;
+
+        friend bool operator==(const TextInputArea&,
+                               const TextInputArea&) = default;
     };
 
     /**
@@ -151,6 +187,8 @@ namespace leisure {
          */
         virtual int GetContentHeight() const = 0;
 
+        /** Updates the native window title using UTF-8 text. */
+        virtual bool SetTitle(std::string_view title) = 0;
         /** Changes desktop presentation mode while preserving windowed bounds. */
         virtual bool SetWindowMode(WindowMode mode) = 0;
         /** Returns the current desktop presentation mode. */
@@ -165,6 +203,15 @@ namespace leisure {
         virtual bool SetVisible(bool visible) = 0;
         /** Returns whether the native window is currently visible. */
         virtual bool IsVisible() const = 0;
+        /**
+         * Returns whether the native window is minimized/iconified.
+         *
+         * A minimized window can remain logically visible while having no
+         * drawable framebuffer. Rendering loops should keep pumping platform
+         * events without acquiring or presenting swapchain images until this
+         * becomes false again.
+         */
+        virtual bool IsMinimized() const = 0;
 
         /** Locks and hides the cursor for relative mouse-look input. */
         virtual bool SetCursorCaptured(bool captured) {
@@ -232,6 +279,19 @@ namespace leisure {
         /** Registers the Unicode text-input callback. */
         virtual void SetTextInputCallback(
             std::function<void(const TextInputEvent&)> callback) = 0;
+        /** Registers input-method preedit/commit lifecycle notifications. */
+        virtual void SetTextCompositionCallback(
+            std::function<void(const TextCompositionEvent&)> callback) = 0;
+        /**
+         * Updates the active editor rectangle for native text-input UI.
+         *
+         * Passing std::nullopt clears the active area and restores the
+         * platform input method's default placement policy.
+         */
+        virtual void SetTextInputArea(
+            std::optional<TextInputArea> area) = 0;
+        /** Starts or stops platform text input for the focused editor. */
+        virtual void SetTextInputActive(bool active) = 0;
 
         /**
          * @brief Gets a typed native window handle for backend integration.

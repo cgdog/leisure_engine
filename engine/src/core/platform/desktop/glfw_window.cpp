@@ -10,12 +10,47 @@
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 #include <windows.h>
+#include <imm.h>
 #include <shellapi.h>
 #endif
 #include <leisure/core/logger.h>
 
 namespace leisure {
     namespace {
+#if defined(_WIN32)
+        std::wstring Utf8ToWide(std::string_view text) {
+            if (text.empty()) return {};
+            const int count = MultiByteToWideChar(
+                CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
+                static_cast<int>(text.size()), nullptr, 0);
+            if (count <= 0) return {};
+            std::wstring result(static_cast<std::size_t>(count), L'\0');
+            if (MultiByteToWideChar(
+                    CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
+                    static_cast<int>(text.size()), result.data(), count) !=
+                count) {
+                return {};
+            }
+            return result;
+        }
+
+        std::string WideToUtf8(std::wstring_view text) {
+            if (text.empty()) return {};
+            const int count = WideCharToMultiByte(
+                CP_UTF8, WC_ERR_INVALID_CHARS, text.data(),
+                static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+            if (count <= 0) return {};
+            std::string result(static_cast<std::size_t>(count), '\0');
+            if (WideCharToMultiByte(
+                    CP_UTF8, WC_ERR_INVALID_CHARS, text.data(),
+                    static_cast<int>(text.size()), result.data(), count,
+                    nullptr, nullptr) != count) {
+                return {};
+            }
+            return result;
+        }
+#endif
+
         std::string CodepointToUtf8(uint32_t codepoint) {
             std::string utf8;
             if (codepoint <= 0x7Fu) {
@@ -314,6 +349,9 @@ namespace leisure {
             }
             if (window_) {
                 if (HWND hwnd = glfwGetWin32Window(window_)) {
+                    if (default_ime_context_) {
+                        ImmAssociateContext(hwnd, default_ime_context_);
+                    }
                     SetWindowLongPtrW(
                         hwnd, GWL_EXSTYLE,
                         GetWindowLongPtrW(hwnd, GWL_EXSTYLE) &
@@ -347,7 +385,9 @@ namespace leisure {
             glfwWindowHint(GLFW_DECORATED,
                            config_.decorated ? GLFW_TRUE : GLFW_FALSE);
             glfwWindowHint(GLFW_TRANSPARENT_FRAMEBUFFER,
-                           config_.transparent ? GLFW_TRUE : GLFW_FALSE);
+                           (config_.transparent ||
+                            config_.transparent_framebuffer)
+                               ? GLFW_TRUE : GLFW_FALSE);
             glfwWindowHint(GLFW_FLOATING,
                            config_.always_on_top ? GLFW_TRUE : GLFW_FALSE);
             glfwWindowHint(GLFW_MOUSE_PASSTHROUGH,
@@ -400,6 +440,18 @@ namespace leisure {
             glfwSetMouseButtonCallback(window_, MouseButtonCallback);
             glfwSetCursorPosCallback(window_, CursorPositionCallback);
             glfwSetScrollCallback(window_, ScrollCallback);
+#if defined(_WIN32)
+            if (!EnsureWindowSubclass()) {
+                LOG_ERROR("Failed to install the Windows lifecycle/input hook");
+                return false;
+            }
+            if (HWND native_window = glfwGetWin32Window(window_)) {
+                default_ime_context_ = ImmGetContext(native_window);
+                if (default_ime_context_) {
+                    ImmReleaseContext(native_window, default_ime_context_);
+                }
+            }
+#endif
 
             LOG_INFO("Window created: {}x{} - {}", config_.width, config_.height,
                      config_.title);
@@ -521,6 +573,13 @@ namespace leisure {
 
         WindowMode GetWindowMode() const { return mode_; }
 
+        bool SetTitle(std::string_view title) {
+            if (!window_) return false;
+            config_.title = std::string(title);
+            glfwSetWindowTitle(window_, config_.title.c_str());
+            return true;
+        }
+
         bool SetDecorated(bool decorated) {
             if (!window_) return false;
             glfwSetWindowAttrib(window_, GLFW_DECORATED,
@@ -563,6 +622,10 @@ namespace leisure {
 
         bool IsVisible() const {
             return window_ && glfwGetWindowAttrib(window_, GLFW_VISIBLE);
+        }
+
+        bool IsMinimized() const {
+            return window_ && glfwGetWindowAttrib(window_, GLFW_ICONIFIED);
         }
 
         bool SetCursorCaptured(bool captured) {
@@ -609,56 +672,151 @@ namespace leisure {
                 DWORD_PTR ignored = 0;
                 SendMessageTimeoutW(progman, 0x052Cu, 0, 0,
                                     SMTO_NORMAL, 1000, &ignored);
-                struct Search { HWND worker = nullptr; } search;
+                struct Search {
+                    HWND def_view_host = nullptr;
+                    HWND sibling_worker = nullptr;
+                } search;
                 EnumWindows([](HWND top, LPARAM data) -> BOOL {
                     HWND def_view = FindWindowExW(top, nullptr,
                                                   L"SHELLDLL_DefView", nullptr);
                     if (!def_view) return TRUE;
                     auto* result = reinterpret_cast<Search*>(data);
-                    result->worker = FindWindowExW(nullptr, top,
-                                                   L"WorkerW", nullptr);
+                    result->def_view_host = top;
+                    result->sibling_worker = FindWindowExW(
+                        nullptr, top, L"WorkerW", nullptr);
                     return FALSE;
                 }, reinterpret_cast<LPARAM>(&search));
-                HWND host = search.worker ? search.worker : progman;
+                const auto usable_desktop_host = [](HWND candidate) {
+                    if (!candidate || !IsWindowVisible(candidate)) {
+                        return false;
+                    }
+                    RECT client{};
+                    return GetClientRect(candidate, &client) &&
+                           client.right > client.left &&
+                           client.bottom > client.top;
+                };
+                // Windows 10 commonly creates a top-level WorkerW immediately
+                // behind the icon host. Current Windows 11 builds may instead
+                // create the full-screen WorkerW as a child of Progman. Search
+                // both shapes and reject the many hidden, tiny WorkerW windows
+                // owned by unrelated shell components.
+                HWND worker = usable_desktop_host(search.sibling_worker)
+                    ? search.sibling_worker : nullptr;
+                if (!worker && search.def_view_host) {
+                    HWND child_worker = FindWindowExW(
+                        search.def_view_host, nullptr, L"WorkerW", nullptr);
+                    if (usable_desktop_host(child_worker)) {
+                        worker = child_worker;
+                    }
+                }
+                HWND host = worker ? worker :
+                    (search.def_view_host ? search.def_view_host : progman);
                 RECT bounds{};
                 if (!GetClientRect(host, &bounds)) return false;
-                desktop_previous_parent_ = GetParent(hwnd);
-                desktop_previous_style_ = GetWindowLongPtrW(hwnd, GWL_STYLE);
-                desktop_previous_ex_style_ =
+                const HWND previous_parent = GetParent(hwnd);
+                SetLastError(ERROR_SUCCESS);
+                const LONG_PTR previous_style =
+                    GetWindowLongPtrW(hwnd, GWL_STYLE);
+                if (previous_style == 0 &&
+                    GetLastError() != ERROR_SUCCESS) return false;
+                SetLastError(ERROR_SUCCESS);
+                const LONG_PTR previous_ex_style =
                     GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                if (previous_ex_style == 0 &&
+                    GetLastError() != ERROR_SUCCESS) return false;
                 glfwGetWindowPos(window_, &windowed_x_, &windowed_y_);
                 glfwGetWindowSize(window_, &windowed_width_, &windowed_height_);
+                const auto rollback = [&]() {
+                    SetParent(hwnd, previous_parent);
+                    SetWindowLongPtrW(hwnd, GWL_STYLE, previous_style);
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, previous_ex_style);
+                    SetWindowPos(hwnd, nullptr, windowed_x_, windowed_y_,
+                                 std::max(windowed_width_, 1),
+                                 std::max(windowed_height_, 1),
+                                 SWP_FRAMECHANGED | SWP_NOZORDER |
+                                     SWP_SHOWWINDOW);
+                };
                 SetLastError(ERROR_SUCCESS);
                 const HWND previous = SetParent(hwnd, host);
                 if (!previous && GetLastError() != ERROR_SUCCESS) return false;
-                SetWindowLongPtrW(
+                SetLastError(ERROR_SUCCESS);
+                const LONG_PTR old_style = SetWindowLongPtrW(
                     hwnd, GWL_STYLE,
-                    (desktop_previous_style_ &
+                    (previous_style &
                      ~(WS_OVERLAPPEDWINDOW | WS_POPUP)) |
                         WS_CHILD | WS_VISIBLE);
-                SetWindowPos(hwnd, HWND_BOTTOM, 0, 0,
-                             bounds.right - bounds.left,
-                             bounds.bottom - bounds.top,
-                             SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+                if (old_style == 0 && GetLastError() != ERROR_SUCCESS) {
+                    rollback();
+                    return false;
+                }
+                // A dedicated WorkerW is already behind desktop icons. Keep
+                // our child at the top of that host; HWND_BOTTOM can place it
+                // behind another full-size child and make it disappear. The
+                // Progman fallback still belongs at the bottom of its host.
+                const HWND insert_after = worker ? HWND_TOP : HWND_BOTTOM;
+                if (!SetWindowPos(hwnd, insert_after, 0, 0,
+                                  bounds.right - bounds.left,
+                                  bounds.bottom - bounds.top,
+                                  SWP_FRAMECHANGED | SWP_SHOWWINDOW)) {
+                    rollback();
+                    return false;
+                }
+                ShowWindow(hwnd, SW_SHOWNA);
+                RedrawWindow(host, nullptr, nullptr,
+                             RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+                desktop_previous_parent_ = previous_parent;
+                desktop_previous_style_ = previous_style;
+                desktop_previous_ex_style_ = previous_ex_style;
                 LOG_INFO("Window attached to desktop {} host",
-                         search.worker ? "WorkerW" : "Progman fallback");
+                         worker ? "WorkerW" :
+                             (search.def_view_host
+                                  ? "SHELLDLL_DefView fallback"
+                                  : "Progman fallback"));
             } else {
+                const HWND desktop_host = GetParent(hwnd);
+                SetLastError(ERROR_SUCCESS);
+                const LONG_PTR desktop_style =
+                    GetWindowLongPtrW(hwnd, GWL_STYLE);
+                if (desktop_style == 0 &&
+                    GetLastError() != ERROR_SUCCESS) return false;
+                SetLastError(ERROR_SUCCESS);
+                const LONG_PTR desktop_ex_style =
+                    GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                if (desktop_ex_style == 0 &&
+                    GetLastError() != ERROR_SUCCESS) return false;
+                const auto restore_desktop_child = [&]() {
+                    SetParent(hwnd, desktop_host);
+                    SetWindowLongPtrW(hwnd, GWL_STYLE, desktop_style);
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desktop_ex_style);
+                };
                 SetLastError(ERROR_SUCCESS);
                 const HWND previous = SetParent(hwnd, desktop_previous_parent_);
                 if (!previous && GetLastError() != ERROR_SUCCESS) return false;
-                SetWindowLongPtrW(
+                SetLastError(ERROR_SUCCESS);
+                const LONG_PTR old_style = SetWindowLongPtrW(
                     hwnd, GWL_STYLE,
                     desktop_previous_style_ != 0
                         ? desktop_previous_style_
                         : (config_.decorated ? WS_OVERLAPPEDWINDOW : WS_POPUP));
-                if (desktop_previous_ex_style_ != 0) {
-                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
-                                      desktop_previous_ex_style_);
+                if (old_style == 0 && GetLastError() != ERROR_SUCCESS) {
+                    restore_desktop_child();
+                    return false;
                 }
-                SetWindowPos(hwnd, nullptr, windowed_x_, windowed_y_,
-                             std::max(windowed_width_, 1),
-                             std::max(windowed_height_, 1),
-                             SWP_FRAMECHANGED | SWP_NOZORDER | SWP_SHOWWINDOW);
+                SetLastError(ERROR_SUCCESS);
+                const LONG_PTR old_ex_style = SetWindowLongPtrW(
+                    hwnd, GWL_EXSTYLE, desktop_previous_ex_style_);
+                if (old_ex_style == 0 && GetLastError() != ERROR_SUCCESS) {
+                    restore_desktop_child();
+                    return false;
+                }
+                if (!SetWindowPos(hwnd, nullptr, windowed_x_, windowed_y_,
+                                  std::max(windowed_width_, 1),
+                                  std::max(windowed_height_, 1),
+                                  SWP_FRAMECHANGED | SWP_NOZORDER |
+                                      SWP_SHOWWINDOW)) {
+                    restore_desktop_child();
+                    return false;
+                }
                 desktop_previous_parent_ = nullptr;
                 desktop_previous_style_ = 0;
                 desktop_previous_ex_style_ = 0;
@@ -686,11 +844,10 @@ namespace leisure {
                 !original_window_proc_) {
                 return true;
             }
-            if (!original_window_proc_) {
-                SetPropW(hwnd, L"LeisureWindowImpl", this);
-                original_window_proc_ = reinterpret_cast<WNDPROC>(
-                    SetWindowLongPtrW(hwnd, GWLP_WNDPROC,
-                        reinterpret_cast<LONG_PTR>(&ShellWindowProc)));
+            if (!EnsureWindowSubclass()) {
+                return false;
+            }
+            if (taskbar_created_message_ == 0) {
                 taskbar_created_message_ = RegisterWindowMessageW(
                     L"TaskbarCreated");
             }
@@ -707,17 +864,7 @@ namespace leisure {
             data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
             data.uCallbackMessage = kTrayCallbackMessage;
             data.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
-            std::wstring tooltip;
-            if (!config.tooltip.empty()) {
-                const int count = MultiByteToWideChar(CP_UTF8, 0,
-                    config.tooltip.c_str(), -1, nullptr, 0);
-                if (count > 1) {
-                    tooltip.resize(static_cast<size_t>(count));
-                    MultiByteToWideChar(CP_UTF8, 0, config.tooltip.c_str(), -1,
-                                        tooltip.data(), count);
-                    tooltip.resize(static_cast<size_t>(count - 1));
-                }
-            }
+            const std::wstring tooltip = Utf8ToWide(config.tooltip);
             wcsncpy_s(data.szTip, tooltip.empty() ? L"Leisure Engine" :
                       tooltip.c_str(), _TRUNCATE);
             const DWORD action = tray_icon_visible_ ? NIM_MODIFY : NIM_ADD;
@@ -732,12 +879,102 @@ namespace leisure {
 
 #if defined(_WIN32)
         static constexpr UINT kTrayCallbackMessage = WM_APP + 0x36u;
+
+        bool EnsureWindowSubclass() {
+            if (original_window_proc_) return true;
+            if (!window_) return false;
+            HWND hwnd = glfwGetWin32Window(window_);
+            if (!hwnd || !SetPropW(hwnd, L"LeisureWindowImpl", this)) {
+                return false;
+            }
+            SetLastError(ERROR_SUCCESS);
+            original_window_proc_ = reinterpret_cast<WNDPROC>(
+                SetWindowLongPtrW(hwnd, GWLP_WNDPROC,
+                    reinterpret_cast<LONG_PTR>(&ShellWindowProc)));
+            if (!original_window_proc_ && GetLastError() != ERROR_SUCCESS) {
+                RemovePropW(hwnd, L"LeisureWindowImpl");
+                return false;
+            }
+            return original_window_proc_ != nullptr;
+        }
+
+        void ApplyTextInputArea(HWND hwnd) const {
+            HIMC context = ImmGetContext(hwnd);
+            if (!context) return;
+
+            COMPOSITIONFORM composition{};
+            CANDIDATEFORM candidate{};
+            candidate.dwIndex = 0;
+            if (text_input_area_) {
+                const TextInputArea& area = *text_input_area_;
+                const LONG caret_x = static_cast<LONG>(
+                    area.x + area.cursor_offset);
+                const LONG field_bottom = static_cast<LONG>(
+                    area.y + area.height);
+
+                composition.dwStyle = CFS_POINT;
+                composition.ptCurrentPos = {
+                    caret_x, static_cast<LONG>(area.y)};
+                candidate.dwStyle = CFS_EXCLUDE;
+                candidate.ptCurrentPos = {caret_x, field_bottom};
+                candidate.rcArea = {
+                    static_cast<LONG>(area.x),
+                    static_cast<LONG>(area.y),
+                    static_cast<LONG>(area.x + area.width),
+                    field_bottom,
+                };
+            } else {
+                composition.dwStyle = CFS_DEFAULT;
+                candidate.dwStyle = CFS_DEFAULT;
+            }
+            ImmSetCompositionWindow(context, &composition);
+            ImmSetCandidateWindow(context, &candidate);
+            ImmReleaseContext(hwnd, context);
+        }
+
+        void EmitImeComposition(HWND hwnd, LPARAM flags) {
+            if (!text_composition_callback_) return;
+            if ((flags & GCS_COMPSTR) == 0) {
+                if ((flags & GCS_RESULTSTR) != 0) {
+                    text_composition_callback_(TextCompositionEvent{
+                        .type = TextCompositionEventType::Cancel,
+                    });
+                }
+                return;
+            }
+            HIMC context = ImmGetContext(hwnd);
+            if (!context) return;
+            const LONG byte_count = ImmGetCompositionStringW(
+                context, GCS_COMPSTR, nullptr, 0);
+            std::wstring composition;
+            if (byte_count > 0) {
+                composition.resize(
+                    static_cast<std::size_t>(byte_count) / sizeof(wchar_t));
+                const LONG copied = ImmGetCompositionStringW(
+                    context, GCS_COMPSTR, composition.data(), byte_count);
+                if (copied != byte_count) composition.clear();
+            }
+            ImmReleaseContext(hwnd, context);
+            text_composition_callback_(TextCompositionEvent{
+                .type = TextCompositionEventType::Update,
+                .utf8 = WideToUtf8(composition),
+            });
+        }
+
         static LRESULT CALLBACK ShellWindowProc(HWND hwnd, UINT message,
-                                                WPARAM wparam,
-                                                LPARAM lparam) {
+                                                 WPARAM wparam,
+                                                 LPARAM lparam) {
             auto* self = reinterpret_cast<Impl*>(
                 GetPropW(hwnd, L"LeisureWindowImpl"));
             if (!self) return DefWindowProcW(hwnd, message, wparam, lparam);
+            if (message == WM_IME_COMPOSITION) {
+                self->EmitImeComposition(hwnd, lparam);
+            } else if (message == WM_IME_ENDCOMPOSITION &&
+                       self->text_composition_callback_) {
+                self->text_composition_callback_(TextCompositionEvent{
+                    .type = TextCompositionEventType::Cancel,
+                });
+            }
             if (self->taskbar_created_message_ != 0 &&
                 message == self->taskbar_created_message_) {
                 const bool restore_desktop = self->desktop_integration_ ==
@@ -783,15 +1020,25 @@ namespace leisure {
                 static_cast<UINT>(lparam) == WM_RBUTTONUP) {
                 HMENU menu = CreatePopupMenu();
                 if (menu) {
+                    const std::wstring show = Utf8ToWide(
+                        self->config_.tray_icon.show_label);
+                    const std::wstring hide = Utf8ToWide(
+                        self->config_.tray_icon.hide_label);
+                    const std::wstring use_desktop = Utf8ToWide(
+                        self->config_.tray_icon.use_desktop_background_label);
+                    const std::wstring leave_desktop = Utf8ToWide(
+                        self->config_.tray_icon.leave_desktop_background_label);
+                    const std::wstring exit = Utf8ToWide(
+                        self->config_.tray_icon.exit_label);
                     AppendMenuW(menu, MF_STRING, 1,
-                                IsWindowVisible(hwnd) ? L"Hide" : L"Show");
+                                IsWindowVisible(hwnd) ? hide.c_str() :
+                                                       show.c_str());
                     AppendMenuW(menu, MF_STRING, 2,
                         self->desktop_integration_ ==
                                 DesktopIntegrationMode::DesktopBackground
-                            ? L"Leave desktop background"
-                            : L"Use as desktop background");
+                            ? leave_desktop.c_str() : use_desktop.c_str());
                     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-                    AppendMenuW(menu, MF_STRING, 3, L"Exit");
+                    AppendMenuW(menu, MF_STRING, 3, exit.c_str());
                     POINT point{};
                     GetCursorPos(&point);
                     SetForegroundWindow(hwnd);
@@ -813,8 +1060,16 @@ namespace leisure {
                 }
                 return 0;
             }
-            return CallWindowProcW(self->original_window_proc_, hwnd, message,
-                                   wparam, lparam);
+            const LRESULT result = CallWindowProcW(
+                self->original_window_proc_, hwnd, message, wparam, lparam);
+            if (message == WM_IME_STARTCOMPOSITION ||
+                message == WM_INPUTLANGCHANGE ||
+                (message == WM_IME_NOTIFY &&
+                 (wparam == IMN_OPENCANDIDATE ||
+                  wparam == IMN_CHANGECANDIDATE))) {
+                self->ApplyTextInputArea(hwnd);
+            }
+            return result;
         }
 #endif
 
@@ -866,6 +1121,67 @@ namespace leisure {
         void SetTextInputCallback(
             std::function<void(const TextInputEvent&)> callback) {
             text_input_callback_ = std::move(callback);
+        }
+
+        void SetTextCompositionCallback(
+            std::function<void(const TextCompositionEvent&)> callback) {
+            text_composition_callback_ = std::move(callback);
+        }
+
+        void SetTextInputArea(std::optional<TextInputArea> area) {
+            if (area) {
+                area->width = std::max(1, area->width);
+                area->height = std::max(1, area->height);
+                area->cursor_offset = std::clamp(
+                    area->cursor_offset, 0, area->width);
+            }
+            if (text_input_area_ == area) return;
+            text_input_area_ = std::move(area);
+#if defined(_WIN32)
+            if (window_) {
+                if (HWND hwnd = glfwGetWin32Window(window_)) {
+                    ApplyTextInputArea(hwnd);
+                }
+            }
+#endif
+        }
+
+        void SetTextInputActive(bool active) {
+            if (text_input_active_ == active) return;
+#if defined(_WIN32)
+            if (window_) {
+                if (HWND hwnd = glfwGetWin32Window(window_)) {
+                    if (active) {
+                        if (default_ime_context_) {
+                            ImmAssociateContext(hwnd, default_ime_context_);
+                        }
+                    } else {
+                        if (HIMC context = ImmGetContext(hwnd)) {
+                            ImmNotifyIME(
+                                context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+                            ImmNotifyIME(
+                                context, NI_CLOSECANDIDATE, 0, 0);
+                            ImmReleaseContext(hwnd, context);
+                        }
+                        ImmAssociateContext(hwnd, nullptr);
+                    }
+                }
+            }
+#endif
+            text_input_active_ = active;
+            if (active) {
+#if defined(_WIN32)
+                if (window_) {
+                    if (HWND hwnd = glfwGetWin32Window(window_)) {
+                        ApplyTextInputArea(hwnd);
+                    }
+                }
+#endif
+            } else if (text_composition_callback_) {
+                text_composition_callback_(TextCompositionEvent{
+                    .type = TextCompositionEventType::Cancel,
+                });
+            }
         }
 
         /**
@@ -1004,6 +1320,12 @@ namespace leisure {
         std::function<void(const MouseMoveEvent&)> mouse_move_callback_;
         std::function<void(const MouseScrollEvent&)> mouse_scroll_callback_;
         std::function<void(const TextInputEvent&)> text_input_callback_;
+        std::function<void(const TextCompositionEvent&)>
+            text_composition_callback_;
+        std::optional<TextInputArea> text_input_area_;
+        // Preserve GLFW's historical always-active text input until a caller
+        // explicitly starts/stops editor input through the new contract.
+        bool text_input_active_ = true;
         DesktopIntegrationMode desktop_integration_ =
             DesktopIntegrationMode::Normal;
         bool transparent_enabled_ = config_.transparent;
@@ -1014,6 +1336,7 @@ namespace leisure {
         bool tray_icon_visible_ = false;
         WNDPROC original_window_proc_ = nullptr;
         UINT taskbar_created_message_ = 0;
+        HIMC default_ime_context_ = nullptr;
 #endif
     };
 
@@ -1075,6 +1398,10 @@ namespace leisure {
         return impl_->GetWindowMode();
     }
 
+    bool GLFWWindow::SetTitle(std::string_view title) {
+        return impl_->SetTitle(title);
+    }
+
     bool GLFWWindow::SetDecorated(bool decorated) {
         return impl_->SetDecorated(decorated);
     }
@@ -1093,6 +1420,7 @@ namespace leisure {
         return impl_->SetVisible(visible);
     }
     bool GLFWWindow::IsVisible() const { return impl_->IsVisible(); }
+    bool GLFWWindow::IsMinimized() const { return impl_->IsMinimized(); }
 
     bool GLFWWindow::SetCursorCaptured(bool captured) {
         return impl_->SetCursorCaptured(captured);
@@ -1145,6 +1473,20 @@ namespace leisure {
     void GLFWWindow::SetTextInputCallback(
         std::function<void(const TextInputEvent&)> callback) {
         impl_->SetTextInputCallback(std::move(callback));
+    }
+
+    void GLFWWindow::SetTextCompositionCallback(
+        std::function<void(const TextCompositionEvent&)> callback) {
+        impl_->SetTextCompositionCallback(std::move(callback));
+    }
+
+    void GLFWWindow::SetTextInputArea(
+        std::optional<TextInputArea> area) {
+        impl_->SetTextInputArea(std::move(area));
+    }
+
+    void GLFWWindow::SetTextInputActive(bool active) {
+        impl_->SetTextInputActive(active);
     }
 
     WindowNativeHandle GLFWWindow::GetNativeHandle() const {

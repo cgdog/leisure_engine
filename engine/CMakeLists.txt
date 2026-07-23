@@ -72,7 +72,7 @@ if(APPLE)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
 elseif(WIN32)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
-    target_link_libraries(${engine_name} PUBLIC Shell32)
+    target_link_libraries(${engine_name} PUBLIC Shell32 Imm32)
 elseif(UNIX AND NOT APPLE)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
 endif()
@@ -474,6 +474,21 @@ if(LEISURE_BUILD_TESTS)
     add_test(
         NAME leisure_serialization_tests
         COMMAND leisure_serialization_tests
+    )
+
+    add_executable(leisure_localization_tests)
+    target_sources(leisure_localization_tests
+        PRIVATE
+            tests/localization_tests.cpp
+    )
+    target_link_libraries(leisure_localization_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_localization_tests
+        COMMAND leisure_localization_tests
     )
 
     add_executable(leisure_input_event_tests)

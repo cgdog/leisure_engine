@@ -6,7 +6,7 @@ authoring and reflection behind backend-neutral public rendering APIs.
 
 ## Current Features
 
-- Runtime windowed/borderless-fullscreen switching through `Engine::SetFullscreen` and `Engine::SetWindowMode`, plus lower-level border, transparent-framebuffer, always-on-top, and mouse-passthrough controls through the backend-independent `IWindow` API.
+- Runtime windowed/borderless-fullscreen switching through `Engine::SetFullscreen` and `Engine::SetWindowMode`, plus lower-level UTF-8 title, border, transparent-framebuffer, always-on-top, mouse-passthrough, minimized-state, and localized tray-menu controls through the backend-independent `IWindow` API. Minimized or zero-framebuffer windows keep pumping events while simulation and swapchain work pause, so Vulkan restore cannot deadlock behind image acquisition.
 - CPU scene picking from world rays or camera screen points with stable node-handle results; see `examples/scene_picking`.
 - Screenshot output encodes PNG, JPEG, or BMP according to the requested extension.
 - Depth-aware Depth of Field post processing with focus distance, focus range, aperture strength, and maximum blur radius controls.
@@ -33,7 +33,9 @@ authoring and reflection behind backend-neutral public rendering APIs.
   use device-clamped 8x anisotropic sampling; authored KTX2 mip chains remain
   intact.
 - CPU property animation for callback-bound float, vector, quaternion, transform, and material values.
-- glTF node, skin, and animation loading with CPU skeletal evaluation and GPU vertex skinning.
+- glTF node, skin, and animation loading with CPU skeletal evaluation and GPU
+  vertex skinning. Optional loop-boundary blending closes non-seamless authored
+  clips before they wrap, while zero duration preserves exact source sampling.
 - GPU-baked irradiance, prefiltered environment maps, BRDF LUTs, and optional skybox rendering.
 - Directional lights with 1-4 cascade shadow maps, stable texel snapping, configurable bias, and 3x3 PCF.
 - Local-light shadows and validation paths for point, spot, and area lights.
@@ -43,7 +45,12 @@ authoring and reflection behind backend-neutral public rendering APIs.
 - A backend-independent runtime `OverlayUI` layer for HUD drawing, including
   panels, labels, progress bars, safe-area reservation, linear and wrapping
   flow layout helpers, fitted/wrapped text, images, screen/world lines, and
-  world-space labels.
+  world-space labels. Retained input fields support UTF-8 editing, caret and
+  selection, clipboard shortcuts, plus visible IME preedit/underline state;
+  the Windows GLFW host forwards native composition updates while committed
+  characters continue through the normal Unicode text callback. The retained
+  caret also drives the native text-input rectangle: Windows starts/stops its
+  IME with editor focus and keeps the candidate UI beside the rendered field.
 - Jolt-backed rigid-body physics and a backend-independent character controller.
 - Explicit and automatic GPU instanced rendering with per-instance transforms
   and colors, including compatible buffer-backed material parameters and
@@ -53,6 +60,8 @@ authoring and reflection behind backend-neutral public rendering APIs.
 - Height-grid terrain mesh generation and sampling.
 - Procedural meshes including cube, quad, sphere, icosphere, capsule, cylinder, and cone.
 - Event, keyboard, mouse, and camera-controller systems.
+- UTF-8 localization catalogs with ordered language metadata, active/fallback
+  lookup, runtime language switching, and numbered text placeholders.
 - Backend-independent audio API using miniaudio 0.11.25 internally, with
   WAV/OGG/MP3 playback, streamed music, one-shot sounds, 2D/3D sources,
   listeners, fades, loops, and Master/Music/SFX/UI mixer buses.
@@ -508,7 +517,7 @@ engine-owned shader layouts, descriptors, and handles.
 The animation layer is declared in `<leisure/animation/animation.h>`:
 
 - `PropertyAnimator` owns callback-backed keyframe tracks for application and engine properties.
-- `SkeletalAnimator` evaluates format-neutral model translation, rotation, and scale channels, including step, linear, and cubic-spline interpolation.
+- `SkeletalAnimator` evaluates format-neutral model translation, rotation, and scale channels, including step, linear, and cubic-spline interpolation. `SetPlaybackRange` can isolate one action inside a baked timeline; `SetLoopBlendDuration` smoothly closes a non-seamless range in either playback direction, and persistent node modifiers can suppress root translation or unwanted joint rotation without altering the source asset.
 - `GPUSkinningPalette` owns one joint-matrix storage buffer per frame in flight and binds it to `gJointMatrices`.
 
 `ResourceManager::LoadModel` imports node hierarchies, mesh instances, joints, weights, inverse bind matrices, skins, and animation clips from glTF/GLB/FBX. The built-in PBR and Blinn-Phong vertex shaders apply up to four joint influences when a skinning palette is bound.

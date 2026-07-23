@@ -3,7 +3,7 @@
 ## Animation
 
 - `PropertyAnimator` provides callback-backed keyframes for arbitrary properties.
-- `SkeletalAnimator` evaluates glTF node channels/clips and skin matrices; `GPUSkinningPalette` uploads per-frame joint matrices and binds them to materials.
+- `SkeletalAnimator` evaluates glTF node channels/clips and skin matrices. `SetPlaybackRange` isolates a subclip, and `SetLoopBlendDuration` can ease its final pose into the opposite playback boundary before a forward or reverse wrap; duration `0` preserves exact authored sampling. Persistent node pose modifiers can multiply scale or adjust authored translation/rotation amplitude around the rest pose; translation amplitude `0` removes root motion while preserving descendant animation. `GPUSkinningPalette` uploads per-frame joint matrices and binds them to materials.
 - Follow `examples/animation_demo` for CPU animation, clip control, skeletal evaluation, and GPU skinning.
 
 ## Physics
@@ -22,7 +22,7 @@
 
 - `ToolUI` is backend-neutral immediate-mode development UI with windows, menus, widgets, tables, trees, canvas, images, child regions, drag/drop, and capture queries; Dear ImGui/GLFW plus D3D12, Vulkan, or Metal integration stays internal.
 - `OverlayUI` is lightweight runtime HUD drawing: panels, styled/localized text, progress bars, images, screen/world lines and labels, anchors, linear/flow layouts, and world projection.
-- Retained runtime UI builds interactive retained widgets/layout over the runtime UI path. Authored layout coordinates are logical pixels: `UiContext` divides the physical viewport and input by DPI for layout/hit testing, then the overlay renderer scales retained draw commands back to physical pixels. Use an anchor wrapper when a panel needs anchored placement and vertical/horizontal child layout, because one node's `LayoutMode` controls both its placement behavior and its children. Use `examples/runtime_overlay` and `retained_runtime_ui`.
+- Retained runtime UI builds interactive retained widgets/layout over the runtime UI path. Authored layout coordinates are logical pixels: `UiContext` divides the physical viewport and input by DPI for layout/hit testing, then the overlay renderer scales retained draw commands back to physical pixels. `InputField` owns committed UTF-8 text, caret/selection, clipboard editing, and a separate IME preedit string; platform composition updates must stay separate from committed text so candidate changes never mutate the bound value before commit. Its shared text-geometry resolver drives painting and `UiContext::GetTextInputArea`, preventing the native candidate anchor from drifting away from the rendered caret as alignment, selection, or composition changes. Engine activates native text input only while a visible, enabled, modal-allowed input field is focused. Use an anchor wrapper when a panel needs anchored placement and vertical/horizontal child layout, because one node's `LayoutMode` controls both its placement behavior and its children. Use `examples/runtime_overlay` and `retained_runtime_ui`.
 
 ## Terrain
 

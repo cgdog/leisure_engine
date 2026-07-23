@@ -1,3 +1,4 @@
+#include <leisure/animation/animation.h>
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/core/resource_manager.h>
 #include <leisure/core/texture_mip_chain.h>
@@ -9,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <unordered_map>
 #include <utility>
 
@@ -884,6 +886,196 @@ TEST(ResourceManagerTest, ModelLoadImportsFBXAnimation) {
   EXPECT_FALSE(clip.channels.front().times.empty());
   EXPECT_EQ(clip.channels.front().times.size(),
             clip.channels.front().values.size());
+}
+
+TEST(SkeletalAnimatorTest, TranslationAmplitudeCanRemoveAuthoredRootMotion) {
+  const std::filesystem::path asset_root =
+      std::filesystem::path(__FILE__).parent_path() / "assets" /
+      "model_loading";
+  ResourceLocator locator;
+  ASSERT_TRUE(
+      locator.Mount({"game", asset_root, ResourceMountAccess::ReadOnly}));
+  ResourceManager resources(nullptr, locator);
+
+  const ModelResourceHandle handle =
+      resources.LoadModel("game://animated_cube.fbx");
+  const ModelResource *model = resources.GetModel(handle);
+  ASSERT_NE(model, nullptr) << resources.GetLastError();
+  ASSERT_FALSE(model->GetAnimations().empty());
+
+  const ModelAnimationChannel *translation = nullptr;
+  size_t sample_index = 0;
+  float largest_motion_squared = 0.0f;
+  for (const ModelAnimationChannel &channel :
+       model->GetAnimations().front().channels) {
+    if (channel.path != ModelAnimationPath::Translation ||
+        channel.node_index >= model->GetNodes().size()) {
+      continue;
+    }
+    const Vec3 rest =
+        model->GetNodes()[channel.node_index].transform.translation;
+    for (size_t i = 0; i < channel.values.size(); ++i) {
+      const Vec3 offset = Vec3(channel.values[i]) - rest;
+      const float motion_squared = Dot(offset, offset);
+      if (motion_squared > largest_motion_squared) {
+        translation = &channel;
+        sample_index = i;
+        largest_motion_squared = motion_squared;
+      }
+    }
+  }
+  ASSERT_NE(translation, nullptr);
+  ASSERT_LT(sample_index, translation->times.size());
+  ASSERT_GT(largest_motion_squared, 1.0e-6f);
+
+  SkeletalAnimator animator(model);
+  ASSERT_TRUE(animator.SetAnimation(0));
+  animator.Seek(translation->times[sample_index]);
+  const Mat4 authored =
+      animator.GetNodeWorldTransform(translation->node_index);
+
+  ASSERT_TRUE(animator.SetNodeTranslationAmplitude(
+      translation->node_index, 0.0f));
+  const Mat4 locked =
+      animator.GetNodeWorldTransform(translation->node_index);
+  const Vec3 authored_position = Vec3(authored[3]);
+  const Vec3 locked_position = Vec3(locked[3]);
+  EXPECT_GT(Length(authored_position - locked_position), 1.0e-4f);
+
+  ASSERT_TRUE(animator.SetNodeTranslationAmplitude(
+      translation->node_index, 1.0f));
+  const Mat4 restored =
+      animator.GetNodeWorldTransform(translation->node_index);
+  for (int column = 0; column < 4; ++column) {
+    for (int row = 0; row < 4; ++row) {
+      EXPECT_NEAR(restored[column][row], authored[column][row], 1.0e-5f);
+    }
+  }
+  EXPECT_FALSE(animator.SetNodeTranslationAmplitude(
+      static_cast<uint32_t>(model->GetNodes().size()), 0.0f));
+}
+
+TEST(SkeletalAnimatorTest, LoopBlendClosesNonSeamlessPlaybackRange) {
+  const std::filesystem::path asset_root =
+      std::filesystem::path(__FILE__).parent_path() / "assets" /
+      "model_loading";
+  ResourceLocator locator;
+  ASSERT_TRUE(
+      locator.Mount({"game", asset_root, ResourceMountAccess::ReadOnly}));
+  ResourceManager resources(nullptr, locator);
+
+  const ModelResourceHandle handle =
+      resources.LoadModel("game://animated_cube.fbx");
+  const ModelResource *model = resources.GetModel(handle);
+  ASSERT_NE(model, nullptr) << resources.GetLastError();
+  ASSERT_FALSE(model->GetAnimations().empty());
+  ASSERT_FALSE(model->GetNodes().empty());
+
+  SkeletalAnimator animator(model);
+  ASSERT_TRUE(animator.SetAnimation(0));
+  animator.SetLooping(true);
+  animator.SetSpeed(1.0f);
+  animator.Seek(0.0f);
+  const std::vector<Mat4> start = animator.GetNodeWorldTransforms();
+
+  animator.Seek(animator.GetDuration());
+  const std::vector<Mat4> authored_end = animator.GetNodeWorldTransforms();
+  ASSERT_EQ(authored_end.size(), start.size());
+  float authored_difference = 0.0f;
+  for (size_t node = 0; node < start.size(); ++node) {
+    for (int column = 0; column < 4; ++column) {
+      for (int row = 0; row < 4; ++row) {
+        authored_difference += std::abs(authored_end[node][column][row] -
+                                        start[node][column][row]);
+      }
+    }
+  }
+  ASSERT_GT(authored_difference, 1.0e-3f);
+
+  animator.SetLoopBlendDuration(0.25f);
+  animator.Seek(animator.GetDuration());
+  const std::vector<Mat4> blended_end = animator.GetNodeWorldTransforms();
+  ASSERT_EQ(blended_end.size(), start.size());
+  for (size_t node = 0; node < start.size(); ++node) {
+    for (int column = 0; column < 4; ++column) {
+      for (int row = 0; row < 4; ++row) {
+        EXPECT_NEAR(blended_end[node][column][row],
+                    start[node][column][row], 1.0e-5f);
+      }
+    }
+  }
+  EXPECT_FLOAT_EQ(animator.GetLoopBlendDuration(), 0.25f);
+
+  animator.SetSpeed(-1.0f);
+  animator.Seek(0.0f);
+  const std::vector<Mat4> reverse_start = animator.GetNodeWorldTransforms();
+  ASSERT_EQ(reverse_start.size(), authored_end.size());
+  for (size_t node = 0; node < authored_end.size(); ++node) {
+    for (int column = 0; column < 4; ++column) {
+      for (int row = 0; row < 4; ++row) {
+        EXPECT_NEAR(reverse_start[node][column][row],
+                    authored_end[node][column][row], 1.0e-5f);
+      }
+    }
+  }
+
+  animator.SetLoopBlendDuration(
+      std::numeric_limits<float>::quiet_NaN());
+  EXPECT_FLOAT_EQ(animator.GetLoopBlendDuration(), 0.0f);
+}
+
+TEST(SkeletalAnimatorTest, RotationAmplitudeCanFreezeAuthoredMotion) {
+  const std::filesystem::path asset_root =
+      std::filesystem::path(__FILE__).parent_path() / "assets" /
+      "model_loading";
+  ResourceLocator locator;
+  ASSERT_TRUE(
+      locator.Mount({"game", asset_root, ResourceMountAccess::ReadOnly}));
+  ResourceManager resources(nullptr, locator);
+
+  const ModelResourceHandle handle =
+      resources.LoadModel("game://animated_cube.fbx");
+  const ModelResource *model = resources.GetModel(handle);
+  ASSERT_NE(model, nullptr) << resources.GetLastError();
+  ASSERT_FALSE(model->GetAnimations().empty());
+
+  const ModelAnimationChannel *rotation = nullptr;
+  for (const ModelAnimationChannel &channel :
+       model->GetAnimations().front().channels) {
+    if (channel.path == ModelAnimationPath::Rotation &&
+        channel.node_index < model->GetNodes().size() &&
+        !channel.times.empty()) {
+      rotation = &channel;
+      break;
+    }
+  }
+  ASSERT_NE(rotation, nullptr);
+
+  SkeletalAnimator animator(model);
+  ASSERT_TRUE(animator.SetAnimation(0));
+  animator.Seek(rotation->times.back());
+  const Mat4 authored = animator.GetNodeWorldTransform(rotation->node_index);
+
+  ASSERT_TRUE(
+      animator.SetNodeRotationAmplitude(rotation->node_index, 0.0f));
+  const Mat4 frozen = animator.GetNodeWorldTransform(rotation->node_index);
+  float frozen_difference = 0.0f;
+  for (int column = 0; column < 4; ++column) {
+    for (int row = 0; row < 4; ++row) {
+      frozen_difference +=
+          std::abs(frozen[column][row] - authored[column][row]);
+    }
+  }
+  EXPECT_GT(frozen_difference, 1.0e-3f);
+
+  ASSERT_TRUE(
+      animator.SetNodeRotationAmplitude(rotation->node_index, 1.0f));
+  const Mat4 restored = animator.GetNodeWorldTransform(rotation->node_index);
+  for (int column = 0; column < 4; ++column) {
+    for (int row = 0; row < 4; ++row) {
+      EXPECT_NEAR(restored[column][row], authored[column][row], 1.0e-5f);
+    }
+  }
 }
 
 TEST(ResourceManagerTest, ModelLoadImportsFBXSkinWeights) {

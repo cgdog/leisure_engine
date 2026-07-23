@@ -32,6 +32,10 @@ namespace leisure {
         int GetContentHeight() const override { return content_height_; }
         bool SetWindowMode(WindowMode) override { return false; }
         WindowMode GetWindowMode() const override { return WindowMode::Windowed; }
+        bool SetTitle(std::string_view title) override {
+            config_.title = std::string(title);
+            return true;
+        }
         bool SetDecorated(bool) override { return false; }
         bool IsDecorated() const override { return false; }
         bool SetAlwaysOnTop(bool) override { return false; }
@@ -40,6 +44,7 @@ namespace leisure {
         bool IsMousePassthrough() const override { return false; }
         bool SetVisible(bool visible) override { return visible; }
         bool IsVisible() const override { return true; }
+        bool IsMinimized() const override { return false; }
         bool SetTransparent(bool transparent) override { return transparent; }
         bool IsTransparent() const override { return true; }
         bool SetExternalSurfaceSize(int content_width, int content_height,
@@ -73,6 +78,11 @@ namespace leisure {
             std::function<void(const MouseScrollEvent&)>) override {}
         void SetTextInputCallback(
             std::function<void(const TextInputEvent&)>) override {}
+        void SetTextCompositionCallback(
+            std::function<void(const TextCompositionEvent&)>) override {}
+        void SetTextInputArea(
+            std::optional<TextInputArea>) override {}
+        void SetTextInputActive(bool) override {}
         WindowNativeHandle GetNativeHandle() const override {
             return {.type = config_.external_surface_type,
                     .handle = config_.external_surface};

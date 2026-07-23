@@ -455,6 +455,13 @@ struct InputFieldData {
     bool composing = false;
 };
 
+/** Active retained text editor geometry in logical client coordinates. */
+struct UiTextInputArea {
+    UIRect rect;
+    /** Horizontal insertion point measured from rect.min.x. */
+    float cursor_offset = 0.0f;
+};
+
 /** Type-safe payload for every built-in WidgetType. */
 using WidgetData = std::variant<
     PanelData,
@@ -1208,6 +1215,8 @@ public:
     NodeId HitTest(Vec2 position);
     NodeId GetHovered() const { return hovered_; }
     NodeId GetFocused() const { return focused_; }
+    /** Returns the focused InputField geometry used by native IME UI. */
+    std::optional<UiTextInputArea> GetTextInputArea();
     /** Controls keyboard focus and directional navigation. */
     void SetFocused(NodeId id);
     void ClearFocus();

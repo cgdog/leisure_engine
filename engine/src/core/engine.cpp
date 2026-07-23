@@ -17,6 +17,8 @@
 #include <cmath>
 #include <cstdint>
 #include <leisure/core/logger.h>
+#include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <utility>
@@ -97,6 +99,7 @@ struct Engine::FrameRunContext {
   RenderGraph *render_graph = nullptr;
   RHIAcquiredImage acquired_image;
   std::vector<PhaseTiming> phase_timings;
+  bool rendering_suspended = false;
 
   bool Execute() {
     const FrameScheduler frame_scheduler;
@@ -149,16 +152,38 @@ struct Engine::FrameRunContext {
         FramePhaseStep{FramePhase::AdvanceFrame,
                        &FrameRunContext::AdvanceFrameCallback, this},
     };
-    if (!engine->performance_stats_) {
-      return frame_scheduler.Execute(frame_steps);
+    if (engine->performance_stats_) {
+      phase_timings.clear();
+      phase_timings.reserve(frame_steps.size());
     }
-    phase_timings.clear();
-    phase_timings.reserve(frame_steps.size());
-    return frame_scheduler.Execute(
-        frame_steps, FramePhaseProfileSink{
+    const auto execute_steps =
+        [this, &frame_scheduler](std::span<const FramePhaseStep> steps) {
+          if (!engine->performance_stats_) {
+            return frame_scheduler.Execute(steps);
+          }
+          return frame_scheduler.Execute(
+              steps, FramePhaseProfileSink{
                          .record = &FrameRunContext::RecordPhaseProfile,
                          .context = this,
                      });
+        };
+
+    // Input state must begin before polling so callbacks produce this frame's
+    // edges. Poll window events before any GPU wait/acquire, then stop the
+    // frame successfully when a minimized surface has no drawable extent.
+    // Continuing to acquire a minimized Vulkan swapchain can block the same
+    // thread that must process the eventual restore message.
+    constexpr size_t kPlatformStepCount = 2;
+    const std::span<const FramePhaseStep> steps(frame_steps);
+    if (!execute_steps(steps.first(kPlatformStepCount))) {
+      return false;
+    }
+    if (rendering_suspended) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      *last_time = std::chrono::high_resolution_clock::now();
+      return true;
+    }
+    return execute_steps(steps.subspan(kPlatformStepCount));
   }
 
   static FrameRunContext &From(void *user_data) {
@@ -276,6 +301,12 @@ struct Engine::FrameRunContext {
     if (!engine->window_->Update()) {
       engine->shutdown_requested_ = true;
       return false;
+    }
+    rendering_suspended = engine->window_->IsMinimized() ||
+                          engine->window_->GetFramebufferWidth() <= 0 ||
+                          engine->window_->GetFramebufferHeight() <= 0;
+    if (rendering_suspended) {
+      return true;
     }
     if (!engine->ApplyPendingFramebufferResize()) {
       engine->shutdown_requested_ = true;
@@ -548,6 +579,32 @@ struct Engine::FrameRunContext {
       }
       engine->overlay_renderer_->BuildRetainedOverlay(
           engine->input_system_.get(), delta_time);
+      if (engine->window_) {
+        std::optional<TextInputArea> native_text_input_area;
+        if (const std::optional<UiTextInputArea> ui_area =
+                engine->overlay_renderer_->GetUI()
+                    .Retained()
+                    .GetTextInputArea()) {
+          const int x = static_cast<int>(std::floor(ui_area->rect.min.x));
+          const int y = static_cast<int>(std::floor(ui_area->rect.min.y));
+          const int right =
+              static_cast<int>(std::ceil(ui_area->rect.max.x));
+          const int bottom =
+              static_cast<int>(std::ceil(ui_area->rect.max.y));
+          native_text_input_area = TextInputArea{
+              .x = x,
+              .y = y,
+              .width = std::max(1, right - x),
+              .height = std::max(1, bottom - y),
+              .cursor_offset = static_cast<int>(
+                  std::lround(ui_area->cursor_offset)),
+          };
+        }
+        const bool text_input_active = native_text_input_area.has_value();
+        engine->window_->SetTextInputArea(
+            std::move(native_text_input_area));
+        engine->window_->SetTextInputActive(text_input_active);
+      }
     }
     return true;
   }
@@ -780,6 +837,8 @@ bool Engine::InitializeWindow(const EngineConfig &config) {
   window_config.mode = config.window_mode;
   window_config.decorated = config.window_decorated;
   window_config.transparent = config.window_transparent;
+  window_config.transparent_framebuffer =
+      config.window_transparency_capable || config.window_transparent;
   window_config.always_on_top = config.window_always_on_top;
   window_config.mouse_passthrough = config.window_mouse_passthrough;
   window_config.desktop_integration = config.desktop_integration;
@@ -854,6 +913,13 @@ bool Engine::InitializeWindow(const EngineConfig &config) {
     if (event_bus_)
       event_bus_->Publish(event);
   });
+  window_->SetTextCompositionCallback(
+      [this](const TextCompositionEvent &event) {
+        if (input_system_)
+          input_system_->ProcessEvent(event);
+        if (event_bus_)
+          event_bus_->Publish(event);
+      });
   return true;
 }
 
@@ -899,7 +965,8 @@ bool Engine::InitializeGraphics(const EngineConfig &config) {
   swapchain_config.height =
       static_cast<uint32_t>(window_->GetFramebufferHeight());
   swapchain_config.max_frames_in_flight = config.max_frames_in_flight;
-  swapchain_config.transparent = config.window_transparent;
+  swapchain_config.transparent =
+      config.window_transparency_capable || config.window_transparent;
   swapchain_config.presentation_policy = config.presentation_policy;
 
   swapchain_ = CreateRHISwapchain(config.graphics_backend);

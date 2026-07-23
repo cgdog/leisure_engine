@@ -839,6 +839,63 @@ TEST(RetainedOverlayUiTest, AnchorLayoutCanFillParent) {
     EXPECT_FLOAT_EQ(ui.GetLayout(panel)->border_box.max.y, 180.0f);
 }
 
+TEST(RetainedOverlayUiTest, PointAnchorHonorsMaximumSize) {
+    UiContext ui;
+    ui.SetViewportSize(Vec2(1600, 900));
+    NodeId panel = ui.CreatePanel("ConstrainedAnchor");
+    LayoutStyle layout;
+    layout.mode = LayoutMode::Anchor;
+    layout.width = UiLength::Percent(0.94f);
+    layout.height = UiLength::Percent(0.86f);
+    layout.max_width = UiLength::Px(1248.0f);
+    layout.max_height = UiLength::Px(560.0f);
+    layout.anchor.min = Vec2(0.5f);
+    layout.anchor.max = Vec2(0.5f);
+    layout.anchor.pivot = Vec2(0.5f);
+    ui.SetLayout(panel, layout);
+    ui.Tree().AddChild(ui.Tree().GetRoot(), panel);
+    ui.LayoutIfNeeded();
+
+    const UIRect box = ui.GetLayout(panel)->border_box;
+    EXPECT_FLOAT_EQ(box.min.x, 176.0f);
+    EXPECT_FLOAT_EQ(box.max.x, 1424.0f);
+    EXPECT_FLOAT_EQ(box.min.y, 170.0f);
+    EXPECT_FLOAT_EQ(box.max.y, 730.0f);
+}
+
+TEST(RetainedOverlayUiTest, AnchoredParentConstrainsStretchFlexChild) {
+    UiContext ui;
+    ui.SetViewportSize(Vec2(320, 180));
+    NodeId anchor = ui.CreatePanel("Anchor");
+    LayoutStyle anchor_layout;
+    anchor_layout.mode = LayoutMode::Anchor;
+    anchor_layout.width = UiLength::Px(200.0f);
+    anchor_layout.height = UiLength::Px(80.0f);
+    anchor_layout.anchor.min = Vec2(0.5f);
+    anchor_layout.anchor.max = Vec2(0.5f);
+    anchor_layout.anchor.pivot = Vec2(0.5f);
+    ui.SetLayout(anchor, anchor_layout);
+    ui.Tree().AddChild(ui.Tree().GetRoot(), anchor);
+
+    NodeId flex = ui.CreatePanel("Flex");
+    LayoutStyle flex_layout;
+    flex_layout.mode = LayoutMode::Flex;
+    flex_layout.width = UiLength::Stretch();
+    flex_layout.height = UiLength::Stretch();
+    ui.SetLayout(flex, flex_layout);
+    ui.Tree().AddChild(anchor, flex);
+    ui.LayoutIfNeeded();
+
+    const UIRect anchor_box = ui.GetLayout(anchor)->border_box;
+    const UIRect flex_box = ui.GetLayout(flex)->border_box;
+    EXPECT_FLOAT_EQ(anchor_box.min.x, 60.0f);
+    EXPECT_FLOAT_EQ(anchor_box.min.y, 50.0f);
+    EXPECT_FLOAT_EQ(flex_box.min.x, anchor_box.min.x);
+    EXPECT_FLOAT_EQ(flex_box.min.y, anchor_box.min.y);
+    EXPECT_FLOAT_EQ(flex_box.max.x, anchor_box.max.x);
+    EXPECT_FLOAT_EQ(flex_box.max.y, anchor_box.max.y);
+}
+
 TEST(RetainedOverlayUiTest, DrawListContainsPanelAndTextCommands) {
     UiContext ui;
     NodeId panel = ui.CreatePanel("Panel");
@@ -2753,6 +2810,59 @@ TEST(RetainedOverlayUiTest, InputFieldCompositionPreviewsWithoutCommit) {
     }
     EXPECT_TRUE(found_display_text);
     EXPECT_TRUE(found_composition_underline);
+}
+
+TEST(RetainedOverlayUiTest, TextInputAreaTracksCaretAndComposition) {
+    UiContext ui;
+    ui.SetTextMeasureCallbacks(
+        [](std::string_view text, const OverlayTextStyle&) {
+            return Vec2(static_cast<float>(text.size()) * 10.0f, 20.0f);
+        },
+        [](const OverlayTextStyle&) { return 20.0f; });
+    NodeId input = ui.CreateInputField("Name", "AB");
+    ui.SetLayout(input, FixedLayout(10, 20, 140, 28));
+    ui.Tree().AddChild(ui.Tree().GetRoot(), input);
+    ui.SetFocused(input);
+
+    std::optional<UiTextInputArea> area = ui.GetTextInputArea();
+    ASSERT_TRUE(area.has_value());
+    const LayoutBox* layout = ui.GetLayout(input);
+    ASSERT_NE(layout, nullptr);
+    EXPECT_EQ(area->rect.min, layout->content_box.min);
+    EXPECT_EQ(area->rect.max, layout->content_box.max);
+    EXPECT_NEAR(area->cursor_offset, 20.0f, 0.001f);
+
+    ui.ProcessInput(KeyFrame(KeyCode::Left));
+    area = ui.GetTextInputArea();
+    ASSERT_TRUE(area.has_value());
+    EXPECT_NEAR(area->cursor_offset, 10.0f, 0.001f);
+
+    ui.ProcessInput(CompositionFrame(
+        UiTextCompositionEventType::Update, "XY"));
+    area = ui.GetTextInputArea();
+    ASSERT_TRUE(area.has_value());
+    EXPECT_NEAR(area->cursor_offset, 30.0f, 0.001f);
+}
+
+TEST(RetainedOverlayUiTest, TextInputAreaClearsOutsideVisibleInputField) {
+    UiContext ui;
+    NodeId panel = ui.CreatePanel("Panel");
+    NodeId input = ui.CreateInputField("Name", "A");
+    ui.SetLayout(panel, FixedLayout(0, 0, 180, 40));
+    ui.SetLayout(input, FixedLayout(0, 0, 140, 28));
+    ui.Tree().AddChild(ui.Tree().GetRoot(), panel);
+    ui.Tree().AddChild(panel, input);
+    ui.SetFocused(input);
+
+    EXPECT_TRUE(ui.GetTextInputArea().has_value());
+    ui.SetVisible(panel, false);
+    EXPECT_FALSE(ui.GetTextInputArea().has_value());
+
+    ui.SetVisible(panel, true);
+    ASSERT_EQ(ui.HitTest(Vec2(170, 35)), panel);
+    ui.ProcessInput(ClickFrame(
+        Vec2(170, 35), UiPointerEventType::Down));
+    EXPECT_FALSE(ui.GetTextInputArea().has_value());
 }
 
 TEST(RetainedOverlayUiTest, InputFieldCompositionCommitUpdatesBinding) {

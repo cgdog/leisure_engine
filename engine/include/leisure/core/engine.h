@@ -69,7 +69,11 @@ namespace leisure {
             PresentationPolicy::Synchronized;
         WindowMode window_mode = WindowMode::Windowed;
         bool window_decorated = true;
+        /** Initial logical transparency state exposed by IWindow. */
         bool window_transparent = false;
+        /** Creates an alpha-composited surface so transparency can be enabled
+         * later without making the initial window logically transparent. */
+        bool window_transparency_capable = false;
         bool window_always_on_top = false;
         bool window_mouse_passthrough = false;
         DesktopIntegrationMode desktop_integration =

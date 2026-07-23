@@ -73,9 +73,23 @@ TEST(ExternalSurfaceWindowTest, PreservesHostHandleAndPublishesResize) {
     std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
     ASSERT_NE(window, nullptr);
     ASSERT_TRUE(window->Initialize());
+    EXPECT_FALSE(window->IsMinimized());
     EXPECT_EQ(window->GetNativeHandle().type,
               WindowNativeHandleType::MacOSMetalLayer);
     EXPECT_EQ(window->GetNativeHandle().handle, &sentinel);
+    // External-surface hosts own their native input-method integration. The
+    // generic calls must remain safe no-ops so retained UI can use one window
+    // contract across desktop and embedded surfaces.
+    window->SetTextInputArea(TextInputArea{
+        .x = 12,
+        .y = 24,
+        .width = 180,
+        .height = 28,
+        .cursor_offset = 40,
+    });
+    window->SetTextInputActive(true);
+    window->SetTextInputArea(std::nullopt);
+    window->SetTextInputActive(false);
     int callback_width = 0;
     int callback_height = 0;
     window->SetResizeCallback([&](int width, int height) {
