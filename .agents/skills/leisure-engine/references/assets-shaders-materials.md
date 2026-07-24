@@ -4,6 +4,19 @@
 
 - `ResourceLocator` resolves logical identifiers across ordered mounts and reports detailed failures. For missing endpoints, canonicalize the deepest existing prefix before appending the missing suffix so Windows permissions and symlink escape checks behave consistently.
 - `ResourceManager` loads images (including HDR/EXR and KTX2/Basis), procedural meshes, glTF/GLB, OBJ/FBX model resources, and environment sources; normalized cache keys prevent duplicate loads.
+- For a responsive loading UI, call `ResourceManager::PrepareModel` on one
+  worker: it uses isolated staging storage, performs model/image parsing and
+  semantic mip construction, and never touches the destination cache or RHI.
+  Move the resulting `PreparedModel` to the ResourceManager owning thread and
+  call `CommitPreparedModelStep(&prepared, 1)` once per frame to begin at most
+  one new texture upload before the normal `ModelResourceHandle` is published;
+  polling/publishing the current ticket does not consume that start budget.
+  Vulkan uses a fence-backed
+  `IRHITextureUpload` ticket and never waits queue/device idle while polling;
+  D3D12/Metal currently complete the same backend-neutral ticket immediately.
+  Keep every step on the same destination manager; renderer/Scene
+  instantiation remains on its owning thread. `CommitPreparedModel` is the
+  blocking synchronous convenience form, not a frame-budgeted path.
 - Ordinary RGBA8 image loads build a complete CPU mip chain through 1x1.
   Average sRGB RGB channels in linear light while keeping alpha linear; use
   `TextureMipSemantic::NormalMap` to decode, average, and renormalize

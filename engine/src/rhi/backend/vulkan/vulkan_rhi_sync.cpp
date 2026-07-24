@@ -1,6 +1,7 @@
 #include "vulkan_rhi_sync.h"
 
 #include "vulkan_rhi_command_buffer.h"
+#include "vulkan_rhi_device.h"
 #include "vulkan_rhi_swapchain.h"
 
 #include <leisure/core/logger.h>
@@ -144,8 +145,7 @@ bool VulkanRHICommandQueue::Submit(const RHISubmitInfo& submit_info) {
         static_cast<uint32_t>(signal_infos.size());
     submit_info_vk.pSignalSemaphoreInfos = signal_infos.data();
 
-    if (vkQueueSubmit2(queue_, 1, &submit_info_vk, VK_NULL_HANDLE) !=
-        VK_SUCCESS) {
+    if (device_->SubmitGraphics(submit_info_vk) != VK_SUCCESS) {
         LOG_ERROR("Failed to submit Vulkan command buffers");
         return false;
     }
@@ -156,7 +156,8 @@ bool VulkanRHICommandQueue::Submit(const RHISubmitInfo& submit_info) {
 }
 
 bool VulkanRHICommandQueue::WaitIdle() {
-    return queue_ != VK_NULL_HANDLE && vkQueueWaitIdle(queue_) == VK_SUCCESS;
+    return device_ && queue_ != VK_NULL_HANDLE &&
+           device_->WaitGraphicsQueueIdle() == VK_SUCCESS;
 }
 
 } // namespace leisure

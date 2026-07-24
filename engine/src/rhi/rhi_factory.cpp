@@ -44,6 +44,25 @@ bool ValidateDevice(const IRHIDevice* device,
     return false;
 }
 
+class ImmediateRHITextureUpload final : public IRHITextureUpload {
+public:
+    explicit ImmediateRHITextureUpload(
+        std::unique_ptr<IRHITexture> texture)
+        : texture_(std::move(texture)) {}
+
+    RHITextureUploadStatus Poll() override {
+        return texture_ ? RHITextureUploadStatus::Complete
+                        : RHITextureUploadStatus::Failed;
+    }
+
+    std::unique_ptr<IRHITexture> TakeTexture() override {
+        return std::move(texture_);
+    }
+
+private:
+    std::unique_ptr<IRHITexture> texture_;
+};
+
 }  // namespace
 
 const char* GetRHIBackendName(RHIBackend backend) {
@@ -354,6 +373,21 @@ std::unique_ptr<IRHITexture> CreateRHITexture(
 #endif
     }
     return nullptr;
+}
+
+std::unique_ptr<IRHITextureUpload> BeginRHITextureUpload(
+    IRHIDevice* device,
+    const RHITextureDataDesc& desc) {
+    if (!ValidateDevice(device, "RHI texture upload")) {
+        return nullptr;
+    }
+    if (device->GetBackend() == RHIBackend::Vulkan) {
+#ifdef LEISURE_RHI_VULKAN
+        return BeginVulkanRHITextureUpload(device, desc);
+#endif
+    }
+    return std::make_unique<ImmediateRHITextureUpload>(
+        CreateRHITexture(device, desc));
 }
 
 std::unique_ptr<IRHITexture> CreateRHITextureArray(

@@ -169,6 +169,8 @@ namespace leisure {
         int width = 1280;
         /** Initial content height in logical window units. */
         int height = 720;
+        /** Whether an owned native window is shown immediately after creation. */
+        bool visible = true;
         /** Allows the user to resize the window. */
         bool resizable = true;
         /** Initial desktop presentation mode. */

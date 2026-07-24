@@ -30,7 +30,8 @@ public:
                     const std::vector<std::string>& font_paths);
     void Cleanup();
 
-    void BeginFrame(uint32_t width, uint32_t height, float dpi_scale);
+    void BeginFrame(uint32_t width, uint32_t height, float dpi_scale,
+                    uint32_t frame_slot);
     bool HasDrawCommands() const { return !indices_.empty(); }
     OverlayUI& GetUI() { return *this; }
     void BuildRetainedOverlay(InputSystem* input_system, float dt);
@@ -79,6 +80,12 @@ private:
         Vec2 visible_max = Vec2(0.0f);
         bool has_visible = false;
     };
+    struct DynamicBufferSlot {
+        BufferHandle vertex_buffer = INVALID_BUFFER;
+        BufferHandle index_buffer = INVALID_BUFFER;
+        size_t vertex_capacity = 0;
+        size_t index_capacity = 0;
+    };
 
     bool CreatePipeline();
     bool CreateBuiltinTextures(const std::vector<std::string>& font_paths);
@@ -122,10 +129,8 @@ private:
     ShaderModuleHandle vertex_shader_ = INVALID_SHADER_MODULE;
     ShaderModuleHandle fragment_shader_ = INVALID_SHADER_MODULE;
     PipelineHandle pipeline_ = INVALID_PIPELINE;
-    BufferHandle vertex_buffer_ = INVALID_BUFFER;
-    BufferHandle index_buffer_ = INVALID_BUFFER;
-    size_t vertex_buffer_capacity_ = 0;
-    size_t index_buffer_capacity_ = 0;
+    std::vector<DynamicBufferSlot> dynamic_buffer_slots_;
+    uint32_t current_frame_slot_ = 0;
 
     std::unique_ptr<IRHITexture> white_texture_;
     std::unique_ptr<IRHITexture> font_texture_;

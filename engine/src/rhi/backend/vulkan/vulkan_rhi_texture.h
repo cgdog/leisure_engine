@@ -21,6 +21,8 @@ public:
                    const void *data);
 
   VulkanRHITexture(IRHIDevice *device, const RHITextureDataDesc &desc);
+  VulkanRHITexture(IRHIDevice *device, const RHITextureDataDesc &desc,
+                   bool upload_subresources);
 
   /**
    * @brief Constructs a Vulkan cube map texture.
@@ -99,6 +101,10 @@ private:
   std::vector<VkImageView> layer_views_;
   std::vector<RHITextureState> states_{RHITextureState::Undefined};
 };
+
+std::unique_ptr<IRHITextureUpload>
+BeginVulkanRHITextureUpload(IRHIDevice *device,
+                            const RHITextureDataDesc &desc);
 
 /**
  * @brief Vulkan-based sampler implementation.

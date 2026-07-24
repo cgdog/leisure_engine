@@ -395,11 +395,15 @@ namespace leisure {
                            config_.always_on_top ? GLFW_TRUE : GLFW_FALSE);
             glfwWindowHint(GLFW_MOUSE_PASSTHROUGH,
                            config_.mouse_passthrough ? GLFW_TRUE : GLFW_FALSE);
+            if (!config_.visible ||
+                config_.activation_policy ==
+                    WindowActivationPolicy::NeverActivate) {
+                // Keep the native window hidden until WS_EX_NOACTIVATE has
+                // been applied, or until the application finishes startup.
+                glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+            }
             if (config_.activation_policy ==
                 WindowActivationPolicy::NeverActivate) {
-                // Keep the native window hidden until WS_EX_NOACTIVATE has
-                // been applied. This avoids a focus flash during creation.
-                glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
                 glfwWindowHint(GLFW_FOCUSED, GLFW_FALSE);
                 glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
             }
@@ -470,6 +474,7 @@ namespace leisure {
             }
             if (config_.activation_policy ==
                     WindowActivationPolicy::NeverActivate &&
+                config_.visible &&
                 !SetVisible(true)) {
                 LOG_ERROR("Failed to show passive window without activation");
                 return false;

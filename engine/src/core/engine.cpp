@@ -574,7 +574,8 @@ struct Engine::FrameRunContext {
       }
       engine->overlay_renderer_->BeginFrame(
           std::max(1u, engine->renderer_->GetRenderWidth()),
-          std::max(1u, engine->renderer_->GetRenderHeight()), dpi_scale);
+          std::max(1u, engine->renderer_->GetRenderHeight()), dpi_scale,
+          engine->current_frame_);
       if (engine->overlay_ui_callback_) {
         engine->overlay_ui_callback_(engine->overlay_renderer_->GetUI(),
                                      *frame_data);
@@ -835,6 +836,7 @@ bool Engine::InitializeWindow(const EngineConfig &config) {
   window_config.title = config.window_title;
   window_config.width = config.window_width;
   window_config.height = config.window_height;
+  window_config.visible = config.window_initially_visible;
   window_config.resizable = true;
   window_config.mode = config.window_mode;
   window_config.decorated = config.window_decorated;

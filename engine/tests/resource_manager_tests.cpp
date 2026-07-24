@@ -229,6 +229,73 @@ void WriteMinimalTriangleGLTFWithInvalidTextureSource(
 })";
 }
 
+void WriteMinimalTriangleGLTFWithExternalTexture(
+    const std::filesystem::path &path) {
+  const std::filesystem::path buffer_path = path.parent_path() / "mesh.bin";
+  {
+    std::ofstream buffer(buffer_path, std::ios::binary);
+    const float positions[] = {
+        0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+    };
+    const uint16_t indices[] = {0, 1, 2};
+    buffer.write(reinterpret_cast<const char *>(positions),
+                 static_cast<std::streamsize>(sizeof(positions)));
+    buffer.write(reinterpret_cast<const char *>(indices),
+                 static_cast<std::streamsize>(sizeof(indices)));
+  }
+  WriteTinyBmp(path.parent_path() / "albedo.bmp");
+
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  file <<
+      R"({
+  "asset": {"version": "2.0"},
+  "buffers": [{"uri": "mesh.bin", "byteLength": 42}],
+  "bufferViews": [
+    {"buffer": 0, "byteOffset": 0, "byteLength": 36, "target": 34962},
+    {"buffer": 0, "byteOffset": 36, "byteLength": 6, "target": 34963}
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 3,
+      "type": "VEC3",
+      "min": [0.0, 0.0, 0.0],
+      "max": [1.0, 1.0, 0.0]
+    },
+    {
+      "bufferView": 1,
+      "componentType": 5123,
+      "count": 3,
+      "type": "SCALAR"
+    }
+  ],
+  "images": [{"uri": "albedo.bmp"}],
+  "textures": [{"source": 0}],
+  "materials": [
+    {
+      "pbrMetallicRoughness": {
+        "baseColorTexture": {"index": 0}
+      }
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        {
+          "attributes": {"POSITION": 0},
+          "indices": 1,
+          "material": 0
+        }
+      ]
+    }
+  ],
+  "nodes": [{"mesh": 0}],
+  "scenes": [{"nodes": [0]}],
+  "scene": 0
+})";
+}
+
 void WriteMinimalTriangleGLTFWithAlphaMaterials(
     const std::filesystem::path &path) {
   const std::filesystem::path buffer_path = path.parent_path() / "mesh.bin";
@@ -697,6 +764,87 @@ TEST(ResourceManagerTest,
   ASSERT_NE(reloaded_model, nullptr);
   EXPECT_TRUE(reloaded_model->GetTextures().empty());
   EXPECT_EQ(resources.GetTextureCount(), 0u);
+
+  std::filesystem::remove_all(root);
+}
+
+TEST(ResourceManagerTest,
+     PreparedModelKeepsWorkerDataIsolatedUntilCommit) {
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() /
+      "leisure_resource_manager_prepared_model_tests";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root / "models");
+  WriteMinimalTriangleGLTFWithExternalTexture(
+      root / "models" / "textured.gltf");
+
+  ResourceLocator locator;
+  ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+  ResourceManager resources(nullptr, locator);
+
+  PreparedModel prepared =
+      resources.PrepareModel("game://models/textured.gltf");
+  ASSERT_TRUE(prepared.IsValid()) << prepared.GetError();
+  EXPECT_EQ(prepared.GetTextureCount(), 1u);
+  EXPECT_EQ(resources.GetModelCount(), 0u);
+  EXPECT_EQ(resources.GetTextureCount(), 0u);
+
+  const PreparedModelCommitResult pending =
+      resources.CommitPreparedModelStep(&prepared, 0);
+  EXPECT_EQ(pending.status, PreparedModelCommitStatus::InProgress);
+  EXPECT_EQ(pending.committed_textures, 0u);
+  EXPECT_EQ(pending.total_textures, 1u);
+
+  ResourceManager other_resources(nullptr, locator);
+  const PreparedModelCommitResult wrong_manager =
+      other_resources.CommitPreparedModelStep(&prepared, 1);
+  EXPECT_EQ(wrong_manager.status, PreparedModelCommitStatus::Failed);
+  EXPECT_NE(other_resources.GetLastError().find("original ResourceManager"),
+            std::string::npos);
+
+  const PreparedModelCommitResult completed =
+      resources.CommitPreparedModelStep(&prepared, 1);
+  EXPECT_EQ(completed.status, PreparedModelCommitStatus::Complete);
+  EXPECT_EQ(completed.committed_textures, 1u);
+  const ModelResourceHandle handle = completed.model;
+  ASSERT_TRUE(handle.IsValid()) << resources.GetLastError();
+  const ModelResource *model = resources.GetModel(handle);
+  ASSERT_NE(model, nullptr);
+  ASSERT_EQ(model->GetTextures().size(), 1u);
+  const Texture *texture = resources.GetTexture(model->GetTextures()[0]);
+  ASSERT_NE(texture, nullptr);
+  EXPECT_TRUE(texture->IsLoaded());
+  EXPECT_EQ(texture->GetRHITexture(), nullptr);
+  EXPECT_EQ(resources.GetModelCount(), 1u);
+  EXPECT_EQ(resources.GetTextureCount(), 1u);
+
+  const ModelResourceHandle cached =
+      resources.LoadModel("game://models/textured.gltf");
+  EXPECT_EQ(cached, handle);
+
+  std::filesystem::remove_all(root);
+}
+
+TEST(ResourceManagerTest, PreparedModelReportsMissingPathWithoutCacheMutation) {
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() /
+      "leisure_resource_manager_prepared_model_missing_tests";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root / "models");
+
+  ResourceLocator locator;
+  ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+  ResourceManager resources(nullptr, locator);
+  PreparedModel prepared =
+      resources.PrepareModel("game://models/missing.glb");
+
+  EXPECT_FALSE(prepared.IsValid());
+  ExpectMissingPathDiagnostics(prepared.GetError(), root,
+                               "game://models/missing.glb");
+  EXPECT_EQ(resources.GetModelCount(), 0u);
+  EXPECT_EQ(resources.GetTextureCount(), 0u);
+  EXPECT_FALSE(
+      resources.CommitPreparedModel(std::move(prepared)).IsValid());
 
   std::filesystem::remove_all(root);
 }

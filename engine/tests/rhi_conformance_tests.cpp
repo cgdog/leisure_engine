@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +21,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -967,6 +969,87 @@ TEST_P(RHIConformanceTest, TextureUploadAndReadback) {
   std::array<uint8_t, pixels.size()> readback{};
   ASSERT_TRUE(texture->ReadData(readback.data(), readback.size()));
   EXPECT_EQ(readback, pixels);
+}
+
+TEST_P(RHIConformanceTest, TextureUploadTicketOwnsSourceUntilCompletion) {
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
+  if (!device->GetCapabilities().supports_texture_readback) {
+    GTEST_SKIP() << GetRHIBackendName(GetParam())
+                 << " does not report texture readback support";
+  }
+
+  constexpr uint32_t width = 4;
+  constexpr uint32_t height = 4;
+  std::array<uint8_t, width * height * 4> pixels{};
+  for (size_t i = 0; i < pixels.size(); ++i) {
+    pixels[i] = static_cast<uint8_t>(i + 1u);
+  }
+  const auto expected = pixels;
+
+  RHITextureDataDesc desc;
+  desc.width = width;
+  desc.height = height;
+  desc.format = RHIFormat::R8G8B8A8_UNORM;
+  desc.usage = RHITextureUsage::Sampled | RHITextureUsage::TransferSrc;
+  desc.subresources.push_back({
+      .data = pixels.data(),
+      .data_size = pixels.size(),
+      .width = width,
+      .height = height,
+  });
+  auto upload = BeginRHITextureUpload(device.get(), desc);
+  ASSERT_NE(upload, nullptr);
+
+  // Begin owns a staging copy when it returns.
+  pixels.fill(0);
+
+  RHITextureUploadStatus status = upload->Poll();
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (status == RHITextureUploadStatus::InProgress &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::yield();
+    status = upload->Poll();
+  }
+  ASSERT_EQ(status, RHITextureUploadStatus::Complete);
+
+  auto texture = upload->TakeTexture();
+  ASSERT_NE(texture, nullptr);
+  EXPECT_EQ(upload->TakeTexture(), nullptr);
+  std::array<uint8_t, expected.size()> readback{};
+  ASSERT_TRUE(texture->ReadData(readback.data(), readback.size()));
+  EXPECT_EQ(readback, expected);
+}
+
+TEST_P(RHIConformanceTest, TextureUploadTicketCanBeReleasedInFlight) {
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device) {
+    GTEST_SKIP() << "Could not initialize " << GetRHIBackendName(GetParam())
+                 << " device";
+  }
+
+  constexpr uint32_t width = 64;
+  constexpr uint32_t height = 64;
+  std::vector<uint8_t> pixels(width * height * 4, 0x7f);
+  RHITextureDataDesc desc;
+  desc.width = width;
+  desc.height = height;
+  desc.format = RHIFormat::R8G8B8A8_UNORM;
+  desc.usage = RHITextureUsage::Sampled;
+  desc.subresources.push_back({
+      .data = pixels.data(),
+      .data_size = pixels.size(),
+      .width = width,
+      .height = height,
+  });
+
+  auto upload = BeginRHITextureUpload(device.get(), desc);
+  ASSERT_NE(upload, nullptr);
+  upload.reset();
 }
 
 TEST_P(RHIConformanceTest, ResourceBarrierUpdatesTextureStateAndAcceptsBuffer) {

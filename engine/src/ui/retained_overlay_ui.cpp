@@ -2533,9 +2533,12 @@ void UiTree::MarkDirty(NodeId id, DirtyFlags flags) {
     if (HasFlag(flags, DirtyFlags::Layout) ||
         HasFlag(flags, DirtyFlags::Children) ||
         HasFlag(flags, DirtyFlags::Text)) {
-        if (IsAlive(node.parent)) {
-            GetChecked(node.parent).dirty |= DirtyFlags::Layout |
+        NodeId ancestor = node.parent;
+        while (IsAlive(ancestor)) {
+            UiNode& ancestor_node = GetChecked(ancestor);
+            ancestor_node.dirty |= DirtyFlags::Layout |
                 DirtyFlags::Children | DirtyFlags::Paint;
+            ancestor = ancestor_node.parent;
         }
     }
 }

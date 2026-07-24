@@ -219,6 +219,33 @@ struct RHITextureDataDesc {
 };
 
 /**
+ * @brief Non-blocking texture upload state.
+ */
+enum class RHITextureUploadStatus : uint8_t {
+  InProgress,
+  Complete,
+  Failed,
+};
+
+/**
+ * @brief Owns an in-flight texture upload and its backend staging resources.
+ *
+ * BeginRHITextureUpload copies every supplied subresource before returning, so
+ * the caller may release or reuse the source bytes immediately. Poll never
+ * waits for queue or device idle. TakeTexture succeeds exactly once after Poll
+ * reports Complete.
+ */
+class IRHITextureUpload {
+public:
+  virtual ~IRHITextureUpload() = default;
+  virtual RHITextureUploadStatus Poll() = 0;
+  virtual std::unique_ptr<IRHITexture> TakeTexture() = 0;
+
+protected:
+  IRHITextureUpload() = default;
+};
+
+/**
  * @brief Factory function to create a cube map texture (6 faces, array layers).
  *
  * @param device RHI device for resource creation.
@@ -240,6 +267,16 @@ CreateRHICubeMap(IRHIDevice *device, uint32_t face_size,
  */
 std::unique_ptr<IRHITexture> CreateRHITexture(IRHIDevice *device,
                                               const RHITextureDataDesc &desc);
+
+/**
+ * @brief Begins a backend-neutral texture upload.
+ *
+ * Backends with asynchronous upload support return an in-progress ticket.
+ * Other backends may complete the existing synchronous creation path before
+ * returning and expose it through an already-complete ticket.
+ */
+std::unique_ptr<IRHITextureUpload>
+BeginRHITextureUpload(IRHIDevice *device, const RHITextureDataDesc &desc);
 
 /**
  * @brief Creates a 2D texture array.

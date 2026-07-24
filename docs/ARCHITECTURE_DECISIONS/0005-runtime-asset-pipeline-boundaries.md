@@ -52,6 +52,18 @@ The runtime path-policy slice is implemented:
 - `Engine` owns the paths and locator and injects the locator into Renderer and
   ResourceManager.
 - ResourceManager and all shader-loading APIs consume logical identifiers.
+- Model loading has a two-phase slice: `PrepareModel` parses model, image,
+  material, mesh, skin, animation, and complete RGBA8 mip data in an isolated
+  CPU-only staging manager; `CommitPreparedModelStep` starts a bounded number
+  of new texture uploads, polls existing tickets, and publishes the ordinary
+  ResourceManager handles on the destination manager's owning thread.
+  `BeginRHITextureUpload`
+  copies source bytes into backend-owned staging and returns a backend-neutral
+  pollable ticket. Vulkan submits the copy with a fence and never waits queue
+  idle from `Poll`; D3D12 and Metal currently return immediate-completion
+  tickets. A texture enters the ResourceManager cache only after its ticket
+  completes. The synchronous `LoadModel` and `CommitPreparedModel` paths remain
+  available.
 - Editor project changes replace the `game://` mount and clear CPU/GPU caches.
 - Asset Browser, SceneRuntimeBridge, and runtime loader diagnostics share
   `ResourceLocation` details.
@@ -63,7 +75,9 @@ The runtime path-policy slice is implemented:
 
 - `leisure_runtime_paths_tests`, `leisure_resource_locator_tests`, and
   `leisure_resource_manager_tests` cover discovery, mounts, missing resources,
-  invalid identifiers, cache identity, and boundary escapes.
+  invalid identifiers, cache identity, boundary escapes, isolated model
+  preparation, missing-path diagnostics, incremental commit, and texture-handle
+  remapping.
 - `leisure_editor_scene_runtime_bridge_tests` covers missing glTF diagnostics
   that include logical identifier, scheme, mount root, physical candidate, and
   existence details.
@@ -78,8 +92,11 @@ The runtime path-policy slice is implemented:
   shader-reflection diagnostic helpers.
 - `leisure_editor_scene_runtime_bridge_tests` links the shared diagnostics
   helper and keeps covering bridge-side missing glTF path details.
-- Add loader tests that do not require GPU devices before extracting CPU
-  loaders.
-- Add upload queue tests with fake or offscreen RHI once RHI conformance exists.
+- Add broader loader tests that do not require GPU devices while extracting
+  the remaining texture/environment/audio CPU loaders.
+- Extend the ticket slice into a shared upload queue with cancellation,
+  byte/time budgets, priorities, multiple in-flight uploads, and deferred
+  destruction. Current RHI conformance covers staging ownership, completion,
+  texture extraction, and readback on compiled backends.
 - Verify editor asset references and runtime ResourceManager diagnostics report
   consistent path and asset-root information.

@@ -106,6 +106,37 @@ const ModelResource *ResourceManager::GetModel(ModelResourceHandle) const;
 `Engine::LoadModel`, preview scenes, and tests. Ordinary game code does not
 need it.
 
+Long model imports that must keep a loading UI responsive use the explicit
+two-phase resource API:
+
+```cpp
+// Worker thread. Uses an isolated CPU-only staging manager.
+PreparedModel prepared =
+    resources.PrepareModel("game://models/character.glb");
+
+// ResourceManager owning thread. At most one new upload begins per frame.
+PreparedModelCommitResult commit;
+do {
+  commit = resources.CommitPreparedModelStep(&prepared, 1);
+  RenderLoadingFrame();
+} while (commit.status == PreparedModelCommitStatus::InProgress);
+```
+
+`PrepareModel` does not mutate the destination manager and does not touch RHI,
+renderer, or Scene state. It also builds the complete semantic RGBA8 mip chain
+on the worker. A `PreparedModel` is move-only; incremental commit must continue
+on the same destination manager. The commit path uses
+`BeginRHITextureUpload`; that call owns a staging copy of every subresource when
+it returns. Vulkan submits the copy with a fence, returns `InProgress`, and
+publishes the texture only after a later non-blocking poll completes. D3D12 and
+Metal currently expose their existing synchronous creation through an
+immediate-completion ticket. `CommitPreparedModel` remains the blocking
+main-thread convenience form, while `CommitPreparedModelStep` lets a caller
+budget new upload starts across frames. Polling and publishing the current
+ticket do not consume that start budget, so a completed texture and the next
+upload can advance in the same frame. Scene instantiation still happens only
+after commit returns the ordinary `ModelResourceHandle`.
+
 ## 4. Canonical ModelResource
 
 Every importer produces the same immutable, CPU-side representation:
@@ -245,10 +276,16 @@ parse logs to detect failure.
 
 ## 10. Threading and Lifetime
 
-Parsing is CPU/resource work and can later run asynchronously. Renderer upload
-and Scene mutation remain on their owning thread. The synchronous API is the
-first implementation; a future `LoadModelAsync` uses the same two-phase
-pipeline rather than introducing another resource representation.
+Parsing, image decoding, and mip construction can run asynchronously through
+`PrepareModel`. GPU texture creation/submission, destination cache publication,
+renderer upload, and Scene mutation remain on their owning thread.
+`CommitPreparedModelStep` bounds work by new upload starts. Vulkan staging,
+command-buffer and fence lifetime is carried by `IRHITextureUpload`, whose
+`Poll` never waits for queue/device idle; abandoning an in-flight ticket waits
+before releasing native resources. This is not yet a shared `GPUUploadQueue`,
+byte/time budget, cancellation system, priority scheduler, multiple-upload
+ring, or general `AssetFuture`. A future `LoadModelAsync` should orchestrate
+this same two-phase representation rather than introduce another one.
 
 SceneNodeHandle is the only long-lived Scene reference returned to users.
 Removing the root destroys the entire instance. Resource caches remain valid
@@ -268,6 +305,9 @@ Required automated coverage:
 - extension selection and unsupported-format diagnostics;
 - case-insensitive `.gltf`, `.glb`, and `.fbx` routing;
 - cache identity for equivalent resource identifiers;
+- CPU-only preparation without destination-cache or RHI mutation;
+- incremental commit, destination-manager ownership, and prepared texture
+  handle remapping;
 - imported hierarchy and local-transform preservation;
 - exactly one returned synthetic root per instance;
 - independent instances sharing renderer resources;

@@ -64,6 +64,8 @@ namespace leisure {
 #endif
         uint32_t window_width = 1280;
         uint32_t window_height = 720;
+        /** Whether the owned native window is visible during initialization. */
+        bool window_initially_visible = true;
         /** Backend-neutral swapchain presentation goal. */
         PresentationPolicy presentation_policy =
             PresentationPolicy::Synchronized;

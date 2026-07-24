@@ -59,6 +59,12 @@
 - Public RHI contracts cover device/queues, swapchain, command buffers, buffers,
   textures/samplers, shaders, pipelines, descriptors/bind groups, timeline sync,
   vertex layouts, transient shader data, and environment baking.
+- `BeginRHITextureUpload` copies every described subresource into backend-owned
+  staging before returning and exposes a pollable `IRHITextureUpload`. `Poll`
+  must never wait for queue/device idle, and `TakeTexture` succeeds only after
+  completion. Vulkan owns a per-ticket command pool, command buffer, staging
+  allocation, and fence until completion; D3D12/Metal currently use an
+  immediate-completion fallback. Do not publish or sample an in-flight texture.
 - `RHICommandBufferLevel::Secondary` is a graphics-only, non-submittable recording level executed inside a primary pass begun with `SecondaryCommandBuffers` contents. Secondary begin requires primary ownership plus color/depth/sample inheritance. D3D12 maps this to bundles (with viewport/scissor replayed by the primary), Vulkan to secondary command buffers with command-buffer-owned pools, and Metal to parallel child render encoders. Barriers, attachment begin/end, compute, timestamps, and queue submission remain primary-only.
 - `IRHIDevice::GetMemorySnapshot` reports backend-neutral GPU usage and budget, plus allocator block/allocation bytes and counts when `allocator_details_available` is true. D3D12 uses D3D12MA segment budgets, Vulkan uses VMA device-local heap budgets, and Metal exposes device current allocation/recommended working-set telemetry without claiming allocator-detail counters.
 - Submit command buffers through `IRHICommandQueue` with monotonic

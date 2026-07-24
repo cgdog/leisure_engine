@@ -2,6 +2,7 @@
 
 #include "leisure/rhi/rhi_device.h"
 #include <memory>
+#include <mutex>
 #include <vulkan/vulkan.h>
 
 // Forward declaration for VMA
@@ -84,12 +85,18 @@ namespace leisure {
         VkPhysicalDevice NativePhysicalDevice() const;
         VkCommandPool NativeCommandPool() const;
         VmaAllocator NativeVmaAllocator() const;
+        VkResult SubmitGraphics(const VkSubmitInfo& submit_info,
+                                VkFence fence = VK_NULL_HANDLE);
+        VkResult SubmitGraphics(const VkSubmitInfo2& submit_info,
+                                VkFence fence = VK_NULL_HANDLE);
+        VkResult WaitGraphicsQueueIdle();
 
     private:
 
         class Impl;
         std::unique_ptr<Impl> impl_;
         std::unique_ptr<VulkanRHICommandQueue> graphics_queue_;
+        std::mutex graphics_queue_mutex_;
     };
 
     class VulkanRHITimestampQueryPool final : public IRHITimestampQueryPool {

@@ -16,6 +16,7 @@
 #include <functional>
 #include <limits>
 #include <sstream>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 
@@ -79,23 +80,14 @@ namespace {
 
 constexpr float kDefaultTextureAnisotropy = 8.0f;
 
-std::unique_ptr<IRHITexture> CreateRgba8TextureWithMipChain(
-    IRHIDevice *device, const uint8_t *pixels, size_t data_size,
-    uint32_t width, uint32_t height, RHIFormat format,
-    TextureMipSemantic semantic,
-    uint32_t *out_mip_levels) {
-  if (out_mip_levels) {
-    *out_mip_levels = 0;
-  }
-  std::vector<TextureMipLevelRGBA8> levels = BuildTextureMipChainRGBA8(
-      pixels, data_size, width, height, semantic);
-  if (levels.empty()) {
-    return nullptr;
-  }
-
+RHITextureDataDesc DescribeRgba8TextureMipChain(
+    const std::vector<TextureMipLevelRGBA8> &levels, RHIFormat format) {
   RHITextureDataDesc desc;
-  desc.width = width;
-  desc.height = height;
+  if (levels.empty()) {
+    return desc;
+  }
+  desc.width = levels.front().width;
+  desc.height = levels.front().height;
   desc.layers = 1;
   desc.mip_levels = static_cast<uint32_t>(levels.size());
   desc.format = format;
@@ -113,11 +105,38 @@ std::unique_ptr<IRHITexture> CreateRgba8TextureWithMipChain(
         .array_layer = 0,
     });
   }
+  return desc;
+}
+
+std::unique_ptr<IRHITexture> CreateRgba8TextureFromMipChain(
+    IRHIDevice *device, const std::vector<TextureMipLevelRGBA8> &levels,
+    RHIFormat format,
+    uint32_t *out_mip_levels) {
+  if (out_mip_levels) {
+    *out_mip_levels = 0;
+  }
+  if (levels.empty()) {
+    return nullptr;
+  }
+
+  RHITextureDataDesc desc =
+      DescribeRgba8TextureMipChain(levels, format);
   std::unique_ptr<IRHITexture> texture = CreateRHITexture(device, desc);
   if (texture && out_mip_levels) {
     *out_mip_levels = desc.mip_levels;
   }
   return texture;
+}
+
+std::unique_ptr<IRHITexture> CreateRgba8TextureWithMipChain(
+    IRHIDevice *device, const uint8_t *pixels, size_t data_size,
+    uint32_t width, uint32_t height, RHIFormat format,
+    TextureMipSemantic semantic,
+    uint32_t *out_mip_levels) {
+  const std::vector<TextureMipLevelRGBA8> levels = BuildTextureMipChainRGBA8(
+      pixels, data_size, width, height, semantic);
+  return CreateRgba8TextureFromMipChain(device, levels, format,
+                                        out_mip_levels);
 }
 
 std::string LowercaseExtension(const std::string &path) {
@@ -1797,57 +1816,67 @@ void ResourceManager::ImportKhronosTextures(
       // Base-color and emissive textures are sRGB. Normal, metallic-roughness,
       // and occlusion textures store linear data and must not be decoded.
       const TextureMipSemantic semantic = texture_semantics[i];
-      const bool srgb = semantic == TextureMipSemantic::Srgb;
-      const TextureUploadFormatChoice upload_format =
-          ChooseTextureUploadFormat(device_, srgb);
-      if (!upload_format.supported) {
-        const std::string detail =
-            "No sampled uploadable R8G8B8A8 texture format is "
-            "supported for embedded glTF image '" +
-            texture->path_ + "' (" +
-            DescribeTextureUploadFormatChoice(device_, upload_format) + ")";
-        SetLastError(detail);
-        add_subresource_diagnostic("image", image_idx, image.uri,
-                                   texture->path_, detail);
-        LOG_ERROR("No sampled uploadable R8G8B8A8 texture format is "
-                  "supported for embedded glTF image {} ({})",
-                  texture->path_,
-                  DescribeTextureUploadFormatChoice(device_, upload_format));
-        continue;
-      }
-      if (upload_format.used_fallback) {
-        LOG_WARN("Falling back embedded glTF texture upload format for {} "
-                 "from {} to {}",
-                 texture->path_,
-                 RHIFormatName(upload_format.requested_format),
-                 RHIFormatName(upload_format.selected_format));
-      }
+      texture->mip_semantic_ = semantic;
+      if (defer_gpu_uploads_) {
+        texture->prepared_mips_ = BuildTextureMipChainRGBA8(
+            pixel_data.data(), pixel_data.size(), texture->info_.width,
+            texture->info_.height, semantic);
+        texture->info_.mip_levels =
+            static_cast<uint32_t>(texture->prepared_mips_.size());
+        texture->loaded_ = !texture->prepared_mips_.empty();
+      } else {
+        const bool srgb = semantic == TextureMipSemantic::Srgb;
+        const TextureUploadFormatChoice upload_format =
+            ChooseTextureUploadFormat(device_, srgb);
+        if (!upload_format.supported) {
+          const std::string detail =
+              "No sampled uploadable R8G8B8A8 texture format is "
+              "supported for embedded glTF image '" +
+              texture->path_ + "' (" +
+              DescribeTextureUploadFormatChoice(device_, upload_format) + ")";
+          SetLastError(detail);
+          add_subresource_diagnostic("image", image_idx, image.uri,
+                                     texture->path_, detail);
+          LOG_ERROR("No sampled uploadable R8G8B8A8 texture format is "
+                    "supported for embedded glTF image {} ({})",
+                    texture->path_,
+                    DescribeTextureUploadFormatChoice(device_, upload_format));
+          continue;
+        }
+        if (upload_format.used_fallback) {
+          LOG_WARN("Falling back embedded glTF texture upload format for {} "
+                   "from {} to {}",
+                   texture->path_,
+                   RHIFormatName(upload_format.requested_format),
+                   RHIFormatName(upload_format.selected_format));
+        }
 
-      texture->rhi_texture_ = CreateRgba8TextureWithMipChain(
-          device_, pixel_data.data(), pixel_data.size(), texture->info_.width,
-          texture->info_.height, upload_format.selected_format, semantic,
-          &texture->info_.mip_levels);
+        texture->rhi_texture_ = CreateRgba8TextureWithMipChain(
+            device_, pixel_data.data(), pixel_data.size(), texture->info_.width,
+            texture->info_.height, upload_format.selected_format, semantic,
+            &texture->info_.mip_levels);
 
-      RHISamplerDesc sampler_desc;
-      sampler_desc.min_filter = RHISamplerFilter::Linear;
-      sampler_desc.mag_filter = RHISamplerFilter::Linear;
-      sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
-      sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
-      sampler_desc.max_anisotropy = kDefaultTextureAnisotropy;
-      sampler_desc.max_lod = static_cast<float>(
-          std::max(1u, texture->info_.mip_levels) - 1u);
-      texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
+        RHISamplerDesc sampler_desc;
+        sampler_desc.min_filter = RHISamplerFilter::Linear;
+        sampler_desc.mag_filter = RHISamplerFilter::Linear;
+        sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
+        sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
+        sampler_desc.max_anisotropy = kDefaultTextureAnisotropy;
+        sampler_desc.max_lod = static_cast<float>(
+            std::max(1u, texture->info_.mip_levels) - 1u);
+        texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
 
-      texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
-      if (!texture->loaded_) {
-        const std::string detail =
-            "Failed to create GPU texture for embedded glTF image: " +
-            texture->path_;
-        SetLastError(detail);
-        add_subresource_diagnostic("image", image_idx, image.uri,
-                                   texture->path_, detail);
-        LOG_ERROR("Failed to create GPU texture for embedded glTF image: {}",
-                  texture->path_);
+        texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
+        if (!texture->loaded_) {
+          const std::string detail =
+              "Failed to create GPU texture for embedded glTF image: " +
+              texture->path_;
+          SetLastError(detail);
+          add_subresource_diagnostic("image", image_idx, image.uri,
+                                     texture->path_, detail);
+          LOG_ERROR("Failed to create GPU texture for embedded glTF image: {}",
+                    texture->path_);
+        }
       }
     } else if (!image.uri.empty()) {
       // External image file
@@ -2730,6 +2759,314 @@ ModelResourceHandle ResourceManager::LoadModel(const std::string &path) {
   return StoreModelResource(resolved_path, std::move(model));
 }
 
+PreparedModel ResourceManager::PrepareModel(const std::string &path) const {
+  PreparedModel prepared;
+  if (!locator_) {
+    prepared.error_ = "ResourceManager has no ResourceLocator";
+    return prepared;
+  }
+
+  // The staging manager owns every cache touched by the importer. A null
+  // device keeps decoded textures in CPU memory and prevents worker-thread RHI
+  // calls.
+  ResourceManager staging(nullptr, *locator_);
+  staging.defer_gpu_uploads_ = true;
+  const ModelResourceHandle staged_handle = staging.LoadModel(path);
+  if (!staged_handle.IsValid()) {
+    prepared.error_ = staging.GetLastError();
+    return prepared;
+  }
+  if (staged_handle.id.index >= staging.model_slots_.size()) {
+    prepared.error_ = "Prepared model handle resolved outside staging storage";
+    return prepared;
+  }
+
+  auto &model_slot = staging.model_slots_[staged_handle.id.index];
+  if (!model_slot.resource ||
+      model_slot.generation != staged_handle.id.generation) {
+    prepared.error_ = "Prepared model handle became invalid in staging";
+    return prepared;
+  }
+
+  prepared.cache_key_ = model_slot.resource->GetPath();
+  const std::vector<TextureResourceHandle> staged_textures =
+      model_slot.resource->textures_;
+  prepared.model_ = std::move(model_slot.resource);
+  prepared.model_->textures_.clear();
+  prepared.model_texture_indices_.reserve(staged_textures.size());
+
+  for (TextureResourceHandle staged_texture : staged_textures) {
+    auto existing = std::find_if(
+        prepared.textures_.begin(), prepared.textures_.end(),
+        [staged_texture](const PreparedModel::PreparedTexture &entry) {
+          return entry.staging_handle == staged_texture;
+        });
+    if (existing != prepared.textures_.end()) {
+      prepared.model_texture_indices_.push_back(
+          static_cast<size_t>(
+              std::distance(prepared.textures_.begin(), existing)));
+      continue;
+    }
+    if (!staged_texture.IsValid() ||
+        staged_texture.id.index >= staging.texture_slots_.size()) {
+      prepared.error_ = "Prepared model referenced an invalid texture handle";
+      prepared.model_.reset();
+      prepared.textures_.clear();
+      prepared.model_texture_indices_.clear();
+      return prepared;
+    }
+    auto &texture_slot = staging.texture_slots_[staged_texture.id.index];
+    if (!texture_slot.resource ||
+        texture_slot.generation != staged_texture.id.generation) {
+      prepared.error_ =
+          "Prepared model texture became invalid in staging storage";
+      prepared.model_.reset();
+      prepared.textures_.clear();
+      prepared.model_texture_indices_.clear();
+      return prepared;
+    }
+
+    std::string texture_cache_key;
+    for (const auto &[cache_key, handle] : staging.textures_) {
+      if (handle == staged_texture) {
+        texture_cache_key = cache_key;
+        break;
+      }
+    }
+    if (texture_cache_key.empty()) {
+      prepared.error_ = "Prepared model texture has no staging cache key";
+      prepared.model_.reset();
+      prepared.textures_.clear();
+      prepared.model_texture_indices_.clear();
+      return prepared;
+    }
+
+    prepared.textures_.push_back({
+        .staging_handle = staged_texture,
+        .cache_key = std::move(texture_cache_key),
+        .texture = std::move(texture_slot.resource),
+    });
+    prepared.model_texture_indices_.push_back(prepared.textures_.size() - 1u);
+  }
+
+  return prepared;
+}
+
+ResourceManager::PreparedTextureUploadStatus
+ResourceManager::UploadPreparedTexture(
+    Texture *texture, std::unique_ptr<IRHITextureUpload> *upload) {
+  if (!texture || !upload) {
+    SetLastError("Cannot upload a null prepared texture");
+    return PreparedTextureUploadStatus::Failed;
+  }
+  if (texture->rhi_texture_ && texture->rhi_sampler_) {
+    texture->loaded_ = true;
+    return PreparedTextureUploadStatus::Complete;
+  }
+  if (!device_) {
+    texture->loaded_ =
+        !texture->prepared_mips_.empty() || !texture->pixel_data_.empty();
+    if (!texture->loaded_) {
+      SetLastError("CPU-only prepared texture has no decoded pixels: " +
+                   texture->GetPath());
+    }
+    return texture->loaded_ ? PreparedTextureUploadStatus::Complete
+                            : PreparedTextureUploadStatus::Failed;
+  }
+
+  const size_t expected_size =
+      static_cast<size_t>(texture->info_.width) * texture->info_.height * 4u;
+  if (texture->prepared_mips_.empty() &&
+      (texture->pixel_data_.size() < expected_size || expected_size == 0u)) {
+    SetLastError("Prepared texture has invalid decoded pixels: " +
+                 texture->GetPath());
+    return PreparedTextureUploadStatus::Failed;
+  }
+  const bool srgb = texture->mip_semantic_ == TextureMipSemantic::Srgb;
+  const TextureUploadFormatChoice upload_format =
+      ChooseTextureUploadFormat(device_, srgb);
+  if (!upload_format.supported) {
+    SetLastError("No sampled uploadable texture format for prepared image '" +
+                 texture->GetPath() + "'");
+    return PreparedTextureUploadStatus::Failed;
+  }
+
+  if (texture->prepared_mips_.empty()) {
+    texture->prepared_mips_ = BuildTextureMipChainRGBA8(
+        texture->pixel_data_.data(), texture->pixel_data_.size(),
+        texture->info_.width, texture->info_.height, texture->mip_semantic_);
+    if (texture->prepared_mips_.empty()) {
+      SetLastError("Failed to build mip chain for prepared texture: " +
+                   texture->GetPath());
+      return PreparedTextureUploadStatus::Failed;
+    }
+  }
+
+  if (!*upload) {
+    const RHITextureDataDesc desc = DescribeRgba8TextureMipChain(
+        texture->prepared_mips_, upload_format.selected_format);
+    *upload = BeginRHITextureUpload(device_, desc);
+    if (!*upload) {
+      SetLastError("Failed to begin prepared texture upload: " +
+                   texture->GetPath());
+      return PreparedTextureUploadStatus::Failed;
+    }
+  }
+
+  switch ((*upload)->Poll()) {
+  case RHITextureUploadStatus::InProgress:
+    return PreparedTextureUploadStatus::InProgress;
+  case RHITextureUploadStatus::Failed:
+    upload->reset();
+    SetLastError("Prepared texture upload failed: " + texture->GetPath());
+    return PreparedTextureUploadStatus::Failed;
+  case RHITextureUploadStatus::Complete:
+    texture->rhi_texture_ = (*upload)->TakeTexture();
+    upload->reset();
+    break;
+  }
+  if (!texture->rhi_texture_ || !texture->rhi_texture_->IsValid()) {
+    SetLastError("Prepared texture upload completed without a valid texture: " +
+                 texture->GetPath());
+    return PreparedTextureUploadStatus::Failed;
+  }
+  texture->info_.mip_levels =
+      static_cast<uint32_t>(texture->prepared_mips_.size());
+
+  RHISamplerDesc sampler_desc;
+  sampler_desc.min_filter = RHISamplerFilter::Linear;
+  sampler_desc.mag_filter = RHISamplerFilter::Linear;
+  sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
+  sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
+  sampler_desc.max_anisotropy = kDefaultTextureAnisotropy;
+  sampler_desc.max_lod =
+      static_cast<float>(std::max(1u, texture->info_.mip_levels) - 1u);
+  texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
+  texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
+  if (!texture->loaded_) {
+    SetLastError("Failed to upload prepared texture: " + texture->GetPath());
+    return PreparedTextureUploadStatus::Failed;
+  }
+  texture->pixel_data_.clear();
+  texture->pixel_data_.shrink_to_fit();
+  texture->prepared_mips_.clear();
+  texture->prepared_mips_.shrink_to_fit();
+  return PreparedTextureUploadStatus::Complete;
+}
+
+PreparedModelCommitResult ResourceManager::CommitPreparedModelStep(
+    PreparedModel *prepared, size_t max_texture_uploads) {
+  PreparedModelCommitResult result;
+  ClearLastError();
+  if (!prepared || !prepared->IsValid()) {
+    SetLastError(!prepared || prepared->error_.empty()
+                     ? "Cannot commit an invalid prepared model"
+                     : prepared->error_);
+    return result;
+  }
+  result.total_textures = prepared->textures_.size();
+
+  if (prepared->commit_owner_ && prepared->commit_owner_ != this) {
+    SetLastError(
+        "Prepared model commit must continue on the original ResourceManager");
+    return result;
+  }
+  prepared->commit_owner_ = this;
+
+  auto cached_model = models_.find(prepared->cache_key_);
+  if (cached_model != models_.end() && GetModel(cached_model->second)) {
+    result.status = PreparedModelCommitStatus::Complete;
+    result.model = cached_model->second;
+    result.committed_textures = result.total_textures;
+    return result;
+  }
+
+  if (prepared->committed_textures_.empty()) {
+    prepared->committed_textures_.resize(prepared->textures_.size());
+  }
+  size_t started_uploads = 0;
+  while (prepared->next_texture_to_commit_ < prepared->textures_.size()) {
+    const size_t i = prepared->next_texture_to_commit_;
+    auto &entry = prepared->textures_[i];
+    auto cached_texture = textures_.find(entry.cache_key);
+    if (cached_texture != textures_.end() &&
+        GetTexture(cached_texture->second)) {
+      prepared->committed_textures_[i] = cached_texture->second;
+    } else {
+      const bool upload_was_pending = entry.upload != nullptr;
+      if (!upload_was_pending &&
+          started_uploads >= max_texture_uploads) {
+        break;
+      }
+      const PreparedTextureUploadStatus upload_status =
+          UploadPreparedTexture(entry.texture.get(), &entry.upload);
+      if (!upload_was_pending) {
+        ++started_uploads;
+      }
+      if (upload_status == PreparedTextureUploadStatus::InProgress) {
+        result.status = PreparedModelCommitStatus::InProgress;
+        result.committed_textures = prepared->next_texture_to_commit_;
+        return result;
+      }
+      if (upload_status == PreparedTextureUploadStatus::Failed) {
+        result.committed_textures = prepared->next_texture_to_commit_;
+        return result;
+      }
+      prepared->committed_textures_[i] = StoreTextureResource(
+          entry.cache_key, std::move(entry.texture));
+    }
+    if (!prepared->committed_textures_[i].IsValid()) {
+      SetLastError("Failed to publish prepared texture cache entry");
+      result.committed_textures = prepared->next_texture_to_commit_;
+      return result;
+    }
+    ++prepared->next_texture_to_commit_;
+  }
+
+  result.committed_textures = prepared->next_texture_to_commit_;
+  if (prepared->next_texture_to_commit_ < prepared->textures_.size()) {
+    result.status = PreparedModelCommitStatus::InProgress;
+    return result;
+  }
+
+  prepared->model_->textures_.reserve(
+      prepared->model_texture_indices_.size());
+  for (size_t texture_index : prepared->model_texture_indices_) {
+    if (texture_index >= prepared->committed_textures_.size()) {
+      SetLastError("Prepared model texture mapping is out of range");
+      return result;
+    }
+    prepared->model_->textures_.push_back(
+        prepared->committed_textures_[texture_index]);
+  }
+
+  ClearLastError();
+  result.model = StoreModelResource(prepared->cache_key_,
+                                    std::move(prepared->model_));
+  result.status = result.model.IsValid()
+                      ? PreparedModelCommitStatus::Complete
+                      : PreparedModelCommitStatus::Failed;
+  if (!result.model.IsValid()) {
+    SetLastError("Failed to publish prepared model cache entry");
+  }
+  return result;
+}
+
+ModelResourceHandle
+ResourceManager::CommitPreparedModel(PreparedModel prepared) {
+  while (true) {
+    const PreparedModelCommitResult result = CommitPreparedModelStep(
+        &prepared, std::numeric_limits<size_t>::max());
+    if (result.status == PreparedModelCommitStatus::Complete) {
+      return result.model;
+    }
+    if (result.status == PreparedModelCommitStatus::Failed) {
+      return {};
+    }
+    std::this_thread::yield();
+  }
+}
+
 MeshResourceHandle
 ResourceManager::CreateProceduralMesh(PrimitiveMeshType type) {
   const std::string name(ToString(type));
@@ -2961,6 +3298,19 @@ ResourceManager::LoadTextureFromFile(const std::string &path,
   texture->info_.width = static_cast<uint32_t>(width);
   texture->info_.height = static_cast<uint32_t>(height);
   texture->info_.channels = 4; // We forced RGBA
+  texture->mip_semantic_ = semantic;
+  if (defer_gpu_uploads_) {
+    const size_t pixel_count =
+        static_cast<size_t>(texture->info_.width) * texture->info_.height * 4u;
+    texture->prepared_mips_ = BuildTextureMipChainRGBA8(
+        pixels, pixel_count, texture->info_.width, texture->info_.height,
+        semantic);
+    texture->info_.mip_levels =
+        static_cast<uint32_t>(texture->prepared_mips_.size());
+    texture->loaded_ = !texture->prepared_mips_.empty();
+    stbi_image_free(pixels);
+    return texture->loaded_ ? std::move(texture) : nullptr;
+  }
 
   const TextureUploadFormatChoice upload_format =
       ChooseTextureUploadFormat(device_, srgb);
@@ -3034,6 +3384,19 @@ ResourceManager::LoadTextureFromMemory(const uint8_t *data, size_t size,
   texture->info_.width = static_cast<uint32_t>(width);
   texture->info_.height = static_cast<uint32_t>(height);
   texture->info_.channels = 4;
+  texture->mip_semantic_ = semantic;
+  if (defer_gpu_uploads_) {
+    const size_t pixel_count =
+        static_cast<size_t>(texture->info_.width) * texture->info_.height * 4u;
+    texture->prepared_mips_ = BuildTextureMipChainRGBA8(
+        pixels, pixel_count, texture->info_.width, texture->info_.height,
+        semantic);
+    texture->info_.mip_levels =
+        static_cast<uint32_t>(texture->prepared_mips_.size());
+    texture->loaded_ = !texture->prepared_mips_.empty();
+    stbi_image_free(pixels);
+    return texture->loaded_ ? std::move(texture) : nullptr;
+  }
   const TextureUploadFormatChoice upload_format =
       ChooseTextureUploadFormat(device_, srgb);
   if (!upload_format.supported) {

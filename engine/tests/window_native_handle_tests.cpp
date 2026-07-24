@@ -111,6 +111,11 @@ TEST(RHINativeSurfaceTest, UnknownSurfaceTypeIsInvalidEvenWhenNonNull) {
     EXPECT_FALSE(surface.IsValid());
 }
 
+TEST(WindowConfigTest, OwnedWindowsAreVisibleByDefault) {
+    const WindowConfig config;
+    EXPECT_TRUE(config.visible);
+}
+
 TEST(ExternalSurfaceWindowTest, PreservesHostHandleAndPublishesResize) {
     int sentinel = 0;
     WindowConfig config;

@@ -2865,6 +2865,40 @@ TEST(RetainedOverlayUiTest, TextInputAreaClearsOutsideVisibleInputField) {
     EXPECT_FALSE(ui.GetTextInputArea().has_value());
 }
 
+TEST(RetainedOverlayUiTest, NestedAutoLayoutRemeasuresAfterVisibilityChange) {
+    UiContext ui;
+    NodeId outer = ui.CreatePanel("Outer");
+    NodeId middle = ui.CreatePanel("Middle");
+    NodeId content = ui.CreatePanel("Content");
+
+    LayoutStyle stack;
+    stack.mode = LayoutMode::Vertical;
+    stack.width = UiLength::Px(160.0f);
+    stack.height = UiLength::Auto();
+    ui.SetLayout(outer, stack);
+    ui.SetLayout(middle, stack);
+    ui.SetLayout(content, FixedLayout(0, 0, 160, 40));
+    ui.Tree().AddChild(ui.Tree().GetRoot(), outer);
+    ui.Tree().AddChild(outer, middle);
+    ui.Tree().AddChild(middle, content);
+
+    ui.SetVisible(content, false);
+    ui.LayoutIfNeeded();
+    ASSERT_NE(ui.GetLayout(outer), nullptr);
+    EXPECT_FLOAT_EQ(
+        ui.GetLayout(outer)->border_box.max.y -
+            ui.GetLayout(outer)->border_box.min.y,
+        0.0f);
+
+    ui.SetVisible(content, true);
+    ui.LayoutIfNeeded();
+    ASSERT_NE(ui.GetLayout(outer), nullptr);
+    EXPECT_FLOAT_EQ(
+        ui.GetLayout(outer)->border_box.max.y -
+            ui.GetLayout(outer)->border_box.min.y,
+        40.0f);
+}
+
 TEST(RetainedOverlayUiTest, InputFieldCompositionCommitUpdatesBinding) {
     UiContext ui;
     FakeViewModel view_model;

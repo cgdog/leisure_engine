@@ -1066,4 +1066,23 @@ namespace leisure {
     VmaAllocator VulkanRHIDevice::NativeVmaAllocator() const {
         return impl_->NativeVmaAllocator();
     }
+
+    VkResult VulkanRHIDevice::SubmitGraphics(
+        const VkSubmitInfo& submit_info, VkFence fence) {
+        std::scoped_lock lock(graphics_queue_mutex_);
+        return vkQueueSubmit(
+            NativeGraphicsQueue(), 1, &submit_info, fence);
+    }
+
+    VkResult VulkanRHIDevice::SubmitGraphics(
+        const VkSubmitInfo2& submit_info, VkFence fence) {
+        std::scoped_lock lock(graphics_queue_mutex_);
+        return vkQueueSubmit2(
+            NativeGraphicsQueue(), 1, &submit_info, fence);
+    }
+
+    VkResult VulkanRHIDevice::WaitGraphicsQueueIdle() {
+        std::scoped_lock lock(graphics_queue_mutex_);
+        return vkQueueWaitIdle(NativeGraphicsQueue());
+    }
 }

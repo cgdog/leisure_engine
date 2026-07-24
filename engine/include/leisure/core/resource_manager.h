@@ -170,6 +170,8 @@ private:
   std::unique_ptr<IRHITexture> rhi_texture_;
   std::unique_ptr<IRHISampler> rhi_sampler_;
   std::vector<uint8_t> pixel_data_;
+  std::vector<TextureMipLevelRGBA8> prepared_mips_;
+  TextureMipSemantic mip_semantic_ = TextureMipSemantic::Linear;
 };
 
 /**
@@ -414,6 +416,62 @@ private:
 };
 
 /**
+ * Move-only CPU preparation result for a model load.
+ *
+ * ResourceManager::PrepareModel may run on a worker thread because it uses an
+ * isolated CPU-only staging manager and never touches the destination
+ * ResourceManager or an RHI device. CommitPreparedModel consumes the result on
+ * the destination manager's owning thread and creates any required GPU
+ * textures before publishing the usual ModelResourceHandle.
+ */
+class PreparedModel {
+public:
+  PreparedModel() = default;
+  ~PreparedModel() = default;
+  PreparedModel(PreparedModel &&) noexcept = default;
+  PreparedModel &operator=(PreparedModel &&) noexcept = default;
+  PreparedModel(const PreparedModel &) = delete;
+  PreparedModel &operator=(const PreparedModel &) = delete;
+
+  bool IsValid() const { return model_ && model_->IsLoaded(); }
+  const std::string &GetError() const { return error_; }
+  const std::string &GetResolvedPath() const { return cache_key_; }
+  size_t GetTextureCount() const { return textures_.size(); }
+  size_t GetCommittedTextureCount() const { return next_texture_to_commit_; }
+
+private:
+  struct PreparedTexture {
+    TextureResourceHandle staging_handle;
+    std::string cache_key;
+    std::unique_ptr<Texture> texture;
+    std::unique_ptr<IRHITextureUpload> upload;
+  };
+
+  friend class ResourceManager;
+  std::string cache_key_;
+  std::string error_;
+  std::unique_ptr<ModelResource> model_;
+  std::vector<PreparedTexture> textures_;
+  std::vector<size_t> model_texture_indices_;
+  const class ResourceManager *commit_owner_ = nullptr;
+  std::vector<TextureResourceHandle> committed_textures_;
+  size_t next_texture_to_commit_ = 0;
+};
+
+enum class PreparedModelCommitStatus : uint8_t {
+  InProgress,
+  Complete,
+  Failed,
+};
+
+struct PreparedModelCommitResult {
+  PreparedModelCommitStatus status = PreparedModelCommitStatus::Failed;
+  ModelResourceHandle model;
+  size_t committed_textures = 0;
+  size_t total_textures = 0;
+};
+
+/**
  * @brief Environment map resource containing radiance and baked IBL textures.
  */
 class EnvironmentMap : public Resource {
@@ -551,8 +609,35 @@ public:
    * @param path Path to a supported model file. Relative paths are
    * resolved against configured search paths.
    * @return Handle to the ResourceManager-owned ModelResource resource.
-   */
+  */
   ModelResourceHandle LoadModel(const std::string &path);
+  /**
+   * Parses and decodes a model using isolated CPU-only storage.
+   *
+   * This call does not read or mutate this manager's caches and does not touch
+   * its RHI device, so a worker may call it while the owning thread renders.
+   * The ResourceLocator must remain alive and unmodified for the duration.
+   */
+  PreparedModel PrepareModel(const std::string &path) const;
+  /**
+   * Starts at most max_texture_uploads prepared texture uploads.
+   *
+   * Repeated calls must use the same destination manager. The model cache
+   * entry is published only after every texture is committed. An asynchronous
+   * backend may use one call to begin an upload and a later call to poll and
+   * publish it; polling an existing ticket does not consume the new-upload
+   * budget. A value of zero starts no new upload but may poll an existing one
+   * or publish a texture-free/finished model.
+   */
+  PreparedModelCommitResult
+  CommitPreparedModelStep(PreparedModel *prepared,
+                          size_t max_texture_uploads = 1);
+  /**
+   * Synchronously consumes a CPU preparation on this manager's owning thread,
+   * waits for its texture uploads, publishes cache entries, and returns the
+   * ordinary model handle.
+   */
+  ModelResourceHandle CommitPreparedModel(PreparedModel prepared);
   /** Resolves a live model handle, or returns nullptr. */
   ModelResource *GetModel(ModelResourceHandle handle);
   const ModelResource *GetModel(ModelResourceHandle handle) const;
@@ -648,6 +733,7 @@ private:
   IRHIDevice *device_;
   const ResourceLocator *locator_;
   std::string last_error_;
+  bool defer_gpu_uploads_ = false;
 
   // Resource caches
   std::unordered_map<std::string, TextureResourceHandle> textures_;
@@ -691,6 +777,14 @@ private:
                                                  TextureMipSemantic semantic);
   std::unique_ptr<Texture> LoadEXRTextureFromFile(const std::string &path);
   std::unique_ptr<Texture> LoadKTX2TextureFromFile(const std::string &path);
+  enum class PreparedTextureUploadStatus : uint8_t {
+    InProgress,
+    Complete,
+    Failed,
+  };
+  PreparedTextureUploadStatus
+  UploadPreparedTexture(Texture *texture,
+                        std::unique_ptr<IRHITextureUpload> *upload);
   std::unique_ptr<Mesh> LoadMeshFromFile(const std::string &path);
   std::unique_ptr<ModelResource>
   ImportFilmboxModel(const std::string &path,

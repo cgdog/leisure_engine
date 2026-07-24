@@ -466,11 +466,13 @@ bool OverlayRenderer::Initialize(IRenderer *renderer, IRHIDevice *device,
 
 void OverlayRenderer::Cleanup() {
   if (renderer_) {
-    if (vertex_buffer_ != INVALID_BUFFER) {
-      renderer_->DestroyBuffer(vertex_buffer_);
-    }
-    if (index_buffer_ != INVALID_BUFFER) {
-      renderer_->DestroyBuffer(index_buffer_);
+    for (const DynamicBufferSlot &slot : dynamic_buffer_slots_) {
+      if (slot.vertex_buffer != INVALID_BUFFER) {
+        renderer_->DestroyBuffer(slot.vertex_buffer);
+      }
+      if (slot.index_buffer != INVALID_BUFFER) {
+        renderer_->DestroyBuffer(slot.index_buffer);
+      }
     }
     if (pipeline_ != INVALID_PIPELINE) {
       renderer_->DestroyPipeline(pipeline_);
@@ -489,16 +491,14 @@ void OverlayRenderer::Cleanup() {
     }
   }
 
-  vertex_buffer_ = INVALID_BUFFER;
-  index_buffer_ = INVALID_BUFFER;
+  dynamic_buffer_slots_.clear();
+  current_frame_slot_ = 0;
   pipeline_ = INVALID_PIPELINE;
   vertex_shader_ = INVALID_SHADER_MODULE;
   fragment_shader_ = INVALID_SHADER_MODULE;
   white_texture_handle_ = INVALID_TEXTURE;
   font_texture_handle_ = INVALID_TEXTURE;
   solid_uv_ = Vec2(0.5f);
-  vertex_buffer_capacity_ = 0;
-  index_buffer_capacity_ = 0;
   vertices_.clear();
   indices_.clear();
   batches_.clear();
@@ -527,10 +527,11 @@ void OverlayRenderer::Cleanup() {
 }
 
 void OverlayRenderer::BeginFrame(uint32_t width, uint32_t height,
-                                 float dpi_scale) {
+                                 float dpi_scale, uint32_t frame_slot) {
   display_size_ = Vec2(static_cast<float>(std::max(1u, width)),
                        static_cast<float>(std::max(1u, height)));
   dpi_scale_ = std::max(0.01f, dpi_scale);
+  current_frame_slot_ = frame_slot;
   vertices_.clear();
   indices_.clear();
   batches_.clear();
@@ -579,6 +580,7 @@ void OverlayRenderer::AddRenderGraphPass(RenderGraph &graph,
   for (const OverlayGpuBatch &batch : batches_) {
     add_read(batch.texture);
   }
+  const RuntimeOverlayDrawData draw_data = draw_data_;
 
   graph.AddPass(
       "Runtime Overlay UI",
@@ -588,9 +590,9 @@ void OverlayRenderer::AddRenderGraphPass(RenderGraph &graph,
         }
         builder.WriteBackbuffer(RenderGraphAttachmentOps::LoadStore());
       },
-      [this, image_index](const RenderGraphContext &context) {
+      [this, image_index, draw_data](const RenderGraphContext &context) {
         return renderer_impl_->RenderRuntimeOverlay(
-            context.command_buffer, image_index, draw_data_,
+            context.command_buffer, image_index, draw_data,
             context.GetAttachmentOps(RenderGraphResource::Backbuffer(),
                                      RenderGraphTextureAccess::ColorAttachment,
                                      RenderGraphAttachmentOps::LoadStore()));
@@ -1225,16 +1227,21 @@ bool OverlayRenderer::EnsureBuffers() {
     return false;
   }
 
+  if (dynamic_buffer_slots_.size() <= current_frame_slot_) {
+    dynamic_buffer_slots_.resize(
+        static_cast<size_t>(current_frame_slot_) + 1);
+  }
+  DynamicBufferSlot &slot = dynamic_buffer_slots_[current_frame_slot_];
   const size_t vertex_size = vertices_.size() * sizeof(OverlayGpuVertex);
   const size_t index_size = indices_.size() * sizeof(uint32_t);
 
-  if (vertex_size > vertex_buffer_capacity_) {
-    if (vertex_buffer_ != INVALID_BUFFER) {
-      renderer_->DestroyBuffer(vertex_buffer_);
+  if (vertex_size > slot.vertex_capacity) {
+    if (slot.vertex_buffer != INVALID_BUFFER) {
+      renderer_->DestroyBuffer(slot.vertex_buffer);
     }
-    vertex_buffer_capacity_ = static_cast<size_t>(NextCapacity(vertex_size));
-    vertex_buffer_ = renderer_->CreateBuffer({
-        .size = vertex_buffer_capacity_,
+    slot.vertex_capacity = static_cast<size_t>(NextCapacity(vertex_size));
+    slot.vertex_buffer = renderer_->CreateBuffer({
+        .size = slot.vertex_capacity,
         .usage = RHIBufferUsage::Vertex,
         .memory_class = RHIMemoryClass::CpuToGpu,
         .initial_data = vertices_.data(),
@@ -1242,16 +1249,17 @@ bool OverlayRenderer::EnsureBuffers() {
         .debug_name = "Overlay vertex buffer",
     });
   } else {
-    renderer_->UpdateBuffer(vertex_buffer_, vertices_.data(), vertex_size);
+    renderer_->UpdateBuffer(
+        slot.vertex_buffer, vertices_.data(), vertex_size);
   }
 
-  if (index_size > index_buffer_capacity_) {
-    if (index_buffer_ != INVALID_BUFFER) {
-      renderer_->DestroyBuffer(index_buffer_);
+  if (index_size > slot.index_capacity) {
+    if (slot.index_buffer != INVALID_BUFFER) {
+      renderer_->DestroyBuffer(slot.index_buffer);
     }
-    index_buffer_capacity_ = static_cast<size_t>(NextCapacity(index_size));
-    index_buffer_ = renderer_->CreateBuffer({
-        .size = index_buffer_capacity_,
+    slot.index_capacity = static_cast<size_t>(NextCapacity(index_size));
+    slot.index_buffer = renderer_->CreateBuffer({
+        .size = slot.index_capacity,
         .usage = RHIBufferUsage::Index,
         .memory_class = RHIMemoryClass::CpuToGpu,
         .initial_data = indices_.data(),
@@ -1259,16 +1267,18 @@ bool OverlayRenderer::EnsureBuffers() {
         .debug_name = "Overlay index buffer",
     });
   } else {
-    renderer_->UpdateBuffer(index_buffer_, indices_.data(), index_size);
+    renderer_->UpdateBuffer(
+        slot.index_buffer, indices_.data(), index_size);
   }
 
-  if (vertex_buffer_ == INVALID_BUFFER || index_buffer_ == INVALID_BUFFER) {
+  if (slot.vertex_buffer == INVALID_BUFFER ||
+      slot.index_buffer == INVALID_BUFFER) {
     return false;
   }
 
   draw_data_.pipeline = pipeline_;
-  draw_data_.vertex_buffer = vertex_buffer_;
-  draw_data_.index_buffer = index_buffer_;
+  draw_data_.vertex_buffer = slot.vertex_buffer;
+  draw_data_.index_buffer = slot.index_buffer;
   draw_data_.vertex_count = static_cast<uint32_t>(vertices_.size());
   draw_data_.index_count = static_cast<uint32_t>(indices_.size());
   draw_data_.fallback_texture = white_texture_handle_;
