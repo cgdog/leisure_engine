@@ -433,27 +433,6 @@ MTL::PixelFormat ToMetalPixelFormat(RHIFormat format) {
   return ToMetalPixelFormatImpl(format, true);
 }
 
-MTL::PixelFormat ToMetalPixelFormat(RHIFormat format) {
-  switch (format) {
-  case RHIFormat::Undefined:
-    return MTL::PixelFormatInvalid;
-  case RHIFormat::R8G8B8A8_UNORM:
-    return MTL::PixelFormatRGBA8Unorm;
-  case RHIFormat::R8G8B8A8_SRGB:
-    return MTL::PixelFormatRGBA8Unorm_sRGB;
-  case RHIFormat::B8G8R8A8_UNORM:
-    return MTL::PixelFormatBGRA8Unorm;
-  case RHIFormat::B8G8R8A8_SRGB:
-    return MTL::PixelFormatBGRA8Unorm_sRGB;
-  case RHIFormat::R16G16B16A16_SFLOAT:
-    return MTL::PixelFormatRGBA16Float;
-  case RHIFormat::D32_SFLOAT:
-    return MTL::PixelFormatDepth32Float;
-  default:
-    return MTL::PixelFormatInvalid;
-  }
-}
-
 uint32_t BytesPerPixel(RHIFormat format) {
   switch (format) {
   case RHIFormat::R8_UNORM:
@@ -1247,10 +1226,6 @@ void MetalRHITexture::CreateTexture(IRHIDevice *device, RHITextureUsage usage,
                                     uint32_t mip_levels, bool cube) {
   auto *metal_device = AsMetalDevice(device);
   if (!metal_device) {
-    return;
-  }
-  if (artifact.target != RHIShaderTarget::MetalMSL) {
-    LOG_ERROR("Metal requires an explicitly typed MSL artifact");
     return;
   }
   device_ = metal_device;
