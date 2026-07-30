@@ -4,6 +4,20 @@ namespace leisure {
 
 class SceneNode;
 
+using ComponentTypeId = const void*;
+
+/**
+ * @brief Runtime type identifier for component subclasses.
+ *
+ * This is intentionally a pointer-based ID: each concrete component type
+ * gets a unique static address, so comparisons are fast and no RTTI is used.
+ */
+template <typename T>
+ComponentTypeId GetComponentTypeId() noexcept {
+    static const char id = 0;
+    return &id;
+}
+
 /**
  * @brief Base class for attachable scene-node components.
  */
@@ -11,6 +25,11 @@ class Component {
 public:
     /** Detaches and destroys the component through its derived type. */
     virtual ~Component() = default;
+
+    /** Returns the runtime type token for this component instance. */
+    virtual ComponentTypeId GetComponentTypeId() const noexcept {
+        return ::leisure::GetComponentTypeId<Component>();
+    }
 
     /** Returns the non-owning SceneNode this component is attached to. */
     SceneNode* GetNode() { return node_; }

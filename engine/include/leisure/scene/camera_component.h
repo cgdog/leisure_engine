@@ -19,6 +19,10 @@ public:
     explicit CameraComponent(const Camera::Config& config)
         : config_(config) {}
 
+    ComponentTypeId GetComponentTypeId() const noexcept override {
+        return ::leisure::GetComponentTypeId<CameraComponent>();
+    }
+
     /** Returns mutable/read-only camera settings. */
     Camera::Config& GetConfig() { return config_; }
     const Camera::Config& GetConfig() const { return config_; }

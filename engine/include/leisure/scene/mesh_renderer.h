@@ -19,6 +19,10 @@ namespace leisure {
  */
 class MeshRenderer : public Component {
 public:
+    ComponentTypeId GetComponentTypeId() const noexcept override {
+        return ::leisure::GetComponentTypeId<MeshRenderer>();
+    }
+
     /** One independently configurable mesh/material draw slot. */
     struct SubmeshSlot {
         /** Geometry and legacy texture handles. */

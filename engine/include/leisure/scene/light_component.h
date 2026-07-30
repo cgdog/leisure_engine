@@ -25,6 +25,10 @@ public:
         LightComponentType type = LightComponentType::Point)
         : type_(type) {}
 
+    ComponentTypeId GetComponentTypeId() const noexcept override {
+        return ::leisure::GetComponentTypeId<LightComponent>();
+    }
+
     /** Changes or returns the active light type. */
     void SetType(LightComponentType type) { type_ = type; }
     LightComponentType GetType() const { return type_; }

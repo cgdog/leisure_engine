@@ -150,6 +150,31 @@ namespace leisure {
         /** Attaches an owned component, or returns nullptr on invalid input. */
         Component* AddComponent(std::unique_ptr<Component> component);
 
+        template <typename T>
+        T* AddComponent(std::unique_ptr<T> component) {
+            static_assert(std::is_base_of_v<Component, T>,
+                          "T must derive from Component");
+            if (!component) {
+                return nullptr;
+            }
+            if (auto* existing = GetComponent<T>()) {
+                return existing;
+            }
+            T* raw_component = component.get();
+            // Cache built-in component pointers at compile time when possible.
+            if constexpr (std::is_base_of_v<CameraComponent, T>) {
+                camera_component_ = raw_component;
+            } else if constexpr (std::is_base_of_v<LightComponent, T>) {
+                light_component_ = raw_component;
+            } else if constexpr (std::is_base_of_v<MeshRenderer, T>) {
+                mesh_renderer_ = raw_component;
+            }
+            raw_component->node_ = this;
+            components_.push_back(std::move(component));
+            raw_component->OnAttach(*this);
+            return raw_component;
+        }
+
         template <typename T, typename... Args>
         T* AddComponent(Args&&... args) {
             static_assert(std::is_base_of_v<Component, T>,
@@ -158,18 +183,17 @@ namespace leisure {
                 return existing;
             }
             auto component = std::make_unique<T>(std::forward<Args>(args)...);
-            T* raw_component = component.get();
-            AddComponent(std::move(component));
-            return raw_component;
+            return AddComponent(std::move(component));
         }
 
         template <typename T>
         T* GetComponent() {
             static_assert(std::is_base_of_v<Component, T>,
                           "T must derive from Component");
+            ComponentTypeId desired_type = GetComponentTypeId<T>();
             for (auto& component : components_) {
-                if (auto* typed = dynamic_cast<T*>(component.get())) {
-                    return typed;
+                if (component->GetComponentTypeId() == desired_type) {
+                    return static_cast<T*>(component.get());
                 }
             }
             return nullptr;
@@ -179,9 +203,10 @@ namespace leisure {
         const T* GetComponent() const {
             static_assert(std::is_base_of_v<Component, T>,
                           "T must derive from Component");
+            ComponentTypeId desired_type = GetComponentTypeId<T>();
             for (const auto& component : components_) {
-                if (auto* typed = dynamic_cast<const T*>(component.get())) {
-                    return typed;
+                if (component->GetComponentTypeId() == desired_type) {
+                    return static_cast<const T*>(component.get());
                 }
             }
             return nullptr;

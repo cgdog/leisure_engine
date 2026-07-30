@@ -99,15 +99,20 @@ namespace leisure {
         }
 
         Component* raw_component = component.get();
-        if (auto* camera = dynamic_cast<CameraComponent*>(raw_component)) {
-            camera_component_ = camera;
+        ComponentTypeId type_id = raw_component->GetComponentTypeId();
+        for (const auto& existing_component : components_) {
+            if (existing_component &&
+                existing_component->GetComponentTypeId() == type_id) {
+                return static_cast<Component*>(existing_component.get());
+            }
         }
-        if (auto* light = dynamic_cast<LightComponent*>(raw_component)) {
-            light_component_ = light;
-        }
-        if (auto* mesh_renderer =
-                dynamic_cast<MeshRenderer*>(raw_component)) {
-            mesh_renderer_ = mesh_renderer;
+
+        if (type_id == GetComponentTypeId<CameraComponent>()) {
+            camera_component_ = static_cast<CameraComponent*>(raw_component);
+        } else if (type_id == GetComponentTypeId<LightComponent>()) {
+            light_component_ = static_cast<LightComponent*>(raw_component);
+        } else if (type_id == GetComponentTypeId<MeshRenderer>()) {
+            mesh_renderer_ = static_cast<MeshRenderer*>(raw_component);
         }
         raw_component->node_ = this;
         components_.push_back(std::move(component));
@@ -116,11 +121,28 @@ namespace leisure {
     }
 
     MeshRenderer* SceneNode::GetMeshRenderer() {
-        return mesh_renderer_;
+        if (mesh_renderer_) {
+            return mesh_renderer_;
+        }
+        for (const auto& comp : components_) {
+            if (comp && comp->GetComponentTypeId() == GetComponentTypeId<MeshRenderer>()) {
+                mesh_renderer_ = static_cast<MeshRenderer*>(comp.get());
+                return mesh_renderer_;
+            }
+        }
+        return nullptr;
     }
 
     const MeshRenderer* SceneNode::GetMeshRenderer() const {
-        return mesh_renderer_;
+        if (mesh_renderer_) {
+            return mesh_renderer_;
+        }
+        for (const auto& comp : components_) {
+            if (comp && comp->GetComponentTypeId() == GetComponentTypeId<MeshRenderer>()) {
+                return static_cast<const MeshRenderer*>(comp.get());
+            }
+        }
+        return nullptr;
     }
 
     SceneScript* SceneNode::AddScript(std::unique_ptr<SceneScript> script) {
