@@ -93,6 +93,7 @@ namespace leisure {
             view_projection, camera_position, time);
     }
 
+    // TODO: 这个 函数是不是可以去掉？
     Component* SceneNode::AddComponent(std::unique_ptr<Component> component) {
         if (!component) {
             return nullptr;
@@ -164,8 +165,10 @@ namespace leisure {
                 continue;
             }
             if (!component->started_) {
+                // TODO: 组件的 OnStart 有啥用？
                 component->OnStart(*this);
                 component->started_ = true;
+                // TODO: 应该在 OnStart 之后调用 OnEnable 吗？还是应该在 OnStart 之前调用 OnEnable？
                 if (component->enabled_) {
                     component->OnEnable(*this);
                 }
@@ -179,6 +182,7 @@ namespace leisure {
             if (!script->started_) {
                 script->OnStart(*this);
                 script->started_ = true;
+                // TODO: 应该在 OnStart 之后调用 OnEnable 吗？还是应该在 OnStart 之前调用 OnEnable？
                 if (script->enabled_) {
                     script->OnEnable(*this);
                 }
@@ -259,6 +263,7 @@ namespace leisure {
         if (child == this) {
             return;
         }
+        // TODO: 这里是为了防止节点循环？性能会有问题吗？有没有优化方法？
         for (SceneNode* current = this; current; current = current->parent_) {
             if (current == child) {
                 return;
