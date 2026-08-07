@@ -89,12 +89,18 @@ function(leisure_compile_slang_spirv_assets target_name)
             "${_leisure_slang_relative}")
         set(_leisure_slang_artifact
             "${_leisure_slang_artifact_root}/${_leisure_slang_artifact_relative}")
+        set(_leisure_slang_depfile
+            "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/leisure_slang_depfiles/${target_name}/spirv/${_leisure_slang_artifact_relative}.d")
         get_filename_component(_leisure_slang_artifact_directory
             "${_leisure_slang_artifact}" DIRECTORY)
+        get_filename_component(_leisure_slang_depfile_directory
+            "${_leisure_slang_depfile}" DIRECTORY)
         add_custom_command(
             OUTPUT "${_leisure_slang_artifact}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory
                     "${_leisure_slang_artifact_directory}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory
+                    "${_leisure_slang_depfile_directory}"
             COMMAND "$<TARGET_FILE:slang::slangc>"
                     "${_leisure_slang_source_absolute}"
                     -target spirv
@@ -103,8 +109,10 @@ function(leisure_compile_slang_spirv_assets target_name)
                     -DLE_SHADER_TARGET_VULKAN=1
                     -DLE_SHADER_TARGET_METAL=0
                     -DLE_SHADER_TARGET_D3D12=0
+                    -depfile "${_leisure_slang_depfile}"
                     -o "${_leisure_slang_artifact}"
             DEPENDS "${_leisure_slang_source_absolute}"
+            DEPFILE "${_leisure_slang_depfile}"
             COMMENT
                 "Compiling ${_leisure_slang_relative} to SPIR-V"
             VERBATIM)
@@ -253,12 +261,18 @@ function(leisure_compile_slang_dxil_assets target_name)
             "${_leisure_slang_relative}")
         set(_leisure_slang_artifact
             "${LEISURE_SLANG_DXIL_ARTIFACT_ROOT}/${_leisure_slang_artifact_relative}")
+        set(_leisure_slang_depfile
+            "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/leisure_slang_depfiles/${target_name}/dxil/${_leisure_slang_artifact_relative}.d")
         get_filename_component(_leisure_slang_artifact_directory
             "${_leisure_slang_artifact}" DIRECTORY)
+        get_filename_component(_leisure_slang_depfile_directory
+            "${_leisure_slang_depfile}" DIRECTORY)
         add_custom_command(
             OUTPUT "${_leisure_slang_artifact}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory
                     "${_leisure_slang_artifact_directory}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory
+                    "${_leisure_slang_depfile_directory}"
             COMMAND "$<TARGET_FILE:slang::slangc>"
                     "${_leisure_slang_source_absolute}"
                     -target dxil
@@ -268,8 +282,10 @@ function(leisure_compile_slang_dxil_assets target_name)
                     -DLE_SHADER_TARGET_D3D12=1
                     -DLE_SHADER_TARGET_VULKAN=0
                     -DLE_SHADER_TARGET_METAL=0
+                    -depfile "${_leisure_slang_depfile}"
                     -o "${_leisure_slang_artifact}"
             DEPENDS "${_leisure_slang_source_absolute}"
+            DEPFILE "${_leisure_slang_depfile}"
             COMMENT
                 "Compiling ${_leisure_slang_relative} to DXIL"
             VERBATIM)
