@@ -1,7 +1,15 @@
 #include "glfw_window.h"
+#include "../../startup_trace.h"
+#include "framebuffer_transparency_transaction.h"
+#include "mouse_passthrough_verification.h"
+#include "startup_topmost_lease.h"
+#include "window_reveal_cloak_transaction.h"
+#include "window_reveal_external_cover_transaction.h"
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <limits>
 #include <unordered_set>
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -12,6 +20,7 @@
 #endif
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
+#include <dwmapi.h>
 #include <windows.h>
 #include <imm.h>
 #include <shellapi.h>
@@ -51,6 +60,34 @@ namespace leisure {
                 return {};
             }
             return result;
+        }
+
+        std::optional<bool> ReadNativeMousePassthrough(HWND window) {
+            if (!window) return std::nullopt;
+            SetLastError(ERROR_SUCCESS);
+            const LONG_PTR ex_style =
+                GetWindowLongPtrW(window, GWL_EXSTYLE);
+            if (ex_style == 0 && GetLastError() != ERROR_SUCCESS) {
+                return std::nullopt;
+            }
+            return (ex_style & static_cast<LONG_PTR>(WS_EX_TRANSPARENT)) != 0;
+        }
+
+        bool ApplyNativeFramebufferTransparency(HWND window, bool enabled) {
+            if (!window) return false;
+            DWM_BLURBEHIND blur{};
+            blur.dwFlags = DWM_BB_ENABLE;
+            blur.fEnable = enabled ? TRUE : FALSE;
+            HRGN region = nullptr;
+            if (enabled) {
+                region = CreateRectRgn(0, 0, -1, -1);
+                if (!region) return false;
+                blur.dwFlags |= DWM_BB_BLURREGION;
+                blur.hRgnBlur = region;
+            }
+            const HRESULT result = DwmEnableBlurBehindWindow(window, &blur);
+            if (region) DeleteObject(region);
+            return SUCCEEDED(result);
         }
 #endif
 
@@ -337,16 +374,47 @@ namespace leisure {
          * @param config Window configuration parameters.
          */
         explicit Impl(const WindowConfig& config) : config_(config) {
+            startup_topmost_lease_state_.logical_always_on_top =
+                config.always_on_top;
         }
 
         /**
          * @brief Destroys the implementation and cleans up GLFW resources.
          */
         ~Impl() {
+            if ((first_present_reveal_external_cover_state_.prepared ||
+                 first_present_reveal_external_cover_state_.
+                     visible_under_cover) &&
+                !CancelFirstPresentReveal()) {
+                LOG_ERROR("Destroying the native window with an incomplete "
+                          "external-cover reveal transaction");
+            }
 #if defined(_WIN32)
+            if (window_ && startup_topmost_lease_state_.lease_active) {
+                HWND hwnd = glfwGetWin32Window(window_);
+                if (hwnd) {
+                    auto operations = MakeStartupTopmostLeaseOperations(hwnd);
+                    (void)detail::MaintainStartupTopmostLease(
+                        startup_topmost_lease_state_,
+                        detail::StartupTopmostLeaseLifecycle::Shutdown,
+                        operations);
+                }
+            }
+            // A partially armed startup reveal must be made fail-closed before
+            // any shell integration is removed. Cancel re-establishes the app
+            // cloak when necessary, rolls back tray/desktop state while that
+            // barrier is active, then hides and clears the cloak.
+            if ((first_present_reveal_cloak_state_.owns_app_cloak ||
+                 first_present_reveal_cloak_state_.prepared ||
+                 first_present_reveal_cloak_state_.exposure_armed) &&
+                !CancelFirstPresentReveal()) {
+                LOG_ERROR("Destroying the native window with an incomplete "
+                          "startup reveal transaction");
+            }
             if (tray_icon_visible_) {
                 SetTrayIcon({});
             }
+            DestroyTrayOwnerWindow();
             if (desktop_integration_ == DesktopIntegrationMode::DesktopBackground) {
                 SetDesktopIntegration(DesktopIntegrationMode::Normal);
             }
@@ -379,6 +447,14 @@ namespace leisure {
          * @return true if initialization succeeds, false otherwise.
          */
         bool Initialize() {
+#if !defined(_WIN32)
+            if (config_.first_present_reveal_mode ==
+                FirstPresentRevealMode::ExternalOpaqueCover) {
+                LOG_ERROR("External opaque-cover startup is supported only "
+                          "by the Windows desktop implementation");
+                return false;
+            }
+#endif
             if (!glfwInit()) {
                 LOG_ERROR("Failed to initialize GLFW");
                 return false;
@@ -460,6 +536,21 @@ namespace leisure {
                 LOG_ERROR("Failed to install the Windows lifecycle/input hook");
                 return false;
             }
+            if (glfwGetWindowAttrib(
+                    window_, GLFW_TRANSPARENT_FRAMEBUFFER) == GLFW_TRUE) {
+                HWND native_window = glfwGetWin32Window(window_);
+                if (!detail::ApplyFramebufferTransparencyTransaction(
+                        config_.transparent, transparent_enabled_,
+                        [native_window](bool enabled) {
+                            return ApplyNativeFramebufferTransparency(
+                                native_window, enabled);
+                        })) {
+                    native_transparency_policy_valid_ = false;
+                    LOG_ERROR("Failed to apply the initial Windows framebuffer "
+                              "transparency policy");
+                    return false;
+                }
+            }
             if (HWND native_window = glfwGetWin32Window(window_)) {
                 default_ime_context_ = ImmGetContext(native_window);
                 if (default_ime_context_) {
@@ -472,6 +563,19 @@ namespace leisure {
                 LOG_ERROR("Requested window activation policy is unavailable");
                 return false;
             }
+#if defined(_WIN32)
+            if (HWND native_window = glfwGetWin32Window(window_)) {
+                startup_topmost_lease_state_.effective_topmost =
+                    ReadNativeTopmost(native_window);
+                if (!startup_topmost_lease_state_.effective_topmost ||
+                    *startup_topmost_lease_state_.effective_topmost !=
+                        startup_topmost_lease_state_.logical_always_on_top) {
+                    LOG_ERROR("Initial native always-on-top state did not "
+                              "match the logical window configuration");
+                    return false;
+                }
+            }
+#endif
             if (config_.activation_policy ==
                     WindowActivationPolicy::NeverActivate &&
                 config_.visible &&
@@ -507,6 +611,35 @@ namespace leisure {
          */
         bool Update() {
             glfwPollEvents();
+#if defined(_WIN32)
+            if (window_) {
+                if (HWND hwnd = glfwGetWin32Window(window_)) {
+                    const auto lifecycle = ShouldClose()
+                        ? detail::StartupTopmostLeaseLifecycle::Shutdown
+                        : !IsVisible()
+                            ? detail::StartupTopmostLeaseLifecycle::Hidden
+                            : IsMinimized()
+                                ? detail::StartupTopmostLeaseLifecycle::Minimized
+                                : detail::StartupTopmostLeaseLifecycle::Visible;
+                    auto operations = MakeStartupTopmostLeaseOperations(hwnd);
+                    const bool maintained = detail::MaintainStartupTopmostLease(
+                        startup_topmost_lease_state_,
+                        lifecycle, operations);
+                    if (!maintained &&
+                        startup_topmost_lease_state_.lease_active &&
+                        !startup_topmost_lease_maintenance_warning_emitted_) {
+                        LOG_WARN("Failed to verify startup topmost lease; "
+                                 "the event pump will retry without another "
+                                 "focus request");
+                        startup_topmost_lease_maintenance_warning_emitted_ =
+                            true;
+                    } else if (maintained) {
+                        startup_topmost_lease_maintenance_warning_emitted_ =
+                            false;
+                    }
+                }
+            }
+#endif
             return !ShouldClose();
         }
 
@@ -530,6 +663,15 @@ namespace leisure {
 
         void RequestClose() {
             if (window_) {
+#if defined(_WIN32)
+                if (HWND hwnd = glfwGetWin32Window(window_)) {
+                    auto operations = MakeStartupTopmostLeaseOperations(hwnd);
+                    (void)detail::MaintainStartupTopmostLease(
+                        startup_topmost_lease_state_,
+                        detail::StartupTopmostLeaseLifecycle::Shutdown,
+                        operations);
+                }
+#endif
                 glfwSetWindowShouldClose(window_, GLFW_TRUE);
             }
         }
@@ -609,8 +751,15 @@ namespace leisure {
 
         bool SetDecorated(bool decorated) {
             if (!window_) return false;
+            const int requested = decorated ? GLFW_TRUE : GLFW_FALSE;
+            if (glfwGetWindowAttrib(window_, GLFW_DECORATED) == requested) {
+                return true;
+            }
             glfwSetWindowAttrib(window_, GLFW_DECORATED,
-                                decorated ? GLFW_TRUE : GLFW_FALSE);
+                                requested);
+            if (glfwGetWindowAttrib(window_, GLFW_DECORATED) != requested) {
+                return false;
+            }
             return true;
         }
         bool IsDecorated() const {
@@ -619,43 +768,62 @@ namespace leisure {
         bool SetAlwaysOnTop(bool always_on_top) {
             if (!window_) return false;
 #if defined(_WIN32)
-            if (activation_policy_ == WindowActivationPolicy::NeverActivate) {
-                HWND hwnd = glfwGetWin32Window(window_);
-                if (!hwnd) return false;
-                if (!SetWindowPos(
-                        hwnd, always_on_top ? HWND_TOPMOST : HWND_NOTOPMOST,
-                        0, 0, 0, 0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) {
-                    return false;
-                }
-                return IsAlwaysOnTop() == always_on_top;
-            }
-#endif
+            HWND hwnd = glfwGetWin32Window(window_);
+            if (!hwnd) return false;
+            auto operations = MakeStartupTopmostLeaseOperations(hwnd);
+            return detail::SetStartupLogicalAlwaysOnTop(
+                startup_topmost_lease_state_, always_on_top, operations);
+#else
             glfwSetWindowAttrib(window_, GLFW_FLOATING,
                                 always_on_top ? GLFW_TRUE : GLFW_FALSE);
+            if (glfwGetWindowAttrib(window_, GLFW_FLOATING) !=
+                (always_on_top ? GLFW_TRUE : GLFW_FALSE)) {
+                return false;
+            }
+            startup_topmost_lease_state_.logical_always_on_top =
+                always_on_top;
+            startup_topmost_lease_state_.effective_topmost = always_on_top;
             return true;
+#endif
         }
         bool IsAlwaysOnTop() const {
-#if defined(_WIN32)
-            if (window_) {
-                if (HWND hwnd = glfwGetWin32Window(window_)) {
-                    return (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) &
-                            WS_EX_TOPMOST) != 0;
-                }
-            }
-#endif
-            return window_ && glfwGetWindowAttrib(window_, GLFW_FLOATING);
+            return window_ &&
+                startup_topmost_lease_state_.logical_always_on_top;
+        }
+        bool ShouldBeEffectivelyTopmost() const {
+            return startup_topmost_lease_state_.logical_always_on_top ||
+                startup_topmost_lease_state_.lease_active;
         }
         bool SetMousePassthrough(bool passthrough) {
             if (!window_) return false;
+#if defined(_WIN32)
+            HWND hwnd = glfwGetWin32Window(window_);
+            if (!hwnd) return false;
+            return detail::ApplyMousePassthroughWithNativeVerification(
+                passthrough,
+                [hwnd]() { return ReadNativeMousePassthrough(hwnd); },
+                [this](bool requested) {
+                    glfwSetWindowAttrib(
+                        window_, GLFW_MOUSE_PASSTHROUGH,
+                        requested ? GLFW_TRUE : GLFW_FALSE);
+                });
+#else
             glfwSetWindowAttrib(window_, GLFW_MOUSE_PASSTHROUGH,
                                 passthrough ? GLFW_TRUE : GLFW_FALSE);
             return glfwGetWindowAttrib(window_, GLFW_MOUSE_PASSTHROUGH) ==
                    (passthrough ? GLFW_TRUE : GLFW_FALSE);
+#endif
         }
         bool IsMousePassthrough() const {
-            return window_ &&
-                   glfwGetWindowAttrib(window_, GLFW_MOUSE_PASSTHROUGH);
+            if (!window_) return false;
+#if defined(_WIN32)
+            HWND hwnd = glfwGetWin32Window(window_);
+            const std::optional<bool> native_state =
+                ReadNativeMousePassthrough(hwnd);
+            return native_state && *native_state;
+#else
+            return glfwGetWindowAttrib(window_, GLFW_MOUSE_PASSTHROUGH);
+#endif
         }
 
         bool SetActivationPolicy(WindowActivationPolicy policy) {
@@ -694,7 +862,8 @@ namespace leisure {
                 IsVisible()) {
                 ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                 SetWindowPos(
-                    hwnd, IsAlwaysOnTop() ? HWND_TOPMOST : HWND_TOP,
+                    hwnd, ShouldBeEffectivelyTopmost() ? HWND_TOPMOST
+                                                       : HWND_TOP,
                     0, 0, 0, 0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
                         SWP_SHOWWINDOW);
@@ -818,7 +987,8 @@ namespace leisure {
                     if (!hwnd) return false;
                     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                     SetWindowPos(
-                        hwnd, IsAlwaysOnTop() ? HWND_TOPMOST : HWND_TOP,
+                        hwnd, ShouldBeEffectivelyTopmost() ? HWND_TOPMOST
+                                                           : HWND_TOP,
                         0, 0, 0, 0,
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
                             SWP_SHOWWINDOW);
@@ -830,8 +1000,384 @@ namespace leisure {
 #endif
             } else {
                 glfwHideWindow(window_);
+#if defined(_WIN32)
+                if (HWND hwnd = glfwGetWin32Window(window_)) {
+                    auto operations = MakeStartupTopmostLeaseOperations(hwnd);
+                    if (!detail::MaintainStartupTopmostLease(
+                            startup_topmost_lease_state_,
+                            detail::StartupTopmostLeaseLifecycle::Hidden,
+                            operations)) {
+                        return false;
+                    }
+                }
+#endif
             }
             return IsVisible() == visible;
+        }
+
+        bool PrepareFirstPresentReveal() {
+            if (!window_) return false;
+            if (config_.first_present_reveal_mode ==
+                FirstPresentRevealMode::ExternalOpaqueCover) {
+                auto operations =
+                    detail::WindowRevealExternalCoverOperations{
+                        [this]() {
+#if defined(_WIN32)
+                            HWND hwnd = glfwGetWin32Window(window_);
+                            if (!hwnd) return false;
+                            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                            return SetWindowPos(
+                                       hwnd,
+                                       ShouldBeEffectivelyTopmost()
+                                           ? HWND_TOPMOST
+                                           : HWND_TOP,
+                                       0, 0, 0, 0,
+                                       SWP_NOMOVE | SWP_NOSIZE |
+                                           SWP_NOACTIVATE | SWP_SHOWWINDOW) !=
+                                       FALSE &&
+                                   IsWindowVisible(hwnd) != FALSE;
+#else
+                            glfwShowWindow(window_);
+                            return IsVisible();
+#endif
+                        },
+                        []() { return true; },
+                        [this]() { return SetVisible(false); },
+                        [this]() { return IsVisible(); },
+                        []() {
+#if defined(_WIN32)
+                            return SUCCEEDED(DwmFlush());
+#else
+                            return true;
+#endif
+                        },
+                    };
+                const auto result = detail::PrepareExternalCoverReveal(
+                    first_present_reveal_external_cover_state_, operations);
+                if (!result.succeeded) {
+                    LOG_ERROR("Failed to prepare external-cover startup "
+                              "reveal: {}",
+                              detail::WindowRevealExternalCoverErrorName(
+                                  result.error));
+                }
+                return result.succeeded;
+            }
+#if defined(_WIN32)
+            HWND hwnd = glfwGetWin32Window(window_);
+            if (!hwnd) return false;
+            auto operations = MakeFirstPresentRevealCloakOperations(hwnd);
+            const auto result = detail::PrepareFirstPresentRevealCloak(
+                first_present_reveal_cloak_state_, operations);
+            if (!result.succeeded) {
+                LOG_ERROR(
+                    "Failed to prepare DWM-cloaked startup reveal: {} "
+                    "(cleanup={}, cleanup_error={})",
+                    detail::WindowRevealCloakErrorName(result.error),
+                    result.cleanup_succeeded,
+                    detail::WindowRevealCloakErrorName(result.cleanup_error));
+                return false;
+            }
+            const std::optional<uint32_t> reasons =
+                ReadNativeCloakReasons(hwnd);
+            LOG_INFO("DWM startup cloak prepared; DWM_CLOAKED_APP "
+                     "readback=0x{:X}", reasons.value_or(0));
+            return true;
+#else
+            return true;
+#endif
+        }
+
+        bool RevealAfterFirstPresent() {
+            if (!window_) return false;
+            if (config_.first_present_reveal_mode ==
+                FirstPresentRevealMode::ExternalOpaqueCover) {
+                auto operations =
+                    detail::WindowRevealExternalCoverOperations{
+                        [this]() {
+#if defined(_WIN32)
+                            HWND hwnd = glfwGetWin32Window(window_);
+                            if (!hwnd) return false;
+                            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                            return IsWindowVisible(hwnd) != FALSE;
+#else
+                            glfwShowWindow(window_);
+                            return IsVisible();
+#endif
+                        },
+                        []() { return true; },
+                        [this]() { return SetVisible(false); },
+                        [this]() { return IsVisible(); },
+                        []() {
+#if defined(_WIN32)
+                            return SUCCEEDED(DwmFlush());
+#else
+                            return true;
+#endif
+                        },
+                    };
+                const auto result = detail::CommitExternalCoverReveal(
+                    first_present_reveal_external_cover_state_, operations);
+#if defined(_WIN32)
+                if (HWND hwnd = glfwGetWin32Window(window_)) {
+                    detail::TraceStartupNativeWindowSnapshot(
+                        "window.external_cover.commit.after_flush", hwnd,
+                        startup_topmost_lease_state_.lease_active);
+                }
+#endif
+                if (!result.succeeded) {
+                    LOG_ERROR("Failed to commit external-cover startup "
+                              "reveal: {}",
+                              detail::WindowRevealExternalCoverErrorName(
+                                  result.error));
+                }
+                return result.succeeded;
+            }
+#if defined(_WIN32)
+            HWND hwnd = glfwGetWin32Window(window_);
+            if (!hwnd) return false;
+            auto operations = MakeFirstPresentRevealCloakOperations(hwnd);
+            const auto result = detail::CommitFirstPresentRevealCloak(
+                first_present_reveal_cloak_state_, operations);
+            if (!result.succeeded) {
+                LOG_ERROR(
+                    "Failed to clear the DWM startup cloak: {} "
+                    "(hidden_cleanup={}, cleanup_error={})",
+                    detail::WindowRevealCloakErrorName(result.error),
+                    result.cleanup_succeeded,
+                    detail::WindowRevealCloakErrorName(result.cleanup_error));
+                return false;
+            }
+            LOG_INFO("DWM startup cloak revealed; DWM_CLOAKED_APP "
+                     "readback=0x0");
+            if (activation_policy_ == WindowActivationPolicy::Normal) {
+                glfwFocusWindow(window_);
+            }
+            return true;
+#else
+            return SetVisible(true);
+#endif
+        }
+
+        bool AdoptStartupTopmostLease() {
+#if defined(_WIN32)
+            if (!window_ || config_.first_present_reveal_mode !=
+                                FirstPresentRevealMode::ExternalOpaqueCover ||
+                !IsVisible() || IsMinimized() ||
+                desktop_integration_ != DesktopIntegrationMode::Normal) {
+                return false;
+            }
+            HWND hwnd = glfwGetWin32Window(window_);
+            if (!hwnd) return false;
+            auto operations = MakeStartupTopmostLeaseOperations(hwnd);
+            const bool adopted = detail::AdoptStartupTopmostLease(
+                startup_topmost_lease_state_,
+                activation_policy_ == WindowActivationPolicy::Normal,
+                detail::StartupTopmostLeaseLifecycle::Visible, operations);
+            if (adopted) {
+                LOG_INFO(
+                    "Startup topmost lease adopted (active={}, "
+                    "logical_always_on_top={})",
+                    startup_topmost_lease_state_.lease_active,
+                    startup_topmost_lease_state_.logical_always_on_top);
+            }
+            detail::TraceStartupNativeWindowSnapshot(
+                "window.external_cover.handoff.lease", hwnd,
+                startup_topmost_lease_state_.lease_active);
+            return adopted;
+#else
+            return false;
+#endif
+        }
+
+        bool HasStartupTopmostLease() const {
+            return startup_topmost_lease_state_.lease_active;
+        }
+
+        FirstPresentRevealArmResult ArmFirstPresentReveal() {
+            if (!window_) return FirstPresentRevealArmResult::FatalFailure;
+            if (config_.first_present_reveal_mode ==
+                FirstPresentRevealMode::ExternalOpaqueCover) {
+                auto operations =
+                    detail::WindowRevealExternalCoverOperations{
+                        [this]() {
+#if defined(_WIN32)
+                            HWND hwnd = glfwGetWin32Window(window_);
+                            if (!hwnd) return false;
+                            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                            return IsWindowVisible(hwnd) != FALSE;
+#else
+                            glfwShowWindow(window_);
+                            return IsVisible();
+#endif
+                        },
+                        [this]() {
+#if defined(_WIN32)
+                            HWND hwnd = glfwGetWin32Window(window_);
+                            if (!hwnd) return false;
+                            detail::TraceStartupNativeWindowSnapshot(
+                                "window.external_cover.arm.before_materialize",
+                                hwnd, startup_topmost_lease_state_.lease_active);
+                            RECT rect{};
+                            const bool read = GetWindowRect(hwnd, &rect) != FALSE;
+                            const bool materialized = read &&
+                                SetWindowPos(
+                                    hwnd,
+                                    ShouldBeEffectivelyTopmost()
+                                        ? HWND_TOPMOST
+                                        : HWND_TOP,
+                                    rect.left, rect.top,
+                                    rect.right - rect.left,
+                                    rect.bottom - rect.top,
+                                    SWP_FRAMECHANGED | SWP_NOACTIVATE |
+                                        SWP_SHOWWINDOW) != FALSE;
+                            detail::TraceStartupNativeWindowSnapshot(
+                                "window.external_cover.arm.after_materialize",
+                                hwnd, startup_topmost_lease_state_.lease_active);
+                            return materialized;
+#else
+                            return true;
+#endif
+                        },
+                        [this]() { return SetVisible(false); },
+                        [this]() { return IsVisible(); },
+                        [this]() {
+#if defined(_WIN32)
+                            const bool flushed = SUCCEEDED(DwmFlush());
+                            if (HWND hwnd = glfwGetWin32Window(window_)) {
+                                detail::TraceStartupNativeWindowSnapshot(
+                                    "window.external_cover.arm.after_flush",
+                                    hwnd,
+                                    startup_topmost_lease_state_.lease_active);
+                            }
+                            return flushed;
+#else
+                            return true;
+#endif
+                        },
+                    };
+#if defined(_WIN32)
+                if (HWND hwnd = glfwGetWin32Window(window_)) {
+                    detail::TraceStartupNativeWindowSnapshot(
+                        "window.external_cover.arm.before_show", hwnd,
+                        startup_topmost_lease_state_.lease_active);
+                }
+#endif
+                const auto result = detail::ArmExternalCoverReveal(
+                    first_present_reveal_external_cover_state_, operations);
+                if (!result.succeeded) {
+                    if (detail::IsWindowRevealExternalCoverArmRetryable(
+                            result)) {
+                        LOG_WARN(
+                            "External-cover startup Arm rolled back to a "
+                            "verified hidden state and remains prepared: {}",
+                            detail::WindowRevealExternalCoverErrorName(
+                                result.error));
+                    } else {
+                        LOG_ERROR(
+                            "External-cover startup Arm rollback is not "
+                            "verified: {}",
+                            detail::WindowRevealExternalCoverErrorName(
+                                result.error));
+                    }
+                }
+                if (result.succeeded) {
+                    return FirstPresentRevealArmResult::Succeeded;
+                }
+                return detail::IsWindowRevealExternalCoverArmRetryable(result)
+                    ? FirstPresentRevealArmResult::RetryableFailure
+                    : FirstPresentRevealArmResult::FatalFailure;
+            }
+#if defined(_WIN32)
+            HWND hwnd = glfwGetWin32Window(window_);
+            if (!hwnd) return FirstPresentRevealArmResult::FatalFailure;
+            auto operations = MakeFirstPresentRevealCloakOperations(hwnd);
+            const auto result = detail::ArmFirstPresentRevealCloak(
+                first_present_reveal_cloak_state_, operations);
+            if (!result.succeeded) {
+                LOG_ERROR("Failed to arm the DWM startup reveal: {}",
+                          detail::WindowRevealCloakErrorName(result.error));
+            }
+            return result.succeeded
+                ? FirstPresentRevealArmResult::Succeeded
+                : FirstPresentRevealArmResult::FatalFailure;
+#else
+            return FirstPresentRevealArmResult::Succeeded;
+#endif
+        }
+
+        bool CancelFirstPresentReveal() {
+            if (!window_) return false;
+            if (config_.first_present_reveal_mode ==
+                FirstPresentRevealMode::ExternalOpaqueCover) {
+                auto operations =
+                    detail::WindowRevealExternalCoverOperations{
+                        [this]() {
+#if defined(_WIN32)
+                            HWND hwnd = glfwGetWin32Window(window_);
+                            if (!hwnd) return false;
+                            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                            return IsWindowVisible(hwnd) != FALSE;
+#else
+                            glfwShowWindow(window_);
+                            return IsVisible();
+#endif
+                        },
+                        []() { return true; },
+                        [this]() { return SetVisible(false); },
+                        [this]() { return IsVisible(); },
+                        []() {
+#if defined(_WIN32)
+                            return SUCCEEDED(DwmFlush());
+#else
+                            return true;
+#endif
+                        },
+                    };
+                const auto result = detail::CancelExternalCoverReveal(
+                    first_present_reveal_external_cover_state_, operations);
+                if (!result.succeeded) {
+                    LOG_ERROR("Failed to cancel external-cover startup "
+                              "reveal: {}",
+                              detail::WindowRevealExternalCoverErrorName(
+                                  result.error));
+                }
+                return result.succeeded;
+            }
+#if defined(_WIN32)
+            if (!first_present_reveal_cloak_state_.owns_app_cloak &&
+                !first_present_reveal_cloak_state_.prepared &&
+                !first_present_reveal_cloak_state_.exposure_armed) {
+                return true;
+            }
+            HWND hwnd = glfwGetWin32Window(window_);
+            if (!hwnd) return false;
+            auto operations = MakeFirstPresentRevealCloakOperations(hwnd);
+            const auto ensure =
+                detail::EnsureFirstPresentRevealCleanupCloak(
+                    first_present_reveal_cloak_state_, operations);
+            if (!ensure.succeeded) {
+                LOG_ERROR("Failed to establish the DWM cleanup cloak: {}",
+                          detail::WindowRevealCloakErrorName(ensure.error));
+                return false;
+            }
+            // Roll back integrations that can force-show/reparent the HWND
+            // while our application cloak is still the visibility barrier.
+            if (tray_icon_visible_ && !SetTrayIcon({})) return false;
+            if (desktop_integration_ ==
+                    DesktopIntegrationMode::DesktopBackground &&
+                !SetDesktopIntegration(DesktopIntegrationMode::Normal)) {
+                return false;
+            }
+            const auto result = detail::CancelFirstPresentRevealCloak(
+                first_present_reveal_cloak_state_, operations);
+            if (!result.succeeded) {
+                LOG_ERROR("Failed to cancel DWM-cloaked startup reveal: {}",
+                          detail::WindowRevealCloakErrorName(result.error));
+            }
+            return result.succeeded;
+#else
+            return SetVisible(false);
+#endif
         }
 
         bool IsVisible() const {
@@ -867,6 +1413,21 @@ namespace leisure {
                     window_, GLFW_TRANSPARENT_FRAMEBUFFER) != GLFW_TRUE)) {
                 return false;
             }
+#if defined(_WIN32)
+            if (glfwGetWindowAttrib(
+                    window_, GLFW_TRANSPARENT_FRAMEBUFFER) == GLFW_TRUE) {
+                HWND hwnd = glfwGetWin32Window(window_);
+                const bool applied =
+                    detail::ApplyFramebufferTransparencyTransaction(
+                        transparent, transparent_enabled_,
+                        [hwnd](bool enabled) {
+                            return ApplyNativeFramebufferTransparency(
+                                hwnd, enabled);
+                        });
+                native_transparency_policy_valid_ = applied;
+                return applied;
+            }
+#endif
             transparent_enabled_ = transparent;
             return true;
         }
@@ -948,11 +1509,24 @@ namespace leisure {
                                  std::max(windowed_width_, 1),
                                  std::max(windowed_height_, 1),
                                  SWP_FRAMECHANGED | SWP_NOZORDER |
-                                     SWP_SHOWWINDOW);
+                                     SWP_NOACTIVATE | SWP_SHOWWINDOW);
                 };
+                // Reparenting an ordinary top-level HWND can activate it even
+                // when the subsequent SetWindowPos is no-activate. Keep the
+                // entire desktop-host transaction passive; leaving desktop
+                // mode restores the exact prior extended style.
+                SetLastError(ERROR_SUCCESS);
+                const LONG_PTR old_ex_style = SetWindowLongPtrW(
+                    hwnd, GWL_EXSTYLE,
+                    previous_ex_style | WS_EX_NOACTIVATE);
+                if (old_ex_style == 0 &&
+                    GetLastError() != ERROR_SUCCESS) return false;
                 SetLastError(ERROR_SUCCESS);
                 const HWND previous = SetParent(hwnd, host);
-                if (!previous && GetLastError() != ERROR_SUCCESS) return false;
+                if (!previous && GetLastError() != ERROR_SUCCESS) {
+                    rollback();
+                    return false;
+                }
                 SetLastError(ERROR_SUCCESS);
                 const LONG_PTR old_style = SetWindowLongPtrW(
                     hwnd, GWL_STYLE,
@@ -971,16 +1545,37 @@ namespace leisure {
                 if (!SetWindowPos(hwnd, insert_after, 0, 0,
                                   bounds.right - bounds.left,
                                   bounds.bottom - bounds.top,
-                                  SWP_FRAMECHANGED | SWP_SHOWWINDOW)) {
+                                  SWP_FRAMECHANGED | SWP_NOACTIVATE |
+                                      SWP_SHOWWINDOW)) {
                     rollback();
                     return false;
                 }
                 ShowWindow(hwnd, SW_SHOWNA);
                 RedrawWindow(host, nullptr, nullptr,
                              RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+                if (startup_topmost_lease_state_.lease_active) {
+                    auto lease_operations =
+                        MakeStartupTopmostLeaseOperations(hwnd);
+                    if (!detail::MaintainStartupTopmostLease(
+                            startup_topmost_lease_state_,
+                            detail::StartupTopmostLeaseLifecycle::
+                                DesktopTransition,
+                            lease_operations)) {
+                        rollback();
+                        return false;
+                    }
+                }
                 desktop_previous_parent_ = previous_parent;
                 desktop_previous_style_ = previous_style;
-                desktop_previous_ex_style_ = previous_ex_style;
+                // The native TOPMOST bit may have belonged only to the
+                // startup continuity lease that the desktop transition just
+                // released. Never persist that temporary ownership into the
+                // normal-window restoration snapshot.
+                desktop_previous_ex_style_ =
+                    startup_topmost_lease_state_.logical_always_on_top
+                        ? previous_ex_style
+                        : previous_ex_style &
+                              ~static_cast<LONG_PTR>(WS_EX_TOPMOST);
                 LOG_INFO("Window attached to desktop {} host",
                          worker ? "WorkerW" :
                              (search.def_view_host
@@ -1017,8 +1612,14 @@ namespace leisure {
                     return false;
                 }
                 SetLastError(ERROR_SUCCESS);
+                const LONG_PTR restored_ex_style =
+                    !startup_topmost_lease_state_.logical_always_on_top &&
+                            !startup_topmost_lease_state_.lease_active
+                        ? desktop_previous_ex_style_ &
+                              ~static_cast<LONG_PTR>(WS_EX_TOPMOST)
+                        : desktop_previous_ex_style_;
                 const LONG_PTR old_ex_style = SetWindowLongPtrW(
-                    hwnd, GWL_EXSTYLE, desktop_previous_ex_style_);
+                    hwnd, GWL_EXSTYLE, restored_ex_style);
                 if (old_ex_style == 0 && GetLastError() != ERROR_SUCCESS) {
                     restore_desktop_child();
                     return false;
@@ -1027,9 +1628,29 @@ namespace leisure {
                                   std::max(windowed_width_, 1),
                                   std::max(windowed_height_, 1),
                                   SWP_FRAMECHANGED | SWP_NOZORDER |
-                                      SWP_SHOWWINDOW)) {
+                                      SWP_NOACTIVATE | SWP_SHOWWINDOW)) {
                     restore_desktop_child();
                     return false;
+                }
+                if (!startup_topmost_lease_state_.logical_always_on_top &&
+                    !startup_topmost_lease_state_.lease_active) {
+                    auto lease_operations =
+                        MakeStartupTopmostLeaseOperations(hwnd);
+                    // SetWindowLongPtr can clear the style readback without
+                    // moving the HWND out of the topmost z-order band. Always
+                    // execute and flush the native demotion transaction here,
+                    // then verify the resulting style instead of accepting an
+                    // early matching read.
+                    if (!lease_operations.set_effective_topmost ||
+                        !lease_operations.set_effective_topmost(false) ||
+                        !lease_operations.flush_compositor ||
+                        !lease_operations.flush_compositor() ||
+                        !detail::ReadStartupEffectiveTopmost(
+                            startup_topmost_lease_state_, lease_operations,
+                            false)) {
+                        restore_desktop_child();
+                        return false;
+                    }
                 }
                 desktop_previous_parent_ = nullptr;
                 desktop_previous_style_ = 0;
@@ -1051,8 +1672,6 @@ namespace leisure {
         bool SetTrayIcon(const TrayIconConfig& config) {
 #if defined(_WIN32)
             if (!window_) return false;
-            HWND hwnd = glfwGetWin32Window(window_);
-            if (!hwnd) return false;
             if ((!config.menu_items.empty() ||
                  config.primary_command_id != 0) &&
                 !config.command_callback) {
@@ -1067,27 +1686,30 @@ namespace leisure {
                 }
             }
             config_.tray_icon = config;
-            if (!config.visible && !tray_icon_visible_ &&
-                !original_window_proc_) {
-                return true;
+            NOTIFYICONDATAW data{};
+            data.cbSize = sizeof(data);
+            data.uID = 1;
+            if (!config.visible) {
+                data.hWnd = tray_owner_window_;
+                const bool result = !tray_icon_visible_ ||
+                    (tray_owner_window_ &&
+                     Shell_NotifyIconW(NIM_DELETE, &data) != FALSE);
+                tray_icon_visible_ = false;
+                DestroyTrayOwnerWindow();
+                return result;
+            }
+            if (!EnsureTrayOwnerWindow()) {
+                return false;
             }
             if (!EnsureWindowSubclass()) {
+                if (!tray_icon_visible_) DestroyTrayOwnerWindow();
                 return false;
             }
             if (taskbar_created_message_ == 0) {
                 taskbar_created_message_ = RegisterWindowMessageW(
                     L"TaskbarCreated");
             }
-            NOTIFYICONDATAW data{};
-            data.cbSize = sizeof(data);
-            data.hWnd = hwnd;
-            data.uID = 1;
-            if (!config.visible) {
-                const bool result = !tray_icon_visible_ ||
-                    Shell_NotifyIconW(NIM_DELETE, &data) != FALSE;
-                tray_icon_visible_ = false;
-                return result;
-            }
+            data.hWnd = tray_owner_window_;
             data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
             data.uCallbackMessage = kTrayCallbackMessage;
             data.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
@@ -1095,7 +1717,10 @@ namespace leisure {
             wcsncpy_s(data.szTip, tooltip.empty() ? L"Leisure Engine" :
                       tooltip.c_str(), _TRUNCATE);
             const DWORD action = tray_icon_visible_ ? NIM_MODIFY : NIM_ADD;
-            if (!Shell_NotifyIconW(action, &data)) return false;
+            if (!Shell_NotifyIconW(action, &data)) {
+                if (!tray_icon_visible_) DestroyTrayOwnerWindow();
+                return false;
+            }
             tray_icon_visible_ = true;
             return true;
 #else
@@ -1167,6 +1792,277 @@ namespace leisure {
 
 #if defined(_WIN32)
         static constexpr UINT kTrayCallbackMessage = WM_APP + 0x36u;
+        static constexpr wchar_t kTrayOwnerClassName[] =
+            L"LeisureEngineTrayMenuOwnerWindowV1";
+
+        static HWND RootOwnerOrSelf(HWND hwnd) {
+            if (!hwnd) return nullptr;
+            HWND root = GetAncestor(hwnd, GA_ROOTOWNER);
+            return root ? root : hwnd;
+        }
+
+        static bool EnsureTrayOwnerClassRegistered() {
+            static const bool registered = []() {
+                WNDCLASSEXW window_class{};
+                window_class.cbSize = sizeof(window_class);
+                window_class.lpfnWndProc = &TrayOwnerWindowProc;
+                window_class.hInstance = GetModuleHandleW(nullptr);
+                window_class.lpszClassName = kTrayOwnerClassName;
+                SetLastError(ERROR_SUCCESS);
+                const ATOM atom = RegisterClassExW(&window_class);
+                return atom != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+            }();
+            return registered;
+        }
+
+        bool EnsureTrayOwnerWindow() {
+            if (tray_owner_window_ && IsWindow(tray_owner_window_)) {
+                return true;
+            }
+            tray_owner_window_ = nullptr;
+            if (!EnsureTrayOwnerClassRegistered()) {
+                LOG_ERROR("Failed to register the Windows tray owner class");
+                return false;
+            }
+            tray_owner_window_ = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kTrayOwnerClassName,
+                L"Leisure Engine tray menu owner", WS_POPUP, -32000, -32000,
+                1, 1, nullptr, nullptr, GetModuleHandleW(nullptr), this);
+            if (!tray_owner_window_) {
+                LOG_ERROR("Failed to create the hidden Windows tray owner");
+                return false;
+            }
+            const LONG_PTR ex_style =
+                GetWindowLongPtrW(tray_owner_window_, GWL_EXSTYLE);
+            HWND render_window = window_ ? glfwGetWin32Window(window_) : nullptr;
+            const bool valid =
+                IsWindowVisible(tray_owner_window_) == FALSE &&
+                (ex_style & WS_EX_TOOLWINDOW) != 0 &&
+                (ex_style & WS_EX_NOACTIVATE) != 0 &&
+                RootOwnerOrSelf(tray_owner_window_) == tray_owner_window_ &&
+                tray_owner_window_ != render_window;
+            if (!valid) {
+                LOG_ERROR("Windows tray owner did not remain an independent "
+                          "hidden no-activate tool window");
+                DestroyTrayOwnerWindow();
+                return false;
+            }
+            return true;
+        }
+
+        void DestroyTrayOwnerWindow() {
+            if (!tray_owner_window_) return;
+            HWND owner = tray_owner_window_;
+            tray_owner_window_ = nullptr;
+            if (IsWindow(owner)) DestroyWindow(owner);
+        }
+
+        NOTIFYICONDATAW MakeTrayIconIdentity() const {
+            NOTIFYICONDATAW data{};
+            data.cbSize = sizeof(data);
+            data.hWnd = tray_owner_window_;
+            data.uID = 1;
+            return data;
+        }
+
+        void RestoreForegroundAfterTrayMenu(HWND previous_foreground) {
+            // Shell recommends NIM_SETFOCUS after a notification-area menu.
+            // Do it before restoring the user's prior foreground window so the
+            // final observable foreground root remains unchanged.
+            NOTIFYICONDATAW data = MakeTrayIconIdentity();
+            if (data.hWnd) {
+                (void)Shell_NotifyIconW(NIM_SETFOCUS, &data);
+            }
+            if (previous_foreground &&
+                previous_foreground != tray_owner_window_ &&
+                IsWindow(previous_foreground) &&
+                GetForegroundWindow() != previous_foreground &&
+                (!SetForegroundWindow(previous_foreground) ||
+                 RootOwnerOrSelf(GetForegroundWindow()) !=
+                     RootOwnerOrSelf(previous_foreground))) {
+                LOG_WARN("Windows tray menu could not restore the prior "
+                         "foreground window");
+            }
+        }
+
+        void DispatchTrayCommand(uint32_t command) {
+            if (!command) return;
+            const bool data_driven = !config_.tray_icon.menu_items.empty();
+            if (data_driven) {
+                const auto callback = config_.tray_icon.command_callback;
+                if (callback) callback(command);
+            } else if (command == 1) {
+                SetVisible(!IsVisible());
+            } else if (command == 2) {
+                SetDesktopIntegration(
+                    desktop_integration_ ==
+                            DesktopIntegrationMode::DesktopBackground
+                        ? DesktopIntegrationMode::Normal
+                        : DesktopIntegrationMode::DesktopBackground);
+            } else if (command == 3 && window_) {
+                glfwSetWindowShouldClose(window_, GLFW_TRUE);
+            }
+        }
+
+        std::optional<uint32_t> ResolveInjectedTrayMenuCommand() const {
+            char value[32]{};
+            const DWORD length = GetEnvironmentVariableA(
+                "LEISURE_TEST_WINDOWS_TRAY_MENU_COMMAND_ID", value,
+                static_cast<DWORD>(sizeof(value)));
+            if (length == 0 || length >= sizeof(value)) {
+                return std::nullopt;
+            }
+            char* end = nullptr;
+            const unsigned long parsed = std::strtoul(value, &end, 10);
+            if (!end || *end != '\0' || parsed == 0 ||
+                parsed > std::numeric_limits<uint32_t>::max()) {
+                return std::nullopt;
+            }
+            const uint32_t command = static_cast<uint32_t>(parsed);
+            if (!config_.tray_icon.menu_items.empty()) {
+                const auto match = std::find_if(
+                    config_.tray_icon.menu_items.begin(),
+                    config_.tray_icon.menu_items.end(),
+                    [command](const TrayMenuItem& item) {
+                        return item.type == TrayMenuItemType::Command &&
+                               item.enabled && item.id == command;
+                    });
+                return match != config_.tray_icon.menu_items.end()
+                    ? std::optional<uint32_t>(command)
+                    : std::nullopt;
+            }
+            return command <= 3 ? std::optional<uint32_t>(command)
+                                : std::nullopt;
+        }
+
+        void ShowTrayContextMenu(HWND owner) {
+            HMENU menu = CreatePopupMenu();
+            if (!menu) return;
+            const bool data_driven = !config_.tray_icon.menu_items.empty();
+            bool menu_built = true;
+            if (data_driven) {
+                for (const TrayMenuItem& item : config_.tray_icon.menu_items) {
+                    if (item.type == TrayMenuItemType::Separator) {
+                        menu_built =
+                            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr) != FALSE &&
+                            menu_built;
+                        continue;
+                    }
+                    UINT flags = MF_STRING;
+                    if (!item.enabled) flags |= MF_GRAYED;
+                    if (item.checked) flags |= MF_CHECKED;
+                    const std::wstring label = Utf8ToWide(item.label);
+                    menu_built = AppendMenuW(
+                                     menu, flags, item.id, label.c_str()) != FALSE &&
+                                 menu_built;
+                }
+            } else {
+                const std::wstring show =
+                    Utf8ToWide(config_.tray_icon.show_label);
+                const std::wstring hide =
+                    Utf8ToWide(config_.tray_icon.hide_label);
+                const std::wstring use_desktop = Utf8ToWide(
+                    config_.tray_icon.use_desktop_background_label);
+                const std::wstring leave_desktop = Utf8ToWide(
+                    config_.tray_icon.leave_desktop_background_label);
+                const std::wstring exit =
+                    Utf8ToWide(config_.tray_icon.exit_label);
+                menu_built =
+                    AppendMenuW(menu, MF_STRING, 1,
+                                IsVisible() ? hide.c_str() : show.c_str()) !=
+                        FALSE &&
+                    AppendMenuW(
+                        menu, MF_STRING, 2,
+                        desktop_integration_ ==
+                                DesktopIntegrationMode::DesktopBackground
+                            ? leave_desktop.c_str()
+                            : use_desktop.c_str()) != FALSE &&
+                    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr) != FALSE &&
+                    AppendMenuW(menu, MF_STRING, 3, exit.c_str()) != FALSE;
+            }
+            if (!menu_built) {
+                DestroyMenu(menu);
+                LOG_WARN("Windows tray context menu could not be built");
+                return;
+            }
+
+            POINT point{};
+            GetCursorPos(&point);
+            UINT command = 0;
+            HWND previous_foreground = nullptr;
+            bool used_native_menu = false;
+            if (const auto injected = ResolveInjectedTrayMenuCommand()) {
+                // A real TrackPopupMenu requires interactive foreground input.
+                // Focused native gates may inject only the returned command;
+                // they still enter through this owner's WM_RBUTTONUP branch,
+                // build the production menu, and use the production callback.
+                command = *injected;
+            } else {
+                used_native_menu = true;
+                previous_foreground = GetForegroundWindow();
+                if (SetForegroundWindow(owner) &&
+                    GetForegroundWindow() == owner) {
+                    command = TrackPopupMenu(
+                        menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x,
+                        point.y, 0, owner, nullptr);
+                } else {
+                    LOG_WARN(
+                        "Hidden tray owner could not acquire foreground for "
+                        "the notification-area context menu");
+                }
+            }
+            DestroyMenu(menu);
+            if (used_native_menu) {
+                PostMessageW(owner, WM_NULL, 0, 0);
+                RestoreForegroundAfterTrayMenu(previous_foreground);
+            }
+            DispatchTrayCommand(command);
+        }
+
+        static LRESULT CALLBACK TrayOwnerWindowProc(
+            HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+            if (message == WM_NCCREATE) {
+                const auto* create =
+                    reinterpret_cast<const CREATESTRUCTW*>(lparam);
+                SetWindowLongPtrW(
+                    hwnd, GWLP_USERDATA,
+                    reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+            }
+            auto* self = reinterpret_cast<Impl*>(
+                GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+            if (!self) return DefWindowProcW(hwnd, message, wparam, lparam);
+
+            if (message == kTrayCallbackMessage &&
+                (static_cast<UINT>(lparam) == WM_LBUTTONUP ||
+                 static_cast<UINT>(lparam) == WM_LBUTTONDBLCLK)) {
+                const uint32_t command_id =
+                    self->config_.tray_icon.primary_command_id;
+                const auto command_callback =
+                    self->config_.tray_icon.command_callback;
+                if (command_id != 0 && command_callback) {
+                    command_callback(command_id);
+                } else {
+                    self->SetVisible(true);
+                    if (self->activation_policy_ ==
+                        WindowActivationPolicy::Normal) {
+                        if (HWND render_window =
+                                glfwGetWin32Window(self->window_)) {
+                            SetForegroundWindow(render_window);
+                        }
+                    }
+                }
+                return 0;
+            }
+            if (message == kTrayCallbackMessage &&
+                static_cast<UINT>(lparam) == WM_RBUTTONUP) {
+                self->ShowTrayContextMenu(hwnd);
+                return 0;
+            }
+            if (message == WM_NCDESTROY) {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            }
+            return DefWindowProcW(hwnd, message, wparam, lparam);
+        }
 
         bool EnsureWindowSubclass() {
             if (original_window_proc_) return true;
@@ -1297,105 +2193,26 @@ namespace leisure {
                 }
                 return 0;
             }
-            if (message == kTrayCallbackMessage &&
-                (static_cast<UINT>(lparam) == WM_LBUTTONUP ||
-                 static_cast<UINT>(lparam) == WM_LBUTTONDBLCLK)) {
-                const uint32_t command_id =
-                    self->config_.tray_icon.primary_command_id;
-                const auto command_callback =
-                    self->config_.tray_icon.command_callback;
-                if (command_id != 0 && command_callback) {
-                    command_callback(command_id);
-                } else {
-                    self->SetVisible(true);
-                    if (self->activation_policy_ ==
-                        WindowActivationPolicy::Normal) {
-                        SetForegroundWindow(hwnd);
-                    }
-                }
-                return 0;
-            }
-            if (message == kTrayCallbackMessage &&
-                static_cast<UINT>(lparam) == WM_RBUTTONUP) {
-                HMENU menu = CreatePopupMenu();
-                if (menu) {
-                    const bool data_driven =
-                        !self->config_.tray_icon.menu_items.empty();
-                    if (data_driven) {
-                        for (const TrayMenuItem& item :
-                             self->config_.tray_icon.menu_items) {
-                            if (item.type ==
-                                TrayMenuItemType::Separator) {
-                                AppendMenuW(
-                                    menu, MF_SEPARATOR, 0, nullptr);
-                                continue;
-                            }
-                            UINT flags = MF_STRING;
-                            if (!item.enabled) flags |= MF_GRAYED;
-                            if (item.checked) flags |= MF_CHECKED;
-                            const std::wstring label =
-                                Utf8ToWide(item.label);
-                            AppendMenuW(
-                                menu, flags, item.id, label.c_str());
-                        }
-                    } else {
-                        const std::wstring show = Utf8ToWide(
-                            self->config_.tray_icon.show_label);
-                        const std::wstring hide = Utf8ToWide(
-                            self->config_.tray_icon.hide_label);
-                        const std::wstring use_desktop = Utf8ToWide(
-                            self->config_.tray_icon
-                                .use_desktop_background_label);
-                        const std::wstring leave_desktop = Utf8ToWide(
-                            self->config_.tray_icon
-                                .leave_desktop_background_label);
-                        const std::wstring exit = Utf8ToWide(
-                            self->config_.tray_icon.exit_label);
-                        AppendMenuW(
-                            menu, MF_STRING, 1,
-                            IsWindowVisible(hwnd) ? hide.c_str()
-                                                  : show.c_str());
-                        AppendMenuW(
-                            menu, MF_STRING, 2,
-                            self->desktop_integration_ ==
-                                    DesktopIntegrationMode::
-                                        DesktopBackground
-                                ? leave_desktop.c_str()
-                                : use_desktop.c_str());
-                        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-                        AppendMenuW(
-                            menu, MF_STRING, 3, exit.c_str());
-                    }
-                    POINT point{};
-                    GetCursorPos(&point);
-                    SetForegroundWindow(hwnd);
-                    const UINT command = TrackPopupMenu(
-                        menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                        point.x, point.y, 0, hwnd, nullptr);
-                    DestroyMenu(menu);
-                    PostMessageW(hwnd, WM_NULL, 0, 0);
-                    if (data_driven && command != 0) {
-                        const auto command_callback =
-                            self->config_.tray_icon.command_callback;
-                        if (command_callback) {
-                            command_callback(command);
-                        }
-                    } else if (command == 1) {
-                        self->SetVisible(!self->IsVisible());
-                    } else if (command == 2) {
-                        self->SetDesktopIntegration(
-                            self->desktop_integration_ ==
-                                    DesktopIntegrationMode::DesktopBackground
-                                ? DesktopIntegrationMode::Normal
-                                : DesktopIntegrationMode::DesktopBackground);
-                    } else if (command == 3 && self->window_) {
-                        glfwSetWindowShouldClose(self->window_, GLFW_TRUE);
-                    }
-                }
-                return 0;
-            }
             const LRESULT result = CallWindowProcW(
                 self->original_window_proc_, hwnd, message, wparam, lparam);
+            if ((message == WM_DWMCOMPOSITIONCHANGED ||
+                 message == WM_DWMCOLORIZATIONCOLORCHANGED) &&
+                glfwGetWindowAttrib(
+                    self->window_, GLFW_TRANSPARENT_FRAMEBUFFER) ==
+                    GLFW_TRUE) {
+                self->native_transparency_policy_valid_ =
+                    detail::ReassertFramebufferTransparencyPolicy(
+                        self->transparent_enabled_,
+                        [hwnd](bool enabled) {
+                            return ApplyNativeFramebufferTransparency(
+                                hwnd, enabled);
+                        });
+                if (!self->native_transparency_policy_valid_) {
+                    LOG_ERROR("Failed to reapply the Windows framebuffer "
+                              "transparency policy after a DWM change");
+                    glfwSetWindowShouldClose(self->window_, GLFW_TRUE);
+                }
+            }
             if (message == WM_IME_STARTCOMPOSITION ||
                 message == WM_INPUTLANGCHANGE ||
                 (message == WM_IME_NOTIFY &&
@@ -1528,6 +2345,102 @@ namespace leisure {
         }
 
     private:
+#if defined(_WIN32)
+        static std::optional<bool> ReadNativeTopmost(HWND hwnd) {
+            if (!hwnd) return std::nullopt;
+            SetLastError(ERROR_SUCCESS);
+            const LONG_PTR ex_style =
+                GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            if (ex_style == 0 && GetLastError() != ERROR_SUCCESS) {
+                return std::nullopt;
+            }
+            return (ex_style & static_cast<LONG_PTR>(WS_EX_TOPMOST)) != 0;
+        }
+
+        static bool IsOwnedForeground(HWND hwnd) {
+            if (!hwnd) return false;
+            HWND foreground = GetForegroundWindow();
+            if (!foreground) return false;
+            HWND main_root_owner = GetAncestor(hwnd, GA_ROOTOWNER);
+            HWND foreground_root_owner =
+                GetAncestor(foreground, GA_ROOTOWNER);
+            if (!main_root_owner) main_root_owner = hwnd;
+            if (!foreground_root_owner) foreground_root_owner = foreground;
+            return main_root_owner == foreground_root_owner;
+        }
+
+        auto MakeStartupTopmostLeaseOperations(HWND hwnd) {
+            return detail::StartupTopmostLeaseOperations{
+                [hwnd](bool enabled) {
+                    return SetWindowPos(
+                               hwnd,
+                               enabled ? HWND_TOPMOST : HWND_NOTOPMOST,
+                               0, 0, 0, 0,
+                               SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
+                                   SWP_NOOWNERZORDER) != FALSE;
+                },
+                [hwnd]() { return ReadNativeTopmost(hwnd); },
+                []() { return SUCCEEDED(DwmFlush()); },
+                [hwnd]() { return IsOwnedForeground(hwnd); },
+                [hwnd]() {
+                    // This is the lease's sole activation attempt. The event
+                    // pump only observes foreground ownership and maintains
+                    // z-order; it never calls SetForegroundWindow again.
+                    if (SetForegroundWindow(hwnd) != FALSE &&
+                        GetForegroundWindow() == hwnd) {
+                        (void)SetFocus(hwnd);
+                    }
+                },
+            };
+        }
+
+        std::optional<uint32_t> ReadNativeCloakReasons(HWND hwnd) const {
+            DWORD reasons = 0;
+            if (!hwnd || FAILED(DwmGetWindowAttribute(
+                             hwnd, DWMWA_CLOAKED, &reasons,
+                             sizeof(reasons)))) {
+                return std::nullopt;
+            }
+            return static_cast<uint32_t>(reasons);
+        }
+
+        auto MakeFirstPresentRevealCloakOperations(HWND hwnd) {
+            return detail::WindowRevealCloakOperations{
+                [this, hwnd]() { return ReadNativeCloakReasons(hwnd); },
+                [hwnd](bool enabled) {
+                    const BOOL value = enabled ? TRUE : FALSE;
+                    return SUCCEEDED(DwmSetWindowAttribute(
+                        hwnd, DWMWA_CLOAK, &value, sizeof(value)));
+                },
+                [this, hwnd]() {
+                    // Stage the native show without activation. Normal windows
+                    // receive their historical focus only after uncloak;
+                    // NeverActivate windows never receive it.
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    const BOOL positioned = SetWindowPos(
+                        hwnd, ShouldBeEffectivelyTopmost() ? HWND_TOPMOST
+                                                           : HWND_TOP,
+                        0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
+                            SWP_SHOWWINDOW);
+                    return positioned != FALSE &&
+                           IsWindowVisible(hwnd) != FALSE;
+                },
+                [this, hwnd]() {
+                    glfwHideWindow(window_);
+                    if (IsWindowVisible(hwnd) == FALSE) return true;
+                    ShowWindow(hwnd, SW_HIDE);
+                    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                                     SWP_NOACTIVATE | SWP_HIDEWINDOW);
+                    return IsWindowVisible(hwnd) == FALSE;
+                },
+                [hwnd]() { return IsWindowVisible(hwnd) != FALSE; },
+                []() { return SUCCEEDED(DwmFlush()); },
+            };
+        }
+#endif
+
         /**
          * @brief Static callback for framebuffer size changes.
          * 
@@ -1666,10 +2579,19 @@ namespace leisure {
             DesktopIntegrationMode::Normal;
         bool transparent_enabled_ = config_.transparent;
 #if defined(_WIN32)
+        bool native_transparency_policy_valid_ = true;
+#endif
+        detail::StartupTopmostLeaseState startup_topmost_lease_state_{};
+        bool startup_topmost_lease_maintenance_warning_emitted_ = false;
+        detail::WindowRevealExternalCoverState
+            first_present_reveal_external_cover_state_{};
+#if defined(_WIN32)
+        detail::WindowRevealCloakState first_present_reveal_cloak_state_{};
         HWND desktop_previous_parent_ = nullptr;
         LONG_PTR desktop_previous_style_ = 0;
         LONG_PTR desktop_previous_ex_style_ = 0;
         bool tray_icon_visible_ = false;
+        HWND tray_owner_window_ = nullptr;
         WNDPROC original_window_proc_ = nullptr;
         UINT taskbar_created_message_ = 0;
         HIMC default_ime_context_ = nullptr;
@@ -1769,6 +2691,24 @@ namespace leisure {
     }
     bool GLFWWindow::SetVisible(bool visible) {
         return impl_->SetVisible(visible);
+    }
+    bool GLFWWindow::PrepareFirstPresentReveal() {
+        return impl_->PrepareFirstPresentReveal();
+    }
+    FirstPresentRevealArmResult GLFWWindow::ArmFirstPresentReveal() {
+        return impl_->ArmFirstPresentReveal();
+    }
+    bool GLFWWindow::RevealAfterFirstPresent() {
+        return impl_->RevealAfterFirstPresent();
+    }
+    bool GLFWWindow::AdoptStartupTopmostLease() {
+        return impl_->AdoptStartupTopmostLease();
+    }
+    bool GLFWWindow::HasStartupTopmostLease() const {
+        return impl_->HasStartupTopmostLease();
+    }
+    bool GLFWWindow::CancelFirstPresentReveal() {
+        return impl_->CancelFirstPresentReveal();
     }
     bool GLFWWindow::IsVisible() const { return impl_->IsVisible(); }
     bool GLFWWindow::IsMinimized() const { return impl_->IsMinimized(); }

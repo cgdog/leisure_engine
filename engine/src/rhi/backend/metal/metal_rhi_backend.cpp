@@ -719,6 +719,9 @@ bool MetalRHISwapchain::Initialize(IRHIDevice *device,
   }
   width_ = std::max(1u, config.width);
   height_ = std::max(1u, config.height);
+  config_ = config;
+  config_.width = width_;
+  config_.height = height_;
   display_sync_enabled_ =
       config.presentation_policy !=
       PresentationPolicy::UncappedAllowTearing;
@@ -754,16 +757,43 @@ bool MetalRHISwapchain::Initialize(IRHIDevice *device,
   if (!CreateDepthTexture()) {
     return false;
   }
+  valid_ = true;
   LOG_INFO("Metal swapchain initialized: {}x{}", width_, height_);
   return true;
 }
 
 bool MetalRHISwapchain::Recreate(uint32_t new_width, uint32_t new_height) {
-  width_ = std::max(1u, new_width);
-  height_ = std::max(1u, new_height);
+  SwapchainConfig requested = config_;
+  requested.width = new_width;
+  requested.height = new_height;
+  return Reconfigure(requested);
+}
+
+bool MetalRHISwapchain::Reconfigure(const SwapchainConfig &config) {
+  if (config.width == width_ && config.height == height_) {
+    config_ = config;
+    return valid_;
+  }
+  const uint32_t previous_width = width_;
+  const uint32_t previous_height = height_;
+  const SwapchainConfig previous_config = config_;
+  width_ = std::max(1u, config.width);
+  height_ = std::max(1u, config.height);
   ReleaseCurrentDrawable();
   ResizeLayerDrawable();
-  return CreateDepthTexture();
+  if (!CreateDepthTexture()) {
+    width_ = previous_width;
+    height_ = previous_height;
+    config_ = previous_config;
+    ResizeLayerDrawable();
+    valid_ = CreateDepthTexture();
+    return false;
+  }
+  config_ = config;
+  config_.width = width_;
+  config_.height = height_;
+  valid_ = true;
+  return true;
 }
 
 bool MetalRHISwapchain::AcquireNextImage(RHIAcquiredImage *out_image) {
@@ -803,7 +833,7 @@ bool MetalRHISwapchain::Present(RHIAcquiredImage &&image) {
 }
 
 bool MetalRHISwapchain::IsValid() const {
-  return layer_ != nullptr && width_ > 0 && height_ > 0;
+  return valid_ && layer_ != nullptr && width_ > 0 && height_ > 0;
 }
 
 void *MetalRHISwapchain::NativeImage(uint32_t) const {

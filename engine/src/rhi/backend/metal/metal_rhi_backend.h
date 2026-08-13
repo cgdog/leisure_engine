@@ -150,6 +150,7 @@ public:
   bool Initialize(IRHIDevice *device, const RHINativeSurface &surface,
                   const SwapchainConfig &config) override;
   bool Recreate(uint32_t new_width, uint32_t new_height) override;
+  bool Reconfigure(const SwapchainConfig &config) override;
   bool AcquireNextImage(RHIAcquiredImage *out_image) override;
   bool Present(RHIAcquiredImage &&image) override;
   bool IsValid() const override;
@@ -178,6 +179,8 @@ private:
   uint32_t height_ = 0;
   bool display_sync_enabled_ = true;
   bool external_layer_ = false;
+  bool valid_ = false;
+  SwapchainConfig config_{};
 };
 
 class MetalRHIBuffer final : public IRHIBuffer {

@@ -21,11 +21,43 @@ backend artifacts for their own Slang sources. Validate a Release startup with a
 messages. Reflection should reuse the process-wide global/session caches. Keep
 the native client area painted dark and pump window events between expensive
 initialization phases so a cold launch does not present a white, unresponsive
-window.
+window. For an alpha-composited owned window, native painting cannot initialize
+swapchain content. Use `window_reveal_after_first_present` only after physical
+capture validates the selected strategy. `PlatformDefault` applies deferred
+Windows shell work while app-cloaked and commits a fence-complete Present.
+Windows-only `ExternalOpaqueCover` instead requires an application-owned,
+pre-main, opaque, topmost, no-activate, input-blocking fixed cover and an
+opaque, undecorated, windowed, non-topmost main window: one hidden warm-up
+Present, no-activate Arm/show, the following tick's fresh full
+render/submit/fence/Present, then commit and handoff. Handoff atomically
+publishes a temporary topmost main surface while hiding the cover and calls
+`IWindow::AdoptStartupTopmostLease`; do not unconditionally demote when a
+foreground request is denied. The Windows event pump retains that lease with
+no timeout, never repeats the single Normal-policy focus request, and demotes
+only after confirmed main/owned-root foreground or an explicit lifecycle
+release. `NeverActivate` never requests focus. Demotion must flush, verify,
+and re-promote on failure. The cover must remain input-blocking and alive
+beyond Engine teardown. Submit/fence/Present/commit failures hide or restage
+the main window. Arm failures may retry only after hide/readback/flush/readback
+physically verifies rollback; prepared state stays live until a successful
+retry or a compositor-verified Cancel. An unverified rollback is fatal.
+Handoff failures return an explicit `CoverRestored`,
+`MainPreserved`, or `Failed` recovery result; only verified cover restoration
+allows Engine to hide the main window, while the latter two terminate without
+another visibility transition. This ordering still does not by itself prove
+compositor output or a final-size frame after later shell changes. Engine-owned
+non-Windows windows reject ExternalOpaqueCover; external surfaces remain
+host-owned and ignore it.
 Windows/D3D12 is the primary development and validation platform. Defer Linux
 and macOS native implementation/regression work until a later platform pass
 unless the user explicitly requests it, while keeping source contracts
 backend-neutral.
+For bounded startup-presentation diagnosis, Leisure Aquarium's private
+`--startup-presentation-trace <path>` switch writes a flushed same-process QPC
+timeline. It is opt-in and records Vulkan Present serial/result/composite-alpha
+and swapchain generation together with ExternalOpaqueCover Arm/handoff native
+snapshots and the Finalize desktop-presentation transition. Keep this evidence
+channel behavior-neutral and remove it when the startup investigation closes.
 On Windows, the tracked VS Code settings force CMake Tools to load the installed
 Visual Studio developer environment for configure and build operations, so
 launching VS Code normally is sufficient. Ninja builds started directly from a
@@ -62,7 +94,8 @@ must not pay validation startup and per-command costs by default.
 
 - Public/core change: focused unit tests plus affected examples.
 - Skeletal-animation sampling change: use a deliberately non-seamless clip to verify the unmodified boundary, forward and reverse loop closure, disabled-blend compatibility, and any node pose modifiers used by the application. For a real asset, also measure the worst rendered frame crossing at its maximum supported playback speed; a static screenshot cannot prove temporal continuity.
-- Window-lifecycle or swapchain-suspension change: focused window/frame-scheduler tests plus real minimize/restore, background-input rejection, resume-input, and normal-shutdown runs on every locally available presentation backend. Passive-overlay changes additionally require a Windows foreground-window/focus assertion across initial show, hide/show, bounds changes, and topmost changes; verify negative-coordinate displays, work areas at multiple DPI scales, data-driven tray command dispatch, and deterministic attention/power query fallbacks. A restored title bar alone is insufficient; prove that a post-restore frame and input edge complete without device-loss diagnostics.
+- Window-lifecycle or swapchain-suspension change: focused window/frame-scheduler tests plus real minimize/restore, background-input rejection, resume-input, and normal-shutdown runs on every locally available presentation backend. Passive-overlay changes additionally require a Windows foreground-window/focus assertion across initial show, hide/show, bounds changes, topmost changes, and notification-area context-menu dispatch. Verify that the hidden independent tray owner—not the render HWND—owns the Shell icon and right-click branch, and that the prior foreground root is restored before command dispatch. A non-interactive native gate may set `LEISURE_TEST_WINDOWS_TRAY_MENU_COMMAND_ID` to an enabled menu id to inject only `TrackPopupMenu`'s selected-command result; it must still send `WM_RBUTTONUP` to the real tray owner, build the production menu, enter the production callback, and remove the variable immediately afterward. Also verify negative-coordinate displays, work areas at multiple DPI scales, data-driven tray command dispatch, and deterministic attention/power query fallbacks. A restored title bar alone is insufficient; prove that a post-restore frame and input edge complete without device-loss diagnostics.
+- Present/fence-gated startup change: in addition to policy and window-lifecycle tests, validate each locally available presentation backend with Windows Graphics Capture or Desktop Duplication. Start monitor capture and freeze a bounded desktop-noise mask before creating the product process; WGC may deliver sparse frames while an unchanged desktop is idle, so reject pool/readback loss but do not add a cadence beacon that can change MPO/independent-flip behavior. For PlatformDefault assert the staged HWND carries `DWM_CLOAKED_APP`, never becomes foreground/hit-testable, and cancel hides it before clearing the cloak. For ExternalOpaqueCover assert the cover is the first fixed top-level HWND, opaque/no-activate/input-blocking; the main Arm/Commit do not take foreground for both Normal and NeverActivate; a fresh post-Arm render is presented before handoff; and pre-handoff failure/teardown keeps or restores the cover while hiding the main window. At handoff, assert that cover rollback is verified before `CoverRestored`, or that visible/uncloaked/topmost leased main ownership, exact client bounds, root-center ownership, and a compositor flush are all verified before `MainPreserved`; `Failed` must not trigger another Engine visibility transition. Exercise both foreground-granted and foreground-denied handoffs: denied Normal and all NeverActivate paths must retain effective `WS_EX_TOPMOST` while logical `IsAlwaysOnTop()` remains false, event-only suspended ticks must maintain it without another focus request, and confirmed main/owned-root foreground must perform a compositor-flushed verified demotion. Also cover hide, minimize, desktop transition, shutdown, persistent logical topmost transfer, and failed-demotion re-promotion. Judge the first near-full target-client desktop-output change, not `IsWindowVisible`, a GDI client copy, or an internal swapchain screenshot; classify its full client area including masked pixels. Record timestamp, changed bounding box, opacity/loading-content metrics, and the captured frame. A security prompt, dimming layer, unrelated full-client desktop update, monitor mismatch, or other system overlay invalidates the physical-output sample rather than proving a pass.
 - Text-input or composition change: run focused input-system, retained-overlay, and window-contract tests; a committed-Unicode application/save/reload gate; and one manual Windows pass with an installed IME. The manual pass must show inline preedit, a candidate window beside the caret without covering the editor, selection with Enter, exactly one commit, cancel restoration, and native text input stopping after focus leaves the field. Synthetic Unicode injection proves the committed-text path only, not the native candidate interaction.
 - Renderer/RenderGraph/RHI change: renderer tests, RHI conformance, and relevant display smoke screenshots.
 - Public RHI changes prioritize Windows D3D12 coverage. Run Linux Vulkan and

@@ -2,7 +2,36 @@
 #include <leisure/core/window.h>
 #include <leisure/rhi/rhi_swapchain.h>
 
+#include "../src/core/platform/desktop/framebuffer_transparency_transaction.h"
+#include "../src/core/platform/desktop/mouse_passthrough_verification.h"
+#include "../src/core/platform/desktop/startup_topmost_lease.h"
+#include "../src/core/platform/desktop/window_reveal_cloak_transaction.h"
+#include "../src/core/platform/desktop/window_reveal_external_cover_transaction.h"
+#include "../src/core/startup_trace.h"
+#include "../src/core/external_cover_handoff_policy.h"
+#include "../src/core/window_reveal_startup_policy.h"
+
 #include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <dwmapi.h>
+#endif
 
 namespace leisure {
 namespace {
@@ -33,6 +62,52 @@ TEST(WindowNativeHandleTest, UnknownHandleTypeIsInvalidEvenWhenNonNull) {
     };
 
     EXPECT_FALSE(handle.IsValid());
+}
+
+TEST(StartupTraceTest, DisabledChannelDoesNotCreateAFile) {
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() /
+        "leisure_disabled_startup_trace.csv";
+    std::error_code error;
+    std::filesystem::remove(path, error);
+    detail::ResetStartupTraceForTesting();
+    detail::WriteStartupTrace("disabled.event");
+    EXPECT_FALSE(std::filesystem::exists(path));
+}
+
+TEST(StartupTraceTest, ExplicitChannelWritesQpcHeaderAndEvent) {
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() /
+        "leisure_startup_trace_test.csv";
+    std::error_code error;
+    std::filesystem::remove(path, error);
+    ASSERT_TRUE(detail::ConfigureStartupTrace(path));
+    detail::WriteStartupTrace("test.event", "value=1");
+    detail::ResetStartupTraceForTesting();
+    std::ifstream input(path);
+    const std::string contents((std::istreambuf_iterator<char>(input)),
+                               std::istreambuf_iterator<char>());
+    EXPECT_NE(contents.find("qpc,qpc_frequency,event,details"),
+              std::string::npos);
+    EXPECT_NE(contents.find(",test.event,value=1"), std::string::npos);
+    std::filesystem::remove(path, error);
+}
+
+TEST(ExternalCoverHandoffPolicyTest,
+     OnlyVerifiedCoverRestorePermitsEngineToHideMain) {
+    EXPECT_EQ(detail::ResolveExternalCoverHandoffAction(
+                  FirstPresentHandoffResult::Completed),
+              detail::ExternalCoverHandoffAction::Complete);
+    EXPECT_EQ(detail::ResolveExternalCoverHandoffAction(
+                  FirstPresentHandoffResult::CoverRestored),
+              detail::ExternalCoverHandoffAction::
+                  CancelMainAfterVerifiedCoverRestore);
+    EXPECT_EQ(detail::ResolveExternalCoverHandoffAction(
+                  FirstPresentHandoffResult::MainPreserved),
+              detail::ExternalCoverHandoffAction::PreserveMainAndShutdown);
+    EXPECT_EQ(detail::ResolveExternalCoverHandoffAction(
+                  FirstPresentHandoffResult::Failed),
+              detail::ExternalCoverHandoffAction::PreserveMainAndShutdown);
 }
 
 TEST(WindowDesktopContractTest, ValueTypesPreserveVirtualDesktopCoordinates) {
@@ -83,6 +158,1330 @@ TEST(WindowDesktopContractTest, TrayMenuCarriesStableCommandsAndSeparators) {
     EXPECT_TRUE(tray.menu_items.back().checked);
 }
 
+TEST(WindowMousePassthroughTest, NativeStateConfirmsRequestedState) {
+    bool native_state = false;
+    std::vector<bool> requested_states;
+
+    const bool result = detail::ApplyMousePassthroughWithNativeVerification(
+        true,
+        [&]() -> std::optional<bool> { return native_state; },
+        [&](bool requested) {
+            requested_states.push_back(requested);
+            native_state = requested;
+        });
+
+    EXPECT_TRUE(result);
+    EXPECT_TRUE(native_state);
+    ASSERT_EQ(requested_states.size(), 1u);
+    EXPECT_TRUE(requested_states[0]);
+}
+
+TEST(WindowMousePassthroughTest,
+     IgnoredNativeChangeReturnsFalseAndAttemptsRollback) {
+    bool native_state = false;
+    std::vector<bool> requested_states;
+
+    const bool result = detail::ApplyMousePassthroughWithNativeVerification(
+        true,
+        [&]() -> std::optional<bool> { return native_state; },
+        [&](bool requested) {
+            requested_states.push_back(requested);
+            if (requested_states.size() > 1u) native_state = requested;
+        });
+
+    EXPECT_FALSE(result);
+    EXPECT_FALSE(native_state);
+    ASSERT_EQ(requested_states.size(), 2u);
+    EXPECT_TRUE(requested_states[0]);
+    EXPECT_FALSE(requested_states[1]);
+}
+
+TEST(WindowMousePassthroughTest, UnreadableNativeStateRejectsWithoutMutation) {
+    int apply_count = 0;
+
+    const bool result = detail::ApplyMousePassthroughWithNativeVerification(
+        true,
+        []() -> std::optional<bool> { return std::nullopt; },
+        [&](bool) { ++apply_count; });
+
+    EXPECT_FALSE(result);
+    EXPECT_EQ(apply_count, 0);
+}
+
+TEST(WindowFramebufferTransparencyTest,
+     EnableCommitsOnlyAfterNativeSuccess) {
+    bool committed = false;
+    std::vector<bool> native_requests;
+
+    const bool result = detail::ApplyFramebufferTransparencyTransaction(
+        true, committed, [&](bool enabled) {
+            native_requests.push_back(enabled);
+            return true;
+        });
+
+    EXPECT_TRUE(result);
+    EXPECT_TRUE(committed);
+    ASSERT_EQ(native_requests.size(), 1u);
+    EXPECT_TRUE(native_requests.front());
+}
+
+TEST(WindowFramebufferTransparencyTest,
+     DisableCommitsOnlyAfterNativeSuccess) {
+    bool committed = true;
+    std::vector<bool> native_requests;
+
+    const bool result = detail::ApplyFramebufferTransparencyTransaction(
+        false, committed, [&](bool enabled) {
+            native_requests.push_back(enabled);
+            return true;
+        });
+
+    EXPECT_TRUE(result);
+    EXPECT_FALSE(committed);
+    ASSERT_EQ(native_requests.size(), 1u);
+    EXPECT_FALSE(native_requests.front());
+}
+
+TEST(WindowFramebufferTransparencyTest,
+     NativeFailureDoesNotCommitRequestedState) {
+    bool committed = false;
+    int native_apply_count = 0;
+
+    const bool result = detail::ApplyFramebufferTransparencyTransaction(
+        true, committed, [&](bool) {
+            ++native_apply_count;
+            return false;
+        });
+
+    EXPECT_FALSE(result);
+    EXPECT_FALSE(committed);
+    EXPECT_EQ(native_apply_count, 1);
+}
+
+TEST(WindowFramebufferTransparencyTest,
+     ReassertAlwaysAppliesTheCommittedState) {
+    bool requested = true;
+
+    EXPECT_TRUE(detail::ReassertFramebufferTransparencyPolicy(
+        false, [&](bool enabled) {
+            requested = enabled;
+            return true;
+        }));
+    EXPECT_FALSE(requested);
+}
+
+class StartupTopmostLeaseHarness {
+public:
+    detail::StartupTopmostLeaseState state;
+    bool native_topmost = false;
+    bool owned_foreground = false;
+    bool fail_demotion_flush = false;
+    int focus_requests = 0;
+    std::vector<std::string> events;
+
+    detail::StartupTopmostLeaseOperations Operations() {
+        return {
+            [this](bool enabled) {
+                events.emplace_back(enabled ? "promote" : "demote");
+                native_topmost = enabled;
+                return true;
+            },
+            [this]() -> std::optional<bool> { return native_topmost; },
+            [this]() {
+                events.emplace_back(native_topmost ? "flush-topmost"
+                                                   : "flush-normal");
+                return !(fail_demotion_flush && !native_topmost);
+            },
+            [this]() { return owned_foreground; },
+            [this]() {
+                ++focus_requests;
+                events.emplace_back("focus-request");
+            },
+        };
+    }
+};
+
+TEST(WindowStartupTopmostLeaseTest,
+     DeniedFocusRetainsLeaseUntilOwnedForegroundAppears) {
+    StartupTopmostLeaseHarness harness;
+    auto operations = harness.Operations();
+
+    ASSERT_TRUE(detail::AdoptStartupTopmostLease(
+        harness.state, true,
+        detail::StartupTopmostLeaseLifecycle::Visible, operations));
+    EXPECT_FALSE(harness.state.logical_always_on_top);
+    EXPECT_TRUE(harness.state.lease_active);
+    EXPECT_TRUE(harness.native_topmost);
+    EXPECT_EQ(harness.focus_requests, 1);
+
+    // Event-pump maintenance has no timeout and never repeats the activation
+    // attempt while the old foreground owner remains in place.
+    ASSERT_TRUE(detail::MaintainStartupTopmostLease(
+        harness.state, detail::StartupTopmostLeaseLifecycle::Visible,
+        operations));
+    ASSERT_TRUE(detail::MaintainStartupTopmostLease(
+        harness.state, detail::StartupTopmostLeaseLifecycle::Visible,
+        operations));
+    EXPECT_TRUE(harness.state.lease_active);
+    EXPECT_TRUE(harness.native_topmost);
+    EXPECT_EQ(harness.focus_requests, 1);
+
+    harness.owned_foreground = true;
+    ASSERT_TRUE(detail::MaintainStartupTopmostLease(
+        harness.state, detail::StartupTopmostLeaseLifecycle::Visible,
+        operations));
+    EXPECT_FALSE(harness.state.lease_active);
+    EXPECT_FALSE(harness.native_topmost);
+    EXPECT_FALSE(harness.state.logical_always_on_top);
+}
+
+TEST(WindowStartupTopmostLeaseTest,
+     NeverActivateNeverRequestsFocusAndHideReleasesLease) {
+    StartupTopmostLeaseHarness harness;
+    auto operations = harness.Operations();
+
+    ASSERT_TRUE(detail::AdoptStartupTopmostLease(
+        harness.state, false,
+        detail::StartupTopmostLeaseLifecycle::Visible, operations));
+    EXPECT_TRUE(harness.state.lease_active);
+    EXPECT_TRUE(harness.native_topmost);
+    EXPECT_EQ(harness.focus_requests, 0);
+
+    ASSERT_TRUE(detail::MaintainStartupTopmostLease(
+        harness.state, detail::StartupTopmostLeaseLifecycle::Hidden,
+        operations));
+    EXPECT_FALSE(harness.state.lease_active);
+    EXPECT_FALSE(harness.native_topmost);
+    EXPECT_EQ(harness.focus_requests, 0);
+}
+
+TEST(WindowStartupTopmostLeaseTest,
+     LogicalAlwaysOnTopTakesOwnershipOfEffectiveTopmost) {
+    StartupTopmostLeaseHarness harness;
+    auto operations = harness.Operations();
+    ASSERT_TRUE(detail::AdoptStartupTopmostLease(
+        harness.state, false,
+        detail::StartupTopmostLeaseLifecycle::Visible, operations));
+
+    ASSERT_TRUE(detail::SetStartupLogicalAlwaysOnTop(
+        harness.state, true, operations));
+    EXPECT_TRUE(harness.state.logical_always_on_top);
+    EXPECT_FALSE(harness.state.lease_active);
+    EXPECT_TRUE(harness.native_topmost);
+
+    ASSERT_TRUE(detail::SetStartupLogicalAlwaysOnTop(
+        harness.state, false, operations));
+    EXPECT_FALSE(harness.state.logical_always_on_top);
+    EXPECT_FALSE(harness.state.lease_active);
+    EXPECT_FALSE(harness.native_topmost);
+}
+
+TEST(WindowStartupTopmostLeaseTest,
+     FailedDemotionFlushRepromotesAndKeepsLease) {
+    StartupTopmostLeaseHarness harness;
+    harness.native_topmost = true;
+    harness.owned_foreground = true;
+    harness.fail_demotion_flush = true;
+    harness.state.lease_active = true;
+    auto operations = harness.Operations();
+
+    EXPECT_FALSE(detail::MaintainStartupTopmostLease(
+        harness.state, detail::StartupTopmostLeaseLifecycle::Visible,
+        operations));
+    EXPECT_TRUE(harness.state.lease_active);
+    EXPECT_TRUE(harness.native_topmost);
+    EXPECT_EQ(harness.events,
+              (std::vector<std::string>{"demote", "flush-normal",
+                                        "promote", "flush-topmost"}));
+
+    harness.fail_demotion_flush = false;
+    ASSERT_TRUE(detail::MaintainStartupTopmostLease(
+        harness.state, detail::StartupTopmostLeaseLifecycle::Visible,
+        operations));
+    EXPECT_FALSE(harness.state.lease_active);
+    EXPECT_FALSE(harness.native_topmost);
+}
+
+TEST(WindowStartupTopmostLeaseTest,
+     DesktopMinimizeAndShutdownAreExplicitReleaseTransitions) {
+    for (const auto lifecycle : {
+             detail::StartupTopmostLeaseLifecycle::DesktopTransition,
+             detail::StartupTopmostLeaseLifecycle::Minimized,
+             detail::StartupTopmostLeaseLifecycle::Shutdown}) {
+        StartupTopmostLeaseHarness harness;
+        auto operations = harness.Operations();
+        ASSERT_TRUE(detail::AdoptStartupTopmostLease(
+            harness.state, false,
+            detail::StartupTopmostLeaseLifecycle::Visible, operations));
+        ASSERT_TRUE(detail::MaintainStartupTopmostLease(
+            harness.state, lifecycle, operations));
+        EXPECT_FALSE(harness.state.lease_active);
+        EXPECT_FALSE(harness.native_topmost);
+    }
+}
+
+TEST(WindowRevealCloakTest, PrepareArmCommitKeepsNativeWindowShown) {
+    uint32_t cloak_reasons = 0;
+    bool native_visible = false;
+    detail::WindowRevealCloakState state;
+    auto operations = detail::WindowRevealCloakOperations{
+        [&]() -> std::optional<uint32_t> { return cloak_reasons; },
+        [&](bool enabled) {
+            if (enabled) {
+                cloak_reasons |= detail::kDwmCloakedByApplication;
+            } else {
+                cloak_reasons &= ~detail::kDwmCloakedByApplication;
+            }
+            return true;
+        },
+        [&]() { native_visible = true; return true; },
+        [&]() { native_visible = false; return true; },
+        [&]() { return native_visible; },
+        []() { return true; },
+    };
+
+    const auto prepare = detail::PrepareFirstPresentRevealCloak(
+        state, operations);
+    EXPECT_TRUE(prepare.succeeded);
+    EXPECT_TRUE(state.owns_app_cloak);
+    EXPECT_TRUE(state.prepared);
+    EXPECT_TRUE(native_visible);
+    EXPECT_NE(cloak_reasons & detail::kDwmCloakedByApplication, 0u);
+
+    const auto arm = detail::ArmFirstPresentRevealCloak(state, operations);
+    EXPECT_TRUE(arm.succeeded);
+    EXPECT_FALSE(state.owns_app_cloak);
+    EXPECT_TRUE(state.prepared);
+    EXPECT_TRUE(state.exposure_armed);
+    EXPECT_TRUE(native_visible);
+    EXPECT_EQ(cloak_reasons & detail::kDwmCloakedByApplication, 0u);
+
+    const auto commit = detail::CommitFirstPresentRevealCloak(
+        state, operations);
+    EXPECT_TRUE(commit.succeeded);
+    EXPECT_FALSE(state.owns_app_cloak);
+    EXPECT_FALSE(state.prepared);
+    EXPECT_FALSE(state.exposure_armed);
+    EXPECT_TRUE(native_visible);
+}
+
+TEST(WindowRevealCloakTest, CancelHidesBeforeClearingApplicationCloak) {
+    uint32_t cloak_reasons = 0;
+    bool native_visible = false;
+    std::vector<std::string> events;
+    detail::WindowRevealCloakState state;
+    auto operations = detail::WindowRevealCloakOperations{
+        [&]() -> std::optional<uint32_t> { return cloak_reasons; },
+        [&](bool enabled) {
+            events.emplace_back(enabled ? "cloak" : "uncloak");
+            if (enabled) {
+                cloak_reasons |= detail::kDwmCloakedByApplication;
+            } else {
+                cloak_reasons &= ~detail::kDwmCloakedByApplication;
+            }
+            return true;
+        },
+        [&]() { native_visible = true; return true; },
+        [&]() { events.emplace_back("hide"); native_visible = false; return true; },
+        [&]() { return native_visible; },
+        [&]() { events.emplace_back("flush"); return true; },
+    };
+
+    ASSERT_TRUE(detail::PrepareFirstPresentRevealCloak(
+        state, operations).succeeded);
+    events.clear();
+    const auto cancel = detail::CancelFirstPresentRevealCloak(
+        state, operations);
+
+    EXPECT_TRUE(cancel.succeeded);
+    EXPECT_FALSE(native_visible);
+    EXPECT_EQ(cloak_reasons & detail::kDwmCloakedByApplication, 0u);
+    ASSERT_GE(events.size(), 3u);
+    EXPECT_EQ(events.front(), "hide");
+    EXPECT_EQ(events.back(), "uncloak");
+}
+
+TEST(WindowRevealCloakTest,
+     ArmedFailureEstablishesCleanupCloakBeforeShellRollback) {
+    uint32_t cloak_reasons = 0;
+    bool native_visible = false;
+    std::vector<std::string> events;
+    detail::WindowRevealCloakState state;
+    auto operations = detail::WindowRevealCloakOperations{
+        [&]() -> std::optional<uint32_t> { return cloak_reasons; },
+        [&](bool enabled) {
+            events.emplace_back(enabled ? "cloak" : "uncloak");
+            cloak_reasons = enabled
+                ? detail::kDwmCloakedByApplication : 0u;
+            return true;
+        },
+        [&]() { native_visible = true; return true; },
+        [&]() { events.emplace_back("hide"); native_visible = false; return true; },
+        [&]() { return native_visible; },
+        [&]() { events.emplace_back("flush"); return true; },
+    };
+
+    ASSERT_TRUE(detail::PrepareFirstPresentRevealCloak(
+        state, operations).succeeded);
+    ASSERT_TRUE(detail::ArmFirstPresentRevealCloak(
+        state, operations).succeeded);
+    ASSERT_EQ(cloak_reasons, 0u);
+    events.clear();
+
+    const auto ensure = detail::EnsureFirstPresentRevealCleanupCloak(
+        state, operations);
+    ASSERT_TRUE(ensure.succeeded);
+    ASSERT_FALSE(events.empty());
+    EXPECT_EQ(events.front(), "cloak");
+    EXPECT_NE(cloak_reasons & detail::kDwmCloakedByApplication, 0u);
+    EXPECT_TRUE(native_visible);
+
+    // This represents a force-show-capable desktop/tray rollback performed by
+    // the platform wrapper only after the verified cleanup barrier exists.
+    events.emplace_back("shell-rollback");
+    const auto cancel = detail::CancelFirstPresentRevealCloak(
+        state, operations);
+    EXPECT_TRUE(cancel.succeeded);
+    EXPECT_FALSE(native_visible);
+    EXPECT_EQ(cloak_reasons, 0u);
+    const auto shell = std::find(events.begin(), events.end(),
+                                 "shell-rollback");
+    const auto hide = std::find(events.begin(), events.end(), "hide");
+    EXPECT_NE(shell, events.end());
+    EXPECT_NE(hide, events.end());
+    EXPECT_LT(shell, hide);
+}
+
+TEST(WindowRevealCloakTest, FailedNativeShowCleansUpWithoutExposure) {
+    uint32_t cloak_reasons = 0;
+    bool native_visible = false;
+    detail::WindowRevealCloakState state;
+    auto operations = detail::WindowRevealCloakOperations{
+        [&]() -> std::optional<uint32_t> { return cloak_reasons; },
+        [&](bool enabled) {
+            cloak_reasons = enabled ? detail::kDwmCloakedByApplication : 0u;
+            return true;
+        },
+        []() { return false; },
+        [&]() { native_visible = false; return true; },
+        [&]() { return native_visible; },
+        []() { return true; },
+    };
+
+    const auto result = detail::PrepareFirstPresentRevealCloak(
+        state, operations);
+    EXPECT_FALSE(result.succeeded);
+    EXPECT_TRUE(result.cleanup_attempted);
+    EXPECT_TRUE(result.cleanup_succeeded);
+    EXPECT_FALSE(native_visible);
+    EXPECT_EQ(cloak_reasons, 0u);
+    EXPECT_FALSE(state.owns_app_cloak);
+}
+
+TEST(WindowRevealCloakTest, FailedRevealRecloaksAndHides) {
+    uint32_t cloak_reasons = 0;
+    bool native_visible = false;
+    bool inject_shell_cloak_after_uncloak = false;
+    detail::WindowRevealCloakState state;
+    auto operations = detail::WindowRevealCloakOperations{
+        [&]() -> std::optional<uint32_t> { return cloak_reasons; },
+        [&](bool enabled) {
+            cloak_reasons = enabled ? detail::kDwmCloakedByApplication : 0u;
+            if (!enabled && inject_shell_cloak_after_uncloak) {
+                cloak_reasons = 0x00000002u;
+            }
+            return true;
+        },
+        [&]() { native_visible = true; return true; },
+        [&]() { native_visible = false; return true; },
+        [&]() { return native_visible; },
+        []() { return true; },
+    };
+
+    ASSERT_TRUE(detail::PrepareFirstPresentRevealCloak(
+        state, operations).succeeded);
+    inject_shell_cloak_after_uncloak = true;
+    const auto arm = detail::ArmFirstPresentRevealCloak(state, operations);
+    EXPECT_FALSE(arm.succeeded);
+    EXPECT_EQ(arm.error,
+              detail::WindowRevealCloakError::ArmVerificationFailed);
+
+    inject_shell_cloak_after_uncloak = false;
+    ASSERT_TRUE(detail::CancelFirstPresentRevealCloak(
+        state, operations).succeeded);
+    ASSERT_TRUE(detail::PrepareFirstPresentRevealCloak(
+        state, operations).succeeded);
+    ASSERT_TRUE(detail::ArmFirstPresentRevealCloak(
+        state, operations).succeeded);
+    cloak_reasons = 0x00000002u;
+    const auto result = detail::CommitFirstPresentRevealCloak(
+        state, operations);
+    EXPECT_FALSE(result.succeeded);
+    EXPECT_TRUE(result.cleanup_attempted);
+    EXPECT_TRUE(result.cleanup_succeeded);
+    EXPECT_FALSE(native_visible);
+    EXPECT_TRUE(state.owns_app_cloak);
+    EXPECT_TRUE(state.prepared);
+    EXPECT_NE(cloak_reasons & detail::kDwmCloakedByApplication, 0u);
+
+    cloak_reasons &= ~0x00000002u;
+    const auto cancel = detail::CancelFirstPresentRevealCloak(
+        state, operations);
+    EXPECT_TRUE(cancel.succeeded);
+    EXPECT_FALSE(native_visible);
+    EXPECT_EQ(cloak_reasons & detail::kDwmCloakedByApplication, 0u);
+}
+
+TEST(WindowRevealExternalCoverTest, ArmShowsOnlyAfterHiddenPreparation) {
+    bool native_visible = false;
+    std::vector<std::string> events;
+    detail::WindowRevealExternalCoverState state;
+    auto operations = detail::WindowRevealExternalCoverOperations{
+        [&]() {
+            events.emplace_back("arm-show");
+            native_visible = true;
+            return true;
+        },
+        [&]() {
+            events.emplace_back("materialize");
+            return true;
+        },
+        [&]() {
+            events.emplace_back("hide");
+            native_visible = false;
+            return true;
+        },
+        [&]() { return native_visible; },
+        [&]() {
+            events.emplace_back("flush");
+            return true;
+        },
+    };
+
+    ASSERT_TRUE(detail::PrepareExternalCoverReveal(state, operations).
+                    succeeded);
+    EXPECT_FALSE(native_visible);
+    events.clear();
+    ASSERT_TRUE(detail::ArmExternalCoverReveal(state, operations).succeeded);
+    EXPECT_TRUE(native_visible);
+    EXPECT_EQ(events, (std::vector<std::string>{"arm-show", "materialize",
+                                                 "flush"}));
+    ASSERT_TRUE(detail::CommitExternalCoverReveal(state, operations).
+                    succeeded);
+    EXPECT_TRUE(native_visible);
+    EXPECT_FALSE(state.prepared);
+    EXPECT_FALSE(state.visible_under_cover);
+}
+
+TEST(WindowRevealExternalCoverTest, FailedVisiblePresentRestagesHidden) {
+    bool native_visible = false;
+    detail::WindowRevealExternalCoverState state;
+    auto operations = detail::WindowRevealExternalCoverOperations{
+        [&]() {
+            native_visible = true;
+            return true;
+        },
+        []() { return true; },
+        [&]() {
+            native_visible = false;
+            return true;
+        },
+        [&]() { return native_visible; },
+        []() { return true; },
+    };
+
+    ASSERT_TRUE(detail::PrepareExternalCoverReveal(state, operations).
+                    succeeded);
+    ASSERT_TRUE(detail::ArmExternalCoverReveal(state, operations).succeeded);
+    EXPECT_EQ(detail::ResolveExternalCoverAfterPresent(true, false),
+              detail::ExternalCoverPresentAction::RestageHidden);
+    ASSERT_TRUE(detail::CancelExternalCoverReveal(state, operations).
+                    succeeded);
+    EXPECT_FALSE(native_visible);
+    ASSERT_TRUE(detail::PrepareExternalCoverReveal(state, operations).
+                    succeeded);
+}
+
+TEST(WindowRevealExternalCoverTest,
+     ArmMaterializesBeforeFlushAndThenVerifiesVisibility) {
+    bool native_visible = false;
+    std::vector<std::string> events;
+    detail::WindowRevealExternalCoverState state;
+    auto operations = detail::WindowRevealExternalCoverOperations{
+        [&]() {
+            events.emplace_back("show");
+            native_visible = true;
+            return true;
+        },
+        [&]() {
+            events.emplace_back("materialize");
+            return true;
+        },
+        [&]() {
+            events.emplace_back("hide");
+            native_visible = false;
+            return true;
+        },
+        [&]() {
+            events.emplace_back("readback");
+            return native_visible;
+        },
+        [&]() {
+            events.emplace_back("flush");
+            return true;
+        },
+    };
+
+    ASSERT_TRUE(detail::PrepareExternalCoverReveal(state, operations).
+                    succeeded);
+    events.clear();
+    ASSERT_TRUE(detail::ArmExternalCoverReveal(state, operations).succeeded);
+    EXPECT_EQ(events, (std::vector<std::string>{
+                          "readback", "show", "materialize", "flush",
+                          "readback"}));
+}
+
+TEST(WindowRevealExternalCoverTest,
+     EveryArmFailureRollsBackHideReadbackFlushReadbackAndStaysRetryable) {
+    enum class Failure { Show, Materialize, Flush, Readback };
+    for (const Failure failure : {Failure::Show, Failure::Materialize,
+                                  Failure::Flush, Failure::Readback}) {
+        bool native_visible = false;
+        int flush_calls = 0;
+        bool fail_visible_readback_once = failure == Failure::Readback;
+        std::vector<std::string> events;
+        detail::WindowRevealExternalCoverState state;
+        auto operations = detail::WindowRevealExternalCoverOperations{
+            [&]() {
+                events.emplace_back("show");
+                native_visible = failure != Failure::Show;
+                return failure != Failure::Show;
+            },
+            [&]() {
+                events.emplace_back("materialize");
+                return failure != Failure::Materialize;
+            },
+            [&]() {
+                events.emplace_back("hide");
+                native_visible = false;
+                return true;
+            },
+            [&]() {
+                events.emplace_back("readback");
+                if (native_visible && fail_visible_readback_once) {
+                    fail_visible_readback_once = false;
+                    return false;
+                }
+                return native_visible;
+            },
+            [&]() {
+                events.emplace_back("flush");
+                ++flush_calls;
+                return failure != Failure::Flush || flush_calls > 1;
+            },
+        };
+
+        ASSERT_TRUE(detail::PrepareExternalCoverReveal(state, operations).
+                        succeeded);
+        events.clear();
+        const auto result =
+            detail::ArmExternalCoverReveal(state, operations);
+        EXPECT_FALSE(result.succeeded);
+        EXPECT_TRUE(detail::IsWindowRevealExternalCoverArmRetryable(result));
+        EXPECT_TRUE(state.prepared);
+        EXPECT_FALSE(state.visible_under_cover);
+        EXPECT_FALSE(native_visible);
+        const std::vector<std::string> rollback_tail = {
+            "hide", "readback", "flush", "readback"};
+        ASSERT_GE(events.size(), rollback_tail.size());
+        EXPECT_TRUE(std::equal(rollback_tail.begin(), rollback_tail.end(),
+                              events.end() - rollback_tail.size()));
+    }
+}
+
+TEST(WindowRevealExternalCoverTest,
+     RollbackFlushFailureIsFatalAndCancelRetriesFlushWhileHidden) {
+    bool native_visible = false;
+    bool allow_flush = false;
+    std::vector<std::string> events;
+    detail::WindowRevealExternalCoverState state;
+    auto operations = detail::WindowRevealExternalCoverOperations{
+        [&]() {
+            events.emplace_back("show");
+            native_visible = true;
+            return true;
+        },
+        [&]() {
+            events.emplace_back("materialize");
+            return false;
+        },
+        [&]() {
+            events.emplace_back("hide");
+            native_visible = false;
+            return true;
+        },
+        [&]() {
+            events.emplace_back("readback");
+            return native_visible;
+        },
+        [&]() {
+            events.emplace_back("flush");
+            return allow_flush;
+        },
+    };
+
+    ASSERT_TRUE(detail::PrepareExternalCoverReveal(state, operations).
+                    succeeded);
+    events.clear();
+    const auto arm = detail::ArmExternalCoverReveal(state, operations);
+    EXPECT_EQ(arm.error, detail::WindowRevealExternalCoverError::
+                             RollbackCompositorFlushFailed);
+    EXPECT_FALSE(detail::IsWindowRevealExternalCoverArmRetryable(arm));
+    EXPECT_EQ(events, (std::vector<std::string>{
+                          "readback", "show", "materialize", "hide",
+                          "readback", "flush"}));
+    EXPECT_TRUE(state.prepared);
+    EXPECT_FALSE(state.visible_under_cover);
+
+    events.clear();
+    const auto failed_cancel =
+        detail::CancelExternalCoverReveal(state, operations);
+    EXPECT_EQ(failed_cancel.error,
+              detail::WindowRevealExternalCoverError::
+                  CompositorFlushFailed);
+    EXPECT_EQ(events,
+              (std::vector<std::string>{"readback", "flush"}));
+    EXPECT_TRUE(state.prepared);
+
+    allow_flush = true;
+    events.clear();
+    ASSERT_TRUE(detail::CancelExternalCoverReveal(state, operations).
+                    succeeded);
+    EXPECT_EQ(events, (std::vector<std::string>{
+                          "readback", "flush", "readback"}));
+    EXPECT_FALSE(state.prepared);
+}
+
+TEST(WindowRevealExternalCoverTest,
+     RollbackHiddenReadbackFailureIsFatalAndKeepsPreparedState) {
+    bool native_visible = false;
+    detail::WindowRevealExternalCoverState state;
+    auto operations = detail::WindowRevealExternalCoverOperations{
+        [&]() {
+            native_visible = true;
+            return true;
+        },
+        []() { return false; },
+        [&]() {
+            // Simulate a native hide call that returned but did not change
+            // compositor-visible native state.
+            return true;
+        },
+        [&]() { return native_visible; },
+        []() { return true; },
+    };
+
+    ASSERT_TRUE(detail::PrepareExternalCoverReveal(state, operations).
+                    succeeded);
+    const auto arm = detail::ArmExternalCoverReveal(state, operations);
+    EXPECT_EQ(arm.error, detail::WindowRevealExternalCoverError::
+                             RollbackVisibilityVerificationFailed);
+    EXPECT_FALSE(detail::IsWindowRevealExternalCoverArmRetryable(arm));
+    EXPECT_TRUE(state.prepared);
+    EXPECT_FALSE(state.visible_under_cover);
+}
+
+TEST(WindowRevealExternalCoverTest,
+     RollbackPostFlushReadbackFailureIsFatalAndKeepsPreparedState) {
+    bool native_visible = false;
+    detail::WindowRevealExternalCoverState state;
+    auto operations = detail::WindowRevealExternalCoverOperations{
+        [&]() {
+            native_visible = true;
+            return true;
+        },
+        []() { return false; },
+        [&]() {
+            native_visible = false;
+            return true;
+        },
+        [&]() { return native_visible; },
+        [&]() {
+            native_visible = true;
+            return true;
+        },
+    };
+
+    ASSERT_TRUE(detail::PrepareExternalCoverReveal(state, operations).
+                    succeeded);
+    const auto arm = detail::ArmExternalCoverReveal(state, operations);
+    EXPECT_EQ(arm.error, detail::WindowRevealExternalCoverError::
+                             RollbackVisibilityVerificationFailed);
+    EXPECT_FALSE(detail::IsWindowRevealExternalCoverArmRetryable(arm));
+    EXPECT_TRUE(state.prepared);
+    EXPECT_FALSE(state.visible_under_cover);
+}
+
+TEST(WindowRevealExternalCoverTest,
+     CancelPostFlushReadbackFailureKeepsPreparedStateForRetry) {
+    bool native_visible = false;
+    bool resurface_after_flush = true;
+    detail::WindowRevealExternalCoverState state{.prepared = true};
+    auto operations = detail::WindowRevealExternalCoverOperations{
+        []() { return true; },
+        []() { return true; },
+        [&]() {
+            native_visible = false;
+            return true;
+        },
+        [&]() { return native_visible; },
+        [&]() {
+            native_visible = resurface_after_flush;
+            return true;
+        },
+    };
+
+    const auto failed = detail::CancelExternalCoverReveal(state, operations);
+    EXPECT_EQ(failed.error, detail::WindowRevealExternalCoverError::
+                                VisibilityVerificationFailed);
+    EXPECT_TRUE(state.prepared);
+
+    resurface_after_flush = false;
+    ASSERT_TRUE(detail::CancelExternalCoverReveal(state, operations).
+                    succeeded);
+    EXPECT_FALSE(state.prepared);
+}
+
+TEST(WindowRevealExternalCoverTest,
+     HandoffUsesFrameRenderedStrictlyAfterArm) {
+    std::vector<std::string> events = {
+        "warmup-render", "warmup-submit", "warmup-fence",
+        "warmup-present",
+    };
+    ASSERT_EQ(detail::ResolveExternalCoverAfterPresent(false, true),
+              detail::ExternalCoverPresentAction::ArmForNextFrame);
+    events.emplace_back("arm");
+    events.emplace_back("render");
+    events.emplace_back("submit");
+    events.emplace_back("fence");
+    events.emplace_back("present");
+    ASSERT_EQ(detail::ResolveExternalCoverAfterPresent(true, true),
+              detail::ExternalCoverPresentAction::Handoff);
+    events.emplace_back("handoff");
+
+    const auto index_of = [&](const char* name) {
+        return std::find(events.begin(), events.end(), name);
+    };
+    const auto arm = index_of("arm");
+    const auto render = index_of("render");
+    const auto submit = index_of("submit");
+    const auto fence = index_of("fence");
+    const auto present = index_of("present");
+    const auto handoff = index_of("handoff");
+    ASSERT_NE(arm, events.end());
+    ASSERT_NE(handoff, events.end());
+    EXPECT_LT(arm, render);
+    EXPECT_LT(render, submit);
+    EXPECT_LT(submit, fence);
+    EXPECT_LT(fence, present);
+    EXPECT_LT(present, handoff);
+}
+
+#if defined(_WIN32)
+constexpr wchar_t kTrayOwnerClassName[] =
+    L"LeisureEngineTrayMenuOwnerWindowV1";
+
+HWND RootOwnerOrSelf(HWND window) {
+    if (!window) return nullptr;
+    HWND root = GetAncestor(window, GA_ROOTOWNER);
+    return root ? root : window;
+}
+
+BOOL CALLBACK FindTrayOwnerWindow(HWND window, LPARAM result) {
+    wchar_t class_name[96]{};
+    if (GetClassNameW(window, class_name, 96) > 0 &&
+        std::wstring_view(class_name) == kTrayOwnerClassName) {
+        *reinterpret_cast<HWND*>(result) = window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+HWND FindCurrentThreadTrayOwner() {
+    HWND result = nullptr;
+    EnumThreadWindows(GetCurrentThreadId(), FindTrayOwnerWindow,
+                      reinterpret_cast<LPARAM>(&result));
+    return result;
+}
+
+TEST(WindowFramebufferTransparencyNativeTest,
+     HiddenCapableWindowAppliesOpaquePolicyAndRoundTrips) {
+    WindowConfig config;
+    config.title = "Leisure framebuffer transparency native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+    config.transparent = false;
+    config.transparent_framebuffer = true;
+
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
+    ASSERT_NE(window, nullptr);
+    // Initialization succeeds only after the GLFW-enabled full-window blur
+    // has been explicitly disabled to match the logical opaque state.
+    ASSERT_TRUE(window->Initialize());
+    ASSERT_FALSE(window->IsVisible());
+    EXPECT_FALSE(window->IsTransparent());
+
+    HWND hwnd = FindWindowA(nullptr, config.title.c_str());
+    ASSERT_NE(hwnd, nullptr);
+    EXPECT_TRUE(window->SetTransparent(true));
+    EXPECT_TRUE(window->IsTransparent());
+    SendMessageW(hwnd, WM_DWMCOMPOSITIONCHANGED, 0, 0);
+    EXPECT_FALSE(window->ShouldClose());
+
+    EXPECT_TRUE(window->SetTransparent(false));
+    EXPECT_FALSE(window->IsTransparent());
+    SendMessageW(hwnd, WM_DWMCOLORIZATIONCOLORCHANGED, 0, 0);
+    EXPECT_FALSE(window->ShouldClose());
+}
+
+TEST(WindowTrayOwnerNativeTest,
+     RightClickDispatchUsesIndependentHiddenOwnerAndRestoresForeground) {
+    WindowConfig config;
+    config.title = "Leisure independent tray owner native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+    config.activation_policy = WindowActivationPolicy::NeverActivate;
+
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(window->Initialize());
+    HWND render_window = FindWindowA(nullptr, config.title.c_str());
+    ASSERT_NE(render_window, nullptr);
+
+    std::optional<uint32_t> dispatched_command;
+    TrayIconConfig tray;
+    tray.visible = true;
+    tray.tooltip = "Leisure tray owner native smoke";
+    tray.menu_items = {
+        {.id = 41, .label = "Recover interaction"},
+        {.type = TrayMenuItemType::Separator},
+        {.id = 99, .label = "Exit"},
+    };
+    tray.command_callback = [&](uint32_t command) {
+        dispatched_command = command;
+    };
+    ASSERT_TRUE(window->SetTrayIcon(tray));
+
+    HWND tray_owner = FindCurrentThreadTrayOwner();
+    ASSERT_NE(tray_owner, nullptr);
+    EXPECT_NE(tray_owner, render_window);
+    EXPECT_FALSE(IsWindowVisible(tray_owner));
+    EXPECT_EQ(RootOwnerOrSelf(tray_owner), tray_owner);
+    const LONG_PTR owner_style =
+        GetWindowLongPtrW(tray_owner, GWL_EXSTYLE);
+    EXPECT_NE(owner_style & WS_EX_TOOLWINDOW, 0);
+    EXPECT_NE(owner_style & WS_EX_NOACTIVATE, 0);
+
+    const HWND foreground_root_before =
+        RootOwnerOrSelf(GetForegroundWindow());
+    ASSERT_NE(foreground_root_before, nullptr);
+    ASSERT_NE(foreground_root_before, RootOwnerOrSelf(render_window));
+    ASSERT_EQ(_putenv_s("LEISURE_TEST_WINDOWS_TRAY_MENU_COMMAND_ID", "41"),
+              0);
+    constexpr UINT kTrayCallbackMessage = WM_APP + 0x36u;
+    SendMessageW(tray_owner, kTrayCallbackMessage, 1, WM_RBUTTONUP);
+    (void)_putenv_s("LEISURE_TEST_WINDOWS_TRAY_MENU_COMMAND_ID", "");
+
+    ASSERT_TRUE(dispatched_command.has_value());
+    EXPECT_EQ(*dispatched_command, 41u);
+    EXPECT_EQ(RootOwnerOrSelf(GetForegroundWindow()),
+              foreground_root_before);
+    EXPECT_NE(RootOwnerOrSelf(GetForegroundWindow()),
+              RootOwnerOrSelf(render_window));
+    EXPECT_TRUE(window->SetTrayIcon({}));
+    EXPECT_FALSE(IsWindow(tray_owner));
+}
+
+TEST(WindowRevealCloakNativeTest,
+     HiddenOwnedWindowStagesUnderAppCloakThenReveals) {
+    WindowConfig config;
+    config.title = "Leisure first-present reveal native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(window->Initialize());
+    ASSERT_FALSE(window->IsVisible());
+
+    HWND hwnd = FindWindowA(nullptr, config.title.c_str());
+    ASSERT_NE(hwnd, nullptr);
+    const HWND foreground_before = GetForegroundWindow();
+    ASSERT_TRUE(window->PrepareFirstPresentReveal());
+    EXPECT_TRUE(IsWindowVisible(hwnd));
+    RECT staged_bounds{};
+    ASSERT_TRUE(GetWindowRect(hwnd, &staged_bounds));
+    const POINT staged_center{
+        .x = (staged_bounds.left + staged_bounds.right) / 2,
+        .y = (staged_bounds.top + staged_bounds.bottom) / 2,
+    };
+    EXPECT_NE(WindowFromPoint(staged_center), hwnd);
+    DWORD cloak_reasons = 0;
+    ASSERT_TRUE(SUCCEEDED(DwmGetWindowAttribute(
+        hwnd, DWMWA_CLOAKED, &cloak_reasons, sizeof(cloak_reasons))));
+    EXPECT_NE(cloak_reasons & DWM_CLOAKED_APP, 0u);
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+    EXPECT_EQ(window->ArmFirstPresentReveal(),
+              FirstPresentRevealArmResult::Succeeded);
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+    EXPECT_TRUE(window->RevealAfterFirstPresent());
+    EXPECT_TRUE(window->IsVisible());
+    EXPECT_TRUE(IsWindowVisible(hwnd));
+    ASSERT_TRUE(SUCCEEDED(DwmGetWindowAttribute(
+        hwnd, DWMWA_CLOAKED, &cloak_reasons, sizeof(cloak_reasons))));
+    EXPECT_EQ(cloak_reasons & DWM_CLOAKED_APP, 0u);
+    EXPECT_TRUE(window->SetVisible(false));
+    EXPECT_FALSE(IsWindowVisible(hwnd));
+}
+
+TEST(WindowRevealCloakNativeTest, CancelHidesAndClearsAppCloak) {
+    WindowConfig config;
+    config.title = "Leisure canceled first-present reveal native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+    config.activation_policy = WindowActivationPolicy::NeverActivate;
+
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(window->Initialize());
+    HWND hwnd = FindWindowA(nullptr, config.title.c_str());
+    ASSERT_NE(hwnd, nullptr);
+    ASSERT_TRUE(window->PrepareFirstPresentReveal());
+    EXPECT_TRUE(IsWindowVisible(hwnd));
+    EXPECT_TRUE(window->CancelFirstPresentReveal());
+    EXPECT_FALSE(IsWindowVisible(hwnd));
+    DWORD cloak_reasons = 0;
+    ASSERT_TRUE(SUCCEEDED(DwmGetWindowAttribute(
+        hwnd, DWMWA_CLOAKED, &cloak_reasons, sizeof(cloak_reasons))));
+    EXPECT_EQ(cloak_reasons & DWM_CLOAKED_APP, 0u);
+}
+
+TEST(WindowRevealCloakNativeTest,
+     DesktopBackgroundCancelPreservesForegroundWindow) {
+    WindowConfig config;
+    config.title = "Leisure desktop cancel first-present reveal native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(window->Initialize());
+    ASSERT_TRUE(window->PrepareFirstPresentReveal());
+    const HWND foreground_before = GetForegroundWindow();
+    if (!window->SetDesktopIntegration(
+            DesktopIntegrationMode::DesktopBackground)) {
+        ASSERT_TRUE(window->CancelFirstPresentReveal());
+        GTEST_SKIP() << "Windows shell exposed no usable desktop host";
+    }
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+    ASSERT_TRUE(window->CancelFirstPresentReveal());
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+    EXPECT_FALSE(window->IsVisible());
+    EXPECT_EQ(window->GetDesktopIntegration(),
+              DesktopIntegrationMode::Normal);
+}
+
+TEST(WindowRevealCloakNativeTest,
+     NeverActivateRevealPreservesPassiveWindowStyle) {
+    WindowConfig config;
+    config.title = "Leisure passive first-present reveal native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+    config.activation_policy = WindowActivationPolicy::NeverActivate;
+
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(window->Initialize());
+    HWND hwnd = FindWindowA(nullptr, config.title.c_str());
+    ASSERT_NE(hwnd, nullptr);
+    ASSERT_NE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE, 0);
+
+    const HWND foreground_before = GetForegroundWindow();
+    ASSERT_TRUE(window->PrepareFirstPresentReveal());
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+    EXPECT_EQ(window->ArmFirstPresentReveal(),
+              FirstPresentRevealArmResult::Succeeded);
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+    EXPECT_TRUE(window->RevealAfterFirstPresent());
+    EXPECT_TRUE(IsWindowVisible(hwnd));
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+    EXPECT_NE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE, 0);
+
+    EXPECT_TRUE(window->SetVisible(false));
+}
+
+TEST(WindowRevealExternalCoverNativeTest,
+     OpaqueCapableUndecoratedArmMaterializesExactClientThenCancels) {
+    WindowConfig config;
+    config.title = "Leisure external cover materialize native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+    config.decorated = false;
+    config.transparent = false;
+    config.transparent_framebuffer = true;
+    config.activation_policy = WindowActivationPolicy::NeverActivate;
+    config.first_present_reveal_mode =
+        FirstPresentRevealMode::ExternalOpaqueCover;
+
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(window->Initialize());
+    HWND hwnd = FindWindowA(nullptr, config.title.c_str());
+    ASSERT_NE(hwnd, nullptr);
+    ASSERT_FALSE(window->IsTransparent());
+    ASSERT_FALSE(window->IsDecorated());
+    const auto expected_bounds = window->GetBounds();
+    ASSERT_TRUE(expected_bounds.has_value());
+    HWND cover = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC",
+        L"Leisure test external cover", WS_POPUP, expected_bounds->x,
+        expected_bounds->y, expected_bounds->width, expected_bounds->height,
+        nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    ASSERT_NE(cover, nullptr);
+    ASSERT_TRUE(SetWindowPos(
+        cover, HWND_TOPMOST, expected_bounds->x, expected_bounds->y,
+        expected_bounds->width, expected_bounds->height,
+        SWP_NOACTIVATE | SWP_SHOWWINDOW));
+    ASSERT_TRUE(SUCCEEDED(DwmFlush()));
+    const HWND foreground_before = GetForegroundWindow();
+
+    ASSERT_TRUE(window->PrepareFirstPresentReveal());
+    EXPECT_FALSE(IsWindowVisible(hwnd));
+    ASSERT_EQ(window->ArmFirstPresentReveal(),
+              FirstPresentRevealArmResult::Succeeded);
+    EXPECT_TRUE(IsWindowVisible(hwnd));
+    EXPECT_FALSE(IsIconic(hwnd));
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+    EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST, 0);
+    EXPECT_EQ(GetAncestor(hwnd, GA_ROOT), hwnd);
+    DWORD cloak_reasons = 0;
+    ASSERT_TRUE(SUCCEEDED(DwmGetWindowAttribute(
+        hwnd, DWMWA_CLOAKED, &cloak_reasons, sizeof(cloak_reasons))));
+    EXPECT_EQ(cloak_reasons & DWM_CLOAKED_APP, 0u);
+    RECT client{};
+    ASSERT_TRUE(GetClientRect(hwnd, &client));
+    POINT top_left{client.left, client.top};
+    POINT bottom_right{client.right, client.bottom};
+    ASSERT_TRUE(ClientToScreen(hwnd, &top_left));
+    ASSERT_TRUE(ClientToScreen(hwnd, &bottom_right));
+    EXPECT_EQ(top_left.x, expected_bounds->x);
+    EXPECT_EQ(top_left.y, expected_bounds->y);
+    EXPECT_EQ(bottom_right.x - top_left.x, expected_bounds->width);
+    EXPECT_EQ(bottom_right.y - top_left.y, expected_bounds->height);
+    // The main remains an owned top-level root while the independent cover
+    // retains the native topmost contract. WindowFromPoint is intentionally
+    // not asserted here because unrelated system topmost surfaces can overlap
+    // a unit-test rectangle; the frozen desktop-capture helper verifies the
+    // physical root-at-center relationship in the product gate.
+    EXPECT_EQ(GetAncestor(hwnd, GA_ROOT), hwnd);
+    EXPECT_NE(GetWindowLongPtrW(cover, GWL_EXSTYLE) & WS_EX_TOPMOST, 0);
+
+    SendMessageW(hwnd, WM_DWMCOMPOSITIONCHANGED, 0, 0);
+    EXPECT_FALSE(window->ShouldClose());
+    EXPECT_FALSE(window->IsTransparent());
+    EXPECT_TRUE(IsWindowVisible(hwnd));
+    ASSERT_TRUE(SUCCEEDED(DwmGetWindowAttribute(
+        hwnd, DWMWA_CLOAKED, &cloak_reasons, sizeof(cloak_reasons))));
+    EXPECT_EQ(cloak_reasons & DWM_CLOAKED_APP, 0u);
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+    EXPECT_TRUE(window->CancelFirstPresentReveal());
+    EXPECT_FALSE(IsWindowVisible(hwnd));
+    EXPECT_TRUE(DestroyWindow(cover));
+}
+
+TEST(WindowRevealExternalCoverNativeTest,
+     NormalPolicyArmAndCommitDoNotTakeForeground) {
+    WindowConfig config;
+    config.title = "Leisure normal external cover reveal native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+    config.decorated = false;
+    config.activation_policy = WindowActivationPolicy::Normal;
+    config.first_present_reveal_mode =
+        FirstPresentRevealMode::ExternalOpaqueCover;
+
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(window->Initialize());
+    HWND hwnd = FindWindowA(nullptr, config.title.c_str());
+    ASSERT_NE(hwnd, nullptr);
+    const HWND foreground_before = GetForegroundWindow();
+
+    ASSERT_TRUE(window->PrepareFirstPresentReveal());
+    EXPECT_FALSE(IsWindowVisible(hwnd));
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+    ASSERT_EQ(window->ArmFirstPresentReveal(),
+              FirstPresentRevealArmResult::Succeeded);
+    EXPECT_TRUE(IsWindowVisible(hwnd));
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+    DWORD cloak_reasons = 0;
+    ASSERT_TRUE(SUCCEEDED(DwmGetWindowAttribute(
+        hwnd, DWMWA_CLOAKED, &cloak_reasons, sizeof(cloak_reasons))));
+    EXPECT_EQ(cloak_reasons & DWM_CLOAKED_APP, 0u);
+    ASSERT_TRUE(window->RevealAfterFirstPresent());
+    EXPECT_TRUE(IsWindowVisible(hwnd));
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+    EXPECT_TRUE(window->SetVisible(false));
+}
+
+TEST(WindowStartupTopmostLeaseNativeTest,
+     PassiveLeaseSeparatesLogicalAndEffectiveTopmostUntilHide) {
+    WindowConfig config;
+    config.title = "Leisure startup topmost lease native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+    config.decorated = false;
+    config.activation_policy = WindowActivationPolicy::NeverActivate;
+    config.first_present_reveal_mode =
+        FirstPresentRevealMode::ExternalOpaqueCover;
+
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(window->Initialize());
+    HWND hwnd = FindWindowA(nullptr, config.title.c_str());
+    ASSERT_NE(hwnd, nullptr);
+    const HWND foreground_before = GetForegroundWindow();
+
+    ASSERT_TRUE(window->PrepareFirstPresentReveal());
+    ASSERT_EQ(window->ArmFirstPresentReveal(),
+              FirstPresentRevealArmResult::Succeeded);
+    ASSERT_TRUE(window->RevealAfterFirstPresent());
+    ASSERT_TRUE(SetWindowPos(
+        hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW));
+    ASSERT_TRUE(SUCCEEDED(DwmFlush()));
+    ASSERT_NE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST, 0);
+
+    EXPECT_FALSE(window->IsAlwaysOnTop());
+    ASSERT_TRUE(window->AdoptStartupTopmostLease());
+    EXPECT_TRUE(window->HasStartupTopmostLease());
+    EXPECT_FALSE(window->IsAlwaysOnTop());
+    EXPECT_NE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST, 0);
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+
+    // Polling is the same path used while Engine is render-suspended.
+    ASSERT_TRUE(window->Update());
+    EXPECT_TRUE(window->HasStartupTopmostLease());
+    EXPECT_NE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST, 0);
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+
+    ASSERT_TRUE(window->SetAlwaysOnTop(true));
+    EXPECT_TRUE(window->IsAlwaysOnTop());
+    EXPECT_FALSE(window->HasStartupTopmostLease());
+    EXPECT_NE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST, 0);
+    ASSERT_TRUE(window->SetAlwaysOnTop(false));
+    EXPECT_FALSE(window->IsAlwaysOnTop());
+    EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST, 0);
+
+    ASSERT_TRUE(SetWindowPos(
+        hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW));
+    ASSERT_TRUE(window->AdoptStartupTopmostLease());
+    ASSERT_TRUE(window->SetVisible(false));
+    EXPECT_FALSE(window->HasStartupTopmostLease());
+    EXPECT_FALSE(window->IsVisible());
+    EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST, 0);
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+}
+
+TEST(WindowStartupTopmostLeaseNativeTest,
+     RequestCloseReleasesPassiveLeaseWithoutActivation) {
+    WindowConfig config;
+    config.title = "Leisure startup lease shutdown native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+    config.activation_policy = WindowActivationPolicy::NeverActivate;
+    config.first_present_reveal_mode =
+        FirstPresentRevealMode::ExternalOpaqueCover;
+
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(window->Initialize());
+    HWND hwnd = FindWindowA(nullptr, config.title.c_str());
+    ASSERT_NE(hwnd, nullptr);
+    const HWND foreground_before = GetForegroundWindow();
+    ASSERT_TRUE(window->PrepareFirstPresentReveal());
+    ASSERT_EQ(window->ArmFirstPresentReveal(),
+              FirstPresentRevealArmResult::Succeeded);
+    ASSERT_TRUE(window->RevealAfterFirstPresent());
+    ASSERT_TRUE(SetWindowPos(
+        hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW));
+    ASSERT_TRUE(window->AdoptStartupTopmostLease());
+
+    window->RequestClose();
+    EXPECT_TRUE(window->ShouldClose());
+    EXPECT_FALSE(window->HasStartupTopmostLease());
+    EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST, 0);
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+}
+
+TEST(WindowStartupTopmostLeaseNativeTest,
+     DesktopRoundTripDoesNotRestoreTemporaryLeaseTopmost) {
+    WindowConfig config;
+    config.title = "Leisure startup lease desktop snapshot native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+    config.decorated = false;
+    config.activation_policy = WindowActivationPolicy::NeverActivate;
+    config.first_present_reveal_mode =
+        FirstPresentRevealMode::ExternalOpaqueCover;
+
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(window->Initialize());
+    HWND hwnd = FindWindowA(nullptr, config.title.c_str());
+    ASSERT_NE(hwnd, nullptr);
+    ASSERT_TRUE(window->PrepareFirstPresentReveal());
+    ASSERT_EQ(window->ArmFirstPresentReveal(),
+              FirstPresentRevealArmResult::Succeeded);
+    ASSERT_TRUE(window->RevealAfterFirstPresent());
+    ASSERT_TRUE(SetWindowPos(
+        hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW));
+    ASSERT_TRUE(SUCCEEDED(DwmFlush()));
+    ASSERT_TRUE(window->AdoptStartupTopmostLease());
+    ASSERT_TRUE(window->HasStartupTopmostLease());
+    ASSERT_FALSE(window->IsAlwaysOnTop());
+
+    if (!window->SetDesktopIntegration(
+            DesktopIntegrationMode::DesktopBackground)) {
+        ASSERT_TRUE(window->SetVisible(false));
+        GTEST_SKIP() << "Windows shell exposed no usable desktop host";
+    }
+    EXPECT_FALSE(window->HasStartupTopmostLease());
+    EXPECT_FALSE(window->IsAlwaysOnTop());
+    ASSERT_TRUE(window->SetDesktopIntegration(
+        DesktopIntegrationMode::Normal));
+    EXPECT_FALSE(window->HasStartupTopmostLease());
+    EXPECT_FALSE(window->IsAlwaysOnTop());
+    EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST, 0);
+    EXPECT_TRUE(window->SetVisible(false));
+}
+
+#endif
+
 TEST(RHINativeSurfaceTest, DefaultSurfaceIsInvalid) {
     const RHINativeSurface surface;
 
@@ -114,6 +1513,117 @@ TEST(RHINativeSurfaceTest, UnknownSurfaceTypeIsInvalidEvenWhenNonNull) {
 TEST(WindowConfigTest, OwnedWindowsAreVisibleByDefault) {
     const WindowConfig config;
     EXPECT_TRUE(config.visible);
+}
+
+TEST(EngineConfigTest, FirstPresentRevealIsOptIn) {
+    const EngineConfig config;
+    EXPECT_TRUE(config.window_initially_visible);
+    EXPECT_FALSE(config.window_reveal_after_first_present);
+    EXPECT_EQ(config.window_first_present_reveal_mode,
+              FirstPresentRevealMode::PlatformDefault);
+}
+
+TEST(EngineWindowRevealPolicyTest, OwnedWindowStartsHiddenWhenRevealRequested) {
+    const auto state = detail::ResolveWindowRevealStartup(
+        true, true, false, true);
+
+    EXPECT_FALSE(state.create_visible);
+    EXPECT_TRUE(state.reveal_pending);
+    EXPECT_TRUE(state.defer_window_mode);
+    EXPECT_TRUE(state.defer_desktop_integration);
+    EXPECT_TRUE(state.defer_tray_icon);
+}
+
+TEST(EngineWindowRevealPolicyTest, FailedPresentKeepsOwnedWindowHidden) {
+    EXPECT_EQ(detail::ResolveWindowRevealAfterPresent(true, false),
+              detail::WindowRevealPresentAction::KeepHidden);
+}
+
+TEST(EngineWindowRevealPolicyTest, SuccessfulPresentRevealsOwnedWindow) {
+    EXPECT_EQ(detail::ResolveWindowRevealAfterPresent(true, true),
+              detail::WindowRevealPresentAction::Reveal);
+}
+
+TEST(EngineWindowRevealPolicyTest, ShutdownRequestKeepsOwnedWindowHidden) {
+    EXPECT_EQ(detail::ResolveWindowRevealAfterPresent(true, true, true),
+              detail::WindowRevealPresentAction::KeepHidden);
+}
+
+TEST(EngineWindowRevealPolicyTest, ExternalSurfaceIgnoresRevealRequest) {
+    const auto state = detail::ResolveWindowRevealStartup(
+        true, true, true, true);
+
+    EXPECT_TRUE(state.create_visible);
+    EXPECT_FALSE(state.reveal_pending);
+    EXPECT_FALSE(state.defer_window_mode);
+    EXPECT_FALSE(state.defer_desktop_integration);
+    EXPECT_FALSE(state.defer_tray_icon);
+    EXPECT_FALSE(detail::ResolveExternalCoverStaging(
+        state.reveal_pending, true));
+    EXPECT_EQ(detail::ResolveWindowRevealAfterPresent(
+                  state.reveal_pending, true),
+              detail::WindowRevealPresentAction::None);
+}
+
+TEST(EngineWindowRevealPolicyTest,
+     ExternalCoverStagingIsEffectiveOnlyForPendingOwnedReveal) {
+    EXPECT_TRUE(detail::ResolveExternalCoverStaging(true, true));
+    EXPECT_FALSE(detail::ResolveExternalCoverStaging(false, true));
+    EXPECT_FALSE(detail::ResolveExternalCoverStaging(true, false));
+}
+
+TEST(EngineWindowRevealPolicyTest,
+     ExternalCoverHandoffRequiresRenderAfterArm) {
+    EXPECT_FALSE(detail::ResolveExternalCoverVisibleFrameReady(false, false));
+    EXPECT_FALSE(detail::ResolveExternalCoverVisibleFrameReady(true, false));
+    EXPECT_FALSE(detail::ResolveExternalCoverVisibleFrameReady(false, true));
+    EXPECT_TRUE(detail::ResolveExternalCoverVisibleFrameReady(true, true));
+}
+
+TEST(EngineWindowRevealPolicyTest, ExplicitlyHiddenWindowStaysHiddenWithoutReveal) {
+    const auto state = detail::ResolveWindowRevealStartup(
+        false, false, false, true);
+
+    EXPECT_FALSE(state.create_visible);
+    EXPECT_FALSE(state.reveal_pending);
+    EXPECT_FALSE(state.defer_window_mode);
+    EXPECT_FALSE(state.defer_desktop_integration);
+    EXPECT_FALSE(state.defer_tray_icon);
+}
+
+TEST(EngineWindowRevealPolicyTest,
+     NonWindowsStartupPreservesShellConfiguration) {
+    const auto state = detail::ResolveWindowRevealStartup(
+        true, true, false, false);
+
+    EXPECT_FALSE(state.create_visible);
+    EXPECT_TRUE(state.reveal_pending);
+    EXPECT_TRUE(state.defer_window_mode);
+    EXPECT_FALSE(state.defer_desktop_integration);
+    EXPECT_FALSE(state.defer_tray_icon);
+}
+
+TEST(EngineWindowRevealPolicyTest, NoPendingRevealNeedsNoPresentAction) {
+    EXPECT_EQ(detail::ResolveWindowRevealAfterPresent(false, true),
+              detail::WindowRevealPresentAction::None);
+    EXPECT_EQ(detail::ResolveWindowRevealAfterPresent(false, false),
+              detail::WindowRevealPresentAction::None);
+}
+
+TEST(EngineWindowRevealPolicyTest, FailedVisibilityAttemptKeepsRevealPending) {
+    EXPECT_TRUE(detail::ResolveWindowRevealPendingAfterAttempt(
+        true, true, false));
+    EXPECT_TRUE(detail::ResolveWindowRevealPendingAfterAttempt(
+        true, false, false));
+}
+
+TEST(EngineWindowRevealPolicyTest, SuccessfulVisibilityAttemptIsOneShot) {
+    const bool pending = detail::ResolveWindowRevealPendingAfterAttempt(
+        true, true, true);
+
+    EXPECT_FALSE(pending);
+    EXPECT_EQ(detail::ResolveWindowRevealAfterPresent(pending, true),
+              detail::WindowRevealPresentAction::None);
 }
 
 TEST(ExternalSurfaceWindowTest, PreservesHostHandleAndPublishesResize) {

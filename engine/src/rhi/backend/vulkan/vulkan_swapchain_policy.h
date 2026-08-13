@@ -11,6 +11,28 @@
 
 namespace leisure::vulkan_detail {
 
+/** VK_SUBOPTIMAL_KHR still means the image was successfully presented. */
+inline bool IsSuccessfulPresentResult(VkResult result) {
+  return result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
+}
+
+/** Maps the backend-neutral occlusion policy to VkSwapchainCreateInfoKHR. */
+inline VkBool32 SelectClipped(bool allow_present_clipping) {
+  return allow_present_clipping ? VK_TRUE : VK_FALSE;
+}
+
+/** Selects the exact native composite-alpha mode; no opaque fallback. */
+inline std::optional<VkCompositeAlphaFlagBitsKHR> SelectCompositeAlpha(
+    bool transparent, VkCompositeAlphaFlagsKHR supported_modes) {
+  const VkCompositeAlphaFlagBitsKHR requested = transparent
+      ? VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR
+      : VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+  if ((supported_modes & requested) == 0) {
+    return std::nullopt;
+  }
+  return requested;
+}
+
 /** Chooses a legal swapchain image count; max=0 means no implementation cap. */
 inline uint32_t SelectImageCount(uint32_t requested, uint32_t minimum,
                                  uint32_t maximum) {

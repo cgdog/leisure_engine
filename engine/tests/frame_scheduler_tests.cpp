@@ -1,4 +1,6 @@
 #include "core/frame_scheduler.h"
+#include "core/transparent_presentation_policy.h"
+#include "core/window_reveal_startup_policy.h"
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
 
@@ -11,6 +13,34 @@
 
 namespace leisure {
 namespace {
+
+TEST(ExternalCoverArmSchedulerTest,
+     VerifiedRollbackRetriesAfterAnotherWarmupPresent) {
+    EXPECT_EQ(detail::ResolveExternalCoverArmSchedulingAction(
+                  FirstPresentRevealArmResult::RetryableFailure),
+              detail::ExternalCoverArmSchedulingAction::
+                  RetryAfterNextWarmupPresent);
+    EXPECT_EQ(detail::ResolveExternalCoverAfterPresent(false, true),
+              detail::ExternalCoverPresentAction::ArmForNextFrame);
+}
+
+TEST(ExternalCoverArmSchedulerTest,
+     SuccessfulRetryStillRequiresAFreshVisibleFrameBeforeHandoff) {
+    EXPECT_EQ(detail::ResolveExternalCoverArmSchedulingAction(
+                  FirstPresentRevealArmResult::Succeeded),
+              detail::ExternalCoverArmSchedulingAction::
+                  WaitForFreshVisibleFrame);
+    EXPECT_FALSE(detail::ResolveExternalCoverVisibleFrameReady(true, false));
+    EXPECT_TRUE(detail::ResolveExternalCoverVisibleFrameReady(true, true));
+    EXPECT_EQ(detail::ResolveExternalCoverAfterPresent(true, true),
+              detail::ExternalCoverPresentAction::Handoff);
+}
+
+TEST(ExternalCoverArmSchedulerTest, UnverifiedRollbackShutsDown) {
+    EXPECT_EQ(detail::ResolveExternalCoverArmSchedulingAction(
+                  FirstPresentRevealArmResult::FatalFailure),
+              detail::ExternalCoverArmSchedulingAction::Shutdown);
+}
 
 struct PhaseProfileSample {
     FramePhase phase = FramePhase::ToolUI;
@@ -392,6 +422,110 @@ TEST(EnginePublicApiTest, FrameRateLimitCanChangeBeforeInitialization) {
     EXPECT_DOUBLE_EQ(engine.GetFrameRateLimit(), 0.0);
     engine.SetFrameRateLimit(std::numeric_limits<double>::infinity());
     EXPECT_DOUBLE_EQ(engine.GetFrameRateLimit(), 0.0);
+}
+
+TEST(TransparentPresentationPolicyTest, CapabilityDoesNotEnablePresentation) {
+    TransparentPresentationState state{
+        .capable = true,
+        .desired = false,
+        .committed = false,
+    };
+    EXPECT_FALSE(state.desired);
+    EXPECT_FALSE(state.committed);
+    EXPECT_EQ(state.transition,
+              TransparentPresentationTransitionResult::None);
+}
+
+TEST(TransparentPresentationPolicyTest,
+     DefersOnlyDecoratedWindowsD3D12AlphaComposition) {
+    EXPECT_TRUE(
+        detail::ShouldDeferInitialWindowDecorationForAlphaComposition(
+            true, true, true));
+    EXPECT_FALSE(
+        detail::ShouldDeferInitialWindowDecorationForAlphaComposition(
+            false, true, true));
+    EXPECT_FALSE(
+        detail::ShouldDeferInitialWindowDecorationForAlphaComposition(
+            true, false, true));
+    EXPECT_FALSE(
+        detail::ShouldDeferInitialWindowDecorationForAlphaComposition(
+            true, true, false));
+}
+
+TEST(TransparentPresentationPolicyTest, RequestCommitsOnlyAfterResolution) {
+    TransparentPresentationState state{
+        .capable = true,
+        .desired = false,
+        .committed = false,
+    };
+    const auto queued = detail::QueueTransparentPresentation(state, true);
+    EXPECT_EQ(queued.result,
+              TransparentPresentationRequestResult::Queued);
+    EXPECT_TRUE(queued.state.desired);
+    EXPECT_FALSE(queued.state.committed);
+    EXPECT_EQ(queued.state.transition,
+              TransparentPresentationTransitionResult::Pending);
+
+    const auto committed = detail::ResolveTransparentPresentation(
+        queued.state, queued.state.requested_generation, true);
+    EXPECT_TRUE(committed.committed);
+    EXPECT_EQ(committed.completed_generation,
+              queued.state.requested_generation);
+    EXPECT_EQ(committed.transition,
+              TransparentPresentationTransitionResult::Succeeded);
+}
+
+TEST(TransparentPresentationPolicyTest, FailureRollsDesiredBackWithoutFakeCommit) {
+    TransparentPresentationState state{
+        .capable = true,
+        .desired = false,
+        .committed = false,
+    };
+    state = detail::QueueTransparentPresentation(state, true).state;
+    state = detail::ResolveTransparentPresentation(
+        state, state.requested_generation, false);
+    EXPECT_FALSE(state.desired);
+    EXPECT_FALSE(state.committed);
+    EXPECT_EQ(state.transition,
+              TransparentPresentationTransitionResult::Failed);
+}
+
+TEST(TransparentPresentationPolicyTest, UnsupportedRequestIsObservable) {
+    const auto decision = detail::QueueTransparentPresentation(
+        TransparentPresentationState{}, true);
+    EXPECT_EQ(decision.result,
+              TransparentPresentationRequestResult::Unavailable);
+    EXPECT_FALSE(decision.state.desired);
+    EXPECT_FALSE(decision.state.committed);
+    EXPECT_EQ(decision.state.completed_generation,
+              decision.state.requested_generation);
+    EXPECT_EQ(decision.state.transition,
+              TransparentPresentationTransitionResult::Failed);
+}
+
+TEST(TransparentPresentationPolicyTest, OppositeRequestCancelsPendingGeneration) {
+    TransparentPresentationState state{
+        .capable = true,
+        .desired = false,
+        .committed = false,
+    };
+    state = detail::QueueTransparentPresentation(state, true).state;
+    const uint64_t first_generation = state.requested_generation;
+    const auto canceled = detail::QueueTransparentPresentation(state, false);
+    EXPECT_EQ(canceled.result,
+              TransparentPresentationRequestResult::AlreadyCommitted);
+    EXPECT_GT(canceled.state.requested_generation, first_generation);
+    EXPECT_FALSE(canceled.state.desired);
+    EXPECT_FALSE(canceled.state.committed);
+    EXPECT_EQ(canceled.state.completed_generation,
+              canceled.state.requested_generation);
+}
+
+TEST(TransparentPresentationPolicyTest, FailedReconfigureIsRecoverableOnlyAfterRestore) {
+    EXPECT_EQ(detail::ClassifySwapchainReconfigureFailure(true),
+              detail::SwapchainReconfigureFailureDisposition::PreviousStateRestored);
+    EXPECT_EQ(detail::ClassifySwapchainReconfigureFailure(false),
+              detail::SwapchainReconfigureFailureDisposition::FatalSwapchainLoss);
 }
 
 TEST(EnginePublicApiTest, PresentationAndFrameLimitDefaultsAreIndependent) {

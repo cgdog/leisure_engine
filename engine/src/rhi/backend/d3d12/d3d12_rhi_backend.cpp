@@ -1,4 +1,5 @@
 #include "d3d12_rhi_backend.h"
+#include "d3d12_fence_policy.h"
 
 #include "leisure/core/logger.h"
 #include "leisure/render/renderer_impl.h"
@@ -552,7 +553,11 @@ public:
     if (!fence_ || !event_) {
       return false;
     }
-    if (fence_->GetCompletedValue() >= value) {
+    const uint64_t completed = fence_->GetCompletedValue();
+    if (completed == std::numeric_limits<uint64_t>::max()) {
+      return false;
+    }
+    if (d3d12_detail::IsUsableCompletedFenceValue(completed, value)) {
       return true;
     }
     if (FAILED(fence_->SetEventOnCompletion(value, event_))) {
@@ -562,7 +567,11 @@ public:
                                    ? INFINITE
                                    : static_cast<DWORD>(std::min<uint64_t>(
                                          timeout, std::numeric_limits<DWORD>::max()));
-    return WaitForSingleObject(event_, milliseconds) == WAIT_OBJECT_0;
+    if (WaitForSingleObject(event_, milliseconds) != WAIT_OBJECT_0) {
+      return false;
+    }
+    return d3d12_detail::IsUsableCompletedFenceValue(
+        fence_->GetCompletedValue(), value);
   }
   bool IsValid() const { return fence_ && event_; }
   ID3D12Fence *NativeFence() const { return fence_.Get(); }
@@ -2249,12 +2258,31 @@ public:
       device_->NativeFactory()->MakeWindowAssociation(
           hwnd_, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
     }
-    return CreateBuffers();
+    buffers_valid_ = CreateBuffers();
+    return buffers_valid_;
   }
 
   bool Recreate(uint32_t new_width, uint32_t new_height) override {
+    SwapchainConfig requested = config_;
+    requested.width = new_width;
+    requested.height = new_height;
+    return Reconfigure(requested);
+  }
+
+  bool Reconfigure(const SwapchainConfig &requested) override {
+    const uint32_t new_width = requested.width;
+    const uint32_t new_height = requested.height;
     if (!swapchain_ || !device_ || new_width == 0 || new_height == 0) {
       return false;
+    }
+    // A transparency-capable Win32 window already owns one premultiplied
+    // DirectComposition surface. Active logical transparency does not require
+    // replacing that HWND/DComp chain; only extent changes touch buffers.
+    if (new_width == config_.width && new_height == config_.height) {
+      config_.transparent = requested.transparent;
+      config_.allow_present_clipping = requested.allow_present_clipping;
+      config_.presentation_policy = requested.presentation_policy;
+      return true;
     }
     device_->WaitIdle();
     if (std::any_of(acquired_.begin(), acquired_.end(),
@@ -2263,17 +2291,29 @@ public:
       return false;
     }
     ReleaseBuffers();
-    config_.width = new_width;
-    config_.height = new_height;
+    buffers_valid_ = false;
     const HRESULT resize_result = swapchain_->ResizeBuffers(
         buffer_count_, new_width, new_height, native_format_,
         swapchain_flags_);
     if (!CheckHR(resize_result, "swapchain resize")) {
       LogD3D12DeviceRemovedDiagnostics(device_->NativeDevice(),
                                        "swapchain resize", resize_result);
+      // ResizeBuffers rejected the transaction. Reacquire the previous
+      // buffers when possible and never publish the requested config.
+      buffers_valid_ = CreateBuffers();
       return false;
     }
-    return CreateBuffers();
+    config_ = requested;
+    config_.width = new_width;
+    config_.height = new_height;
+    buffers_valid_ = CreateBuffers();
+    if (!buffers_valid_) {
+      // ResizeBuffers already committed the new native extent. This is not a
+      // recoverable rejection: make the incomplete object observably invalid
+      // so Engine cannot claim that the prior presentation survived.
+      ReleaseBuffers();
+    }
+    return buffers_valid_;
   }
 
   bool AcquireNextImage(RHIAcquiredImage *out_image) override {
@@ -2327,7 +2367,19 @@ public:
   }
 
   bool IsValid() const override {
-    return swapchain_ && backbuffers_.size() == buffer_count_ && depth_resource_;
+    return swapchain_ && buffers_valid_ &&
+           backbuffers_.size() == buffer_count_ &&
+           rtvs_.size() == buffer_count_ &&
+           states_.size() == buffer_count_ &&
+           acquired_.size() == buffer_count_ &&
+           std::all_of(backbuffers_.begin(), backbuffers_.end(),
+                       [](const auto &buffer) { return buffer != nullptr; }) &&
+           std::all_of(rtvs_.begin(), rtvs_.end(),
+                       [](D3D12_CPU_DESCRIPTOR_HANDLE handle) {
+                         return handle.ptr != 0;
+                       }) &&
+           rtv_arena_.Heap() && depth_resource_ && depth_allocation_ &&
+           dsv_arena_.Heap() && static_cast<bool>(dsv_);
   }
 
   bool CaptureImage(uint32_t image_index,
@@ -2448,6 +2500,7 @@ public:
 
 private:
   bool CreateBuffers() {
+    buffers_valid_ = false;
     backbuffers_.resize(buffer_count_);
     rtvs_.resize(buffer_count_);
     states_.assign(buffer_count_, RHITextureState::Present);
@@ -2511,6 +2564,7 @@ private:
     device_->NativeDevice()->CreateDepthStencilView(depth_resource_.Get(),
                                                      nullptr, dsv_.cpu);
     depth_state_ = RHITextureState::DepthWrite;
+    buffers_valid_ = true;
     return true;
   }
 
@@ -2534,6 +2588,7 @@ private:
   UINT swapchain_flags_ = 0;
   bool allow_tearing_ = false;
   bool uses_direct_composition_ = false;
+  bool buffers_valid_ = false;
   const DXGI_FORMAT native_format_ = DXGI_FORMAT_B8G8R8A8_UNORM;
   ComPtr<IDXGISwapChain3> swapchain_;
   ComPtr<IDCompositionDevice> composition_device_;

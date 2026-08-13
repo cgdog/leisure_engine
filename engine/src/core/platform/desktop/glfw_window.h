@@ -83,6 +83,12 @@ namespace leisure {
         bool SetBounds(const WindowBounds& bounds) override;
         std::vector<DisplayInfo> GetDisplays() const override;
         bool SetVisible(bool visible) override;
+        bool PrepareFirstPresentReveal() override;
+        FirstPresentRevealArmResult ArmFirstPresentReveal() override;
+        bool RevealAfterFirstPresent() override;
+        bool AdoptStartupTopmostLease() override;
+        bool HasStartupTopmostLease() const override;
+        bool CancelFirstPresentReveal() override;
         bool IsVisible() const override;
         bool IsMinimized() const override;
         bool SetCursorCaptured(bool captured) override;

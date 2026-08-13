@@ -71,6 +71,7 @@ namespace leisure {
          * @return true if recreation succeeds, false otherwise.
          */
         bool Recreate(uint32_t new_width, uint32_t new_height) override;
+        bool Reconfigure(const SwapchainConfig& config) override;
 
         bool AcquireNextImage(RHIAcquiredImage* out_image) override;
 

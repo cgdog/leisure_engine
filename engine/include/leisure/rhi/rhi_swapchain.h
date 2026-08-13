@@ -63,8 +63,16 @@ namespace leisure {
         uint32_t width = 0;
         uint32_t height = 0;
         uint32_t max_frames_in_flight = 3;
-        /** Requests an alpha-composited native presentation surface. */
+        /** Enables alpha-composited presentation for this committed swapchain.
+         * Native framebuffer capability is owned by the window/surface and is
+         * intentionally separate from this active presentation mode. */
         bool transparent = false;
+        /**
+         * Allows a presentation backend to discard pixels hidden by another
+         * window. Disable this while an opaque cover protects a startup
+         * handoff so the first uncovered image remains fully defined.
+         */
+        bool allow_present_clipping = true;
         /** Product-level presentation goal mapped by the active RHI backend. */
         PresentationPolicy presentation_policy =
             PresentationPolicy::Synchronized;
@@ -123,6 +131,14 @@ namespace leisure {
          * @return true if recreation succeeds, false otherwise.
          */
         virtual bool Recreate(uint32_t new_width, uint32_t new_height) = 0;
+
+        /**
+         * Reconfigures extent and active transparency as one transaction.
+         * Implementations must not report success until every requested field
+         * is committed. A rejected exact mode must leave the prior swapchain
+         * usable whenever the native API can reject it before replacement.
+         */
+        virtual bool Reconfigure(const SwapchainConfig& config) = 0;
 
         /** Acquires an image and its opaque queue/present synchronization. */
         virtual bool AcquireNextImage(RHIAcquiredImage* out_image) = 0;

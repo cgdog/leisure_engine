@@ -6,7 +6,7 @@ authoring and reflection behind backend-neutral public rendering APIs.
 
 ## Current Features
 
-- Runtime windowed/borderless-fullscreen switching through `Engine::SetFullscreen` and `Engine::SetWindowMode`, plus lower-level UTF-8 title, content bounds, connected-display/work-area enumeration, border, transparent-framebuffer, always-on-top, mouse-passthrough, never-activate overlays, minimized-state, data-driven localized tray commands, user-attention state, and power-state queries through the backend-independent `IWindow` API. Windows implements the passive-overlay and shell queries; unsupported hosts return explicit failure or `std::nullopt`. Hidden, minimized, or zero-framebuffer windows keep pumping events and may run an optional low-frequency suspended callback while normal simulation and swapchain work pause, so tray/power recovery remains responsive without deadlocking Vulkan restore behind image acquisition.
+- Runtime windowed/borderless-fullscreen switching through `Engine::SetFullscreen` and `Engine::SetWindowMode`, plus generation-observable `Engine::RequestTransparentPresentation` commits that merge with resize before the next image acquire. Native alpha capability is independent from the active committed swapchain mode: Vulkan uses exact OPAQUE/PREMULTIPLIED modes without fallback, while Windows/D3D12 retains its alpha-capable DirectComposition chain. Lower-level UTF-8 title, content bounds, connected-display/work-area enumeration, border, always-on-top, mouse-passthrough, never-activate overlays, minimized-state, data-driven localized tray commands, user-attention state, and power-state queries remain on `IWindow`. On Windows, the logical always-on-top preference is separate from the temporary effective topmost lease used by opaque-cover startup handoff. Windows implements the passive-overlay and shell queries; unsupported hosts return explicit failure or `std::nullopt`. Hidden, minimized, or zero-framebuffer windows keep pumping events and may run an optional low-frequency suspended callback while normal simulation and swapchain work pause, so tray/power and startup-lease recovery remain responsive without deadlocking Vulkan restore behind image acquisition.
 - CPU scene picking from world rays or camera screen points with stable node-handle results; see `examples/scene_picking`.
 - Screenshot output encodes PNG, JPEG, or BMP according to the requested extension.
 - Depth-aware Depth of Field post processing with focus distance, focus range, aperture strength, and maximum blur radius controls.
@@ -82,6 +82,44 @@ authoring and reflection behind backend-neutral public rendering APIs.
   lights without touching render-frame light containers.
 - Engine-level application naming and shutdown requests through
   `EngineConfig::application_name` and `Engine::RequestShutdown`.
+- Windows notification-area icons use a separate hidden, no-activate tool
+  window for Shell callbacks and context-menu ownership. Right-click menus
+  temporarily foreground only that owner, restore the previous foreground
+  window before dispatch, and never activate a passive render window.
+- Present/fence-gated owned-window startup through
+  `EngineConfig::window_reveal_after_first_present`. `PlatformDefault` creates
+  hidden and, on Windows, stages native show/shell work behind an application
+  DWM cloak before a fence-complete Present is committed. The explicit
+  Windows-only `ExternalOpaqueCover` strategy instead performs a hidden warm-up
+  Present, shows and frame-materializes an opaque, undecorated, windowed,
+  non-topmost main window without activation, and requires the following tick's fresh full
+  render/submit/fence/Present before committing and invoking the one-shot
+  handoff callback. Its separate application cover must be created before the
+  main HWND and remain opaque, topmost, no-activate, input-blocking, and alive
+  until after Engine teardown. At handoff the application atomically replaces
+  the cover with a temporary topmost main surface, then calls
+  `IWindow::AdoptStartupTopmostLease()`. A Normal window makes one best-effort
+  foreground request; if Windows denies it, the event pump keeps the lease
+  indefinitely and demotes only after the main/owned root is confirmed
+  foreground. `NeverActivate` never requests focus. Explicit hide, desktop
+  transition, minimize, shutdown, or persistent logical always-on-top also
+  ends/transfers the lease. A desktop transition never saves a lease-only
+  native topmost bit into the normal-window style snapshot, and detach verifies
+  non-topmost whenever neither logical topmost nor a lease is active. Failed
+  Arm rolls back through native hide, hidden readback, compositor flush, and a
+  second hidden readback. A verified rollback retains prepared state and
+  retries only after another successful warm-up Present; an unverified
+  rollback fails startup closed. `IWindow::ArmFirstPresentReveal()` reports
+  that distinction through `FirstPresentRevealArmResult`. Failed submit,
+  fence, Present, or commit hides/restages the main window. Callback
+  failure hides the main only after the cover is verified restored;
+  `MainPreserved`/`Failed` terminate startup without another native visibility
+  transition. Engine-owned non-Windows windows
+  reject this mode, while external surfaces remain host-owned and ignore both
+  strategies. These are scheduling
+  contracts, not universal compositor guarantees: validate each backend with a
+  pre-launch physical desktop capture. External-cover Vulkan swapchains disable
+  present clipping only while that effective owned-window strategy is active.
 - CMake helper `leisure_copy_runtime_assets` for attaching engine shaders and
   game asset directories to external runtime targets.
 

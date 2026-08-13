@@ -7,6 +7,38 @@
 namespace leisure::vulkan_detail {
 namespace {
 
+TEST(VulkanSwapchainPolicyTest, SuboptimalPresentStillCountsAsSuccess) {
+  EXPECT_TRUE(IsSuccessfulPresentResult(VK_SUCCESS));
+  EXPECT_TRUE(IsSuccessfulPresentResult(VK_SUBOPTIMAL_KHR));
+  EXPECT_FALSE(IsSuccessfulPresentResult(VK_ERROR_OUT_OF_DATE_KHR));
+  EXPECT_FALSE(IsSuccessfulPresentResult(VK_ERROR_DEVICE_LOST));
+}
+
+TEST(VulkanSwapchainPolicyTest, ExternalCoverCanDisableOcclusionClipping) {
+  EXPECT_EQ(SelectClipped(true), VK_TRUE);
+  EXPECT_EQ(SelectClipped(false), VK_FALSE);
+}
+
+TEST(VulkanSwapchainPolicyTest, OpaqueModeRequiresExactSupport) {
+  const auto selected = SelectCompositeAlpha(
+      false, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR |
+                 VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR);
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(*selected, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR);
+  EXPECT_FALSE(SelectCompositeAlpha(
+      false, VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR).has_value());
+}
+
+TEST(VulkanSwapchainPolicyTest, TransparentModeNeverFallsBackToOpaque) {
+  const auto selected = SelectCompositeAlpha(
+      true, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR |
+                VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR);
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(*selected, VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR);
+  EXPECT_FALSE(SelectCompositeAlpha(
+      true, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR).has_value());
+}
+
 TEST(VulkanSwapchainPolicyTest, UnboundedMaximumKeepsRequestedImageCount) {
   EXPECT_EQ(SelectImageCount(3, 2, 0), 3u);
 }

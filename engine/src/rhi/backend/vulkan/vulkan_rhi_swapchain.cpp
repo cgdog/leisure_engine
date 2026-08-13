@@ -2,6 +2,7 @@
 #include "vulkan_swapchain_policy.h"
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_format.h"
+#include "core/startup_trace.h"
 #include <leisure/core/logger.h>
 #include <vk_mem_alloc.h>
 #include <vulkan/vulkan.h>
@@ -29,6 +30,34 @@ namespace leisure {
         };
 
         /**
+         * Complete set of resources whose lifetime is tied to one native
+         * swapchain. Reconfiguration builds one of these off to the side and
+         * only exchanges it with the live members after every dependent
+         * resource has been created successfully.
+         */
+        struct SwapchainBundle {
+            SwapchainConfig config{};
+            std::vector<PresentationSync> presentation_sync;
+            size_t next_presentation_sync = 0;
+
+            VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+            std::vector<VkImage> images;
+            std::vector<VkImageView> image_views;
+            std::vector<RHITextureState> image_states;
+            uint32_t image_count = 0;
+            VkFormat swapchain_format = VK_FORMAT_B8G8R8A8_SRGB;
+            VkCompositeAlphaFlagBitsKHR composite_alpha =
+                VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+            bool capture_supported = false;
+
+            VkImage depth_image = VK_NULL_HANDLE;
+            VkImageView depth_image_view = VK_NULL_HANDLE;
+            VmaAllocation depth_allocation = VK_NULL_HANDLE;
+            VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
+            RHIFormat color_format = RHIFormat::B8G8R8A8_SRGB;
+        };
+
+        /**
          * @brief Constructs the implementation.
          */
         Impl() = default;
@@ -52,8 +81,6 @@ namespace leisure {
                         const SwapchainConfig& config) {
             vulkan_device_ = static_cast<VulkanRHIDevice*>(device);
             native_surface_ = surface;
-            config_ = config;
-
             // Get native Vulkan handles from RHIDevice
             instance_ = vulkan_device_->NativeInstance();
             physical_device_ = vulkan_device_->NativePhysicalDevice();
@@ -65,14 +92,13 @@ namespace leisure {
                 return false;
             }
 
-            if (!CreateSwapchain()) {
+            SwapchainBundle initial;
+            if (!CreateSwapchainBundle(config, VK_NULL_HANDLE, &initial)) {
                 LOG_ERROR("Failed to create swapchain");
                 return false;
             }
-            if (!CreatePresentationSync()) {
-                LOG_ERROR("Failed to create swapchain synchronization");
-                return false;
-            }
+            SwapWithCurrentBundle(initial);
+            ++swapchain_generation_;
 
             LOG_INFO("Swapchain created: {}x{}", config_.width, config_.height);
             return true;
@@ -86,24 +112,66 @@ namespace leisure {
          * @return true if recreation succeeds.
          */
         bool Recreate(uint32_t new_width, uint32_t new_height) {
-            // Wait for all in-flight frames to complete before recreating swapchain
-            vkDeviceWaitIdle(logical_device_);
-            DestroyPresentationSync();
+            SwapchainConfig requested = config_;
+            requested.width = new_width;
+            requested.height = new_height;
+            return Reconfigure(requested);
+        }
 
-            // Clean up existing swapchain resources
-            CleanupSwapchainOnly();
-            
-            config_.width = new_width;
-            config_.height = new_height;
-
-            if (!CreateSwapchain()) {
+        bool Reconfigure(const SwapchainConfig& requested) {
+            if (requested.width == 0 || requested.height == 0) {
                 return false;
             }
-            if (!CreatePresentationSync()) {
+            VkSurfaceCapabilitiesKHR capabilities{};
+            if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+                    physical_device_, surface_, &capabilities) != VK_SUCCESS) {
+                LOG_ERROR("Failed to query Vulkan surface capabilities for "
+                          "swapchain reconfiguration");
+                return false;
+            }
+            if (!vulkan_detail::SelectCompositeAlpha(
+                    requested.transparent,
+                    capabilities.supportedCompositeAlpha)) {
+                LOG_ERROR("Vulkan surface does not expose the exact requested "
+                          "{} composite-alpha mode",
+                          requested.transparent ? "PRE_MULTIPLIED" : "OPAQUE");
+                return false;
+            }
+            if (vkDeviceWaitIdle(logical_device_) != VK_SUCCESS) {
+                LOG_ERROR("Vulkan device did not become idle before swapchain "
+                          "reconfiguration");
                 return false;
             }
 
-            LOG_INFO("Swapchain recreated: {}x{}", new_width, new_height);
+            SwapchainBundle candidate;
+            if (!CreateSwapchainBundle(requested, swapchain_, &candidate)) {
+                // CreateSwapchainBundle owns and destroys only candidate
+                // resources on failure. The currently installed images,
+                // views, depth target, and presentation semaphores are never
+                // moved or destroyed by the failed transaction.
+                LOG_ERROR("Requested Vulkan swapchain transaction failed; "
+                          "the previous bundle remains installed");
+                // With oldSwapchain set, a successful native create may retire
+                // the prior handle before later candidate resources fail.
+                // Installed C++ objects remain owned, but acquire capability
+                // is no longer guaranteed, so never report this as a safe
+                // rollback to Engine.
+                if (candidate_creation_retired_old_swapchain_) {
+                    presentation_valid_ = false;
+                }
+                return false;
+            }
+
+            // candidate becomes current in one member exchange; candidate now
+            // owns the previous bundle, which is retired only after the new
+            // swapchain and every dependent object are known to be complete.
+            SwapWithCurrentBundle(candidate);
+            ++swapchain_generation_;
+            DestroySwapchainBundle(candidate);
+            presentation_valid_ = true;
+
+            LOG_INFO("Swapchain recreated: {}x{}, transparent={}",
+                     config_.width, config_.height, config_.transparent);
             return true;
         }
 
@@ -184,25 +252,42 @@ namespace leisure {
                 present_info.pWaitSemaphores = &wait_semaphore;
             }
 
+            const std::uint64_t serial = ++present_serial_;
             VkResult result = vkQueuePresentKHR(present_queue_, &present_info);
+            detail::WriteStartupTrace(
+                "vulkan.present",
+                "serial=" + std::to_string(serial) + ";result=" +
+                    std::to_string(static_cast<int>(result)) +
+                    ";composite_alpha=" +
+                    std::to_string(
+                        static_cast<std::uint32_t>(composite_alpha_)) +
+                    ";swapchain_generation=" +
+                    std::to_string(swapchain_generation_));
 
-            if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
-                LOG_WARN("Swapchain out of date or suboptimal during present");
+            if (result == VK_ERROR_OUT_OF_DATE_KHR) {
+                LOG_WARN("Swapchain out of date during present");
                 return false;
-            } else if (result != VK_SUCCESS) {
+            }
+            if (!vulkan_detail::IsSuccessfulPresentResult(result)) {
                 LOG_ERROR("Failed to present image: {}", static_cast<int>(result));
                 return false;
+            }
+            if (result == VK_SUBOPTIMAL_KHR) {
+                LOG_WARN("Swapchain suboptimal after a successful present");
             }
 
             return true;
         }
 
-        bool CreatePresentationSync() {
-            const uint32_t count = std::max(1u, swapchain_image_count_);
-            presentation_sync_.resize(count);
+        bool CreatePresentationSync(SwapchainBundle* bundle) {
+            if (!bundle) {
+                return false;
+            }
+            const uint32_t count = std::max(1u, bundle->image_count);
+            bundle->presentation_sync.resize(count);
             VkSemaphoreCreateInfo create_info{};
             create_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-            for (PresentationSync& sync : presentation_sync_) {
+            for (PresentationSync& sync : bundle->presentation_sync) {
                 if (vkCreateSemaphore(logical_device_, &create_info, nullptr,
                                       &sync.acquire_semaphore) != VK_SUCCESS ||
                     vkCreateSemaphore(logical_device_, &create_info, nullptr,
@@ -211,23 +296,8 @@ namespace leisure {
                     return false;
                 }
             }
-            next_presentation_sync_ = 0;
+            bundle->next_presentation_sync = 0;
             return true;
-        }
-
-        void DestroyPresentationSync() {
-            for (PresentationSync& sync : presentation_sync_) {
-                if (sync.acquire_semaphore != VK_NULL_HANDLE) {
-                    vkDestroySemaphore(logical_device_, sync.acquire_semaphore,
-                                       nullptr);
-                }
-                if (sync.render_finished_semaphore != VK_NULL_HANDLE) {
-                    vkDestroySemaphore(logical_device_,
-                                       sync.render_finished_semaphore, nullptr);
-                }
-            }
-            presentation_sync_.clear();
-            next_presentation_sync_ = 0;
         }
 
         /**
@@ -236,7 +306,7 @@ namespace leisure {
          * @return uint32_t Number of images.
          */
         uint32_t GetImageCount() const {
-            return swapchain_image_count_;
+            return presentation_valid_ ? swapchain_image_count_ : 0;
         }
 
         /**
@@ -529,18 +599,28 @@ namespace leisure {
             return true;
         }
 
-        /**
-         * @brief Creates the swapchain.
-         * 
-         * @return true if swapchain creation succeeds.
-         */
-        bool CreateSwapchain() {
+        /** Builds a complete candidate without mutating the installed bundle. */
+        bool CreateSwapchainBundle(const SwapchainConfig& requested,
+                                   VkSwapchainKHR old_swapchain,
+                                   SwapchainBundle* out_bundle) {
+            if (!out_bundle) {
+                return false;
+            }
+            SwapchainBundle candidate;
+            candidate.config = requested;
+            candidate_creation_retired_old_swapchain_ = false;
+
+            const auto fail = [&]() {
+                DestroySwapchainBundle(candidate);
+                return false;
+            };
+
             // Query surface capabilities
-            VkSurfaceCapabilitiesKHR capabilities;
+            VkSurfaceCapabilitiesKHR capabilities{};
             if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
                     physical_device_, surface_, &capabilities) != VK_SUCCESS) {
                 LOG_ERROR("Failed to query surface capabilities");
-                return false;
+                return fail();
             }
 
             // Choose surface format
@@ -548,24 +628,26 @@ namespace leisure {
                 ChooseSwapSurfaceFormat();
             if (!surface_format) {
                 LOG_ERROR("Vulkan surface exposes no supported sRGB format");
-                return false;
+                return fail();
             }
-            swapchain_format_ = surface_format->format;
-            if (!FromVulkanFormat(surface_format->format, &color_format_)) {
+            candidate.swapchain_format = surface_format->format;
+            if (!FromVulkanFormat(surface_format->format,
+                                  &candidate.color_format)) {
                 LOG_ERROR("Unsupported Vulkan swapchain format: {}",
                           static_cast<uint32_t>(surface_format->format));
-                return false;
+                return fail();
             }
             
             // Choose present mode
-            VkPresentModeKHR present_mode = ChooseSwapPresentMode();
+            VkPresentModeKHR present_mode =
+                ChooseSwapPresentMode(requested);
             
             // Choose extent
-            VkExtent2D extent = ChooseSwapExtent(capabilities);
+            VkExtent2D extent = ChooseSwapExtent(capabilities, requested);
 
             // Determine image count
             uint32_t image_count = vulkan_detail::SelectImageCount(
-                config_.max_frames_in_flight, capabilities.minImageCount,
+                requested.max_frames_in_flight, capabilities.minImageCount,
                 capabilities.maxImageCount);
 
             // Create swapchain
@@ -578,9 +660,10 @@ namespace leisure {
             create_info.imageExtent = extent;
             create_info.imageArrayLayers = 1;
             create_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-            capture_supported_ = (capabilities.supportedUsageFlags &
+            candidate.capture_supported =
+                (capabilities.supportedUsageFlags &
                  VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
-            if (capture_supported_) {
+            if (candidate.capture_supported) {
                 create_info.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
             } else {
                 LOG_WARN("Swapchain capture is disabled: surface does not support "
@@ -588,59 +671,82 @@ namespace leisure {
             }
             create_info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
             create_info.preTransform = capabilities.currentTransform;
-            create_info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-            if (config_.transparent) {
-                if ((capabilities.supportedCompositeAlpha &
-                     VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR) != 0) {
-                    create_info.compositeAlpha =
-                        VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
-                } else {
-                    LOG_WARN("Vulkan surface exposes no alpha composite mode; "
-                             "transparent presentation will be opaque");
-                }
+            const auto composite_alpha =
+                vulkan_detail::SelectCompositeAlpha(
+                    requested.transparent,
+                    capabilities.supportedCompositeAlpha);
+            if (!composite_alpha) {
+                LOG_ERROR("Vulkan surface does not expose the exact requested "
+                          "{} composite-alpha mode",
+                          requested.transparent ? "PRE_MULTIPLIED" : "OPAQUE");
+                return fail();
             }
+            create_info.compositeAlpha = *composite_alpha;
+            candidate.composite_alpha = *composite_alpha;
             create_info.presentMode = present_mode;
-            create_info.clipped = VK_TRUE;
-            create_info.oldSwapchain = VK_NULL_HANDLE;
+            create_info.clipped = vulkan_detail::SelectClipped(
+                requested.allow_present_clipping);
+            create_info.oldSwapchain = old_swapchain;
 
             if (vkCreateSwapchainKHR(logical_device_, &create_info, nullptr,
-                                     &swapchain_) != VK_SUCCESS) {
+                                     &candidate.swapchain) != VK_SUCCESS) {
                 LOG_ERROR("Failed to create swapchain");
-                return false;
+                return fail();
             }
+            candidate_creation_retired_old_swapchain_ =
+                old_swapchain != VK_NULL_HANDLE;
 
             // Get swapchain images
-            vkGetSwapchainImagesKHR(logical_device_, swapchain_, &image_count,
-                                    nullptr);
-            swapchain_images_.resize(image_count);
-            vkGetSwapchainImagesKHR(logical_device_, swapchain_, &image_count,
-                                    swapchain_images_.data());
-            swapchain_image_count_ = image_count;
-            image_states_.assign(image_count, RHITextureState::Undefined);
-            LOG_INFO("swapchain_image_count_: {}", swapchain_image_count_);
+            image_count = 0;
+            if (vkGetSwapchainImagesKHR(logical_device_, candidate.swapchain,
+                                        &image_count, nullptr) != VK_SUCCESS ||
+                image_count == 0) {
+                LOG_ERROR("Failed to query Vulkan swapchain image count");
+                return fail();
+            }
+            candidate.images.resize(image_count);
+            if (vkGetSwapchainImagesKHR(logical_device_, candidate.swapchain,
+                                        &image_count,
+                                        candidate.images.data()) != VK_SUCCESS ||
+                image_count == 0) {
+                LOG_ERROR("Failed to retrieve Vulkan swapchain images");
+                return fail();
+            }
+            candidate.images.resize(image_count);
+            candidate.image_count = image_count;
+            candidate.image_states.assign(image_count,
+                                          RHITextureState::Undefined);
+            LOG_INFO("swapchain_image_count_: {}", candidate.image_count);
 
             // Create image views
-            image_views_.resize(image_count);
+            candidate.image_views.resize(image_count);
             for (uint32_t i = 0; i < image_count; ++i) {
-                image_views_[i] =
-                    CreateImageView(swapchain_images_[i], surface_format->format,
-                                    VK_IMAGE_ASPECT_COLOR_BIT);
-                if (image_views_[i] == VK_NULL_HANDLE) {
+                candidate.image_views[i] = CreateImageView(
+                    candidate.images[i], surface_format->format,
+                    VK_IMAGE_ASPECT_COLOR_BIT);
+                if (candidate.image_views[i] == VK_NULL_HANDLE) {
                     LOG_ERROR("Failed to create image view {}", i);
-                    return false;
+                    return fail();
                 }
             }
 
             // Create depth buffer
-            if (!CreateDepthBuffer(extent.width, extent.height)) {
+            if (!CreateDepthBuffer(extent.width, extent.height, &candidate)) {
                 LOG_ERROR("Failed to create depth buffer");
-                return false;
+                return fail();
             }
 
-            config_.width = extent.width;
-            config_.height = extent.height;
+            if (!CreatePresentationSync(&candidate)) {
+                LOG_ERROR("Failed to create swapchain synchronization");
+                return fail();
+            }
+
+            candidate.config.width = extent.width;
+            candidate.config.height = extent.height;
 
             LOG_INFO("Swapchain created with {} images", image_count);
+            *out_bundle = std::move(candidate);
+            candidate_creation_retired_old_swapchain_ = false;
             return true;
         }
 
@@ -666,7 +772,8 @@ namespace leisure {
          * 
          * @return VkPresentModeKHR Chosen present mode.
          */
-        VkPresentModeKHR ChooseSwapPresentMode() {
+        VkPresentModeKHR ChooseSwapPresentMode(
+            const SwapchainConfig& config) {
             uint32_t present_mode_count;
             vkGetPhysicalDeviceSurfacePresentModesKHR(physical_device_, surface_,
                                                       &present_mode_count, nullptr);
@@ -677,8 +784,7 @@ namespace leisure {
                                                       present_modes.data());
 
             return vulkan_detail::SelectPresentMode(
-                config_.presentation_policy,
-                                                     present_modes);
+                config.presentation_policy, present_modes);
         }
 
         /**
@@ -687,15 +793,17 @@ namespace leisure {
          * @param capabilities Surface capabilities.
          * @return VkExtent2D Chosen extent.
          */
-        VkExtent2D ChooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities) {
+        VkExtent2D ChooseSwapExtent(
+            const VkSurfaceCapabilitiesKHR& capabilities,
+            const SwapchainConfig& config) {
             if (capabilities.currentExtent.width != UINT32_MAX) {
                 return capabilities.currentExtent;
             }
 
             VkExtent2D actual_extent = {
-                std::clamp(config_.width, capabilities.minImageExtent.width,
+                std::clamp(config.width, capabilities.minImageExtent.width,
                            capabilities.maxImageExtent.width),
-                std::clamp(config_.height, capabilities.minImageExtent.height,
+                std::clamp(config.height, capabilities.minImageExtent.height,
                            capabilities.maxImageExtent.height)};
 
             return actual_extent;
@@ -739,7 +847,11 @@ namespace leisure {
         /**
          * @brief Creates the depth buffer image and image view.
          */
-        bool CreateDepthBuffer(uint32_t width, uint32_t height) {
+        bool CreateDepthBuffer(uint32_t width, uint32_t height,
+                               SwapchainBundle* bundle) {
+            if (!bundle) {
+                return false;
+            }
             // Find a suitable depth format
             VkFormat depth_format = VK_FORMAT_D32_SFLOAT;
             VkFormatProperties props;
@@ -778,20 +890,22 @@ namespace leisure {
 
             VmaAllocator vma_allocator = vulkan_device_->NativeVmaAllocator();
             if (vmaCreateImage(vma_allocator, &image_info, &alloc_info,
-                               &depth_image_, &depth_allocation_,
+                               &bundle->depth_image,
+                               &bundle->depth_allocation,
                                nullptr) != VK_SUCCESS) {
                 LOG_ERROR("Failed to create depth image");
                 return false;
             }
 
-            depth_image_view_ = CreateImageView(depth_image_, depth_format,
-                                                VK_IMAGE_ASPECT_DEPTH_BIT);
-            if (depth_image_view_ == VK_NULL_HANDLE) {
+            bundle->depth_image_view = CreateImageView(
+                bundle->depth_image, depth_format,
+                VK_IMAGE_ASPECT_DEPTH_BIT);
+            if (bundle->depth_image_view == VK_NULL_HANDLE) {
                 LOG_ERROR("Failed to create depth image view");
                 return false;
             }
 
-            depth_format_ = depth_format;
+            bundle->depth_format = depth_format;
             LOG_INFO("Depth buffer created: {}x{}", width, height);
             return true;
         }
@@ -800,9 +914,9 @@ namespace leisure {
          * @brief Cleans up all resources.
          */
         void Cleanup() {
-            CleanupSwapchainOnly();
-
-            DestroyPresentationSync();
+            SwapchainBundle current;
+            SwapWithCurrentBundle(current);
+            DestroySwapchainBundle(current);
 
             if (surface_ != VK_NULL_HANDLE) {
                 vkDestroySurfaceKHR(instance_, surface_, nullptr);
@@ -810,38 +924,76 @@ namespace leisure {
             }
         }
 
-        /**
-         * @brief Cleans up only swapchain-related resources.
-         */
-        void CleanupSwapchainOnly() {
-            // Destroy depth resources
-            if (depth_image_view_ != VK_NULL_HANDLE) {
-                vkDestroyImageView(logical_device_, depth_image_view_, nullptr);
-                depth_image_view_ = VK_NULL_HANDLE;
+        void DestroySwapchainBundle(SwapchainBundle& bundle) {
+            for (PresentationSync& sync : bundle.presentation_sync) {
+                if (sync.acquire_semaphore != VK_NULL_HANDLE) {
+                    vkDestroySemaphore(logical_device_, sync.acquire_semaphore,
+                                       nullptr);
+                    sync.acquire_semaphore = VK_NULL_HANDLE;
+                }
+                if (sync.render_finished_semaphore != VK_NULL_HANDLE) {
+                    vkDestroySemaphore(logical_device_,
+                                       sync.render_finished_semaphore, nullptr);
+                    sync.render_finished_semaphore = VK_NULL_HANDLE;
+                }
             }
-            if (depth_image_ != VK_NULL_HANDLE) {
-                vmaDestroyImage(vulkan_device_->NativeVmaAllocator(), depth_image_,
-                                depth_allocation_);
-                depth_image_ = VK_NULL_HANDLE;
-                depth_allocation_ = VK_NULL_HANDLE;
+            bundle.presentation_sync.clear();
+            bundle.next_presentation_sync = 0;
+
+            // Destroy depth resources
+            if (bundle.depth_image_view != VK_NULL_HANDLE) {
+                vkDestroyImageView(logical_device_, bundle.depth_image_view,
+                                   nullptr);
+                bundle.depth_image_view = VK_NULL_HANDLE;
+            }
+            if (bundle.depth_image != VK_NULL_HANDLE) {
+                vmaDestroyImage(vulkan_device_->NativeVmaAllocator(),
+                                bundle.depth_image,
+                                bundle.depth_allocation);
+                bundle.depth_image = VK_NULL_HANDLE;
+                bundle.depth_allocation = VK_NULL_HANDLE;
             }
 
             // Destroy image views
-            for (auto& image_view : image_views_) {
+            for (auto& image_view : bundle.image_views) {
                 if (image_view != VK_NULL_HANDLE) {
                     vkDestroyImageView(logical_device_, image_view, nullptr);
                     image_view = VK_NULL_HANDLE;
                 }
             }
-            image_views_.clear();
+            bundle.image_views.clear();
 
-            swapchain_images_.clear();
-            image_states_.clear();
+            bundle.images.clear();
+            bundle.image_states.clear();
             
-            if (swapchain_ != VK_NULL_HANDLE) {
-                vkDestroySwapchainKHR(logical_device_, swapchain_, nullptr);
-                swapchain_ = VK_NULL_HANDLE;
+            if (bundle.swapchain != VK_NULL_HANDLE) {
+                vkDestroySwapchainKHR(logical_device_, bundle.swapchain,
+                                      nullptr);
+                bundle.swapchain = VK_NULL_HANDLE;
             }
+            bundle.image_count = 0;
+            bundle.capture_supported = false;
+        }
+
+        /** Exchanges every installed swapchain-dependent member as one unit. */
+        void SwapWithCurrentBundle(SwapchainBundle& bundle) {
+            using std::swap;
+            swap(config_, bundle.config);
+            swap(presentation_sync_, bundle.presentation_sync);
+            swap(next_presentation_sync_, bundle.next_presentation_sync);
+            swap(swapchain_, bundle.swapchain);
+            swap(swapchain_images_, bundle.images);
+            swap(image_views_, bundle.image_views);
+            swap(image_states_, bundle.image_states);
+            swap(swapchain_image_count_, bundle.image_count);
+            swap(swapchain_format_, bundle.swapchain_format);
+            swap(composite_alpha_, bundle.composite_alpha);
+            swap(capture_supported_, bundle.capture_supported);
+            swap(depth_image_, bundle.depth_image);
+            swap(depth_image_view_, bundle.depth_image_view);
+            swap(depth_allocation_, bundle.depth_allocation);
+            swap(depth_format_, bundle.depth_format);
+            swap(color_format_, bundle.color_format);
         }
 
         // Configuration
@@ -868,7 +1020,13 @@ namespace leisure {
         std::vector<RHITextureState> image_states_;
         uint32_t swapchain_image_count_ = 0;
         VkFormat swapchain_format_ = VK_FORMAT_B8G8R8A8_SRGB;
+        VkCompositeAlphaFlagBitsKHR composite_alpha_ =
+            VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        std::uint64_t present_serial_ = 0;
+        std::uint64_t swapchain_generation_ = 0;
         bool capture_supported_ = false;
+        bool presentation_valid_ = true;
+        bool candidate_creation_retired_old_swapchain_ = false;
 
         // Depth buffer
         VkImage depth_image_ = VK_NULL_HANDLE;
@@ -891,6 +1049,10 @@ namespace leisure {
 
     bool VulkanRHISwapchain::Recreate(uint32_t new_width, uint32_t new_height) {
         return impl_->Recreate(new_width, new_height);
+    }
+
+    bool VulkanRHISwapchain::Reconfigure(const SwapchainConfig& config) {
+        return impl_->Reconfigure(config);
     }
 
     bool VulkanRHISwapchain::AcquireNextImage(RHIAcquiredImage* out_image) {

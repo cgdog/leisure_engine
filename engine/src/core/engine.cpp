@@ -1,5 +1,9 @@
 #include "leisure/core/engine.h"
 #include "core/frame_scheduler.h"
+#include "core/startup_trace.h"
+#include "core/transparent_presentation_policy.h"
+#include "core/window_reveal_startup_policy.h"
+#include "core/external_cover_handoff_policy.h"
 #include "leisure/core/application.h"
 #include "leisure/core/render_asset_manager.h"
 #include "leisure/core/resource_manager.h"
@@ -16,6 +20,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <leisure/core/logger.h>
 #include <optional>
 #include <span>
@@ -37,6 +42,27 @@
 
 namespace leisure {
 namespace {
+const char* FirstPresentHandoffResultName(
+    FirstPresentHandoffResult result) {
+  switch (result) {
+    case FirstPresentHandoffResult::Completed:
+      return "completed";
+    case FirstPresentHandoffResult::CoverRestored:
+      return "cover_restored";
+    case FirstPresentHandoffResult::MainPreserved:
+      return "main_preserved";
+    case FirstPresentHandoffResult::Failed:
+      return "failed";
+  }
+  return "unknown";
+}
+
+#if defined(_WIN32)
+constexpr bool kDeferWindowsShellIntegrationsForFirstPresent = true;
+#else
+constexpr bool kDeferWindowsShellIntegrationsForFirstPresent = false;
+#endif
+
 RHINativeSurface ToRHINativeSurface(const WindowNativeHandle &window_handle) {
   RHINativeSurface surface;
   surface.handle = window_handle.handle;
@@ -100,6 +126,7 @@ struct Engine::FrameRunContext {
   RHIAcquiredImage acquired_image;
   std::vector<PhaseTiming> phase_timings;
   bool rendering_suspended = false;
+  bool first_present_reveal_armed = false;
 
   bool Execute() {
     const FrameScheduler frame_scheduler;
@@ -311,7 +338,7 @@ struct Engine::FrameRunContext {
     if (rendering_suspended) {
       return true;
     }
-    if (!engine->ApplyPendingFramebufferResize()) {
+    if (!engine->ApplyPendingPresentationChanges()) {
       engine->shutdown_requested_ = true;
       return false;
     }
@@ -642,6 +669,13 @@ struct Engine::FrameRunContext {
       LOG_ERROR("Failed to render frame");
       return false;
     }
+    if (detail::ResolveExternalCoverStaging(
+            engine->window_reveal_after_first_present_pending_,
+            engine->config_.window_first_present_reveal_mode ==
+                FirstPresentRevealMode::ExternalOpaqueCover) &&
+        engine->window_external_cover_visible_frame_pending_) {
+      engine->window_external_cover_visible_frame_rendered_ = true;
+    }
     return true;
   }
 
@@ -654,13 +688,45 @@ struct Engine::FrameRunContext {
   }
 
   bool SubmitFrame() {
+    if (engine->window_reveal_after_first_present_pending_) {
+      if (engine->shutdown_requested_) {
+        LOG_INFO("First-present staging canceled before frame submission");
+        if (engine->window_ &&
+            !engine->window_->CancelFirstPresentReveal()) {
+          LOG_ERROR("Failed to cancel startup presentation before shutdown");
+        }
+        return false;
+      }
+      if (!engine->window_) {
+        LOG_ERROR("Cannot prepare the first-present reveal because the owned "
+                  "window is unavailable");
+        engine->shutdown_requested_ = true;
+        return false;
+      }
+      if (!engine->ApplyDeferredFirstPresentWindowState()) {
+        engine->shutdown_requested_ = true;
+        return false;
+      }
+      const int framebuffer_width = engine->window_->GetFramebufferWidth();
+      const int framebuffer_height = engine->window_->GetFramebufferHeight();
+      if (framebuffer_width > 0 && framebuffer_height > 0 &&
+          (static_cast<uint32_t>(framebuffer_width) !=
+               engine->renderer_->GetRenderWidth() ||
+           static_cast<uint32_t>(framebuffer_height) !=
+               engine->renderer_->GetRenderHeight())) {
+        engine->QueueFramebufferResize(framebuffer_width,
+                                       framebuffer_height);
+      }
+    }
+
     const uint64_t signal_value = engine->next_frame_fence_value_++;
     if (!engine->graphics_queue_->Submit({
             .command_buffers = {command_buffer},
             .signal_fences = {{engine->frame_fence_.get(), signal_value}},
             .present_token = acquired_image.present_token.get(),
-        })) {
+      })) {
       LOG_ERROR("Failed to submit frame {}", engine->current_frame_);
+      engine->shutdown_requested_ = true;
       return false;
     }
     engine->frame_fence_values_[engine->current_frame_] = signal_value;
@@ -670,6 +736,12 @@ struct Engine::FrameRunContext {
   }
 
   bool CaptureScreenshot() {
+    // Do not insert a second readback stall in the deliberately narrow
+    // Submit->fence->Arm->Present startup transaction. Keep the request queued
+    // for the first ordinary frame after reveal.
+    if (engine->window_reveal_after_first_present_pending_) {
+      return true;
+    }
     if (!engine->screenshot_request_path_.empty()) {
       engine->frame_fence_->Wait(
           engine->frame_fence_values_[engine->current_frame_], UINT64_MAX);
@@ -692,8 +764,237 @@ struct Engine::FrameRunContext {
   }
 
   bool PresentFrame() {
-    if (!engine->swapchain_->Present(std::move(acquired_image))) {
+    const bool external_cover_mode = detail::ResolveExternalCoverStaging(
+        engine->window_reveal_after_first_present_pending_,
+        engine->config_.window_first_present_reveal_mode ==
+            FirstPresentRevealMode::ExternalOpaqueCover);
+    const bool pending_staged_resize =
+        engine->window_reveal_after_first_present_pending_ &&
+        engine->pending_framebuffer_resize_.load(
+            std::memory_order_acquire) != 0;
+    if (engine->window_reveal_after_first_present_pending_ &&
+        !pending_staged_resize) {
+      const uint64_t submitted_frame_value =
+          engine->frame_fence_values_[engine->current_frame_];
+      if (!engine->frame_fence_ ||
+          !engine->frame_fence_->Wait(submitted_frame_value, UINT64_MAX)) {
+        LOG_ERROR("Failed to complete the submitted first frame before Present");
+        if (engine->window_ &&
+            !engine->window_->CancelFirstPresentReveal()) {
+          LOG_ERROR("Failed to restore the startup cloak after fence failure");
+        }
+        engine->shutdown_requested_ = true;
+        return false;
+      }
+      if (engine->shutdown_requested_) {
+        LOG_INFO("First-present window reveal canceled by shutdown request");
+        if (engine->window_ &&
+            !engine->window_->CancelFirstPresentReveal()) {
+          LOG_ERROR("Failed to cancel the startup reveal on shutdown");
+        }
+        return false;
+      }
+      if (external_cover_mode) {
+        // External-cover staging arms the native show after a hidden warm-up
+        // Present. This frame therefore begins only after Arm/show, and its
+        // full render/submit/fence/Present is the image handed to the user.
+        first_present_reveal_armed =
+            detail::ResolveExternalCoverVisibleFrameReady(
+                engine->window_external_cover_visible_frame_pending_,
+                engine->window_external_cover_visible_frame_rendered_);
+        if (engine->window_external_cover_visible_frame_pending_ &&
+            !first_present_reveal_armed) {
+          LOG_ERROR("External-cover handoff rejected a frame that was not "
+                    "rendered after the native show was armed");
+          if (engine->window_ &&
+              !engine->window_->CancelFirstPresentReveal()) {
+            LOG_ERROR("Failed to cancel an unrendered external-cover frame");
+          }
+          engine->shutdown_requested_ = true;
+          return false;
+        }
+      } else {
+        const FirstPresentRevealArmResult arm_result = engine->window_
+            ? engine->window_->ArmFirstPresentReveal()
+            : FirstPresentRevealArmResult::FatalFailure;
+        if (arm_result != FirstPresentRevealArmResult::Succeeded) {
+          LOG_ERROR("Failed to arm the window immediately before its first "
+                    "Present");
+          if (engine->window_ &&
+              !engine->window_->CancelFirstPresentReveal()) {
+            LOG_ERROR("Failed to restore the startup cloak after arm "
+                      "failure");
+          }
+          engine->shutdown_requested_ = true;
+          return false;
+        }
+        first_present_reveal_armed = true;
+      }
+    }
+    const bool present_succeeded =
+        engine->swapchain_->Present(std::move(acquired_image));
+    const auto external_cover_action = external_cover_mode
+        ? detail::ResolveExternalCoverAfterPresent(
+              engine->window_external_cover_visible_frame_pending_,
+              present_succeeded)
+        : detail::ExternalCoverPresentAction::KeepHidden;
+    if (!present_succeeded) {
       LOG_WARN("Failed to present frame");
+      if (external_cover_action ==
+                  detail::ExternalCoverPresentAction::RestageHidden ||
+          (!external_cover_mode && first_present_reveal_armed)) {
+        const bool canceled =
+            engine->window_ && engine->window_->CancelFirstPresentReveal();
+        const bool restaged = canceled &&
+            engine->window_->PrepareFirstPresentReveal();
+        engine->window_external_cover_visible_frame_pending_ = false;
+        engine->window_external_cover_visible_frame_rendered_ = false;
+        if (!restaged) {
+          LOG_ERROR("Failed to restore the cloaked startup state after a "
+                    "first-present failure");
+          engine->shutdown_requested_ = true;
+          return false;
+        }
+      }
+      return true;
+    }
+
+    if (pending_staged_resize) {
+      LOG_INFO("First-present staging remains active until a frame at the "
+               "deferred framebuffer extent is ready");
+      return true;
+    }
+    if (external_cover_action ==
+        detail::ExternalCoverPresentAction::ArmForNextFrame) {
+      if (!engine->first_present_handoff_callback_) {
+        LOG_ERROR("External opaque-cover startup has no handoff callback");
+        if (engine->window_ &&
+            !engine->window_->CancelFirstPresentReveal()) {
+          LOG_ERROR("Failed to cancel callback-less startup staging");
+        }
+        engine->shutdown_requested_ = true;
+        return false;
+      }
+      const FirstPresentRevealArmResult arm_result = engine->window_
+          ? engine->window_->ArmFirstPresentReveal()
+          : FirstPresentRevealArmResult::FatalFailure;
+      const auto arm_action =
+          detail::ResolveExternalCoverArmSchedulingAction(arm_result);
+      if (arm_action == detail::ExternalCoverArmSchedulingAction::
+                            RetryAfterNextWarmupPresent) {
+        engine->window_external_cover_visible_frame_pending_ = false;
+        engine->window_external_cover_visible_frame_rendered_ = false;
+        LOG_WARN("External-cover startup Arm failed after a verified native "
+                 "hide/flush/readback rollback; retrying after the next "
+                 "successful warm-up Present");
+        detail::WriteStartupTrace(
+            "engine.external_cover.arm_retry",
+            "action=retry_after_next_warmup_present");
+        return true;
+      }
+      if (arm_action ==
+          detail::ExternalCoverArmSchedulingAction::Shutdown) {
+        LOG_ERROR("Failed to show the startup window beneath its external "
+                  "opaque cover; native rollback was not verified");
+        if (engine->window_ &&
+            !engine->window_->CancelFirstPresentReveal()) {
+          LOG_ERROR("Failed to cancel external-cover startup after arm "
+                    "failure");
+        }
+        engine->shutdown_requested_ = true;
+        return false;
+      }
+      engine->window_external_cover_visible_frame_pending_ = true;
+      engine->window_external_cover_visible_frame_rendered_ = false;
+      LOG_INFO("External-cover startup armed; waiting for a fresh visible "
+               "render/submit/fence/Present before handoff");
+      return true;
+    }
+    if (first_present_reveal_armed &&
+        (!external_cover_mode ||
+         external_cover_action ==
+             detail::ExternalCoverPresentAction::Handoff)) {
+      if (!engine->window_->RevealAfterFirstPresent()) {
+        LOG_ERROR("Failed to reveal the window after its first present");
+        if (!engine->window_->CancelFirstPresentReveal()) {
+          LOG_ERROR("Failed to cancel startup presentation after reveal "
+                    "commit failed");
+        }
+        engine->shutdown_requested_ = true;
+        return false;
+      }
+      FirstPresentHandoffResult handoff_result =
+          FirstPresentHandoffResult::Completed;
+      if (external_cover_mode) {
+        // Consume the member before invoking user code. The local copy keeps
+        // its target alive if the callback reconfigures the Engine, while the
+        // one-shot contract cannot leak a stale application capture into a
+        // later Engine lifecycle.
+        const auto handoff = engine->first_present_handoff_callback_;
+        engine->first_present_handoff_callback_ = {};
+        handoff_result = FirstPresentHandoffResult::Failed;
+        if (handoff) {
+          try {
+            handoff_result = handoff(*engine->window_);
+          } catch (const std::exception& exception) {
+            (void)exception;
+            LOG_ERROR("External opaque-cover handoff threw: {}",
+                      exception.what());
+          } catch (...) {
+            LOG_ERROR("External opaque-cover handoff threw an unknown "
+                      "exception");
+          }
+        } else {
+          LOG_ERROR("External opaque-cover handoff callback was cleared "
+                    "after startup arm");
+        }
+      }
+      detail::WriteStartupTrace(
+          "engine.external_cover.handoff_result",
+          std::string("result=") +
+              FirstPresentHandoffResultName(handoff_result));
+      const auto handoff_action =
+          detail::ResolveExternalCoverHandoffAction(handoff_result);
+      if (handoff_action !=
+          detail::ExternalCoverHandoffAction::Complete) {
+        if (handoff_action == detail::ExternalCoverHandoffAction::
+                                  CancelMainAfterVerifiedCoverRestore) {
+          LOG_ERROR("Application restored its external opaque cover after a "
+                    "failed handoff");
+          if (engine->window_->CancelFirstPresentReveal()) {
+            engine->window_reveal_after_first_present_pending_ = false;
+          } else {
+            LOG_ERROR("Failed to hide and flush the main window behind the "
+                      "verified restored cover");
+          }
+        } else {
+          // RevealAfterFirstPresent already committed the native staging
+          // transaction. The callback could not verify a restored cover, so
+          // an additional Cancel would manufacture a two-hidden-window gap.
+          // Explicitly terminate the scheduling state as a failure while
+          // leaving the last potentially visible main surface untouched.
+          engine->window_reveal_after_first_present_pending_ = false;
+          if (handoff_result == FirstPresentHandoffResult::MainPreserved) {
+            LOG_ERROR("External opaque-cover handoff failed; the verified "
+                      "main surface will remain published until shutdown");
+          } else {
+            LOG_ERROR("External opaque-cover handoff and recovery could not "
+                      "be verified; preserving native visibility state until "
+                      "shutdown");
+          }
+        }
+        engine->window_external_cover_visible_frame_pending_ = false;
+        engine->window_external_cover_visible_frame_rendered_ = false;
+        engine->shutdown_requested_ = true;
+        return false;
+      }
+      engine->window_reveal_after_first_present_pending_ =
+          detail::ResolveWindowRevealPendingAfterAttempt(
+              engine->window_reveal_after_first_present_pending_, true,
+              true);
+      engine->window_external_cover_visible_frame_pending_ = false;
+      engine->window_external_cover_visible_frame_rendered_ = false;
+      LOG_INFO("Window revealed after its first successful present");
     }
     return true;
   }
@@ -760,10 +1061,56 @@ bool Engine::Initialize(const EngineConfig &config) {
   LOG_INFO("Engine Initialize()");
 
   config_ = config;
+  const bool host_owns_window = config.external_macos_metal_layer != nullptr;
+#if !defined(_WIN32)
+  if (!host_owns_window &&
+      config.window_first_present_reveal_mode ==
+          FirstPresentRevealMode::ExternalOpaqueCover) {
+    LOG_ERROR("External opaque-cover startup is supported only for "
+              "engine-owned Windows windows");
+    return false;
+  }
+#endif
+  if (!host_owns_window &&
+      config.window_first_present_reveal_mode ==
+          FirstPresentRevealMode::ExternalOpaqueCover) {
+    if (!config.window_reveal_after_first_present ||
+        config.window_transparent ||
+        config.window_decorated ||
+        config.window_mode != WindowMode::Windowed ||
+        config.desktop_integration != DesktopIntegrationMode::Normal ||
+        config.tray_icon.visible || config.window_always_on_top) {
+      LOG_ERROR("External opaque-cover startup requires first-present "
+                "reveal, an opaque undecorated windowed bootstrap, normal desktop "
+                "integration, no startup tray icon, and a non-topmost main "
+                "window");
+      return false;
+    }
+  }
+  const auto reveal_state = detail::ResolveWindowRevealStartup(
+      config.window_initially_visible,
+      config.window_reveal_after_first_present,
+      config.external_macos_metal_layer != nullptr,
+      kDeferWindowsShellIntegrationsForFirstPresent);
+  window_reveal_after_first_present_pending_ =
+      reveal_state.reveal_pending;
+  window_external_cover_visible_frame_pending_ = false;
+  window_external_cover_visible_frame_rendered_ = false;
   pending_framebuffer_resize_.store(0, std::memory_order_relaxed);
-  return InitializeRuntimeServices(config) && InitializeWindow(config) &&
-         InitializeGraphics(config) && InitializeUserInterfaces(config) &&
-         FinalizeInitialization();
+  transparent_presentation_state_ = {
+      .capable = config.window_transparency_capable ||
+                 config.window_transparent,
+      .desired = config.window_transparent,
+      .committed = config.window_transparent,
+  };
+  const bool initialized =
+      InitializeRuntimeServices(config) && InitializeWindow(config) &&
+      InitializeGraphics(config) && InitializeUserInterfaces(config) &&
+      FinalizeInitialization();
+  if (!initialized && window_reveal_after_first_present_pending_ && window_) {
+    CancelPendingFirstPresentPresentation("initialization failure");
+  }
+  return initialized;
 }
 
 bool Engine::InitializeRuntimeServices(const EngineConfig &config) {
@@ -832,14 +1179,37 @@ bool Engine::InitializeRuntimeServices(const EngineConfig &config) {
 }
 
 bool Engine::InitializeWindow(const EngineConfig &config) {
+  const auto reveal_state = detail::ResolveWindowRevealStartup(
+      config.window_initially_visible,
+      config.window_reveal_after_first_present,
+      config.external_macos_metal_layer != nullptr,
+      kDeferWindowsShellIntegrationsForFirstPresent);
   WindowConfig window_config;
   window_config.title = config.window_title;
   window_config.width = config.window_width;
   window_config.height = config.window_height;
-  window_config.visible = config.window_initially_visible;
+  window_config.visible = reveal_state.create_visible;
+  window_config.first_present_reveal_mode = reveal_state.reveal_pending
+      ? config.window_first_present_reveal_mode
+      : FirstPresentRevealMode::PlatformDefault;
   window_config.resizable = true;
-  window_config.mode = config.window_mode;
-  window_config.decorated = config.window_decorated;
+  window_config.mode = reveal_state.defer_window_mode
+                           ? WindowMode::Windowed
+                           : config.window_mode;
+  const bool defer_initial_decoration =
+      detail::ShouldDeferInitialWindowDecorationForAlphaComposition(
+#if defined(_WIN32)
+          config.graphics_backend == RHIBackend::D3D12,
+#else
+          false,
+#endif
+          config.window_transparency_capable || config.window_transparent,
+          config.window_decorated);
+  if (defer_initial_decoration) {
+    window_config.visible = false;
+  }
+  window_config.decorated =
+      defer_initial_decoration ? false : config.window_decorated;
   window_config.transparent = config.window_transparent;
   window_config.transparent_framebuffer =
       config.window_transparency_capable || config.window_transparent;
@@ -848,6 +1218,14 @@ bool Engine::InitializeWindow(const EngineConfig &config) {
   window_config.activation_policy = config.window_activation_policy;
   window_config.desktop_integration = config.desktop_integration;
   window_config.tray_icon = config.tray_icon;
+#if defined(_WIN32)
+  if (reveal_state.defer_desktop_integration) {
+    window_config.desktop_integration = DesktopIntegrationMode::Normal;
+  }
+  if (reveal_state.defer_tray_icon) {
+    window_config.tray_icon.visible = false;
+  }
+#endif
   if (config.external_macos_metal_layer) {
     window_config.external_surface_type =
         WindowNativeHandleType::MacOSMetalLayer;
@@ -862,6 +1240,12 @@ bool Engine::InitializeWindow(const EngineConfig &config) {
 
   if (!window_->Initialize()) {
     LOG_ERROR("Failed to initialize window");
+    return false;
+  }
+
+  if (window_reveal_after_first_present_pending_ &&
+      !window_->PrepareFirstPresentReveal()) {
+    LOG_ERROR("Failed to prepare the owned window for first-present reveal");
     return false;
   }
 
@@ -925,7 +1309,53 @@ bool Engine::InitializeWindow(const EngineConfig &config) {
         if (event_bus_)
           event_bus_->Publish(event);
       });
+
   return true;
+}
+
+bool Engine::ApplyDeferredFirstPresentWindowState() {
+  if (!window_) {
+    LOG_ERROR("Cannot apply deferred window state without an owned window");
+    return false;
+  }
+  if (config_.window_mode != WindowMode::Windowed &&
+      !window_->SetWindowMode(config_.window_mode)) {
+    LOG_ERROR("Failed to enable deferred window mode before startup "
+              "presentation");
+    return false;
+  }
+#if defined(_WIN32)
+  if (config_.desktop_integration != DesktopIntegrationMode::Normal &&
+      !window_->SetDesktopIntegration(config_.desktop_integration)) {
+    LOG_ERROR("Failed to enable deferred desktop integration before startup "
+              "presentation");
+    return false;
+  }
+  if (config_.tray_icon.visible &&
+      !window_->SetTrayIcon(config_.tray_icon)) {
+    LOG_ERROR("Failed to enable deferred tray icon before startup "
+              "presentation");
+    return false;
+  }
+#endif
+  return true;
+}
+
+void Engine::CancelPendingFirstPresentPresentation(const char* context) {
+  (void)context;
+  if (config_.window_first_present_reveal_mode ==
+      FirstPresentRevealMode::ExternalOpaqueCover) {
+    first_present_handoff_callback_ = {};
+  }
+  if (!window_reveal_after_first_present_pending_ || !window_) return;
+  if (!window_->CancelFirstPresentReveal()) {
+    LOG_ERROR("Failed to cancel first-present staging during {}",
+              context ? context : "unknown lifecycle transition");
+    return;
+  }
+  window_reveal_after_first_present_pending_ = false;
+  window_external_cover_visible_frame_pending_ = false;
+  window_external_cover_visible_frame_rendered_ = false;
 }
 
 bool Engine::InitializeGraphics(const EngineConfig &config) {
@@ -958,6 +1388,10 @@ bool Engine::InitializeGraphics(const EngineConfig &config) {
     LOG_INFO("Window closed during RHI initialization");
     return false;
   }
+
+  if (window_reveal_after_first_present_pending_) {
+    LOG_INFO("Window reveal deferred until the first successful present");
+  }
   if (performance_stats_) {
     performance_stats_->SetRHIBackendName(
         GetRHIBackendName(rhi_device_->GetBackend()));
@@ -970,8 +1404,15 @@ bool Engine::InitializeGraphics(const EngineConfig &config) {
   swapchain_config.height =
       static_cast<uint32_t>(window_->GetFramebufferHeight());
   swapchain_config.max_frames_in_flight = config.max_frames_in_flight;
-  swapchain_config.transparent =
-      config.window_transparency_capable || config.window_transparent;
+  swapchain_config.allow_present_clipping =
+      !detail::ResolveExternalCoverStaging(
+          window_reveal_after_first_present_pending_,
+          config.window_first_present_reveal_mode ==
+              FirstPresentRevealMode::ExternalOpaqueCover);
+  // Native alpha capability belongs to the window. The swapchain starts in
+  // the requested active mode, so an opaque launch never accidentally selects
+  // a compositor alpha path merely because transparency may be enabled later.
+  swapchain_config.transparent = config.window_transparent;
   swapchain_config.presentation_policy = config.presentation_policy;
 
   swapchain_ = CreateRHISwapchain(config.graphics_backend);
@@ -990,6 +1431,29 @@ bool Engine::InitializeGraphics(const EngineConfig &config) {
   if (!swapchain_->Initialize(rhi_device_.get(), native_surface,
                               swapchain_config)) {
     LOG_ERROR("Failed to initialize swapchain");
+    return false;
+  }
+  const bool deferred_initial_decoration =
+      detail::ShouldDeferInitialWindowDecorationForAlphaComposition(
+#if defined(_WIN32)
+          config.graphics_backend == RHIBackend::D3D12,
+#else
+          false,
+#endif
+          config.window_transparency_capable || config.window_transparent,
+          config.window_decorated);
+  if (deferred_initial_decoration &&
+      (!window_->SetDecorated(true) || !window_->IsDecorated())) {
+    LOG_ERROR("Failed to restore the requested window decoration after "
+              "initializing alpha composition");
+    return false;
+  }
+  if (deferred_initial_decoration &&
+      !window_reveal_after_first_present_pending_ &&
+      config.window_initially_visible &&
+      (!window_->SetVisible(true) || !window_->IsVisible())) {
+    LOG_ERROR("Failed to reveal the initially visible window after "
+              "initializing alpha composition");
     return false;
   }
 
@@ -1020,6 +1484,7 @@ bool Engine::InitializeGraphics(const EngineConfig &config) {
     LOG_INFO("Window closed during renderer initialization");
     return false;
   }
+  swapchain_config_ = swapchain_config;
   return true;
 }
 
@@ -1223,6 +1688,7 @@ bool Engine::Tick() {
   };
 
   if (shutdown_requested_) {
+    CancelPendingFirstPresentPresentation("early shutdown");
     stop_running_application();
     return false;
   }
@@ -1238,7 +1704,8 @@ bool Engine::Tick() {
       tick_last_time_ = std::chrono::high_resolution_clock::now();
     }
   }
-  if (window_ && !window_->IsVisible()) {
+  if (window_ && !window_->IsVisible() &&
+      !window_reveal_after_first_present_pending_) {
     // A tray-hidden desktop companion must keep pumping shell messages, but it
     // should consume no simulation or rendering work until shown again.
     if (!window_->Update()) {
@@ -1269,6 +1736,12 @@ bool Engine::Tick() {
   if (shutdown_requested_) {
     // Destroy frame-local graph data before application shutdown. OnShutdown()
     // is allowed to release the renderer resources referenced by that data.
+    CancelPendingFirstPresentPresentation("frame shutdown");
+    stop_running_application();
+    return false;
+  }
+  if (!executed) {
+    CancelPendingFirstPresentPresentation("frame execution failure");
     stop_running_application();
     return false;
   }
@@ -1277,6 +1750,7 @@ bool Engine::Tick() {
 
 void Engine::RequestShutdown() {
   shutdown_requested_ = true;
+  CancelPendingFirstPresentPresentation("shutdown request");
   if (window_) {
     window_->RequestClose();
   }
@@ -1303,6 +1777,15 @@ bool Engine::IsFullscreen() const {
   return GetWindowMode() == WindowMode::BorderlessFullscreen;
 }
 
+TransparentPresentationRequestResult
+Engine::RequestTransparentPresentation(bool enabled) {
+  const detail::TransparentPresentationRequestDecision decision =
+      detail::QueueTransparentPresentation(
+          transparent_presentation_state_, enabled);
+  transparent_presentation_state_ = decision.state;
+  return decision.result;
+}
+
 void Engine::QueueFramebufferResize(int width, int height) {
   uint64_t packed_extent = 0;
   if (width > 0 && height > 0) {
@@ -1313,42 +1796,128 @@ void Engine::QueueFramebufferResize(int width, int height) {
   pending_framebuffer_resize_.store(packed_extent, std::memory_order_release);
 }
 
-bool Engine::ApplyPendingFramebufferResize() {
+bool Engine::ApplyPendingPresentationChanges() {
   const uint64_t packed_extent =
       pending_framebuffer_resize_.exchange(0, std::memory_order_acq_rel);
-  if (packed_extent == 0) {
+  const bool transparency_pending =
+      transparent_presentation_state_.transition ==
+      TransparentPresentationTransitionResult::Pending;
+  if (packed_extent == 0 && !transparency_pending) {
     return true;
   }
 
-  const uint32_t width = static_cast<uint32_t>(packed_extent >> 32u);
-  const uint32_t height = static_cast<uint32_t>(packed_extent);
+  const uint32_t width = packed_extent != 0
+      ? static_cast<uint32_t>(packed_extent >> 32u)
+      : swapchain_config_.width;
+  const uint32_t height = packed_extent != 0
+      ? static_cast<uint32_t>(packed_extent)
+      : swapchain_config_.height;
   if (!renderer_ || !swapchain_) {
     return true;
   }
 
-  // Resize callbacks run during event polling. Recreate only after polling has
-  // returned so no frame-local pointer can outlive the synchronization objects
-  // that are replaced below.
+  const uint64_t transparency_generation =
+      transparent_presentation_state_.requested_generation;
+  SwapchainConfig requested_config = swapchain_config_;
+  requested_config.width = width;
+  requested_config.height = height;
+  requested_config.transparent = transparency_pending
+      ? transparent_presentation_state_.desired
+      : transparent_presentation_state_.committed;
+
+  // Resize callbacks and application transparency requests are both deferred
+  // to this pre-acquire boundary. One transaction handles both changes, so no
+  // frame-local image or present token can outlive the replacement.
   renderer_->WaitIdle();
-  if (!swapchain_->Recreate(width, height)) {
-    LOG_ERROR("Failed to recreate swapchain on resize to {}x{}", width,
-              height);
-    return false;
+  const auto refresh_swapchain_dependents = [this]() {
+    CleanupSyncObjects();
+    if (!CreateSyncObjects()) {
+      LOG_ERROR("Failed to recreate frame synchronization after swapchain "
+                "reconfiguration");
+      return false;
+    }
+    if (config_.enable_cascaded_shadows && !InitializeCascadedShadows()) {
+      LOG_ERROR("Failed to recreate cascaded shadows after swapchain "
+                "reconfiguration");
+      return false;
+    }
+    if (tool_ui_backend_) {
+      tool_ui_backend_->OnSwapchainRecreated(swapchain_.get());
+    }
+    return true;
+  };
+  if (!swapchain_->Reconfigure(requested_config)) {
+    if (detail::ClassifySwapchainReconfigureFailure(
+            swapchain_->IsValid()) ==
+        detail::SwapchainReconfigureFailureDisposition::FatalSwapchainLoss) {
+      LOG_ERROR("Swapchain reconfiguration failed and the previous native "
+                "swapchain could not be restored");
+      return false;
+    }
+    if (!refresh_swapchain_dependents()) {
+      return false;
+    }
+    if (!transparency_pending) {
+      LOG_ERROR("Failed to recreate swapchain on resize to {}x{}", width,
+                height);
+      return false;
+    }
+    transparent_presentation_state_ =
+        detail::ResolveTransparentPresentation(
+            transparent_presentation_state_, transparency_generation, false);
+    if (packed_extent != 0) {
+      // The failed alpha transaction did not commit the resize either. Keep
+      // the independent extent request for the following frame.
+      pending_framebuffer_resize_.store(
+          packed_extent, std::memory_order_release);
+    }
+    LOG_ERROR("Transparent presentation generation {} was rejected; the "
+              "previous native swapchain was restored and remains committed",
+              transparency_generation);
+    return true;
   }
 
-  CleanupSyncObjects();
-  if (!CreateSyncObjects()) {
-    LOG_ERROR("Failed to recreate sync objects after resize");
-    return false;
+  if (transparency_pending && window_ &&
+      (!window_->SetTransparent(requested_config.transparent) ||
+       window_->IsTransparent() != requested_config.transparent)) {
+    LOG_ERROR("Native window rejected transparent presentation generation {}; "
+              "rolling the swapchain back",
+              transparency_generation);
+    if (!swapchain_->Reconfigure(swapchain_config_)) {
+      LOG_ERROR("Swapchain rollback failed after the window rejected its "
+                "transparency commit");
+      return false;
+    }
+    if (!window_->SetTransparent(
+            transparent_presentation_state_.committed) ||
+        window_->IsTransparent() !=
+            transparent_presentation_state_.committed) {
+      LOG_ERROR("Native window transparency could not be restored after a "
+                "rejected commit");
+      return false;
+    }
+    if (!refresh_swapchain_dependents()) {
+      return false;
+    }
+    transparent_presentation_state_ =
+        detail::ResolveTransparentPresentation(
+            transparent_presentation_state_, transparency_generation, false);
+    if (packed_extent != 0) {
+      pending_framebuffer_resize_.store(
+          packed_extent, std::memory_order_release);
+    }
+    return true;
   }
-  if (config_.enable_cascaded_shadows && !InitializeCascadedShadows()) {
-    LOG_ERROR("Failed to recreate cascaded shadows after resize");
-    return false;
+  swapchain_config_ = requested_config;
+  if (transparency_pending) {
+    transparent_presentation_state_ =
+        detail::ResolveTransparentPresentation(
+            transparent_presentation_state_, transparency_generation, true);
   }
-  if (tool_ui_backend_) {
-    tool_ui_backend_->OnSwapchainRecreated(swapchain_.get());
-  }
-  LOG_INFO("Swapchain recreated: {}x{}", width, height);
+
+  if (!refresh_swapchain_dependents()) return false;
+  LOG_INFO("Swapchain reconfigured: {}x{}, transparent={}", width, height,
+           swapchain_config_.transparent);
   return true;
 }
 
@@ -1627,6 +2196,7 @@ void Engine::Shutdown() {
   LOG_INFO("Engine Shutdown()");
   shutdown_requested_ = true;
   running_ = false;
+  CancelPendingFirstPresentPresentation("engine shutdown");
   physics_paused_ = false;
   physics_step_requests_ = 0;
   physics_fixed_step_accumulator_ = 0.0f;

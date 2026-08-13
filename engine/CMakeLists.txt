@@ -9,6 +9,8 @@ target_sources(${engine_name}
     src/core/engine.cpp
     src/core/window_factory.cpp
     src/core/platform/desktop/glfw_window.cpp
+    src/core/platform/desktop/framebuffer_transparency_transaction.h
+    src/core/platform/desktop/startup_topmost_lease.h
     src/core/frame_scheduler.cpp
     src/core/runtime_paths.cpp
     src/core/resource_locator.cpp
@@ -72,7 +74,7 @@ if(APPLE)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
 elseif(WIN32)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
-    target_link_libraries(${engine_name} PUBLIC Shell32 Imm32)
+    target_link_libraries(${engine_name} PUBLIC Shell32 Imm32 Dwmapi)
 elseif(UNIX AND NOT APPLE)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
 endif()
@@ -873,6 +875,26 @@ if(LEISURE_BUILD_TESTS)
         add_test(
             NAME leisure_rhi_swapchain_policy_tests
             COMMAND leisure_rhi_swapchain_policy_tests
+        )
+    endif()
+
+    if("D3D12" IN_LIST LEISURE_RHI_BACKENDS)
+        add_executable(leisure_rhi_d3d12_fence_policy_tests)
+        target_sources(leisure_rhi_d3d12_fence_policy_tests
+            PRIVATE
+                tests/rhi_d3d12_fence_policy_tests.cpp
+        )
+        target_include_directories(leisure_rhi_d3d12_fence_policy_tests
+            PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/src
+        )
+        target_link_libraries(leisure_rhi_d3d12_fence_policy_tests
+            PRIVATE
+                GTest::gtest_main
+        )
+        add_test(
+            NAME leisure_rhi_d3d12_fence_policy_tests
+            COMMAND leisure_rhi_d3d12_fence_policy_tests
         )
     endif()
 endif()

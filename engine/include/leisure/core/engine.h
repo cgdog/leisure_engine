@@ -38,6 +38,30 @@ namespace leisure {
     class ResourceManager;
     class ToolUIBackend;
 
+    enum class TransparentPresentationRequestResult {
+        AlreadyCommitted,
+        Queued,
+        Unavailable,
+    };
+
+    enum class TransparentPresentationTransitionResult {
+        None,
+        Pending,
+        Succeeded,
+        Failed,
+    };
+
+    /** Observable desired/committed state for asynchronous alpha presentation. */
+    struct TransparentPresentationState {
+        bool capable = false;
+        bool desired = false;
+        bool committed = false;
+        uint64_t requested_generation = 0;
+        uint64_t completed_generation = 0;
+        TransparentPresentationTransitionResult transition =
+            TransparentPresentationTransitionResult::None;
+    };
+
     /**
      * @brief Engine configuration.
      */
@@ -66,6 +90,36 @@ namespace leisure {
         uint32_t window_height = 720;
         /** Whether the owned native window is visible during initialization. */
         bool window_initially_visible = true;
+        /**
+         * Creates the owned native window hidden and gates publication on a
+         * submitted-frame fence plus successful Present. PlatformDefault uses
+         * the platform's native hidden/reveal transaction; Windows uses an
+         * application DWM cloak. ExternalOpaqueCover first presents a hidden
+         * warm-up frame, shows the main window without activation beneath an
+         * application-owned opaque cover, then requires a fresh full
+         * render/submit/fence/Present on the following tick before committing
+         * and invoking the one-shot handoff callback. This supersedes
+         * window_initially_visible. External surfaces ignore the option because
+         * their host owns visibility. Deferred fullscreen/shell changes can
+         * still cause a later swapchain resize. Both modes are scheduling
+         * contracts until physically validated for the selected compositor.
+         */
+        bool window_reveal_after_first_present = false;
+        /**
+         * Selects how an owned window is staged while
+         * window_reveal_after_first_present is active. ExternalOpaqueCover is
+         * a Windows-only strategy whose main window must be opaque,
+         * undecorated, windowed, normally integrated, trayless, and
+         * non-topmost during bootstrap. The application must create a separate
+         * opaque, topmost, no-activate, input-blocking cover before the main
+         * HWND, keep it alive beyond Engine teardown, and register a successful
+         * one-shot handoff callback before the first Tick. That callback must
+         * atomically publish the presented main HWND as temporary topmost
+         * while hiding the cover, then call
+         * IWindow::AdoptStartupTopmostLease().
+         */
+        FirstPresentRevealMode window_first_present_reveal_mode =
+            FirstPresentRevealMode::PlatformDefault;
         /** Backend-neutral swapchain presentation goal. */
         PresentationPolicy presentation_policy =
             PresentationPolicy::Synchronized;
@@ -76,6 +130,7 @@ namespace leisure {
         /** Creates an alpha-composited surface so transparency can be enabled
          * later without making the initial window logically transparent. */
         bool window_transparency_capable = false;
+        /** Persistent logical always-on-top preference. */
         bool window_always_on_top = false;
         bool window_mouse_passthrough = false;
         /** Initial focus/activation behavior for the desktop window. */
@@ -169,6 +224,21 @@ namespace leisure {
             std::function<void(RenderGraph&, const RenderFrameData&)>;
         using CloseRequestCallback = std::function<bool()>;
         /**
+         * Completes an application-owned cover handoff after a fully rendered
+         * frame has been fenced and successfully presented.
+         *
+         * Return Completed only after the main surface and its temporary
+         * topmost lease have been verified. CoverRestored lets Engine hide the
+         * staged main surface. MainPreserved and Failed request terminal
+         * shutdown without hiding the last potentially visible surface. The
+         * callback runs on the Engine/window thread and receives the owned
+         * window so it can atomically replace the cover with the presented
+         * main surface and transfer temporary topmost ownership through
+         * IWindow::AdoptStartupTopmostLease().
+         */
+        using FirstPresentHandoffCallback =
+            std::function<FirstPresentHandoffResult(IWindow&)>;
+        /**
          * @brief Low-frequency callback used while the window cannot render.
          *
          * This callback runs after native events are pumped when the window is
@@ -233,6 +303,22 @@ namespace leisure {
 
         /** Returns whether the engine window is in borderless fullscreen. */
         bool IsFullscreen() const;
+
+        /**
+         * Requests alpha-composited presentation at the next safe frame
+         * boundary. Calls made from Application::OnUpdate happen after image
+         * acquisition and therefore never mutate the current frame's
+         * swapchain. Use GetTransparentPresentationState() to observe commit
+         * or failure before changing scene alpha policy.
+         */
+        TransparentPresentationRequestResult
+        RequestTransparentPresentation(bool enabled);
+
+        /** Returns the requested and physically committed presentation state. */
+        TransparentPresentationState
+        GetTransparentPresentationState() const {
+            return transparent_presentation_state_;
+        }
 
         /**
          * @brief Captures the next presented frame as PNG, JPEG, or BMP.
@@ -469,6 +555,11 @@ namespace leisure {
         void SetCloseRequestCallback(CloseRequestCallback callback) {
             close_request_callback_ = std::move(callback);
         }
+        /** Registers the one-shot external-cover handoff callback. */
+        void SetFirstPresentHandoffCallback(
+            FirstPresentHandoffCallback callback) {
+            first_present_handoff_callback_ = std::move(callback);
+        }
         /** Sets the low-frequency callback used while rendering is suspended. */
         void SetSuspendedTickCallback(SuspendedTickCallback callback) {
             suspended_tick_callback_ = std::move(callback);
@@ -484,11 +575,13 @@ namespace leisure {
         bool InitializeRuntimeServices(const EngineConfig& config);
         bool InitializeWindow(const EngineConfig& config);
         bool InitializeGraphics(const EngineConfig& config);
+        bool ApplyDeferredFirstPresentWindowState();
+        void CancelPendingFirstPresentPresentation(const char* context);
         bool InitializeUserInterfaces(const EngineConfig& config);
         bool FinalizeInitialization();
         bool InitializeCascadedShadows();
         void QueueFramebufferResize(int width, int height);
-        bool ApplyPendingFramebufferResize();
+        bool ApplyPendingPresentationChanges();
         
         /**
          * @brief Cleans up synchronization objects.
@@ -506,6 +599,7 @@ namespace leisure {
         std::unique_ptr<PerformanceStats> performance_stats_;
         std::unique_ptr<IRHIDevice> rhi_device_;
         std::unique_ptr<IRHISwapchain> swapchain_;
+        SwapchainConfig swapchain_config_;
         std::unique_ptr<IRenderer> renderer_;
         std::unique_ptr<RuntimePaths> runtime_paths_;
         std::unique_ptr<ResourceLocator> resource_locator_;
@@ -522,6 +616,7 @@ namespace leisure {
         PreRenderCallback pre_render_callback_;
         RenderGraphCallback render_graph_callback_;
         CloseRequestCallback close_request_callback_;
+        FirstPresentHandoffCallback first_present_handoff_callback_;
         SuspendedTickCallback suspended_tick_callback_;
         std::unique_ptr<ToolUIBackend> tool_ui_backend_;
         std::unique_ptr<OverlayRenderer> overlay_renderer_;
@@ -533,8 +628,12 @@ namespace leisure {
         float next_performance_memory_sample_time_ = 0.0f;
         std::atomic<double> frame_rate_limit_{0.0};
         std::atomic<uint64_t> pending_framebuffer_resize_{0};
+        TransparentPresentationState transparent_presentation_state_;
         bool running_ = false;
         bool shutdown_requested_ = false;
+        bool window_reveal_after_first_present_pending_ = false;
+        bool window_external_cover_visible_frame_pending_ = false;
+        bool window_external_cover_visible_frame_rendered_ = false;
         bool physics_paused_ = false;
         uint32_t physics_step_requests_ = 0;
         float physics_fixed_step_accumulator_ = 0.0f;

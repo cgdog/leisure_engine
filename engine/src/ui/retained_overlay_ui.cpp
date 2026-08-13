@@ -1235,6 +1235,21 @@ bool IsDescendantOrSelf(const UiTree& tree, NodeId node, NodeId ancestor) {
     return false;
 }
 
+bool IsEffectivelyVisibleAndEnabled(const UiTree& tree, NodeId node) {
+    NodeId current = node;
+    while (tree.IsAlive(current)) {
+        const UiNode& current_node = tree.GetChecked(current);
+        if (!current_node.visible || !current_node.enabled) {
+            return false;
+        }
+        if (current == tree.GetRoot()) {
+            return true;
+        }
+        current = current_node.parent;
+    }
+    return false;
+}
+
 std::optional<UiProperty> ParseUiProperty(std::string_view property) {
     if (property == "visible" || property == "Visible") {
         return UiProperty::Visible;
@@ -6289,47 +6304,51 @@ bool UiContext::MoveFocus(NavigationDirection direction) {
 }
 
 bool UiContext::SubmitFocused(const UiNavigationEvent& navigation) {
-    if (!tree_.IsAlive(focused_) || !IsAllowedByModal(focused_)) {
+    const NodeId target = focused_;
+    if (!tree_.IsAlive(target) || !IsAllowedByModal(target) ||
+        !IsEffectivelyVisibleAndEnabled(tree_, target)) {
         return false;
     }
     UiEvent submit{
         .type = UiEventType::NavigationSubmit,
-        .target = focused_,
+        .target = target,
         .navigation = navigation,
     };
     DispatchEvent(submit);
-    if (!tree_.IsAlive(focused_)) {
+    if (focused_ != target || !tree_.IsAlive(target) ||
+        !IsAllowedByModal(target) ||
+        !IsEffectivelyVisibleAndEnabled(tree_, target)) {
         return true;
     }
 
-    UiNode& node = tree_.GetChecked(focused_);
+    UiNode& node = tree_.GetChecked(target);
     if (!node.enabled) {
         return true;
     }
     if (auto* button = std::get_if<ButtonData>(&node.data)) {
         UiEvent click{
             .type = UiEventType::Click,
-            .target = focused_,
+            .target = target,
             .navigation = navigation,
         };
         DispatchEvent(click);
-        commands_.Execute(button->command, this, focused_);
+        commands_.Execute(button->command, this, target);
         return true;
     }
     if (auto* toggle = std::get_if<ToggleData>(&node.data)) {
         toggle->checked = !toggle->checked;
-        tree_.SetState(focused_, UiStateFlags::Checked, toggle->checked);
-        CommitTwoWayBinding(focused_, UiProperty::Checked, toggle->checked);
+        tree_.SetState(target, UiStateFlags::Checked, toggle->checked);
+        CommitTwoWayBinding(target, UiProperty::Checked, toggle->checked);
         CommitTwoWayBinding(
-            focused_, UiProperty::Checked, toggle->checked,
+            target, UiProperty::Checked, toggle->checked,
             BindingUpdateSourceTrigger::OnCommit);
         UiEvent click{
             .type = UiEventType::Click,
-            .target = focused_,
+            .target = target,
             .navigation = navigation,
         };
         DispatchEvent(click);
-        commands_.Execute(toggle->command, this, focused_);
+        commands_.Execute(toggle->command, this, target);
         style_dirty_ = true;
         paint_dirty_ = true;
         return true;
@@ -6697,48 +6716,55 @@ void UiContext::ProcessKeyEvents(
                 continue;
             }
         }
-        if (!tree_.IsAlive(focused_)) {
+        const NodeId target = focused_;
+        if (!tree_.IsAlive(target) || !IsAllowedByModal(target) ||
+            !IsEffectivelyVisibleAndEnabled(tree_, target)) {
             continue;
         }
         result.keyboard_consumed = true;
         UiEvent event{
             .type = key.type == UiKeyEventType::Down ?
                 UiEventType::KeyDown : UiEventType::KeyUp,
-            .target = focused_,
+            .target = target,
             .key = key,
         };
         DispatchEvent(event);
+        if (focused_ != target || !tree_.IsAlive(target) ||
+            !IsAllowedByModal(target) ||
+            !IsEffectivelyVisibleAndEnabled(tree_, target)) {
+            continue;
+        }
         if (key.type == UiKeyEventType::Down &&
             HandleFocusedInputFieldKey(key)) {
             continue;
         }
         if (key.type == UiKeyEventType::Down &&
             (key.key == KeyCode::Enter || key.key == KeyCode::Space)) {
-            if (UiNode* node = tree_.Get(focused_)) {
+            if (UiNode* node = tree_.Get(target)) {
                 if (auto* button = std::get_if<ButtonData>(&node->data)) {
                     UiEvent click{
                         .type = UiEventType::Click,
-                        .target = focused_,
+                        .target = target,
                     };
                     DispatchEvent(click);
-                    commands_.Execute(button->command, this, focused_);
+                    commands_.Execute(button->command, this, target);
                 } else if (auto* toggle =
                                std::get_if<ToggleData>(&node->data)) {
                     toggle->checked = !toggle->checked;
                     tree_.SetState(
-                        focused_, UiStateFlags::Checked,
+                        target, UiStateFlags::Checked,
                         toggle->checked);
                     CommitTwoWayBinding(
-                        focused_, UiProperty::Checked, toggle->checked);
+                        target, UiProperty::Checked, toggle->checked);
                     CommitTwoWayBinding(
-                        focused_, UiProperty::Checked, toggle->checked,
+                        target, UiProperty::Checked, toggle->checked,
                         BindingUpdateSourceTrigger::OnCommit);
                     UiEvent click{
                         .type = UiEventType::Click,
-                        .target = focused_,
+                        .target = target,
                     };
                     DispatchEvent(click);
-                    commands_.Execute(toggle->command, this, focused_);
+                    commands_.Execute(toggle->command, this, target);
                     style_dirty_ = true;
                     paint_dirty_ = true;
                 }

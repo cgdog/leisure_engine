@@ -17,6 +17,45 @@ namespace leisure {
         BorderlessFullscreen,
     };
 
+    /** Native staging strategy used by a first-present window reveal. */
+    enum class FirstPresentRevealMode {
+        /** Use the platform's validated default staging strategy. */
+        PlatformDefault,
+        /**
+         * Windows-only: keep the owned window hidden during creation, then
+         * show it without activation beneath an application-owned opaque
+         * cover. The cover remains until a later, fully rendered Present
+         * succeeds. Engine-owned non-Windows windows reject this mode;
+         * externally hosted surfaces ignore it.
+         */
+        ExternalOpaqueCover,
+    };
+
+    /** Result of arming a staged first-present native exposure. */
+    enum class FirstPresentRevealArmResult {
+        /** Native exposure is armed and the next fresh Present may commit. */
+        Succeeded,
+        /** The failed exposure was physically re-hidden and may be retried
+         * after another successful warm-up Present. */
+        RetryableFailure,
+        /** Native rollback could not be verified; startup must fail closed. */
+        FatalFailure,
+    };
+
+    /** Outcome of an application-owned external-cover handoff. */
+    enum class FirstPresentHandoffResult {
+        /** The presented main surface replaced the cover successfully. */
+        Completed,
+        /** The handoff failed, but the opaque cover was restored and verified. */
+        CoverRestored,
+        /** The cover could not be restored; the main surface was preserved and
+         * verified instead. Engine must shut down without hiding it first. */
+        MainPreserved,
+        /** Recovery could not be verified. Engine must shut down without
+         * making an additional visibility transition. */
+        Failed,
+    };
+
     /** Windows shell integration mode. Unsupported platforms return false. */
     enum class DesktopIntegrationMode { Normal, DesktopBackground };
 
@@ -171,6 +210,9 @@ namespace leisure {
         int height = 720;
         /** Whether an owned native window is shown immediately after creation. */
         bool visible = true;
+        /** Staging strategy used when Engine defers the first reveal. */
+        FirstPresentRevealMode first_present_reveal_mode =
+            FirstPresentRevealMode::PlatformDefault;
         /** Allows the user to resize the window. */
         bool resizable = true;
         /** Initial desktop presentation mode. */
@@ -317,6 +359,12 @@ namespace leisure {
         virtual bool SetDecorated(bool decorated) = 0;
         virtual bool IsDecorated() const = 0;
         virtual bool SetAlwaysOnTop(bool always_on_top) = 0;
+        /**
+         * Returns the application's persistent always-on-top preference.
+         *
+         * On Windows this is intentionally distinct from a temporary native
+         * topmost state held by an external-cover startup handoff.
+         */
         virtual bool IsAlwaysOnTop() const = 0;
         virtual bool SetMousePassthrough(bool passthrough) = 0;
         virtual bool IsMousePassthrough() const = 0;
@@ -351,6 +399,49 @@ namespace leisure {
         virtual std::vector<DisplayInfo> GetDisplays() const { return {}; }
         /** Shows or hides the native window without changing application life. */
         virtual bool SetVisible(bool visible) = 0;
+        /**
+         * Prepares a hidden engine-owned window for its first-present reveal.
+         *
+         * PlatformDefault Windows staging may native-show behind an application
+         * DWM cloak. ExternalOpaqueCover stays hidden until a warm-up Present,
+         * then Arm shows without activation beneath the application cover; a
+         * later freshly rendered Present is committed by Reveal. External
+         * surface hosts do not call these operations.
+         */
+        virtual bool PrepareFirstPresentReveal() { return true; }
+        /**
+         * Arms the selected native exposure transaction.
+         *
+         * RetryableFailure guarantees that native hide, compositor flush,
+         * and hidden readback all completed while prepared state was retained.
+         * FatalFailure means physical rollback could not be verified.
+         */
+        virtual FirstPresentRevealArmResult ArmFirstPresentReveal() {
+            return FirstPresentRevealArmResult::Succeeded;
+        }
+        /** Commits a successful armed Present; the app may then hand off. */
+        virtual bool RevealAfterFirstPresent() { return SetVisible(true); }
+        /**
+         * Adopts the temporary native topmost state established by an
+         * application-owned opaque-cover handoff.
+         *
+         * The Windows owned-window implementation makes at most one
+         * best-effort foreground request for a Normal window. If Windows
+         * denies it, the event pump retains and verifies the startup topmost
+         * lease without a timeout. The lease is released only after the main
+         * window (or an owned root) is confirmed foreground, the application
+         * enables persistent always-on-top, or an explicit hide, desktop
+         * transition, minimize, or shutdown occurs. NeverActivate never
+         * requests focus. Unsupported hosts return false.
+         */
+        virtual bool AdoptStartupTopmostLease() { return false; }
+        /** Returns whether a temporary startup topmost lease is active. */
+        virtual bool HasStartupTopmostLease() const { return false; }
+        /**
+         * Cancels a pending first-present reveal while keeping the window
+         * physically hidden. Used by failed initialization and shutdown.
+         */
+        virtual bool CancelFirstPresentReveal() { return SetVisible(false); }
         /** Returns whether the native window is currently visible. */
         virtual bool IsVisible() const = 0;
         /**

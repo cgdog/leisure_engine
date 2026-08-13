@@ -1266,6 +1266,92 @@ TEST(RetainedOverlayUiTest, DisabledButtonDoesNotExecuteCommand) {
     EXPECT_EQ(calls, 0);
 }
 
+TEST(RetainedOverlayUiTest,
+     KeyboardSubmitRejectsFocusedButtonUnderHiddenOrDisabledAncestor) {
+    UiContext ui;
+    NodeId panel = ui.CreatePanel("Panel");
+    NodeId button = ui.CreateButton("Start");
+    ui.SetLayout(panel, FixedLayout(0, 0, 160, 80));
+    ui.SetLayout(button, FixedLayout(0, 0, 120, 40));
+    ui.Tree().AddChild(ui.Tree().GetRoot(), panel);
+    ui.Tree().AddChild(panel, button);
+    ui.SetCommand(button, "start");
+    int calls = 0;
+    ui.Commands().Register(
+        "start", [&](const CommandContext&) { ++calls; });
+    ui.SetFocused(button);
+
+    ui.SetVisible(panel, false);
+    UiInputResult result = ui.ProcessInput(KeyFrame(KeyCode::Enter));
+    EXPECT_FALSE(result.keyboard_consumed);
+    EXPECT_EQ(calls, 0);
+    EXPECT_EQ(ui.GetFocused(), button);
+
+    result = ui.ProcessInput(
+        NavigationFrame(NavigationDirection::Submit));
+    EXPECT_FALSE(result.navigation_consumed);
+    EXPECT_FALSE(result.keyboard_consumed);
+    EXPECT_EQ(calls, 0);
+
+    ui.SetVisible(panel, true);
+    ui.SetEnabled(panel, false);
+    result = ui.ProcessInput(KeyFrame(KeyCode::Space));
+    EXPECT_FALSE(result.keyboard_consumed);
+    EXPECT_EQ(calls, 0);
+
+    ui.SetEnabled(panel, true);
+    result = ui.ProcessInput(KeyFrame(KeyCode::Enter));
+    EXPECT_TRUE(result.keyboard_consumed);
+    EXPECT_EQ(calls, 1);
+}
+
+TEST(RetainedOverlayUiTest,
+     KeyboardAndNavigationSubmitDoNotRetargetAfterFocusChanges) {
+    UiContext ui;
+    NodeId first = ui.CreateButton("First");
+    NodeId second = ui.CreateButton("Second");
+    ui.SetLayout(first, FixedLayout(0, 0, 120, 40));
+    ui.SetLayout(second, FixedLayout(0, 50, 120, 40));
+    ui.Tree().AddChild(ui.Tree().GetRoot(), first);
+    ui.Tree().AddChild(ui.Tree().GetRoot(), second);
+    ui.SetCommand(first, "first");
+    ui.SetCommand(second, "second");
+    int first_calls = 0;
+    int second_calls = 0;
+    ui.Commands().Register(
+        "first", [&](const CommandContext&) { ++first_calls; });
+    ui.Commands().Register(
+        "second", [&](const CommandContext&) { ++second_calls; });
+    ui.AddEventHandler(
+        first, UiEventType::KeyDown, UiEventPhase::Target,
+        [&](UiEvent& event) {
+            EXPECT_EQ(event.target, first);
+            ui.SetFocused(second);
+        });
+    ui.AddEventHandler(
+        first, UiEventType::NavigationSubmit, UiEventPhase::Target,
+        [&](UiEvent& event) {
+            EXPECT_EQ(event.target, first);
+            ui.SetFocused(second);
+        });
+
+    ui.SetFocused(first);
+    UiInputResult result = ui.ProcessInput(KeyFrame(KeyCode::Enter));
+    EXPECT_TRUE(result.keyboard_consumed);
+    EXPECT_EQ(ui.GetFocused(), second);
+    EXPECT_EQ(first_calls, 0);
+    EXPECT_EQ(second_calls, 0);
+
+    ui.SetFocused(first);
+    result = ui.ProcessInput(
+        NavigationFrame(NavigationDirection::Submit));
+    EXPECT_TRUE(result.navigation_consumed);
+    EXPECT_TRUE(result.keyboard_consumed);
+    EXPECT_EQ(ui.GetFocused(), second);
+    EXPECT_EQ(first_calls, 0);
+    EXPECT_EQ(second_calls, 0);
+}
+
 TEST(RetainedOverlayUiTest, EventDispatchUsesCaptureTargetBubbleOrder) {
     UiContext ui;
     NodeId parent = ui.CreatePanel("Parent");
