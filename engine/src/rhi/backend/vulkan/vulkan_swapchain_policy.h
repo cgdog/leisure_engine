@@ -21,16 +21,42 @@ inline VkBool32 SelectClipped(bool allow_present_clipping) {
   return allow_present_clipping ? VK_TRUE : VK_FALSE;
 }
 
-/** Selects the exact native composite-alpha mode; no opaque fallback. */
-inline std::optional<VkCompositeAlphaFlagBitsKHR> SelectCompositeAlpha(
-    bool transparent, VkCompositeAlphaFlagsKHR supported_modes) {
+struct CompositeAlphaSelection {
+  VkCompositeAlphaFlagBitsKHR native_mode =
+      VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+  bool software_premultiplied_composition = false;
+};
+
+/**
+ * Selects the native alpha mode used by the Vulkan WSI transaction.
+ *
+ * Windows may explicitly opt into an OPAQUE WSI image plus the backend's
+ * DirectComposition bridge.  The bridge owns presentation for the lifetime
+ * of an alpha-capable HWND because its no-redirection policy is established
+ * when that window is created. Other platforms still require an exact native
+ * mode instead of silently presenting an opaque window.
+ */
+inline std::optional<CompositeAlphaSelection> SelectCompositeAlpha(
+    bool transparent, VkCompositeAlphaFlagsKHR supported_modes,
+    bool allow_software_premultiplied_composition = false) {
+  // An alpha-capable Win32 GLFW window cannot switch redirection policy after
+  // creation. Keep the DirectComposition bridge active for both logical modes
+  // even if a driver advertises native PRE_MULTIPLIED; opaque content still
+  // has alpha 1, and later transparency toggles remain transactional.
+  if (allow_software_premultiplied_composition &&
+      (supported_modes & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) != 0) {
+    return CompositeAlphaSelection{
+        .native_mode = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+        .software_premultiplied_composition = true,
+    };
+  }
   const VkCompositeAlphaFlagBitsKHR requested = transparent
       ? VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR
       : VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-  if ((supported_modes & requested) == 0) {
-    return std::nullopt;
+  if ((supported_modes & requested) != 0) {
+    return CompositeAlphaSelection{.native_mode = requested};
   }
-  return requested;
+  return std::nullopt;
 }
 
 /** Chooses a legal swapchain image count; max=0 means no implementation cap. */

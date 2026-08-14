@@ -6,7 +6,7 @@ authoring and reflection behind backend-neutral public rendering APIs.
 
 ## Current Features
 
-- Runtime windowed/borderless-fullscreen switching through `Engine::SetFullscreen` and `Engine::SetWindowMode`, plus generation-observable `Engine::RequestTransparentPresentation` commits that merge with resize before the next image acquire. Native alpha capability is independent from the active committed swapchain mode: Vulkan uses exact OPAQUE/PREMULTIPLIED modes without fallback, while Windows/D3D12 retains its alpha-capable DirectComposition chain. Lower-level UTF-8 title, content bounds, connected-display/work-area enumeration, border, always-on-top, mouse-passthrough, never-activate overlays, minimized-state, data-driven localized tray commands, user-attention state, and power-state queries remain on `IWindow`. On Windows, the logical always-on-top preference is separate from the temporary effective topmost lease used by opaque-cover startup handoff. Windows implements the passive-overlay and shell queries; unsupported hosts return explicit failure or `std::nullopt`. Hidden, minimized, or zero-framebuffer windows keep pumping events and may run an optional low-frequency suspended callback while normal simulation and swapchain work pause, so tray/power and startup-lease recovery remain responsive without deadlocking Vulkan restore behind image acquisition.
+- Runtime windowed/borderless-fullscreen switching through `Engine::SetFullscreen` and `Engine::SetWindowMode`, plus generation-observable `Engine::RequestTransparentPresentation` commits that merge with resize before the next image acquire. Native alpha capability is independent from the active committed swapchain mode. Windows/D3D12 retains one alpha-capable DirectComposition chain. Windows/Vulkan keeps an OPAQUE WSI swapchain on a hidden surrogate HWND and publishes its premultiplied readback through DirectComposition, so OPAQUE-only Win32 surfaces still support committed transparent/opaque toggles without placing their native presentation over the main window. Other Vulkan hosts require the exact requested native composite-alpha mode. Lower-level UTF-8 title, content bounds, connected-display/work-area enumeration, border, always-on-top, mouse-passthrough, never-activate overlays, minimized-state, data-driven localized tray commands, user-attention state, and power-state queries remain on `IWindow`. On Windows, the logical always-on-top preference is separate from the temporary effective topmost lease used by opaque-cover startup handoff. Windows implements the passive-overlay and shell queries; unsupported hosts return explicit failure or `std::nullopt`. Hidden, minimized, or zero-framebuffer windows keep pumping events and may run an optional low-frequency suspended callback while normal simulation and swapchain work pause, so tray/power and startup-lease recovery remain responsive without deadlocking Vulkan restore behind image acquisition.
 - CPU scene picking from world rays or camera screen points with stable node-handle results; see `examples/scene_picking`.
 - Screenshot output encodes PNG, JPEG, or BMP according to the requested extension.
 - Depth-aware Depth of Field post processing with focus distance, focus range, aperture strength, and maximum blur radius controls.
@@ -133,8 +133,10 @@ at startup through `EngineConfig::graphics_backend`.
 - A C++20 compiler.
 - Ninja, Make, Visual Studio, or another CMake-supported build tool.
 - A Slang installation containing headers, the Slang runtime, `slangc`, and
-  the standard compiler plugins. It may provide `slangConfig.cmake`, but CMake
-  also supports the standard binary layout shipped by the Vulkan SDK.
+  the standard compiler plugins. Windows D3D12 builds also require the adjacent
+  `dxcompiler.dll` used by Slang's downstream DXIL compiler. The installation
+  may provide `slangConfig.cmake`; CMake also supports the standard binary
+  layout shipped by the Vulkan SDK.
 - A Vulkan SDK when building the Vulkan backend. The Windows platform-default
   D3D12 build does not require Vulkan headers or the Vulkan loader.
 
@@ -166,11 +168,11 @@ cmake -S . -B build \
   -DLEISURE_SLANG_ROOT=/path/to/slang/install
 ```
 
-`LEISURE_SLANGC_EXECUTABLE` can override the compiler executable. Configuration
-fails immediately when any required Slang header, runtime, compiler, or plugin
-is unavailable. Runtime code does not inspect `VULKAN_SDK`; packaged
-applications first look for `slangc` beside their executable and development
-builds use the path selected by CMake.
+`LEISURE_SLANGC_EXECUTABLE` can override the build-time compiler executable.
+Configuration fails immediately when any required Slang header, runtime,
+compiler, or plugin is unavailable. Runtime code does not inspect `VULKAN_SDK`
+or launch `slangc`: uncommon dynamic shader variants compile in process through
+the packaged Slang libraries.
 
 ## Build
 
@@ -290,9 +292,9 @@ leisure_copy_runtime_assets(
 packaged SPIR-V plus Windows DXIL to the target. It also compiles every
 application-owned `.slang` file below `ASSET_ROOT` and stages those artifacts
 under `resources/game`; application assets never enter the engine namespace.
-Shipping adjacent `.spv` and `.dxil` artifacts keeps Vulkan and D3D12
-startup off the runtime compiler path; Slang source remains available for
-reflection and development fallback.
+Shipping adjacent `.spv` and `.dxil` artifacts keeps Vulkan and D3D12 startup
+off the in-process compiler path; Slang source remains available for reflection
+and development fallback.
 
 The engine discovers its executable and standard packaged resource roots.
 Game code uses logical resource identifiers and never derives paths from
@@ -389,9 +391,12 @@ cpack --config build/CPackConfig.cmake -G ZIP
 ```
 
 The archive is written under `build/`. Its top-level application directory
-contains all example executables, `slangc`, Slang compiler plugins, and dynamic
-libraries in the same directory. Engine shaders and example assets remain under
-`resources/engine/shaders/` and `resources/game/`.
+contains the example executables, Slang compiler plugins, and dynamic libraries
+in the same directory. It deliberately omits the build-time `slangc` executable;
+runtime fallback compilation stays inside the application process. On Windows
+the explicit runtime set includes `dxcompiler.dll`, so DXIL fallback does not
+resolve from a developer SDK `PATH`. Engine shaders and example assets remain
+under `resources/engine/shaders/` and `resources/game/`.
 
 Windows packages copy only project-owned runtime components explicitly. They
 use the Vulkan loader and MSVC runtime supplied by the operating system or the

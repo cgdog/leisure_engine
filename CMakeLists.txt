@@ -61,12 +61,8 @@ include(cmake/LeisureRuntimeAssets.cmake)
 include(cmake/LeisureSlang.cmake)
 leisure_configure_slang()
 
-add_executable(leisure_slangc IMPORTED GLOBAL)
-set_target_properties(leisure_slangc PROPERTIES
-    IMPORTED_LOCATION "${LEISURE_SLANGC_EXECUTABLE}")
-
 message(STATUS "Slang source: ${LEISURE_SLANG_SOURCE}")
-message(STATUS "slangc: ${LEISURE_SLANGC_EXECUTABLE}")
+message(STATUS "build-time slangc: ${LEISURE_SLANGC_EXECUTABLE}")
 
 # Embedded dependencies are runtime implementation details, not package payload.
 set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)

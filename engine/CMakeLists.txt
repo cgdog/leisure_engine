@@ -98,6 +98,13 @@ if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
         src/rhi/backend/vulkan/vulkan_ibl_baker.cpp
         src/ui/imgui_layer.cpp
     )
+    if(WIN32)
+        target_sources(${engine_name}
+            PRIVATE
+            src/rhi/backend/vulkan/windows_vulkan_alpha_compositor.cpp
+        )
+        target_link_libraries(${engine_name} PRIVATE d3d11 dcomp dxgi)
+    endif()
 endif()
 
 if("METAL" IN_LIST LEISURE_RHI_BACKENDS)
@@ -229,13 +236,6 @@ if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
 endif()
 target_link_libraries(${engine_name} PUBLIC glm::glm)
 target_compile_definitions(${engine_name} PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE=1)
-
-get_filename_component(
-    LEISURE_SLANGC_FILENAME "${LEISURE_SLANGC_EXECUTABLE}" NAME)
-configure_file(
-    src/render/shader_compiler_config.h.in
-    generated/shader_compiler_config.h
-    @ONLY)
 
 # Set log configs
 target_link_libraries(${engine_name} PUBLIC spdlog::spdlog_header_only)

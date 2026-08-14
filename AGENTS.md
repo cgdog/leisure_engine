@@ -156,11 +156,13 @@ Create the distributable ZIP with:
 cmake --build build --target package
 ```
 
-The package keeps executables, `slangc`, dynamically loaded Slang plugins, and
-runtime libraries together at its top level. Keep shaders and assets in their
-existing subdirectories. On Windows, package project-owned runtime components
-explicitly; do not recursively copy OS, API-set, Vulkan-loader, or MSVC-runtime
-DLLs discovered on the build machine.
+The package keeps application executables, dynamically loaded Slang plugins,
+and runtime libraries together at its top level, but omits the build-time
+`slangc` executable. Runtime shader fallback compiles in process through the
+Slang library. Keep shaders and assets in their existing subdirectories. On
+Windows, package project-owned runtime components explicitly; do not recursively
+copy OS, API-set, Vulkan-loader, or MSVC-runtime DLLs discovered on the build
+machine.
 
 External game targets can include `cmake/LeisureRuntimeAssets.cmake` and call
 `leisure_copy_runtime_assets(target ASSET_ROOT /path/to/assets)` to copy engine
@@ -1032,9 +1034,10 @@ Current public RHI APIs still contain some `void*` native handles and some integ
   shapes, and compiler invocation helpers private to engine implementation
   files. Public headers and examples must not expose `slang::*`, `Slang::*`,
   or `Slang*` API types.
-- `ShaderCompiler` is an internal renderer helper. Its configured development
-  compiler path comes from CMake; packaged builds resolve `slangc` beside the
-  executable before using that development path.
+- `ShaderCompiler` is an internal renderer helper. It compiles dynamic variants
+  with a process-shared Slang library session and never launches an external
+  compiler. The CMake-selected `slangc` path is build-time only for deterministic
+  offline shader artifacts.
 
 ## Examples
 
@@ -1128,8 +1131,9 @@ cmake --build build --target package
 unzip -l build/leisure_engine-*.zip
 ```
 
-Verify packaged `slangc` in an environment without `VULKAN_SDK`, and launch at
-least one packaged rendering example from the extracted directory.
+Verify that the package omits `slangc`, launch at least one packaged rendering
+example in an environment without `VULKAN_SDK`, and confirm dynamic shader
+fallback remains in the application process.
 
 For rendering changes, run the relevant executable from `build/bin` when local graphics support is available. If execution is not possible in the current environment, report that clearly.
 

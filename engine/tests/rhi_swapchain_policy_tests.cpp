@@ -24,7 +24,8 @@ TEST(VulkanSwapchainPolicyTest, OpaqueModeRequiresExactSupport) {
       false, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR |
                  VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR);
   ASSERT_TRUE(selected.has_value());
-  EXPECT_EQ(*selected, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR);
+  EXPECT_EQ(selected->native_mode, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR);
+  EXPECT_FALSE(selected->software_premultiplied_composition);
   EXPECT_FALSE(SelectCompositeAlpha(
       false, VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR).has_value());
 }
@@ -34,9 +35,40 @@ TEST(VulkanSwapchainPolicyTest, TransparentModeNeverFallsBackToOpaque) {
       true, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR |
                 VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR);
   ASSERT_TRUE(selected.has_value());
-  EXPECT_EQ(*selected, VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR);
+  EXPECT_EQ(selected->native_mode,
+            VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR);
+  EXPECT_FALSE(selected->software_premultiplied_composition);
   EXPECT_FALSE(SelectCompositeAlpha(
       true, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR).has_value());
+}
+
+TEST(VulkanSwapchainPolicyTest,
+     WindowsSoftwareCompositionRequiresExplicitOptIn) {
+  const auto selected = SelectCompositeAlpha(
+      true, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, true);
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(selected->native_mode, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR);
+  EXPECT_TRUE(selected->software_premultiplied_composition);
+}
+
+TEST(VulkanSwapchainPolicyTest,
+     WindowsSoftwareCompositionOwnsAlphaCapableWindowLifetime) {
+  const auto selected = SelectCompositeAlpha(
+      true, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR |
+                VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
+      true);
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(selected->native_mode, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR);
+  EXPECT_TRUE(selected->software_premultiplied_composition);
+}
+
+TEST(VulkanSwapchainPolicyTest,
+     WindowsSoftwareCompositionStaysActiveForOpaqueFrames) {
+  const auto selected = SelectCompositeAlpha(
+      false, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, true);
+  ASSERT_TRUE(selected.has_value());
+  EXPECT_EQ(selected->native_mode, VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR);
+  EXPECT_TRUE(selected->software_premultiplied_composition);
 }
 
 TEST(VulkanSwapchainPolicyTest, UnboundedMaximumKeepsRequestedImageCount) {

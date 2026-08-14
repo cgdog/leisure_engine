@@ -844,6 +844,11 @@ struct Engine::FrameRunContext {
         : detail::ExternalCoverPresentAction::KeepHidden;
     if (!present_succeeded) {
       LOG_WARN("Failed to present frame");
+      if (!engine->swapchain_->IsValid()) {
+        LOG_ERROR("Presentation failed and the swapchain is no longer valid");
+        engine->shutdown_requested_ = true;
+        return false;
+      }
       if (external_cover_action ==
                   detail::ExternalCoverPresentAction::RestageHidden ||
           (!external_cover_mode && first_present_reveal_armed)) {

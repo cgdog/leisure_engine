@@ -1281,6 +1281,15 @@ static int createNativeWindow(_GLFWwindow* window,
     DWORD style = getWindowStyle(window);
     DWORD exStyle = getWindowExStyle(window);
 
+#if defined(LEISURE_GLFW_TRANSPARENT_NO_REDIRECTION_BITMAP)
+    // Leisure presents every transparent-framebuffer Win32 client through a
+    // DirectComposition visual.  WS_EX_NOREDIRECTIONBITMAP is effectively a
+    // creation policy on supported Windows versions (adding it later can fail
+    // with ERROR_INVALID_PARAMETER), so arm it before CreateWindowExW.
+    if (fbconfig->transparent)
+        exStyle |= 0x00200000L; // WS_EX_NOREDIRECTIONBITMAP
+#endif
+
     if (!_glfw.win32.mainWindowClass)
     {
         WNDCLASSEXW wc = { sizeof(wc) };

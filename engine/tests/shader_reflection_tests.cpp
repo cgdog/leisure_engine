@@ -552,5 +552,29 @@ TEST(ShaderCompilerArgumentsTest, MakesMatrixLayoutExplicitForSPIRV) {
             arguments.end());
 }
 
+TEST(ShaderCompilerInProcessTest, GeneratesDxilAndSpirvInMemory) {
+  const std::filesystem::path shader =
+      std::filesystem::path(LEISURE_ENGINE_SOURCE_DIR) / "shaders" /
+      "simple_color.frag.slang";
+
+  const auto dxil = ShaderCompiler::CompileSlangToBinary(
+      shader.string(), RHIShaderTarget::DXIL, "main");
+  ASSERT_TRUE(dxil) << dxil.message;
+  ASSERT_GE(dxil.value.size(), 4u);
+  EXPECT_EQ(dxil.value[0], static_cast<uint8_t>('D'));
+  EXPECT_EQ(dxil.value[1], static_cast<uint8_t>('X'));
+  EXPECT_EQ(dxil.value[2], static_cast<uint8_t>('B'));
+  EXPECT_EQ(dxil.value[3], static_cast<uint8_t>('C'));
+
+  const auto spirv = ShaderCompiler::CompileSlangToBinary(
+      shader.string(), RHIShaderTarget::SPIRV, "main");
+  ASSERT_TRUE(spirv) << spirv.message;
+  ASSERT_GE(spirv.value.size(), 4u);
+  EXPECT_EQ(spirv.value[0], 0x03u);
+  EXPECT_EQ(spirv.value[1], 0x02u);
+  EXPECT_EQ(spirv.value[2], 0x23u);
+  EXPECT_EQ(spirv.value[3], 0x07u);
+}
+
 } // namespace
 } // namespace leisure

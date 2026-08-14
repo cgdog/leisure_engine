@@ -55,14 +55,20 @@ install(
 
 install(
     IMPORTED_RUNTIME_ARTIFACTS
-        leisure_slangc
         slang::slang
+        slang::slang-compiler
         slang::slang-glslang
         slang::slang-glsl-module
     ${_leisure_runtime_dependency_set_arguments}
     RUNTIME DESTINATION "."
     LIBRARY DESTINATION "."
     FRAMEWORK DESTINATION ".")
+
+if(WIN32 AND TARGET slang::dxcompiler)
+    install(
+        IMPORTED_RUNTIME_ARTIFACTS slang::dxcompiler
+        RUNTIME DESTINATION ".")
+endif()
 
 if(NOT WIN32)
     set(_leisure_runtime_dependency_directories

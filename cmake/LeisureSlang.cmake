@@ -38,6 +38,38 @@ function(_leisure_find_slang_runtime_file
         HINTS ${search_roots}
         PATH_SUFFIXES ${_leisure_path_suffixes}
         NO_CACHE)
+    # Some Slang binary SDKs ship only a versioned compiler runtime (for
+    # example libslang-compiler.0.dylib) while the other runtime/plugin files
+    # retain unversioned names. Model that artifact explicitly instead of
+    # weakening package validation or recursively copying the SDK directory.
+    if(NOT _leisure_runtime_file AND NOT WIN32)
+        set(_leisure_versioned_runtime_files)
+        foreach(_leisure_root IN LISTS search_roots)
+            foreach(_leisure_suffix IN LISTS _leisure_path_suffixes)
+                if(APPLE)
+                    file(GLOB _leisure_versioned_candidates
+                        LIST_DIRECTORIES FALSE
+                        "${_leisure_root}/${_leisure_suffix}/lib${base_name}.[0-9]*.dylib")
+                else()
+                    file(GLOB _leisure_versioned_candidates
+                        LIST_DIRECTORIES FALSE
+                        "${_leisure_root}/${_leisure_suffix}/lib${base_name}.so.[0-9]*")
+                endif()
+                list(APPEND _leisure_versioned_runtime_files
+                    ${_leisure_versioned_candidates})
+            endforeach()
+        endforeach()
+        list(REMOVE_DUPLICATES _leisure_versioned_runtime_files)
+        list(SORT _leisure_versioned_runtime_files COMPARE NATURAL)
+        list(LENGTH _leisure_versioned_runtime_files
+            _leisure_versioned_runtime_count)
+        if(_leisure_versioned_runtime_count GREATER 0)
+            math(EXPR _leisure_versioned_runtime_index
+                "${_leisure_versioned_runtime_count} - 1")
+            list(GET _leisure_versioned_runtime_files
+                ${_leisure_versioned_runtime_index} _leisure_runtime_file)
+        endif()
+    endif()
     set(${output_variable} "${_leisure_runtime_file}" PARENT_SCOPE)
 endfunction()
 
@@ -60,7 +92,7 @@ function(leisure_configure_slang)
     set(LEISURE_SLANG_ROOT "" CACHE PATH
         "Slang SDK root. Defaults to SLANG_ROOT, VULKAN_SDK, or a discoverable Slang package.")
     set(LEISURE_SLANGC_EXECUTABLE "" CACHE FILEPATH
-        "slangc executable used for runtime Slang shader compilation")
+        "slangc executable used for build-time shader artifact compilation")
 
     set(_leisure_slang_roots)
     if(LEISURE_SLANG_ROOT)
@@ -152,11 +184,23 @@ function(leisure_configure_slang)
     _leisure_add_slang_runtime_target(
         slang::slang-glsl-module "slang-glsl-module"
         "${_leisure_slang_roots}")
+    _leisure_add_slang_runtime_target(
+        slang::slang-compiler "slang-compiler"
+        "${_leisure_slang_roots}")
+    if(WIN32 AND "D3D12" IN_LIST LEISURE_RHI_BACKENDS)
+        # Slang delegates in-process DXIL generation to DXC at runtime. Keeping
+        # this as an imported artifact makes the downstream compiler an explicit
+        # package dependency instead of silently resolving it from a developer
+        # Vulkan SDK PATH.
+        _leisure_add_slang_runtime_target(
+            slang::dxcompiler "dxcompiler" "${_leisure_slang_roots}")
+    endif()
 
     set(_leisure_missing_slang_components)
     foreach(_leisure_target IN ITEMS
             slang::slang
             slang::slangc
+            slang::slang-compiler
             slang::slang-glslang
             slang::slang-glsl-module)
         if(NOT TARGET ${_leisure_target})
@@ -164,6 +208,11 @@ function(leisure_configure_slang)
                 "${_leisure_target}")
         endif()
     endforeach()
+    if(WIN32 AND "D3D12" IN_LIST LEISURE_RHI_BACKENDS AND
+       NOT TARGET slang::dxcompiler)
+        list(APPEND _leisure_missing_slang_components
+            "slang::dxcompiler")
+    endif()
     if(_leisure_missing_slang_components)
         list(JOIN _leisure_missing_slang_components ", "
             _leisure_missing_slang_components_text)
@@ -180,7 +229,7 @@ function(leisure_configure_slang)
         _leisure_get_imported_target_location(
             slang::slangc _leisure_slangc)
         set(LEISURE_SLANGC_EXECUTABLE "${_leisure_slangc}" CACHE FILEPATH
-            "slangc executable used for runtime Slang shader compilation"
+            "slangc executable used for build-time shader artifact compilation"
             FORCE)
     endif()
     if(NOT EXISTS "${LEISURE_SLANGC_EXECUTABLE}")

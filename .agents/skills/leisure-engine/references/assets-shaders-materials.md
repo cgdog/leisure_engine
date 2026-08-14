@@ -46,9 +46,10 @@
   with a stable error category and diagnostic message. Renderer and RHI callers
   must handle failure explicitly; do not reintroduce exception-based compiler
   control flow or silently consume an empty artifact.
-- Keep matrix layout explicitly column-major in both `slangc` arguments and
-  Slang library sessions. D3D12's baseline compile profile is `sm_6_0` unless a
-  separately queried capability and permutation requires a higher profile.
+- Keep matrix layout explicitly column-major in both build-time `slangc`
+  arguments and in-process Slang library sessions. D3D12's baseline compile
+  profile is `sm_6_0` unless a separately queried capability and permutation
+  requires a higher profile.
 - Shader reflection reuses one process-wide Slang global session and caches
   target/search-path/define-compatible `slang::ISession` objects. Keep module
   names content-qualified so hot reload can load changed source without
@@ -91,8 +92,11 @@
   `leisure_attach_runtime_asset_root(...)` when one target owns multiple
   independently namespaced asset roots. Artifact staging copies only outputs
   corresponding to the current source list, so removed shaders cannot leak
-  back from a stale intermediate directory. D3D12 loads a current adjacent
-  `.dxil` before considering the writable runtime compile cache.
+  back from a stale intermediate directory. Stage compiled artifacts after
+  source copies and refresh their mtimes even when bytes match, because runtime
+  freshness checks must not mistake a valid build-owned artifact for stale
+  bytecode. D3D12 loads a current adjacent `.dxil` before considering the
+  writable runtime compile cache.
 - Preserve requested path, resolved path, mounts/search roots, and loader detail in errors.
 
 ## Primary examples

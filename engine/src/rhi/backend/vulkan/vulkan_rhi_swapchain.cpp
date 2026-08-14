@@ -1,9 +1,25 @@
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef VK_USE_PLATFORM_WIN32_KHR
+#define VK_USE_PLATFORM_WIN32_KHR
+#endif
+#include <Windows.h>
+#endif
+
 #include "vulkan_rhi_swapchain.h"
 #include "vulkan_swapchain_policy.h"
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_format.h"
 #include "vulkan_rhi_object.h"
 #include "core/startup_trace.h"
+#if defined(_WIN32)
+#include "windows_vulkan_alpha_compositor.h"
+#endif
 #include <leisure/core/logger.h>
 #include <vk_mem_alloc.h>
 #include <vulkan/vulkan.h>
@@ -17,6 +33,10 @@
 
 #ifdef LEISURE_PLATFORM_DESKTOP
     #include <GLFW/glfw3.h>
+#if defined(_WIN32)
+    #define GLFW_EXPOSE_NATIVE_WIN32
+    #include <GLFW/glfw3native.h>
+#endif
 #endif
 
 namespace leisure {
@@ -49,6 +69,7 @@ namespace leisure {
             VkFormat swapchain_format = VK_FORMAT_B8G8R8A8_SRGB;
             VkCompositeAlphaFlagBitsKHR composite_alpha =
                 VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+            bool software_alpha_composition = false;
             bool capture_supported = false;
 
             VkImage depth_image = VK_NULL_HANDLE;
@@ -88,7 +109,7 @@ namespace leisure {
             logical_device_ = vulkan_device_->NativeDevice();
             present_queue_ = vulkan_device_->NativeGraphicsQueue();
 
-            if (!CreateSurface()) {
+            if (!CreateSurface(config.width, config.height)) {
                 LOG_ERROR("Failed to create surface");
                 return false;
             }
@@ -96,6 +117,14 @@ namespace leisure {
             SwapchainBundle initial;
             if (!CreateSwapchainBundle(config, VK_NULL_HANDLE, &initial)) {
                 LOG_ERROR("Failed to create swapchain");
+                return false;
+            }
+            if (initial.software_alpha_composition &&
+                !PrepareWindowsSoftwareAlphaComposition(
+                    initial.config.width, initial.config.height)) {
+                DestroySwapchainBundle(initial);
+                LOG_ERROR("Failed to prepare Windows Vulkan alpha "
+                          "composition before the initial reveal");
                 return false;
             }
             SwapWithCurrentBundle(initial);
@@ -123,27 +152,67 @@ namespace leisure {
             if (requested.width == 0 || requested.height == 0) {
                 return false;
             }
+            candidate_creation_retired_old_swapchain_ = false;
+#if defined(_WIN32) && defined(LEISURE_PLATFORM_DESKTOP)
+            const uint32_t previous_width = config_.width;
+            const uint32_t previous_height = config_.height;
+            bool software_presentation_window_resized = false;
+            const auto fail_reconfiguration = [&]() {
+                if (software_presentation_window_resized &&
+                    !candidate_creation_retired_old_swapchain_ &&
+                    !ResizeWindowsSoftwarePresentationWindow(
+                        previous_width, previous_height)) {
+                    presentation_valid_ = false;
+                    LOG_ERROR("Failed to restore the hidden Vulkan WSI window "
+                              "after swapchain reconfiguration failed");
+                }
+                return false;
+            };
+            if (software_presentation_window_ &&
+                !ResizeWindowsSoftwarePresentationWindow(
+                    requested.width, requested.height)) {
+                LOG_ERROR("Failed to resize the hidden Vulkan WSI window for "
+                          "alpha composition");
+                return false;
+            }
+            software_presentation_window_resized =
+                software_presentation_window_ != nullptr;
+#else
+            const auto fail_reconfiguration = []() { return false; };
+#endif
             VkSurfaceCapabilitiesKHR capabilities{};
             if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
                     physical_device_, surface_, &capabilities) != VK_SUCCESS) {
                 LOG_ERROR("Failed to query Vulkan surface capabilities for "
                           "swapchain reconfiguration");
-                return false;
+                return fail_reconfiguration();
             }
+            detail::WriteStartupTrace(
+                "vulkan.swapchain.surface_capabilities",
+                "requested_transparent=" +
+                    std::to_string(requested.transparent) +
+                    ";supported_composite_alpha=" +
+                    std::to_string(static_cast<std::uint32_t>(
+                        capabilities.supportedCompositeAlpha)));
             if (!vulkan_detail::SelectCompositeAlpha(
                     requested.transparent,
-                    capabilities.supportedCompositeAlpha)) {
-                LOG_ERROR("Vulkan surface does not expose the exact requested "
-                          "{} composite-alpha mode",
-                          requested.transparent ? "PRE_MULTIPLIED" : "OPAQUE");
-                return false;
+                    capabilities.supportedCompositeAlpha,
+                    AllowsWindowsSoftwareAlphaComposition())) {
+                LOG_ERROR("Vulkan surface cannot satisfy the requested {} "
+                          "composite-alpha presentation (supported mask={})",
+                          requested.transparent ? "transparent" : "opaque",
+                          static_cast<std::uint32_t>(
+                              capabilities.supportedCompositeAlpha));
+                return fail_reconfiguration();
             }
             if (vkDeviceWaitIdle(logical_device_) != VK_SUCCESS) {
                 LOG_ERROR("Vulkan device did not become idle before swapchain "
                           "reconfiguration");
-                return false;
+                return fail_reconfiguration();
             }
 
+            const bool previous_software_alpha_composition =
+                software_alpha_composition_;
             SwapchainBundle candidate;
             if (!CreateSwapchainBundle(requested, swapchain_, &candidate)) {
                 // CreateSwapchainBundle owns and destroys only candidate
@@ -160,6 +229,19 @@ namespace leisure {
                 if (candidate_creation_retired_old_swapchain_) {
                     presentation_valid_ = false;
                 }
+                return fail_reconfiguration();
+            }
+            if (candidate.software_alpha_composition &&
+                !PrepareWindowsSoftwareAlphaComposition(
+                    candidate.config.width, candidate.config.height)) {
+                DestroySwapchainBundle(candidate);
+                // A successfully created replacement retires oldSwapchain,
+                // even if preparing its presentation bridge subsequently
+                // fails. Never let Engine continue against that retired
+                // installed bundle.
+                presentation_valid_ = false;
+                LOG_ERROR("Failed to prepare Windows Vulkan alpha "
+                          "composition for swapchain reconfiguration");
                 return false;
             }
 
@@ -168,11 +250,29 @@ namespace leisure {
             // swapchain and every dependent object are known to be complete.
             SwapWithCurrentBundle(candidate);
             ++swapchain_generation_;
+            bool compositor_transition_succeeded = true;
+#if defined(_WIN32)
+            if (previous_software_alpha_composition &&
+                !software_alpha_composition_ &&
+                software_alpha_compositor_) {
+                compositor_transition_succeeded =
+                    software_alpha_compositor_->Disable();
+            }
+#endif
             DestroySwapchainBundle(candidate);
+            if (!compositor_transition_succeeded) {
+                presentation_valid_ = false;
+                LOG_ERROR("Vulkan swapchain changed alpha mode, but the "
+                          "previous DirectComposition visual could not be "
+                          "detached");
+                return false;
+            }
             presentation_valid_ = true;
 
-            LOG_INFO("Swapchain recreated: {}x{}, transparent={}",
-                     config_.width, config_.height, config_.transparent);
+            LOG_INFO("Swapchain recreated: {}x{}, transparent={}, "
+                     "software_alpha={}",
+                     config_.width, config_.height, config_.transparent,
+                     software_alpha_composition_);
             return true;
         }
 
@@ -241,6 +341,16 @@ namespace leisure {
          * @return true if presentation succeeds.
          */
         bool Present(uint32_t image_index, VkSemaphore wait_semaphore) {
+            RHISwapchainCapture software_capture;
+            if (software_alpha_composition_ &&
+                !CaptureImage(image_index, &software_capture,
+                              wait_semaphore)) {
+                LOG_ERROR("Failed to read back the Vulkan frame required for "
+                          "Windows alpha composition");
+                presentation_valid_ = false;
+                return false;
+            }
+
             VkPresentInfoKHR present_info{};
             present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
             present_info.swapchainCount = 1;
@@ -248,7 +358,11 @@ namespace leisure {
             present_info.pImageIndices = &image_index;
             
             // Wait for render to finish before presenting (if semaphore provided)
-            if (wait_semaphore != VK_NULL_HANDLE) {
+            // Software composition consumes the render-finished semaphore in
+            // its transfer submission and waits that queue idle before WSI
+            // presentation. Native WSI presentation consumes it directly.
+            if (!software_alpha_composition_ &&
+                wait_semaphore != VK_NULL_HANDLE) {
                 present_info.waitSemaphoreCount = 1;
                 present_info.pWaitSemaphores = &wait_semaphore;
             }
@@ -262,6 +376,8 @@ namespace leisure {
                     ";composite_alpha=" +
                     std::to_string(
                         static_cast<std::uint32_t>(composite_alpha_)) +
+                    ";software_alpha=" +
+                    std::to_string(software_alpha_composition_) +
                     ";swapchain_generation=" +
                     std::to_string(swapchain_generation_));
 
@@ -275,6 +391,14 @@ namespace leisure {
             }
             if (result == VK_SUBOPTIMAL_KHR) {
                 LOG_WARN("Swapchain suboptimal after a successful present");
+            }
+
+            if (software_alpha_composition_ &&
+                !PresentWindowsSoftwareAlphaFrame(software_capture)) {
+                LOG_ERROR("Failed to publish the Vulkan frame through the "
+                          "Windows alpha compositor");
+                presentation_valid_ = false;
+                return false;
             }
 
             return true;
@@ -368,7 +492,9 @@ namespace leisure {
             return color_format_;
         }
 
-        bool CaptureImage(uint32_t image_index, RHISwapchainCapture* out_capture) {
+        bool CaptureImage(uint32_t image_index,
+                          RHISwapchainCapture* out_capture,
+                          VkSemaphore wait_semaphore = VK_NULL_HANDLE) {
             if (!out_capture) {
                 LOG_ERROR("CaptureImage: output capture is null");
                 return false;
@@ -490,8 +616,15 @@ namespace leisure {
             }
 
             if (ok) {
+                const VkPipelineStageFlags wait_stage =
+                    VK_PIPELINE_STAGE_TRANSFER_BIT;
                 VkSubmitInfo submit_info{};
                 submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+                if (wait_semaphore != VK_NULL_HANDLE) {
+                    submit_info.waitSemaphoreCount = 1;
+                    submit_info.pWaitSemaphores = &wait_semaphore;
+                    submit_info.pWaitDstStageMask = &wait_stage;
+                }
                 submit_info.commandBufferCount = 1;
                 submit_info.pCommandBuffers = &command_buffer;
                 if (vkQueueSubmit(present_queue_, 1, &submit_info,
@@ -551,12 +684,130 @@ namespace leisure {
         }
 
     private:
+        bool AllowsWindowsSoftwareAlphaComposition() const {
+#if defined(_WIN32) && defined(LEISURE_PLATFORM_DESKTOP)
+            if (native_surface_.type != RHINativeSurfaceType::GLFW ||
+                native_surface_.handle == nullptr) {
+                return false;
+            }
+            auto* glfw_window =
+                static_cast<GLFWwindow*>(native_surface_.handle);
+            return glfwGetWindowAttrib(
+                       glfw_window, GLFW_TRANSPARENT_FRAMEBUFFER) ==
+                   GLFW_TRUE;
+#else
+            return false;
+#endif
+        }
+
+        bool PresentWindowsSoftwareAlphaFrame(
+            const RHISwapchainCapture& capture) {
+#if defined(_WIN32) && defined(LEISURE_PLATFORM_DESKTOP)
+            auto* compositor = GetWindowsSoftwareAlphaCompositor();
+            return compositor && compositor->Present(capture);
+#else
+            (void)capture;
+            return false;
+#endif
+        }
+
+        bool PrepareWindowsSoftwareAlphaComposition(uint32_t width,
+                                                    uint32_t height) {
+#if defined(_WIN32) && defined(LEISURE_PLATFORM_DESKTOP)
+            auto* compositor = GetWindowsSoftwareAlphaCompositor();
+            return compositor && compositor->Prepare(width, height);
+#else
+            (void)width;
+            (void)height;
+            return false;
+#endif
+        }
+
+#if defined(_WIN32) && defined(LEISURE_PLATFORM_DESKTOP)
+        vulkan_detail::WindowsVulkanAlphaCompositor*
+        GetWindowsSoftwareAlphaCompositor() {
+            if (!AllowsWindowsSoftwareAlphaComposition()) {
+                return nullptr;
+            }
+            if (!software_alpha_compositor_) {
+                auto* glfw_window =
+                    static_cast<GLFWwindow*>(native_surface_.handle);
+                HWND window = glfwGetWin32Window(glfw_window);
+                if (!window) {
+                    LOG_ERROR("Vulkan alpha composition requires a Win32 HWND");
+                    return nullptr;
+                }
+                software_alpha_compositor_ =
+                    std::make_unique<
+                        vulkan_detail::WindowsVulkanAlphaCompositor>(window);
+            }
+            return software_alpha_compositor_.get();
+        }
+#endif
+
+        bool ResizeWindowsSoftwarePresentationWindow(uint32_t width,
+                                                      uint32_t height) {
+#if defined(_WIN32) && defined(LEISURE_PLATFORM_DESKTOP)
+            if (!software_presentation_window_ || width == 0 || height == 0) {
+                return false;
+            }
+            return SetWindowPos(
+                       software_presentation_window_, nullptr, 0, 0,
+                       static_cast<int>(width), static_cast<int>(height),
+                       SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
+#else
+            (void)width;
+            (void)height;
+            return false;
+#endif
+        }
+
+#if defined(_WIN32) && defined(LEISURE_PLATFORM_DESKTOP)
+        bool CreateWindowsSoftwarePresentationSurface(uint32_t width,
+                                                       uint32_t height,
+                                                       VkResult* out_result) {
+            if (!out_result || width == 0 || height == 0) {
+                return false;
+            }
+            const HINSTANCE module = GetModuleHandleW(nullptr);
+            software_presentation_window_ = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC",
+                L"Leisure Vulkan WSI Surface", WS_POPUP, 0, 0,
+                static_cast<int>(width), static_cast<int>(height), nullptr,
+                nullptr, module, nullptr);
+            if (!software_presentation_window_) {
+                LOG_ERROR("Failed to create the hidden Vulkan WSI window for "
+                          "alpha composition: {}",
+                          GetLastError());
+                return false;
+            }
+
+            VkWin32SurfaceCreateInfoKHR create_info{};
+            create_info.sType =
+                VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
+            create_info.hinstance = module;
+            create_info.hwnd = software_presentation_window_;
+            *out_result = vkCreateWin32SurfaceKHR(
+                instance_, &create_info, nullptr, &surface_);
+            if (*out_result != VK_SUCCESS) {
+                DestroyWindow(software_presentation_window_);
+                software_presentation_window_ = nullptr;
+                return false;
+            }
+            detail::WriteStartupTrace(
+                "vulkan.windows_alpha.wsi_surrogate.created",
+                "width=" + std::to_string(width) +
+                    ";height=" + std::to_string(height));
+            return true;
+        }
+#endif
+
         /**
          * @brief Creates the surface from window.
          * 
          * @return true if surface creation succeeds.
          */
-        bool CreateSurface() {
+        bool CreateSurface(uint32_t width, uint32_t height) {
 #ifdef LEISURE_PLATFORM_DESKTOP
             if (!native_surface_.handle) {
                 LOG_ERROR("Vulkan swapchain requires a valid native surface");
@@ -564,10 +815,22 @@ namespace leisure {
             }
             VkResult result = VK_ERROR_EXTENSION_NOT_PRESENT;
             if (native_surface_.type == RHINativeSurfaceType::GLFW) {
-                GLFWwindow* glfw_window =
-                    static_cast<GLFWwindow*>(native_surface_.handle);
-                result = glfwCreateWindowSurface(instance_, glfw_window,
-                                                 nullptr, &surface_);
+#if defined(_WIN32)
+                if (AllowsWindowsSoftwareAlphaComposition()) {
+                    if (!CreateWindowsSoftwarePresentationSurface(
+                            width, height, &result)) {
+                        LOG_ERROR("Failed to create the hidden Vulkan WSI "
+                                  "surface for alpha composition");
+                        return false;
+                    }
+                } else
+#endif
+                {
+                    GLFWwindow* glfw_window =
+                        static_cast<GLFWwindow*>(native_surface_.handle);
+                    result = glfwCreateWindowSurface(instance_, glfw_window,
+                                                     nullptr, &surface_);
+                }
 #ifdef __APPLE__
             } else if (native_surface_.type ==
                        RHINativeSurfaceType::MacOSMetalLayer) {
@@ -675,15 +938,29 @@ namespace leisure {
             const auto composite_alpha =
                 vulkan_detail::SelectCompositeAlpha(
                     requested.transparent,
-                    capabilities.supportedCompositeAlpha);
+                    capabilities.supportedCompositeAlpha,
+                    AllowsWindowsSoftwareAlphaComposition());
             if (!composite_alpha) {
-                LOG_ERROR("Vulkan surface does not expose the exact requested "
-                          "{} composite-alpha mode",
-                          requested.transparent ? "PRE_MULTIPLIED" : "OPAQUE");
+                LOG_ERROR("Vulkan surface cannot satisfy the requested {} "
+                          "composite-alpha presentation (supported mask={})",
+                          requested.transparent ? "transparent" : "opaque",
+                          static_cast<std::uint32_t>(
+                              capabilities.supportedCompositeAlpha));
                 return fail();
             }
-            create_info.compositeAlpha = *composite_alpha;
-            candidate.composite_alpha = *composite_alpha;
+            create_info.compositeAlpha = composite_alpha->native_mode;
+            candidate.composite_alpha = composite_alpha->native_mode;
+            candidate.software_alpha_composition =
+                composite_alpha->software_premultiplied_composition;
+            if (candidate.software_alpha_composition) {
+                if (!candidate.capture_supported) {
+                    LOG_ERROR("Vulkan Win32 software alpha composition "
+                              "requires TRANSFER_SRC swapchain images");
+                    return fail();
+                }
+                LOG_INFO("Vulkan Win32 alpha-capable presentation is using "
+                         "the DirectComposition premultiplied alpha bridge");
+            }
             create_info.presentMode = present_mode;
             create_info.clipped = vulkan_detail::SelectClipped(
                 requested.allow_present_clipping);
@@ -915,6 +1192,12 @@ namespace leisure {
          * @brief Cleans up all resources.
          */
         void Cleanup() {
+#if defined(_WIN32)
+            if (software_alpha_compositor_) {
+                software_alpha_compositor_->Disable();
+                software_alpha_compositor_.reset();
+            }
+#endif
             SwapchainBundle current;
             SwapWithCurrentBundle(current);
             DestroySwapchainBundle(current);
@@ -923,6 +1206,12 @@ namespace leisure {
                 vkDestroySurfaceKHR(instance_, surface_, nullptr);
                 surface_ = VK_NULL_HANDLE;
             }
+#if defined(_WIN32) && defined(LEISURE_PLATFORM_DESKTOP)
+            if (software_presentation_window_) {
+                DestroyWindow(software_presentation_window_);
+                software_presentation_window_ = nullptr;
+            }
+#endif
         }
 
         void DestroySwapchainBundle(SwapchainBundle& bundle) {
@@ -974,6 +1263,7 @@ namespace leisure {
             }
             bundle.image_count = 0;
             bundle.capture_supported = false;
+            bundle.software_alpha_composition = false;
         }
 
         /** Exchanges every installed swapchain-dependent member as one unit. */
@@ -989,6 +1279,8 @@ namespace leisure {
             swap(swapchain_image_count_, bundle.image_count);
             swap(swapchain_format_, bundle.swapchain_format);
             swap(composite_alpha_, bundle.composite_alpha);
+            swap(software_alpha_composition_,
+                 bundle.software_alpha_composition);
             swap(capture_supported_, bundle.capture_supported);
             swap(depth_image_, bundle.depth_image);
             swap(depth_image_view_, bundle.depth_image_view);
@@ -1023,6 +1315,14 @@ namespace leisure {
         VkFormat swapchain_format_ = VK_FORMAT_B8G8R8A8_SRGB;
         VkCompositeAlphaFlagBitsKHR composite_alpha_ =
             VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        bool software_alpha_composition_ = false;
+#if defined(_WIN32)
+        std::unique_ptr<vulkan_detail::WindowsVulkanAlphaCompositor>
+            software_alpha_compositor_;
+#if defined(LEISURE_PLATFORM_DESKTOP)
+        HWND software_presentation_window_ = nullptr;
+#endif
+#endif
         std::uint64_t present_serial_ = 0;
         std::uint64_t swapchain_generation_ = 0;
         bool capture_supported_ = false;

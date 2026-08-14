@@ -55,7 +55,11 @@ function(_leisure_stage_slang_artifacts target_name)
         list(APPEND _leisure_stage_commands
             COMMAND "${CMAKE_COMMAND}" -E make_directory
                     "${_leisure_stage_destination_directory}"
-            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            # Always refresh the staged artifact after the source copy. Runtime
+            # freshness checks intentionally compare mtimes; copy_if_different
+            # could leave valid build-owned bytecode older than a freshly
+            # staged source and trigger unnecessary cold-start compilation.
+            COMMAND "${CMAKE_COMMAND}" -E copy
                     "${LEISURE_STAGE_SLANG_ARTIFACT_ROOT}/${_leisure_stage_artifact_relative}"
                     "${LEISURE_STAGE_SLANG_DESTINATION}/${_leisure_stage_artifact_relative}")
     endforeach()

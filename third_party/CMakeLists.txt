@@ -19,6 +19,14 @@ function(leisure_suppress_third_party_warnings target)
 endfunction()
 
 add_subdirectory(glfw-3.4)
+if(WIN32)
+    # Leisure's no-API transparent windows are presented by D3D12 or by the
+    # Vulkan DirectComposition bridge.  The Win32 redirection bitmap must be
+    # disabled when the HWND is created; changing this creation-time policy
+    # later fails on current Windows builds.
+    target_compile_definitions(glfw PRIVATE
+        LEISURE_GLFW_TRANSPARENT_NO_REDIRECTION_BITMAP)
+endif()
 if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
     add_subdirectory(VulkanMemoryAllocator-3.3.0)
 endif()

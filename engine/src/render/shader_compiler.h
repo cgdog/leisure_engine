@@ -34,10 +34,9 @@ enum class ShaderCompilerError : uint8_t {
     None,
     InvalidTarget,
     CompilerUnavailable,
-    ArgumentEncodingFailed,
-    ProcessLaunchFailed,
     CompilationFailed,
     ArtifactReadFailed,
+    ArtifactWriteFailed,
 };
 
 template <typename T>
@@ -103,11 +102,6 @@ public:
         const std::string& output_path,
         const ShaderCompileOptions& options = {});
 
-private:
-    static ShaderCompilerResult<std::filesystem::path> GetSlangcPath();
-    static ShaderCompilerResult<int> ExecuteCompiler(
-        const std::filesystem::path& executable,
-        const std::vector<std::string>& arguments);
 };
 
 }  // namespace leisure
