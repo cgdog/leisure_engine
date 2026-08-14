@@ -9,7 +9,9 @@ namespace leisure {
     /**
      * @brief Vulkan-based shader module implementation.
      */
-    class VulkanRHIShader : public IRHIShader {
+    class VulkanRHIShader
+        : public RHIBackendObject<RHIBackend::Vulkan, VulkanRHIShader,
+                                  IRHIShader> {
     public:
         /**
          * @brief Constructs a Vulkan shader module from SPIRV file.

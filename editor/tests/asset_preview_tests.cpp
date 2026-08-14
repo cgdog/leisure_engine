@@ -278,22 +278,22 @@ TEST(AssetPreviewTest, BuildsShaderLayoutPreviewDetails) {
   layout.push_constant_properties.push_back(
       {"modelMatrix", ShaderPropertyType::Matrix4, 0, 64});
   layout.descriptor_bindings.push_back({
-      "gAlbedo",
-      2,
-      0,
-      RHIDescriptorType::CombinedImageSampler,
-      ShaderTextureDimension::Texture2D,
-      1,
-      0,
+      .name = "gAlbedo",
+      .binding = 2,
+      .set = 0,
+      .descriptor_type = RHIDescriptorType::CombinedImageSampler,
+      .texture_dimension = ShaderTextureDimension::Texture2D,
+      .descriptor_count = 1,
+      .stage_flags = 0,
   });
   layout.descriptor_bindings.push_back({
-      "gInstanceData",
-      5,
-      0,
-      RHIDescriptorType::ReadWriteStorageBuffer,
-      ShaderTextureDimension::Unknown,
-      1,
-      0,
+      .name = "gInstanceData",
+      .binding = 5,
+      .set = 0,
+      .descriptor_type = RHIDescriptorType::ReadWriteStorageBuffer,
+      .texture_dimension = ShaderTextureDimension::Unknown,
+      .descriptor_count = 1,
+      .stage_flags = 0,
   });
 
   const EditorShaderLayoutPreview preview = BuildShaderLayoutPreview(layout);
@@ -309,7 +309,7 @@ TEST(AssetPreviewTest, BuildsShaderLayoutPreviewDetails) {
   EXPECT_EQ(preview.descriptors[0].type, "CombinedImageSampler");
   EXPECT_EQ(preview.descriptors[0].texture_dimension, "Texture2D");
   EXPECT_EQ(preview.descriptors[1].name, "gInstanceData");
-  EXPECT_EQ(preview.descriptors[1].type, "StorageBuffer");
+  EXPECT_EQ(preview.descriptors[1].type, "ReadWriteStorageBuffer");
 }
 
 TEST(AssetPreviewTest, FitsWideImageWithinAvailableWidth) {

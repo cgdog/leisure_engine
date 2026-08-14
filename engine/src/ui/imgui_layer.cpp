@@ -8,6 +8,7 @@
 #include "rhi/backend/vulkan/vulkan_rhi_command_buffer.h"
 #include "rhi/backend/vulkan/vulkan_rhi_device.h"
 #include "rhi/backend/vulkan/vulkan_rhi_format.h"
+#include "rhi/backend/vulkan/vulkan_rhi_object.h"
 #include "rhi/backend/vulkan/vulkan_rhi_texture.h"
 
 #include <algorithm>
@@ -127,7 +128,7 @@ bool ImGuiLayer::Initialize(IWindow* window, IRHIDevice* device,
                             const std::vector<std::string>& font_paths) {
         if (!window || !device || !swapchain)
             return false;
-        auto* vulkan_device = dynamic_cast<VulkanRHIDevice*>(device);
+        auto* vulkan_device = AsVulkan<VulkanRHIDevice>(device);
         if (!vulkan_device) {
             return false;
         }
@@ -218,7 +219,7 @@ void ImGuiLayer::Render(IRHICommandBuffer* command_buffer) {
         if (!initialized_ || !command_buffer)
             return;
     auto* vk_command_buffer =
-        dynamic_cast<VulkanRHICommandBuffer*>(command_buffer);
+        AsVulkan<VulkanRHICommandBuffer>(command_buffer);
         if (!vk_command_buffer)
             return;
     ImDrawData* draw_data = ImGui::GetDrawData();
@@ -774,13 +775,13 @@ ImTextureID ImGuiLayer::ResolveImageTexture(TextureHandle texture) {
     }
 
         auto* vulkan_texture =
-            dynamic_cast<VulkanRHITexture*>(binding_info.texture);
+            AsVulkan<VulkanRHITexture>(binding_info.texture);
         VkImageView native_image_view = vulkan_texture && vulkan_texture->IsValid()
                                             ? vulkan_texture->NativeImageView()
                                             : VK_NULL_HANDLE;
         void* image_view = reinterpret_cast<void*>(native_image_view);
         auto* vulkan_sampler =
-            dynamic_cast<VulkanRHISampler*>(binding_info.sampler);
+            AsVulkan<VulkanRHISampler>(binding_info.sampler);
         VkSampler native_sampler = vulkan_sampler && vulkan_sampler->IsValid()
                                        ? vulkan_sampler->NativeSampler()
                                        : VK_NULL_HANDLE;

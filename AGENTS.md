@@ -92,9 +92,12 @@ Do not use C++20 modules.
   mixer buses, and the audio debug UI.
 - `examples/serialization/`: validates versioned save data, migrations,
   checksum validation, async writes, and backup recovery.
-- `engine/shaders/`: Slang shader sources and generated `.spv` files.
+- `engine/shaders/`: engine-owned Slang shader sources and generated `.spv`
+  files only. Example-owned shaders live below the owning example's `assets/`
+  directory; reusable example-only shaders live under
+  `examples/common/assets/`.
 - `engine/shaders/post_processing/`: shared fullscreen, bloom, vignette,
-  tone-mapping, and post-process example shaders.
+  tone-mapping, and engine-provided post-process shaders.
 - `third_party/`: vendored dependencies.
 - `editor/`: standalone editor application, built only when
   `LEISURE_BUILD_EDITOR=ON`.
@@ -161,7 +164,9 @@ DLLs discovered on the build machine.
 
 External game targets can include `cmake/LeisureRuntimeAssets.cmake` and call
 `leisure_copy_runtime_assets(target ASSET_ROOT /path/to/assets)` to copy engine
-shaders and the game's runtime asset root beside the executable.
+shaders and the game's runtime asset root beside the executable. Every Slang
+source below `ASSET_ROOT` is compiled to current SPIR-V and, on Windows, DXIL
+and staged only under `resources/game`.
 
 ## Architecture Notes
 
@@ -182,7 +187,9 @@ Main public layers:
   applied at a safe frame boundary before acquiring the next swapchain image.
 - `leisure::PerformanceStats`: records FPS, frame/CPU time, executed draw calls, and triangle counts.
 - `leisure::MemorySystem`: owns tagged general allocation, a resettable frame arena, and CPU process/allocation telemetry consumed by `PerformanceStats`.
-- `leisure::Scene` / `leisure::SceneNode`: simple scene hierarchy and draw-call submission layer.
+- `leisure::Scene` / `leisure::SceneNode`: handle-based hierarchy and component
+  ownership. `Scene` performs render extraction; `SceneNode` does not construct
+  draw calls.
 - `leisure::IRenderer`: renderer-facing resource handles, graphics/compute pipeline creation, draw submission, compute dispatch, and depth-pass recording API.
 - `leisure::RenderGraph`: per-frame pass graph with explicit texture reads,
   color/depth writes, backbuffer writes, stable dependency sorting, and
@@ -243,7 +250,9 @@ Current implementation flow:
 Frame callback order is:
 
 1. Begin the performance sample, start the active `ToolUI` backend frame, render the optional performance overlay, invoke `Engine::SetToolUICallback(ToolUI&)`, and finalize Tool UI draw data.
-2. Invoke `Engine::SetRenderCallback` to update frame state and submit scene draws.
+2. Invoke `Engine::SetUpdateCallback` for application simulation/state changes.
+   `SetRenderCallback` is only a legacy alias; new examples and business code
+   must use the update/component/render-graph boundaries directly.
 3. Step physics when enabled, update the scene, and build immutable `RenderFrameData`.
 4. Invoke `Engine::SetOverlayUICallback(OverlayUI&, RenderFrameData&)` so runtime HUD draw commands can use final per-frame camera data.
 5. Wrap the optional legacy pre-render callback, then invoke
@@ -993,7 +1002,9 @@ Current public RHI APIs still contain some `void*` native handles and some integ
 
 ## Shader Guidelines
 
-- Author shaders in Slang (`.slang`) under `engine/shaders/`.
+- Author engine-owned shaders in Slang (`.slang`) under `engine/shaders/`.
+  Put application/example shaders under that application's asset root, never
+  in the engine shader package.
 - Keep engine-provided post-process shaders together under
   `engine/shaders/post_processing/`.
 - Generated SPIR-V files (`.spv`) are currently checked in next to sources.
@@ -1105,6 +1116,10 @@ For shader changes, run:
 ```sh
 engine/shaders/compile_shaders.sh
 ```
+
+Example/application shaders are compiled by their CMake runtime-asset target;
+build `leisure_example_assets` (or the owning executable) instead of checking
+example SPIR-V into `engine/shaders`.
 
 For packaging changes, run and inspect:
 

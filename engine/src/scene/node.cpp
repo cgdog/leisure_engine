@@ -39,60 +39,6 @@ namespace leisure {
         }
     }
 
-    void SceneNode::SetMesh(MeshHandle mesh) {
-        GetOrCreateMeshRenderer().SetMesh(mesh);
-    }
-
-    MeshHandle SceneNode::GetMesh() const {
-        const MeshRenderer* renderer = GetMeshRenderer();
-        return renderer ? renderer->GetMesh() : INVALID_MESH;
-    }
-
-    void SceneNode::SetMaterialHandle(MaterialHandle material) {
-        GetOrCreateMeshRenderer().SetMaterialHandle(material);
-    }
-
-    MaterialHandle SceneNode::GetMaterialHandle() const {
-        const MeshRenderer* renderer = GetMeshRenderer();
-        return renderer ? renderer->GetMaterialHandle() : INVALID_MATERIAL;
-    }
-
-    void SceneNode::SetTexture(TextureHandle texture) {
-        GetOrCreateMeshRenderer().SetTexture(texture);
-    }
-
-    TextureHandle SceneNode::GetTexture() const {
-        const MeshRenderer* renderer = GetMeshRenderer();
-        return renderer ? renderer->GetTexture() : INVALID_TEXTURE;
-    }
-
-    MaterialParameters* SceneNode::GetMaterialOverrides() {
-        MeshRenderer* renderer = GetMeshRenderer();
-        return renderer ? renderer->GetSubmeshMaterialOverrides(0) : nullptr;
-    }
-
-    const MaterialParameters* SceneNode::GetMaterialOverrides() const {
-        const MeshRenderer* renderer = GetMeshRenderer();
-        return renderer ? renderer->GetSubmeshMaterialOverrides(0) : nullptr;
-    }
-
-    void SceneNode::SetLighting(const LightingParams& lighting) {
-        GetOrCreateMeshRenderer().SetLighting(lighting);
-    }
-
-    const LightingParams& SceneNode::GetLighting() const {
-        const MeshRenderer* renderer = GetMeshRenderer();
-        static const LightingParams kDefaultLighting;
-        return renderer ? renderer->GetLighting() : kDefaultLighting;
-    }
-
-    void SceneNode::SetViewProjection(const Mat4& view_projection,
-                                      const Vec3& camera_position,
-                                      float time) {
-        GetOrCreateMeshRenderer().SetViewProjection(
-            view_projection, camera_position, time);
-    }
-
     // TODO: 这个 函数是不是可以去掉？
     Component* SceneNode::AddComponent(std::unique_ptr<Component> component) {
         if (!component) {
@@ -119,31 +65,6 @@ namespace leisure {
         components_.push_back(std::move(component));
         raw_component->OnAttach(*this);
         return raw_component;
-    }
-
-    MeshRenderer* SceneNode::GetMeshRenderer() {
-        if (mesh_renderer_) {
-            return mesh_renderer_;
-        }
-        for (const auto& comp : components_) {
-            if (comp && comp->GetComponentTypeId() == GetComponentTypeId<MeshRenderer>()) {
-                mesh_renderer_ = static_cast<MeshRenderer*>(comp.get());
-                return mesh_renderer_;
-            }
-        }
-        return nullptr;
-    }
-
-    const MeshRenderer* SceneNode::GetMeshRenderer() const {
-        if (mesh_renderer_) {
-            return mesh_renderer_;
-        }
-        for (const auto& comp : components_) {
-            if (comp && comp->GetComponentTypeId() == GetComponentTypeId<MeshRenderer>()) {
-                return static_cast<const MeshRenderer*>(comp.get());
-            }
-        }
-        return nullptr;
     }
 
     SceneScript* SceneNode::AddScript(std::unique_ptr<SceneScript> script) {
@@ -206,54 +127,6 @@ namespace leisure {
         }
 
         transform_.Update();
-    }
-
-    DrawCall SceneNode::CreateDrawCall() const {
-        const MeshRenderer* renderer = GetMeshRenderer();
-        if (!renderer) {
-            return {};
-        }
-        return renderer->CreateDrawCall(
-            transform_, layer_mask_, frustum_culling_enabled_);
-    }
-
-    void SceneNode::AppendDrawCalls(std::vector<DrawCall>* draws) const {
-        const MeshRenderer* renderer = GetMeshRenderer();
-        if (!renderer) {
-            return;
-        }
-        renderer->AppendDrawCalls(
-            transform_, layer_mask_, frustum_culling_enabled_, draws);
-    }
-
-    void SceneNode::SetSubmeshIndex(uint32_t index) {
-        GetOrCreateMeshRenderer().SetSubmeshIndex(index);
-    }
-
-    uint32_t SceneNode::GetSubmeshIndex() const {
-        const MeshRenderer* renderer = GetMeshRenderer();
-        return renderer ? renderer->GetSubmeshIndex() : 0;
-    }
-
-    void SceneNode::SetInstanceBuffer(InstanceBufferHandle buffer,
-                                      uint32_t instance_count) {
-        GetOrCreateMeshRenderer().SetInstanceBuffer(buffer, instance_count);
-    }
-
-    InstanceBufferHandle SceneNode::GetInstanceBuffer() const {
-        const MeshRenderer* renderer = GetMeshRenderer();
-        return renderer ? renderer->GetInstanceBuffer() : INVALID_INSTANCE_BUFFER;
-    }
-
-    uint32_t SceneNode::GetInstanceCount() const {
-        const MeshRenderer* renderer = GetMeshRenderer();
-        return renderer ? renderer->GetInstanceCount() : 1;
-    }
-
-    void SceneNode::ClearInstances() {
-        if (MeshRenderer* renderer = GetMeshRenderer()) {
-            renderer->ClearInstances();
-        }
     }
 
     void SceneNode::AddChild(SceneNode* child) {
@@ -325,7 +198,4 @@ namespace leisure {
         return detached;
     }
 
-    MeshRenderer& SceneNode::GetOrCreateMeshRenderer() {
-        return *AddComponent<MeshRenderer>();
-    }
 }

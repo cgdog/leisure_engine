@@ -642,7 +642,7 @@ TEST(AssetReferenceTest, FlagsReferencesOutsideAssetRoot) {
             references, EditorAssetReferenceFilter::OutsideAssetRoot)),
         std::vector<std::string>({
             "../" + outside_file.filename().generic_string(),
-            outside_file.string(),
+            outside_file.generic_string(),
         }));
     EXPECT_TRUE(FilterAssetReferences(
                     references, EditorAssetReferenceFilter::Missing)

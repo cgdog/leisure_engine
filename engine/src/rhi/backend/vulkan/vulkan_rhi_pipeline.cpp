@@ -4,6 +4,7 @@
 #include "leisure/rhi/rhi_device.h"
 #include "vulkan_rhi_conversions.h"
 #include "vulkan_rhi_device.h"
+#include "vulkan_rhi_object.h"
 #include "vulkan_rhi_shader.h"
 
 #include <algorithm>
@@ -96,7 +97,7 @@ VkFormat ToVkAttributeFormat(RHIFormat format) {
 }
 
 VkShaderModule GetShaderModule(IRHIShader* shader) {
-    auto* vulkan_shader = dynamic_cast<VulkanRHIShader*>(shader);
+    auto* vulkan_shader = AsVulkan<VulkanRHIShader>(shader);
     return vulkan_shader && vulkan_shader->IsValid() ?
         vulkan_shader->NativeShaderModule() : VK_NULL_HANDLE;
 }

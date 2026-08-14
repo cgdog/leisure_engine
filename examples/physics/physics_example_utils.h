@@ -6,6 +6,7 @@
 #include <leisure/physics/physics_world.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/light_component.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/scene.h>
 
 #include <leisure/math/math.h>
@@ -45,7 +46,7 @@ inline bool CreateRenderResources(Engine *engine, Scene *scene,
   resources->renderer = renderer;
   resources->assets = assets;
   resources->shader =
-      assets->LoadShader("engine://shaders/physics_pbr.leshader");
+      assets->LoadShader("game://common/shaders/physics_pbr.leshader");
   if (resources->shader == INVALID_SHADER) {
     return false;
   }
@@ -84,7 +85,8 @@ CreateVisualNode(Scene *scene, RenderResources *resources, const char *name,
   }
 
   auto node = scene->CreateNodeForSetup(name);
-  node->SetMesh(mesh_handle);
+  MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+  mesh_renderer->SetMesh(mesh_handle);
   node->GetTransform().SetPosition(position);
   node->GetTransform().SetRotation(rotation);
   node->GetTransform().SetScale(scale);
@@ -103,7 +105,8 @@ CreateVisualNode(Scene *scene, RenderResources *resources, const char *name,
   material.SetInt(leisure::ParameterId::Literal("useOcclusionTexture"), 0);
   material.SetInt(leisure::ParameterId::Literal("useEmissiveTexture"), 0);
   material.SetInt(leisure::ParameterId::Literal("useIBL"), 1);
-  node->SetMaterialHandle(resources->assets->CreateMaterialHandle(material));
+  mesh_renderer->SetMaterialHandle(
+      resources->assets->CreateMaterialHandle(material));
   return node;
 }
 

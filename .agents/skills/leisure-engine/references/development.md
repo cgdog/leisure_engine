@@ -14,6 +14,18 @@ longer selects a default or prunes a supported backend. Set
 shared examples map `--graphics-backend=<d3d12|vulkan|metal>` into that field.
 Runtime shaders and example assets are copied beside the executable for both
 single-configuration and multi-configuration generators.
+The `leisure_engine` target is compiled without C++ RTTI or exception handling
+on every supported compiler; `src/core/build_contract.cpp` makes the build fail
+if compiler feature macros show either facility was re-enabled. Use `TypeToken` for engine-owned runtime type
+identity and `IRHIObject::GetBackend` plus `RHIBackendCast` for validated RHI
+backend access. The cast validates both backend and concrete implementation
+tokens, so test doubles that emulate a backend cannot be treated as native
+objects. Recoverable I/O, parsing, compiler, and backend failures return
+explicit status/result objects; reserve `detail::FailFast` for violated engine
+invariants and unrecoverable allocation failure. Parse untrusted JSON with
+exceptions disabled and validate member types and numeric ranges before
+conversion. Application callbacks invoked by Engine must not throw across the
+engine boundary.
 Runtime-asset targets freshly compile and stage engine SPIR-V on every
 platform; on Windows they also stage engine DXIL. Opted-in games compile both
 backend artifacts for their own Slang sources. Validate a Release startup with a fresh
@@ -80,6 +92,11 @@ without slowing scene import and renderer preparation.
 Compile shaders with `engine/shaders/compile_shaders.sh`. Slang may be
 discovered through its CMake package or a complete SDK binary layout; headers,
 the runtime, `slangc`, and required compiler plugins must all be present.
+That script owns only engine runtime shaders. Example/application shaders stay
+under their asset roots and are compiled by `leisure_example_assets` or
+`leisure_copy_runtime_assets`; do not add their sources or generated artifacts
+to `engine/shaders`. RHI conformance shaders live under
+`engine/tests/assets/shaders` and have an independent artifact manifest.
 Package with `cmake --build build --target package`.
 Windows packages install the known Slang runtime/compiler/plugins explicitly
 and rely on platform prerequisites for OS, Vulkan-loader, and MSVC-runtime DLLs;

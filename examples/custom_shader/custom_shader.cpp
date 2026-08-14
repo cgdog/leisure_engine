@@ -1,12 +1,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
 #include <leisure/core/logger.h>
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/core/window.h>
 #include <leisure/input/input_system.h>
 #include <leisure/math/math.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 
@@ -47,14 +49,15 @@ int main(int argc, char *argv[]) {
   }
 
   const ShaderHandle shader =
-      assets->LoadShader("engine://shaders/custom_wave.leshader");
+      assets->LoadShader("game://custom_shader/shaders/custom_wave.leshader");
   if (shader == INVALID_SHADER) {
     LOG_ERROR("Failed to create custom Shader");
     return -1;
   }
 
   auto node = scene->CreateNodeForSetup("custom_wave_sphere");
-  node->SetMesh(mesh_handle);
+  MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+  mesh_renderer->SetMesh(mesh_handle);
   node->GetTransform().SetScale(Vec3(1.1f));
 
   Material material;
@@ -71,7 +74,15 @@ int main(int argc, char *argv[]) {
     LOG_ERROR("Failed to create Material/MaterialInstance resources");
     return -1;
   }
-  node->SetMaterialHandle(material_handle);
+  mesh_renderer->SetMaterialHandle(material_handle);
+
+  Camera::Config camera_config;
+  camera_config.position = Vec3(0.0f, 0.25f, 3.0f);
+  camera_config.near_plane = 0.05f;
+  camera_config.far_plane = 100.0f;
+  Camera camera(camera_config);
+  camera.LookAt(Vec3(0.0f));
+  scene->SetActiveCamera(&camera);
 
   float elapsed = 0.0f;
 
@@ -84,17 +95,6 @@ int main(int argc, char *argv[]) {
     }
 
     node->GetTransform().SetRotation(Vec3(0.0f, elapsed * 0.7f, 0.0f));
-
-    const int win_width = std::max(1, window->GetFramebufferWidth());
-    const int win_height = std::max(1, window->GetFramebufferHeight());
-    float aspect =
-        static_cast<float>(win_width) / static_cast<float>(win_height);
-
-    Mat4 view = LookAt(Vec3(0.0f, 0.25f, 3.0f), Vec3(0.0f, 0.0f, 0.0f),
-                       Vec3(0.0f, 1.0f, 0.0f));
-    Mat4 proj = Perspective(Radians(60.0f), aspect, 0.05f, 100.0f);
-
-    node->SetViewProjection(proj * view);
 
     const MaterialInstance *stored_instance =
         engine.GetRenderer()->GetMaterialInstanceResource(material_handle);

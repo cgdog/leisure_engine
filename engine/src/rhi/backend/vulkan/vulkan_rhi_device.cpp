@@ -1035,10 +1035,6 @@ namespace leisure {
         return query_pool;
     }
 
-    std::unique_ptr<IRenderer> VulkanRHIDevice::CreateRenderer() {
-        return std::make_unique<Renderer>();
-    }
-
     VkInstance VulkanRHIDevice::NativeInstance() const {
         return impl_->NativeInstance();
     }

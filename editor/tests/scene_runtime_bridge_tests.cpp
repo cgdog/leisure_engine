@@ -449,8 +449,11 @@ TEST(SceneRuntimeBridgeTest,
 
   SceneNode *node = bridge.ResolveNode("mesh");
   ASSERT_NE(node, nullptr);
-  node->SetMaterialHandle(1);
-  MaterialParameters *runtime_material = node->GetMaterialOverrides();
+  MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+  ASSERT_NE(mesh_renderer, nullptr);
+  mesh_renderer->SetMaterialHandle(1);
+  MaterialParameters *runtime_material =
+      mesh_renderer->GetSubmeshMaterialOverrides(0);
   ASSERT_NE(runtime_material, nullptr);
   runtime_material->SetVector4(leisure::ParameterId::Literal("baseColor"),
                                Vec4(1.0f));
@@ -468,7 +471,7 @@ TEST(SceneRuntimeBridgeTest,
   edited->mesh.metallic = 0.35f;
 
   ASSERT_TRUE(bridge.SyncEntityMeshMaterial(*edited));
-  EXPECT_EQ(node->GetMaterialOverrides(), runtime_material);
+  EXPECT_EQ(mesh_renderer->GetSubmeshMaterialOverrides(0), runtime_material);
   ExpectVec4Near(ReadMaterialValue<Vec4>(*runtime_material, "baseColor",
                                          ShaderPropertyType::Vector4),
                  Vec4(0.2f, 0.3f, 0.4f, 0.5f));

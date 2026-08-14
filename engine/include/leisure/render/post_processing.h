@@ -4,9 +4,11 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
+#include "leisure/core/type_token.h"
 #include "leisure/render/frame_pipeline.h"
 #include "leisure/render/handles.h"
 #include "leisure/render/material.h"
@@ -14,6 +16,15 @@
 #include "leisure/rhi/rhi_constants.h"
 
 namespace leisure {
+
+struct PostProcessEffectTypeDomain;
+using PostProcessEffectTypeId = TypeToken;
+
+/** Returns the process-local runtime identity for a post-process effect type. */
+template <typename Effect>
+PostProcessEffectTypeId GetPostProcessEffectTypeId() noexcept {
+  return GetTypeToken<PostProcessEffectTypeDomain, Effect>();
+}
 
 class IRenderer;
 class RenderGraph;
@@ -106,6 +117,8 @@ struct PostProcessEffectBuildContext {
 class IPostProcessEffect {
 public:
   virtual ~IPostProcessEffect() = default;
+  /** Returns the concrete effect identity without relying on C++ RTTI. */
+  virtual PostProcessEffectTypeId GetPostProcessEffectTypeId() const noexcept = 0;
   virtual const PostProcessEffectMetadata &Metadata() const = 0;
   virtual bool Initialize(IRenderer *renderer,
                           ShaderModuleHandle fullscreen_vertex,
@@ -130,6 +143,9 @@ public:
   explicit FullscreenPostProcessEffect(FullscreenPostProcessEffectDesc desc);
   ~FullscreenPostProcessEffect() override;
 
+  PostProcessEffectTypeId GetPostProcessEffectTypeId() const noexcept override {
+    return ::leisure::GetPostProcessEffectTypeId<FullscreenPostProcessEffect>();
+  }
   const PostProcessEffectMetadata &Metadata() const override;
   bool Initialize(IRenderer *renderer, ShaderModuleHandle fullscreen_vertex,
                   RHIFormat color_attachment_format) override;
@@ -182,6 +198,30 @@ public:
   bool AddEffect(std::unique_ptr<IPostProcessEffect> effect);
   IPostProcessEffect *FindEffect(std::string_view id);
   const IPostProcessEffect *FindEffect(std::string_view id) const;
+
+  /** Finds an effect only when both its stable id and concrete type match. */
+  template <typename Effect>
+  Effect *FindEffect(std::string_view id) {
+    static_assert(std::is_base_of_v<IPostProcessEffect, Effect>);
+    IPostProcessEffect *effect = FindEffect(id);
+    if (!effect || effect->GetPostProcessEffectTypeId() !=
+                       ::leisure::GetPostProcessEffectTypeId<Effect>()) {
+      return nullptr;
+    }
+    return static_cast<Effect *>(effect);
+  }
+
+  /** Const overload of the typed effect lookup. */
+  template <typename Effect>
+  const Effect *FindEffect(std::string_view id) const {
+    static_assert(std::is_base_of_v<IPostProcessEffect, Effect>);
+    const IPostProcessEffect *effect = FindEffect(id);
+    if (!effect || effect->GetPostProcessEffectTypeId() !=
+                       ::leisure::GetPostProcessEffectTypeId<Effect>()) {
+      return nullptr;
+    }
+    return static_cast<const Effect *>(effect);
+  }
 
   /** Consumes scene outputs and returns a display-referred logical image.
    */

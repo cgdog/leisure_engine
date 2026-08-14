@@ -1,7 +1,9 @@
 #include "leisure/render/shader_asset.h"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <unordered_set>
@@ -185,13 +187,44 @@ std::optional<ShaderPropertyType> ParsePropertyType(std::string_view value) {
   return std::nullopt;
 }
 
+bool ReadFloat(const Json &value, float *destination) {
+  if (!destination || !value.is_number())
+    return false;
+  const double parsed = value.get<double>();
+  if (!std::isfinite(parsed) ||
+      std::abs(parsed) >
+          static_cast<double>(std::numeric_limits<float>::max())) {
+    return false;
+  }
+  *destination = static_cast<float>(parsed);
+  return true;
+}
+
+bool ReadInt32(const Json &value, int32_t *destination) {
+  if (!destination || !value.is_number_integer())
+    return false;
+  if (value.is_number_unsigned()) {
+    const uint64_t parsed = value.get<uint64_t>();
+    if (parsed > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()))
+      return false;
+    *destination = static_cast<int32_t>(parsed);
+    return true;
+  }
+  const int64_t parsed = value.get<int64_t>();
+  if (parsed < std::numeric_limits<int32_t>::min() ||
+      parsed > std::numeric_limits<int32_t>::max()) {
+    return false;
+  }
+  *destination = static_cast<int32_t>(parsed);
+  return true;
+}
+
 bool ReadVector(const Json &value, size_t size, float *destination) {
   if (!value.is_array() || value.size() != size)
     return false;
   for (size_t index = 0; index < size; ++index) {
-    if (!value[index].is_number())
+    if (!ReadFloat(value[index], &destination[index]))
       return false;
-    destination[index] = value[index].get<float>();
   }
   return true;
 }
@@ -200,15 +233,21 @@ bool ParsePropertyDefault(ShaderPropertyType type, const Json &value,
                           ShaderPropertyDefault *result) {
   switch (type) {
   case ShaderPropertyType::Float:
-    if (!value.is_number())
+    {
+    float parsed = 0.0f;
+    if (!ReadFloat(value, &parsed))
       return false;
-    *result = value.get<float>();
+    *result = parsed;
     return true;
+    }
   case ShaderPropertyType::Int:
-    if (!value.is_number_integer())
+    {
+    int32_t parsed = 0;
+    if (!ReadInt32(value, &parsed))
       return false;
-    *result = value.get<int32_t>();
+    *result = parsed;
     return true;
+    }
   case ShaderPropertyType::Vector2: {
     float components[2];
     if (!ReadVector(value, 2, components))
@@ -652,16 +691,16 @@ ShaderAssetLoadResult LoadShaderAsset(const ResourceLocator &locator,
     return Failure(ShaderAssetError::ReadFailed, canonical_identifier,
                    "Failed to open " + ResourceLocator::Describe(asset));
   }
-  Json root;
-  try {
-    stream >> root;
-  } catch (const Json::exception &exception) {
+  Json root = Json::parse(stream, nullptr, false);
+  if (root.is_discarded()) {
     return Failure(ShaderAssetError::InvalidJson, canonical_identifier,
-                   std::string("Invalid .leshader JSON: ") + exception.what());
+                   "Invalid .leshader JSON");
   }
 
   std::string error;
-  if (!HasOnlyKeys(root, {"name", "properties", "keywords", "passes"},
+  if (!HasOnlyKeys(root,
+                   {"name", "properties", "keywords", "passes",
+                    "frame_inputs"},
                    "Shader asset", &error)) {
     return Failure(ShaderAssetError::InvalidSchema, canonical_identifier,
                    error);
@@ -679,6 +718,31 @@ ShaderAssetLoadResult LoadShaderAsset(const ResourceLocator &locator,
 
   ShaderDesc desc;
   desc.name = root["name"].get<std::string>();
+  if (root.contains("frame_inputs")) {
+    if (!root["frame_inputs"].is_array()) {
+      return Failure(ShaderAssetError::InvalidSchema, canonical_identifier,
+                     "Shader 'frame_inputs' must be an array");
+    }
+    std::unordered_set<std::string> frame_inputs;
+    for (const Json &frame_input : root["frame_inputs"]) {
+      if (!frame_input.is_string()) {
+        return Failure(ShaderAssetError::InvalidSchema, canonical_identifier,
+                       "Shader frame input must be a string");
+      }
+      const std::string name = frame_input.get<std::string>();
+      if (!frame_inputs.insert(name).second) {
+        return Failure(ShaderAssetError::InvalidSchema, canonical_identifier,
+                       "Duplicate shader frame input '" + name + "'");
+      }
+      if (name == "scene_color") {
+        desc.required_frame_inputs |=
+            ShaderFrameInputBit(ShaderFrameInput::SceneColor);
+      } else {
+        return Failure(ShaderAssetError::InvalidSchema, canonical_identifier,
+                       "Unknown shader frame input '" + name + "'");
+      }
+    }
+  }
   if (root.contains("keywords")) {
     if (!root["keywords"].is_array()) {
       return Failure(ShaderAssetError::InvalidSchema, canonical_identifier,

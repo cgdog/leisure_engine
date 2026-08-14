@@ -2,6 +2,7 @@
 
 #include "vulkan_rhi_command_buffer.h"
 #include "vulkan_rhi_device.h"
+#include "vulkan_rhi_object.h"
 #include "vulkan_rhi_swapchain.h"
 
 #include <leisure/core/logger.h>
@@ -70,7 +71,7 @@ bool VulkanRHICommandQueue::Submit(const RHISubmitInfo& submit_info) {
     command_infos.reserve(submit_info.command_buffers.size());
     for (IRHICommandBuffer* command_buffer : submit_info.command_buffers) {
         auto* vulkan_command_buffer =
-            dynamic_cast<VulkanRHICommandBuffer*>(command_buffer);
+            AsVulkan<VulkanRHICommandBuffer>(command_buffer);
         if (!vulkan_command_buffer ||
             vulkan_command_buffer->GetLevel() !=
                 RHICommandBufferLevel::Primary ||
@@ -86,7 +87,7 @@ bool VulkanRHICommandQueue::Submit(const RHISubmitInfo& submit_info) {
     std::vector<VkSemaphoreSubmitInfo> wait_infos;
     wait_infos.reserve(submit_info.wait_fences.size() + 1);
     for (const RHIFencePoint& point : submit_info.wait_fences) {
-        auto* fence = dynamic_cast<VulkanRHITimelineFence*>(point.fence);
+        auto* fence = AsVulkan<VulkanRHITimelineFence>(point.fence);
         if (!fence || !fence->IsValid()) {
             return false;
         }
@@ -101,7 +102,7 @@ bool VulkanRHICommandQueue::Submit(const RHISubmitInfo& submit_info) {
     std::vector<VkSemaphoreSubmitInfo> signal_infos;
     signal_infos.reserve(submit_info.signal_fences.size() + 1);
     for (const RHIFencePoint& point : submit_info.signal_fences) {
-        auto* fence = dynamic_cast<VulkanRHITimelineFence*>(point.fence);
+        auto* fence = AsVulkan<VulkanRHITimelineFence>(point.fence);
         if (!fence || !fence->IsValid()) {
             return false;
         }
@@ -115,7 +116,7 @@ bool VulkanRHICommandQueue::Submit(const RHISubmitInfo& submit_info) {
 
     VulkanRHIPresentToken* present_token = nullptr;
     if (submit_info.present_token) {
-        present_token = dynamic_cast<VulkanRHIPresentToken*>(
+        present_token = AsVulkan<VulkanRHIPresentToken>(
             submit_info.present_token);
         if (!present_token || present_token->submitted_) {
             return false;

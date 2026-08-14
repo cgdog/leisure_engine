@@ -91,18 +91,18 @@ spawns when the system is saturated, which is acceptable for this slice.
 - `Emit(count)` for bursts
 - `Update(deltaTime, frameIndex, cameraPosition, cameraUp)`
 - `GetInstanceBuffer(frameIndex)` and `GetInstanceCount()`
-- `CreateDrawCall(...)` convenience helper
 
 There is no public `Particle` vector and no CPU-side particle update.
 
 ## Render Integration
 
-The example keeps using a normal scene node:
+The example attaches a normal `MeshRenderer` to a scene node:
 
 - Upload fixed billboard quad mesh from `CreateParticleBillboardMeshData()`.
-- Bind the GPU particle system's current frame `InstanceBufferHandle`.
+- Bind the GPU particle system's current frame `InstanceBufferHandle` on the
+  renderer component.
 - Use a blended/depth-write-off particle material.
-- Disable frustum culling for the particle node for now because the CPU no
+- Disable frustum culling for the renderer component for now because the CPU no
   longer knows tight bounds.
 
 ## Validation

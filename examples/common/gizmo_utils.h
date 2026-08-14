@@ -10,6 +10,7 @@
 
 #include "leisure/core/material.h"
 #include "leisure/core/render_asset_manager.h"
+#include "leisure/scene/mesh_renderer.h"
 #include "leisure/scene/scene.h"
 
 namespace leisure::example {
@@ -311,12 +312,13 @@ inline SceneNode *CreateGizmoNode(Scene *scene, RenderAssetManager *assets,
                                   LayerMask layer_mask = kAllLayers,
                                   bool transparent = true) {
   auto node = scene->CreateNodeForSetup(name);
-  node->SetMesh(mesh);
+  MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+  mesh_renderer->SetMesh(mesh);
   Material material = MakeGizmoMaterial(color, transparent);
   material.SetShader(pipeline);
-  node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+  mesh_renderer->SetMaterialHandle(assets->CreateMaterialHandle(material));
   node->SetLayerMask(layer_mask);
-  node->SetFrustumCullingEnabled(false);
+  mesh_renderer->SetFrustumCullingEnabled(false);
   return node;
 }
 

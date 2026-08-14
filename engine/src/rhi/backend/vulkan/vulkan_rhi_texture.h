@@ -11,7 +11,9 @@ class IRHIDevice;
 /**
  * @brief Vulkan-based texture implementation.
  */
-class VulkanRHITexture : public IRHITexture {
+class VulkanRHITexture
+    : public RHIBackendObject<RHIBackend::Vulkan, VulkanRHITexture,
+                              IRHITexture> {
 public:
   /**
    * @brief Constructs a Vulkan texture.
@@ -109,7 +111,9 @@ BeginVulkanRHITextureUpload(IRHIDevice *device,
 /**
  * @brief Vulkan-based sampler implementation.
  */
-class VulkanRHISampler : public IRHISampler {
+class VulkanRHISampler
+    : public RHIBackendObject<RHIBackend::Vulkan, VulkanRHISampler,
+                              IRHISampler> {
 public:
   /**
    * @brief Constructs a Vulkan sampler.

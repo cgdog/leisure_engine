@@ -14,40 +14,6 @@
 namespace leisure {
 
 /**
- * @brief Lighting parameters used by legacy example helpers.
- *
- * Packed as push constants after the model matrix.
- * Total size: 80 bytes (aligned to 16-byte boundaries).
- */
-struct LightingParams {
-  /** Direction from the shaded point toward the directional light. */
-  Vec3 light_dir = Vec3(0.5f, 1.0f, 0.8f);
-  /** Explicit alignment padding; do not use for application data. */
-  float padding1 = 0.0f;
-  /** Linear RGB color of the directional light. */
-  Vec3 light_color = Vec3(1.0f, 0.95f, 0.9f);
-  /** Scalar multiplier applied to the light color. */
-  float light_intensity = 1.0f;
-  /** Linear RGB ambient-light color. */
-  Vec3 ambient_color = Vec3(0.15f, 0.15f, 0.2f);
-  /** Explicit alignment padding; do not use for application data. */
-  float padding3 = 0.0f;
-  /** World-space camera position. */
-  Vec3 camera_pos = Vec3(0.0f, 0.0f, 3.0f);
-  /** Explicit alignment padding; do not use for application data. */
-  float padding4 = 0.0f;
-  /** Specular exponent used by the legacy lighting model. */
-  float shininess = 64.0f;
-  /** Nonzero when the material texture should be sampled. */
-  int32_t use_texture = 1;
-  /** Explicit alignment padding; do not use for application data. */
-  Vec2 padding5 = Vec2(0.0f);
-};
-
-static_assert(sizeof(LightingParams) == 80,
-              "LightingParams must be 80 bytes (5 * vec4)");
-
-/**
  * @brief Per-frame parameters.
  */
 struct FrameParams {
@@ -257,8 +223,6 @@ struct DrawCall {
   Mat4 model_matrix = Mat4(1.0f);
   /** Material bindings and scalar parameters. */
   MaterialParameters material;
-  /** Camera state associated with this draw. */
-  FrameParams frame;
   /** Scene layer assigned to the draw. */
   LayerMask layer_mask = kDefaultLayer;
   /** Enables view-frustum rejection for this draw. */

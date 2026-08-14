@@ -14,7 +14,6 @@
 #include <iomanip>
 #include <mutex>
 #include <sstream>
-#include <stdexcept>
 #include <string_view>
 #include <system_error>
 #include <unordered_set>
@@ -102,7 +101,7 @@ void AppendDefineArguments(std::vector<std::string>* arguments,
     }
 }
 
-const char* SlangTargetName(RHIShaderTarget target) {
+const char* SlangTargetName(RHIShaderTarget target) noexcept {
     switch (target) {
         case RHIShaderTarget::DXIL:
             return "dxil";
@@ -112,8 +111,7 @@ const char* SlangTargetName(RHIShaderTarget target) {
             return "spirv";
         case RHIShaderTarget::Unknown:
         default:
-            throw std::invalid_argument(
-                "A concrete Slang shader target is required");
+            return nullptr;
     }
 }
 
@@ -298,23 +296,61 @@ void CleanupArtifactCacheOnceIfNeeded(
 }
 
 #ifdef _WIN32
-std::wstring Utf8ToWide(const std::string& text) {
+bool Utf8ToWide(const std::string& text, std::wstring* result) {
+    if (!result) {
+        return false;
+    }
     if (text.empty()) {
-        return {};
+        result->clear();
+        return true;
     }
     const int length = MultiByteToWideChar(
         CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
         nullptr, 0);
     if (length <= 0) {
-        throw std::runtime_error("Failed to convert process argument to UTF-16");
+        return false;
     }
-    std::wstring result(static_cast<size_t>(length), L'\0');
-    MultiByteToWideChar(
+    result->assign(static_cast<size_t>(length), L'\0');
+    const int converted = MultiByteToWideChar(
         CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
-        result.data(), length);
-    return result;
+        result->data(), length);
+    return converted == length;
 }
 #endif
+
+template <typename T>
+ShaderCompilerResult<T> ShaderSuccess(T value) {
+    ShaderCompilerResult<T> result;
+    result.value = std::move(value);
+    return result;
+}
+
+template <typename T>
+ShaderCompilerResult<T> ShaderFailure(ShaderCompilerError error,
+                                      std::string message) {
+    ShaderCompilerResult<T> result;
+    result.error = error;
+    result.message = std::move(message);
+    return result;
+}
+
+ShaderCompilerResult<std::string> ReadTextFile(
+    const std::filesystem::path& path) {
+    std::ifstream file(path);
+    if (!file) {
+        return ShaderFailure<std::string>(
+            ShaderCompilerError::ArtifactReadFailed,
+            "Cannot open shader artifact: " + path.string());
+    }
+    std::ostringstream stream;
+    stream << file.rdbuf();
+    if (file.bad()) {
+        return ShaderFailure<std::string>(
+            ShaderCompilerError::ArtifactReadFailed,
+            "Failed to read shader artifact: " + path.string());
+    }
+    return ShaderSuccess(stream.str());
+}
 
 }  // namespace
 
@@ -489,16 +525,23 @@ ShaderArtifactCacheCleanupResult ShaderCompiler::CleanupArtifactCache(
     return result;
 }
 
-std::vector<std::string> ShaderCompiler::BuildSlangCompileArguments(
+ShaderCompilerResult<std::vector<std::string>>
+ShaderCompiler::BuildSlangCompileArguments(
     const std::string& input_path,
     RHIShaderTarget target,
     const std::string& entry_point,
     const std::string& output_path,
     const ShaderCompileOptions& options) {
+    const char* target_name = SlangTargetName(target);
+    if (!target_name) {
+        return ShaderFailure<std::vector<std::string>>(
+            ShaderCompilerError::InvalidTarget,
+            "A concrete Slang shader target is required");
+    }
     std::vector<std::string> arguments = {
         input_path,
         "-target",
-        SlangTargetName(target),
+        target_name,
          "-entry",
          entry_point,
          "-matrix-layout-column-major",
@@ -524,10 +567,10 @@ std::vector<std::string> ShaderCompiler::BuildSlangCompileArguments(
     AppendDefineArguments(&arguments, options.defines);
     arguments.push_back("-o");
     arguments.push_back(output_path);
-    return arguments;
+    return ShaderSuccess(std::move(arguments));
 }
 
-std::filesystem::path ShaderCompiler::GetSlangcPath() {
+ShaderCompilerResult<std::filesystem::path> ShaderCompiler::GetSlangcPath() {
     const std::filesystem::path executable_directory =
         GetExecutableDirectory();
     if (!executable_directory.empty()) {
@@ -535,7 +578,7 @@ std::filesystem::path ShaderCompiler::GetSlangcPath() {
             executable_directory / LEISURE_SLANGC_FILENAME;
         if (IsExecutableFile(bundled_slangc)) {
             LOG_DEBUG("Using bundled slangc: {}", bundled_slangc.string());
-            return bundled_slangc;
+            return ShaderSuccess(bundled_slangc);
         }
     }
 
@@ -545,16 +588,17 @@ std::filesystem::path ShaderCompiler::GetSlangcPath() {
         LOG_DEBUG(
             "Using CMake-configured slangc: {}",
             configured_slangc.string());
-        return configured_slangc;
+        return ShaderSuccess(configured_slangc);
     }
 
-    throw std::runtime_error(
+    return ShaderFailure<std::filesystem::path>(
+        ShaderCompilerError::CompilerUnavailable,
         "slangc is unavailable. The CMake-configured compiler was '" +
         configured_slangc.string() +
         "', and no bundled compiler was found beside the executable.");
 }
 
-int ShaderCompiler::ExecuteCompiler(
+ShaderCompilerResult<int> ShaderCompiler::ExecuteCompiler(
     const std::filesystem::path& executable,
     const std::vector<std::string>& arguments) {
     LOG_DEBUG("Executing compiler: {}", executable.string());
@@ -564,7 +608,13 @@ int ShaderCompiler::ExecuteCompiler(
     wide_arguments.reserve(arguments.size() + 1);
     wide_arguments.push_back(executable.wstring());
     for (const std::string& argument : arguments) {
-        wide_arguments.push_back(Utf8ToWide(argument));
+        std::wstring wide_argument;
+        if (!Utf8ToWide(argument, &wide_argument)) {
+            return ShaderFailure<int>(
+                ShaderCompilerError::ArgumentEncodingFailed,
+                "Failed to convert compiler argument to UTF-16");
+        }
+        wide_arguments.push_back(std::move(wide_argument));
     }
 
     std::vector<const wchar_t*> argument_pointers;
@@ -576,7 +626,13 @@ int ShaderCompiler::ExecuteCompiler(
 
     const intptr_t result = _wspawnv(
         _P_WAIT, executable.c_str(), argument_pointers.data());
-    return result == -1 ? errno : static_cast<int>(result);
+    if (result == -1) {
+        return ShaderFailure<int>(
+            ShaderCompilerError::ProcessLaunchFailed,
+            "Failed to launch shader compiler (error " +
+                std::to_string(errno) + ")");
+    }
+    return ShaderSuccess(static_cast<int>(result));
 #else
     std::vector<std::string> process_arguments;
     process_arguments.reserve(arguments.size() + 1);
@@ -632,37 +688,50 @@ int ShaderCompiler::ExecuteCompiler(
         &process_id, executable.c_str(), nullptr, nullptr,
         argument_pointers.data(), environment_pointers.data());
     if (spawn_result != 0) {
-        return spawn_result;
+        return ShaderFailure<int>(
+            ShaderCompilerError::ProcessLaunchFailed,
+            "Failed to launch shader compiler (error " +
+                std::to_string(spawn_result) + ")");
     }
 
     int status = 0;
     if (waitpid(process_id, &status, 0) < 0) {
-        return errno;
+        return ShaderFailure<int>(
+            ShaderCompilerError::ProcessLaunchFailed,
+            "Failed to wait for shader compiler (error " +
+                std::to_string(errno) + ")");
     }
     if (WIFEXITED(status)) {
-        return WEXITSTATUS(status);
+        return ShaderSuccess(WEXITSTATUS(status));
     }
     if (WIFSIGNALED(status)) {
-        return 128 + WTERMSIG(status);
+        return ShaderSuccess(128 + WTERMSIG(status));
     }
-    return status;
+    return ShaderSuccess(status);
 #endif
 }
 
-std::vector<uint8_t> ShaderCompiler::CompileSlangToBinary(
+ShaderCompilerResult<std::vector<uint8_t>>
+ShaderCompiler::CompileSlangToBinary(
     const std::string& input_path,
     RHIShaderTarget target,
     const std::string& entry_point,
     const std::string& output_path,
     const ShaderCompileOptions& options) {
-    const std::filesystem::path slangc = GetSlangcPath();
     const bool uses_temporary_output = output_path.empty();
 
     if (target != RHIShaderTarget::SPIRV &&
         target != RHIShaderTarget::DXIL) {
-        throw std::invalid_argument(
+        return ShaderFailure<std::vector<uint8_t>>(
+            ShaderCompilerError::InvalidTarget,
             "CompileSlangToBinary requires SPIR-V or DXIL target");
     }
+    const auto slangc_result = GetSlangcPath();
+    if (!slangc_result) {
+        return ShaderFailure<std::vector<uint8_t>>(
+            slangc_result.error, slangc_result.message);
+    }
+    const std::filesystem::path& slangc = slangc_result.value;
     std::filesystem::path binary_output = output_path;
     if (uses_temporary_output) {
         const auto timestamp =
@@ -688,7 +757,7 @@ std::vector<uint8_t> ShaderCompiler::CompileSlangToBinary(
         }
     }
 
-    const std::vector<std::string> arguments =
+    const auto arguments =
         BuildSlangCompileArguments(
             input_path,
             target,
@@ -696,44 +765,55 @@ std::vector<uint8_t> ShaderCompiler::CompileSlangToBinary(
             binary_output.string(),
             options);
 
+    if (!arguments) {
+        return ShaderFailure<std::vector<uint8_t>>(
+            arguments.error, arguments.message);
+    }
+
     LOG_INFO(
         "Compiling shader: {} -> {}", input_path, binary_output.string());
 
-    try {
-        const int result = ExecuteCompiler(slangc, arguments);
-        if (result != 0) {
-            throw std::runtime_error(
-                "Shader compilation failed with exit code " +
-                std::to_string(result) + ": " + input_path);
-        }
-
-        std::vector<uint8_t> bytecode =
-            ReadBinaryFile(binary_output.string());
-        LOG_INFO(
-            "Shader compiled successfully: {} bytes",
-            bytecode.size());
-
+    const auto execution = ExecuteCompiler(slangc, arguments.value);
+    if (!execution || execution.value != 0) {
         if (uses_temporary_output) {
             std::error_code error;
             std::filesystem::remove(binary_output, error);
         }
-        return bytecode;
-    } catch (...) {
-        if (uses_temporary_output) {
-            std::error_code error;
-            std::filesystem::remove(binary_output, error);
+        if (!execution) {
+            return ShaderFailure<std::vector<uint8_t>>(
+                execution.error, execution.message);
         }
-        throw;
+        return ShaderFailure<std::vector<uint8_t>>(
+            ShaderCompilerError::CompilationFailed,
+            "Shader compilation failed with exit code " +
+                std::to_string(execution.value) + ": " + input_path);
     }
+
+    auto bytecode = ReadBinaryFile(binary_output.string());
+    if (uses_temporary_output) {
+        std::error_code error;
+        std::filesystem::remove(binary_output, error);
+    }
+    if (!bytecode) {
+        return bytecode;
+    }
+    LOG_INFO("Shader compiled successfully: {} bytes", bytecode.value.size());
+    return bytecode;
 }
 
-std::string ShaderCompiler::CompileSlangToMSL(
+ShaderCompilerResult<std::string> ShaderCompiler::CompileSlangToMSL(
     const std::string& input_path,
     const std::string& entry_point,
     const std::string& output_path,
     const ShaderCompileOptions& options) {
-    const std::filesystem::path slangc = GetSlangcPath();
     const bool uses_temporary_output = output_path.empty();
+
+    const auto slangc_result = GetSlangcPath();
+    if (!slangc_result) {
+        return ShaderFailure<std::string>(
+            slangc_result.error, slangc_result.message);
+    }
+    const std::filesystem::path& slangc = slangc_result.value;
 
     std::filesystem::path msl_output = output_path;
     if (uses_temporary_output) {
@@ -749,15 +829,7 @@ std::string ShaderCompiler::CompileSlangToMSL(
             IsCachedArtifactCurrent(input_path, msl_output)) {
             LOG_DEBUG("Using cached Metal shader artifact: {}",
                       msl_output.string());
-            std::ifstream file(msl_output);
-            if (!file) {
-                throw std::runtime_error(
-                    "Cannot open cached Metal shader: " +
-                    msl_output.string());
-            }
-            std::ostringstream stream;
-            stream << file.rdbuf();
-            return stream.str();
+            return ReadTextFile(msl_output);
         }
         if (msl_output.has_parent_path()) {
             std::error_code error;
@@ -766,7 +838,7 @@ std::string ShaderCompiler::CompileSlangToMSL(
         }
     }
 
-    const std::vector<std::string> arguments =
+    const auto arguments =
         BuildSlangCompileArguments(
             input_path,
             RHIShaderTarget::MetalMSL,
@@ -774,48 +846,46 @@ std::string ShaderCompiler::CompileSlangToMSL(
             msl_output.string(),
             options);
 
+    if (!arguments) {
+        return ShaderFailure<std::string>(arguments.error, arguments.message);
+    }
+
     LOG_INFO(
         "Compiling Metal shader: {} -> {}", input_path,
         msl_output.string());
 
-    try {
-        const int result = ExecuteCompiler(slangc, arguments);
-        if (result != 0) {
-            throw std::runtime_error(
-                "Metal shader compilation failed with exit code " +
-                std::to_string(result) + ": " + input_path);
-        }
-
-        std::ifstream file(msl_output);
-        if (!file) {
-            throw std::runtime_error(
-                "Cannot open generated Metal shader: " +
-                msl_output.string());
-        }
-        std::ostringstream stream;
-        stream << file.rdbuf();
-        std::string source = stream.str();
-
+    const auto execution = ExecuteCompiler(slangc, arguments.value);
+    if (!execution || execution.value != 0) {
         if (uses_temporary_output) {
             std::error_code error;
             std::filesystem::remove(msl_output, error);
         }
-        return source;
-    } catch (...) {
-        if (uses_temporary_output) {
-            std::error_code error;
-            std::filesystem::remove(msl_output, error);
+        if (!execution) {
+            return ShaderFailure<std::string>(
+                execution.error, execution.message);
         }
-        throw;
+        return ShaderFailure<std::string>(
+            ShaderCompilerError::CompilationFailed,
+            "Metal shader compilation failed with exit code " +
+                std::to_string(execution.value) + ": " + input_path);
     }
+
+    auto source = ReadTextFile(msl_output);
+    if (uses_temporary_output) {
+        std::error_code error;
+        std::filesystem::remove(msl_output, error);
+    }
+    return source;
 }
 
-std::vector<uint8_t> ShaderCompiler::ReadBinaryFile(
+ShaderCompilerResult<std::vector<uint8_t>> ShaderCompiler::ReadBinaryFile(
     const std::string& filepath) {
     std::ifstream file(filepath, std::ios::binary | std::ios::ate);
     if (!file.is_open()) {
         LOG_ERROR("Failed to open shader artifact: {}", filepath);
-        throw std::runtime_error("Cannot open shader artifact: " + filepath);
+        return ShaderFailure<std::vector<uint8_t>>(
+            ShaderCompilerError::ArtifactReadFailed,
+            "Cannot open shader artifact: " + filepath);
     }
 
     const std::streamsize size = file.tellg();
@@ -823,16 +893,20 @@ std::vector<uint8_t> ShaderCompiler::ReadBinaryFile(
 
     if (size <= 0) {
         LOG_ERROR("Invalid shader artifact size: {} bytes", size);
-        throw std::runtime_error("Invalid shader artifact size");
+        return ShaderFailure<std::vector<uint8_t>>(
+            ShaderCompilerError::ArtifactReadFailed,
+            "Invalid shader artifact size: " + filepath);
     }
 
     std::vector<uint8_t> bytecode(static_cast<size_t>(size));
     if (!file.read(reinterpret_cast<char*>(bytecode.data()), size)) {
         LOG_ERROR("Failed to read shader artifact: {}", filepath);
-        throw std::runtime_error("Failed to read shader artifact");
+        return ShaderFailure<std::vector<uint8_t>>(
+            ShaderCompilerError::ArtifactReadFailed,
+            "Failed to read shader artifact: " + filepath);
     }
 
-    return bytecode;
+    return ShaderSuccess(std::move(bytecode));
 }
 
 }  // namespace leisure

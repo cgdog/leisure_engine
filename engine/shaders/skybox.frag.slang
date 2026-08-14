@@ -8,14 +8,14 @@ struct PSInput {
 [[vk::push_constant]]
 cbuffer SkyboxConstants {
     float4x4 inverseViewProjMatrix;
+    float3 cameraPos;
     float skyboxIntensity;
-    float3 padding;
 };
 
 [shader("fragment")]
 float4 main(PSInput input) : SV_Target0 {
     float4 world_pos = mul(inverseViewProjMatrix, float4(input.ndc, 1.0, 1.0));
-    float3 direction = normalize(world_pos.xyz / world_pos.w);
+    float3 direction = normalize(world_pos.xyz / world_pos.w - cameraPos);
     float3 color = gSkyboxMap.SampleLevel(direction, 0.0).rgb;
     color *= skyboxIntensity;
     color = color / (color + float3(1.0, 1.0, 1.0));

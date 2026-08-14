@@ -12,6 +12,7 @@
 #include <leisure/core/resource_locator.h>
 #include <leisure/core/resource_manager.h>
 #include <leisure/render/frame_data.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/scene.h>
 
 namespace {
@@ -124,9 +125,11 @@ void PopulateScene(leisure::Scene *scene, uint64_t node_count,
     }
 
     if (renderable) {
-      node->SetMesh(1);
-      node->SetMaterialHandle(1);
-      leisure::MaterialParameters *material = node->GetMaterialOverrides();
+      auto *renderer = node->AddComponent<leisure::MeshRenderer>();
+      renderer->SetMesh(1);
+      renderer->SetMaterialHandle(1);
+      leisure::MaterialParameters *material =
+          renderer->GetSubmeshMaterialOverrides(0);
       material->SetVector4(leisure::ParameterId::Literal("baseColorFactor"),
                            leisure::Vec4(0.8f, 0.6f, 0.4f, 1.0f));
       material->SetFloat(leisure::ParameterId::Literal("roughnessFactor"),

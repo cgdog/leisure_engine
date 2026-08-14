@@ -25,7 +25,7 @@ namespace leisure {
     };
 
     /** Backend-owned synchronization attached to one acquired image. */
-    class IRHIPresentToken {
+    class IRHIPresentToken : public IRHIObject {
     public:
         virtual ~IRHIPresentToken() = default;
 
@@ -104,7 +104,7 @@ namespace leisure {
      * Note: This interface only manages swapchain images and synchronization primitives.
      * Command buffers, frame indexing, and rendering logic are managed by Engine/Renderer layers.
      */
-    class IRHISwapchain {
+    class IRHISwapchain : public IRHIObject {
     public:
         /**
          * @brief Virtual destructor.

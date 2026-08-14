@@ -2,9 +2,11 @@
 
 #include <cstdint>
 
+#include "leisure/rhi/rhi_object.h"
+
 namespace leisure {
     /** Monotonic GPU timeline visible to both queue submissions and the CPU. */
-    class IRHITimelineFence {
+    class IRHITimelineFence : public IRHIObject {
     public:
         virtual ~IRHITimelineFence() = default;
 

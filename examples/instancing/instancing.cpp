@@ -2,6 +2,7 @@
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
 #include <leisure/core/render_asset_manager.h>
+#include <leisure/scene/mesh_renderer.h>
 
 #include <leisure/math/math.h>
 
@@ -27,7 +28,7 @@ int main(int argc, char *argv[]) {
   auto *scene = engine.GetScene();
 
   auto pipeline =
-      assets->LoadShader("engine://shaders/instanced_color.leshader");
+      assets->LoadShader("game://instancing/shaders/instanced_color.leshader");
 
   if (pipeline == INVALID_SHADER) {
     return -1;
@@ -71,13 +72,14 @@ int main(int argc, char *argv[]) {
   }
 
   auto node = scene->CreateNodeForSetup("InstancedCubes");
-  node->SetMesh(mesh);
-  node->SetInstanceBuffer(instance_buffers.front(),
-                          static_cast<uint32_t>(instances.size()));
+  MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+  mesh_renderer->SetMesh(mesh);
+  mesh_renderer->SetInstanceBuffer(instance_buffers.front(),
+                                   static_cast<uint32_t>(instances.size()));
   Material material;
   material.SetShader(pipeline);
   material.SetVector4(leisure::ParameterId::Literal("baseColor"), Vec4(1.0f));
-  node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+  mesh_renderer->SetMaterialHandle(assets->CreateMaterialHandle(material));
 
   Camera::Config camera_config;
   camera_config.position = Vec3(17.0f, 15.0f, 20.0f);
@@ -94,8 +96,8 @@ int main(int argc, char *argv[]) {
     const uint32_t frame_index = engine.GetCurrentFrameIndex();
     const InstanceBufferHandle instance_buffer = instance_buffers[frame_index];
     renderer->UpdateInstanceBuffer(instance_buffer, instances);
-    node->SetInstanceBuffer(instance_buffer,
-                            static_cast<uint32_t>(instances.size()));
+    mesh_renderer->SetInstanceBuffer(instance_buffer,
+                                     static_cast<uint32_t>(instances.size()));
 
     const int width = engine.GetWindow()->GetWidth();
     const int height = engine.GetWindow()->GetHeight();

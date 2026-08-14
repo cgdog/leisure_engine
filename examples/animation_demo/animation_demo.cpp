@@ -177,7 +177,7 @@ int main(int argc, char *argv[]) {
 
   auto pbr_pipeline = assets->LoadShader("engine://shaders/pbr.leshader");
   auto blinn_pipeline =
-      assets->LoadShader("engine://shaders/blinn_phong.leshader");
+      assets->LoadShader("game://common/shaders/blinn_phong.leshader");
   if (pbr_pipeline == INVALID_SHADER || blinn_pipeline == INVALID_SHADER) {
     LOG_ERROR("Failed to create animation demo pipelines");
     return -1;
@@ -202,10 +202,12 @@ int main(int argc, char *argv[]) {
     return -1;
   }
   auto property_node = scene->CreateNodeForSetup("CPU property animation");
-  property_node->SetMesh(cube_mesh_handle);
+  MeshRenderer *property_renderer =
+      property_node->AddComponent<MeshRenderer>();
+  property_renderer->SetMesh(cube_mesh_handle);
   Material property_material = BuildBlinnPhongMaterial(checkerboard_handle);
   property_material.SetShader(blinn_pipeline);
-  property_node->SetMaterialHandle(
+  property_renderer->SetMaterialHandle(
       assets->CreateMaterialHandle(property_material));
 
   PropertyAnimator property_animator;
@@ -223,9 +225,9 @@ int main(int argc, char *argv[]) {
       });
   property_animator.AddTrack<float>(
       {{0.0f, 12.0f}, {1.0f, 96.0f}, {2.0f, 12.0f}},
-      [property_node](const float &shininess) {
+      [property_renderer](const float &shininess) {
         if (MaterialParameters *material =
-                property_node->GetMaterialOverrides()) {
+                property_renderer->GetSubmeshMaterialOverrides(0)) {
           material->SetFloat(leisure::ParameterId::Literal("shininess"),
                              shininess);
         }
@@ -389,10 +391,6 @@ int main(int argc, char *argv[]) {
     const Mat4 projection = Perspective(Radians(55.0f), aspect, 0.05f, 100.0f);
     scene->SetRenderView(projection * view, camera_position,
                          skeletal_animator.GetTime());
-    if (MaterialParameters *material = property_node->GetMaterialOverrides()) {
-      material->SetVector3(leisure::ParameterId::Literal("cameraPos"),
-                           camera_position);
-    }
 
     const uint32_t frame_index = engine.GetCurrentFrameIndex();
     const Mat4 fox_presentation =

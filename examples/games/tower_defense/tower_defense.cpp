@@ -5,6 +5,7 @@
 #include <leisure/input/input_system.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/light_component.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/tool_ui.h>
@@ -148,13 +149,14 @@ SceneNode *AddNode(Scene *scene, RenderAssetManager *assets,
                    const Vec3 &position, const Vec3 &scale, const Vec4 &color,
                    const Vec3 &rotation = Vec3(0.0f)) {
   auto node = scene->CreateNodeForSetup(name);
-  node->SetMesh(mesh);
+  MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+  mesh_renderer->SetMesh(mesh);
   node->GetTransform().SetPosition(position);
   node->GetTransform().SetScale(scale);
   node->GetTransform().SetRotation(rotation);
   Material material = MakeMaterial(color);
   material.SetShader(pipeline);
-  node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+  mesh_renderer->SetMaterialHandle(assets->CreateMaterialHandle(material));
   return node;
 }
 
@@ -168,13 +170,14 @@ SceneNodeHandle AddNodeHandle(Scene *scene, RenderAssetManager *assets,
   if (!node) {
     return SceneNodeHandle{};
   }
-  node->SetMesh(mesh);
+  MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+  mesh_renderer->SetMesh(mesh);
   node->GetTransform().SetPosition(position);
   node->GetTransform().SetScale(scale);
   node->GetTransform().SetRotation(rotation);
   Material material = MakeMaterial(color);
   material.SetShader(pipeline);
-  node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+  mesh_renderer->SetMaterialHandle(assets->CreateMaterialHandle(material));
   return handle;
 }
 
@@ -534,7 +537,10 @@ int main(int argc, char *argv[]) {
                       spec.color);
     pads[pad_index].tower_index = static_cast<int>(towers.size());
     if (SceneNode *pad_node = scene->GetNode(pads[pad_index].node)) {
-      if (MaterialParameters *overrides = pad_node->GetMaterialOverrides()) {
+      MeshRenderer *mesh_renderer = pad_node->GetComponent<MeshRenderer>();
+      if (MaterialParameters *overrides = mesh_renderer
+              ? mesh_renderer->GetSubmeshMaterialOverrides(0)
+              : nullptr) {
         overrides->SetVector4(
             leisure::ParameterId::Literal("baseColorFactor"),
             Mix(spec.color, Vec4(0.18f, 0.20f, 0.20f, 1.0f), 0.45f));
@@ -600,7 +606,10 @@ int main(int argc, char *argv[]) {
     for (auto &pad : pads) {
       pad.tower_index = -1;
       if (SceneNode *pad_node = scene->GetNode(pad.node)) {
-        if (MaterialParameters *overrides = pad_node->GetMaterialOverrides()) {
+        MeshRenderer *mesh_renderer = pad_node->GetComponent<MeshRenderer>();
+        if (MaterialParameters *overrides = mesh_renderer
+                ? mesh_renderer->GetSubmeshMaterialOverrides(0)
+                : nullptr) {
           overrides->SetVector4(
               leisure::ParameterId::Literal("baseColorFactor"),
               {0.20f, 0.26f, 0.27f, 1.0f});
@@ -800,7 +809,10 @@ int main(int argc, char *argv[]) {
           Clamp(enemy.health / enemy.max_health, 0.0f, 1.0f);
       health_bar->GetTransform().SetPosition({p.x, 1.45f, p.y});
       health_bar->GetTransform().SetScale({0.90f * health_ratio, 0.08f, 0.08f});
-      if (MaterialParameters *overrides = health_bar->GetMaterialOverrides()) {
+      MeshRenderer *mesh_renderer = health_bar->GetComponent<MeshRenderer>();
+      if (MaterialParameters *overrides = mesh_renderer
+              ? mesh_renderer->GetSubmeshMaterialOverrides(0)
+              : nullptr) {
         overrides->SetVector4(leisure::ParameterId::Literal("baseColorFactor"),
                               Mix(Vec4(0.96f, 0.18f, 0.12f, 1.0f),
                                   Vec4(0.24f, 0.95f, 0.34f, 1.0f),

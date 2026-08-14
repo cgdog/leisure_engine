@@ -20,13 +20,12 @@ namespace leisure {
 
 class IRHIDevice;
 class InputSystem;
-class IRenderer;
 class Renderer;
 class RenderGraph;
 
 class OverlayRenderer final : public OverlayUI {
 public:
-    bool Initialize(IRenderer* renderer, IRHIDevice* device,
+    bool Initialize(Renderer* renderer, IRHIDevice* device,
                     const std::vector<std::string>& font_paths);
     void Cleanup();
 
@@ -119,8 +118,7 @@ private:
     Vec2 ToClipPosition(Vec2 pixel_position) const;
     const Glyph& GetGlyph(uint32_t codepoint) const;
 
-    IRenderer* renderer_ = nullptr;
-    Renderer* renderer_impl_ = nullptr;
+    Renderer* renderer_ = nullptr;
     IRHIDevice* device_ = nullptr;
 
     Vec2 display_size_ = Vec2(1.0f);

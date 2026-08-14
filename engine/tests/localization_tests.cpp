@@ -95,5 +95,15 @@ TEST_F(LocalizationTests, RejectsInvalidCatalogWithoutMutatingExistingText) {
     EXPECT_TRUE(localization.GetLanguages().empty());
 }
 
+TEST_F(LocalizationTests, RejectsMalformedJsonWithoutThrowing) {
+    Write("{ not valid json");
+
+    Localization localization;
+    std::string error;
+    EXPECT_FALSE(localization.LoadCatalog(path_, &error));
+    EXPECT_NE(error.find("Failed to parse localization catalog"),
+              std::string::npos);
+}
+
 }  // namespace
 }  // namespace leisure

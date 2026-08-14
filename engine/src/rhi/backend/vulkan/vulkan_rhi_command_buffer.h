@@ -15,7 +15,10 @@ namespace leisure {
      * Implements IRHICommandBuffer interface using Vulkan API.
      * Supports Dynamic Rendering and modern Vulkan features.
      */
-    class VulkanRHICommandBuffer : public IRHICommandBuffer {
+    class VulkanRHICommandBuffer
+        : public RHIBackendObject<RHIBackend::Vulkan,
+                                  VulkanRHICommandBuffer,
+                                  IRHICommandBuffer> {
     public:
         /**
          * @brief Constructs a VulkanRHICommandBuffer object.

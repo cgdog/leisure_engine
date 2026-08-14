@@ -437,13 +437,12 @@ RoundedRectGeometry RoundedRectPoints(const UIRect &rect, float radius) {
 
 } // namespace
 
-bool OverlayRenderer::Initialize(IRenderer *renderer, IRHIDevice *device,
+bool OverlayRenderer::Initialize(Renderer *renderer, IRHIDevice *device,
                                  const std::vector<std::string> &font_paths) {
   Cleanup();
   renderer_ = renderer;
-  renderer_impl_ = dynamic_cast<Renderer *>(renderer);
   device_ = device;
-  if (!renderer_ || !renderer_impl_ || !device_) {
+  if (!renderer_ || !device_) {
     LOG_ERROR("Invalid dependencies for Runtime Overlay UI");
     Cleanup();
     return false;
@@ -522,7 +521,6 @@ void OverlayRenderer::Cleanup() {
   font_line_gap_ = 0.0f;
   font_line_height_ = font_base_size_;
   renderer_ = nullptr;
-  renderer_impl_ = nullptr;
   device_ = nullptr;
 }
 
@@ -591,7 +589,7 @@ void OverlayRenderer::AddRenderGraphPass(RenderGraph &graph,
         builder.WriteBackbuffer(RenderGraphAttachmentOps::LoadStore());
       },
       [this, image_index, draw_data](const RenderGraphContext &context) {
-        return renderer_impl_->RenderRuntimeOverlay(
+        return renderer_->RenderRuntimeOverlay(
             context.command_buffer, image_index, draw_data,
             context.GetAttachmentOps(RenderGraphResource::Backbuffer(),
                                      RenderGraphTextureAccess::ColorAttachment,

@@ -7,17 +7,12 @@
 #include <vector>
 
 #include "leisure/rhi/rhi_command_buffer.h"
+#include "leisure/rhi/rhi_object.h"
 #include "leisure/rhi/rhi_texture.h"
 #include "leisure/rhi/rhi_queue.h"
 #include "leisure/rhi/rhi_sync.h"
 
 namespace leisure {
-    enum class RHIBackend {
-        Vulkan,
-        Metal,
-        D3D12,
-    };
-
     /** Returns the default graphics backend for the target platform. */
     constexpr RHIBackend GetPlatformDefaultRHIBackend() {
 #if defined(_WIN32)
@@ -141,7 +136,7 @@ namespace leisure {
     class IRHICommandBuffer;
     class IRenderer;
 
-    class IRHITimestampQueryPool {
+    class IRHITimestampQueryPool : public IRHIObject {
     public:
         virtual ~IRHITimestampQueryPool() = default;
 
@@ -225,7 +220,7 @@ namespace leisure {
      *
      * Backend-specific implementations should inherit from this interface.
      */
-    class IRHIDevice {
+    class IRHIDevice : public IRHIObject {
     public:
         /**
          * @brief Virtual destructor.
@@ -239,7 +234,7 @@ namespace leisure {
          */
         virtual bool Initialize() = 0;
 
-        virtual RHIBackend GetBackend() const = 0;
+        RHIBackend GetBackend() const noexcept override = 0;
 
         /**
          * @brief Waits for all GPU operations to complete.
@@ -297,13 +292,6 @@ namespace leisure {
             (void)query_count;
             return nullptr;
         }
-
-        /**
-         * @brief Creates a new renderer.
-         *
-         * @return std::unique_ptr<IRenderer> New renderer instance.
-         */
-        virtual std::unique_ptr<IRenderer> CreateRenderer() = 0;
 
     protected:
         IRHIDevice() = default;

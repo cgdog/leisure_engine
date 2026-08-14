@@ -33,6 +33,10 @@ void AddTrackedPass(RenderGraph *graph, const std::string &name,
 
 class RecordingCommandBuffer final : public IRHICommandBuffer {
 public:
+  RHIBackend GetBackend() const noexcept override {
+    return RHIBackend::Vulkan;
+  }
+
   explicit RecordingCommandBuffer(std::vector<std::string> *events)
       : events_(events) {}
 
@@ -171,6 +175,10 @@ private:
 
 class FakeTimestampQueryPool final : public IRHITimestampQueryPool {
 public:
+  RHIBackend GetBackend() const noexcept override {
+    return RHIBackend::Vulkan;
+  }
+
   explicit FakeTimestampQueryPool(uint32_t query_count)
       : query_count_(query_count) {}
 

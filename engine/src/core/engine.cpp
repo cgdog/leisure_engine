@@ -10,6 +10,8 @@
 #include "leisure/events/application_events.h"
 #include "leisure/rhi/rhi_command_buffer.h"
 #include "leisure/rhi/rhi_factory.h"
+#include "leisure/render/renderer_impl.h"
+#include "leisure/scene/mesh_renderer.h"
 #include "leisure/ui/performance_stats_ui.h"
 #include "render/cascaded_shadow_map.h"
 #include "tooling/screenshot_writer.h"
@@ -934,16 +936,7 @@ struct Engine::FrameRunContext {
         engine->first_present_handoff_callback_ = {};
         handoff_result = FirstPresentHandoffResult::Failed;
         if (handoff) {
-          try {
-            handoff_result = handoff(*engine->window_);
-          } catch (const std::exception& exception) {
-            (void)exception;
-            LOG_ERROR("External opaque-cover handoff threw: {}",
-                      exception.what());
-          } catch (...) {
-            LOG_ERROR("External opaque-cover handoff threw an unknown "
-                      "exception");
-          }
+          handoff_result = handoff(*engine->window_);
         } else {
           LOG_ERROR("External opaque-cover handoff callback was cleared "
                     "after startup arm");
@@ -1458,7 +1451,9 @@ bool Engine::InitializeGraphics(const EngineConfig &config) {
   }
 
   // Initialize renderer
-  renderer_ = rhi_device_->CreateRenderer();
+  auto renderer = std::make_unique<Renderer>();
+  renderer_impl_ = renderer.get();
+  renderer_ = std::move(renderer);
   if (!renderer_->Initialize(rhi_device_.get(), swapchain_.get(),
                              *resource_locator_)) {
     LOG_ERROR("Failed to initialize renderer");
@@ -1505,7 +1500,7 @@ bool Engine::InitializeUserInterfaces(const EngineConfig &config) {
 
   if (config_.enable_overlay_ui) {
     overlay_renderer_ = std::make_unique<OverlayRenderer>();
-    if (!overlay_renderer_->Initialize(renderer_.get(), rhi_device_.get(),
+    if (!overlay_renderer_->Initialize(renderer_impl_, rhi_device_.get(),
                                        config_.ui_font_paths)) {
       LOG_ERROR("Failed to initialize the Runtime Overlay UI");
       return false;
@@ -2143,8 +2138,9 @@ SceneNode *Engine::CreateSkybox(TextureHandle skybox, float intensity,
   }
 
   auto skybox_node = scene_->CreateNodeForSetup(name);
-  skybox_node->SetFrustumCullingEnabled(false);
-  skybox_node->SetMesh(skybox_mesh_handle);
+  MeshRenderer *skybox_renderer = skybox_node->AddComponent<MeshRenderer>();
+  skybox_renderer->SetFrustumCullingEnabled(false);
+  skybox_renderer->SetMesh(skybox_mesh_handle);
 
   Material skybox_material;
   skybox_material.SetShader(skybox_shader);
@@ -2164,22 +2160,7 @@ SceneNode *Engine::CreateSkybox(TextureHandle skybox, float intensity,
     scene_->RemoveNode(skybox_node->GetHandle());
     return nullptr;
   }
-  skybox_node->SetMaterialHandle(skybox_material_handle);
-
-  SceneNode *raw_skybox = skybox_node;
-  skybox_node->SetUpdateCallback([this, raw_skybox](float) {
-    if (!scene_ || !raw_skybox) {
-      return;
-    }
-    Camera *camera = scene_->GetActiveCamera();
-    if (!camera) {
-      return;
-    }
-    const Mat4 view_without_translation = Mat4(Mat3(camera->GetViewMatrix()));
-    raw_skybox->SetViewProjection(camera->GetProjectionMatrix() *
-                                      view_without_translation,
-                                  camera->GetPosition());
-  });
+  skybox_renderer->SetMaterialHandle(skybox_material_handle);
 
   return skybox_node;
 }
@@ -2252,6 +2233,7 @@ void Engine::Shutdown() {
   if (renderer_) {
     renderer_->Cleanup();
     renderer_.reset();
+    renderer_impl_ = nullptr;
   }
   resource_locator_.reset();
   runtime_paths_.reset();

@@ -1,8 +1,8 @@
 #include "leisure/scene/scene.h"
 #include <limits>
-#include "leisure/render/renderer.h"
 #include "leisure/scene/camera_component.h"
 #include "leisure/scene/light_component.h"
+#include "leisure/scene/mesh_renderer.h"
 #include <algorithm>
 #include <unordered_set>
 #include <utility>
@@ -59,6 +59,39 @@ size_t SceneNodeDepth(const SceneNode* node) {
         ++depth;
     }
     return depth;
+}
+
+void AppendMeshRendererDraws(const SceneNode& node,
+                             const MeshRenderer& renderer,
+                             std::vector<DrawCall>* draws) {
+    if (!draws || !renderer.IsEnabled() ||
+        renderer.GetMesh() == INVALID_MESH) {
+        return;
+    }
+
+    const Mat4 model_matrix = node.GetTransform().GetWorldMatrix();
+    for (size_t slot_index = 0;
+         slot_index < renderer.GetSubmeshCount(); ++slot_index) {
+        const MeshRenderer::SubmeshSlot* slot =
+            renderer.GetSubmeshSlot(slot_index);
+        if (!slot || !slot->visible ||
+            slot->material_handle == INVALID_MATERIAL) {
+            continue;
+        }
+
+        DrawCall draw;
+        draw.material_handle = slot->material_handle;
+        draw.mesh = renderer.GetMesh();
+        draw.model_matrix = model_matrix;
+        draw.material = slot->material_parameters;
+        draw.layer_mask = node.GetLayerMask();
+        draw.frustum_culling = renderer.IsFrustumCullingEnabled();
+        draw.casts_shadow = slot->casts_shadow;
+        draw.submesh_index = slot->submesh_index;
+        draw.instance_buffer = slot->instance_buffer;
+        draw.instance_count = slot->instance_count;
+        draws->push_back(std::move(draw));
+    }
 }
 
 }  // namespace
@@ -442,15 +475,9 @@ size_t SceneNodeDepth(const SceneNode* node) {
             light->AppendToFrameData(node.GetTransform(), frame_data);
         }
 
-        if (node.IsVisible()) {
-            const size_t old_size = frame_data->draws.size();
-            node.AppendDrawCalls(&frame_data->draws);
-            for (size_t i = old_size; i < frame_data->draws.size(); ++i) {
-                DrawCall& draw_call = frame_data->draws[i];
-                if (draw_call.frame.view_proj == Mat4(1.0f)) {
-                    draw_call.frame = frame_;
-                }
-            }
+        if (node.IsVisible() && node.mesh_renderer_) {
+            AppendMeshRendererDraws(
+                node, *node.mesh_renderer_, &frame_data->draws);
         }
 
         node.ForEachChild(

@@ -5,6 +5,7 @@
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/input/input_system.h>
 #include <leisure/scene/node.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/scene.h>
 
 #include <leisure/core/logger.h>
@@ -25,14 +26,15 @@ SceneNode *CreateLayeredNode(Scene *scene, RenderAssetManager *assets,
   }
 
   auto node = scene->CreateNodeForSetup(name);
-  node->SetMesh(mesh_handle);
+  MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+  mesh_renderer->SetMesh(mesh_handle);
   node->SetLayer(layer);
   node->GetTransform().SetPosition(position);
   node->GetTransform().SetScale(scale);
   Material material;
   material.SetShader(pipeline);
   material.SetVector4(leisure::ParameterId::Literal("baseColor"), color);
-  node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+  mesh_renderer->SetMaterialHandle(assets->CreateMaterialHandle(material));
   return node;
 }
 

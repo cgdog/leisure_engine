@@ -5,6 +5,8 @@
 #include <memory>
 #include <vector>
 
+#include "leisure/rhi/rhi_object.h"
+
 namespace leisure {
     class IRHIDevice;
     class IRHITexture;
@@ -39,7 +41,7 @@ namespace leisure {
     /**
      * @brief Abstract interface for a typed bind-group layout.
      */
-    class IRHIBindGroupLayout {
+    class IRHIBindGroupLayout : public IRHIObject {
     public:
         virtual ~IRHIBindGroupLayout() = default;
         virtual bool IsValid() const = 0;
@@ -57,7 +59,7 @@ namespace leisure {
      * backend descriptor-set allocations; future backends can replace this with
      * native argument buffers, descriptor tables, or root descriptor records.
      */
-    class IRHIBindGroup {
+    class IRHIBindGroup : public IRHIObject {
     public:
         virtual ~IRHIBindGroup() = default;
 
@@ -73,7 +75,7 @@ namespace leisure {
     /**
      * @brief Abstract interface for a typed bind-group pool.
      */
-    class IRHIBindGroupPool {
+    class IRHIBindGroupPool : public IRHIObject {
     public:
         virtual ~IRHIBindGroupPool() = default;
 

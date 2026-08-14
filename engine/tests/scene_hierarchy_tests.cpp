@@ -44,9 +44,8 @@ TEST(MeshRendererMaterialTest, SlotRequiresMaterialResource) {
   EXPECT_FALSE(renderer.HasRenderableSubmesh());
   renderer.SetMaterialHandle(21);
 
-  DrawCall slot_draw =
-      renderer.CreateDrawCall(Transform{}, kDefaultLayer, true);
-  EXPECT_EQ(slot_draw.material_handle, 21u);
+  ASSERT_NE(renderer.GetSubmeshSlot(0), nullptr);
+  EXPECT_EQ(renderer.GetSubmeshSlot(0)->material_handle, 21u);
   EXPECT_TRUE(renderer.HasRenderableSubmesh());
 }
 
@@ -89,12 +88,18 @@ TEST(ScenePickingTest, ScreenCenterRayHitsCameraForwardNode) {
 }
 
 TEST(MeshRendererShaderTest, SparseOverridesReachDrawCall) {
-  MeshRenderer renderer;
-  renderer.SetMesh(11);
-  renderer.SetMaterialHandle(42);
-  renderer.GetSubmeshMaterialOverrides(0)->SetFloat(
+  Scene scene;
+  SceneNode *node = scene.CreateNodeForSetup("Mesh");
+  MeshRenderer *renderer = node->AddComponent<MeshRenderer>();
+  renderer->SetMesh(11);
+  renderer->SetMaterialHandle(42);
+  renderer->GetSubmeshMaterialOverrides(0)->SetFloat(
       leisure::ParameterId::Literal("roughness"), 0.25f);
-  DrawCall draw = renderer.CreateDrawCall(Transform{}, kDefaultLayer, true);
+  scene.Update(0.0f);
+  RenderFrameData frame_data;
+  scene.BuildRenderFrameData(&frame_data);
+  ASSERT_EQ(frame_data.draws.size(), 1u);
+  const DrawCall &draw = frame_data.draws.front();
   const MaterialValue *value = draw.material.GetValue("roughness");
   ASSERT_NE(value, nullptr);
   ASSERT_EQ(value->data.size(), sizeof(float));
@@ -108,9 +113,8 @@ TEST(MeshRendererShaderTest, StableMaterialHandleReachesDrawCall) {
   renderer.SetMesh(11);
   renderer.SetMaterialHandle(42);
   EXPECT_TRUE(renderer.HasRenderableSubmesh());
-  const DrawCall draw =
-      renderer.CreateDrawCall(Transform{}, kDefaultLayer, true);
-  EXPECT_EQ(draw.material_handle, 42u);
+  ASSERT_NE(renderer.GetSubmeshSlot(0), nullptr);
+  EXPECT_EQ(renderer.GetSubmeshSlot(0)->material_handle, 42u);
 }
 
 TEST(MeshRendererShadowTest, ShadowCastingStateReachesEachDrawSlot) {
@@ -121,15 +125,43 @@ TEST(MeshRendererShadowTest, ShadowCastingStateReachesEachDrawSlot) {
 
   renderer.SetCastsShadow(false);
   EXPECT_FALSE(renderer.GetCastsShadow());
-  EXPECT_FALSE(
-      renderer.CreateDrawCall(Transform{}, kDefaultLayer, true).casts_shadow);
+  ASSERT_NE(renderer.GetSubmeshSlot(0), nullptr);
+  EXPECT_FALSE(renderer.GetSubmeshSlot(0)->casts_shadow);
 
   renderer.SetSubmeshCount(2);
-  renderer.SetSubmeshMesh(1, 12);
   renderer.SetSubmeshMaterialHandle(1, 43);
   renderer.SetSubmeshCastsShadow(1, true);
-  EXPECT_TRUE(renderer.CreateDrawCall(Transform{}, kDefaultLayer, true, 1)
-                  .casts_shadow);
+  ASSERT_NE(renderer.GetSubmeshSlot(1), nullptr);
+  EXPECT_TRUE(renderer.GetSubmeshSlot(1)->casts_shadow);
+}
+
+TEST(SceneExtractionTest, OneMeshRendererExtractsMultipleSubmeshesWithOneTransform) {
+  Scene scene;
+  SceneNode *node = scene.CreateNodeForSetup("MultiSubmesh");
+  node->GetTransform().SetPosition(Vec3(2.0f, 3.0f, 4.0f));
+  MeshRenderer *renderer = node->AddComponent<MeshRenderer>();
+  renderer->SetMesh(11);
+  renderer->SetSubmeshCount(2);
+  renderer->SetSubmeshIndex(0, 1);
+  renderer->SetSubmeshMaterialHandle(0, 41);
+  renderer->SetSubmeshIndex(1, 3);
+  renderer->SetSubmeshMaterialHandle(1, 43);
+
+  scene.Update(0.0f);
+  RenderFrameData frame_data;
+  scene.BuildRenderFrameData(&frame_data);
+
+  ASSERT_EQ(frame_data.draws.size(), 2u);
+  EXPECT_EQ(frame_data.draws[0].mesh, 11u);
+  EXPECT_EQ(frame_data.draws[1].mesh, 11u);
+  EXPECT_EQ(frame_data.draws[0].submesh_index, 1u);
+  EXPECT_EQ(frame_data.draws[1].submesh_index, 3u);
+  EXPECT_EQ(frame_data.draws[0].material_handle, 41u);
+  EXPECT_EQ(frame_data.draws[1].material_handle, 43u);
+  EXPECT_EQ(frame_data.draws[0].model_matrix,
+            frame_data.draws[1].model_matrix);
+  EXPECT_EQ(Vec3(frame_data.draws[0].model_matrix[3]),
+            Vec3(2.0f, 3.0f, 4.0f));
 }
 
 TEST(SceneExtractionTest, CachedBuiltinsPreserveFrameDataSemantics) {
@@ -141,7 +173,7 @@ TEST(SceneExtractionTest, CachedBuiltinsPreserveFrameDataSemantics) {
 
   SceneNode *mesh_node = scene.CreateNodeForSetup("Mesh");
   MeshRenderer *mesh = mesh_node->AddComponent<MeshRenderer>();
-  ASSERT_EQ(mesh_node->GetMeshRenderer(), mesh);
+  ASSERT_EQ(mesh_node->GetComponent<MeshRenderer>(), mesh);
   mesh->SetMesh(11);
   mesh->SetMaterialHandle(42);
 

@@ -24,6 +24,9 @@ public:
                            BuildCallback build)
       : metadata_(std::move(metadata)), build_(std::move(build)) {}
 
+  PostProcessEffectTypeId GetPostProcessEffectTypeId() const noexcept override {
+    return ::leisure::GetPostProcessEffectTypeId<BuiltinPostProcessEffect>();
+  }
   const PostProcessEffectMetadata &Metadata() const override {
     return metadata_;
   }

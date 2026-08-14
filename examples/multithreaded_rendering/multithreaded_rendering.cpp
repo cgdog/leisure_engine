@@ -4,6 +4,7 @@
 #include <leisure/core/engine.h>
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/input/input_system.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/tool_ui.h>
@@ -530,7 +531,8 @@ int main(int argc, char *argv[]) {
   renderer->SetAutomaticInstancingEnabled(false);
 
   auto shader =
-      assets->LoadShader("engine://shaders/multithreaded_color.leshader");
+      assets->LoadShader(
+          "game://multithreaded_rendering/shaders/multithreaded_color.leshader");
   if (shader == INVALID_SHADER) {
     return -1;
   }
@@ -582,12 +584,13 @@ int main(int argc, char *argv[]) {
       const bool use_sphere = (x + z) % 7 == 0;
 
       SceneNode *node = scene->CreateNodeForSetup("render_stress_object");
-      node->SetMesh(use_sphere ? sphere : cube);
+      MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+      mesh_renderer->SetMesh(use_sphere ? sphere : cube);
       const int palette_index =
           (z % palette_side) * palette_side + (x % palette_side);
-      node->SetMaterialHandle(
+      mesh_renderer->SetMaterialHandle(
           palette_materials[static_cast<size_t>(palette_index)]);
-      node->SetFrustumCullingEnabled(frustum_culling);
+      mesh_renderer->SetFrustumCullingEnabled(frustum_culling);
       node->GetTransform().SetPosition(Vec3(
           fx * 1.15f, 0.35f * std::sin(fx * 0.27f + fz * 0.19f), fz * 1.15f));
       node->GetTransform().SetScale(Vec3(use_sphere ? 0.64f : 0.56f));
@@ -799,7 +802,10 @@ int main(int argc, char *argv[]) {
           for (SceneNodeHandle object_handle : objects) {
             SceneNode *object = scene->GetNode(object_handle);
             if (object) {
-              object->SetFrustumCullingEnabled(frustum_culling);
+              if (MeshRenderer *mesh_renderer =
+                      object->GetComponent<MeshRenderer>()) {
+                mesh_renderer->SetFrustumCullingEnabled(frustum_culling);
+              }
             }
           }
           applied_frustum_culling = frustum_culling;

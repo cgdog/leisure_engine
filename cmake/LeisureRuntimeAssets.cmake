@@ -21,6 +21,53 @@ if(NOT LEISURE_RUNTIME_ASSETS_SHADER_DIR)
     endif()
 endif()
 
+function(_leisure_stage_slang_artifacts target_name)
+    set(options)
+    set(one_value_args
+        SOURCE_ROOT ARTIFACT_ROOT ARTIFACT_EXTENSION DESTINATION)
+    set(multi_value_args SOURCES)
+    cmake_parse_arguments(
+        LEISURE_STAGE_SLANG
+        "${options}"
+        "${one_value_args}"
+        "${multi_value_args}"
+        ${ARGN})
+
+    set(_leisure_stage_commands)
+    foreach(_leisure_stage_source IN LISTS LEISURE_STAGE_SLANG_SOURCES)
+        file(REAL_PATH "${_leisure_stage_source}"
+            _leisure_stage_source_absolute)
+        file(RELATIVE_PATH _leisure_stage_relative
+            "${LEISURE_STAGE_SLANG_SOURCE_ROOT}"
+            "${_leisure_stage_source_absolute}")
+        string(REGEX REPLACE "\\.slang$"
+            ".${LEISURE_STAGE_SLANG_ARTIFACT_EXTENSION}"
+            _leisure_stage_artifact_relative
+            "${_leisure_stage_relative}")
+        get_filename_component(_leisure_stage_relative_directory
+            "${_leisure_stage_artifact_relative}" DIRECTORY)
+        set(_leisure_stage_destination_directory
+            "${LEISURE_STAGE_SLANG_DESTINATION}")
+        if(_leisure_stage_relative_directory)
+            string(APPEND _leisure_stage_destination_directory
+                "/${_leisure_stage_relative_directory}")
+        endif()
+        list(APPEND _leisure_stage_commands
+            COMMAND "${CMAKE_COMMAND}" -E make_directory
+                    "${_leisure_stage_destination_directory}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                    "${LEISURE_STAGE_SLANG_ARTIFACT_ROOT}/${_leisure_stage_artifact_relative}"
+                    "${LEISURE_STAGE_SLANG_DESTINATION}/${_leisure_stage_artifact_relative}")
+    endforeach()
+
+    add_custom_command(
+        TARGET ${target_name}
+        POST_BUILD
+        ${_leisure_stage_commands}
+        COMMENT "Staging current Slang artifacts for ${target_name}"
+        VERBATIM)
+endfunction()
+
 function(leisure_compile_slang_spirv_assets target_name)
     if(NOT TARGET ${target_name})
         message(FATAL_ERROR
@@ -132,15 +179,13 @@ function(leisure_compile_slang_spirv_assets target_name)
     add_custom_target(${_leisure_slang_target}
         DEPENDS ${_leisure_slang_outputs})
     add_dependencies(${target_name} ${_leisure_slang_target})
-    add_custom_command(
-        TARGET ${target_name}
-        POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E make_directory
-                "${LEISURE_SLANG_SPIRV_DESTINATION}"
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory
-                "${_leisure_slang_artifact_root}"
-                "${LEISURE_SLANG_SPIRV_DESTINATION}"
-        COMMENT "Copying packaged SPIR-V shaders for ${target_name}")
+    _leisure_stage_slang_artifacts(
+        ${target_name}
+        SOURCE_ROOT "${_leisure_slang_source_root}"
+        SOURCES ${LEISURE_SLANG_SPIRV_SOURCES}
+        ARTIFACT_ROOT "${_leisure_slang_artifact_root}"
+        ARTIFACT_EXTENSION spv
+        DESTINATION "${LEISURE_SLANG_SPIRV_DESTINATION}")
 endfunction()
 
 function(leisure_attach_engine_slang_spirv_assets target_name)
@@ -178,15 +223,15 @@ function(leisure_attach_engine_slang_spirv_assets target_name)
     endif()
 
     add_dependencies(${target_name} leisure_engine_slang_spirv_assets)
-    add_custom_command(
-        TARGET ${target_name}
-        POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E make_directory
-                "${LEISURE_ENGINE_SPIRV_DESTINATION}"
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory
-                "${_leisure_engine_spirv_root}"
-                "${LEISURE_ENGINE_SPIRV_DESTINATION}"
-        COMMENT "Copying packaged Leisure Engine SPIR-V shaders")
+    file(GLOB_RECURSE _leisure_engine_slang_sources CONFIGURE_DEPENDS
+        "${LEISURE_RUNTIME_ASSETS_SHADER_DIR}/*.slang")
+    _leisure_stage_slang_artifacts(
+        ${target_name}
+        SOURCE_ROOT "${LEISURE_RUNTIME_ASSETS_SHADER_DIR}"
+        SOURCES ${_leisure_engine_slang_sources}
+        ARTIFACT_ROOT "${_leisure_engine_spirv_root}"
+        ARTIFACT_EXTENSION spv
+        DESTINATION "${LEISURE_ENGINE_SPIRV_DESTINATION}")
 endfunction()
 
 function(leisure_compile_slang_dxil_assets target_name)
@@ -300,15 +345,13 @@ function(leisure_compile_slang_dxil_assets target_name)
     add_custom_target(${LEISURE_SLANG_DXIL_TARGET_NAME}
         DEPENDS ${_leisure_slang_outputs})
     add_dependencies(${target_name} ${LEISURE_SLANG_DXIL_TARGET_NAME})
-    add_custom_command(
-        TARGET ${target_name}
-        POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E make_directory
-                "${LEISURE_SLANG_DXIL_DESTINATION}"
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory
-                "${LEISURE_SLANG_DXIL_ARTIFACT_ROOT}"
-                "${LEISURE_SLANG_DXIL_DESTINATION}"
-        COMMENT "Copying DXIL shaders for ${target_name}")
+    _leisure_stage_slang_artifacts(
+        ${target_name}
+        SOURCE_ROOT "${_leisure_slang_source_root}"
+        SOURCES ${LEISURE_SLANG_DXIL_SOURCES}
+        ARTIFACT_ROOT "${LEISURE_SLANG_DXIL_ARTIFACT_ROOT}"
+        ARTIFACT_EXTENSION dxil
+        DESTINATION "${LEISURE_SLANG_DXIL_DESTINATION}")
 endfunction()
 
 function(leisure_attach_engine_slang_dxil_assets target_name)
@@ -349,15 +392,96 @@ function(leisure_attach_engine_slang_dxil_assets target_name)
     endif()
 
     add_dependencies(${target_name} leisure_engine_slang_dxil_assets)
+    file(GLOB_RECURSE _leisure_engine_slang_sources CONFIGURE_DEPENDS
+        "${LEISURE_RUNTIME_ASSETS_SHADER_DIR}/*.slang")
+    _leisure_stage_slang_artifacts(
+        ${target_name}
+        SOURCE_ROOT "${LEISURE_RUNTIME_ASSETS_SHADER_DIR}"
+        SOURCES ${_leisure_engine_slang_sources}
+        ARTIFACT_ROOT "${_leisure_engine_dxil_root}"
+        ARTIFACT_EXTENSION dxil
+        DESTINATION "${LEISURE_ENGINE_DXIL_DESTINATION}")
+endfunction()
+
+# Stage one application-owned asset root and compile every Slang source under
+# it into backend artifacts alongside the copied sources. The caller owns the
+# destination namespace; this helper never places game content under
+# resources/engine.
+function(leisure_attach_runtime_asset_root target_name)
+    if(NOT TARGET ${target_name})
+        message(FATAL_ERROR
+            "leisure_attach_runtime_asset_root target does not exist: "
+            "${target_name}")
+    endif()
+
+    set(options)
+    set(one_value_args SOURCE_ROOT DESTINATION TARGET_NAME)
+    cmake_parse_arguments(
+        LEISURE_ASSET_ROOT
+        "${options}"
+        "${one_value_args}"
+        ""
+        ${ARGN})
+
+    if(NOT LEISURE_ASSET_ROOT_SOURCE_ROOT)
+        message(FATAL_ERROR
+            "leisure_attach_runtime_asset_root requires SOURCE_ROOT")
+    endif()
+    if(NOT IS_DIRECTORY "${LEISURE_ASSET_ROOT_SOURCE_ROOT}")
+        message(FATAL_ERROR
+            "Runtime asset root does not exist: "
+            "${LEISURE_ASSET_ROOT_SOURCE_ROOT}")
+    endif()
+    if(NOT LEISURE_ASSET_ROOT_DESTINATION)
+        message(FATAL_ERROR
+            "leisure_attach_runtime_asset_root requires DESTINATION")
+    endif()
+
+    if(LEISURE_ASSET_ROOT_TARGET_NAME)
+        set(_leisure_asset_target_prefix
+            "${LEISURE_ASSET_ROOT_TARGET_NAME}")
+    else()
+        set(_leisure_asset_target_prefix "${target_name}_runtime_assets")
+    endif()
+    string(MAKE_C_IDENTIFIER "${_leisure_asset_target_prefix}"
+        _leisure_asset_target_prefix)
+
     add_custom_command(
         TARGET ${target_name}
         POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E remove_directory
+                "${LEISURE_ASSET_ROOT_DESTINATION}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory
-                "${LEISURE_ENGINE_DXIL_DESTINATION}"
+                "${LEISURE_ASSET_ROOT_DESTINATION}"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory
-                "${_leisure_engine_dxil_root}"
-                "${LEISURE_ENGINE_DXIL_DESTINATION}"
-        COMMENT "Copying packaged Leisure Engine DXIL shaders")
+                "${LEISURE_ASSET_ROOT_SOURCE_ROOT}"
+                "${LEISURE_ASSET_ROOT_DESTINATION}"
+        COMMENT
+            "Copying runtime asset root from ${LEISURE_ASSET_ROOT_SOURCE_ROOT}")
+
+    file(GLOB_RECURSE _leisure_asset_slang_sources CONFIGURE_DEPENDS
+        "${LEISURE_ASSET_ROOT_SOURCE_ROOT}/*.slang")
+    if(NOT _leisure_asset_slang_sources)
+        return()
+    endif()
+
+    leisure_compile_slang_spirv_assets(
+        ${target_name}
+        SOURCE_ROOT "${LEISURE_ASSET_ROOT_SOURCE_ROOT}"
+        SOURCES ${_leisure_asset_slang_sources}
+        ARTIFACT_ROOT
+            "${CMAKE_BINARY_DIR}/leisure_slang_spirv/${_leisure_asset_target_prefix}"
+        TARGET_NAME "${_leisure_asset_target_prefix}_slang_spirv_assets"
+        DESTINATION "${LEISURE_ASSET_ROOT_DESTINATION}")
+
+    leisure_compile_slang_dxil_assets(
+        ${target_name}
+        SOURCE_ROOT "${LEISURE_ASSET_ROOT_SOURCE_ROOT}"
+        SOURCES ${_leisure_asset_slang_sources}
+        ARTIFACT_ROOT
+            "${CMAKE_BINARY_DIR}/leisure_slang_dxil/${_leisure_asset_target_prefix}"
+        TARGET_NAME "${_leisure_asset_target_prefix}_slang_dxil_assets"
+        DESTINATION "${LEISURE_ASSET_ROOT_DESTINATION}")
 endfunction()
 
 function(leisure_copy_runtime_assets target_name)
@@ -402,16 +526,12 @@ function(leisure_copy_runtime_assets target_name)
             "${LEISURE_RUNTIME_ASSETS_DESTINATION}/resources/engine/shaders")
 
     if(LEISURE_RUNTIME_ASSETS_ASSET_ROOT)
-        add_custom_command(
-            TARGET ${target_name}
-            POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E make_directory
-                    "${LEISURE_RUNTIME_ASSETS_DESTINATION}/resources/game"
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-                    "${LEISURE_RUNTIME_ASSETS_ASSET_ROOT}"
-                    "${LEISURE_RUNTIME_ASSETS_DESTINATION}/resources/game"
-            COMMENT
-                "Copying Leisure runtime asset root from ${LEISURE_RUNTIME_ASSETS_ASSET_ROOT}")
+        leisure_attach_runtime_asset_root(
+            ${target_name}
+            SOURCE_ROOT "${LEISURE_RUNTIME_ASSETS_ASSET_ROOT}"
+            DESTINATION
+                "${LEISURE_RUNTIME_ASSETS_DESTINATION}/resources/game"
+            TARGET_NAME "${target_name}_game")
     endif()
 
     foreach(_leisure_asset_directory IN LISTS

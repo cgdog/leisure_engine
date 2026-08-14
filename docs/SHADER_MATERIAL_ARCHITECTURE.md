@@ -20,9 +20,11 @@ render target、vertex layout 和 pass 语义延迟解析 PSO。Shader、Materia
 - Material 可编辑属性及默认值；
 - 合法静态关键字；
 - Forward、GBuffer、ShadowCaster、DepthOnly 等语义 pass；
-- 每个 pass 的 stage source 和 entry point。
+- 每个 pass 的 stage source 和 entry point；
+- 需要 Renderer 准备的显式帧输入，例如 `frame_inputs: ["scene_color"]`。
 
 Shader 不保存每个对象的值，不暴露 backend PSO，也不负责一帧内资源生命周期。
+Renderer 必须按 `frame_inputs` 语义准备帧资源，不能用 Shader 显示名称推断特殊行为。
 
 ### Material 与 MaterialInstance
 

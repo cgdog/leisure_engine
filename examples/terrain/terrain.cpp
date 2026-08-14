@@ -6,6 +6,7 @@
 #include <leisure/input/input_system.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/light_component.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/terrain/terrain.h>
@@ -81,7 +82,8 @@ int main(int argc, char *argv[]) {
   auto *window = engine.GetWindow();
   auto *input = engine.GetInputSystem();
 
-  auto pipeline = assets->LoadShader("engine://shaders/physics_pbr.leshader");
+  auto pipeline =
+      assets->LoadShader("game://common/shaders/physics_pbr.leshader");
   if (pipeline == INVALID_SHADER)
     return -1;
 
@@ -135,12 +137,13 @@ int main(int argc, char *argv[]) {
                         const Vec3 &position, const Vec3 &scale,
                         const Vec4 &color) {
     auto node = scene->CreateNodeForSetup(name);
-    node->SetMesh(mesh);
+    MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+    mesh_renderer->SetMesh(mesh);
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetScale(scale);
     Material material = MakeObjectMaterial(color);
     material.SetShader(pipeline);
-    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+    mesh_renderer->SetMaterialHandle(assets->CreateMaterialHandle(material));
     nodes.push_back(node->GetHandle());
     return node;
   };

@@ -158,8 +158,8 @@ std::string BackendNameFromTestName(std::string_view test_name) {
 }
 
 std::filesystem::path ConformanceShaderPath(const char *shader_name) {
-  return std::filesystem::path(__FILE__).parent_path().parent_path() /
-         "shaders" / "conformance" / shader_name;
+  return std::filesystem::path(__FILE__).parent_path() / "assets" / "shaders" /
+         "conformance" / shader_name;
 }
 
 RHIShaderTarget ShaderTargetForBackend(RHIBackend backend) {
@@ -192,8 +192,11 @@ RHIShaderArtifact ConformanceShaderArtifact(const char *compiled_shader_name,
   if (backend == RHIBackend::Vulkan) {
     artifact.artifact_path = compiled_path.string();
   } else if (backend == RHIBackend::D3D12) {
-    artifact.binary = ShaderCompiler::CompileSlangToBinary(
+    auto compilation = ShaderCompiler::CompileSlangToBinary(
         artifact.source_path, artifact.target, artifact.entry_point);
+    if (compilation) {
+      artifact.binary = std::move(compilation.value);
+    }
   }
   artifact.entry_point = "main";
   return artifact;

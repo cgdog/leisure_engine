@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "leisure/rhi/rhi_object.h"
+
 namespace leisure {
 
 class IRHICommandBuffer;
@@ -32,7 +34,7 @@ struct RHISubmitInfo {
 };
 
 /** Submission interface owned by an RHI device. */
-class IRHICommandQueue {
+class IRHICommandQueue : public IRHIObject {
 public:
   virtual ~IRHICommandQueue() = default;
   virtual RHIQueueType GetType() const = 0;

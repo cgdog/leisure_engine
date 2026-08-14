@@ -9,9 +9,10 @@
 #include <fstream>
 #include <limits>
 #include <sstream>
-#include <stdexcept>
 
 #include <json.hpp>
+
+#include "core/fatal_error.h"
 
 namespace leisure {
 namespace {
@@ -869,12 +870,7 @@ std::optional<float> ParseFiniteFloat(const Json& json) {
     if (!json.is_number()) {
         return std::nullopt;
     }
-    double value = 0.0;
-    try {
-        value = json.get<double>();
-    } catch (const std::exception&) {
-        return std::nullopt;
-    }
+    const double value = json.get<double>();
     if (!std::isfinite(value) ||
         std::abs(value) > static_cast<double>(std::numeric_limits<float>::max())) {
         return std::nullopt;
@@ -1046,11 +1042,17 @@ std::optional<std::vector<UiLength>> ParseLengthList(const Json& json) {
 
 std::optional<uint32_t> ParseNonNegativeUint(const Json& json) {
     if (json.is_number_unsigned()) {
-        return json.get<uint32_t>();
+        const uint64_t value = json.get<uint64_t>();
+        if (value <= std::numeric_limits<uint32_t>::max()) {
+            return static_cast<uint32_t>(value);
+        }
+        return std::nullopt;
     }
     if (json.is_number_integer()) {
         const int64_t value = json.get<int64_t>();
-        if (value >= 0) {
+        if (value >= 0 &&
+            value <= static_cast<int64_t>(
+                         std::numeric_limits<uint32_t>::max())) {
             return static_cast<uint32_t>(value);
         }
     }
@@ -2407,7 +2409,7 @@ const UiNode* UiTree::Get(NodeId id) const {
 UiNode& UiTree::GetChecked(NodeId id) {
     UiNode* node = Get(id);
     if (!node) {
-        throw std::out_of_range("invalid UiTree NodeId");
+        detail::FailFast("UiTree::GetChecked received an invalid NodeId");
     }
     return *node;
 }
@@ -2415,7 +2417,7 @@ UiNode& UiTree::GetChecked(NodeId id) {
 const UiNode& UiTree::GetChecked(NodeId id) const {
     const UiNode* node = Get(id);
     if (!node) {
-        throw std::out_of_range("invalid UiTree NodeId");
+        detail::FailFast("UiTree::GetChecked received an invalid NodeId");
     }
     return *node;
 }
@@ -8270,106 +8272,113 @@ UiStyleSheetLoadResult UiContext::LoadStyleSheet(std::string_view path) {
 UiStyleSheetLoadResult UiContext::LoadStyleSheetFromJson(
     std::string_view json_text, std::string_view source_name) {
     UiStyleSheetLoadResult result;
-    try {
-        Json json = Json::parse(json_text.begin(), json_text.end());
-        if (auto tokens = json.find("tokens"); tokens != json.end()) {
-            ParseThemeTokens(*this, result, *tokens, source_name);
-        }
+    Json json = Json::parse(
+        json_text.begin(), json_text.end(), nullptr, false);
+    if (json.is_discarded()) {
+        AddLoadError(result, source_name, "invalid stylesheet JSON",
+                     UiLoadSeverity::Error);
+        return result;
+    }
+    if (!json.is_object()) {
+        AddLoadError(result, source_name, "stylesheet root must be an object",
+                     UiLoadSeverity::Error);
+        return result;
+    }
+    if (auto tokens = json.find("tokens"); tokens != json.end()) {
+        ParseThemeTokens(*this, result, *tokens, source_name);
+    }
 
-        auto rules = json.find("rules");
-        if (rules == json.end()) {
-            AddLoadError(result, source_name, "stylesheet is missing rules",
-                         UiLoadSeverity::Warning);
-        } else if (!rules->is_array()) {
-            AddLoadError(result, source_name, "stylesheet rules must be an array",
-                         UiLoadSeverity::Error);
-        } else {
-            for (const Json& rule_json : *rules) {
-                UiStyleRule rule;
-                if (ParseStyleRuleJson(rule, result, rule_json, source_name)) {
-                    AddStyleRule(std::move(rule));
-                    ++result.rule_count;
-                }
+    auto rules = json.find("rules");
+    if (rules == json.end()) {
+        AddLoadError(result, source_name, "stylesheet is missing rules",
+                     UiLoadSeverity::Warning);
+    } else if (!rules->is_array()) {
+        AddLoadError(result, source_name, "stylesheet rules must be an array",
+                     UiLoadSeverity::Error);
+    } else {
+        for (const Json& rule_json : *rules) {
+            UiStyleRule rule;
+            if (ParseStyleRuleJson(rule, result, rule_json, source_name)) {
+                AddStyleRule(std::move(rule));
+                ++result.rule_count;
             }
         }
-
-        result.ok = std::none_of(
-            result.errors.begin(), result.errors.end(),
-            [](const UiLoadError& error) {
-                return error.severity == UiLoadSeverity::Error;
-            });
-    } catch (const std::exception& error) {
-        AddLoadError(result, source_name, error.what(), UiLoadSeverity::Error);
-        result.ok = false;
     }
+
+    result.ok = std::none_of(
+        result.errors.begin(), result.errors.end(),
+        [](const UiLoadError& error) {
+            return error.severity == UiLoadSeverity::Error;
+        });
     return result;
 }
 
 UiDocumentLoadResult UiContext::LoadDocumentFromJson(
     std::string_view json_text, NodeId parent, std::string_view source_name) {
     UiDocumentLoadResult result;
-    try {
-        Json json = Json::parse(json_text.begin(), json_text.end());
-        const Json* root_json = &json;
-        if (json.is_object()) {
-            if (auto tokens = json.find("tokens"); tokens != json.end()) {
-                ParseThemeTokens(*this, result, *tokens, source_name);
-            }
-            if (auto stylesheets = json.find("stylesheets");
-                stylesheets != json.end()) {
-                if (!stylesheets->is_array()) {
-                    AddLoadError(
-                        result, source_name,
-                        "stylesheets must be an array",
-                        UiLoadSeverity::Warning);
-                } else {
-                    for (const Json& stylesheet : *stylesheets) {
-                        if (!stylesheet.is_string()) {
-                            AddLoadError(
-                                result, source_name,
-                                "stylesheet reference must be a string",
-                                UiLoadSeverity::Warning);
-                            continue;
-                        }
-                        const std::string stylesheet_reference =
-                            LimitedJsonString(
-                                *this, result, stylesheet, source_name,
-                                "stylesheet reference");
-                        if (stylesheet_reference.empty()) {
-                            continue;
-                        }
-                        const std::string stylesheet_path =
-                            ResolveReferencedPath(
-                                source_name, stylesheet_reference);
-                        UiStyleSheetLoadResult sheet_result =
-                            LoadStyleSheet(stylesheet_path);
-                        result.errors.insert(
-                            result.errors.end(),
-                            sheet_result.errors.begin(),
-                            sheet_result.errors.end());
+    Json json = Json::parse(
+        json_text.begin(), json_text.end(), nullptr, false);
+    if (json.is_discarded()) {
+        AddLoadError(result, source_name, "invalid UI document JSON",
+                     UiLoadSeverity::Error);
+        return result;
+    }
+    const Json* root_json = &json;
+    if (json.is_object()) {
+        if (auto tokens = json.find("tokens"); tokens != json.end()) {
+            ParseThemeTokens(*this, result, *tokens, source_name);
+        }
+        if (auto stylesheets = json.find("stylesheets");
+            stylesheets != json.end()) {
+            if (!stylesheets->is_array()) {
+                AddLoadError(
+                    result, source_name,
+                    "stylesheets must be an array",
+                    UiLoadSeverity::Warning);
+            } else {
+                for (const Json& stylesheet : *stylesheets) {
+                    if (!stylesheet.is_string()) {
+                        AddLoadError(
+                            result, source_name,
+                            "stylesheet reference must be a string",
+                            UiLoadSeverity::Warning);
+                        continue;
                     }
+                    const std::string stylesheet_reference =
+                        LimitedJsonString(
+                            *this, result, stylesheet, source_name,
+                            "stylesheet reference");
+                    if (stylesheet_reference.empty()) {
+                        continue;
+                    }
+                    const std::string stylesheet_path =
+                        ResolveReferencedPath(
+                            source_name, stylesheet_reference);
+                    UiStyleSheetLoadResult sheet_result =
+                        LoadStyleSheet(stylesheet_path);
+                    result.errors.insert(
+                        result.errors.end(),
+                        sheet_result.errors.begin(),
+                        sheet_result.errors.end());
                 }
             }
-            if (auto root_it = json.find("root"); root_it != json.end()) {
-                root_json = &*root_it;
-            }
         }
-        if (!parent.IsValid()) {
-            parent = tree_.GetRoot();
+        if (auto root_it = json.find("root"); root_it != json.end()) {
+            root_json = &*root_it;
         }
-        UiDocumentLoadState state;
-        result.root = LoadJsonNode(
-            *this, result, state, *root_json, parent, source_name, 0);
-        result.ok = result.root.IsValid() &&
-            std::none_of(
-                result.errors.begin(), result.errors.end(),
-                [](const UiLoadError& error) {
-                    return error.severity == UiLoadSeverity::Error;
-                });
-    } catch (const std::exception& error) {
-        AddLoadError(result, source_name, error.what(), UiLoadSeverity::Error);
-        result.ok = false;
     }
+    if (!parent.IsValid()) {
+        parent = tree_.GetRoot();
+    }
+    UiDocumentLoadState state;
+    result.root = LoadJsonNode(
+        *this, result, state, *root_json, parent, source_name, 0);
+    result.ok = result.root.IsValid() &&
+        std::none_of(
+            result.errors.begin(), result.errors.end(),
+            [](const UiLoadError& error) {
+                return error.severity == UiLoadSeverity::Error;
+            });
     return result;
 }
 

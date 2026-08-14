@@ -3,6 +3,7 @@
 #include <chrono>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <mutex>
 #include <sstream>
 #include <system_error>
@@ -45,35 +46,89 @@ Json ToJson(const SerializationValue& value) {
     }
 }
 
-SerializationValue FromJson(const Json& json) {
-    if (json.is_boolean()) {
-        return SerializationValue(json.get<bool>());
+bool FromJson(const Json& json, SerializationValue* result) {
+    if (!result) {
+        return false;
     }
-    if (json.is_number_integer() || json.is_number_unsigned()) {
-        return SerializationValue(json.get<int64_t>());
+    if (json.is_boolean()) {
+        *result = SerializationValue(json.get<bool>());
+        return true;
+    }
+    if (json.is_number_unsigned()) {
+        const uint64_t value = json.get<uint64_t>();
+        if (value > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+            return false;
+        }
+        *result = SerializationValue(static_cast<int64_t>(value));
+        return true;
+    }
+    if (json.is_number_integer()) {
+        *result = SerializationValue(json.get<int64_t>());
+        return true;
     }
     if (json.is_number_float()) {
-        return SerializationValue(json.get<double>());
+        *result = SerializationValue(json.get<double>());
+        return true;
     }
     if (json.is_string()) {
-        return SerializationValue(json.get<std::string>());
+        *result = SerializationValue(json.get<std::string>());
+        return true;
     }
     if (json.is_array()) {
         SerializationValue::Array array;
         array.reserve(json.size());
         for (const Json& child : json) {
-            array.push_back(FromJson(child));
+            SerializationValue parsed_child;
+            if (!FromJson(child, &parsed_child)) {
+                return false;
+            }
+            array.push_back(std::move(parsed_child));
         }
-        return SerializationValue(std::move(array));
+        *result = SerializationValue(std::move(array));
+        return true;
     }
     if (json.is_object()) {
         SerializationValue::Object object;
         for (auto it = json.begin(); it != json.end(); ++it) {
-            object.emplace(it.key(), FromJson(it.value()));
+            SerializationValue parsed_child;
+            if (!FromJson(it.value(), &parsed_child)) {
+                return false;
+            }
+            object.emplace(it.key(), std::move(parsed_child));
         }
-        return SerializationValue(std::move(object));
+        *result = SerializationValue(std::move(object));
+        return true;
     }
-    return {};
+    if (json.is_null()) {
+        *result = SerializationValue{};
+        return true;
+    }
+    return false;
+}
+
+std::string DumpJson(const Json& json, int indent = -1) {
+    return json.dump(indent, ' ', false, Json::error_handler_t::replace);
+}
+
+bool ReadUint32(const Json& value, uint32_t* result) {
+    if (!result || !value.is_number_integer()) {
+        return false;
+    }
+    if (value.is_number_unsigned()) {
+        const uint64_t parsed = value.get<uint64_t>();
+        if (parsed > std::numeric_limits<uint32_t>::max()) {
+            return false;
+        }
+        *result = static_cast<uint32_t>(parsed);
+        return true;
+    }
+    const int64_t parsed = value.get<int64_t>();
+    if (parsed < 0 ||
+        parsed > static_cast<int64_t>(std::numeric_limits<uint32_t>::max())) {
+        return false;
+    }
+    *result = static_cast<uint32_t>(parsed);
+    return true;
 }
 
 std::string UtcTimestamp() {
@@ -114,7 +169,7 @@ Json BuildEnvelope(
     envelope["custom_versions"] = custom_versions;
     envelope["payload"] = ToJson(payload);
     envelope["checksum_algorithm"] = "fnv1a64";
-    envelope["checksum"] = Fnv1a64(envelope.dump());
+    envelope["checksum"] = Fnv1a64(DumpJson(envelope));
     return envelope;
 }
 
@@ -160,7 +215,7 @@ SaveOperationResult WriteSafely(
     const std::filesystem::path backup =
         std::filesystem::path(path.string() + ".bak");
     const std::string contents =
-        BuildEnvelope(config, payload, custom_versions).dump(2);
+        DumpJson(BuildEnvelope(config, payload, custom_versions), 2);
     {
         std::ofstream stream(
             temporary, std::ios::binary | std::ios::trunc);
@@ -179,7 +234,13 @@ SaveOperationResult WriteSafely(
         }
     }
 
-    const bool had_existing = std::filesystem::exists(path);
+    error.clear();
+    const bool had_existing = std::filesystem::exists(path, error);
+    if (error) {
+        result.error = "Failed to inspect save path: " + error.message();
+        std::filesystem::remove(temporary, error);
+        return result;
+    }
     if (had_existing) {
         if (config.keep_backup) {
             std::filesystem::remove(backup, error);
@@ -226,39 +287,76 @@ SaveLoadResult LoadSingle(const std::filesystem::path& path) {
     }
     std::ostringstream contents;
     contents << stream.rdbuf();
-    try {
-        Json envelope = Json::parse(contents.str());
-        if (envelope.value("format", "") != "leisure.save" ||
-            envelope.value("format_version", 0) != 1 ||
-            !envelope.contains("payload") ||
-            !envelope.contains("checksum")) {
-            result.error = "Unrecognized save file format";
-            return result;
-        }
-        const std::string expected =
-            envelope.at("checksum").get<std::string>();
-        envelope.erase("checksum");
-        const std::string actual = Fnv1a64(envelope.dump());
-        if (actual != expected) {
-            result.error = "Save checksum mismatch";
-            return result;
-        }
-        result.metadata.schema_version =
-            envelope.value("schema_version", 0u);
-        result.metadata.engine_version =
-            envelope.value("engine_version", "");
-        result.metadata.saved_at_utc =
-            envelope.value("saved_at_utc", "");
-        if (envelope.contains("custom_versions")) {
-            result.metadata.custom_versions =
-                envelope.at("custom_versions").get<SaveCustomVersions>();
-        }
-        result.payload = FromJson(envelope.at("payload"));
-        result.success = true;
-    } catch (const std::exception& exception) {
-        result.error =
-            std::string("Failed to parse save: ") + exception.what();
+    Json envelope = Json::parse(contents.str(), nullptr, false);
+    if (envelope.is_discarded()) {
+        result.error = "Failed to parse save JSON";
+        return result;
     }
+    if (!envelope.is_object()) {
+        result.error = "Unrecognized save file format";
+        return result;
+    }
+    const auto format = envelope.find("format");
+    const auto format_version = envelope.find("format_version");
+    const auto payload = envelope.find("payload");
+    const auto checksum = envelope.find("checksum");
+    uint32_t parsed_format_version = 0;
+    if (format == envelope.end() || !format->is_string() ||
+        format->get<std::string>() != "leisure.save" ||
+        format_version == envelope.end() ||
+        !ReadUint32(*format_version, &parsed_format_version) ||
+        parsed_format_version != 1 || payload == envelope.end() ||
+        checksum == envelope.end() || !checksum->is_string()) {
+        result.error = "Unrecognized save file format";
+        return result;
+    }
+    const std::string expected = checksum->get<std::string>();
+    envelope.erase("checksum");
+    const std::string actual = Fnv1a64(DumpJson(envelope));
+    if (actual != expected) {
+        result.error = "Save checksum mismatch";
+        return result;
+    }
+
+    const auto schema_version = envelope.find("schema_version");
+    if (schema_version == envelope.end() ||
+        !ReadUint32(*schema_version, &result.metadata.schema_version)) {
+        result.error = "Save schema_version must be an unsigned 32-bit integer";
+        return result;
+    }
+    const auto engine_version = envelope.find("engine_version");
+    const auto saved_at = envelope.find("saved_at_utc");
+    if (engine_version == envelope.end() || !engine_version->is_string() ||
+        saved_at == envelope.end() || !saved_at->is_string()) {
+        result.error = "Save metadata strings are missing or invalid";
+        return result;
+    }
+    result.metadata.engine_version = engine_version->get<std::string>();
+    result.metadata.saved_at_utc = saved_at->get<std::string>();
+
+    if (const auto custom_versions = envelope.find("custom_versions");
+        custom_versions != envelope.end()) {
+        if (!custom_versions->is_object()) {
+            result.error = "Save custom_versions must be an object";
+            return result;
+        }
+        for (auto version = custom_versions->begin();
+             version != custom_versions->end(); ++version) {
+            uint32_t parsed_version = 0;
+            if (!ReadUint32(version.value(), &parsed_version)) {
+                result.error = "Save custom version must be an unsigned 32-bit integer: " +
+                               version.key();
+                return result;
+            }
+            result.metadata.custom_versions.emplace(
+                version.key(), parsed_version);
+        }
+    }
+    if (!FromJson(*payload, &result.payload)) {
+        result.error = "Save payload contains an unsupported numeric value";
+        return result;
+    }
+    result.success = true;
     return result;
 }
 

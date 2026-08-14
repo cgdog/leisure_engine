@@ -31,18 +31,18 @@ bool Localization::LoadCatalog(
                     error);
     }
 
-    Json catalog;
-    try {
-        stream >> catalog;
-    } catch (const std::exception& exception) {
-        return Fail("Failed to parse localization catalog " + path.string() +
-                        ": " + exception.what(),
+    Json catalog = Json::parse(stream, nullptr, false);
+    if (catalog.is_discarded()) {
+        return Fail("Failed to parse localization catalog: " + path.string(),
                     error);
     }
     if (!catalog.is_object()) {
         return Fail("Localization catalog root must be an object", error);
     }
-    if (catalog.value("format_version", 0) != 1) {
+    const auto format_version = catalog.find("format_version");
+    if (format_version == catalog.end() ||
+        !format_version->is_number_integer() ||
+        format_version->get<int64_t>() != 1) {
         return Fail("Unsupported localization catalog format_version", error);
     }
     const auto languages = catalog.find("languages");
@@ -60,13 +60,23 @@ bool Localization::LoadCatalog(
         if (!language.is_object()) {
             return Fail("Localization language entry must be an object", error);
         }
-        const std::string id = language.value("id", "");
-        const std::string display_name = language.value("display_name", "");
+        const auto id_value = language.find("id");
+        const auto display_name_value = language.find("display_name");
         const auto table = language.find("translations");
-        if (id.empty() || display_name.empty() || table == language.end() ||
+        if (id_value == language.end() || !id_value->is_string() ||
+            display_name_value == language.end() ||
+            !display_name_value->is_string() || table == language.end() ||
             !table->is_object()) {
             return Fail(
                 "Localization language requires id, display_name, and translations",
+                error);
+        }
+        const std::string id = id_value->get<std::string>();
+        const std::string display_name =
+            display_name_value->get<std::string>();
+        if (id.empty() || display_name.empty()) {
+            return Fail(
+                "Localization language requires non-empty id and display_name",
                 error);
         }
         if (std::find(catalog_language_ids.begin(), catalog_language_ids.end(),
@@ -100,10 +110,22 @@ bool Localization::LoadCatalog(
         }
     }
 
-    const std::string default_language =
-        catalog.value("default_language", language_);
-    const std::string fallback_language =
-        catalog.value("fallback_language", fallback_language_);
+    std::string default_language = language_;
+    if (const auto value = catalog.find("default_language");
+        value != catalog.end()) {
+        if (!value->is_string()) {
+            return Fail("Localization default_language must be a string", error);
+        }
+        default_language = value->get<std::string>();
+    }
+    std::string fallback_language = fallback_language_;
+    if (const auto value = catalog.find("fallback_language");
+        value != catalog.end()) {
+        if (!value->is_string()) {
+            return Fail("Localization fallback_language must be a string", error);
+        }
+        fallback_language = value->get<std::string>();
+    }
     if (default_language.empty() ||
         merged_translations.find(default_language) ==
             merged_translations.end()) {

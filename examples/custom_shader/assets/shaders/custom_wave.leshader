@@ -1,0 +1,13 @@
+{
+  "name": "Examples/CustomWave",
+  "properties": {
+    "tint": {"type": "vector4", "default": [0.25, 0.7, 1, 1]},
+    "time": {"type": "float", "default": 0},
+    "waveStrength": {"type": "float", "default": 0.05}
+  },
+  "passes": [{
+    "name": "Forward", "type": "Forward",
+    "vertex": {"source": "./custom_wave.vert.slang"},
+    "fragment": {"source": "./custom_wave.frag.slang"}
+  }]
+}

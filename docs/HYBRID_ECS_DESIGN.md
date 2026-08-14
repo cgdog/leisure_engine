@@ -194,13 +194,16 @@ SceneNode
 - `AddComponent<T>` / `GetComponent<T>`
 - `AddScript<T>`
 - `AddChild` / `RemoveChild` / `GetChildren`
-- `SetMesh` / `SetMaterial` / `GetMeshRenderer`
+
+Mesh、material 和 draw submission 不属于 `SceneNode` API。可渲染实体显式调用
+`AddComponent<MeshRenderer>()`，再通过该组件配置一个 mesh 及其多个
+submesh/material slot。
 
 实现方式：
 
 - `GetTransform()` 初期仍可返回一个 `Transform&` 兼容现有代码；中期可以返回 `TransformFacade` 或让 `Transform` 自己成为访问 ECS 数据的代理。为了兼容，第一阶段不建议改变返回类型。
-- `MeshRenderer`、`LightComponent`、`CameraComponent` 保留类名和方法，但内部变成组件池数据的代理。
-- `AddComponent<MeshRenderer>()` 不再一定创建一个独立 `MeshRenderer` 对象，而是确保 `MeshRendererStore` 中存在该实体的数据，并返回一个 facade 对象。
+- `MeshRenderer`、`LightComponent`、`CameraComponent` 保留独立组件边界；后续迁移到 packed store 时，公共组件可作为稳定 facade。
+- `AddComponent<MeshRenderer>()` 确保一个 node 最多拥有一个 renderer。renderer 持有一个 mesh 和多个 submesh/material slot，所有 slot 共享 node world transform。
 - 用户自定义组件仍按当前 `Component` 生命周期运行。
 
 需要注意：现在很多代码保存 `std::shared_ptr<SceneNode>`，包括 glTF 实例、Terrain、PhysicsWorld、编辑器 bridge。迁移时应保留 `SceneNode` 代理对象的稳定地址，不要让 `EntityId` 替代所有 public pointer。
@@ -245,12 +248,14 @@ Engine frame
 
 ## 7. 渲染路径迁移
 
-当前渲染抽取流程是递归遍历 `SceneNode`：
+当前渲染抽取流程在一次层级遍历中连接 node transform 与缓存的内建组件：
 
 ```text
 Scene::BuildRenderFrameData
-  - CollectLightComponentsRecursive
-  - CollectDrawCallsRecursive
+  - CollectFrameDataRecursive
+      - extract cached LightComponent
+      - join cached MeshRenderer slots with SceneNode world transform
+      - append immutable DrawCall
 ```
 
 目标流程：
@@ -271,7 +276,10 @@ Scene::BuildRenderFrameData
 - 多 submesh、instancing、frustum culling、shadow caster、deferred/forward path 可以围绕 packed data 做批处理。
 - 后续可以在 `RenderExtractionSystem` 内建立可见列表、排序 key、材质批次 key，而不改变游戏 API。
 
-第一阶段 renderer 不需要改。`RenderFrameData` 和 `DrawCall` 仍然作为 ECS 与 renderer 的边界。
+`RenderFrameData` 和 `DrawCall` 是 Scene 与 renderer 的边界。`DrawCall` 仅携带
+draw-scoped 数据；相机、灯光、雾和时间等 view/scene-scoped 数据只存在于
+`RenderFrameData` 对应作用域，并由 renderer 负责上传。禁止为了局部覆盖把这些
+数据重新复制回 node、`MeshRenderer` 或每个 draw。
 
 ## 8. Transform 和层级
 
@@ -315,10 +323,10 @@ struct HierarchyComponentData {
 
 ```cpp
 struct MeshRendererComponentData {
+    MeshHandle mesh;
     std::vector<SubmeshSlotData> slots;
-    LightingParams lighting;
-    FrameParams frame_override;
     bool enabled = true;
+    bool frustum_culling_enabled = true;
 };
 ```
 
@@ -332,7 +340,9 @@ private:
 };
 ```
 
-方法如 `SetMesh`、`SetMaterial`、`AppendDrawCalls` 转发到 store 或 extraction system。
+组件只负责 mesh、submesh/material slot、instance 和可见性/阴影属性的 set/get。
+它不提供 `AppendDrawCalls`、相机矩阵或灯光接口；draw 构建只由 Scene extraction
+system 执行。
 
 ### LightComponent
 

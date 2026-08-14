@@ -7,6 +7,7 @@ add_library(${engine_name} STATIC)
 target_sources(${engine_name}
     PRIVATE
     src/core/engine.cpp
+    src/core/build_contract.cpp
     src/core/window_factory.cpp
     src/core/platform/desktop/glfw_window.cpp
     src/core/platform/desktop/framebuffer_transparency_transaction.h
@@ -245,6 +246,17 @@ target_compile_definitions(${engine_name}
 target_compile_definitions(${engine_name}
     PRIVATE
     $<$<CONFIG:Debug>:SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_DEBUG>
+)
+
+# Engine code uses explicit type tokens/backend identities and result objects.
+# Keep these architectural constraints compiler-enforced so RTTI or exception
+# control flow cannot silently return in a later change.
+target_compile_definitions(${engine_name} PRIVATE
+    JSON_NOEXCEPTION=1
+)
+target_compile_options(${engine_name} PRIVATE
+    $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/GR- /EHs-c- /wd4530>
+    $<$<COMPILE_LANG_AND_ID:CXX,AppleClang,Clang,GNU>:-fno-rtti -fno-exceptions>
 )
 
 # Compiler warning (Only affect leisure_engine)

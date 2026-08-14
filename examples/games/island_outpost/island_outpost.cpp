@@ -5,6 +5,7 @@
 #include <leisure/input/input_system.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/light_component.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/terrain/terrain.h>
@@ -208,13 +209,14 @@ SceneNode *AddNode(Scene *scene, RenderAssetManager *assets,
                    const Vec3 &position, const Vec3 &scale, const Vec4 &color,
                    const Vec3 &rotation = Vec3(0.0f)) {
   auto node = scene->CreateNodeForSetup(name);
-  node->SetMesh(mesh);
+  MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+  mesh_renderer->SetMesh(mesh);
   node->GetTransform().SetPosition(position);
   node->GetTransform().SetScale(scale);
   node->GetTransform().SetRotation(rotation);
   Material material = MakeMaterial(color);
   material.SetShader(pipeline);
-  node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+  mesh_renderer->SetMaterialHandle(assets->CreateMaterialHandle(material));
   return node;
 }
 
@@ -228,13 +230,14 @@ SceneNodeHandle AddNodeHandle(Scene *scene, RenderAssetManager *assets,
   if (!node) {
     return SceneNodeHandle{};
   }
-  node->SetMesh(mesh);
+  MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+  mesh_renderer->SetMesh(mesh);
   node->GetTransform().SetPosition(position);
   node->GetTransform().SetScale(scale);
   node->GetTransform().SetRotation(rotation);
   Material material = MakeMaterial(color);
   material.SetShader(pipeline);
-  node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+  mesh_renderer->SetMaterialHandle(assets->CreateMaterialHandle(material));
   return handle;
 }
 
@@ -703,14 +706,20 @@ int main(int argc, char *argv[]) {
       const Vec4 dim_color =
           Mix(active_color, Vec4(0.12f, 0.12f, 0.12f, 1.0f), 0.62f);
       if (SceneNode *top = scene->GetNode(building.top)) {
-        if (MaterialParameters *overrides = top->GetMaterialOverrides()) {
+        MeshRenderer *mesh_renderer = top->GetComponent<MeshRenderer>();
+        if (MaterialParameters *overrides = mesh_renderer
+                ? mesh_renderer->GetSubmeshMaterialOverrides(0)
+                : nullptr) {
           overrides->SetVector4(
               leisure::ParameterId::Literal("baseColorFactor"),
               building.connected ? active_color : dim_color);
         }
       }
       if (SceneNode *base = scene->GetNode(building.base)) {
-        if (MaterialParameters *overrides = base->GetMaterialOverrides()) {
+        MeshRenderer *mesh_renderer = base->GetComponent<MeshRenderer>();
+        if (MaterialParameters *overrides = mesh_renderer
+                ? mesh_renderer->GetSubmeshMaterialOverrides(0)
+                : nullptr) {
           overrides->SetVector4(
               leisure::ParameterId::Literal("baseColorFactor"),
               building.connected
@@ -977,7 +986,10 @@ int main(int argc, char *argv[]) {
         cursor->SetVisible(true);
         cursor->GetTransform().SetPosition(
             {world.x, cell.height + 0.12f, world.y});
-        if (MaterialParameters *overrides = cursor->GetMaterialOverrides()) {
+        MeshRenderer *mesh_renderer = cursor->GetComponent<MeshRenderer>();
+        if (MaterialParameters *overrides = mesh_renderer
+                ? mesh_renderer->GetSubmeshMaterialOverrides(0)
+                : nullptr) {
           overrides->SetVector4(
               leisure::ParameterId::Literal("baseColorFactor"),
               cell.building < 0 && !cell.road

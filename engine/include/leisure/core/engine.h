@@ -35,6 +35,7 @@ namespace leisure {
     class IRHICommandBuffer;
     class OverlayRenderer;
     class RenderAssetManager;
+    class Renderer;
     class ResourceManager;
     class ToolUIBackend;
 
@@ -234,7 +235,8 @@ namespace leisure {
          * callback runs on the Engine/window thread and receives the owned
          * window so it can atomically replace the cover with the presented
          * main surface and transfer temporary topmost ownership through
-         * IWindow::AdoptStartupTopmostLease().
+         * IWindow::AdoptStartupTopmostLease(). Engine callbacks must not throw;
+         * report recoverable failure through the callback's return value.
          */
         using FirstPresentHandoffCallback =
             std::function<FirstPresentHandoffResult(IWindow&)>;
@@ -601,6 +603,7 @@ namespace leisure {
         std::unique_ptr<IRHISwapchain> swapchain_;
         SwapchainConfig swapchain_config_;
         std::unique_ptr<IRenderer> renderer_;
+        Renderer* renderer_impl_ = nullptr;
         std::unique_ptr<RuntimePaths> runtime_paths_;
         std::unique_ptr<ResourceLocator> resource_locator_;
         std::unique_ptr<ResourceManager> resource_manager_;

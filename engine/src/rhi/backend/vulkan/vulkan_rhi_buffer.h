@@ -10,7 +10,9 @@ namespace leisure {
     /**
      * @brief Vulkan-based buffer implementation.
      */
-    class VulkanRHIBuffer : public IRHIBuffer {
+    class VulkanRHIBuffer
+        : public RHIBackendObject<RHIBackend::Vulkan, VulkanRHIBuffer,
+                                  IRHIBuffer> {
     public:
         /**
          * @brief Constructs a Vulkan buffer.

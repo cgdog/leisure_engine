@@ -22,6 +22,16 @@
 
 namespace leisure {
 
+template <typename Target, typename Interface>
+Target *AsMetal(Interface *object) noexcept {
+  return RHIBackendCast<Target, RHIBackend::Metal>(object);
+}
+
+template <typename Target, typename Interface>
+const Target *AsMetal(const Interface *object) noexcept {
+  return RHIBackendCast<Target, RHIBackend::Metal>(object);
+}
+
 template <typename T> class MetalPtr {
 public:
   MetalPtr() = default;
@@ -67,7 +77,9 @@ class MetalRHIDevice;
 class MetalRHICommandBuffer;
 class MetalRHISwapchain;
 
-class MetalRHITimelineFence final : public IRHITimelineFence {
+class MetalRHITimelineFence final
+    : public RHIBackendObject<RHIBackend::Metal, MetalRHITimelineFence,
+                              IRHITimelineFence> {
 public:
   MetalRHITimelineFence(MTL::Device *device, uint64_t initial_value);
   uint64_t GetCompletedValue() const override;
@@ -79,7 +91,9 @@ private:
   MetalPtr<MTL::SharedEvent> event_;
 };
 
-class MetalRHICommandQueue final : public IRHICommandQueue {
+class MetalRHICommandQueue final
+    : public RHIBackendObject<RHIBackend::Metal, MetalRHICommandQueue,
+                              IRHICommandQueue> {
 public:
   explicit MetalRHICommandQueue(MetalRHIDevice *device) : device_(device) {}
   RHIQueueType GetType() const override { return RHIQueueType::Graphics; }
@@ -90,7 +104,9 @@ private:
   MetalRHIDevice *device_ = nullptr;
 };
 
-class MetalRHIPresentToken final : public IRHIPresentToken {
+class MetalRHIPresentToken final
+    : public RHIBackendObject<RHIBackend::Metal, MetalRHIPresentToken,
+                              IRHIPresentToken> {
 public:
   MetalRHIPresentToken(MetalRHISwapchain *owner, uint32_t image_index)
       : owner_(owner), image_index_(image_index) {}
@@ -109,7 +125,10 @@ public:
   ~MetalRHIDevice() override;
 
   bool Initialize() override;
-  RHIBackend GetBackend() const override { return RHIBackend::Metal; }
+  RHIBackend GetBackend() const noexcept override { return RHIBackend::Metal; }
+  TypeToken GetImplementationType() const noexcept override {
+    return GetRHIImplementationType<MetalRHIDevice>();
+  }
   void WaitIdle() override;
   std::string GetDeviceName() const override;
   IRHICommandQueue *GetQueue(RHIQueueType type) const override;
@@ -122,8 +141,6 @@ public:
   RHIMemorySnapshot GetMemorySnapshot() const override;
   std::unique_ptr<IRHICommandBuffer> CreateCommandBuffer(
       const RHICommandBufferDesc &desc = {}) override;
-  std::unique_ptr<IRenderer> CreateRenderer() override;
-
   MTL::Device *NativeDevice() const { return device_.get(); }
   MTL::CommandQueue *NativeQueue() const { return command_queue_.get(); }
   void TrackSubmittedCommandBuffer(MTL::CommandBuffer *command_buffer);
@@ -142,7 +159,9 @@ private:
   CA::MetalDrawable *current_drawable_ = nullptr;
 };
 
-class MetalRHISwapchain final : public IRHISwapchain {
+class MetalRHISwapchain final
+    : public RHIBackendObject<RHIBackend::Metal, MetalRHISwapchain,
+                              IRHISwapchain> {
 public:
   MetalRHISwapchain();
   ~MetalRHISwapchain() override;
@@ -183,7 +202,9 @@ private:
   SwapchainConfig config_{};
 };
 
-class MetalRHIBuffer final : public IRHIBuffer {
+class MetalRHIBuffer final
+    : public RHIBackendObject<RHIBackend::Metal, MetalRHIBuffer,
+                              IRHIBuffer> {
 public:
   MetalRHIBuffer(IRHIDevice *device, const RHIBufferDesc &desc);
   size_t GetSize() const override { return size_; }
@@ -203,7 +224,9 @@ private:
   RHIMemoryClass memory_class_ = RHIMemoryClass::GpuOnly;
 };
 
-class MetalRHITexture final : public IRHITexture {
+class MetalRHITexture final
+    : public RHIBackendObject<RHIBackend::Metal, MetalRHITexture,
+                              IRHITexture> {
 public:
   MetalRHITexture(IRHIDevice *device, uint32_t width, uint32_t height,
                   RHIFormat format, RHITextureUsage usage,
@@ -252,7 +275,9 @@ private:
   std::vector<RHITextureState> states_{RHITextureState::Undefined};
 };
 
-class MetalRHISampler final : public IRHISampler {
+class MetalRHISampler final
+    : public RHIBackendObject<RHIBackend::Metal, MetalRHISampler,
+                              IRHISampler> {
 public:
   MetalRHISampler(IRHIDevice *device, const RHISamplerDesc &desc);
   bool IsValid() const override { return sampler_.get() != nullptr; }
@@ -262,7 +287,9 @@ private:
   MetalPtr<MTL::SamplerState> sampler_;
 };
 
-class MetalRHIShader final : public IRHIShader {
+class MetalRHIShader final
+    : public RHIBackendObject<RHIBackend::Metal, MetalRHIShader,
+                              IRHIShader> {
 public:
   MetalRHIShader(IRHIDevice *device, const RHIShaderArtifact &artifact);
   RHIShaderStage GetStage() const override { return stage_; }
@@ -275,7 +302,9 @@ private:
   RHIShaderStage stage_ = RHIShaderStage::Vertex;
 };
 
-class MetalRHIBindGroupLayout final : public IRHIBindGroupLayout {
+class MetalRHIBindGroupLayout final
+    : public RHIBackendObject<RHIBackend::Metal, MetalRHIBindGroupLayout,
+                              IRHIBindGroupLayout> {
 public:
   explicit MetalRHIBindGroupLayout(
       std::vector<RHIBindGroupLayoutBinding> bindings);
@@ -321,7 +350,9 @@ private:
   std::unordered_map<uint64_t, MetalDescriptorResource> resources_;
 };
 
-class MetalRHIBindGroup final : public IRHIBindGroup {
+class MetalRHIBindGroup final
+    : public RHIBackendObject<RHIBackend::Metal, MetalRHIBindGroup,
+                              IRHIBindGroup> {
 public:
   explicit MetalRHIBindGroup(MetalDescriptorSet *descriptor_set)
       : descriptor_set_(descriptor_set) {}
@@ -338,7 +369,9 @@ private:
   MetalDescriptorSet *descriptor_set_ = nullptr;
 };
 
-class MetalRHIBindGroupPool final : public IRHIBindGroupPool {
+class MetalRHIBindGroupPool final
+    : public RHIBackendObject<RHIBackend::Metal, MetalRHIBindGroupPool,
+                              IRHIBindGroupPool> {
 public:
   MetalRHIBindGroupPool(IRHIDevice *device, uint32_t max_sets,
                         const std::vector<RHIDescriptorType> &pool_types);
@@ -370,7 +403,9 @@ private:
   std::vector<std::unique_ptr<MetalDescriptorSet>> allocated_sets_;
 };
 
-class MetalRHIPipeline final : public IRHIPipeline {
+class MetalRHIPipeline final
+    : public RHIBackendObject<RHIBackend::Metal, MetalRHIPipeline,
+                              IRHIPipeline> {
 public:
   MetalRHIPipeline(IRHIDevice *device, const RHIPipelineDesc &desc);
   ~MetalRHIPipeline() override;
@@ -415,7 +450,9 @@ private:
   uint32_t compute_push_constant_binding_ = 0;
 };
 
-class MetalRHICommandBuffer final : public IRHICommandBuffer {
+class MetalRHICommandBuffer final
+    : public RHIBackendObject<RHIBackend::Metal, MetalRHICommandBuffer,
+                              IRHICommandBuffer> {
 public:
   MetalRHICommandBuffer(MetalRHIDevice *device,
                         const RHICommandBufferDesc &desc);

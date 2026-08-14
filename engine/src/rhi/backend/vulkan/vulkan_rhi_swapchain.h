@@ -9,7 +9,10 @@ namespace leisure {
     class VulkanRHISwapchain;
 
     /** Vulkan acquire/present synchronization hidden behind the RHI token. */
-    class VulkanRHIPresentToken final : public IRHIPresentToken {
+    class VulkanRHIPresentToken final
+        : public RHIBackendObject<RHIBackend::Vulkan,
+                                  VulkanRHIPresentToken,
+                                  IRHIPresentToken> {
     public:
         VulkanRHIPresentToken(VulkanRHISwapchain* owner, uint32_t image_index,
                               VkSemaphore acquire_semaphore,
@@ -39,7 +42,9 @@ namespace leisure {
      * Implements IRHISwapchain interface using Vulkan API.
      * Supports Dynamic Rendering and modern Vulkan features.
      */
-    class VulkanRHISwapchain : public IRHISwapchain {
+    class VulkanRHISwapchain
+        : public RHIBackendObject<RHIBackend::Vulkan, VulkanRHISwapchain,
+                                  IRHISwapchain> {
     public:
         /**
          * @brief Constructs a VulkanRHISwapchain object.

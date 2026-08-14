@@ -8,6 +8,8 @@
 #include <string_view>
 #include <vector>
 
+#include "leisure/rhi/rhi_object.h"
+
 namespace leisure {
     class IRHIDevice;
 
@@ -131,7 +133,7 @@ namespace leisure {
      * 
      * Provides a backend-independent abstraction for compiled shader modules.
      */
-    class IRHIShader {
+    class IRHIShader : public IRHIObject {
     public:
         /**
          * @brief Virtual destructor.

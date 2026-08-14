@@ -1,5 +1,7 @@
 #include "leisure/core/memory.h"
 
+#include "core/fatal_error.h"
+
 #include <algorithm>
 #include <bit>
 #include <limits>
@@ -275,7 +277,7 @@ size_t PoolAllocator::FreeCount() const {
 void *TaggedMemoryResource::do_allocate(size_t bytes, size_t alignment) {
   void *memory = allocator_->Allocate(bytes, alignment, tag_);
   if (!memory) {
-    throw std::bad_alloc();
+    detail::FailFast("TaggedMemoryResource allocation failed");
   }
   return memory;
 }

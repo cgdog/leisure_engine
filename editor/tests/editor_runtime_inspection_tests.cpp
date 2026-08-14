@@ -105,16 +105,15 @@ TEST(EditorRuntimeInspectionTest, CapturesRuntimeComponentSnapshot) {
   SceneNode node("Runtime");
   MeshRenderer *renderer = node.AddComponent<MeshRenderer>();
   ASSERT_NE(renderer, nullptr);
+  renderer->SetMesh(1);
   renderer->SetSubmeshCount(2);
 
-  renderer->SetSubmeshMesh(0, 1);
   renderer->SetSubmeshMaterialHandle(0, 1);
   renderer->GetSubmeshMaterialOverrides(0)->SetFloat(
       leisure::ParameterId::Literal("roughnessFactor"), 0.5f);
   renderer->GetSubmeshMaterialOverrides(0)->SetTexture(
       leisure::ParameterId::Literal("gAlbedoMap"), 9);
 
-  renderer->SetSubmeshMesh(1, 3);
   renderer->SetSubmeshMaterialHandle(1, 2);
   renderer->GetSubmeshMaterialOverrides(1)->SetVector4(
       leisure::ParameterId::Literal("baseColor"), Vec4(0.2f, 0.3f, 0.4f, 1.0f));
@@ -123,7 +122,7 @@ TEST(EditorRuntimeInspectionTest, CapturesRuntimeComponentSnapshot) {
   auto child = std::make_unique<SceneNode>("Child");
   MeshRenderer *child_renderer = child->AddComponent<MeshRenderer>();
   ASSERT_NE(child_renderer, nullptr);
-  child_renderer->SetSubmeshMesh(0, 7);
+  child_renderer->SetMesh(7);
   child_renderer->SetSubmeshMaterialHandle(0, 3);
   child_renderer->GetSubmeshMaterialOverrides(0)->SetFloat(
       leisure::ParameterId::Literal("metallicFactor"), 0.25f);

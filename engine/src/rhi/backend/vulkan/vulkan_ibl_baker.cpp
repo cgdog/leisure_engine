@@ -4,6 +4,7 @@
 #include "leisure/rhi/rhi_factory.h"
 #include "rhi/backend/vulkan/vulkan_rhi_device.h"
 #include "rhi/backend/vulkan/vulkan_rhi_format.h"
+#include "rhi/backend/vulkan/vulkan_rhi_object.h"
 #include "rhi/backend/vulkan/vulkan_rhi_texture.h"
 
 #include <leisure/core/logger.h>
@@ -37,7 +38,7 @@ struct FullscreenVertex {
 };
 
 VulkanRHITexture* AsVulkanTexture(IRHITexture* texture) {
-    return dynamic_cast<VulkanRHITexture*>(texture);
+    return AsVulkan<VulkanRHITexture>(texture);
 }
 
 VkImage NativeImage(IRHITexture* texture) {
@@ -328,7 +329,7 @@ VkDescriptorSet AllocateAndWriteSourceSet(VkDevice device,
                                           VkDescriptorSetLayout layout,
                                           IRHITexture* texture,
                                           IRHISampler* sampler) {
-    auto* vulkan_sampler = dynamic_cast<VulkanRHISampler*>(sampler);
+    auto* vulkan_sampler = AsVulkan<VulkanRHISampler>(sampler);
     if (!vulkan_sampler || !vulkan_sampler->IsValid()) {
         LOG_ERROR("IBL descriptor write received an invalid or non-Vulkan sampler");
         return VK_NULL_HANDLE;
@@ -734,17 +735,19 @@ bool BakeEnvironmentIBLWithVulkan(IRHIDevice* device,
 
     bool ok = true;
     ok = ok && RenderCubeMapPass(cmd,
-                                 dynamic_cast<VulkanRHITexture*>(env_cube.get()),
+                                 AsVulkan<VulkanRHITexture>(env_cube.get()),
                                  env_format, env_cube_size, 1,
                                  equirect_pipeline, equirect_set,
                                  fullscreen_vertex_buffer, &views_to_destroy);
-    ok = ok && RenderCubeMapPass(cmd,
-                                 dynamic_cast<VulkanRHITexture*>(irradiance_texture.get()),
+    ok = ok && RenderCubeMapPass(
+                                 cmd, AsVulkan<VulkanRHITexture>(
+                                          irradiance_texture.get()),
                                  env_format, irradiance_size, 1,
                                  irradiance_pipeline, env_cube_set,
                                  fullscreen_vertex_buffer, &views_to_destroy);
-    ok = ok && RenderCubeMapPass(cmd,
-                                 dynamic_cast<VulkanRHITexture*>(prefiltered_texture.get()),
+    ok = ok && RenderCubeMapPass(
+                                 cmd, AsVulkan<VulkanRHITexture>(
+                                          prefiltered_texture.get()),
                                  env_format, prefiltered_size, prefiltered_mip_levels,
                                  prefilter_pipeline, env_cube_set,
                                  fullscreen_vertex_buffer, &views_to_destroy);

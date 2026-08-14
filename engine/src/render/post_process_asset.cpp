@@ -1,6 +1,8 @@
 #include "leisure/render/post_process_asset.h"
 
 #include <fstream>
+#include <cmath>
+#include <limits>
 #include <unordered_set>
 
 #include <json.hpp>
@@ -38,6 +40,68 @@ bool ParseStringArray(const Json &json, std::vector<std::string> *result) {
   return true;
 }
 
+bool JsonToFloat(const Json &json, float *result) {
+  if (!result || !json.is_number()) return false;
+  const double value = json.get<double>();
+  if (!std::isfinite(value) ||
+      std::abs(value) > static_cast<double>(std::numeric_limits<float>::max())) {
+    return false;
+  }
+  *result = static_cast<float>(value);
+  return true;
+}
+
+bool JsonToInt32(const Json &json, int32_t *result) {
+  if (!result || !json.is_number_integer()) return false;
+  if (json.is_number_unsigned()) {
+    const uint64_t value = json.get<uint64_t>();
+    if (value > static_cast<uint64_t>(std::numeric_limits<int32_t>::max())) {
+      return false;
+    }
+    *result = static_cast<int32_t>(value);
+    return true;
+  }
+  const int64_t value = json.get<int64_t>();
+  if (value < std::numeric_limits<int32_t>::min() ||
+      value > std::numeric_limits<int32_t>::max()) {
+    return false;
+  }
+  *result = static_cast<int32_t>(value);
+  return true;
+}
+
+bool ReadOptionalBool(const Json &object, const char *name, bool *result) {
+  const auto value = object.find(name);
+  if (value == object.end()) return true;
+  if (!value->is_boolean()) return false;
+  *result = value->get<bool>();
+  return true;
+}
+
+bool ReadOptionalFloat(const Json &object, const char *name, float *result) {
+  const auto value = object.find(name);
+  return value == object.end() || JsonToFloat(*value, result);
+}
+
+bool ReadOptionalUint32(const Json &object, const char *name,
+                        uint32_t *result) {
+  const auto value = object.find(name);
+  if (value == object.end()) return true;
+  int32_t parsed = 0;
+  if (!JsonToInt32(*value, &parsed) || parsed < 0) return false;
+  *result = static_cast<uint32_t>(parsed);
+  return true;
+}
+
+bool ReadOptionalString(const Json &object, const char *name,
+                        std::string *result) {
+  const auto value = object.find(name);
+  if (value == object.end()) return true;
+  if (!value->is_string()) return false;
+  *result = value->get<std::string>();
+  return true;
+}
+
 bool ParseParameters(const Json &json, PassParameters *parameters) {
   if (!parameters || !json.is_object()) return false;
   for (auto it = json.begin(); it != json.end(); ++it) {
@@ -46,21 +110,31 @@ bool ParseParameters(const Json &json, PassParameters *parameters) {
     if (value.is_boolean()) {
       parameters->SetInt(name, value.get<bool>() ? 1 : 0);
     } else if (value.is_number_integer()) {
-      parameters->SetInt(name, value.get<int32_t>());
+      int32_t parsed = 0;
+      if (!JsonToInt32(value, &parsed)) return false;
+      parameters->SetInt(name, parsed);
     } else if (value.is_number()) {
-      parameters->SetFloat(name, value.get<float>());
+      float parsed = 0.0f;
+      if (!JsonToFloat(value, &parsed)) return false;
+      parameters->SetFloat(name, parsed);
     } else if (value.is_array() && value.size() >= 2 && value.size() <= 4) {
       for (const Json &component : value) {
-        if (!component.is_number()) return false;
+        float parsed = 0.0f;
+        if (!JsonToFloat(component, &parsed)) return false;
       }
+      const auto component = [&](size_t index) {
+        float result = 0.0f;
+        JsonToFloat(value[index], &result);
+        return result;
+      };
       if (value.size() == 2) {
-        parameters->SetVector2(name, Vec2(value[0].get<float>(), value[1].get<float>()));
+        parameters->SetVector2(name, Vec2(component(0), component(1)));
       } else if (value.size() == 3) {
-        parameters->SetVector3(name, Vec3(value[0].get<float>(), value[1].get<float>(),
-                                         value[2].get<float>()));
+        parameters->SetVector3(name, Vec3(component(0), component(1),
+                                         component(2)));
       } else {
-        parameters->SetVector4(name, Vec4(value[0].get<float>(), value[1].get<float>(),
-                                         value[2].get<float>(), value[3].get<float>()));
+        parameters->SetVector4(name, Vec4(component(0), component(1),
+                                         component(2), component(3)));
       }
     } else {
       return false;
@@ -82,15 +156,17 @@ PostProcessAssetLoadResult LoadPostProcessStackAsset(
     return Failure(PostProcessAssetError::ReadFailed, std::string(identifier),
                    "Unable to read post-process asset");
   }
-  Json root;
-  try {
-    stream >> root;
-  } catch (const Json::exception &exception) {
+  Json root = Json::parse(stream, nullptr, false);
+  if (root.is_discarded()) {
     return Failure(PostProcessAssetError::InvalidJson, std::string(identifier),
-                   exception.what());
+                   "Invalid post-process asset JSON");
   }
-  if (!root.is_object() || root.value("version", 0) != 1 ||
-      !root.contains("effects") || !root["effects"].is_array()) {
+  const auto version = root.find("version");
+  const auto effects = root.find("effects");
+  int32_t parsed_version = 0;
+  if (!root.is_object() || version == root.end() ||
+      !JsonToInt32(*version, &parsed_version) || parsed_version != 1 ||
+      effects == root.end() || !effects->is_array()) {
     return Failure(PostProcessAssetError::InvalidSchema, std::string(identifier),
                    "Post-process asset requires version 1 and an effects array");
   }
@@ -99,28 +175,43 @@ PostProcessAssetLoadResult LoadPostProcessStackAsset(
   if (const auto bloom = root.find("bloom"); bloom != root.end()) {
     if (!bloom->is_object()) return Failure(PostProcessAssetError::InvalidSchema,
         std::string(identifier), "bloom must be an object");
-    asset.bloom.enabled = bloom->value("enabled", asset.bloom.enabled);
-    asset.bloom.threshold = bloom->value("threshold", asset.bloom.threshold);
-    asset.bloom.soft_knee = bloom->value("softKnee", asset.bloom.soft_knee);
-    asset.bloom.intensity = bloom->value("intensity", asset.bloom.intensity);
-    asset.bloom.radius = bloom->value("radius", asset.bloom.radius);
-    asset.bloom.resolution_scale = bloom->value("resolutionScale", asset.bloom.resolution_scale);
-    asset.bloom.mip_count = bloom->value("mipCount", asset.bloom.mip_count);
+    if (!ReadOptionalBool(*bloom, "enabled", &asset.bloom.enabled) ||
+        !ReadOptionalFloat(*bloom, "threshold", &asset.bloom.threshold) ||
+        !ReadOptionalFloat(*bloom, "softKnee", &asset.bloom.soft_knee) ||
+        !ReadOptionalFloat(*bloom, "intensity", &asset.bloom.intensity) ||
+        !ReadOptionalFloat(*bloom, "radius", &asset.bloom.radius) ||
+        !ReadOptionalFloat(*bloom, "resolutionScale",
+                           &asset.bloom.resolution_scale) ||
+        !ReadOptionalUint32(*bloom, "mipCount", &asset.bloom.mip_count)) {
+      return Failure(PostProcessAssetError::InvalidSchema,
+                     std::string(identifier), "Invalid bloom settings");
+    }
   }
   if (const auto vignette = root.find("vignette"); vignette != root.end()) {
     if (!vignette->is_object()) return Failure(PostProcessAssetError::InvalidSchema,
         std::string(identifier), "vignette must be an object");
-    asset.vignette.enabled = vignette->value("enabled", asset.vignette.enabled);
-    asset.vignette.intensity = vignette->value("intensity", asset.vignette.intensity);
-    asset.vignette.smoothness = vignette->value("smoothness", asset.vignette.smoothness);
-    asset.vignette.roundness = vignette->value("roundness", asset.vignette.roundness);
+    if (!ReadOptionalBool(*vignette, "enabled", &asset.vignette.enabled) ||
+        !ReadOptionalFloat(*vignette, "intensity",
+                           &asset.vignette.intensity) ||
+        !ReadOptionalFloat(*vignette, "smoothness",
+                           &asset.vignette.smoothness) ||
+        !ReadOptionalFloat(*vignette, "roundness",
+                           &asset.vignette.roundness)) {
+      return Failure(PostProcessAssetError::InvalidSchema,
+                     std::string(identifier), "Invalid vignette settings");
+    }
   }
   if (const auto tone = root.find("toneMapping"); tone != root.end()) {
     if (!tone->is_object()) return Failure(PostProcessAssetError::InvalidSchema,
         std::string(identifier), "toneMapping must be an object");
-    asset.tone_mapping.enabled = tone->value("enabled", asset.tone_mapping.enabled);
-    asset.tone_mapping.exposure = tone->value("exposure", asset.tone_mapping.exposure);
-    const std::string curve = tone->value("operator", std::string("aces"));
+    std::string curve = "aces";
+    if (!ReadOptionalBool(*tone, "enabled", &asset.tone_mapping.enabled) ||
+        !ReadOptionalFloat(*tone, "exposure",
+                           &asset.tone_mapping.exposure) ||
+        !ReadOptionalString(*tone, "operator", &curve)) {
+      return Failure(PostProcessAssetError::InvalidSchema,
+                     std::string(identifier), "Invalid tone-mapping settings");
+    }
     if (curve == "aces") asset.tone_mapping.operator_type = ToneMappingOperator::Aces;
     else if (curve == "reinhard") asset.tone_mapping.operator_type = ToneMappingOperator::Reinhard;
     else return Failure(PostProcessAssetError::InvalidSchema,
@@ -128,7 +219,7 @@ PostProcessAssetLoadResult LoadPostProcessStackAsset(
   }
 
   std::unordered_set<std::string> ids;
-  for (const Json &json : root["effects"]) {
+  for (const Json &json : *effects) {
     if (!json.is_object() || !json.contains("id") || !json.contains("shader") ||
         !json.contains("domain") || !json["id"].is_string() ||
         !json["shader"].is_string() || !json["domain"].is_string()) {
@@ -137,9 +228,14 @@ PostProcessAssetLoadResult LoadPostProcessStackAsset(
     }
     FullscreenPostProcessEffectDesc desc;
     desc.metadata.id = json["id"].get<std::string>();
-    desc.metadata.name = json.value("name", desc.metadata.id);
+    desc.metadata.name = desc.metadata.id;
     desc.fragment_shader = json["shader"].get<std::string>();
-    desc.enabled = json.value("enabled", true);
+    if (!ReadOptionalString(json, "name", &desc.metadata.name) ||
+        !ReadOptionalBool(json, "enabled", &desc.enabled)) {
+      return Failure(PostProcessAssetError::InvalidSchema,
+                     std::string(identifier),
+                     "Effect name and enabled members have invalid types");
+    }
     if (desc.metadata.id.empty() || !ids.insert(desc.metadata.id).second ||
         !ParseDomain(json["domain"].get<std::string>(), &desc.metadata.domain) ||
         (json.contains("runAfter") && !ParseStringArray(json["runAfter"], &desc.metadata.run_after)) ||

@@ -7,6 +7,7 @@
 #include "vulkan_rhi_descriptor.h"
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_format.h"
+#include "vulkan_rhi_object.h"
 #include "vulkan_rhi_pipeline.h"
 #include "vulkan_rhi_swapchain.h"
 #include "vulkan_rhi_texture.h"
@@ -132,15 +133,15 @@ VkAccessFlags AccessForState(RHIBufferState state) {
 }
 
 VulkanRHITexture *AsVulkanTexture(IRHITexture *texture) {
-  return dynamic_cast<VulkanRHITexture *>(texture);
+  return AsVulkan<VulkanRHITexture>(texture);
 }
 
 VulkanRHIBuffer *AsVulkanBuffer(IRHIBuffer *buffer) {
-  return dynamic_cast<VulkanRHIBuffer *>(buffer);
+  return AsVulkan<VulkanRHIBuffer>(buffer);
 }
 
 VulkanRHISwapchain *AsVulkanSwapchain(IRHISwapchain *swapchain) {
-  return dynamic_cast<VulkanRHISwapchain *>(swapchain);
+  return AsVulkan<VulkanRHISwapchain>(swapchain);
 }
 
 VkImage NativeImage(IRHITexture *texture) {
@@ -1189,8 +1190,7 @@ VulkanRHICommandBuffer::~VulkanRHICommandBuffer() = default;
 bool VulkanRHICommandBuffer::Begin(
     const RHICommandBufferBeginInfo &begin_info) {
   if (impl_->Level() == RHICommandBufferLevel::Secondary) {
-    auto *primary =
-        dynamic_cast<VulkanRHICommandBuffer *>(begin_info.primary);
+    auto *primary = AsVulkan<VulkanRHICommandBuffer>(begin_info.primary);
     if (!primary || primary == this ||
         primary->GetLevel() != RHICommandBufferLevel::Primary ||
         primary->impl_->Device() != impl_->Device() ||
@@ -1233,7 +1233,7 @@ bool VulkanRHICommandBuffer::BeginSwapchainRendering(
     IRHISwapchain *swapchain, uint32_t image_index,
     const RHIAttachmentOps &color_ops, bool use_depth_attachment,
     const RHIAttachmentOps &depth_ops, RHIRenderingContents contents) {
-  auto *vulkan_swapchain = dynamic_cast<VulkanRHISwapchain *>(swapchain);
+  auto *vulkan_swapchain = AsVulkan<VulkanRHISwapchain>(swapchain);
   if (!vulkan_swapchain || !vulkan_swapchain->IsValid()) {
     return false;
   }
@@ -1246,7 +1246,7 @@ bool VulkanRHICommandBuffer::BeginSwapchainRendering(
 
 bool VulkanRHICommandBuffer::EndSwapchainRendering(IRHISwapchain *swapchain,
                                                    uint32_t image_index) {
-  auto *vulkan_swapchain = dynamic_cast<VulkanRHISwapchain *>(swapchain);
+  auto *vulkan_swapchain = AsVulkan<VulkanRHISwapchain>(swapchain);
   if (!vulkan_swapchain || !vulkan_swapchain->IsValid()) {
     return false;
   }
@@ -1258,7 +1258,7 @@ bool VulkanRHICommandBuffer::ExecuteSecondaryCommandBuffers(
   std::vector<VulkanRHICommandBuffer *> native_buffers;
   native_buffers.reserve(command_buffers.size());
   for (IRHICommandBuffer *command_buffer : command_buffers) {
-    auto *native = dynamic_cast<VulkanRHICommandBuffer *>(command_buffer);
+    auto *native = AsVulkan<VulkanRHICommandBuffer>(command_buffer);
     if (!native) {
       return false;
     }
@@ -1268,7 +1268,7 @@ bool VulkanRHICommandBuffer::ExecuteSecondaryCommandBuffers(
 }
 
 bool VulkanRHICommandBuffer::BindPipeline(IRHIPipeline *pipeline) {
-  auto *vulkan_pipeline = dynamic_cast<VulkanRHIPipeline *>(pipeline);
+  auto *vulkan_pipeline = AsVulkan<VulkanRHIPipeline>(pipeline);
   if (!vulkan_pipeline) {
     return false;
   }
@@ -1305,7 +1305,7 @@ bool VulkanRHICommandBuffer::SetScissor(int32_t x, int32_t y, uint32_t width,
 bool VulkanRHICommandBuffer::SetTransientShaderData(
     IRHIPipeline *pipeline, uint32_t stage_flags, uint32_t offset,
     uint32_t size, const void *data) {
-  auto *vulkan_pipeline = dynamic_cast<VulkanRHIPipeline *>(pipeline);
+  auto *vulkan_pipeline = AsVulkan<VulkanRHIPipeline>(pipeline);
   if (!vulkan_pipeline) {
     return false;
   }
@@ -1334,7 +1334,7 @@ void VulkanRHICommandBuffer::Reset() { impl_->Reset(); }
 
 void VulkanRHICommandBuffer::SetSwapchainDepthAttachment(
     IRHISwapchain *swapchain, bool enabled) {
-  auto *vulkan_swapchain = dynamic_cast<VulkanRHISwapchain *>(swapchain);
+  auto *vulkan_swapchain = AsVulkan<VulkanRHISwapchain>(swapchain);
   impl_->SetDepthAttachment(
       enabled && vulkan_swapchain ? vulkan_swapchain->NativeDepthImage()
                                   : nullptr,
@@ -1345,8 +1345,8 @@ void VulkanRHICommandBuffer::SetSwapchainDepthAttachment(
 bool VulkanRHICommandBuffer::BindBindGroup(IRHIPipeline *pipeline,
                                            IRHIBindGroup *bind_group,
                                            uint32_t set_index) {
-  auto *vulkan_pipeline = dynamic_cast<VulkanRHIPipeline *>(pipeline);
-  auto *vulkan_bind_group = dynamic_cast<VulkanRHIBindGroup *>(bind_group);
+  auto *vulkan_pipeline = AsVulkan<VulkanRHIPipeline>(pipeline);
+  auto *vulkan_bind_group = AsVulkan<VulkanRHIBindGroup>(bind_group);
   if (!vulkan_pipeline || !vulkan_bind_group || !vulkan_bind_group->IsValid()) {
     return false;
   }
@@ -1380,7 +1380,7 @@ bool VulkanRHICommandBuffer::ResetTimestampQueries(
     IRHITimestampQueryPool *query_pool, uint32_t first_query,
     uint32_t query_count) {
   auto *vulkan_query_pool =
-      dynamic_cast<VulkanRHITimestampQueryPool *>(query_pool);
+      AsVulkan<VulkanRHITimestampQueryPool>(query_pool);
   if (impl_->Level() != RHICommandBufferLevel::Primary || !vulkan_query_pool ||
       !vulkan_query_pool->IsValid() ||
       first_query >= vulkan_query_pool->GetQueryCount()) {
@@ -1400,7 +1400,7 @@ bool VulkanRHICommandBuffer::ResetTimestampQueries(
 bool VulkanRHICommandBuffer::WriteTimestamp(IRHITimestampQueryPool *query_pool,
                                             uint32_t query_index) {
   auto *vulkan_query_pool =
-      dynamic_cast<VulkanRHITimestampQueryPool *>(query_pool);
+      AsVulkan<VulkanRHITimestampQueryPool>(query_pool);
   if (impl_->Level() != RHICommandBufferLevel::Primary || !vulkan_query_pool ||
       !vulkan_query_pool->IsValid() ||
       query_index >= vulkan_query_pool->GetQueryCount()) {

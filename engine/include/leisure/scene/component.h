@@ -1,10 +1,13 @@
 #pragma once
 
+#include "leisure/core/type_token.h"
+
 namespace leisure {
 
 class SceneNode;
 
-using ComponentTypeId = const void*;
+struct ComponentTypeDomain;
+using ComponentTypeId = TypeToken;
 
 /**
  * @brief Runtime type identifier for component subclasses.
@@ -14,8 +17,7 @@ using ComponentTypeId = const void*;
  */
 template <typename T>
 ComponentTypeId GetComponentTypeId() noexcept {
-    static const char id = 0;
-    return &id;
+    return GetTypeToken<ComponentTypeDomain, T>();
 }
 
 /**

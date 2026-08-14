@@ -6,7 +6,10 @@
 namespace leisure {
     class IRHIDevice;
 
-    class VulkanRHIBindGroupLayout : public IRHIBindGroupLayout {
+    class VulkanRHIBindGroupLayout
+        : public RHIBackendObject<RHIBackend::Vulkan,
+                                  VulkanRHIBindGroupLayout,
+                                  IRHIBindGroupLayout> {
     public:
         VulkanRHIBindGroupLayout(IRHIDevice* device,
                                      const std::vector<RHIBindGroupLayoutBinding>& bindings);
@@ -25,7 +28,9 @@ namespace leisure {
         std::vector<RHIBindGroupLayoutBinding> bindings_;
     };
 
-    class VulkanRHIBindGroup final : public IRHIBindGroup {
+    class VulkanRHIBindGroup final
+        : public RHIBackendObject<RHIBackend::Vulkan, VulkanRHIBindGroup,
+                                  IRHIBindGroup> {
     public:
         explicit VulkanRHIBindGroup(VkDescriptorSet descriptor_set)
             : descriptor_set_(descriptor_set) {}
@@ -44,7 +49,10 @@ namespace leisure {
         VkDescriptorSet descriptor_set_ = VK_NULL_HANDLE;
     };
 
-    class VulkanRHIBindGroupPool : public IRHIBindGroupPool {
+    class VulkanRHIBindGroupPool
+        : public RHIBackendObject<RHIBackend::Vulkan,
+                                  VulkanRHIBindGroupPool,
+                                  IRHIBindGroupPool> {
     public:
         VulkanRHIBindGroupPool(IRHIDevice* device,
                                 uint32_t max_sets,

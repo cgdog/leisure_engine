@@ -5,12 +5,22 @@
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <typeindex>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include "leisure/core/type_token.h"
+
 namespace leisure {
+
+struct EventTypeDomain;
+using EventTypeId = TypeToken;
+
+/** Returns the process-local runtime identity for an event value type. */
+template <typename Event>
+EventTypeId GetEventTypeId() noexcept {
+    return GetTypeToken<EventTypeDomain, Event>();
+}
 
 /** Move-only RAII token that unsubscribes its listener on destruction. */
 class EventSubscription {
@@ -75,7 +85,7 @@ public:
             return {};
         }
 
-        const std::type_index event_type(typeid(Event));
+        const EventTypeId event_type = GetEventTypeId<Event>();
         uint64_t listener_id = 0;
         {
             std::scoped_lock lock(state_->mutex);
@@ -122,7 +132,7 @@ public:
         std::vector<Listener> listeners;
         {
             std::scoped_lock lock(state_->mutex);
-            const auto it = state_->listeners.find(std::type_index(typeid(Event)));
+            const auto it = state_->listeners.find(GetEventTypeId<Event>());
             if (it == state_->listeners.end()) {
                 return;
             }
@@ -149,7 +159,7 @@ private:
     struct State {
         std::mutex mutex;
         uint64_t next_listener_id = 1;
-        std::unordered_map<std::type_index, std::vector<Listener>> listeners;
+        std::unordered_map<EventTypeId, std::vector<Listener>> listeners;
     };
 
     std::shared_ptr<State> state_;

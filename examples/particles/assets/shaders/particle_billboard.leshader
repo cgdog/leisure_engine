@@ -1,0 +1,14 @@
+{
+  "name": "Examples/ParticleBillboard",
+  "properties": {
+    "baseColor": {"type": "vector4", "default": [1, 1, 1, 1]},
+    "useParticleTexture": {"type": "int", "default": 0},
+    "softEdge": {"type": "float", "default": 0.42},
+    "gParticleTexture": {"type": "texture2D", "default": "white"}
+  },
+  "passes": [{
+    "name": "Forward", "type": "Forward",
+    "vertex": {"source": "./particle_billboard.vert.slang"},
+    "fragment": {"source": "./particle_billboard.frag.slang"}
+  }]
+}

@@ -90,7 +90,7 @@ public:
       : backend_(backend) {}
 
   bool Initialize() override { return true; }
-  RHIBackend GetBackend() const override { return backend_; }
+  RHIBackend GetBackend() const noexcept override { return backend_; }
   void WaitIdle() override {}
   std::string GetDeviceName() const override { return "Fake RHI Device"; }
   IRHICommandQueue* GetQueue(RHIQueueType) const override { return nullptr; }
@@ -111,7 +111,6 @@ public:
       const RHICommandBufferDesc&) override {
     return nullptr;
   }
-  std::unique_ptr<IRenderer> CreateRenderer() override { return nullptr; }
 
   void SetUploadable(RHIFormat format) {
     format_features_[format] =

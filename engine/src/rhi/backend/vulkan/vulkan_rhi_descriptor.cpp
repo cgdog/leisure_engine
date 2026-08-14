@@ -2,6 +2,7 @@
 #include "vulkan_rhi_buffer.h"
 #include "vulkan_rhi_conversions.h"
 #include "vulkan_rhi_device.h"
+#include "vulkan_rhi_object.h"
 #include "vulkan_rhi_pipeline.h"
 #include "vulkan_rhi_texture.h"
 #include "leisure/rhi/rhi_buffer.h"
@@ -121,7 +122,7 @@ namespace leisure {
 
     std::unique_ptr<IRHIBindGroup> VulkanRHIBindGroupPool::AllocateBindGroup(
         IRHIBindGroupLayout* layout) {
-        auto* vulkan_layout = dynamic_cast<VulkanRHIBindGroupLayout*>(layout);
+        auto* vulkan_layout = AsVulkan<VulkanRHIBindGroupLayout>(layout);
         if (!vulkan_layout || !vulkan_layout->IsValid()) {
             LOG_ERROR("Vulkan bind-group allocation received an invalid or non-Vulkan layout");
             return nullptr;
@@ -134,7 +135,7 @@ namespace leisure {
         if (!pipeline) {
             return nullptr;
         }
-        auto* vulkan_pipeline = dynamic_cast<VulkanRHIPipeline*>(pipeline);
+        auto* vulkan_pipeline = AsVulkan<VulkanRHIPipeline>(pipeline);
         if (!vulkan_pipeline) {
             return nullptr;
         }
@@ -145,7 +146,7 @@ namespace leisure {
     void VulkanRHIBindGroupPool::WriteImageSampler(
         IRHIBindGroup* bind_group, uint32_t binding, IRHITexture* texture,
         IRHISampler* sampler) {
-        auto* vulkan_bind_group = dynamic_cast<VulkanRHIBindGroup*>(bind_group);
+        auto* vulkan_bind_group = AsVulkan<VulkanRHIBindGroup>(bind_group);
         if (!vulkan_bind_group || !vulkan_bind_group->IsValid()) {
             LOG_ERROR("Vulkan descriptor sampler write received an invalid or non-Vulkan bind group");
             return;
@@ -157,7 +158,7 @@ namespace leisure {
     void VulkanRHIBindGroupPool::WriteImageSampler(VkDescriptorSet descriptor_set, uint32_t binding,
                                                     IRHITexture* texture, IRHISampler* sampler) {
         if (descriptor_set == VK_NULL_HANDLE || !texture || !sampler) return;
-        auto* vulkan_sampler = dynamic_cast<VulkanRHISampler*>(sampler);
+        auto* vulkan_sampler = AsVulkan<VulkanRHISampler>(sampler);
         if (!vulkan_sampler || !vulkan_sampler->IsValid()) {
             LOG_ERROR("Vulkan descriptor sampler write received an invalid or non-Vulkan sampler");
             return;
@@ -168,7 +169,7 @@ namespace leisure {
             texture->GetFormat() == RHIFormat::D32_SFLOAT ?
                 VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL :
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        auto* vulkan_texture = dynamic_cast<VulkanRHITexture*>(texture);
+        auto* vulkan_texture = AsVulkan<VulkanRHITexture>(texture);
         if (!vulkan_texture || !vulkan_texture->IsValid()) {
             LOG_ERROR("Vulkan descriptor image write received an invalid or non-Vulkan texture");
             return;
@@ -191,7 +192,7 @@ namespace leisure {
     void VulkanRHIBindGroupPool::WriteBuffer(
         IRHIBindGroup* bind_group, uint32_t binding, IRHIBuffer* buffer,
         size_t offset, size_t range, RHIDescriptorType descriptor_type) {
-        auto* vulkan_bind_group = dynamic_cast<VulkanRHIBindGroup*>(bind_group);
+        auto* vulkan_bind_group = AsVulkan<VulkanRHIBindGroup>(bind_group);
         if (!vulkan_bind_group || !vulkan_bind_group->IsValid()) {
             LOG_ERROR("Vulkan descriptor buffer write received an invalid or non-Vulkan bind group");
             return;
@@ -205,7 +206,7 @@ namespace leisure {
                                               IRHIBuffer* buffer, size_t offset, size_t range,
                                               RHIDescriptorType descriptor_type) {
         if (descriptor_set == VK_NULL_HANDLE || !buffer) return;
-        auto* vulkan_buffer = dynamic_cast<VulkanRHIBuffer*>(buffer);
+        auto* vulkan_buffer = AsVulkan<VulkanRHIBuffer>(buffer);
         if (!vulkan_buffer || !vulkan_buffer->IsValid()) {
             LOG_ERROR("Vulkan descriptor buffer write received an invalid or non-Vulkan buffer");
             return;
@@ -239,7 +240,7 @@ namespace leisure {
     }
 
     void VulkanRHIBindGroupPool::FreeBindGroup(IRHIBindGroup* bind_group) {
-        auto* vulkan_bind_group = dynamic_cast<VulkanRHIBindGroup*>(bind_group);
+        auto* vulkan_bind_group = AsVulkan<VulkanRHIBindGroup>(bind_group);
         if (!vulkan_bind_group) {
             return;
         }

@@ -6,6 +6,7 @@
 #include <leisure/render/post_process_asset.h>
 #include <leisure/render/post_processing.h>
 #include <leisure/render/renderer.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/tool_ui.h>
@@ -101,14 +102,15 @@ int main(int argc, char *argv[]) {
   for (size_t i = 0; i < objects.size(); ++i) {
     const ObjectDesc &object = objects[i];
     auto node = scene->CreateNodeForSetup("post_object_" + std::to_string(i));
-    node->SetMesh(object.mesh);
+    MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+    mesh_renderer->SetMesh(object.mesh);
     node->GetTransform().SetPosition(object.position);
     node->GetTransform().SetScale(object.scale);
     Material material;
     material.SetShader(pipeline);
     material.SetVector4(leisure::ParameterId::Literal("baseColor"),
                         object.color);
-    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+    mesh_renderer->SetMaterialHandle(assets->CreateMaterialHandle(material));
     nodes.push_back(node->GetHandle());
   }
 
@@ -118,7 +120,8 @@ int main(int argc, char *argv[]) {
   }
   const PostProcessAssetLoadResult stack_asset = LoadPostProcessStackAsset(
       *engine.GetResourceLocator(),
-      "engine://shaders/post_processing/example_stack.lepostprocess");
+      "game://post_processing/shaders/post_processing/"
+      "example_stack.lepostprocess");
   std::string stack_error;
   if (!stack_asset || !ApplyPostProcessStackAsset(
                           stack_asset.asset, &post_processing, &stack_error)) {
@@ -126,8 +129,8 @@ int main(int argc, char *argv[]) {
               stack_error);
     return -1;
   }
-  auto *custom_effect = dynamic_cast<FullscreenPostProcessEffect *>(
-      post_processing.FindEffect("example.chromatic_aberration"));
+  auto *custom_effect = post_processing.FindEffect<FullscreenPostProcessEffect>(
+      "example.chromatic_aberration");
   if (!custom_effect)
     return -1;
   post_processing.DepthOfField().focus_distance = 12.5f;

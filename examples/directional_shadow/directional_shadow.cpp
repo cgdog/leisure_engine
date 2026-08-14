@@ -7,6 +7,7 @@
 #include <leisure/input/input_system.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/light_component.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/tool_ui.h>
@@ -66,12 +67,14 @@ int main(int argc, char *argv[]) {
   InputSystem *input = engine.GetInputSystem();
 
   auto scene_pipeline =
-      assets->LoadShader("engine://shaders/csm_scene.leshader");
+      assets->LoadShader(
+          "game://directional_shadow/shaders/csm_scene.leshader");
   if (scene_pipeline == INVALID_SHADER)
     return -1;
 
   const TechniqueHandle compute_pipeline =
-      assets->LoadComputeTechnique("engine://shaders/compute_scale.comp.slang");
+      assets->LoadComputeTechnique(
+          "game://directional_shadow/shaders/compute_scale.comp.slang");
   std::array<float, 64> compute_values{};
   compute_values.fill(1.0f);
   const BufferHandle compute_buffer = renderer->CreateBuffer({
@@ -101,19 +104,18 @@ int main(int argc, char *argv[]) {
     return -1;
   }
 
-  std::vector<SceneNodeHandle> render_nodes;
   auto create_object = [&](const std::string &name, MeshHandle mesh,
                            const Vec3 &position, const Vec3 &scale,
                            const Vec4 &color) {
     auto node = scene->CreateNodeForSetup(name);
-    node->SetMesh(mesh);
+    MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+    mesh_renderer->SetMesh(mesh);
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetScale(scale);
     Material material;
     material.SetShader(scene_pipeline);
     material.SetVector4(leisure::ParameterId::Literal("baseColor"), color);
-    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
-    render_nodes.push_back(node->GetHandle());
+    mesh_renderer->SetMaterialHandle(assets->CreateMaterialHandle(material));
     return node;
   };
 
@@ -252,20 +254,6 @@ int main(int argc, char *argv[]) {
           key_light->SetIntensity(light_intensity);
         }
 
-        for (SceneNodeHandle node_handle : render_nodes) {
-          SceneNode *node = scene->GetNode(node_handle);
-          if (!node) {
-            continue;
-          }
-          if (MaterialParameters *material = node->GetMaterialOverrides()) {
-            material->SetVector3(leisure::ParameterId::Literal("lightDir"),
-                                 current_light_direction);
-            material->SetFloat(leisure::ParameterId::Literal("lightIntensity"),
-                               light_intensity);
-            material->SetVector3(leisure::ParameterId::Literal("ambientColor"),
-                                 ambient_color);
-          }
-        }
       });
 
   engine.SetRenderGraphCallback(

@@ -168,7 +168,7 @@ struct RHIBufferBarrier {
  * - Submitting commands to GPU queues
  * - Synchronization with semaphores and fences
  */
-class IRHICommandBuffer {
+class IRHICommandBuffer : public IRHIObject {
 public:
   /**
    * Secondary buffers are graphics-only: debug labels, graphics pipeline and

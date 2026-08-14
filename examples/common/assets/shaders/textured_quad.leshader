@@ -1,0 +1,20 @@
+{
+  "name": "Examples/TexturedQuad",
+  "properties": {
+    "gTexture": {
+      "type": "texture2D"
+    },
+    "gTextureUvTransform": {
+      "type": "vector4",
+      "default": [0, 0, 1, 1]
+    }
+  },
+  "passes": [
+    {
+      "name": "Forward",
+      "type": "Forward",
+      "vertex": { "source": "./textured_quad.vert.slang" },
+      "fragment": { "source": "./textured_quad.frag.slang" }
+    }
+  ]
+}

@@ -204,7 +204,7 @@ namespace leisure {
      * Provides a backend-independent abstraction for graphics pipelines,
      * including shader stages, vertex input layout, and render state.
      */
-    class IRHIPipeline {
+    class IRHIPipeline : public IRHIObject {
     public:
         /**
          * @brief Virtual destructor.

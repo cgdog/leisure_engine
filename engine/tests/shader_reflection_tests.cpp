@@ -22,6 +22,11 @@ ResourceLocator MakeShaderLocator() {
       std::filesystem::path(LEISURE_ENGINE_SOURCE_DIR),
       ResourceMountAccess::ReadOnly,
   }));
+  EXPECT_TRUE(locator.Mount({
+      "test",
+      std::filesystem::path(LEISURE_ENGINE_SOURCE_DIR) / "tests" / "assets",
+      ResourceMountAccess::ReadOnly,
+  }));
   return locator;
 }
 
@@ -344,10 +349,11 @@ TEST(ShaderCompilerArgumentsTest, BuildsMetalArgumentsWithDefinesAndDebug) {
       {.name = "ALPHA_TEST", .value = ""},
   };
 
-  const std::vector<std::string> arguments =
-      ShaderCompiler::BuildSlangCompileArguments(
+  const auto build_result = ShaderCompiler::BuildSlangCompileArguments(
           "shader.slang", RHIShaderTarget::MetalMSL, "main", "shader.metal",
           options);
+  ASSERT_TRUE(build_result) << build_result.message;
+  const std::vector<std::string>& arguments = build_result.value;
 
   EXPECT_NE(std::find(arguments.begin(), arguments.end(), "-target"),
             arguments.end());
@@ -377,10 +383,12 @@ TEST(ShaderCompilerArgumentsTest, SortsUserDefinesForStableArguments) {
       {.name = "A_DEFINE", .value = "1"},
   };
 
-  const std::vector<std::string> arguments =
-      ShaderCompiler::BuildSlangCompileArguments("shader.slang",
+  const auto build_result = ShaderCompiler::BuildSlangCompileArguments(
+                                                 "shader.slang",
                                                  RHIShaderTarget::SPIRV, "main",
                                                  "shader.spv", options);
+  ASSERT_TRUE(build_result) << build_result.message;
+  const std::vector<std::string>& arguments = build_result.value;
 
   const auto a_define =
       std::find(arguments.begin(), arguments.end(), "-DA_DEFINE=1");
@@ -396,22 +404,27 @@ TEST(ShaderCompilerArgumentsTest, SortsUserDefinesForStableArguments) {
             arguments.end());
 }
 
-TEST(ShaderReflectionTest, BuiltinPBRLayoutsFitCommonVulkanPushConstantLimit) {
+TEST(ShaderCompilerArgumentsTest, RejectsUnknownTargetWithExplicitError) {
+  const auto result = ShaderCompiler::BuildSlangCompileArguments(
+      "shader.slang", RHIShaderTarget::Unknown, "main", "shader.bin");
+
+  EXPECT_FALSE(result);
+  EXPECT_EQ(result.error, ShaderCompilerError::InvalidTarget);
+  EXPECT_FALSE(result.message.empty());
+  EXPECT_TRUE(result.value.empty());
+}
+
+TEST(ShaderReflectionTest, BuiltinPBRLayoutFitsCommonVulkanPushConstantLimit) {
   const ResourceLocator locator = MakeShaderLocator();
   Renderer renderer(locator);
 
-  for (const std::string &shader_path : {
-           "engine://shaders/pbr.frag.slang",
-           "engine://shaders/physics_pbr.frag.slang",
-       }) {
-    ShaderLayout layout;
-    RHIShaderStage stage = RHIShaderStage::Vertex;
-    ASSERT_TRUE(renderer.ReflectShaderModuleLayout(shader_path, "main",
-                                                   &layout, &stage))
-        << shader_path;
-    EXPECT_EQ(stage, RHIShaderStage::Fragment);
-    EXPECT_EQ(layout.push_constant_size, 256u) << shader_path;
-  }
+  const std::string shader_path = "engine://shaders/pbr.frag.slang";
+  ShaderLayout layout;
+  RHIShaderStage stage = RHIShaderStage::Vertex;
+  ASSERT_TRUE(renderer.ReflectShaderModuleLayout(shader_path, "main", &layout,
+                                                 &stage));
+  EXPECT_EQ(stage, RHIShaderStage::Fragment);
+  EXPECT_EQ(layout.push_constant_size, 256u);
 }
 
 TEST(ShaderReflectionTest, PreservesSeparateDXILTextureAndSamplerRegisters) {
@@ -421,21 +434,21 @@ TEST(ShaderReflectionTest, PreservesSeparateDXILTextureAndSamplerRegisters) {
   ShaderLayout layout;
   RHIShaderStage stage = RHIShaderStage::Vertex;
   ASSERT_TRUE(renderer.ReflectShaderModuleLayoutForBackend(
-      "engine://shaders/pbr_refraction.frag.slang", "main",
-      RHIBackend::D3D12, &layout, &stage));
+      "engine://shaders/pbr.frag.slang", "main", RHIBackend::D3D12,
+      &layout, &stage));
 
   ASSERT_EQ(stage, RHIShaderStage::Fragment);
   const auto reflected = std::find_if(
       layout.descriptor_bindings.begin(), layout.descriptor_bindings.end(),
       [](const ShaderDescriptorBinding &binding) {
-        return binding.name == "gSceneColor";
+        return binding.name == "gAlbedoMap";
       });
   ASSERT_NE(reflected, layout.descriptor_bindings.end());
   const auto &binding = *reflected;
   EXPECT_EQ(binding.descriptor_type,
             RHIDescriptorType::CombinedImageSampler);
-  EXPECT_EQ(binding.binding, 9u);
-  EXPECT_EQ(binding.sampler_binding, 9u);
+  EXPECT_EQ(binding.binding, 0u);
+  EXPECT_EQ(binding.sampler_binding, 0u);
 }
 
 TEST(ShaderReflectionTest, ReflectsCombinedDXILSamplerAsOneDescriptor) {
@@ -465,7 +478,7 @@ TEST(ShaderReflectionTest, ClassifiesDXILUnorderedAccessAsWritableStorage) {
   ShaderLayout layout;
   RHIShaderStage stage = RHIShaderStage::Vertex;
   ASSERT_TRUE(renderer.ReflectShaderModuleLayoutForBackend(
-      "engine://shaders/compute_scale.comp.slang", "main",
+      "test://shaders/conformance/compute_write.comp.slang", "main",
       RHIBackend::D3D12, &layout, &stage));
 
   ASSERT_EQ(stage, RHIShaderStage::Compute);
@@ -505,9 +518,10 @@ TEST(ShaderReflectionTest, KeepsDXILFrameCBVAwayFromTransientDataRegister) {
 }
 
 TEST(ShaderCompilerArgumentsTest, BuildsDXILArgumentsWithShaderModel) {
-  const std::vector<std::string> arguments =
-      ShaderCompiler::BuildSlangCompileArguments(
+  const auto build_result = ShaderCompiler::BuildSlangCompileArguments(
           "shader.slang", RHIShaderTarget::DXIL, "main", "shader.dxil");
+  ASSERT_TRUE(build_result) << build_result.message;
+  const std::vector<std::string>& arguments = build_result.value;
 
   EXPECT_NE(std::find(arguments.begin(), arguments.end(), "dxil"),
             arguments.end());
@@ -528,9 +542,10 @@ TEST(ShaderCompilerArgumentsTest, BuildsDXILArgumentsWithShaderModel) {
 }
 
 TEST(ShaderCompilerArgumentsTest, MakesMatrixLayoutExplicitForSPIRV) {
-  const std::vector<std::string> arguments =
-      ShaderCompiler::BuildSlangCompileArguments(
+  const auto build_result = ShaderCompiler::BuildSlangCompileArguments(
           "shader.slang", RHIShaderTarget::SPIRV, "main", "shader.spv");
+  ASSERT_TRUE(build_result) << build_result.message;
+  const std::vector<std::string>& arguments = build_result.value;
 
   EXPECT_NE(std::find(arguments.begin(), arguments.end(),
                       "-matrix-layout-column-major"),

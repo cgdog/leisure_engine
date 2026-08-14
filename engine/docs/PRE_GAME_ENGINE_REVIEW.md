@@ -40,6 +40,9 @@ Implemented:
 - `leisure_copy_runtime_assets(target ASSET_ROOT path)`
 - optional `ASSET_DIRECTORIES` for copying selected subdirectories under
   `assets/`
+- every `.slang` source under `ASSET_ROOT` is compiled and staged beside the
+  game-owned source automatically; engine and game asset namespaces remain
+  separate
 
 Recommended game usage:
 

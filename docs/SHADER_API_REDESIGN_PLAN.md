@@ -35,13 +35,14 @@ RHI 内部，不再作为普通材质 API。
 已完成：
 
 - 单 stage 已使用 `ShaderModuleHandle`，高层资源使用独立 `ShaderHandle`。
-- `Material`、`MeshRenderer`、`SceneNode`、glTF 和普通 `DrawCall` 已改为引用 Shader。
+- `Material`、`MeshRenderer`、glTF 和普通 `DrawCall` 已改为引用 Shader；`SceneNode`
+  只负责层级与组件所有权，不保存材质或 Shader facade。
 - 原低层 `DrawCall::pipeline_override` 曾作为迁移过渡，现已删除；技术绘制由明确的 pass
   descriptor/technique 路径表达。
 - Renderer 已支持按 pass type/name 解析 Shader pass，Deferred 使用 `GBuffer` pass。
 - `MaterialPipelineDesc`、`LoadMaterialPipeline` 和场景层 Pipeline API 已删除。
-- `.leshader` JSON loader 已实现严格 schema、properties、keywords、固定状态、逻辑相对
-  stage 引用、mount 越界检查和结构化诊断。
+- `.leshader` JSON loader 已实现严格 schema、properties、keywords、显式 `frame_inputs`、
+  逻辑相对 stage 引用、mount 越界检查和结构化诊断；固定管线状态属于 Material。
 - `RenderAssetManager::LoadShader` 已接入逻辑资源缓存，首批内建 Shader 已资产化。
 - Shader 创建会校验声明 property 与所有 Pass 的 Slang reflection；绘制前会校验 Material
   参数名称、类型和纹理类别。
@@ -79,11 +80,14 @@ RHI 内部，不再作为普通材质 API。
   和未声明 keyword。Shader reload 会迁移稀疏 overrides，但不会把父级默认值复制进实例。
 - 普通 Scene 提交已只接受 renderer-owned `MaterialHandle`；`MeshRenderer` 不再保存值对象
   `Material`，逐节点/逐 submesh 的动态数据统一写入稀疏 overrides。
-- Engine 内建、examples、glTF、Terrain、Skybox、particles 与 gizmo 的 graphics Shader 组合均已
-  资产化为 `.leshader`。透明、线框、折射、散射等固定状态不再由游戏代码拼装。
+- Engine 内建与 examples 的 graphics Shader 组合均已资产化为 `.leshader`；引擎只分发
+  `engine/shaders` 中真正的内建资源，示例专用 Shader 位于对应 `examples/*/assets`，可复用的
+  示例资源位于 `examples/common/assets`，并只发布到 `resources/game`。固定管线状态由 Material
+  明确持有；折射通过 `frame_inputs: ["scene_color"]` 声明帧资源需求，不依赖 Shader 名称约定。
 - `RenderAssetManager` 已删除裸 vertex/fragment stage-pair `CreateShader`、临时值对象
   `CreateMaterial` 等便捷接口；普通游戏层只通过逻辑资源路径加载 Shader 并创建 MaterialHandle。
-- 内建 Shader schema 回归测试会逐一编译全部 `.leshader` 并核对声明 properties 与 Slang reflection。
+- 内建 Shader schema 回归测试逐一编译引擎级 `.leshader` 并核对 properties 与 Slang
+  reflection；示例 Shader 由 `leisure_example_assets` 分别编译 SPIR-V/DXIL，并通过示例 smoke 验证。
 - Shader pass 与低层 pipeline variant 现统一使用结构化 `PipelineVariantKey`；key 显式包含 color/depth
   attachments、vertex bindings/attributes、sample count 和 backend compatibility bits。默认值会在进入
   全局 PSO cache 前规范化，Vulkan/Metal pipeline 创建也实际消费 sample count。

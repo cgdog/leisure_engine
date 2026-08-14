@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <filesystem>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -41,15 +40,15 @@ std::string ToString(NS::String* value) {
 }
 
 MetalRHIDevice* AsMetalDevice(IRHIDevice* device) {
-    return dynamic_cast<MetalRHIDevice*>(device);
+    return AsMetal<MetalRHIDevice>(device);
 }
 
 MetalRHITexture* AsMetalTexture(IRHITexture* texture) {
-    return dynamic_cast<MetalRHITexture*>(texture);
+    return AsMetal<MetalRHITexture>(texture);
 }
 
 MetalRHISampler* AsMetalSampler(IRHISampler* sampler) {
-    return dynamic_cast<MetalRHISampler*>(sampler);
+    return AsMetal<MetalRHISampler>(sampler);
 }
 
 MTL::Function* NewFunctionWithFallback(MTL::Library* library) {
@@ -89,23 +88,22 @@ MetalPtr<MTL::Library> CreateLibrary(MetalRHIDevice* device,
         return {};
     }
 
-    std::string msl_source;
-    try {
-        RHIShaderArtifact artifact;
-        artifact.stage = StageForShaderPath(path);
-        artifact.target = RHIShaderTarget::MetalMSL;
-        artifact.source_path = path.string();
-        artifact.entry_point = "main";
+    RHIShaderArtifact artifact;
+    artifact.stage = StageForShaderPath(path);
+    artifact.target = RHIShaderTarget::MetalMSL;
+    artifact.source_path = path.string();
+    artifact.entry_point = "main";
 
-        const std::filesystem::path cached_msl_path =
-            ShaderCompiler::BuildArtifactCachePath(artifact, ".metal");
-        msl_source = ShaderCompiler::CompileSlangToMSL(
-            path.string(), "main", cached_msl_path.string());
-    } catch (const std::exception& error) {
+    const std::filesystem::path cached_msl_path =
+        ShaderCompiler::BuildArtifactCachePath(artifact, ".metal");
+    auto compilation = ShaderCompiler::CompileSlangToMSL(
+        path.string(), "main", cached_msl_path.string());
+    if (!compilation) {
         LOG_ERROR("Failed to compile Metal IBL shader '{}': {}",
-                  path.string(), error.what());
+                  path.string(), compilation.message);
         return {};
     }
+    std::string msl_source = std::move(compilation.value);
 
     NS::Error* error = nullptr;
     NS::String* source =

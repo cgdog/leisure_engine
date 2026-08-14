@@ -56,7 +56,7 @@ void AccumulateRuntimeMeshRendererSnapshot(
         return;
     }
 
-    const MeshRenderer* renderer = node->GetMeshRenderer();
+    const MeshRenderer* renderer = node->GetComponent<MeshRenderer>();
     if (renderer) {
         snapshot->present = true;
         ++snapshot->renderer_count;
@@ -73,11 +73,8 @@ void AccumulateRuntimeMeshRendererSnapshot(
                 ++snapshot->visible_submesh_count;
                 snapshot->instance_count += slot->instance_count;
             }
-            const DrawCall draw = renderer->CreateDrawCall(
-                node->GetTransform(), node->GetLayerMask(), false,
-                slot_index);
-            if (slot->visible && draw.mesh != INVALID_MESH &&
-                draw.material_handle != INVALID_MATERIAL) {
+            if (slot->visible && renderer->GetMesh() != INVALID_MESH &&
+                slot->material_handle != INVALID_MATERIAL) {
                 ++snapshot->renderable_submesh_count;
             }
 

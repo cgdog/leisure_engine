@@ -8,6 +8,7 @@
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/core/window.h>
 #include <leisure/math/math.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/overlay_ui.h>
@@ -156,10 +157,11 @@ int main(int argc, char *argv[]) {
         Vec3(static_cast<float>(i) * 1.7f - 2.55f, 0.0f, 0.0f);
     SceneNode *node = scene->CreateNodeForSetup(actor.name);
     actor.node = node->GetHandle();
-    node->SetMesh(sphere_handle);
+    MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+    mesh_renderer->SetMesh(sphere_handle);
     Material material = MakeMaterial(actor.color);
     material.SetShader(pipeline);
-    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+    mesh_renderer->SetMaterialHandle(assets->CreateMaterialHandle(material));
     node->GetTransform().SetScale(Vec3(0.45f));
     actors.push_back(std::move(actor));
   }

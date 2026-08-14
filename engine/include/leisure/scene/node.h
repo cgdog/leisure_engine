@@ -2,8 +2,7 @@
 
 #include "leisure/core/layer.h"
 #include "leisure/core/transform.h"
-#include "leisure/render/material.h"
-#include "leisure/render/renderer.h"
+#include "leisure/render/frame_data.h"
 #include "leisure/scene/component.h"
 #include "leisure/scene/scene_node_handle.h"
 #include <string>
@@ -99,37 +98,9 @@ namespace leisure {
         Transform& GetTransform() { return transform_; }
         const Transform& GetTransform() const { return transform_; }
 
-        /** Configures default MeshRenderer mesh, texture, and material. */
-        void SetMesh(MeshHandle mesh);
-        MeshHandle GetMesh() const;
-
-        void SetTexture(TextureHandle texture);
-        TextureHandle GetTexture() const;
-
-        void SetMaterialHandle(MaterialHandle material);
-        MaterialHandle GetMaterialHandle() const;
-        MaterialParameters* GetMaterialOverrides();
-        const MaterialParameters* GetMaterialOverrides() const;
-
-        /** Configures legacy per-draw lighting and camera parameters. */
-        void SetLighting(const LightingParams& lighting);
-        const LightingParams& GetLighting() const;
-
-        void SetViewProjection(const Mat4& view_projection,
-                               const Vec3& camera_position = Vec3(0.0f),
-                               float time = 0.0f);
-
         /** Controls and queries node visibility. */
         void SetVisible(bool visible) { visible_ = visible; }
         bool IsVisible() const { return visible_; }
-
-        /** Controls per-node frustum culling. */
-        void SetFrustumCullingEnabled(bool enabled) {
-            frustum_culling_enabled_ = enabled;
-        }
-        bool IsFrustumCullingEnabled() const {
-            return frustum_culling_enabled_;
-        }
 
         /** Assigns a single layer or complete layer mask. */
         void SetLayer(uint32_t layer) { layer_mask_ = LayerBit(layer); }
@@ -212,10 +183,6 @@ namespace leisure {
             return nullptr;
         }
 
-        /** Returns the attached MeshRenderer, or nullptr. */
-        MeshRenderer* GetMeshRenderer();
-        const MeshRenderer* GetMeshRenderer() const;
-
         /** Attaches an owned SceneScript. */
         SceneScript* AddScript(std::unique_ptr<SceneScript> script);
 
@@ -229,21 +196,8 @@ namespace leisure {
             return raw_script;
         }
 
-        /** Configures default submesh and instancing state. */
-        void SetSubmeshIndex(uint32_t index);
-        uint32_t GetSubmeshIndex() const;
-
-        void SetInstanceBuffer(InstanceBufferHandle buffer,
-                               uint32_t instance_count);
-        InstanceBufferHandle GetInstanceBuffer() const;
-        uint32_t GetInstanceCount() const;
-        void ClearInstances();
-
         /** Updates transform, component, script, and legacy callback state. */
         void Update(float delta_time);
-        /** Creates/appends draw calls for attached renderable components. */
-        DrawCall CreateDrawCall() const;
-        void AppendDrawCalls(std::vector<DrawCall>* draws) const;
 
         /** Reparents, removes, or detaches a child node. */
         void AddChild(SceneNode* child);
@@ -273,12 +227,9 @@ namespace leisure {
         bool IsRoot() const { return parent_ == nullptr; }
 
     private:
-        MeshRenderer& GetOrCreateMeshRenderer();
-
         std::string name_;
         Transform transform_;
         bool visible_ = true;
-        bool frustum_culling_enabled_ = true;
         LayerMask layer_mask_ = kDefaultLayer;
         BoundingSphere picking_bounds_{};
 
@@ -286,7 +237,7 @@ namespace leisure {
         std::function<void(float delta_time)> update_callback_;
         std::vector<std::unique_ptr<Component>> components_;
         // Built-in render components are queried on every frame extraction.
-        // Cache their stable object addresses instead of repeating RTTI scans.
+        // Cache their stable object addresses instead of repeating type-token scans.
         CameraComponent* camera_component_ = nullptr;
         LightComponent* light_component_ = nullptr;
         MeshRenderer* mesh_renderer_ = nullptr;

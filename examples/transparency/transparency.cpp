@@ -4,6 +4,7 @@
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/input/input_system.h>
 #include <leisure/scene/node.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/scene.h>
 
 #include <leisure/core/logger.h>
@@ -23,7 +24,8 @@ SceneNode *CreateColoredNode(Scene *scene, RenderAssetManager *assets,
   }
 
   auto node = scene->CreateNodeForSetup(name);
-  node->SetMesh(mesh_handle);
+  MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+  mesh_renderer->SetMesh(mesh_handle);
   node->GetTransform().SetPosition(position);
   node->GetTransform().SetScale(scale);
   Material material;
@@ -34,7 +36,7 @@ SceneNode *CreateColoredNode(Scene *scene, RenderAssetManager *assets,
   state.cull_mode = CullMode::None;
   state.depth_write_enable = false;
   state.blend_enable = true;
-  node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+  mesh_renderer->SetMaterialHandle(assets->CreateMaterialHandle(material));
   return node;
 }
 
@@ -62,7 +64,8 @@ int main(int argc, char *argv[]) {
   auto opaque_pipeline =
       assets->LoadShader("engine://shaders/simple_color.leshader");
   auto transparent_pipeline =
-      assets->LoadShader("engine://shaders/transparent_color.leshader");
+      assets->LoadShader(
+          "game://transparency/shaders/transparent_color.leshader");
   if (opaque_pipeline == INVALID_SHADER ||
       transparent_pipeline == INVALID_SHADER) {
     return -1;

@@ -5,6 +5,8 @@
 #include <memory>
 #include <string>
 
+#include "leisure/rhi/rhi_object.h"
+
 namespace leisure {
     class IRHIDevice;
 
@@ -58,7 +60,7 @@ namespace leisure {
      * Provides a backend-independent abstraction for GPU buffers
      * (vertex buffers, index buffers, uniform buffers, etc.).
      */
-    class IRHIBuffer {
+    class IRHIBuffer : public IRHIObject {
     public:
         /**
          * @brief Virtual destructor.

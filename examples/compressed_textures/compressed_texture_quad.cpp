@@ -9,6 +9,7 @@
 #include <leisure/input/input_system.h>
 #include <leisure/math/math.h>
 #include <leisure/scene/node.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/scene.h>
 
 using namespace leisure;
@@ -55,7 +56,8 @@ int main(int argc, char *argv[]) {
     return -1;
   }
 
-  auto pipeline = assets->LoadShader("engine://shaders/textured_quad.leshader");
+  auto pipeline =
+      assets->LoadShader("game://common/shaders/textured_quad.leshader");
   if (pipeline == INVALID_SHADER) {
     LOG_ERROR("Failed to create textured quad pipeline");
     return -1;
@@ -81,14 +83,15 @@ int main(int argc, char *argv[]) {
   }
 
   auto node = scene->CreateNodeForSetup("ktx2_quad");
-  node->SetMesh(quad_mesh);
+  MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+  mesh_renderer->SetMesh(quad_mesh);
   Material material;
   material.SetShader(pipeline);
   material.SetTexture(leisure::ParameterId::Literal("gTexture"), texture);
   material.GetRenderState().cull_mode = CullMode::None;
   material.GetRenderState().depth_test_enable = false;
   material.GetRenderState().depth_write_enable = false;
-  node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+  mesh_renderer->SetMaterialHandle(assets->CreateMaterialHandle(material));
 
   Camera::Config camera_config;
   camera_config.position = Vec3(0.0f, 0.0f, 2.0f);

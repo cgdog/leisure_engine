@@ -30,7 +30,6 @@
 #include <map>
 #include <mutex>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -41,6 +40,11 @@ namespace leisure {
 namespace {
 
 using Microsoft::WRL::ComPtr;
+
+template <typename Target, typename Interface>
+Target *AsD3D12(Interface *object) noexcept {
+  return RHIBackendCast<Target, RHIBackend::D3D12>(object);
+}
 
 template <typename Enum>
 bool HasFlag(Enum value, Enum flag) {
@@ -503,7 +507,9 @@ class D3D12RHIPipeline;
 class D3D12RHIBindGroup;
 class D3D12RHISwapchain;
 
-class D3D12RHIPresentToken final : public IRHIPresentToken {
+class D3D12RHIPresentToken final
+    : public RHIBackendObject<RHIBackend::D3D12, D3D12RHIPresentToken,
+                              IRHIPresentToken> {
 public:
   D3D12RHIPresentToken(D3D12RHISwapchain *owner, uint32_t image_index)
       : owner_(owner), image_index_(image_index) {}
@@ -527,7 +533,9 @@ private:
   bool submitted_ = false;
 };
 
-class D3D12RHITimelineFence final : public IRHITimelineFence {
+class D3D12RHITimelineFence final
+    : public RHIBackendObject<RHIBackend::D3D12, D3D12RHITimelineFence,
+                              IRHITimelineFence> {
 public:
   D3D12RHITimelineFence(ID3D12Device *device, uint64_t initial_value) {
     if (!device || FAILED(device->CreateFence(initial_value,
@@ -581,7 +589,9 @@ private:
   HANDLE event_ = nullptr;
 };
 
-class D3D12RHICommandQueue final : public IRHICommandQueue {
+class D3D12RHICommandQueue final
+    : public RHIBackendObject<RHIBackend::D3D12, D3D12RHICommandQueue,
+                              IRHICommandQueue> {
 public:
   D3D12RHICommandQueue(D3D12RHIDevice *device,
                        ComPtr<ID3D12CommandQueue> queue)
@@ -597,7 +607,10 @@ private:
   ComPtr<ID3D12CommandQueue> queue_;
 };
 
-class D3D12RHITimestampQueryPool final : public IRHITimestampQueryPool {
+class D3D12RHITimestampQueryPool final
+    : public RHIBackendObject<RHIBackend::D3D12,
+                              D3D12RHITimestampQueryPool,
+                              IRHITimestampQueryPool> {
 public:
   D3D12RHITimestampQueryPool(D3D12RHIDevice *device, uint32_t query_count);
 
@@ -639,7 +652,12 @@ public:
   }
 
   bool Initialize() override;
-  RHIBackend GetBackend() const override { return RHIBackend::D3D12; }
+  RHIBackend GetBackend() const noexcept override {
+    return RHIBackend::D3D12;
+  }
+  TypeToken GetImplementationType() const noexcept override {
+    return GetRHIImplementationType<D3D12RHIDevice>();
+  }
   void WaitIdle() override {
     if (graphics_queue_) {
       graphics_queue_->WaitIdle();
@@ -668,10 +686,6 @@ public:
       const RHICommandBufferDesc &desc = {}) override;
   std::unique_ptr<IRHITimestampQueryPool>
   CreateTimestampQueryPool(uint32_t query_count) override;
-  std::unique_ptr<IRenderer> CreateRenderer() override {
-    return std::make_unique<Renderer>();
-  }
-
   bool ExecuteImmediate(
       const std::function<bool(ID3D12GraphicsCommandList *)> &record) const;
   bool CreateAllocatedResource(const D3D12MA::ALLOCATION_DESC &allocation_desc,
@@ -1018,7 +1032,9 @@ bool D3D12RHIDevice::ExecuteImmediate(
   return fence->Wait(1, UINT64_MAX);
 }
 
-class D3D12RHICommandBuffer final : public IRHICommandBuffer {
+class D3D12RHICommandBuffer final
+    : public RHIBackendObject<RHIBackend::D3D12, D3D12RHICommandBuffer,
+                              IRHICommandBuffer> {
 public:
   D3D12RHICommandBuffer(D3D12RHIDevice *device,
                         const RHICommandBufferDesc &desc)
@@ -1048,7 +1064,7 @@ public:
         return false;
       }
     } else {
-      auto *primary = dynamic_cast<D3D12RHICommandBuffer *>(begin_info.primary);
+      auto *primary = AsD3D12<D3D12RHICommandBuffer>(begin_info.primary);
       if (!primary || primary == this ||
           primary->GetLevel() != RHICommandBufferLevel::Primary ||
           primary->device_ != device_ || !primary->recording_ ||
@@ -1256,16 +1272,14 @@ bool D3D12RHICommandQueue::Submit(const RHISubmitInfo &submit_info) {
   if (!queue_ || submit_info.command_buffers.empty()) {
     return false;
   }
-  auto *present_token = submit_info.present_token
-                            ? dynamic_cast<D3D12RHIPresentToken *>(
-                                  submit_info.present_token)
-                            : nullptr;
+  auto *present_token =
+      AsD3D12<D3D12RHIPresentToken>(submit_info.present_token);
   if (submit_info.present_token &&
       (!present_token || present_token->Submitted())) {
     return false;
   }
   for (const RHIFencePoint &point : submit_info.wait_fences) {
-    auto *fence = dynamic_cast<D3D12RHITimelineFence *>(point.fence);
+    auto *fence = AsD3D12<D3D12RHITimelineFence>(point.fence);
     if (!fence || !fence->IsValid()) {
       return false;
     }
@@ -1279,7 +1293,7 @@ bool D3D12RHICommandQueue::Submit(const RHISubmitInfo &submit_info) {
   std::vector<ID3D12CommandList *> lists;
   lists.reserve(submit_info.command_buffers.size());
   for (IRHICommandBuffer *command_buffer : submit_info.command_buffers) {
-    auto *native = dynamic_cast<D3D12RHICommandBuffer *>(command_buffer);
+    auto *native = AsD3D12<D3D12RHICommandBuffer>(command_buffer);
     if (!native || native->GetLevel() != RHICommandBufferLevel::Primary ||
         !native->IsClosed()) {
       return false;
@@ -1288,7 +1302,7 @@ bool D3D12RHICommandQueue::Submit(const RHISubmitInfo &submit_info) {
   }
   queue_->ExecuteCommandLists(static_cast<UINT>(lists.size()), lists.data());
   for (const RHIFencePoint &point : submit_info.signal_fences) {
-    auto *fence = dynamic_cast<D3D12RHITimelineFence *>(point.fence);
+    auto *fence = AsD3D12<D3D12RHITimelineFence>(point.fence);
     if (!fence || !fence->IsValid()) {
       return false;
     }
@@ -1307,7 +1321,7 @@ bool D3D12RHICommandQueue::WaitIdle() {
     return false;
   }
   auto fence = device_->CreateTimelineFence(0);
-  auto *native = dynamic_cast<D3D12RHITimelineFence *>(fence.get());
+  auto *native = AsD3D12<D3D12RHITimelineFence>(fence.get());
   if (!native) {
     return false;
   }
@@ -1401,7 +1415,7 @@ D3D12RHIDevice::CreateTimestampQueryPool(uint32_t query_count) {
 
 bool D3D12RHICommandBuffer::WriteTimestamp(IRHITimestampQueryPool *query_pool,
                                             uint32_t query_index) {
-  auto *native = dynamic_cast<D3D12RHITimestampQueryPool *>(query_pool);
+  auto *native = AsD3D12<D3D12RHITimestampQueryPool>(query_pool);
   if (desc_.level != RHICommandBufferLevel::Primary || !recording_ || !native ||
       query_index >= native->GetQueryCount()) {
     return false;
@@ -1414,7 +1428,7 @@ bool D3D12RHICommandBuffer::WriteTimestamp(IRHITimestampQueryPool *query_pool,
 bool D3D12RHICommandBuffer::ResolveTimestampQueries(
     IRHITimestampQueryPool *query_pool, uint32_t first_query,
     uint32_t query_count) {
-  auto *native = dynamic_cast<D3D12RHITimestampQueryPool *>(query_pool);
+  auto *native = AsD3D12<D3D12RHITimestampQueryPool>(query_pool);
   if (desc_.level != RHICommandBufferLevel::Primary || !recording_ || !native ||
       first_query >= native->GetQueryCount()) {
     return false;
@@ -1432,7 +1446,9 @@ bool D3D12RHICommandBuffer::ResolveTimestampQueries(
   return true;
 }
 
-class D3D12RHIBuffer final : public IRHIBuffer {
+class D3D12RHIBuffer final
+    : public RHIBackendObject<RHIBackend::D3D12, D3D12RHIBuffer,
+                              IRHIBuffer> {
 public:
   D3D12RHIBuffer(D3D12RHIDevice *device, const RHIBufferDesc &desc)
       : device_(device), size_(desc.size), usage_(desc.usage),
@@ -1679,7 +1695,9 @@ bool D3D12RHIBuffer::ReadData(void *out_data, size_t size,
   return true;
 }
 
-class D3D12RHITexture final : public IRHITexture {
+class D3D12RHITexture final
+    : public RHIBackendObject<RHIBackend::D3D12, D3D12RHITexture,
+                              IRHITexture> {
 public:
   D3D12RHITexture(D3D12RHIDevice *device, const RHITextureDataDesc &desc)
       : device_(device), width_(desc.width), height_(desc.height),
@@ -2149,7 +2167,9 @@ bool D3D12RHITexture::ReadData(void *out_data, size_t data_size,
   return true;
 }
 
-class D3D12RHISwapchain final : public IRHISwapchain {
+class D3D12RHISwapchain final
+    : public RHIBackendObject<RHIBackend::D3D12, D3D12RHISwapchain,
+                              IRHISwapchain> {
 public:
   ~D3D12RHISwapchain() override {
     if (device_ && swapchain_) {
@@ -2173,7 +2193,7 @@ public:
 
   bool Initialize(IRHIDevice *device, const RHINativeSurface &surface,
                   const SwapchainConfig &config) override {
-    device_ = dynamic_cast<D3D12RHIDevice *>(device);
+    device_ = AsD3D12<D3D12RHIDevice>(device);
     if (!device_ || !device_->NativeFactory() ||
         surface.type != RHINativeSurfaceType::GLFW || !surface.handle) {
       return false;
@@ -2333,8 +2353,7 @@ public:
   }
 
   bool Present(RHIAcquiredImage &&image) override {
-    auto *token =
-        dynamic_cast<D3D12RHIPresentToken *>(image.present_token.get());
+    auto *token = AsD3D12<D3D12RHIPresentToken>(image.present_token.get());
     if (!token || token->Owner() != this ||
         token->ImageIndex() != image.image_index || !token->Submitted() ||
         image.image_index >= acquired_.size() ||
@@ -2629,7 +2648,7 @@ bool D3D12RHICommandBuffer::BeginSwapchainRendering(
     IRHISwapchain *swapchain, uint32_t image_index,
     const RHIAttachmentOps &color_ops, bool use_depth_attachment,
     const RHIAttachmentOps &depth_ops, RHIRenderingContents contents) {
-  auto *native = dynamic_cast<D3D12RHISwapchain *>(swapchain);
+  auto *native = AsD3D12<D3D12RHISwapchain>(swapchain);
   if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
       !native || !native->IsValid() ||
       image_index >= native->GetImageCount() ||
@@ -2692,7 +2711,7 @@ bool D3D12RHICommandBuffer::BeginSwapchainRendering(
 
 bool D3D12RHICommandBuffer::EndSwapchainRendering(IRHISwapchain *swapchain,
                                                    uint32_t image_index) {
-  auto *native = dynamic_cast<D3D12RHISwapchain *>(swapchain);
+  auto *native = AsD3D12<D3D12RHISwapchain>(swapchain);
   if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
       native != active_swapchain_ ||
       image_index != active_swapchain_image_) {
@@ -2721,7 +2740,7 @@ bool D3D12RHICommandBuffer::ExecuteSecondaryCommandBuffers(
     return false;
   }
   for (IRHICommandBuffer *command_buffer : command_buffers) {
-    auto *secondary = dynamic_cast<D3D12RHICommandBuffer *>(command_buffer);
+    auto *secondary = AsD3D12<D3D12RHICommandBuffer>(command_buffer);
     if (!secondary || secondary->device_ != device_ ||
         secondary->GetLevel() != RHICommandBufferLevel::Secondary ||
         !secondary->IsClosed()) {
@@ -2755,7 +2774,7 @@ void D3D12RHICommandBuffer::SetSwapchainDepthAttachment(
     return;
   }
   swapchain_depth_enabled_ =
-      dynamic_cast<D3D12RHISwapchain *>(swapchain) != nullptr && enabled;
+      AsD3D12<D3D12RHISwapchain>(swapchain) != nullptr && enabled;
 }
 
 void RecordTextureTransition(ID3D12GraphicsCommandList *list,
@@ -2872,7 +2891,7 @@ bool D3D12RHICommandBuffer::BeginTextureRendering(
   std::vector<D3D12_CPU_DESCRIPTOR_HANDLE> rtvs;
   rtvs.reserve(color_textures.size());
   for (IRHITexture *texture : color_textures) {
-    auto *native = dynamic_cast<D3D12RHITexture *>(texture);
+    auto *native = AsD3D12<D3D12RHITexture>(texture);
     if (!native || native->RTV().ptr == 0) {
       active_color_textures_.clear();
       return false;
@@ -2882,7 +2901,7 @@ bool D3D12RHICommandBuffer::BeginTextureRendering(
     active_color_textures_.push_back(native);
     rtvs.push_back(native->RTV());
   }
-  active_depth_texture_ = dynamic_cast<D3D12RHITexture *>(depth_texture);
+  active_depth_texture_ = AsD3D12<D3D12RHITexture>(depth_texture);
   active_depth_layer_ = 0;
   if (depth_texture &&
       (!active_depth_texture_ || active_depth_texture_->DSV().ptr == 0)) {
@@ -2945,7 +2964,7 @@ bool D3D12RHICommandBuffer::EndTextureRendering(
     return false;
   }
   for (IRHITexture *texture : color_textures) {
-    auto *native = dynamic_cast<D3D12RHITexture *>(texture);
+    auto *native = AsD3D12<D3D12RHITexture>(texture);
     if (!native) {
       return false;
     }
@@ -2956,7 +2975,7 @@ bool D3D12RHICommandBuffer::EndTextureRendering(
                             RHITextureState::ShaderRead);
   }
   if (depth_texture) {
-    auto *native = dynamic_cast<D3D12RHITexture *>(depth_texture);
+    auto *native = AsD3D12<D3D12RHITexture>(depth_texture);
     if (!native) {
       return false;
     }
@@ -2988,7 +3007,7 @@ bool D3D12RHICommandBuffer::BeginDepthRendering(IRHITexture *texture,
 bool D3D12RHICommandBuffer::BeginDepthRendering(
     IRHITexture *texture, uint32_t layer, uint32_t width, uint32_t height,
     const RHIAttachmentOps &depth_ops, RHIRenderingContents contents) {
-  auto *native = dynamic_cast<D3D12RHITexture *>(texture);
+  auto *native = AsD3D12<D3D12RHITexture>(texture);
   if (desc_.level != RHICommandBufferLevel::Primary || !recording_ || !native ||
       width == 0 || height == 0 ||
       layer >= native->GetLayerCount() || native->DSV(layer).ptr == 0) {
@@ -3019,7 +3038,7 @@ bool D3D12RHICommandBuffer::BeginDepthRendering(
 
 bool D3D12RHICommandBuffer::EndDepthRendering(IRHITexture *texture,
                                                uint32_t layer) {
-  auto *native = dynamic_cast<D3D12RHITexture *>(texture);
+  auto *native = AsD3D12<D3D12RHITexture>(texture);
   if (desc_.level != RHICommandBufferLevel::Primary || !recording_ || !native ||
       layer >= native->GetLayerCount()) {
     return false;
@@ -3035,7 +3054,9 @@ bool D3D12RHICommandBuffer::EndDepthRendering(IRHITexture *texture,
   return true;
 }
 
-class D3D12RHIShader final : public IRHIShader {
+class D3D12RHIShader final
+    : public RHIBackendObject<RHIBackend::D3D12, D3D12RHIShader,
+                              IRHIShader> {
 public:
   explicit D3D12RHIShader(const RHIShaderArtifact &artifact)
       : stage_(artifact.stage), bytecode_(artifact.binary) {
@@ -3082,7 +3103,9 @@ struct D3D12SamplerCacheKeyHash {
   }
 };
 
-class D3D12RHISampler final : public IRHISampler {
+class D3D12RHISampler final
+    : public RHIBackendObject<RHIBackend::D3D12, D3D12RHISampler,
+                              IRHISampler> {
 public:
   D3D12RHISampler(D3D12RHIDevice *device, const RHISamplerDesc &desc)
       : device_(device) {
@@ -3151,7 +3174,10 @@ private:
   D3D12SamplerCacheKey cache_key_;
 };
 
-class D3D12RHIBindGroupLayout final : public IRHIBindGroupLayout {
+class D3D12RHIBindGroupLayout final
+    : public RHIBackendObject<RHIBackend::D3D12,
+                              D3D12RHIBindGroupLayout,
+                              IRHIBindGroupLayout> {
 public:
   explicit D3D12RHIBindGroupLayout(
       std::vector<RHIBindGroupLayoutBinding> bindings)
@@ -3189,7 +3215,9 @@ struct D3D12SamplerRootRange {
   std::vector<uint32_t> logical_bindings;
 };
 
-class D3D12RHIPipeline final : public IRHIPipeline {
+class D3D12RHIPipeline final
+    : public RHIBackendObject<RHIBackend::D3D12, D3D12RHIPipeline,
+                              IRHIPipeline> {
 public:
   D3D12RHIPipeline(D3D12RHIDevice *device, const RHIPipelineDesc &desc)
       : device_(device), bind_point_(desc.compute_shader
@@ -3472,7 +3500,7 @@ D3D12_COMPARISON_FUNC ToD3D12Compare(RHIDepthCompareOp op) {
 
 bool D3D12RHIPipeline::CreatePipeline(const RHIPipelineDesc &desc) {
   if (bind_point_ == RHIPipelineBindPoint::Compute) {
-    auto *shader = dynamic_cast<D3D12RHIShader *>(desc.compute_shader);
+    auto *shader = AsD3D12<D3D12RHIShader>(desc.compute_shader);
     if (!shader || !shader->IsValid()) {
       return false;
     }
@@ -3484,8 +3512,8 @@ bool D3D12RHIPipeline::CreatePipeline(const RHIPipelineDesc &desc) {
                    "compute pipeline creation");
   }
 
-  auto *vertex_shader = dynamic_cast<D3D12RHIShader *>(desc.vertex_shader);
-  auto *fragment_shader = dynamic_cast<D3D12RHIShader *>(desc.fragment_shader);
+  auto *vertex_shader = AsD3D12<D3D12RHIShader>(desc.vertex_shader);
+  auto *fragment_shader = AsD3D12<D3D12RHIShader>(desc.fragment_shader);
   if (!vertex_shader || !vertex_shader->IsValid() ||
       (!desc.color_attachments.empty() &&
        (!fragment_shader || !fragment_shader->IsValid()))) {
@@ -3589,7 +3617,9 @@ bool D3D12RHIPipeline::CreatePipeline(const RHIPipelineDesc &desc) {
 
 class D3D12RHIBindGroupPool;
 
-class D3D12RHIBindGroup final : public IRHIBindGroup {
+class D3D12RHIBindGroup final
+    : public RHIBackendObject<RHIBackend::D3D12, D3D12RHIBindGroup,
+                              IRHIBindGroup> {
 public:
   D3D12RHIBindGroup(
       D3D12RHIBindGroupPool *pool, uint32_t set,
@@ -3649,7 +3679,9 @@ private:
   std::unordered_map<uint32_t, D3D12_GPU_DESCRIPTOR_HANDLE> sampler_handles_;
 };
 
-class D3D12RHIBindGroupPool final : public IRHIBindGroupPool {
+class D3D12RHIBindGroupPool final
+    : public RHIBackendObject<RHIBackend::D3D12, D3D12RHIBindGroupPool,
+                              IRHIBindGroupPool> {
 public:
   D3D12RHIBindGroupPool(D3D12RHIDevice *device, uint32_t max_sets)
       : device_(device), max_sets_(std::max(1u, max_sets)) {
@@ -3673,7 +3705,7 @@ public:
   bool IsValid() const { return valid_; }
   std::unique_ptr<IRHIBindGroup>
   AllocateBindGroup(IRHIBindGroupLayout *layout) override {
-    auto *native = dynamic_cast<D3D12RHIBindGroupLayout *>(layout);
+    auto *native = AsD3D12<D3D12RHIBindGroupLayout>(layout);
     if (!native || !native->IsValid()) {
       return nullptr;
     }
@@ -3684,7 +3716,7 @@ public:
   }
   std::unique_ptr<IRHIBindGroup> AllocateBindGroup(IRHIPipeline *pipeline,
                                                     uint32_t set) override {
-    auto *native = dynamic_cast<D3D12RHIPipeline *>(pipeline);
+    auto *native = AsD3D12<D3D12RHIPipeline>(pipeline);
     if (!native || !native->IsValid()) {
       return nullptr;
     }
@@ -3706,7 +3738,7 @@ public:
     allocated_sets_ = 0;
   }
   void FreeBindGroup(IRHIBindGroup *bind_group) override {
-    if (auto *native = dynamic_cast<D3D12RHIBindGroup *>(bind_group)) {
+    if (auto *native = AsD3D12<D3D12RHIBindGroup>(bind_group)) {
       if (native->Pool() == this) {
         resource_heap_.Free(native->ReleaseResources());
         if (allocated_sets_ > 0) {
@@ -3775,9 +3807,9 @@ private:
 void D3D12RHIBindGroupPool::WriteImageSampler(
     IRHIBindGroup *bind_group, uint32_t binding, IRHITexture *texture,
     IRHISampler *sampler) {
-  auto *group = dynamic_cast<D3D12RHIBindGroup *>(bind_group);
-  auto *native_texture = dynamic_cast<D3D12RHITexture *>(texture);
-  auto *native_sampler = dynamic_cast<D3D12RHISampler *>(sampler);
+  auto *group = AsD3D12<D3D12RHIBindGroup>(bind_group);
+  auto *native_texture = AsD3D12<D3D12RHITexture>(texture);
+  auto *native_sampler = AsD3D12<D3D12RHISampler>(sampler);
   if (!group || group->Pool() != this || !native_texture ||
       !native_texture->HasSRV() || !native_sampler ||
       !native_sampler->IsValid()) {
@@ -3799,8 +3831,8 @@ void D3D12RHIBindGroupPool::WriteImageSampler(
 void D3D12RHIBindGroupPool::WriteBuffer(
     IRHIBindGroup *bind_group, uint32_t binding, IRHIBuffer *buffer,
     size_t offset, size_t range, RHIDescriptorType descriptor_type) {
-  auto *group = dynamic_cast<D3D12RHIBindGroup *>(bind_group);
-  auto *native_buffer = dynamic_cast<D3D12RHIBuffer *>(buffer);
+  auto *group = AsD3D12<D3D12RHIBindGroup>(bind_group);
+  auto *native_buffer = AsD3D12<D3D12RHIBuffer>(buffer);
   if (!group || group->Pool() != this || !native_buffer ||
       !native_buffer->IsValid() || offset > native_buffer->GetSize()) {
     return;
@@ -3918,7 +3950,7 @@ bool D3D12RHICommandBuffer::AllocateTransient(
 }
 
 bool D3D12RHICommandBuffer::BindPipeline(IRHIPipeline *pipeline) {
-  auto *native = dynamic_cast<D3D12RHIPipeline *>(pipeline);
+  auto *native = AsD3D12<D3D12RHIPipeline>(pipeline);
   if (!recording_ || !native || !native->IsValid()) {
     return false;
   }
@@ -3940,7 +3972,7 @@ bool D3D12RHICommandBuffer::BindPipeline(IRHIPipeline *pipeline) {
 bool D3D12RHICommandBuffer::BindVertexBuffer(uint32_t binding,
                                              IRHIBuffer *buffer,
                                              uint64_t offset) {
-  auto *native = dynamic_cast<D3D12RHIBuffer *>(buffer);
+  auto *native = AsD3D12<D3D12RHIBuffer>(buffer);
   if (!recording_ || !current_pipeline_ ||
       current_pipeline_->GetBindPoint() != RHIPipelineBindPoint::Graphics ||
       !native || !native->IsValid() || offset >= native->GetSize()) {
@@ -3961,7 +3993,7 @@ bool D3D12RHICommandBuffer::BindVertexBuffer(uint32_t binding,
 
 bool D3D12RHICommandBuffer::BindIndexBuffer(IRHIBuffer *buffer,
                                             uint64_t offset) {
-  auto *native = dynamic_cast<D3D12RHIBuffer *>(buffer);
+  auto *native = AsD3D12<D3D12RHIBuffer>(buffer);
   if (!recording_ || !native || !native->IsValid() ||
       offset >= native->GetSize()) {
     return false;
@@ -4024,7 +4056,7 @@ bool D3D12RHICommandBuffer::SetScissor(int32_t x, int32_t y, uint32_t width,
 bool D3D12RHICommandBuffer::SetTransientShaderData(
     IRHIPipeline *pipeline, uint32_t stage_flags, uint32_t offset,
     uint32_t size, const void *data) {
-  auto *native = dynamic_cast<D3D12RHIPipeline *>(pipeline);
+  auto *native = AsD3D12<D3D12RHIPipeline>(pipeline);
   if (!recording_ || native != current_pipeline_ || !data || size == 0 ||
       native->TransientDataRootParameter() < 0 ||
       offset > native->TransientDataSize() ||
@@ -4084,8 +4116,8 @@ bool D3D12RHICommandBuffer::DrawIndexed(uint32_t index_count,
 bool D3D12RHICommandBuffer::BindBindGroup(IRHIPipeline *pipeline,
                                           IRHIBindGroup *bind_group,
                                           uint32_t set_index) {
-  auto *native_pipeline = dynamic_cast<D3D12RHIPipeline *>(pipeline);
-  auto *group = dynamic_cast<D3D12RHIBindGroup *>(bind_group);
+  auto *native_pipeline = AsD3D12<D3D12RHIPipeline>(pipeline);
+  auto *group = AsD3D12<D3D12RHIBindGroup>(bind_group);
   if (!recording_ || native_pipeline != current_pipeline_ || !group ||
       !group->IsValid() || group->Set() != set_index) {
     return false;
@@ -4176,23 +4208,23 @@ CreateD3D12IBLShader(const std::filesystem::path &path,
   artifact.entry_point = "main";
   std::filesystem::path packaged_path = path;
   packaged_path.replace_extension(".dxil");
-  try {
-    if (ShaderCompiler::IsCachedArtifactCurrent(path, packaged_path)) {
-      artifact.artifact_path = packaged_path.string();
-      artifact.binary =
-          ShaderCompiler::ReadBinaryFile(artifact.artifact_path);
-    } else {
-      artifact.artifact_path =
-          ShaderCompiler::BuildArtifactCachePath(artifact, ".dxil").string();
-      artifact.binary = ShaderCompiler::CompileSlangToBinary(
-          artifact.source_path, artifact.target, artifact.entry_point,
-          artifact.artifact_path);
-    }
-  } catch ([[maybe_unused]] const std::exception &error) {
+  ShaderCompilerResult<std::vector<uint8_t>> compiled;
+  if (ShaderCompiler::IsCachedArtifactCurrent(path, packaged_path)) {
+    artifact.artifact_path = packaged_path.string();
+    compiled = ShaderCompiler::ReadBinaryFile(artifact.artifact_path);
+  } else {
+    artifact.artifact_path =
+        ShaderCompiler::BuildArtifactCachePath(artifact, ".dxil").string();
+    compiled = ShaderCompiler::CompileSlangToBinary(
+        artifact.source_path, artifact.target, artifact.entry_point,
+        artifact.artifact_path);
+  }
+  if (!compiled) {
     LOG_ERROR("Failed to compile D3D12 IBL shader '{}': {}", path.string(),
-              error.what());
+              compiled.message);
     return nullptr;
   }
+  artifact.binary = std::move(compiled.value);
   auto shader = std::make_unique<D3D12RHIShader>(artifact);
   return shader->IsValid() ? std::move(shader) : nullptr;
 }
@@ -4317,7 +4349,7 @@ bool D3D12RHICommandBuffer::ResourceBarrier(
   native_barriers.reserve(texture_barriers.size() + buffer_barriers.size() +
                           backbuffer_barriers.size());
   for (const RHITextureBarrier &barrier : texture_barriers) {
-    auto *texture = dynamic_cast<D3D12RHITexture *>(barrier.texture);
+    auto *texture = AsD3D12<D3D12RHITexture>(barrier.texture);
     if (!texture || !texture->IsValid() ||
         barrier.base_mip >= texture->GetMipLevels() ||
         barrier.base_layer >= texture->GetLayerCount()) {
@@ -4365,7 +4397,7 @@ bool D3D12RHICommandBuffer::ResourceBarrier(
     }
   }
   for (const RHIBufferBarrier &barrier : buffer_barriers) {
-    auto *buffer = dynamic_cast<D3D12RHIBuffer *>(barrier.buffer);
+    auto *buffer = AsD3D12<D3D12RHIBuffer>(barrier.buffer);
     if (!buffer || !buffer->IsValid()) {
       return false;
     }
@@ -4390,7 +4422,7 @@ bool D3D12RHICommandBuffer::ResourceBarrier(
     buffer->SetNativeState(after);
   }
   for (const RHIBackbufferBarrier &barrier : backbuffer_barriers) {
-    auto *swapchain = dynamic_cast<D3D12RHISwapchain *>(barrier.swapchain);
+    auto *swapchain = AsD3D12<D3D12RHISwapchain>(barrier.swapchain);
     if (!swapchain || barrier.image_index >= swapchain->GetImageCount() ||
         !swapchain->Backbuffer(barrier.image_index) ||
         swapchain->State(barrier.image_index) != barrier.before_state) {
@@ -4428,7 +4460,7 @@ CreateD3D12RHIDevice(const RHIDeviceConfig &config) {
 
 std::unique_ptr<IRHIBuffer> CreateD3D12RHIBuffer(
     IRHIDevice *device, const RHIBufferDesc &desc) {
-  auto *native = dynamic_cast<D3D12RHIDevice *>(device);
+  auto *native = AsD3D12<D3D12RHIDevice>(device);
   if (!native) {
     return nullptr;
   }
@@ -4438,7 +4470,7 @@ std::unique_ptr<IRHIBuffer> CreateD3D12RHIBuffer(
 
 std::unique_ptr<IRHIShader> CreateD3D12RHIShader(
     IRHIDevice *device, const RHIShaderArtifact &artifact) {
-  if (!dynamic_cast<D3D12RHIDevice *>(device)) {
+  if (!AsD3D12<D3D12RHIDevice>(device)) {
     return nullptr;
   }
   auto result = std::make_unique<D3D12RHIShader>(artifact);
@@ -4450,7 +4482,7 @@ std::unique_ptr<IRHISwapchain> CreateD3D12RHISwapchain() {
 }
 std::unique_ptr<IRHIPipeline> CreateD3D12RHIPipeline(
     IRHIDevice *device, const RHIPipelineDesc &desc) {
-  auto *native = dynamic_cast<D3D12RHIDevice *>(device);
+  auto *native = AsD3D12<D3D12RHIDevice>(device);
   if (!native) {
     return nullptr;
   }
@@ -4459,7 +4491,7 @@ std::unique_ptr<IRHIPipeline> CreateD3D12RHIPipeline(
 }
 std::unique_ptr<IRHITexture> CreateD3D12RHITexture(
     IRHIDevice *device, const RHITextureDataDesc &desc) {
-  auto *native = dynamic_cast<D3D12RHIDevice *>(device);
+  auto *native = AsD3D12<D3D12RHIDevice>(device);
   if (!native) {
     return nullptr;
   }
@@ -4541,7 +4573,7 @@ std::unique_ptr<IRHITexture> CreateD3D12RHITextureArray(
 }
 std::unique_ptr<IRHISampler> CreateD3D12RHISampler(
     IRHIDevice *device, const RHISamplerDesc &desc) {
-  auto *native = dynamic_cast<D3D12RHIDevice *>(device);
+  auto *native = AsD3D12<D3D12RHIDevice>(device);
   if (!native) {
     return nullptr;
   }
@@ -4551,7 +4583,7 @@ std::unique_ptr<IRHISampler> CreateD3D12RHISampler(
 std::unique_ptr<IRHIBindGroupLayout> CreateD3D12RHIBindGroupLayout(
     IRHIDevice *device,
     const std::vector<RHIBindGroupLayoutBinding> &bindings) {
-  if (!dynamic_cast<D3D12RHIDevice *>(device)) {
+  if (!AsD3D12<D3D12RHIDevice>(device)) {
     return nullptr;
   }
   auto result = std::make_unique<D3D12RHIBindGroupLayout>(bindings);
@@ -4560,7 +4592,7 @@ std::unique_ptr<IRHIBindGroupLayout> CreateD3D12RHIBindGroupLayout(
 std::unique_ptr<IRHIBindGroupPool> CreateD3D12RHIBindGroupPool(
     IRHIDevice *device, uint32_t max_sets,
     const std::vector<RHIDescriptorType> &) {
-  auto *native = dynamic_cast<D3D12RHIDevice *>(device);
+  auto *native = AsD3D12<D3D12RHIDevice>(device);
   if (!native) {
     return nullptr;
   }
@@ -4572,7 +4604,7 @@ bool BakeEnvironmentIBLWithD3D12(
     IRHIDevice *device, const std::string &engine_shader_directory,
     const float *hdr_data, int hdr_width, int hdr_height,
     uint32_t env_cube_size, RHIEnvironmentIBLBakeResult *out_result) {
-  auto *native_device = dynamic_cast<D3D12RHIDevice *>(device);
+  auto *native_device = AsD3D12<D3D12RHIDevice>(device);
   if (!native_device || !hdr_data || hdr_width <= 0 || hdr_height <= 0 ||
       env_cube_size == 0 || !out_result) {
     return false;
@@ -4627,12 +4659,11 @@ bool BakeEnvironmentIBLWithD3D12(
   }
 
   auto *native_equirect =
-      dynamic_cast<D3D12RHITexture *>(equirect_texture.get());
-  auto *native_environment =
-      dynamic_cast<D3D12RHITexture *>(environment.get());
-  auto *native_irradiance = dynamic_cast<D3D12RHITexture *>(irradiance.get());
-  auto *native_prefiltered = dynamic_cast<D3D12RHITexture *>(prefiltered.get());
-  auto *native_brdf_lut = dynamic_cast<D3D12RHITexture *>(brdf_lut.get());
+      AsD3D12<D3D12RHITexture>(equirect_texture.get());
+  auto *native_environment = AsD3D12<D3D12RHITexture>(environment.get());
+  auto *native_irradiance = AsD3D12<D3D12RHITexture>(irradiance.get());
+  auto *native_prefiltered = AsD3D12<D3D12RHITexture>(prefiltered.get());
+  auto *native_brdf_lut = AsD3D12<D3D12RHITexture>(brdf_lut.get());
   if (!native_equirect || !native_environment || !native_irradiance ||
       !native_prefiltered || !native_brdf_lut) {
     return false;
@@ -4781,25 +4812,25 @@ bool BakeEnvironmentIBLWithD3D12(
 }
 
 ID3D12Device *GetD3D12NativeDevice(IRHIDevice *device) {
-  auto *native = dynamic_cast<D3D12RHIDevice *>(device);
+  auto *native = AsD3D12<D3D12RHIDevice>(device);
   return native ? native->NativeDevice() : nullptr;
 }
 
 ID3D12CommandQueue *GetD3D12NativeGraphicsQueue(IRHIDevice *device) {
-  auto *native = dynamic_cast<D3D12RHIDevice *>(device);
+  auto *native = AsD3D12<D3D12RHIDevice>(device);
   return native ? native->NativeGraphicsQueue() : nullptr;
 }
 
 ID3D12GraphicsCommandList *
 GetD3D12NativeCommandList(IRHICommandBuffer *command_buffer) {
-  auto *native = dynamic_cast<D3D12RHICommandBuffer *>(command_buffer);
+  auto *native = AsD3D12<D3D12RHICommandBuffer>(command_buffer);
   return native ? native->NativeList() : nullptr;
 }
 
 bool CopyD3D12TextureSRV(IRHIDevice *device, IRHITexture *texture,
                          D3D12_CPU_DESCRIPTOR_HANDLE destination) {
-  auto *native_device = dynamic_cast<D3D12RHIDevice *>(device);
-  auto *native_texture = dynamic_cast<D3D12RHITexture *>(texture);
+  auto *native_device = AsD3D12<D3D12RHIDevice>(device);
+  auto *native_texture = AsD3D12<D3D12RHITexture>(texture);
   if (!native_device || !native_texture || !native_texture->IsValid() ||
       !native_texture->HasSRV() || destination.ptr == 0) {
     return false;

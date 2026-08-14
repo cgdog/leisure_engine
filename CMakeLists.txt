@@ -233,6 +233,24 @@ if(LEISURE_BUILD_TESTS)
             LABELS "shader_artifacts"
     )
 
+    add_test(
+        NAME leisure_test_shader_artifact_manifest_check
+        COMMAND
+            ${Python3_EXECUTABLE}
+            "${PROJECT_SOURCE_DIR}/tools/shader_artifact_manifest.py"
+            --shader-root
+            "${PROJECT_SOURCE_DIR}/engine/tests/assets/shaders"
+            --manifest
+            "${PROJECT_SOURCE_DIR}/engine/tests/assets/shaders/shader_artifacts.json"
+            --validate
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(
+        leisure_test_shader_artifact_manifest_check
+        PROPERTIES
+            LABELS "shader_artifacts"
+    )
+
     if(LEISURE_ENABLE_DISPLAY_SMOKE_TESTS)
         if(NOT LEISURE_BUILD_EXAMPLES)
             message(FATAL_ERROR
@@ -300,6 +318,8 @@ if(LEISURE_BUILD_TESTS)
 endif()
 
 add_custom_target(leisure_runtime_assets ALL
+    COMMAND ${CMAKE_COMMAND} -E remove_directory
+            "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/engine/shaders"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/engine/shaders"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${PROJECT_SOURCE_DIR}/engine/shaders"
@@ -373,6 +393,82 @@ if(LEISURE_BUILD_EXAMPLES)
                 "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game"
         COMMENT "Copying example assets"
     )
+
+    # Example-owned shaders stay under resources/game and are compiled from
+    # their owning asset roots. They are intentionally excluded from the
+    # engine runtime shader package above.
+    leisure_attach_runtime_asset_root(
+        leisure_example_assets
+        SOURCE_ROOT "${PROJECT_SOURCE_DIR}/examples/common/assets"
+        DESTINATION "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/common"
+        TARGET_NAME leisure_example_common)
+    leisure_attach_runtime_asset_root(
+        leisure_example_assets
+        SOURCE_ROOT "${PROJECT_SOURCE_DIR}/examples/custom_shader/assets"
+        DESTINATION
+            "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/custom_shader"
+        TARGET_NAME leisure_example_custom_shader)
+    leisure_attach_runtime_asset_root(
+        leisure_example_assets
+        SOURCE_ROOT "${PROJECT_SOURCE_DIR}/examples/directional_shadow/assets"
+        DESTINATION
+            "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/directional_shadow"
+        TARGET_NAME leisure_example_directional_shadow)
+    leisure_attach_runtime_asset_root(
+        leisure_example_assets
+        SOURCE_ROOT "${PROJECT_SOURCE_DIR}/examples/deferred_rendering/assets"
+        DESTINATION
+            "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/deferred_rendering"
+        TARGET_NAME leisure_example_deferred_rendering)
+    leisure_attach_runtime_asset_root(
+        leisure_example_assets
+        SOURCE_ROOT "${PROJECT_SOURCE_DIR}/examples/forward_plus_lights/assets"
+        DESTINATION
+            "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/forward_plus_lights"
+        TARGET_NAME leisure_example_forward_plus_lights)
+    leisure_attach_runtime_asset_root(
+        leisure_example_assets
+        SOURCE_ROOT "${PROJECT_SOURCE_DIR}/examples/instancing/assets"
+        DESTINATION
+            "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/instancing"
+        TARGET_NAME leisure_example_instancing)
+    leisure_attach_runtime_asset_root(
+        leisure_example_assets
+        SOURCE_ROOT
+            "${PROJECT_SOURCE_DIR}/examples/multithreaded_rendering/assets"
+        DESTINATION
+            "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/multithreaded_rendering"
+        TARGET_NAME leisure_example_multithreaded_rendering)
+    leisure_attach_runtime_asset_root(
+        leisure_example_assets
+        SOURCE_ROOT "${PROJECT_SOURCE_DIR}/examples/particles/assets"
+        DESTINATION
+            "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/particles"
+        TARGET_NAME leisure_example_particles)
+    leisure_attach_runtime_asset_root(
+        leisure_example_assets
+        SOURCE_ROOT "${PROJECT_SOURCE_DIR}/examples/post_processing/assets"
+        DESTINATION
+            "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/post_processing"
+        TARGET_NAME leisure_example_post_processing)
+    leisure_attach_runtime_asset_root(
+        leisure_example_assets
+        SOURCE_ROOT "${PROJECT_SOURCE_DIR}/examples/pbr_refraction/assets"
+        DESTINATION
+            "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/pbr_refraction"
+        TARGET_NAME leisure_example_pbr_refraction)
+    leisure_attach_runtime_asset_root(
+        leisure_example_assets
+        SOURCE_ROOT "${PROJECT_SOURCE_DIR}/examples/pbr_scattering/assets"
+        DESTINATION
+            "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/pbr_scattering"
+        TARGET_NAME leisure_example_pbr_scattering)
+    leisure_attach_runtime_asset_root(
+        leisure_example_assets
+        SOURCE_ROOT "${PROJECT_SOURCE_DIR}/examples/transparency/assets"
+        DESTINATION
+            "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/transparency"
+        TARGET_NAME leisure_example_transparency)
     add_dependencies(leisure_example_assets leisure_runtime_assets)
 
     foreach(leisure_example_target IN ITEMS

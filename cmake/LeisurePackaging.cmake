@@ -107,12 +107,36 @@ install(
     FILES_MATCHING
         PATTERN "*.leshader"
         PATTERN "*.slang"
+        PATTERN "*.slangh"
         PATTERN "*.spv"
         PATTERN "*.dxil")
 
 install(
     FILES "${PROJECT_SOURCE_DIR}/cmake/LeisureRuntimeAssets.cmake"
     DESTINATION "cmake")
+
+# Install the already-staged application namespaces so source shaders and the
+# SPIR-V/DXIL artifacts produced by leisure_example_assets remain together.
+# Only namespaces owned by examples included in LEISURE_PACKAGE_TARGETS are
+# part of the example package.
+function(leisure_install_staged_game_assets asset_namespace)
+    install(
+        DIRECTORY
+            "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/${asset_namespace}/"
+        DESTINATION "resources/game/${asset_namespace}")
+endfunction()
+
+foreach(_leisure_game_asset_namespace IN ITEMS
+        common
+        custom_shader
+        directional_shadow
+        instancing
+        post_processing
+        pbr_refraction
+        pbr_scattering
+        transparency)
+    leisure_install_staged_game_assets(${_leisure_game_asset_namespace})
+endforeach()
 
 install(
     FILES
@@ -130,12 +154,6 @@ install(
 install(
     FILES "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
     DESTINATION "resources/game/physics")
-install(
-    FILES "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
-    DESTINATION "resources/game/pbr_refraction")
-install(
-    FILES "${PROJECT_SOURCE_DIR}/examples/gltf_demo/environment.hdr"
-    DESTINATION "resources/game/pbr_scattering")
 install(
     FILES
         "${PROJECT_SOURCE_DIR}/examples/audio/bgm.ogg"

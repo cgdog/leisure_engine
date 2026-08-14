@@ -116,6 +116,7 @@ TEST_F(ShaderAssetTest, LoadsPropertiesKeywordsPassStateAndRelativeStages) {
   Write("shaders/basic.leshader", R"json(
 {
   "name": "Game/Basic",
+  "frame_inputs": ["scene_color"],
   "properties": {
     "baseColor": {"type": "vector4", "default": [1, 0.5, 0.25, 1]},
     "albedo": {"type": "texture2D", "default": "white"}
@@ -136,6 +137,8 @@ TEST_F(ShaderAssetTest, LoadsPropertiesKeywordsPassStateAndRelativeStages) {
   ASSERT_TRUE(result) << result.message;
   EXPECT_EQ(result.identifier, "game://shaders/basic.leshader");
   EXPECT_EQ(result.desc.name, "Game/Basic");
+  EXPECT_EQ(result.desc.required_frame_inputs,
+            ShaderFrameInputBit(ShaderFrameInput::SceneColor));
   ASSERT_EQ(result.desc.properties.size(), 2u);
   EXPECT_EQ(result.desc.properties[0].name, "albedo");
   EXPECT_EQ(result.desc.properties[0].type, ShaderPropertyType::Texture2D);
@@ -146,6 +149,27 @@ TEST_F(ShaderAssetTest, LoadsPropertiesKeywordsPassStateAndRelativeStages) {
             "game://shaders/stages/basic.vert.slang");
   EXPECT_EQ(pass.fragment.resource_identifier,
             "game://shaders/stages/basic.frag.slang");
+}
+
+TEST_F(ShaderAssetTest, RejectsUnknownFrameInput) {
+  Write("shaders/frame_input.leshader", R"json(
+{
+  "name": "Game/UnknownFrameInput",
+  "frame_inputs": ["implicit_magic"],
+  "passes": [{
+    "name": "Forward",
+    "type": "Forward",
+    "vertex": {"source": "./stages/basic.vert.slang"}
+  }]
+}
+)json");
+
+  const ShaderAssetLoadResult result =
+      LoadShaderAsset(locator_, "game://shaders/frame_input.leshader");
+
+  EXPECT_FALSE(result);
+  EXPECT_EQ(result.error, ShaderAssetError::InvalidSchema);
+  EXPECT_NE(result.message.find("implicit_magic"), std::string::npos);
 }
 
 TEST_F(ShaderAssetTest, AutomaticallyReloadsStableDependencyChanges) {
@@ -581,6 +605,17 @@ TEST_F(ShaderAssetTest, RejectsInvalidPostProcessEffectAssetSchema) {
   EXPECT_EQ(loaded.error, PostProcessAssetError::InvalidSchema);
 }
 
+TEST_F(ShaderAssetTest, RejectsMalformedPostProcessAssetJson) {
+  Write("shaders/malformed.lepostprocess", "{ not valid json");
+
+  const PostProcessAssetLoadResult loaded = LoadPostProcessStackAsset(
+      locator_, "game://shaders/malformed.lepostprocess");
+
+  EXPECT_FALSE(loaded);
+  EXPECT_EQ(loaded.error, PostProcessAssetError::InvalidJson);
+  EXPECT_FALSE(loaded.message.empty());
+}
+
 TEST(ShaderKeywordVariantTest, CanonicalizesOrderAndBuildsStableKey) {
   std::vector<std::string> first;
   std::vector<std::string> second;
@@ -794,24 +829,10 @@ TEST(BuiltinShaderSchemaTest, AllBuiltinShaderAssetsMatchReflection) {
       {"engine", std::filesystem::path(LEISURE_TEST_SOURCE_DIR) / "engine",
        ResourceMountAccess::ReadOnly}));
   const std::vector<std::string> assets = {
-      "blinn_phong.leshader",
-      "csm_scene.leshader",
-      "custom_wave.leshader",
-      "deferred_gizmo.leshader",
       "error.leshader",
-      "forward_plus_pbr.leshader",
-      "gizmo.leshader",
-      "instanced_color.leshader",
-      "multithreaded_color.leshader",
-      "particle_billboard.leshader",
       "pbr.leshader",
-      "pbr_refraction.leshader",
-      "pbr_scattering.leshader",
-      "physics_pbr.leshader",
       "simple_color.leshader",
       "skybox.leshader",
-      "textured_quad.leshader",
-      "transparent_color.leshader",
   };
   Renderer renderer(locator);
   for (const std::string &asset : assets) {

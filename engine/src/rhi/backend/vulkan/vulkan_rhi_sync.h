@@ -9,7 +9,9 @@ namespace leisure {
 
 class VulkanRHIDevice;
 
-class VulkanRHITimelineFence final : public IRHITimelineFence {
+class VulkanRHITimelineFence final
+    : public RHIBackendObject<RHIBackend::Vulkan, VulkanRHITimelineFence,
+                              IRHITimelineFence> {
 public:
     VulkanRHITimelineFence(VkDevice device, uint64_t initial_value);
     ~VulkanRHITimelineFence() override;
@@ -24,7 +26,9 @@ private:
     VkSemaphore semaphore_ = VK_NULL_HANDLE;
 };
 
-class VulkanRHICommandQueue final : public IRHICommandQueue {
+class VulkanRHICommandQueue final
+    : public RHIBackendObject<RHIBackend::Vulkan, VulkanRHICommandQueue,
+                              IRHICommandQueue> {
 public:
     VulkanRHICommandQueue(VulkanRHIDevice* device, VkQueue queue);
 

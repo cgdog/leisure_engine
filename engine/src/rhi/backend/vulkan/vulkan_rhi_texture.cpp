@@ -1,6 +1,7 @@
 #include "vulkan_rhi_texture.h"
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_format.h"
+#include "vulkan_rhi_object.h"
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -1540,7 +1541,7 @@ private:
 std::unique_ptr<IRHITextureUpload>
 BeginVulkanRHITextureUpload(IRHIDevice *device,
                             const RHITextureDataDesc &desc) {
-  auto *vulkan_device = dynamic_cast<VulkanRHIDevice *>(device);
+  auto *vulkan_device = AsVulkan<VulkanRHIDevice>(device);
   if (!vulkan_device) {
     return nullptr;
   }

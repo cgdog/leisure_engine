@@ -251,7 +251,7 @@ bool MetalImGuiLayer::Initialize(IWindow* window, IRHIDevice* device,
                                  const std::vector<std::string>& font_paths) {
         if (!window || !device || !swapchain)
             return false;
-    auto* metal_device = dynamic_cast<MetalRHIDevice*>(device);
+    auto* metal_device = AsMetal<MetalRHIDevice>(device);
     if (!metal_device || !metal_device->NativeDevice()) {
         return false;
     }
@@ -302,7 +302,7 @@ void MetalImGuiLayer::BeginFrame() {
             return;
     frame_texture_reads_.clear();
 
-        auto* metal_swapchain = dynamic_cast<MetalRHISwapchain*>(swapchain_);
+        auto* metal_swapchain = AsMetal<MetalRHISwapchain>(swapchain_);
         if (!metal_swapchain || !metal_swapchain->IsValid()) {
             return;
         }
@@ -340,7 +340,7 @@ void MetalImGuiLayer::Render(IRHICommandBuffer* command_buffer) {
         if (!initialized_ || !command_buffer)
             return;
     auto* metal_command_buffer =
-        dynamic_cast<MetalRHICommandBuffer*>(command_buffer);
+        AsMetal<MetalRHICommandBuffer>(command_buffer);
     if (!metal_command_buffer || !metal_command_buffer->NativeCommandBuffer() ||
         !metal_command_buffer->NativeRenderEncoder()) {
         return;
@@ -737,7 +737,7 @@ bool MetalImGuiLayer::Image(TextureHandle texture, float width, float height,
         return false;
     }
 
-        auto* metal_texture = dynamic_cast<MetalRHITexture*>(binding.texture);
+        auto* metal_texture = AsMetal<MetalRHITexture>(binding.texture);
         MTL::Texture* native_texture = metal_texture && metal_texture->IsValid()
                                            ? metal_texture->NativeTexture()
                                            : nullptr;

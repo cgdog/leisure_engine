@@ -1,6 +1,7 @@
 #include "vulkan_rhi_buffer.h"
 
 #include "vulkan_rhi_device.h"
+#include "vulkan_rhi_object.h"
 
 #include <leisure/core/logger.h>
 
@@ -51,7 +52,7 @@ bool ValidateRange(size_t buffer_size, size_t size, size_t offset,
 VulkanRHIBuffer::VulkanRHIBuffer(IRHIDevice* device,
                                  const RHIBufferDesc& desc)
     : size_(desc.size), memory_class_(desc.memory_class) {
-    auto* vulkan_device = dynamic_cast<VulkanRHIDevice*>(device);
+    auto* vulkan_device = AsVulkan<VulkanRHIDevice>(device);
     if (!vulkan_device || desc.size == 0) {
         LOG_ERROR("Cannot create Vulkan buffer with an invalid device or size");
         return;

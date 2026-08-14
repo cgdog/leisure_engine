@@ -6,6 +6,7 @@
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/input/input_system.h>
 #include <leisure/render/renderer.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/tool_ui.h>
@@ -63,7 +64,8 @@ int main(int argc, char *argv[]) {
   if (pipeline == INVALID_SHADER)
     return -1;
 
-  auto gizmo_pipeline = assets->LoadShader("engine://shaders/gizmo.leshader");
+  auto gizmo_pipeline =
+      assets->LoadShader("game://common/shaders/gizmo.leshader");
   if (gizmo_pipeline == INVALID_SHADER)
     return -1;
 
@@ -88,7 +90,8 @@ int main(int argc, char *argv[]) {
       const float height =
           0.35f + 0.45f * (0.5f + 0.5f * std::sin(fx * 0.35f + fz));
       auto node = scene->CreateNodeForSetup("cull_object");
-      node->SetMesh(use_sphere ? sphere : cube);
+      MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+      mesh_renderer->SetMesh(use_sphere ? sphere : cube);
       node->SetLayer(kWorldLayer);
       node->GetTransform().SetPosition(
           Vec3(fx * 2.2f, height * 0.5f - 0.7f, -8.0f - fz * 2.5f));
@@ -100,7 +103,7 @@ int main(int argc, char *argv[]) {
                        use_sphere ? 0.88f : 0.42f, 1.0f);
       Material material = MakeMaterial(color);
       material.SetShader(pipeline);
-      node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+      mesh_renderer->SetMaterialHandle(assets->CreateMaterialHandle(material));
       ++object_count;
     }
   }
@@ -110,11 +113,13 @@ int main(int argc, char *argv[]) {
   if (ground_handle == INVALID_MESH)
     return -1;
   auto ground = scene->CreateNodeForSetup("ground");
-  ground->SetMesh(ground_handle);
+  MeshRenderer *ground_renderer = ground->AddComponent<MeshRenderer>();
+  ground_renderer->SetMesh(ground_handle);
   ground->SetLayer(kWorldLayer);
   Material ground_material = MakeMaterial(Vec4(0.22f, 0.24f, 0.26f, 1.0f));
   ground_material.SetShader(pipeline);
-  ground->SetMaterialHandle(assets->CreateMaterialHandle(ground_material));
+  ground_renderer->SetMaterialHandle(
+      assets->CreateMaterialHandle(ground_material));
   ground->GetTransform().SetPosition(Vec3(0.0f, -1.05f, -48.0f));
   ground->GetTransform().SetRotation(Vec3(-HalfPi<float>(), 0.0f, 0.0f));
   ground->GetTransform().SetScale(Vec3(110.0f, 100.0f, 1.0f));
@@ -257,7 +262,10 @@ int main(int argc, char *argv[]) {
               example::MakeFrustumLines(target_fov, target_aspect, target_near,
                                         target_far, Vec3(1.0f, 0.82f, 0.15f)));
           if (new_mesh != INVALID_MESH) {
-            camera_gizmo->SetMesh(new_mesh);
+            if (MeshRenderer *mesh_renderer =
+                    camera_gizmo->GetComponent<MeshRenderer>()) {
+              mesh_renderer->SetMesh(new_mesh);
+            }
             if (current_frustum_mesh != INVALID_MESH) {
               renderer->DestroyMesh(current_frustum_mesh);
             }

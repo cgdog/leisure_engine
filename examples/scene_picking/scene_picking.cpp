@@ -7,6 +7,7 @@
 #include <leisure/core/window.h>
 #include <leisure/input/input_device.h>
 #include <leisure/input/input_system.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 
@@ -51,8 +52,9 @@ int main(int argc, char** argv) {
   std::array<SceneNodeHandle, 3> nodes{};
   for (size_t i = 0; i < nodes.size(); ++i) {
     SceneNode* node = scene->CreateNodeForSetup("PickableCube");
-    node->SetMesh(cube);
-    node->SetMaterialHandle(normal_material);
+    MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+    mesh_renderer->SetMesh(cube);
+    mesh_renderer->SetMaterialHandle(normal_material);
     node->SetPickingBounds({.center = Vec3(0.0f), .radius = 0.87f});
     node->GetTransform().SetPosition({static_cast<float>(i) * 2.2f - 2.2f,
                                       0.0f, 0.0f});
@@ -71,16 +73,23 @@ int main(int argc, char** argv) {
                        runtime.Options().positional_args.end();
 
   auto select_at = [&](const Vec2& screen_position) {
-    if (SceneNode* previous = scene->GetNode(selected))
-      previous->SetMaterialHandle(normal_material);
+    if (SceneNode* previous = scene->GetNode(selected)) {
+      if (MeshRenderer *mesh_renderer =
+              previous->GetComponent<MeshRenderer>()) {
+        mesh_renderer->SetMaterialHandle(normal_material);
+      }
+    }
     IWindow* window = engine.GetWindow();
     const ScenePickResult hit = scene->PickScreenPoint(
         camera, screen_position,
         Vec2(std::max(window->GetContentWidth(), 1),
              std::max(window->GetContentHeight(), 1)));
     selected = hit.node;
-    if (SceneNode* picked = scene->GetNode(selected))
-      picked->SetMaterialHandle(selected_material);
+    if (SceneNode* picked = scene->GetNode(selected)) {
+      if (MeshRenderer *mesh_renderer = picked->GetComponent<MeshRenderer>()) {
+        mesh_renderer->SetMaterialHandle(selected_material);
+      }
+    }
   };
 
   engine.SetUpdateCallback([&](float) {

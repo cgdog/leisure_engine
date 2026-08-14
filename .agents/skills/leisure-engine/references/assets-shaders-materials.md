@@ -34,11 +34,18 @@
 
 ## Shaders and materials
 
-- Author Slang stages under `engine/shaders/` and compile to backend artifacts with `engine/shaders/compile_shaders.sh`.
+- Author engine-owned Slang stages under `engine/shaders/` and compile their
+  checked SPIR-V with `engine/shaders/compile_shaders.sh`. Application/example
+  stages belong under the owning asset root; shared example-only stages live
+  under `examples/common/assets`, never in the engine runtime package.
 - Shader creation artifacts always name a concrete target: SPIR-V for Vulkan,
   MSL source for Metal, or byte-oriented DXIL for D3D12. `Unknown` is an error
   sentinel, never a request for a backend to guess. Slang reflection is the
   single normalized layout source; native backends do not re-reflect artifacts.
+- Runtime Slang compilation and artifact reads return `ShaderCompilerResult`
+  with a stable error category and diagnostic message. Renderer and RHI callers
+  must handle failure explicitly; do not reintroduce exception-based compiler
+  control flow or silently consume an empty artifact.
 - Keep matrix layout explicitly column-major in both `slangc` arguments and
   Slang library sessions. D3D12's baseline compile profile is `sm_6_0` unless a
   separately queried capability and permutation requires a higher profile.
@@ -47,7 +54,10 @@
   names content-qualified so hot reload can load changed source without
   colliding with an earlier module in the shared session; do not return to one
   global/session creation per reflected stage on the startup path.
-- `.leshader` assets describe named techniques/passes, stages, render state, variants, reflected properties, and dependencies. Runtime hot reload polls shader assets/stages when enabled.
+- `.leshader` assets describe named techniques/passes, stages, keywords,
+  reflected properties, and explicit renderer-produced `frame_inputs`; render
+  state belongs to Material/MaterialInstance. Runtime hot reload polls shader
+  assets/stages when enabled.
 - `Shader`, `ShaderLayout`, `Material`, and `MaterialInstance` form the high-level API. Set typed scalar/vector/matrix/texture/buffer parameters; let reflection and pipeline variants select compatible layouts.
 - glTF imports preserve `alphaMode`, `alphaCutoff`, and `doubleSided` in the
   Material contract. `BLEND` maps to the transparent queue, while `MASK`
@@ -55,7 +65,13 @@
   variants. The built-in PBR push layout packs mode plus a normalized 16-bit
   cutoff into `alphaPacked`; use `PackMaterialAlphaState` and its unpack
   helpers instead of adding two more push fields.
-- Built-in material paths cover simple color/texturing, PBR/IBL, transparency, scene-color PBR refraction, scattering, skinning, instancing, shadow/depth passes, deferred G-buffer, particles, UI, and post effects. Refraction materials composite their sampled opaque scene snapshot in-shader and therefore stay in the Transparent queue with fixed-function alpha blending disabled.
+- Engine material paths provide error, simple-color, PBR/IBL, skybox, shadow,
+  deferred, UI, and post-process infrastructure. Feature demonstrations such as
+  Blinn-Phong, refraction, scattering, particles, gizmos, and custom shaders
+  are game assets below `examples/`. A `.leshader` that samples the opaque
+  scene declares `frame_inputs: ["scene_color"]`; renderer behavior must use
+  that semantic contract, never a shader-name convention. Refraction materials
+  stay in the Transparent queue with fixed-function alpha blending disabled.
 - Read `docs/SHADER_MATERIAL_ARCHITECTURE.md` and ADRs before changing shader/material ownership or contracts.
 
 ## Asset/build contract
@@ -69,14 +85,14 @@
   copy engine shaders and game assets beside the executable. That contract
   freshly compiles and stages packaged engine SPIR-V on every platform plus
   DXIL on Windows, so Vulkan never consumes stale source-adjacent artifacts.
-  For custom game stages, call
-  `leisure_compile_slang_spirv_assets(...)` for Vulkan and
-  `leisure_compile_slang_dxil_assets(...)` for Windows D3D12; both produce
-  deterministic adjacent-name artifacts with the engine's column-major and
-  backend defines and copy them into the runtime shader directory. D3D12 loads
-  a current adjacent `.dxil` before considering the writable runtime compile
-  cache. Do not rely on hand-staged build artifacts or force end users to pay
-  cold runtime compilation for invariant Release shaders.
+  It also finds every custom `.slang` stage below `ASSET_ROOT`, produces
+  deterministic adjacent-name SPIR-V/DXIL with the engine's column-major and
+  backend defines, and stages them only under `resources/game`. Use
+  `leisure_attach_runtime_asset_root(...)` when one target owns multiple
+  independently namespaced asset roots. Artifact staging copies only outputs
+  corresponding to the current source list, so removed shaders cannot leak
+  back from a stale intermediate directory. D3D12 loads a current adjacent
+  `.dxil` before considering the writable runtime compile cache.
 - Preserve requested path, resolved path, mounts/search roots, and loader detail in errors.
 
 ## Primary examples

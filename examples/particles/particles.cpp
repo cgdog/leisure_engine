@@ -6,6 +6,7 @@
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/input/input_system.h>
 #include <leisure/render/particle_system.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/tool_ui.h>
@@ -69,7 +70,8 @@ int main(int argc, char *argv[]) {
   }
 
   auto particle_shader =
-      assets->LoadShader("engine://shaders/particle_billboard.leshader");
+      assets->LoadShader(
+          "game://particles/shaders/particle_billboard.leshader");
   if (particle_shader == INVALID_SHADER) {
     LOG_ERROR("Failed to create particle shader");
     return -1;
@@ -88,15 +90,17 @@ int main(int argc, char *argv[]) {
   }
 
   auto floor = scene->CreateNodeForSetup("Floor");
-  floor->SetMesh(floor_mesh);
-  floor->SetMaterialHandle(assets->CreateMaterialHandle(
+  MeshRenderer *floor_renderer = floor->AddComponent<MeshRenderer>();
+  floor_renderer->SetMesh(floor_mesh);
+  floor_renderer->SetMaterialHandle(assets->CreateMaterialHandle(
       MakeColorMaterial(scene_shader, Vec4(0.16f, 0.18f, 0.20f, 1.0f))));
   floor->GetTransform().SetPosition(Vec3(0.0f, -0.08f, 0.0f));
   floor->GetTransform().SetScale(Vec3(8.0f, 0.08f, 8.0f));
 
   auto emitter_base = scene->CreateNodeForSetup("EmitterBase");
-  emitter_base->SetMesh(pillar_mesh);
-  emitter_base->SetMaterialHandle(assets->CreateMaterialHandle(
+  MeshRenderer *emitter_renderer = emitter_base->AddComponent<MeshRenderer>();
+  emitter_renderer->SetMesh(pillar_mesh);
+  emitter_renderer->SetMaterialHandle(assets->CreateMaterialHandle(
       MakeColorMaterial(scene_shader, Vec4(0.34f, 0.30f, 0.26f, 1.0f))));
   emitter_base->GetTransform().SetPosition(Vec3(0.0f, 0.22f, 0.0f));
   emitter_base->GetTransform().SetScale(Vec3(0.55f, 0.28f, 0.55f));
@@ -121,7 +125,7 @@ int main(int argc, char *argv[]) {
   GPUParticleSystem particles(system_desc);
   particles.SetSeed(1337);
   if (!particles.Initialize(renderer,
-                            "engine://shaders/gpu_particles_update.comp.slang",
+                            "game://particles/shaders/gpu_particles_update.comp.slang",
                             engine.GetFramesInFlight())) {
     LOG_ERROR("Failed to initialize particle system");
     return -1;
@@ -129,8 +133,10 @@ int main(int argc, char *argv[]) {
   particles.Emit(700);
 
   auto particle_node = scene->CreateNodeForSetup("ParticleSystem");
-  particle_node->SetMesh(particle_mesh);
-  particle_node->SetFrustumCullingEnabled(false);
+  MeshRenderer *particle_renderer =
+      particle_node->AddComponent<MeshRenderer>();
+  particle_renderer->SetMesh(particle_mesh);
+  particle_renderer->SetFrustumCullingEnabled(false);
   Material particle_material;
   particle_material.SetShader(particle_shader);
   particle_material.SetVector4(leisure::ParameterId::Literal("baseColor"),
@@ -143,7 +149,7 @@ int main(int argc, char *argv[]) {
   particle_state.cull_mode = CullMode::None;
   particle_state.depth_write_enable = false;
   particle_state.blend_enable = true;
-  particle_node->SetMaterialHandle(
+  particle_renderer->SetMaterialHandle(
       assets->CreateMaterialHandle(particle_material));
 
   Camera::Config camera_config;
@@ -210,7 +216,7 @@ int main(int argc, char *argv[]) {
       }
       if (ui.SliderFloat("Soft edge", &soft_edge, 0.02f, 0.8f, "%.2f")) {
         if (MaterialParameters *material =
-                particle_node->GetMaterialOverrides()) {
+                particle_renderer->GetSubmeshMaterialOverrides(0)) {
           material->SetFloat(leisure::ParameterId::Literal("softEdge"),
                              soft_edge);
         }
@@ -243,8 +249,8 @@ int main(int argc, char *argv[]) {
     const uint32_t frame_index = engine.GetCurrentFrameIndex();
     particles.Update(paused ? 0.0f : update_delta_time, frame_index,
                      camera.GetPosition(), camera.GetUp());
-    particle_node->SetInstanceBuffer(particles.GetInstanceBuffer(frame_index),
-                                     particles.GetInstanceCount());
+    particle_renderer->SetInstanceBuffer(
+        particles.GetInstanceBuffer(frame_index), particles.GetInstanceCount());
   });
 
   engine.SetUpdateCallback([&](float) { runtime.Update(engine); });

@@ -38,7 +38,12 @@ namespace leisure {
          * @return true if initialization succeeds, false otherwise.
          */
         bool Initialize() override;
-        RHIBackend GetBackend() const override { return RHIBackend::Vulkan; }
+        RHIBackend GetBackend() const noexcept override {
+            return RHIBackend::Vulkan;
+        }
+        TypeToken GetImplementationType() const noexcept override {
+            return GetRHIImplementationType<VulkanRHIDevice>();
+        }
 
         /**
          * @brief Waits for all GPU operations to complete.
@@ -71,13 +76,6 @@ namespace leisure {
         std::unique_ptr<IRHITimestampQueryPool>
         CreateTimestampQueryPool(uint32_t query_count) override;
 
-        /**
-         * @brief Creates a new Vulkan renderer.
-         * 
-         * @return std::unique_ptr<IRenderer> New renderer instance.
-         */
-        std::unique_ptr<IRenderer> CreateRenderer() override;
-
         VkInstance NativeInstance() const;
         VkDevice NativeDevice() const;
         VkQueue NativeGraphicsQueue() const;
@@ -99,7 +97,10 @@ namespace leisure {
         std::mutex graphics_queue_mutex_;
     };
 
-    class VulkanRHITimestampQueryPool final : public IRHITimestampQueryPool {
+    class VulkanRHITimestampQueryPool final
+        : public RHIBackendObject<RHIBackend::Vulkan,
+                                  VulkanRHITimestampQueryPool,
+                                  IRHITimestampQueryPool> {
     public:
         VulkanRHITimestampQueryPool(
             VkDevice device, double timestamp_period_nanoseconds,

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "leisure/rhi/rhi_constants.h"
+#include "leisure/rhi/rhi_object.h"
 
 namespace leisure {
 class IRHIDevice;
@@ -82,7 +83,7 @@ struct RHISamplerDesc {
  *
  * Provides a backend-independent abstraction for GPU textures/images.
  */
-class IRHITexture {
+class IRHITexture : public IRHIObject {
 public:
   /**
    * @brief Virtual destructor.
@@ -133,7 +134,7 @@ protected:
 /**
  * @brief Abstract interface for RHI sampler.
  */
-class IRHISampler {
+class IRHISampler : public IRHIObject {
 public:
   /**
    * @brief Virtual destructor.

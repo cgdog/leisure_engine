@@ -1,0 +1,51 @@
+{
+  "artifacts": [
+    {
+      "artifact": "conformance/compute_write.comp.spv",
+      "artifact_sha256": "b0a8c6cd801330d39a75e79dfe3c009635649c61f86aac806c409f21ab7ba27b",
+      "artifact_size_bytes": 880,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "conformance/compute_write.comp.slang",
+      "source_sha256": "6034d98b8064e93062462aeffc642a2f56a8d3542a8070190187a7e78d84bf3f",
+      "source_size_bytes": 253,
+      "target": "spirv"
+    },
+    {
+      "artifact": "conformance/depth_test.frag.spv",
+      "artifact_sha256": "512077eefbe778606ceeb206ac6ef78f6a82a35d742327b4d91248d84ae575e6",
+      "artifact_size_bytes": 420,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "conformance/depth_test.frag.slang",
+      "source_sha256": "f4f70fbf710cc39948b7738d468e08f431206a658f4df99ad7a82b197a07f00e",
+      "source_size_bytes": 184,
+      "target": "spirv"
+    },
+    {
+      "artifact": "conformance/depth_test.vert.spv",
+      "artifact_sha256": "85b04cd6f0cf226d0223f2bc93cdabb48fb5849e39ed1b03bdffdb3d5aaf22dd",
+      "artifact_size_bytes": 552,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "conformance/depth_test.vert.slang",
+      "source_sha256": "5fa05424b2aea293b3748e5d12e5715f08c5ae6c108e97e882a4ee66bb767235",
+      "source_size_bytes": 377,
+      "target": "spirv"
+    },
+    {
+      "artifact": "conformance/mrt_test.frag.spv",
+      "artifact_sha256": "1900ff052e779226ea3404eb2d0712cd88b6a136a12fdc3e541b6ff706d38a13",
+      "artifact_size_bytes": 456,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "conformance/mrt_test.frag.slang",
+      "source_sha256": "6be322043054c0931f4b94309ee65e4cf745fa412e1d8b2d6e93db749a7f6993",
+      "source_size_bytes": 358,
+      "target": "spirv"
+    }
+  ],
+  "default_entry_point": "main",
+  "schema_version": 2,
+  "shader_root": "engine/shaders"
+}

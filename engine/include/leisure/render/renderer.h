@@ -139,6 +139,17 @@ enum class ShaderPassType : uint8_t {
   Custom,
 };
 
+/** Renderer-produced frame resources explicitly required by a Shader. */
+enum class ShaderFrameInput : uint32_t {
+  SceneColor = 1u << 0,
+};
+
+using ShaderFrameInputMask = uint32_t;
+
+constexpr ShaderFrameInputMask ShaderFrameInputBit(ShaderFrameInput input) {
+  return static_cast<ShaderFrameInputMask>(input);
+}
+
 /** Logical source identifier and entry point for one shader stage. */
 struct ShaderStageSource {
   std::string resource_identifier;
@@ -171,6 +182,7 @@ struct ShaderDesc {
   std::vector<ShaderPropertyDesc> properties;
   std::vector<std::string> keywords;
   std::vector<ShaderPassDesc> passes;
+  ShaderFrameInputMask required_frame_inputs = 0;
 };
 
 /** Optional material queue subset rendered by a scene pass. */

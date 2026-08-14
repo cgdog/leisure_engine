@@ -13,7 +13,9 @@ namespace {
 class FakeRHIDevice final : public IRHIDevice {
 public:
     bool Initialize() override { return true; }
-    RHIBackend GetBackend() const override { return RHIBackend::Vulkan; }
+    RHIBackend GetBackend() const noexcept override {
+      return RHIBackend::Vulkan;
+    }
     void WaitIdle() override {}
     std::string GetDeviceName() const override { return "Fake RHI Device"; }
     IRHICommandQueue* GetQueue(RHIQueueType) const override { return nullptr; }
@@ -34,7 +36,6 @@ public:
         const RHICommandBufferDesc&) override {
         return nullptr;
     }
-    std::unique_ptr<IRenderer> CreateRenderer() override { return nullptr; }
 
     void SetTextureFormatFeatures(RHIFormat format,
                                   RHITextureFormatFeatureFlags features) {

@@ -2065,10 +2065,17 @@ ShaderModuleHandle Renderer::LoadShaderModule(
     const std::filesystem::path packaged_path =
         CompiledArtifactPathForSource(file_path, artifact.target);
     if (ShaderCompiler::IsCachedArtifactCurrent(file_path, packaged_path)) {
-      artifact.binary = ShaderCompiler::ReadBinaryFile(packaged_path.string());
-      artifact.artifact_path = packaged_path.string();
-      LOG_DEBUG("Using packaged DXIL shader artifact: {}",
-                packaged_path.string());
+      auto packaged_artifact =
+          ShaderCompiler::ReadBinaryFile(packaged_path.string());
+      if (packaged_artifact) {
+        artifact.binary = std::move(packaged_artifact.value);
+        artifact.artifact_path = packaged_path.string();
+        LOG_DEBUG("Using packaged DXIL shader artifact: {}",
+                  packaged_path.string());
+      } else {
+        LOG_WARN("Ignoring unreadable packaged DXIL shader '{}': {}",
+                 packaged_path.string(), packaged_artifact.message);
+      }
     }
   }
   if ((artifact.target == RHIShaderTarget::DXIL && artifact.binary.empty()) ||
@@ -2078,10 +2085,16 @@ ShaderModuleHandle Renderer::LoadShaderModule(
         artifact.target == RHIShaderTarget::DXIL ? ".dxil" : ".spv";
     const std::filesystem::path cache_path =
         ShaderCompiler::BuildArtifactCachePath(artifact, extension);
-    artifact.binary = ShaderCompiler::CompileSlangToBinary(
+    auto compilation = ShaderCompiler::CompileSlangToBinary(
         file_path, artifact.target, entry_point, cache_path.string(),
         ShaderCompileOptions{.defines = defines,
                              .force_recompile = force_runtime_compile});
+    if (!compilation) {
+      LOG_ERROR("Failed to compile shader '{}': {}", resource_identifier,
+                compilation.message);
+      return INVALID_SHADER_MODULE;
+    }
+    artifact.binary = std::move(compilation.value);
     artifact.artifact_path = cache_path.string();
     if (artifact.binary.empty()) {
       return INVALID_SHADER_MODULE;
@@ -4857,7 +4870,8 @@ void Renderer::PrepareVisibleDrawsSerial(
     if (mesh_it == meshes_.end()) {
       continue;
     }
-    const FrameParams &culling_frame = view_frame ? *view_frame : draw.frame;
+    const FrameParams &culling_frame =
+        view_frame ? *view_frame : current_frame_data_->frame;
     if (frustum_culling && current_frame_data_->frustum_culling_enabled &&
         !IsDrawVisible(draw, mesh_it->second, culling_frame)) {
       continue;
@@ -4876,8 +4890,9 @@ void Renderer::PrepareVisibleDrawsSerial(
       continue;
     }
 
-    const Vec3 &camera_position =
-        view_frame ? view_frame->camera_pos : draw.frame.camera_pos;
+    const Vec3 &camera_position = view_frame
+                                      ? view_frame->camera_pos
+                                      : current_frame_data_->frame.camera_pos;
     const Vec3 delta = Vec3(draw.model_matrix[3]) - camera_position;
     transparent_draws.push_back({
         .draw = &draw,
@@ -4928,8 +4943,9 @@ bool Renderer::ExecutePrepareDrawJob(PrepareDrawContext *context,
     if (mesh_it == meshes_.end()) {
       continue;
     }
-    const FrameParams &culling_frame =
-        context->view_frame ? *context->view_frame : draw.frame;
+    const FrameParams &culling_frame = context->view_frame
+                                           ? *context->view_frame
+                                           : current_frame_data_->frame;
     if (context->frustum_culling &&
         current_frame_data_->frustum_culling_enabled &&
         !IsDrawVisible(draw, mesh_it->second, culling_frame)) {
@@ -4949,7 +4965,7 @@ bool Renderer::ExecutePrepareDrawJob(PrepareDrawContext *context,
 
     const Vec3 &camera_position = context->view_frame
                                       ? context->view_frame->camera_pos
-                                      : draw.frame.camera_pos;
+                                      : current_frame_data_->frame.camera_pos;
     const Vec3 delta = Vec3(draw.model_matrix[3]) - camera_position;
     chunk.transparent_draws.push_back({
         .draw = &draw,
@@ -6120,7 +6136,8 @@ bool Renderer::FrameUsesSceneColor() const {
     if (shader == material_shaders_.end()) {
       continue;
     }
-    if (shader->second.desc.name == "Builtin/PBRRefraction") {
+    if ((shader->second.desc.required_frame_inputs &
+         ShaderFrameInputBit(ShaderFrameInput::SceneColor)) != 0) {
       return true;
     }
   }
@@ -6783,7 +6800,8 @@ ShaderLayout Renderer::MergeShaderLayouts(const ShaderLayout &vertex_layout,
 void Renderer::FillBuiltinPushConstants(
     std::vector<uint8_t> &push_data, const ShaderLayout &layout,
     const DrawCall &draw_call, const FrameParams *frame_override) const {
-  const FrameParams &frame = frame_override ? *frame_override : draw_call.frame;
+  const FrameParams &frame =
+      frame_override ? *frame_override : current_frame_data_->frame;
   const Mat4 &world_matrix = draw_call.model_matrix;
   if (const auto *property = FindProperty(layout, "modelMatrix")) {
     CopyPropertyValue(push_data, property, world_matrix);

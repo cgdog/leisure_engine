@@ -14,7 +14,6 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
-#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -299,7 +298,7 @@ MTL::TextureUsage ToMetalTextureUsage(RHITextureUsage usage) {
 }
 
 MetalRHIDevice *AsMetalDevice(IRHIDevice *device) {
-  return dynamic_cast<MetalRHIDevice *>(device);
+  return AsMetal<MetalRHIDevice>(device);
 }
 
 MTL::Texture *TextureFromImageView(void *image_view) {
@@ -307,15 +306,15 @@ MTL::Texture *TextureFromImageView(void *image_view) {
 }
 
 MetalRHITexture *AsMetalTexture(IRHITexture *texture) {
-  return dynamic_cast<MetalRHITexture *>(texture);
+  return AsMetal<MetalRHITexture>(texture);
 }
 
 MetalRHIBuffer *AsMetalBuffer(IRHIBuffer *buffer) {
-  return dynamic_cast<MetalRHIBuffer *>(buffer);
+  return AsMetal<MetalRHIBuffer>(buffer);
 }
 
 MetalRHISampler *AsMetalSampler(IRHISampler *sampler) {
-  return dynamic_cast<MetalRHISampler *>(sampler);
+  return AsMetal<MetalRHISampler>(sampler);
 }
 
 std::filesystem::path
@@ -679,10 +678,6 @@ std::unique_ptr<IRHICommandBuffer> MetalRHIDevice::CreateCommandBuffer(
   return std::make_unique<MetalRHICommandBuffer>(this, desc);
 }
 
-std::unique_ptr<IRenderer> MetalRHIDevice::CreateRenderer() {
-  return std::make_unique<Renderer>();
-}
-
 void MetalRHIDevice::TrackSubmittedCommandBuffer(
     MTL::CommandBuffer *command_buffer) {
   if (command_buffer) {
@@ -819,8 +814,7 @@ bool MetalRHISwapchain::AcquireNextImage(RHIAcquiredImage *out_image) {
 }
 
 bool MetalRHISwapchain::Present(RHIAcquiredImage &&image) {
-  auto *token = dynamic_cast<MetalRHIPresentToken *>(
-      image.present_token.get());
+  auto *token = AsMetal<MetalRHIPresentToken>(image.present_token.get());
   if (!token || token->owner_ != this ||
       token->image_index_ != image.image_index || !token->submitted_) {
     return false;
@@ -952,8 +946,7 @@ bool MetalRHICommandQueue::Submit(const RHISubmitInfo &submit_info) {
   std::vector<MetalRHICommandBuffer *> command_buffers;
   command_buffers.reserve(submit_info.command_buffers.size());
   for (IRHICommandBuffer *command_buffer : submit_info.command_buffers) {
-    auto *metal_command_buffer =
-        dynamic_cast<MetalRHICommandBuffer *>(command_buffer);
+    auto *metal_command_buffer = AsMetal<MetalRHICommandBuffer>(command_buffer);
     if (!metal_command_buffer ||
         metal_command_buffer->GetLevel() != RHICommandBufferLevel::Primary ||
         metal_command_buffer->recording_ ||
@@ -966,14 +959,14 @@ bool MetalRHICommandQueue::Submit(const RHISubmitInfo &submit_info) {
   MTL::CommandBuffer *first = command_buffers.front()->command_buffer_.get();
   MTL::CommandBuffer *last = command_buffers.back()->command_buffer_.get();
   for (const RHIFencePoint &point : submit_info.wait_fences) {
-    auto *fence = dynamic_cast<MetalRHITimelineFence *>(point.fence);
+    auto *fence = AsMetal<MetalRHITimelineFence>(point.fence);
     if (!fence || !fence->IsValid()) {
       return false;
     }
     first->encodeWait(fence->NativeEvent(), point.value);
   }
   for (const RHIFencePoint &point : submit_info.signal_fences) {
-    auto *fence = dynamic_cast<MetalRHITimelineFence *>(point.fence);
+    auto *fence = AsMetal<MetalRHITimelineFence>(point.fence);
     if (!fence || !fence->IsValid()) {
       return false;
     }
@@ -982,8 +975,7 @@ bool MetalRHICommandQueue::Submit(const RHISubmitInfo &submit_info) {
 
   MetalRHIPresentToken *present_token = nullptr;
   if (submit_info.present_token) {
-    present_token =
-        dynamic_cast<MetalRHIPresentToken *>(submit_info.present_token);
+    present_token = AsMetal<MetalRHIPresentToken>(submit_info.present_token);
     if (!present_token || present_token->submitted_) {
       return false;
     }
@@ -1423,20 +1415,21 @@ MetalRHIShader::MetalRHIShader(IRHIDevice *device,
       return;
     }
 
-    try {
-      const std::filesystem::path cached_msl_path =
-          ShaderCompiler::BuildArtifactCachePath(
-              BuildRHIShaderArtifactCacheKey(artifact), ".metal");
-      ShaderCompileOptions compile_options;
-      compile_options.defines = artifact.defines;
-      compile_options.enable_debug_info = artifact.enable_debug_info;
-      msl_source = ShaderCompiler::CompileSlangToMSL(
-          source_path.string(), entry_point, cached_msl_path.string(),
-          compile_options);
-    } catch (const std::exception &error) {
-      LOG_ERROR("Failed to compile Slang shader to MSL: {}", error.what());
+    const std::filesystem::path cached_msl_path =
+        ShaderCompiler::BuildArtifactCachePath(
+            BuildRHIShaderArtifactCacheKey(artifact), ".metal");
+    ShaderCompileOptions compile_options;
+    compile_options.defines = artifact.defines;
+    compile_options.enable_debug_info = artifact.enable_debug_info;
+    auto compilation = ShaderCompiler::CompileSlangToMSL(
+        source_path.string(), entry_point, cached_msl_path.string(),
+        compile_options);
+    if (!compilation) {
+      LOG_ERROR("Failed to compile Slang shader to MSL: {}",
+                compilation.message);
       return;
     }
+    msl_source = std::move(compilation.value);
   }
 
   NS::Error *compile_error = nullptr;
@@ -1486,7 +1479,7 @@ MetalRHIBindGroupPool::AllocateBindGroupWithNativeLayout(
 
 std::unique_ptr<IRHIBindGroup>
 MetalRHIBindGroupPool::AllocateBindGroup(IRHIBindGroupLayout *layout) {
-  auto *metal_layout = dynamic_cast<MetalRHIBindGroupLayout *>(layout);
+  auto *metal_layout = AsMetal<MetalRHIBindGroupLayout>(layout);
   if (!metal_layout || !metal_layout->IsValid()) {
     return nullptr;
   }
@@ -1499,7 +1492,7 @@ MetalRHIBindGroupPool::AllocateBindGroup(IRHIPipeline *pipeline,
   if (!pipeline) {
     return nullptr;
   }
-  auto *metal_pipeline = dynamic_cast<MetalRHIPipeline *>(pipeline);
+  auto *metal_pipeline = AsMetal<MetalRHIPipeline>(pipeline);
   if (!metal_pipeline) {
     return nullptr;
   }
@@ -1511,7 +1504,7 @@ void MetalRHIBindGroupPool::WriteImageSampler(IRHIBindGroup *bind_group,
                                               uint32_t binding,
                                               IRHITexture *texture,
                                               IRHISampler *sampler) {
-  auto *metal_bind_group = dynamic_cast<MetalRHIBindGroup *>(bind_group);
+  auto *metal_bind_group = AsMetal<MetalRHIBindGroup>(bind_group);
   if (!metal_bind_group || !metal_bind_group->IsValid()) {
     return;
   }
@@ -1540,7 +1533,7 @@ void MetalRHIBindGroupPool::WriteBuffer(IRHIBindGroup *bind_group,
                                         uint32_t binding, IRHIBuffer *buffer,
                                         size_t offset, size_t range,
                                         RHIDescriptorType descriptor_type) {
-  auto *metal_bind_group = dynamic_cast<MetalRHIBindGroup *>(bind_group);
+  auto *metal_bind_group = AsMetal<MetalRHIBindGroup>(bind_group);
   if (!metal_bind_group || !metal_bind_group->IsValid()) {
     return;
   }
@@ -1569,7 +1562,7 @@ void MetalRHIBindGroupPool::WriteBuffer(MetalDescriptorSet *descriptor_set,
 void MetalRHIBindGroupPool::Reset() { allocated_sets_.clear(); }
 
 void MetalRHIBindGroupPool::FreeBindGroup(IRHIBindGroup *bind_group) {
-  auto *metal_bind_group = dynamic_cast<MetalRHIBindGroup *>(bind_group);
+  auto *metal_bind_group = AsMetal<MetalRHIBindGroup>(bind_group);
   if (!metal_bind_group) {
     return;
   }
@@ -1612,7 +1605,7 @@ MetalRHIPipeline::MetalRHIPipeline(IRHIDevice *device,
 
   if (desc.compute_shader) {
     bind_point_ = RHIPipelineBindPoint::Compute;
-    auto *shader = dynamic_cast<MetalRHIShader *>(desc.compute_shader);
+    auto *shader = AsMetal<MetalRHIShader>(desc.compute_shader);
     if (!shader || !shader->NativeFunction()) {
       return;
     }
@@ -1627,8 +1620,8 @@ MetalRHIPipeline::MetalRHIPipeline(IRHIDevice *device,
   }
 
   bind_point_ = RHIPipelineBindPoint::Graphics;
-  auto *vertex_shader = dynamic_cast<MetalRHIShader *>(desc.vertex_shader);
-  auto *fragment_shader = dynamic_cast<MetalRHIShader *>(desc.fragment_shader);
+  auto *vertex_shader = AsMetal<MetalRHIShader>(desc.vertex_shader);
+  auto *fragment_shader = AsMetal<MetalRHIShader>(desc.fragment_shader);
   if (!vertex_shader || !vertex_shader->NativeFunction()) {
     return;
   }
@@ -1743,7 +1736,7 @@ bool MetalRHICommandBuffer::Begin(
     return false;
   }
   if (desc_.level == RHICommandBufferLevel::Secondary) {
-    auto *primary = dynamic_cast<MetalRHICommandBuffer *>(begin_info.primary);
+    auto *primary = AsMetal<MetalRHICommandBuffer>(begin_info.primary);
     if (!primary || primary == this ||
         primary->GetLevel() != RHICommandBufferLevel::Primary ||
         primary->device_ != device_ || !primary->recording_) {
@@ -1872,7 +1865,7 @@ bool MetalRHICommandBuffer::BeginSwapchainRendering(
     IRHISwapchain *swapchain, uint32_t image_index,
     const RHIAttachmentOps &color_ops, bool use_depth_attachment,
     const RHIAttachmentOps &depth_ops, RHIRenderingContents contents) {
-  auto *metal_swapchain = dynamic_cast<MetalRHISwapchain *>(swapchain);
+  auto *metal_swapchain = AsMetal<MetalRHISwapchain>(swapchain);
   if (!metal_swapchain || !metal_swapchain->IsValid()) {
     return false;
   }
@@ -1885,7 +1878,7 @@ bool MetalRHICommandBuffer::BeginSwapchainRendering(
 
 bool MetalRHICommandBuffer::EndSwapchainRendering(IRHISwapchain *swapchain,
                                                   uint32_t image_index) {
-  auto *metal_swapchain = dynamic_cast<MetalRHISwapchain *>(swapchain);
+  auto *metal_swapchain = AsMetal<MetalRHISwapchain>(swapchain);
   if (!metal_swapchain || !metal_swapchain->IsValid()) {
     return false;
   }
@@ -1902,7 +1895,7 @@ bool MetalRHICommandBuffer::ExecuteSecondaryCommandBuffers(
   }
   for (size_t index = 0; index < command_buffers.size(); ++index) {
     auto *secondary =
-        dynamic_cast<MetalRHICommandBuffer *>(command_buffers[index]);
+        AsMetal<MetalRHICommandBuffer>(command_buffers[index]);
     if (!secondary || secondary->device_ != device_ ||
         secondary->GetLevel() != RHICommandBufferLevel::Secondary ||
         secondary->primary_owner_ != this || secondary->recording_ ||
@@ -1950,7 +1943,7 @@ bool MetalRHICommandBuffer::BindNativePipeline(
 }
 
 bool MetalRHICommandBuffer::BindPipeline(IRHIPipeline *pipeline) {
-  auto *metal_pipeline = dynamic_cast<MetalRHIPipeline *>(pipeline);
+  auto *metal_pipeline = AsMetal<MetalRHIPipeline>(pipeline);
   if (!metal_pipeline) {
     return false;
   }
@@ -2081,7 +2074,7 @@ bool MetalRHICommandBuffer::DrawIndexed(uint32_t index_count,
 
 bool MetalRHICommandBuffer::BindBindGroup(IRHIPipeline *pipeline,
                                           IRHIBindGroup *bind_group, uint32_t) {
-  auto *metal_bind_group = dynamic_cast<MetalRHIBindGroup *>(bind_group);
+  auto *metal_bind_group = AsMetal<MetalRHIBindGroup>(bind_group);
   if (!pipeline || !metal_bind_group || !metal_bind_group->IsValid()) {
     return false;
   }
@@ -2314,7 +2307,7 @@ void MetalRHICommandBuffer::SetSwapchainDepthAttachment(
   if (desc_.level != RHICommandBufferLevel::Primary) {
     return;
   }
-  auto *metal_swapchain = dynamic_cast<MetalRHISwapchain *>(swapchain);
+  auto *metal_swapchain = AsMetal<MetalRHISwapchain>(swapchain);
   SetNativeDepthAttachment(
       enabled && metal_swapchain ? metal_swapchain->NativeDepthImage()
                                  : nullptr,

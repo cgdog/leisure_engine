@@ -6,6 +6,8 @@
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/input/input_system.h>
 #include <leisure/math/math.h>
+#include <leisure/scene/light_component.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/tool_ui.h>
@@ -68,7 +70,7 @@ int main(int argc, char *argv[]) {
 
   // ========== Create Blinn-Phong pipelines ==========
   auto fill_pipeline =
-      assets->LoadShader("engine://shaders/blinn_phong.leshader");
+      assets->LoadShader("game://common/shaders/blinn_phong.leshader");
   if (fill_pipeline == INVALID_SHADER) {
     LOG_ERROR("Failed to create Blinn-Phong fill pipeline");
     return -1;
@@ -103,6 +105,8 @@ int main(int argc, char *argv[]) {
   fill_material.SetShader(fill_pipeline);
   fill_material.SetTexture(leisure::ParameterId::Literal("gTexture"),
                            tex_handle);
+  fill_material.SetFloat(leisure::ParameterId::Literal("shininess"), 64.0f);
+  fill_material.SetInt(leisure::ParameterId::Literal("useTexture"), 1);
   const MaterialHandle fill_material_handle =
       assets->CreateMaterialHandle(fill_material);
   Material wireframe_material = fill_material;
@@ -133,8 +137,9 @@ int main(int argc, char *argv[]) {
     }
 
     auto node = scene->CreateNodeForSetup(std::string(info.name));
-    node->SetMesh(mesh_handle);
-    node->SetMaterialHandle(fill_material_handle);
+    MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+    mesh_renderer->SetMesh(mesh_handle);
+    mesh_renderer->SetMaterialHandle(fill_material_handle);
     node->GetTransform().SetPosition(info.position);
     node->GetTransform().SetScale(Vec3(0.7f));
 
@@ -142,21 +147,15 @@ int main(int argc, char *argv[]) {
   }
 
   // ========== Directional light setup ==========
-  LightingParams lighting;
-  // Sun-like directional light coming from upper-right-front
-  lighting.light_dir = Normalize(Vec3(1.0f, 2.0f, 1.5f));
-  lighting.light_color = Vec3(1.0f, 0.98f, 0.95f);    // warm white
-  lighting.ambient_color = Vec3(0.12f, 0.12f, 0.18f); // cool dark ambient
-  lighting.camera_pos = Vec3(0.0f, 0.0f, 3.0f);
-  lighting.shininess = 64.0f;
-  lighting.use_texture = 1;
-
-  for (SceneNodeHandle node_handle : primitive_nodes) {
-    SceneNode *node = scene->GetNode(node_handle);
-    if (node) {
-      node->SetLighting(lighting);
-    }
-  }
+  // Sun-like directional light coming from upper-right-front.
+  LightComponent *key_light = scene->CreateLightForSetup(
+      "Key Light", LightComponentType::Directional);
+  key_light->SetDirection(Normalize(Vec3(1.0f, 2.0f, 1.5f)));
+  key_light->SetColor(Vec3(1.0f, 0.98f, 0.95f));
+  scene->SetAmbientLight({
+      .color = Vec3(0.12f, 0.12f, 0.18f),
+      .intensity = 1.0f,
+  });
 
   // ========== Animation state ==========
   float rotation_angle = 0.0f;
@@ -188,7 +187,10 @@ int main(int argc, char *argv[]) {
       if (!node) {
         continue;
       }
-      node->SetMaterialHandle(active_material);
+      if (MeshRenderer *mesh_renderer =
+              node->GetComponent<MeshRenderer>()) {
+        mesh_renderer->SetMaterialHandle(active_material);
+      }
     }
   };
 
@@ -242,13 +244,6 @@ int main(int argc, char *argv[]) {
       }
     }
 
-    lighting.camera_pos = camera.GetPosition();
-    for (SceneNodeHandle node_handle : primitive_nodes) {
-      SceneNode *node = scene->GetNode(node_handle);
-      if (node) {
-        node->SetLighting(lighting);
-      }
-    }
   });
 
   engine.SetUpdateCallback([&](float) { runtime.Update(engine); });

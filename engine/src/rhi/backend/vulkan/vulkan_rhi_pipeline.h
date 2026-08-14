@@ -10,7 +10,9 @@ namespace leisure {
     /**
      * @brief Vulkan-based graphics pipeline implementation.
      */
-    class VulkanRHIPipeline : public IRHIPipeline {
+    class VulkanRHIPipeline
+        : public RHIBackendObject<RHIBackend::Vulkan, VulkanRHIPipeline,
+                                  IRHIPipeline> {
     public:
         /**
          * @brief Constructs a Vulkan graphics pipeline.

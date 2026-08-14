@@ -5,7 +5,6 @@
 
 #include "leisure/render/frame_data.h"
 #include "leisure/render/material.h"
-#include "leisure/core/transform.h"
 #include "leisure/scene/component.h"
 
 namespace leisure {
@@ -13,9 +12,8 @@ namespace leisure {
 /**
  * @brief Renderable component containing mesh/material draw slots.
  *
- * The current renderer still consumes one MeshHandle per draw. This component
- * keeps the public model ready for multi-submesh renderers while preserving the
- * existing single-mesh SceneNode API through slot 0.
+ * One component references one mesh. Each slot selects a submesh and owns the
+ * material state for that submesh; all slots share the owning node transform.
  */
 class MeshRenderer : public Component {
 public:
@@ -25,9 +23,6 @@ public:
 
     /** One independently configurable mesh/material draw slot. */
     struct SubmeshSlot {
-        /** Geometry and legacy texture handles. */
-        MeshHandle mesh = INVALID_MESH;
-        TextureHandle texture = INVALID_TEXTURE;
         /** Stable material resource plus sparse slot-specific overrides. */
         MaterialHandle material_handle = INVALID_MATERIAL;
         MaterialParameters material_parameters;
@@ -50,15 +45,9 @@ public:
     SubmeshSlot* GetSubmeshSlot(size_t index);
     const SubmeshSlot* GetSubmeshSlot(size_t index) const;
 
-    /** Sets/gets default geometry and per-slot geometry. */
+    /** Sets or returns the mesh shared by every submesh slot. */
     void SetMesh(MeshHandle mesh);
-    MeshHandle GetMesh() const;
-    void SetSubmeshMesh(size_t slot, MeshHandle mesh);
-
-    /** Sets/gets legacy default and per-slot textures. */
-    void SetTexture(TextureHandle texture);
-    TextureHandle GetTexture() const;
-    void SetSubmeshTexture(size_t slot, TextureHandle texture);
+    MeshHandle GetMesh() const { return mesh_; }
 
     /** Sets/gets default and per-slot material resources. */
     void SetMaterialHandle(MaterialHandle material);
@@ -67,15 +56,6 @@ public:
     /** Returns sparse per-draw overrides layered over the material resource. */
     MaterialParameters* GetSubmeshMaterialOverrides(size_t slot);
     const MaterialParameters* GetSubmeshMaterialOverrides(size_t slot) const;
-
-    /** Sets legacy per-draw lighting parameters. */
-    void SetLighting(const LightingParams& lighting);
-    const LightingParams& GetLighting() const { return lighting_; }
-
-    /** Sets legacy frame camera parameters stored on generated draws. */
-    void SetViewProjection(const Mat4& view_projection,
-                           const Vec3& camera_position = Vec3(0.0f),
-                           float time = 0.0f);
 
     void SetSubmeshIndex(uint32_t index);
     uint32_t GetSubmeshIndex() const;
@@ -98,23 +78,22 @@ public:
 
     /** Returns whether at least one visible slot has valid draw resources. */
     bool HasRenderableSubmesh() const;
-    /** Builds one draw or appends every renderable slot. */
-    DrawCall CreateDrawCall(const Transform& transform, LayerMask layer_mask,
-                            bool frustum_culling,
-                            size_t slot = 0) const;
-    void AppendDrawCalls(const Transform& transform, LayerMask layer_mask,
-                         bool frustum_culling,
-                         std::vector<DrawCall>* draws) const;
+
+    /** Controls frustum culling for every draw extracted from this component. */
+    void SetFrustumCullingEnabled(bool enabled) {
+        frustum_culling_enabled_ = enabled;
+    }
+    bool IsFrustumCullingEnabled() const {
+        return frustum_culling_enabled_;
+    }
 
 private:
     SubmeshSlot& EnsureSubmeshSlot(size_t index);
     const SubmeshSlot& DefaultSlot() const;
-    MeshHandle ResolveSlotMesh(const SubmeshSlot& slot) const;
 
     MeshHandle mesh_ = INVALID_MESH;
     std::vector<SubmeshSlot> slots_;
-    LightingParams lighting_;
-    FrameParams frame_;
+    bool frustum_culling_enabled_ = true;
 };
 
 }  // namespace leisure

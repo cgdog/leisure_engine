@@ -1,5 +1,7 @@
 #include "leisure/terrain/terrain.h"
 
+#include "leisure/scene/mesh_renderer.h"
+
 #include "leisure/scene/node.h"
 #include "leisure/scene/scene.h"
 
@@ -100,8 +102,9 @@ SceneNodeHandle Terrain::CreateNode(
     if (!node) {
         return {};
     }
-    node->SetMesh(mesh_);
-    node->SetMaterialHandle(material);
+    MeshRenderer* mesh_renderer = node->AddComponent<MeshRenderer>();
+    mesh_renderer->SetMesh(mesh_);
+    mesh_renderer->SetMaterialHandle(material);
     return node->GetHandle();
 }
 

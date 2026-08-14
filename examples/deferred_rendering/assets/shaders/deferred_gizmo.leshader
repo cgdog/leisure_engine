@@ -1,0 +1,9 @@
+{
+  "name": "Examples/DeferredGizmo",
+  "properties": {"baseColorFactor": {"type": "vector4", "default": [1, 1, 1, 1]}},
+  "passes": [{
+    "name": "GBuffer", "type": "GBuffer",
+    "vertex": {"source": "game://common/shaders/gizmo.vert.slang"},
+    "fragment": {"source": "./deferred_gizmo.frag.slang"}
+  }]
+}

@@ -8,6 +8,7 @@
 #include <leisure/render/post_processing.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/light_component.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/tool_ui.h>
@@ -158,7 +159,8 @@ int main(int argc, char *argv[]) {
   }
 
   auto gizmo_pipeline =
-      assets->LoadShader("engine://shaders/deferred_gizmo.leshader");
+      assets->LoadShader(
+          "game://deferred_rendering/shaders/deferred_gizmo.leshader");
   if (gizmo_pipeline == INVALID_SHADER)
     return -1;
 
@@ -181,13 +183,14 @@ int main(int argc, char *argv[]) {
                       const Vec4 &color, float roughness = 0.5f,
                       float metallic = 0.0f) {
     auto node = scene->CreateNodeForSetup(name);
-    node->SetMesh(mesh);
+    MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+    mesh_renderer->SetMesh(mesh);
     node->SetLayer(kWorldLayer);
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetScale(scale);
     Material material = CreatePBRMaterial(color, roughness, metallic);
     material.SetShader(geometry_shader);
-    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+    mesh_renderer->SetMaterialHandle(assets->CreateMaterialHandle(material));
     return node;
   };
 
@@ -344,7 +347,10 @@ int main(int argc, char *argv[]) {
           assets->UploadMeshData(example::MakeRectangleAreaInfluenceLines(
               5.5f, 1.6f, panel_controls.range));
       if (new_gizmo != INVALID_MESH) {
-        panel_gizmo->SetMesh(new_gizmo);
+        if (MeshRenderer *mesh_renderer =
+                panel_gizmo->GetComponent<MeshRenderer>()) {
+          mesh_renderer->SetMesh(new_gizmo);
+        }
         if (rectangle_gizmo != INVALID_MESH) {
           renderer->DestroyMesh(rectangle_gizmo);
         }
@@ -360,7 +366,10 @@ int main(int argc, char *argv[]) {
       node->GetTransform().SetPosition(position);
       node->GetTransform().SetRotation(rotation);
       node->GetTransform().SetScale(scale);
-      if (MaterialParameters *overrides = node->GetMaterialOverrides()) {
+      MeshRenderer *mesh_renderer = node->GetComponent<MeshRenderer>();
+      if (MaterialParameters *overrides = mesh_renderer
+              ? mesh_renderer->GetSubmeshMaterialOverrides(0)
+              : nullptr) {
         overrides->SetVector4(leisure::ParameterId::Literal("baseColorFactor"),
                               Vec4(color, 1.0f));
       }

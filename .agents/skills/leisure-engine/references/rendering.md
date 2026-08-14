@@ -3,7 +3,7 @@
 ## Renderer and frame data
 
 - `IRenderer` exposes handle-based meshes, textures, shaders, materials, pipelines, buffers, graphics/compute dispatch, scene/depth/fullscreen recording, and statistics.
-- Scene submission becomes immutable `RenderFrameData`. Each `DrawCall` stores a computed `model_matrix`, not a mutable scene `Transform` or hierarchy pointers. Render-thread mode uses snapshot/queue ownership; consult ADR 0002 and threading tests before altering it.
+- Scene submission becomes immutable `RenderFrameData`. Each `DrawCall` stores only draw-scoped state such as its computed `model_matrix`, mesh/submesh, material, instances, and visibility/shadow flags; it does not duplicate camera, light, fog, or time state. View- and scene-scoped built-ins come from the active `RenderFrameData`/render view and are owned and uploaded by the renderer. Render-thread mode uses snapshot/queue ownership; consult ADR 0002 and threading tests before altering it.
 - Supported paths include forward, Forward+ local-light culling, deferred geometry/lighting, instancing, transparency, custom meshes, and multiple viewports.
 - The canonical cross-backend coordinate, clip-space, viewport, UV, cubemap-face, skybox, shadow, and render-texture contract is documented in `docs/RENDERING_COORDINATE_CONVENTIONS.md`. Keep shared shader math canonical and isolate native viewport adaptation in each RHI backend; do not add unexplained backend-specific flips.
 - Defaults added while conforming a Material to a Shader schema are non-lossy and should not emit migration warnings. Warn when authored values are removed or reset because of a type mismatch.
@@ -49,8 +49,13 @@
   legacy ordinary-depth fallback.
 - `GPUParticleSystem` uses compute simulation and indirect/instanced rendering through RenderGraph. Particle state and instance outputs are GPU-only storage/UAV buffers initialized at creation; do not create writable outputs through CPU-upload instance-buffer helpers.
 - Runtime paths cover alpha blending/transparency, PBR refraction/scattering, skyboxes/IBL, deferred materials, and compute pipelines.
-- Built-in PBR refraction is screen-space scene-color refraction, not cubemap transmission. Frames containing `Builtin/PBRRefraction` split forward rendering into opaque scene capture, scene-color copy, and transparent composition; `gSceneColor` samples the opaque snapshot while IBL cubemaps remain reflection/ambient inputs only.
-- PBR refraction projects a world-space refracted-ray endpoint through the active view-projection matrix to derive its scene-color UV. Keep world-space directions out of direct UV arithmetic; doing so causes camera-dependent and rotation-periodic distortion artifacts. The built-in material culls back faces because this is a single-entry-surface composite; rendering both sides with depth writes disabled causes triangle-order folds on closed meshes.
+- The PBR refraction example demonstrates screen-space scene-color refraction,
+  not cubemap transmission. Its game-owned Shader declares the `scene_color`
+  frame input, causing forward rendering to split into opaque scene capture,
+  scene-color copy, and transparent composition. `gSceneColor` samples the
+  opaque snapshot while IBL cubemaps remain reflection/ambient inputs only;
+  never key this renderer behavior off a Shader display name.
+- PBR refraction projects a world-space refracted-ray endpoint through the active view-projection matrix to derive its scene-color UV. Keep world-space directions out of direct UV arithmetic; doing so causes camera-dependent and rotation-periodic distortion artifacts. The example material helper culls back faces because this is a single-entry-surface composite; rendering both sides with depth writes disabled causes triangle-order folds on closed meshes.
 - SSA transient attachment `Load` writes consume the immediately preceding texture version. Preserve that predecessor dependency when extending RenderGraph versioning or attachment validation.
 - Deferred debug gizmos use the GBuffer material alpha as an unlit marker so local-light intensities do not turn visualization lines into bloom sources.
 

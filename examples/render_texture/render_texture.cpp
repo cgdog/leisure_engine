@@ -4,6 +4,7 @@
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/render/render_graph.h>
 #include <leisure/render/renderer.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 
@@ -66,7 +67,7 @@ int main(int argc, char *argv[]) {
       assets->LoadShader("engine://shaders/simple_color.leshader");
 
   auto quad_pipeline =
-      assets->LoadShader("engine://shaders/textured_quad.leshader");
+      assets->LoadShader("game://common/shaders/textured_quad.leshader");
 
   const MeshHandle cube = assets->CreateProceduralMesh(PrimitiveMeshType::Cube);
   const MeshHandle sphere =
@@ -92,28 +93,32 @@ int main(int argc, char *argv[]) {
   }
 
   auto cube_node = scene->CreateNodeForSetup("offscreen_cube");
-  cube_node->SetMesh(cube);
+  MeshRenderer *cube_renderer = cube_node->AddComponent<MeshRenderer>();
+  cube_renderer->SetMesh(cube);
   cube_node->SetLayer(kOffscreenLayer);
   cube_node->GetTransform().SetPosition(Vec3(-0.8f, 0.0f, 0.0f));
   Material cube_material;
   cube_material.SetShader(scene_pipeline);
   cube_material.SetVector4(leisure::ParameterId::Literal("baseColor"),
                            Vec4(0.15f, 0.8f, 1.0f, 1.0f));
-  cube_node->SetMaterialHandle(assets->CreateMaterialHandle(cube_material));
+  cube_renderer->SetMaterialHandle(assets->CreateMaterialHandle(cube_material));
 
   auto sphere_node = scene->CreateNodeForSetup("offscreen_sphere");
-  sphere_node->SetMesh(sphere);
+  MeshRenderer *sphere_renderer = sphere_node->AddComponent<MeshRenderer>();
+  sphere_renderer->SetMesh(sphere);
   sphere_node->SetLayer(kOffscreenLayer);
   sphere_node->GetTransform().SetPosition(Vec3(0.9f, 0.0f, 0.0f));
   Material sphere_material;
   sphere_material.SetShader(scene_pipeline);
   sphere_material.SetVector4(leisure::ParameterId::Literal("baseColor"),
                              Vec4(1.0f, 0.25f, 0.12f, 1.0f));
-  sphere_node->SetMaterialHandle(assets->CreateMaterialHandle(sphere_material));
+  sphere_renderer->SetMaterialHandle(
+      assets->CreateMaterialHandle(sphere_material));
 
   auto display = scene->CreateNodeForSetup("render_texture_display");
-  display->SetMesh(quad);
-  display->SetFrustumCullingEnabled(false);
+  MeshRenderer *display_renderer = display->AddComponent<MeshRenderer>();
+  display_renderer->SetMesh(quad);
+  display_renderer->SetFrustumCullingEnabled(false);
   Material display_material;
   display_material.SetShader(quad_pipeline);
   // Render textures and loaded textures use the same material API.
@@ -122,7 +127,8 @@ int main(int argc, char *argv[]) {
   display_material.GetRenderState().cull_mode = CullMode::None;
   display_material.GetRenderState().depth_test_enable = false;
   display_material.GetRenderState().depth_write_enable = false;
-  display->SetMaterialHandle(assets->CreateMaterialHandle(display_material));
+  display_renderer->SetMaterialHandle(
+      assets->CreateMaterialHandle(display_material));
 
   scene->SetRenderView(Mat4(1.0f), Vec3(0.0f), 0.0f, {}, kDefaultLayer);
 
@@ -139,10 +145,6 @@ int main(int argc, char *argv[]) {
         cube_node->GetTransform().SetRotation(Vec3(time * 0.7f, time, 0.0f));
         sphere_node->GetTransform().SetPosition(
             Vec3(0.9f, 0.25f * std::sin(time * 1.8f), 0.0f));
-        cube_node->SetViewProjection(offscreen_view_projection,
-                                     offscreen_camera_position);
-        sphere_node->SetViewProjection(offscreen_view_projection,
-                                       offscreen_camera_position);
       });
 
   engine.SetRenderGraphCallback([&](RenderGraph &graph,

@@ -2,6 +2,7 @@
 #include "vulkan_swapchain_policy.h"
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_format.h"
+#include "vulkan_rhi_object.h"
 #include "core/startup_trace.h"
 #include <leisure/core/logger.h>
 #include <vk_mem_alloc.h>
@@ -1074,7 +1075,7 @@ namespace leisure {
 
     bool VulkanRHISwapchain::Present(RHIAcquiredImage&& image) {
         auto* token =
-            dynamic_cast<VulkanRHIPresentToken*>(image.present_token.get());
+            AsVulkan<VulkanRHIPresentToken>(image.present_token.get());
         if (!token || token->owner_ != this ||
             token->image_index_ != image.image_index || !token->submitted_) {
             LOG_ERROR("Cannot present an invalid or unsubmitted Vulkan image");

@@ -5,6 +5,7 @@
 #include <leisure/render/local_shadow_map.h>
 #include <leisure/render/renderer.h>
 #include <leisure/scene/light_component.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 #include <leisure/ui/tool_ui.h>
@@ -113,11 +114,13 @@ int main(int argc, char *argv[]) {
   Scene *scene = engine.GetScene();
 
   auto pipeline =
-      assets->LoadShader("engine://shaders/forward_plus_pbr.leshader");
+      assets->LoadShader(
+          "game://forward_plus_lights/shaders/forward_plus_pbr.leshader");
   if (pipeline == INVALID_SHADER)
     return -1;
 
-  auto gizmo_pipeline = assets->LoadShader("engine://shaders/gizmo.leshader");
+  auto gizmo_pipeline =
+      assets->LoadShader("game://common/shaders/gizmo.leshader");
   if (gizmo_pipeline == INVALID_SHADER)
     return -1;
 
@@ -158,13 +161,14 @@ int main(int argc, char *argv[]) {
                       const Vec3 &position, const Vec3 &scale,
                       const Vec4 &color) {
     auto node = scene->CreateNodeForSetup(name);
-    node->SetMesh(mesh);
+    MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+    mesh_renderer->SetMesh(mesh);
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetScale(scale);
     node->SetLayer(kWorldLayer);
     Material material = CreatePBRMaterial(color, 0.55f);
     material.SetShader(pipeline);
-    node->SetMaterialHandle(assets->CreateMaterialHandle(material));
+    mesh_renderer->SetMaterialHandle(assets->CreateMaterialHandle(material));
     nodes.push_back(node->GetHandle());
     return node;
   };
@@ -340,7 +344,10 @@ int main(int argc, char *argv[]) {
       if (new_handle == INVALID_MESH) {
         return;
       }
-      node->SetMesh(new_handle);
+      if (MeshRenderer *mesh_renderer =
+              node->GetComponent<MeshRenderer>()) {
+        mesh_renderer->SetMesh(new_handle);
+      }
       if (*handle != INVALID_MESH) {
         renderer->DestroyMesh(*handle);
       }
@@ -367,7 +374,10 @@ int main(int argc, char *argv[]) {
       node->GetTransform().SetPosition(position);
       node->GetTransform().SetRotation(rotation);
       node->GetTransform().SetScale(scale);
-      if (MaterialParameters *overrides = node->GetMaterialOverrides()) {
+      MeshRenderer *mesh_renderer = node->GetComponent<MeshRenderer>();
+      if (MaterialParameters *overrides = mesh_renderer
+              ? mesh_renderer->GetSubmeshMaterialOverrides(0)
+              : nullptr) {
         overrides->SetVector4(leisure::ParameterId::Literal("baseColorFactor"),
                               Vec4(color, 0.9f));
       }
@@ -398,7 +408,10 @@ int main(int argc, char *argv[]) {
     for (SceneNodeHandle node_handle : nodes) {
       SceneNode *node = scene->GetNode(node_handle);
       if (node) {
-        local_shadows.ApplyToParameters(node->GetMaterialOverrides());
+        MeshRenderer *mesh_renderer = node->GetComponent<MeshRenderer>();
+        local_shadows.ApplyToParameters(
+            mesh_renderer ? mesh_renderer->GetSubmeshMaterialOverrides(0)
+                          : nullptr);
       }
     }
   });

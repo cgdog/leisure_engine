@@ -220,7 +220,8 @@ void ApplyGLTFMaterialOverride(const EditorMeshComponentData &mesh,
     if (!scene_node) {
       continue;
     }
-    ApplyGLTFMaterialOverrideToRenderer(mesh, scene_node->GetMeshRenderer());
+    ApplyGLTFMaterialOverrideToRenderer(
+        mesh, scene_node->GetComponent<MeshRenderer>());
   }
 }
 
@@ -231,7 +232,8 @@ bool ApplyGLTFMaterialOverrideRecursive(const EditorMeshComponentData &mesh,
   }
 
   bool updated =
-      ApplyGLTFMaterialOverrideToRenderer(mesh, node->GetMeshRenderer());
+      ApplyGLTFMaterialOverrideToRenderer(
+          mesh, node->GetComponent<MeshRenderer>());
   node->ForEachChild([&mesh, &updated](SceneNode &child) {
     if (ApplyGLTFMaterialOverrideRecursive(mesh, &child)) {
       updated = true;
@@ -402,7 +404,7 @@ bool SceneRuntimeBridge::SyncEntityMeshMaterial(const EditorEntity &entity) {
   }
 
   if (entity.mesh.kind == "procedural") {
-    MeshRenderer *renderer = node->GetMeshRenderer();
+    MeshRenderer *renderer = node->GetComponent<MeshRenderer>();
     if (!renderer) {
       return false;
     }
@@ -625,9 +627,11 @@ bool SceneRuntimeBridge::ApplyComponents(
       material.SetTexture(leisure::ParameterId::Literal("gAlbedoMap"), albedo);
       material.SetInt(leisure::ParameterId::Literal("useAlbedoTexture"), 1);
     }
-    node->SetMesh(mesh);
-    node->SetSubmeshIndex(entity.mesh.submesh);
-    node->SetMaterialHandle(context.assets->CreateMaterialHandle(material));
+    MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+    mesh_renderer->SetMesh(mesh);
+    mesh_renderer->SetSubmeshIndex(entity.mesh.submesh);
+    mesh_renderer->SetMaterialHandle(
+        context.assets->CreateMaterialHandle(material));
     return true;
   }
 

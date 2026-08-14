@@ -284,23 +284,13 @@ target_link_libraries(leisure_game PRIVATE leisure_engine)
 leisure_copy_runtime_assets(
     leisure_game
     ASSET_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/assets")
-
-file(GLOB game_slang_sources CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/*.slang")
-leisure_compile_slang_spirv_assets(
-    leisure_game
-    SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders"
-    SOURCES ${game_slang_sources}
-    DESTINATION "$<TARGET_FILE_DIR:leisure_game>/resources/game/shaders")
-leisure_compile_slang_dxil_assets(
-    leisure_game
-    SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders"
-    SOURCES ${game_slang_sources}
-    DESTINATION "$<TARGET_FILE_DIR:leisure_game>/resources/game/shaders")
 ```
 
 `leisure_copy_runtime_assets` freshly compiles and attaches the engine's
-packaged SPIR-V plus Windows DXIL to the target. Shipping adjacent `.spv` and `.dxil` artifacts keeps Vulkan and D3D12
+packaged SPIR-V plus Windows DXIL to the target. It also compiles every
+application-owned `.slang` file below `ASSET_ROOT` and stages those artifacts
+under `resources/game`; application assets never enter the engine namespace.
+Shipping adjacent `.spv` and `.dxil` artifacts keeps Vulkan and D3D12
 startup off the runtime compiler path; Slang source remains available for
 reflection and development fallback.
 
@@ -775,6 +765,8 @@ engine/src/rhi/backend/vulkan/ Vulkan backend
 engine/src/ui/                 ToolUI backend and runtime overlay renderer
 engine/shaders/                Slang sources and generated SPIR-V
 engine/shaders/post_processing/ Built-in post-process shaders
+examples/*/assets/             Example-owned runtime assets and shaders
+examples/common/assets/        Runtime assets shared only by examples
 examples/                      Validation programs
 third_party/                   Vendored dependencies
 ```

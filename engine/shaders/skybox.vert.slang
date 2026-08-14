@@ -10,8 +10,8 @@ struct VSOutput {
 [[vk::push_constant]]
 cbuffer SkyboxConstants {
     float4x4 inverseViewProjMatrix;
+    float3 cameraPos;
     float skyboxIntensity;
-    float3 padding;
 };
 
 [shader("vertex")]

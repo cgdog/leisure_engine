@@ -8,6 +8,7 @@
 #include <leisure/input/input_system.h>
 #include <leisure/math/math.h>
 #include <leisure/scene/light_component.h>
+#include <leisure/scene/mesh_renderer.h>
 #include <leisure/scene/node.h>
 #include <leisure/scene/scene.h>
 
@@ -29,13 +30,14 @@ SceneNode* CreatePBRNode(
     }
 
     auto node = scene->CreateNodeForSetup(name);
-    node->SetMesh(mesh);
+    MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
+    mesh_renderer->SetMesh(mesh);
     node->GetTransform().SetPosition(position);
     node->GetTransform().SetScale(scale);
 
     Material instance_material = material;
     instance_material.SetShader(shader);
-    node->SetMaterialHandle(
+    mesh_renderer->SetMaterialHandle(
         assets->CreateMaterialHandle(instance_material));
     return node;
 }
@@ -97,7 +99,7 @@ int main(int argc, char* argv[]) {
     auto opaque_shader = assets->LoadShader(
         "engine://shaders/pbr.leshader");
     auto scattering_shader = assets->LoadShader(
-        "engine://shaders/pbr_scattering.leshader");
+        "game://pbr_scattering/shaders/pbr_scattering.leshader");
 
     if (opaque_shader == INVALID_SHADER ||
         scattering_shader == INVALID_SHADER) {

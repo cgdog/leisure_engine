@@ -30,22 +30,45 @@ struct ShaderArtifactCacheCleanupResult {
     bool cache_directory_missing = false;
 };
 
+enum class ShaderCompilerError : uint8_t {
+    None,
+    InvalidTarget,
+    CompilerUnavailable,
+    ArgumentEncodingFailed,
+    ProcessLaunchFailed,
+    CompilationFailed,
+    ArtifactReadFailed,
+};
+
+template <typename T>
+struct ShaderCompilerResult {
+    T value{};
+    ShaderCompilerError error = ShaderCompilerError::None;
+    std::string message;
+
+    [[nodiscard]] bool HasValue() const noexcept {
+        return error == ShaderCompilerError::None;
+    }
+
+    explicit operator bool() const noexcept { return HasValue(); }
+};
+
 class ShaderCompiler {
 public:
-    static std::vector<uint8_t> CompileSlangToBinary(
+    static ShaderCompilerResult<std::vector<uint8_t>> CompileSlangToBinary(
         const std::string& input_path,
         RHIShaderTarget target,
         const std::string& entry_point,
         const std::string& output_path = "",
         const ShaderCompileOptions& options = {});
 
-    static std::string CompileSlangToMSL(
+    static ShaderCompilerResult<std::string> CompileSlangToMSL(
         const std::string& input_path,
         const std::string& entry_point,
         const std::string& output_path = "",
         const ShaderCompileOptions& options = {});
 
-    static std::vector<uint8_t> ReadBinaryFile(
+    static ShaderCompilerResult<std::vector<uint8_t>> ReadBinaryFile(
         const std::string& filepath);
 
     static std::filesystem::path BuildArtifactCacheDirectory();
@@ -72,7 +95,8 @@ public:
         const std::filesystem::path& cache_directory,
         const ShaderArtifactCacheCleanupOptions& options = {});
 
-    static std::vector<std::string> BuildSlangCompileArguments(
+    static ShaderCompilerResult<std::vector<std::string>>
+    BuildSlangCompileArguments(
         const std::string& input_path,
         RHIShaderTarget target,
         const std::string& entry_point,
@@ -80,8 +104,8 @@ public:
         const ShaderCompileOptions& options = {});
 
 private:
-    static std::filesystem::path GetSlangcPath();
-    static int ExecuteCompiler(
+    static ShaderCompilerResult<std::filesystem::path> GetSlangcPath();
+    static ShaderCompilerResult<int> ExecuteCompiler(
         const std::filesystem::path& executable,
         const std::vector<std::string>& arguments);
 };
