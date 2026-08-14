@@ -103,6 +103,7 @@ TEST(RHIBackendCapabilitiesTest, DefaultsAreConservative) {
     EXPECT_EQ(capabilities.max_color_attachments, 1u);
     EXPECT_EQ(capabilities.max_texture_dimension_2d, 0u);
     EXPECT_EQ(capabilities.max_storage_buffer_range, 0u);
+    EXPECT_EQ(capabilities.min_storage_buffer_offset_alignment, 1u);
 }
 
 TEST(RHITimestampQueryPoolTest, DefaultDeviceImplementationReturnsNull) {
@@ -126,6 +127,7 @@ TEST(RHIBackendCapabilitiesTest, DeviceExposesBackendReportedCapabilities) {
     expected.max_color_attachments = 8;
     expected.max_texture_dimension_2d = 16384;
     expected.max_storage_buffer_range = 256ull * 1024ull * 1024ull;
+    expected.min_storage_buffer_offset_alignment = 256;
 
     FakeRHIDevice device(expected);
     const RHIBackendCapabilities actual = device.GetCapabilities();
@@ -143,6 +145,8 @@ TEST(RHIBackendCapabilitiesTest, DeviceExposesBackendReportedCapabilities) {
               expected.max_texture_dimension_2d);
     EXPECT_EQ(actual.max_storage_buffer_range,
               expected.max_storage_buffer_range);
+    EXPECT_EQ(actual.min_storage_buffer_offset_alignment,
+              expected.min_storage_buffer_offset_alignment);
 }
 
 TEST(RHITextureFormatFeaturesTest, HelpersCheckRequiredFeatureSets) {

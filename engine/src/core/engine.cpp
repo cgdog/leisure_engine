@@ -642,8 +642,10 @@ struct Engine::FrameRunContext {
   }
 
   bool RenderGraphSetup() {
-    if (engine->cascaded_shadows_ && engine->config_.enable_cascaded_shadows &&
-        engine->cascaded_shadows_ready_for_frame_) {
+    if (engine->cascaded_shadows_ &&
+        ((engine->config_.enable_cascaded_shadows &&
+          engine->cascaded_shadows_ready_for_frame_) ||
+         engine->cascaded_shadows_->NeedsDepthInitialization())) {
       engine->cascaded_shadows_->AddRenderGraphPasses(*render_graph,
                                                       *frame_data);
     }

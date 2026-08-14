@@ -172,6 +172,8 @@ namespace leisure {
         uint32_t max_color_attachments = 1;
         uint32_t max_texture_dimension_2d = 0;
         uint64_t max_storage_buffer_range = 0;
+        /** Required byte alignment for storage-buffer descriptor offsets. */
+        uint64_t min_storage_buffer_offset_alignment = 1;
     };
 
     /** Backend-neutral GPU allocator and residency budget snapshot. */

@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 SUMMARY_SCHEMA = "leisure.rhi_conformance.summary.v1"
-CAPABILITIES_SCHEMA = "leisure.rhi_capabilities.v2"
+CAPABILITIES_SCHEMA = "leisure.rhi_capabilities.v3"
 
 REQUIRED_CAPABILITY_KEYS: dict[str, type] = {
     "supports_compute": bool,
@@ -30,6 +30,7 @@ REQUIRED_CAPABILITY_KEYS: dict[str, type] = {
     "max_color_attachments": int,
     "max_texture_dimension_2d": int,
     "max_storage_buffer_range": int,
+    "min_storage_buffer_offset_alignment": int,
 }
 
 PUBLIC_TEXTURE_FORMATS = {

@@ -292,6 +292,8 @@ namespace leisure {
                 properties.limits.maxImageDimension2D;
             capabilities.max_storage_buffer_range =
                 properties.limits.maxStorageBufferRange;
+            capabilities.min_storage_buffer_offset_alignment =
+                properties.limits.minStorageBufferOffsetAlignment;
             return capabilities;
         }
 

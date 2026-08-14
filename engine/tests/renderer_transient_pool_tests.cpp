@@ -1,5 +1,6 @@
 #include <leisure/render/renderer_impl.h>
 
+#include "../src/render/buffer_alignment.h"
 #include "../src/render/texture_sampling_transform.h"
 #include "../src/render/transient_pool_policy.h"
 
@@ -16,6 +17,23 @@ TEST(RendererOptimizationPolicyTest, AutomaticInstancingCanBeDisabled) {
     EXPECT_FALSE(renderer.IsAutomaticInstancingEnabled());
     renderer.SetAutomaticInstancingEnabled(true);
     EXPECT_TRUE(renderer.IsAutomaticInstancingEnabled());
+}
+
+TEST(RendererOptimizationPolicyTest,
+     AutomaticInstanceBatchOffsetsRespectStorageBufferAlignment) {
+    constexpr size_t instance_size = 80;
+
+    EXPECT_EQ(render_detail::StorageBufferElementAlignment(instance_size, 1),
+              1u);
+    EXPECT_EQ(render_detail::StorageBufferElementAlignment(instance_size, 64),
+              4u);
+    EXPECT_EQ(render_detail::AlignStorageBufferElementIndex(
+                  3, instance_size, 64),
+              4u);
+    EXPECT_EQ(render_detail::AlignStorageBufferElementIndex(
+                  4, instance_size, 64),
+              4u);
+    EXPECT_EQ((4u * instance_size) % 64u, 0u);
 }
 
 TEST(RendererOptimizationPolicyTest, DepthPassCullingIsExplicitlyOptIn) {

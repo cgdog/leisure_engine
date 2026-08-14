@@ -658,6 +658,7 @@ RHIBackendCapabilities MetalRHIDevice::GetCapabilities() const {
           : 8192;
   capabilities.max_storage_buffer_range =
       static_cast<uint64_t>(device_->maxBufferLength());
+  capabilities.min_storage_buffer_offset_alignment = 1;
   return capabilities;
 }
 

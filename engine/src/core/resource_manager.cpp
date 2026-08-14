@@ -829,14 +829,19 @@ ResourceManager::ResourceManager(IRHIDevice *device,
                                  const ResourceLocator &locator)
     : device_(device), locator_(&locator) {
 
-  // Create default sampler
-  RHISamplerDesc sampler_desc;
-  sampler_desc.min_filter = RHISamplerFilter::Linear;
-  sampler_desc.mag_filter = RHISamplerFilter::Linear;
-  sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
-  sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
-  sampler_desc.max_anisotropy = 1.0f;
-  default_sampler_ = CreateRHISampler(device_, sampler_desc);
+  // CPU-only staging managers intentionally have no RHI device. Their model
+  // import path defers every texture and sampler publish to the owning live
+  // manager, so creating a default sampler here would be both invalid and
+  // misleading in diagnostics.
+  if (device_) {
+    RHISamplerDesc sampler_desc;
+    sampler_desc.min_filter = RHISamplerFilter::Linear;
+    sampler_desc.mag_filter = RHISamplerFilter::Linear;
+    sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
+    sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
+    sampler_desc.max_anisotropy = 1.0f;
+    default_sampler_ = CreateRHISampler(device_, sampler_desc);
+  }
 
   LOG_INFO("ResourceManager initialized");
 }

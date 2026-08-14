@@ -8,6 +8,7 @@
 #include "leisure/render/shader_asset.h"
 #include "leisure/rhi/rhi_command_buffer.h"
 #include "leisure/rhi/rhi_factory.h"
+#include "render/buffer_alignment.h"
 #include "render/shader_compiler.h"
 #include "render/texture_sampling_transform.h"
 #include "render/transient_pool_policy.h"
@@ -1545,6 +1546,7 @@ struct Renderer::AutoInstanceScratch {
   struct Batch {
     DrawCall representative;
     std::vector<InstanceData> instances;
+    size_t packed_instance_index = 0;
     bool active = false;
     bool emitted = false;
   };
@@ -1575,6 +1577,7 @@ struct Renderer::AutoInstanceScratch {
     Batch &batch = batches[index];
     batch.representative = representative;
     batch.instances.clear();
+    batch.packed_instance_index = 0;
     batch.active = false;
     batch.emitted = false;
     return index;
@@ -5498,11 +5501,21 @@ Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
 
   BufferHandle packed_instance_buffer = INVALID_BUFFER;
   if (packed_instance_count > 0) {
+    const uint64_t reported_alignment =
+        device_->GetCapabilities().min_storage_buffer_offset_alignment;
+    const size_t descriptor_offset_alignment = static_cast<size_t>(
+        std::min<uint64_t>(reported_alignment,
+                           std::numeric_limits<size_t>::max()));
     scratch.packed_instances.reserve(packed_instance_count);
     for (size_t batch_index = 0; batch_index < scratch.batch_count;
          ++batch_index) {
-      const AutoInstanceScratch::Batch &batch = scratch.batches[batch_index];
+      AutoInstanceScratch::Batch &batch = scratch.batches[batch_index];
       if (batch.instances.size() >= 2) {
+        batch.packed_instance_index =
+            render_detail::AlignStorageBufferElementIndex(
+                scratch.packed_instances.size(), sizeof(InstanceData),
+                descriptor_offset_alignment);
+        scratch.packed_instances.resize(batch.packed_instance_index);
         scratch.packed_instances.insert(scratch.packed_instances.end(),
                                         batch.instances.begin(),
                                         batch.instances.end());
@@ -5525,7 +5538,6 @@ Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
   }
 
   if (packed_instance_buffer != INVALID_BUFFER) {
-    size_t instance_offset = 0;
     for (size_t batch_index = 0; batch_index < scratch.batch_count;
          ++batch_index) {
       AutoInstanceScratch::Batch &batch = scratch.batches[batch_index];
@@ -5537,10 +5549,9 @@ Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
       batch.representative.model_matrix = Mat4(1.0f);
       batch.representative.instance_buffer = packed_instance_buffer;
       batch.representative.instance_buffer_offset =
-          instance_offset * sizeof(InstanceData);
+          batch.packed_instance_index * sizeof(InstanceData);
       batch.representative.instance_count =
           static_cast<uint32_t>(batch.instances.size());
-      instance_offset += batch.instances.size();
       ++result.instanced_batch_count;
       result.instanced_instance_count += batch.instances.size();
       result.draw_reduction_count += batch.instances.size() - 1;

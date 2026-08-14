@@ -978,6 +978,7 @@ RHIBackendCapabilities D3D12RHIDevice::GetCapabilities() const {
   capabilities.max_color_attachments = D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT;
   capabilities.max_texture_dimension_2d = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
   capabilities.max_storage_buffer_range = 128ull * 1024ull * 1024ull;
+  capabilities.min_storage_buffer_offset_alignment = 1;
   return capabilities;
 }
 

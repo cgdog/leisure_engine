@@ -407,6 +407,7 @@ deciding whether to run or skip a case. The first capability snapshot includes:
 - `max_color_attachments`
 - `max_texture_dimension_2d`
 - `max_storage_buffer_range`
+- `min_storage_buffer_offset_alignment`
 - `GetTextureFormatFeatures(format)` for per-format sampled/attachment/
   storage/transfer/filter/blit support
 - `ChooseSupportedTextureFormat(...)` for backend-neutral format fallback

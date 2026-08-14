@@ -375,7 +375,7 @@ bool WriteBackendCapabilitiesArtifact(const IRHIDevice &device) {
 
   const RHIBackendCapabilities capabilities = device.GetCapabilities();
   out << "{\n";
-  out << "  \"schema\": \"leisure.rhi_capabilities.v2\",\n";
+  out << "  \"schema\": \"leisure.rhi_capabilities.v3\",\n";
   out << "  \"backend\": \""
       << EscapeJson(GetRHIBackendName(device.GetBackend())) << "\",\n";
   out << "  \"device_name\": \"" << EscapeJson(device.GetDeviceName())
@@ -417,7 +417,9 @@ bool WriteBackendCapabilitiesArtifact(const IRHIDevice &device) {
   out << "    \"max_texture_dimension_2d\": "
       << capabilities.max_texture_dimension_2d << ",\n";
   out << "    \"max_storage_buffer_range\": "
-      << capabilities.max_storage_buffer_range << "\n";
+      << capabilities.max_storage_buffer_range << ",\n";
+  out << "    \"min_storage_buffer_offset_alignment\": "
+      << capabilities.min_storage_buffer_offset_alignment << "\n";
   out << "  },\n";
   out << "  \"texture_formats\": [\n";
   const auto &formats = AllTextureFormats();
@@ -808,6 +810,7 @@ TEST_P(RHIConformanceTest, DeviceAndCapabilitiesAreConsistent) {
   if (capabilities.supports_buffer_readback) {
     EXPECT_GT(capabilities.max_storage_buffer_range, 0u);
   }
+  EXPECT_GT(capabilities.min_storage_buffer_offset_alignment, 0u);
   if (capabilities.supports_texture_readback) {
     EXPECT_GT(capabilities.max_texture_dimension_2d, 0u);
   }

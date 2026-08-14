@@ -46,6 +46,7 @@ public:
               const RenderFrameData &frame_data);
   bool AddRenderGraphPasses(RenderGraph &graph,
                             const RenderFrameData &frame_data);
+  bool NeedsDepthInitialization() const { return !depth_layers_initialized_; }
   void ApplyToParameters(ShaderParameterBlock *parameters) const;
 
   CascadedShadowConfig &GetConfig() { return config_; }
