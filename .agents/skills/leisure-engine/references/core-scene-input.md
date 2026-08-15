@@ -12,6 +12,8 @@
 - Runtime paths and logical resource lookup live in `runtime_paths.h`, `resource_locator.h`, and `docs/RUNTIME_RESOURCE_PATH_ARCHITECTURE.md`. Missing resource candidates canonicalize their deepest existing prefix and then append the missing suffix, while existing symlinks are still resolved before mount-boundary validation.
 - macOS AppKit/screen-saver hosts can supply an external `CAMetalLayer`, drive frames with `Engine::Tick`, forward input, and notify framebuffer resizing. Follow `docs/MACOS_EXTERNAL_SURFACE_HOST.md`; the host retains the layer and owns AppKit events.
 
+- Windows tray publication extracts the current executable's first embedded icon; `IDI_APPLICATION` is only the fail-safe when the product has no usable icon resource.
+
 ## Scene and components
 
 - `Scene` owns a handle-based node hierarchy. `SceneNode` supplies parent/child transforms, enabled state, layers, and component ownership; it has no mesh/material or draw-submission facade. Renderable nodes attach one explicit `MeshRenderer` component.

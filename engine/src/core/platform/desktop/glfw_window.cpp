@@ -1712,12 +1712,41 @@ namespace leisure {
             data.hWnd = tray_owner_window_;
             data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
             data.uCallbackMessage = kTrayCallbackMessage;
-            data.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+            HICON extracted_large_icon = nullptr;
+            HICON extracted_small_icon = nullptr;
+            std::wstring executable_path(32768, L'\0');
+            const DWORD executable_path_length = GetModuleFileNameW(
+                nullptr, executable_path.data(),
+                static_cast<DWORD>(executable_path.size()));
+            bool owns_extracted_icon = false;
+            if (executable_path_length > 0 &&
+                executable_path_length <
+                    static_cast<DWORD>(executable_path.size())) {
+                executable_path.resize(executable_path_length);
+                owns_extracted_icon = ExtractIconExW(
+                    executable_path.c_str(), 0, &extracted_large_icon,
+                    &extracted_small_icon, 1) > 0;
+            }
+            data.hIcon = extracted_small_icon
+                ? extracted_small_icon
+                : extracted_large_icon
+                    ? extracted_large_icon
+                    : LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
             const std::wstring tooltip = Utf8ToWide(config.tooltip);
             wcsncpy_s(data.szTip, tooltip.empty() ? L"Leisure Engine" :
                       tooltip.c_str(), _TRUNCATE);
             const DWORD action = tray_icon_visible_ ? NIM_MODIFY : NIM_ADD;
-            if (!Shell_NotifyIconW(action, &data)) {
+            const bool notified = Shell_NotifyIconW(action, &data) != FALSE;
+            if (owns_extracted_icon) {
+                if (extracted_small_icon) {
+                    DestroyIcon(extracted_small_icon);
+                }
+                if (extracted_large_icon &&
+                    extracted_large_icon != extracted_small_icon) {
+                    DestroyIcon(extracted_large_icon);
+                }
+            }
+            if (!notified) {
                 if (!tray_icon_visible_) DestroyTrayOwnerWindow();
                 return false;
             }
