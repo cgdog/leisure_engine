@@ -83,6 +83,13 @@ enum class PostProcessDomain : uint8_t {
   AfterToneMap,
 };
 
+/** Selects whether an effect runs in the ordinary scene-post chain or at a
+ * forward-transparent composition boundary. */
+enum class PostProcessPlacement : uint8_t {
+  AfterScene,
+  BeforeTransparentPriority,
+};
+
 /** Stable identity and ordering constraints for one effect node. */
 struct PostProcessEffectMetadata {
   std::string id;
@@ -90,6 +97,8 @@ struct PostProcessEffectMetadata {
   PostProcessDomain domain = PostProcessDomain::BeforeToneMap;
   std::vector<std::string> run_after;
   std::vector<std::string> run_before;
+  PostProcessPlacement placement = PostProcessPlacement::AfterScene;
+  int32_t transparent_priority = 0;
 };
 
 /** Stable topological order for one effect domain. */
@@ -97,6 +106,11 @@ bool BuildPostProcessEffectOrder(
     const std::vector<PostProcessEffectMetadata> &effects,
     PostProcessDomain domain, std::vector<size_t> *order,
     std::string *error = nullptr);
+
+/** Returns the sorted unique forward-transparent boundaries requested by
+ * effect metadata. Disabled-effect filtering remains the owner's job. */
+std::vector<int32_t> BuildPostProcessTransparentBoundaryPriorities(
+    const std::vector<PostProcessEffectMetadata> &effects);
 
 /** Services exposed to an effect while it contributes its graph subgraph. */
 struct PostProcessEffectBuildContext {
@@ -229,6 +243,17 @@ public:
   AddRenderGraphPasses(RenderGraph &graph, uint32_t image_index,
                        const RenderFrameData &frame_data,
                        const SceneRenderGraphOutputs &scene_outputs);
+
+  /** Returns enabled forward-transparent boundaries required this frame. */
+  std::vector<int32_t> ActiveTransparentBoundaryPriorities() const;
+
+  /** Runs enabled HDR effects placed immediately before one transparent
+   * priority and returns the new full-resolution HDR color. */
+  RenderGraphTextureView AddTransparentBoundaryRenderGraphPasses(
+      RenderGraph &graph, uint32_t image_index,
+      const RenderFrameData &frame_data,
+      const SceneRenderGraphOutputs &scene_outputs,
+      int32_t transparent_priority);
 
 private:
   TechniqueHandle CreateFullscreenTechnique(ShaderModuleHandle fragment_shader);

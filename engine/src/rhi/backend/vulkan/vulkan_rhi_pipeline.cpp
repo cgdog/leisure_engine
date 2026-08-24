@@ -74,6 +74,8 @@ VkFormat ToVkAttachmentFormat(RHIFormat format) {
         case RHIFormat::R8G8B8A8_SRGB: return VK_FORMAT_R8G8B8A8_SRGB;
         case RHIFormat::R16G16B16A16_SFLOAT:
             return VK_FORMAT_R16G16B16A16_SFLOAT;
+        case RHIFormat::R32_SFLOAT: return VK_FORMAT_R32_SFLOAT;
+        case RHIFormat::R32G32_SFLOAT: return VK_FORMAT_R32G32_SFLOAT;
         case RHIFormat::D32_SFLOAT: return VK_FORMAT_D32_SFLOAT;
         default: return VK_FORMAT_UNDEFINED;
     }

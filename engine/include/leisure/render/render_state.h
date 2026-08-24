@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 #include "leisure/rhi/rhi_constants.h"
@@ -59,6 +60,31 @@ constexpr RenderQueue ResolveRenderQueue(
 
 constexpr uint8_t RenderQueueOrder(RenderQueue queue) {
     return static_cast<uint8_t>(queue);
+}
+
+/** Stable ordering shared by serial and parallel transparent preparation. */
+constexpr bool TransparentDrawOrderBefore(
+    int32_t lhs_priority, float lhs_distance_sq, size_t lhs_source_index,
+    int32_t rhs_priority, float rhs_distance_sq, size_t rhs_source_index) {
+    if (lhs_priority != rhs_priority) {
+        return lhs_priority < rhs_priority;
+    }
+    if (lhs_distance_sq != rhs_distance_sq) {
+        return lhs_distance_sq > rhs_distance_sq;
+    }
+    return lhs_source_index < rhs_source_index;
+}
+
+/**
+ * A priority layer has one renderer-owned scene-color meaning.
+ *
+ * Both semantics use the portable gSceneColor binding, so mixing them within
+ * one priority would make otherwise distance-sorted draws observe different
+ * inputs only by accident. Put those materials in distinct priorities.
+ */
+constexpr bool TransparentPriorityFrameInputsAdmit(
+    bool uses_opaque_scene_color, bool uses_composited_scene_color) {
+    return !(uses_opaque_scene_color && uses_composited_scene_color);
 }
 
 }  // namespace leisure

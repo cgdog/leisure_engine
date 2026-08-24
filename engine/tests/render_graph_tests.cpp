@@ -1743,6 +1743,73 @@ TEST(RenderGraphTest, TransientAttachmentLoadConsumesPreviousVersion) {
   EXPECT_EQ(compiled.passes[1].name, "load");
 }
 
+TEST(RenderGraphTest,
+     TransientAttachmentLoadKeepsPredecessorPhysicalAllocation) {
+  RenderGraph graph;
+  RenderTextureDesc desc;
+  desc.width = 320;
+  desc.height = 180;
+  desc.format = RHIFormat::R16G16B16A16_SFLOAT;
+  const RenderGraphTextureHandle decoy = graph.CreateTexture(desc);
+  const RenderGraphTextureHandle color = graph.CreateTexture(desc);
+
+  RenderGraphTextureView decoy_cleared;
+  graph.AddPass(
+      "clear decoy",
+      [decoy, &decoy_cleared](RenderGraphPassBuilder &builder) {
+        decoy_cleared = builder.WriteColor(
+            decoy, RenderGraphAttachmentOps::ClearColorStore(1, 0, 0, 1));
+      },
+      [](const RenderGraphContext &) { return true; });
+
+  RenderGraphTextureView color_cleared;
+  graph.AddPass(
+      "clear color",
+      [color, &color_cleared](RenderGraphPassBuilder &builder) {
+        color_cleared = builder.WriteColor(
+            color, RenderGraphAttachmentOps::ClearColorStore(0, 1, 0, 1));
+      },
+      [](const RenderGraphContext &) { return true; });
+
+  graph.AddPass(
+      "keep decoy live",
+      [decoy_cleared](RenderGraphPassBuilder &builder) {
+        builder.SetSideEffect();
+        builder.ReadSampledTexture(decoy_cleared);
+      },
+      [](const RenderGraphContext &) { return true; });
+
+  RenderGraphTextureView color_loaded;
+  graph.AddPass(
+      "load color",
+      [&color_cleared, &color_loaded](RenderGraphPassBuilder &builder) {
+        color_loaded = builder.WriteColor(
+            color_cleared, RenderGraphAttachmentOps::LoadStore());
+      },
+      [](const RenderGraphContext &) { return true; });
+  graph.ExportTexture(color_loaded);
+
+  const RenderGraphCompileResult compiled = graph.Compile();
+  ASSERT_TRUE(compiled.valid) << compiled.DebugDump();
+
+  const auto allocation_for = [&compiled](RenderGraphTextureView view) {
+    const auto mapping = std::find_if(
+        compiled.aliasing_plan.resource_allocations.begin(),
+        compiled.aliasing_plan.resource_allocations.end(),
+        [view](const RenderGraphTransientResourceAllocation &candidate) {
+          return candidate.resource ==
+                 RenderGraphResource::TransientTexture(view.texture);
+        });
+    EXPECT_NE(mapping, compiled.aliasing_plan.resource_allocations.end());
+    return mapping == compiled.aliasing_plan.resource_allocations.end()
+               ? UINT32_MAX
+               : mapping->allocation_index;
+  };
+
+  EXPECT_NE(allocation_for(decoy_cleared), allocation_for(color_cleared));
+  EXPECT_EQ(allocation_for(color_cleared), allocation_for(color_loaded));
+}
+
 TEST(RenderGraphTest, CompileRejectsAttachmentFormatMismatch) {
   RenderGraph graph;
   RenderTextureDesc depth_desc;
@@ -2160,6 +2227,27 @@ TEST(RenderGraphTest, PostProcessEffectOrderHonorsBeforeAndAfterEdges) {
   EXPECT_EQ(effects[order[1]].id, "color");
   EXPECT_EQ(effects[order[2]].id, "vignette");
   EXPECT_TRUE(error.empty());
+}
+
+TEST(RenderGraphTest, PostProcessTransparentBoundariesAreSortedAndUnique) {
+  const std::vector<PostProcessEffectMetadata> effects = {
+      {.id = "ordinary", .domain = PostProcessDomain::HDR},
+      {.id = "glass_medium",
+       .domain = PostProcessDomain::HDR,
+       .placement = PostProcessPlacement::BeforeTransparentPriority,
+       .transparent_priority = 100},
+      {.id = "water_medium",
+       .domain = PostProcessDomain::HDR,
+       .placement = PostProcessPlacement::BeforeTransparentPriority,
+       .transparent_priority = 50},
+      {.id = "water_scatter",
+       .domain = PostProcessDomain::HDR,
+       .placement = PostProcessPlacement::BeforeTransparentPriority,
+       .transparent_priority = 50},
+  };
+
+  EXPECT_EQ(BuildPostProcessTransparentBoundaryPriorities(effects),
+            (std::vector<int32_t>{50, 100}));
 }
 
 TEST(RenderGraphTest, BloomPyramidBuildsMonotonicMipDescriptions) {

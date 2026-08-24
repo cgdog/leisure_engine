@@ -243,6 +243,17 @@
       "target": "spirv"
     },
     {
+      "artifact": "post_processing/depth_snapshot.frag.spv",
+      "artifact_sha256": "cf1537d1b0f44691f27be311c60d4229af504c1327ca17ba0b90dcc5f51245f6",
+      "artifact_size_bytes": 1016,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "post_processing/depth_snapshot.frag.slang",
+      "source_sha256": "dfb262de96553914a24eec47199907f4e8b28f16877c12b9a60364f416b04926",
+      "source_size_bytes": 462,
+      "target": "spirv"
+    },
+    {
       "artifact": "post_processing/fullscreen.vert.spv",
       "artifact_sha256": "679389ca3457c392faed704d14220ac4a739c94f1ee2b160b84d1a3e7dc22445",
       "artifact_size_bytes": 1284,

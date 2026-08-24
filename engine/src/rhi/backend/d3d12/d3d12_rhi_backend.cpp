@@ -1088,6 +1088,7 @@ public:
     discard_texture_colors_on_end_ = false;
     discard_texture_depth_on_end_ = false;
     active_rendering_contents_ = RHIRenderingContents::Inline;
+    debug_label_depth_ = 0;
     has_bundle_viewport_ = false;
     has_bundle_scissor_ = false;
     bundle_descriptor_heap_count_ = 0;
@@ -1099,7 +1100,7 @@ public:
   }
   RHICommandBufferLevel GetLevel() const override { return desc_.level; }
   bool End() override {
-    if (!recording_ ||
+    if (!recording_ || debug_label_depth_ != 0 ||
         !CheckHR(list_->Close(), desc_.level == RHICommandBufferLevel::Secondary
                                      ? "D3D12 bundle close"
                                      : "D3D12 command list close")) {
@@ -1110,8 +1111,24 @@ public:
     return true;
   }
   bool Clear(const float clear_color[4]) override;
-  bool BeginDebugLabel(std::string_view) override { return true; }
-  bool EndDebugLabel() override { return true; }
+  bool BeginDebugLabel(std::string_view label) override {
+    if (!recording_ || !list_ || label.empty()) {
+      return false;
+    }
+    const std::string label_text(label);
+    list_->BeginEvent(1u, label_text.c_str(),
+                      static_cast<UINT>(label_text.size() + 1u));
+    ++debug_label_depth_;
+    return true;
+  }
+  bool EndDebugLabel() override {
+    if (!recording_ || !list_ || debug_label_depth_ == 0) {
+      return false;
+    }
+    list_->EndEvent();
+    --debug_label_depth_;
+    return true;
+  }
   bool BeginSwapchainRendering(IRHISwapchain *swapchain, uint32_t image_index,
                                const float *clear_color,
                                bool use_depth_attachment,
@@ -1209,6 +1226,7 @@ public:
   void Reset() override {
     recording_ = false;
     closed_ = false;
+    debug_label_depth_ = 0;
   }
 
   bool IsClosed() const { return closed_ && list_; }
@@ -1259,6 +1277,7 @@ private:
       transient_allocations_;
   bool recording_ = false;
   bool closed_ = false;
+  uint32_t debug_label_depth_ = 0;
   bool has_bundle_viewport_ = false;
   bool has_bundle_scissor_ = false;
   D3D12_VIEWPORT bundle_viewport_{};

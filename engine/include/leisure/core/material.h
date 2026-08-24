@@ -57,6 +57,16 @@ public:
   const RenderState &GetRenderState() const { return render_state_; }
   RenderState &GetRenderState() { return render_state_; }
   void SetRenderState(const RenderState &state) { render_state_ = state; }
+  /**
+   * Orders blended surfaces independently of camera distance.
+   *
+   * Lower priorities are composed first. Draws with the same priority retain
+   * the renderer's stable back-to-front distance ordering.
+   */
+  void SetTransparentPriority(int32_t priority) {
+    transparent_priority_ = priority;
+  }
+  int32_t GetTransparentPriority() const { return transparent_priority_; }
   /** Selects opaque, cutout, or blended surface coverage. */
   void SetAlphaMode(MaterialAlphaMode mode) { alpha_mode_ = mode; }
   MaterialAlphaMode GetAlphaMode() const { return alpha_mode_; }
@@ -160,6 +170,7 @@ private:
   ShaderHandle shader_ = INVALID_SHADER;
   uint64_t shader_version_ = 0;
   RenderState render_state_;
+  int32_t transparent_priority_ = 0;
   MaterialAlphaMode alpha_mode_ = MaterialAlphaMode::Opaque;
   float alpha_cutoff_ = 0.5f;
   bool double_sided_ = false;
@@ -187,6 +198,15 @@ public:
   void ClearRenderStateOverride() { render_state_override_.reset(); }
   const std::optional<RenderState> &GetRenderStateOverride() const {
     return render_state_override_;
+  }
+  void SetTransparentPriority(int32_t priority) {
+    transparent_priority_override_ = priority;
+  }
+  void ClearTransparentPriorityOverride() {
+    transparent_priority_override_.reset();
+  }
+  const std::optional<int32_t> &GetTransparentPriorityOverride() const {
+    return transparent_priority_override_;
   }
 
   void SetFloatDynamic(const std::string &name, float value) {
@@ -280,6 +300,7 @@ private:
   MaterialHandle parent_ = INVALID_MATERIAL;
   MaterialParameters overrides_;
   std::optional<RenderState> render_state_override_;
+  std::optional<int32_t> transparent_priority_override_;
   std::vector<std::string> enabled_keywords_;
   std::vector<std::string> disabled_keywords_;
 };

@@ -60,6 +60,12 @@
   state belongs to Material/MaterialInstance. Runtime hot reload polls shader
   assets/stages when enabled.
 - `Shader`, `ShaderLayout`, `Material`, and `MaterialInstance` form the high-level API. Set typed scalar/vector/matrix/texture/buffer parameters; let reflection and pipeline variants select compatible layouts.
+- `Material::transparent_priority` (and the sparse `MaterialInstance`
+  override) orders blended layers before the existing stable far-to-near sort:
+  lower priorities compose first, then equal-priority draws retain distance and
+  submission ordering. Keep ordinary interior transparency at the default
+  priority and assign overlay panes a later priority when they must observe the
+  interior result.
 - glTF imports preserve `alphaMode`, `alphaCutoff`, and `doubleSided` in the
   Material contract. `BLEND` maps to the transparent queue, while `MASK`
   remains depth-writing opaque coverage and uses alpha-tested forward and CSM
@@ -70,9 +76,19 @@
   deferred, UI, and post-process infrastructure. Feature demonstrations such as
   Blinn-Phong, refraction, scattering, particles, gizmos, and custom shaders
   are game assets below `examples/`. A `.leshader` that samples the opaque
-  scene declares `frame_inputs: ["scene_color"]`; renderer behavior must use
-  that semantic contract, never a shader-name convention. Refraction materials
-  stay in the Transparent queue with fixed-function alpha blending disabled.
+  color/depth state declares the required `frame_inputs`, for example
+  `["scene_color", "scene_depth"]`; renderer behavior must use that semantic
+  contract, never a shader-name convention. `scene_color` resolves as
+  `gSceneColor`. A transparent Shader may instead declare
+  `composited_scene_color`; the same portable binding then samples a transient
+  snapshot containing all lower transparent-priority layers. Do not mix
+  `scene_color` and `composited_scene_color` within one priority: Renderer
+  rejects that ambiguous group. `scene_depth` resolves as `gSceneDepth`, an
+  `R32_SFLOAT` opaque-depth snapshot kept separate from the original
+  depth-write attachment. Refraction materials stay in the Transparent queue
+  with fixed-function alpha blending disabled. When adding a sampled
+  render-target format, close every backend's texture-format,
+  attachment-format, and byte-size mappings together.
 - Read `docs/SHADER_MATERIAL_ARCHITECTURE.md` and ADRs before changing shader/material ownership or contracts.
 
 ## Asset/build contract

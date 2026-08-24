@@ -21,16 +21,24 @@ render target、vertex layout 和 pass 语义延迟解析 PSO。Shader、Materia
 - 合法静态关键字；
 - Forward、GBuffer、ShadowCaster、DepthOnly 等语义 pass；
 - 每个 pass 的 stage source 和 entry point；
-- 需要 Renderer 准备的显式帧输入，例如 `frame_inputs: ["scene_color"]`。
+- 需要 Renderer 准备的显式帧输入，例如
+  `frame_inputs: ["scene_color", "scene_depth"]`。`scene_color` 提供 opaque
+  color copy；`composited_scene_color` 则让同一 `gSceneColor` 读取低优先级透明层已合成
+  颜色的 transient snapshot；`scene_depth` 提供独立 `R32_SFLOAT` opaque depth
+  snapshot。只声明实际需要的输入，Renderer 才会插入对应 snapshot pass。同一透明
+  优先级不得同时出现两种 color 语义，否则 Renderer fail closed，避免同一稳定距离
+  序列中的绑定含义漂移。
 
 Shader 不保存每个对象的值，不暴露 backend PSO，也不负责一帧内资源生命周期。
 Renderer 必须按 `frame_inputs` 语义准备帧资源，不能用 Shader 显示名称推断特殊行为。
 
 ### Material 与 MaterialInstance
 
-`Material` 是可序列化的场景资源，保存 `ShaderHandle`、schema-conformant 参数、规范化关键字和
-固定功能 `RenderState`。`MaterialInstance` 是父链上的稀疏差量；解析后必须得到普通 Material
-快照，循环父链、未知关键字和 schema 类型错误必须在进入 draw 队列前失败或确定性迁移。
+`Material` 是可序列化的场景资源，保存 `ShaderHandle`、schema-conformant 参数、规范化关键字、
+固定功能 `RenderState` 与透明层 `transparent_priority`。较小 priority 先合成，同组继续按距离
+由远到近并以提交序稳定；`MaterialInstance` 可稀疏覆盖该 priority。实例是父链上的稀疏差量；
+解析后必须得到普通 Material 快照，循环父链、未知关键字和 schema 类型错误必须在进入 draw
+队列前失败或确定性迁移。
 
 材质参数只允许引用持久 renderer resource。RenderGraph transient resource 不能进入 Material，
 否则材质寿命会错误地跨越 graph-local 资源寿命。

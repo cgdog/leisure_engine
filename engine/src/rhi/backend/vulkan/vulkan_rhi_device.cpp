@@ -362,8 +362,33 @@ namespace leisure {
             extensions->push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
 #endif
 
-            if (config_.enable_debug_validation) {
+            uint32_t extension_count = 0;
+            if (vkEnumerateInstanceExtensionProperties(
+                    nullptr, &extension_count, nullptr) != VK_SUCCESS) {
+                LOG_ERROR("Failed to enumerate Vulkan instance extensions");
+                return false;
+            }
+            std::vector<VkExtensionProperties> available_extensions(
+                extension_count);
+            if (extension_count > 0 &&
+                vkEnumerateInstanceExtensionProperties(
+                    nullptr, &extension_count, available_extensions.data()) !=
+                    VK_SUCCESS) {
+                LOG_ERROR("Failed to query Vulkan instance extensions");
+                return false;
+            }
+            const bool debug_utils_available = std::any_of(
+                available_extensions.begin(), available_extensions.end(),
+                [](const VkExtensionProperties& extension) {
+                    return strcmp(extension.extensionName,
+                                  VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0;
+                });
+            if (debug_utils_available) {
                 extensions->push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+            } else if (config_.enable_debug_validation) {
+                LOG_ERROR("Vulkan debug validation requires {}",
+                          VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+                return false;
             }
 
             return true;

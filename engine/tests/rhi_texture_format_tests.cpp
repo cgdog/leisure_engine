@@ -49,6 +49,10 @@ TEST(RHITextureFormatTest, VulkanMappingIsExplicit) {
               VK_FORMAT_B8G8R8A8_SRGB);
     EXPECT_EQ(ToVulkanFormat(RHIFormat::R16G16B16A16_SFLOAT),
               VK_FORMAT_R16G16B16A16_SFLOAT);
+    EXPECT_EQ(ToVulkanFormat(RHIFormat::R32_SFLOAT),
+              VK_FORMAT_R32_SFLOAT);
+    EXPECT_EQ(ToVulkanFormat(RHIFormat::R32G32_SFLOAT),
+              VK_FORMAT_R32G32_SFLOAT);
     EXPECT_EQ(ToVulkanFormat(RHIFormat::D32_SFLOAT),
               VK_FORMAT_D32_SFLOAT);
 
@@ -57,6 +61,10 @@ TEST(RHITextureFormatTest, VulkanMappingIsExplicit) {
     EXPECT_EQ(format, RHIFormat::B8G8R8A8_SRGB);
     EXPECT_TRUE(FromVulkanFormat(VK_FORMAT_BC7_SRGB_BLOCK, &format));
     EXPECT_EQ(format, RHIFormat::BC7_SRGB_BLOCK);
+    EXPECT_TRUE(FromVulkanFormat(VK_FORMAT_R32_SFLOAT, &format));
+    EXPECT_EQ(format, RHIFormat::R32_SFLOAT);
+    EXPECT_TRUE(FromVulkanFormat(VK_FORMAT_R32G32_SFLOAT, &format));
+    EXPECT_EQ(format, RHIFormat::R32G32_SFLOAT);
     EXPECT_FALSE(FromVulkanFormat(VK_FORMAT_UNDEFINED, &format));
     EXPECT_FALSE(FromVulkanFormat(VK_FORMAT_R8G8B8_UNORM, nullptr));
 }

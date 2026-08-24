@@ -142,6 +142,10 @@ enum class ShaderPassType : uint8_t {
 /** Renderer-produced frame resources explicitly required by a Shader. */
 enum class ShaderFrameInput : uint32_t {
   SceneColor = 1u << 0,
+  /** Opaque-scene device depth copied before transparent composition. */
+  SceneDepth = 1u << 1,
+  /** Color composed through all lower transparent-priority layers. */
+  CompositedSceneColor = 1u << 2,
 };
 
 using ShaderFrameInputMask = uint32_t;
@@ -209,6 +213,9 @@ struct SceneRenderPassDesc {
   bool frustum_culling = true;
   ShaderPassType shader_pass = ShaderPassType::Forward;
   SceneRenderQueueFilter queue_filter = SceneRenderQueueFilter::All;
+  /** Restricts a transparent pass to one exact material priority. */
+  bool use_transparent_priority_filter = false;
+  int32_t transparent_priority = 0;
 
   /** Overrides the pass camera with a complete RenderView. */
   void SetRenderView(const RenderView &view) {

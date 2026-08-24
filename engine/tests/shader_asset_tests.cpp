@@ -116,18 +116,20 @@ TEST_F(ShaderAssetTest, LoadsPropertiesKeywordsPassStateAndRelativeStages) {
   Write("shaders/basic.leshader", R"json(
 {
   "name": "Game/Basic",
-  "frame_inputs": ["scene_color"],
+  "frame_inputs": ["scene_color", "scene_depth", "composited_scene_color"],
   "properties": {
     "baseColor": {"type": "vector4", "default": [1, 0.5, 0.25, 1]},
     "albedo": {"type": "texture2D", "default": "white"}
   },
   "keywords": ["USE_ALBEDO"],
-  "passes": [{
-    "name": "Forward",
-    "type": "Forward",
-    "vertex": {"source": "./stages/basic.vert.slang"},
-    "fragment": {"source": "./stages/basic.frag.slang", "entry": "main"}
-  }]
+  "passes": [
+    {
+      "name": "Forward",
+      "type": "Forward",
+      "vertex": {"source": "./stages/basic.vert.slang"},
+      "fragment": {"source": "./stages/basic.frag.slang", "entry": "main"}
+    }
+  ]
 }
 )json");
 
@@ -138,7 +140,9 @@ TEST_F(ShaderAssetTest, LoadsPropertiesKeywordsPassStateAndRelativeStages) {
   EXPECT_EQ(result.identifier, "game://shaders/basic.leshader");
   EXPECT_EQ(result.desc.name, "Game/Basic");
   EXPECT_EQ(result.desc.required_frame_inputs,
-            ShaderFrameInputBit(ShaderFrameInput::SceneColor));
+            ShaderFrameInputBit(ShaderFrameInput::SceneColor) |
+                ShaderFrameInputBit(ShaderFrameInput::SceneDepth) |
+                ShaderFrameInputBit(ShaderFrameInput::CompositedSceneColor));
   ASSERT_EQ(result.desc.properties.size(), 2u);
   EXPECT_EQ(result.desc.properties[0].name, "albedo");
   EXPECT_EQ(result.desc.properties[0].type, ShaderPropertyType::Texture2D);
@@ -973,6 +977,7 @@ TEST(BuiltinShaderSchemaTest, MaterialInstancesResolveSparseParentOverrides) {
   base.SetVector4(leisure::ParameterId::Literal("baseColor"), Vec4(1.0f));
   base.EnableKeyword("USE_DETAIL");
   base.GetRenderState().polygon_mode = PolygonMode::Line;
+  base.SetTransparentPriority(4);
   const MaterialHandle base_handle = renderer.CreateMaterialResource(base);
   ASSERT_NE(base_handle, INVALID_MATERIAL);
 
@@ -983,6 +988,7 @@ TEST(BuiltinShaderSchemaTest, MaterialInstancesResolveSparseParentOverrides) {
   first_state.blend_enable = true;
   first_state.render_queue = RenderQueue::Transparent;
   first.SetRenderState(first_state);
+  first.SetTransparentPriority(12);
   const MaterialHandle first_handle =
       renderer.CreateMaterialInstanceResource(first);
   ASSERT_NE(first_handle, INVALID_MATERIAL);
@@ -1001,11 +1007,25 @@ TEST(BuiltinShaderSchemaTest, MaterialInstancesResolveSparseParentOverrides) {
   ASSERT_NE(resolved.GetParameters().GetValue("roughnessFactor"), nullptr);
   EXPECT_EQ(resolved.GetShaderVersion(), 1u);
   EXPECT_EQ(resolved.GetRenderState(), first_state);
+  EXPECT_EQ(resolved.GetTransparentPriority(), 12);
 
   MaterialInstance cycle = first;
   cycle.SetParent(second_handle);
   EXPECT_FALSE(renderer.UpdateMaterialInstanceResource(first_handle, cycle));
   EXPECT_TRUE(renderer.ResolveMaterialResource(first_handle, &resolved));
+}
+
+TEST(TransparentOrderingTest, PriorityThenDistanceThenSubmissionIsStable) {
+  EXPECT_TRUE(TransparentDrawOrderBefore(0, 1.0f, 8, 4, 100.0f, 0));
+  EXPECT_FALSE(TransparentDrawOrderBefore(4, 100.0f, 0, 0, 1.0f, 8));
+  EXPECT_TRUE(TransparentDrawOrderBefore(4, 25.0f, 9, 4, 16.0f, 0));
+  EXPECT_FALSE(TransparentDrawOrderBefore(4, 16.0f, 0, 4, 25.0f, 9));
+  EXPECT_TRUE(TransparentDrawOrderBefore(4, 25.0f, 2, 4, 25.0f, 3));
+  EXPECT_TRUE(TransparentPriorityFrameInputsAdmit(false, false));
+  EXPECT_TRUE(TransparentPriorityFrameInputsAdmit(true, false));
+  EXPECT_TRUE(TransparentPriorityFrameInputsAdmit(false, true));
+  EXPECT_FALSE(TransparentPriorityFrameInputsAdmit(true, true));
+
 }
 
 TEST(BuiltinErrorShaderTest, ReloadPreservesHandleAndAdvancesVersion) {

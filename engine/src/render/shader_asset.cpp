@@ -737,6 +737,12 @@ ShaderAssetLoadResult LoadShaderAsset(const ResourceLocator &locator,
       if (name == "scene_color") {
         desc.required_frame_inputs |=
             ShaderFrameInputBit(ShaderFrameInput::SceneColor);
+      } else if (name == "scene_depth") {
+        desc.required_frame_inputs |=
+            ShaderFrameInputBit(ShaderFrameInput::SceneDepth);
+      } else if (name == "composited_scene_color") {
+        desc.required_frame_inputs |=
+            ShaderFrameInputBit(ShaderFrameInput::CompositedSceneColor);
       } else {
         return Failure(ShaderAssetError::InvalidSchema, canonical_identifier,
                        "Unknown shader frame input '" + name + "'");

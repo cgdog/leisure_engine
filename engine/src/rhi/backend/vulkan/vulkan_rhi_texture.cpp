@@ -477,6 +477,10 @@ static size_t BytesPerPixel(RHIFormat format) {
     return 8;
   case RHIFormat::R16G16_SFLOAT:
     return 4;
+  case RHIFormat::R32_SFLOAT:
+    return 4;
+  case RHIFormat::R32G32_SFLOAT:
+    return 8;
   case RHIFormat::R32G32B32A32_SFLOAT:
     return 16;
   default:

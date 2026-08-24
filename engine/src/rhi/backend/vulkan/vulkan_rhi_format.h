@@ -22,6 +22,10 @@ inline VkFormat ToVulkanFormat(RHIFormat format) {
             return VK_FORMAT_R16G16B16A16_SFLOAT;
         case RHIFormat::R16G16_SFLOAT:
             return VK_FORMAT_R16G16_SFLOAT;
+        case RHIFormat::R32_SFLOAT:
+            return VK_FORMAT_R32_SFLOAT;
+        case RHIFormat::R32G32_SFLOAT:
+            return VK_FORMAT_R32G32_SFLOAT;
         case RHIFormat::R32G32B32A32_SFLOAT:
             return VK_FORMAT_R32G32B32A32_SFLOAT;
         case RHIFormat::BC1_RGB_UNORM_BLOCK:
@@ -97,6 +101,12 @@ inline bool FromVulkanFormat(VkFormat format, RHIFormat* out) {
             return true;
         case VK_FORMAT_R16G16_SFLOAT:
             *out = RHIFormat::R16G16_SFLOAT;
+            return true;
+        case VK_FORMAT_R32_SFLOAT:
+            *out = RHIFormat::R32_SFLOAT;
+            return true;
+        case VK_FORMAT_R32G32_SFLOAT:
+            *out = RHIFormat::R32G32_SFLOAT;
             return true;
         case VK_FORMAT_R32G32B32A32_SFLOAT:
             *out = RHIFormat::R32G32B32A32_SFLOAT;

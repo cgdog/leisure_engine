@@ -1852,8 +1852,53 @@ void RenderGraphCompiler::BuildAliasingPlan(
       }
 
       RenderGraphTransientAllocation *target_allocation = nullptr;
+      const bool loads_predecessor = std::any_of(
+          result.attachment_uses.begin(), result.attachment_uses.end(),
+          [&lifetime](const RenderGraphAttachmentUse &use) {
+            return use.resource == lifetime.resource &&
+                   use.ops.load_op == RenderGraphLoadOp::Load;
+          });
+      if (loads_predecessor &&
+          lifetime.resource.transient_texture.version > 0) {
+        RenderGraphResource predecessor = lifetime.resource;
+        --predecessor.transient_texture.version;
+        const auto predecessor_mapping = std::find_if(
+            result.aliasing_plan.resource_allocations.begin(),
+            result.aliasing_plan.resource_allocations.end(),
+            [&predecessor](
+                const RenderGraphTransientResourceAllocation &mapping) {
+              return mapping.resource == predecessor;
+            });
+        if (predecessor_mapping !=
+            result.aliasing_plan.resource_allocations.end()) {
+          const auto predecessor_allocation = std::find_if(
+              result.aliasing_plan.allocations.begin(),
+              result.aliasing_plan.allocations.end(),
+              [&predecessor_mapping](
+                  const RenderGraphTransientAllocation &allocation) {
+                return allocation.allocation_index ==
+                       predecessor_mapping->allocation_index;
+              });
+          if (predecessor_allocation !=
+                  result.aliasing_plan.allocations.end() &&
+              predecessor_allocation->resource_type ==
+                  RenderGraphResourceType::TransientTexture &&
+              CanAppendToAllocation(*predecessor_allocation, lifetime) &&
+              TextureDescCompatible(predecessor_allocation->texture_desc,
+                                    *desc)) {
+            // A Load attachment consumes the bytes stored by the preceding
+            // version of the same logical texture. Generic first-fit aliasing
+            // may otherwise pick an unrelated, compatible allocation whose
+            // lifetime ended earlier and silently load those stale bytes.
+            target_allocation = &*predecessor_allocation;
+          }
+        }
+      }
       for (RenderGraphTransientAllocation &allocation :
            result.aliasing_plan.allocations) {
+        if (target_allocation) {
+          break;
+        }
         if (allocation.resource_type !=
                 RenderGraphResourceType::TransientTexture ||
             !CanAppendToAllocation(allocation, lifetime) ||

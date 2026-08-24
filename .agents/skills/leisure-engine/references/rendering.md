@@ -24,7 +24,7 @@
   that recreates attachments every frame when the working set exceeds budget.
 - Create renderer-owned render textures through `CreateRenderTexture`; sample them through normal material texture bindings.
 - Default forward Scene RenderGraph passes declare sampled textures from resolved renderer-owned Materials plus per-draw overrides. Keep this dependency collection in sync with material resolution so a produced render texture is not culled merely because its binding lives on a Material handle.
-- Post processing builds HDR graph chains with fullscreen/custom effects, bloom, depth-aware Depth of Field, vignette, temporal history, tone mapping, and final presentation. `DepthOfFieldSettings` exposes focus distance/range, aperture strength, and maximum blur radius.
+- Post processing builds HDR graph chains with fullscreen/custom effects, bloom, depth-aware Depth of Field, vignette, temporal history, tone mapping, and final presentation. `DepthOfFieldSettings` exposes focus distance/range, aperture strength, and maximum blur radius. An HDR effect that must operate on immersed transparent content but before a later interface layer can use `PostProcessPlacement::BeforeTransparentPriority`; the forward renderer merges active effect boundaries with draw priorities, runs the full-resolution effect on the current color/depth before that priority, and excludes it from the ordinary after-scene chain. Keep such effects in the `HDR` domain and preserve the SSA depth/color dependencies across the following attachment `Load` writes.
 - Deferred lighting writes linear HDR color to an explicit `R16G16B16A16_SFLOAT` attachment. Tone-map only in the post-processing present pass, which dithers before sRGB quantization, and keep vertex/fragment varying semantics identical for Metal validation.
 - Metal reflection uses separate native binding namespaces for textures and buffers. Preserve descriptor identity by type as well as set/binding; equal numeric texture and buffer slots must not overwrite or deduplicate one another.
 - Metal command recording and `CAMetalLayer::nextDrawable` require bounded autorelease pools. Drain frame-temporary objects after command submission while retaining the submitted command buffer and drawable through their explicit ownership paths.
@@ -50,11 +50,21 @@
 - `GPUParticleSystem` uses compute simulation and indirect/instanced rendering through RenderGraph. Particle state and instance outputs are GPU-only storage/UAV buffers initialized at creation; do not create writable outputs through CPU-upload instance-buffer helpers.
 - Runtime paths cover alpha blending/transparency, PBR refraction/scattering, skyboxes/IBL, deferred materials, and compute pipelines.
 - The PBR refraction example demonstrates screen-space scene-color refraction,
-  not cubemap transmission. Its game-owned Shader declares the `scene_color`
-  frame input, causing forward rendering to split into opaque scene capture,
-  scene-color copy, and transparent composition. `gSceneColor` samples the
-  opaque snapshot while IBL cubemaps remain reflection/ambient inputs only;
-  never key this renderer behavior off a Shader display name.
+  not cubemap transmission. Game-owned Shaders declare `scene_color` and, when
+  opaque geometry must bound the ray, `scene_depth` frame inputs. Forward
+  rendering then splits after opaque rendering: `gSceneColor` samples the
+  opaque color copy, while `gSceneDepth` samples a separate `R32_SFLOAT` depth
+  snapshot. A Shader that instead declares `composited_scene_color` samples a
+  transient copy of all lower `Material::transparent_priority` layers; lower
+  priorities render first and each equal-priority group remains stably
+  far-to-near. Because both color semantics deliberately reuse `gSceneColor`,
+  Renderer rejects a priority containing both declarations. Transparent draws
+  continue using the original depth texture as a writable depth attachment,
+  avoiding the illegal read/write alias. Renderer-
+  owned projection-depth terms can reconstruct opaque view distance without
+  growing the 256-byte object push block. IBL cubemaps remain reflection/ambient
+  inputs only; never key this behavior off a Shader display name. The snapshot
+  depth is still one opaque layer, not depth peeling.
 - PBR refraction projects a world-space refracted-ray endpoint through the active view-projection matrix to derive its scene-color UV. Keep world-space directions out of direct UV arithmetic; doing so causes camera-dependent and rotation-periodic distortion artifacts. The example material helper culls back faces because this is a single-entry-surface composite; rendering both sides with depth writes disabled causes triangle-order folds on closed meshes.
 - SSA transient attachment `Load` writes consume the immediately preceding texture version. Preserve that predecessor dependency when extending RenderGraph versioning or attachment validation.
 - Deferred debug gizmos use the GBuffer material alpha as an unlit marker so local-light intensities do not turn visualization lines into bloom sources.
@@ -64,6 +74,14 @@
 - Public RHI contracts cover device/queues, swapchain, command buffers, buffers,
   textures/samplers, shaders, pipelines, descriptors/bind groups, timeline sync,
   vertex layouts, transient shader data, and environment baking.
+- RenderGraph profiling labels are also native GPU-capture regions. D3D12 maps
+  balanced `BeginDebugLabel`/`EndDebugLabel` calls to command-list
+  `BeginEvent`/`EndEvent` and refuses to close an unbalanced list. Vulkan
+  requests `VK_EXT_debug_utils` opportunistically even when validation layers
+  are disabled, emits command-buffer labels when the extension is available,
+  and keeps the API as a successful no-op when it is not. Metal currently keeps
+  the same successful no-op contract; native Metal capture markers remain a
+  known backend gap.
 - `BeginRHITextureUpload` copies every described subresource into backend-owned
   staging before returning and exposes a pollable `IRHITextureUpload`. `Poll`
   must never wait for queue/device idle, and `TakeTexture` succeeds only after

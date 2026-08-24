@@ -425,8 +425,16 @@ private:
       const Vec4 &clear_color, const RenderGraphAttachmentOps &color_ops,
       const RenderGraphAttachmentOps &depth_ops, bool render_overlay,
       bool frustum_culling, ShaderPassType shader_pass,
-      SceneRenderQueueFilter queue_filter);
+      SceneRenderQueueFilter queue_filter,
+      bool use_transparent_priority_filter,
+      int32_t transparent_priority);
   bool FrameUsesSceneColor() const;
+  bool FrameUsesSceneDepth() const;
+  bool FrameUsesCompositedSceneColor() const;
+  bool FrameUsesInput(ShaderFrameInput input) const;
+  std::vector<int32_t> FrameTransparentPriorities() const;
+  bool TransparentPriorityUsesInput(int32_t priority,
+                                     ShaderFrameInput input) const;
   bool IsDrawVisible(const DrawCall &draw, const MeshResource &mesh,
                      const FrameParams &frame) const;
   void PrepareVisibleDrawsSerial(LayerMask view_layer_mask,
@@ -469,6 +477,7 @@ private:
       RHIFormat color_format = RHIFormat::B8G8R8A8_SRGB,
       uint32_t color_attachment_count = 1, bool has_depth = true);
   RenderQueue ResolveDrawRenderQueue(const DrawCall &draw) const;
+  int32_t ResolveDrawTransparentPriority(const DrawCall &draw) const;
   PipelineHandle ResolveShaderPassVariant(
       MaterialShaderResource &shader, MaterialShaderResource::Pass &pass,
       const std::vector<std::string> &keywords, const RenderState &render_state,
@@ -551,7 +560,9 @@ private:
   ShaderHandle error_shader_ = INVALID_SHADER;
   ShaderModuleHandle presentation_vertex_ = INVALID_SHADER_MODULE;
   ShaderModuleHandle presentation_fragment_ = INVALID_SHADER_MODULE;
+  ShaderModuleHandle depth_snapshot_fragment_ = INVALID_SHADER_MODULE;
   TechniqueHandle presentation_pipeline_ = INVALID_TECHNIQUE;
+  TechniqueHandle depth_snapshot_pipeline_ = INVALID_TECHNIQUE;
   std::vector<RetiredMaterialShaderResource> retired_material_shaders_;
 
   // RHI-level bind-group pool (backend-independent)
@@ -582,6 +593,7 @@ private:
   // Valid only while RenderFrame synchronously records the frame.
   const RenderFrameData *current_frame_data_ = nullptr;
   TextureHandle active_scene_color_texture_ = INVALID_TEXTURE;
+  TextureHandle active_scene_depth_texture_ = INVALID_TEXTURE;
 
   // Per-frame bind-group tracking (for deferred freeing)
   // Indexed by frame-in-flight slot; freed when fence for that slot

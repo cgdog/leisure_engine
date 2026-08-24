@@ -152,6 +152,22 @@ bool BuildPostProcessEffectOrder(
   return true;
 }
 
+std::vector<int32_t> BuildPostProcessTransparentBoundaryPriorities(
+    const std::vector<PostProcessEffectMetadata> &effects) {
+  std::vector<int32_t> priorities;
+  priorities.reserve(effects.size());
+  for (const PostProcessEffectMetadata &effect : effects) {
+    if (effect.placement ==
+        PostProcessPlacement::BeforeTransparentPriority) {
+      priorities.push_back(effect.transparent_priority);
+    }
+  }
+  std::sort(priorities.begin(), priorities.end());
+  priorities.erase(std::unique(priorities.begin(), priorities.end()),
+                   priorities.end());
+  return priorities;
+}
+
 FullscreenPostProcessEffect::FullscreenPostProcessEffect(
     FullscreenPostProcessEffectDesc desc)
     : metadata_(std::move(desc.metadata)),
@@ -514,6 +530,13 @@ bool PostProcessing::AddEffect(std::unique_ptr<IPostProcessEffect> effect) {
   if (!renderer_ || !effect || effect->Metadata().id.empty()) {
     return false;
   }
+  if (effect->Metadata().placement ==
+          PostProcessPlacement::BeforeTransparentPriority &&
+      effect->Metadata().domain != PostProcessDomain::HDR) {
+    LOG_ERROR("Transparent-boundary post-process effects must use the HDR "
+              "domain");
+    return false;
+  }
   const std::string &id = effect->Metadata().id;
   if (std::any_of(effects_.begin(), effects_.end(),
                   [&id](const auto &existing) {
@@ -646,7 +669,9 @@ DisplayRenderGraphOutput PostProcessing::AddRenderGraphPasses(
     std::vector<IPostProcessEffect *> domain_effects;
     std::vector<PostProcessEffectMetadata> metadata;
     for (const auto &effect : effects_) {
-      if (effect->IsEnabled() && effect->Metadata().domain == domain) {
+      if (effect->IsEnabled() &&
+          effect->Metadata().placement == PostProcessPlacement::AfterScene &&
+          effect->Metadata().domain == domain) {
         domain_effects.push_back(effect.get());
         metadata.push_back(effect->Metadata());
       }
@@ -704,6 +729,92 @@ DisplayRenderGraphOutput PostProcessing::AddRenderGraphPasses(
   display_color = run_effect_domain(PostProcessDomain::AfterToneMap,
                                     display_color, display_desc);
   return {.color = display_color};
+}
+
+std::vector<int32_t>
+PostProcessing::ActiveTransparentBoundaryPriorities() const {
+  if (!renderer_ || !enabled_) {
+    return {};
+  }
+  std::vector<PostProcessEffectMetadata> active;
+  active.reserve(effects_.size());
+  for (const auto &effect : effects_) {
+    if (effect && effect->IsEnabled()) {
+      active.push_back(effect->Metadata());
+    }
+  }
+  return BuildPostProcessTransparentBoundaryPriorities(active);
+}
+
+RenderGraphTextureView
+PostProcessing::AddTransparentBoundaryRenderGraphPasses(
+    RenderGraph &graph, uint32_t image_index,
+    const RenderFrameData &frame_data,
+    const SceneRenderGraphOutputs &scene_outputs,
+    int32_t transparent_priority) {
+  if (!renderer_ || !enabled_ || !scene_outputs.IsValid()) {
+    return {};
+  }
+
+  std::vector<IPostProcessEffect *> boundary_effects;
+  std::vector<PostProcessEffectMetadata> metadata;
+  for (const auto &effect : effects_) {
+    if (!effect || !effect->IsEnabled()) {
+      continue;
+    }
+    const PostProcessEffectMetadata &effect_metadata = effect->Metadata();
+    if (effect_metadata.placement !=
+            PostProcessPlacement::BeforeTransparentPriority ||
+        effect_metadata.transparent_priority != transparent_priority) {
+      continue;
+    }
+    boundary_effects.push_back(effect.get());
+    metadata.push_back(effect_metadata);
+  }
+  if (boundary_effects.empty()) {
+    return scene_outputs.color_hdr;
+  }
+
+  std::vector<size_t> order;
+  std::string order_error;
+  if (!BuildPostProcessEffectOrder(metadata, PostProcessDomain::HDR, &order,
+                                   &order_error)) {
+    LOG_ERROR("{}", order_error);
+    return {};
+  }
+
+  const uint32_t width = std::max(1u, renderer_->GetRenderWidth());
+  const uint32_t height = std::max(1u, renderer_->GetRenderHeight());
+  RenderTextureDesc color_desc;
+  color_desc.width = width;
+  color_desc.height = height;
+  color_desc.format = RHIFormat::R16G16B16A16_SFLOAT;
+
+  PostProcessEffectBuildContext context;
+  context.scene_outputs = &scene_outputs;
+  context.frame_data = &frame_data;
+  context.width = width;
+  context.height = height;
+  context.view_id = scene_outputs.view_id;
+  context.history = &history_;
+  context.default_output_desc = color_desc;
+  context.add_fullscreen_pass =
+      [&](const std::string &name, TechniqueHandle pipeline,
+          RenderGraphTextureView input, const RenderTextureDesc &desc,
+          PassParameters parameters) {
+        return AddFullscreenPass(graph, name, pipeline, input,
+                                 graph.CreateTexture(desc),
+                                 std::move(parameters), image_index);
+      };
+
+  RenderGraphTextureView current = scene_outputs.color_hdr;
+  for (size_t effect_index : order) {
+    current = boundary_effects[effect_index]->Build(context, current);
+    if (!current.IsValid()) {
+      return {};
+    }
+  }
+  return current;
 }
 
 } // namespace leisure
