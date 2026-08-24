@@ -7,6 +7,7 @@ add_library(${engine_name} STATIC)
 target_sources(${engine_name}
     PRIVATE
     src/core/engine.cpp
+    src/core/world.cpp
     src/core/build_contract.cpp
     src/core/window_factory.cpp
     src/core/platform/desktop/glfw_window.cpp
@@ -30,6 +31,7 @@ target_sources(${engine_name}
     src/input/input_system.cpp
     src/animation/animation.cpp
     src/rhi/rhi_factory.cpp
+    src/render/renderer_impl.h
     src/render/renderer_impl.cpp
     src/render/render_texture.cpp
     src/render/render_graph.cpp
@@ -308,6 +310,10 @@ if(LEISURE_BUILD_TESTS)
             leisure_engine
             GTest::gtest_main
     )
+    target_include_directories(leisure_shader_asset_tests
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
     target_compile_definitions(leisure_shader_asset_tests
         PRIVATE
             LEISURE_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
@@ -362,6 +368,21 @@ if(LEISURE_BUILD_TESTS)
         COMMAND leisure_scene_hierarchy_tests
     )
 
+    add_executable(leisure_world_tests)
+    target_sources(leisure_world_tests
+        PRIVATE
+            tests/world_tests.cpp
+    )
+    target_link_libraries(leisure_world_tests
+        PRIVATE
+            leisure_engine
+            GTest::gtest_main
+    )
+    add_test(
+        NAME leisure_world_tests
+        COMMAND leisure_world_tests
+    )
+
     add_executable(leisure_render_graph_tests)
     target_sources(leisure_render_graph_tests
         PRIVATE
@@ -401,6 +422,10 @@ if(LEISURE_BUILD_TESTS)
         PRIVATE
             leisure_engine
             GTest::gtest_main
+    )
+    target_include_directories(leisure_renderer_transient_pool_tests
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
     )
     add_test(
         NAME leisure_renderer_transient_pool_tests

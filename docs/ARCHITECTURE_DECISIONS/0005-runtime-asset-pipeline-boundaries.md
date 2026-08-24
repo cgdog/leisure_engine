@@ -64,7 +64,9 @@ The runtime path-policy slice is implemented:
   tickets. A texture enters the ResourceManager cache only after its ticket
   completes. The synchronous `LoadModel` and `CommitPreparedModel` paths remain
   available.
-- Editor project changes replace the `game://` mount and clear CPU/GPU caches.
+- Editor project changes replace the `game://` mount and call
+  `RenderAssetManager::ClearCaches` to release cached renderer assets and the
+  paired CPU resource cache as one operation.
 - Asset Browser, SceneRuntimeBridge, and runtime loader diagnostics share
   `ResourceLocation` details.
 - Build-tree, install, and package layouts use `resources/engine` and

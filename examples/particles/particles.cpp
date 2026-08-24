@@ -190,7 +190,8 @@ int main(int argc, char *argv[]) {
   float drag = system_desc.drag;
   float soft_edge = 0.42f;
 
-  engine.SetToolUICallback([&](ToolUI &ui) {
+  ApplicationCallbacks application;
+  application.on_tool_ui = ([&](ToolUI &ui) {
     ui.SetNextWindowSize(320.0f, 0.0f);
     if (ui.BeginWindow("Particles")) {
       ui.Checkbox("Paused", &paused);
@@ -228,7 +229,7 @@ int main(int argc, char *argv[]) {
     ui.EndWindow();
   });
 
-  engine.SetRenderGraphCallback(
+  application.on_render_graph = (
       [&](RenderGraph &graph, const RenderFrameData &) {
         particles.AddRenderGraphPass(graph);
       });
@@ -253,9 +254,9 @@ int main(int argc, char *argv[]) {
         particles.GetInstanceBuffer(frame_index), particles.GetInstanceCount());
   });
 
-  engine.SetUpdateCallback([&](float) { runtime.Update(engine); });
+  application.on_update = ([&](float) { runtime.Update(engine); });
 
-  engine.Run();
+  engine.Run(application);
 
   renderer->WaitIdle();
   particles.Shutdown();

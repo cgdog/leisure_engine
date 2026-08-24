@@ -13,7 +13,7 @@
 #include <leisure/core/logger.h>
 #include <leisure/input/input_system.h>
 #include <leisure/render/render_graph.h>
-#include <leisure/render/renderer_impl.h>
+#include "render/renderer_impl.h"
 #include <leisure/rhi/rhi_constants.h>
 #include <leisure/rhi/rhi_factory.h>
 
@@ -930,7 +930,8 @@ bool OverlayRenderer::CreateBuiltinTextures(
   }
 
   white_texture_handle_ =
-      renderer_->RegisterTexture(white_texture_.get(), overlay_sampler_.get());
+      renderer_->RegisterBorrowedTexture(white_texture_.get(),
+                                         overlay_sampler_.get());
   if (white_texture_handle_ == INVALID_TEXTURE) {
     return false;
   }
@@ -1009,7 +1010,8 @@ bool OverlayRenderer::CreateBuiltinTextures(
   }
 
   font_texture_handle_ =
-      renderer_->RegisterTexture(font_texture_.get(), overlay_sampler_.get());
+      renderer_->RegisterBorrowedTexture(font_texture_.get(),
+                                         overlay_sampler_.get());
   return font_texture_handle_ != INVALID_TEXTURE;
 }
 
@@ -1215,7 +1217,8 @@ bool OverlayRenderer::UploadFontTextureIfNeeded() {
     return false;
   }
   font_texture_handle_ =
-      renderer_->RegisterTexture(font_texture_.get(), overlay_sampler_.get());
+      renderer_->RegisterBorrowedTexture(font_texture_.get(),
+                                         overlay_sampler_.get());
   font_texture_dirty_ = false;
   return font_texture_handle_ != INVALID_TEXTURE;
 }

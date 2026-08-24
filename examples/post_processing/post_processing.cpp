@@ -163,7 +163,8 @@ int main(int argc, char *argv[]) {
       custom_enabled = false;
     }
   }
-  engine.SetToolUICallback([&](ToolUI &ui) {
+  ApplicationCallbacks application;
+  application.on_tool_ui = ([&](ToolUI &ui) {
     ui.SetNextWindowSize(350.0f, 0.0f);
     if (ui.BeginWindow("Post Processing")) {
       ui.Checkbox("Enable post processing", &post_enabled);
@@ -257,9 +258,9 @@ int main(int argc, char *argv[]) {
         leisure::ParameterId::Literal("strength"), custom_strength);
   });
 
-  engine.SetUpdateCallback([&](float) { runtime.Update(engine); });
+  application.on_update = ([&](float) { runtime.Update(engine); });
 
-  engine.Run();
+  engine.Run(application);
 
   std::string perf_report_error;
   const bool wrote_perf_report =

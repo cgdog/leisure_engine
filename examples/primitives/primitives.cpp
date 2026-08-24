@@ -194,7 +194,8 @@ int main(int argc, char *argv[]) {
     }
   };
 
-  engine.SetToolUICallback([&](ToolUI &ui) {
+  ApplicationCallbacks application;
+  application.on_tool_ui = ([&](ToolUI &ui) {
     ui.SetNextWindowSize(300.0f, 0.0f);
     if (ui.BeginWindow("Primitives")) {
       if (ui.Checkbox("Wireframe", &wireframe_enabled)) {
@@ -246,10 +247,10 @@ int main(int argc, char *argv[]) {
 
   });
 
-  engine.SetUpdateCallback([&](float) { runtime.Update(engine); });
+  application.on_update = ([&](float) { runtime.Update(engine); });
 
   // Run engine loop
-  engine.Run();
+  engine.Run(application);
 
   std::string perf_report_error;
   if (!runtime.WritePerformanceReport(engine, &perf_report_error)) {

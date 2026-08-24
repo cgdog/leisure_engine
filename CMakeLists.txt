@@ -102,6 +102,19 @@ if(LEISURE_BUILD_TESTS)
     )
 
     add_test(
+        NAME leisure_architecture_boundary_check
+        COMMAND
+            ${Python3_EXECUTABLE}
+            "${PROJECT_SOURCE_DIR}/tools/check_architecture_boundaries.py"
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(
+        leisure_architecture_boundary_check
+        PROPERTIES
+            LABELS "architecture_static_analysis"
+    )
+
+    add_test(
         NAME leisure_screenshot_diff_self_test
         COMMAND
             ${Python3_EXECUTABLE}

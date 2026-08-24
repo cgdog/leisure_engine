@@ -60,7 +60,8 @@ int main() {
                 last_scroll = event.offset;
             });
 
-    engine.SetToolUICallback([&](ToolUI& ui) {
+    ApplicationCallbacks application;
+    application.on_tool_ui = ([&](ToolUI& ui) {
         const Vec2 move_value = move->ReadValue().AsVector2();
         const Vec2 look_value = look->ReadValue().AsVector2();
         const Vec2 zoom_value = zoom->ReadValue().AsVector2();
@@ -100,6 +101,6 @@ int main() {
         }
     });
 
-    engine.Run();
+    engine.Run(application);
     return 0;
 }

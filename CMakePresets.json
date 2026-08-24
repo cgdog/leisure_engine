@@ -1,0 +1,75 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 26,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "dev-windows-d3d12",
+      "displayName": "Windows D3D12 development and tests",
+      "description": "Builds the Windows backend set with D3D12 as the primary validation path, examples, and all no-window tests.",
+      "binaryDir": "${sourceDir}/build/presets/${presetName}",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "LEISURE_BUILD_EXAMPLES": "ON",
+        "LEISURE_BUILD_EDITOR": "OFF",
+        "LEISURE_BUILD_TESTS": "ON",
+        "LEISURE_ENABLE_DISPLAY_SMOKE_TESTS": "OFF",
+        "LEISURE_ENABLE_RHI_WINDOW_CONFORMANCE": "OFF"
+      }
+    },
+    {
+      "name": "editor-compile",
+      "displayName": "Windows editor compile gate",
+      "binaryDir": "${sourceDir}/build/presets/${presetName}",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "LEISURE_BUILD_EXAMPLES": "OFF",
+        "LEISURE_BUILD_EDITOR": "ON",
+        "LEISURE_BUILD_TESTS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "dev-windows-d3d12",
+      "configurePreset": "dev-windows-d3d12",
+      "configuration": "Debug",
+      "jobs": 8
+    },
+    {
+      "name": "editor-compile",
+      "configurePreset": "editor-compile",
+      "configuration": "Debug",
+      "targets": [
+        "leisure_editor"
+      ],
+      "jobs": 8
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "test-windows-d3d12",
+      "displayName": "Windows D3D12 no-window test gate",
+      "configurePreset": "dev-windows-d3d12",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "jobs": 8,
+        "noTestsAction": "error"
+      }
+    }
+  ]
+}

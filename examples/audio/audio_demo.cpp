@@ -66,7 +66,8 @@ int main(int argc, char* argv[]) {
     bool spatial_loop = true;
     std::string status = "OGG BGM streaming";
 
-    engine.SetToolUICallback([&](ToolUI& ui) {
+    ApplicationCallbacks application;
+    application.on_tool_ui = ([&](ToolUI& ui) {
         ui.SetNextWindowSize(440.0f, 430.0f);
         ui.SetNextWindowPosition(20.0f, 20.0f);
         if (ui.BeginWindow("Audio Demo")) {
@@ -150,7 +151,7 @@ int main(int argc, char* argv[]) {
         DrawAudioDebugUI(ui, *audio);
     });
 
-    engine.Run();
+    engine.Run(application);
     audio->DestroySource(spatial_source);
     audio->DestroySource(bgm);
     audio->DestroyListener(listener);

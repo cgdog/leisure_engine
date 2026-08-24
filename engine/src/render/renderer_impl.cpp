@@ -1,4 +1,4 @@
-#include "leisure/render/renderer_impl.h"
+#include "render/renderer_impl.h"
 #include "leisure/core/lock_free_queue.h"
 #include "leisure/core/performance_stats.h"
 #include "leisure/core/resource_locator.h"
@@ -137,7 +137,7 @@ size_t HashMaterialParameters(const MaterialParameters &material) {
   for (const auto &[id, texture] : material.GetTexturesById()) {
     size_t entry_hash = 0;
     HashCombine(&entry_hash, static_cast<size_t>(id.value));
-    HashCombine(&entry_hash, static_cast<size_t>(texture));
+    HashCombine(&entry_hash, std::hash<TextureHandle>{}(texture));
     textures_hash += entry_hash;
   }
   HashCombine(&hash, textures_hash);
@@ -147,7 +147,7 @@ size_t HashMaterialParameters(const MaterialParameters &material) {
   for (const auto &[id, buffer] : material.GetBuffersById()) {
     size_t entry_hash = 0;
     HashCombine(&entry_hash, static_cast<size_t>(id.value));
-    HashCombine(&entry_hash, static_cast<size_t>(buffer.buffer));
+    HashCombine(&entry_hash, std::hash<BufferHandle>{}(buffer.buffer));
     HashCombine(&entry_hash, buffer.offset);
     HashCombine(&entry_hash, buffer.range);
     buffers_hash += entry_hash;
@@ -174,9 +174,9 @@ struct AutoInstanceBatchKey {
 struct AutoInstanceBatchKeyHash {
   size_t operator()(const AutoInstanceBatchKey &key) const {
     size_t hash = 0;
-    HashCombine(&hash, static_cast<size_t>(key.pipeline));
-    HashCombine(&hash, static_cast<size_t>(key.mesh));
-    HashCombine(&hash, static_cast<size_t>(key.material));
+    HashCombine(&hash, std::hash<PipelineHandle>{}(key.pipeline));
+    HashCombine(&hash, std::hash<MeshHandle>{}(key.mesh));
+    HashCombine(&hash, std::hash<MaterialHandle>{}(key.material));
     HashCombine(&hash, static_cast<size_t>(key.submesh_index));
     HashCombine(&hash, key.material_hash);
     return hash;
@@ -1400,7 +1400,82 @@ bool ReflectShaderModuleLayoutWithSlang(
   *out_stage = stage;
   return true;
 }
+
+template <typename Handle>
+class GenerationalHandleAllocator {
+public:
+  Handle Allocate() {
+    uint32_t index = 0;
+    if (!free_indices_.empty()) {
+      index = free_indices_.back();
+      free_indices_.pop_back();
+      live_[index] = true;
+    } else {
+      index = static_cast<uint32_t>(generations_.size());
+      generations_.push_back(1);
+      live_.push_back(true);
+    }
+    return Handle::FromParts(index, generations_[index]);
+  }
+
+  bool Release(Handle handle) {
+    if (!handle.IsValid() || handle.index >= generations_.size() ||
+        !live_[handle.index] ||
+        generations_[handle.index] != handle.generation) {
+      return false;
+    }
+    live_[handle.index] = false;
+    uint32_t &generation = generations_[handle.index];
+    ++generation;
+    if (generation == 0) {
+      generation = 1;
+    }
+    free_indices_.push_back(handle.index);
+    return true;
+  }
+
+  void InvalidateAll() {
+    free_indices_.clear();
+    for (uint32_t index = 1; index < generations_.size(); ++index) {
+      if (live_[index]) {
+        live_[index] = false;
+        ++generations_[index];
+        if (generations_[index] == 0) {
+          generations_[index] = 1;
+        }
+      }
+      free_indices_.push_back(index);
+    }
+  }
+
+private:
+  // Index zero is reserved so an ordinary default integer can never be a live
+  // renderer resource. Texture index zero remains the backbuffer token.
+  std::vector<uint32_t> generations_{0};
+  std::vector<bool> live_{false};
+  std::vector<uint32_t> free_indices_;
+};
 } // namespace
+
+struct Renderer::ResourceHandleAllocators {
+  GenerationalHandleAllocator<ShaderModuleHandle> shader_modules;
+  GenerationalHandleAllocator<ShaderHandle> shaders;
+  GenerationalHandleAllocator<MaterialHandle> materials;
+  GenerationalHandleAllocator<MeshHandle> meshes;
+  GenerationalHandleAllocator<PipelineHandle> pipelines;
+  GenerationalHandleAllocator<TextureHandle> textures;
+  GenerationalHandleAllocator<BufferHandle> buffers;
+
+  void InvalidateAll() {
+    shader_modules.InvalidateAll();
+    shaders.InvalidateAll();
+    materials.InvalidateAll();
+    meshes.InvalidateAll();
+    pipelines.InvalidateAll();
+    textures.InvalidateAll();
+    buffers.InvalidateAll();
+  }
+};
 
 size_t PipelineVariantKeyHash::operator()(
     const PipelineVariantKey &key) const noexcept {
@@ -1697,10 +1772,14 @@ private:
   uint32_t worker_count_ = 0;
 };
 
-Renderer::Renderer() { LOG_INFO("Renderer constructed"); }
+Renderer::Renderer()
+    : handle_allocators_(std::make_unique<ResourceHandleAllocators>()) {
+  LOG_INFO("Renderer constructed");
+}
 
 Renderer::Renderer(const ResourceLocator &resource_locator)
-    : resource_locator_(&resource_locator) {
+    : resource_locator_(&resource_locator),
+      handle_allocators_(std::make_unique<ResourceHandleAllocators>()) {
   LOG_INFO("Renderer constructed with resource locator");
 }
 
@@ -1831,11 +1910,10 @@ bool Renderer::Initialize(IRHIDevice *device, IRHISwapchain *swapchain,
         "Built-in pipeline initialization failed: presentation_vertex={}, "
         "presentation_fragment={}, depth_snapshot_fragment={}, "
         "presentation_pipeline={}, depth_snapshot_pipeline={}",
-        static_cast<uint32_t>(presentation_vertex_),
-        static_cast<uint32_t>(presentation_fragment_),
-        static_cast<uint32_t>(depth_snapshot_fragment_),
-        presentation_pipeline_.pipeline,
-        depth_snapshot_pipeline_.pipeline);
+        presentation_vertex_.ToPacked(), presentation_fragment_.ToPacked(),
+        depth_snapshot_fragment_.ToPacked(),
+        presentation_pipeline_.pipeline.ToPacked(),
+        depth_snapshot_pipeline_.pipeline.ToPacked());
     LOG_ERROR("Failed to create built-in presentation/depth snapshot pipeline");
     return false;
   }
@@ -1974,6 +2052,7 @@ void Renderer::Cleanup() {
   device_ = nullptr;
   swapchain_ = nullptr;
   default_layout_initialized_ = false;
+  handle_allocators_->InvalidateAll();
 
   LOG_DEBUG("Renderer resources cleaned up");
 }
@@ -2116,7 +2195,8 @@ ShaderModuleHandle Renderer::LoadShaderModule(
     return INVALID_SHADER_MODULE;
   }
 
-  ShaderModuleHandle handle = next_shader_id_++;
+  const ShaderModuleHandle handle =
+      handle_allocators_->shader_modules.Allocate();
   shaders_[handle] =
       ShaderModuleResource{.shader = std::move(shader),
                            .source_path = file_path,
@@ -2124,8 +2204,8 @@ ShaderModuleHandle Renderer::LoadShaderModule(
                            .artifact_cache_key = artifact_cache_key,
                            .layout = std::move(layout)};
 
-  LOG_DEBUG("Shader loaded: {} (handle={}, artifact_key={})", file_path, handle,
-            artifact_cache_key);
+  LOG_DEBUG("Shader loaded: {} (handle={}, artifact_key={})", file_path,
+            handle.ToPacked(), artifact_cache_key);
   return handle;
 }
 
@@ -2134,7 +2214,8 @@ void Renderer::DestroyShaderModule(ShaderModuleHandle shader) {
   if (it != shaders_.end()) {
     it->second.shader.reset();
     shaders_.erase(it);
-    LOG_DEBUG("Shader destroyed: handle={}", shader);
+    handle_allocators_->shader_modules.Release(shader);
+    LOG_DEBUG("Shader destroyed: handle={}", shader.ToPacked());
   }
 }
 
@@ -2221,9 +2302,9 @@ ShaderHandle Renderer::CreateShader(const ShaderDesc &desc) {
     return INVALID_SHADER;
   }
 
-  const ShaderHandle handle = next_material_shader_id_++;
+  const ShaderHandle handle = handle_allocators_->shaders.Allocate();
   material_shaders_.emplace(handle, std::move(resource));
-  LOG_DEBUG("Shader created: {} (handle={})", desc.name, handle);
+  LOG_DEBUG("Shader created: {} (handle={})", desc.name, handle.ToPacked());
   return handle;
 }
 
@@ -2414,10 +2495,11 @@ uint64_t Renderer::GetShaderVersion(ShaderHandle shader) const {
 }
 
 MaterialHandle Renderer::CreateMaterialResource(const Material &material) {
-  const MaterialHandle handle = next_material_id_++;
+  const MaterialHandle handle = handle_allocators_->materials.Allocate();
   materials_.emplace(handle, material);
   if (!UpdateMaterialResource(handle, material)) {
     materials_.erase(handle);
+    handle_allocators_->materials.Release(handle);
     return INVALID_MATERIAL;
   }
   return handle;
@@ -2451,7 +2533,8 @@ bool Renderer::UpdateMaterialResource(MaterialHandle handle,
       }
     }
     if (report.IsLossy()) {
-      ReportMaterialMigrationOnce("resource-update:" + std::to_string(handle) +
+      ReportMaterialMigrationOnce("resource-update:" +
+                                      std::to_string(handle.ToPacked()) +
                                       ':' +
                                       std::to_string(shader->second.version),
                                   diagnostic);
@@ -2472,17 +2555,21 @@ const Material *Renderer::GetMaterialResource(MaterialHandle handle) const {
 }
 
 void Renderer::DestroyMaterialResource(MaterialHandle handle) {
-  materials_.erase(handle);
-  material_instances_.erase(handle);
+  const bool erased = materials_.erase(handle) != 0 ||
+                      material_instances_.erase(handle) != 0;
+  if (erased) {
+    handle_allocators_->materials.Release(handle);
+  }
 }
 
 MaterialHandle
 Renderer::CreateMaterialInstanceResource(const MaterialInstance &instance) {
-  const MaterialHandle handle = next_material_id_++;
+  const MaterialHandle handle = handle_allocators_->materials.Allocate();
   material_instances_.emplace(handle, instance);
   Material resolved;
   if (!ResolveMaterialResource(handle, &resolved)) {
     material_instances_.erase(handle);
+    handle_allocators_->materials.Release(handle);
     return INVALID_MATERIAL;
   }
   return handle;
@@ -2651,7 +2738,8 @@ bool Renderer::ReloadShader(ShaderHandle shader, const ShaderDesc &desc) {
     }
     if (report.IsLossy()) {
       ReportMaterialMigrationOnce(
-          "resource-reload:" + std::to_string(material_handle) + ':' +
+          "resource-reload:" + std::to_string(material_handle.ToPacked()) +
+          ':' +
               std::to_string(current->second.version),
           diagnostic);
     }
@@ -2683,7 +2771,8 @@ bool Renderer::ReloadShader(ShaderHandle shader, const ShaderDesc &desc) {
       instance.GetOverrides() = std::move(migrated_overrides);
       if (override_report.IsLossy()) {
         ReportMaterialMigrationOnce(
-            "instance-reload:" + std::to_string(instance_handle) + ':' +
+            "instance-reload:" +
+            std::to_string(instance_handle.ToPacked()) + ':' +
                 std::to_string(current->second.version),
             "MaterialInstance overrides migrated for Shader '" +
                 current->second.desc.name + "'");
@@ -2702,8 +2791,8 @@ bool Renderer::ReloadShader(ShaderHandle shader, const ShaderDesc &desc) {
   }
   RetireMaterialShaderResource(std::move(retired));
   shader_diagnostics_.clear();
-  LOG_INFO("Shader reloaded: {} (handle={}, version={})", desc.name, shader,
-           current->second.version);
+  LOG_INFO("Shader reloaded: {} (handle={}, version={})", desc.name,
+           shader.ToPacked(), current->second.version);
   return true;
 }
 
@@ -2735,6 +2824,7 @@ void Renderer::DestroyShader(ShaderHandle shader) {
   }
   MaterialShaderResource retired = std::move(found->second);
   material_shaders_.erase(found);
+  handle_allocators_->shaders.Release(shader);
   RetireMaterialShaderResource(std::move(retired));
 }
 
@@ -2820,7 +2910,7 @@ MeshHandle Renderer::CreateMesh(const MeshData &mesh_data) {
   }
 
   const BoundingSphere bounds = ComputeBounds(mesh_data);
-  MeshHandle handle = next_mesh_id_++;
+  const MeshHandle handle = handle_allocators_->meshes.Allocate();
   meshes_[handle] = MeshResource{
       .vertex_buffer = std::move(vertex_buffer),
       .index_buffer = std::move(index_buffer),
@@ -2832,7 +2922,7 @@ MeshHandle Renderer::CreateMesh(const MeshData &mesh_data) {
 
   LOG_DEBUG("Mesh created: {} vertices, {} indices, {} submeshes (handle={})",
             mesh_data.vertices.size(), index_count,
-            meshes_[handle].submeshes.size(), handle);
+            meshes_[handle].submeshes.size(), handle.ToPacked());
   return handle;
 }
 
@@ -2842,7 +2932,8 @@ void Renderer::DestroyMesh(MeshHandle mesh) {
     it->second.vertex_buffer.reset();
     it->second.index_buffer.reset();
     meshes_.erase(it);
-    LOG_DEBUG("Mesh destroyed: handle={}", mesh);
+    handle_allocators_->meshes.Release(mesh);
+    LOG_DEBUG("Mesh destroyed: handle={}", mesh.ToPacked());
   }
 }
 
@@ -2990,7 +3081,7 @@ Renderer::CreateGraphicsPipeline(const GraphicsPipelineDesc &pipeline_desc) {
     return INVALID_PIPELINE;
   }
 
-  PipelineHandle handle = next_pipeline_id_++;
+  const PipelineHandle handle = handle_allocators_->pipelines.Allocate();
   PipelineVariantKey variant_key;
   variant_key.color_attachment_format = normalized_desc.color_attachment_format;
   variant_key.color_attachment_count = normalized_desc.color_attachment_count;
@@ -3013,7 +3104,7 @@ Renderer::CreateGraphicsPipeline(const GraphicsPipelineDesc &pipeline_desc) {
                        .topology = normalized_desc.topology};
   pipeline_cache_[cache_key] = handle;
 
-  LOG_DEBUG("Pipeline created (handle={})", handle);
+  LOG_DEBUG("Pipeline created (handle={})", handle.ToPacked());
   return handle;
 }
 
@@ -3097,7 +3188,7 @@ Renderer::CreateComputePipeline(ShaderModuleHandle compute_shader) {
     return INVALID_PIPELINE;
   }
 
-  const PipelineHandle handle = next_pipeline_id_++;
+  const PipelineHandle handle = handle_allocators_->pipelines.Allocate();
   pipelines_[handle] = {
       .pipeline = std::move(pipeline),
       .vertex_shader = INVALID_SHADER_MODULE,
@@ -3105,7 +3196,7 @@ Renderer::CreateComputePipeline(ShaderModuleHandle compute_shader) {
       .compute_shader = compute_shader,
       .layout = shader_it->second.layout,
   };
-  LOG_DEBUG("Compute pipeline created (handle={})", handle);
+  LOG_DEBUG("Compute pipeline created (handle={})", handle.ToPacked());
   return handle;
 }
 
@@ -3113,7 +3204,7 @@ BufferHandle Renderer::CreateBuffer(const RHIBufferDesc &desc) {
   auto buffer = CreateRHIBuffer(device_, desc);
   if (!buffer || !buffer->IsValid())
     return INVALID_BUFFER;
-  const BufferHandle handle = next_buffer_id_++;
+  const BufferHandle handle = handle_allocators_->buffers.Allocate();
   buffers_[handle] = {.buffer = std::move(buffer)};
   return handle;
 }
@@ -3162,7 +3253,11 @@ void Renderer::DestroyInstanceBuffer(InstanceBufferHandle buffer) {
   }
 }
 
-void Renderer::DestroyBuffer(BufferHandle buffer) { buffers_.erase(buffer); }
+void Renderer::DestroyBuffer(BufferHandle buffer) {
+  if (buffers_.erase(buffer) != 0) {
+    handle_allocators_->buffers.Release(buffer);
+  }
+}
 
 void Renderer::DestroyPipeline(PipelineHandle pipeline) {
   auto it = pipelines_.find(pipeline);
@@ -3177,22 +3272,43 @@ void Renderer::DestroyPipeline(PipelineHandle pipeline) {
         ++cache_it;
       }
     }
-    LOG_DEBUG("Pipeline destroyed: handle={}", pipeline);
+    handle_allocators_->pipelines.Release(pipeline);
+    LOG_DEBUG("Pipeline destroyed: handle={}", pipeline.ToPacked());
   }
 }
 
-TextureHandle Renderer::RegisterTexture(IRHITexture *texture,
-                                        IRHISampler *sampler) {
+TextureHandle
+Renderer::AdoptTexture(std::unique_ptr<IRHITexture> texture,
+                       std::unique_ptr<IRHISampler> sampler) {
   if (!texture || !sampler) {
-    LOG_ERROR("Invalid texture or sampler for registration");
+    LOG_ERROR("Invalid owned texture or sampler for adoption");
     return INVALID_TEXTURE;
   }
 
-  TextureHandle handle = next_texture_id_++;
+  TextureResource resource;
+  resource.rhi_texture = texture.get();
+  resource.rhi_sampler = sampler.get();
+  resource.owned_texture = std::move(texture);
+  resource.owned_sampler = std::move(sampler);
+  const TextureHandle handle = handle_allocators_->textures.Allocate();
+  textures_[handle] = std::move(resource);
+
+  LOG_DEBUG("Texture adopted (handle={})", handle.ToPacked());
+  return handle;
+}
+
+TextureHandle Renderer::RegisterBorrowedTexture(IRHITexture *texture,
+                                                IRHISampler *sampler) {
+  if (!texture || !sampler) {
+    LOG_ERROR("Invalid borrowed texture or sampler for registration");
+    return INVALID_TEXTURE;
+  }
+
+  const TextureHandle handle = handle_allocators_->textures.Allocate();
   textures_[handle] =
       TextureResource{.rhi_texture = texture, .rhi_sampler = sampler};
 
-  LOG_DEBUG("Texture registered (handle={})", handle);
+  LOG_DEBUG("Borrowed texture registered (handle={})", handle.ToPacked());
   return handle;
 }
 
@@ -3249,7 +3365,7 @@ TextureHandle Renderer::CreateRenderTexture(const RenderTextureDesc &desc) {
   resource.owned_sampler = std::move(sampler);
   resource.render_desc = desc;
   resource.render_texture = true;
-  const TextureHandle handle = next_texture_id_++;
+  const TextureHandle handle = handle_allocators_->textures.Allocate();
   textures_[handle] = std::move(resource);
   return handle;
 }
@@ -3356,7 +3472,8 @@ void Renderer::DestroyTexture(TextureHandle texture) {
   auto it = textures_.find(texture);
   if (it != textures_.end()) {
     textures_.erase(it);
-    LOG_DEBUG("Texture destroyed: handle={}", texture);
+    handle_allocators_->textures.Release(texture);
+    LOG_DEBUG("Texture destroyed: handle={}", texture.ToPacked());
   }
 }
 
@@ -3770,7 +3887,7 @@ bool Renderer::GetTextureLogicalExtent(TextureHandle texture, uint32_t *width,
   if (!resolved && it->second.render_texture) {
     LOG_ERROR("Invalid render texture logical extent: handle={}, "
               "logical={}x{}, physical={}x{}",
-              texture, it->second.render_desc.width,
+              texture.ToPacked(), it->second.render_desc.width,
               it->second.render_desc.height, it->second.rhi_texture->GetWidth(),
               it->second.rhi_texture->GetHeight());
   }
@@ -3813,7 +3930,7 @@ bool Renderer::EmitRenderGraphBarriers(IRHICommandBuffer *command_buffer,
       if (!texture) {
         LOG_ERROR("RenderGraph barrier references missing texture "
                   "handle {} before pass '{}'",
-                  barrier.resource.texture, batch.before_pass_name);
+                  barrier.resource.texture.ToPacked(), batch.before_pass_name);
         return false;
       }
       texture_barriers.push_back({
@@ -3859,7 +3976,7 @@ bool Renderer::EmitRenderGraphBarriers(IRHICommandBuffer *command_buffer,
       if (!buffer) {
         LOG_ERROR("RenderGraph barrier references missing buffer "
                   "handle {} before pass '{}'",
-                  barrier.resource.buffer, batch.before_pass_name);
+                  barrier.resource.buffer.ToPacked(), batch.before_pass_name);
         return false;
       }
       buffer_barriers.push_back({
@@ -4761,9 +4878,9 @@ PipelineHandle Renderer::ResolveDrawPipelineHandle(
   auto found = material_shaders_.find(shader_handle);
   if (found == material_shaders_.end()) {
     ReportShaderDiagnosticOnce("invalid-shader:" +
-                                   std::to_string(shader_handle),
+                                   std::to_string(shader_handle.ToPacked()),
                                "Draw references an invalid Shader handle " +
-                                   std::to_string(shader_handle) +
+                                   std::to_string(shader_handle.ToPacked()) +
                                    "; using the built-in error Shader");
     return ResolveErrorShaderPipeline(pass_type, color_format,
                                       color_attachment_count, has_depth);
@@ -4778,7 +4895,7 @@ PipelineHandle Renderer::ResolveDrawPipelineHandle(
         return pipeline;
       }
       ReportShaderDiagnosticOnce(
-          "variant-failed:" + std::to_string(shader_handle) + ':' +
+          "variant-failed:" + std::to_string(shader_handle.ToPacked()) + ':' +
               std::to_string(static_cast<uint32_t>(pass_type)) + ':' +
               BuildShaderKeywordVariantKey(*shader_keywords),
           "Shader '" + found->second.desc.name +
@@ -4789,7 +4906,7 @@ PipelineHandle Renderer::ResolveDrawPipelineHandle(
     }
   }
   ReportShaderDiagnosticOnce(
-      "missing-pass:" + std::to_string(shader_handle) + ':' +
+      "missing-pass:" + std::to_string(shader_handle.ToPacked()) + ':' +
           std::to_string(static_cast<uint32_t>(pass_type)),
       "Shader '" + found->second.desc.name +
           "' does not provide requested pass " +
@@ -6726,9 +6843,11 @@ bool Renderer::PrepareDrawCommand(
       effective_draw = &material_draw;
     } else {
       ReportShaderDiagnosticOnce("invalid-material:" +
-                                     std::to_string(draw_call.material_handle),
+                                     std::to_string(
+                                         draw_call.material_handle.ToPacked()),
                                  "Draw references an invalid Material handle " +
-                                     std::to_string(draw_call.material_handle));
+                                     std::to_string(
+                                         draw_call.material_handle.ToPacked()));
     }
   }
   const DrawCall &draw = *effective_draw;

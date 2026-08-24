@@ -189,7 +189,8 @@ int main(int argc, char *argv[]) {
   camera_config.far_plane = 180.0f;
   Camera camera(camera_config);
   scene->SetActiveCamera(&camera);
-  engine.SetToolUICallback([&](ToolUI &ui) {
+  ApplicationCallbacks application;
+  application.on_tool_ui = ([&](ToolUI &ui) {
     ui.SetNextWindowSize(320.0f, 0.0f);
     if (ui.BeginWindow("Terrain")) {
       if (ui.Checkbox("Directional shadows", &shadows_enabled)) {
@@ -333,7 +334,7 @@ int main(int argc, char *argv[]) {
     }
   });
 
-  engine.Run();
+  engine.Run(application);
   std::string perf_report_error;
   const bool wrote_perf_report =
       runtime.WritePerformanceReport(engine, &perf_report_error);

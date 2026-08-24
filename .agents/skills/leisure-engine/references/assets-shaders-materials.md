@@ -24,7 +24,7 @@
   embedded glTF/FBX images share this semantic path. Runtime samplers default
   to 8x anisotropy, clamped to the selected device capability. KTX2 keeps its
   authored mip chain and uses the same anisotropic sampling policy.
-- `RenderAssetManager` owns GPU-facing texture/model/shader/environment loading, scene instantiation, custom meshes, caches, hot reload, and error diagnostics.
+- `RenderAssetManager` owns GPU-facing texture/model/shader/environment loading, scene instantiation, custom meshes, caches, hot reload, and error diagnostics. Ordinary texture registration transfers the upload output from `ResourceManager::Texture` into renderer ownership through `IRenderer::AdoptTexture`; a later CPU cache clear cannot invalidate that GPU object. Use `RenderAssetManager::ClearCaches` for a coordinated project/cache reset rather than manually ordering CPU and renderer cache clears.
 - Repeated instances of one immutable model reuse renderer-owned Material
   handles keyed by model, Shader, source material, and texture-binding policy.
   Preserve that cache when changing instantiation: automatic instancing

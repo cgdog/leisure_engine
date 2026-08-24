@@ -173,11 +173,12 @@ int main(int argc, char* argv[]) {
                 Vec3(time * 0.25f, -time * 0.42f, 0.0f));
         });
 
-    engine.SetUpdateCallback([&](float) {
+    ApplicationCallbacks application;
+    application.on_update = ([&](float) {
         runtime.Update(engine);
     });
 
-    engine.Run();
+    engine.Run(application);
 
     std::string perf_report_error;
     if (!runtime.WritePerformanceReport(engine, &perf_report_error)) {

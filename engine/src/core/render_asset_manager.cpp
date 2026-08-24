@@ -745,7 +745,7 @@ RenderAssetManager::RegisterTexture(TextureResourceHandle texture_handle,
     LOG_ERROR("RenderAssetManager has no resource manager");
     return INVALID_TEXTURE;
   }
-  const Texture *texture = resources_->GetTexture(texture_handle);
+  Texture *texture = resources_->GetTexture(texture_handle);
   if (!texture) {
     LOG_ERROR("Cannot register invalid texture resource handle {}:{}",
               texture_handle.id.index, texture_handle.id.generation);
@@ -758,25 +758,30 @@ RenderAssetManager::RegisterTexture(TextureResourceHandle texture_handle,
 }
 
 TextureHandle
-RenderAssetManager::RegisterTexture(const Texture &texture,
+RenderAssetManager::RegisterTexture(Texture &texture,
                                     const std::string &cache_key) {
   if (!renderer_) {
     LOG_ERROR("RenderAssetManager has no renderer");
     return INVALID_TEXTURE;
   }
 
-  const std::string key =
-      !cache_key.empty()
-          ? cache_key
-          : "texture@" + std::to_string(reinterpret_cast<uintptr_t>(&texture));
+  const std::string identity_key =
+      "texture@" + std::to_string(reinterpret_cast<uintptr_t>(&texture));
+  const std::string key = cache_key.empty() ? identity_key : cache_key;
   auto it = textures_.find(key);
   if (it != textures_.end()) {
     return it->second;
   }
+  const auto identity = textures_.find(identity_key);
+  if (identity != textures_.end()) {
+    textures_[key] = identity->second;
+    return identity->second;
+  }
 
-  const TextureHandle handle = renderer_->RegisterTexture(
-      texture.GetRHITexture(), texture.GetRHISampler());
+  const TextureHandle handle = renderer_->AdoptTexture(
+      std::move(texture.rhi_texture_), std::move(texture.rhi_sampler_));
   if (handle != INVALID_TEXTURE) {
+    textures_[identity_key] = handle;
     textures_[key] = handle;
   }
   return handle;
@@ -831,17 +836,17 @@ RenderAssetManager::LoadEnvironmentMap(const std::string &path,
 
   const EnvironmentMapResourceHandle environment_handle =
       resources_->LoadEnvironmentMap(path, cube_face_size);
-  const EnvironmentMap *environment =
+  EnvironmentMap *environment =
       resources_->GetEnvironmentMap(environment_handle);
   if (!environment) {
     return {};
   }
 
   EnvironmentTextureHandles handles;
-  const Texture *skybox = environment->GetSkybox();
-  const Texture *irradiance = environment->GetIrradiance();
-  const Texture *prefiltered = environment->GetPrefiltered();
-  const Texture *brdf_lut = environment->GetBRDFLUT();
+  Texture *skybox = environment->GetSkybox();
+  Texture *irradiance = environment->GetIrradiance();
+  Texture *prefiltered = environment->GetPrefiltered();
+  Texture *brdf_lut = environment->GetBRDFLUT();
 
   handles.skybox =
       skybox ? RegisterTexture(*skybox, key + ":skybox") : INVALID_TEXTURE;
@@ -938,7 +943,7 @@ ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
               static_cast<int>(model.GetMaterials().size());
       const std::string material_key =
           "model-material:" + model.GetPath() + ":shader=" +
-          std::to_string(desc.shader) + ":source=" +
+          std::to_string(desc.shader.ToPacked()) + ":source=" +
           std::to_string(has_source_material ? submesh.material_index : -1) +
           ":textures=" + (desc.bind_material_textures ? "1" : "0");
       MaterialHandle material_handle = INVALID_MATERIAL;
@@ -1048,7 +1053,71 @@ RenderAssetManager::InstantiateModel(Scene *scene, ModelResourceHandle model,
   return InstantiateModel(scene, model, desc);
 }
 
-void RenderAssetManager::ClearHandleCache() {
+void RenderAssetManager::ClearCaches() {
+  if (renderer_) {
+    renderer_->WaitIdle();
+
+    std::unordered_set<MaterialHandle> materials;
+    for (const auto &[key, handle] : model_materials_) {
+      if (handle != INVALID_MATERIAL) {
+        materials.insert(handle);
+      }
+    }
+    for (MaterialHandle handle : materials) {
+      renderer_->DestroyMaterialResource(handle);
+    }
+
+    std::unordered_set<PipelineHandle> techniques;
+    for (const auto &[key, handle] : compute_pipelines_) {
+      if (handle.IsValid()) {
+        techniques.insert(handle.pipeline);
+      }
+    }
+    for (PipelineHandle handle : techniques) {
+      renderer_->DestroyPipeline(handle);
+    }
+
+    std::unordered_set<ShaderHandle> material_shaders;
+    for (const auto &[key, handle] : material_shaders_) {
+      if (handle != INVALID_SHADER) {
+        material_shaders.insert(handle);
+      }
+    }
+    for (ShaderHandle handle : material_shaders) {
+      renderer_->DestroyShader(handle);
+    }
+
+    std::unordered_set<ShaderModuleHandle> shader_modules;
+    for (const auto &[key, handle] : shaders_) {
+      if (handle != INVALID_SHADER_MODULE) {
+        shader_modules.insert(handle);
+      }
+    }
+    for (ShaderModuleHandle handle : shader_modules) {
+      renderer_->DestroyShaderModule(handle);
+    }
+
+    std::unordered_set<MeshHandle> meshes;
+    for (const auto &[key, handle] : meshes_) {
+      if (handle != INVALID_MESH) {
+        meshes.insert(handle);
+      }
+    }
+    for (MeshHandle handle : meshes) {
+      renderer_->DestroyMesh(handle);
+    }
+
+    std::unordered_set<TextureHandle> textures;
+    for (const auto &[key, handle] : textures_) {
+      if (handle != INVALID_TEXTURE && handle != BACKBUFFER_TEXTURE) {
+        textures.insert(handle);
+      }
+    }
+    for (TextureHandle handle : textures) {
+      renderer_->DestroyTexture(handle);
+    }
+  }
+
   shaders_.clear();
   material_shaders_.clear();
   shader_asset_records_.clear();
@@ -1057,6 +1126,11 @@ void RenderAssetManager::ClearHandleCache() {
   model_materials_.clear();
   textures_.clear();
   environments_.clear();
+  last_shader_error_.clear();
+  last_shader_hot_reload_poll_ = {};
+  if (resources_) {
+    resources_->ClearCache();
+  }
 }
 
 std::string

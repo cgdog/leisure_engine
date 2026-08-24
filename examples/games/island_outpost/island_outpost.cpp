@@ -857,7 +857,8 @@ int main(int argc, char *argv[]) {
                               {1.0f, 0.06f, 1.0f}, {0.95f, 0.90f, 0.25f, 1.0f});
   cursor->SetVisible(false);
 
-  engine.SetToolUICallback([&](ToolUI &ui) {
+  ApplicationCallbacks application;
+  application.on_tool_ui = ([&](ToolUI &ui) {
     ui.SetNextWindowPosition(18.0f, 18.0f);
     ui.SetNextWindowSize(380.0f, 0.0f);
     if (ui.BeginWindow("Island Outpost")) {
@@ -1108,7 +1109,7 @@ int main(int argc, char *argv[]) {
     }
   });
 
-  engine.Run();
+  engine.Run(application);
   terrain.Cleanup();
   return 0;
 }

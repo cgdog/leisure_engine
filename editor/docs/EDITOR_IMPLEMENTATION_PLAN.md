@@ -881,7 +881,7 @@ Inspector/property 控件仍待补齐。
 更接近正式编辑器的方案：
 
 - 用 `IRenderer::CreateRenderTexture` 创建 editor viewport color/depth。
-- 在 `Engine::SetRenderGraphCallback` 中添加视口 scene pass。
+- 在 `EditorApp::OnRenderGraph` 中添加视口 scene pass。
 - 在 `ViewportPanel` 里用 ToolUI image 显示 render texture。
 - viewport resize 时调用 `ResizeRenderTexture`。
 - 输入只在 viewport panel hover/focus 时传递给 editor camera、selection 和 gizmo。
@@ -1523,7 +1523,7 @@ Status: partially implemented, with the document/save/undo path in place.
   viewport WASD 导航。
 - New Scene、Load Scene、New Project、Open Project 和菜单 Exit 会在当前
   scene dirty 时进入全局 Save First / Discard / Cancel 模态确认流程。
-- OS 窗口关闭按钮现在通过 `Engine::SetCloseRequestCallback` 进入同一套
+- OS 窗口关闭按钮现在通过 `EditorApp::OnCloseRequest` 进入同一套
   dirty Save First / Discard / Cancel modal 流程；取消时会保留窗口和编辑会话。
 - Project 面板现在显示最近一次项目/场景文件操作状态。保存失败、加载失败、
   backup 恢复、项目文件缺失和 dirty action 取消都会同步显示在 Project 面板，

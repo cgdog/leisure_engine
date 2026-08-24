@@ -96,7 +96,8 @@ int main(int argc, char **argv) {
   Camera camera(camera_config);
   scene->SetActiveCamera(&camera);
 
-  engine.SetUpdateCallback([&](float) { runtime.Update(engine); });
-  engine.Run();
+  ApplicationCallbacks application;
+  application.on_update = ([&](float) { runtime.Update(engine); });
+  engine.Run(application);
   return 0;
 }

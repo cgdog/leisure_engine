@@ -32,11 +32,17 @@
 
 namespace leisure::editor {
 
-class EditorApp {
+class EditorApp : public Application {
 public:
     int Run(int argc, char** argv);
 
 private:
+    void OnUpdate(Engine& engine, float delta_time) override;
+    void OnToolUI(Engine& engine, ToolUI& ui) override;
+    void OnRenderGraph(Engine& engine, RenderGraph& graph,
+                       const RenderFrameData& frame_data) override;
+    bool OnCloseRequest(Engine& engine) override;
+
     struct TranslateGizmoDragState {
         bool active = false;
         bool dragging = false;

@@ -324,7 +324,8 @@ int main(int argc, char *argv[]) {
   }
   const std::array<std::string_view, 2> material_names = {"PBR", "Blinn-Phong"};
 
-  engine.SetToolUICallback([&](ToolUI &ui) {
+  ApplicationCallbacks application;
+  application.on_tool_ui = ([&](ToolUI &ui) {
     ui.SetNextWindowSize(360.0f, 0.0f);
     if (ui.BeginWindow("Animation")) {
       ui.Text("CPU property animation");
@@ -423,7 +424,7 @@ int main(int argc, char *argv[]) {
     }
   });
 
-  engine.Run();
+  engine.Run(application);
   renderer->WaitIdle();
 
   for (auto &instance : skinned_instances) {

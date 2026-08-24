@@ -451,7 +451,7 @@ TEST(SceneRuntimeBridgeTest,
   ASSERT_NE(node, nullptr);
   MeshRenderer *mesh_renderer = node->AddComponent<MeshRenderer>();
   ASSERT_NE(mesh_renderer, nullptr);
-  mesh_renderer->SetMaterialHandle(1);
+  mesh_renderer->SetMaterialHandle(MaterialHandle::FromParts(1, 1));
   MaterialParameters *runtime_material =
       mesh_renderer->GetSubmeshMaterialOverrides(0);
   ASSERT_NE(runtime_material, nullptr);
@@ -504,7 +504,8 @@ TEST(SceneRuntimeBridgeTest,
   ASSERT_NE(renderer, nullptr);
   renderer->SetSubmeshCount(2);
   for (size_t slot = 0; slot < renderer->GetSubmeshCount(); ++slot) {
-    renderer->SetSubmeshMaterialHandle(slot, slot + 1);
+    renderer->SetSubmeshMaterialHandle(
+        slot, MaterialHandle::FromParts(static_cast<uint32_t>(slot + 1), 1));
     MaterialParameters *material = renderer->GetSubmeshMaterialOverrides(slot);
     material->SetVector4(leisure::ParameterId::Literal("baseColorFactor"),
                          Vec4(1.0f));

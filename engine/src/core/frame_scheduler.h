@@ -18,7 +18,6 @@ enum class FramePhase {
     BeginCommandRecording,
     ToolUI,
     ApplicationUpdate,
-    UserUpdate,
     Physics,
     SceneUpdateAndExtraction,
     OverlayBuild,

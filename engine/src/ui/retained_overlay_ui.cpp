@@ -5242,10 +5242,13 @@ bool UiContext::ApplyPropertyValue(
                 return true;
             }
             double numeric = 0.0;
-            if (!VariantToDouble(value, &numeric)) {
+            if (!VariantToDouble(value, &numeric) || !std::isfinite(numeric) ||
+                numeric < 0.0 || numeric >= 18446744073709551616.0 ||
+                std::floor(numeric) != numeric) {
                 return false;
             }
-            SetTexture(id, static_cast<TextureHandle>(numeric));
+            SetTexture(
+                id, TextureHandle::FromPacked(static_cast<uint64_t>(numeric)));
             return true;
         }
         case UiProperty::Opacity: {

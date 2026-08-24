@@ -628,7 +628,8 @@ int main(int argc, char *argv[]) {
     multithreaded_rendering = false;
   }
 
-  engine.SetToolUICallback([&](ToolUI &ui) {
+  ApplicationCallbacks application;
+  application.on_tool_ui = ([&](ToolUI &ui) {
     ui.SetNextWindowSize(520.0f, 0.0f);
     if (ui.BeginWindow("Multithreaded Rendering")) {
       ui.BeginDisabled(benchmark.IsRunning());
@@ -839,7 +840,7 @@ int main(int argc, char *argv[]) {
         scene->SetRenderView(camera);
       });
 
-  engine.Run();
+  engine.Run(application);
 
   renderer->WaitIdle();
   std::string report_error;

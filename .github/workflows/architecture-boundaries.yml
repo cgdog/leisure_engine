@@ -1,0 +1,23 @@
+name: Architecture boundaries
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  architecture-boundaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check dependency and contract boundaries
+        run: python tools/check_architecture_boundaries.py
+      - name: Check shared ownership allowlist
+        run: python tools/check_shared_ptr_allowlist.py

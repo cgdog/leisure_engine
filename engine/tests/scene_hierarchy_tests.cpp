@@ -40,12 +40,13 @@ bool HasChild(const SceneNode &parent, const SceneNode *expected) {
 
 TEST(MeshRendererMaterialTest, SlotRequiresMaterialResource) {
   MeshRenderer renderer;
-  renderer.SetMesh(11);
+  renderer.SetMesh(MeshHandle::FromParts(11, 1));
   EXPECT_FALSE(renderer.HasRenderableSubmesh());
-  renderer.SetMaterialHandle(21);
+  renderer.SetMaterialHandle(MaterialHandle::FromParts(21, 1));
 
   ASSERT_NE(renderer.GetSubmeshSlot(0), nullptr);
-  EXPECT_EQ(renderer.GetSubmeshSlot(0)->material_handle, 21u);
+  EXPECT_EQ(renderer.GetSubmeshSlot(0)->material_handle,
+            MaterialHandle::FromParts(21, 1));
   EXPECT_TRUE(renderer.HasRenderableSubmesh());
 }
 
@@ -91,8 +92,8 @@ TEST(MeshRendererShaderTest, SparseOverridesReachDrawCall) {
   Scene scene;
   SceneNode *node = scene.CreateNodeForSetup("Mesh");
   MeshRenderer *renderer = node->AddComponent<MeshRenderer>();
-  renderer->SetMesh(11);
-  renderer->SetMaterialHandle(42);
+  renderer->SetMesh(MeshHandle::FromParts(11, 1));
+  renderer->SetMaterialHandle(MaterialHandle::FromParts(42, 1));
   renderer->GetSubmeshMaterialOverrides(0)->SetFloat(
       leisure::ParameterId::Literal("roughness"), 0.25f);
   scene.Update(0.0f);
@@ -110,17 +111,18 @@ TEST(MeshRendererShaderTest, SparseOverridesReachDrawCall) {
 
 TEST(MeshRendererShaderTest, StableMaterialHandleReachesDrawCall) {
   MeshRenderer renderer;
-  renderer.SetMesh(11);
-  renderer.SetMaterialHandle(42);
+  renderer.SetMesh(MeshHandle::FromParts(11, 1));
+  renderer.SetMaterialHandle(MaterialHandle::FromParts(42, 1));
   EXPECT_TRUE(renderer.HasRenderableSubmesh());
   ASSERT_NE(renderer.GetSubmeshSlot(0), nullptr);
-  EXPECT_EQ(renderer.GetSubmeshSlot(0)->material_handle, 42u);
+  EXPECT_EQ(renderer.GetSubmeshSlot(0)->material_handle,
+            MaterialHandle::FromParts(42, 1));
 }
 
 TEST(MeshRendererShadowTest, ShadowCastingStateReachesEachDrawSlot) {
   MeshRenderer renderer;
-  renderer.SetMesh(11);
-  renderer.SetMaterialHandle(42);
+  renderer.SetMesh(MeshHandle::FromParts(11, 1));
+  renderer.SetMaterialHandle(MaterialHandle::FromParts(42, 1));
   EXPECT_TRUE(renderer.GetCastsShadow());
 
   renderer.SetCastsShadow(false);
@@ -129,7 +131,7 @@ TEST(MeshRendererShadowTest, ShadowCastingStateReachesEachDrawSlot) {
   EXPECT_FALSE(renderer.GetSubmeshSlot(0)->casts_shadow);
 
   renderer.SetSubmeshCount(2);
-  renderer.SetSubmeshMaterialHandle(1, 43);
+  renderer.SetSubmeshMaterialHandle(1, MaterialHandle::FromParts(43, 1));
   renderer.SetSubmeshCastsShadow(1, true);
   ASSERT_NE(renderer.GetSubmeshSlot(1), nullptr);
   EXPECT_TRUE(renderer.GetSubmeshSlot(1)->casts_shadow);
@@ -140,24 +142,26 @@ TEST(SceneExtractionTest, OneMeshRendererExtractsMultipleSubmeshesWithOneTransfo
   SceneNode *node = scene.CreateNodeForSetup("MultiSubmesh");
   node->GetTransform().SetPosition(Vec3(2.0f, 3.0f, 4.0f));
   MeshRenderer *renderer = node->AddComponent<MeshRenderer>();
-  renderer->SetMesh(11);
+  renderer->SetMesh(MeshHandle::FromParts(11, 1));
   renderer->SetSubmeshCount(2);
   renderer->SetSubmeshIndex(0, 1);
-  renderer->SetSubmeshMaterialHandle(0, 41);
+  renderer->SetSubmeshMaterialHandle(0, MaterialHandle::FromParts(41, 1));
   renderer->SetSubmeshIndex(1, 3);
-  renderer->SetSubmeshMaterialHandle(1, 43);
+  renderer->SetSubmeshMaterialHandle(1, MaterialHandle::FromParts(43, 1));
 
   scene.Update(0.0f);
   RenderFrameData frame_data;
   scene.BuildRenderFrameData(&frame_data);
 
   ASSERT_EQ(frame_data.draws.size(), 2u);
-  EXPECT_EQ(frame_data.draws[0].mesh, 11u);
-  EXPECT_EQ(frame_data.draws[1].mesh, 11u);
+  EXPECT_EQ(frame_data.draws[0].mesh, MeshHandle::FromParts(11, 1));
+  EXPECT_EQ(frame_data.draws[1].mesh, MeshHandle::FromParts(11, 1));
   EXPECT_EQ(frame_data.draws[0].submesh_index, 1u);
   EXPECT_EQ(frame_data.draws[1].submesh_index, 3u);
-  EXPECT_EQ(frame_data.draws[0].material_handle, 41u);
-  EXPECT_EQ(frame_data.draws[1].material_handle, 43u);
+  EXPECT_EQ(frame_data.draws[0].material_handle,
+            MaterialHandle::FromParts(41, 1));
+  EXPECT_EQ(frame_data.draws[1].material_handle,
+            MaterialHandle::FromParts(43, 1));
   EXPECT_EQ(frame_data.draws[0].model_matrix,
             frame_data.draws[1].model_matrix);
   EXPECT_EQ(Vec3(frame_data.draws[0].model_matrix[3]),
@@ -174,8 +178,8 @@ TEST(SceneExtractionTest, CachedBuiltinsPreserveFrameDataSemantics) {
   SceneNode *mesh_node = scene.CreateNodeForSetup("Mesh");
   MeshRenderer *mesh = mesh_node->AddComponent<MeshRenderer>();
   ASSERT_EQ(mesh_node->GetComponent<MeshRenderer>(), mesh);
-  mesh->SetMesh(11);
-  mesh->SetMaterialHandle(42);
+  mesh->SetMesh(MeshHandle::FromParts(11, 1));
+  mesh->SetMaterialHandle(MaterialHandle::FromParts(42, 1));
 
   RenderFrameData frame_data;
   frame_data.draws.push_back({});
@@ -186,8 +190,9 @@ TEST(SceneExtractionTest, CachedBuiltinsPreserveFrameDataSemantics) {
   EXPECT_EQ(frame_data.point_lights.front().position,
             Vec3(1.0f, 2.0f, 3.0f));
   ASSERT_EQ(frame_data.draws.size(), 1u);
-  EXPECT_EQ(frame_data.draws.front().mesh, 11u);
-  EXPECT_EQ(frame_data.draws.front().material_handle, 42u);
+  EXPECT_EQ(frame_data.draws.front().mesh, MeshHandle::FromParts(11, 1));
+  EXPECT_EQ(frame_data.draws.front().material_handle,
+            MaterialHandle::FromParts(42, 1));
 
   light->SetEnabled(false);
   mesh_node->SetVisible(false);

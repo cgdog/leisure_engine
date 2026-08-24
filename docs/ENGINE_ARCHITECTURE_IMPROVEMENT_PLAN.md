@@ -59,7 +59,7 @@ public gameplay/RHI API：
 
 - `engine/include/leisure/core/engine.h`：`Engine` public facade 和内部 subsystem ownership。
 - `engine/src/core/engine.cpp`：初始化、帧调度、frame sync、RenderGraph、UI、physics、scene、present 的集中流程。
-- `engine/include/leisure/render/renderer.h` 和 `engine/include/leisure/render/renderer_impl.h`：renderer public 面与内部聚合职责。
+- `engine/include/leisure/render/renderer.h` 和 private `engine/src/render/renderer_impl.h`：renderer public 面与内部聚合职责。
 - `engine/src/render/renderer_impl.cpp`：当前 renderer 最大的单体实现，约 3000 行，是长期拆分重点。
 - `engine/include/leisure/render/render_graph.h` 和 `engine/src/render/render_graph.cpp`：当前 RenderGraph 编译结果、资源生命周期和 barrier inspection 边界。
 - `engine/include/leisure/rhi/` 与 `engine/src/rhi/backend/`：RHI contract、Vulkan/Metal 后端和现有 conformance 方向。

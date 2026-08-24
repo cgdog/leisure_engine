@@ -14,6 +14,52 @@
 namespace leisure {
 namespace {
 
+TEST(EngineLifecycleTest, CreatedEngineRejectsTickAndShutdownIsIdempotent) {
+    Engine engine;
+
+    EXPECT_EQ(engine.GetState(), EngineState::Created);
+    EXPECT_FALSE(engine.IsInitialized());
+    EXPECT_FALSE(engine.Tick());
+    EXPECT_EQ(engine.GetState(), EngineState::Created);
+
+    engine.Shutdown();
+    EXPECT_EQ(engine.GetState(), EngineState::Stopped);
+    EXPECT_FALSE(engine.IsInitialized());
+    engine.Shutdown();
+    EXPECT_EQ(engine.GetState(), EngineState::Stopped);
+}
+
+TEST(EngineLifecycleTest, InitializationStagesHaveStableDiagnosticNames) {
+    EXPECT_EQ(ToString(EngineInitializationStage::None), "none");
+    EXPECT_EQ(ToString(EngineInitializationStage::RuntimeServices),
+              "runtime-services");
+    EXPECT_EQ(ToString(EngineInitializationStage::UserInterfaces),
+              "user-interfaces");
+}
+
+TEST(EngineLifecycleTest, InvalidInitializationRollsBackToStopped) {
+    Engine engine;
+    EngineConfig config;
+    config.window_first_present_reveal_mode =
+        FirstPresentRevealMode::ExternalOpaqueCover;
+    config.window_reveal_after_first_present = false;
+
+    const EngineInitializationResult result = engine.Initialize(config);
+    EXPECT_FALSE(result);
+
+    EXPECT_EQ(engine.GetState(), EngineState::Stopped);
+    EXPECT_FALSE(engine.IsInitialized());
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(result.stage, EngineInitializationStage::Validation);
+    EXPECT_FALSE(result.message.empty());
+    EXPECT_EQ(engine.GetWindow(), nullptr);
+    EXPECT_EQ(engine.GetDevice(), nullptr);
+    EXPECT_EQ(engine.GetRenderer(), nullptr);
+    EXPECT_EQ(engine.GetWorld(), nullptr);
+    EXPECT_EQ(engine.GetScene(), nullptr);
+    EXPECT_FALSE(engine.Tick());
+}
+
 TEST(ExternalCoverArmSchedulerTest,
      VerifiedRollbackRetriesAfterAnotherWarmupPresent) {
     EXPECT_EQ(detail::ResolveExternalCoverArmSchedulingAction(
@@ -76,18 +122,33 @@ TEST(FrameSchedulerTest, ExecuteRunsStepsInOrder) {
              return true;
          },
          &phases},
-        {FramePhase::UserUpdate,
-         [](void* context) {
-             auto& phases =
-                 *static_cast<std::vector<std::string>*>(context);
-             phases.push_back("user");
-             return true;
-         },
-         &phases},
     };
 
     EXPECT_TRUE(scheduler.Execute(steps));
-    EXPECT_EQ(phases, (std::vector<std::string>{"tool", "app", "user"}));
+    EXPECT_EQ(phases, (std::vector<std::string>{"tool", "app"}));
+}
+
+TEST(ApplicationCallbacksTest, DispatchesOneOwnedLifecycleBundle) {
+    Engine engine;
+    std::vector<std::string> calls;
+    ApplicationCallbacks callbacks;
+    callbacks.on_start = [&](Engine&) { calls.push_back("start"); };
+    callbacks.on_update = [&](float) { calls.push_back("update"); };
+    callbacks.on_close_request = [&]() {
+        calls.push_back("close");
+        return false;
+    };
+    callbacks.on_shutdown = [&](Engine&) { calls.push_back("shutdown"); };
+
+    Application application(std::move(callbacks));
+    application.OnStart(engine);
+    application.OnUpdate(engine, 1.0f / 60.0f);
+    EXPECT_FALSE(application.OnCloseRequest(engine));
+    application.OnShutdown(engine);
+
+    EXPECT_EQ(calls,
+              (std::vector<std::string>{"start", "update", "close",
+                                        "shutdown"}));
 }
 
 TEST(FrameSchedulerTest, ExecuteStopsAtFirstFailedStep) {
@@ -236,7 +297,6 @@ TEST(FrameSchedulerTest, FramePhaseNameReturnsStableLabels) {
     EXPECT_EQ(FramePhaseName(FramePhase::ToolUI), "ToolUI");
     EXPECT_EQ(FramePhaseName(FramePhase::ApplicationUpdate),
               "ApplicationUpdate");
-    EXPECT_EQ(FramePhaseName(FramePhase::UserUpdate), "UserUpdate");
     EXPECT_EQ(FramePhaseName(FramePhase::Physics), "Physics");
     EXPECT_EQ(FramePhaseName(FramePhase::SceneUpdateAndExtraction),
               "SceneUpdateAndExtraction");

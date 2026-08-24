@@ -6,7 +6,7 @@ authoring and reflection behind backend-neutral public rendering APIs.
 
 ## Current Features
 
-- Runtime windowed/borderless-fullscreen switching through `Engine::SetFullscreen` and `Engine::SetWindowMode`, plus generation-observable `Engine::RequestTransparentPresentation` commits that merge with resize before the next image acquire. Native alpha capability is independent from the active committed swapchain mode. Windows/D3D12 retains one alpha-capable DirectComposition chain. Windows/Vulkan keeps an OPAQUE WSI swapchain on a hidden surrogate HWND and publishes its premultiplied readback through DirectComposition, so OPAQUE-only Win32 surfaces still support committed transparent/opaque toggles without placing their native presentation over the main window. Other Vulkan hosts require the exact requested native composite-alpha mode. Lower-level UTF-8 title, content bounds, connected-display/work-area enumeration, border, always-on-top, mouse-passthrough, never-activate overlays, minimized-state, data-driven localized tray commands, user-attention state, and power-state queries remain on `IWindow`. The Windows tray uses the current executable's first embedded icon and falls back to the system application icon only when extraction fails. On Windows, the logical always-on-top preference is separate from the temporary effective topmost lease used by opaque-cover startup handoff. Windows implements the passive-overlay and shell queries; unsupported hosts return explicit failure or `std::nullopt`. Hidden, minimized, or zero-framebuffer windows keep pumping events and may run an optional low-frequency suspended callback while normal simulation and swapchain work pause, so tray/power and startup-lease recovery remain responsive without deadlocking Vulkan restore behind image acquisition.
+- Runtime windowed/borderless-fullscreen switching through `Engine::SetFullscreen` and `Engine::SetWindowMode`, plus generation-observable `Engine::RequestTransparentPresentation` commits that merge with resize before the next image acquire. Native alpha capability is independent from the active committed swapchain mode. Windows/D3D12 retains one alpha-capable DirectComposition chain. Windows/Vulkan keeps an OPAQUE WSI swapchain on a hidden surrogate HWND and publishes its premultiplied readback through DirectComposition, so OPAQUE-only Win32 surfaces still support committed transparent/opaque toggles without placing their native presentation over the main window. Other Vulkan hosts require the exact requested native composite-alpha mode. Lower-level UTF-8 title, content bounds, connected-display/work-area enumeration, border, always-on-top, mouse-passthrough, never-activate overlays, minimized-state, data-driven localized tray commands, user-attention state, and power-state queries remain on `IWindow`. The Windows tray uses the current executable's first embedded icon and falls back to the system application icon only when extraction fails. On Windows, the logical always-on-top preference is separate from the temporary effective topmost lease used by opaque-cover startup handoff. Windows implements the passive-overlay and shell queries; unsupported hosts return explicit failure or `std::nullopt`. Hidden, minimized, or zero-framebuffer windows keep pumping events and may invoke `Application::OnSuspendedTick` while normal simulation and swapchain work pause, so tray/power and startup-lease recovery remain responsive without deadlocking Vulkan restore behind image acquisition.
 - CPU scene picking from world rays or camera screen points with stable node-handle results; see `examples/scene_picking`.
 - Screenshot output encodes PNG, JPEG, or BMP according to the requested extension.
 - Depth-aware Depth of Field post processing with focus distance, focus range, aperture strength, and maximum blur radius controls.
@@ -183,6 +183,19 @@ cmake -S . -B build
 cmake --build build --config Debug
 ```
 
+On Windows, the tracked development preset enables examples and all no-window
+tests. The matching test preset is the default repeatable architecture and
+D3D12-focused validation entry point:
+
+```sh
+cmake --preset dev-windows-d3d12
+cmake --build --preset dev-windows-d3d12
+ctest --preset test-windows-d3d12
+```
+
+Use `cmake --preset editor-compile` followed by
+`cmake --build --preset editor-compile` for the parked editor compile gate.
+
 Build an optimized configuration from the same generated build tree:
 
 ```sh
@@ -305,7 +318,11 @@ leisure::EngineConfig config;
 config.application_name = "Leisure Game";
 
 leisure::Engine engine;
-engine.Initialize(config);
+const auto initialization = engine.Initialize(config);
+if (!initialization) {
+    LOG_ERROR("Engine initialization failed: {}", initialization.message);
+    return 1;
+}
 
 auto* render_assets = engine.GetRenderAssets();
 
@@ -353,9 +370,10 @@ is needed. For immediate one-time configuration, use
 `DirectionalLight`, or other frame-data light structs in gameplay code. Those
 structs remain renderer-facing data for low-level render systems and
 light-culling examples.
-For simple per-frame game logic, attach a `SceneScript` or use
-`Scene::CreateUpdateScript(...)`; `Engine::SetUpdateCallback` is retained as a
-low-level compatibility callback.
+For entity-owned per-frame game logic, attach a `SceneScript` or use
+`Scene::CreateUpdateScript(...)`. Product-wide lifecycle work belongs in an
+`Application::OnUpdate` override or the `ApplicationCallbacks::on_update`
+adapter passed to `Engine::Run`.
 Use `Scene::SetRenderView`, `Scene::AddRenderView`, or `Scene::ClearRenderViews`
 only for custom camera routing such as split screen, render textures, or
 manual RenderGraph passes. `FrameParams` and `MaterialParameters` remain
@@ -487,14 +505,18 @@ leisure::EngineConfig config;
 config.enable_tool_ui = true;
 
 leisure::Engine engine;
-engine.Initialize(config);
-engine.SetToolUICallback([](leisure::ToolUI& ui) {
+const auto initialization = engine.Initialize(config);
+if (!initialization) return 1;
+
+leisure::ApplicationCallbacks application;
+application.on_tool_ui = [](leisure::ToolUI& ui) {
     ui.SetNextWindowSize(320.0f, 0.0f);
     if (ui.BeginWindow("Tools")) {
         ui.Text("Leisure Engine");
     }
     ui.EndWindow();
-});
+};
+engine.Run(application);
 ```
 
 `ToolUI` currently provides windows, text, separators, checkboxes, buttons, integer/float/angle sliders, color editors, combo boxes, and keyboard/mouse capture queries. The engine owns UI initialization, per-frame setup, command recording, swapchain handling, and shutdown.
@@ -513,16 +535,20 @@ leisure::EngineConfig config;
 config.enable_overlay_ui = true;
 
 leisure::Engine engine;
-engine.Initialize(config);
-engine.SetOverlayUICallback(
+const auto initialization = engine.Initialize(config);
+if (!initialization) return 1;
+
+leisure::ApplicationCallbacks application;
+application.on_overlay_ui =
     [](leisure::OverlayUI& ui,
        const leisure::RenderFrameData& frame_data) {
-        leisure::OverlayPanelStyle panel;
-        panel.radius = 8.0f;
-        ui.Panel({{24.0f, 24.0f}, {320.0f, 92.0f}}, panel);
-        ui.Label({40.0f, 42.0f}, "POWER 84");
-        ui.ProgressBar({{40.0f, 70.0f}, {280.0f, 84.0f}}, 0.68f);
-    });
+         leisure::OverlayPanelStyle panel;
+         panel.radius = 8.0f;
+         ui.Panel({{24.0f, 24.0f}, {320.0f, 92.0f}}, panel);
+         ui.Label({40.0f, 42.0f}, "POWER 84");
+         ui.ProgressBar({{40.0f, 70.0f}, {280.0f, 84.0f}}, 0.68f);
+    };
+engine.Run(application);
 ```
 
 Runtime overlay size is controlled per draw call through rectangles, text
@@ -577,10 +603,11 @@ renderer->DispatchCompute(
     command_buffer, pipeline, group_count_x, 1, 1, parameters);
 ```
 
-Prefer adding compute work as a pass from `Engine::SetRenderGraphCallback`.
-`SetPreRenderCallback` remains available for compatibility. The renderer
-inserts its compute memory barrier after dispatch so following GPU work can
-consume shader writes.
+Prefer adding compute work as a pass from `Application::OnRenderGraph` or
+`ApplicationCallbacks::on_render_graph`. The RenderGraph declaration is the
+only application pre-render path; raw command-buffer callbacks are not part of
+the lifecycle API. The renderer inserts its compute memory barrier after
+dispatch so following GPU work can consume shader writes.
 
 ## Render Textures And RenderGraph
 
@@ -598,12 +625,14 @@ leisure::Material material;
 material.SetTexture("gTexture", color);
 ```
 
-Applications add custom passes with `Engine::SetRenderGraphCallback`. Each pass
-declares texture reads and color/depth/backbuffer writes, then records work
-through the backend-independent renderer:
+Applications add custom passes with `Application::OnRenderGraph` or the small
+application callback adapter. Each pass declares texture reads and
+color/depth/backbuffer writes, then records work through the
+backend-independent renderer:
 
 ```cpp
-engine.SetRenderGraphCallback(
+leisure::ApplicationCallbacks application;
+application.on_render_graph =
     [&](leisure::RenderGraph& graph,
         const leisure::RenderFrameData&) {
         graph.AddPass(
@@ -622,7 +651,8 @@ engine.SetRenderGraphCallback(
                     context.command_buffer,
                     context.image_index, pass);
             });
-    });
+    };
+engine.Run(application);
 ```
 
 The graph performs stable dependency sorting from declared hazards. Use
@@ -665,7 +695,7 @@ final composite full resolution while reducing blur-pass cost. Call
 2. Call `CascadedShadowMap::Update`.
 3. Apply shadow resources to scene materials with `ApplyToMaterial(Material*)`.
 4. Call `CascadedShadowMap::AddRenderGraphPasses` from
-   `SetRenderGraphCallback`.
+   `Application::OnRenderGraph`.
 
 Initialize it with the engine's frame count:
 

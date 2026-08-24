@@ -2,7 +2,6 @@
 #include "vulkan_rhi_sync.h"
 #include "vulkan_rhi_command_buffer.h"
 #include "vulkan_rhi_format.h"
-#include "leisure/render/renderer.h"
 #include <GLFW/glfw3.h>
 #include <leisure/core/logger.h>
 #include <leisure/core/runtime_paths.h>
@@ -12,17 +11,9 @@
 #include <filesystem>
 #include <set>
 
-// Forward declaration for Renderer (defined in renderer_impl.h)
-namespace leisure {
-    class Renderer;
-}
-
 // VMA implementation - must be included before vk_mem_alloc.h
 #define VMA_IMPLEMENTATION
 #include <vk_mem_alloc.h>
-
-// Include renderer implementation for CreateRenderer
-#include "leisure/render/renderer_impl.h"
 
 namespace leisure {
     namespace {

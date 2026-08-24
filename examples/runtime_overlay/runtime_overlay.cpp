@@ -210,7 +210,8 @@ int main(int argc, char *argv[]) {
     scene->SetRenderView(camera, elapsed);
   });
 
-  engine.SetToolUICallback([&](ToolUI &ui) {
+  ApplicationCallbacks application;
+  application.on_tool_ui = ([&](ToolUI &ui) {
     Localization *localization = engine.GetLocalization();
     auto tr = [localization](std::string_view key) {
       return localization ? localization->Translate(key) : key;
@@ -237,7 +238,7 @@ int main(int argc, char *argv[]) {
   bool retained_ui_ready = false;
   int retained_clicks = 0;
 
-  engine.SetOverlayUICallback([&](OverlayUI &ui,
+  application.on_overlay_ui = ([&](OverlayUI &ui,
                                   const RenderFrameData &frame_data) {
     Localization *localization = engine.GetLocalization();
     auto tr = [localization](std::string_view key) {
@@ -533,7 +534,7 @@ int main(int argc, char *argv[]) {
     }
   });
 
-  engine.Run();
+  engine.Run(application);
   std::string report_error;
   if (!runtime.WritePerformanceReport(engine, &report_error)) {
     LOG_ERROR("{}", report_error);

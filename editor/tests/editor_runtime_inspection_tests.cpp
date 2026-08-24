@@ -105,25 +105,27 @@ TEST(EditorRuntimeInspectionTest, CapturesRuntimeComponentSnapshot) {
   SceneNode node("Runtime");
   MeshRenderer *renderer = node.AddComponent<MeshRenderer>();
   ASSERT_NE(renderer, nullptr);
-  renderer->SetMesh(1);
+  renderer->SetMesh(MeshHandle::FromParts(1, 1));
   renderer->SetSubmeshCount(2);
 
-  renderer->SetSubmeshMaterialHandle(0, 1);
+  renderer->SetSubmeshMaterialHandle(0, MaterialHandle::FromParts(1, 1));
   renderer->GetSubmeshMaterialOverrides(0)->SetFloat(
       leisure::ParameterId::Literal("roughnessFactor"), 0.5f);
   renderer->GetSubmeshMaterialOverrides(0)->SetTexture(
-      leisure::ParameterId::Literal("gAlbedoMap"), 9);
+      leisure::ParameterId::Literal("gAlbedoMap"),
+      TextureHandle::FromParts(9, 1));
 
-  renderer->SetSubmeshMaterialHandle(1, 2);
+  renderer->SetSubmeshMaterialHandle(1, MaterialHandle::FromParts(2, 1));
   renderer->GetSubmeshMaterialOverrides(1)->SetVector4(
       leisure::ParameterId::Literal("baseColor"), Vec4(0.2f, 0.3f, 0.4f, 1.0f));
-  renderer->SetSubmeshInstanceBuffer(1, 5, 6);
+  renderer->SetSubmeshInstanceBuffer(1, BufferHandle::FromParts(5, 1), 6);
 
   auto child = std::make_unique<SceneNode>("Child");
   MeshRenderer *child_renderer = child->AddComponent<MeshRenderer>();
   ASSERT_NE(child_renderer, nullptr);
-  child_renderer->SetMesh(7);
-  child_renderer->SetSubmeshMaterialHandle(0, 3);
+  child_renderer->SetMesh(MeshHandle::FromParts(7, 1));
+  child_renderer->SetSubmeshMaterialHandle(
+      0, MaterialHandle::FromParts(3, 1));
   child_renderer->GetSubmeshMaterialOverrides(0)->SetFloat(
       leisure::ParameterId::Literal("metallicFactor"), 0.25f);
   node.AddChild(child.get());

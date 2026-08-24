@@ -1,12 +1,14 @@
 #pragma once
 
 #include "leisure/audio/audio_system.h"
+#include "leisure/core/application.h"
 #include "leisure/core/localization.h"
 #include "leisure/core/memory.h"
 #include "leisure/core/resource_manager.h"
 #include "leisure/core/resource_locator.h"
 #include "leisure/core/runtime_paths.h"
 #include "leisure/core/window.h"
+#include "leisure/core/world.h"
 #include "leisure/core/performance_stats.h"
 #include "leisure/events/event_bus.h"
 #include "leisure/input/input_system.h"
@@ -26,11 +28,11 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace leisure {
-    class Application;
     class CascadedShadowMap;
     class IRHICommandBuffer;
     class OverlayRenderer;
@@ -38,6 +40,59 @@ namespace leisure {
     class Renderer;
     class ResourceManager;
     class ToolUIBackend;
+
+    /** Observable lifecycle state of one Engine instance. */
+    enum class EngineState : uint8_t {
+        Created,
+        Initializing,
+        Ready,
+        Running,
+        Stopping,
+        Stopped,
+        Failed,
+    };
+
+    /** Initialization stage used by structured failure diagnostics. */
+    enum class EngineInitializationStage : uint8_t {
+        None,
+        Validation,
+        RuntimeServices,
+        Window,
+        Graphics,
+        UserInterfaces,
+        Finalization,
+    };
+
+    /** Stable diagnostic name for an initialization stage. */
+    constexpr std::string_view
+    ToString(EngineInitializationStage stage) noexcept {
+        switch (stage) {
+        case EngineInitializationStage::None:
+            return "none";
+        case EngineInitializationStage::Validation:
+            return "validation";
+        case EngineInitializationStage::RuntimeServices:
+            return "runtime-services";
+        case EngineInitializationStage::Window:
+            return "window";
+        case EngineInitializationStage::Graphics:
+            return "graphics";
+        case EngineInitializationStage::UserInterfaces:
+            return "user-interfaces";
+        case EngineInitializationStage::Finalization:
+            return "finalization";
+        }
+        return "unknown";
+    }
+
+    /** Request-local result returned by Engine::Initialize. */
+    struct EngineInitializationResult {
+        bool success = false;
+        EngineInitializationStage stage = EngineInitializationStage::None;
+        std::string message;
+
+        explicit operator bool() const { return success; }
+    };
 
     enum class TransparentPresentationRequestResult {
         AlreadyCommitted,
@@ -210,21 +265,6 @@ namespace leisure {
     class Engine {
     public:
         /**
-         * @brief Per-frame game update callback.
-         *
-         * Called before physics, SceneNode scripts, and render-frame extraction.
-         */
-        using UpdateCallback = std::function<void(float delta_time)>;
-        using RenderCallback = UpdateCallback;
-        using ToolUICallback = std::function<void(ToolUI&)>;
-        using OverlayUICallback =
-            std::function<void(OverlayUI&, const RenderFrameData&)>;
-        using PreRenderCallback =
-            std::function<void(IRHICommandBuffer*, const RenderFrameData&)>;
-        using RenderGraphCallback =
-            std::function<void(RenderGraph&, const RenderFrameData&)>;
-        using CloseRequestCallback = std::function<bool()>;
-        /**
          * Completes an application-owned cover handoff after a fully rendered
          * frame has been fenced and successfully presented.
          *
@@ -241,15 +281,6 @@ namespace leisure {
         using FirstPresentHandoffCallback =
             std::function<FirstPresentHandoffResult(IWindow&)>;
         /**
-         * @brief Low-frequency callback used while the window cannot render.
-         *
-         * This callback runs after native events are pumped when the window is
-         * hidden or minimized. It is intended for lightweight shell and power
-         * state checks only; simulation and GPU work remain suspended.
-         */
-        using SuspendedTickCallback = std::function<void()>;
-        
-        /**
          * @brief Constructs an Engine object.
          */
         Engine();
@@ -263,14 +294,27 @@ namespace leisure {
          * @brief Initializes the engine and all subsystems.
          * 
          * @param config Engine configuration.
-         * @return true if initialization succeeds, false otherwise.
+         * @return Structured success or the exact failed initialization stage.
          */
-        bool Initialize(const EngineConfig& config = EngineConfig());
+        EngineInitializationResult
+        Initialize(const EngineConfig& config = EngineConfig());
 
-        /**
-         * @brief Runs the main engine loop.
-         */
+        /** Returns the current explicit lifecycle state. */
+        EngineState GetState() const { return state_; }
+
+        /** Returns whether initialization committed and runtime APIs are live. */
+        bool IsInitialized() const {
+            return state_ == EngineState::Ready ||
+                   state_ == EngineState::Running ||
+                   state_ == EngineState::Stopping;
+        }
+
+        /** Runs the main loop without an application lifecycle receiver. */
         void Run();
+        /** Runs the main loop with one explicitly borrowed Application. */
+        void Run(Application& application);
+        /** Runs a small application from one owning callback bundle. */
+        void Run(ApplicationCallbacks callbacks);
 
         /** Advances one frame for an externally driven native host loop.
          *
@@ -278,6 +322,8 @@ namespace leisure {
          * after shutdown or an accepted host/window close request.
          */
         bool Tick();
+        /** Advances one externally driven frame for the same Application. */
+        bool Tick(Application& application);
 
         /**
          * @brief Requests the main loop to exit at the next safe point.
@@ -400,10 +446,15 @@ namespace leisure {
          */
         IRenderer* GetRenderer() const { return renderer_.get(); }
         
-        /**
-         * @brief Gets the active scene.
-         */
-        Scene* GetScene() { return scene_.get(); }
+        /** Returns the active runtime World, or nullptr before initialization. */
+        World* GetWorld() { return world_.get(); }
+        /** Returns the active runtime World, or nullptr before initialization. */
+        const World* GetWorld() const { return world_.get(); }
+
+        /** @brief Gets the active World's Scene. */
+        Scene* GetScene() {
+            return world_ ? world_->GetScene() : nullptr;
+        }
 
         /**
          * @brief Gets the window.
@@ -414,13 +465,17 @@ namespace leisure {
         /** Returns the input system, or nullptr before initialization. */
         InputSystem* GetInputSystem() const { return input_system_.get(); }
         /** Returns the optional physics world, or nullptr when disabled. */
-        PhysicsWorld* GetPhysicsWorld() const { return physics_world_.get(); }
+        PhysicsWorld* GetPhysicsWorld() const {
+            return world_ ? world_->GetPhysicsWorld() : nullptr;
+        }
         /**
          * @brief Pauses or resumes automatic per-frame physics simulation.
          */
         void SetPhysicsPaused(bool paused);
         /** Returns whether automatic physics simulation is paused. */
-        bool IsPhysicsPaused() const { return physics_paused_; }
+        bool IsPhysicsPaused() const {
+            return world_ && world_->IsPhysicsPaused();
+        }
         /**
          * @brief Runs one fixed physics step on the next frame.
          */
@@ -523,52 +578,16 @@ namespace leisure {
             TextureHandle skybox, float intensity = 1.0f,
             const std::string& name = "skybox");
         
-        /**
-         * @brief Sets a game update callback to be called each frame.
-         *
-         * @param callback Function to call each frame. Pass nullptr to clear.
-         */
-        void SetUpdateCallback(UpdateCallback callback) {
-            update_callback_ = std::move(callback);
-        }
-        /**
-         * @brief Legacy name for SetUpdateCallback.
-         */
-        void SetRenderCallback(RenderCallback callback) {
-            SetUpdateCallback(std::move(callback));
-        }
-        /** Assigns the Application lifecycle receiver; Engine does not own it. */
-        void SetApplication(Application* application);
-        /** Sets the per-frame development UI builder callback. */
-        void SetToolUICallback(ToolUICallback callback) { tool_ui_callback_ = std::move(callback); }
-        /** Sets the per-frame runtime overlay builder callback. */
-        void SetOverlayUICallback(OverlayUICallback callback) {
-            overlay_ui_callback_ = std::move(callback);
-        }
-        /** Sets the legacy command-buffer callback executed before graph passes. */
-        void SetPreRenderCallback(PreRenderCallback callback) {
-            pre_render_callback_ = std::move(callback);
-        }
-        /** Adds application-owned passes to each frame's RenderGraph. */
-        void SetRenderGraphCallback(RenderGraphCallback callback) {
-            render_graph_callback_ = std::move(callback);
-        }
-        /** Sets a callback that may accept or cancel a window close request. */
-        void SetCloseRequestCallback(CloseRequestCallback callback) {
-            close_request_callback_ = std::move(callback);
-        }
         /** Registers the one-shot external-cover handoff callback. */
         void SetFirstPresentHandoffCallback(
             FirstPresentHandoffCallback callback) {
             first_present_handoff_callback_ = std::move(callback);
         }
-        /** Sets the low-frequency callback used while rendering is suspended. */
-        void SetSuspendedTickCallback(SuspendedTickCallback callback) {
-            suspended_tick_callback_ = std::move(callback);
-        }
-
     private:
         struct FrameRunContext;
+
+        void RunApplication(Application* application);
+        bool TickApplication(Application* application);
 
         /**
          * @brief Creates synchronization objects for frame management.
@@ -581,6 +600,9 @@ namespace leisure {
         void CancelPendingFirstPresentPresentation(const char* context);
         bool InitializeUserInterfaces(const EngineConfig& config);
         bool FinalizeInitialization();
+        EngineInitializationResult
+        FailInitialization(EngineInitializationStage stage,
+                           std::string message);
         bool InitializeCascadedShadows();
         void QueueFramebufferResize(int width, int height);
         bool ApplyPendingPresentationChanges();
@@ -592,11 +614,12 @@ namespace leisure {
 
     private:
         EngineConfig config_;
+        EngineState state_ = EngineState::Created;
         std::unique_ptr<IWindow> window_;
         std::unique_ptr<EventBus> event_bus_;
         std::unique_ptr<InputSystem> input_system_;
         std::unique_ptr<AudioSystem> audio_system_;
-        std::unique_ptr<PhysicsWorld> physics_world_;
+        std::unique_ptr<World> world_;
         std::unique_ptr<MemorySystem> memory_system_;
         std::unique_ptr<PerformanceStats> performance_stats_;
         std::unique_ptr<IRHIDevice> rhi_device_;
@@ -610,17 +633,9 @@ namespace leisure {
         std::unique_ptr<RenderAssetManager> render_assets_;
         std::unique_ptr<CascadedShadowMap> cascaded_shadows_;
         bool cascaded_shadows_ready_for_frame_ = false;
-        std::unique_ptr<Scene> scene_;
-        UpdateCallback update_callback_;
         Application* application_ = nullptr;
         bool application_started_ = false;
-        ToolUICallback tool_ui_callback_;
-        OverlayUICallback overlay_ui_callback_;
-        PreRenderCallback pre_render_callback_;
-        RenderGraphCallback render_graph_callback_;
-        CloseRequestCallback close_request_callback_;
         FirstPresentHandoffCallback first_present_handoff_callback_;
-        SuspendedTickCallback suspended_tick_callback_;
         std::unique_ptr<ToolUIBackend> tool_ui_backend_;
         std::unique_ptr<OverlayRenderer> overlay_renderer_;
         Localization localization_;
@@ -637,13 +652,7 @@ namespace leisure {
         bool window_reveal_after_first_present_pending_ = false;
         bool window_external_cover_visible_frame_pending_ = false;
         bool window_external_cover_visible_frame_rendered_ = false;
-        bool physics_paused_ = false;
-        uint32_t physics_step_requests_ = 0;
-        float physics_fixed_step_accumulator_ = 0.0f;
         std::string screenshot_request_path_;
-        // Reused extraction storage. Renderer workers consume it completely
-        // within Tick(), so retaining capacity across frames is fence-safe.
-        RenderFrameData render_frame_data_;
         std::chrono::high_resolution_clock::time_point tick_last_time_{};
         std::vector<std::unique_ptr<IRHICommandBuffer>> command_buffers_;
         IRHICommandQueue* graphics_queue_ = nullptr;

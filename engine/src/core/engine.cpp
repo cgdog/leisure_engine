@@ -10,7 +10,7 @@
 #include "leisure/events/application_events.h"
 #include "leisure/rhi/rhi_command_buffer.h"
 #include "leisure/rhi/rhi_factory.h"
-#include "leisure/render/renderer_impl.h"
+#include "render/renderer_impl.h"
 #include "leisure/scene/mesh_renderer.h"
 #include "leisure/ui/performance_stats_ui.h"
 #include "render/cascaded_shadow_map.h"
@@ -132,7 +132,7 @@ struct Engine::FrameRunContext {
 
   bool Execute() {
     const FrameScheduler frame_scheduler;
-    const std::array<FramePhaseStep, 23> frame_steps = {
+    const std::array<FramePhaseStep, 22> frame_steps = {
         FramePhaseStep{FramePhase::InputBeginFrame,
                        &FrameRunContext::InputBeginFrameCallback, this},
         FramePhaseStep{FramePhase::PlatformEvents,
@@ -155,8 +155,6 @@ struct Engine::FrameRunContext {
                        &FrameRunContext::InputUpdateCallback, this},
         FramePhaseStep{FramePhase::ApplicationUpdate,
                        &FrameRunContext::ApplicationUpdateCallback, this},
-        FramePhaseStep{FramePhase::UserUpdate,
-                       &FrameRunContext::UserUpdateCallback, this},
         FramePhaseStep{FramePhase::Physics, &FrameRunContext::PhysicsCallback,
                        this},
         FramePhaseStep{FramePhase::SceneUpdateAndExtraction,
@@ -208,8 +206,8 @@ struct Engine::FrameRunContext {
       return false;
     }
     if (rendering_suspended) {
-      if (engine->suspended_tick_callback_) {
-        engine->suspended_tick_callback_();
+      if (engine->application_) {
+        engine->application_->OnSuspendedTick(*engine);
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
       *last_time = std::chrono::high_resolution_clock::now();
@@ -272,10 +270,6 @@ struct Engine::FrameRunContext {
 
   static bool ApplicationUpdateCallback(void *user_data) {
     return From(user_data).ApplicationUpdate();
-  }
-
-  static bool UserUpdateCallback(void *user_data) {
-    return From(user_data).UserUpdate();
   }
 
   static bool PhysicsCallback(void *user_data) {
@@ -491,8 +485,8 @@ struct Engine::FrameRunContext {
                                engine->performance_stats_->GetSnapshot(),
                                &engine->localization_);
       }
-      if (engine->tool_ui_callback_) {
-        engine->tool_ui_callback_(*engine->tool_ui_backend_);
+      if (engine->application_) {
+        engine->application_->OnToolUI(*engine, *engine->tool_ui_backend_);
       }
       engine->tool_ui_backend_->EndFrame();
       capture_state.keyboard = engine->tool_ui_backend_->WantsKeyboardCapture();
@@ -518,50 +512,27 @@ struct Engine::FrameRunContext {
     return true;
   }
 
-  bool UserUpdate() {
-    if (engine->update_callback_) {
-      engine->update_callback_(delta_time);
-    }
-    return true;
-  }
-
   bool Physics() {
-    if (engine->physics_world_) {
-      FrameFixedStepPolicy policy;
-      policy.fixed_time_step = engine->config_.physics.fixed_time_step;
-      policy.max_steps_per_frame = engine->config_.physics.max_sub_steps;
-
-      FrameFixedStepState fixed_step_state{
-          engine->physics_fixed_step_accumulator_};
-      const FrameFixedStepPlan plan = PlanFixedSteps(
-          &fixed_step_state,
-          FrameFixedStepPlanRequest{
-              .delta_time = delta_time,
-              .manual_step_requests = engine->physics_step_requests_,
-              .automatic_enabled = !engine->physics_paused_,
-              .policy = policy,
-          });
-      engine->physics_fixed_step_accumulator_ = fixed_step_state.accumulator;
-      engine->physics_step_requests_ = plan.remaining_manual_step_requests;
-      for (uint32_t step = 0; step < plan.step_count; ++step) {
-        engine->physics_world_->Step(plan.fixed_delta_time);
-      }
+    if (engine->world_) {
+      engine->world_->AdvancePhysics(delta_time);
     }
     return true;
   }
 
   bool SceneUpdateAndExtraction() {
     engine->cascaded_shadows_ready_for_frame_ = false;
-    if (engine->scene_) {
-      engine->scene_->Update(delta_time);
-      if (engine->renderer_) {
-        engine->scene_->UpdateActiveCameraRenderView(
-            engine->renderer_->GetRenderWidth(),
-            engine->renderer_->GetRenderHeight(), engine->elapsed_time_);
-      }
-      engine->scene_->BuildRenderFrameData(frame_data);
+    if (engine->world_) {
+      const uint32_t render_width =
+          engine->renderer_ ? engine->renderer_->GetRenderWidth() : 0;
+      const uint32_t render_height =
+          engine->renderer_ ? engine->renderer_->GetRenderHeight() : 0;
+      frame_data = &engine->world_->UpdateAndExtract({
+          .delta_time = delta_time,
+          .render_width = render_width,
+          .render_height = render_height,
+      });
       if (engine->cascaded_shadows_) {
-        Camera *camera = engine->scene_->GetActiveCamera();
+        Camera *camera = engine->world_->GetScene()->GetActiveCamera();
         const bool shadows_active = engine->config_.enable_cascaded_shadows &&
                                     camera &&
                                     !frame_data->directional_lights.empty();
@@ -605,9 +576,9 @@ struct Engine::FrameRunContext {
           std::max(1u, engine->renderer_->GetRenderWidth()),
           std::max(1u, engine->renderer_->GetRenderHeight()), dpi_scale,
           engine->current_frame_);
-      if (engine->overlay_ui_callback_) {
-        engine->overlay_ui_callback_(engine->overlay_renderer_->GetUI(),
-                                     *frame_data);
+      if (engine->application_) {
+        engine->application_->OnOverlayUI(
+            *engine, engine->overlay_renderer_->GetUI(), *frame_data);
       }
       engine->overlay_renderer_->BuildRetainedOverlay(
           engine->input_system_.get(), delta_time);
@@ -649,19 +620,9 @@ struct Engine::FrameRunContext {
       engine->cascaded_shadows_->AddRenderGraphPasses(*render_graph,
                                                       *frame_data);
     }
-    if (engine->pre_render_callback_) {
-      render_graph->AddPass(
-          "Legacy Pre-Render",
-          [](RenderGraphPassBuilder &builder) { builder.SetSideEffect(); },
-          [engine_ptr = engine, command_buffer_ptr = command_buffer,
-           frame_data_ptr = frame_data](const RenderGraphContext &) {
-            engine_ptr->pre_render_callback_(command_buffer_ptr,
-                                             *frame_data_ptr);
-            return true;
-          });
-    }
-    if (engine->render_graph_callback_) {
-      engine->render_graph_callback_(*render_graph, *frame_data);
+    if (engine->application_) {
+      engine->application_->OnRenderGraph(*engine, *render_graph,
+                                          *frame_data);
     }
     return true;
   }
@@ -1057,8 +1018,20 @@ Engine::~Engine() {
   LOG_INFO("Engine destroyed");
 }
 
-bool Engine::Initialize(const EngineConfig &config) {
+EngineInitializationResult Engine::Initialize(const EngineConfig &config) {
   LOG_INFO("Engine Initialize()");
+
+  if (state_ != EngineState::Created && state_ != EngineState::Stopped) {
+    EngineInitializationResult result = {
+        .success = false,
+        .stage = EngineInitializationStage::Validation,
+        .message = "Engine initialization requires Created or Stopped state",
+    };
+    LOG_ERROR("{}", result.message);
+    return result;
+  }
+
+  state_ = EngineState::Initializing;
 
   config_ = config;
   const bool host_owns_window = config.external_macos_metal_layer != nullptr;
@@ -1068,7 +1041,9 @@ bool Engine::Initialize(const EngineConfig &config) {
           FirstPresentRevealMode::ExternalOpaqueCover) {
     LOG_ERROR("External opaque-cover startup is supported only for "
               "engine-owned Windows windows");
-    return false;
+    return FailInitialization(
+        EngineInitializationStage::Validation,
+        "External opaque-cover startup is unsupported on this platform");
   }
 #endif
   if (!host_owns_window &&
@@ -1084,7 +1059,9 @@ bool Engine::Initialize(const EngineConfig &config) {
                 "reveal, an opaque undecorated windowed bootstrap, normal desktop "
                 "integration, no startup tray icon, and a non-topmost main "
                 "window");
-      return false;
+      return FailInitialization(
+          EngineInitializationStage::Validation,
+          "External opaque-cover startup configuration is invalid");
     }
   }
   const auto reveal_state = detail::ResolveWindowRevealStartup(
@@ -1103,14 +1080,50 @@ bool Engine::Initialize(const EngineConfig &config) {
       .desired = config.window_transparent,
       .committed = config.window_transparent,
   };
-  const bool initialized =
-      InitializeRuntimeServices(config) && InitializeWindow(config) &&
-      InitializeGraphics(config) && InitializeUserInterfaces(config) &&
-      FinalizeInitialization();
-  if (!initialized && window_reveal_after_first_present_pending_ && window_) {
+  if (!InitializeRuntimeServices(config)) {
+    return FailInitialization(EngineInitializationStage::RuntimeServices,
+                              "Failed to initialize runtime services");
+  }
+  if (!InitializeWindow(config)) {
+    return FailInitialization(EngineInitializationStage::Window,
+                              "Failed to initialize the platform window");
+  }
+  if (!InitializeGraphics(config)) {
+    return FailInitialization(EngineInitializationStage::Graphics,
+                              "Failed to initialize graphics services");
+  }
+  if (!InitializeUserInterfaces(config)) {
+    return FailInitialization(EngineInitializationStage::UserInterfaces,
+                              "Failed to initialize user interfaces");
+  }
+  if (!FinalizeInitialization()) {
+    return FailInitialization(EngineInitializationStage::Finalization,
+                              "Failed to finalize Engine initialization");
+  }
+
+  state_ = EngineState::Ready;
+  return {
+      .success = true,
+      .stage = EngineInitializationStage::None,
+      .message = {},
+  };
+}
+
+EngineInitializationResult
+Engine::FailInitialization(EngineInitializationStage stage,
+                           std::string message) {
+  state_ = EngineState::Failed;
+  EngineInitializationResult result = {
+      .success = false,
+      .stage = stage,
+      .message = std::move(message),
+  };
+  LOG_ERROR("{}", result.message);
+  if (window_reveal_after_first_present_pending_ && window_) {
     CancelPendingFirstPresentPresentation("initialization failure");
   }
-  return initialized;
+  Shutdown();
+  return result;
 }
 
 bool Engine::InitializeRuntimeServices(const EngineConfig &config) {
@@ -1148,9 +1161,6 @@ bool Engine::InitializeRuntimeServices(const EngineConfig &config) {
   RegisterPerformanceStatsUILocalization(&localization_);
   running_ = false;
   shutdown_requested_ = false;
-  physics_paused_ = false;
-  physics_step_requests_ = 0;
-  physics_fixed_step_accumulator_ = 0.0f;
   next_performance_memory_sample_time_ = 0.0f;
   event_bus_ = std::make_unique<EventBus>();
   memory_system_ = std::make_unique<MemorySystem>(config.memory);
@@ -1167,13 +1177,14 @@ bool Engine::InitializeRuntimeServices(const EngineConfig &config) {
     performance_stats_ =
         std::make_unique<PerformanceStats>(config.performance_stats);
   }
-  if (config.enable_physics) {
-    physics_world_ = std::make_unique<PhysicsWorld>();
-    if (!physics_world_->Initialize(config.physics)) {
-      LOG_ERROR("Failed to initialize physics world");
-      physics_world_.reset();
-      return false;
-    }
+  world_ = std::make_unique<World>();
+  if (!world_->Initialize({
+          .enable_physics = config.enable_physics,
+          .physics = config.physics,
+      })) {
+    LOG_ERROR("Failed to initialize runtime World");
+    world_.reset();
+    return false;
   }
   return true;
 }
@@ -1261,7 +1272,7 @@ bool Engine::InitializeWindow(const EngineConfig &config) {
   });
 
   window_->SetCloseCallback([this]() {
-    if (close_request_callback_ && !close_request_callback_()) {
+    if (application_ && !application_->OnCloseRequest(*this)) {
       LOG_INFO("Window close canceled by application");
       return false;
     }
@@ -1551,9 +1562,10 @@ bool Engine::InitializeUserInterfaces(const EngineConfig &config) {
 }
 
 bool Engine::FinalizeInitialization() {
-  // Initialize scene manager
-  scene_ = std::make_unique<Scene>();
-  LOG_INFO("Scene manager initialized");
+  if (!world_ || !world_->IsInitialized()) {
+    LOG_ERROR("Runtime World is not initialized");
+    return false;
+  }
 
   // Create synchronization objects
   if (!CreateSyncObjects()) {
@@ -1613,14 +1625,31 @@ void Engine::CleanupSyncObjects() {
   command_buffers_.clear();
 }
 
-void Engine::Run() {
+void Engine::Run() { RunApplication(nullptr); }
+
+void Engine::Run(Application &application) { RunApplication(&application); }
+
+void Engine::Run(ApplicationCallbacks callbacks) {
+  Application application(std::move(callbacks));
+  RunApplication(&application);
+}
+
+void Engine::RunApplication(Application *application) {
   LOG_DEBUG("Engine Run()");
+  if (state_ != EngineState::Ready && state_ != EngineState::Running) {
+    LOG_ERROR("Engine Run() requires Ready or Running state");
+    return;
+  }
+  if (running_ && application_ != application) {
+    LOG_ERROR("Engine Run() cannot change Application while running");
+    return;
+  }
 #if defined(_WIN32)
   ScopedWindowsTimerResolution timer_resolution;
 #endif
   while (!shutdown_requested_) {
     const auto frame_start = std::chrono::high_resolution_clock::now();
-    if (!Tick()) {
+    if (!TickApplication(application)) {
       break;
     }
     const double frame_rate_limit = GetFrameRateLimit();
@@ -1671,7 +1700,13 @@ double Engine::GetFrameRateLimit() const {
   return frame_rate_limit_.load(std::memory_order_relaxed);
 }
 
-bool Engine::Tick() {
+bool Engine::Tick() { return TickApplication(nullptr); }
+
+bool Engine::Tick(Application &application) {
+  return TickApplication(&application);
+}
+
+bool Engine::TickApplication(Application *application) {
   const auto stop_running_application = [this]() {
     if (!running_) {
       return;
@@ -1683,27 +1718,48 @@ bool Engine::Tick() {
       renderer_->WaitIdle();
     }
     running_ = false;
+    if (state_ == EngineState::Running) {
+      state_ = shutdown_requested_ ? EngineState::Stopping
+                                   : EngineState::Ready;
+    }
     if (application_ && application_started_) {
       application_->OnShutdown(*this);
       application_started_ = false;
     }
+    application_ = nullptr;
   };
 
-  if (shutdown_requested_) {
+  if (state_ != EngineState::Ready && state_ != EngineState::Running &&
+      state_ != EngineState::Stopping) {
+    LOG_ERROR("Engine Tick() requires Ready, Running, or Stopping state");
+    return false;
+  }
+  if (running_ && application_ != application) {
+    LOG_ERROR("Engine Tick() cannot change Application while running");
+    return false;
+  }
+  if (shutdown_requested_ || state_ == EngineState::Stopping) {
     CancelPendingFirstPresentPresentation("early shutdown");
     stop_running_application();
     return false;
   }
   if (!running_) {
+    application_ = application;
     running_ = true;
+    state_ = EngineState::Running;
     elapsed_time_ = 0.0f;
     tick_last_time_ = std::chrono::high_resolution_clock::now();
     if (application_ && !application_started_) {
-      application_->OnStart(*this);
       application_started_ = true;
+      application_->OnStart(*this);
       // Application startup may synchronously load assets and compile shaders.
       // Do not report that setup time as the first simulation-frame delta.
       tick_last_time_ = std::chrono::high_resolution_clock::now();
+    }
+    if (shutdown_requested_ || state_ == EngineState::Stopping) {
+      CancelPendingFirstPresentPresentation("application startup shutdown");
+      stop_running_application();
+      return false;
     }
   }
   if (window_ && !window_->IsVisible() &&
@@ -1715,8 +1771,8 @@ bool Engine::Tick() {
       stop_running_application();
       return false;
     }
-    if (suspended_tick_callback_) {
-      suspended_tick_callback_();
+    if (application_) {
+      application_->OnSuspendedTick(*this);
     }
     tick_last_time_ = std::chrono::high_resolution_clock::now();
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -1730,7 +1786,7 @@ bool Engine::Tick() {
     phase_context.engine = this;
     phase_context.last_time = &tick_last_time_;
     phase_context.image_index = &image_index;
-    phase_context.frame_data = &render_frame_data_;
+    phase_context.frame_data = &world_->GetRenderFrameData();
     phase_context.render_graph = &render_graph;
     executed = phase_context.Execute();
   }
@@ -1745,6 +1801,7 @@ bool Engine::Tick() {
   if (!executed) {
     CancelPendingFirstPresentPresentation("frame execution failure");
     stop_running_application();
+    state_ = EngineState::Failed;
     return false;
   }
   return executed;
@@ -1752,6 +1809,9 @@ bool Engine::Tick() {
 
 void Engine::RequestShutdown() {
   shutdown_requested_ = true;
+  if (state_ == EngineState::Ready || state_ == EngineState::Running) {
+    state_ = EngineState::Stopping;
+  }
   CancelPendingFirstPresentPresentation("shutdown request");
   if (window_) {
     window_->RequestClose();
@@ -1989,22 +2049,21 @@ const CascadedShadowConfig &Engine::GetCascadedShadowConfig() const {
 }
 
 void Engine::SetPhysicsPaused(bool paused) {
-  physics_paused_ = paused;
-  if (!physics_paused_) {
-    physics_step_requests_ = 0;
+  if (world_) {
+    world_->SetPhysicsPaused(paused);
   }
 }
 
 void Engine::StepPhysicsOnce() {
-  if (physics_world_) {
-    ++physics_step_requests_;
+  if (world_) {
+    world_->StepPhysicsOnce();
   }
 }
 
 ModelLoadResult
 Engine::LoadModel(const std::string &path, const ModelLoadOptions &options) {
   ModelLoadResult result;
-  Scene *target_scene = options.scene ? options.scene : scene_.get();
+  Scene *target_scene = options.scene ? options.scene : GetScene();
   if (!target_scene || !resource_manager_ || !render_assets_) {
     result.error = "Cannot load model before Engine initialization";
     return result;
@@ -2083,7 +2142,8 @@ bool Engine::LoadEnvironmentMap(const std::string &path,
   if (out_skybox) {
     *out_skybox = nullptr;
   }
-  if (!render_assets_ || !scene_) {
+  Scene *scene = GetScene();
+  if (!render_assets_ || !scene) {
     LOG_ERROR("Cannot load environment map before engine initialization");
     return false;
   }
@@ -2095,13 +2155,13 @@ bool Engine::LoadEnvironmentMap(const std::string &path,
     return false;
   }
 
-  RenderEnvironment environment = scene_->GetEnvironment();
+  RenderEnvironment environment = scene->GetEnvironment();
   environment.skybox = handles.skybox;
   environment.irradiance = handles.irradiance;
   environment.prefiltered = handles.prefiltered;
   environment.brdf_lut = handles.brdf_lut;
   environment.intensity = intensity;
-  scene_->SetEnvironment(environment);
+  scene->SetEnvironment(environment);
 
   if (!create_skybox) {
     return true;
@@ -2119,7 +2179,8 @@ bool Engine::LoadEnvironmentMap(const std::string &path,
 
 SceneNode *Engine::CreateSkybox(TextureHandle skybox, float intensity,
                                 const std::string &name) {
-  if (!scene_ || !render_assets_ || skybox == INVALID_TEXTURE) {
+  Scene *scene = GetScene();
+  if (!scene || !render_assets_ || skybox == INVALID_TEXTURE) {
     LOG_ERROR("Cannot create skybox: missing scene, render assets, or "
               "texture");
     return nullptr;
@@ -2144,7 +2205,7 @@ SceneNode *Engine::CreateSkybox(TextureHandle skybox, float intensity,
     return nullptr;
   }
 
-  auto skybox_node = scene_->CreateNodeForSetup(name);
+  auto skybox_node = scene->CreateNodeForSetup(name);
   MeshRenderer *skybox_renderer = skybox_node->AddComponent<MeshRenderer>();
   skybox_renderer->SetFrustumCullingEnabled(false);
   skybox_renderer->SetMesh(skybox_mesh_handle);
@@ -2164,7 +2225,7 @@ SceneNode *Engine::CreateSkybox(TextureHandle skybox, float intensity,
       render_assets_->CreateMaterialHandle(skybox_material);
   if (skybox_material_handle == INVALID_MATERIAL) {
     LOG_ERROR("Failed to create skybox material resource");
-    scene_->RemoveNode(skybox_node->GetHandle());
+    scene->RemoveNode(skybox_node->GetHandle());
     return nullptr;
   }
   skybox_renderer->SetMaterialHandle(skybox_material_handle);
@@ -2172,33 +2233,26 @@ SceneNode *Engine::CreateSkybox(TextureHandle skybox, float intensity,
   return skybox_node;
 }
 
-void Engine::SetApplication(Application *application) {
-  if (application_ && application_started_) {
-    application_->OnShutdown(*this);
-    application_started_ = false;
-  }
-  application_ = application;
-}
-
 void Engine::Shutdown() {
+  if (state_ == EngineState::Stopped) {
+    return;
+  }
   LOG_INFO("Engine Shutdown()");
+  state_ = EngineState::Stopping;
   shutdown_requested_ = true;
   running_ = false;
   CancelPendingFirstPresentPresentation("engine shutdown");
-  physics_paused_ = false;
-  physics_step_requests_ = 0;
-  physics_fixed_step_accumulator_ = 0.0f;
 
+  // Application shutdown may destroy renderer-owned resources. Complete all
+  // submitted work before handing resource ownership back to the application.
+  if (rhi_device_) {
+    rhi_device_->WaitIdle();
+  }
   if (application_ && application_started_) {
     application_->OnShutdown(*this);
     application_started_ = false;
   }
-
-  // 1. First, wait for all GPU operations to complete
-  // This ensures no command buffers or resources are in use
-  if (rhi_device_) {
-    rhi_device_->WaitIdle();
-  }
+  application_ = nullptr;
 
   if (renderer_) {
     renderer_->SetLateRenderGraphCallback(nullptr);
@@ -2216,22 +2270,17 @@ void Engine::Shutdown() {
     tool_ui_backend_.reset();
   }
 
-  if (physics_world_) {
-    physics_world_->Shutdown();
-    physics_world_.reset();
-  }
   if (audio_system_) {
     audio_system_->Shutdown();
     audio_system_.reset();
   }
   performance_stats_.reset();
 
-  // 2. Clear scene (destroy all nodes)
-  if (scene_) {
-    scene_->Clear();
-    scene_.reset();
+  // 2. Destroy simulation state before renderer-facing asset registries.
+  if (world_) {
+    world_->Shutdown();
+    world_.reset();
   }
-  render_frame_data_ = RenderFrameData{};
 
   render_assets_.reset();
   resource_manager_.reset();
@@ -2266,6 +2315,7 @@ void Engine::Shutdown() {
   // construction.
   memory_system_.reset();
 
+  state_ = EngineState::Stopped;
   LOG_INFO("Engine shutdown complete");
 }
 

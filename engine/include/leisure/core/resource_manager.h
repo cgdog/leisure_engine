@@ -23,6 +23,8 @@ class Model;
 
 namespace leisure {
 
+class RenderAssetManager;
+
 /** Built-in, engine-provided procedural mesh shapes. */
 enum class PrimitiveMeshType : uint8_t {
   Cube,
@@ -137,7 +139,12 @@ inline bool operator!=(const EnvironmentMapResourceHandle &lhs,
 }
 
 /**
- * @brief Texture resource with both CPU and GPU data.
+ * @brief Imported texture metadata and upload staging owned by ResourceManager.
+ *
+ * A loaded texture temporarily owns its RHI texture and sampler until
+ * RenderAssetManager transfers them to IRenderer. After that transfer the
+ * renderer handle is the only GPU-facing identity; clearing the CPU resource
+ * cache cannot invalidate the adopted GPU objects.
  */
 class Texture : public Resource {
 public:
@@ -152,18 +159,9 @@ public:
 
   const Info &GetInfo() const { return info_; }
 
-  /**
-   * @brief Gets the RHI texture handle for GPU operations.
-   */
-  IRHITexture *GetRHITexture() const { return rhi_texture_.get(); }
-
-  /**
-   * @brief Gets the RHI sampler handle.
-   */
-  IRHISampler *GetRHISampler() const { return rhi_sampler_.get(); }
-
   // Allow ResourceManager to access private members
   friend class ResourceManager;
+  friend class RenderAssetManager;
 
 private:
   Info info_;
@@ -477,9 +475,13 @@ struct PreparedModelCommitResult {
 class EnvironmentMap : public Resource {
 public:
   /** Returns baked environment and split-sum IBL textures. */
+  Texture *GetSkybox() { return skybox_.get(); }
   const Texture *GetSkybox() const { return skybox_.get(); }
+  Texture *GetIrradiance() { return irradiance_.get(); }
   const Texture *GetIrradiance() const { return irradiance_.get(); }
+  Texture *GetPrefiltered() { return prefiltered_.get(); }
   const Texture *GetPrefiltered() const { return prefiltered_.get(); }
+  Texture *GetBRDFLUT() { return brdf_lut_.get(); }
   const Texture *GetBRDFLUT() const { return brdf_lut_.get(); }
 
   friend class ResourceManager;

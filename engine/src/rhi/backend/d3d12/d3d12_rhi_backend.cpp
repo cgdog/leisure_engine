@@ -2,7 +2,6 @@
 #include "d3d12_fence_policy.h"
 
 #include "leisure/core/logger.h"
-#include "leisure/render/renderer_impl.h"
 #include "leisure/rhi/rhi_command_buffer.h"
 #include "leisure/rhi/rhi_constants.h"
 #include "leisure/rhi/rhi_factory.h"

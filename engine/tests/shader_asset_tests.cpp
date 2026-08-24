@@ -1,7 +1,7 @@
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/core/resource_locator.h>
 #include <leisure/core/resource_manager.h>
-#include <leisure/render/renderer_impl.h>
+#include "render/renderer_impl.h"
 #include <leisure/render/shader_asset.h>
 #include <leisure/render/post_process_asset.h>
 
@@ -36,24 +36,27 @@ TEST(ShaderParameterBlockTest, ParameterIdUsesTheRuntimeLookupIndex) {
   constexpr ParameterId kData = ParameterId::FromName("gData");
   ShaderParameterBlock parameters;
   parameters.SetFloat(kStrength, 2.5f);
-  parameters.SetTexture(kSource, 17);
-  parameters.SetBuffer(kData, 23, 16, 64);
+  parameters.SetTexture(kSource, TextureHandle::FromParts(17, 1));
+  parameters.SetBuffer(kData, BufferHandle::FromParts(23, 1), 16, 64);
 
   ASSERT_NE(parameters.GetValue(kStrength), nullptr);
   EXPECT_EQ(parameters.GetValue(kStrength)->type, ShaderPropertyType::Float);
-  EXPECT_EQ(parameters.GetTexture(kSource), 17u);
+  EXPECT_EQ(parameters.GetTexture(kSource), TextureHandle::FromParts(17, 1));
   ASSERT_NE(parameters.GetBuffer(kData), nullptr);
-  EXPECT_EQ(parameters.GetBuffer(kData)->buffer, 23u);
+  EXPECT_EQ(parameters.GetBuffer(kData)->buffer,
+            BufferHandle::FromParts(23, 1));
   EXPECT_TRUE(parameters.GetValues().empty());
 }
 
 TEST(ShaderParameterBlockTest, StringBoundaryAlsoPopulatesParameterIdIndex) {
   ShaderParameterBlock parameters;
   parameters.SetVector4(leisure::ParameterId::Literal("baseColor"), Vec4(1.0f));
-  parameters.SetTexture(leisure::ParameterId::Literal("gAlbedo"), 9);
+  parameters.SetTexture(leisure::ParameterId::Literal("gAlbedo"),
+                        TextureHandle::FromParts(9, 1));
 
   EXPECT_NE(parameters.GetValue(ParameterId::FromName("baseColor")), nullptr);
-  EXPECT_EQ(parameters.GetTexture(ParameterId::FromName("gAlbedo")), 9u);
+  EXPECT_EQ(parameters.GetTexture(ParameterId::FromName("gAlbedo")),
+            TextureHandle::FromParts(9, 1));
 }
 
 TEST(ShaderLifetimeTest, RetirementWaitsForEveryInFlightFrameSlot) {
@@ -463,7 +466,8 @@ TEST(ShaderMaterialParameterTest, AcceptsMatchingDeclaredParameters) {
   };
   MaterialParameters parameters;
   parameters.SetFloat(leisure::ParameterId::Literal("roughness"), 0.5f);
-  parameters.SetTexture(leisure::ParameterId::Literal("albedo"), 7);
+  parameters.SetTexture(leisure::ParameterId::Literal("albedo"),
+                        TextureHandle::FromParts(7, 1));
 
   std::string error;
   EXPECT_TRUE(ValidateShaderMaterialParameters(desc, parameters, &error))
@@ -673,9 +677,12 @@ TEST(MaterialSchemaMigrationTest, PreservesResetsAddsAndRemovesParameters) {
   source.SetFloat(leisure::ParameterId::Literal("kept"), 3.0f);
   source.SetFloat(leisure::ParameterId::Literal("changed"), 9.0f);
   source.SetInt(leisure::ParameterId::Literal("removed"), 4);
-  source.SetTexture(leisure::ParameterId::Literal("albedo"), 42);
-  source.SetTexture(leisure::ParameterId::Literal("removedTexture"), 84);
-  source.SetBuffer(leisure::ParameterId::Literal("gSkinning"), 12, 16, 32);
+  source.SetTexture(leisure::ParameterId::Literal("albedo"),
+                    TextureHandle::FromParts(42, 1));
+  source.SetTexture(leisure::ParameterId::Literal("removedTexture"),
+                    TextureHandle::FromParts(84, 1));
+  source.SetBuffer(leisure::ParameterId::Literal("gSkinning"),
+                   BufferHandle::FromParts(12, 1), 16, 32);
 
   MaterialParameters migrated;
   MaterialSchemaMigrationReport report;
@@ -692,7 +699,7 @@ TEST(MaterialSchemaMigrationTest, PreservesResetsAddsAndRemovesParameters) {
   EXPECT_EQ(migrated.GetValue("kept")->type, ShaderPropertyType::Float);
   ASSERT_NE(migrated.GetValue("changed"), nullptr);
   EXPECT_EQ(migrated.GetValue("changed")->type, ShaderPropertyType::Int);
-  EXPECT_EQ(migrated.GetTexture("albedo"), 42u);
+  EXPECT_EQ(migrated.GetTexture("albedo"), TextureHandle::FromParts(42, 1));
   EXPECT_EQ(migrated.GetValue("removed"), nullptr);
   EXPECT_EQ(migrated.GetTexture("removedTexture"), INVALID_TEXTURE);
   ASSERT_NE(migrated.GetBuffers().find("gSkinning"),
@@ -753,14 +760,16 @@ TEST(MaterialSchemaMigrationTest, EmptySchemaPreservesOpenParameterSet) {
   desc.name = "Test/Open";
   MaterialParameters source;
   source.SetFloat(leisure::ParameterId::Literal("custom"), 2.0f);
-  source.SetTexture(leisure::ParameterId::Literal("customTexture"), 5);
+  source.SetTexture(leisure::ParameterId::Literal("customTexture"),
+                    TextureHandle::FromParts(5, 1));
   MaterialParameters migrated;
   MaterialSchemaMigrationReport report;
   ASSERT_TRUE(
       MigrateShaderMaterialParameters(desc, source, &migrated, &report));
   EXPECT_FALSE(report.Changed());
   EXPECT_NE(migrated.GetValue("custom"), nullptr);
-  EXPECT_EQ(migrated.GetTexture("customTexture"), 5u);
+  EXPECT_EQ(migrated.GetTexture("customTexture"),
+            TextureHandle::FromParts(5, 1));
 }
 
 TEST(MaterialSchemaMigrationTest, SparseOverridesNeverMaterializeDefaults) {

@@ -1,5 +1,5 @@
 #include <leisure/core/resource_locator.h>
-#include <leisure/render/renderer_impl.h>
+#include "render/renderer_impl.h"
 #include <leisure/rhi/rhi_shader.h>
 
 #include "render/shader_compiler.h"

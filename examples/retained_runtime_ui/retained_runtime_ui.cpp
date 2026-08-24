@@ -795,7 +795,8 @@ int main(int argc, char* argv[]) {
     Camera camera(camera_config);
     camera.LookAt(Vec3(0.0f));
 
-    engine.SetUpdateCallback([&](float delta_time) {
+    ApplicationCallbacks application;
+    application.on_update = ([&](float delta_time) {
         const int width = window ? std::max(1, window->GetWidth()) : 1280;
         const int height = window ? std::max(1, window->GetHeight()) : 720;
         camera.SetAspectRatio(static_cast<float>(width) / static_cast<float>(height));
@@ -815,7 +816,7 @@ int main(int argc, char* argv[]) {
         }
     });
 
-    engine.SetToolUICallback([&](ToolUI& ui) {
+    application.on_tool_ui = ([&](ToolUI& ui) {
         ui.SetNextWindowPosition(24.0f, 360.0f, ToolUICondition::FirstUse);
         ui.SetNextWindowSize(330.0f, 230.0f, ToolUICondition::FirstUse);
         if (ui.BeginWindow("Retained Runtime UI")) {
@@ -837,7 +838,7 @@ int main(int argc, char* argv[]) {
         ui.EndWindow();
     });
 
-    engine.SetOverlayUICallback(
+    application.on_overlay_ui = (
         [&](OverlayUI& overlay, const RenderFrameData&) {
             UiContext& ui = overlay.Retained();
             BuildShowcaseTree(ui, state);
@@ -863,6 +864,6 @@ int main(int argc, char* argv[]) {
             }
         });
 
-    engine.Run();
+    engine.Run(application);
     return 0;
 }

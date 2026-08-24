@@ -637,7 +637,8 @@ int main(int argc, char *argv[]) {
   std::array<std::string_view, 3> tower_names = {
       tower_specs[0].name, tower_specs[1].name, tower_specs[2].name};
 
-  engine.SetToolUICallback([&](ToolUI &ui) {
+  ApplicationCallbacks application;
+  application.on_tool_ui = ([&](ToolUI &ui) {
     ui.SetNextWindowPosition(18.0f, 18.0f);
     ui.SetNextWindowSize(330.0f, 0.0f);
     if (ui.BeginWindow("Tower Defense")) {
@@ -959,6 +960,6 @@ int main(int argc, char *argv[]) {
     }
   });
 
-  engine.Run();
+  engine.Run(application);
   return 0;
 }

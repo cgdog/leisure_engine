@@ -44,7 +44,7 @@ TEST(AssetPreviewTest, PreviewCacheStoresSuccessfulEntriesByAssetStamp) {
   EditorAssetPreviewCacheEntry entry;
   entry.success = true;
   entry.status = "Ready";
-  entry.texture = 7;
+  entry.texture = TextureHandle::FromParts(7, 1);
   entry.width = 64;
   entry.height = 32;
   cache.Store(asset, entry);
@@ -55,7 +55,7 @@ TEST(AssetPreviewTest, PreviewCacheStoresSuccessfulEntriesByAssetStamp) {
   EXPECT_TRUE(cached->success);
   EXPECT_EQ(cached->relative_path, asset.relative_path);
   EXPECT_EQ(cached->type, EditorAssetType::Texture);
-  EXPECT_EQ(cached->texture, 7u);
+  EXPECT_EQ(cached->texture, TextureHandle::FromParts(7, 1));
   EXPECT_EQ(cached->width, 64u);
   EXPECT_EQ(cached->height, 32u);
   EXPECT_EQ(cached->status, "Ready");

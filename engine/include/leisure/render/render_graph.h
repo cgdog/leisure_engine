@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string>
@@ -223,12 +224,12 @@ struct RenderGraphAttachmentOps {
 
 /** Opaque handle to a transient texture declared by RenderGraph. */
 struct RenderGraphTextureHandle {
-  /** Graph-local identifier, or INVALID_TEXTURE. */
-  uint32_t id = INVALID_TEXTURE;
+  /** Graph-local identifier; max uint32 denotes no graph resource. */
+  uint32_t id = std::numeric_limits<uint32_t>::max();
   /** SSA-style content version; zero is an uninitialized declaration. */
   uint32_t version = 0;
 
-  bool IsValid() const { return id != INVALID_TEXTURE; }
+  bool IsValid() const { return id != std::numeric_limits<uint32_t>::max(); }
 
   bool operator==(const RenderGraphTextureHandle &other) const {
     return id == other.id && version == other.version;
@@ -255,12 +256,12 @@ struct RenderGraphTextureView {
 
 /** Opaque handle to a transient buffer declared by RenderGraph. */
 struct RenderGraphBufferHandle {
-  /** Graph-local identifier, or INVALID_BUFFER. */
-  uint32_t id = INVALID_BUFFER;
+  /** Graph-local identifier; max uint32 denotes no graph resource. */
+  uint32_t id = std::numeric_limits<uint32_t>::max();
   /** SSA-style content version; zero is an uninitialized declaration. */
   uint32_t version = 0;
 
-  bool IsValid() const { return id != INVALID_BUFFER; }
+  bool IsValid() const { return id != std::numeric_limits<uint32_t>::max(); }
 
   bool operator==(const RenderGraphBufferHandle &other) const {
     return id == other.id && version == other.version;

@@ -9,14 +9,14 @@
 
 1. **Tool UI**
    - 公共 API：`engine/include/leisure/ui/tool_ui.h`
-   - Engine 入口：`EngineConfig::enable_tool_ui`、`Engine::SetToolUICallback`、`Engine::GetToolUI`
+   - Engine 入口：`EngineConfig::enable_tool_ui`、`Application::OnToolUI`、`Engine::GetToolUI`
    - 当前 backend：`engine/src/ui/imgui_layer.*`
    - 用途：调试窗口、性能窗口、example 参数面板、未来 editor 工具。
    - 约束：用户代码只能使用 `leisure::ToolUI`，不能 include `<imgui.h>` 或调用 `ImGui::*`。
 
 2. **Runtime Overlay UI**
    - 公共 API：`engine/include/leisure/ui/overlay_ui.h`
-   - Engine 入口：`EngineConfig::enable_overlay_ui`、`Engine::SetOverlayUICallback`、`Engine::GetOverlayUI`
+   - Engine 入口：`EngineConfig::enable_overlay_ui`、`Application::OnOverlayUI`、`Engine::GetOverlayUI`
    - 内部实现：`engine/src/ui/overlay_renderer.*`
    - 用途：游戏运行时 HUD、头顶血条、名字、世界坐标提示、图标、简单文本。
    - 约束：不依赖 ImGui API，不向用户暴露 GLFW/Vulkan/Metal/D3D12 类型。
@@ -58,7 +58,8 @@ Runtime Overlay API 当前支持：
 ```cpp
 config.enable_overlay_ui = true;
 
-engine.SetOverlayUICallback(
+ApplicationCallbacks application;
+application.on_overlay_ui =
     [&](OverlayUI& ui, const RenderFrameData& frame_data) {
         const FrameParams& frame = frame_data.views.empty()
             ? frame_data.frame
@@ -76,7 +77,8 @@ engine.SetOverlayUICallback(
 
         ui.WorldProgressBar(actor_position + Vec3(0.0f, 1.8f, 0.0f),
                             frame, Vec2(70.0f, 7.0f), health);
-    });
+    };
+engine.Run(application);
 ```
 
 完整示例位于：
@@ -103,13 +105,13 @@ PostProcessing 可以让 Bloom 中间 ping-pong 纹理使用低于主 scene colo
 实现方式：
 
 - `Engine` 先让应用更新场景并构建 `RenderFrameData`。
-- `Engine` 调用 `SetOverlayUICallback(OverlayUI&, RenderFrameData&)` 收集 Runtime Overlay draw commands。
+- `Engine` 调用当前 `Application::OnOverlayUI(Engine&, OverlayUI&, RenderFrameData&)` 收集 Runtime Overlay draw commands。
 - `Renderer::RenderFrame` 先调用 `AddDefaultFramePasses` 添加 Main Scene 或 PostProcessing passes。
 - `Renderer` 再调用 `LateRenderGraphCallback`。
 - `OverlayRenderer` 在 late 阶段追加 `Runtime Overlay UI` pass。
 - `Engine` 在 late 阶段最后追加 `Tool UI` pass。
 
-普通应用层 `SetRenderGraphCallback` 发生在默认 frame passes 之前，因此不要用它直接添加最终 backbuffer overlay pass，否则排序会早于主场景或 tone mapping。
+普通应用层 `Application::OnRenderGraph` 发生在默认 frame passes 之前，因此不要用它直接添加最终 backbuffer overlay pass，否则排序会早于主场景或 tone mapping。
 
 ## RHI / RenderGraph 支撑
 

@@ -30,7 +30,11 @@ struct RenderGraphGpuTimestampSample;
 struct RuntimeOverlayDrawData;
 
 /**
- * @brief Generic renderer implementation using RHI interfaces.
+ * @brief Private generic renderer implementation using RHI interfaces.
+ *
+ * This concrete composition type is intentionally kept outside the public
+ * include tree. Runtime clients depend on IRenderer; only engine composition
+ * code and focused implementation tests may include this header.
  */
 class Renderer : public IRenderer {
 public:
@@ -187,8 +191,10 @@ public:
   void DestroyMesh(MeshHandle mesh) override;
   void DestroyPipeline(PipelineHandle pipeline) override;
   void DestroyBuffer(BufferHandle buffer) override;
-  TextureHandle RegisterTexture(IRHITexture *texture,
-                                IRHISampler *sampler) override;
+  TextureHandle AdoptTexture(std::unique_ptr<IRHITexture> texture,
+                             std::unique_ptr<IRHISampler> sampler) override;
+  TextureHandle RegisterBorrowedTexture(IRHITexture *texture,
+                                        IRHISampler *sampler) override;
   TextureHandle CreateRenderTexture(const RenderTextureDesc &desc) override;
   bool ResizeRenderTexture(TextureHandle texture, uint32_t width,
                            uint32_t height) override;
@@ -328,6 +334,7 @@ private:
 
   struct PreparedDrawChunk;
   struct PrepareDrawContext;
+  struct ResourceHandleAllocators;
   struct PreparedBindGroup;
   struct PreparedDrawCommand;
   struct RecordDrawContext;
@@ -572,13 +579,7 @@ private:
   std::unique_ptr<IRHISampler> fallback_sampler_;
 
   // Handle generation
-  ShaderModuleHandle next_shader_id_ = 1;
-  ShaderHandle next_material_shader_id_ = 1;
-  MaterialHandle next_material_id_ = 1;
-  MeshHandle next_mesh_id_ = 1;
-  PipelineHandle next_pipeline_id_ = 1;
-  TextureHandle next_texture_id_ = 1;
-  BufferHandle next_buffer_id_ = 1;
+  std::unique_ptr<ResourceHandleAllocators> handle_allocators_;
   BufferHandle default_skinning_buffer_ = INVALID_BUFFER;
   BufferHandle default_instance_buffer_ = INVALID_BUFFER;
   BufferHandle forward_plus_frame_buffer_ = INVALID_BUFFER;

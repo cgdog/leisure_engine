@@ -15,6 +15,14 @@ namespace {
 
 using PassSetup = std::function<void(RenderGraphPassBuilder &)>;
 
+constexpr TextureHandle TestTextureHandle(uint32_t index) {
+  return TextureHandle::FromParts(index, 1);
+}
+
+constexpr BufferHandle TestBufferHandle(uint32_t index) {
+  return BufferHandle::FromParts(index, 1);
+}
+
 void AddTrackedPass(RenderGraph *graph, const std::string &name,
                     std::vector<std::string> *executed, PassSetup setup = {}) {
   graph->AddPass(
@@ -221,7 +229,7 @@ TEST(RenderGraphTest, ExecutePreservesStableOrderForIndependentPasses) {
 }
 
 TEST(RenderGraphTest, ExecuteHonorsWriterBeforeLaterReader) {
-  constexpr TextureHandle kColor = 42;
+  constexpr TextureHandle kColor = TestTextureHandle(42);
   RenderGraph graph;
   std::vector<std::string> executed;
 
@@ -240,7 +248,7 @@ TEST(RenderGraphTest, ExecuteHonorsWriterBeforeLaterReader) {
 }
 
 TEST(RenderGraphTest, CompileReportsPassOrderAndTextureLifetimeSpans) {
-  constexpr TextureHandle kColor = 42;
+  constexpr TextureHandle kColor = TestTextureHandle(42);
   RenderGraph graph;
   std::vector<std::string> executed;
 
@@ -327,7 +335,7 @@ TEST(RenderGraphTest, CompileAndExecuteExposeProfilingLabels) {
 }
 
 TEST(RenderGraphTest, ExecuteRecordsProfileSamplesWithLabels) {
-  constexpr TextureHandle kColor = 42;
+  constexpr TextureHandle kColor = TestTextureHandle(42);
   RenderGraph graph;
   std::vector<RenderGraphProfileSample> samples;
 
@@ -616,8 +624,8 @@ TEST(RenderGraphTest, CompileReportsTransientTextureDescriptorAndLifetime) {
 }
 
 TEST(RenderGraphTest, CompileReportsImportedTextureUsesOnce) {
-  constexpr TextureHandle kColor = 42;
-  constexpr TextureHandle kHistory = 7;
+  constexpr TextureHandle kColor = TestTextureHandle(42);
+  constexpr TextureHandle kHistory = TestTextureHandle(7);
   RenderGraph graph;
   std::vector<std::string> executed;
   RenderTextureDesc history_desc;
@@ -735,7 +743,7 @@ TEST(RenderGraphTest, ExecuteContextExposesCurrentPassAttachmentOps) {
   RenderGraph graph;
   std::vector<RenderGraphLoadOp> observed_loads;
   std::vector<uint32_t> observed_orders;
-  constexpr TextureHandle kColor = 42;
+  constexpr TextureHandle kColor = TestTextureHandle(42);
 
   graph.AddPass(
       "clear color",
@@ -1151,13 +1159,13 @@ TEST(RenderGraphTest, ExecuteAllocatesAndResolvesTransientResources) {
           [&texture_allocations](const RenderTextureDesc &,
                                  uint32_t allocation_index) {
             texture_allocations.push_back(allocation_index);
-            return static_cast<TextureHandle>(1000 + allocation_index);
+            return TestTextureHandle(1000 + allocation_index);
           },
       .allocate_transient_buffer =
           [&buffer_allocations](const RenderGraphBufferDesc &,
                                 uint32_t allocation_index) {
             buffer_allocations.push_back(allocation_index);
-            return static_cast<BufferHandle>(2000 + allocation_index);
+            return TestBufferHandle(2000 + allocation_index);
           },
   }));
 
@@ -1166,14 +1174,24 @@ TEST(RenderGraphTest, ExecuteAllocatesAndResolvesTransientResources) {
   EXPECT_EQ(texture_allocations.front(), 0u);
   EXPECT_EQ(buffer_allocations.front(), 1u);
   EXPECT_EQ(resolved_textures,
-            (std::vector<TextureHandle>{1000, 1000, 1000, 1000}));
+            (std::vector<TextureHandle>{TestTextureHandle(1000),
+                                        TestTextureHandle(1000),
+                                        TestTextureHandle(1000),
+                                        TestTextureHandle(1000)}));
   EXPECT_EQ(resolved_buffers,
-            (std::vector<BufferHandle>{2001, 2001, 2001, 2001}));
+            (std::vector<BufferHandle>{TestBufferHandle(2001),
+                                       TestBufferHandle(2001),
+                                       TestBufferHandle(2001),
+                                       TestBufferHandle(2001)}));
   ASSERT_EQ(barrier_resources.size(), 4u);
-  EXPECT_EQ(barrier_resources[0], RenderGraphResource::Texture(1000));
-  EXPECT_EQ(barrier_resources[1], RenderGraphResource::Texture(1000));
-  EXPECT_EQ(barrier_resources[2], RenderGraphResource::Buffer(2001));
-  EXPECT_EQ(barrier_resources[3], RenderGraphResource::Buffer(2001));
+  EXPECT_EQ(barrier_resources[0],
+            RenderGraphResource::Texture(TestTextureHandle(1000)));
+  EXPECT_EQ(barrier_resources[1],
+            RenderGraphResource::Texture(TestTextureHandle(1000)));
+  EXPECT_EQ(barrier_resources[2],
+            RenderGraphResource::Buffer(TestBufferHandle(2001)));
+  EXPECT_EQ(barrier_resources[3],
+            RenderGraphResource::Buffer(TestBufferHandle(2001)));
 }
 
 TEST(RenderGraphTest, CompileDoesNotAliasOverlappingTransientLifetimes) {
@@ -1219,8 +1237,8 @@ TEST(RenderGraphTest, CompileDoesNotAliasOverlappingTransientLifetimes) {
 }
 
 TEST(RenderGraphTest, CompileReportsImportedBufferUsesOnce) {
-  constexpr BufferHandle kOutput = 99;
-  constexpr BufferHandle kHistory = 11;
+  constexpr BufferHandle kOutput = TestBufferHandle(99);
+  constexpr BufferHandle kHistory = TestBufferHandle(11);
   RenderGraph graph;
   std::vector<std::string> executed;
 
@@ -1456,7 +1474,7 @@ TEST(RenderGraphTest, ExecuteStopsWhenBarrierEmissionFails) {
 }
 
 TEST(RenderGraphTest, ExecuteHonorsEarlierReaderBeforeLaterWriter) {
-  constexpr TextureHandle kHistory = 7;
+  constexpr TextureHandle kHistory = TestTextureHandle(7);
   RenderGraph graph;
   std::vector<std::string> executed;
 
@@ -1474,7 +1492,7 @@ TEST(RenderGraphTest, ExecuteHonorsEarlierReaderBeforeLaterWriter) {
 }
 
 TEST(RenderGraphTest, CompileReportsReadBeforeWriteTransition) {
-  constexpr TextureHandle kHistory = 7;
+  constexpr TextureHandle kHistory = TestTextureHandle(7);
   RenderGraph graph;
   std::vector<std::string> executed;
 
@@ -1509,7 +1527,7 @@ TEST(RenderGraphTest, CompileReportsReadBeforeWriteTransition) {
 }
 
 TEST(RenderGraphTest, CompileDoesNotReportReadOnlyTransitions) {
-  constexpr TextureHandle kHistory = 7;
+  constexpr TextureHandle kHistory = TestTextureHandle(7);
   RenderGraph graph;
   std::vector<std::string> executed;
 
@@ -1831,7 +1849,7 @@ TEST(RenderGraphTest, CompileRejectsAttachmentFormatMismatch) {
 }
 
 TEST(RenderGraphTest, CompileUsesExplicitImportedTextureStateContract) {
-  constexpr TextureHandle kImported = 91;
+  constexpr TextureHandle kImported = TestTextureHandle(91);
   RenderGraph graph;
   graph.ImportTexture(
       kImported, {
@@ -1869,7 +1887,7 @@ TEST(RenderGraphTest, CompileUsesExplicitImportedTextureStateContract) {
 }
 
 TEST(RenderGraphTest, CompileRejectsUnknownImportedResourceState) {
-  constexpr BufferHandle kImported = 37;
+  constexpr BufferHandle kImported = TestBufferHandle(37);
   RenderGraph graph;
   graph.ImportBuffer(
       kImported, {
@@ -2294,11 +2312,13 @@ TEST(RenderGraphTest, PostProcessEffectOrderRejectsDependencyCycle) {
 }
 
 TEST(RenderGraphTest, HistoryRegistrySwapsAndInvalidatesPerViewPairs) {
-  TextureHandle next_texture = 100;
+  uint32_t next_texture = 100;
   std::vector<TextureHandle> destroyed;
   PostProcessHistoryRegistry history;
   ASSERT_TRUE(history.Initialize(
-      [&](const RenderTextureDesc &) { return next_texture++; },
+      [&](const RenderTextureDesc &) {
+        return TestTextureHandle(next_texture++);
+      },
       [&](TextureHandle texture) { destroyed.push_back(texture); }));
   RenderTextureDesc desc;
   desc.width = 320;
@@ -2342,7 +2362,8 @@ TEST(RenderGraphTest, ImportedTextureViewFlowsThroughPassAndResolve) {
   desc.texture.height = 32;
   desc.initial_state = RenderGraphResourceState::SampledTextureRead;
   desc.final_state = RenderGraphResourceState::SampledTextureRead;
-  const RenderGraphTextureView imported = graph.ImportTexture(77, desc);
+  const RenderGraphTextureView imported =
+      graph.ImportTexture(TestTextureHandle(77), desc);
   ASSERT_TRUE(imported.IsImported());
 
   struct ImportedPassData {
@@ -2356,7 +2377,7 @@ TEST(RenderGraphTest, ImportedTextureViewFlowsThroughPassAndResolve) {
       },
       [](const ImportedPassData &data, const RenderGraphContext &context) {
         return data.source.IsImported() &&
-               context.ResolveTexture(data.source) == 77;
+               context.ResolveTexture(data.source) == TestTextureHandle(77);
       });
 
   const RenderGraphCompileResult compiled = graph.Compile();
@@ -2371,7 +2392,8 @@ TEST(RenderGraphTest, ImportedBufferViewPreservesDeclaredByteRange) {
   desc.buffer.size = 128;
   desc.initial_state = RenderGraphResourceState::StorageBufferRead;
   desc.final_state = RenderGraphResourceState::StorageBufferRead;
-  RenderGraphBufferView imported = graph.ImportBuffer(88, desc);
+  RenderGraphBufferView imported =
+      graph.ImportBuffer(TestBufferHandle(88), desc);
   imported.range = {.offset = 16, .size = 48};
   ASSERT_TRUE(imported.IsImported());
   graph.AddPass(
@@ -2385,16 +2407,17 @@ TEST(RenderGraphTest, ImportedBufferViewPreservesDeclaredByteRange) {
   const RenderGraphCompileResult compiled = graph.Compile();
   ASSERT_TRUE(compiled.valid);
   ASSERT_EQ(compiled.resource_lifetimes.size(), 1u);
-  EXPECT_EQ(compiled.resource_lifetimes.front().resource.buffer, 88u);
+  EXPECT_EQ(compiled.resource_lifetimes.front().resource.buffer,
+            TestBufferHandle(88));
 }
 
 TEST(RenderGraphTest, PassParametersRetainGraphViewsUntilPassResolution) {
   PassParameters parameters;
   RenderGraphTextureView texture;
-  texture.imported_texture = 91;
+  texture.imported_texture = TestTextureHandle(91);
   texture.range = {.base_mip = 1, .mip_count = 1};
   RenderGraphBufferView buffer;
-  buffer.imported_buffer = 92;
+  buffer.imported_buffer = TestBufferHandle(92);
   buffer.range = {.offset = 32, .size = 64};
 
   parameters.SetTexture(leisure::ParameterId::Literal("history"), texture);
@@ -2411,11 +2434,13 @@ TEST(RenderGraphTest, PassParametersRetainGraphViewsUntilPassResolution) {
 }
 
 TEST(RenderGraphTest, HistoryRegistryRecreatesOnDescriptionChange) {
-  TextureHandle next_texture = 200;
+  uint32_t next_texture = 200;
   std::vector<TextureHandle> destroyed;
   PostProcessHistoryRegistry history;
   ASSERT_TRUE(history.Initialize(
-      [&](const RenderTextureDesc &) { return next_texture++; },
+      [&](const RenderTextureDesc &) {
+        return TestTextureHandle(next_texture++);
+      },
       [&](TextureHandle texture) { destroyed.push_back(texture); }));
   const PostProcessHistoryKey key = {.view_id = 1, .effect_id = "exposure"};
   RenderTextureDesc desc;

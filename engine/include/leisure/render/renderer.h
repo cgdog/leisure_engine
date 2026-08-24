@@ -571,9 +571,24 @@ public:
     }
   }
   virtual void DestroyBuffer(BufferHandle buffer) = 0;
-  /** Registers, creates, resizes, queries, or destroys textures. */
-  virtual TextureHandle RegisterTexture(IRHITexture *texture,
-                                        IRHISampler *sampler) = 0;
+  /**
+   * Adopts exclusive ownership of an uploaded texture and sampler.
+   *
+   * The renderer keeps both RHI objects alive until DestroyTexture or renderer
+   * shutdown. Ordinary asset loading must use this ownership-transfer path.
+   */
+  virtual TextureHandle
+  AdoptTexture(std::unique_ptr<IRHITexture> texture,
+               std::unique_ptr<IRHISampler> sampler) = 0;
+  /**
+   * Registers externally owned texture objects without taking ownership.
+   *
+   * The caller must keep both objects alive until the returned handle is
+   * destroyed. This is reserved for tightly scoped renderer helpers whose
+   * native resources have an explicit enclosing lifetime.
+   */
+  virtual TextureHandle RegisterBorrowedTexture(IRHITexture *texture,
+                                                IRHISampler *sampler) = 0;
   virtual TextureHandle CreateRenderTexture(const RenderTextureDesc &desc) = 0;
   virtual bool ResizeRenderTexture(TextureHandle texture, uint32_t width,
                                    uint32_t height) = 0;

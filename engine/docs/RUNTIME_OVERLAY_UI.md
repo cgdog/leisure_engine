@@ -484,7 +484,7 @@ keyboard/controller navigation links to the target widgets; explicit links use a
 stronger line than automatic links. It is intended for development diagnostics
 rather than shipped game UI.
 
-The engine begins the retained frame before `SetOverlayUICallback`, then
+The engine begins the retained frame before `Application::OnOverlayUI`, then
 processes input, updates layout, builds draw commands, and appends them before
 the late runtime overlay render pass. Existing immediate drawing calls made in
 the same callback remain valid and render together with retained output.

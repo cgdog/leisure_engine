@@ -716,7 +716,7 @@ int EditorApp::Run(int argc, char **argv) {
     return 1;
   }
 
-  engine_.Run();
+  engine_.Run(*this);
   CleanupViewportRenderTargets();
   return 0;
 }
@@ -752,8 +752,10 @@ bool EditorApp::Initialize(int argc, char **argv) {
   config.enable_physics = true;
   config.enable_shader_hot_reload = true;
 
-  if (!engine_.Initialize(config)) {
-    LOG_ERROR("Failed to initialize Leisure Editor");
+  const EngineInitializationResult initialization = engine_.Initialize(config);
+  if (!initialization) {
+    LOG_ERROR("Failed to initialize Leisure Editor at {}: {}",
+              ToString(initialization.stage), initialization.message);
     return false;
   }
 
@@ -762,39 +764,43 @@ bool EditorApp::Initialize(int argc, char **argv) {
   }
   RefreshAssets();
 
-  engine_.SetToolUICallback([this](ToolUI &ui) { DrawToolUI(ui); });
-  engine_.SetRenderGraphCallback(
-      [this](RenderGraph &graph, const RenderFrameData &frame_data) {
-        AddViewportRenderGraphPass(graph, frame_data);
-      });
-  engine_.SetUpdateCallback(
-      [this](float delta_time) { HandleEditorCameraInput(delta_time); });
-  engine_.SetCloseRequestCallback([this]() {
-    const EditorCloseAction close_action = DecideEditorCloseAction(
-        play_session_.IsInPlayMode(), project_action_guard_.HasPendingAction(),
-        HasDirtyMaterialAssetPreview(), document_.IsDirty());
-    switch (close_action) {
-    case EditorCloseAction::StopPlayMode:
-      StopPlayMode();
-      return false;
-    case EditorCloseAction::ShowPendingAction:
-      show_project_panel_ = true;
-      return false;
-    case EditorCloseAction::ShowDirtyMaterialDraft:
-      BlockDirtyMaterialAssetPreview("closing the editor", true);
-      return false;
-    case EditorCloseAction::RequestDirtyExit:
-      RequestProjectAction(ProjectAction::Exit);
-      return false;
-    case EditorCloseAction::CloseNow:
-      return true;
-    }
-    return false;
-  });
-
   AddLog("Info", "Leisure Editor shell initialized");
   AddLog("Info", "Default edit scene created");
   return true;
+}
+
+void EditorApp::OnUpdate(Engine &, float delta_time) {
+  HandleEditorCameraInput(delta_time);
+}
+
+void EditorApp::OnToolUI(Engine &, ToolUI &ui) { DrawToolUI(ui); }
+
+void EditorApp::OnRenderGraph(Engine &, RenderGraph &graph,
+                              const RenderFrameData &frame_data) {
+  AddViewportRenderGraphPass(graph, frame_data);
+}
+
+bool EditorApp::OnCloseRequest(Engine &) {
+  const EditorCloseAction close_action = DecideEditorCloseAction(
+      play_session_.IsInPlayMode(), project_action_guard_.HasPendingAction(),
+      HasDirtyMaterialAssetPreview(), document_.IsDirty());
+  switch (close_action) {
+  case EditorCloseAction::StopPlayMode:
+    StopPlayMode();
+    return false;
+  case EditorCloseAction::ShowPendingAction:
+    show_project_panel_ = true;
+    return false;
+  case EditorCloseAction::ShowDirtyMaterialDraft:
+    BlockDirtyMaterialAssetPreview("closing the editor", true);
+    return false;
+  case EditorCloseAction::RequestDirtyExit:
+    RequestProjectAction(ProjectAction::Exit);
+    return false;
+  case EditorCloseAction::CloseNow:
+    return true;
+  }
+  return false;
 }
 
 bool EditorApp::CreateDefaultScene() {
@@ -1005,11 +1011,8 @@ bool EditorApp::ConfigureProject(EditorProject project,
       return false;
     }
   }
-  if (ResourceManager *resources = engine_.GetResourceManager()) {
-    resources->ClearCache();
-  }
   if (RenderAssetManager *assets = engine_.GetRenderAssets()) {
-    assets->ClearHandleCache();
+    assets->ClearCaches();
   }
   asset_preview_cache_.Clear();
   selected_asset_directory_.clear();

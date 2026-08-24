@@ -264,12 +264,13 @@ int main(int argc, char* argv[]) {
             &camera, input, camera_controller_config);
     camera_controller->SetTarget(Vec3(0.0f));
 
-    engine.SetUpdateCallback([&](float) {
+    ApplicationCallbacks application;
+    application.on_update = ([&](float) {
         runtime.Update(engine);
     });
 
     // Run
-    engine.Run();
+    engine.Run(application);
 
     std::string perf_report_error;
     if (!runtime.WritePerformanceReport(engine, &perf_report_error)) {

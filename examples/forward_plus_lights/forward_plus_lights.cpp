@@ -232,7 +232,8 @@ int main(int argc, char *argv[]) {
   float rectangle_gizmo_range = rectangle_controls.range;
   float circle_gizmo_range = circle_controls.range;
 
-  engine.SetToolUICallback([&](ToolUI &ui) {
+  ApplicationCallbacks application;
+  application.on_tool_ui = ([&](ToolUI &ui) {
     ui.SetNextWindowSize(410.0f, 0.0f);
     if (ui.BeginWindow("Forward+ Lights")) {
       ui.Checkbox("Forward+ tile culling", &forward_plus_enabled);
@@ -416,12 +417,12 @@ int main(int argc, char *argv[]) {
     }
   });
 
-  engine.SetRenderGraphCallback(
+  application.on_render_graph = (
       [&](RenderGraph &graph, const RenderFrameData &frame_data) {
         local_shadows.AddRenderGraphPasses(graph, frame_data);
       });
 
-  engine.Run();
+  engine.Run(application);
   local_shadows.Cleanup();
   return 0;
 }

@@ -14,7 +14,7 @@ class FakeUiResourceProvider final : public IUiResourceProvider {
 public:
     TextureHandle LoadTexture(std::string_view path) override {
         last_texture_path = std::string(path);
-        return 7;
+        return TextureHandle::FromParts(7, 1);
     }
 
     std::string LoadTextFile(std::string_view path) override {
@@ -1070,7 +1070,8 @@ TEST(RetainedOverlayUiTest, ProgressBarValueCreatesFillDrawCommand) {
 
 TEST(RetainedOverlayUiTest, ImageContainCentersWithinContentBox) {
     UiContext ui;
-    NodeId image = ui.CreateImage("Preview", 42);
+    NodeId image =
+        ui.CreateImage("Preview", TextureHandle::FromParts(42, 1));
     ui.SetLayout(image, FixedLayout(0, 0, 100, 100));
     ui.SetImageSourceSize(image, Vec2(100.0f, 50.0f));
     ui.SetImageScaleMode(image, ImageScaleMode::Contain);
@@ -1096,7 +1097,8 @@ TEST(RetainedOverlayUiTest, ImageContainCentersWithinContentBox) {
 
 TEST(RetainedOverlayUiTest, ImageCoverCropsUvToFillContentBox) {
     UiContext ui;
-    NodeId image = ui.CreateImage("Preview", 42);
+    NodeId image =
+        ui.CreateImage("Preview", TextureHandle::FromParts(42, 1));
     ui.SetLayout(image, FixedLayout(0, 0, 100, 100));
     ui.SetImageSourceSize(image, Vec2(100.0f, 50.0f));
     ui.SetImageScaleMode(image, ImageScaleMode::Cover);
@@ -2302,7 +2304,7 @@ TEST(RetainedOverlayUiTest, JsonLoaderResolvesImageTexture) {
     for (const UiDrawCommand& command : draw_list.Commands()) {
         if (command.type == UiDrawCommandType::Image) {
             saw_image = true;
-            EXPECT_EQ(command.texture, 7u);
+            EXPECT_EQ(command.texture, TextureHandle::FromParts(7, 1));
         }
     }
     EXPECT_TRUE(saw_image);

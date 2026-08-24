@@ -1,13 +1,157 @@
-#include <leisure/render/renderer_impl.h>
+#include "render/renderer_impl.h"
 
 #include "../src/render/buffer_alignment.h"
 #include "../src/render/texture_sampling_transform.h"
 #include "../src/render/transient_pool_policy.h"
 
 #include <gtest/gtest.h>
+#include <type_traits>
 
 namespace leisure {
 namespace {
+
+static_assert(!std::is_same_v<TextureHandle, MeshHandle>);
+static_assert(!std::is_convertible_v<TextureHandle, MeshHandle>);
+
+class OwnershipTestTexture final : public IRHITexture {
+public:
+    explicit OwnershipTestTexture(int* destruction_count)
+        : destruction_count_(destruction_count) {}
+    ~OwnershipTestTexture() override {
+        if (destruction_count_) {
+            ++*destruction_count_;
+        }
+    }
+
+    RHIBackend GetBackend() const noexcept override {
+        return RHIBackend::Vulkan;
+    }
+    uint32_t GetWidth() const override { return 4; }
+    uint32_t GetHeight() const override { return 4; }
+    RHIFormat GetFormat() const override {
+        return RHIFormat::R8G8B8A8_UNORM;
+    }
+    bool IsValid() const override { return true; }
+    uint32_t GetLayerCount() const override { return 1; }
+    uint32_t GetMipLevels() const override { return 1; }
+    RHITextureState GetState(uint32_t, uint32_t) const override {
+        return state_;
+    }
+    void SetState(RHITextureState state, uint32_t, uint32_t) override {
+        state_ = state;
+    }
+    bool ReadData(void*, size_t, size_t, uint32_t, uint32_t) const override {
+        return false;
+    }
+
+private:
+    int* destruction_count_ = nullptr;
+    RHITextureState state_ = RHITextureState::ShaderRead;
+};
+
+class OwnershipTestSampler final : public IRHISampler {
+public:
+    explicit OwnershipTestSampler(int* destruction_count)
+        : destruction_count_(destruction_count) {}
+    ~OwnershipTestSampler() override {
+        if (destruction_count_) {
+            ++*destruction_count_;
+        }
+    }
+
+    RHIBackend GetBackend() const noexcept override {
+        return RHIBackend::Vulkan;
+    }
+    bool IsValid() const override { return true; }
+
+private:
+    int* destruction_count_ = nullptr;
+};
+
+TEST(RendererTextureOwnershipTest, AdoptedTextureHasOneRendererOwner) {
+    int texture_destructions = 0;
+    int sampler_destructions = 0;
+    Renderer renderer;
+    auto texture =
+        std::make_unique<OwnershipTestTexture>(&texture_destructions);
+    auto sampler =
+        std::make_unique<OwnershipTestSampler>(&sampler_destructions);
+    IRHITexture* texture_pointer = texture.get();
+    IRHISampler* sampler_pointer = sampler.get();
+
+    const TextureHandle handle =
+        renderer.AdoptTexture(std::move(texture), std::move(sampler));
+
+    ASSERT_NE(handle, INVALID_TEXTURE);
+    EXPECT_EQ(texture, nullptr);
+    EXPECT_EQ(sampler, nullptr);
+    TextureBindingInfo binding;
+    ASSERT_TRUE(renderer.GetTextureBinding(handle, &binding));
+    EXPECT_EQ(binding.texture, texture_pointer);
+    EXPECT_EQ(binding.sampler, sampler_pointer);
+    EXPECT_EQ(texture_destructions, 0);
+    EXPECT_EQ(sampler_destructions, 0);
+
+    renderer.DestroyTexture(handle);
+    EXPECT_EQ(texture_destructions, 1);
+    EXPECT_EQ(sampler_destructions, 1);
+    EXPECT_FALSE(renderer.GetTextureBinding(handle, &binding));
+}
+
+TEST(RendererTextureOwnershipTest, BorrowedTextureKeepsExternalOwner) {
+    int texture_destructions = 0;
+    int sampler_destructions = 0;
+    Renderer renderer;
+    auto texture =
+        std::make_unique<OwnershipTestTexture>(&texture_destructions);
+    auto sampler =
+        std::make_unique<OwnershipTestSampler>(&sampler_destructions);
+
+    const TextureHandle handle = renderer.RegisterBorrowedTexture(
+        texture.get(), sampler.get());
+
+    ASSERT_NE(handle, INVALID_TEXTURE);
+    renderer.DestroyTexture(handle);
+    EXPECT_EQ(texture_destructions, 0);
+    EXPECT_EQ(sampler_destructions, 0);
+
+    texture.reset();
+    sampler.reset();
+    EXPECT_EQ(texture_destructions, 1);
+    EXPECT_EQ(sampler_destructions, 1);
+}
+
+TEST(RendererHandleTest, ReusedTextureSlotRejectsStaleGeneration) {
+    int texture_destructions = 0;
+    int sampler_destructions = 0;
+    Renderer renderer;
+
+    const TextureHandle stale = renderer.AdoptTexture(
+        std::make_unique<OwnershipTestTexture>(&texture_destructions),
+        std::make_unique<OwnershipTestSampler>(&sampler_destructions));
+    ASSERT_TRUE(stale.IsValid());
+    renderer.DestroyTexture(stale);
+
+    const TextureHandle current = renderer.AdoptTexture(
+        std::make_unique<OwnershipTestTexture>(&texture_destructions),
+        std::make_unique<OwnershipTestSampler>(&sampler_destructions));
+    ASSERT_TRUE(current.IsValid());
+    EXPECT_EQ(current.index, stale.index);
+    EXPECT_NE(current.generation, stale.generation);
+
+    TextureBindingInfo binding;
+    EXPECT_FALSE(renderer.GetTextureBinding(stale, &binding));
+    ASSERT_TRUE(renderer.GetTextureBinding(current, &binding));
+
+    renderer.DestroyTexture(stale);
+    EXPECT_TRUE(renderer.GetTextureBinding(current, &binding));
+    EXPECT_EQ(texture_destructions, 1);
+    EXPECT_EQ(sampler_destructions, 1);
+
+    renderer.DestroyTexture(current);
+    EXPECT_EQ(texture_destructions, 2);
+    EXPECT_EQ(sampler_destructions, 2);
+}
 
 TEST(RendererOptimizationPolicyTest, AutomaticInstancingCanBeDisabled) {
     Renderer renderer;

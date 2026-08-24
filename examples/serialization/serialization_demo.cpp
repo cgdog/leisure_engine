@@ -110,7 +110,8 @@ int main(int argc, char* argv[]) {
     std::string status = "Ready";
     bool loaded_from_backup = false;
 
-    engine.SetToolUICallback([&](ToolUI& ui) {
+    ApplicationCallbacks application;
+    application.on_tool_ui = ([&](ToolUI& ui) {
         if (pending_save.valid() &&
             pending_save.wait_for(std::chrono::seconds(0)) ==
                 std::future_status::ready) {
@@ -183,7 +184,7 @@ int main(int argc, char* argv[]) {
         ui.EndWindow();
     });
 
-    engine.Run();
+    engine.Run(application);
     if (pending_save.valid()) {
         pending_save.wait();
     }

@@ -92,7 +92,8 @@ int main(int argc, char** argv) {
     }
   };
 
-  engine.SetUpdateCallback([&](float) {
+  ApplicationCallbacks application;
+  application.on_update = ([&](float) {
     runtime.Update(engine);
     const IKeyboardDevice* keyboard = engine.GetInputSystem()->GetKeyboard();
     const IMouseDevice* mouse = engine.GetInputSystem()->GetMouse();
@@ -107,6 +108,6 @@ int main(int argc, char** argv) {
     }
   });
 
-  engine.Run();
+  engine.Run(application);
   return 0;
 }

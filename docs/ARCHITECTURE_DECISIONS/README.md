@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-Status: 2026-07-03
+Status: 2026-08-24
 
 This directory records long-lived engine architecture decisions for
 `leisure_engine`. ADRs are intentionally concise: they capture the context,
@@ -17,4 +17,9 @@ semantics, or editor/runtime contracts.
 - [ADR 0003: RenderGraph Resource State Contract](0003-render-graph-resource-state-contract.md)
 - [ADR 0004: RHI Backend Contract](0004-rhi-backend-contract.md)
 - [ADR 0005: Runtime Asset Pipeline Boundaries](0005-runtime-asset-pipeline-boundaries.md)
+- [ADR 0006: Renderer GPU Resource Ownership](0006-renderer-gpu-resource-ownership.md)
+- [ADR 0007: Typed Generational Renderer Handles](0007-typed-generational-renderer-handles.md)
+- [ADR 0008: World Simulation Boundary](0008-world-simulation-boundary.md)
+- [ADR 0009: Enforceable Module Boundaries](0009-enforceable-module-boundaries.md)
+- [ADR 0010: Single Application Lifecycle](0010-single-application-lifecycle.md)
 - [Hybrid ECS Design](../HYBRID_ECS_DESIGN.md)

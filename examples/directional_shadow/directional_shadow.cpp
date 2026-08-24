@@ -167,7 +167,8 @@ int main(int argc, char *argv[]) {
   int frame_rate_limit = 0;
   engine.SetFrameRateLimit(static_cast<double>(frame_rate_limit));
 
-  engine.SetToolUICallback([&](ToolUI &ui) {
+  ApplicationCallbacks application;
+  application.on_tool_ui = ([&](ToolUI &ui) {
     ui.SetNextWindowSize(330.0f, 0.0f);
     if (ui.BeginWindow("Directional Shadow")) {
       CascadedShadowConfig settings = engine.GetCascadedShadowConfig();
@@ -256,7 +257,7 @@ int main(int argc, char *argv[]) {
 
       });
 
-  engine.SetRenderGraphCallback(
+  application.on_render_graph = (
       [&](RenderGraph &graph, const RenderFrameData &frame_data) {
         if (compute_pipeline != INVALID_TECHNIQUE &&
             compute_buffer != INVALID_BUFFER) {
@@ -274,7 +275,7 @@ int main(int argc, char *argv[]) {
         }
       });
 
-  engine.Run();
+  engine.Run(application);
   std::string perf_report_error;
   const bool wrote_perf_report =
       runtime.WritePerformanceReport(engine, &perf_report_error);

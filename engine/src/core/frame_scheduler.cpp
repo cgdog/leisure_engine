@@ -127,8 +127,6 @@ std::string_view FramePhaseName(FramePhase phase) {
             return "ToolUI";
         case FramePhase::ApplicationUpdate:
             return "ApplicationUpdate";
-        case FramePhase::UserUpdate:
-            return "UserUpdate";
         case FramePhase::Physics:
             return "Physics";
         case FramePhase::SceneUpdateAndExtraction:

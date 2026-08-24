@@ -50,7 +50,7 @@ GPU-driven 并不是单纯把 draw API 换成 indirect，它的核心价值是�
 
 - `engine/include/leisure/render/frame_data.h`：`DrawCall` 与 `RenderFrameData`。
 - `engine/src/scene/scene.cpp`：递归收集每帧 draw submission。
-- `engine/include/leisure/render/renderer_impl.h`、`engine/src/render/renderer_impl.cpp`：CPU visibility、自动实例化、材质绑定和逐 draw 录制。
+- `engine/src/render/renderer_impl.h`、`engine/src/render/renderer_impl.cpp`：CPU visibility、自动实例化、材质绑定和逐 draw 录制；具体 Renderer 头是 private contract。
 - `engine/include/leisure/rhi/rhi_command_buffer.h`：当前 direct draw/compute/barrier contract。
 - `engine/include/leisure/rhi/rhi_buffer.h`：当前 buffer usage contract。
 - `engine/include/leisure/rhi/rhi_device.h`：backend capability contract。

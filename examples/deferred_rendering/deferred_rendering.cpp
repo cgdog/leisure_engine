@@ -244,7 +244,8 @@ int main(int argc, char *argv[]) {
     return -1;
   }
   float panel_gizmo_range = panel_controls.range;
-  engine.SetToolUICallback([&](ToolUI &ui) {
+  ApplicationCallbacks application;
+  application.on_tool_ui = ([&](ToolUI &ui) {
     ui.SetNextWindowSize(410.0f, 0.0f);
     if (ui.BeginWindow("Deferred Rendering")) {
       ui.Checkbox("Local shadows", &shadows_enabled);
@@ -394,15 +395,15 @@ int main(int argc, char *argv[]) {
     local_shadows.Update(shadow_frame, engine.GetCurrentFrameIndex());
   });
 
-  engine.SetRenderGraphCallback(
+  application.on_render_graph = (
       [&](RenderGraph &graph, const RenderFrameData &frame_data) {
         local_shadows.ApplyToParameters(&deferred.LightingParameters());
         local_shadows.AddRenderGraphPasses(graph, frame_data);
       });
 
-  engine.SetUpdateCallback([&](float) { runtime.Update(engine); });
+  application.on_update = ([&](float) { runtime.Update(engine); });
 
-  engine.Run();
+  engine.Run(application);
   std::string perf_report_error;
   if (!runtime.WritePerformanceReport(engine, &perf_report_error)) {
     std::cerr << "Failed to write performance report: "

@@ -164,7 +164,8 @@ int main(int argc, char *argv[]) {
   bool show_camera_gizmo = false;
   bool frustum_culling_enabled = true;
   bool show_world_in_observer = false;
-  engine.SetToolUICallback([&](ToolUI &ui) {
+  ApplicationCallbacks application;
+  application.on_tool_ui = ([&](ToolUI &ui) {
     ui.SetNextWindowSize(360.0f, 0.0f);
     if (ui.BeginWindow("Frustum Culling")) {
       ui.Checkbox("Show camera/frustum gizmo", &show_camera_gizmo);
@@ -288,7 +289,7 @@ int main(int argc, char *argv[]) {
         scene->AddRenderView(target_camera);
       });
 
-  engine.Run();
+  engine.Run(application);
   std::string report_error;
   if (!runtime.WritePerformanceReport(engine, &report_error)) {
     LOG_ERROR("{}", report_error);

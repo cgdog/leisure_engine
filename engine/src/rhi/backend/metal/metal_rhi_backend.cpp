@@ -1,6 +1,5 @@
 #include "metal_rhi_backend.h"
 
-#include "leisure/render/renderer_impl.h"
 #include "leisure/rhi/rhi_constants.h"
 #include "platform/macos/macos_glfw_metal_surface_bridge.h"
 #include "render/shader_compiler.h"

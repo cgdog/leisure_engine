@@ -116,10 +116,10 @@ struct ModelInstantiationOptions {
 /**
  * @brief High-level asset facade for renderer-owned handles.
  *
- * ResourceManager owns CPU/file resources and texture objects. IRenderer owns
- * GPU handles such as meshes, shader modules, and pipelines. This facade
- * bridges the two so ordinary game code can load render assets without calling
- * renderer creation functions directly.
+ * ResourceManager owns CPU/file resources and pre-upload texture staging.
+ * IRenderer exclusively owns adopted GPU resources and their handles. This
+ * facade bridges the two so ordinary game code can load render assets without
+ * calling renderer creation functions directly.
  */
 class RenderAssetManager {
 public:
@@ -181,7 +181,8 @@ public:
   /** Registers or loads textures and baked environment maps. */
   TextureHandle RegisterTexture(TextureResourceHandle texture,
                                 const std::string &cache_key = {});
-  TextureHandle RegisterTexture(const Texture &texture,
+  /** Transfers a texture's staged GPU objects to the renderer exactly once. */
+  TextureHandle RegisterTexture(Texture &texture,
                                 const std::string &cache_key = {});
   TextureHandle LoadTexture(const std::string &path);
   TextureHandle LoadTexture(const std::string &path, bool srgb);
@@ -197,8 +198,14 @@ public:
   InstantiateModel(Scene *scene, ModelResourceHandle model, ShaderHandle shader,
                    const std::string &mesh_cache_prefix = {});
 
-  /** Forgets cached handles without destroying ResourceManager content. */
-  void ClearHandleCache();
+  /**
+   * Releases cached renderer assets and clears the paired CPU resource cache.
+   *
+   * Existing renderer handles become invalid. The operation waits for renderer
+   * work to finish before destroying GPU resources, so callers do not need to
+   * coordinate two cache owners or depend on a fragile clear order.
+   */
+  void ClearCaches();
 
   /** Returns the non-owning services used by this facade. */
   ResourceManager *GetResourceManager() const { return resources_; }

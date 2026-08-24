@@ -147,7 +147,8 @@ int main(int argc, char *argv[]) {
             Vec3(0.9f, 0.25f * std::sin(time * 1.8f), 0.0f));
       });
 
-  engine.SetRenderGraphCallback([&](RenderGraph &graph,
+  ApplicationCallbacks application;
+  application.on_render_graph = ([&](RenderGraph &graph,
                                     const RenderFrameData &) {
     const Vec4 offscreen_clear_color = Vec4(0.025f, 0.04f, 0.08f, 1.0f);
     graph.AddPass(
@@ -184,9 +185,9 @@ int main(int argc, char *argv[]) {
         });
   });
 
-  engine.SetUpdateCallback([&](float) { runtime.Update(engine); });
+  application.on_update = ([&](float) { runtime.Update(engine); });
 
-  engine.Run();
+  engine.Run(application);
   std::string perf_report_error;
   if (!runtime.WritePerformanceReport(engine, &perf_report_error)) {
     LOG_ERROR("{}", perf_report_error);

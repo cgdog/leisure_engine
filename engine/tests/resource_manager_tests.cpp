@@ -813,7 +813,8 @@ TEST(ResourceManagerTest,
   const Texture *texture = resources.GetTexture(model->GetTextures()[0]);
   ASSERT_NE(texture, nullptr);
   EXPECT_TRUE(texture->IsLoaded());
-  EXPECT_EQ(texture->GetRHITexture(), nullptr);
+  EXPECT_EQ(texture->GetInfo().width, 1u);
+  EXPECT_EQ(texture->GetInfo().height, 1u);
   EXPECT_EQ(resources.GetModelCount(), 1u);
   EXPECT_EQ(resources.GetTextureCount(), 1u);
 
@@ -1270,7 +1271,7 @@ TEST(ResourceManagerTest, ModelInstantiationFailureRollsBackSceneNodes) {
   Scene scene;
   RenderAssetManager assets(&resources, nullptr);
   ModelInstantiationOptions options;
-  options.shader = 1;
+  options.shader = ShaderHandle::FromParts(1, 1);
   const ModelInstantiationResult result =
       assets.InstantiateModel(&scene, handle, options);
 
