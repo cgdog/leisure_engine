@@ -89,6 +89,147 @@ namespace leisure {
             if (region) DeleteObject(region);
             return SUCCEEDED(result);
         }
+
+        struct DesktopHost {
+            HWND window = nullptr;
+            bool dedicated_worker = false;
+        };
+
+        bool IsUsableDesktopHost(HWND window) {
+            RECT client{};
+            return window && IsWindow(window) && IsWindowVisible(window) &&
+                GetClientRect(window, &client) &&
+                client.right > client.left && client.bottom > client.top;
+        }
+
+        bool IsWallpaperWorker(HWND window, HWND icon_host,
+                               DWORD shell_process_id) {
+            if (!IsUsableDesktopHost(window) ||
+                FindWindowExW(window, nullptr, L"SHELLDLL_DefView", nullptr)) {
+                return false;
+            }
+            DWORD process_id = 0;
+            GetWindowThreadProcessId(window, &process_id);
+            if (process_id != shell_process_id) return false;
+            RECT worker_bounds{};
+            RECT desktop_bounds{};
+            if (!GetClientRect(window, &worker_bounds) ||
+                !GetClientRect(icon_host, &desktop_bounds)) return false;
+            MapWindowPoints(window, HWND_DESKTOP,
+                            reinterpret_cast<POINT*>(&worker_bounds), 2);
+            MapWindowPoints(icon_host, HWND_DESKTOP,
+                            reinterpret_cast<POINT*>(&desktop_bounds), 2);
+            // Explorer also owns visible WorkerWs for other shell surfaces.
+            // A wallpaper host must cover the desktop icon host, not merely
+            // have a nonempty (possibly tiny) client rectangle.
+            return worker_bounds.left <= desktop_bounds.left &&
+                worker_bounds.top <= desktop_bounds.top &&
+                worker_bounds.right >= desktop_bounds.right &&
+                worker_bounds.bottom >= desktop_bounds.bottom;
+        }
+
+        DesktopHost FindDesktopHost(bool request_worker) {
+            const HWND progman = FindWindowW(L"Progman", nullptr);
+            if (!progman) return {};
+            DWORD shell_process_id = 0;
+            GetWindowThreadProcessId(progman, &shell_process_id);
+            if (request_worker) {
+                DWORD_PTR ignored = 0;
+                SendMessageTimeoutW(progman, 0x052Cu, 0, 0,
+                                    SMTO_ABORTIFHUNG, 1000, &ignored);
+            }
+            struct Search {
+                HWND def_view_host = nullptr;
+                HWND sibling_worker = nullptr;
+                DWORD shell_process_id = 0;
+            } search;
+            search.shell_process_id = shell_process_id;
+            EnumWindows([](HWND top, LPARAM data) -> BOOL {
+                auto* result = reinterpret_cast<Search*>(data);
+                wchar_t class_name[32]{};
+                DWORD process_id = 0;
+                GetWindowThreadProcessId(top, &process_id);
+                if (process_id != result->shell_process_id ||
+                    !GetClassNameW(top, class_name, 32) ||
+                    (std::wstring_view(class_name) != L"Progman" &&
+                     std::wstring_view(class_name) != L"WorkerW")) {
+                    return TRUE;
+                }
+                // File Explorer folders also contain SHELLDLL_DefView. Only
+                // Explorer's actual desktop container establishes this layout.
+                if (!FindWindowExW(top, nullptr, L"SHELLDLL_DefView", nullptr)) {
+                    return TRUE;
+                }
+                result->def_view_host = top;
+                for (HWND worker = FindWindowExW(
+                         nullptr, top, L"WorkerW", nullptr);
+                     worker;
+                     worker = FindWindowExW(
+                         nullptr, worker, L"WorkerW", nullptr)) {
+                    if (IsWallpaperWorker(
+                            worker, top, result->shell_process_id)) {
+                        result->sibling_worker = worker;
+                        break;
+                    }
+                }
+                return FALSE;
+            }, reinterpret_cast<LPARAM>(&search));
+            if (search.sibling_worker) return {search.sibling_worker, true};
+            // Windows 11 can keep its wallpaper WorkerW below Progman rather
+            // than beside the icon host, as on Windows 10. Hidden workers can
+            // survive a wallpaper transition; skip them when finding the live
+            // host instead of treating a still-valid HWND as a healthy host.
+            for (HWND parent : {search.def_view_host, progman}) {
+                if (!parent) continue;
+                for (HWND worker = FindWindowExW(
+                         parent, nullptr, L"WorkerW", nullptr);
+                     worker;
+                     worker = FindWindowExW(
+                         parent, worker, L"WorkerW", nullptr)) {
+                    if (IsWallpaperWorker(worker,
+                            search.def_view_host ? search.def_view_host
+                                                 : progman,
+                            shell_process_id)) return {worker, true};
+                }
+            }
+            if (IsUsableDesktopHost(search.def_view_host)) {
+                return {search.def_view_host, false};
+            }
+            return IsUsableDesktopHost(progman)
+                ? DesktopHost{progman, false} : DesktopHost{};
+        }
+
+        bool DesktopChildMatchesHost(HWND window, DesktopHost host) {
+            if (!IsUsableDesktopHost(host.window) ||
+                GetParent(window) != host.window) return false;
+            const LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+            if ((style & WS_CHILD) == 0) return false;
+            RECT host_bounds{};
+            RECT child_bounds{};
+            if (!GetClientRect(host.window, &host_bounds) ||
+                !GetWindowRect(window, &child_bounds)) return false;
+            MapWindowPoints(HWND_DESKTOP, host.window,
+                            reinterpret_cast<POINT*>(&child_bounds), 2);
+            if (!EqualRect(&host_bounds, &child_bounds)) return false;
+            // Only visible siblings can cover the wallpaper or desktop icons.
+            DWORD application_process_id = 0;
+            DWORD shell_process_id = 0;
+            GetWindowThreadProcessId(window, &application_process_id);
+            GetWindowThreadProcessId(host.window, &shell_process_id);
+            const UINT direction = host.dedicated_worker
+                ? GW_HWNDPREV : GW_HWNDNEXT;
+            for (HWND sibling = GetWindow(window, direction); sibling;
+                 sibling = GetWindow(sibling, direction)) {
+                DWORD sibling_process_id = 0;
+                GetWindowThreadProcessId(sibling, &sibling_process_id);
+                // Repair shell/app children without periodically competing
+                // for the top spot with another wallpaper application's HWND.
+                if ((sibling_process_id == shell_process_id ||
+                     sibling_process_id == application_process_id) &&
+                    IsWindowVisible(sibling)) return false;
+            }
+            return true;
+        }
 #endif
 
         std::string CodepointToUtf8(uint32_t codepoint) {
@@ -612,6 +753,14 @@ namespace leisure {
         bool Update() {
             glfwPollEvents();
 #if defined(_WIN32)
+            if (shell_restart_pending_ &&
+                GetTickCount64() >= shell_next_retry_tick_) {
+                tray_icon_visible_ = false;
+                shell_restart_pending_ = config_.tray_icon.visible &&
+                    !SetTrayIcon(config_.tray_icon);
+                shell_next_retry_tick_ = GetTickCount64() + 500;
+            }
+            MaintainDesktopHost();
             if (window_) {
                 if (HWND hwnd = glfwGetWin32Window(window_)) {
                     const auto lifecycle = ShouldClose()
@@ -1435,6 +1584,111 @@ namespace leisure {
             return window_ && transparent_enabled_;
         }
 
+#if defined(_WIN32)
+        void MaintainDesktopHost() {
+            if (!window_ || ShouldClose() || desktop_integration_ !=
+                    DesktopIntegrationMode::DesktopBackground) return;
+            const ULONGLONG now = GetTickCount64();
+            if (now < desktop_next_host_check_tick_) return;
+            desktop_next_host_check_tick_ = now + 500;
+            const auto warn = [this]() {
+                if (!desktop_host_warning_emitted_) {
+                    LOG_WARN("Desktop host is temporarily unavailable; "
+                             "the event pump will retry attachment");
+                    desktop_host_warning_emitted_ = true;
+                }
+            };
+            const HWND hwnd = glfwGetWin32Window(window_);
+            if (!hwnd || !IsWindow(hwnd)) {
+                warn();
+                return;
+            }
+            DesktopHost host = FindDesktopHost(false);
+            if (DesktopChildMatchesHost(hwnd, host)) {
+                desktop_host_warning_emitted_ = false;
+                return;
+            }
+            // Reuse an already-live WorkerW for parent/geometry/order repairs.
+            // Ask Explorer to materialize a worker only when none is usable;
+            // never do shell work each frame or inside a broadcast WndProc.
+            if (!host.dedicated_worker) host = FindDesktopHost(true);
+            if (!host.window) {
+                warn();
+                return;
+            }
+            const HWND previous_parent = GetParent(hwnd);
+            const LONG_PTR previous_style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            const LONG_PTR previous_ex_style =
+                GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            RECT previous_bounds{};
+            RECT host_bounds{};
+            if (!GetWindowRect(hwnd, &previous_bounds) ||
+                !GetClientRect(host.window, &host_bounds)) {
+                warn();
+                return;
+            }
+            MapWindowPoints(HWND_DESKTOP, previous_parent,
+                            reinterpret_cast<POINT*>(&previous_bounds), 2);
+            // IsWindowVisible also includes the parent's visibility. Read our
+            // own WS_VISIBLE bit so a hidden old WorkerW is recoverable while
+            // an explicit application/tray hide stays hidden after recovery.
+            const bool was_visible = (previous_style & WS_VISIBLE) != 0;
+            const UINT visibility = was_visible
+                ? SWP_SHOWWINDOW : SWP_HIDEWINDOW;
+            const auto rollback = [&]() {
+                SetParent(hwnd, IsWindow(previous_parent)
+                    ? previous_parent : nullptr);
+                SetWindowLongPtrW(hwnd, GWL_STYLE, previous_style);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, previous_ex_style);
+                SetWindowPos(hwnd, nullptr,
+                             previous_bounds.left, previous_bounds.top,
+                             previous_bounds.right - previous_bounds.left,
+                             previous_bounds.bottom - previous_bounds.top,
+                             SWP_FRAMECHANGED | SWP_NOZORDER |
+                                 SWP_NOACTIVATE | visibility);
+                warn();
+            };
+            SetLastError(ERROR_SUCCESS);
+            if (!SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
+                                  previous_ex_style | WS_EX_NOACTIVATE) &&
+                GetLastError() != ERROR_SUCCESS) {
+                warn();
+                return;
+            }
+            SetLastError(ERROR_SUCCESS);
+            if (!SetParent(hwnd, host.window) &&
+                GetLastError() != ERROR_SUCCESS) {
+                rollback();
+                return;
+            }
+            SetLastError(ERROR_SUCCESS);
+            if (!SetWindowLongPtrW(hwnd, GWL_STYLE,
+                    (previous_style & ~(WS_OVERLAPPEDWINDOW | WS_POPUP)) |
+                        WS_CHILD) && GetLastError() != ERROR_SUCCESS) {
+                rollback();
+                return;
+            }
+            if (!SetWindowPos(hwnd,
+                    host.dedicated_worker ? HWND_TOP : HWND_BOTTOM, 0, 0,
+                    host_bounds.right - host_bounds.left,
+                    host_bounds.bottom - host_bounds.top,
+                    SWP_FRAMECHANGED | SWP_NOACTIVATE | visibility) ||
+                !DesktopChildMatchesHost(hwnd, host) ||
+                ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0) !=
+                    was_visible) {
+                rollback();
+                return;
+            }
+            // Recovery deliberately leaves desktop_previous_* and windowed_*
+            // untouched: leaving desktop mode must restore the user's original
+            // normal window, not a stale full-screen shell-child snapshot.
+            RedrawWindow(host.window, nullptr, nullptr,
+                         RDW_INVALIDATE | RDW_ALLCHILDREN);
+            desktop_host_warning_emitted_ = false;
+            LOG_INFO("Desktop background host attachment recovered");
+        }
+#endif
+
         bool SetDesktopIntegration(DesktopIntegrationMode mode) {
 #if defined(_WIN32)
             if (!window_) return false;
@@ -1442,50 +1696,9 @@ namespace leisure {
             HWND hwnd = glfwGetWin32Window(window_);
             if (!hwnd) return false;
             if (mode == DesktopIntegrationMode::DesktopBackground) {
-                HWND progman = FindWindowW(L"Progman", nullptr);
-                if (!progman) return false;
-                DWORD_PTR ignored = 0;
-                SendMessageTimeoutW(progman, 0x052Cu, 0, 0,
-                                    SMTO_NORMAL, 1000, &ignored);
-                struct Search {
-                    HWND def_view_host = nullptr;
-                    HWND sibling_worker = nullptr;
-                } search;
-                EnumWindows([](HWND top, LPARAM data) -> BOOL {
-                    HWND def_view = FindWindowExW(top, nullptr,
-                                                  L"SHELLDLL_DefView", nullptr);
-                    if (!def_view) return TRUE;
-                    auto* result = reinterpret_cast<Search*>(data);
-                    result->def_view_host = top;
-                    result->sibling_worker = FindWindowExW(
-                        nullptr, top, L"WorkerW", nullptr);
-                    return FALSE;
-                }, reinterpret_cast<LPARAM>(&search));
-                const auto usable_desktop_host = [](HWND candidate) {
-                    if (!candidate || !IsWindowVisible(candidate)) {
-                        return false;
-                    }
-                    RECT client{};
-                    return GetClientRect(candidate, &client) &&
-                           client.right > client.left &&
-                           client.bottom > client.top;
-                };
-                // Windows 10 commonly creates a top-level WorkerW immediately
-                // behind the icon host. Current Windows 11 builds may instead
-                // create the full-screen WorkerW as a child of Progman. Search
-                // both shapes and reject the many hidden, tiny WorkerW windows
-                // owned by unrelated shell components.
-                HWND worker = usable_desktop_host(search.sibling_worker)
-                    ? search.sibling_worker : nullptr;
-                if (!worker && search.def_view_host) {
-                    HWND child_worker = FindWindowExW(
-                        search.def_view_host, nullptr, L"WorkerW", nullptr);
-                    if (usable_desktop_host(child_worker)) {
-                        worker = child_worker;
-                    }
-                }
-                HWND host = worker ? worker :
-                    (search.def_view_host ? search.def_view_host : progman);
+                const DesktopHost desktop_host = FindDesktopHost(true);
+                const HWND host = desktop_host.window;
+                if (!host) return false;
                 RECT bounds{};
                 if (!GetClientRect(host, &bounds)) return false;
                 const HWND previous_parent = GetParent(hwnd);
@@ -1499,6 +1712,8 @@ namespace leisure {
                     GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                 if (previous_ex_style == 0 &&
                     GetLastError() != ERROR_SUCCESS) return false;
+                const auto previous_startup_lease =
+                    startup_topmost_lease_state_;
                 glfwGetWindowPos(window_, &windowed_x_, &windowed_y_);
                 glfwGetWindowSize(window_, &windowed_width_, &windowed_height_);
                 const auto rollback = [&]() {
@@ -1510,6 +1725,22 @@ namespace leisure {
                                  std::max(windowed_height_, 1),
                                  SWP_FRAMECHANGED | SWP_NOZORDER |
                                      SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    if (previous_startup_lease.lease_active) {
+                        startup_topmost_lease_state_ = previous_startup_lease;
+                        auto operations =
+                            MakeStartupTopmostLeaseOperations(hwnd);
+                        // Restoring WS_EX_TOPMOST alone does not restore the
+                        // native topmost z-order band. Re-promote and flush
+                        // the original lease after restoring top-level form.
+                        if (!operations.set_effective_topmost(true) ||
+                            !operations.flush_compositor() ||
+                            !detail::ReadStartupEffectiveTopmost(
+                                startup_topmost_lease_state_, operations,
+                                true)) {
+                            LOG_ERROR("Failed to restore startup topmost "
+                                      "lease after desktop attachment failed");
+                        }
+                    }
                 };
                 // Reparenting an ordinary top-level HWND can activate it even
                 // when the subsequent SetWindowPos is no-activate. Keep the
@@ -1521,6 +1752,20 @@ namespace leisure {
                     previous_ex_style | WS_EX_NOACTIVATE);
                 if (old_ex_style == 0 &&
                     GetLastError() != ERROR_SUCCESS) return false;
+                if (startup_topmost_lease_state_.lease_active) {
+                    auto operations = MakeStartupTopmostLeaseOperations(hwnd);
+                    // HWND_NOTOPMOST is a top-level z-order transaction.
+                    // Releasing after SetParent leaves a WS_CHILD window that
+                    // cannot reliably clear/verify the startup lease bit.
+                    if (!detail::MaintainStartupTopmostLease(
+                            startup_topmost_lease_state_,
+                            detail::StartupTopmostLeaseLifecycle::
+                                DesktopTransition,
+                            operations)) {
+                        rollback();
+                        return false;
+                    }
+                }
                 SetLastError(ERROR_SUCCESS);
                 const HWND previous = SetParent(hwnd, host);
                 if (!previous && GetLastError() != ERROR_SUCCESS) {
@@ -1541,7 +1786,8 @@ namespace leisure {
                 // our child at the top of that host; HWND_BOTTOM can place it
                 // behind another full-size child and make it disappear. The
                 // Progman fallback still belongs at the bottom of its host.
-                const HWND insert_after = worker ? HWND_TOP : HWND_BOTTOM;
+                const HWND insert_after = desktop_host.dedicated_worker
+                    ? HWND_TOP : HWND_BOTTOM;
                 if (!SetWindowPos(hwnd, insert_after, 0, 0,
                                   bounds.right - bounds.left,
                                   bounds.bottom - bounds.top,
@@ -1553,18 +1799,6 @@ namespace leisure {
                 ShowWindow(hwnd, SW_SHOWNA);
                 RedrawWindow(host, nullptr, nullptr,
                              RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
-                if (startup_topmost_lease_state_.lease_active) {
-                    auto lease_operations =
-                        MakeStartupTopmostLeaseOperations(hwnd);
-                    if (!detail::MaintainStartupTopmostLease(
-                            startup_topmost_lease_state_,
-                            detail::StartupTopmostLeaseLifecycle::
-                                DesktopTransition,
-                            lease_operations)) {
-                        rollback();
-                        return false;
-                    }
-                }
                 desktop_previous_parent_ = previous_parent;
                 desktop_previous_style_ = previous_style;
                 // The native TOPMOST bit may have belonged only to the
@@ -1577,10 +1811,8 @@ namespace leisure {
                         : previous_ex_style &
                               ~static_cast<LONG_PTR>(WS_EX_TOPMOST);
                 LOG_INFO("Window attached to desktop {} host",
-                         worker ? "WorkerW" :
-                             (search.def_view_host
-                                  ? "SHELLDLL_DefView fallback"
-                                  : "Progman fallback"));
+                         desktop_host.dedicated_worker
+                             ? "WorkerW" : "icon/Progman fallback");
             } else {
                 const HWND desktop_host = GetParent(hwnd);
                 SetLastError(ERROR_SUCCESS);
@@ -1658,6 +1890,8 @@ namespace leisure {
                 LOG_INFO("Window detached from desktop WorkerW host");
             }
             desktop_integration_ = mode;
+            desktop_next_host_check_tick_ = 0;
+            desktop_host_warning_emitted_ = false;
             return true;
 #else
             (void)mode;
@@ -1736,7 +1970,13 @@ namespace leisure {
             wcsncpy_s(data.szTip, tooltip.empty() ? L"Leisure Engine" :
                       tooltip.c_str(), _TRUNCATE);
             const DWORD action = tray_icon_visible_ ? NIM_MODIFY : NIM_ADD;
-            const bool notified = Shell_NotifyIconW(action, &data) != FALSE;
+            bool notified = Shell_NotifyIconW(action, &data) != FALSE;
+            // Duplicate TaskbarCreated broadcasts can arrive while our icon
+            // already exists. Re-publication must be idempotent and retain
+            // the independent callback owner in that case.
+            if (!notified && action == NIM_ADD) {
+                notified = Shell_NotifyIconW(NIM_MODIFY, &data) != FALSE;
+            }
             if (owns_extracted_icon) {
                 if (extracted_small_icon) {
                     DestroyIcon(extracted_small_icon);
@@ -2061,6 +2301,16 @@ namespace leisure {
                 GetWindowLongPtrW(hwnd, GWLP_USERDATA));
             if (!self) return DefWindowProcW(hwnd, message, wparam, lparam);
 
+            if (self->taskbar_created_message_ != 0 &&
+                message == self->taskbar_created_message_) {
+                self->shell_restart_pending_ = true;
+                self->shell_next_retry_tick_ = 0;
+                self->desktop_next_host_check_tick_ = 0;
+                return 0;
+            }
+            if (message == WM_SETTINGCHANGE || message == WM_DISPLAYCHANGE) {
+                self->desktop_next_host_check_tick_ = 0;
+            }
             if (message == kTrayCallbackMessage &&
                 (static_cast<UINT>(lparam) == WM_LBUTTONUP ||
                  static_cast<UINT>(lparam) == WM_LBUTTONDBLCLK)) {
@@ -2190,37 +2440,13 @@ namespace leisure {
             }
             if (self->taskbar_created_message_ != 0 &&
                 message == self->taskbar_created_message_) {
-                const bool restore_desktop = self->desktop_integration_ ==
-                    DesktopIntegrationMode::DesktopBackground;
-                self->tray_icon_visible_ = false;
-                if (self->config_.tray_icon.visible)
-                    self->SetTrayIcon(self->config_.tray_icon);
-                if (restore_desktop) {
-                    const HWND restore_parent = self->desktop_previous_parent_;
-                    const LONG_PTR restore_style =
-                        self->desktop_previous_style_;
-                    const LONG_PTR restore_ex_style =
-                        self->desktop_previous_ex_style_;
-                    const int restore_x = self->windowed_x_;
-                    const int restore_y = self->windowed_y_;
-                    const int restore_width = self->windowed_width_;
-                    const int restore_height = self->windowed_height_;
-                    self->desktop_integration_ = DesktopIntegrationMode::Normal;
-                    if (self->SetDesktopIntegration(
-                            DesktopIntegrationMode::DesktopBackground)) {
-                        // Reattachment captures the temporary child state.
-                        // Keep the original pre-desktop state so a later user
-                        // toggle still restores the actual normal window.
-                        self->desktop_previous_parent_ = restore_parent;
-                        self->desktop_previous_style_ = restore_style;
-                        self->desktop_previous_ex_style_ = restore_ex_style;
-                        self->windowed_x_ = restore_x;
-                        self->windowed_y_ = restore_y;
-                        self->windowed_width_ = restore_width;
-                        self->windowed_height_ = restore_height;
-                    }
-                }
+                self->shell_restart_pending_ = true;
+                self->shell_next_retry_tick_ = 0;
+                self->desktop_next_host_check_tick_ = 0;
                 return 0;
+            }
+            if (message == WM_SETTINGCHANGE || message == WM_DISPLAYCHANGE) {
+                self->desktop_next_host_check_tick_ = 0;
             }
             const LRESULT result = CallWindowProcW(
                 self->original_window_proc_, hwnd, message, wparam, lparam);
@@ -2619,6 +2845,10 @@ namespace leisure {
         HWND desktop_previous_parent_ = nullptr;
         LONG_PTR desktop_previous_style_ = 0;
         LONG_PTR desktop_previous_ex_style_ = 0;
+        ULONGLONG desktop_next_host_check_tick_ = 0;
+        bool desktop_host_warning_emitted_ = false;
+        bool shell_restart_pending_ = false;
+        ULONGLONG shell_next_retry_tick_ = 0;
         bool tray_icon_visible_ = false;
         HWND tray_owner_window_ = nullptr;
         WNDPROC original_window_proc_ = nullptr;

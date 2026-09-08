@@ -465,7 +465,14 @@ namespace leisure {
         virtual bool SetTransparent(bool transparent) = 0;
         /** Returns whether transparent presentation is currently enabled. */
         virtual bool IsTransparent() const = 0;
-        /** Parents the window behind desktop icons on Windows. */
+        /**
+         * Parents the window behind desktop icons on Windows.
+         *
+         * While desktop mode remains selected, Update repairs changed shell
+         * hosts without changing an explicit hide or the normal-window bounds
+         * restored when leaving this mode. A transient unavailable host keeps
+         * the selected mode and is retried by the event pump.
+         */
         virtual bool SetDesktopIntegration(DesktopIntegrationMode mode) {
             (void)mode;
             return false;

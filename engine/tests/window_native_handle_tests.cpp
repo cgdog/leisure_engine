@@ -1014,6 +1014,286 @@ HWND FindCurrentThreadTrayOwner() {
     return result;
 }
 
+class ScopedDesktopTestWindow {
+public:
+    explicit ScopedDesktopTestWindow(HWND handle, HWND render_child = nullptr,
+                                     HWND recovery_parent = nullptr)
+        : handle_(handle), render_child_(render_child),
+          recovery_parent_(recovery_parent) {}
+
+    ~ScopedDesktopTestWindow() {
+        if (!IsWindow(handle_)) return;
+        // An ASSERT may exit a test before automatic recovery. Destroying the
+        // injected host while it still parents GLFW would destroy the render
+        // HWND too, leaving GLFW with a stale native handle during teardown.
+        if (IsWindow(render_child_) && GetParent(render_child_) == handle_) {
+            ShowWindow(render_child_, SW_HIDE);
+            SetParent(render_child_, IsWindow(recovery_parent_)
+                                         ? recovery_parent_ : nullptr);
+            if (GetParent(render_child_) == handle_) return;
+        }
+        DestroyWindow(handle_);
+    }
+
+    ScopedDesktopTestWindow(const ScopedDesktopTestWindow&) = delete;
+    ScopedDesktopTestWindow& operator=(const ScopedDesktopTestWindow&) = delete;
+
+    HWND Get() const { return handle_; }
+
+private:
+    HWND handle_ = nullptr;
+    HWND render_child_ = nullptr;
+    HWND recovery_parent_ = nullptr;
+};
+
+HWND CreateHiddenDesktopFaultHost() {
+    return CreateWindowExW(
+        WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC",
+        L"Leisure desktop recovery test host", WS_POPUP, 0, 0, 160, 120,
+        nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+}
+
+template <typename Predicate>
+bool PumpWindowUntil(IWindow& window, Predicate ready) {
+    const ULONGLONG deadline = GetTickCount64() + 2500;
+    do {
+        if (!window.Update()) return false;
+        if (ready()) return true;
+        Sleep(25);
+    } while (GetTickCount64() < deadline);
+    return false;
+}
+
+bool DesktopChildFillsHost(HWND child, HWND host) {
+    if (GetParent(child) != host) return false;
+    RECT host_client{};
+    RECT child_rect{};
+    if (!GetClientRect(host, &host_client) ||
+        !GetWindowRect(child, &child_rect)) return false;
+    POINT host_origin{};
+    if (!ClientToScreen(host, &host_origin)) return false;
+    return child_rect.left == host_origin.x &&
+           child_rect.top == host_origin.y &&
+           child_rect.right - child_rect.left ==
+               host_client.right - host_client.left &&
+           child_rect.bottom - child_rect.top ==
+               host_client.bottom - host_client.top;
+}
+
+TEST(WindowDesktopRecoveryNativeTest,
+     HiddenParentRecoversVisibleChildAndPreservesNormalSnapshot) {
+    WindowConfig config;
+    config.title = "Leisure hidden desktop parent recovery native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+    config.decorated = false;
+    config.activation_policy = WindowActivationPolicy::NeverActivate;
+
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(window->Initialize());
+    HWND hwnd = FindWindowA(nullptr, config.title.c_str());
+    ASSERT_NE(hwnd, nullptr);
+    ASSERT_TRUE(window->SetVisible(true));
+    const auto normal_bounds = window->GetBounds();
+    ASSERT_TRUE(normal_bounds.has_value());
+    const HWND normal_parent = GetParent(hwnd);
+    const LONG_PTR normal_style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    const LONG_PTR normal_ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    const HWND foreground_before = GetForegroundWindow();
+    if (!window->SetDesktopIntegration(
+            DesktopIntegrationMode::DesktopBackground)) {
+        GTEST_SKIP() << "Windows shell exposed no usable desktop host";
+    }
+    HWND desktop_host = GetParent(hwnd);
+    ASSERT_NE(desktop_host, nullptr);
+    ASSERT_TRUE(IsWindowVisible(desktop_host));
+
+    ScopedDesktopTestWindow fault_host(
+        CreateHiddenDesktopFaultHost(), hwnd, desktop_host);
+    ASSERT_NE(fault_host.Get(), nullptr);
+    ASSERT_EQ(SetParent(hwnd, fault_host.Get()), desktop_host);
+    ASSERT_EQ(GetParent(hwnd), fault_host.Get());
+    ASSERT_NE(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE, 0);
+    // This is the reported failure: the child still requests visibility, but
+    // a hidden desktop ancestor suppresses the effective visibility query.
+    ASSERT_FALSE(IsWindowVisible(hwnd));
+    ASSERT_FALSE(window->IsVisible());
+
+    ASSERT_TRUE(PumpWindowUntil(*window, [&]() {
+        return DesktopChildFillsHost(hwnd, desktop_host) &&
+               IsWindowVisible(hwnd);
+    }));
+    EXPECT_EQ(window->GetDesktopIntegration(),
+              DesktopIntegrationMode::DesktopBackground);
+    EXPECT_NE(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE, 0);
+    EXPECT_TRUE(window->IsVisible());
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+
+    ASSERT_TRUE(window->SetDesktopIntegration(DesktopIntegrationMode::Normal));
+    EXPECT_EQ(GetParent(hwnd), normal_parent);
+    EXPECT_EQ(window->GetBounds(), normal_bounds);
+    EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_STYLE), normal_style);
+    EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_EXSTYLE), normal_ex_style);
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+    EXPECT_TRUE(window->SetVisible(false));
+}
+
+TEST(WindowDesktopRecoveryNativeTest,
+     ExplicitlyHiddenChildStaysHiddenAfterHostRecovery) {
+    WindowConfig config;
+    config.title = "Leisure hidden child desktop recovery native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+    config.decorated = false;
+    config.activation_policy = WindowActivationPolicy::NeverActivate;
+
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(window->Initialize());
+    HWND hwnd = FindWindowA(nullptr, config.title.c_str());
+    ASSERT_NE(hwnd, nullptr);
+    if (!window->SetDesktopIntegration(
+            DesktopIntegrationMode::DesktopBackground)) {
+        GTEST_SKIP() << "Windows shell exposed no usable desktop host";
+    }
+    ASSERT_TRUE(window->SetVisible(false));
+    HWND desktop_host = GetParent(hwnd);
+    ASSERT_NE(desktop_host, nullptr);
+    const HWND foreground_before = GetForegroundWindow();
+    ScopedDesktopTestWindow fault_host(
+        CreateHiddenDesktopFaultHost(), hwnd, desktop_host);
+    ASSERT_NE(fault_host.Get(), nullptr);
+    ASSERT_EQ(SetParent(hwnd, fault_host.Get()), desktop_host);
+    ASSERT_EQ(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE, 0);
+
+    ASSERT_TRUE(PumpWindowUntil(*window, [&]() {
+        return DesktopChildFillsHost(hwnd, desktop_host);
+    }));
+    EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE, 0);
+    EXPECT_FALSE(IsWindowVisible(hwnd));
+    EXPECT_FALSE(window->IsVisible());
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+    EXPECT_EQ(window->GetDesktopIntegration(),
+              DesktopIntegrationMode::DesktopBackground);
+}
+
+TEST(WindowDesktopRecoveryNativeTest,
+     RepairsDesktopChildGeometryAndSiblingOrderWithoutActivation) {
+    WindowConfig config;
+    config.title = "Leisure desktop child bounds recovery native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+    config.decorated = false;
+    config.activation_policy = WindowActivationPolicy::NeverActivate;
+
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(window->Initialize());
+    HWND hwnd = FindWindowA(nullptr, config.title.c_str());
+    ASSERT_NE(hwnd, nullptr);
+    if (!window->SetDesktopIntegration(
+            DesktopIntegrationMode::DesktopBackground)) {
+        GTEST_SKIP() << "Windows shell exposed no usable desktop host";
+    }
+    ASSERT_TRUE(window->SetVisible(false));
+    HWND desktop_host = GetParent(hwnd);
+    ASSERT_NE(desktop_host, nullptr);
+    wchar_t host_class[96]{};
+    ASSERT_GT(GetClassNameW(desktop_host, host_class, 96), 0);
+    const bool belongs_at_top = std::wstring_view(host_class) == L"WorkerW";
+    const UINT obstructing_direction = belongs_at_top ? GW_HWNDPREV
+                                                     : GW_HWNDNEXT;
+    const HWND foreground_before = GetForegroundWindow();
+    ASSERT_TRUE(SetWindowPos(hwnd, nullptr, 17, 23, 47, 31,
+                             SWP_NOACTIVATE | SWP_NOZORDER));
+    ASSERT_FALSE(DesktopChildFillsHost(hwnd, desktop_host));
+    ASSERT_TRUE(PumpWindowUntil(*window, [&]() {
+        return DesktopChildFillsHost(hwnd, desktop_host);
+    }));
+    EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE, 0);
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+
+    // Keep geometry healthy for this second fault so a geometry-only health
+    // check cannot accidentally satisfy the sibling-order regression.
+    ScopedDesktopTestWindow sibling(CreateWindowExW(
+        WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC",
+        L"Leisure desktop recovery test sibling", WS_CHILD | WS_VISIBLE,
+        0, 0, 1, 1, desktop_host, nullptr, GetModuleHandleW(nullptr), nullptr));
+    ASSERT_NE(sibling.Get(), nullptr);
+    ASSERT_TRUE(SetWindowPos(
+        hwnd, belongs_at_top ? HWND_BOTTOM : HWND_TOP, 0, 0, 0, 0,
+        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE));
+    ASSERT_TRUE(DesktopChildFillsHost(hwnd, desktop_host));
+    ASSERT_NE(GetWindow(hwnd, obstructing_direction), nullptr);
+
+    ASSERT_TRUE(PumpWindowUntil(*window, [&]() {
+        return DesktopChildFillsHost(hwnd, desktop_host) &&
+               GetWindow(hwnd, obstructing_direction) == nullptr;
+    }));
+    EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE, 0);
+    EXPECT_FALSE(window->IsVisible());
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+}
+
+TEST(WindowDesktopRecoveryNativeTest,
+     TaskbarCreatedOnIndependentTrayOwnerDefersRecoveryToUpdate) {
+    WindowConfig config;
+    config.title = "Leisure tray desktop recovery native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+    config.decorated = false;
+    config.activation_policy = WindowActivationPolicy::NeverActivate;
+
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(config);
+    ASSERT_NE(window, nullptr);
+    ASSERT_TRUE(window->Initialize());
+    HWND hwnd = FindWindowA(nullptr, config.title.c_str());
+    ASSERT_NE(hwnd, nullptr);
+    TrayIconConfig tray;
+    tray.visible = true;
+    tray.tooltip = "Leisure desktop recovery native smoke";
+    ASSERT_TRUE(window->SetTrayIcon(tray));
+    HWND tray_owner = FindCurrentThreadTrayOwner();
+    ASSERT_NE(tray_owner, nullptr);
+    ASSERT_NE(tray_owner, hwnd);
+    ASSERT_FALSE(IsWindowVisible(tray_owner));
+    if (!window->SetDesktopIntegration(
+            DesktopIntegrationMode::DesktopBackground)) {
+        GTEST_SKIP() << "Windows shell exposed no usable desktop host";
+    }
+    ASSERT_TRUE(window->SetVisible(true));
+    ASSERT_TRUE(window->Update());
+    HWND desktop_host = GetParent(hwnd);
+    ASSERT_NE(desktop_host, nullptr);
+    const HWND foreground_before = GetForegroundWindow();
+    ScopedDesktopTestWindow fault_host(
+        CreateHiddenDesktopFaultHost(), hwnd, desktop_host);
+    ASSERT_NE(fault_host.Get(), nullptr);
+    ASSERT_EQ(SetParent(hwnd, fault_host.Get()), desktop_host);
+    ASSERT_FALSE(IsWindowVisible(hwnd));
+
+    const UINT taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
+    ASSERT_NE(taskbar_created, 0u);
+    SendMessageW(tray_owner, taskbar_created, 0, 0);
+    // Shell notification dispatch must not reparent recursively inside a
+    // native callback; Update consumes the invalidation on the event thread.
+    ASSERT_EQ(GetParent(hwnd), fault_host.Get());
+    ASSERT_TRUE(window->Update());
+    EXPECT_TRUE(DesktopChildFillsHost(hwnd, desktop_host));
+    EXPECT_TRUE(IsWindowVisible(hwnd));
+    EXPECT_NE(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE, 0);
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+    EXPECT_EQ(FindCurrentThreadTrayOwner(), tray_owner);
+    EXPECT_FALSE(IsWindowVisible(tray_owner));
+    EXPECT_TRUE(window->SetTrayIcon({}));
+    EXPECT_TRUE(window->SetVisible(false));
+}
+
 TEST(WindowFramebufferTransparencyNativeTest,
      HiddenCapableWindowAppliesOpaquePolicyAndRoundTrips) {
     WindowConfig config;
@@ -1438,6 +1718,15 @@ TEST(WindowStartupTopmostLeaseNativeTest,
 
 TEST(WindowStartupTopmostLeaseNativeTest,
      DesktopRoundTripDoesNotRestoreTemporaryLeaseTopmost) {
+    const HWND progman = FindWindowW(L"Progman", nullptr);
+    RECT desktop_client{};
+    if (!progman || !IsWindowVisible(progman) ||
+        !GetClientRect(progman, &desktop_client) ||
+        desktop_client.right <= desktop_client.left ||
+        desktop_client.bottom <= desktop_client.top) {
+        GTEST_SKIP() << "Windows shell has no visible non-empty Progman host";
+    }
+
     WindowConfig config;
     config.title = "Leisure startup lease desktop snapshot native smoke";
     config.width = 96;
@@ -1453,10 +1742,31 @@ TEST(WindowStartupTopmostLeaseNativeTest,
     ASSERT_TRUE(window->Initialize());
     HWND hwnd = FindWindowA(nullptr, config.title.c_str());
     ASSERT_NE(hwnd, nullptr);
+    const HWND foreground_before = GetForegroundWindow();
     ASSERT_TRUE(window->PrepareFirstPresentReveal());
     ASSERT_EQ(window->ArmFirstPresentReveal(),
               FirstPresentRevealArmResult::Succeeded);
     ASSERT_TRUE(window->RevealAfterFirstPresent());
+    const auto normal_bounds = window->GetBounds();
+    ASSERT_TRUE(normal_bounds.has_value());
+    const HWND normal_parent = GetParent(hwnd);
+    const LONG_PTR normal_style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    const LONG_PTR normal_ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    ASSERT_EQ(normal_ex_style & WS_EX_TOPMOST, 0);
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+
+    // Prove that the real shell host works before adding a temporary topmost
+    // lease. A failed attachment on this desktop is a regression, not a skip.
+    ASSERT_TRUE(window->SetDesktopIntegration(
+        DesktopIntegrationMode::DesktopBackground));
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+    ASSERT_TRUE(window->SetDesktopIntegration(DesktopIntegrationMode::Normal));
+    ASSERT_EQ(window->GetBounds(), normal_bounds);
+    ASSERT_EQ(GetParent(hwnd), normal_parent);
+    ASSERT_EQ(GetWindowLongPtrW(hwnd, GWL_STYLE), normal_style);
+    ASSERT_EQ(GetWindowLongPtrW(hwnd, GWL_EXSTYLE), normal_ex_style);
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
+
     ASSERT_TRUE(SetWindowPos(
         hwnd, HWND_TOPMOST, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW));
@@ -1465,18 +1775,23 @@ TEST(WindowStartupTopmostLeaseNativeTest,
     ASSERT_TRUE(window->HasStartupTopmostLease());
     ASSERT_FALSE(window->IsAlwaysOnTop());
 
-    if (!window->SetDesktopIntegration(
-            DesktopIntegrationMode::DesktopBackground)) {
-        ASSERT_TRUE(window->SetVisible(false));
-        GTEST_SKIP() << "Windows shell exposed no usable desktop host";
-    }
+    ASSERT_TRUE(window->SetDesktopIntegration(
+        DesktopIntegrationMode::DesktopBackground));
     EXPECT_FALSE(window->HasStartupTopmostLease());
     EXPECT_FALSE(window->IsAlwaysOnTop());
+    EXPECT_NE(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD, 0);
+    EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST, 0);
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
     ASSERT_TRUE(window->SetDesktopIntegration(
         DesktopIntegrationMode::Normal));
     EXPECT_FALSE(window->HasStartupTopmostLease());
     EXPECT_FALSE(window->IsAlwaysOnTop());
     EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST, 0);
+    EXPECT_EQ(window->GetBounds(), normal_bounds);
+    EXPECT_EQ(GetParent(hwnd), normal_parent);
+    EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_STYLE), normal_style);
+    EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_EXSTYLE), normal_ex_style);
+    EXPECT_EQ(GetForegroundWindow(), foreground_before);
     EXPECT_TRUE(window->SetVisible(false));
 }
 

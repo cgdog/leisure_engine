@@ -86,6 +86,15 @@ authoring and reflection behind backend-neutral public rendering APIs.
   window for Shell callbacks and context-menu ownership. Right-click menus
   temporarily foreground only that owner, restore the previous foreground
   window before dispatch, and never activate a passive render window.
+- Windows desktop-background windows check their Explorer host every 500 ms
+  while pumping events, including suspended ticks. Wallpaper changes that
+  hide or replace a WorkerW, change its bounds, or cover the render child with
+  a shell-owned sibling trigger passive reattachment. Candidate WorkerWs must
+  belong to Explorer and cover the desktop icon host. Recovery preserves explicit hides
+  and the original normal-window bounds/styles. `TaskbarCreated` schedules
+  tray restoration and host recovery through the independent tray owner;
+  temporary shell unavailability remains retryable without changing the
+  selected desktop mode.
 - Present/fence-gated owned-window startup through
   `EngineConfig::window_reveal_after_first_present`. `PlatformDefault` creates
   hidden and, on Windows, stages native show/shell work behind an application
