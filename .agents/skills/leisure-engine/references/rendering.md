@@ -71,7 +71,7 @@
   all four auxiliary depth shaders when alpha-tested local-light silhouettes
   or automatic shadow instancing are required; omitting them preserves the
   legacy ordinary-depth fallback.
-- `GPUParticleSystem` uses compute simulation and indirect/instanced rendering through RenderGraph. Particle state and instance outputs are GPU-only storage/UAV buffers initialized at creation; do not create writable outputs through CPU-upload instance-buffer helpers.
+- `GPUParticleSystem` uses compute simulation and fixed-capacity instanced rendering through RenderGraph. The current RHI exposes direct `Draw`/`DrawIndexed` and `Dispatch`, not indirect command methods; an `Indirect` buffer usage flag alone does not provide indirect rendering. Particle state and instance outputs are GPU-only storage/UAV buffers initialized at creation; do not create writable outputs through CPU-upload instance-buffer helpers.
 - Runtime paths cover alpha blending/transparency, PBR refraction/scattering, skyboxes/IBL, deferred materials, and compute pipelines.
 - The PBR refraction example demonstrates screen-space scene-color refraction,
   not cubemap transmission. Game-owned Shaders declare `scene_color` and, when

@@ -864,6 +864,11 @@ Additional architecture and contributor guidance is documented in `AGENTS.md`.
 The current pre-game readiness review is tracked in
 `engine/docs/PRE_GAME_ENGINE_REVIEW.md`.
 
+The proposed 3D Gaussian Splatting integration, learning resources, and staged
+implementation checklist are documented in
+[3DGS Integration Plan (Chinese)](docs/3DGS_INTEGRATION_PLAN_ZH.md).
+This is a design plan; 3DGS rendering is not implemented yet.
+
 ## Known Limitations
 
 - D3D12, Vulkan, and Metal are implemented. Windows/D3D12 is the primary
