@@ -1,5 +1,6 @@
 #include "rhi/backend/vulkan/vulkan_ibl_baker.h"
 
+#include "core/utf8_path.h"
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_factory.h"
 #include "rhi/backend/vulkan/vulkan_rhi_device.h"
@@ -56,7 +57,7 @@ VkImageView NativeImageView(IRHITexture* texture) {
 std::vector<char> ReadBinaryFile(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file.is_open()) {
-        LOG_ERROR("Failed to open shader: {}", path.string());
+        LOG_ERROR("Failed to open shader: {}", PathToUtf8(path));
         return {};
     }
 
@@ -65,7 +66,7 @@ std::vector<char> ReadBinaryFile(const std::filesystem::path& path) {
 
     std::vector<char> data(static_cast<size_t>(size));
     if (!file.read(data.data(), size)) {
-        LOG_ERROR("Failed to read shader: {}", path.string());
+        LOG_ERROR("Failed to read shader: {}", PathToUtf8(path));
         return {};
     }
     return data;
@@ -73,7 +74,7 @@ std::vector<char> ReadBinaryFile(const std::filesystem::path& path) {
 
 std::filesystem::path FindShaderPath(
     const std::string& engine_shader_directory, const char* shader_file) {
-    return std::filesystem::path(engine_shader_directory) / shader_file;
+    return PathFromUtf8(engine_shader_directory) / shader_file;
 }
 
 VkShaderModule CreateShaderModule(VkDevice device, const std::filesystem::path& path) {
@@ -89,7 +90,7 @@ VkShaderModule CreateShaderModule(VkDevice device, const std::filesystem::path& 
 
     VkShaderModule module = VK_NULL_HANDLE;
     if (vkCreateShaderModule(device, &create_info, nullptr, &module) != VK_SUCCESS) {
-        LOG_ERROR("Failed to create shader module: {}", path.string());
+        LOG_ERROR("Failed to create shader module: {}", PathToUtf8(path));
     }
     return module;
 }

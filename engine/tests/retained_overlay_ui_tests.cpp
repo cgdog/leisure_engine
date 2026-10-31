@@ -3153,6 +3153,61 @@ TEST(RetainedOverlayUiTest, InputFieldClipboardShortcutsUseFallbackClipboard) {
     EXPECT_EQ(ui.GetText(input), "A中BB");
 }
 
+TEST(RetainedOverlayUiTest, InputFieldEmptyFallbackPastePreservesSelection) {
+    UiContext ui;
+    const NodeId input = ui.CreateInputField("Name", "A中B");
+    ui.SetLayout(input, FixedLayout(0, 0, 180, 28));
+    ui.Tree().AddChild(ui.Tree().GetRoot(), input);
+    ui.SetFocused(input);
+    const auto control = ToMask(InputModifier::Control);
+    ui.ProcessInput(KeyFrame(KeyCode::A, UiKeyEventType::Down, control));
+    ui.ProcessInput(KeyFrame(KeyCode::V, UiKeyEventType::Down, control));
+    EXPECT_EQ(ui.GetText(input), "A中B");
+    // A later insertion must still replace the original selected text.
+    ui.ProcessInput(TextFrame("Cloud"));
+    EXPECT_EQ(ui.GetText(input), "Cloud");
+}
+
+TEST(RetainedOverlayUiTest, EmptyPlatformPastePreservesBindingThenPastesUtf8) {
+    UiContext ui;
+    FakeViewModel view_model;
+    view_model.SetValue("name", std::string("Original"));
+    ui.SetViewModel(&view_model);
+    std::string clipboard;
+    ui.SetClipboardCallbacks(
+        [&]() { return clipboard; },
+        [&](std::string_view text) { clipboard = text; });
+    const NodeId input = ui.CreateInputField("Name");
+    ui.SetLayout(input, FixedLayout(0, 0, 360, 28));
+    ui.Tree().AddChild(ui.Tree().GetRoot(), input);
+    ui.AddBinding(BindingDesc{
+        .node = input, .property = UiProperty::Text, .path = "name",
+        .mode = BindingMode::TwoWay});
+    ui.Update(0.0f);
+    ui.SetFocused(input);
+    const auto version = view_model.GetVersion("name");
+    const auto control = ToMask(InputModifier::Control);
+    ui.ProcessInput(KeyFrame(KeyCode::A, UiKeyEventType::Down, control));
+    ui.ProcessInput(KeyFrame(KeyCode::V, UiKeyEventType::Down, control));
+    EXPECT_EQ(ui.GetText(input), "Original");
+    EXPECT_EQ(view_model.GetVersion("name"), version);
+
+    // Include Chinese, spaces and a supplementary Unicode character as used
+    // by imported scene paths and user-defined cloud names.
+    clipboard = "D:/云作品/Cloud ";
+    clipboard += "\xF0\x9F\x8C\xB8";
+    clipboard += ".cloudscene";
+    const std::string expected = clipboard;
+    ui.ProcessInput(KeyFrame(KeyCode::V, UiKeyEventType::Down, control));
+    EXPECT_EQ(ui.GetText(input), expected);
+    VariantValue value;
+    ASSERT_TRUE(view_model.GetValue("name", value));
+    EXPECT_EQ(std::get<std::string>(value), expected);
+    ui.ProcessInput(KeyFrame(KeyCode::A, UiKeyEventType::Down, control));
+    ui.ProcessInput(KeyFrame(KeyCode::C, UiKeyEventType::Down, control));
+    EXPECT_EQ(clipboard, expected);
+}
+
 TEST(RetainedOverlayUiTest, InputFieldClipboardCallbacksUpdateBinding) {
     UiContext ui;
     FakeViewModel view_model;

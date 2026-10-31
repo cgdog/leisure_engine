@@ -68,6 +68,40 @@ The standard desktop layout is:
 Platform code may map the logical runtime root onto a native application bundle
 while preserving this layout beneath the resource root.
 
+## UTF-8 and native path boundaries
+
+Physical paths remain `std::filesystem::path` values for filesystem operations
+and native file streams. When an internal API, shader compiler, diagnostic, or
+cache key requires a string, its path encoding is explicitly UTF-8 rather than
+the host ANSI codepage. The private `engine/src/core/utf8_path.h` helpers express
+these boundaries:
+
+- `PathFromUtf8(std::string_view)` constructs a native path through C++20 UTF-8
+  character storage, including a view that is not NUL-terminated.
+- `PathToUtf8(const std::filesystem::path&)` returns UTF-8 path bytes.
+- `GenericPathToUtf8(const std::filesystem::path&)` uses generic `/` separators
+  for string identities and relative artifact keys.
+
+These helpers do not resolve resource URIs, canonicalize paths, grant mount
+access, or change the existing failure policy. `ResourceLocator` still owns
+resolution and mount validation. `EngineConfig::ui_font_paths` is an explicit
+physical-path configuration slot: products derive bundled fonts from
+`GameResourceRoot()` and pass UTF-8 bytes, preserving the existing UI fallback.
+
+Runtime-root and mount startup logs, failed writable-directory diagnostics,
+shader source/artifact/reflection lookup, compiler search paths, and renderer/RHI
+directory handoffs must preserve this encoding in both directions. A correct
+font path alone does not establish Unicode installation support: the process
+can fail at one of these earlier startup boundaries. Do not log a path using
+locale-dependent `.string()` or reconstruct a native path from UTF-8 as an
+unspecified narrow string.
+
+`leisure_utf8_path_tests` covers round trips, native binary streams, runtime
+layout, and failure diagnostics using Chinese, spaces, and a supplementary
+Unicode character. Relevant shader tests and a freshly packaged executable
+launched from an unrelated working directory are still required to verify the
+complete D3D12/Vulkan path; Windows evidence does not imply a Metal host run.
+
 ## Logical resource identifiers
 
 Runtime-facing APIs use normalized identifiers:

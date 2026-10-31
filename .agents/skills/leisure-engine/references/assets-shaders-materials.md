@@ -2,7 +2,8 @@
 
 ## Resource pipeline
 
-- `ResourceLocator` resolves logical identifiers across ordered mounts and reports detailed failures. For missing endpoints, canonicalize the deepest existing prefix before appending the missing suffix so Windows permissions and symlink escape checks behave consistently.
+- `ResourceLocator` resolves UTF-8 logical identifiers across ordered mounts into native physical paths and reports detailed failures. For missing endpoints, canonicalize the deepest existing prefix before appending the missing suffix so Windows permissions and symlink escape checks behave consistently.
+- `ResourceLocator::Describe` emits physical mount/resolved paths as UTF-8, including Chinese and supplementary Unicode. Diagnostics for a missing file must not throw an ANSI conversion exception while trying to describe the original resource failure.
 - `ResourceManager` loads images (including HDR/EXR and KTX2/Basis), procedural meshes, glTF/GLB, OBJ/FBX model resources, and environment sources; normalized cache keys prevent duplicate loads.
 - For a responsive loading UI, call `ResourceManager::PrepareModel` on one
   worker: it uses isolated staging storage, performs model/image parsing and
@@ -46,15 +47,28 @@
   with a stable error category and diagnostic message. Renderer and RHI callers
   must handle failure explicitly; do not reintroduce exception-based compiler
   control flow or silently consume an empty artifact.
+- Shader artifact/compiler/IBL string paths are UTF-8 on every host. Convert
+  native paths with the internal `core/utf8_path.h` helpers at string API
+  boundaries; filesystem probes and C++ file streams retain native paths.
+  Slang search/source paths and Vulkan artifact reads must preserve Chinese and
+  supplementary Unicode installation, source, include, and cache names.
+  `.leshader` resource identifiers use generic UTF-8 path separators. Do not
+  convert through Windows' active ANSI code page or bypass the issue by changing
+  the working directory. Native Metal/IBL coverage must be reported separately
+  from Windows D3D12/Vulkan game startup validation.
 - Keep matrix layout explicitly column-major in both build-time `slangc`
   arguments and in-process Slang library sessions. D3D12's baseline compile
   profile is `sm_6_0` unless a separately queried capability and permutation
   requires a higher profile.
 - Shader reflection reuses one process-wide Slang global session and caches
-  target/search-path/define-compatible `slang::ISession` objects. Keep module
-  names content-qualified so hot reload can load changed source without
-  colliding with an earlier module in the shared session; do not return to one
-  global/session creation per reflected stage on the startup path.
+  target/search-path/define-compatible `slang::ISession` objects. Reflection
+  and runtime compilation replace a cached target session when one of its
+  previously read sources/includes changes or disappears, retaining one current
+  session per compatible configuration instead of accumulating edit generations.
+  Module identity includes actual source/dependency contents and is shared by
+  all entry points of that source. A renamed module alone does not clear Slang's
+  physical-file cache. Reflection layouts also track source/include contents;
+  do not return to a new global/session per stage on the startup path.
 - `.leshader` assets describe named techniques/passes, stages, keywords,
   reflected properties, and explicit renderer-produced `frame_inputs`; render
   state belongs to Material/MaterialInstance. Runtime hot reload polls shader

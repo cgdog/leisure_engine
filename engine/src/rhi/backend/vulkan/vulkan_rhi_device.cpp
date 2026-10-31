@@ -2,6 +2,7 @@
 #include "vulkan_rhi_sync.h"
 #include "vulkan_rhi_command_buffer.h"
 #include "vulkan_rhi_format.h"
+#include "core/utf8_path.h"
 #include <GLFW/glfw3.h>
 #include <leisure/core/logger.h>
 #include <leisure/core/runtime_paths.h>
@@ -40,7 +41,7 @@ namespace leisure {
             setenv("VK_DRIVER_FILES", manifest.c_str(), 0);
             LOG_DEBUG(
                 "Using bundled Vulkan driver manifest: {}",
-                manifest.string());
+                PathToUtf8(manifest));
         }
 #endif
     }  // namespace

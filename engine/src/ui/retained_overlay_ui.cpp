@@ -1700,15 +1700,15 @@ void SelectAllInputText(InputFieldData& input) {
 }
 
 bool InsertInputText(InputFieldData& input, std::string_view text) {
-    bool changed = DeleteInputSelection(input);
     const std::string sanitized = SanitizeUtf8(text);
-    if (!sanitized.empty()) {
-        input.text.insert(input.caret_byte_index, sanitized);
-        input.caret_byte_index += sanitized.size();
-        changed = true;
-    }
+    // Empty/unavailable clipboard contents do not replace a selection with
+    // nothing. Keep both the text and selection ready for a later valid paste.
+    if (sanitized.empty()) return false;
+    DeleteInputSelection(input);
+    input.text.insert(input.caret_byte_index, sanitized);
+    input.caret_byte_index += sanitized.size();
     ClearInputSelection(input);
-    return changed;
+    return true;
 }
 
 std::string BuildInputDisplayText(const InputFieldData& input) {

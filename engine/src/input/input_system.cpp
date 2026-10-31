@@ -476,8 +476,12 @@ void InputActionMap::Evaluate(
 
 class InputSystem::Impl {
 public:
+    // UI and diagnostic consumers observe the complete platform stream. Only
+    // the action-facing copies are reset when capture ownership changes.
     KeyboardDevice keyboard;
     MouseDevice mouse;
+    KeyboardDevice action_keyboard;
+    MouseDevice action_mouse;
     InputCaptureState capture_state;
     std::vector<std::string> text_input;
     std::vector<TextCompositionEvent> text_composition;
@@ -495,6 +499,8 @@ InputSystem::~InputSystem() = default;
 void InputSystem::BeginFrame() {
     impl_->keyboard.BeginFrame();
     impl_->mouse.BeginFrame();
+    impl_->action_keyboard.BeginFrame();
+    impl_->action_mouse.BeginFrame();
     impl_->text_input.clear();
     impl_->text_composition.clear();
     for (const auto& action_map : impl_->action_maps) {
@@ -504,9 +510,9 @@ void InputSystem::BeginFrame() {
 
 void InputSystem::Update() {
     const IKeyboardDevice* keyboard =
-        impl_->capture_state.keyboard ? nullptr : &impl_->keyboard;
+        impl_->capture_state.keyboard ? nullptr : &impl_->action_keyboard;
     const IMouseDevice* mouse =
-        impl_->capture_state.mouse ? nullptr : &impl_->mouse;
+        impl_->capture_state.mouse ? nullptr : &impl_->action_mouse;
     for (const auto& action_map : impl_->action_maps) {
         action_map->Evaluate(keyboard, mouse);
     }
@@ -514,18 +520,22 @@ void InputSystem::Update() {
 
 void InputSystem::ProcessEvent(const KeyEvent& event) {
     impl_->keyboard.Process(event);
+    impl_->action_keyboard.Process(event);
 }
 
 void InputSystem::ProcessEvent(const MouseButtonEvent& event) {
     impl_->mouse.Process(event);
+    impl_->action_mouse.Process(event);
 }
 
 void InputSystem::ProcessEvent(const MouseMoveEvent& event) {
     impl_->mouse.Process(event);
+    impl_->action_mouse.Process(event);
 }
 
 void InputSystem::ProcessEvent(const MouseScrollEvent& event) {
     impl_->mouse.Process(event);
+    impl_->action_mouse.Process(event);
 }
 
 void InputSystem::ProcessEvent(const TextInputEvent& event) {
@@ -556,10 +566,10 @@ std::vector<TextCompositionEvent> InputSystem::ConsumeTextComposition() {
 
 void InputSystem::SetCaptureState(InputCaptureState capture_state) {
     if (capture_state.keyboard != impl_->capture_state.keyboard) {
-        impl_->keyboard.ClearState();
+        impl_->action_keyboard.ClearState();
     }
     if (capture_state.mouse != impl_->capture_state.mouse) {
-        impl_->mouse.ClearState();
+        impl_->action_mouse.ClearState();
     }
     impl_->capture_state = capture_state;
 }

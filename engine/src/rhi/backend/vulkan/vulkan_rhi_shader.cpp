@@ -1,5 +1,6 @@
 #include "vulkan_rhi_shader.h"
 #include "vulkan_rhi_device.h"
+#include "core/utf8_path.h"
 #include <leisure/core/logger.h>
 #include <cstdint>
 #include <cstring>
@@ -11,7 +12,7 @@ namespace leisure {
 namespace {
 
 std::vector<uint8_t> ReadBinaryFile(const std::string& file_path) {
-    std::ifstream file(file_path, std::ios::ate | std::ios::binary);
+    std::ifstream file(PathFromUtf8(file_path), std::ios::ate | std::ios::binary);
     if (!file.is_open()) {
         LOG_ERROR("Failed to open Vulkan shader artifact: {}", file_path);
         return {};

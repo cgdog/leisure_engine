@@ -77,6 +77,20 @@ TEST_F(ScreenshotWriterTest, WritesJpeg) {
   EXPECT_EQ(bytes[1], 0xd8);
 }
 
+TEST_F(ScreenshotWriterTest, AllFormatsPreserveUnicodeDirectoriesAndFilenames) {
+  const std::array<uint8_t, 4> pixel = {12, 34, 56, 255};
+  const auto directory = output_directory_ /
+      std::filesystem::path(u8"\u4e2d\u6587 \u7a7a\u683c \U0001f338");
+  for (const auto extension : {".png", ".jpeg", ".bmp"}) {
+    auto path = directory / std::filesystem::path(u8"\u4e91\u6735\u7167\u7247");
+    path += extension;
+    std::string error;
+    ASSERT_TRUE(WriteScreenshot(path, 1, 1, pixel, &error)) << error;
+    EXPECT_TRUE(std::filesystem::exists(path));
+    EXPECT_GT(ReadBytes(path).size(), 4u);
+  }
+}
+
 TEST_F(ScreenshotWriterTest, WritesBottomUpBgraBmp) {
   // Top row is red, bottom row is blue. BMP stores the bottom row first.
   const std::array<uint8_t, 8> pixels = {

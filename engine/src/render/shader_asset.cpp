@@ -10,6 +10,7 @@
 
 #include <json.hpp>
 
+#include "core/utf8_path.h"
 #include "leisure/core/resource_locator.h"
 
 namespace leisure {
@@ -27,7 +28,7 @@ ShaderAssetLoadResult Failure(ShaderAssetError error, std::string identifier,
 }
 
 std::string CanonicalIdentifier(const ResourceLocation &location) {
-  return location.scheme + "://" + location.relative_path.generic_string();
+  return location.scheme + "://" + GenericPathToUtf8(location.relative_path);
 }
 
 bool ParseIncludeDirective(std::string_view line, std::string *include_path) {
@@ -100,7 +101,7 @@ bool ValidateDependencyRecursive(const ResourceLocator &locator,
       }
       continue;
     }
-    const std::filesystem::path include(include_path);
+    const std::filesystem::path include = PathFromUtf8(include_path);
     if (include.is_absolute() || include.has_root_name() ||
         include.has_root_directory() ||
         include_path.find("://") != std::string::npos) {
@@ -113,7 +114,7 @@ bool ValidateDependencyRecursive(const ResourceLocator &locator,
     const std::filesystem::path logical_path =
         (source.relative_path.parent_path() / include).lexically_normal();
     const std::string candidate =
-        source.scheme + "://" + logical_path.generic_string();
+        source.scheme + "://" + GenericPathToUtf8(logical_path);
     const ResourceLocation dependency = locator.Resolve(candidate);
     if (!dependency.IsValid() || !dependency.exists) {
       result->error = ShaderAssetError::InvalidReference;
@@ -312,9 +313,9 @@ std::optional<std::string> ResolveReference(const ResourceLocator &locator,
     }
     const std::filesystem::path relative =
         (asset.relative_path.parent_path() /
-         std::filesystem::path(reference.substr(2)))
+         PathFromUtf8(reference.substr(2)))
             .lexically_normal();
-    candidate = asset.scheme + "://" + relative.generic_string();
+    candidate = asset.scheme + "://" + GenericPathToUtf8(relative);
   }
   const ResourceLocation location = locator.Resolve(candidate);
   if (!location.IsValid() || !location.exists) {

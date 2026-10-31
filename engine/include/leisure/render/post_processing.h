@@ -114,6 +114,8 @@ std::vector<int32_t> BuildPostProcessTransparentBoundaryPriorities(
 
 /** Services exposed to an effect while it contributes its graph subgraph. */
 struct PostProcessEffectBuildContext {
+  /** Current graph; valid only during this effect Build call. */
+  RenderGraph *graph = nullptr;
   const SceneRenderGraphOutputs *scene_outputs = nullptr;
   const RenderFrameData *frame_data = nullptr;
   uint32_t width = 1;
@@ -125,6 +127,12 @@ struct PostProcessEffectBuildContext {
       const std::string &, TechniqueHandle, RenderGraphTextureView,
       const RenderTextureDesc &, PassParameters)>
       add_fullscreen_pass;
+  /** Writes an existing graph/imported target, including an acquired temporal
+   * history write view. Read and write targets must be distinct. */
+  std::function<RenderGraphTextureView(
+      const std::string &, TechniqueHandle, RenderGraphTextureView,
+      RenderGraphTextureView, PassParameters)>
+      add_fullscreen_pass_to;
 };
 
 /** Extensible post-process graph node with explicit lifecycle and order. */
@@ -260,7 +268,7 @@ private:
   RenderGraphTextureView
   AddFullscreenPass(RenderGraph &graph, const std::string &name,
                     TechniqueHandle pipeline, RenderGraphTextureView input,
-                    RenderGraphTextureHandle output, PassParameters parameters,
+                    RenderGraphTextureView output, PassParameters parameters,
                     uint32_t image_index);
 
   IRenderer *renderer_ = nullptr;

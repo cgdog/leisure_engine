@@ -227,6 +227,9 @@ namespace leisure {
         /** Settings used by the engine-managed directional shadow system. */
         CascadedShadowConfig cascaded_shadows;
         RenderThreadingConfig render_threading;
+        /** UTF-8 physical font paths, searched before platform defaults by
+         * ToolUI and OverlayUI. Resolve game:// URIs through RuntimePaths first;
+         * absolute paths from GameResourceRoot() remain independent of cwd. */
         std::vector<std::string> ui_font_paths;
         
         /**
@@ -373,7 +376,9 @@ namespace leisure {
          *
          * Intended for visual tests, screenshots, and documentation tooling.
          * The output format is selected from `.png`, `.jpg`/`.jpeg`, or
-         * `.bmp`. The capture stalls the GPU on the requested frame.
+         * `.bmp`. output_path is UTF-8 on every platform, including Windows;
+         * non-ASCII parent directories and filenames are preserved. The
+         * capture stalls the GPU on the requested frame.
          */
         void RequestScreenshot(std::string output_path);
 
@@ -401,6 +406,20 @@ namespace leisure {
          * @return Frames per second, or zero when no explicit limit is active.
          */
         double GetFrameRateLimit() const;
+
+        /**
+         * Requests event-only ticks while preserving the last visible frame.
+         *
+         * Call from the application/event thread. The next frame boundary
+         * pumps input/window events and OnSuspendedTick at a 50 ms cadence,
+         * without simulation, audio update, GPU acquire/submit or Present.
+         * An already-acquired frame completes normally. Resume from a tray
+         * command or OnSuspendedTick; frame time is reset to avoid a dt jump.
+         * The application remains responsible for pausing/fading audio voices.
+         */
+        void SetRenderingPaused(bool paused) { rendering_paused_ = paused; }
+        /** Returns the application's explicit event-only pause request. */
+        bool IsRenderingPaused() const { return rendering_paused_; }
 
         /**
          * @brief Enables or disables engine-managed directional shadows.
@@ -649,6 +668,7 @@ namespace leisure {
         TransparentPresentationState transparent_presentation_state_;
         bool running_ = false;
         bool shutdown_requested_ = false;
+        bool rendering_paused_ = false;
         bool window_reveal_after_first_present_pending_ = false;
         bool window_external_cover_visible_frame_pending_ = false;
         bool window_external_cover_visible_frame_rendered_ = false;

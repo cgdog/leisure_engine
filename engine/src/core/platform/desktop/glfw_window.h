@@ -97,6 +97,8 @@ namespace leisure {
         bool IsTransparent() const override;
         bool SetDesktopIntegration(DesktopIntegrationMode mode) override;
         DesktopIntegrationMode GetDesktopIntegration() const override;
+        bool SetDesktopBackgroundExtent(DesktopBackgroundExtent extent) override;
+        DesktopBackgroundExtent GetDesktopBackgroundExtent() const override;
         bool SetTrayIcon(const TrayIconConfig& config) override;
         std::optional<UserAttentionState>
         QueryUserAttentionState() const override;
@@ -131,6 +133,8 @@ namespace leisure {
         void SetTextInputArea(
             std::optional<TextInputArea> area) override;
         void SetTextInputActive(bool active) override;
+        std::optional<std::string> GetClipboardText() const override;
+        bool SetClipboardText(std::string_view text) override;
 
         /**
          * @brief Gets the native window handle for engine backend integration.

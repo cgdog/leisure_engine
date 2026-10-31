@@ -19,6 +19,16 @@ void SetError(std::string* error_message, std::string message) {
   }
 }
 
+std::string PathUtf8(const std::filesystem::path& path) {
+  const auto encoded = path.u8string();
+  return {encoded.begin(), encoded.end()};
+}
+
+void WriteImageBytes(void* context, void* bytes, int size) {
+  auto& output = *static_cast<std::ofstream*>(context);
+  output.write(static_cast<const char*>(bytes), size);
+}
+
 void WriteLE16(std::ofstream& output, uint16_t value) {
   const char bytes[2] = {
       static_cast<char>(value & 0xff),
@@ -38,7 +48,7 @@ void WriteLE32(std::ofstream& output, uint32_t value) {
 }
 
 std::string LowercaseExtension(const std::filesystem::path& path) {
-  std::string extension = path.extension().string();
+  std::string extension = PathUtf8(path.extension());
   std::transform(extension.begin(), extension.end(), extension.begin(),
                  [](unsigned char character) {
                    return static_cast<char>(std::tolower(character));
@@ -86,7 +96,7 @@ bool PrepareOutputDirectory(const std::filesystem::path& output_path,
   }
   SetError(error_message,
            "Failed to create screenshot directory '" +
-               output_path.parent_path().string() + "': " + error.message());
+               PathUtf8(output_path.parent_path()) + "': " + error.message());
   return false;
 }
 
@@ -108,7 +118,7 @@ bool WriteBMP(const std::filesystem::path& output_path, uint32_t width,
   std::ofstream output(output_path, std::ios::binary);
   if (!output) {
     SetError(error_message,
-             "Failed to open screenshot file '" + output_path.string() +
+             "Failed to open screenshot file '" + PathUtf8(output_path) +
                  "'");
     return false;
   }
@@ -154,7 +164,7 @@ bool WriteBMP(const std::filesystem::path& output_path, uint32_t width,
     return true;
   }
   SetError(error_message,
-           "Failed while writing BMP screenshot '" + output_path.string() +
+           "Failed while writing BMP screenshot '" + PathUtf8(output_path) +
                "'");
   return false;
 }
@@ -182,29 +192,35 @@ bool WriteScreenshot(const std::filesystem::path& output_path,
   const std::string extension = LowercaseExtension(output_path);
   const int image_width = static_cast<int>(width);
   const int image_height = static_cast<int>(height);
-  int write_result = 0;
-  if (extension == ".png") {
-    write_result = stbi_write_png(output_path.string().c_str(), image_width,
-                                  image_height, 4, rgba8.data(),
-                                  image_width * 4);
-  } else if (extension == ".jpg" || extension == ".jpeg") {
-    write_result = stbi_write_jpg(output_path.string().c_str(), image_width,
-                                  image_height, 4, rgba8.data(), 95);
-  } else if (extension == ".bmp") {
+  if (extension == ".bmp") {
     return WriteBMP(output_path, width, height, rgba8, error_message);
-  } else {
+  }
+  if (extension != ".png" && extension != ".jpg" && extension != ".jpeg") {
     SetError(error_message,
              "Unsupported screenshot extension '" + extension +
                  "'; use .png, .jpg, .jpeg, or .bmp");
     return false;
   }
-
-  if (write_result != 0) {
+  // std::ofstream's filesystem::path overload opens the native UTF-16 path
+  // on Windows. The codec callback writes bytes only, avoiding its narrow
+  // fopen path and the process ANSI codepage on all encoded image formats.
+  std::ofstream output(output_path, std::ios::binary);
+  if (!output) {
+    SetError(error_message, "Failed to open screenshot file '" + PathUtf8(output_path) + "'");
+    return false;
+  }
+  const int write_result = extension == ".png"
+      ? stbi_write_png_to_func(WriteImageBytes, &output, image_width,
+                              image_height, 4, rgba8.data(), image_width * 4)
+      : stbi_write_jpg_to_func(WriteImageBytes, &output, image_width,
+                              image_height, 4, rgba8.data(), 95);
+  output.flush();
+  if (write_result != 0 && output.good()) {
     return true;
   }
   SetError(error_message,
            "Image codec failed to write screenshot '" +
-               output_path.string() + "'");
+               PathUtf8(output_path) + "'");
   return false;
 }
 

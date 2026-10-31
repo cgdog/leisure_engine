@@ -115,7 +115,7 @@ public:
     const ResourceMount* FindMount(std::string_view scheme) const;
 
     /**
-     * Resolves a logical resource identifier and validates its mount boundary.
+     * Resolves a UTF-8 logical resource identifier and validates its mount boundary.
      * Missing files still produce a valid location containing their candidate
      * physical path.
      */

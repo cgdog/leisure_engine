@@ -45,6 +45,8 @@ namespace leisure {
      *
      * source_path names the authoring source when available. artifact_path and
      * the in-memory payload describe exactly one target selected by target.
+     * Both path strings use UTF-8; backends convert them to native filesystem
+     * paths before file I/O.
      */
     struct RHIShaderArtifact {
         RHIShaderStage stage = RHIShaderStage::Vertex;

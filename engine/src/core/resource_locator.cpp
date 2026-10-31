@@ -1,4 +1,5 @@
 #include "leisure/core/resource_locator.h"
+#include "core/utf8_path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -205,7 +206,7 @@ ResourceLocation ResourceLocator::Resolve(std::string_view identifier) const {
         result.error = ResourceLocationError::EmptyResourcePath;
         return result;
     }
-    result.relative_path = std::filesystem::path(relative).lexically_normal();
+    result.relative_path = PathFromUtf8(relative).lexically_normal();
     if (result.relative_path.empty() || result.relative_path.is_absolute() ||
         result.relative_path.has_root_name()) {
         result.error = ResourceLocationError::InvalidIdentifier;
@@ -235,16 +236,21 @@ ResourceLocation ResourceLocator::Resolve(std::string_view identifier) const {
 }
 
 std::string ResourceLocator::Describe(const ResourceLocation& location) {
+    const auto utf8_path = [](const std::filesystem::path& path) {
+        const auto utf8 = path.u8string();
+        return std::string(reinterpret_cast<const char*>(utf8.data()),
+                           utf8.size());
+    };
     std::ostringstream stream;
     stream << "resource '" << location.identifier << "'";
     if (!location.scheme.empty()) {
         stream << ", scheme '" << location.scheme << "'";
     }
     if (!location.mount_root.empty()) {
-        stream << ", mount '" << location.mount_root.string() << "'";
+        stream << ", mount '" << utf8_path(location.mount_root) << "'";
     }
     if (!location.physical_path.empty()) {
-        stream << ", resolved '" << location.physical_path.string() << "'";
+        stream << ", resolved '" << utf8_path(location.physical_path) << "'";
     }
     stream << ", status: " << ErrorName(location.error);
     if (location.IsValid()) {

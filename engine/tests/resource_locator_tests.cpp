@@ -126,6 +126,20 @@ TEST_F(ResourceLocatorTests, RejectsSymlinkMountEscape) {
     std::filesystem::remove_all(outside, error);
 }
 
+TEST_F(ResourceLocatorTests, DescribesUnicodeMountedPathsWithoutAnsiConversion) {
+    const auto unicode_root = root_ / std::filesystem::path(u8"用户 数据🌸");
+    ResourceLocator locator;
+    ASSERT_TRUE(locator.Mount({"user", unicode_root, ResourceMountAccess::ReadWrite}));
+    const auto location = locator.Resolve("user://audio/missing.wav");
+    std::string description;
+    ASSERT_NO_THROW(description = ResourceLocator::Describe(location));
+    const auto expected_u8 = unicode_root.u8string();
+    const std::string expected(reinterpret_cast<const char*>(expected_u8.data()),
+                               expected_u8.size());
+    EXPECT_NE(description.find(expected), std::string::npos);
+    EXPECT_NE(description.find("missing.wav"), std::string::npos);
+}
+
 TEST_F(ResourceLocatorTests, ProvidesDeterministicMountDiagnostics) {
     ResourceLocator locator;
     ASSERT_TRUE(locator.Mount(

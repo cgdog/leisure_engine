@@ -300,6 +300,14 @@ if(LEISURE_BUILD_BENCHMARKS)
 endif()
 
 if(LEISURE_BUILD_TESTS)
+    foreach(path_suite utf8_path shader_unicode_path)
+        add_executable(leisure_${path_suite}_tests tests/${path_suite}_tests.cpp)
+        target_link_libraries(leisure_${path_suite}_tests PRIVATE leisure_engine GTest::gtest_main)
+        target_include_directories(leisure_${path_suite}_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_compile_options(leisure_${path_suite}_tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+        add_test(NAME leisure_${path_suite}_tests COMMAND leisure_${path_suite}_tests)
+        set_tests_properties(leisure_${path_suite}_tests PROPERTIES TIMEOUT 120)
+    endforeach()
     add_executable(leisure_shader_asset_tests)
     target_sources(leisure_shader_asset_tests
         PRIVATE
@@ -322,6 +330,10 @@ if(LEISURE_BUILD_TESTS)
         NAME leisure_shader_asset_tests
         COMMAND leisure_shader_asset_tests
     )
+
+    add_executable(leisure_audio_system_tests tests/audio_system_tests.cpp)
+    target_link_libraries(leisure_audio_system_tests PRIVATE leisure_engine GTest::gtest_main)
+    add_test(NAME leisure_audio_system_tests COMMAND leisure_audio_system_tests)
 
     add_executable(leisure_resource_locator_tests)
     target_sources(leisure_resource_locator_tests
@@ -701,7 +713,7 @@ if(LEISURE_BUILD_TESTS)
         NAME leisure_rhi_conformance_summary_check
         COMMAND
             ${Python3_EXECUTABLE}
-            ${CMAKE_SOURCE_DIR}/tools/rhi_conformance_summary_check.py
+            "${LEISURE_ENGINE_ROOT_DIR}/tools/rhi_conformance_summary_check.py"
             --summary
             ${CMAKE_BINARY_DIR}/test_artifacts/rhi_conformance/summary.json
     )
@@ -808,7 +820,7 @@ if(LEISURE_BUILD_TESTS)
         NAME leisure_rhi_window_conformance_dry_run_summary_check
         COMMAND
             ${Python3_EXECUTABLE}
-            ${CMAKE_SOURCE_DIR}/tools/rhi_window_conformance_summary_check.py
+            "${LEISURE_ENGINE_ROOT_DIR}/tools/rhi_window_conformance_summary_check.py"
             --summary
             ${CMAKE_BINARY_DIR}/test_artifacts/rhi_window_conformance_dry_run/summary.json
             --expected-mode
@@ -840,7 +852,7 @@ if(LEISURE_BUILD_TESTS)
             NAME leisure_rhi_window_conformance_summary_check
             COMMAND
                 ${Python3_EXECUTABLE}
-                ${CMAKE_SOURCE_DIR}/tools/rhi_window_conformance_summary_check.py
+                "${LEISURE_ENGINE_ROOT_DIR}/tools/rhi_window_conformance_summary_check.py"
                 --summary
                 ${CMAKE_BINARY_DIR}/test_artifacts/rhi_window_conformance/summary.json
                 --expected-mode

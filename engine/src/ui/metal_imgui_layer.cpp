@@ -48,7 +48,7 @@ std::vector<std::filesystem::path> DefaultUIFontCandidates() {
     std::vector<std::filesystem::path> candidates;
     for (const std::string& path : configured_paths) {
         if (!path.empty()) {
-            candidates.emplace_back(path);
+            candidates.emplace_back(std::u8string(path.begin(), path.end()));
         }
     }
     const auto defaults = DefaultUIFontCandidates();
@@ -73,16 +73,17 @@ void LoadUIFont(ImGuiIO& io, const std::vector<std::string>& font_paths) {
         return;
     }
 
-            ImFont* font =
-                io.Fonts->AddFontFromFileTTF(font_path.string().c_str(), 16.0f);
+    const auto path_utf8 = font_path.u8string();
+    const std::string font_name(path_utf8.begin(), path_utf8.end());
+    ImFont* font = io.Fonts->AddFontFromFileTTF(font_name.c_str(), 16.0f);
     if (!font) {
         io.Fonts->AddFontDefault();
                 LOG_WARN("Failed to load ToolUI font '{}'; "
             "falling back to Dear ImGui default font",
-            font_path.string());
+            font_name);
         return;
     }
-    LOG_INFO("ToolUI font loaded: {}", font_path.string());
+    LOG_INFO("ToolUI font loaded: {}", font_name);
 }
 
         void CountImGuiDraws(const ImDrawData* draw_data, uint64_t* draw_calls,

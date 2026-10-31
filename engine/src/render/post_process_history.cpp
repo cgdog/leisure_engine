@@ -31,7 +31,7 @@ bool PostProcessHistoryRegistry::Initialize(IRenderer* renderer) {
         [renderer](const RenderTextureDesc& desc) {
             return renderer->CreateRenderTexture(desc);
         },
-        [renderer](TextureHandle texture) { renderer->DestroyTexture(texture); });
+        [renderer](TextureHandle texture) { renderer->RetireTexture(texture); });
 }
 
 bool PostProcessHistoryRegistry::Initialize(

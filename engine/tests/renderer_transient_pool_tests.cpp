@@ -1,6 +1,7 @@
 #include "render/renderer_impl.h"
 
 #include "../src/render/buffer_alignment.h"
+#include "../src/render/buffer_retirement_queue.h"
 #include "../src/render/texture_sampling_transform.h"
 #include "../src/render/transient_pool_policy.h"
 
@@ -12,6 +13,69 @@ namespace {
 
 static_assert(!std::is_same_v<TextureHandle, MeshHandle>);
 static_assert(!std::is_convertible_v<TextureHandle, MeshHandle>);
+
+class RetirementTestBuffer final : public IRHIBuffer {
+public:
+    explicit RetirementTestBuffer(int* destruction_count) : destruction_count_(destruction_count) {}
+    ~RetirementTestBuffer() override { ++*destruction_count_; }
+    RHIBackend GetBackend() const noexcept override { return RHIBackend::Vulkan; }
+    size_t GetSize() const override { return 16; }
+    bool UpdateData(const void*, size_t, size_t) override { return false; }
+    bool ReadData(void*, size_t, size_t) const override { return false; }
+    bool IsValid() const override { return true; }
+private:
+    int* destruction_count_;
+};
+
+TEST(RendererBufferRetirementTest, NoSubmittedSlotReleasesNativeStorageImmediately) {
+    int destructions=0;
+    BufferRetirementQueue queue;
+    queue.Retire(std::make_unique<RetirementTestBuffer>(&destructions),0);
+    EXPECT_EQ(destructions,1);
+    EXPECT_EQ(queue.Size(),0u);
+}
+
+TEST(RendererBufferRetirementTest, InFlightStorageSurvivesDuplicateAndUnrelatedSlotCompletions) {
+    int destructions=0;
+    BufferRetirementQueue queue;
+    queue.Retire(std::make_unique<RetirementTestBuffer>(&destructions),3);
+    queue.Complete(1);
+    queue.Complete(1);
+    queue.Complete(9);
+    queue.Complete(0);
+    EXPECT_EQ(destructions,0);
+    EXPECT_EQ(queue.Size(),1u);
+    queue.Complete(2);
+    EXPECT_EQ(destructions,1);
+    EXPECT_EQ(queue.Size(),0u);
+}
+
+TEST(RendererBufferRetirementTest, ANewEditMustWaitForCompletionsAfterItsOwnRetirement) {
+    int first=0,second=0;
+    BufferRetirementQueue queue;
+    queue.Retire(std::make_unique<RetirementTestBuffer>(&first),2);
+    queue.Complete(0);
+    queue.Retire(std::make_unique<RetirementTestBuffer>(&second),2);
+    queue.Complete(1);
+    EXPECT_EQ(first,1);
+    EXPECT_EQ(second,0);
+    EXPECT_EQ(queue.Size(),1u);
+    queue.Complete(0);
+    EXPECT_EQ(second,1);
+    EXPECT_EQ(queue.Size(),0u);
+}
+
+TEST(RendererBufferRetirementTest, ExplicitGpuIdleReleasesAllPendingNativeStorageOnce) {
+    int destructions=0;
+    BufferRetirementQueue queue;
+    for (int i=0;i<16;++i)
+        queue.Retire(std::make_unique<RetirementTestBuffer>(&destructions),3);
+    queue.Complete(0);
+    queue.Clear();
+    queue.Clear();
+    EXPECT_EQ(destructions,16);
+    EXPECT_EQ(queue.Size(),0u);
+}
 
 class OwnershipTestTexture final : public IRHITexture {
 public:
@@ -119,6 +183,20 @@ TEST(RendererTextureOwnershipTest, BorrowedTextureKeepsExternalOwner) {
     sampler.reset();
     EXPECT_EQ(texture_destructions, 1);
     EXPECT_EQ(sampler_destructions, 1);
+}
+
+TEST(RendererTextureOwnershipTest, RetiringBeforeFirstFrameInvalidatesHandleAndReleasesOnce) {
+    int textures=0,samplers=0;
+    Renderer renderer;
+    const auto handle=renderer.AdoptTexture(std::make_unique<OwnershipTestTexture>(&textures),
+                                           std::make_unique<OwnershipTestSampler>(&samplers));
+    ASSERT_NE(handle,INVALID_TEXTURE);
+    renderer.RetireTexture(handle);
+    TextureBindingInfo binding;
+    EXPECT_FALSE(renderer.GetTextureBinding(handle,&binding));
+    renderer.RetireTexture(handle);
+    EXPECT_EQ(textures,1);
+    EXPECT_EQ(samplers,1);
 }
 
 TEST(RendererHandleTest, ReusedTextureSlotRejectsStaleGeneration) {

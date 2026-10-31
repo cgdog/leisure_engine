@@ -570,7 +570,7 @@ const IPostProcessEffect *PostProcessing::FindEffect(std::string_view id) const 
 
 RenderGraphTextureView PostProcessing::AddFullscreenPass(
     RenderGraph &graph, const std::string &name, TechniqueHandle pipeline,
-    RenderGraphTextureView input, RenderGraphTextureHandle output,
+    RenderGraphTextureView input, RenderGraphTextureView output,
     PassParameters parameters, uint32_t image_index) {
   parameters.SetTexture(leisure::ParameterId::Literal("gSource"), input);
   std::vector<TextureHandle> reads;
@@ -589,12 +589,17 @@ RenderGraphTextureView PostProcessing::AddFullscreenPass(
   // otherwise MSVC may evaluate the move first and erase the producer chain.
   auto graph_textures = parameters.GetGraphTexturesById();
   auto graph_buffers = parameters.GetGraphBuffersById();
+  // Persistent storage bindings also participate in graph hazards and state
+  // transitions. Keeping only graph-local buffers here leaves external density
+  // or simulation buffers undeclared even though the fullscreen shader reads them.
+  auto persistent_buffers = parameters.GetBuffersById();
   PassParameters execution_parameters = std::move(parameters);
   const FullscreenPassData pass_data = graph.AddPass<FullscreenPassData>(
       name,
       [reads = std::move(reads), output,
        graph_textures = std::move(graph_textures),
-       graph_buffers = std::move(graph_buffers)](
+       graph_buffers = std::move(graph_buffers),
+       persistent_buffers = std::move(persistent_buffers)](
           RenderGraphPassBuilder &builder, FullscreenPassData &data) {
         data.graph_textures.reserve(graph_textures.size());
         for (const auto &[parameter_id, texture] : graph_textures) {
@@ -608,6 +613,11 @@ RenderGraphTextureView PostProcessing::AddFullscreenPass(
         }
         for (TextureHandle texture : reads) {
           builder.ReadSampledTexture(texture);
+        }
+        for (const auto& [parameter_id, binding] : persistent_buffers) {
+          (void)parameter_id;
+          builder.ReadStorageBuffer(binding.buffer,
+                                    {binding.offset, binding.range});
         }
         const RenderGraphAttachmentOps target_ops =
             RenderGraphAttachmentOps::DontCareStore();
@@ -629,7 +639,9 @@ RenderGraphTextureView PostProcessing::AddFullscreenPass(
         desc.color_target = context.ResolveTexture(data.output);
         desc.parameters = parameters;
         desc.color_attachment_ops = context.GetAttachmentOps(
-            RenderGraphResource::TransientTexture(data.output.texture),
+            data.output.IsImported()
+                ? RenderGraphResource::Texture(data.output.imported_texture)
+                : RenderGraphResource::TransientTexture(data.output.texture),
             RenderGraphTextureAccess::ColorAttachment,
             RenderGraphAttachmentOps::DontCareStore());
         return renderer_->RenderFullscreenPass(context.command_buffer,
@@ -657,7 +669,7 @@ DisplayRenderGraphOutput PostProcessing::AddRenderGraphPasses(
                             const RenderTextureDesc &desc,
                             PassParameters parameters) {
     return AddFullscreenPass(graph, name, pipeline, input,
-                             graph.CreateTexture(desc), std::move(parameters),
+                             {.texture=graph.CreateTexture(desc)}, std::move(parameters),
                              image_index);
   };
 
@@ -684,6 +696,7 @@ DisplayRenderGraphOutput PostProcessing::AddRenderGraphPasses(
     }
 
     PostProcessEffectBuildContext context;
+    context.graph = &graph;
     context.scene_outputs = &scene_outputs;
     context.frame_data = &frame_data;
     context.width = width;
@@ -691,6 +704,14 @@ DisplayRenderGraphOutput PostProcessing::AddRenderGraphPasses(
     context.view_id = scene_outputs.view_id;
     context.history = &history_;
     context.default_output_desc = output_desc;
+    context.add_fullscreen_pass_to = [&](const std::string &name,
+                                         TechniqueHandle pipeline,
+                                         RenderGraphTextureView input,
+                                         RenderGraphTextureView output,
+                                         PassParameters parameters) {
+      return AddFullscreenPass(graph, name, pipeline, input, output,
+                               std::move(parameters), image_index);
+    };
     context.add_fullscreen_pass = [&](const std::string &name,
                                       TechniqueHandle pipeline,
                                       RenderGraphTextureView input,
@@ -791,6 +812,7 @@ PostProcessing::AddTransparentBoundaryRenderGraphPasses(
   color_desc.format = RHIFormat::R16G16B16A16_SFLOAT;
 
   PostProcessEffectBuildContext context;
+  context.graph = &graph;
   context.scene_outputs = &scene_outputs;
   context.frame_data = &frame_data;
   context.width = width;
@@ -803,7 +825,15 @@ PostProcessing::AddTransparentBoundaryRenderGraphPasses(
           RenderGraphTextureView input, const RenderTextureDesc &desc,
           PassParameters parameters) {
         return AddFullscreenPass(graph, name, pipeline, input,
-                                 graph.CreateTexture(desc),
+                                 {.texture=graph.CreateTexture(desc)},
+                                 std::move(parameters), image_index);
+      };
+
+  context.add_fullscreen_pass_to =
+      [&](const std::string &name, TechniqueHandle pipeline,
+          RenderGraphTextureView input, RenderGraphTextureView output,
+          PassParameters parameters) {
+        return AddFullscreenPass(graph, name, pipeline, input, output,
                                  std::move(parameters), image_index);
       };
 

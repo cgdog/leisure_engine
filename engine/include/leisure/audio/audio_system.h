@@ -102,7 +102,11 @@ public:
     /** Returns whether initialization completed successfully. */
     bool IsInitialized() const;
 
-    /** Creates a persistent source without necessarily starting playback. */
+    /**
+     * Creates a persistent source without necessarily starting playback.
+     * Mounted physical paths support Unicode, including Windows roots outside
+     * the active ANSI code page. Invalid or undecodable audio returns no handle.
+     */
     AudioSourceHandle CreateSource(const AudioSourceDesc& desc);
     /** Creates and starts a source intended for automatic cleanup. */
     AudioSourceHandle PlayOneShot(const AudioSourceDesc& desc);

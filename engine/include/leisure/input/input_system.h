@@ -95,7 +95,12 @@ public:
     /** Returns and clears text-composition events received this frame. */
     std::vector<TextCompositionEvent> ConsumeTextComposition();
 
-    /** Suppresses captured keyboard or mouse devices during action evaluation. */
+    /**
+     * Suppresses captured devices during action evaluation. Ownership changes
+     * cancel action-facing held/transient state so releasing capture does not
+     * replay input. Raw devices retain platform edges, held state, modifiers,
+     * movement and scroll for UI processing later in the same frame.
+     */
     void SetCaptureState(InputCaptureState capture_state);
     InputCaptureState GetCaptureState() const;
     bool IsKeyboardCaptured() const;

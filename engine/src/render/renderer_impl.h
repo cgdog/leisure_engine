@@ -12,6 +12,7 @@
 #include "leisure/rhi/rhi_shader.h"
 #include "leisure/rhi/rhi_texture.h"
 #include "leisure/rhi/rhi_vertex_layout.h"
+#include "buffer_retirement_queue.h"
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -56,6 +57,8 @@ public:
                    RenderGraph *graph = nullptr) override;
   void ResetBindGroupPool(uint32_t frame_index) override;
   void WaitIdle() override;
+  std::string GetDeviceName() const override { return device_ ? device_->GetDeviceName() : std::string{}; }
+  void RetireBuffer(BufferHandle buffer) override;
   void Cleanup() override;
   void SetOverlayCallback(
       std::function<void(IRHICommandBuffer *)> callback) override {
@@ -202,6 +205,7 @@ public:
   bool GetTextureBinding(TextureHandle texture,
                          TextureBindingInfo *binding) const override;
   void DestroyTexture(TextureHandle texture) override;
+  void RetireTexture(TextureHandle texture) override;
   uint32_t GetRenderWidth() const override;
   uint32_t GetRenderHeight() const override;
   RHIFormat GetBackbufferFormat() const override;
@@ -289,6 +293,11 @@ private:
 
   struct BufferResource {
     std::unique_ptr<IRHIBuffer> buffer;
+  };
+
+  struct RetiredTextureResource {
+    TextureResource resource;
+    FrameSlotRetirement retirement;
   };
 
   struct PooledTransientTexture {
@@ -559,7 +568,9 @@ private:
   std::unordered_map<MeshHandle, MeshResource> meshes_;
   std::unordered_map<PipelineHandle, PipelineResource> pipelines_;
   std::unordered_map<TextureHandle, TextureResource> textures_;
+  std::vector<RetiredTextureResource> retired_textures_;
   std::unordered_map<BufferHandle, BufferResource> buffers_;
+  BufferRetirementQueue retired_buffers_;
   std::unordered_map<std::string, PipelineHandle> pipeline_cache_;
   std::unordered_map<std::string, ShaderReflectionCacheEntry>
       shader_reflection_cache_;

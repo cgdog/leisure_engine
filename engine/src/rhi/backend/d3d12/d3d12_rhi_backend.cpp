@@ -1,6 +1,7 @@
 #include "d3d12_rhi_backend.h"
 #include "d3d12_fence_policy.h"
 
+#include "core/utf8_path.h"
 #include "leisure/core/logger.h"
 #include "leisure/rhi/rhi_command_buffer.h"
 #include "leisure/rhi/rhi_constants.h"
@@ -4223,23 +4224,23 @@ CreateD3D12IBLShader(const std::filesystem::path &path,
   RHIShaderArtifact artifact;
   artifact.stage = stage;
   artifact.target = RHIShaderTarget::DXIL;
-  artifact.source_path = path.string();
+  artifact.source_path = PathToUtf8(path);
   artifact.entry_point = "main";
   std::filesystem::path packaged_path = path;
   packaged_path.replace_extension(".dxil");
   ShaderCompilerResult<std::vector<uint8_t>> compiled;
   if (ShaderCompiler::IsCachedArtifactCurrent(path, packaged_path)) {
-    artifact.artifact_path = packaged_path.string();
+    artifact.artifact_path = PathToUtf8(packaged_path);
     compiled = ShaderCompiler::ReadBinaryFile(artifact.artifact_path);
   } else {
     artifact.artifact_path =
-        ShaderCompiler::BuildArtifactCachePath(artifact, ".dxil").string();
+        PathToUtf8(ShaderCompiler::BuildArtifactCachePath(artifact, ".dxil"));
     compiled = ShaderCompiler::CompileSlangToBinary(
         artifact.source_path, artifact.target, artifact.entry_point,
         artifact.artifact_path);
   }
   if (!compiled) {
-    LOG_ERROR("Failed to compile D3D12 IBL shader '{}': {}", path.string(),
+    LOG_ERROR("Failed to compile D3D12 IBL shader '{}': {}", PathToUtf8(path),
               compiled.message);
     return nullptr;
   }
@@ -4688,7 +4689,7 @@ bool BakeEnvironmentIBLWithD3D12(
     return false;
   }
 
-  const std::filesystem::path shader_directory(engine_shader_directory);
+  const std::filesystem::path shader_directory = PathFromUtf8(engine_shader_directory);
   D3D12IBLPipelineResources equirect_pipeline;
   D3D12IBLPipelineResources irradiance_pipeline;
   D3D12IBLPipelineResources prefilter_pipeline;

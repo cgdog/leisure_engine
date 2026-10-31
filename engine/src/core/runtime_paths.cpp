@@ -1,4 +1,5 @@
 #include "leisure/core/runtime_paths.h"
+#include "core/utf8_path.h"
 
 #include <array>
 #include <cstdlib>
@@ -96,7 +97,7 @@ bool CreateDirectory(const std::filesystem::path& path, std::string* error) {
     if (!filesystem_error) {
         return true;
     }
-    SetError(error, "failed to create '" + path.string() + "': " +
+    SetError(error, "failed to create '" + PathToUtf8(path) + "': " +
                         filesystem_error.message());
     return false;
 }

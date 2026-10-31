@@ -1267,6 +1267,11 @@ public:
     /** Returns whether retained UI currently captures pointer/keyboard input. */
     bool WantsPointerCapture() const;
     bool WantsKeyboardCapture() const;
+    /** Returns the live node actually capturing the specified pointer, or an
+     * invalid NodeId when it has no capture. This query excludes hover state;
+     * a held slider remains captured after the pointer leaves its bounds.
+     */
+    NodeId GetPointerCapture(uint32_t pointer_id) const;
 
 private:
     struct LayoutConstraints {
@@ -1349,7 +1354,6 @@ private:
         UiEvent& event, const std::vector<NodeId>& path,
         UiEventPhase phase);
     std::vector<NodeId> BuildPath(NodeId target) const;
-    NodeId GetPointerCapture(uint32_t pointer_id) const;
     NodeId GetPointerPressed(uint32_t pointer_id) const;
     void CapturePointer(uint32_t pointer_id, NodeId id);
     void ReleasePointerCapture(uint32_t pointer_id);

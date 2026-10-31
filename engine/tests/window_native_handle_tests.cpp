@@ -31,6 +31,7 @@
 #endif
 #include <windows.h>
 #include <dwmapi.h>
+#include <shellapi.h>
 #endif
 
 namespace leisure {
@@ -143,6 +144,7 @@ TEST(WindowDesktopContractTest, ValueTypesPreserveVirtualDesktopCoordinates) {
 
 TEST(WindowDesktopContractTest, TrayMenuCarriesStableCommandsAndSeparators) {
     TrayIconConfig tray;
+    EXPECT_TRUE(tray.hide_window_on_close);
     tray.visible = true;
     tray.primary_command_id = 41;
     tray.menu_items = {
@@ -1081,6 +1083,46 @@ bool DesktopChildFillsHost(HWND child, HWND host) {
 }
 
 TEST(WindowDesktopRecoveryNativeTest,
+     PrimaryDisplayCoverageRepairsGeometryAndPreservesExplicitHide) {
+    WindowConfig config;
+    config.title = "Leisure primary desktop coverage native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+    config.decorated = false;
+    config.activation_policy = WindowActivationPolicy::NeverActivate;
+    auto window = CreatePlatformWindow(config);
+    ASSERT_TRUE(window && window->Initialize());
+    EXPECT_EQ(window->GetDesktopBackgroundExtent(), DesktopBackgroundExtent::VirtualDesktop);
+    ASSERT_TRUE(window->SetDesktopBackgroundExtent(DesktopBackgroundExtent::PrimaryDisplay));
+    const auto normal_bounds = window->GetBounds();
+    HWND hwnd = FindWindowA(nullptr, config.title.c_str());
+    ASSERT_NE(hwnd, nullptr);
+    const HWND foreground = GetForegroundWindow();
+    if (!window->SetDesktopIntegration(DesktopIntegrationMode::DesktopBackground))
+        GTEST_SKIP() << "Windows shell exposed no usable primary-display host";
+    EXPECT_FALSE(window->SetDesktopBackgroundExtent(DesktopBackgroundExtent::VirtualDesktop));
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    ASSERT_TRUE(GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &info));
+    const auto covers_primary = [&]() {
+        RECT current{};
+        return GetWindowRect(hwnd, &current) && EqualRect(&current, &info.rcMonitor);
+    };
+    EXPECT_TRUE(covers_primary());
+    ASSERT_TRUE(window->SetVisible(false));
+    ASSERT_TRUE(SetWindowPos(hwnd, nullptr, 17, 29, 64, 48,
+                            SWP_NOACTIVATE | SWP_NOZORDER));
+    ASSERT_TRUE(PumpWindowUntil(*window, covers_primary));
+    EXPECT_EQ(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE, 0);
+    EXPECT_EQ(GetForegroundWindow(), foreground);
+    ASSERT_TRUE(window->SetDesktopIntegration(DesktopIntegrationMode::Normal));
+    EXPECT_EQ(window->GetBounds(), normal_bounds);
+    EXPECT_EQ(GetForegroundWindow(), foreground);
+    window->SetVisible(false);
+}
+
+TEST(WindowDesktopRecoveryNativeTest,
      HiddenParentRecoversVisibleChildAndPreservesNormalSnapshot) {
     WindowConfig config;
     config.title = "Leisure hidden desktop parent recovery native smoke";
@@ -1323,6 +1365,88 @@ TEST(WindowFramebufferTransparencyNativeTest,
     EXPECT_FALSE(window->IsTransparent());
     SendMessageW(hwnd, WM_DWMCOLORIZATIONCOLORCHANGED, 0, 0);
     EXPECT_FALSE(window->ShouldClose());
+}
+
+TEST(WindowTrayOwnerNativeTest,
+     ClosePolicyPreservesLegacyHideAndAllowsSaveVeto) {
+    WindowConfig config;
+    config.title = "Leisure tray close policy native smoke";
+    config.width = 96;
+    config.height = 64;
+    config.visible = false;
+    config.activation_policy = WindowActivationPolicy::NeverActivate;
+    auto window = CreatePlatformWindow(config);
+    ASSERT_TRUE(window && window->Initialize());
+    HWND render_window = FindWindowA(nullptr, config.title.c_str());
+    ASSERT_NE(render_window, nullptr);
+
+    int close_calls = 0;
+    bool save_succeeded = false;
+    window->SetCloseCallback([&]() {
+        ++close_calls;
+        return save_succeeded;
+    });
+    TrayIconConfig tray;
+    EXPECT_TRUE(tray.hide_window_on_close);
+    tray.visible = true;
+    tray.tooltip = "Leisure close policy validation";
+    tray.hide_window_on_close = false;
+    ASSERT_TRUE(window->SetTrayIcon(tray));
+    ASSERT_TRUE(window->SetVisible(true));
+
+    // A failed save keeps both the window and event loop available.
+    SendMessageW(render_window, WM_CLOSE, 0, 0);
+    EXPECT_EQ(close_calls, 1);
+    EXPECT_FALSE(window->ShouldClose());
+    EXPECT_TRUE(window->IsVisible());
+
+    // The default tray policy hides without invoking the close callback.
+    tray.hide_window_on_close = true;
+    ASSERT_TRUE(window->SetTrayIcon(tray));
+    SendMessageW(render_window, WM_CLOSE, 0, 0);
+    EXPECT_EQ(close_calls, 1);
+    EXPECT_FALSE(window->ShouldClose());
+    EXPECT_FALSE(window->IsVisible());
+
+    // Returning to ordinary editing can later accept the same close request.
+    tray.hide_window_on_close = false;
+    ASSERT_TRUE(window->SetTrayIcon(tray));
+    ASSERT_TRUE(window->SetVisible(true));
+    save_succeeded = true;
+    SendMessageW(render_window, WM_CLOSE, 0, 0);
+    EXPECT_EQ(close_calls, 2);
+    EXPECT_TRUE(window->ShouldClose());
+    EXPECT_TRUE(window->SetTrayIcon({}));
+}
+
+TEST(WindowTrayOwnerNativeTest,
+     RefreshRepublishesOnlyItsOwnIconAfterSilentShellRemoval) {
+    WindowConfig config;
+    config.title = "Leisure silent tray removal native smoke";
+    config.visible = false;
+    config.activation_policy = WindowActivationPolicy::NeverActivate;
+    auto window = CreatePlatformWindow(config);
+    ASSERT_TRUE(window && window->Initialize());
+    TrayIconConfig tray;
+    tray.visible = true;
+    tray.tooltip = "Leisure tray recovery validation";
+    ASSERT_TRUE(window->SetTrayIcon(tray));
+    const HWND owner = FindCurrentThreadTrayOwner();
+    ASSERT_NE(owner, nullptr);
+    const HWND foreground = GetForegroundWindow();
+    NOTIFYICONDATAW icon{};
+    icon.cbSize = sizeof(icon);
+    icon.hWnd = owner;
+    icon.uID = 1;
+    // Remove only the icon created by this test, without a TaskbarCreated
+    // broadcast. The next production refresh must repair its missing entry.
+    ASSERT_TRUE(Shell_NotifyIconW(NIM_DELETE, &icon));
+    EXPECT_TRUE(window->SetTrayIcon(tray));
+    EXPECT_TRUE(Shell_NotifyIconW(NIM_MODIFY, &icon));
+    EXPECT_EQ(FindCurrentThreadTrayOwner(), owner);
+    EXPECT_FALSE(IsWindowVisible(owner));
+    EXPECT_EQ(GetForegroundWindow(), foreground);
+    EXPECT_TRUE(window->SetTrayIcon({}));
 }
 
 TEST(WindowTrayOwnerNativeTest,
@@ -1941,6 +2065,15 @@ TEST(EngineWindowRevealPolicyTest, SuccessfulVisibilityAttemptIsOneShot) {
               detail::WindowRevealPresentAction::None);
 }
 
+TEST(WindowClipboardContractTest, UninitializedOwnedWindowRejectsClipboardAccess) {
+    // This contract test never initializes a native window and never touches
+    // the user's clipboard. Real OS copy/paste is a separate interactive gate.
+    std::unique_ptr<IWindow> window = CreatePlatformWindow(WindowConfig{});
+    ASSERT_NE(window, nullptr);
+    EXPECT_EQ(window->GetClipboardText(), std::nullopt);
+    EXPECT_FALSE(window->SetClipboardText("uninitialized"));
+}
+
 TEST(ExternalSurfaceWindowTest, PreservesHostHandleAndPublishesResize) {
     int sentinel = 0;
     WindowConfig config;
@@ -1956,8 +2089,12 @@ TEST(ExternalSurfaceWindowTest, PreservesHostHandleAndPublishesResize) {
               WindowActivationPolicy::Normal);
     EXPECT_EQ(window->GetBounds(), std::nullopt);
     EXPECT_TRUE(window->GetDisplays().empty());
+    EXPECT_EQ(window->GetClipboardText(), std::nullopt);
+    EXPECT_FALSE(window->SetClipboardText("host-owned clipboard"));
     EXPECT_EQ(window->QueryUserAttentionState(), std::nullopt);
     EXPECT_EQ(window->QuerySystemPowerStatus(), std::nullopt);
+    EXPECT_EQ(window->GetDesktopBackgroundExtent(), DesktopBackgroundExtent::VirtualDesktop);
+    EXPECT_FALSE(window->SetDesktopBackgroundExtent(DesktopBackgroundExtent::PrimaryDisplay));
     EXPECT_EQ(window->GetNativeHandle().type,
               WindowNativeHandleType::MacOSMetalLayer);
     EXPECT_EQ(window->GetNativeHandle().handle, &sentinel);

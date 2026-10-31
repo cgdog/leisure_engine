@@ -2,6 +2,10 @@
 
 ## Renderer and frame data
 
+- `IRenderer::GetDeviceName()` reports the actual active RHI adapter name for
+  game performance reports; record it together with the backend and the tested
+  output/quality settings rather than inferring the adapter from host hardware.
+
 - `IRenderer` exposes handle-based meshes, textures, shaders, materials, pipelines, buffers, graphics/compute dispatch, scene/depth/fullscreen recording, and statistics. The concrete `Renderer` header is private at `engine/src/render/renderer_impl.h`; products and RHI backends must not include it, while focused implementation tests need an explicit private include path. Persistent renderer identities are strongly typed `RendererHandle<Tag>` values backed by per-resource generational allocators; never replace them with integral aliases or manufacture live handles from an index. Use `ToPacked`/`FromPacked` only at diagnostic or serialization boundaries. `InstanceBufferHandle` intentionally shares `BufferHandle` because both resolve through the same registry, while RenderGraph-local handles remain a separate SSA identity domain. Loaded assets enter the renderer through ownership-transferring `AdoptTexture`; `RegisterBorrowedTexture` is reserved for helpers such as shadow maps and overlay upload resources whose enclosing owner has an explicit longer lifetime. Destroy a borrowed handle before its external RHI objects. Follow ADR 0007 and ADR 0009 when changing handle representation, implementation visibility, or backend dependency direction.
 - Scene submission becomes immutable `RenderFrameData`. Each `DrawCall` stores only draw-scoped state such as its computed `model_matrix`, mesh/submesh, material, instances, and visibility/shadow flags; it does not duplicate camera, light, fog, or time state. View- and scene-scoped built-ins come from the active `RenderFrameData`/render view and are owned and uploaded by the renderer. Render-thread mode uses snapshot/queue ownership; consult ADR 0002 and threading tests before altering it.
 - Supported paths include forward, Forward+ local-light culling, deferred geometry/lighting, instancing, transparency, custom meshes, and multiple viewports.
@@ -15,6 +19,26 @@
 - Multithreaded rendering worker-partitions immutable draw visibility preparation and native graphics recording. The calling thread resolves pipelines, allocates/writes bind groups, uploads automatic-instance data, and builds immutable prepared draw packets; workers only consume those packets and record backend commands. Secondary eligibility uses the prior completed frame's maximum post-instancing draw count, so heavily instanced scenes with only a few submitted draws stay inline. `RenderThreadingStats` separates visibility, automatic instancing, command preparation, command recording, wait, and secondary-list counts. `worker_wait_time_ms` is included within visibility `prepare_cpu_time_ms`. See `docs/PARALLEL_COMMAND_RECORDING_DESIGN.md` and use the controlled `multithreaded_rendering --benchmark-ab` path for comparisons.
 
 ## RenderGraph and textures
+
+- `IRenderer::RetireBuffer` immediately invalidates a buffer handle while retaining
+  the native storage until every previously used frame slot completes after that
+  retirement. Use it for immutable input-buffer replacement between frames without
+  `WaitIdle`; stop referring to the old handle first, including in unexecuted
+  RenderGraphs. Already submitted descriptors remain valid. A renderer with no
+  previously used slots releases immediately; `ResetBindGroupPool` advances the
+  retirement queue only after the Engine's slot fence succeeds, and GPU idle or
+  cleanup drains it. `DestroyBuffer` retains immediate-release semantics for
+  callers that already prove lifetime safety. This contract is backend-neutral
+  and follows the renderer's single-owner resource mutation rules.
+  `RetireTexture` applies the same fence-based retirement to renderer-owned
+  textures and samplers; borrowed objects retain their external-owner requirement.
+  `PostProcessHistoryRegistry` uses texture retirement when descriptions change,
+  so resizing temporal history does not destroy resources referenced by queued GPU
+  frames. Effects can use `PostProcessEffectBuildContext::graph` together with
+  `history` and `add_fullscreen_pass_to` to acquire, render directly into, and
+  schedule commits for a persistent history write view. Imported attachment views
+  resolve their own attachment operations; ordinary `add_fullscreen_pass` still
+  allocates a transient output. Both fullscreen services retain raw storage reads.
 
 - Declare passes and explicit versioned texture/buffer reads/writes with subresources, access/state, attachment load/store ops, imports, transients, exports, and present.
 - Compiler/executor provide dependency ordering, diagnostics, barriers, transient lifetime/aliasing plans, profiling, and GPU timestamps. Follow ADR 0003 resource-state contracts.
@@ -155,5 +179,11 @@
   acceptance matrix.
 
 ## Primary examples
+
+`PostProcessing::AddFullscreenPass` declares storage-buffer reads for persistent
+`MaterialInstance::SetBuffer` bindings as well as graph-owned inputs. Callers may
+bind a persistent volume/metadata buffer without manually adding a duplicate
+dependency; the pass preserves the binding's offset and range. Resource lifetime
+remains the caller's responsibility until outstanding GPU work has completed.
 
 Use `render_texture`, `post_processing`, `directional_shadow`, `forward_plus_lights`, `deferred_rendering`, `instancing`, `particles`, `transparency`, `split_screen`, and `multithreaded_rendering`.

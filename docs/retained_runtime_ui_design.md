@@ -1015,6 +1015,12 @@ Hit test 要考虑：
 
 ### 8.5 Pointer capture
 
+当前公开实现使用 `UiContext::GetPointerCapture(uint32_t pointer_id) const` 查询指定
+指针实际持有的捕获节点；没有有效捕获时返回无效 `NodeId`，不包含悬停状态。
+游戏输入门控可将当前位置的 `HitTest` 与鼠标指针 `0` 的实际捕获取或：滑条按住
+后即使拖到面板外仍阻止场景滚轮/旋转，松开后恢复场景输入；旧悬停不能继续
+屏蔽已经移到天空的指针。该查询不修改捕获状态，也不需要构建 UI 调试快照。
+
 用于拖拽、slider、scrollbar。
 
 ```cpp

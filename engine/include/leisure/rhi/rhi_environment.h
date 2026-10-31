@@ -38,8 +38,8 @@ struct RHIEnvironmentIBLBakeResult {
  * Uploads an HDR equirectangular image and bakes all IBL textures.
  *
  * @param device Device that owns the generated textures.
- * @param engine_shader_directory Physical engine shader directory resolved by
- * the resource layer before entering the backend.
+ * @param engine_shader_directory UTF-8 physical engine shader directory
+ * resolved by the resource layer before entering the backend.
  * @param hdr_data Decoded floating-point RGBA source pixels.
  * @param hdr_width Source width in pixels.
  * @param hdr_height Source height in pixels.

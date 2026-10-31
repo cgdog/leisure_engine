@@ -1,5 +1,6 @@
 #include "rhi/backend/metal/metal_ibl_baker.h"
 
+#include "core/utf8_path.h"
 #include "leisure/rhi/rhi_shader.h"
 #include "leisure/rhi/rhi_texture.h"
 #include "rhi/backend/metal/metal_rhi_backend.h"
@@ -69,11 +70,11 @@ MTL::Function* NewFunctionWithFallback(MTL::Library* library) {
 
 std::filesystem::path FindShaderPath(const std::string& engine_shader_directory,
                                      const char* shader_file) {
-    return std::filesystem::path(engine_shader_directory) / shader_file;
+    return PathFromUtf8(engine_shader_directory) / shader_file;
 }
 
 RHIShaderStage StageForShaderPath(const std::filesystem::path& path) {
-    const std::string name = path.filename().string();
+    const std::string name = PathToUtf8(path.filename());
     if (name.find(".frag") != std::string::npos ||
         name.find("fragment") != std::string::npos ||
         name.find("pixel") != std::string::npos) {
@@ -91,16 +92,16 @@ MetalPtr<MTL::Library> CreateLibrary(MetalRHIDevice* device,
     RHIShaderArtifact artifact;
     artifact.stage = StageForShaderPath(path);
     artifact.target = RHIShaderTarget::MetalMSL;
-    artifact.source_path = path.string();
+    artifact.source_path = PathToUtf8(path);
     artifact.entry_point = "main";
 
     const std::filesystem::path cached_msl_path =
         ShaderCompiler::BuildArtifactCachePath(artifact, ".metal");
     auto compilation = ShaderCompiler::CompileSlangToMSL(
-        path.string(), "main", cached_msl_path.string());
+        PathToUtf8(path), "main", PathToUtf8(cached_msl_path));
     if (!compilation) {
         LOG_ERROR("Failed to compile Metal IBL shader '{}': {}",
-                  path.string(), compilation.message);
+                  PathToUtf8(path), compilation.message);
         return {};
     }
     std::string msl_source = std::move(compilation.value);
@@ -112,7 +113,7 @@ MetalPtr<MTL::Library> CreateLibrary(MetalRHIDevice* device,
         device->NativeDevice()->newLibrary(source, nullptr, &error));
     if (!library) {
         LOG_ERROR("Failed to create Metal IBL shader library '{}': {}",
-                  path.string(), ToString(error));
+                  PathToUtf8(path), ToString(error));
     }
     return library;
 }
@@ -137,7 +138,7 @@ MetalPipelineResource CreateFullscreenPipeline(
         NewFunctionWithFallback(fragment_library.get()));
     if (!vertex_function || !fragment_function) {
         LOG_ERROR("Failed to find Metal IBL shader entry functions: {}, {}",
-                  vertex_shader_path.string(), fragment_shader_path.string());
+                  PathToUtf8(vertex_shader_path), PathToUtf8(fragment_shader_path));
         return resource;
     }
 
@@ -171,7 +172,7 @@ MetalPipelineResource CreateFullscreenPipeline(
             pipeline_desc.get(), &error));
     if (!resource.pipeline) {
         LOG_ERROR("Failed to create Metal IBL bake pipeline '{} + {}': {}",
-                  vertex_shader_path.string(), fragment_shader_path.string(),
+                  PathToUtf8(vertex_shader_path), PathToUtf8(fragment_shader_path),
                   ToString(error));
     }
     return resource;

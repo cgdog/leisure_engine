@@ -1,6 +1,7 @@
 #include "leisure/core/resource_manager.h"
 #include "leisure/core/texture_mip_chain.h"
 #include "core/model_importer_registry.h"
+#include "core/utf8_path.h"
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_environment.h"
 #include "leisure/rhi/rhi_factory.h"
@@ -3208,7 +3209,7 @@ ResourceManager::LoadEnvironmentMap(const std::string &path,
     return {};
   }
   const std::string engine_shader_directory =
-      (engine_mount->root / "shaders").string();
+      PathToUtf8(engine_mount->root / "shaders");
   bool baked =
       BakeEnvironmentIBL(device_, engine_shader_directory, hdr_pixels.data(),
                          hdr_width, hdr_height, cube_face_size, &bake_result);

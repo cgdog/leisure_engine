@@ -8,7 +8,7 @@ authoring and reflection behind backend-neutral public rendering APIs.
 
 - Runtime windowed/borderless-fullscreen switching through `Engine::SetFullscreen` and `Engine::SetWindowMode`, plus generation-observable `Engine::RequestTransparentPresentation` commits that merge with resize before the next image acquire. Native alpha capability is independent from the active committed swapchain mode. Windows/D3D12 retains one alpha-capable DirectComposition chain. Windows/Vulkan keeps an OPAQUE WSI swapchain on a hidden surrogate HWND and publishes its premultiplied readback through DirectComposition, so OPAQUE-only Win32 surfaces still support committed transparent/opaque toggles without placing their native presentation over the main window. Other Vulkan hosts require the exact requested native composite-alpha mode. Lower-level UTF-8 title, content bounds, connected-display/work-area enumeration, border, always-on-top, mouse-passthrough, never-activate overlays, minimized-state, data-driven localized tray commands, user-attention state, and power-state queries remain on `IWindow`. The Windows tray uses the current executable's first embedded icon and falls back to the system application icon only when extraction fails. On Windows, the logical always-on-top preference is separate from the temporary effective topmost lease used by opaque-cover startup handoff. Windows implements the passive-overlay and shell queries; unsupported hosts return explicit failure or `std::nullopt`. Hidden, minimized, or zero-framebuffer windows keep pumping events and may invoke `Application::OnSuspendedTick` while normal simulation and swapchain work pause, so tray/power and startup-lease recovery remain responsive without deadlocking Vulkan restore behind image acquisition.
 - CPU scene picking from world rays or camera screen points with stable node-handle results; see `examples/scene_picking`.
-- Screenshot output encodes PNG, JPEG, or BMP according to the requested extension.
+- Screenshot output encodes PNG, JPEG, or BMP according to the requested extension. `Engine::RequestScreenshot` accepts UTF-8 paths on every platform; native filesystem streams preserve Chinese and supplementary Unicode filenames on Windows.
 - Depth-aware Depth of Field post processing with focus distance, focus range, aperture strength, and maximum blur radius controls.
 - macOS external `CAMetalLayer` hosting for Metal or MoltenVK, with host-driven `Engine::Tick()` lifecycle and explicit resize notification; see `docs/MACOS_EXTERNAL_SURFACE_HOST.md`.
 
@@ -64,19 +64,26 @@ authoring and reflection behind backend-neutral public rendering APIs.
   lookup, runtime language switching, and numbered text placeholders.
 - Backend-independent audio API using miniaudio 0.11.25 internally, with
   WAV/OGG/MP3 playback, streamed music, one-shot sounds, 2D/3D sources,
-  listeners, fades, loops, and Master/Music/SFX/UI mixer buses.
+  listeners, fades, loops, and Master/Music/SFX/UI mixer buses. Mounted audio
+  roots preserve Unicode on Windows through the native wide-file API.
 - Versioned JSON serialization and save files with tolerant field loading,
   ordered migrations, module-specific versions, checksums, asynchronous I/O,
-  temporary-file commits, and `.bak` recovery.
+  temporary-file commits, and `.bak` recovery. Native Unicode paths are
+  preserved when constructing temporary and backup filenames.
 - Engine-owned runtime path discovery and named `engine://` / `game://`
   resource mounts for stable shader and asset loading independent of the
-  process working directory.
+  process working directory. Runtime-root diagnostics and shader path boundaries
+  retain UTF-8, including Chinese and supplementary Unicode installation paths;
+  physical file operations keep native filesystem paths.
 - Engine-owned `ResourceManager` and `RenderAssetManager` accessors for game
   code that wants to load textures, glTF data, material shaders, skyboxes, and
   uploaded mesh handles without directly creating renderer resources.
 - `Application` and `SceneScript` lifecycle hooks for game logic updates,
   including start, enable, update, disable, destroy, and shutdown phases
   alongside the lower-level callback APIs used by rendering examples.
+  Engine detaches its borrowed application callback before `OnShutdown` to
+  prevent duplicate dispatch; callbacks still contain their own exception
+  boundaries under the engine's no-exceptions contract.
 - Scene-owned `LightComponent` creation through handle-returning
   `Scene::CreateLight` for ordinary ambient, directional, point, spot, and area
   lights without touching render-frame light containers.
@@ -95,6 +102,14 @@ authoring and reflection behind backend-neutral public rendering APIs.
   tray restoration and host recovery through the independent tray owner;
   temporary shell unavailability remains retryable without changing the
   selected desktop mode.
+- `IWindow::SetDesktopBackgroundExtent(PrimaryDisplay)` restricts a Windows
+  desktop background to the current primary display; select it before entering
+  desktop mode. The default still fills the complete shell host. Host recovery
+  preserves this selection and follows primary-monitor geometry changes.
+- `Engine::SetRenderingPaused` retains the last visible frame while pumping
+  events and `OnSuspendedTick` at 50 ms intervals without simulation or GPU
+  frame submission. Application-controlled audio voices need their own pause
+  or fade policy; resume resets frame time rather than catching up simulation.
 - Present/fence-gated owned-window startup through
   `EngineConfig::window_reveal_after_first_present`. `PlatformDefault` creates
   hidden and, on Windows, stages native show/shell work behind an application
@@ -530,6 +545,22 @@ engine.Run(application);
 
 `ToolUI` currently provides windows, text, separators, checkboxes, buttons, integer/float/angle sliders, color editors, combo boxes, and keyboard/mouse capture queries. The engine owns UI initialization, per-frame setup, command recording, swapchain handling, and shutdown.
 
+Input capture suppresses and cancels gameplay action state without clearing the
+raw keyboard/mouse stream used by runtime UI. Edges and modifiers remain
+available when capture changes after platform polling, so the first button
+release still reaches retained UI. Releasing capture does not replay held
+gameplay input; applications polling raw devices must respect capture themselves.
+
+Retained input fields use the native plain-text clipboard through public
+`IWindow::GetClipboardText` / `SetClipboardText` UTF-8 operations. Engine connects
+the callbacks at overlay initialization; an empty or unavailable clipboard does
+not erase selected text. Embedded hosts may supply their own clipboard support.
+
+Windows tray icons default to hiding on title-bar close. Set
+`TrayIconConfig::hide_window_on_close = false` to route the request through the
+normal close callback even while the icon is visible; applications can finish
+saving, reject closure on failure, or accept shutdown.
+
 Window size/position and display dimensions are also exposed through
 backend-independent methods so reusable overlays do not depend on Dear ImGui
 types.
@@ -575,6 +606,20 @@ For rows and columns, use `MeasureLabel`, `MeasureLinearLayout`, and
 `LinearLayout` with `OverlayLinearLayoutStyle`. The layout helper supports
 horizontal or vertical direction, container padding, item gaps, and
 Start/Center/End/Stretch cross-axis alignment.
+
+For shipped multilingual UI, bundle a font under its redistribution license and
+set `EngineConfig::ui_font_paths` to UTF-8 **physical** paths. Resolve the font
+from `RuntimePaths::GameResourceRoot()` and convert `path.u8string()` to UTF-8
+bytes; this setting does not resolve `game://` URIs. Configured paths precede
+platform defaults. Both UI loaders preserve Unicode installation directories:
+OverlayUI reads a native filesystem path, while ToolUI passes UTF-8 to ImGui's
+native Windows file wrapper. Diagnostics also retain UTF-8. Missing fonts keep
+the existing platform/default-font fallback; products requiring CJK should
+validate their bundled font and audit the loaded path, rather than rely on an
+operating-system font being installed or licensed for redistribution. Runtime
+OverlayUI retains its one-time loaded-font and fallback diagnostics in Release;
+these still obey the severity configured through `SetLogLevel`. ToolUI messages
+follow the ordinary compile-time logging policy.
 
 Dear ImGui, GLFW integration, and Vulkan rendering are private implementation details under `engine/src/ui/`. Examples and engine users should not include `<imgui.h>` or use `ImGui::*`. Replacing the tool UI library should only require another internal `ToolUIBackend` implementation.
 

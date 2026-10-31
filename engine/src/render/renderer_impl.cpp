@@ -1,4 +1,5 @@
 #include "render/renderer_impl.h"
+#include "core/utf8_path.h"
 #include "leisure/core/lock_free_queue.h"
 #include "leisure/core/performance_stats.h"
 #include "leisure/core/resource_locator.h"
@@ -429,15 +430,71 @@ uint32_t StageFlagsForRHIShaderStage(RHIShaderStage stage) {
 
 std::string CompiledArtifactPathForSource(const std::string &source_path,
                                           RHIShaderTarget target) {
-  std::string artifact_path = source_path;
-  const size_t ext_pos = artifact_path.find_last_of('.');
+  auto artifact_path = PathFromUtf8(source_path);
   const char *extension = target == RHIShaderTarget::DXIL ? ".dxil" : ".spv";
-  if (ext_pos != std::string::npos) {
-    artifact_path.replace(ext_pos, std::string::npos, extension);
-  } else {
-    artifact_path += extension;
+  artifact_path.replace_extension(extension);
+  return PathToUtf8(artifact_path);
+}
+
+struct SlangReflectionSourceSnapshot {
+  std::string source;
+  std::unordered_map<std::string, uint64_t> file_versions;
+  std::string fingerprint;
+};
+
+std::string NormalizedReflectionPath(const std::filesystem::path &path) {
+  std::error_code error;
+  const auto canonical = std::filesystem::weakly_canonical(path, error);
+  return GenericPathToUtf8(error ? path.lexically_normal() : canonical);
+}
+
+bool ReadReflectionFileVersion(const std::string &file_path,
+                               uint64_t *out_version,
+                               std::string *out_source = nullptr) {
+  std::ifstream file(PathFromUtf8(file_path), std::ios::binary);
+  if (!file) {
+    return false;
   }
-  return artifact_path;
+  std::string source((std::istreambuf_iterator<char>(file)),
+                      std::istreambuf_iterator<char>());
+  if (file.bad()) {
+    return false;
+  }
+  *out_version = shader_artifact_detail::HashString(source);
+  if (out_source) {
+    *out_source = std::move(source);
+  }
+  return true;
+}
+
+bool ReadSlangReflectionSourceSnapshot(
+    const std::string &file_path, SlangReflectionSourceSnapshot *out_snapshot) {
+  const auto source_path = PathFromUtf8(file_path);
+  const std::string source_key = NormalizedReflectionPath(source_path);
+  std::vector<std::string> paths{source_key};
+  for (const auto &dependency :
+       ShaderCompiler::CollectSourceDependencies(source_path)) {
+    paths.push_back(NormalizedReflectionPath(dependency));
+  }
+  std::sort(paths.begin(), paths.end());
+  paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
+
+  SlangReflectionSourceSnapshot snapshot;
+  std::ostringstream fingerprint;
+  for (const std::string &path : paths) {
+    uint64_t version = 0;
+    if (!ReadReflectionFileVersion(
+            path, &version, path == source_key ? &snapshot.source : nullptr)) {
+      LOG_ERROR("Unable to read shader reflection source/dependency: {}", path);
+      return false;
+    }
+    snapshot.file_versions.emplace(path, version);
+    fingerprint << path.size() << ':' << path << ':' << version << '|';
+  }
+  snapshot.fingerprint = std::to_string(
+      shader_artifact_detail::HashString(fingerprint.str()));
+  *out_snapshot = std::move(snapshot);
+  return true;
 }
 
 std::string BuildShaderReflectionCacheKey(
@@ -456,20 +513,6 @@ std::string BuildShaderReflectionCacheKey(
         << define.value.size() << ':' << define.value;
   }
 
-  std::error_code error;
-  const auto size = std::filesystem::file_size(file_path, error);
-  if (!error) {
-    key << "|size=" << size;
-  }
-
-  error.clear();
-  const auto write_time = std::filesystem::last_write_time(file_path, error);
-  if (!error) {
-    key << "|mtime="
-        << std::chrono::duration_cast<std::chrono::nanoseconds>(
-               write_time.time_since_epoch())
-               .count();
-  }
   return key.str();
 }
 
@@ -851,16 +894,39 @@ std::string BuildSlangReflectionSessionKey(
 Slang::ComPtr<slang::ISession> SharedSlangReflectionSession(
     slang::IGlobalSession *global_session,
     const slang::TargetDesc &target_desc, const std::string &search_path,
-    const std::vector<RHIShaderDefine> &defines) {
+    const std::vector<RHIShaderDefine> &defines,
+    const SlangReflectionSourceSnapshot &snapshot) {
+  struct CachedSession {
+    Slang::ComPtr<slang::ISession> session;
+    std::unordered_map<std::string, uint64_t> file_versions;
+  };
   static std::mutex cache_mutex;
-  static std::unordered_map<std::string, Slang::ComPtr<slang::ISession>>
-      cache;
+  static std::unordered_map<std::string, CachedSession> cache;
   const std::string key =
       BuildSlangReflectionSessionKey(target_desc, search_path, defines);
   std::lock_guard<std::mutex> lock(cache_mutex);
-  const auto cached = cache.find(key);
-  if (cached != cache.end()) {
-    return cached->second;
+  auto &cached = cache[key];
+  if (cached.session) {
+    for (const auto &[path, version] : cached.file_versions) {
+      uint64_t current = 0;
+      const auto found = snapshot.file_versions.find(path);
+      const bool readable = found != snapshot.file_versions.end()
+          ? (current = found->second, true)
+          : ReadReflectionFileVersion(path, &current);
+      if (!readable || current != version) {
+        // Slang retains parsed files/includes by physical path. A new module
+        // name cannot refresh those entries; replace this compatible session
+        // instead of accumulating a new session key for every hot edit.
+        cached.session.setNull();
+        cached.file_versions.clear();
+        break;
+      }
+    }
+  }
+  if (cached.session) {
+    cached.file_versions.insert(snapshot.file_versions.begin(),
+                                snapshot.file_versions.end());
+    return cached.session;
   }
 
   const char *search_paths[] = {search_path.c_str()};
@@ -885,16 +951,23 @@ Slang::ComPtr<slang::ISession> SharedSlangReflectionSession(
       !session) {
     return {};
   }
-  cache.emplace(key, session);
+  cached.session = session;
+  cached.file_versions = snapshot.file_versions;
   return session;
 }
 
 std::string BuildSlangReflectionModuleName(
-    const std::string &file_path, const std::string &entry_point,
-    const std::string &source) {
-  const size_t hash =
-      std::hash<std::string>{}(file_path + '|' + entry_point + '|' + source);
+    const std::string &file_path,
+    const SlangReflectionSourceSnapshot &snapshot) {
+  // Entry points share one source module; only their reflected layouts differ.
+  const uint64_t hash = shader_artifact_detail::HashString(
+      file_path + '|' + snapshot.fingerprint);
   return "leisure_reflection_" + std::to_string(hash);
+}
+
+std::mutex &SlangReflectionUseMutex() {
+  static std::mutex mutex;
+  return mutex;
 }
 
 ShaderPropertyType ToShaderPropertyType(slang::TypeReflection *type) {
@@ -1051,23 +1124,10 @@ bool ToRHIShaderStage(SlangStage stage, RHIShaderStage *out_stage) {
   }
 }
 
-bool ReadShaderSource(const std::string &file_path, std::string *out_source) {
-  if (!out_source) {
-    return false;
-  }
-  std::ifstream file(file_path);
-  if (!file) {
-    return false;
-  }
-  *out_source = std::string((std::istreambuf_iterator<char>(file)),
-                            std::istreambuf_iterator<char>());
-  return true;
-}
-
 std::unordered_set<std::string>
 CollectSlangPushConstantNames(const std::string &file_path,
                               const std::string &entry_point,
-                              const std::string &source,
+                              const SlangReflectionSourceSnapshot &snapshot,
                               const std::vector<RHIShaderDefine> &defines) {
   std::unordered_set<std::string> names;
 
@@ -1080,19 +1140,19 @@ CollectSlangPushConstantNames(const std::string &file_path,
   target_desc.format = SLANG_SPIRV;
   target_desc.profile = global_session->findProfile("spirv_1_5");
 
-  const std::filesystem::path shader_path(file_path);
-  const std::string search_path = shader_path.parent_path().string();
+  const auto shader_path = PathFromUtf8(file_path);
+  const std::string search_path = PathToUtf8(shader_path.parent_path());
   Slang::ComPtr<slang::ISession> session = SharedSlangReflectionSession(
-      global_session, target_desc, search_path, defines);
+      global_session, target_desc, search_path, defines, snapshot);
   if (!session) {
     return names;
   }
 
   Slang::ComPtr<slang::IBlob> diagnostics;
   const std::string module_name =
-      BuildSlangReflectionModuleName(file_path, entry_point, source);
+      BuildSlangReflectionModuleName(file_path, snapshot);
   slang::IModule *module = session->loadModuleFromSourceString(
-      module_name.c_str(), file_path.c_str(), source.c_str(),
+      module_name.c_str(), file_path.c_str(), snapshot.source.c_str(),
       diagnostics.writeRef());
   if (!module) {
     return names;
@@ -1144,17 +1204,15 @@ CollectSlangPushConstantNames(const std::string &file_path,
 bool ReflectShaderModuleLayoutWithSlang(
     const std::string &file_path, const std::string &entry_point,
     RHIBackend backend, ShaderLayout *out_layout, RHIShaderStage *out_stage,
-    const std::vector<RHIShaderDefine> &defines) {
+    const std::vector<RHIShaderDefine> &defines,
+    const SlangReflectionSourceSnapshot &snapshot) {
   if (!out_layout || !out_stage) {
     return false;
   }
 
-  std::string source;
-  if (!ReadShaderSource(file_path, &source)) {
-    LOG_ERROR("Unable to read shader source for Slang reflection: {}",
-              file_path);
-    return false;
-  }
+  // Session lookup, invalidation and all Slang use share this lock. No caller
+  // may concurrently load another module into the same cached session.
+  std::lock_guard<std::mutex> reflection_lock(SlangReflectionUseMutex());
 
   slang::IGlobalSession *global_session = SharedSlangGlobalSession();
   if (!global_session) {
@@ -1167,21 +1225,21 @@ bool ReflectShaderModuleLayoutWithSlang(
   if (backend == RHIBackend::Metal) {
     target_desc.format = SLANG_METAL;
     push_constant_names =
-        CollectSlangPushConstantNames(file_path, entry_point, source, defines);
+        CollectSlangPushConstantNames(file_path, entry_point, snapshot, defines);
   } else if (backend == RHIBackend::D3D12) {
     target_desc.format = SLANG_DXIL;
     target_desc.profile = global_session->findProfile("sm_6_0");
     push_constant_names =
-        CollectSlangPushConstantNames(file_path, entry_point, source, defines);
+        CollectSlangPushConstantNames(file_path, entry_point, snapshot, defines);
   } else {
     target_desc.format = SLANG_SPIRV;
     target_desc.profile = global_session->findProfile("spirv_1_5");
   }
 
-  const std::filesystem::path shader_path(file_path);
-  const std::string search_path = shader_path.parent_path().string();
+  const auto shader_path = PathFromUtf8(file_path);
+  const std::string search_path = PathToUtf8(shader_path.parent_path());
   Slang::ComPtr<slang::ISession> session = SharedSlangReflectionSession(
-      global_session, target_desc, search_path, defines);
+      global_session, target_desc, search_path, defines, snapshot);
   if (!session) {
     LOG_ERROR("Failed to create Slang reflection session for {}", file_path);
     return false;
@@ -1189,9 +1247,9 @@ bool ReflectShaderModuleLayoutWithSlang(
 
   Slang::ComPtr<slang::IBlob> diagnostics;
   const std::string module_name =
-      BuildSlangReflectionModuleName(file_path, entry_point, source);
+      BuildSlangReflectionModuleName(file_path, snapshot);
   slang::IModule *module = session->loadModuleFromSourceString(
-      module_name.c_str(), file_path.c_str(), source.c_str(),
+      module_name.c_str(), file_path.c_str(), snapshot.source.c_str(),
       diagnostics.writeRef());
   if (!module) {
     if (diagnostics) {
@@ -2035,7 +2093,9 @@ void Renderer::Cleanup() {
   DestroyTransientResourcePool();
   DestroyGpuTimestampResources();
   textures_.clear();
+  retired_textures_.clear();
   buffers_.clear();
+  retired_buffers_.Clear();
   default_skinning_buffer_ = INVALID_BUFFER;
   default_instance_buffer_ = INVALID_BUFFER;
   forward_plus_frame_buffer_ = INVALID_BUFFER;
@@ -2077,12 +2137,19 @@ void Renderer::ResetBindGroupPool(uint32_t frame_index) {
   CollectFrameGpuTimestamps(frame_index);
   ReleaseFrameTransientResources(frame_index);
   ReleaseRetiredShaderResources(frame_index);
+  retired_buffers_.Complete(frame_index);
+  for (auto& entry : retired_textures_) entry.retirement.Complete(frame_index);
+  std::erase_if(retired_textures_, [](const RetiredTextureResource& entry) {
+    return entry.retirement.IsReady();
+  });
 }
 
 void Renderer::WaitIdle() {
   if (device_) {
     device_->WaitIdle();
   }
+  retired_buffers_.Clear();
+  retired_textures_.clear();
 }
 
 void Renderer::EnsureRenderWorkerPool() {
@@ -2125,7 +2192,7 @@ ShaderModuleHandle Renderer::LoadShaderModule(
               ResourceLocator::Describe(location));
     return INVALID_SHADER_MODULE;
   }
-  const std::string file_path = location.physical_path.string();
+  const std::string file_path = PathToUtf8(location.physical_path);
 
   ShaderLayout layout;
   RHIShaderStage stage = RHIShaderStage::Vertex;
@@ -2147,19 +2214,19 @@ ShaderModuleHandle Renderer::LoadShaderModule(
   }
   if (artifact.target == RHIShaderTarget::DXIL && !force_runtime_compile &&
       defines.empty()) {
-    const std::filesystem::path packaged_path =
-        CompiledArtifactPathForSource(file_path, artifact.target);
-    if (ShaderCompiler::IsCachedArtifactCurrent(file_path, packaged_path)) {
+    const auto packaged_path = PathFromUtf8(
+        CompiledArtifactPathForSource(file_path, artifact.target));
+    if (ShaderCompiler::IsCachedArtifactCurrent(PathFromUtf8(file_path), packaged_path)) {
       auto packaged_artifact =
-          ShaderCompiler::ReadBinaryFile(packaged_path.string());
+          ShaderCompiler::ReadBinaryFile(PathToUtf8(packaged_path));
       if (packaged_artifact) {
         artifact.binary = std::move(packaged_artifact.value);
-        artifact.artifact_path = packaged_path.string();
+        artifact.artifact_path = PathToUtf8(packaged_path);
         LOG_DEBUG("Using packaged DXIL shader artifact: {}",
-                  packaged_path.string());
+                  PathToUtf8(packaged_path));
       } else {
         LOG_WARN("Ignoring unreadable packaged DXIL shader '{}': {}",
-                 packaged_path.string(), packaged_artifact.message);
+                 PathToUtf8(packaged_path), packaged_artifact.message);
       }
     }
   }
@@ -2171,7 +2238,7 @@ ShaderModuleHandle Renderer::LoadShaderModule(
     const std::filesystem::path cache_path =
         ShaderCompiler::BuildArtifactCachePath(artifact, extension);
     auto compilation = ShaderCompiler::CompileSlangToBinary(
-        file_path, artifact.target, entry_point, cache_path.string(),
+        file_path, artifact.target, entry_point, PathToUtf8(cache_path),
         ShaderCompileOptions{.defines = defines,
                              .force_recompile = force_runtime_compile});
     if (!compilation) {
@@ -2180,7 +2247,7 @@ ShaderModuleHandle Renderer::LoadShaderModule(
       return INVALID_SHADER_MODULE;
     }
     artifact.binary = std::move(compilation.value);
-    artifact.artifact_path = cache_path.string();
+    artifact.artifact_path = PathToUtf8(cache_path);
     if (artifact.binary.empty()) {
       return INVALID_SHADER_MODULE;
     }
@@ -3259,6 +3326,18 @@ void Renderer::DestroyBuffer(BufferHandle buffer) {
   }
 }
 
+void Renderer::RetireBuffer(BufferHandle buffer) {
+  const auto found = buffers_.find(buffer);
+  if (found == buffers_.end()) return;
+  std::unique_ptr<IRHIBuffer> native = std::move(found->second.buffer);
+  buffers_.erase(found);
+  handle_allocators_->buffers.Release(buffer);
+  // Unknown/new slots cannot have used this removed handle. Each known slot
+  // must complete again after retirement; an earlier completion is not enough.
+  retired_buffers_.Retire(std::move(native),
+      static_cast<uint32_t>(frame_bind_groups_.size()));
+}
+
 void Renderer::DestroyPipeline(PipelineHandle pipeline) {
   auto it = pipelines_.find(pipeline);
   if (it != pipelines_.end()) {
@@ -3474,6 +3553,18 @@ void Renderer::DestroyTexture(TextureHandle texture) {
     textures_.erase(it);
     handle_allocators_->textures.Release(texture);
     LOG_DEBUG("Texture destroyed: handle={}", texture.ToPacked());
+  }
+}
+
+void Renderer::RetireTexture(TextureHandle texture) {
+  const auto found = textures_.find(texture);
+  if (found == textures_.end()) return;
+  TextureResource resource = std::move(found->second);
+  textures_.erase(found);
+  handle_allocators_->textures.Release(texture);
+  if (!frame_bind_groups_.empty()) {
+    retired_textures_.push_back({std::move(resource),
+        FrameSlotRetirement(static_cast<uint32_t>(frame_bind_groups_.size()))});
   }
 }
 
@@ -7115,9 +7206,16 @@ bool Renderer::ReflectShaderModuleLayoutForBackend(
               resource_identifier, dependencies.message);
     return false;
   }
-  const std::string file_path = location.physical_path.string();
+  const std::string file_path = PathToUtf8(location.physical_path);
+  SlangReflectionSourceSnapshot snapshot;
+  if (!ReadSlangReflectionSourceSnapshot(file_path, &snapshot)) {
+    return false;
+  }
+  const std::string cache_prefix =
+      BuildShaderReflectionCacheKey(file_path, entry_point, backend, defines) +
+      "|content=";
   const std::string cache_key =
-      BuildShaderReflectionCacheKey(file_path, entry_point, backend, defines);
+      cache_prefix + snapshot.fingerprint;
   auto cached = shader_reflection_cache_.find(cache_key);
   if (cached != shader_reflection_cache_.end()) {
     *out_layout = cached->second.layout;
@@ -7133,13 +7231,17 @@ bool Renderer::ReflectShaderModuleLayoutForBackend(
   RHIShaderStage reflected_stage = RHIShaderStage::Vertex;
   if (!ReflectShaderModuleLayoutWithSlang(file_path, entry_point, backend,
                                           &reflected_layout, &reflected_stage,
-                                          defines)) {
+                                          defines, snapshot)) {
     return false;
   }
 
   ShaderReflectionCacheEntry entry;
   entry.layout = std::move(reflected_layout);
   entry.stage = reflected_stage;
+  // Keep one content generation per source/entry/backend/define layout key.
+  std::erase_if(shader_reflection_cache_, [&](const auto &cached_entry) {
+    return cached_entry.first.starts_with(cache_prefix);
+  });
   auto cache_result =
       shader_reflection_cache_.emplace(cache_key, std::move(entry));
   *out_layout = cache_result.first->second.layout;

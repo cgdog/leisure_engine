@@ -1,6 +1,7 @@
 #include "leisure/core/engine.h"
 #include "core/frame_scheduler.h"
 #include "core/startup_trace.h"
+#include "core/utf8_path.h"
 #include "core/transparent_presentation_policy.h"
 #include "core/window_reveal_startup_policy.h"
 #include "core/external_cover_handoff_policy.h"
@@ -328,7 +329,8 @@ struct Engine::FrameRunContext {
       engine->shutdown_requested_ = true;
       return false;
     }
-    rendering_suspended = engine->window_->IsMinimized() ||
+    rendering_suspended = engine->rendering_paused_ ||
+                          engine->window_->IsMinimized() ||
                           engine->window_->GetFramebufferWidth() <= 0 ||
                           engine->window_->GetFramebufferHeight() <= 0;
     if (rendering_suspended) {
@@ -713,7 +715,7 @@ struct Engine::FrameRunContext {
       RHISwapchainCapture capture;
       std::string write_error;
       if (engine->swapchain_->CaptureImage(*image_index, &capture) &&
-          tooling::WriteScreenshot(engine->screenshot_request_path_,
+          tooling::WriteScreenshot(std::filesystem::u8path(engine->screenshot_request_path_),
                                    capture.width, capture.height,
                                    capture.rgba8, &write_error)) {
         LOG_INFO("Saved screenshot '{}'", engine->screenshot_request_path_);
@@ -1143,10 +1145,10 @@ bool Engine::InitializeRuntimeServices(const EngineConfig &config) {
     return false;
   }
   resource_locator_ = std::make_unique<ResourceLocator>(*runtime_paths_);
-  LOG_INFO("Runtime root: {}", runtime_paths_->RuntimeRoot().string());
+  LOG_INFO("Runtime root: {}", PathToUtf8(runtime_paths_->RuntimeRoot()));
   for ([[maybe_unused]] const ResourceMount &mount :
        resource_locator_->GetMounts()) {
-    LOG_INFO("Resource mount {}:// -> {}", mount.scheme, mount.root.string());
+    LOG_INFO("Resource mount {}:// -> {}", mount.scheme, PathToUtf8(mount.root));
   }
   SetFrameRateLimit(config.frame_rate_limit);
   const std::string backend_error =
@@ -1161,6 +1163,7 @@ bool Engine::InitializeRuntimeServices(const EngineConfig &config) {
   RegisterPerformanceStatsUILocalization(&localization_);
   running_ = false;
   shutdown_requested_ = false;
+  rendering_paused_ = false;
   next_performance_memory_sample_time_ = 0.0f;
   event_bus_ = std::make_unique<EventBus>();
   memory_system_ = std::make_unique<MemorySystem>(config.memory);
@@ -1523,6 +1526,14 @@ bool Engine::InitializeUserInterfaces(const EngineConfig &config) {
       LOG_ERROR("Failed to initialize the Runtime Overlay UI");
       return false;
     }
+    overlay_renderer_->GetUI().Retained().SetClipboardCallbacks(
+        [this]() {
+          return window_ ? window_->GetClipboardText().value_or(std::string{})
+                         : std::string{};
+        },
+        [this](std::string_view text) {
+          if (window_) (void)window_->SetClipboardText(text);
+        });
   }
 
   if (tool_ui_backend_ || overlay_renderer_) {
@@ -1722,11 +1733,14 @@ bool Engine::TickApplication(Application *application) {
       state_ = shutdown_requested_ ? EngineState::Stopping
                                    : EngineState::Ready;
     }
-    if (application_ && application_started_) {
-      application_->OnShutdown(*this);
-      application_started_ = false;
-    }
+    Application* stopped_application = application_started_ ? application_ : nullptr;
+    application_started_ = false;
     application_ = nullptr;
+    // Release the borrowed callback before invoking user code. A reentrant
+    // shutdown or an application-side failure must not dispatch it twice.
+    if (stopped_application) {
+      stopped_application->OnShutdown(*this);
+    }
   };
 
   if (state_ != EngineState::Ready && state_ != EngineState::Running &&
@@ -2248,11 +2262,12 @@ void Engine::Shutdown() {
   if (rhi_device_) {
     rhi_device_->WaitIdle();
   }
-  if (application_ && application_started_) {
-    application_->OnShutdown(*this);
-    application_started_ = false;
-  }
+  Application* stopped_application = application_started_ ? application_ : nullptr;
+  application_started_ = false;
   application_ = nullptr;
+  if (stopped_application) {
+    stopped_application->OnShutdown(*this);
+  }
 
   if (renderer_) {
     renderer_->SetLateRenderGraphCallback(nullptr);

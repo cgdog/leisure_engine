@@ -16,6 +16,14 @@ namespace {
 
 using Json = nlohmann::json;
 
+std::filesystem::path WithSuffix(
+    std::filesystem::path path, const char* suffix) {
+    // Append to the native path. Converting its existing Unicode components to
+    // the Windows ANSI code page would make valid save paths unrepresentable.
+    path += suffix;
+    return path;
+}
+
 Json ToJson(const SerializationValue& value) {
     switch (value.GetType()) {
         case SerializationValue::Type::Boolean:
@@ -210,10 +218,8 @@ SaveOperationResult WriteSafely(
         }
     }
 
-    const std::filesystem::path temporary =
-        std::filesystem::path(path.string() + ".tmp");
-    const std::filesystem::path backup =
-        std::filesystem::path(path.string() + ".bak");
+    const std::filesystem::path temporary = WithSuffix(path, ".tmp");
+    const std::filesystem::path backup = WithSuffix(path, ".bak");
     const std::string contents =
         DumpJson(BuildEnvelope(config, payload, custom_versions), 2);
     {
@@ -414,8 +420,7 @@ SaveLoadResult SaveSystem::Load(
     const std::filesystem::path& path) const {
     SaveLoadResult result = LoadSingle(path);
     if (!result.success && impl_->config.keep_backup) {
-        SaveLoadResult backup =
-            LoadSingle(std::filesystem::path(path.string() + ".bak"));
+        SaveLoadResult backup = LoadSingle(WithSuffix(path, ".bak"));
         if (backup.success) {
             result = std::move(backup);
             result.used_backup = true;

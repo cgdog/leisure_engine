@@ -54,6 +54,9 @@ struct ShaderCompilerResult {
 
 class ShaderCompiler {
 public:
+    // String file paths are UTF-8 on every host; filesystem overloads retain
+    // native paths. Slang receives UTF-8, while C++ file streams use native
+    // filesystem::path values so Windows installation/cache names are lossless.
     static ShaderCompilerResult<std::vector<uint8_t>> CompileSlangToBinary(
         const std::string& input_path,
         RHIShaderTarget target,

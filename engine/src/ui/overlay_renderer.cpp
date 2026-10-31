@@ -60,7 +60,7 @@ ResolveUIFontPath(const std::vector<std::string> &configured_paths) {
   std::vector<std::filesystem::path> candidates;
   for (const std::string &path : configured_paths) {
     if (!path.empty()) {
-      candidates.emplace_back(path);
+      candidates.emplace_back(std::u8string(path.begin(), path.end()));
     }
   }
   const auto defaults = DefaultUIFontCandidates();
@@ -1017,27 +1017,31 @@ bool OverlayRenderer::CreateBuiltinTextures(
 
 bool OverlayRenderer::LoadTrueTypeFont(
     const std::vector<std::string> &font_paths) {
+  // Keep these one-time font provenance/fallback diagnostics in Release too;
+  // the runtime severity set through SetLogLevel still applies.
   const std::filesystem::path font_path = ResolveUIFontPath(font_paths);
   if (font_path.empty()) {
-    LOG_WARN("Runtime Overlay UI did not find a CJK-capable UI font; "
+    spdlog::warn("Runtime Overlay UI did not find a CJK-capable UI font; "
              "falling back to ASCII bitmap text");
     return false;
   }
 
+  const auto path_utf8 = font_path.u8string();
+  const std::string font_name(path_utf8.begin(), path_utf8.end());
   std::vector<uint8_t> data;
   if (!ReadBinaryFile(font_path, &data)) {
-    LOG_WARN("Failed to read Runtime Overlay UI font '{}'; "
+    spdlog::warn("Failed to read Runtime Overlay UI font '{}'; "
              "falling back to ASCII bitmap text",
-             font_path.string());
+             font_name);
     return false;
   }
 
   auto *info = new stbtt_fontinfo();
   const int font_offset = stbtt_GetFontOffsetForIndex(data.data(), 0);
   if (font_offset < 0 || !stbtt_InitFont(info, data.data(), font_offset)) {
-    LOG_WARN("Failed to initialize Runtime Overlay UI font '{}'; "
+    spdlog::warn("Failed to initialize Runtime Overlay UI font '{}'; "
              "falling back to ASCII bitmap text",
-             font_path.string());
+             font_name);
     delete info;
     return false;
   }
@@ -1055,7 +1059,7 @@ bool OverlayRenderer::LoadTrueTypeFont(
   font_line_gap_ = static_cast<float>(line_gap) * font_scale_;
   font_line_height_ =
       std::max(1.0f, font_ascent_ - font_descent_ + font_line_gap_);
-  LOG_INFO("Runtime Overlay UI font loaded: {}", font_path.string());
+  spdlog::info("Runtime Overlay UI font loaded: {}", font_name);
   return true;
 }
 

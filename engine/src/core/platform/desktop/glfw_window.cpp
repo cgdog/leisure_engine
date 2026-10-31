@@ -199,14 +199,49 @@ namespace leisure {
                 ? DesktopHost{progman, false} : DesktopHost{};
         }
 
-        bool DesktopChildMatchesHost(HWND window, DesktopHost host) {
+        bool ResolveDesktopHostBounds(HWND host,
+                                      DesktopBackgroundExtent extent,
+                                      RECT* bounds) {
+            RECT client{};
+            if (!bounds || !GetClientRect(host, &client)) return false;
+            if (extent == DesktopBackgroundExtent::VirtualDesktop) {
+                *bounds = client;
+                return true;
+            }
+            if (extent != DesktopBackgroundExtent::PrimaryDisplay) return false;
+            // Use native monitor geometry in the same DPI-aware thread as
+            // SetWindowPos, then map screen coordinates into the shell host.
+            // Public logical DisplayInfo values must not be scaled a second
+            // time; this also handles a host whose origin is on a left screen.
+            const HMONITOR monitor = MonitorFromPoint(
+                POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+            MONITORINFO info{};
+            info.cbSize = sizeof(info);
+            if (!monitor || !GetMonitorInfoW(monitor, &info)) return false;
+            RECT primary = info.rcMonitor;
+            SetLastError(ERROR_SUCCESS);
+            if (!MapWindowPoints(HWND_DESKTOP, host,
+                                 reinterpret_cast<POINT*>(&primary), 2) &&
+                GetLastError() != ERROR_SUCCESS) return false;
+            // Never silently broaden a primary-screen request or crop it to
+            // an unsuitable shell surface.
+            if (primary.left < client.left || primary.top < client.top ||
+                primary.right > client.right || primary.bottom > client.bottom ||
+                primary.right <= primary.left || primary.bottom <= primary.top)
+                return false;
+            *bounds = primary;
+            return true;
+        }
+
+        bool DesktopChildMatchesHost(HWND window, DesktopHost host,
+                                     DesktopBackgroundExtent extent) {
             if (!IsUsableDesktopHost(host.window) ||
                 GetParent(window) != host.window) return false;
             const LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
             if ((style & WS_CHILD) == 0) return false;
             RECT host_bounds{};
             RECT child_bounds{};
-            if (!GetClientRect(host.window, &host_bounds) ||
+            if (!ResolveDesktopHostBounds(host.window, extent, &host_bounds) ||
                 !GetWindowRect(window, &child_bounds)) return false;
             MapWindowPoints(HWND_DESKTOP, host.window,
                             reinterpret_cast<POINT*>(&child_bounds), 2);
@@ -1604,7 +1639,7 @@ namespace leisure {
                 return;
             }
             DesktopHost host = FindDesktopHost(false);
-            if (DesktopChildMatchesHost(hwnd, host)) {
+            if (DesktopChildMatchesHost(hwnd, host, desktop_background_extent_)) {
                 desktop_host_warning_emitted_ = false;
                 return;
             }
@@ -1623,7 +1658,8 @@ namespace leisure {
             RECT previous_bounds{};
             RECT host_bounds{};
             if (!GetWindowRect(hwnd, &previous_bounds) ||
-                !GetClientRect(host.window, &host_bounds)) {
+                !ResolveDesktopHostBounds(host.window,
+                    desktop_background_extent_, &host_bounds)) {
                 warn();
                 return;
             }
@@ -1669,11 +1705,12 @@ namespace leisure {
                 return;
             }
             if (!SetWindowPos(hwnd,
-                    host.dedicated_worker ? HWND_TOP : HWND_BOTTOM, 0, 0,
+                    host.dedicated_worker ? HWND_TOP : HWND_BOTTOM,
+                    host_bounds.left, host_bounds.top,
                     host_bounds.right - host_bounds.left,
                     host_bounds.bottom - host_bounds.top,
                     SWP_FRAMECHANGED | SWP_NOACTIVATE | visibility) ||
-                !DesktopChildMatchesHost(hwnd, host) ||
+                !DesktopChildMatchesHost(hwnd, host, desktop_background_extent_) ||
                 ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0) !=
                     was_visible) {
                 rollback();
@@ -1700,7 +1737,8 @@ namespace leisure {
                 const HWND host = desktop_host.window;
                 if (!host) return false;
                 RECT bounds{};
-                if (!GetClientRect(host, &bounds)) return false;
+                if (!ResolveDesktopHostBounds(host, desktop_background_extent_,
+                                              &bounds)) return false;
                 const HWND previous_parent = GetParent(hwnd);
                 SetLastError(ERROR_SUCCESS);
                 const LONG_PTR previous_style =
@@ -1788,7 +1826,7 @@ namespace leisure {
                 // Progman fallback still belongs at the bottom of its host.
                 const HWND insert_after = desktop_host.dedicated_worker
                     ? HWND_TOP : HWND_BOTTOM;
-                if (!SetWindowPos(hwnd, insert_after, 0, 0,
+                if (!SetWindowPos(hwnd, insert_after, bounds.left, bounds.top,
                                   bounds.right - bounds.left,
                                   bounds.bottom - bounds.top,
                                   SWP_FRAMECHANGED | SWP_NOACTIVATE |
@@ -1903,6 +1941,25 @@ namespace leisure {
             return desktop_integration_;
         }
 
+        bool SetDesktopBackgroundExtent(DesktopBackgroundExtent extent) {
+#if defined(_WIN32)
+            if (!window_ ||
+                (extent != DesktopBackgroundExtent::VirtualDesktop &&
+                 extent != DesktopBackgroundExtent::PrimaryDisplay)) return false;
+            if (extent == desktop_background_extent_) return true;
+            if (desktop_integration_ != DesktopIntegrationMode::Normal) return false;
+            desktop_background_extent_ = extent;
+            return true;
+#else
+            (void)extent;
+            return false;
+#endif
+        }
+
+        DesktopBackgroundExtent GetDesktopBackgroundExtent() const {
+            return desktop_background_extent_;
+        }
+
         bool SetTrayIcon(const TrayIconConfig& config) {
 #if defined(_WIN32)
             if (!window_) return false;
@@ -1976,6 +2033,12 @@ namespace leisure {
             // the independent callback owner in that case.
             if (!notified && action == NIM_ADD) {
                 notified = Shell_NotifyIconW(NIM_MODIFY, &data) != FALSE;
+            }
+            // A shell icon can disappear without a delivered TaskbarCreated
+            // broadcast. Re-publish only this application's own icon when a
+            // normal refresh finds it missing.
+            if (!notified && action == NIM_MODIFY) {
+                notified = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
             }
             if (owns_extracted_icon) {
                 if (extracted_small_icon) {
@@ -2590,6 +2653,23 @@ namespace leisure {
             }
         }
 
+        std::optional<std::string> GetClipboardText() const {
+            if (!window_) return std::nullopt;
+            const char* text = glfwGetClipboardString(window_);
+            return text ? std::optional<std::string>(text) : std::nullopt;
+        }
+
+        bool SetClipboardText(std::string_view text) {
+            if (!window_ || text.find('\0') != std::string_view::npos)
+                return false;
+            const std::string terminated(text);
+            // GLFW reports clipboard write failures through its error state.
+            // Discard an older error so it cannot misreport this operation.
+            (void)glfwGetError(nullptr);
+            glfwSetClipboardString(window_, terminated.c_str());
+            return glfwGetError(nullptr) == GLFW_NO_ERROR;
+        }
+
         /**
          * @brief Gets the native GLFW window handle (for internal use only).
          * 
@@ -2731,10 +2811,10 @@ namespace leisure {
             }
 
 #if defined(_WIN32)
-            // With a tray icon, the title-bar close button means "hide".
-            // The tray menu's Exit command sets the close flag directly and
-            // therefore remains the only shell action that terminates.
-            if (self->tray_icon_visible_) {
+            // Preserve the legacy hide-to-tray policy unless the application
+            // explicitly wants its normal close/save callback with a tray.
+            if (self->tray_icon_visible_ &&
+                self->config_.tray_icon.hide_window_on_close) {
                 glfwSetWindowShouldClose(window, GLFW_FALSE);
                 self->SetVisible(false);
                 return;
@@ -2832,6 +2912,8 @@ namespace leisure {
             WindowActivationPolicy::Normal;
         DesktopIntegrationMode desktop_integration_ =
             DesktopIntegrationMode::Normal;
+        DesktopBackgroundExtent desktop_background_extent_ =
+            DesktopBackgroundExtent::VirtualDesktop;
         bool transparent_enabled_ = config_.transparent;
 #if defined(_WIN32)
         bool native_transparency_policy_valid_ = true;
@@ -2989,6 +3071,12 @@ namespace leisure {
     DesktopIntegrationMode GLFWWindow::GetDesktopIntegration() const {
         return impl_->GetDesktopIntegration();
     }
+    bool GLFWWindow::SetDesktopBackgroundExtent(DesktopBackgroundExtent extent) {
+        return impl_->SetDesktopBackgroundExtent(extent);
+    }
+    DesktopBackgroundExtent GLFWWindow::GetDesktopBackgroundExtent() const {
+        return impl_->GetDesktopBackgroundExtent();
+    }
     bool GLFWWindow::SetTrayIcon(const TrayIconConfig& config) {
         return impl_->SetTrayIcon(config);
     }
@@ -3045,6 +3133,14 @@ namespace leisure {
 
     void GLFWWindow::SetTextInputActive(bool active) {
         impl_->SetTextInputActive(active);
+    }
+
+    std::optional<std::string> GLFWWindow::GetClipboardText() const {
+        return impl_->GetClipboardText();
+    }
+
+    bool GLFWWindow::SetClipboardText(std::string_view text) {
+        return impl_->SetClipboardText(text);
     }
 
     WindowNativeHandle GLFWWindow::GetNativeHandle() const {

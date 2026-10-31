@@ -39,8 +39,9 @@ std::string DefaultDebugName(const AudioSourceDesc& desc) {
     if (!desc.debug_name.empty()) {
         return desc.debug_name;
     }
-    const std::filesystem::path path(desc.path);
-    return path.filename().string();
+    const auto separator = desc.path.find_last_of("/\\");
+    return separator == std::string::npos
+        ? desc.path : desc.path.substr(separator + 1);
 }
 
 }  // namespace
@@ -598,9 +599,17 @@ AudioSourceHandle AudioSystem::CreateSource(const AudioSourceDesc& desc) {
     if (desc.spatial_mode == AudioSpatialMode::TwoDimensional) {
         flags |= MA_SOUND_FLAG_NO_SPATIALIZATION;
     }
-    const ma_result result = ma_sound_init_from_file(
-        &impl_->engine, location.physical_path.string().c_str(), flags,
+#if defined(_WIN32)
+    // The mounted root may contain characters outside the active ANSI code
+    // page. Pass the native UTF-16 path directly to miniaudio's Windows API.
+    const ma_result result = ma_sound_init_from_file_w(
+        &impl_->engine, location.physical_path.c_str(), flags,
         impl_->GroupForBus(desc.bus), nullptr, &source_impl->sound);
+#else
+    const ma_result result = ma_sound_init_from_file(
+        &impl_->engine, location.physical_path.c_str(), flags,
+        impl_->GroupForBus(desc.bus), nullptr, &source_impl->sound);
+#endif
     if (result != MA_SUCCESS) {
         LOG_ERROR(
             "Failed to load audio '{}': {}",

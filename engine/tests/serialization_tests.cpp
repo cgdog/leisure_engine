@@ -42,6 +42,11 @@ void WriteText(const std::filesystem::path& path, const std::string& text) {
     stream << text;
 }
 
+std::filesystem::path AppendSuffix(std::filesystem::path path, const char* suffix) {
+    path += suffix;
+    return path;
+}
+
 class SerializationTests : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -170,9 +175,9 @@ TEST_F(SerializationTests, SaveReportsDirectoryTargetFailure) {
     EXPECT_EQ(save_result.error, "Save path points to a directory");
     EXPECT_TRUE(std::filesystem::is_directory(directory_target));
     EXPECT_FALSE(std::filesystem::exists(
-        std::filesystem::path(directory_target.string() + ".bak")));
+        AppendSuffix(directory_target, ".bak")));
     EXPECT_FALSE(std::filesystem::exists(
-        std::filesystem::path(directory_target.string() + ".tmp")));
+        AppendSuffix(directory_target, ".tmp")));
 }
 
 TEST_F(SerializationTests, ConcurrentSaveAsyncToSamePathCommitsValidSave) {
@@ -304,7 +309,7 @@ TEST_F(SerializationTests, LoadUsesBackupWhenPrimaryIsInvalid) {
     SerializationValue new_payload = SerializationValue::MakeObject();
     new_payload.Set("slot", "primary");
     ASSERT_TRUE(saves.Save(SavePath(), new_payload).success);
-    ASSERT_TRUE(std::filesystem::exists(SavePath().string() + ".bak"));
+    ASSERT_TRUE(std::filesystem::exists(AppendSuffix(SavePath(), ".bak")));
 
     WriteText(SavePath(), "{ not valid json");
 
@@ -313,6 +318,55 @@ TEST_F(SerializationTests, LoadUsesBackupWhenPrimaryIsInvalid) {
     EXPECT_TRUE(load_result.used_backup);
     EXPECT_EQ(load_result.payload.GetString(std::string_view("slot")),
               "backup");
+}
+
+TEST_F(SerializationTests, UnicodePathsPreserveTempBackupAndAsyncCommits) {
+    const auto path = temp_dir_ /
+        std::filesystem::path(u8"中文 user data 🌸") /
+        std::filesystem::path(u8"天空 save 🌸.lesave");
+    auto temporary = path;
+    temporary += ".tmp";
+    auto backup = path;
+    backup += ".bak";
+    SaveSystem saves;
+    SerializationValue payload = SerializationValue::MakeObject();
+    payload.Set("revision", 1);
+    auto result = saves.Save(path, payload);
+    ASSERT_TRUE(result.success) << result.error;
+    EXPECT_TRUE(std::filesystem::exists(path));
+    EXPECT_FALSE(std::filesystem::exists(temporary));
+
+    payload.Set("revision", 2);
+    result = saves.SaveAsync(path, payload).get();
+    ASSERT_TRUE(result.success) << result.error;
+    ASSERT_TRUE(std::filesystem::exists(backup));
+    EXPECT_FALSE(std::filesystem::exists(temporary));
+    const auto loaded = saves.Load(path);
+    ASSERT_TRUE(loaded.success) << loaded.error;
+    EXPECT_FALSE(loaded.used_backup);
+    EXPECT_EQ(loaded.payload.GetInteger("revision"), 2);
+    EXPECT_EQ(saves.Load(backup).payload.GetInteger("revision"), 1);
+
+    // A failed temporary write must preserve both existing files byte for byte.
+    const std::string primary_bytes = ReadText(path);
+    const std::string backup_bytes = ReadText(backup);
+    ASSERT_TRUE(std::filesystem::create_directory(temporary));
+    payload.Set("revision", 3);
+    EXPECT_FALSE(saves.Save(path, payload).success);
+    EXPECT_EQ(ReadText(path), primary_bytes);
+    EXPECT_EQ(ReadText(backup), backup_bytes);
+    ASSERT_TRUE(std::filesystem::remove(temporary));
+
+    WriteText(path, "{ interrupted Unicode-path write");
+    auto recovered = saves.Load(path);
+    ASSERT_TRUE(recovered.success) << recovered.error;
+    EXPECT_TRUE(recovered.used_backup);
+    EXPECT_EQ(recovered.payload.GetInteger("revision"), 1);
+    ASSERT_TRUE(std::filesystem::remove(path));
+    recovered = saves.Load(path);
+    ASSERT_TRUE(recovered.success) << recovered.error;
+    EXPECT_TRUE(recovered.used_backup);
+    EXPECT_EQ(recovered.payload.GetInteger("revision"), 1);
 }
 
 }  // namespace

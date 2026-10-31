@@ -1,5 +1,6 @@
 #include "metal_rhi_backend.h"
 
+#include "core/utf8_path.h"
 #include "leisure/rhi/rhi_constants.h"
 #include "platform/macos/macos_glfw_metal_surface_bridge.h"
 #include "render/shader_compiler.h"
@@ -1402,16 +1403,16 @@ MetalRHIShader::MetalRHIShader(IRHIDevice *device,
   const std::string entry_point =
       artifact.entry_point.empty() ? std::string("main") : artifact.entry_point;
 
-  std::filesystem::path source_path = artifact.source_path;
+  std::filesystem::path source_path = PathFromUtf8(artifact.source_path);
   if (source_path.empty() && !artifact.artifact_path.empty()) {
-    source_path = SlangSourceForCompiledPath(artifact.artifact_path);
+    source_path = SlangSourceForCompiledPath(PathFromUtf8(artifact.artifact_path));
   }
 
   std::string msl_source = artifact.source_code;
   if (msl_source.empty()) {
     if (source_path.empty() || !std::filesystem::exists(source_path)) {
       LOG_ERROR("Metal shader source '{}' not found for artifact '{}'",
-                source_path.string(), artifact.artifact_path);
+                PathToUtf8(source_path), artifact.artifact_path);
       return;
     }
 
@@ -1422,7 +1423,7 @@ MetalRHIShader::MetalRHIShader(IRHIDevice *device,
     compile_options.defines = artifact.defines;
     compile_options.enable_debug_info = artifact.enable_debug_info;
     auto compilation = ShaderCompiler::CompileSlangToMSL(
-        source_path.string(), entry_point, cached_msl_path.string(),
+        PathToUtf8(source_path), entry_point, PathToUtf8(cached_msl_path),
         compile_options);
     if (!compilation) {
       LOG_ERROR("Failed to compile Slang shader to MSL: {}",
@@ -1439,13 +1440,13 @@ MetalRHIShader::MetalRHIShader(IRHIDevice *device,
                                                           &compile_error));
   if (!library_) {
     LOG_ERROR("Failed to create Metal shader library '{}': {}",
-              source_path.string(), ToString(compile_error));
+              PathToUtf8(source_path), ToString(compile_error));
     return;
   }
   function_.reset(NewFunctionWithFallback(library_.get(), entry_point));
   if (!function_) {
     LOG_ERROR("Failed to find Metal shader entry function '{}' in '{}'",
-              entry_point, source_path.string());
+              entry_point, PathToUtf8(source_path));
   }
 }
 

@@ -420,6 +420,8 @@ public:
   /** Reclaims per-frame bindings, waits idle, or releases all resources. */
   virtual void ResetBindGroupPool(uint32_t frame_index) = 0;
   virtual void WaitIdle() = 0;
+  /** Name of the adapter actually selected by the active RHI device. */
+  virtual std::string GetDeviceName() const { return {}; }
   virtual void Cleanup() = 0;
   /** Sets optional overlay and late-graph callbacks. */
   virtual void
@@ -571,6 +573,15 @@ public:
     }
   }
   virtual void DestroyBuffer(BufferHandle buffer) = 0;
+  /** Invalidates a buffer handle immediately and retains its native storage
+   * until every previously used frame slot has crossed a GPU completion fence.
+   * Use when replacing a buffer between frames instead of waiting for GPU idle.
+   * Stop referring to the old handle before calling this; already submitted
+   * commands remain valid, but an unexecuted graph must not resolve that handle.
+   * Before the renderer has used any frame slot, release is immediate.
+   * Calls follow the renderer's ordinary single-owner resource API contract.
+   */
+  virtual void RetireBuffer(BufferHandle buffer) = 0;
   /**
    * Adopts exclusive ownership of an uploaded texture and sampler.
    *
@@ -597,6 +608,11 @@ public:
   virtual bool GetTextureBinding(TextureHandle texture,
                                  TextureBindingInfo *binding) const = 0;
   virtual void DestroyTexture(TextureHandle texture) = 0;
+  /** Invalidates a texture handle while retaining owned native texture/sampler
+   * resources until previously used frame slots complete. Same between-frame
+   * lifetime contract as RetireBuffer; borrowed native objects still require
+   * their external owner to outlive all GPU uses. */
+  virtual void RetireTexture(TextureHandle texture) = 0;
   /** Returns current render extent and backbuffer format. */
   virtual uint32_t GetRenderWidth() const = 0;
   virtual uint32_t GetRenderHeight() const = 0;

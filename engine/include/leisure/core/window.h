@@ -59,6 +59,14 @@ namespace leisure {
     /** Windows shell integration mode. Unsupported platforms return false. */
     enum class DesktopIntegrationMode { Normal, DesktopBackground };
 
+    /** Area occupied by a desktop-background window; never changes wallpaper. */
+    enum class DesktopBackgroundExtent {
+        /** Preserve the legacy behavior of filling the entire shell host. */
+        VirtualDesktop,
+        /** Cover only the current primary display, including its taskbar area. */
+        PrimaryDisplay,
+    };
+
     /** Whether showing or repositioning a window may activate it. */
     enum class WindowActivationPolicy {
         /** Ordinary application window activation behavior. */
@@ -188,6 +196,12 @@ namespace leisure {
             "Leave desktop background";
         /** Menu label that exits the application. */
         std::string exit_label = "Exit";
+        /**
+         * With a visible tray icon, title-bar close hides the window by default.
+         * False routes close through SetCloseCallback, which may reject it
+         * (for example after a failed save) or allow application shutdown.
+         */
+        bool hide_window_on_close = true;
     };
 
     /** Platform family represented by a native window/surface handle. */
@@ -480,6 +494,22 @@ namespace leisure {
         virtual DesktopIntegrationMode GetDesktopIntegration() const {
             return DesktopIntegrationMode::Normal;
         }
+        /**
+         * Selects desktop-background coverage before attaching to the shell.
+         *
+         * The default is VirtualDesktop. Change it in Normal mode; an active
+         * desktop host rejects a different extent to avoid a partial update.
+         * PrimaryDisplay follows primary-monitor changes during host recovery.
+         * Unsupported hosts reject the request. Does not modify window bounds
+         * in Normal mode or alter the user's wallpaper configuration.
+         */
+        virtual bool SetDesktopBackgroundExtent(DesktopBackgroundExtent extent) {
+            (void)extent;
+            return false;
+        }
+        virtual DesktopBackgroundExtent GetDesktopBackgroundExtent() const {
+            return DesktopBackgroundExtent::VirtualDesktop;
+        }
         /** Adds, updates or removes the application's notification-area icon. */
         virtual bool SetTrayIcon(const TrayIconConfig& config) {
             (void)config;
@@ -558,6 +588,23 @@ namespace leisure {
             std::optional<TextInputArea> area) = 0;
         /** Starts or stops platform text input for the focused editor. */
         virtual void SetTextInputActive(bool active) = 0;
+
+        /**
+         * Reads plain clipboard text as UTF-8 on the window/event thread.
+         * An empty string is a valid empty clipboard. Unsupported hosts,
+         * unavailable text formats and read failures return std::nullopt.
+         */
+        virtual std::optional<std::string> GetClipboardText() const {
+            return std::nullopt;
+        }
+        /**
+         * Writes UTF-8 plain text on the window/event thread. Embedded NULs
+         * are unsupported; false reports an unsupported host or write failure.
+         */
+        virtual bool SetClipboardText(std::string_view text) {
+            (void)text;
+            return false;
+        }
 
         /**
          * @brief Gets a typed native window handle for backend integration.

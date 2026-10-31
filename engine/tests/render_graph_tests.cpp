@@ -2460,6 +2460,25 @@ TEST(RenderGraphTest, HistoryRegistryRecreatesOnDescriptionChange) {
   EXPECT_EQ(destroyed.size(), 2u);
 }
 
+TEST(RenderGraphTest, FailedTemporalWriteCannotMakeAnUninitializedHistoryReadable) {
+  uint32_t next_texture=300;
+  PostProcessHistoryRegistry history;
+  ASSERT_TRUE(history.Initialize([&](const RenderTextureDesc&){return TestTextureHandle(next_texture++);},
+                                  [](TextureHandle){}));
+  const PostProcessHistoryKey key{.view_id=9,.effect_id="clouds"};
+  RenderGraph graph;
+  RenderTextureDesc desc;
+  const auto pair=history.Acquire(graph,key,desc);
+  ASSERT_TRUE(pair.IsValid());
+  graph.AddPass("failed cloud integration",[write=pair.write](RenderGraphPassBuilder& builder){
+      builder.WriteColor(write,RenderGraphAttachmentOps::DontCareStore());
+    },[](const RenderGraphContext&){return false;});
+  ASSERT_TRUE(history.ScheduleCommit(graph,key));
+  EXPECT_FALSE(graph.Execute({}));
+  RenderGraph retry;
+  EXPECT_FALSE(history.Acquire(retry,key,desc).read_valid);
+}
+
 TEST(RenderGraphTest, ClearRemovesAllPasses) {
   RenderGraph graph;
   std::vector<std::string> executed;

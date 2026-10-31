@@ -1,4 +1,5 @@
 #include "shader_compiler.h"
+#include "core/utf8_path.h"
 
 #include <leisure/core/logger.h>
 
@@ -146,7 +147,7 @@ bool ParseIncludeDirective(std::string_view line,
         return false;
     }
 
-    *include_path = std::string(line.substr(index, end - index));
+    *include_path = PathFromUtf8(line.substr(index, end - index));
     return true;
 }
 
@@ -166,7 +167,7 @@ void ScanShaderDependencies(
 
     const std::filesystem::path normalized_source =
         NormalizePathForKey(source_path);
-    const std::string source_key = normalized_source.string();
+    const std::string source_key = PathToUtf8(normalized_source);
     if (!scanned_files->insert(source_key).second) {
         return;
     }
@@ -196,7 +197,7 @@ void ScanShaderDependencies(
             continue;
         }
 
-        const std::string dependency_key = resolved_include.string();
+        const std::string dependency_key = PathToUtf8(resolved_include);
         if (emitted_dependencies->insert(dependency_key).second) {
             result->dependencies.push_back(resolved_include);
         }
@@ -283,14 +284,14 @@ ShaderCompilerResult<std::string> ReadTextFile(
     if (!file) {
         return ShaderFailure<std::string>(
             ShaderCompilerError::ArtifactReadFailed,
-            "Cannot open shader artifact: " + path.string());
+            "Cannot open shader artifact: " + PathToUtf8(path));
     }
     std::ostringstream stream;
     stream << file.rdbuf();
     if (file.bad()) {
         return ShaderFailure<std::string>(
             ShaderCompilerError::ArtifactReadFailed,
-            "Failed to read shader artifact: " + path.string());
+            "Failed to read shader artifact: " + PathToUtf8(path));
     }
     return ShaderSuccess(stream.str());
 }
@@ -328,6 +329,10 @@ std::vector<RHIShaderDefine> BuildInProcessDefines(
 }
 
 struct InProcessSlangCompiler {
+    struct CachedSession {
+        Slang::ComPtr<slang::ISession> session;
+        std::unordered_map<std::string, uint64_t> file_revisions;
+    };
     InProcessSlangCompiler() {
         if (SLANG_FAILED(slang::createGlobalSession(global.writeRef()))) {
             global.setNull();
@@ -336,7 +341,7 @@ struct InProcessSlangCompiler {
 
     std::mutex mutex;
     Slang::ComPtr<slang::IGlobalSession> global;
-    std::unordered_map<std::string, Slang::ComPtr<slang::ISession>> sessions;
+    std::unordered_map<std::string, CachedSession> sessions;
 };
 
 InProcessSlangCompiler& SharedInProcessSlangCompiler() {
@@ -365,7 +370,7 @@ ShaderCompilerResult<std::vector<uint8_t>> CompileSlangInProcess(
     const std::string& input_path, RHIShaderTarget target,
     const std::string& entry_point,
     const ShaderCompileOptions& options) {
-    const auto source = ReadTextFile(input_path);
+    const auto source = ReadTextFile(PathFromUtf8(input_path));
     if (!source) {
         return ShaderFailure<std::vector<uint8_t>>(
             source.error, source.message);
@@ -418,18 +423,58 @@ ShaderCompilerResult<std::vector<uint8_t>> CompileSlangInProcess(
     target_desc.compilerOptionEntryCount =
         static_cast<uint32_t>(compiler_options.size());
 
-    const std::filesystem::path shader_path(input_path);
-    const std::string search_path = shader_path.parent_path().string();
+    const auto shader_path = PathFromUtf8(input_path);
+    const std::string search_path = PathToUtf8(shader_path.parent_path());
     const std::vector<RHIShaderDefine> defines =
         BuildInProcessDefines(target, options);
     const std::string session_key = BuildInProcessSessionKey(
         target, target_desc.profile, search_path, defines,
         options.enable_debug_info);
 
+    ShaderDependencyScanResult dependencies;
+    std::unordered_set<std::string> scanned, emitted;
+    ScanShaderDependencies(shader_path, &scanned, &emitted, &dependencies);
+    if (!dependencies.complete) {
+        return ShaderFailure<std::vector<uint8_t>>(
+            ShaderCompilerError::CompilationFailed,
+            "Cannot resolve a quoted shader include used by '" + input_path + "'");
+    }
+    std::unordered_map<std::string, uint64_t> current_revisions;
+    current_revisions.emplace(PathToUtf8(NormalizePathForKey(shader_path)),
+                              StableHashString(source.value));
+    // A Slang module is shared by all entry points in one source. Its identity
+    // includes dependencies, while a changed physical file invalidates the
+    // owning session below; changing only its name does not clear Slang's
+    // internal source-path/include cache.
+    std::string module_key = session_key + '|' + input_path + '|' + source.value;
+    for (const auto& dependency : dependencies.dependencies) {
+        const auto contents = ReadTextFile(dependency);
+        if (!contents) {
+            return ShaderFailure<std::vector<uint8_t>>(
+                ShaderCompilerError::CompilationFailed,
+                "Cannot read a shader include used by '" + input_path + "': " + contents.message);
+        }
+        const auto path = PathToUtf8(dependency);
+        current_revisions.emplace(path, StableHashString(contents.value));
+        module_key += "|include:" + path + '|' + contents.value;
+    }
+    auto& cached = compiler.sessions[session_key];
+    bool changed = !cached.session;
+    for (const auto& [path, previous] : cached.file_revisions) {
+        const auto current = current_revisions.find(path);
+        if (current != current_revisions.end()) {
+            if (current->second != previous) { changed = true; break; }
+        } else {
+            const auto contents = ReadTextFile(PathFromUtf8(path));
+            if (!contents || StableHashString(contents.value) != previous) {
+                changed = true;
+                break;
+            }
+        }
+    }
     Slang::ComPtr<slang::ISession> session;
-    const auto cached = compiler.sessions.find(session_key);
-    if (cached != compiler.sessions.end()) {
-        session = cached->second;
+    if (!changed) {
+        session = cached.session;
     } else {
         const char* search_paths[] = {search_path.c_str()};
         std::vector<slang::PreprocessorMacroDesc> macros;
@@ -454,23 +499,11 @@ ShaderCompilerResult<std::vector<uint8_t>> CompileSlangInProcess(
                 ShaderCompilerError::CompilerUnavailable,
                 "Failed to create an in-process Slang target session");
         }
-        compiler.sessions.emplace(session_key, session);
+        cached.session = session;
+        cached.file_revisions.clear();
     }
-
-    std::string module_key =
-        session_key + '|' + input_path + '|' + entry_point + '|' +
-        source.value;
-    // Slang sessions cache modules by name. Include dependency contents in the
-    // name so an edited .slangh cannot return a stale module from the reused
-    // process-wide session.
-    for (const std::filesystem::path& dependency :
-         ShaderCompiler::CollectSourceDependencies(input_path)) {
-        module_key += "|include:" + dependency.string() + '|';
-        const auto dependency_source = ReadTextFile(dependency);
-        module_key += dependency_source
-            ? dependency_source.value
-            : "<unreadable>";
-    }
+    for (const auto& [path, revision] : current_revisions)
+        cached.file_revisions.insert_or_assign(path, revision);
     const std::string module_name =
         "leisure_compile_" + HexHash(StableHashString(module_key));
     Slang::ComPtr<slang::IBlob> diagnostics;
@@ -714,7 +747,7 @@ ShaderArtifactCacheCleanupResult ShaderCompiler::CleanupArtifactCache(
             if (lhs.last_write_time != rhs.last_write_time) {
                 return lhs.last_write_time < rhs.last_write_time;
             }
-            return lhs.path.string() < rhs.path.string();
+            return PathToUtf8(lhs.path) < PathToUtf8(rhs.path);
         });
 
     for (const ArtifactCacheFile& file : remaining_files) {
@@ -788,14 +821,14 @@ ShaderCompiler::CompileSlangToBinary(
             ShaderCompilerError::InvalidTarget,
             "CompileSlangToBinary requires SPIR-V or DXIL target");
     }
-    const std::filesystem::path binary_output = output_path;
+    const auto binary_output = PathFromUtf8(output_path);
     if (!binary_output.empty()) {
         CleanupArtifactCacheOnceIfNeeded(binary_output);
         if (!options.force_recompile &&
-            IsCachedArtifactCurrent(input_path, binary_output)) {
+            IsCachedArtifactCurrent(PathFromUtf8(input_path), binary_output)) {
             LOG_DEBUG("Using cached shader artifact: {}",
-                      binary_output.string());
-            return ReadBinaryFile(binary_output.string());
+                      PathToUtf8(binary_output));
+            return ReadBinaryFile(PathToUtf8(binary_output));
         }
         if (binary_output.has_parent_path()) {
             std::error_code error;
@@ -805,13 +838,13 @@ ShaderCompiler::CompileSlangToBinary(
                 return ShaderFailure<std::vector<uint8_t>>(
                     ShaderCompilerError::ArtifactWriteFailed,
                     "Failed to create shader artifact directory: " +
-                        binary_output.parent_path().string());
+                        PathToUtf8(binary_output.parent_path()));
             }
         }
     }
 
     LOG_INFO("Compiling shader in process: {} -> {}", input_path,
-             binary_output.empty() ? "<memory>" : binary_output.string());
+             binary_output.empty() ? "<memory>" : PathToUtf8(binary_output));
     auto bytecode = CompileSlangInProcess(
         input_path, target, entry_point, options);
     if (!bytecode) return bytecode;
@@ -819,7 +852,7 @@ ShaderCompiler::CompileSlangToBinary(
         !WriteBinaryFile(binary_output, bytecode.value)) {
         return ShaderFailure<std::vector<uint8_t>>(
             ShaderCompilerError::ArtifactWriteFailed,
-            "Failed to write shader artifact: " + binary_output.string());
+            "Failed to write shader artifact: " + PathToUtf8(binary_output));
     }
     LOG_INFO("Shader compiled successfully: {} bytes", bytecode.value.size());
     return bytecode;
@@ -830,13 +863,13 @@ ShaderCompilerResult<std::string> ShaderCompiler::CompileSlangToMSL(
     const std::string& entry_point,
     const std::string& output_path,
     const ShaderCompileOptions& options) {
-    const std::filesystem::path msl_output = output_path;
+    const auto msl_output = PathFromUtf8(output_path);
     if (!msl_output.empty()) {
         CleanupArtifactCacheOnceIfNeeded(msl_output);
         if (!options.force_recompile &&
-            IsCachedArtifactCurrent(input_path, msl_output)) {
+            IsCachedArtifactCurrent(PathFromUtf8(input_path), msl_output)) {
             LOG_DEBUG("Using cached Metal shader artifact: {}",
-                      msl_output.string());
+                      PathToUtf8(msl_output));
             return ReadTextFile(msl_output);
         }
         if (msl_output.has_parent_path()) {
@@ -847,13 +880,13 @@ ShaderCompilerResult<std::string> ShaderCompiler::CompileSlangToMSL(
                 return ShaderFailure<std::string>(
                     ShaderCompilerError::ArtifactWriteFailed,
                     "Failed to create Metal shader artifact directory: " +
-                        msl_output.parent_path().string());
+                        PathToUtf8(msl_output.parent_path()));
             }
         }
     }
 
     LOG_INFO("Compiling Metal shader in process: {} -> {}", input_path,
-             msl_output.empty() ? "<memory>" : msl_output.string());
+             msl_output.empty() ? "<memory>" : PathToUtf8(msl_output));
     auto code = CompileSlangInProcess(
         input_path, RHIShaderTarget::MetalMSL, entry_point, options);
     if (!code) {
@@ -866,14 +899,14 @@ ShaderCompilerResult<std::string> ShaderCompiler::CompileSlangToMSL(
         return ShaderFailure<std::string>(
             ShaderCompilerError::ArtifactWriteFailed,
             "Failed to write Metal shader artifact: " +
-                msl_output.string());
+                PathToUtf8(msl_output));
     }
     return ShaderSuccess(std::move(source));
 }
 
 ShaderCompilerResult<std::vector<uint8_t>> ShaderCompiler::ReadBinaryFile(
     const std::string& filepath) {
-    std::ifstream file(filepath, std::ios::binary | std::ios::ate);
+    std::ifstream file(PathFromUtf8(filepath), std::ios::binary | std::ios::ate);
     if (!file.is_open()) {
         LOG_ERROR("Failed to open shader artifact: {}", filepath);
         return ShaderFailure<std::vector<uint8_t>>(

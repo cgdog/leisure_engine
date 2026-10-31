@@ -1,5 +1,6 @@
 #include <leisure/events/event_bus.h>
 #include <leisure/input/input_system.h>
+#include <leisure/ui/overlay_ui.h>
 
 #include <atomic>
 #include <thread>
@@ -534,6 +535,11 @@ TEST(InputSystemTest, KeyboardCaptureCancelsAndSuppressesActions) {
     EXPECT_TRUE(jump.WasReleasedThisFrame());
     EXPECT_EQ(jump.GetPhase(), InputActionPhase::Canceled);
 
+    // Capture does not manufacture a physical release; feed the real edge
+    // before the user presses Space again inside the UI.
+    input.ProcessEvent(
+        KeyEvent{.key = KeyCode::Space,
+                 .action = InputButtonAction::Release});
     input.BeginFrame();
     input.ProcessEvent(
         KeyEvent{.key = KeyCode::Space,
@@ -563,6 +569,143 @@ TEST(InputSystemTest, KeyboardCaptureCancelsAndSuppressesActions) {
 
     EXPECT_TRUE(jump.IsPressed());
     EXPECT_TRUE(jump.WasPressedThisFrame());
+}
+
+TEST(InputSystemTest, CaptureTransitionPreservesRawKeyboardEdgesAndModifiers) {
+    InputSystem input;
+    const IKeyboardDevice* keyboard = input.GetKeyboard();
+    const auto control = ToMask(InputModifier::Control);
+
+    input.BeginFrame();
+    input.ProcessEvent(KeyEvent{
+        .key = KeyCode::S, .action = InputButtonAction::Press,
+        .modifiers = control});
+    input.SetCaptureState({.keyboard = true});
+    input.Update();
+    EXPECT_TRUE(keyboard->IsKeyDown(KeyCode::S));
+    EXPECT_TRUE(keyboard->WasKeyPressedThisFrame(KeyCode::S));
+    EXPECT_EQ(keyboard->GetPressedModifiersThisFrame(KeyCode::S), control);
+
+    input.BeginFrame();
+    input.ProcessEvent(KeyEvent{
+        .key = KeyCode::S, .action = InputButtonAction::Release,
+        .modifiers = control});
+    input.SetCaptureState({});
+    input.Update();
+    EXPECT_FALSE(keyboard->IsKeyDown(KeyCode::S));
+    EXPECT_TRUE(keyboard->WasKeyReleasedThisFrame(KeyCode::S));
+    EXPECT_EQ(keyboard->GetReleasedModifiersThisFrame(KeyCode::S), control);
+}
+
+TEST(InputSystemTest, CaptureTransitionPreservesRawMouseAndSuppressesReplay) {
+    InputSystem input;
+    auto& gameplay = input.CreateActionMap("Gameplay");
+    auto& fire = gameplay.AddAction("Fire", InputActionValueType::Button);
+    fire.AddBinding(InputBinding::CreateMouseButton(MouseButton::Left));
+    gameplay.Enable();
+    const IMouseDevice* mouse = input.GetMouse();
+
+    input.BeginFrame();
+    input.ProcessEvent(MouseMoveEvent{.position = Vec2(10, 10)});
+    input.ProcessEvent(MouseButtonEvent{
+        .button = MouseButton::Left, .action = InputButtonAction::Press});
+    input.Update();
+    ASSERT_TRUE(fire.IsPressed());
+
+    // This is the engine order: platform release, previous frame's UI capture
+    // ownership, action update, then raw input consumed by retained OverlayUI.
+    input.BeginFrame();
+    input.ProcessEvent(MouseButtonEvent{
+        .button = MouseButton::Left, .action = InputButtonAction::Release});
+    input.ProcessEvent(MouseMoveEvent{.position = Vec2(14, 13)});
+    input.ProcessEvent(MouseScrollEvent{.offset = Vec2(0, 2)});
+    input.SetCaptureState({.mouse = true});
+    input.Update();
+    EXPECT_FALSE(mouse->IsButtonDown(MouseButton::Left));
+    EXPECT_TRUE(mouse->WasButtonReleasedThisFrame(MouseButton::Left));
+    EXPECT_EQ(mouse->GetDelta(), Vec2(4, 3));
+    EXPECT_EQ(mouse->GetScrollDelta(), Vec2(0, 2));
+    EXPECT_TRUE(fire.WasReleasedThisFrame());
+    EXPECT_FALSE(fire.IsPressed());
+
+    input.BeginFrame();
+    input.ProcessEvent(MouseButtonEvent{
+        .button = MouseButton::Left, .action = InputButtonAction::Press});
+    input.Update();
+    EXPECT_TRUE(mouse->IsButtonDown(MouseButton::Left));
+    EXPECT_FALSE(fire.IsPressed());
+
+    input.BeginFrame();
+    input.SetCaptureState({});
+    input.Update();
+    EXPECT_TRUE(mouse->IsButtonDown(MouseButton::Left));
+    EXPECT_FALSE(fire.IsPressed());
+    EXPECT_FALSE(fire.WasPressedThisFrame());
+
+    input.BeginFrame();
+    input.ProcessEvent(MouseButtonEvent{
+        .button = MouseButton::Left, .action = InputButtonAction::Release});
+    input.Update();
+    input.BeginFrame();
+    input.ProcessEvent(MouseButtonEvent{
+        .button = MouseButton::Left, .action = InputButtonAction::Press});
+    input.Update();
+    EXPECT_TRUE(fire.WasPressedThisFrame());
+}
+
+TEST(InputSystemTest, RetainedClickSurvivesCaptureOnItsReleaseFrame) {
+    InputSystem input;
+    UiContext ui;
+    ui.SetViewportSize(Vec2(640, 480));
+    auto button = ui.CreateButton("Sculpt");
+    LayoutStyle layout;
+    layout.width = UiLength::Px(120);
+    layout.height = UiLength::Px(40);
+    ui.SetLayout(button, layout);
+    ui.Tree().AddChild(ui.Tree().GetRoot(), button);
+    ui.SetCommand(button, "sculpt");
+    int commands = 0;
+    ui.Commands().Register("sculpt", [&](const CommandContext&) { ++commands; });
+    const auto overlay_input = [&]() {
+        const auto* mouse = input.GetMouse();
+        UiInputFrame frame;
+        frame.pointer_events.push_back(UiPointerEvent{
+            .type = UiPointerEventType::Move,
+            .position = mouse->GetPosition()});
+        if (mouse->WasButtonPressedThisFrame(MouseButton::Left)) {
+            frame.pointer_events.push_back(UiPointerEvent{
+                .type = UiPointerEventType::Down,
+                .position = mouse->GetPosition(),
+                .button = MouseButton::Left});
+        }
+        if (mouse->WasButtonReleasedThisFrame(MouseButton::Left)) {
+            frame.pointer_events.push_back(UiPointerEvent{
+                .type = UiPointerEventType::Up,
+                .position = mouse->GetPosition(),
+                .button = MouseButton::Left});
+        }
+        ui.ProcessInput(frame);
+    };
+
+    input.BeginFrame();
+    input.ProcessEvent(MouseMoveEvent{.position = Vec2(10, 10)});
+    input.ProcessEvent(MouseButtonEvent{
+        .button = MouseButton::Left, .action = InputButtonAction::Press});
+    input.SetCaptureState({.keyboard = ui.WantsKeyboardCapture(),
+                           .mouse = ui.WantsPointerCapture()});
+    input.Update();
+    overlay_input();
+    EXPECT_EQ(commands, 0);
+    ASSERT_TRUE(ui.WantsPointerCapture());
+
+    input.BeginFrame();
+    input.ProcessEvent(MouseButtonEvent{
+        .button = MouseButton::Left, .action = InputButtonAction::Release});
+    input.SetCaptureState({.keyboard = ui.WantsKeyboardCapture(),
+                           .mouse = ui.WantsPointerCapture()});
+    input.Update();
+    overlay_input();
+    EXPECT_EQ(commands, 1);
 }
 
 TEST(InputSystemTest, TextInputEventsAreConsumedOncePerFrame) {
