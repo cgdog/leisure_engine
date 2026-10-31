@@ -715,7 +715,7 @@ struct Engine::FrameRunContext {
       RHISwapchainCapture capture;
       std::string write_error;
       if (engine->swapchain_->CaptureImage(*image_index, &capture) &&
-          tooling::WriteScreenshot(std::filesystem::u8path(engine->screenshot_request_path_),
+          tooling::WriteScreenshot(PathFromUtf8(engine->screenshot_request_path_),
                                    capture.width, capture.height,
                                    capture.rgba8, &write_error)) {
         LOG_INFO("Saved screenshot '{}'", engine->screenshot_request_path_);
