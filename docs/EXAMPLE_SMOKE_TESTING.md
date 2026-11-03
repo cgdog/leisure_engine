@@ -76,10 +76,13 @@ Expected files:
 - `artifacts/example_smoke/current/<example>.run.log`
 - `artifacts/example_smoke/current/summary.json`
 
-The perf report uses `schema_version: 7`. The runner fails the example if the
+The perf report uses `schema_version: 8`. It records the actual `rhi_device`
+adapter name and `render_width`/`render_height`, so hybrid-GPU and resolution
+comparisons do not silently measure different hardware or workloads.
+The runner fails the example if the
 report is missing required draw-count, CPU/GPU RenderGraph timing,
 RenderGraph timing summary, CPU scope timing summary, or transient-pool
-telemetry fields. Schema 7 also requires CPU process/tracked allocation memory
+telemetry fields. It also requires CPU process/tracked allocation memory
 and GPU usage/budget fields, with allocator-detail availability reported
 explicitly. The summary objects record CPU/GPU pass counts, CPU scope
 counts, total time, max time, and whether GPU timing data was available for

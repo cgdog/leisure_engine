@@ -24,9 +24,26 @@ int main(int argc, char **argv) {
        split = false, orbit = false, walk = false, proxy = false,
        offscreen = false, validate_lifecycle = false, instances = false;
   int camera_index = 0;
+  bool fullscreen = false, uncapped = false;
+  uint32_t width = 1200, height = 800;
   std::string asset = "game://gaussian_splatting/bonsai.ply";
   for (int i = 1; i < argc; ++i) {
     std::string_view arg(argv[i]);
+    if (arg == "--fullscreen")
+      fullscreen = true;
+    if (arg == "--uncapped")
+      uncapped = true;
+    if (arg.starts_with("--width=") || arg.starts_with("--height=")) {
+      const bool is_width = arg.starts_with("--width=");
+      uint64_t size = 0;
+      if (!examples::detail::ParseUnsigned(
+              std::string(arg.substr(is_width ? 8 : 9)), &size) ||
+          size == 0 || size > 16384) {
+        LOG_ERROR("Window dimensions must be between 1 and 16384: {}", arg);
+        return 1;
+      }
+      (is_width ? width : height) = uint32_t(size);
+    }
     if (arg == "--synthetic")
       synthetic = true;
     if (arg == "--validate-lifecycle") {
@@ -71,8 +88,15 @@ int main(int argc, char **argv) {
   EngineConfig config;
   config.application_name = "Gaussian Splatting";
   config.window_title = "Leisure Engine | 3DGS Bonsai";
-  config.window_width = 1200;
-  config.window_height = 800;
+  config.window_width = width;
+  config.window_height = height;
+  config.window_mode = fullscreen ? WindowMode::BorderlessFullscreen
+                                  : WindowMode::Windowed;
+  if (uncapped)
+    config.presentation_policy = PresentationPolicy::UncappedAllowTearing;
+  // Prefer the discrete GPU on hybrid laptops. Explicit shared CLI overrides
+  // are applied below, so integrated-GPU regression runs remain available.
+  config.graphics_adapter_preference = RHIAdapterPreference::HighPerformance;
   config.enable_performance_stats = true;
   config.enable_tool_ui = true;
   config.performance_stats.enable_gpu_timestamps = true;
@@ -86,6 +110,10 @@ int main(int argc, char **argv) {
   Engine engine;
   if (!engine.Initialize(config))
     return 1;
+  const std::string device_name = engine.GetRenderer()->GetDeviceName();
+  LOG_INFO("3DGS GPU: {} ({}x{})", device_name,
+           engine.GetRenderer()->GetRenderWidth(),
+           engine.GetRenderer()->GetRenderHeight());
   GaussianHandle handle;
   GaussianAssetData synthetic_data;
   if (synthetic) {
@@ -241,6 +269,10 @@ int main(int argc, char **argv) {
       ui.Text(synthetic ? "Synthetic overlap / anisotropic projection"
                         : "Mip-NeRF 360 / Bonsai");
       ui.Text("GPU projection + SH0-3 + stable radix sort");
+      ui.Text("GPU: " + device_name);
+      ui.Text("Render size: " +
+              std::to_string(engine.GetRenderer()->GetRenderWidth()) + " x " +
+              std::to_string(engine.GetRenderer()->GetRenderHeight()));
       ui.Text("Drag to orbit; wheel to zoom; WASD/QE to pan");
       if (ui.Checkbox("Visible", &visible))
         node->SetVisible(visible);

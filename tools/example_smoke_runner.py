@@ -152,7 +152,7 @@ def _validate_baseline_manifest_entry(
         )
     return ("fail" if errors else "pass"), errors
 
-PERF_SCHEMA_VERSION = 7
+PERF_SCHEMA_VERSION = 8
 REQUIRED_PERF_KEYS = {
     "schema_version",
     "frames",
@@ -161,6 +161,9 @@ REQUIRED_PERF_KEYS = {
     "fixed_delta_time",
     "screenshot",
     "rhi_backend",
+    "rhi_device",
+    "render_width",
+    "render_height",
     "fps",
     "frame_time_ms",
     "raw_frame_time_ms",
@@ -790,6 +793,9 @@ def run_self_test() -> int:
         "fixed_delta_time": 1.0 / 60.0,
         "screenshot": "artifacts/primitives.bmp",
         "rhi_backend": "Vulkan",
+        "rhi_device": "Synthetic test adapter",
+        "render_width": 1200,
+        "render_height": 800,
         "fps": 60.0,
         "frame_time_ms": 16.6667,
         "raw_frame_time_ms": 16.6667,

@@ -273,7 +273,10 @@ TEST_P(GaussianGPU,
         return combined;
       };
   std::mt19937 rng(1234);
-  for (uint32_t n : {1u, 257u, 65537u, 1'048'577u}) {
+  // Include partial/full bitmask words and workgroups as well as multi-level
+  // scans; compare both keys and original indices to the CPU stable sort.
+  for (uint32_t n : {1u, 31u, 32u, 33u, 255u, 256u, 257u, 65537u,
+                     1'048'577u}) {
     std::vector<UVec2> source(n);
     for (uint32_t i = 0; i < n; ++i)
       source[i] = UVec2(i % 11 == 0 ? UINT32_MAX : rng() % 997, i);

@@ -907,7 +907,9 @@ The current pre-game readiness review is tracked in
 The proposed 3D Gaussian Splatting integration, learning resources, and staged
 implementation checklist are documented in
 [3DGS Integration Plan (Chinese)](docs/3DGS_INTEGRATION_PLAN_ZH.md).
-This is a design plan; 3DGS rendering is not implemented yet.
+Forward 3DGS is implemented; see the [implementation and limits](docs/3DGS_IMPLEMENTATION_ZH.md).
+The Bonsai viewer prefers a high-performance GPU on hybrid systems and reports
+the actual adapter and render size. Use Release builds for performance comparisons.
 
 ## Known Limitations
 

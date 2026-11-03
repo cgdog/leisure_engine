@@ -459,7 +459,7 @@ public:
 
         output << std::fixed << std::setprecision(4);
         output << "{\n";
-        output << "  \"schema_version\": 7,\n";
+        output << "  \"schema_version\": 8,\n";
         output << "  \"frames\": " << frame_count_ << ",\n";
         output << "  \"fixed_frame_mode\": "
                << (options_.fixed_frame_mode ? "true" : "false") << ",\n";
@@ -470,6 +470,14 @@ public:
                << detail::JsonEscape(options_.screenshot_path) << "\",\n";
         output << "  \"rhi_backend\": \""
                << detail::JsonEscape(snapshot.rhi_backend_name) << "\",\n";
+        const auto* renderer = engine.GetRenderer();
+        output << "  \"rhi_device\": \""
+               << detail::JsonEscape(renderer ? renderer->GetDeviceName() : "")
+               << "\",\n";
+        output << "  \"render_width\": "
+               << (renderer ? renderer->GetRenderWidth() : 0) << ",\n";
+        output << "  \"render_height\": "
+               << (renderer ? renderer->GetRenderHeight() : 0) << ",\n";
         output << "  \"fps\": " << snapshot.fps << ",\n";
         output << "  \"frame_time_ms\": " << snapshot.frame_time_ms << ",\n";
         output << "  \"raw_frame_time_ms\": "
