@@ -10,6 +10,18 @@ cmake -S . -B build
 cmake --build build --config Debug
 ```
 
+For macOS Apple Silicon, use `cmake --preset dev-macos-arm64`,
+`cmake --build --preset dev-macos-arm64`, and
+`ctest --preset test-macos-arm64`. This macOS-only preset sets
+`CMAKE_OSX_ARCHITECTURES=arm64`, uses Ninja Multi-Config, and enables examples
+and no-window tests with the editor and display gates disabled. Install Ninja,
+an Apple toolchain with the macOS SDK, Python 3, and arm64-compatible Vulkan
+and Slang SDKs. Debug is the default build/test configuration; use
+`--config Release` for the build and `-C Release` for CTest to select Release.
+Runtime outputs live under `build/presets/dev-macos-arm64/bin/<Config>`.
+Preset parsing on another host does not validate macOS compilation or native
+Metal/Vulkan behavior; run the commands on a Mac for that evidence.
+
 Plain CMake builds compile all target-platform backends: D3D12 and Vulkan on
 Windows, Metal and Vulkan on macOS, and Vulkan on Linux. The CMake configure no
 longer selects a default or prunes a supported backend. Set

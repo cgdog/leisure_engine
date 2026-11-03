@@ -222,7 +222,29 @@ ctest --preset test-windows-d3d12
 Use `cmake --preset editor-compile` followed by
 `cmake --build --preset editor-compile` for the parked editor compile gate.
 
-Build an optimized configuration from the same generated build tree:
+On macOS, the Apple Silicon preset explicitly targets `arm64` and enables
+examples and no-window tests. It requires Ninja, an Apple toolchain with the
+macOS SDK (Xcode or Command Line Tools), Python 3 for the tests, and the Vulkan
+and Slang SDKs described above with arm64-compatible libraries. Both Metal and
+Vulkan are compiled; the preset is available only on macOS.
+
+```sh
+cmake --preset dev-macos-arm64
+cmake --build --preset dev-macos-arm64
+ctest --preset test-macos-arm64
+```
+
+This preset uses Ninja Multi-Config and defaults to Debug for builds and tests.
+Executables and assets are staged under
+`build/presets/dev-macos-arm64/bin/Debug`. To build and test Release in the same
+build tree (with outputs under `bin/Release`), use:
+
+```sh
+cmake --build --preset dev-macos-arm64 --config Release
+ctest --preset test-macos-arm64 -C Release
+```
+
+For a plain build using a multi-configuration generator, build Release with:
 
 ```sh
 cmake --build build --config Release

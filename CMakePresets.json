@@ -25,6 +25,26 @@
       }
     },
     {
+      "name": "dev-macos-arm64",
+      "displayName": "macOS ARM64 development and tests",
+      "description": "Builds the macOS Metal and Vulkan backends for Apple Silicon, examples, and all no-window tests.",
+      "generator": "Ninja Multi-Config",
+      "binaryDir": "${sourceDir}/build/presets/${presetName}",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "cacheVariables": {
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "LEISURE_BUILD_EXAMPLES": "ON",
+        "LEISURE_BUILD_EDITOR": "OFF",
+        "LEISURE_BUILD_TESTS": "ON",
+        "LEISURE_ENABLE_DISPLAY_SMOKE_TESTS": "OFF",
+        "LEISURE_ENABLE_RHI_WINDOW_CONFORMANCE": "OFF"
+      }
+    },
+    {
       "name": "editor-compile",
       "displayName": "Windows editor compile gate",
       "binaryDir": "${sourceDir}/build/presets/${presetName}",
@@ -48,6 +68,17 @@
       "jobs": 8
     },
     {
+      "name": "dev-macos-arm64",
+      "configurePreset": "dev-macos-arm64",
+      "configuration": "Debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "jobs": 8
+    },
+    {
       "name": "editor-compile",
       "configurePreset": "editor-compile",
       "configuration": "Debug",
@@ -58,6 +89,24 @@
     }
   ],
   "testPresets": [
+    {
+      "name": "test-macos-arm64",
+      "displayName": "macOS ARM64 no-window test gate",
+      "configurePreset": "dev-macos-arm64",
+      "configuration": "Debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "jobs": 8,
+        "noTestsAction": "error"
+      }
+    },
     {
       "name": "test-windows-d3d12",
       "displayName": "Windows D3D12 no-window test gate",
