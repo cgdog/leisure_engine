@@ -19,6 +19,8 @@ target_sources(${engine_name}
     src/core/model_importer_registry.cpp
     src/core/render_asset_manager.cpp
     src/core/resource_manager.cpp
+    src/core/gaussian_asset.cpp
+    src/render/gaussian_splat_renderer.cpp
     src/core/texture_mip_chain.cpp
     src/core/camera.cpp
     src/core/transform.cpp
@@ -336,6 +338,15 @@ if(LEISURE_BUILD_TESTS)
     add_test(NAME leisure_audio_system_tests COMMAND leisure_audio_system_tests)
 
     add_executable(leisure_resource_locator_tests)
+    add_executable(leisure_gaussian_tests tests/gaussian_asset_tests.cpp)
+    target_link_libraries(leisure_gaussian_tests PRIVATE leisure_engine GTest::gtest_main)
+    add_test(NAME leisure_gaussian_tests COMMAND leisure_gaussian_tests)
+    add_executable(leisure_gaussian_gpu_tests tests/gaussian_gpu_tests.cpp)
+    target_link_libraries(leisure_gaussian_gpu_tests PRIVATE leisure_engine GTest::gtest_main)
+    target_include_directories(leisure_gaussian_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(leisure_gaussian_gpu_tests PRIVATE
+        LEISURE_GAUSSIAN_SHADER_DIR="${CMAKE_CURRENT_SOURCE_DIR}/shaders/gaussian_splatting")
+    add_test(NAME leisure_gaussian_gpu_tests COMMAND leisure_gaussian_gpu_tests)
     target_sources(leisure_resource_locator_tests
         PRIVATE
             tests/resource_locator_tests.cpp

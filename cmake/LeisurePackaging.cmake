@@ -12,6 +12,7 @@ set(LEISURE_PACKAGE_TARGETS
     physics_falling
     physics_character
     instancing
+    gaussian_splatting
     render_texture
     post_processing
     pbr_refraction
@@ -167,6 +168,19 @@ install(
         "${PROJECT_SOURCE_DIR}/examples/audio/ui.mp3"
     DESTINATION "resources/game/audio")
 install(FILES "${PROJECT_SOURCE_DIR}/Readme.md" DESTINATION ".")
+
+# Only the authored fixture is redistributable here. Never sweep a downloaded
+# Bonsai asset from the staged runtime directory into the package.
+install(DIRECTORY "${PROJECT_SOURCE_DIR}/examples/gaussian_splatting/assets/"
+    DESTINATION "resources/game/gaussian_splatting")
+install(FILES "${PROJECT_SOURCE_DIR}/examples/gaussian_splatting/README.md"
+    DESTINATION "examples/gaussian_splatting")
+install(FILES
+    "${PROJECT_SOURCE_DIR}/docs/3DGS_IMPLEMENTATION_ZH.md"
+    "${PROJECT_SOURCE_DIR}/docs/3DGS_INTEGRATION_PLAN_ZH.md"
+    DESTINATION "docs")
+install(FILES "${PROJECT_SOURCE_DIR}/tools/fetch_gaussian_bonsai.py"
+    DESTINATION "tools")
 
 if(APPLE AND "VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
     get_filename_component(_leisure_vulkan_library_dir

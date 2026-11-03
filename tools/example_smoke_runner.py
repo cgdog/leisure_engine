@@ -30,6 +30,7 @@ class ExampleSpec:
 
 
 EXAMPLES: dict[str, ExampleSpec] = {
+    "gaussian_splatting": ExampleSpec("gaussian_splatting", "gaussian_splatting", ("--synthetic", "--no-ui")),
     "primitives": ExampleSpec("primitives", "primitives"),
     "gltf_demo": ExampleSpec("gltf_demo", "gltf_demo"),
     "directional_shadow": ExampleSpec(

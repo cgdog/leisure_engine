@@ -123,6 +123,10 @@ struct ModelInstantiationOptions {
  */
 class RenderAssetManager {
 public:
+  /** Loads/caches a prepared PLY using the logical resource locator and exact
+   * import settings. Error output is optional; failed loads never enter cache. */
+  GaussianHandle LoadGaussianAsset(const std::string &identifier,
+      const GaussianImportSettings &settings = {}, std::string *error = nullptr);
   /** Creates a facade over non-owning resource and renderer services. */
   RenderAssetManager(ResourceManager *resources, IRenderer *renderer);
 
@@ -257,6 +261,7 @@ private:
   std::unordered_map<std::string, ShaderAssetRecord> shader_asset_records_;
   std::unordered_map<std::string, TechniqueHandle> compute_pipelines_;
   std::unordered_map<std::string, MeshHandle> meshes_;
+  std::unordered_map<std::string, GaussianHandle> gaussians_;
   // Model imports are immutable after loading. Reuse their resolved material
   // resources across scene instances so repeated props remain eligible for
   // conservative automatic instancing.

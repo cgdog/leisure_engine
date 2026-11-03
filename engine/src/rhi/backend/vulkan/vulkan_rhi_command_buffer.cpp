@@ -1035,8 +1035,11 @@ public:
         return false;
       }
     }
+    if (depth_ops.depth_read_only && (depth_ops.load_op != RHIAttachmentLoadOp::Load ||
+        depth_ops.store_op != RHIAttachmentStoreOp::Store)) return false;
     if (depth_texture &&
-        !TransitionTexture(depth_texture, 0, RHITextureState::DepthWrite)) {
+        !TransitionTexture(depth_texture, 0, depth_ops.depth_read_only ?
+            RHITextureState::DepthRead : RHITextureState::DepthWrite)) {
       return false;
     }
 
@@ -1064,7 +1067,8 @@ public:
       depth_attachment.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
       depth_attachment.imageView = NativeImageView(depth_texture);
       depth_attachment.imageLayout =
-          VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+          depth_ops.depth_read_only ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL :
+                                     VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
       depth_attachment.loadOp = ToVkLoadOp(depth_ops.load_op);
       depth_attachment.storeOp = ToVkStoreOp(depth_ops.store_op);
       depth_attachment.clearValue.depthStencil = {

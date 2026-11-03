@@ -2,6 +2,8 @@
 
 ## Resource pipeline
 
+- Gaussian assets use `ResourceManager::PrepareGaussianAsset` / `LoadGaussianPly` for CPU-only strict GraphDeco PLY parsing, then owner-thread `IRenderer::CreateGaussianAsset`; `RenderAssetManager::LoadGaussianAsset` provides synchronous exact-settings caching. Supports ASCII/binary little-endian SH0–3; reject unsupported/list/extra-element schemas, nonfinite values, invalid scales/quaternions and budget overflow. Import basis is orthogonal (reflection allowed); SH retains source-direction basis. GPU storage is immutable and chunked to device limits. Components borrow generational handles; detach CPU snapshots before destruction, GPU storage retires with frame slots. No training dependency or automatic downloads.
+
 - `ResourceLocator` resolves UTF-8 logical identifiers across ordered mounts into native physical paths and reports detailed failures. For missing endpoints, canonicalize the deepest existing prefix before appending the missing suffix so Windows permissions and symlink escape checks behave consistently.
 - `ResourceLocator::Describe` emits physical mount/resolved paths as UTF-8, including Chinese and supplementary Unicode. Diagnostics for a missing file must not throw an ANSI conversion exception while trying to describe the original resource failure.
 - `ResourceManager` loads images (including HDR/EXR and KTX2/Basis), procedural meshes, glTF/GLB, OBJ/FBX model resources, and environment sources; normalized cache keys prevent duplicate loads.

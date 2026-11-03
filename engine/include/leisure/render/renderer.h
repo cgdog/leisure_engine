@@ -2,6 +2,7 @@
 #define LEISURE_RENDER_RENDERER_H
 
 #include "leisure/render/frame_data.h"
+#include "leisure/render/frame_pipeline.h"
 #include "leisure/render/handles.h"
 #include "leisure/render/material.h"
 #include "leisure/render/render_graph.h"
@@ -395,6 +396,18 @@ struct RenderThreadingStats {
  */
 class IRenderer {
 public:
+  /** Uploads an immutable Gaussian asset. Failure returns an invalid handle.
+   * Call on the renderer owner thread, outside frame recording. */
+  virtual GaussianHandle CreateGaussianAsset(const struct GaussianAssetData &) { return {}; }
+  /** Retires GPU storage. Caller must first drain CPU frame snapshots referencing
+   * this handle, and detach/replace components. */
+  virtual void DestroyGaussianAsset(GaussianHandle) {}
+  /** Appends the Gaussian composite to explicit HDR/depth graph outputs.
+   * Offscreen callers provide real target dimensions and complete view/projection
+   * matrices in frame.views. Call after opaque and before ordinary transparency.
+   * Default Forward scenes invoke this automatically. */
+  virtual SceneRenderGraphOutputs AddGaussianSplatPasses(RenderGraph &, uint32_t,
+      const RenderFrameData &, SceneRenderGraphOutputs inputs, uint32_t, uint32_t) { return inputs; }
   /** Callback used to append late graph passes after scene rendering. */
   using LateRenderGraphCallback =
       std::function<void(RenderGraph &, const RenderFrameData &, uint32_t)>;

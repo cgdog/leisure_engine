@@ -344,6 +344,10 @@ if(LEISURE_BUILD_EXAMPLES)
     # All examples share one runtime output directory. Prepare its assets in a
     # single target so parallel example links never race on copy_directory.
     add_custom_target(leisure_example_assets ALL
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/gaussian_splatting"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${PROJECT_SOURCE_DIR}/examples/gaussian_splatting/assets/two_gaussians.ply"
+                "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/gaussian_splatting/two_gaussians.ply"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/gltf_demo"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/gltf_demo/DamagedHelmet.glb"
@@ -489,7 +493,7 @@ if(LEISURE_BUILD_EXAMPLES)
             deferred_rendering terrain pbr_refraction pbr_scattering
             audio_demo serialization_demo model_loading custom_mesh
             multithreaded_rendering retained_runtime_ui scene_picking
-            tower_defense island_outpost)
+            tower_defense island_outpost gaussian_splatting)
         if(TARGET ${leisure_example_target})
             add_dependencies(${leisure_example_target} leisure_example_assets)
         endif()

@@ -739,6 +739,25 @@ TEST(RenderGraphTest, CompileReportsAttachmentLoadStoreClearOps) {
   EXPECT_EQ(backbuffer_use.ops.store_op, RenderGraphStoreOp::Store);
 }
 
+TEST(RenderGraphTest, ReadOnlyDepthPreservesVersionAndProducerBeforeLaterWrites) {
+  RenderGraph graph;
+  RenderTextureDesc desc;desc.width=64;desc.height=64;desc.format=RHIFormat::D32_SFLOAT;
+  const auto allocation=graph.CreateTexture(desc);
+  RenderGraphTextureView written,read;
+  std::vector<std::string> order;
+  AddTrackedPass(&graph,"opaque",&order,[&](auto &b){written=b.WriteDepth(allocation,RenderGraphAttachmentOps::ClearDepthStore(1));});
+  AddTrackedPass(&graph,"gaussians",&order,[&](auto &b){read=b.ReadDepthAttachment(written);});
+  AddTrackedPass(&graph,"transparent",&order,[&](auto &b){b.WriteDepth(read,RenderGraphAttachmentOps::LoadStore());});
+  EXPECT_EQ(read.texture,written.texture);
+  const auto compiled=graph.Compile();ASSERT_TRUE(compiled.valid);
+  ASSERT_EQ(compiled.attachment_uses.size(),3u);
+  EXPECT_EQ(compiled.attachment_uses[1].access,RenderGraphTextureAccess::DepthRead);
+  EXPECT_EQ(compiled.attachment_uses[1].ops.load_op,RenderGraphLoadOp::Load);
+  EXPECT_EQ(compiled.attachment_uses[1].ops.store_op,RenderGraphStoreOp::Store);
+  EXPECT_TRUE(graph.Execute({}));
+  EXPECT_EQ(order,(std::vector<std::string>{"opaque","gaussians","transparent"}));
+}
+
 TEST(RenderGraphTest, ExecuteContextExposesCurrentPassAttachmentOps) {
   RenderGraph graph;
   std::vector<RenderGraphLoadOp> observed_loads;

@@ -1,6 +1,6 @@
 # Leisure Engine 3D Gaussian Splatting 接入方案
 
-状态：设计方案，尚未实现。面向开发者手动、分阶段实现。
+状态：基础 Forward 路线已实现（2026-11-03），包含 Bonsai example、D3D12/Vulkan 运行验证。本文保留原始分阶段设计；实际接口、验证覆盖和后续缺项以 [实现说明](3DGS_IMPLEMENTATION_ZH.md) 为准，不能把下文全部验收项视为已完成。
 
 - 编写日期：2026-10-31。
 - 代码基线：本地 `feat/3dgs` 分支，提交 `1b9b8fe4dd8beb12c5d37294e565db291c3a42fc`。
@@ -557,7 +557,7 @@ RHI 的 indirect / storage texture 改动只在 M6 选择对应优化时增加�
 
 ### 12.3 开发时的检查命令
 
-遵循 [现有 smoke 流程](EXAMPLE_SMOKE_TESTING.md)。以下是**未来完成对应目标后的建议命令**，本提交没有新增这些 target，也没有执行它们：
+遵循 [现有 smoke 流程](EXAMPLE_SMOKE_TESTING.md)。基础目标已经提供；多配置生成器的执行文件位于 `build/bin/Debug`，最新可运行命令见 [示例说明](../examples/gaussian_splatting/README.md)：
 
 ```powershell
 cmake -S . -B build -DLEISURE_BUILD_TESTS=ON

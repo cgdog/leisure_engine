@@ -799,6 +799,20 @@ RenderGraphPassBuilder::ReadSampledTexture(RenderGraphTextureView texture) {
   return ReadSampledTexture(texture.texture, texture.range);
 }
 
+RenderGraphTextureView RenderGraphPassBuilder::ReadDepthAttachment(RenderGraphTextureView texture) {
+  if (texture.IsValid()) {
+    uses_.push_back({
+      .resource = texture.IsImported() ? RenderGraphResource::Texture(texture.imported_texture)
+                                      : RenderGraphResource::TransientTexture(texture.texture),
+      .access = RenderGraphTextureAccess::DepthRead,
+      .attachment_ops = RenderGraphAttachmentOps::LoadStore(),
+      .texture_range = texture.range,
+    });
+  }
+  texture.access = RenderGraphTextureAccess::DepthRead;
+  return texture;
+}
+
 void RenderGraphPassBuilder::ReadStorageBuffer(BufferHandle buffer,
                                                RenderGraphBufferRange range) {
   if (buffer != INVALID_BUFFER) {
@@ -1704,7 +1718,7 @@ void RenderGraphCompiler::BuildResourcePlan(
           : has_import_contract     ? imported_final_state
                                     : use_state;
 
-      if (!use.buffer && use_writes) {
+      if (!use.buffer && (use_writes || use.access == RenderGraphTextureAccess::DepthRead)) {
         result.attachment_uses.push_back({
             .resource = use.resource,
             .pass_order = order_index,

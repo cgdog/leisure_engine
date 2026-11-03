@@ -772,6 +772,9 @@ public:
   ReadSampledTexture(RenderGraphTextureHandle texture,
                      RenderGraphTextureSubresourceRange range = {});
   RenderGraphTextureView ReadSampledTexture(RenderGraphTextureView texture);
+  /** Tests depth without modifying it; consumes the supplied depth version.
+   * The recorder must use a read-only depth attachment with Load/Store. */
+  RenderGraphTextureView ReadDepthAttachment(RenderGraphTextureView texture);
   /** Declares a storage-buffer read. */
   void ReadStorageBuffer(BufferHandle buffer,
                          RenderGraphBufferRange range = {});

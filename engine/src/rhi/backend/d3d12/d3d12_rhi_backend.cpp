@@ -310,8 +310,11 @@ bool IsBlockCompressed(RHIFormat format) {
 D3D12_RESOURCE_STATES ToD3D12TextureState(RHITextureState state) {
   switch (state) {
   case RHITextureState::ShaderRead:
-  case RHITextureState::DepthRead:
     return D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
+           D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+  case RHITextureState::DepthRead:
+    return D3D12_RESOURCE_STATE_DEPTH_READ |
+           D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
   case RHITextureState::ShaderWrite:
     return D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
@@ -1832,9 +1835,10 @@ public:
                                 : D3D12_CPU_DESCRIPTOR_HANDLE{};
   }
   D3D12_CPU_DESCRIPTOR_HANDLE DSV(uint32_t layer = 0,
-                                  uint32_t mip = 0) const {
+                                  uint32_t mip = 0, bool read_only = false) const {
     const size_t index = SubresourceIndex(layer, mip);
-    return index < dsvs_.size() ? dsvs_[index].cpu
+    const auto &views = read_only ? read_only_dsvs_ : dsvs_;
+    return index < views.size() ? views[index].cpu
                                 : D3D12_CPU_DESCRIPTOR_HANDLE{};
   }
   D3D12_CPU_DESCRIPTOR_HANDLE SRV() const { return srv_.cpu; }
@@ -1880,6 +1884,7 @@ private:
   std::vector<bool> initialized_;
   std::vector<DescriptorAllocation> rtvs_;
   std::vector<DescriptorAllocation> dsvs_;
+  std::vector<DescriptorAllocation> read_only_dsvs_;
   std::vector<DescriptorAllocation> uavs_;
   DescriptorAllocation srv_;
 };
@@ -1914,6 +1919,7 @@ bool D3D12RHITexture::CreateViews() {
   }
   if (HasFlag(usage_, RHITextureUsage::DepthAttachment)) {
     dsvs_.resize(subresource_count);
+    read_only_dsvs_.resize(subresource_count);
     for (uint32_t layer = 0; layer < layers_; ++layer) {
       for (uint32_t mip = 0; mip < mip_levels_; ++mip) {
         DescriptorAllocation allocation = device_->DSVArena().Allocate();
@@ -1933,6 +1939,11 @@ bool D3D12RHITexture::CreateViews() {
         }
         device->CreateDepthStencilView(resource_.Get(), &view, allocation.cpu);
         dsvs_[SubresourceIndex(layer, mip)] = allocation;
+        auto read_only = device_->DSVArena().Allocate();
+        if (!read_only) return false;
+        view.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH;
+        device->CreateDepthStencilView(resource_.Get(), &view, read_only.cpu);
+        read_only_dsvs_[SubresourceIndex(layer, mip)] = read_only;
       }
     }
   }
@@ -2932,8 +2943,12 @@ bool D3D12RHICommandBuffer::BeginTextureRendering(
   D3D12_CPU_DESCRIPTOR_HANDLE dsv{};
   if (active_depth_texture_) {
     RecordTextureTransition(list_.Get(), active_depth_texture_, 0, 0,
-                            RHITextureState::DepthWrite);
-    dsv = active_depth_texture_->DSV();
+                            depth_ops.depth_read_only ? RHITextureState::DepthRead : RHITextureState::DepthWrite);
+    if (depth_ops.depth_read_only &&
+        (depth_ops.load_op != RHIAttachmentLoadOp::Load ||
+         depth_ops.store_op != RHIAttachmentStoreOp::Store ||
+         !active_depth_texture_->IsInitialized())) return false;
+    dsv = active_depth_texture_->DSV(0, 0, depth_ops.depth_read_only);
   }
   list_->OMSetRenderTargets(static_cast<UINT>(rtvs.size()), rtvs.data(), FALSE,
                             active_depth_texture_ ? &dsv : nullptr);

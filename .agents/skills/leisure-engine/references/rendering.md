@@ -1,5 +1,12 @@
 # Rendering
 
+## Gaussian splatting
+
+- Forward supports `GaussianSplatComponent` / `RenderFrameData::gaussians` through a private `GaussianSplatRenderer`: GPU projection/SH0–3, stable global per-view radix sort, instanced ellipse raster. Shared input assets and frame-slot graph scratch stay separate; no runtime readbacks. Default order is opaque → Gaussian → ordinary transparency → post. Original opaque refraction snapshots exclude Gaussian; subsequent composited snapshots include it.
+- `IRenderer::AddGaussianSplatPasses` accepts explicit HDR/depth graph outputs and real target width/height for RT/custom pipelines. Use its returned color version. Default Forward invokes it automatically; Deferred does not yet integrate it. Only translation/rotation/positive uniform instance scale is supported.
+- `RenderGraphPassBuilder::ReadDepthAttachment` consumes the existing version with Load/Store and DepthRead. The command buffer must use `depth_read_only=true`, with a depth-nonwriting PSO. D3D12 uses read-only DSV and DEPTH_READ/SRV; Vulkan uses read-only attachment layout; Metal retains Load/Store and no depth write. Native tests currently cover Windows D3D12/Vulkan; Metal is pending.
+- `EngineLinear` decodes SH color before HDR blending. `ReferenceEncoded` wraps the Gaussian composite with encode/decode passes for training-image comparisons. Main opaque depth remains unchanged: depth effects, exact mesh intersections, relighting, shadows and transparent per-Gaussian interleaving are unsupported. See `docs/3DGS_IMPLEMENTATION_ZH.md` and the Bonsai example before extending this path.
+
 ## Renderer and frame data
 
 - `IRenderer::GetDeviceName()` reports the actual active RHI adapter name for

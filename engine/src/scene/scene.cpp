@@ -1,4 +1,5 @@
 #include "leisure/scene/scene.h"
+#include "leisure/scene/gaussian_splat_component.h"
 #include <limits>
 #include "leisure/scene/camera_component.h"
 #include "leisure/scene/light_component.h"
@@ -311,6 +312,7 @@ void AppendMeshRendererDraws(const SceneNode& node,
         frame_data->ambient = ambient_;
         frame_data->fog = fog_;
         frame_data->clear_color = clear_color_;
+        frame_data->gaussian_settings = gaussian_settings_;
         frame_data->directional_lights = directional_lights_;
         frame_data->point_lights = point_lights_;
         frame_data->spot_lights = spot_lights_;
@@ -320,6 +322,7 @@ void AppendMeshRendererDraws(const SceneNode& node,
         frame_data->environment = environment_;
         frame_data->views = render_views_;
         frame_data->draws.clear();
+        frame_data->gaussians.clear();
 
         for (const auto& root : root_nodes_) {
             CollectFrameDataRecursive(*root, frame_data);
@@ -478,6 +481,16 @@ void AppendMeshRendererDraws(const SceneNode& node,
         if (node.IsVisible() && node.mesh_renderer_) {
             AppendMeshRendererDraws(
                 node, *node.mesh_renderer_, &frame_data->draws);
+        }
+        if (node.IsVisible()) {
+            const auto* gaussian = node.GetComponent<GaussianSplatComponent>();
+            if (gaussian && gaussian->IsEnabled() && gaussian->GetAsset().IsValid()) {
+                const auto handle = node.GetHandle();
+                frame_data->gaussians.push_back({gaussian->GetAsset(),
+                    node.GetTransform().GetWorldMatrix(), node.GetLayerMask(),
+                    (uint64_t(handle.generation) << 32) | handle.index,
+                    gaussian->GetTint()});
+            }
         }
 
         node.ForEachChild(

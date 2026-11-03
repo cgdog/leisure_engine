@@ -1,0 +1,67 @@
+# 3D Gaussian Splatting / Bonsai
+
+本例演示 Forward 基础 3DGS：读取训练好的 GraphDeco 风格 PLY，GPU 投影、SH0–3 求值、稳定 radix 排序、椭圆光栅化。默认加载经典 Mip-NeRF 360 **Bonsai** 场景（677,588 个高斯）。不需要 CUDA、训练器或 Python 运行时。
+
+## Windows 快速运行
+
+在仓库根目录执行（Visual Studio 多配置生成器）：
+
+```powershell
+cmake -S . -B build -DLEISURE_BUILD_TESTS=ON
+cmake --build build --config Debug --target gaussian_splatting
+py -3 tools/fetch_gaussian_bonsai.py
+.\build\bin\Debug\gaussian_splatting.exe --graphics-backend=d3d12
+```
+
+下载工具固定来源提交和 SHA256，已存在且校验正确时不重复下载 PLY。它默认选择已有的 `build/bin/Debug`，否则选择 `build/bin`；其他配置请显式传 `--output <exe目录>/resources/game/gaussian_splatting/bonsai.ply`。CMake 不联网。执行文件从其他工作目录启动仍按执行文件旁的资源目录加载。
+
+ZIP 安装包包含同一下载脚本；在包目录执行 `py -3 tools/fetch_gaussian_bonsai.py` 后直接运行 `gaussian_splatting.exe`。也可离线使用 `gaussian_splatting.exe --synthetic`。
+
+无需下载的测试：
+
+```powershell
+.\build\bin\Debug\gaussian_splatting.exe --synthetic
+.\build\bin\Debug\gaussian_splatting.exe --asset=game://gaussian_splatting/two_gaussians.ply
+```
+
+鼠标拖动旋转、滚轮缩放，WASD/QE 平移。窗口提供显示开关、SH0/SH3、排序、颜色模式、双视图、orbit 和后处理控制。`--walk` 改为第一人称移动，WASD 行走、空格跳跃；地板和桌子使用手工近似碰撞代理，不是从高斯自动生成的碰撞体。
+
+| 参数 | 行为 |
+| --- | --- |
+| `--asset=game://...` | 其他 PLY，使用单位导入变换；请自行设置适合该场景的相机/导入坐标 |
+| `--synthetic` | 内建红蓝各向异性重叠高斯 |
+| `--linear` | 在线性 HDR 空间混合，适合普通 Mesh / bloom |
+| `--sh0` | 关闭高阶视角颜色 |
+| `--post` | 线性模式、bloom / tone mapping；默认关闭深度景深 |
+| `--split` | 两个视口，分别投影、排序和绘制 |
+| `--instances` | 两个共享源数据、统一排序的实例；建议先配合 `--synthetic` |
+| `--offscreen` | 600×400 Render Texture，并在工具面板中预览 |
+| `--proxy` | 可见的不透明立方体，验证 Mesh 深度遮挡 |
+| `--camera=1` / `--camera=2` | 另外两个固定相机 |
+| `--orbit` | 连续相机轨迹；可配合 `--fixed-dt` |
+| `--walk` | Jolt 胶囊角色、手工地板/桌子代理 |
+| `--no-ui` | 隐藏工具面板和性能叠层，继续收集性能数据 |
+| `--validate-lifecycle` | 合成场景自动隐藏/显示、删建节点、换代资产、窗口 resize 和渲染 worker 开关；运行至少 60 帧 |
+
+默认参考颜色模式：对不透明背景编码后与训练的 SH 颜色混合，再解码回引擎线性 HDR。它用于查看训练产物；混合 Mesh 时建议 `--linear`。颜色模式不改变引擎的最终 sRGB 呈现契约。中心深度排序、过滤和 alpha 截断与某些外部 rasterizer 不完全相同，不声称逐像素复现训练器。
+
+## 固定截图与测试
+
+```powershell
+.\build\bin\Debug\gaussian_splatting.exe --graphics-backend=d3d12 --no-ui --fixed-frame 60 --fixed-dt 0.0166667 --screenshot artifacts/3dgs/bonsai-d3d12.bmp --exit-after-screenshot --perf-report artifacts/3dgs/bonsai-d3d12.json
+.\build\bin\Debug\gaussian_splatting.exe --graphics-backend=vulkan --no-ui --fixed-frame 60 --fixed-dt 0.0166667 --screenshot artifacts/3dgs/bonsai-vulkan.bmp --exit-after-screenshot --perf-report artifacts/3dgs/bonsai-vulkan.json
+cmake --build build --config Debug --target leisure_gaussian_tests leisure_gaussian_gpu_tests leisure_render_graph_tests
+ctest --test-dir build -C Debug -R "gaussian|render_graph|resource_locator" --output-on-failure
+```
+
+`tools/example_smoke_runner.py` 中的 `gaussian_splatting` 使用内建合成数据，离线可运行。性能报告记录实际设备、图 pass 时间和内存；Debug 数值用于回归，不能当成 Release 游戏性能结论。
+
+## 数据来源与再分发
+
+- 外部 PLY：[Kyungwan/3dgs-svraster-demo](https://huggingface.co/datasets/Kyungwan/3dgs-svraster-demo)，路径 `scenes/bonsai/3dgs.ply`，提交 `890ff59c837898aa0e9c73c9ab655126d7c19d7a`。
+- SHA256：`75fa3b54517654551df7faf25f776bf7d967636e41b307e7258b722eb3c0fe0f`，168,043,405 字节。文件头标记为 OpenSplat 30,000 次迭代产物；这是公开重建版本，并非声称原始论文 checkpoint。
+- 拍摄场景来自 [Mip-NeRF 360](https://jonbarron.info/mipnerf360/)。发布者为演示产物标注 Apache-2.0；原始图像和场景权利需要单独核对。仓库/安装包**不包含下载的 Bonsai**，不要自动带入 Steam 商业包。
+- 下载器同时保存来源 README 和坐标对齐元数据。示例相机与导入变换固定在源码中。
+- `assets/two_gaussians.ply` 和内建合成数据为本项目原创数值夹具，随引擎源码许可证分发。
+
+引擎接口、资源寿命与限制见 [实现说明](../../docs/3DGS_IMPLEMENTATION_ZH.md)。

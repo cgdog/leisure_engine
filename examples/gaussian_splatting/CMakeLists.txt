@@ -1,0 +1,2 @@
+add_executable(gaussian_splatting gaussian_splatting.cpp)
+target_link_libraries(gaussian_splatting PRIVATE leisure_engine)

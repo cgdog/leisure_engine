@@ -2,6 +2,7 @@
 
 #include "leisure/animation/animation.h"
 #include "leisure/core/material.h"
+#include "leisure/core/gaussian_asset.h"
 #include "leisure/core/resource.h"
 #include "leisure/core/texture_mip_chain.h"
 #include "leisure/core/resource_locator.h"
@@ -691,6 +692,13 @@ public:
   /** Resolves a logical identifier without loading its resource. */
   ResourceLocation Locate(std::string_view identifier) const {
     return locator_->Resolve(identifier);
+  }
+  /** Prepares a strict Gaussian PLY on the calling thread, without GPU access. */
+  GaussianLoadResult PrepareGaussianAsset(
+      std::string_view identifier, const GaussianImportSettings &settings = {}) const {
+    const auto location = Locate(identifier);
+    if (!location.IsValid()) return {{}, "Invalid Gaussian resource identifier: " + std::string(identifier)};
+    return LoadGaussianPly(location.physical_path, settings);
   }
 
   /**

@@ -155,6 +155,94 @@
       "target": "spirv"
     },
     {
+      "artifact": "gaussian_splatting/histogram.spv",
+      "artifact_sha256": "0a6c2305d4dd7db63f76db273ad8c4cba4305d1bd9cc06ae7a28dec4ac427ad9",
+      "artifact_size_bytes": 2300,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "gaussian_splatting/histogram.slang",
+      "source_sha256": "60b105a4c1ac84b4f3966183e885af93e17d2c33af659100b9bd330e848f744c",
+      "source_size_bytes": 675,
+      "target": "spirv"
+    },
+    {
+      "artifact": "gaussian_splatting/project.spv",
+      "artifact_sha256": "e4e2f58ed221ec0306fbd2ed0b783e3ace84073ea92d857fdd47056e1d1aabcf",
+      "artifact_size_bytes": 16872,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "gaussian_splatting/project.slang",
+      "source_sha256": "a4896ded2349bf15f67fe26781dc086fefd4415e389eb95c515ac4a99ff01632",
+      "source_size_bytes": 4345,
+      "target": "spirv"
+    },
+    {
+      "artifact": "gaussian_splatting/scan.spv",
+      "artifact_sha256": "45698e248a9c8a85a32f63c503946e0a059223c0b62a122e9ca57cb2eced3e23",
+      "artifact_size_bytes": 2856,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "gaussian_splatting/scan.slang",
+      "source_sha256": "ae3f71cebf8679f04b5ffd7b12a31e6f8fb9cc4ad43209da5a83f232b52be08e",
+      "source_size_bytes": 851,
+      "target": "spirv"
+    },
+    {
+      "artifact": "gaussian_splatting/scan_add.spv",
+      "artifact_sha256": "0318df12db1a3830d7e1d670856384212cf507e5e2097ea3973170a445461fe7",
+      "artifact_size_bytes": 1328,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "gaussian_splatting/scan_add.slang",
+      "source_sha256": "047e0a102029c98ae1cf41882a7331bae61f85340a0fbb8ee3372a35367f39a4",
+      "source_size_bytes": 440,
+      "target": "spirv"
+    },
+    {
+      "artifact": "gaussian_splatting/scatter.spv",
+      "artifact_sha256": "2781ccf94bedc1504b307da5861956bc6b1d3fe48a9934671d8bfbede967e8e4",
+      "artifact_size_bytes": 3152,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "gaussian_splatting/scatter.slang",
+      "source_sha256": "7d96b3b194855bc48d1dcd0c87ceef33bfdf30818791ef548559b78bcc426966",
+      "source_size_bytes": 880,
+      "target": "spirv"
+    },
+    {
+      "artifact": "gaussian_splatting/splat.frag.spv",
+      "artifact_sha256": "ecb7be2c75cbb6ce11866c848d9a1db6d8163128652e0cf041ff99557bff840f",
+      "artifact_size_bytes": 2400,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "gaussian_splatting/splat.frag.slang",
+      "source_sha256": "0c3eec6e8b922be2b60bbac5f64dcb405cdfdd990ec7bea4c4d362e90ad2bf9a",
+      "source_size_bytes": 662,
+      "target": "spirv"
+    },
+    {
+      "artifact": "gaussian_splatting/splat.vert.spv",
+      "artifact_sha256": "ba3edd0c6e6f5dfa1eb2d63b60daeac923ad6167673c4c5772c814f5a1722773",
+      "artifact_size_bytes": 3000,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "gaussian_splatting/splat.vert.slang",
+      "source_sha256": "6416714d687f87776125fd7734bf5544e503ce2f831d5a209ab1be0948762a01",
+      "source_size_bytes": 971,
+      "target": "spirv"
+    },
+    {
+      "artifact": "gaussian_splatting/transfer.frag.spv",
+      "artifact_sha256": "046e54d64791e48141799daddee68d6daf3a52709889cf23c77594d9d5c6521d",
+      "artifact_size_bytes": 2036,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "gaussian_splatting/transfer.frag.slang",
+      "source_sha256": "b56ec7202dd58aaca17d9860b2984ca17a642c161571b8637aa51215ee924837",
+      "source_size_bytes": 604,
+      "target": "spirv"
+    },
+    {
       "artifact": "irradiance_convolution.frag.spv",
       "artifact_sha256": "7c9b1dd3ae84737810737a66eaa4255cbadfce300092b673489df698a32f1418",
       "artifact_size_bytes": 4536,

@@ -1,5 +1,7 @@
 # Development and validation
 
+- `gaussian_splatting` demonstrates optional classic Bonsai data, offline `--synthetic` and a tiny packaged PLY. `tools/fetch_gaussian_bonsai.py` pins source revision/hash and runs only explicitly; commercial/package assets must not automatically include downloaded Bonsai. The smoke runner uses synthetic data. Build/run `leisure_gaussian_tests`, `leisure_gaussian_gpu_tests`, graph tests and relevant post/refraction/RT regressions; GPU tests exercise actual D3D12/Vulkan shaders, independent projection/SH references and million-entry stable sorting. See `examples/gaussian_splatting/README.md` for flags and commands. Metal native validation, Deferred and performance optimization are separate follow-up work.
+
 ## Build
 
 ```sh

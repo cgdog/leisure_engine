@@ -13,6 +13,7 @@ description: Build, extend, debug, review, test, package, or use the C++20 Leisu
    - lifecycle, scenes, components, cameras, input/events, localization: [core-scene-input.md](references/core-scene-input.md)
    - resources, models, shaders, materials, runtime paths: [assets-shaders-materials.md](references/assets-shaders-materials.md)
    - rendering, RenderGraph, RHI, shadows, post effects, particles: [rendering.md](references/rendering.md)
+   - Gaussian PLY, 3DGS composition, Bonsai viewer: [3DGS implementation](../../../docs/3DGS_IMPLEMENTATION_ZH.md), plus rendering/assets references below
    - animation, physics, audio, terrain, UI, serialization: [systems.md](references/systems.md)
    - build, examples, tests, packaging, change checklist: [development.md](references/development.md)
 4. Treat public headers and implementation as truth when a reference is stale. Update this skill in the same change so it becomes current again.

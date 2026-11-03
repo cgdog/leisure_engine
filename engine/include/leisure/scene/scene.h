@@ -239,6 +239,9 @@ namespace leisure {
         /** Sets the scene clear color, including alpha for transparent hosts. */
         void SetClearColor(const Vec4& color) { clear_color_ = color; }
         const Vec4& GetClearColor() const { return clear_color_; }
+        /** Sets/queries quality controls copied into each Gaussian frame snapshot. */
+        void SetGaussianSettings(const GaussianRenderSettings& settings) { gaussian_settings_ = settings; }
+        const GaussianRenderSettings& GetGaussianSettings() const { return gaussian_settings_; }
 
         /** Manages scene-level directional, point, spot, and area lights. */
         void ClearDirectionalLights() { directional_lights_.clear(); }
@@ -351,6 +354,7 @@ namespace leisure {
         AmbientLight ambient_;
         FogParams fog_;
         Vec4 clear_color_ = Vec4(0.1f, 0.1f, 0.2f, 1.0f);
+        GaussianRenderSettings gaussian_settings_;
         std::vector<DirectionalLight> directional_lights_;
         std::vector<PointLight> point_lights_;
         std::vector<SpotLight> spot_lights_;

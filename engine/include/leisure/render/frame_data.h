@@ -8,6 +8,7 @@
 #include <leisure/math/math.h>
 
 #include "leisure/core/layer.h"
+#include "leisure/core/gaussian_asset.h"
 #include "leisure/render/handles.h"
 #include "leisure/render/material.h"
 
@@ -245,6 +246,26 @@ struct DrawCall {
  * This is deliberately plain data so it can later be produced on worker threads
  * and consumed by the renderer on the render thread.
  */
+/** One immutable Gaussian instance; geometry remains renderer-owned. */
+struct GaussianSplatSubmission {
+  GaussianHandle asset;             ///< Shared immutable asset identity.
+  Mat4 model = Mat4(1);              ///< Translation, rotation, positive uniform scale.
+  LayerMask layer_mask = kDefaultLayer; ///< Visibility mask.
+  uint64_t stable_id = 0;            ///< Deterministic tie order between instances.
+  Vec4 tint = Vec4(1);              ///< RGB multiplier in the active blend space, plus opacity.
+};
+
+/** Frame-wide Gaussian quality and diagnostic settings. */
+struct GaussianRenderSettings {
+  GaussianColorMode color_mode = GaussianColorMode::EngineLinear; ///< HDR integration or trained-color reference blending.
+  float filter_variance = 0.3f; ///< Added screen covariance, in pixel squared.
+  float alpha_min = 1.0f / 255.0f; ///< Support cutoff.
+  float alpha_max = 0.99f; ///< Maximum fragment opacity.
+  float max_radius = 16384.0f; ///< Reject pathological footprints, in pixels.
+  uint32_t max_sh_degree = 3; ///< Optional SH quality reduction.
+  bool sort = true; ///< Disable only for order diagnostics.
+};
+
 struct RenderFrameData {
   /** Primary camera state retained for compatibility with single-view code. */
   FrameParams frame;
@@ -268,6 +289,10 @@ struct RenderFrameData {
   std::vector<RenderView> views;
   /** Immutable draw submissions collected from the scene. */
   std::vector<DrawCall> draws;
+  /** Immutable Gaussian instances, sorted globally per view by the renderer. */
+  std::vector<GaussianSplatSubmission> gaussians;
+  /** Gaussian quality settings, captured with the frame. */
+  GaussianRenderSettings gaussian_settings;
   /** Linear RGBA color used when clearing the main color target. */
   Vec4 clear_color = Vec4(0.1f, 0.1f, 0.2f, 1.0f);
   /** Global switch for draw-call frustum culling. */

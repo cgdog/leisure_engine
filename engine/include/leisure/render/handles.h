@@ -64,6 +64,10 @@ struct PipelineHandleTag;
 struct TextureHandleTag;
 struct MaterialHandleTag;
 struct BufferHandleTag;
+struct GaussianHandleTag;
+/** Opaque generational identity for an immutable Gaussian asset. */
+using GaussianHandle = RendererHandle<GaussianHandleTag>;
+inline constexpr GaussianHandle INVALID_GAUSSIAN{};
 
 /** Opaque identifier for one compiled renderer shader stage module. */
 using ShaderModuleHandle = RendererHandle<ShaderModuleHandleTag>;

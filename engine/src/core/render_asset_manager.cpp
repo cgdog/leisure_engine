@@ -1,4 +1,5 @@
 #include "leisure/core/render_asset_manager.h"
+#include "utf8_path.h"
 
 #include <algorithm>
 #include <array>
@@ -1053,9 +1054,32 @@ RenderAssetManager::InstantiateModel(Scene *scene, ModelResourceHandle model,
   return InstantiateModel(scene, model, desc);
 }
 
+GaussianHandle RenderAssetManager::LoadGaussianAsset(const std::string &identifier,
+    const GaussianImportSettings &settings, std::string *error) {
+  if (error) error->clear();
+  if (!resources_ || !renderer_) {
+    if (error) *error = "Gaussian loading requires resources and renderer";
+    return {};
+  }
+  const auto location = resources_->Locate(identifier);
+  if (!location.IsValid()) {
+    if (error) *error = ResourceLocator::Describe(location);
+    return {};
+  }
+  const std::string key = PathToUtf8(location.physical_path) + "#" + GaussianImportKey(settings);
+  if (auto it = gaussians_.find(key); it != gaussians_.end()) return it->second;
+  auto prepared = resources_->PrepareGaussianAsset(identifier, settings);
+  if (!prepared) { if (error) *error = prepared.error; return {}; }
+  auto handle = renderer_->CreateGaussianAsset(prepared.data);
+  if (!handle.IsValid()) { if (error) *error = "Gaussian GPU upload failed: " + identifier; return {}; }
+  gaussians_.emplace(key, handle);
+  return handle;
+}
+
 void RenderAssetManager::ClearCaches() {
   if (renderer_) {
     renderer_->WaitIdle();
+    for (const auto &[key, handle] : gaussians_) renderer_->DestroyGaussianAsset(handle);
 
     std::unordered_set<MaterialHandle> materials;
     for (const auto &[key, handle] : model_materials_) {
@@ -1119,6 +1143,7 @@ void RenderAssetManager::ClearCaches() {
   }
 
   shaders_.clear();
+  gaussians_.clear();
   material_shaders_.clear();
   shader_asset_records_.clear();
   compute_pipelines_.clear();

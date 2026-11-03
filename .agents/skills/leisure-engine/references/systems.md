@@ -8,6 +8,8 @@
 
 ## Physics
 
+- Gaussian assets contain no collision surface. The `gaussian_splatting --walk` example supplies authored Jolt floor/table proxies and a capsule character; these are deliberately separate from trained visual data.
+
 - Backend-independent `PhysicsWorld` supports rigid bodies, shapes, layers, transforms, forces/impulses, queries, stepping, and scene synchronization.
 - `PhysicsCharacterController` provides capsule character movement/grounding. Jolt 5.5.0 implementation stays private under `engine/src/physics/backend/jolt/`.
 - Follow both programs in `examples/physics`.

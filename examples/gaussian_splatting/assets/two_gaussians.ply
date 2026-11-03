@@ -1,0 +1,21 @@
+ply
+format ascii 1.0
+comment Original analytic test fixture; same license as Leisure Engine source.
+element vertex 2
+property float x
+property float y
+property float z
+property float f_dc_0
+property float f_dc_1
+property float f_dc_2
+property float opacity
+property float scale_0
+property float scale_1
+property float scale_2
+property float rot_0
+property float rot_1
+property float rot_2
+property float rot_3
+end_header
+-0.4 0 -3 1.77245385 -1.77245385 -1.77245385 2.19722458 -1.2039728 -1.89711998 -2.30258509 0.92387953 0 0 0.38268343
+0.3 0 -3.2 -1.77245385 -1.77245385 1.77245385 2.19722458 -1.60943791 -1.15129255 -2.30258509 0.98078528 0 0 -0.19509032

@@ -1,5 +1,7 @@
 # Core, scene, and input
 
+- `GaussianSplatComponent` borrows a `GaussianHandle` and tint. Scene extraction creates separate immutable Gaussian submissions with world transform, inherited visibility, enabled state, layer and stable node id. `Scene::SetGaussianSettings` supplies frame color/filter/sort/SH policy. The component does not supply mesh geometry, dynamic lighting, picking or collision.
+
 ## Runtime and lifecycle
 
 - Engine clears its borrowed `Application*` and started flag before dispatching

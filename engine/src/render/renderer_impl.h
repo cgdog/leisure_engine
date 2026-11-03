@@ -25,6 +25,7 @@ namespace leisure {
 class IRHICommandBuffer;
 class IRHITimestampQueryPool;
 class DeferredRendering;
+class GaussianSplatRenderer;
 class RenderGraphPassBuilder;
 struct RenderGraphBarrierBatch;
 struct RenderGraphGpuTimestampSample;
@@ -38,7 +39,15 @@ struct RuntimeOverlayDrawData;
  * code and focused implementation tests may include this header.
  */
 class Renderer : public IRenderer {
+  friend class GaussianSplatRenderer;
+  std::unique_ptr<GaussianSplatRenderer> gaussian_renderer_;
+  GaussianHandle AllocateGaussianHandle();
+  void ReleaseGaussianHandle(GaussianHandle handle);
 public:
+  GaussianHandle CreateGaussianAsset(const GaussianAssetData &data) override;
+  void DestroyGaussianAsset(GaussianHandle handle) override;
+  SceneRenderGraphOutputs AddGaussianSplatPasses(RenderGraph &graph, uint32_t image_index,
+      const RenderFrameData &frame, SceneRenderGraphOutputs inputs, uint32_t width, uint32_t height) override;
   /** Creates a renderer whose runtime dependencies are not initialized.
    */
   Renderer();

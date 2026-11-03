@@ -1,4 +1,5 @@
 #include "render/renderer_impl.h"
+#include "gaussian_splat_renderer.h"
 #include "core/utf8_path.h"
 #include "leisure/core/lock_free_queue.h"
 #include "leisure/core/performance_stats.h"
@@ -1523,8 +1524,10 @@ struct Renderer::ResourceHandleAllocators {
   GenerationalHandleAllocator<PipelineHandle> pipelines;
   GenerationalHandleAllocator<TextureHandle> textures;
   GenerationalHandleAllocator<BufferHandle> buffers;
+  GenerationalHandleAllocator<GaussianHandle> gaussians;
 
   void InvalidateAll() {
+    gaussians.InvalidateAll();
     shader_modules.InvalidateAll();
     shaders.InvalidateAll();
     materials.InvalidateAll();
@@ -1841,7 +1844,10 @@ Renderer::Renderer(const ResourceLocator &resource_locator)
   LOG_INFO("Renderer constructed with resource locator");
 }
 
-Renderer::~Renderer() { LOG_INFO("Renderer destroyed"); }
+Renderer::~Renderer() { gaussian_renderer_.reset(); LOG_INFO("Renderer destroyed"); }
+
+GaussianHandle Renderer::AllocateGaussianHandle() { return handle_allocators_->gaussians.Allocate(); }
+void Renderer::ReleaseGaussianHandle(GaussianHandle handle) { handle_allocators_->gaussians.Release(handle); }
 
 bool Renderer::Initialize(IRHIDevice *device, IRHISwapchain *swapchain,
                           const ResourceLocator &resource_locator) {
@@ -2051,6 +2057,7 @@ void Renderer::SetMultithreadedRenderingEnabled(bool enabled) {
 }
 
 void Renderer::Cleanup() {
+  gaussian_renderer_.reset();
   DestroyRenderWorkerPool();
   prepare_draw_context_.reset();
   record_draw_context_.reset();
@@ -6275,7 +6282,8 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
                    post_process_boundary_priorities.end(),
                    std::back_inserter(transparent_priorities));
   }
-  if (uses_scene_color || uses_scene_depth || uses_layered_transparency) {
+  if (uses_scene_color || uses_scene_depth || uses_layered_transparency ||
+      !current_frame_data_->gaussians.empty()) {
     const RenderGraphTextureHandle scene_snapshot =
         graph->CreateTexture(color_desc);
     const RenderGraphTextureHandle composited_color =
@@ -6378,6 +6386,13 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
       copied_scene_depth = depth_copied.output;
     }
 
+    RenderGraphTextureView gaussian_color = copied.output;
+    if (gaussian_renderer_ && !current_frame_data_->gaussians.empty()) {
+      auto composed = AddGaussianSplatPasses(*graph, image_index,
+          *current_frame_data_, {.color_hdr = copied.output, .depth = opaque.depth}, color_desc.width, color_desc.height);
+      if (!composed.IsValid()) return {};
+      gaussian_color = composed.color_hdr;
+    }
     if (!uses_layered_transparency) {
       struct TransparentPassData {
         RenderGraphTextureView scene_color;
@@ -6388,7 +6403,7 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
       const TransparentPassData transparent =
           graph->AddPass<TransparentPassData>(
               "Forward Transparent Scene",
-              [opaque, copied, copied_scene_depth](
+              [opaque, gaussian_color, copied_scene_depth](
                   RenderGraphPassBuilder &builder, TransparentPassData &data) {
                 data.scene_color = builder.ReadSampledTexture(opaque.color);
                 if (copied_scene_depth.IsValid()) {
@@ -6396,7 +6411,7 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
                       builder.ReadSampledTexture(copied_scene_depth);
                 }
                 data.output = builder.WriteColor(
-                    copied.output, RenderGraphAttachmentOps::LoadStore());
+                    gaussian_color, RenderGraphAttachmentOps::LoadStore());
                 data.depth = builder.WriteDepth(
                     opaque.depth, RenderGraphAttachmentOps::LoadStore());
               },
@@ -6431,7 +6446,7 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
       RenderGraphTextureView output;
       RenderGraphTextureView depth;
     };
-    RenderGraphTextureView current_color = copied.output;
+    RenderGraphTextureView current_color = gaussian_color;
     RenderGraphTextureView current_depth = opaque.depth;
     for (size_t priority_index = 0;
          priority_index < transparent_priorities.size(); ++priority_index) {
@@ -6737,7 +6752,7 @@ void Renderer::AddDefaultFramePasses(RenderGraph *graph, uint32_t image_index) {
   }
   if (!scene_outputs.IsValid() &&
       (FrameUsesSceneColor() || FrameUsesSceneDepth() ||
-       FrameUsesCompositedSceneColor())) {
+       FrameUsesCompositedSceneColor() || !current_frame_data_->gaussians.empty())) {
     scene_outputs = AddForwardScenePasses(graph, image_index);
   }
   if (scene_outputs.IsValid()) {

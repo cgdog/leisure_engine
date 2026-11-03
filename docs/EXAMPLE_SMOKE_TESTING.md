@@ -14,6 +14,7 @@ The smoke runner currently covers:
 - `post_processing`
 - `pbr_refraction`
 - `pbr_scattering`
+- `gaussian_splatting` (offline `--synthetic --no-ui`; optional Bonsai captures are documented in `examples/gaussian_splatting/README.md`)
 
 The `retained_runtime_ui` example has a dedicated screenshot validator because
 it checks UI layout regions rather than scene geometry or perf-report schema.

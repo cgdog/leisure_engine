@@ -2353,6 +2353,10 @@ bool MetalRHICommandBuffer::BeginRenderPassWithTextures(
     MTL::Texture *depth_texture, uint32_t width, uint32_t height,
     const RHIAttachmentOps &color_ops, const RHIAttachmentOps &depth_ops,
     bool depth_only, RHIRenderingContents contents) {
+  // Metal's depth write permission is in the PSO; no separate read-only view.
+  // Load/Store preserves the attachment while the Gaussian PSO disables writes.
+  if (depth_ops.depth_read_only && (depth_ops.load_op != RHIAttachmentLoadOp::Load ||
+      depth_ops.store_op != RHIAttachmentStoreOp::Store)) return false;
   if (desc_.level != RHICommandBufferLevel::Primary || !recording_ ||
       !command_buffer_) {
     return false;

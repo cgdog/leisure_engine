@@ -92,6 +92,9 @@ struct RHIAttachmentClearValue {
 };
 
 struct RHIAttachmentOps {
+  /** Depth attachment is tested only. Requires Load/Store and a non-writing PSO.
+   * Ignored for color attachments; native depth view/state must be read-only. */
+  bool depth_read_only = false;
   RHIAttachmentLoadOp load_op = RHIAttachmentLoadOp::Load;
   RHIAttachmentStoreOp store_op = RHIAttachmentStoreOp::Store;
   RHIAttachmentClearValue clear_value;
