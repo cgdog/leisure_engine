@@ -349,6 +349,11 @@ if(LEISURE_BUILD_EXAMPLES)
     # All examples share one runtime output directory. Prepare its assets in a
     # single target so parallel example links never race on copy_directory.
     add_custom_target(leisure_example_assets ALL
+        COMMAND ${CMAKE_COMMAND}
+                "-DBONSAI_CACHE_DIR=${PROJECT_SOURCE_DIR}/.cache/gaussian_splatting/890ff59c837898aa0e9c73c9ab655126d7c19d7a"
+                "-DBONSAI_OUTPUT_DIR=${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/gaussian_splatting"
+                "-DBONSAI_SHA256=75fa3b54517654551df7faf25f776bf7d967636e41b307e7258b722eb3c0fe0f"
+                -P "${PROJECT_SOURCE_DIR}/cmake/StageGaussianBonsai.cmake"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${LEISURE_RUNTIME_OUTPUT_DIRECTORY}/resources/game/gaussian_splatting"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${PROJECT_SOURCE_DIR}/examples/gaussian_splatting/assets/two_gaussians.ply"

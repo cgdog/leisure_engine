@@ -13,7 +13,9 @@ py -3 tools/fetch_gaussian_bonsai.py
 .\build\bin\Debug\gaussian_splatting.exe --graphics-backend=d3d12
 ```
 
-下载工具固定来源提交和 SHA256。默认检查仓库 `build/` 下属于本项目的 CMake 构建目录，把模型放到每个已构建的 `gaussian_splatting` 执行文件旁，包括传统 `build/bin/Debug`、VSCode preset 和 Release/单配置输出。已有模型通过 SHA256 校验后直接复制复用，不重复下载。尚未构建示例时才回退到 `build/bin/Debug`（目录存在时）或 `build/bin`。CMake 不联网；执行文件从其他工作目录启动仍按执行文件旁的资源目录加载。
+下载工具固定来源提交和 SHA256。首次执行会把模型保存到仓库 `.cache/gaussian_splatting/<固定提交>/bonsai.ply`；已有 Debug/其他输出目录中的模型通过校验后可直接复用，不重复下载。此后普通 CMake 构建会从该缓存校验并复制模型到当前配置的资源目录，因此后来新建的 Release preset、单配置输出及仓库外构建目录也不需要重新下载。缓存位于 `build/` 之外，清理构建目录不会删除它。
+
+下载命令同时补齐仓库 `build/` 下已经构建的示例，包括 VSCode preset 和 Debug/Release 输出。尚未构建示例时，除缓存外会准备传统 `build/bin/Debug`（目录存在时）或 `build/bin`。首次使用仍需显式运行下载命令；缓存不存在时，离线构建正常完成，可运行 `--synthetic`。构建过程不联网、不依赖 Python，也不会把外部模型自动加入安装包。
 
 VSCode CMake Tools 选择 `dev-windows-d3d12` preset 时，可先构建示例，再执行同一下载命令：
 
@@ -25,6 +27,16 @@ py -3 tools/fetch_gaussian_bonsai.py
 ```
 
 只准备一个目录或使用 `build/` 之外的构建目录时，传 `--output <exe目录>/resources/game/gaussian_splatting/bonsai.ply`。加载默认模型失败时，示例日志会给出当前运行目录对应的完整命令。
+
+切换到 Release 时，一旦下载缓存已准备好，直接构建并运行即可：
+
+```powershell
+cmake --preset release-windows-d3d12
+cmake --build --preset release-windows-d3d12 --target gaussian_splatting
+.\build\presets\release-windows-d3d12\bin\Release\gaussian_splatting.exe
+```
+
+旧版下载脚本只把模型放在各构建目录中；升级后运行一次 `py -3 tools/fetch_gaussian_bonsai.py` 即可将已有模型迁移到共享缓存。
 
 ZIP 安装包包含同一下载脚本；在包目录执行 `py -3 tools/fetch_gaussian_bonsai.py` 后直接运行 `gaussian_splatting.exe`。也可离线使用 `gaussian_splatting.exe --synthetic`。
 

@@ -65,6 +65,11 @@ def valid_asset(path):
     return path.is_file() and digest(path) == SHA256
 
 
+def repository_cache(root):
+    """Keep downloaded assets outside configuration-specific build directories."""
+    return root.resolve() / ".cache/gaussian_splatting" / REVISION / "bonsai.ply"
+
+
 def fetch_assets(targets, candidates):
     """Download once or reuse a verified local asset, then stage each runtime."""
     source = next((path for path in dict.fromkeys([*targets, *candidates])
@@ -100,14 +105,25 @@ def fetch_assets(targets, candidates):
     print(f"Bonsai: 677,588 SH3 Gaussians, SHA256 {SHA256}")
 
 
+def fetch_for_root(root, output=None):
+    root = root.resolve()
+    candidates = default_targets(root)
+    targets = [output.resolve()] if output else candidates
+    if not has_example(root):
+        # Seed once, including when migrating a verified asset from an old Debug
+        # output. Future configurations stage this cache locally during builds.
+        cached = repository_cache(root)
+        targets = list(dict.fromkeys([cached, *targets]))
+        candidates = [cached, *candidates]
+    fetch_assets(targets, candidates)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path,
                         help="Exact PLY destination; otherwise stage every built example under build/.")
     args = parser.parse_args()
-    candidates = default_targets(Path(__file__).resolve().parents[1])
-    targets = [args.output.resolve()] if args.output else candidates
-    fetch_assets(targets, candidates)
+    fetch_for_root(Path(__file__).resolve().parents[1], args.output)
 
 
 if __name__ == "__main__":

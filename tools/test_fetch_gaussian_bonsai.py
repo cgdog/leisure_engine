@@ -1,11 +1,17 @@
 """Offline regression tests for Bonsai runtime discovery and verified staging."""
 import hashlib
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import fetch_gaussian_bonsai as fetch
+
+PINNED_SHA256 = fetch.SHA256
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 class BonsaiStagingTests(unittest.TestCase):
@@ -103,6 +109,66 @@ class BonsaiStagingTests(unittest.TestCase):
                 fetch.fetch_assets([target], [])
         self.assertEqual(target.read_bytes(), b"old asset")
         self.assertEqual(list(target.parent.glob("*.download")), [])
+
+    def stage_with_cmake(self, target):
+        cmake = shutil.which("cmake")
+        if not cmake:
+            self.skipTest("CMake is required to validate build-time staging")
+        return subprocess.run([
+            cmake,
+            f"-DBONSAI_CACHE_DIR={fetch.repository_cache(self.root).parent}",
+            f"-DBONSAI_OUTPUT_DIR={target.parent}",
+            f"-DBONSAI_SHA256={fetch.SHA256}",
+            "-P", str(PROJECT_ROOT / "cmake/StageGaussianBonsai.cmake"),
+        ], capture_output=True, check=True)
+
+    def test_new_release_build_uses_cache_without_rerunning_downloader(self):
+        debug = self.build("build/presets/dev-windows-d3d12")
+        self.seed(debug)
+        with patch.object(fetch.urllib.request, "urlretrieve") as network:
+            fetch.fetch_for_root(self.root)
+            network.assert_not_called()
+        self.assertEqual(fetch.repository_cache(self.root).read_bytes(), self.payload)
+        # This configuration did not exist when the download command ran.
+        release = self.root / "build/presets/release-windows-d3d12/bin/Release" / fetch.ASSET_PATH
+        self.assertFalse(release.exists())
+        self.stage_with_cmake(release)
+        self.assertEqual(release.read_bytes(), self.payload)
+        for _, name in fetch.SIDECARS:
+            self.assertTrue((release.parent / name).is_file())
+        os.utime(release, (1, 1))
+        before = release.stat().st_mtime_ns
+        self.stage_with_cmake(release)
+        self.assertEqual(release.stat().st_mtime_ns, before)
+
+    def test_build_without_optional_cache_does_not_create_asset(self):
+        target = self.root / "fresh/bin/Release" / fetch.ASSET_PATH
+        self.stage_with_cmake(target)
+        self.assertFalse(target.exists())
+
+    def test_build_rejects_corrupt_cache_and_preserves_existing_asset(self):
+        cached = fetch.repository_cache(self.root)
+        self.seed(cached)
+        cached.write_bytes(b"corrupted cache")
+        target = self.root / "fresh/bin/Release" / fetch.ASSET_PATH
+        self.seed(target)
+        result = self.stage_with_cmake(target)
+        self.assertIn(b"Ignoring invalid Bonsai cache", result.stderr)
+        self.assertEqual(target.read_bytes(), self.payload)
+
+    def test_package_fetch_does_not_create_repository_cache(self):
+        (self.root / "gaussian_splatting.exe").touch()
+        target = self.root / fetch.ASSET_PATH
+        self.seed(target)
+        with patch.object(fetch.urllib.request, "urlretrieve") as network:
+            fetch.fetch_for_root(self.root)
+            network.assert_not_called()
+        self.assertFalse(fetch.repository_cache(self.root).exists())
+
+    def test_build_staging_uses_downloader_revision_and_checksum(self):
+        build_rules = (PROJECT_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn(f"/.cache/gaussian_splatting/{fetch.REVISION}", build_rules)
+        self.assertIn(f"-DBONSAI_SHA256={PINNED_SHA256}", build_rules)
 
 
 if __name__ == "__main__":
