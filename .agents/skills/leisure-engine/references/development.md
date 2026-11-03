@@ -10,15 +10,24 @@ cmake -S . -B build
 cmake --build build --config Debug
 ```
 
+Dedicated Release configure/build presets are `release-windows-d3d12`,
+`release-macos-arm64`, and `editor-compile-release`. Run `cmake --preset <name>`
+then `cmake --build --preset <name>`. The engine test presets are
+`test-windows-d3d12-release` and `test-macos-arm64-release`. These inherit the
+corresponding development settings and use separate
+`build/presets/<preset-name>` directories. They set `CMAKE_BUILD_TYPE=Release`
+for single-config generators and `configuration=Release` for multi-config
+builds/tests; the editor preset still builds only `leisure_editor`.
+
 For macOS Apple Silicon, use `cmake --preset dev-macos-arm64`,
 `cmake --build --preset dev-macos-arm64`, and
 `ctest --preset test-macos-arm64`. This macOS-only preset sets
 `CMAKE_OSX_ARCHITECTURES=arm64`, uses Ninja Multi-Config, and enables examples
 and no-window tests with the editor and display gates disabled. Install Ninja,
 an Apple toolchain with the macOS SDK, Python 3, and arm64-compatible Vulkan
-and Slang SDKs. Debug is the default build/test configuration; use
-`--config Release` for the build and `-C Release` for CTest to select Release.
-Runtime outputs live under `build/presets/dev-macos-arm64/bin/<Config>`.
+and Slang SDKs. Debug is the development preset's default build/test
+configuration; use the dedicated Release presets above for Release.
+Runtime outputs live under `build/presets/<preset-name>/bin/<Config>`.
 Preset parsing on another host does not validate macOS compilation or native
 Metal/Vulkan behavior; run the commands on a Mac for that evidence.
 

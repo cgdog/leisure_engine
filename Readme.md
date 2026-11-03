@@ -221,6 +221,15 @@ ctest --preset test-windows-d3d12
 
 Use `cmake --preset editor-compile` followed by
 `cmake --build --preset editor-compile` for the parked editor compile gate.
+For its Release configuration, use `editor-compile-release` for both commands.
+
+For Windows Release builds and tests, select the dedicated presets:
+
+```sh
+cmake --preset release-windows-d3d12
+cmake --build --preset release-windows-d3d12
+ctest --preset test-windows-d3d12-release
+```
 
 On macOS, the Apple Silicon preset explicitly targets `arm64` and enables
 examples and no-window tests. It requires Ninja, an Apple toolchain with the
@@ -234,15 +243,22 @@ cmake --build --preset dev-macos-arm64
 ctest --preset test-macos-arm64
 ```
 
-This preset uses Ninja Multi-Config and defaults to Debug for builds and tests.
-Executables and assets are staged under
-`build/presets/dev-macos-arm64/bin/Debug`. To build and test Release in the same
-build tree (with outputs under `bin/Release`), use:
+The development preset uses Ninja Multi-Config and defaults to Debug for builds
+and tests. Executables and assets are staged under
+`build/presets/dev-macos-arm64/bin/Debug`. For macOS ARM64 Release, use:
 
 ```sh
-cmake --build --preset dev-macos-arm64 --config Release
-ctest --preset test-macos-arm64 -C Release
+cmake --preset release-macos-arm64
+cmake --build --preset release-macos-arm64
+ctest --preset test-macos-arm64-release
 ```
+
+Release presets use separate `build/presets/<preset-name>` build trees and
+inherit their platform's backend, architecture, example, and test settings.
+They select Release at configure time for single-configuration generators and
+at build/test time for multi-configuration generators. Runtime outputs are in
+`bin/Release` for multi-configuration generators (including the macOS presets),
+or directly in `bin` for single-configuration generators such as Ninja.
 
 For a plain build using a multi-configuration generator, build Release with:
 

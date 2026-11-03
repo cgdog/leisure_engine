@@ -25,6 +25,14 @@
       }
     },
     {
+      "name": "release-windows-d3d12",
+      "displayName": "Windows D3D12 Release development and tests",
+      "inherits": "dev-windows-d3d12",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
       "name": "dev-macos-arm64",
       "displayName": "macOS ARM64 development and tests",
       "description": "Builds the macOS Metal and Vulkan backends for Apple Silicon, examples, and all no-window tests.",
@@ -45,6 +53,14 @@
       }
     },
     {
+      "name": "release-macos-arm64",
+      "displayName": "macOS ARM64 Release development and tests",
+      "inherits": "dev-macos-arm64",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
       "name": "editor-compile",
       "displayName": "Windows editor compile gate",
       "binaryDir": "${sourceDir}/build/presets/${presetName}",
@@ -58,6 +74,14 @@
         "LEISURE_BUILD_EDITOR": "ON",
         "LEISURE_BUILD_TESTS": "ON"
       }
+    },
+    {
+      "name": "editor-compile-release",
+      "displayName": "Windows editor Release compile gate",
+      "inherits": "editor-compile",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
     }
   ],
   "buildPresets": [
@@ -66,6 +90,17 @@
       "configurePreset": "dev-windows-d3d12",
       "configuration": "Debug",
       "jobs": 8
+    },
+    {
+      "name": "release-windows-d3d12",
+      "inherits": "dev-windows-d3d12",
+      "configurePreset": "release-windows-d3d12",
+      "configuration": "Release",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
     },
     {
       "name": "dev-macos-arm64",
@@ -79,6 +114,12 @@
       "jobs": 8
     },
     {
+      "name": "release-macos-arm64",
+      "inherits": "dev-macos-arm64",
+      "configurePreset": "release-macos-arm64",
+      "configuration": "Release"
+    },
+    {
       "name": "editor-compile",
       "configurePreset": "editor-compile",
       "configuration": "Debug",
@@ -86,6 +127,17 @@
         "leisure_editor"
       ],
       "jobs": 8
+    },
+    {
+      "name": "editor-compile-release",
+      "inherits": "editor-compile",
+      "configurePreset": "editor-compile-release",
+      "configuration": "Release",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
     }
   ],
   "testPresets": [
@@ -108,6 +160,13 @@
       }
     },
     {
+      "name": "test-macos-arm64-release",
+      "displayName": "macOS ARM64 Release no-window test gate",
+      "inherits": "test-macos-arm64",
+      "configurePreset": "release-macos-arm64",
+      "configuration": "Release"
+    },
+    {
       "name": "test-windows-d3d12",
       "displayName": "Windows D3D12 no-window test gate",
       "configurePreset": "dev-windows-d3d12",
@@ -118,6 +177,18 @@
       "execution": {
         "jobs": 8,
         "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "test-windows-d3d12-release",
+      "displayName": "Windows D3D12 Release no-window test gate",
+      "inherits": "test-windows-d3d12",
+      "configurePreset": "release-windows-d3d12",
+      "configuration": "Release",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
       }
     }
   ]
