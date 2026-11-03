@@ -6,7 +6,12 @@ authoring and reflection behind backend-neutral public rendering APIs.
 
 ## Current Features
 
-- Forward 3D Gaussian Splatting: strict GraphDeco PLY (SH0–3), GPU projection and stable radix sorting, shared Gaussian assets/components, opaque-depth composition, split views and offscreen targets. The [Bonsai example](examples/gaussian_splatting/README.md) includes an optional pinned asset download and shared local cache, automatically staged by builds into Debug, Release and new preset outputs without network access, plus offline synthetic checks. D3D12/Vulkan validated; Deferred integration and native Metal validation remain pending. See [implementation and limits](docs/3DGS_IMPLEMENTATION_ZH.md).
+- Forward [3D Gaussian Splatting](#3d-gaussian-splatting-3dgs): GraphDeco PLY
+  with SH0–3, GPU projection and stable radix sorting, shared Gaussian scene
+  components, opaque-depth composition, split views, and offscreen targets.
+  The Bonsai example includes an optional model download and offline synthetic
+  checks. D3D12/Vulkan validated; Deferred integration and native Metal
+  validation remain pending.
 
 - Runtime windowed/borderless-fullscreen switching through `Engine::SetFullscreen` and `Engine::SetWindowMode`, plus generation-observable `Engine::RequestTransparentPresentation` commits that merge with resize before the next image acquire. Native alpha capability is independent from the active committed swapchain mode. Windows/D3D12 retains one alpha-capable DirectComposition chain. Windows/Vulkan keeps an OPAQUE WSI swapchain on a hidden surrogate HWND and publishes its premultiplied readback through DirectComposition, so OPAQUE-only Win32 surfaces still support committed transparent/opaque toggles without placing their native presentation over the main window. Other Vulkan hosts require the exact requested native composite-alpha mode. Lower-level UTF-8 title, content bounds, connected-display/work-area enumeration, border, always-on-top, mouse-passthrough, never-activate overlays, minimized-state, data-driven localized tray commands, user-attention state, and power-state queries remain on `IWindow`. The Windows tray uses the current executable's first embedded icon and falls back to the system application icon only when extraction fails. On Windows, the logical always-on-top preference is separate from the temporary effective topmost lease used by opaque-cover startup handoff. Windows implements the passive-overlay and shell queries; unsupported hosts return explicit failure or `std::nullopt`. Hidden, minimized, or zero-framebuffer windows keep pumping events and may invoke `Application::OnSuspendedTick` while normal simulation and swapchain work pause, so tray/power and startup-lease recovery remain responsive without deadlocking Vulkan restore behind image acquisition.
 - CPU scene picking from world rays or camera screen points with stable node-handle results; see `examples/scene_picking`.
@@ -495,6 +500,7 @@ Run examples from the repository root:
 ```sh
 ./build/bin/primitives
 ./build/bin/gltf_demo
+./build/bin/gaussian_splatting --synthetic
 ./build/bin/custom_shader
 ./build/bin/resource_test
 ./build/bin/directional_shadow
@@ -521,6 +527,9 @@ The main rendering examples are:
 
 - `primitives`: procedural meshes, including Capsule, with Blinn-Phong rendering.
 - `gltf_demo`: `DamagedHelmet.glb`, PBR, GPU-baked IBL, and an optional skybox.
+- `gaussian_splatting`: the classic Bonsai 3DGS scene, synthetic overlap checks,
+  mesh-depth composition, split views, offscreen rendering, and GPU profiling.
+  See [setup and controls below](#bonsai-example).
 - `custom_shader`: user-defined Slang material parameters and reflection.
 - `directional_shadow`: directional lighting, compute dispatch, cascaded shadows, and live `ToolUI` controls.
 - `animation_demo`: callback-based property animation plus glTF skeletal animation and GPU skinning using `Fox.glb`.
@@ -548,6 +557,102 @@ The main rendering examples are:
   field defaults, module versions, checksum validation, and `.bak` fallback.
 
 Use the arrow keys in `directional_shadow` to orbit the camera. Its `ToolUI` panel controls shadow enablement, cascade count and visualization, split distribution, distance, bias, light direction, and intensity.
+
+## 3D Gaussian Splatting (3DGS)
+
+### Implementation
+
+The Forward renderer loads trained GraphDeco-style Gaussian PLY assets
+(ASCII or binary little-endian, SH degrees 0–3). Rendering uses backend-neutral
+Slang shaders and the engine RHI; it does not require CUDA, a trainer, or a
+Python runtime. Python is only needed for the optional model download script.
+
+- `RenderAssetManager::LoadGaussianAsset` loads and caches an asset;
+  `GaussianSplatComponent` references its shared GPU data from a scene node.
+  Node visibility, render layers, translation, rotation, and positive uniform
+  scale are supported. Visible instances are sorted together per view.
+- GPU compute projects anisotropic covariance into screen-space ellipses,
+  evaluates view-dependent SH color, and performs stable depth radix sorting.
+  Instanced quads rasterize the ellipses with premultiplied alpha blending.
+  Per-bin bitmasks and prefix popcounts accelerate sorting; flat vertex
+  varyings avoid repeated storage-buffer reads in the fragment shader.
+- RenderGraph owns per-view/frame-slot scratch resources without per-frame
+  CPU readback. Split-screen cameras each project and sort their own view;
+  `IRenderer::AddGaussianSplatPasses` also supports custom Render Texture paths.
+
+Gaussian scenes can be composed with conventional meshes. The Forward order
+is **opaque meshes / skybox → Gaussians → ordinary transparency → post
+processing → UI**. Gaussians test the existing opaque depth but do not write
+the main depth buffer. Use `GaussianColorMode::EngineLinear` for linear HDR
+composition with meshes and bloom. The example defaults to
+`ReferenceEncoded`, which blends in the training image's encoded color space
+and converts the result back to linear HDR before presentation.
+
+Mesh intersections use Gaussian center depth, so they are approximate;
+ordinary transparent geometry is not interleaved with individual Gaussians.
+The captured lighting is baked into SH colors: Gaussian assets do not receive
+PBR relighting or dynamic shadows, and collision/picking needs explicit
+proxies. Depth effects cannot rely on Gaussian depth. Deferred integration,
+LOD/compression, tile-based opacity early termination, and native Metal
+validation remain pending. D3D12 and Vulkan have been validated on Windows.
+See the [implementation, tests, and limits](docs/3DGS_IMPLEMENTATION_ZH.md).
+
+### Bonsai Example
+
+`gaussian_splatting` displays a public OpenSplat reconstruction of the classic
+Mip-NeRF 360 **Bonsai** scene: 677,588 Gaussians with SH3 color. This is a
+reconstructed model, not the original paper's checkpoint. Build and launch
+the Release example from the repository root on Windows:
+
+```powershell
+cmake --preset release-windows-d3d12
+cmake --build --preset release-windows-d3d12 --target gaussian_splatting
+py -3 tools/fetch_gaussian_bonsai.py
+$viewer = ".\build\presets\release-windows-d3d12\bin\Release\gaussian_splatting.exe"
+& $viewer
+```
+
+The downloader pins the source revision and SHA256, saves a shared copy in
+`.cache/gaussian_splatting/`, and stages existing build outputs. Subsequent
+builds validate and copy that cache into the active Debug/Release/preset
+resource directory without network access. The external Bonsai model is
+excluded from the repository and install packages; consult the example's
+[data source and redistribution notes](examples/gaussian_splatting/README.md#数据来源与再分发)
+before distributing it. Builds also work without the downloaded model.
+
+After building, these modes need no download:
+
+```powershell
+& $viewer --synthetic
+& $viewer --asset=game://gaussian_splatting/two_gaussians.ply
+& $viewer --synthetic --linear --proxy --split --offscreen
+```
+
+Drag to orbit, scroll to zoom, and use WASD/QE to pan. The tool panel controls
+visibility, SH0/SH3, sorting, color mode, split views, and post processing.
+
+| Option | Behavior |
+| --- | --- |
+| `--fullscreen` | Borderless fullscreen at the display's native resolution |
+| `--width=N --height=N` | Window size; defaults to 1200×800 |
+| `--linear --proxy` | Linear HDR composition with an opaque cube for depth checks |
+| `--post` | Linear color mode with bloom/tone mapping |
+| `--split` / `--offscreen` | Two camera views / a 600×400 Render Texture preview |
+| `--orbit` / `--walk` | Animated orbit / first-person Jolt character with authored collision proxies |
+| `--no-ui --uncapped` | Hide controls and remove presentation synchronization for throughput measurements; permits tearing |
+| `--graphics-backend=d3d12` / `--graphics-backend=vulkan` | Select a compiled backend |
+| `--gpu-preference=minimum-power` | Explicitly test the low-power adapter instead of the high-performance default |
+
+The viewer prefers a compatible high-performance GPU on D3D12/Vulkan; Metal
+currently uses the system-selected device. The panel and startup log show
+the actual GPU and render size, and performance reports record them too.
+Use Release builds for performance comparisons. On the tested RTX 5070
+Laptop GPU, the fixed Bonsai view with SH3 and no UI measured approximately
+214 FPS at 1200×800 and 82–83 FPS at 2560×1600 on 2026-11-03; these are local
+measurements, not a cross-device guarantee or a direct paper benchmark.
+See the [performance investigation](docs/3DGS_IMPLEMENTATION_ZH.md#性能定位与修复)
+and [full example guide](examples/gaussian_splatting/README.md) for fixed-frame
+captures, GPU pass reports, tests, other assets, and lifecycle checks.
 
 ## UI
 
@@ -904,12 +1009,9 @@ Additional architecture and contributor guidance is documented in `AGENTS.md`.
 The current pre-game readiness review is tracked in
 `engine/docs/PRE_GAME_ENGINE_REVIEW.md`.
 
-The proposed 3D Gaussian Splatting integration, learning resources, and staged
-implementation checklist are documented in
-[3DGS Integration Plan (Chinese)](docs/3DGS_INTEGRATION_PLAN_ZH.md).
-Forward 3DGS is implemented; see the [implementation and limits](docs/3DGS_IMPLEMENTATION_ZH.md).
-The Bonsai viewer prefers a high-performance GPU on hybrid systems and reports
-the actual adapter and render size. Use Release builds for performance comparisons.
+For 3D Gaussian Splatting, see the [implementation overview and Bonsai example](#3d-gaussian-splatting-3dgs),
+[current implementation and limits](docs/3DGS_IMPLEMENTATION_ZH.md), and
+[original integration plan](docs/3DGS_INTEGRATION_PLAN_ZH.md).
 
 ## Known Limitations
 
