@@ -13,7 +13,18 @@ py -3 tools/fetch_gaussian_bonsai.py
 .\build\bin\Debug\gaussian_splatting.exe --graphics-backend=d3d12
 ```
 
-下载工具固定来源提交和 SHA256，已存在且校验正确时不重复下载 PLY。它默认选择已有的 `build/bin/Debug`，否则选择 `build/bin`；其他配置请显式传 `--output <exe目录>/resources/game/gaussian_splatting/bonsai.ply`。CMake 不联网。执行文件从其他工作目录启动仍按执行文件旁的资源目录加载。
+下载工具固定来源提交和 SHA256。默认检查仓库 `build/` 下属于本项目的 CMake 构建目录，把模型放到每个已构建的 `gaussian_splatting` 执行文件旁，包括传统 `build/bin/Debug`、VSCode preset 和 Release/单配置输出。已有模型通过 SHA256 校验后直接复制复用，不重复下载。尚未构建示例时才回退到 `build/bin/Debug`（目录存在时）或 `build/bin`。CMake 不联网；执行文件从其他工作目录启动仍按执行文件旁的资源目录加载。
+
+VSCode CMake Tools 选择 `dev-windows-d3d12` preset 时，可先构建示例，再执行同一下载命令：
+
+```powershell
+cmake --preset dev-windows-d3d12
+cmake --build --preset dev-windows-d3d12 --target gaussian_splatting
+py -3 tools/fetch_gaussian_bonsai.py
+.\build\presets\dev-windows-d3d12\bin\Debug\gaussian_splatting.exe
+```
+
+只准备一个目录或使用 `build/` 之外的构建目录时，传 `--output <exe目录>/resources/game/gaussian_splatting/bonsai.ply`。加载默认模型失败时，示例日志会给出当前运行目录对应的完整命令。
 
 ZIP 安装包包含同一下载脚本；在包目录执行 `py -3 tools/fetch_gaussian_bonsai.py` 后直接运行 `gaussian_splatting.exe`。也可离线使用 `gaussian_splatting.exe --synthetic`。
 

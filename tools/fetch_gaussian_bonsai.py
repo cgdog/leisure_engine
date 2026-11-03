@@ -8,11 +8,16 @@ review of the original scene. The engine has no Python runtime dependency.
 import argparse
 import hashlib
 from pathlib import Path
+import shutil
+import tempfile
 import urllib.request
 
 REVISION = "890ff59c837898aa0e9c73c9ab655126d7c19d7a"
 BASE = f"https://huggingface.co/datasets/Kyungwan/3dgs-svraster-demo/resolve/{REVISION}"
 SHA256 = "75fa3b54517654551df7faf25f776bf7d967636e41b307e7258b722eb3c0fe0f"
+ASSET_PATH = Path("resources/game/gaussian_splatting/bonsai.ply")
+SIDECARS = (("README.md", "SOURCE-README.md"),
+            ("scenes/bonsai/alignment.runtime.json", "bonsai-alignment.json"))
 
 
 def digest(path):
@@ -20,28 +25,89 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def has_example(directory):
+    return any((directory / name).is_file()
+               for name in ("gaussian_splatting.exe", "gaussian_splatting"))
+
+
+def default_targets(root):
+    """Find built examples, including VSCode presets and multi-config outputs."""
+    root = root.resolve()
+    if has_example(root):
+        return [root / ASSET_PATH]  # Installed package.
+    directories = set()
+    for cache in (root / "build").rglob("CMakeCache.txt"):
+        values = {}
+        for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
+            key, separator, value = line.partition("=")
+            if separator and ":" in key and not line.startswith(("#", "//")):
+                values[key.split(":", 1)[0]] = value
+        source = values.get("CMAKE_HOME_DIRECTORY")
+        # Ignore dependency/test fixture caches and packaged copies in build/.
+        if not source or Path(source).resolve() != root:
+            continue
+        binary_dir = cache.parent / "bin"
+        configurations = values.get("CMAKE_CONFIGURATION_TYPES", "").split(";")
+        for configuration in configurations:
+            directory = binary_dir / configuration
+            if has_example(directory):
+                directories.add(directory.resolve())
+    if directories:
+        return [directory / ASSET_PATH for directory in sorted(directories)]
+    # Preserve the conventional destination before an example has been built.
+    binary_dir = root / "build/bin/Debug"
+    if not binary_dir.is_dir():
+        binary_dir = root / "build/bin"
+    return [binary_dir / ASSET_PATH]
+
+
+def valid_asset(path):
+    return path.is_file() and digest(path) == SHA256
+
+
+def fetch_assets(targets, candidates):
+    """Download once or reuse a verified local asset, then stage each runtime."""
+    source = next((path for path in dict.fromkeys([*targets, *candidates])
+                   if valid_asset(path)), None)
+    for target in targets:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target != source and not valid_asset(target):
+            with tempfile.NamedTemporaryFile(dir=target.parent, prefix="bonsai-",
+                                             suffix=".download", delete=False) as file:
+                temporary = Path(file.name)
+            try:
+                if source:
+                    print(f"Reusing verified Bonsai: {source}", flush=True)
+                    shutil.copyfile(source, temporary)
+                else:
+                    print("Downloading pinned Bonsai PLY (160 MiB)...", flush=True)
+                    urllib.request.urlretrieve(BASE + "/scenes/bonsai/3dgs.ply", temporary)
+                if not valid_asset(temporary):
+                    raise SystemExit("Bonsai SHA256 mismatch; destination was not replaced")
+                temporary.replace(target)
+            finally:
+                temporary.unlink(missing_ok=True)
+        for remote, name in SIDECARS:
+            destination = target.parent / name
+            if not destination.exists():
+                cached = source.parent / name if source else None
+                if cached and cached.is_file():
+                    shutil.copyfile(cached, destination)
+                else:
+                    urllib.request.urlretrieve(BASE + "/" + remote, destination)
+        source = target
+        print(f"Ready: {target}")
+    print(f"Bonsai: 677,588 SH3 Gaussians, SHA256 {SHA256}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    root = Path(__file__).resolve().parents[1]
-    if (root / "gaussian_splatting.exe").exists() or (root / "gaussian_splatting").exists():
-        binary_dir = root  # Installed package.
-    else:
-        binary_dir = root / "build/bin/Debug" if (root / "build/bin/Debug").exists() else root / "build/bin"
-    parser.add_argument("--output", type=Path, default=binary_dir / "resources/game/gaussian_splatting/bonsai.ply")
+    parser.add_argument("--output", type=Path,
+                        help="Exact PLY destination; otherwise stage every built example under build/.")
     args = parser.parse_args()
-    target = args.output.resolve()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if not target.exists() or digest(target) != SHA256:
-        print("Downloading pinned Bonsai PLY (160 MiB)...", flush=True)
-        temporary = target.with_suffix(".ply.download")
-        urllib.request.urlretrieve(BASE + "/scenes/bonsai/3dgs.ply", temporary)
-        if digest(temporary) != SHA256:
-            raise SystemExit(f"Hash mismatch; left {temporary} for inspection")
-        temporary.replace(target)
-    for source, name in [("README.md", "SOURCE-README.md"), ("scenes/bonsai/alignment.runtime.json", "bonsai-alignment.json")]:
-        if not (target.parent / name).exists():
-            urllib.request.urlretrieve(BASE + "/" + source, target.parent / name)
-    print(f"Bonsai: 677,588 SH3 Gaussians, SHA256 {SHA256}\n{target}")
+    candidates = default_targets(Path(__file__).resolve().parents[1])
+    targets = [args.output.resolve()] if args.output else candidates
+    fetch_assets(targets, candidates)
 
 
 if __name__ == "__main__":

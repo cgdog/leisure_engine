@@ -89,6 +89,11 @@ if(LEISURE_BUILD_TESTS)
         COMMAND leisure_example_runtime_options_tests)
 
     add_test(
+        NAME leisure_gaussian_asset_staging_tests
+        COMMAND ${Python3_EXECUTABLE} -B
+            "${PROJECT_SOURCE_DIR}/tools/test_fetch_gaussian_bonsai.py")
+
+    add_test(
         NAME leisure_shared_ptr_allowlist_check
         COMMAND
             ${Python3_EXECUTABLE}

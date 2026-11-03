@@ -121,10 +121,15 @@ int main(int argc, char **argv) {
     handle =
         engine.GetRenderAssets()->LoadGaussianAsset(asset, settings, &error);
     if (!handle.IsValid()) {
-      LOG_ERROR("{}\nRun from the repository: py -3 "
-                "tools/fetch_gaussian_bonsai.py\nOr use --synthetic for the "
-                "built-in two-splat check.",
-                error);
+      LOG_ERROR("{}", error);
+      if (asset == "game://gaussian_splatting/bonsai.ply") {
+        const auto destination = engine.GetResourceManager()
+                                     ->Locate(asset).physical_path.generic_u8string();
+        LOG_ERROR("Run from the repository/package: py -3 "
+                  "tools/fetch_gaussian_bonsai.py --output \"{}\"\n"
+                  "Or use --synthetic for the built-in two-splat check.",
+                  std::string(destination.begin(), destination.end()));
+      }
       return 1;
     }
   }
