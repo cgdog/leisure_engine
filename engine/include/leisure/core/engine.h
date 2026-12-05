@@ -195,6 +195,12 @@ namespace leisure {
         DesktopIntegrationMode desktop_integration =
             DesktopIntegrationMode::Normal;
         TrayIconConfig tray_icon{};
+        /** Opt in to event-only ticks while the user-session display is
+         * explicitly Off. Defaults false; unknown/unsupported and Dimmed do
+         * not suspend. Normal simulation/audio updates and all GPU work stop,
+         * while OnSuspendedTick and platform events continue at 50 ms cadence.
+         * Applications own audio muting and wall-clock deadlines there. */
+        bool suspend_when_display_off = false;
         /** Optional externally owned CAMetalLayer for macOS host embedding. */
         void* external_macos_metal_layer = nullptr;
         /**
@@ -214,6 +220,13 @@ namespace leisure {
         InputSystemConfig input;
         /** Explicit runtime-root overrides for tools, tests, and editor hosts. */
         RuntimePathOverrides runtime_path_overrides;
+        /** Optional sparse platform-call elapsed-time diagnostics. A finite
+         * positive threshold emits runtime info records at/above that many
+         * milliseconds; zero, negative and non-finite values disable them.
+         * UTC brackets are for correlation only; durations use a monotonic
+         * clock. Covers window event pumping (normal and hidden paths) and
+         * pending presentation changes, not successful GPU submissions. */
+        double platform_event_diagnostic_threshold_ms = 0.0;
         bool enable_performance_stats = false;
         PerformanceStatsConfig performance_stats;
         /** Engine-owned tagged allocators and frame arena settings. */
@@ -381,6 +394,12 @@ namespace leisure {
          * capture stalls the GPU on the requested frame.
          */
         void RequestScreenshot(std::string output_path);
+        /** Save one clean offscreen forward-perspective exposure. Neither the visible
+         * camera nor the preview post chain changes. Uses the screenshot slot and UTF-8 path.
+         * An unsupported optical path falls back to the displayed frame before exposure.
+         * Readback or filesystem failures during an optical exposure leave it unpublished. */
+        bool RequestStillPhoto(std::string output_path, const StillPhotoSettings &settings);
+        const auto &PendingStillPhoto() const { return pending_still_photo_; }
 
         /**
          * @brief Returns true while the main loop is active.
@@ -424,7 +443,8 @@ namespace leisure {
         /**
          * @brief Enables or disables engine-managed directional shadows.
          *
-         * Enabling after initialization creates the required GPU resources.
+         * Disabled shadows retain valid shader bindings, including at startup.
+         * The full cascade atlas and caster pipelines are created when enabled.
          * The first directional light and the active Scene camera are used.
          * @return false if shadow resources could not be created.
          */
@@ -622,7 +642,7 @@ namespace leisure {
         EngineInitializationResult
         FailInitialization(EngineInitializationStage stage,
                            std::string message);
-        bool InitializeCascadedShadows();
+        bool InitializeCascadedShadows(bool enabled, const CascadedShadowConfig &config);
         void QueueFramebufferResize(int width, int height);
         bool ApplyPendingPresentationChanges();
         
@@ -669,11 +689,15 @@ namespace leisure {
         bool running_ = false;
         bool shutdown_requested_ = false;
         bool rendering_paused_ = false;
+        bool display_off_suspended_ = false;
         bool window_reveal_after_first_present_pending_ = false;
         bool window_external_cover_visible_frame_pending_ = false;
         bool window_external_cover_visible_frame_rendered_ = false;
+        bool first_frame_after_suspension_ = true;
         std::string screenshot_request_path_;
         std::chrono::high_resolution_clock::time_point tick_last_time_{};
+        // Instance-local platform invocation IDs, independent of frame fences.
+        uint64_t platform_event_diagnostic_sequence_ = 0;
         std::vector<std::unique_ptr<IRHICommandBuffer>> command_buffers_;
         IRHICommandQueue* graphics_queue_ = nullptr;
         std::unique_ptr<IRHITimelineFence> frame_fence_;
@@ -684,5 +708,6 @@ namespace leisure {
             last_frame_slot_stall_warning_{};
         uint64_t severe_frame_slot_stall_count_ = 0;
         uint64_t next_frame_fence_value_ = 1;
+        std::optional<StillPhotoSettings> pending_still_photo_;
     };
 }

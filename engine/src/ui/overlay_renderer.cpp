@@ -1,4 +1,5 @@
 #include "ui/overlay_renderer.h"
+#include "ui/overlay_clip_geometry.h"
 
 #include <algorithm>
 #include <cmath>
@@ -91,70 +92,6 @@ bool ReadBinaryFile(const std::filesystem::path &path,
   out_data->resize(static_cast<size_t>(size));
   stream.read(reinterpret_cast<char *>(out_data->data()), size);
   return stream.good();
-}
-
-Vec2 ResolveTextPointForRect(const UIRect &rect, UIAnchor anchor) {
-  switch (anchor) {
-  case UIAnchor::TopCenter:
-    return Vec2((rect.min.x + rect.max.x) * 0.5f, rect.min.y);
-  case UIAnchor::TopRight:
-    return Vec2(rect.max.x, rect.min.y);
-  case UIAnchor::CenterLeft:
-    return Vec2(rect.min.x, (rect.min.y + rect.max.y) * 0.5f);
-  case UIAnchor::Center:
-    return (rect.min + rect.max) * 0.5f;
-  case UIAnchor::CenterRight:
-    return Vec2(rect.max.x, (rect.min.y + rect.max.y) * 0.5f);
-  case UIAnchor::BottomLeft:
-    return Vec2(rect.min.x, rect.max.y);
-  case UIAnchor::BottomCenter:
-    return Vec2((rect.min.x + rect.max.x) * 0.5f, rect.max.y);
-  case UIAnchor::BottomRight:
-    return rect.max;
-  case UIAnchor::TopLeft:
-  default:
-    return rect.min;
-  }
-}
-
-bool IntersectRect(const UIRect &lhs, const UIRect &rhs, UIRect *out) {
-  UIRect result{
-      Max(lhs.min, rhs.min),
-      Min(lhs.max, rhs.max),
-  };
-  if (result.max.x <= result.min.x || result.max.y <= result.min.y) {
-    return false;
-  }
-  if (out) {
-    *out = result;
-  }
-  return true;
-}
-
-UIRect AdjustUvForClip(const UIRect &original_rect, const UIRect &clipped_rect,
-                       const UIRect &original_uv) {
-  const Vec2 rect_size = original_rect.max - original_rect.min;
-  const Vec2 uv_size = original_uv.max - original_uv.min;
-  const float left_t =
-      rect_size.x <= 0.0f
-          ? 0.0f
-          : (clipped_rect.min.x - original_rect.min.x) / rect_size.x;
-  const float right_t =
-      rect_size.x <= 0.0f
-          ? 1.0f
-          : (clipped_rect.max.x - original_rect.min.x) / rect_size.x;
-  const float top_t =
-      rect_size.y <= 0.0f
-          ? 0.0f
-          : (clipped_rect.min.y - original_rect.min.y) / rect_size.y;
-  const float bottom_t =
-      rect_size.y <= 0.0f
-          ? 1.0f
-          : (clipped_rect.max.y - original_rect.min.y) / rect_size.y;
-  return {
-      original_uv.min + Vec2(uv_size.x * left_t, uv_size.y * top_t),
-      original_uv.min + Vec2(uv_size.x * right_t, uv_size.y * bottom_t),
-  };
 }
 
 UiInputFrame BuildOverlayInputFrame(InputSystem *input_system,
@@ -707,6 +644,12 @@ void OverlayRenderer::Image(TextureHandle texture, const UIRect &rect,
 
 void OverlayRenderer::Text(Vec2 position, std::string_view text,
                            const OverlayTextStyle &style, UIAnchor anchor) {
+  TextClipped(position, text, style, anchor, nullptr);
+}
+
+void OverlayRenderer::TextClipped(Vec2 position, std::string_view text,
+                                   const OverlayTextStyle &style,
+                                   UIAnchor anchor, const UIRect *clip) {
   if (text.empty()) {
     return;
   }
@@ -720,10 +663,10 @@ void OverlayRenderer::Text(Vec2 position, std::string_view text,
         Vec2(o, 0.0f), Vec2(-o, o),    Vec2(0.0f, o), Vec2(o, o),
     };
     for (const Vec2 &offset : offsets) {
-      AddTextGeometry(position + offset, text, style, style.outline_color);
+      AddTextGeometry(position + offset, text, style, style.outline_color, clip);
     }
   }
-  AddTextGeometry(position, text, style, style.color);
+  AddTextGeometry(position, text, style, style.color, clip);
 }
 
 Vec2 OverlayRenderer::MeasureText(std::string_view text,
@@ -1360,14 +1303,12 @@ void OverlayRenderer::AddQuad(TextureHandle texture,
 void OverlayRenderer::SubmitRetainedDrawList() {
   std::vector<UIRect> clip_stack;
   for (const UiDrawCommand &command : RetainedDrawList().Commands()) {
-    const auto scale_rect = [scale = dpi_scale_](const UIRect &rect) {
-      return UIRect{rect.min * scale, rect.max * scale};
-    };
-    const UIRect command_rect = scale_rect(command.rect);
+    const UIRect command_rect =
+        detail::ScaleOverlayRect(command.rect, dpi_scale_);
     if (command.type == UiDrawCommandType::PushClip) {
       UIRect clip = command_rect;
       if (!clip_stack.empty() &&
-          !IntersectRect(clip_stack.back(), clip, &clip)) {
+          !detail::IntersectOverlayRect(clip_stack.back(), clip, &clip)) {
         clip = {Vec2(0.0f), Vec2(0.0f)};
       }
       clip_stack.push_back(clip);
@@ -1387,10 +1328,11 @@ void OverlayRenderer::SubmitRetainedDrawList() {
             Min(command_rect.min, command_rect.max),
             Max(command_rect.min, command_rect.max),
         };
-        if (!IntersectRect(bounds, clip_stack.back(), nullptr)) {
+        if (!detail::IntersectOverlayRect(bounds, clip_stack.back(), nullptr)) {
           continue;
         }
-      } else if (!IntersectRect(command.rect, clip_stack.back(), &rect)) {
+      } else if (!detail::ResolveRetainedOverlayRect(
+                     command.rect, dpi_scale_, &clip_stack.back(), &rect)) {
         continue;
       }
     }
@@ -1405,7 +1347,8 @@ void OverlayRenderer::SubmitRetainedDrawList() {
       }
       break;
     case UiDrawCommandType::Image: {
-      const UIRect uv = AdjustUvForClip(command_rect, rect, command.uv);
+      const UIRect uv =
+          detail::AdjustOverlayUvForClip(command_rect, rect, command.uv);
       AddQuad(command.texture, SnapRect(rect), uv.min, uv.max, command.color);
       break;
     }
@@ -1413,8 +1356,10 @@ void OverlayRenderer::SubmitRetainedDrawList() {
       OverlayTextStyle text_style = command.text_style;
       text_style.size *= dpi_scale_;
       text_style.outline_width *= dpi_scale_;
-      Text(ResolveTextPointForRect(rect, command.text_anchor), command.text,
-           text_style, command.text_anchor);
+      TextClipped(detail::ResolveRetainedOverlayTextPoint(
+                      command.rect, command.text_anchor, dpi_scale_),
+                  command.text, text_style, command.text_anchor,
+                  clip_stack.empty() ? nullptr : &clip_stack.back());
       break;
     }
     case UiDrawCommandType::Line:
@@ -1485,7 +1430,8 @@ TextureHandle OverlayRenderer::ResolveOverlayTexture(TextureHandle texture,
 
 void OverlayRenderer::AddTextGeometry(Vec2 position, std::string_view text,
                                       const OverlayTextStyle &style,
-                                      const UIColor &color) {
+                                       const UIColor &color,
+                                       const UIRect *clip) {
   const float size = std::max(1.0f, style.size);
   const float base_height =
       true_type_font_loaded_ ? font_base_size_ : kGlyphBaseHeight;
@@ -1509,8 +1455,13 @@ void OverlayRenderer::AddTextGeometry(Vec2 position, std::string_view text,
       const Vec2 glyph_min = cursor + glyph.offset * scale;
       const Vec2 glyph_size = glyph.size * scale;
       const UIRect glyph_rect = {glyph_min, glyph_min + glyph_size};
-      AddQuad(font_texture_handle_, glyph_rect, glyph.uv_min, glyph.uv_max,
-              color);
+      UIRect clipped_rect;
+      UIRect clipped_uv;
+      if (detail::ClipOverlayQuad(glyph_rect, {glyph.uv_min, glyph.uv_max},
+                                  clip, &clipped_rect, &clipped_uv)) {
+        AddQuad(font_texture_handle_, clipped_rect,
+                clipped_uv.min, clipped_uv.max, color);
+      }
     }
     cursor.x += glyph.advance * scale;
   }

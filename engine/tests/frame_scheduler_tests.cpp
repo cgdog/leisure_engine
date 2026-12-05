@@ -1,4 +1,5 @@
 #include "core/frame_scheduler.h"
+#include "core/session_display_policy.h"
 #include "core/transparent_presentation_policy.h"
 #include "core/window_reveal_startup_policy.h"
 #include <leisure/core/camera.h>
@@ -13,6 +14,21 @@
 
 namespace leisure {
 namespace {
+
+TEST(SessionDisplaySuspendTest, OptInAndExplicitOffAreBothRequired) {
+    const EngineConfig defaults;
+    EXPECT_FALSE(defaults.suspend_when_display_off);
+    for (const auto state : {std::optional<SessionDisplayState>{},
+                            std::optional{SessionDisplayState::On},
+                            std::optional{SessionDisplayState::Dimmed},
+                            std::optional{SessionDisplayState::Off}}) {
+        EXPECT_FALSE(detail::ShouldSuspendForSessionDisplay(false, state));
+    }
+    EXPECT_FALSE(detail::ShouldSuspendForSessionDisplay(true, std::nullopt));
+    EXPECT_FALSE(detail::ShouldSuspendForSessionDisplay(true, SessionDisplayState::On));
+    EXPECT_FALSE(detail::ShouldSuspendForSessionDisplay(true, SessionDisplayState::Dimmed));
+    EXPECT_TRUE(detail::ShouldSuspendForSessionDisplay(true, SessionDisplayState::Off));
+}
 
 TEST(EngineLifecycleTest, CreatedEngineRejectsTickAndShutdownIsIdempotent) {
     Engine engine;

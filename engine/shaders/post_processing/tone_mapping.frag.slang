@@ -28,6 +28,12 @@ float InterleavedGradientNoise(float2 pixel) {
     return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
 }
 
+// Inverse slope of the sRGB transfer curve at a linear-light value.
+float LinearStepPerSrgbUnit(float value) {
+    return value <= 0.0031308 ? 1.0 / 12.92 :
+        (2.4 / 1.055) * pow(value, 1.0 - 1.0 / 2.4);
+}
+
 [shader("fragment")]
 float4 main(PSInput input) : SV_Target0 {
     float2 sourceUv = input.texcoord * gSourceUvTransform.zw +
@@ -38,10 +44,11 @@ float4 main(PSInput input) : SV_Target0 {
         color = operatorType == 0 ?
             color / (1.0 + color) : AcesFilm(color);
     }
-    // Dither before the linear-to-sRGB attachment conversion so smooth,
-    // low-luminance light falloff does not quantize into contour bands.
-    color = max(color +
-        (InterleavedGradientNoise(input.position.xy) - 0.5) / 255.0, 0.0);
-    // The swapchain attachment is sRGB, so this remains linear.
+    // The attachment encodes sRGB. Limit dither to one stored code peak to
+    // peak, including in the toe where the transfer curve is steepest.
+    float noise = (InterleavedGradientNoise(input.position.xy) - 0.5) / 255.0;
+    float3 linearStep = float3(LinearStepPerSrgbUnit(color.r),
+        LinearStepPerSrgbUnit(color.g), LinearStepPerSrgbUnit(color.b));
+    color = max(color + noise * linearStep, 0.0);
     return float4(color, source.a);
 }

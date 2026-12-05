@@ -26,6 +26,9 @@
 
 // stb_image from tinygltf bundle
 #define STB_IMAGE_IMPLEMENTATION
+#ifdef _WIN32
+#define STBI_WINDOWS_UTF8
+#endif
 #include "stb_image.h"
 
 // tinygltf
@@ -141,8 +144,8 @@ std::unique_ptr<IRHITexture> CreateRgba8TextureWithMipChain(
 }
 
 std::string LowercaseExtension(const std::string &path) {
-  const std::filesystem::path fs_path(path);
-  std::string extension = fs_path.extension().string();
+  const std::filesystem::path fs_path = PathFromUtf8(path);
+  std::string extension = PathToUtf8(fs_path.extension());
   std::transform(
       extension.begin(), extension.end(), extension.begin(),
       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -1144,7 +1147,7 @@ TextureResourceHandle ResourceManager::LoadTexture(
     SetLastError(ResourceLocator::Describe(resolution));
     return {};
   }
-  const std::string resolved_path = resolution.physical_path.string();
+  const std::string resolved_path = PathToUtf8(resolution.physical_path);
   const std::string cache_key = BuildTextureCacheKey(resolved_path, semantic);
 
   // Check cache first
@@ -1183,7 +1186,7 @@ MeshResourceHandle ResourceManager::LoadMesh(const std::string &path) {
     SetLastError(ResourceLocator::Describe(resolution));
     return {};
   }
-  const std::string resolved_path = resolution.physical_path.string();
+  const std::string resolved_path = PathToUtf8(resolution.physical_path);
 
   // Check cache first
   auto it = meshes_.find(resolved_path);
@@ -1267,9 +1270,9 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
     }
     std::replace(filename.begin(), filename.end(), '\\', '/');
     std::replace(logical_filename.begin(), logical_filename.end(), '\\', '/');
-    std::filesystem::path resolved = filename;
+    std::filesystem::path resolved = PathFromUtf8(filename);
     if (!resolved.is_absolute()) {
-      resolved = std::filesystem::path(path).parent_path() / resolved;
+      resolved = PathFromUtf8(path).parent_path() / resolved;
     }
     resolved = resolved.lexically_normal();
     if (!std::filesystem::exists(resolved) &&
@@ -1307,17 +1310,16 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
       return texture;
     }
     const std::string cache_key =
-        BuildTextureCacheKey(resolved.string(), semantic);
+        BuildTextureCacheKey(PathToUtf8(resolved), semantic);
     auto cached = fbx_textures.find(cache_key);
     if (cached != fbx_textures.end()) {
       return GetTexture(cached->second);
     }
     const std::filesystem::path logical_path =
         source_location.relative_path.parent_path() /
-        std::filesystem::path(logical_filename.empty() ? filename
-                                                       : logical_filename);
+        PathFromUtf8(logical_filename.empty() ? filename : logical_filename);
     const std::string texture_identifier =
-        source_location.scheme + "://" + logical_path.generic_string();
+        source_location.scheme + "://" + GenericPathToUtf8(logical_path);
     const TextureResourceHandle handle =
         LoadTexture(texture_identifier, semantic);
     const Texture *texture = GetTexture(handle);
@@ -1326,7 +1328,7 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
           .kind = "texture",
           .source_index = static_cast<int32_t>(source_texture->typed_id),
           .uri = filename,
-          .resolved_path = resolved.string(),
+          .resolved_path = PathToUtf8(resolved),
           .detail = std::string("Failed to load FBX ") + usage +
                     " texture: " + GetLastError(),
       });
@@ -1887,9 +1889,9 @@ void ResourceManager::ImportKhronosTextures(
     } else if (!image.uri.empty()) {
       // External image file
       const std::filesystem::path texture_relative =
-          resolution.relative_path.parent_path() / image.uri;
+          resolution.relative_path.parent_path() / PathFromUtf8(image.uri);
       const std::string texture_identifier =
-          resolution.scheme + "://" + texture_relative.generic_string();
+          resolution.scheme + "://" + GenericPathToUtf8(texture_relative);
       const ResourceLocation texture_location = Locate(texture_identifier);
       if (!texture_location.IsValid()) {
         const std::string detail = ResourceLocator::Describe(texture_location);
@@ -1897,7 +1899,7 @@ void ResourceManager::ImportKhronosTextures(
         LOG_WARN("glTF image {} was rejected: {}", image_idx, detail);
         continue;
       }
-      const std::string tex_path = texture_location.physical_path.string();
+      const std::string tex_path = PathToUtf8(texture_location.physical_path);
       texture = LoadTextureFromFile(tex_path, texture_semantics[i]);
       if (!texture || !texture->IsLoaded()) {
         const std::string detail =
@@ -2735,7 +2737,7 @@ ModelResourceHandle ResourceManager::LoadModel(const std::string &path) {
     SetLastError(ResourceLocator::Describe(resolution));
     return {};
   }
-  const std::string resolved_path = resolution.physical_path.string();
+  const std::string resolved_path = PathToUtf8(resolution.physical_path);
   const std::string extension = LowercaseExtension(resolved_path);
   const detail::ModelImporterDescriptor *importer =
       detail::FindModelImporter(extension);
@@ -3176,7 +3178,7 @@ ResourceManager::LoadEnvironmentMap(const std::string &path,
     SetLastError(ResourceLocator::Describe(resolution));
     return {};
   }
-  const std::string resolved_path = resolution.physical_path.string();
+  const std::string resolved_path = PathToUtf8(resolution.physical_path);
   const std::string cache_key =
       resolved_path + "::" + std::to_string(cube_face_size);
   auto cached = environment_maps_.find(cache_key);

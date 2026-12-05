@@ -1,5 +1,7 @@
 #include <leisure/ui/overlay_ui.h>
 
+#include "text_wrap_layout.h"
+
 #include <algorithm>
 #include <cctype>
 #include <limits>
@@ -154,47 +156,6 @@ UIRect UnionRect(const UIRect& a, const UIRect& b) {
     return {Min(a.min, b.min), Max(a.max, b.max)};
 }
 
-bool IsAsciiBreakSpace(char c) {
-    return c == ' ' || c == '\t' || c == '\r';
-}
-
-size_t NextUtf8Boundary(std::string_view text, size_t index) {
-    if (index >= text.size()) {
-        return text.size();
-    }
-
-    const unsigned char first =
-        static_cast<unsigned char>(text[index]);
-    size_t length = 1;
-    if ((first & 0x80) == 0x00) {
-        length = 1;
-    } else if ((first & 0xE0) == 0xC0) {
-        length = 2;
-    } else if ((first & 0xF0) == 0xE0) {
-        length = 3;
-    } else if ((first & 0xF8) == 0xF0) {
-        length = 4;
-    }
-
-    return std::min(text.size(), index + length);
-}
-
-size_t SkipLeadingBreakSpaces(std::string_view text, size_t index) {
-    while (index < text.size() && IsAsciiBreakSpace(text[index])) {
-        ++index;
-    }
-    return index;
-}
-
-size_t TrimTrailingBreakSpaces(
-    std::string_view text, size_t start, size_t end) {
-    end = std::min(end, text.size());
-    while (end > start && IsAsciiBreakSpace(text[end - 1])) {
-        --end;
-    }
-    return end;
-}
-
 float MeasuredLineHeight(
     const OverlayUI& ui, const OverlayTextStyle& style) {
     return std::max(1.0f, ui.MeasureLineHeight(style));
@@ -243,77 +204,8 @@ OverlayTextStyle FitTextToRect(
 std::vector<std::string_view> WrapTextLines(
     const OverlayUI& ui, std::string_view text, float max_width,
     const OverlayTextStyle& style) {
-    std::vector<std::string_view> lines;
-    if (text.empty()) {
-        return lines;
-    }
-    if (max_width <= 0.0f) {
-        lines.push_back(text);
-        return lines;
-    }
-
-    constexpr size_t kNoBreak = std::numeric_limits<size_t>::max();
-    size_t line_start = 0;
-    size_t index = 0;
-    size_t last_break = kNoBreak;
-    size_t last_break_next = kNoBreak;
-
-    auto push_line = [&](size_t start, size_t end) {
-        end = TrimTrailingBreakSpaces(text, start, end);
-        lines.push_back(text.substr(start, end - start));
-    };
-
-    auto reset_breaks = [&]() {
-        last_break = kNoBreak;
-        last_break_next = kNoBreak;
-    };
-
-    while (index < text.size()) {
-        if (text[index] == '\n') {
-            push_line(line_start, index);
-            index += 1;
-            line_start = index;
-            reset_breaks();
-            continue;
-        }
-
-        const size_t next = NextUtf8Boundary(text, index);
-        if (IsAsciiBreakSpace(text[index])) {
-            last_break = index;
-            last_break_next = next;
-        }
-
-        const std::string_view candidate =
-            text.substr(line_start, next - line_start);
-        if (next > line_start &&
-            ui.MeasureText(candidate, style).x > max_width) {
-            if (last_break != kNoBreak && last_break > line_start) {
-                push_line(line_start, last_break);
-                line_start = SkipLeadingBreakSpaces(text, last_break_next);
-                index = line_start;
-                reset_breaks();
-                continue;
-            }
-
-            if (index == line_start) {
-                lines.push_back(text.substr(line_start, next - line_start));
-                line_start = next;
-                index = next;
-            } else {
-                push_line(line_start, index);
-                line_start = index;
-            }
-            reset_breaks();
-            continue;
-        }
-
-        index = next;
-    }
-
-    if (line_start < text.size() || text.back() == '\n') {
-        push_line(line_start, text.size());
-    }
-    return lines;
+    return detail::WrapTextLines(text, max_width,
+        [&](std::string_view line) { return ui.MeasureText(line, style).x; });
 }
 
 Vec2 MeasureTextLinesLayout(

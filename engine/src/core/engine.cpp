@@ -1,5 +1,7 @@
 #include "leisure/core/engine.h"
 #include "core/frame_scheduler.h"
+#include "core/platform_event_diagnostics.h"
+#include "core/session_display_policy.h"
 #include "core/startup_trace.h"
 #include "core/utf8_path.h"
 #include "core/transparent_presentation_policy.h"
@@ -128,6 +130,9 @@ struct Engine::FrameRunContext {
   RenderGraph *render_graph = nullptr;
   RHIAcquiredImage acquired_image;
   std::vector<PhaseTiming> phase_timings;
+  double window_update_ms = 0.0;
+  double presentation_changes_ms = 0.0;
+  bool presentation_changes_measured = false;
   bool rendering_suspended = false;
   bool first_present_reveal_armed = false;
 
@@ -207,6 +212,7 @@ struct Engine::FrameRunContext {
       return false;
     }
     if (rendering_suspended) {
+      engine->first_frame_after_suspension_ = true;
       if (engine->application_) {
         engine->application_->OnSuspendedTick(*engine);
       }
@@ -325,18 +331,40 @@ struct Engine::FrameRunContext {
   }
 
   bool PlatformEvents() {
-    if (!engine->window_->Update()) {
+    if (!detail::MeasurePlatformEventCall(
+            engine->config_.platform_event_diagnostic_threshold_ms,
+            engine->platform_event_diagnostic_sequence_, "window_update.normal",
+            engine->performance_stats_ ? &window_update_ms : nullptr,
+            [this] { return engine->window_->Update(); })) {
       engine->shutdown_requested_ = true;
       return false;
     }
-    rendering_suspended = engine->rendering_paused_ ||
+    const bool display_off = detail::ShouldSuspendForSessionDisplay(
+        engine->config_.suspend_when_display_off,
+        engine->window_->QuerySessionDisplayState());
+    if (display_off != engine->display_off_suspended_) {
+      engine->display_off_suspended_ = display_off;
+      // Transition-only runtime diagnostics remain available when Release
+      // compiles general LOG_* macros out; the logger's runtime level applies.
+      spdlog::info("Session display-off rendering gate {} "
+               "next_frame_fence={} (normal submit attempt sequence; "
+               "other suspension reasons remain independent)",
+               display_off ? "entered" : "released",
+               engine->next_frame_fence_value_);
+    }
+    rendering_suspended = display_off || engine->rendering_paused_ ||
                           engine->window_->IsMinimized() ||
                           engine->window_->GetFramebufferWidth() <= 0 ||
                           engine->window_->GetFramebufferHeight() <= 0;
     if (rendering_suspended) {
       return true;
     }
-    if (!engine->ApplyPendingPresentationChanges()) {
+    presentation_changes_measured = true;
+    if (!detail::MeasurePlatformEventCall(
+            engine->config_.platform_event_diagnostic_threshold_ms,
+            engine->platform_event_diagnostic_sequence_, "presentation_changes",
+            engine->performance_stats_ ? &presentation_changes_ms : nullptr,
+            [this] { return engine->ApplyPendingPresentationChanges(); })) {
       engine->shutdown_requested_ = true;
       return false;
     }
@@ -550,8 +578,13 @@ struct Engine::FrameRunContext {
         } else {
           engine->cascaded_shadows_->UpdateDisabled(engine->current_frame_);
         }
-        for (DrawCall &draw : frame_data->draws) {
-          engine->cascaded_shadows_->ApplyToParameters(&draw.material);
+        if (engine->cascaded_shadows_->HasCasterResources()) {
+          frame_data->inactive_directional_shadow_map = INVALID_TEXTURE;
+          frame_data->inactive_directional_shadow_data = INVALID_BUFFER;
+          for (DrawCall &draw : frame_data->draws)
+            engine->cascaded_shadows_->ApplyToParameters(&draw.material);
+        } else {
+          engine->cascaded_shadows_->SetInactiveBindings(*frame_data);
         }
       }
     }
@@ -615,12 +648,14 @@ struct Engine::FrameRunContext {
   }
 
   bool RenderGraphSetup() {
-    if (engine->cascaded_shadows_ &&
-        ((engine->config_.enable_cascaded_shadows &&
-          engine->cascaded_shadows_ready_for_frame_) ||
-         engine->cascaded_shadows_->NeedsDepthInitialization())) {
-      engine->cascaded_shadows_->AddRenderGraphPasses(*render_graph,
-                                                      *frame_data);
+    if (engine->cascaded_shadows_) {
+      if (engine->cascaded_shadows_ready_for_frame_) {
+        engine->cascaded_shadows_->AddRenderGraphPasses(*render_graph,
+                                                        *frame_data);
+      } else {
+        engine->cascaded_shadows_->AddInactiveDepthInitialization(
+            *render_graph);
+      }
     }
     if (engine->application_) {
       engine->application_->OnRenderGraph(*engine, *render_graph,
@@ -630,6 +665,8 @@ struct Engine::FrameRunContext {
   }
 
   bool RenderFrame() {
+    if (!engine->window_reveal_after_first_present_pending_ && engine->pending_still_photo_)
+      engine->renderer_->PrepareStillPhoto(*engine->pending_still_photo_);
     if (!engine->renderer_->RenderFrame(command_buffer, *image_index,
                                         engine->current_frame_, *frame_data,
                                         render_graph)) {
@@ -706,26 +743,30 @@ struct Engine::FrameRunContext {
     // Do not insert a second readback stall in the deliberately narrow
     // Submit->fence->Arm->Present startup transaction. Keep the request queued
     // for the first ordinary frame after reveal.
+    acquired_image.allow_deferred_composition =
+        !engine->window_reveal_after_first_present_pending_ &&
+        !engine->first_frame_after_suspension_ && engine->screenshot_request_path_.empty();
     if (engine->window_reveal_after_first_present_pending_) {
       return true;
     }
     if (!engine->screenshot_request_path_.empty()) {
-      engine->frame_fence_->Wait(
-          engine->frame_fence_values_[engine->current_frame_], UINT64_MAX);
+      const bool ready =
+          engine->frame_fence_->Wait(engine->frame_fence_values_[engine->current_frame_], UINT64_MAX);
       RHISwapchainCapture capture;
       std::string write_error;
-      if (engine->swapchain_->CaptureImage(*image_index, &capture) &&
-          tooling::WriteScreenshot(PathFromUtf8(engine->screenshot_request_path_),
-                                   capture.width, capture.height,
-                                   capture.rgba8, &write_error)) {
+      const bool still = engine->pending_still_photo_.has_value();
+      const bool read = ready && (still ? engine->renderer_->ReadStillPhoto(capture)
+                                        : engine->swapchain_->CaptureImage(*image_index, &capture));
+      const auto final_path = PathFromUtf8(engine->screenshot_request_path_);
+      if (read && (still ? tooling::WriteScreenshotAtomically : tooling::WriteScreenshot)(
+                      final_path, capture.width, capture.height, capture.rgba8, &write_error)) {
         LOG_INFO("Saved screenshot '{}'", engine->screenshot_request_path_);
       } else {
-        LOG_ERROR("Failed to save screenshot '{}': {}",
-                  engine->screenshot_request_path_,
-                  write_error.empty() ? "swapchain capture failed"
-                                      : write_error);
+        LOG_ERROR("Failed to save screenshot '{}': {}", engine->screenshot_request_path_,
+                  write_error.empty() ? "image capture failed" : write_error);
       }
       engine->screenshot_request_path_.clear();
+      engine->pending_still_photo_.reset();
     }
     return true;
   }
@@ -831,6 +872,7 @@ struct Engine::FrameRunContext {
       return true;
     }
 
+    engine->first_frame_after_suspension_ = false;
     if (pending_staged_resize) {
       LOG_INFO("First-present staging remains active until a frame at the "
                "deferred framebuffer extent is ready");
@@ -964,6 +1006,15 @@ struct Engine::FrameRunContext {
 
   bool EndFrameStats() {
     if (engine->performance_stats_) {
+      // These intervals precede BeginFrameStats, so retain them in this
+      // invocation until publishing instead of writing into its cleared list.
+      engine->performance_stats_->RecordCpuScope(
+          "platform.window_update", "engine.platform", 1, window_update_ms);
+      if (presentation_changes_measured) {
+        engine->performance_stats_->RecordCpuScope(
+            "platform.presentation_changes", "engine.platform", 1,
+            presentation_changes_ms);
+      }
       for (const PhaseTiming &timing : phase_timings) {
         if (timing.phase == FramePhase::EndFrameStats ||
             timing.phase == FramePhase::AdvanceFrame) {
@@ -1164,6 +1215,8 @@ bool Engine::InitializeRuntimeServices(const EngineConfig &config) {
   running_ = false;
   shutdown_requested_ = false;
   rendering_paused_ = false;
+  display_off_suspended_ = false;
+  first_frame_after_suspension_ = true;
   next_performance_memory_sample_time_ = 0.0f;
   event_bus_ = std::make_unique<EventBus>();
   memory_system_ = std::make_unique<MemorySystem>(config.memory);
@@ -1583,7 +1636,8 @@ bool Engine::FinalizeInitialization() {
     LOG_ERROR("Failed to create synchronization objects");
     return false;
   }
-  if (config_.enable_cascaded_shadows && !InitializeCascadedShadows()) {
+  if (!InitializeCascadedShadows(config_.enable_cascaded_shadows,
+                                 config_.cascaded_shadows)) {
     return false;
   }
   if (!window_->Update()) {
@@ -1620,6 +1674,10 @@ bool Engine::CreateSyncObjects() {
   last_frame_slot_stall_warning_ = {};
   severe_frame_slot_stall_count_ = 0;
   next_frame_fence_value_ = 1;
+  if (config_.suspend_when_display_off) {
+    spdlog::info("Session display-off sync-sequence-reset next_frame_fence={}",
+                 next_frame_fence_value_);
+  }
 
   current_frame_ = 0;
   LOG_INFO("Created {} frames in flight", max_frames);
@@ -1658,7 +1716,9 @@ void Engine::RunApplication(Application *application) {
 #if defined(_WIN32)
   ScopedWindowsTimerResolution timer_resolution;
 #endif
-  while (!shutdown_requested_) {
+  // Tick owns application shutdown and releases the borrowed Application.
+  // A request received between frames must still pass through that path.
+  for (;;) {
     const auto frame_start = std::chrono::high_resolution_clock::now();
     if (!TickApplication(application)) {
       break;
@@ -1778,15 +1838,23 @@ bool Engine::TickApplication(Application *application) {
   }
   if (window_ && !window_->IsVisible() &&
       !window_reveal_after_first_present_pending_) {
+    first_frame_after_suspension_ = true;
     // A tray-hidden desktop companion must keep pumping shell messages, but it
     // should consume no simulation or rendering work until shown again.
-    if (!window_->Update()) {
+    if (!detail::MeasurePlatformEventCall(
+            config_.platform_event_diagnostic_threshold_ms,
+            platform_event_diagnostic_sequence_, "window_update.hidden", nullptr,
+            [this] { return window_->Update(); })) {
       shutdown_requested_ = true;
       stop_running_application();
       return false;
     }
     if (application_) {
       application_->OnSuspendedTick(*this);
+    }
+    if (shutdown_requested_) {
+      stop_running_application();
+      return false;
     }
     tick_last_time_ = std::chrono::high_resolution_clock::now();
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -1912,7 +1980,8 @@ bool Engine::ApplyPendingPresentationChanges() {
                 "reconfiguration");
       return false;
     }
-    if (config_.enable_cascaded_shadows && !InitializeCascadedShadows()) {
+    if (!InitializeCascadedShadows(config_.enable_cascaded_shadows,
+                                   config_.cascaded_shadows)) {
       LOG_ERROR("Failed to recreate cascaded shadows after swapchain "
                 "reconfiguration");
       return false;
@@ -1997,46 +2066,59 @@ bool Engine::ApplyPendingPresentationChanges() {
   return true;
 }
 
+bool Engine::RequestStillPhoto(std::string path, const StillPhotoSettings &settings) {
+  if (path.empty() || !settings.IsValid())
+    return false;
+  RequestScreenshot(std::move(path));
+  if (renderer_ && world_ && renderer_->SupportsStillPhoto(world_->GetRenderFrameData()))
+    pending_still_photo_ = settings;
+  else
+    LOG_INFO("Still photo using the displayed frame because optical capture is unavailable");
+  return true;
+}
+
 void Engine::RequestScreenshot(std::string output_path) {
+  pending_still_photo_.reset();
   screenshot_request_path_ = std::move(output_path);
 }
 
-bool Engine::InitializeCascadedShadows() {
-  if (!renderer_ || !rhi_device_ || command_buffers_.empty()) {
+bool Engine::InitializeCascadedShadows(bool enabled,
+                                       const CascadedShadowConfig &config) {
+  if (!renderer_ || !rhi_device_ || command_buffers_.empty())
+    return false;
+  renderer_->WaitIdle();
+  auto replacement = std::make_unique<CascadedShadowMap>();
+  if (enabled) {
+    if (!replacement->Initialize(
+            rhi_device_.get(), renderer_.get(),
+            "engine://shaders/csm_depth.vert.slang", config,
+            GetFramesInFlight(),
+            "engine://shaders/csm_instanced_depth.vert.slang",
+            "engine://shaders/csm_masked_depth.vert.slang",
+            "engine://shaders/csm_masked_instanced_depth.vert.slang",
+            "engine://shaders/csm_masked_depth.frag.slang"))
+      return false;
+  } else if (!replacement->InitializeDisabled(rhi_device_.get(),
+                                              renderer_.get())) {
     return false;
   }
-  if (renderer_) {
-    renderer_->WaitIdle();
-  }
-  cascaded_shadows_ = std::make_unique<CascadedShadowMap>();
-  const std::string depth_shader = "engine://shaders/csm_depth.vert.slang";
-  const std::string instanced_depth_shader =
-      "engine://shaders/csm_instanced_depth.vert.slang";
-  const std::string masked_depth_shader =
-      "engine://shaders/csm_masked_depth.vert.slang";
-  const std::string masked_instanced_depth_shader =
-      "engine://shaders/csm_masked_instanced_depth.vert.slang";
-  const std::string masked_depth_fragment_shader =
-      "engine://shaders/csm_masked_depth.frag.slang";
-  if (!cascaded_shadows_->Initialize(rhi_device_.get(), renderer_.get(),
-                                     depth_shader, config_.cascaded_shadows,
-                                     GetFramesInFlight(),
-                                     instanced_depth_shader,
-                                     masked_depth_shader,
-                                     masked_instanced_depth_shader,
-                                     masked_depth_fragment_shader)) {
-    cascaded_shadows_.reset();
-    return false;
-  }
+  cascaded_shadows_ = std::move(replacement);
   return true;
 }
 
 bool Engine::SetCascadedShadowsEnabled(bool enabled) {
-  config_.enable_cascaded_shadows = enabled;
-  if (!enabled) {
-    return true;
+  if (renderer_ && enabled) {
+    if (!cascaded_shadows_ || !cascaded_shadows_->HasCasterResources() ||
+        cascaded_shadows_->GetConfig().resolution !=
+            config_.cascaded_shadows.resolution) {
+      if (!InitializeCascadedShadows(true, config_.cascaded_shadows))
+        return false;
+    } else {
+      cascaded_shadows_->GetConfig() = config_.cascaded_shadows;
+    }
   }
-  return cascaded_shadows_ || InitializeCascadedShadows();
+  config_.enable_cascaded_shadows = enabled;
+  return true;
 }
 
 bool Engine::AreCascadedShadowsEnabled() const {
@@ -2044,18 +2126,17 @@ bool Engine::AreCascadedShadowsEnabled() const {
 }
 
 bool Engine::SetCascadedShadowConfig(const CascadedShadowConfig &config) {
-  const bool requires_recreation =
-      cascaded_shadows_ &&
-      config.resolution != config_.cascaded_shadows.resolution;
+  if (renderer_ && config_.enable_cascaded_shadows) {
+    if (!cascaded_shadows_ ||
+        config.resolution != cascaded_shadows_->GetConfig().resolution) {
+      if (!InitializeCascadedShadows(true, config))
+        return false;
+    } else {
+      cascaded_shadows_->GetConfig() = config;
+    }
+  }
   config_.cascaded_shadows = config;
-  if (!config_.enable_cascaded_shadows || !renderer_) {
-    return true;
-  }
-  if (cascaded_shadows_ && !requires_recreation) {
-    cascaded_shadows_->GetConfig() = config;
-    return true;
-  }
-  return InitializeCascadedShadows();
+  return true;
 }
 
 const CascadedShadowConfig &Engine::GetCascadedShadowConfig() const {
@@ -2083,8 +2164,8 @@ Engine::LoadModel(const std::string &path, const ModelLoadOptions &options) {
     return result;
   }
 
-  const std::filesystem::path source_path(path);
-  std::string extension = source_path.extension().string();
+  const std::filesystem::path source_path = PathFromUtf8(path);
+  std::string extension = PathToUtf8(source_path.extension());
   std::transform(extension.begin(), extension.end(), extension.begin(),
                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   if (extension != ".gltf" && extension != ".glb" && extension != ".fbx") {

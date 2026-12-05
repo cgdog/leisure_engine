@@ -759,7 +759,11 @@ void RenderGraphPassBuilder::SetProfilingLabel(std::string label) {
   profiling_label_ = std::move(label);
 }
 
-void RenderGraphPassBuilder::SetSideEffect() { side_effect_ = true; }
+void RenderGraphPassBuilder::SetSideEffect() { side_effect_ = SideEffect::Required; }
+void RenderGraphPassBuilder::SetOptionalSideEffect() {
+  if (side_effect_ == SideEffect::None)
+    side_effect_ = SideEffect::Optional;
+}
 
 void RenderGraphPassBuilder::ReadSampledTexture(
     TextureHandle texture, RenderGraphTextureSubresourceRange range) {
@@ -1219,8 +1223,8 @@ RenderGraph::DependencyEdges RenderGraph::BuildDependencies() const {
   return edges;
 }
 
-std::vector<bool>
-RenderGraph::FindLivePasses(const DependencyEdges &edges) const {
+std::vector<bool> RenderGraph::FindLivePasses(const DependencyEdges &edges,
+                                              bool include_optional) const {
   const uint32_t pass_count = static_cast<uint32_t>(passes_.size());
   DependencyEdges reverse_edges(pass_count);
   for (uint32_t producer = 0; producer < pass_count; ++producer) {
@@ -1232,7 +1236,9 @@ RenderGraph::FindLivePasses(const DependencyEdges &edges) const {
   std::vector<bool> live(pass_count, false);
   std::vector<uint32_t> stack;
   for (uint32_t pass_index = 0; pass_index < pass_count; ++pass_index) {
-    bool root = passes_[pass_index].side_effect;
+    const auto side_effect = passes_[pass_index].side_effect;
+    bool root = side_effect == RenderGraphPassBuilder::SideEffect::Required ||
+                (include_optional && side_effect == RenderGraphPassBuilder::SideEffect::Optional);
     for (const RenderGraphPassBuilder::ResourceUse &use :
          passes_[pass_index].uses) {
       const bool writes =
@@ -1308,6 +1314,11 @@ RenderGraph::CompileOrder(const DependencyEdges &edges,
 
 RenderGraphCompileResult
 RenderGraphCompiler::Compile(const RenderGraph &graph) const {
+  return Compile(graph, true);
+}
+
+RenderGraphCompileResult RenderGraphCompiler::Compile(const RenderGraph &graph,
+                                                      bool include_optional) const {
   RenderGraphCompileResult result;
   result.diagnostics = graph.build_diagnostics_;
   result.transient_textures = graph.transient_textures_;
@@ -1317,7 +1328,7 @@ RenderGraphCompiler::Compile(const RenderGraph &graph) const {
   }
 
   const RenderGraph::DependencyEdges dependencies = graph.BuildDependencies();
-  const std::vector<bool> live_passes = graph.FindLivePasses(dependencies);
+  const std::vector<bool> live_passes = graph.FindLivePasses(dependencies, include_optional);
   const std::vector<uint32_t> order =
       graph.CompileOrder(dependencies, live_passes);
   const size_t live_count = static_cast<size_t>(
@@ -2006,8 +2017,7 @@ RenderGraphCompileResult RenderGraph::Compile() const {
 bool RenderGraphExecutor::Execute(RenderGraph &graph,
                                   const RenderGraphContext &context) const {
   const auto &passes_ = graph.passes_;
-  const RenderGraphCompileResult compiled =
-      RenderGraphCompiler{}.Compile(graph);
+  RenderGraphCompileResult compiled = RenderGraphCompiler{}.Compile(graph);
   if (!compiled.valid) {
     for (const RenderGraphDiagnostic &diagnostic : compiled.diagnostics) {
       (void)diagnostic;
@@ -2020,13 +2030,24 @@ bool RenderGraphExecutor::Execute(RenderGraph &graph,
   }
   std::vector<RenderGraphRuntimeTexture> runtime_textures;
   std::vector<RenderGraphRuntimeBuffer> runtime_buffers;
-  if (!BuildRuntimeTransientResources(compiled, context, &runtime_textures,
-                                      &runtime_buffers)) {
-    LOG_ERROR("RenderGraph transient resource allocation failed");
-    return false;
-  }
-
   RenderGraphContext runtime_context = context;
+  if (!BuildRuntimeTransientResources(compiled, context, &runtime_textures, &runtime_buffers)) {
+    // The allocator already released everything it acquired. No barriers, timestamp
+    // resets, pass callbacks or queue submissions have occurred for this graph yet.
+    const auto full_pass_count = compiled.passes.size();
+    compiled = RenderGraphCompiler{}.Compile(graph, false);
+    runtime_textures.clear();
+    runtime_buffers.clear();
+    if (!compiled.valid || compiled.passes.size() >= full_pass_count ||
+        !BuildRuntimeTransientResources(compiled, context, &runtime_textures, &runtime_buffers)) {
+      LOG_ERROR("RenderGraph transient resource allocation failed");
+      return false;
+    }
+    // The query pool was prepared for the larger graph. Skip the sample to avoid
+    // collecting unwritten timestamps on Vulkan, then resume profiling next frame.
+    runtime_context.timestamp_query_pool = nullptr;
+    LOG_WARN("RenderGraph dropped optional outputs after transient allocation failure");
+  }
   runtime_context.compile_result = &compiled;
   runtime_context.runtime_textures = &runtime_textures;
   runtime_context.runtime_buffers = &runtime_buffers;

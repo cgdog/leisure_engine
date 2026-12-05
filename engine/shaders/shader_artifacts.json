@@ -342,6 +342,17 @@
       "target": "spirv"
     },
     {
+      "artifact": "post_processing/film.frag.spv",
+      "artifact_sha256": "c2f0e47fee5ff4464743b9eb3d5d4c00131645cdc58b2e0aead2cf5acce34438",
+      "artifact_size_bytes": 2024,
+      "dependencies": [],
+      "entry_point": "main",
+      "source": "post_processing/film.frag.slang",
+      "source_sha256": "97dfa0b7f2c3dadce3c6f191cd52d1de85b819d9bc79a05084631aea941aa843",
+      "source_size_bytes": 945,
+      "target": "spirv"
+    },
+    {
       "artifact": "post_processing/fullscreen.vert.spv",
       "artifact_sha256": "679389ca3457c392faed704d14220ac4a739c94f1ee2b160b84d1a3e7dc22445",
       "artifact_size_bytes": 1284,
@@ -365,13 +376,13 @@
     },
     {
       "artifact": "post_processing/tone_mapping.frag.spv",
-      "artifact_sha256": "6fccccb56a48714ae7eb205a101a698c4756f283daab55b85890eb47e2f7253a",
-      "artifact_size_bytes": 2732,
+      "artifact_sha256": "5ad27476ab5e49e96f4165f64c5ad5a99fcd7379a23cf612f509386b5cc93737",
+      "artifact_size_bytes": 3552,
       "dependencies": [],
       "entry_point": "main",
       "source": "post_processing/tone_mapping.frag.slang",
-      "source_sha256": "b01fbb2a44902ade1fac868d6d6f5bb33408f626866a12730704f03bcc132de7",
-      "source_size_bytes": 1444,
+      "source_sha256": "0173b1e6d4a42dc5f2fb8cc1c5f27bc60df0fab8ba16676fbf8e122f83a4f063",
+      "source_size_bytes": 1761,
       "target": "spirv"
     },
     {

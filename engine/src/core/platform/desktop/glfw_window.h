@@ -91,6 +91,8 @@ namespace leisure {
         bool CancelFirstPresentReveal() override;
         bool IsVisible() const override;
         bool IsMinimized() const override;
+        std::optional<SessionDisplayState>
+        QuerySessionDisplayState() const override;
         bool SetCursorCaptured(bool captured) override;
         bool IsCursorCaptured() const override;
         bool SetTransparent(bool transparent) override;

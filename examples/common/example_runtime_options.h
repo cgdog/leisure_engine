@@ -377,6 +377,11 @@ inline void ApplyExampleRuntimeOptions(const ExampleRuntimeOptions& options,
     if (options.has_gpu_index) {
         config->graphics_adapter_index = options.gpu_index;
     }
+    // Explicit reports include sparse platform-call correlation; normal
+    // examples preserve the caller's diagnostic configuration.
+    if (!options.perf_report_path.empty()) {
+        config->platform_event_diagnostic_threshold_ms = 50.0;
+    }
 }
 
 class ExampleRuntime {

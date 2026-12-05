@@ -297,6 +297,11 @@ struct RenderFrameData {
   Vec4 clear_color = Vec4(0.1f, 0.1f, 0.2f, 1.0f);
   /** Global switch for draw-call frustum culling. */
   bool frustum_culling_enabled = true;
+  /** Typed defaults for receivers when engine-managed cascades start disabled.
+   * Materials supplying their own shadow data and depth array take precedence.
+   */
+  TextureHandle inactive_directional_shadow_map = INVALID_TEXTURE;
+  BufferHandle inactive_directional_shadow_data = INVALID_BUFFER;
 };
 
 } // namespace leisure

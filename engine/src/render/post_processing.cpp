@@ -653,6 +653,11 @@ RenderGraphTextureView PostProcessing::AddFullscreenPass(
 DisplayRenderGraphOutput PostProcessing::AddRenderGraphPasses(
     RenderGraph &graph, uint32_t image_index, const RenderFrameData &frame_data,
     const SceneRenderGraphOutputs &scene_outputs) {
+  return AddRenderGraphPasses(graph, image_index, frame_data, scene_outputs, false);
+}
+DisplayRenderGraphOutput PostProcessing::AddRenderGraphPasses(
+    RenderGraph &graph, uint32_t image_index, const RenderFrameData &frame_data,
+    const SceneRenderGraphOutputs &scene_outputs, bool physical_exposure) {
   (void)frame_data;
   if (!renderer_ || !enabled_ || !scene_outputs.IsValid()) {
     return {};
@@ -681,9 +686,9 @@ DisplayRenderGraphOutput PostProcessing::AddRenderGraphPasses(
     std::vector<IPostProcessEffect *> domain_effects;
     std::vector<PostProcessEffectMetadata> metadata;
     for (const auto &effect : effects_) {
-      if (effect->IsEnabled() &&
-          effect->Metadata().placement == PostProcessPlacement::AfterScene &&
-          effect->Metadata().domain == domain) {
+      if (effect->IsEnabled() && effect->Metadata().placement == PostProcessPlacement::AfterScene &&
+          effect->Metadata().domain == domain &&
+          (!physical_exposure || effect->Metadata().id != "builtin.depth_of_field")) {
         domain_effects.push_back(effect.get());
         metadata.push_back(effect->Metadata());
       }
@@ -702,7 +707,7 @@ DisplayRenderGraphOutput PostProcessing::AddRenderGraphPasses(
     context.width = width;
     context.height = height;
     context.view_id = scene_outputs.view_id;
-    context.history = &history_;
+    context.history = physical_exposure ? nullptr : &history_;
     context.default_output_desc = output_desc;
     context.add_fullscreen_pass_to = [&](const std::string &name,
                                          TechniqueHandle pipeline,
@@ -741,7 +746,10 @@ DisplayRenderGraphOutput PostProcessing::AddRenderGraphPasses(
   }
 
   RenderTextureDesc display_desc = color_desc;
-  display_desc.format = RHIFormat::R8G8B8A8_UNORM;
+  // Tone mapping emits linear display light. Store it with the sRGB transfer
+  // curve so dark tones retain precision. Sampling this attachment decodes
+  // it back to linear light for post effects and swapchain presentation.
+  display_desc.format = RHIFormat::R8G8B8A8_SRGB;
   RenderGraphTextureView display_color =
       run_effect_domain(PostProcessDomain::ToneMap, current, display_desc);
   if (!display_color.IsValid()) {
@@ -773,6 +781,13 @@ PostProcessing::AddTransparentBoundaryRenderGraphPasses(
     const RenderFrameData &frame_data,
     const SceneRenderGraphOutputs &scene_outputs,
     int32_t transparent_priority) {
+  return AddTransparentBoundaryRenderGraphPasses(graph, image_index, frame_data, scene_outputs,
+                                                 transparent_priority, false);
+}
+RenderGraphTextureView PostProcessing::AddTransparentBoundaryRenderGraphPasses(
+    RenderGraph &graph, uint32_t image_index, const RenderFrameData &frame_data,
+    const SceneRenderGraphOutputs &scene_outputs, int32_t transparent_priority,
+    bool physical_exposure) {
   if (!renderer_ || !enabled_ || !scene_outputs.IsValid()) {
     return {};
   }
@@ -818,7 +833,7 @@ PostProcessing::AddTransparentBoundaryRenderGraphPasses(
   context.width = width;
   context.height = height;
   context.view_id = scene_outputs.view_id;
-  context.history = &history_;
+  context.history = physical_exposure ? nullptr : &history_;
   context.default_output_desc = color_desc;
   context.add_fullscreen_pass =
       [&](const std::string &name, TechniqueHandle pipeline,

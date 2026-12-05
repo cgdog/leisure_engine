@@ -251,6 +251,9 @@ public:
   AddRenderGraphPasses(RenderGraph &graph, uint32_t image_index,
                        const RenderFrameData &frame_data,
                        const SceneRenderGraphOutputs &scene_outputs);
+  DisplayRenderGraphOutput AddRenderGraphPasses(RenderGraph &, uint32_t, const RenderFrameData &,
+                                                const SceneRenderGraphOutputs &,
+                                                bool physical_exposure);
 
   /** Returns enabled forward-transparent boundaries required this frame. */
   std::vector<int32_t> ActiveTransparentBoundaryPriorities() const;
@@ -262,6 +265,10 @@ public:
       const RenderFrameData &frame_data,
       const SceneRenderGraphOutputs &scene_outputs,
       int32_t transparent_priority);
+  RenderGraphTextureView AddTransparentBoundaryRenderGraphPasses(RenderGraph &, uint32_t,
+                                                                 const RenderFrameData &,
+                                                                 const SceneRenderGraphOutputs &,
+                                                                 int32_t, bool physical_exposure);
 
 private:
   TechniqueHandle CreateFullscreenTechnique(ShaderModuleHandle fragment_shader);

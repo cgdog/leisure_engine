@@ -13,6 +13,7 @@
 
 #include "vulkan_rhi_swapchain.h"
 #include "vulkan_swapchain_policy.h"
+#include "vulkan_swapchain_readback.h"
 #include "vulkan_rhi_device.h"
 #include "vulkan_rhi_format.h"
 #include "vulkan_rhi_object.h"
@@ -340,16 +341,27 @@ namespace leisure {
          * @param wait_semaphore Semaphore to wait on before presenting.
          * @return true if presentation succeeds.
          */
-        bool Present(uint32_t image_index, VkSemaphore wait_semaphore) {
-            RHISwapchainCapture software_capture;
-            if (software_alpha_composition_ &&
-                !CaptureImage(image_index, &software_capture,
-                              wait_semaphore)) {
-                LOG_ERROR("Failed to read back the Vulkan frame required for "
-                          "Windows alpha composition");
-                presentation_valid_ = false;
-                return false;
+        bool Present(uint32_t image_index, VkSemaphore wait_semaphore,
+                     bool allow_deferred_composition) {
+#if defined(_WIN32) && defined(LEISURE_PLATFORM_DESKTOP)
+            VkSemaphore copy_finished = VK_NULL_HANDLE;
+            if (software_alpha_composition_) {
+                if (image_index >= swapchain_images_.size() ||
+                    !alpha_readback_.Ensure(logical_device_, present_queue_,
+                        vulkan_device_->NativeVmaAllocator(),
+                        static_cast<VkCommandPool>(vulkan_device_->NativeCommandPool()),
+                        {config_.width, config_.height}, swapchain_images_.size()) ||
+                    !alpha_readback_.Submit(image_index, swapchain_images_[image_index],
+                                            wait_semaphore, &copy_finished)) {
+                    LOG_ERROR("Failed to enqueue the Vulkan frame for Windows composition");
+                    presentation_valid_ = false;
+                    return false;
+                }
+                // The transfer consumes render-finished and signals the WSI
+                // semaphore associated with this particular swapchain image.
+                wait_semaphore = copy_finished;
             }
+#endif
 
             VkPresentInfoKHR present_info{};
             present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
@@ -357,12 +369,7 @@ namespace leisure {
             present_info.pSwapchains = &swapchain_;
             present_info.pImageIndices = &image_index;
             
-            // Wait for render to finish before presenting (if semaphore provided)
-            // Software composition consumes the render-finished semaphore in
-            // its transfer submission and waits that queue idle before WSI
-            // presentation. Native WSI presentation consumes it directly.
-            if (!software_alpha_composition_ &&
-                wait_semaphore != VK_NULL_HANDLE) {
+            if (wait_semaphore != VK_NULL_HANDLE) {
                 present_info.waitSemaphoreCount = 1;
                 present_info.pWaitSemaphores = &wait_semaphore;
             }
@@ -393,13 +400,24 @@ namespace leisure {
                 LOG_WARN("Swapchain suboptimal after a successful present");
             }
 
-            if (software_alpha_composition_ &&
-                !PresentWindowsSoftwareAlphaFrame(software_capture)) {
-                LOG_ERROR("Failed to publish the Vulkan frame through the "
-                          "Windows alpha compositor");
-                presentation_valid_ = false;
-                return false;
+#if defined(_WIN32) && defined(LEISURE_PLATFORM_DESKTOP)
+            if (software_alpha_composition_) {
+                auto* compositor = GetWindowsSoftwareAlphaCompositor();
+                const bool source_bgra = swapchain_format_ == VK_FORMAT_B8G8R8A8_SRGB ||
+                                         swapchain_format_ == VK_FORMAT_B8G8R8A8_UNORM;
+                if (!compositor || !alpha_readback_.PublishReady(
+                        allow_deferred_composition, [&](std::span<const uint8_t> pixels) {
+                            return compositor->Present(config_.width, config_.height,
+                                                       pixels, source_bgra);
+                        })) {
+                    LOG_ERROR("Failed to publish the Vulkan frame through the Windows compositor");
+                    presentation_valid_ = false;
+                    return false;
+                }
             }
+#else
+            (void)allow_deferred_composition;
+#endif
 
             return true;
         }
@@ -493,8 +511,7 @@ namespace leisure {
         }
 
         bool CaptureImage(uint32_t image_index,
-                          RHISwapchainCapture* out_capture,
-                          VkSemaphore wait_semaphore = VK_NULL_HANDLE) {
+                          RHISwapchainCapture* out_capture) {
             if (!out_capture) {
                 LOG_ERROR("CaptureImage: output capture is null");
                 return false;
@@ -564,50 +581,8 @@ namespace leisure {
 
             VkImage image = swapchain_images_[image_index];
             if (ok) {
-                VkImageMemoryBarrier to_transfer{};
-                to_transfer.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-                to_transfer.srcAccessMask = 0;
-                to_transfer.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-                to_transfer.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-                to_transfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-                to_transfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                to_transfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                to_transfer.image = image;
-                to_transfer.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-                to_transfer.subresourceRange.baseMipLevel = 0;
-                to_transfer.subresourceRange.levelCount = 1;
-                to_transfer.subresourceRange.baseArrayLayer = 0;
-                to_transfer.subresourceRange.layerCount = 1;
-
-                vkCmdPipelineBarrier(command_buffer,
-                    VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                                     VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr,
-                                     0, nullptr, 1, &to_transfer);
-
-                VkBufferImageCopy region{};
-                region.bufferOffset = 0;
-                region.bufferRowLength = 0;
-                region.bufferImageHeight = 0;
-                region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-                region.imageSubresource.mipLevel = 0;
-                region.imageSubresource.baseArrayLayer = 0;
-                region.imageSubresource.layerCount = 1;
-                region.imageOffset = {0, 0, 0};
-                region.imageExtent = {width, height, 1};
-
-                vkCmdCopyImageToBuffer(command_buffer, image,
-                                       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                       staging_buffer, 1, &region);
-
-                VkImageMemoryBarrier to_present = to_transfer;
-                to_present.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-                to_present.dstAccessMask = 0;
-                to_present.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-                to_present.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-
-                vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                     VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
-                                     nullptr, 0, nullptr, 1, &to_present);
+                vulkan_detail::RecordSwapchainReadback(
+                    command_buffer, image, staging_buffer, width, height);
 
                 if (vkEndCommandBuffer(command_buffer) != VK_SUCCESS) {
                     LOG_ERROR("CaptureImage: failed to end command buffer");
@@ -616,15 +591,8 @@ namespace leisure {
             }
 
             if (ok) {
-                const VkPipelineStageFlags wait_stage =
-                    VK_PIPELINE_STAGE_TRANSFER_BIT;
                 VkSubmitInfo submit_info{};
                 submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-                if (wait_semaphore != VK_NULL_HANDLE) {
-                    submit_info.waitSemaphoreCount = 1;
-                    submit_info.pWaitSemaphores = &wait_semaphore;
-                    submit_info.pWaitDstStageMask = &wait_stage;
-                }
                 submit_info.commandBufferCount = 1;
                 submit_info.pCommandBuffers = &command_buffer;
                 if (vkQueueSubmit(present_queue_, 1, &submit_info,
@@ -696,17 +664,6 @@ namespace leisure {
                        glfw_window, GLFW_TRANSPARENT_FRAMEBUFFER) ==
                    GLFW_TRUE;
 #else
-            return false;
-#endif
-        }
-
-        bool PresentWindowsSoftwareAlphaFrame(
-            const RHISwapchainCapture& capture) {
-#if defined(_WIN32) && defined(LEISURE_PLATFORM_DESKTOP)
-            auto* compositor = GetWindowsSoftwareAlphaCompositor();
-            return compositor && compositor->Present(capture);
-#else
-            (void)capture;
             return false;
 #endif
         }
@@ -1268,6 +1225,9 @@ namespace leisure {
 
         /** Exchanges every installed swapchain-dependent member as one unit. */
         void SwapWithCurrentBundle(SwapchainBundle& bundle) {
+#if defined(_WIN32) && defined(LEISURE_PLATFORM_DESKTOP)
+            alpha_readback_.Release();
+#endif
             using std::swap;
             swap(config_, bundle.config);
             swap(presentation_sync_, bundle.presentation_sync);
@@ -1320,6 +1280,7 @@ namespace leisure {
         std::unique_ptr<vulkan_detail::WindowsVulkanAlphaCompositor>
             software_alpha_compositor_;
 #if defined(LEISURE_PLATFORM_DESKTOP)
+        vulkan_detail::WindowsAlphaReadbackQueue alpha_readback_;
         HWND software_presentation_window_ = nullptr;
 #endif
 #endif
@@ -1368,6 +1329,7 @@ namespace leisure {
             return false;
         }
         out_image->image_index = image_index;
+        out_image->allow_deferred_composition = false;
         out_image->present_token = std::make_unique<VulkanRHIPresentToken>(
             this, image_index, acquire_semaphore, render_finished_semaphore);
         return true;
@@ -1382,7 +1344,8 @@ namespace leisure {
             return false;
         }
         const bool presented = impl_->Present(
-            image.image_index, token->render_finished_semaphore_);
+            image.image_index, token->render_finished_semaphore_,
+            image.allow_deferred_composition);
         image.present_token.reset();
         return presented;
     }

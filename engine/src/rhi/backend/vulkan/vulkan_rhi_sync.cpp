@@ -124,7 +124,9 @@ bool VulkanRHICommandQueue::Submit(const RHISubmitInfo& submit_info) {
         VkSemaphoreSubmitInfo acquire_wait{};
         acquire_wait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
         acquire_wait.semaphore = present_token->AcquireSemaphore();
-        acquire_wait.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        // The acquired image can first be touched by a layout transition or
+        // transfer, before color output. Cover every possible first use.
+        acquire_wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
         wait_infos.push_back(acquire_wait);
 
         VkSemaphoreSubmitInfo render_signal{};

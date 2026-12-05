@@ -18,6 +18,21 @@ ExampleRuntimeOptions Parse(std::vector<std::string> arguments) {
                                       argv.data());
 }
 
+TEST(ExampleRuntimeOptionsTest, ExplicitReportOptsIntoPlatformDiagnostics) {
+    EngineConfig config;
+    EXPECT_DOUBLE_EQ(config.platform_event_diagnostic_threshold_ms, 0.0);
+    ApplyExampleRuntimeOptions(Parse({"example"}), &config);
+    EXPECT_DOUBLE_EQ(config.platform_event_diagnostic_threshold_ms, 0.0);
+    config.platform_event_diagnostic_threshold_ms = 125.0;
+    ApplyExampleRuntimeOptions(Parse({"example"}), &config);
+    EXPECT_DOUBLE_EQ(config.platform_event_diagnostic_threshold_ms, 125.0);
+    const auto options = Parse({"example", "--perf-report", "platform.json"});
+    ASSERT_TRUE(options.valid) << options.error_message;
+    ApplyExampleRuntimeOptions(options, &config);
+    EXPECT_DOUBLE_EQ(config.platform_event_diagnostic_threshold_ms, 50.0);
+    ApplyExampleRuntimeOptions(options, nullptr);
+}
+
 TEST(ExampleRuntimeOptionsTest, ParsesGraphicsBackendForms) {
     const ExampleRuntimeOptions d3d12 =
         Parse({"example", "--graphics-backend=d3d12"});

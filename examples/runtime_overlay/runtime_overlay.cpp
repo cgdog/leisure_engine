@@ -107,6 +107,9 @@ int main(int argc, char *argv[]) {
   config.window_title = "Leisure Engine - Runtime Overlay UI";
   config.window_width = 1280;
   config.window_height = 720;
+  // Stop invisible work only on an explicit session-display Off notification.
+  // Unsupported hosts/unknown state continue normally; Dimmed remains visible.
+  config.suspend_when_display_off = true;
   config.enable_tool_ui = true;
   config.enable_overlay_ui = true;
   config.enable_performance_stats = !runtime_options.perf_report_path.empty();

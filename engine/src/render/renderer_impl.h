@@ -208,6 +208,9 @@ public:
   TextureHandle RegisterBorrowedTexture(IRHITexture *texture,
                                         IRHISampler *sampler) override;
   TextureHandle CreateRenderTexture(const RenderTextureDesc &desc) override;
+  bool SupportsStillPhoto(const RenderFrameData &frame) override;
+  void PrepareStillPhoto(const StillPhotoSettings &settings) override;
+  bool ReadStillPhoto(RHISwapchainCapture &out) override;
   bool ResizeRenderTexture(TextureHandle texture, uint32_t width,
                            uint32_t height) override;
   bool GetTextureInfo(TextureHandle texture, TextureInfo *info) const override;
@@ -535,8 +538,11 @@ private:
   void UpdateForwardPlusBuffers();
   void DeclareFrameSampledTextures(RenderGraphPassBuilder &builder) const;
   void AddDefaultFramePasses(RenderGraph *graph, uint32_t image_index);
-  SceneRenderGraphOutputs AddForwardScenePasses(RenderGraph *graph,
-                                                uint32_t image_index);
+  SceneRenderGraphOutputs AddForwardScenePasses(RenderGraph *graph, uint32_t image_index,
+                                                std::optional<FrameParams> lens = {});
+  TextureHandle CreateRenderTextureWithUsage(const RenderTextureDesc &desc, RHITextureUsage extra);
+  void AddStillPhotoPasses(RenderGraph *graph, uint32_t image_index,
+                           const SceneRenderGraphOutputs &center);
   bool AddPresentationPass(RenderGraph *graph, uint32_t image_index,
                            DisplayRenderGraphOutput display_output);
   bool EmitRenderGraphBarriers(IRHICommandBuffer *command_buffer,
@@ -662,5 +668,9 @@ private:
   PerformanceStats *performance_stats_ = nullptr;
   PostProcessing *post_processing_ = nullptr;
   DeferredRendering *deferred_rendering_ = nullptr;
+  std::optional<StillPhotoSettings> still_photo_;
+  TechniqueHandle aperture_resolve_ = INVALID_TECHNIQUE;
+  TextureHandle still_target_ = INVALID_TEXTURE;
+  bool still_output_recorded_ = false;
 };
 } // namespace leisure

@@ -19,4 +19,9 @@ bool WriteScreenshot(const std::filesystem::path& output_path,
                      std::span<const uint8_t> rgba8,
                      std::string* error_message = nullptr);
 
+/** Publish a complete image by same-directory rename. */
+bool WriteScreenshotAtomically(const std::filesystem::path &output_path, uint32_t width,
+                               uint32_t height, std::span<const uint8_t> rgba8,
+                               std::string *error_message = nullptr);
+
 }  // namespace leisure::tooling

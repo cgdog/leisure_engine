@@ -8,6 +8,7 @@
 #include "../src/core/platform/desktop/window_reveal_cloak_transaction.h"
 #include "../src/core/platform/desktop/window_reveal_external_cover_transaction.h"
 #include "../src/core/startup_trace.h"
+#include "../src/core/session_display_policy.h"
 #include "../src/core/external_cover_handoff_policy.h"
 #include "../src/core/window_reveal_startup_policy.h"
 
@@ -21,6 +22,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <utility>
+#include <cstring>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -36,6 +39,28 @@
 
 namespace leisure {
 namespace {
+
+TEST(SessionDisplayNotificationTest, ExactDwordStatusAndUnalignedPayload) {
+    for (const auto [raw, expected] : {
+             std::pair{uint32_t{0}, SessionDisplayState::Off},
+             std::pair{uint32_t{1}, SessionDisplayState::On},
+             std::pair{uint32_t{2}, SessionDisplayState::Dimmed}}) {
+        unsigned char bytes[sizeof(raw) + 1]{};
+        std::memcpy(bytes + 1, &raw, sizeof(raw));
+        EXPECT_EQ(detail::DecodeSessionDisplayNotification(bytes + 1, sizeof(raw)), expected);
+    }
+}
+
+TEST(SessionDisplayNotificationTest, InvalidPayloadNeverCreatesOff) {
+    const uint32_t off = 0;
+    EXPECT_FALSE(detail::DecodeSessionDisplayNotification(nullptr, sizeof(off)));
+    EXPECT_FALSE(detail::DecodeSessionDisplayNotification(&off, 0));
+    EXPECT_FALSE(detail::DecodeSessionDisplayNotification(&off, sizeof(off) - 1));
+    EXPECT_FALSE(detail::DecodeSessionDisplayNotification(&off, sizeof(off) + 1));
+    for (uint32_t raw : {3u, 0xffffffffu}) {
+        EXPECT_FALSE(detail::DecodeSessionDisplayNotification(&raw, sizeof(raw)));
+    }
+}
 
 TEST(WindowNativeHandleTest, DefaultHandleIsInvalid) {
     const WindowNativeHandle handle;
@@ -2093,6 +2118,7 @@ TEST(ExternalSurfaceWindowTest, PreservesHostHandleAndPublishesResize) {
     EXPECT_FALSE(window->SetClipboardText("host-owned clipboard"));
     EXPECT_EQ(window->QueryUserAttentionState(), std::nullopt);
     EXPECT_EQ(window->QuerySystemPowerStatus(), std::nullopt);
+    EXPECT_EQ(window->QuerySessionDisplayState(), std::nullopt);
     EXPECT_EQ(window->GetDesktopBackgroundExtent(), DesktopBackgroundExtent::VirtualDesktop);
     EXPECT_FALSE(window->SetDesktopBackgroundExtent(DesktopBackgroundExtent::PrimaryDisplay));
     EXPECT_EQ(window->GetNativeHandle().type,

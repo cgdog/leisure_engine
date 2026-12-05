@@ -160,6 +160,7 @@ bool WriteBMP(const std::filesystem::path& output_path, uint32_t width,
     }
     output.write(reinterpret_cast<const char*>(row.data()), row.size());
   }
+  output.close();
   if (output.good()) {
     return true;
   }
@@ -221,6 +222,23 @@ bool WriteScreenshot(const std::filesystem::path& output_path,
   SetError(error_message,
            "Image codec failed to write screenshot '" +
                PathUtf8(output_path) + "'");
+  return false;
+}
+
+bool WriteScreenshotAtomically(const std::filesystem::path &path, uint32_t width, uint32_t height,
+                               std::span<const uint8_t> rgba8, std::string *error_message) {
+  auto staged = path.parent_path() / path.stem();
+  staged += ".partial";
+  staged += path.extension();
+  std::error_code error;
+  const bool encoded = WriteScreenshot(staged, width, height, rgba8, error_message);
+  if (encoded)
+    std::filesystem::rename(staged, path, error);
+  if (encoded && !error)
+    return true;
+  if (error && error_message)
+    *error_message = error.message();
+  std::filesystem::remove(staged, error);
   return false;
 }
 

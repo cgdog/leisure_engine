@@ -382,15 +382,20 @@ void WriteMinimalTriangleGLTFWithNormalizedTexcoords(
 })";
 }
 
+std::string DiagnosticPath(const std::filesystem::path& path) {
+  const auto utf8 = path.u8string();
+  return std::string(utf8.begin(), utf8.end());
+}
+
 void ExpectMissingPathDiagnostics(const std::string &error,
                                   const std::filesystem::path &root,
                                   const std::string &requested_path) {
   const std::string relative_path =
       requested_path.substr(requested_path.find("://") + 3);
   const auto normalized_root_path = std::filesystem::canonical(root);
-  const std::string normalized_root = normalized_root_path.string();
+  const std::string normalized_root = DiagnosticPath(normalized_root_path);
   const std::string expected_resolved =
-      (normalized_root_path / relative_path).lexically_normal().string();
+      DiagnosticPath((normalized_root_path / relative_path).lexically_normal());
   EXPECT_NE(error.find("resource '" + requested_path + "'"), std::string::npos);
   EXPECT_NE(error.find("resolved '" + expected_resolved + "'"),
             std::string::npos);
@@ -404,9 +409,9 @@ void ExpectExistingPathDiagnostics(const std::string &error,
   const std::string relative_path =
       requested_path.substr(requested_path.find("://") + 3);
   const std::string normalized_root =
-      std::filesystem::weakly_canonical(root).string();
+      DiagnosticPath(std::filesystem::weakly_canonical(root));
   const std::string expected_resolved =
-      std::filesystem::weakly_canonical(root / relative_path).string();
+      DiagnosticPath(std::filesystem::weakly_canonical(root / relative_path));
   EXPECT_NE(error.find("resource '" + requested_path + "'"), std::string::npos);
   EXPECT_NE(error.find("resolved '" + expected_resolved + "'"),
             std::string::npos);
@@ -514,7 +519,7 @@ TEST(ResourceManagerTest, TextureUploadFormatRequiresTransferDst) {
 TEST(ResourceManagerTest, TextureLoadUnsupportedFormatReportsFeatureNames) {
   const std::filesystem::path root =
       std::filesystem::temp_directory_path() /
-      "leisure_resource_manager_texture_diagnostics_tests";
+      u8"leisure_resource_manager_texture_diagnostics_水草 🐟";
   std::filesystem::remove_all(root);
   std::filesystem::create_directories(root / "textures");
   WriteTinyBmp(root / "textures" / "albedo.bmp");
@@ -771,18 +776,18 @@ TEST(ResourceManagerTest,
      PreparedModelKeepsWorkerDataIsolatedUntilCommit) {
   const std::filesystem::path root =
       std::filesystem::temp_directory_path() /
-      "leisure_resource_manager_prepared_model_tests";
+      u8"leisure_resource_manager_prepared_model_鱼缸 🐟";
   std::filesystem::remove_all(root);
   std::filesystem::create_directories(root / "models");
   WriteMinimalTriangleGLTFWithExternalTexture(
-      root / "models" / "textured.gltf");
+      root / "models" / u8"群游 🐠.gltf");
 
   ResourceLocator locator;
   ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
   ResourceManager resources(nullptr, locator);
 
   PreparedModel prepared =
-      resources.PrepareModel("game://models/textured.gltf");
+      resources.PrepareModel("game://models/群游 🐠.gltf");
   ASSERT_TRUE(prepared.IsValid()) << prepared.GetError();
   EXPECT_EQ(prepared.GetTextureCount(), 1u);
   EXPECT_EQ(resources.GetModelCount(), 0u);
@@ -809,6 +814,8 @@ TEST(ResourceManagerTest,
   ASSERT_TRUE(handle.IsValid()) << resources.GetLastError();
   const ModelResource *model = resources.GetModel(handle);
   ASSERT_NE(model, nullptr);
+  EXPECT_EQ(model->GetPath(), DiagnosticPath(std::filesystem::canonical(
+      root / "models" / u8"群游 🐠.gltf")));
   ASSERT_EQ(model->GetTextures().size(), 1u);
   const Texture *texture = resources.GetTexture(model->GetTextures()[0]);
   ASSERT_NE(texture, nullptr);
@@ -819,7 +826,7 @@ TEST(ResourceManagerTest,
   EXPECT_EQ(resources.GetTextureCount(), 1u);
 
   const ModelResourceHandle cached =
-      resources.LoadModel("game://models/textured.gltf");
+      resources.LoadModel("game://models/群游 🐠.gltf");
   EXPECT_EQ(cached, handle);
 
   std::filesystem::remove_all(root);
@@ -1332,7 +1339,7 @@ TEST(ResourceManagerTest,
 TEST(ResourceManagerTest, EnvironmentBakeFailureReportsPathResolutionContext) {
   const std::filesystem::path root =
       std::filesystem::temp_directory_path() /
-      "leisure_resource_manager_environment_bake_diagnostics_tests";
+      u8"leisure_resource_manager_environment_bake_光照 🐟";
   std::filesystem::remove_all(root);
   std::filesystem::create_directories(root / "environments");
   WriteTinyHdr(root / "environments" / "valid.hdr");

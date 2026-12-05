@@ -1,4 +1,5 @@
 #include "tooling/screenshot_writer.h"
+#include "leisure/render/still_photo.h"
 
 #include <array>
 #include <cstdint>
@@ -108,6 +109,49 @@ TEST_F(ScreenshotWriterTest, WritesBottomUpBgraBmp) {
             (std::vector<uint8_t>{255, 0, 0, 255}));
   EXPECT_EQ(std::vector<uint8_t>(bytes.begin() + 58, bytes.begin() + 62),
             (std::vector<uint8_t>{0, 0, 255, 255}));
+}
+
+TEST(StillPhotoTest, AllPupilsConvergeOnFocalPlaneAndDisagreeAtOtherDepths) {
+  const Vec2 extent(1600, 900);
+  FrameParams original;
+  original.view = LookAt(Vec3(0, 0, 3), Vec3(0), Vec3(0, 1, 0));
+  original.projection = PerspectiveRH_ZO(.63f, extent.x / extent.y, .1f, 24.f);
+  original.view_proj = original.projection * original.view;
+  const auto screen = [&](const FrameParams &eye, float z) {
+    const auto p = eye.view_proj * Vec4(.3f, -.2f, z, 1.f);
+    return Vec2(p) * extent / (2.f * p.w);
+  };
+  for (uint32_t count : {3u, 5u}) {
+    StillPhotoSettings settings{3.f, 12.f, count};
+    ASSERT_TRUE(settings.IsValid());
+    Vec2 mean(0);
+    for (uint32_t i = 0; i < count; ++i) {
+      const auto eye = StillPhotoView(original, extent, i, settings);
+      EXPECT_LT(Length(screen(eye, 0.f) - screen(original, 0.f)), .001f);
+      const auto delta = screen(eye, 1.f) - screen(original, 1.f);
+      const auto far = screen(eye, -3.f) - screen(original, -3.f);
+      if (count != 5 || i != 0)
+        EXPECT_LT(Dot(delta, far), -1.f);
+      mean += delta;
+    }
+    EXPECT_LT(Length(mean), .001f);
+  }
+  EXPECT_FALSE((StillPhotoSettings{0, 1, 5}).IsValid());
+  EXPECT_FALSE((StillPhotoSettings{1, 1, 4}).IsValid());
+}
+
+TEST_F(ScreenshotWriterTest, OnlyCommitsCompletedExposureAndRemovesFailedStagingFile) {
+  const std::array<uint8_t, 4> pixel = {8, 12, 35, 255};
+  const auto output = output_directory_ / "fish.bmp";
+  std::string reason;
+  ASSERT_TRUE(WriteScreenshotAtomically(output, 1, 1, pixel, &reason)) << reason;
+  EXPECT_EQ(ReadBytes(output).size(), 58u);
+  EXPECT_FALSE(std::filesystem::exists(output_directory_ / "fish.partial.bmp"));
+  const auto blocked = output_directory_ / "blocked.bmp";
+  ASSERT_TRUE(std::filesystem::create_directory(blocked));
+  EXPECT_FALSE(WriteScreenshotAtomically(blocked, 1, 1, pixel, &reason));
+  EXPECT_TRUE(std::filesystem::is_directory(blocked));
+  EXPECT_FALSE(std::filesystem::exists(output_directory_ / "blocked.partial.bmp"));
 }
 
 }  // namespace

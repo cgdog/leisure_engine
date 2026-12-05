@@ -190,6 +190,12 @@ if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
         ${LEISURE_ENGINE_ROOT_DIR}/third_party/VulkanMemoryAllocator-3.3.0/include
     )
     target_link_libraries(${engine_name} PRIVATE Vulkan::Vulkan glfw)
+    if(WIN32 AND MSVC)
+        target_sources(${engine_name} PRIVATE
+            src/rhi/backend/vulkan/windows_vulkan_loader.cpp)
+        target_link_libraries(${engine_name} PRIVATE delayimp)
+        target_link_options(${engine_name} INTERFACE "/DELAYLOAD:vulkan-1.dll")
+    endif()
     target_link_libraries(${engine_name} PRIVATE leisure_imgui)
     target_compile_definitions(${engine_name} PRIVATE
         VMA_STATIC_VULKAN_FUNCTIONS=1
@@ -572,7 +578,11 @@ if(LEISURE_BUILD_TESTS)
     target_sources(leisure_retained_overlay_ui_tests
         PRIVATE
             tests/retained_overlay_ui_tests.cpp
+            tests/overlay_clip_geometry_tests.cpp
+            tests/retained_text_wrap_tests.cpp
     )
+    target_include_directories(leisure_retained_overlay_ui_tests
+        PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(leisure_retained_overlay_ui_tests
         PRIVATE
             leisure_engine
@@ -845,6 +855,38 @@ if(LEISURE_BUILD_TESTS)
                 leisure_rhi_window_conformance_dry_run_artifacts
     )
     if(LEISURE_ENABLE_RHI_WINDOW_CONFORMANCE)
+        if(WIN32 AND MSVC AND "VULKAN" IN_LIST LEISURE_RHI_BACKENDS AND
+                "D3D12" IN_LIST LEISURE_RHI_BACKENDS)
+            add_executable(leisure_optional_vulkan_loader tests/optional_vulkan_loader.cpp)
+            target_include_directories(leisure_optional_vulkan_loader PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+            target_link_libraries(leisure_optional_vulkan_loader PRIVATE leisure_engine)
+            add_test(NAME leisure_optional_vulkan_loader COMMAND leisure_optional_vulkan_loader)
+            set_tests_properties(leisure_optional_vulkan_loader PROPERTIES LABELS "rhi;windows;conformance")
+            add_executable(leisure_missing_vulkan_runtime tests/missing_vulkan_runtime.cpp)
+            target_include_directories(leisure_missing_vulkan_runtime PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+            target_link_libraries(leisure_missing_vulkan_runtime PRIVATE leisure_engine)
+            add_test(NAME leisure_missing_vulkan_runtime COMMAND leisure_missing_vulkan_runtime)
+            set_tests_properties(leisure_missing_vulkan_runtime PROPERTIES LABELS "rhi;windows;conformance")
+        endif()
+        add_executable(leisure_shadow_receiver_conformance tests/shadow_receiver_conformance.cpp)
+        target_link_libraries(leisure_shadow_receiver_conformance PRIVATE leisure_engine)
+        leisure_copy_runtime_assets(leisure_shadow_receiver_conformance
+            ASSET_ROOT "${LEISURE_ENGINE_ROOT_DIR}/examples/directional_shadow/assets"
+            DESTINATION "$<TARGET_FILE_DIR:leisure_shadow_receiver_conformance>/shadow_fixture")
+        foreach(backend IN LISTS LEISURE_RHI_BACKENDS)
+            string(TOLOWER "${backend}" backend_name)
+            add_test(NAME leisure_shadow_receiver_${backend_name}
+                COMMAND ${Python3_EXECUTABLE} -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_shadow_receiver.py"
+                    "$<TARGET_FILE:leisure_shadow_receiver_conformance>" "${backend_name}"
+                    "${CMAKE_BINARY_DIR}/test_artifacts/receiver_${backend_name}")
+            set_tests_properties(leisure_shadow_receiver_${backend_name} PROPERTIES
+                LABELS "rhi_conformance_window" TIMEOUT 90)
+        endforeach()
+        add_executable(leisure_hidden_application_shutdown tests/hidden_application_shutdown.cpp)
+        target_link_libraries(leisure_hidden_application_shutdown PRIVATE leisure_engine)
+        add_test(NAME leisure_hidden_application_shutdown COMMAND leisure_hidden_application_shutdown)
+        set_tests_properties(leisure_hidden_application_shutdown PROPERTIES
+            LABELS "rhi_conformance_window" TIMEOUT 90)
         add_test(
             NAME leisure_rhi_window_conformance
             COMMAND leisure_rhi_window_conformance
@@ -877,6 +919,17 @@ if(LEISURE_BUILD_TESTS)
                 FIXTURES_REQUIRED leisure_rhi_window_conformance_artifacts
         )
     endif()
+
+    add_executable(leisure_platform_event_diagnostics_tests
+        tests/platform_event_diagnostics_tests.cpp)
+    target_include_directories(leisure_platform_event_diagnostics_tests
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_definitions(leisure_platform_event_diagnostics_tests
+        PRIVATE SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_OFF)
+    target_link_libraries(leisure_platform_event_diagnostics_tests
+        PRIVATE leisure_engine)
+    add_test(NAME leisure_platform_event_diagnostics_tests
+        COMMAND leisure_platform_event_diagnostics_tests)
 
     add_executable(leisure_frame_scheduler_tests)
     target_sources(leisure_frame_scheduler_tests

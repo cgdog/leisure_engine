@@ -36,6 +36,10 @@ public:
                   const std::string &masked_depth_vertex_shader = {},
                   const std::string &masked_instanced_depth_vertex_shader = {},
                   const std::string &masked_depth_fragment_shader = {});
+  bool InitializeDisabled(IRHIDevice *device, IRenderer *renderer);
+  bool HasCasterResources() const {
+    return depth_pipeline_ != INVALID_TECHNIQUE;
+  }
   void Cleanup();
   void Update(const Mat4 &view_matrix, float vertical_fov_radians,
               float aspect_ratio, float near_plane, float far_plane,
@@ -46,15 +50,19 @@ public:
               const RenderFrameData &frame_data);
   bool AddRenderGraphPasses(RenderGraph &graph,
                             const RenderFrameData &frame_data);
-  bool NeedsDepthInitialization() const { return !depth_layers_initialized_; }
+  void AddInactiveDepthInitialization(RenderGraph &graph);
+  void SetInactiveBindings(RenderFrameData &frame) const;
   void ApplyToParameters(ShaderParameterBlock *parameters) const;
 
   CascadedShadowConfig &GetConfig() { return config_; }
   const CascadedShadowConfig &GetConfig() const { return config_; }
 
 private:
+  bool InitializeBindings(IRHIDevice *device, IRenderer *renderer,
+                          const CascadedShadowConfig &config,
+                          uint32_t buffer_count);
   struct GPUData {
-    Mat4 light_view_proj[kMaxShadowCascades];
+    Mat4 light_view_proj[kMaxShadowCascades]{};
     Mat4 view_matrix = Mat4(1.0f);
     Vec4 cascade_splits = Vec4(0.0f);
     Vec4 shadow_params = Vec4(0.0f);

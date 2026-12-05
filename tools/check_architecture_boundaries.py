@@ -40,6 +40,9 @@ REVIEWED_PUBLIC_MODULE_EDGES = {
     ("render", "rhi"),
     ("rhi", "core"),
     ("scene", "core"),
+    # GaussianSplatComponent's public tint is the engine Vec4 value type.
+    # math has no public module dependencies; this introduces no reverse edge.
+    ("scene", "math"),
     ("scene", "render"),
     ("terrain", "math"),
     ("terrain", "render"),

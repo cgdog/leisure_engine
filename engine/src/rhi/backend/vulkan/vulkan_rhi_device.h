@@ -114,7 +114,6 @@ namespace leisure {
         bool GetResults(std::vector<uint64_t>* out_ticks,
                         uint32_t first_query = 0,
                         uint32_t query_count = 0) override;
-        bool Reset(uint32_t first_query, uint32_t query_count);
 
         bool IsValid() const { return query_pool_ != VK_NULL_HANDLE; }
         VkQueryPool NativeHandle() const { return query_pool_; }

@@ -11,6 +11,10 @@
 #include <vector>
 
 namespace leisure {
+    /** Last known display state of the current user session, not a monitor,
+     * window visibility/focus, lock-screen state or a power-plan setting. */
+    enum class SessionDisplayState { On, Dimmed, Off };
+
     /** Runtime presentation mode for an engine-owned desktop window. */
     enum class WindowMode {
         Windowed,
@@ -467,6 +471,15 @@ namespace leisure {
          * becomes false again.
          */
         virtual bool IsMinimized() const = 0;
+        /**
+         * Returns the last valid session display notification. Unknown,
+         * unsupported hosts and registration failure return std::nullopt.
+         * Windows interactive-session GLFW windows update this cache while
+         * polling events; the query never changes power settings or wakes a
+         * display. On/Dimmed both mean the display is not explicitly off.
+         */
+        virtual std::optional<SessionDisplayState>
+        QuerySessionDisplayState() const { return std::nullopt; }
 
         /** Locks and hides the cursor for relative mouse-look input. */
         virtual bool SetCursorCaptured(bool captured) {

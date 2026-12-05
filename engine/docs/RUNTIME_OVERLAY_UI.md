@@ -30,6 +30,12 @@ commands, layout, and dirty rebuilds. The retained context exposes:
 - Automatic and explicit focus navigation through `NavigationConfig`,
   `MoveFocus`, `UiNavigationEvent`, Tab, arrow keys, controller/gamepad
   navigation, and Escape/cancel focus clearing.
+  World editors can call `UiContext::SetKeyboardArrowsRequireFocus(true)` and
+  `ClearFocus()` after a world click. Physical arrows then remain available
+  for repeated scene edits. Tab, Shift+Tab and controller navigation can
+  re-enter the toolbar. A focused control or active modal keeps its normal
+  arrow behavior. Set the option to false when leaving the editor to restore
+  automatic focus entry on physical arrows.
 - Modal focus and hit-test trapping through `PushModal`, `PopModal`, and
   `GetTopModal`; the top modal constrains pointer hit tests and focus
   navigation to its subtree, and Escape closes it while restoring prior focus.

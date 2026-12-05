@@ -216,6 +216,60 @@ private:
 
 } // namespace
 
+TEST(RenderGraphOptionalCapture, RecoversBeforeRecordingAndKeepsUnrelatedOutputs) {
+  RenderGraph graph;
+  const auto optional = graph.CreateTexture({.width = 9, .height = 9});
+  const auto required = graph.CreateTexture({.width = 3, .height = 3});
+  int recorded_required = 0, recorded_capture = 0, unreleased = 0, failed = 0;
+  graph.AddPass(
+      "ordinary",
+      [&](RenderGraphPassBuilder &b) {
+        b.SetSideEffect();
+        b.WriteColor(required, RenderGraphAttachmentOps::DontCareStore());
+      },
+      [&](const RenderGraphContext &) {
+        ++recorded_required;
+        return true;
+      });
+  graph.AddPass(
+      "shutter",
+      [&](RenderGraphPassBuilder &b) {
+        b.SetOptionalSideEffect();
+        b.WriteColor(optional, RenderGraphAttachmentOps::DontCareStore());
+      },
+      [&](const RenderGraphContext &) {
+        ++recorded_capture;
+        return true;
+      });
+  ASSERT_TRUE(graph.Execute({.allocate_transient_texture =
+                                 [&](const RenderTextureDesc &desc, uint32_t index) {
+                                   if (desc.width == 9) {
+                                     ++failed;
+                                     return INVALID_TEXTURE;
+                                   }
+                                   ++unreleased;
+                                   return TestTextureHandle(100 + index);
+                                 },
+                             .release_transient_texture = [&](TextureHandle) { --unreleased; }}));
+  EXPECT_EQ(failed, 1);
+  EXPECT_EQ(unreleased, 1);
+  EXPECT_EQ(recorded_required, 1);
+  EXPECT_EQ(recorded_capture, 0);
+}
+
+TEST(RenderGraphOptionalCapture, DoesNotReplayAfterPassRecordingFailed) {
+  RenderGraph graph;
+  int attempts = 0;
+  graph.AddPass(
+      "failed recording", [](RenderGraphPassBuilder &b) { b.SetOptionalSideEffect(); },
+      [&](const RenderGraphContext &) {
+        ++attempts;
+        return false;
+      });
+  EXPECT_FALSE(graph.Execute({}));
+  EXPECT_EQ(attempts, 1);
+}
+
 TEST(RenderGraphTest, ExecutePreservesStableOrderForIndependentPasses) {
   RenderGraph graph;
   std::vector<std::string> executed;

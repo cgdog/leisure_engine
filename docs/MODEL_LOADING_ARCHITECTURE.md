@@ -7,6 +7,9 @@ Current implementation status:
 - The public CPU representation and animation types use the format-neutral
   `Model*` names.
 - `Engine::LoadModel` and `ResourceManager::LoadModel` accept glTF/GLB/FBX.
+- Model identifiers, imported texture names and cache keys use UTF-8. The
+  Windows file decoders open native Unicode paths, including external image
+  and buffer files below a relocated installation directory.
 - Scene instantiation creates one synthetic root and reconstructs imported
   local-transform hierarchy.
 - ufbx commit `fcc5d6ba444cfd3eb80677dba5e37e493941abe5` is vendored locally.

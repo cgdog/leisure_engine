@@ -4,7 +4,19 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It
 supports D3D12, Vulkan, and Metal graphics backends and uses Slang for shader
 authoring and reflection behind backend-neutral public rendering APIs.
 
+On Windows with MSVC, D3D12 can run without the Vulkan loader. Selecting
+Vulkan loads the graphics driver's system `vulkan-1.dll` and checks the
+required entry points during device initialization.
+
 ## Current Features
+
+- Opt-in `EngineConfig::suspend_when_display_off` stops invisible frame work
+  on an explicit `IWindow::QuerySessionDisplayState()` Off notification while
+  retaining platform events and `Application::OnSuspendedTick`. Windows GLFW
+  owns the session notification lifecycle; unknown/unsupported and Dimmed do
+  not trigger this gate. The default remains disabled. See
+  [session display suspension](docs/SESSION_DISPLAY_SUSPENSION.md) for audio,
+  wall-clock deadline, resume and validation boundaries.
 
 - Forward [3D Gaussian Splatting](#3d-gaussian-splatting-3dgs): GraphDeco PLY
   with SH0–3, GPU projection and stable radix sorting, shared Gaussian scene
@@ -45,6 +57,7 @@ authoring and reflection behind backend-neutral public rendering APIs.
   clips before they wrap, while zero duration preserves exact source sampling.
 - GPU-baked irradiance, prefiltered environment maps, BRDF LUTs, and optional skybox rendering.
 - Directional lights with 1-4 cascade shadow maps, stable texel snapping, per-cascade caster culling, configurable bias, and 3x3 PCF.
+  Starting with directional shadows disabled keeps receiver geometry visible using a 1x1 four-layer depth array and a neutral uniform. The full atlas is allocated when casting is enabled.
 - Local-light shadows and validation paths for point, spot, and area lights.
 - Forward+ local-light culling and deferred geometry/lighting validation paths.
 - Screen-space PBR refraction backed by an opaque scene-color snapshot; environment cubemaps remain IBL/reflection inputs rather than transmitted color.
@@ -58,6 +71,13 @@ authoring and reflection behind backend-neutral public rendering APIs.
   characters continue through the normal Unicode text callback. The retained
   caret also drives the native text-input rectangle: Windows starts/stops its
   IME with editor focus and keeps the candidate UI beside the rendered field.
+  Retained scroll-view text keeps its original layout while each glyph and
+  outline quad is clipped to the nested content viewport with matching atlas
+  UVs; clipping uses framebuffer pixels after logical-to-DPI conversion.
+  Retained wrapped labels share actual UTF-8 line breaks between measurement
+  and drawing, cache unchanged text layouts, and retain explicit blank lines.
+  Widths and font sizes stay in logical pixels until rendering; overlong words
+  break at codepoint boundaries rather than shrinking their font.
 - Jolt-backed rigid-body physics and a backend-independent character controller.
 - Explicit and automatic GPU instanced rendering with per-instance transforms
   and colors, including compatible buffer-backed material parameters and
@@ -696,6 +716,10 @@ available when capture changes after platform polling, so the first button
 release still reaches retained UI. Releasing capture does not replay held
 gameplay input; applications polling raw devices must respect capture themselves.
 
+Scene editors can call `UiContext::SetKeyboardArrowsRequireFocus(true)` and
+`ClearFocus()` on a world click. Arrow keys then keep moving the selection
+while Tab or a controller can put focus back on the toolbar.
+
 Retained input fields use the native plain-text clipboard through public
 `IWindow::GetClipboardText` / `SetClipboardText` UTF-8 operations. Engine connects
 the callbacks at overlay initialization; an empty or unavailable clipboard does
@@ -985,6 +1009,15 @@ passes. The latest values are available through
 
 All windowed examples enable this overlay. The `events` example is
 console-only, so it does not create a `ToolUI` frame.
+
+For platform-event investigations, set
+`config.platform_event_diagnostic_threshold_ms = 50.0` to log completed calls
+at or above 50 ms. The default disables the new logs; the shared examples opt
+in only when `--perf-report` is supplied. Performance snapshots separately
+retain window-update and presentation-change intervals. Existing CPU frame
+time starts after platform events and must not be used to rule out a stall in
+that earlier phase. See [platform event diagnostics](docs/PLATFORM_EVENT_DIAGNOSTICS.md)
+for timestamps, costs, hidden-window behavior, and attribution limits.
 
 ## Project Layout
 

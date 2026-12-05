@@ -1,6 +1,7 @@
 #pragma once
 
-#include <leisure/rhi/rhi_swapchain.h>
+#include <cstdint>
+#include <span>
 
 #include <memory>
 
@@ -25,8 +26,9 @@ class WindowsVulkanAlphaCompositor {
   /** Arms the HWND composition target before the window becomes visible. */
   bool Prepare(uint32_t width, uint32_t height);
 
-  /** Uploads and commits one premultiplied RGBA8 client frame. */
-  bool Present(const RHISwapchainCapture& capture);
+  /** Uploads one premultiplied BGRA8 or RGBA8 frame to DirectComposition. */
+  bool Present(uint32_t width, uint32_t height, std::span<const uint8_t> pixels,
+               bool source_bgra);
 
   /** Detaches the main-window visual during compositor shutdown. */
   bool Disable();

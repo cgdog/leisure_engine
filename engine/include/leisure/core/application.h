@@ -84,7 +84,10 @@ public:
         return callbacks_.on_close_request ? callbacks_.on_close_request()
                                            : true;
     }
-    /** Performs lightweight host work while rendering is suspended. */
+    /** Performs lightweight host work during hidden/minimized/manual or
+     * opted-in display-off suspension. No normal application/audio update or
+     * GPU phase runs. Pump deadlines/host commands here; applications own any
+     * desired audio muting. Do not submit rendering work from this callback. */
     virtual void OnSuspendedTick(Engine&) {
         if (callbacks_.on_suspended_tick) {
             callbacks_.on_suspended_tick();

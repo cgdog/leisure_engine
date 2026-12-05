@@ -576,5 +576,15 @@ TEST(ShaderCompilerInProcessTest, GeneratesDxilAndSpirvInMemory) {
   EXPECT_EQ(spirv.value[3], 0x07u);
 }
 
+TEST(ShaderCompilerTest, SkinnedPbrVertexPreservesMetalPaletteSlot) {
+  const auto shader = std::filesystem::path(LEISURE_ENGINE_SOURCE_DIR) /
+                      "shaders" / "pbr.vert.slang";
+  const auto msl = ShaderCompiler::CompileSlangToMSL(shader.string(), "main");
+  ASSERT_TRUE(msl) << msl.message;
+  EXPECT_NE(msl.value.find("[[buffer(8)]]"), std::string::npos);
+  EXPECT_NE(msl.value.find("[[attribute(5)]]"), std::string::npos);
+  EXPECT_NE(msl.value.find("[[attribute(6)]]"), std::string::npos);
+}
+
 } // namespace
 } // namespace leisure

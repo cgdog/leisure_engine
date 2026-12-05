@@ -1,5 +1,6 @@
 #include "glfw_window.h"
 #include "../../startup_trace.h"
+#include "../../session_display_policy.h"
 #include "framebuffer_transparency_transaction.h"
 #include "mouse_passthrough_verification.h"
 #include "startup_topmost_lease.h"
@@ -30,6 +31,11 @@
 namespace leisure {
     namespace {
 #if defined(_WIN32)
+        // GUID_SESSION_DISPLAY_STATUS, as defined by WinNT.h. Keep the
+        // constant private; no native GUID or notification handle enters API.
+        constexpr GUID kSessionDisplayStatusGuid{0x2b84c20e, 0xad23, 0x4ddf,
+            {0x93, 0xdb, 0x05, 0xff, 0xbd, 0x7e, 0xfc, 0xa5}};
+
         std::wstring Utf8ToWide(std::string_view text) {
             if (text.empty()) return {};
             const int count = MultiByteToWideChar(
@@ -558,6 +564,10 @@ namespace leisure {
          * @brief Destroys the implementation and cleans up GLFW resources.
          */
         ~Impl() {
+#if defined(_WIN32)
+            // Also covers failures after subclass/notification registration.
+            UnregisterSessionDisplayNotification();
+#endif
             if ((first_present_reveal_external_cover_state_.prepared ||
                  first_present_reveal_external_cover_state_.
                      visible_under_cover) &&
@@ -712,6 +722,7 @@ namespace leisure {
                 LOG_ERROR("Failed to install the Windows lifecycle/input hook");
                 return false;
             }
+            RegisterSessionDisplayNotification();
             if (glfwGetWindowAttrib(
                     window_, GLFW_TRANSPARENT_FRAMEBUFFER) == GLFW_TRUE) {
                 HWND native_window = glfwGetWin32Window(window_);
@@ -1199,6 +1210,44 @@ namespace leisure {
             return IsVisible() == visible;
         }
 
+#if defined(_WIN32)
+        auto MakeFirstPresentRevealCloakOperations(HWND hwnd) {
+            return detail::WindowRevealCloakOperations{
+                [this, hwnd]() { return ReadNativeCloakReasons(hwnd); },
+                [hwnd](bool enabled) {
+                    const BOOL value = enabled ? TRUE : FALSE;
+                    return SUCCEEDED(DwmSetWindowAttribute(
+                        hwnd, DWMWA_CLOAK, &value, sizeof(value)));
+                },
+                [this, hwnd]() {
+                    // Stage the native show without activation. Normal windows
+                    // receive their historical focus only after uncloak;
+                    // NeverActivate windows never receive it.
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    const BOOL positioned = SetWindowPos(
+                        hwnd, ShouldBeEffectivelyTopmost() ? HWND_TOPMOST
+                                                           : HWND_TOP,
+                        0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
+                            SWP_SHOWWINDOW);
+                    return positioned != FALSE &&
+                           IsWindowVisible(hwnd) != FALSE;
+                },
+                [this, hwnd]() {
+                    glfwHideWindow(window_);
+                    if (IsWindowVisible(hwnd) == FALSE) return true;
+                    ShowWindow(hwnd, SW_HIDE);
+                    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                                     SWP_NOACTIVATE | SWP_HIDEWINDOW);
+                    return IsWindowVisible(hwnd) == FALSE;
+                },
+                [hwnd]() { return IsWindowVisible(hwnd) != FALSE; },
+                []() { return SUCCEEDED(DwmFlush()); },
+            };
+        }
+#endif
+
         bool PrepareFirstPresentReveal() {
             if (!window_) return false;
             if (config_.first_present_reveal_mode ==
@@ -1570,6 +1619,10 @@ namespace leisure {
 
         bool IsMinimized() const {
             return window_ && glfwGetWindowAttrib(window_, GLFW_ICONIFIED);
+        }
+
+        std::optional<SessionDisplayState> QuerySessionDisplayState() const {
+            return session_display_state_;
         }
 
         bool SetCursorCaptured(bool captured) {
@@ -2406,6 +2459,44 @@ namespace leisure {
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }
 
+        void RegisterSessionDisplayNotification() {
+            if (session_display_notification_) return;
+            session_display_state_.reset();
+            DWORD session_id = 0;
+            if (!window_ || !ProcessIdToSessionId(GetCurrentProcessId(), &session_id) ||
+                session_id == 0) return;
+            HWND hwnd = glfwGetWin32Window(window_);
+            if (!hwnd) return;
+            // Registration can deliver the initial notification synchronously.
+            accept_session_display_notifications_ = true;
+            session_display_notification_ = RegisterPowerSettingNotification(
+                hwnd, &kSessionDisplayStatusGuid, DEVICE_NOTIFY_WINDOW_HANDLE);
+            if (!session_display_notification_) {
+                accept_session_display_notifications_ = false;
+                session_display_state_.reset();
+                LOG_WARN("Session display notifications unavailable: {}", GetLastError());
+            }
+        }
+
+        void UnregisterSessionDisplayNotification() {
+            accept_session_display_notifications_ = false;
+            if (session_display_notification_) {
+                const HPOWERNOTIFY handle = session_display_notification_;
+                session_display_notification_ = nullptr;
+                UnregisterPowerSettingNotification(handle);
+            }
+            session_display_state_.reset();
+        }
+
+        bool HandleSessionDisplayNotification(const POWERBROADCAST_SETTING* setting) {
+            if (!accept_session_display_notifications_ || !setting ||
+                !IsEqualGUID(setting->PowerSetting, kSessionDisplayStatusGuid)) return false;
+            // A malformed/unknown status is unknown, never a fabricated Off.
+            session_display_state_ = detail::DecodeSessionDisplayNotification(
+                setting->Data, setting->DataLength);
+            return true;
+        }
+
         bool EnsureWindowSubclass() {
             if (original_window_proc_) return true;
             if (!window_) return false;
@@ -2493,6 +2584,14 @@ namespace leisure {
             auto* self = reinterpret_cast<Impl*>(
                 GetPropW(hwnd, L"LeisureWindowImpl"));
             if (!self) return DefWindowProcW(hwnd, message, wparam, lparam);
+            if (message == WM_POWERBROADCAST && wparam == PBT_POWERSETTINGCHANGE &&
+                self->HandleSessionDisplayNotification(
+                    reinterpret_cast<const POWERBROADCAST_SETTING*>(lparam))) {
+                return TRUE;
+            }
+            if (message == WM_NCDESTROY) {
+                self->UnregisterSessionDisplayNotification();
+            }
             if (message == WM_IME_COMPOSITION) {
                 self->EmitImeComposition(hwnd, lparam);
             } else if (message == WM_IME_ENDCOMPOSITION &&
@@ -2704,7 +2803,8 @@ namespace leisure {
             return main_root_owner == foreground_root_owner;
         }
 
-        auto MakeStartupTopmostLeaseOperations(HWND hwnd) {
+        detail::StartupTopmostLeaseOperations
+        MakeStartupTopmostLeaseOperations(HWND hwnd) {
             return detail::StartupTopmostLeaseOperations{
                 [hwnd](bool enabled) {
                     return SetWindowPos(
@@ -2739,41 +2839,6 @@ namespace leisure {
             return static_cast<uint32_t>(reasons);
         }
 
-        auto MakeFirstPresentRevealCloakOperations(HWND hwnd) {
-            return detail::WindowRevealCloakOperations{
-                [this, hwnd]() { return ReadNativeCloakReasons(hwnd); },
-                [hwnd](bool enabled) {
-                    const BOOL value = enabled ? TRUE : FALSE;
-                    return SUCCEEDED(DwmSetWindowAttribute(
-                        hwnd, DWMWA_CLOAK, &value, sizeof(value)));
-                },
-                [this, hwnd]() {
-                    // Stage the native show without activation. Normal windows
-                    // receive their historical focus only after uncloak;
-                    // NeverActivate windows never receive it.
-                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                    const BOOL positioned = SetWindowPos(
-                        hwnd, ShouldBeEffectivelyTopmost() ? HWND_TOPMOST
-                                                           : HWND_TOP,
-                        0, 0, 0, 0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
-                            SWP_SHOWWINDOW);
-                    return positioned != FALSE &&
-                           IsWindowVisible(hwnd) != FALSE;
-                },
-                [this, hwnd]() {
-                    glfwHideWindow(window_);
-                    if (IsWindowVisible(hwnd) == FALSE) return true;
-                    ShowWindow(hwnd, SW_HIDE);
-                    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
-                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
-                                     SWP_NOACTIVATE | SWP_HIDEWINDOW);
-                    return IsWindowVisible(hwnd) == FALSE;
-                },
-                [hwnd]() { return IsWindowVisible(hwnd) != FALSE; },
-                []() { return SUCCEEDED(DwmFlush()); },
-            };
-        }
 #endif
 
         /**
@@ -2885,6 +2950,7 @@ namespace leisure {
         }
 
         WindowConfig config_;
+        std::optional<SessionDisplayState> session_display_state_;
         GLFWwindow* window_ = nullptr;
         int content_width_ = 0;
         int content_height_ = 0;
@@ -2934,6 +3000,8 @@ namespace leisure {
         bool tray_icon_visible_ = false;
         HWND tray_owner_window_ = nullptr;
         WNDPROC original_window_proc_ = nullptr;
+        HPOWERNOTIFY session_display_notification_ = nullptr;
+        bool accept_session_display_notifications_ = false;
         UINT taskbar_created_message_ = 0;
         HIMC default_ime_context_ = nullptr;
 #endif
@@ -3053,6 +3121,9 @@ namespace leisure {
     }
     bool GLFWWindow::IsVisible() const { return impl_->IsVisible(); }
     bool GLFWWindow::IsMinimized() const { return impl_->IsMinimized(); }
+    std::optional<SessionDisplayState> GLFWWindow::QuerySessionDisplayState() const {
+        return impl_->QuerySessionDisplayState();
+    }
 
     bool GLFWWindow::SetCursorCaptured(bool captured) {
         return impl_->SetCursorCaptured(captured);

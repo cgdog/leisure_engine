@@ -1796,6 +1796,38 @@ TEST(RetainedOverlayUiTest, ModalRestrictsHitTestAndFocusNavigation) {
     EXPECT_EQ(ui.GetFocused(), modal_button);
 }
 
+TEST(RetainedOverlayUiTest, WorldArrowsPreserveTabDeviceAndModalEntry) {
+    UiContext ui;
+    const NodeId a = ui.CreateButton("A"), b = ui.CreateButton("B");
+    ui.SetLayout(a, FixedLayout(0, 0, 40, 30));
+    ui.SetLayout(b, FixedLayout(80, 0, 40, 30));
+    ui.Tree().AddChild(ui.Tree().GetRoot(), a);
+    ui.Tree().AddChild(ui.Tree().GetRoot(), b);
+    ui.LayoutIfNeeded();
+    EXPECT_TRUE(ui.ProcessInput(KeyFrame(KeyCode::Right)).keyboard_consumed);
+    EXPECT_EQ(ui.GetFocused(), a);
+    ui.ClearFocus();
+    ui.SetKeyboardArrowsRequireFocus(true);
+    for (const auto key : {KeyCode::Right, KeyCode::Up, KeyCode::Left, KeyCode::Down}) {
+        EXPECT_FALSE(ui.ProcessInput(KeyFrame(key)).keyboard_consumed);
+        EXPECT_FALSE(ui.GetFocused().IsValid());
+    }
+    EXPECT_TRUE(ui.ProcessInput(KeyFrame(KeyCode::Tab)).keyboard_consumed);
+    EXPECT_EQ(ui.GetFocused(), a);
+    EXPECT_TRUE(ui.ProcessInput(KeyFrame(KeyCode::Right)).keyboard_consumed);
+    EXPECT_EQ(ui.GetFocused(), b);
+    EXPECT_TRUE(ui.ProcessInput(KeyFrame(KeyCode::Tab, UiKeyEventType::Down,
+                                        ToMask(InputModifier::Shift))).keyboard_consumed);
+    EXPECT_EQ(ui.GetFocused(), a);
+    ui.ClearFocus();
+    EXPECT_TRUE(ui.ProcessInput(NavigationFrame(NavigationDirection::Down)).navigation_consumed);
+    EXPECT_EQ(ui.GetFocused(), a);
+    ui.PushModal(b);
+    ui.ClearFocus();
+    EXPECT_TRUE(ui.ProcessInput(KeyFrame(KeyCode::Up)).keyboard_consumed);
+    EXPECT_EQ(ui.GetFocused(), b);
+}
+
 TEST(RetainedOverlayUiTest, ModalEscapePopsAndRestoresFocus) {
     UiContext ui;
     NodeId background = ui.CreateButton("Background");
@@ -3058,6 +3090,7 @@ TEST(RetainedOverlayUiTest, InputFieldCompositionCancelAndEscapeClearPreview) {
 
 TEST(RetainedOverlayUiTest, InputFieldCaretEditsAtUtf8Boundaries) {
     UiContext ui;
+    ui.SetKeyboardArrowsRequireFocus(true);
     NodeId input = ui.CreateInputField("Name", "A中B");
     ui.SetLayout(input, FixedLayout(0, 0, 180, 28));
     ui.Tree().AddChild(ui.Tree().GetRoot(), input);

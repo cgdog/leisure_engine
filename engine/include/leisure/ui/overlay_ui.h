@@ -1220,6 +1220,9 @@ public:
     /** Controls keyboard focus and directional navigation. */
     void SetFocused(NodeId id);
     void ClearFocus();
+    /** Let the application use physical arrow keys while no widget or modal owns focus.
+     * Tab and device navigation can still enter the UI. Defaults to false. */
+    void SetKeyboardArrowsRequireFocus(bool enabled) { keyboard_arrows_require_focus_ = enabled; }
     bool MoveFocus(NavigationDirection direction);
     /** Pushes or removes a modal focus/hit-test boundary. */
     void PushModal(NodeId modal_root);
@@ -1365,6 +1368,17 @@ private:
     void SetHover(NodeId id, const UiPointerEvent& event);
     void SetPressed(NodeId id, bool pressed);
     void MarkPaintDirty();
+    struct WrappedTextLayout {
+        NodeId node = {};
+        std::string source;
+        std::string text;
+        OverlayFontHandle font = INVALID_OVERLAY_FONT;
+        float font_size = 0.0f;
+        float width = -1.0f;
+        Vec2 measured = Vec2(0.0f);
+    };
+    const WrappedTextLayout& ResolveWrappedText(
+        const UiNode& node, std::string_view text, float max_width);
     Vec2 MeasureTextNode(const UiNode& node, float max_width);
     void UpdateBindings();
     void UpdateAnimations(float dt);
@@ -1418,6 +1432,7 @@ private:
     AnimationId next_animation_id_ = 1;
     std::vector<RuntimeStyleTransition> style_transitions_;
     std::vector<RuntimeModal> modal_stack_;
+    bool keyboard_arrows_require_focus_ = false;
     IUiResourceProvider* resources_ = nullptr;
     Vec2 viewport_size_ = Vec2(1280.0f, 720.0f);
     float dpi_scale_ = 1.0f;
@@ -1438,6 +1453,7 @@ private:
     UiStats stats_ = {};
     UiLimits limits_ = {};
     std::unordered_map<uint32_t, LayoutConstraints> cached_constraints_;
+    std::unordered_map<uint32_t, WrappedTextLayout> wrapped_text_layouts_;
     std::function<Vec2(std::string_view, const OverlayTextStyle&)>
         measure_text_;
     std::function<float(const OverlayTextStyle&)> measure_line_height_;

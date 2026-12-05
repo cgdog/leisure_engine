@@ -8,6 +8,7 @@
 #include "leisure/render/render_graph.h"
 #include "leisure/render/render_texture.h"
 #include "leisure/render/shader.h"
+#include "leisure/render/still_photo.h"
 #include "leisure/rhi/rhi_buffer.h"
 #include "leisure/rhi/rhi_constants.h"
 #include "leisure/rhi/rhi_pipeline.h"
@@ -28,6 +29,7 @@ class MaterialInstance;
 class ResourceLocator;
 class IRHIDevice;
 class IRHISwapchain;
+struct RHISwapchainCapture;
 class IRHICommandBuffer;
 class PerformanceStats;
 class DeferredRendering;
@@ -630,6 +632,10 @@ public:
   virtual uint32_t GetRenderWidth() const = 0;
   virtual uint32_t GetRenderHeight() const = 0;
   virtual RHIFormat GetBackbufferFormat() const = 0;
+  /** Arm only the next extracted frame. The caller reads the image after its fence. */
+  virtual bool SupportsStillPhoto(const RenderFrameData &) { return false; }
+  virtual void PrepareStillPhoto(const StillPhotoSettings &) {}
+  virtual bool ReadStillPhoto(RHISwapchainCapture &) { return false; }
 };
 } // namespace leisure
 

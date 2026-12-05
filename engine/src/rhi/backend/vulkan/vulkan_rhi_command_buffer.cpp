@@ -1394,11 +1394,15 @@ bool VulkanRHICommandBuffer::ResetTimestampQueries(
       query_count == 0 ? vulkan_query_pool->GetQueryCount() - first_query
                        : query_count;
   if (resolved_count == 0 ||
-      first_query + resolved_count > vulkan_query_pool->GetQueryCount()) {
+      resolved_count > vulkan_query_pool->GetQueryCount() - first_query) {
     return false;
   }
 
-  return vulkan_query_pool->Reset(first_query, resolved_count);
+  // Queue the reset before the timestamps in this primary command buffer.
+  // This works on devices without the optional Vulkan hostQueryReset feature.
+  vkCmdResetQueryPool(impl_->NativeHandle(), vulkan_query_pool->NativeHandle(),
+                      first_query, resolved_count);
+  return true;
 }
 
 bool VulkanRHICommandBuffer::WriteTimestamp(IRHITimestampQueryPool *query_pool,

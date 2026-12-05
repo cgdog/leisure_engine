@@ -13,6 +13,7 @@
 #include <json.hpp>
 
 #include "core/fatal_error.h"
+#include "text_wrap_layout.h"
 
 namespace leisure {
 namespace {
@@ -2869,6 +2870,9 @@ void UiContext::DestroyNow(NodeId id) {
     if (IsDescendantOrSelf(tree_, focused_, id)) ClearFocus();
     if (IsDescendantOrSelf(tree_, hovered_, id)) hovered_ = {};
     ClearPointerStateForNode(id);
+    std::erase_if(wrapped_text_layouts_, [this, id](const auto& entry) {
+        return IsDescendantOrSelf(tree_, entry.second.node, id);
+    });
     tree_.DestroyNode(id);
     layout_dirty_ = true;
     paint_dirty_ = true;
@@ -3535,6 +3539,7 @@ void UiContext::SetTextMeasureCallbacks(
     if (line_height) {
         measure_line_height_ = std::move(line_height);
     }
+    wrapped_text_layouts_.clear();
     tree_.MarkSubtreeDirty(tree_.GetRoot(), DirtyFlags::Text |
                                DirtyFlags::Layout | DirtyFlags::Paint);
     layout_dirty_ = true;
@@ -3812,28 +3817,56 @@ void UiContext::ResolveStylesIfNeeded() {
     style_dirty_ = false;
 }
 
-Vec2 UiContext::MeasureTextNode(const UiNode& node, float max_width) {
-    std::string text;
-    if (const auto* data = std::get_if<TextData>(&node.data)) {
-        text = data->text;
-    } else if (const auto* input = std::get_if<InputFieldData>(&node.data)) {
-        text = BuildInputDisplayText(*input);
+const UiContext::WrappedTextLayout& UiContext::ResolveWrappedText(
+    const UiNode& node, std::string_view text, float max_width) {
+    const OverlayTextStyle style = TextStyleFromResolved(node.resolved_style);
+    auto& cached = wrapped_text_layouts_[node.id.index];
+    max_width = std::max(0.0f, max_width);
+    if (cached.node == node.id && cached.source == text &&
+        cached.font == style.font && cached.font_size == style.size &&
+        cached.width == max_width) {
+        return cached;
     }
-    if (text.empty()) {
-        return Vec2(0.0f);
-    }
-    OverlayTextStyle style = TextStyleFromResolved(node.resolved_style);
-    Vec2 measured = measure_text_(text, style);
-    if (node.resolved_style.wrap && max_width > 0.0f &&
-        measured.x > max_width) {
-        const float line_height = measure_line_height_(style);
-        const uint32_t lines = static_cast<uint32_t>(
-            std::ceil(measured.x / std::max(1.0f, max_width)));
-        measured.x = max_width;
-        measured.y = std::max(measured.y, line_height * lines);
-    }
+    cached = {};
+    cached.node = node.id;
+    cached.source = text;
+    cached.font = style.font;
+    cached.font_size = style.size;
+    cached.width = max_width;
     ++stats_.text_layout_count;
-    return measured;
+    // Unlike the immediate helper's unconstrained width, a retained box with
+    // no content width cannot display text. Keep it empty, without a loop.
+    if (text.empty() || max_width <= 0.0f) return cached;
+    const auto lines = detail::WrapTextLines(text, max_width,
+        [&](std::string_view line) { return measure_text_(line, style).x; });
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (i != 0) cached.text += '\n';
+        cached.text.append(lines[i]);
+        cached.measured.x = std::max(
+            cached.measured.x, measure_text_(lines[i], style).x);
+    }
+    cached.measured.y = static_cast<float>(lines.size()) *
+        std::max(1.0f, measure_line_height_(style));
+    return cached;
+}
+
+Vec2 UiContext::MeasureTextNode(const UiNode& node, float max_width) {
+    if (const auto* data = std::get_if<TextData>(&node.data)) {
+        if (data->text.empty()) return Vec2(0.0f);
+        if (node.resolved_style.wrap) {
+            return ResolveWrappedText(node, data->text, max_width).measured;
+        }
+        ++stats_.text_layout_count;
+        return measure_text_(data->text, TextStyleFromResolved(node.resolved_style));
+    }
+    // InputField retains its horizontal caret/IME scrolling contract.
+    if (const auto* input = std::get_if<InputFieldData>(&node.data)) {
+        const std::string text = BuildInputDisplayText(*input);
+        if (text.empty()) return Vec2(0.0f);
+        ++stats_.text_layout_count;
+        return measure_text_(text, TextStyleFromResolved(node.resolved_style));
+    }
+    return Vec2(0.0f);
 }
 
 Vec2 UiContext::MeasureNode(NodeId id, LayoutConstraints constraints) {
@@ -3854,10 +3887,16 @@ Vec2 UiContext::MeasureNode(NodeId id, LayoutConstraints constraints) {
     const LayoutStyle& layout = style.layout;
     const UiEdges padding = MaxEdges(layout.padding, 0.0f);
     Vec2 content_size = Vec2(0.0f);
-    const Vec2 content_available =
+    Vec2 content_available =
         Max(constraints.available -
                 Vec2(HorizontalEdges(padding), VerticalEdges(padding)),
             Vec2(0.0f));
+    // Propagate authored/clamped widths before measuring wrapped children;
+    // otherwise a fixed narrow panel measures at the viewport's full width.
+    const float resolved_width = ApplyExplicitSize(
+        layout, constraints.available, constraints.available).x;
+    content_available.x = std::max(
+        0.0f, resolved_width - HorizontalEdges(padding));
 
     if (const auto* list = std::get_if<ListViewData>(&node.data)) {
         content_size = Vec2(
@@ -5044,9 +5083,15 @@ void UiContext::PaintNode(NodeId id, UiDrawList& out) {
         if (!text->text.empty()) {
             OverlayTextStyle text_style = TextStyleFromResolved(style);
             text_style.color = with_opacity(text_style.color);
-            out.AddText(
-                node.layout.content_box, text->text, text_style,
-                TextAnchorFromAlign(style.text_align), id);
+            const std::string_view displayed = style.wrap
+                ? std::string_view(ResolveWrappedText(
+                      node, text->text, RectWidth(node.layout.content_box)).text)
+                : std::string_view(text->text);
+            if (!displayed.empty()) {
+                out.AddText(
+                    node.layout.content_box, displayed, text_style,
+                    TextAnchorFromAlign(style.text_align), id);
+            }
         }
     }
     if (const auto* input = std::get_if<InputFieldData>(&node.data)) {
@@ -6715,7 +6760,9 @@ void UiContext::ProcessKeyEvents(
                 default:
                     break;
             }
-            if (navigation && MoveFocus(*navigation)) {
+            const bool can_enter_ui = !keyboard_arrows_require_focus_ ||
+                key.key == KeyCode::Tab || tree_.IsAlive(focused_) || IsModalActive();
+            if (navigation && can_enter_ui && MoveFocus(*navigation)) {
                 result.keyboard_consumed = true;
                 result.navigation_consumed = true;
                 continue;

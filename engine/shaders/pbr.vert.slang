@@ -27,8 +27,18 @@ cbuffer PushConstants {
     float4x4 viewProjMatrix;
 };
 
+// One GPU palette element is exactly one column-major 4x4 matrix. Slang's
+// Metal emitter needs an aggregate element to retain the device address space.
+#if LE_SHADER_TARGET_METAL
+struct JointPaletteElement { float4x4 transform; };
+[[vk::binding(8, 0)]]
+StructuredBuffer<JointPaletteElement> gJointMatrices : register(t8);
+#define LE_JOINT_MATRIX(index) gJointMatrices[index].transform
+#else
 [[vk::binding(8, 0)]]
 StructuredBuffer<float4x4> gJointMatrices : register(t8);
+#define LE_JOINT_MATRIX(index) gJointMatrices[index]
+#endif
 
 [shader("vertex")]
 VSOutput main(VSInput input) {
@@ -42,10 +52,10 @@ VSOutput main(VSInput input) {
     if (weight_sum > 0.0001) {
         float4 weights = input.weights / weight_sum;
         float4x4 skin_matrix =
-            gJointMatrices[input.joints.x] * weights.x +
-            gJointMatrices[input.joints.y] * weights.y +
-            gJointMatrices[input.joints.z] * weights.z +
-            gJointMatrices[input.joints.w] * weights.w;
+            LE_JOINT_MATRIX(input.joints.x) * weights.x +
+            LE_JOINT_MATRIX(input.joints.y) * weights.y +
+            LE_JOINT_MATRIX(input.joints.z) * weights.z +
+            LE_JOINT_MATRIX(input.joints.w) * weights.w;
         local_position = mul(skin_matrix, local_position);
         local_normal = mul((float3x3)skin_matrix, local_normal);
         local_tangent = mul((float3x3)skin_matrix, local_tangent);

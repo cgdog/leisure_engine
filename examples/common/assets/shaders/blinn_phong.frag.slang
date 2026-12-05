@@ -31,13 +31,6 @@ cbuffer LightingConstants {
     float2 padding5;
 };
 
-static const float3 light_dir = lightDir;
-static const float3 light_color = lightColor;
-static const float3 ambient_color = ambientColor;
-static const float3 camera_pos = cameraPos;
-static const float mat_shininess = shininess;
-static const bool use_texture = useTexture != 0;
-
 float3 BlinnPhong(float3 normal, float3 view_dir, float3 light_dir,
                   float3 light_color, float3 ambient, float3 diffuse_color,
                   float3 specular_color, float shininess) {
@@ -64,11 +57,11 @@ float3 BlinnPhong(float3 normal, float3 view_dir, float3 light_dir,
 [shader("fragment")]
 float4 main(PSInput input) : SV_Target0 {
     float3 N = normalize(input.world_normal);
-    float3 V = normalize(camera_pos - input.world_pos);
+    float3 V = normalize(cameraPos - input.world_pos);
 
     // Base color: from texture if available, otherwise from vertex color
     float3 diffuse_color;
-    if (use_texture) {
+    if (useTexture != 0) {
         float4 tex_color = gTexture.Sample(input.texcoord);
         diffuse_color = tex_color.rgb * input.color;
     } else {
@@ -78,8 +71,8 @@ float4 main(PSInput input) : SV_Target0 {
     // White specular highlight
     float3 specular_color = float3(1.0, 1.0, 1.0);
 
-    float3 lit_color = BlinnPhong(N, V, light_dir, light_color, ambient_color,
-                                  diffuse_color, specular_color, mat_shininess);
+    float3 lit_color = BlinnPhong(N, V, lightDir, lightColor, ambientColor,
+                                  diffuse_color, specular_color, shininess);
 
     return float4(lit_color, 1.0);
 }

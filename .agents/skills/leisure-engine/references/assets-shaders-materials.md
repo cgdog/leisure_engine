@@ -7,6 +7,7 @@
 - `ResourceLocator` resolves UTF-8 logical identifiers across ordered mounts into native physical paths and reports detailed failures. For missing endpoints, canonicalize the deepest existing prefix before appending the missing suffix so Windows permissions and symlink escape checks behave consistently.
 - `ResourceLocator::Describe` emits physical mount/resolved paths as UTF-8, including Chinese and supplementary Unicode. Diagnostics for a missing file must not throw an ANSI conversion exception while trying to describe the original resource failure.
 - `ResourceManager` loads images (including HDR/EXR and KTX2/Basis), procedural meshes, glTF/GLB, OBJ/FBX model resources, and environment sources; normalized cache keys prevent duplicate loads.
+- Texture, mesh and environment resource cache keys use UTF-8 physical paths; logical identifiers retain forward slashes. Use `PathToUtf8`, `GenericPathToUtf8` and `PathFromUtf8` at those boundaries, and pass UTF-8 to the Windows image/model decoders. The resource-manager tests load an external-texture glTF, a standalone bitmap and an HDR image under Chinese and supplementary Unicode installation roots.
 - For a responsive loading UI, call `ResourceManager::PrepareModel` on one
   worker: it uses isolated staging storage, performs model/image parsing and
   semantic mip construction, and never touches the destination cache or RHI.
@@ -58,6 +59,7 @@
   convert through Windows' active ANSI code page or bypass the issue by changing
   the working directory. Native Metal/IBL coverage must be reported separately
   from Windows D3D12/Vulkan game startup validation.
+- A Metal skinning palette at vertex buffer 8 contains one 64-byte column-major matrix per bone. When declaring it in Slang for Metal, wrap the matrix in a single-field structured-buffer element. This keeps the device address space available during indexed loads. The engine PBR entry is covered by `ShaderCompilerTest.SkinnedPbrVertexPreservesMetalPaletteSlot`; the other backends continue to read the same CPU palette.
 - Keep matrix layout explicitly column-major in both build-time `slangc`
   arguments and in-process Slang library sessions. D3D12's baseline compile
   profile is `sm_6_0` unless a separately queried capability and permutation

@@ -765,6 +765,9 @@ public:
   /** Declares an externally observable pass with no graph resource
    * output. */
   void SetSideEffect();
+  /** Keep this pass unless transient allocation fails before any commands are recorded.
+   * Consumers, backbuffer writes and explicitly exported resources remain required. */
+  void SetOptionalSideEffect();
   /** Declares a sampled-texture read. */
   void ReadSampledTexture(TextureHandle texture,
                           RenderGraphTextureSubresourceRange range = {});
@@ -819,7 +822,8 @@ private:
 
   std::vector<ResourceUse> uses_;
   std::string profiling_label_;
-  bool side_effect_ = false;
+  enum class SideEffect : uint8_t { None, Required, Optional };
+  SideEffect side_effect_ = SideEffect::None;
   std::function<RenderGraphTextureHandle(RenderGraphTextureHandle)>
       write_texture_version_;
   std::function<RenderGraphBufferHandle(RenderGraphBufferHandle)>
@@ -924,12 +928,12 @@ private:
     std::string profiling_label;
     std::vector<RenderGraphPassBuilder::ResourceUse> uses;
     ExecuteFunction execute;
-    bool side_effect = false;
+    RenderGraphPassBuilder::SideEffect side_effect = RenderGraphPassBuilder::SideEffect::None;
   };
 
   using DependencyEdges = std::vector<std::unordered_set<uint32_t>>;
   DependencyEdges BuildDependencies() const;
-  std::vector<bool> FindLivePasses(const DependencyEdges &edges) const;
+  std::vector<bool> FindLivePasses(const DependencyEdges &edges, bool include_optional) const;
   std::vector<uint32_t>
   CompileOrder(const DependencyEdges &edges,
                const std::vector<bool> &live_passes) const;
@@ -959,6 +963,8 @@ public:
   RenderGraphCompileResult Compile(const RenderGraph &graph) const;
 
 private:
+  friend class RenderGraphExecutor;
+  RenderGraphCompileResult Compile(const RenderGraph &graph, bool include_optional) const;
   bool Validate(const RenderGraph &graph,
                 RenderGraphCompileResult *result) const;
   void AppendCulledPasses(const RenderGraph &graph,

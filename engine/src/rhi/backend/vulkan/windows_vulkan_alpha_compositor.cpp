@@ -75,36 +75,40 @@ class WindowsVulkanAlphaCompositor::Impl {
     return true;
   }
 
-  bool Present(const RHISwapchainCapture& capture) {
-    if (!window_ || !IsWindow(window_) || capture.width == 0 ||
-        capture.height == 0) {
+  bool Present(uint32_t width, uint32_t height, std::span<const uint8_t> pixels,
+               bool source_bgra) {
+    if (!window_ || !IsWindow(window_) || width == 0 ||
+        height == 0) {
       LOG_ERROR("Windows Vulkan alpha compositor received an invalid frame");
       return false;
     }
     const std::size_t row_bytes =
-        static_cast<std::size_t>(capture.width) * 4u;
-    if (capture.height >
+        static_cast<std::size_t>(width) * 4u;
+    if (height >
         std::numeric_limits<std::size_t>::max() / row_bytes) {
       LOG_ERROR("Windows Vulkan alpha compositor frame size overflows");
       return false;
     }
     const std::size_t byte_count =
-        row_bytes * static_cast<std::size_t>(capture.height);
-    if (capture.rgba8.size() != byte_count ||
+        row_bytes * static_cast<std::size_t>(height);
+    if (pixels.size() != byte_count ||
         !FitsUnsignedInt(row_bytes)) {
       LOG_ERROR("Windows Vulkan alpha compositor frame size is inconsistent");
       return false;
     }
-    if (!EnsureDevice() || !EnsureSurface(capture.width, capture.height)) {
+    if (!EnsureDevice() || !EnsureSurface(width, height)) {
       return false;
     }
 
-    bgra8_.resize(byte_count);
-    for (std::size_t offset = 0; offset < byte_count; offset += 4u) {
-      bgra8_[offset + 0u] = capture.rgba8[offset + 2u];
-      bgra8_[offset + 1u] = capture.rgba8[offset + 1u];
-      bgra8_[offset + 2u] = capture.rgba8[offset + 0u];
-      bgra8_[offset + 3u] = capture.rgba8[offset + 3u];
+    if (!source_bgra) {
+      bgra8_.resize(byte_count);
+      for (std::size_t offset = 0; offset < byte_count; offset += 4u) {
+        bgra8_[offset] = pixels[offset + 2];
+        bgra8_[offset + 1] = pixels[offset + 1];
+        bgra8_[offset + 2] = pixels[offset];
+        bgra8_[offset + 3] = pixels[offset + 3];
+      }
+      pixels = bgra8_;
     }
 
     ComPtr<IDXGISurface> draw_surface;
@@ -129,12 +133,12 @@ class WindowsVulkanAlphaCompositor::Impl {
           .left = left,
           .top = top,
           .front = 0,
-          .right = left + capture.width,
-          .bottom = top + capture.height,
+          .right = left + width,
+          .bottom = top + height,
           .back = 1,
       };
       d3d_context_->UpdateSubresource(
-          draw_texture.Get(), 0, &destination, bgra8_.data(),
+          draw_texture.Get(), 0, &destination, pixels.data(),
           static_cast<unsigned int>(row_bytes), 0);
       d3d_context_->Flush();
     } else {
@@ -380,8 +384,9 @@ bool WindowsVulkanAlphaCompositor::Prepare(uint32_t width, uint32_t height) {
 }
 
 bool WindowsVulkanAlphaCompositor::Present(
-    const RHISwapchainCapture& capture) {
-  return impl_ && impl_->Present(capture);
+    uint32_t width, uint32_t height, std::span<const uint8_t> pixels,
+    bool source_bgra) {
+  return impl_ && impl_->Present(width, height, pixels, source_bgra);
 }
 
 bool WindowsVulkanAlphaCompositor::Disable() {

@@ -5,6 +5,7 @@
 #include "leisure/render/material.h"
 #include "leisure/render/render_graph.h"
 #include "leisure/render/renderer.h"
+#include "leisure/rhi/rhi_command_buffer.h"
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_texture.h"
 
@@ -87,20 +88,24 @@ Mat4 FitDirectionalLight(const std::array<Vec3, 8> &corners,
 
 CascadedShadowMap::~CascadedShadowMap() { Cleanup(); }
 
-bool CascadedShadowMap::Initialize(
-    IRHIDevice *device, IRenderer *renderer,
-    const std::string &depth_vertex_shader, const CascadedShadowConfig &config,
-    uint32_t frames_in_flight,
-    const std::string &instanced_depth_vertex_shader,
-    const std::string &masked_depth_vertex_shader,
-    const std::string &masked_instanced_depth_vertex_shader,
-    const std::string &masked_depth_fragment_shader) {
+bool CascadedShadowMap::InitializeDisabled(IRHIDevice *device,
+                                           IRenderer *renderer) {
+  CascadedShadowConfig neutral;
+  neutral.resolution = 1;
+  return InitializeBindings(device, renderer, neutral, 1);
+}
+
+bool CascadedShadowMap::InitializeBindings(IRHIDevice *device,
+                                           IRenderer *renderer,
+                                           const CascadedShadowConfig &config,
+                                           uint32_t buffer_count) {
   Cleanup();
   if (!device || !renderer)
     return false;
   device_ = device;
   renderer_ = renderer;
   config_ = config;
+  gpu_data_.shadow_params.z = static_cast<float>(config_.resolution);
   config_.cascade_count =
       std::clamp(config_.cascade_count, 1u, kMaxShadowCascades);
 
@@ -124,7 +129,7 @@ bool CascadedShadowMap::Initialize(
   texture_handle_ =
       renderer_->RegisterBorrowedTexture(depth_texture_.get(),
                                          depth_sampler_.get());
-  data_buffer_handles_.resize(std::max(1u, frames_in_flight), INVALID_BUFFER);
+  data_buffer_handles_.resize(std::max(1u, buffer_count), INVALID_BUFFER);
   for (BufferHandle &handle : data_buffer_handles_) {
     handle = renderer_->CreateBuffer({
         .size = sizeof(GPUData),
@@ -138,6 +143,23 @@ bool CascadedShadowMap::Initialize(
   const bool all_data_buffers_valid =
       std::all_of(data_buffer_handles_.begin(), data_buffer_handles_.end(),
                   [](BufferHandle handle) { return handle != INVALID_BUFFER; });
+  if (texture_handle_ == INVALID_TEXTURE || !all_data_buffers_valid) {
+    Cleanup();
+    return false;
+  }
+  return true;
+}
+
+bool CascadedShadowMap::Initialize(
+    IRHIDevice *device, IRenderer *renderer,
+    const std::string &depth_vertex_shader, const CascadedShadowConfig &config,
+    uint32_t frames_in_flight, const std::string &instanced_depth_vertex_shader,
+    const std::string &masked_depth_vertex_shader,
+    const std::string &masked_instanced_depth_vertex_shader,
+    const std::string &masked_depth_fragment_shader) {
+  if (!InitializeBindings(device, renderer, config, frames_in_flight))
+    return false;
+
   depth_shader_ = renderer_->LoadShaderModule(depth_vertex_shader, "main");
 
   GraphicsPipelineDesc pipeline_desc;
@@ -187,8 +209,7 @@ bool CascadedShadowMap::Initialize(
     }
   }
 
-  if (texture_handle_ == INVALID_TEXTURE || !all_data_buffers_valid ||
-      depth_shader_ == INVALID_SHADER_MODULE ||
+  if (depth_shader_ == INVALID_SHADER_MODULE ||
       depth_pipeline_ == INVALID_TECHNIQUE ||
       (!instanced_depth_vertex_shader.empty() &&
        (instanced_depth_shader_ == INVALID_SHADER_MODULE ||
@@ -259,6 +280,7 @@ void CascadedShadowMap::Cleanup() {
   depth_sampler_.reset();
   depth_texture_.reset();
   depth_layers_initialized_ = false;
+  gpu_data_ = GPUData{};
   renderer_ = nullptr;
   device_ = nullptr;
 }
@@ -317,12 +339,12 @@ void CascadedShadowMap::Update(const Mat4 &view_matrix,
 }
 
 void CascadedShadowMap::UpdateDisabled(uint32_t frame_index) {
-  if (!renderer_ || data_buffer_handles_.empty())
+  if (!HasCasterResources() || !renderer_ || data_buffer_handles_.empty())
     return;
   current_data_buffer_handle_ =
       data_buffer_handles_[frame_index % data_buffer_handles_.size()];
   gpu_data_.shadow_params.w = 0.0f;
-  gpu_data_.shadow_options.y = 0;
+  gpu_data_.shadow_options = IVec4(0);
   renderer_->UpdateBuffer(current_data_buffer_handle_, &gpu_data_,
                           sizeof(gpu_data_));
 }
@@ -363,6 +385,31 @@ bool CascadedShadowMap::Render(IRHICommandBuffer *command_buffer,
   }
   depth_layers_initialized_ = true;
   return true;
+}
+
+void CascadedShadowMap::AddInactiveDepthInitialization(RenderGraph &graph) {
+  if (depth_layers_initialized_)
+    return;
+  graph.AddPass(
+      "Initialize inactive directional shadow layers",
+      [this](RenderGraphPassBuilder &builder) {
+        builder.WriteDepth(texture_handle_,
+                           RenderGraphAttachmentOps::ClearDepthStore(1.0f));
+        builder.SetSideEffect();
+      },
+      [this](const RenderGraphContext &context) {
+        for (uint32_t layer = 0; layer < kMaxShadowCascades; ++layer) {
+          if (!context.command_buffer->BeginDepthRendering(
+                  depth_texture_.get(), layer, config_.resolution,
+                  config_.resolution, 1.0f) ||
+              !context.command_buffer->EndDepthRendering(depth_texture_.get(),
+                                                         layer)) {
+            return false;
+          }
+        }
+        depth_layers_initialized_ = true;
+        return true;
+      });
 }
 
 bool CascadedShadowMap::AddRenderGraphPasses(
@@ -420,6 +467,11 @@ bool CascadedShadowMap::AddRenderGraphPasses(
         });
   }
   return true;
+}
+
+void CascadedShadowMap::SetInactiveBindings(RenderFrameData &frame) const {
+  frame.inactive_directional_shadow_map = texture_handle_;
+  frame.inactive_directional_shadow_data = current_data_buffer_handle_;
 }
 
 void CascadedShadowMap::ApplyToParameters(

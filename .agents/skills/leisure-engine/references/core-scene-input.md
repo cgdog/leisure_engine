@@ -4,9 +4,35 @@
 
 ## Runtime and lifecycle
 
+- `IWindow::QuerySessionDisplayState()` is an optional user-session On/Dimmed/Off
+  cache, not focus, lock-screen or per-monitor state. Windows GLFW registers
+  `GUID_SESSION_DISPLAY_STATUS` after its always-installed lifecycle subclass,
+  independent of tray setup; session 0/registration failure/unsupported hosts
+  remain unknown. Matching payloads require exactly one DWORD 0/1/2; malformed
+  or unknown values clear the cache, and cleanup unregisters before native
+  destruction including partial startup. `EngineConfig::suspend_when_display_off`
+  defaults false. When opted in, explicit Off is checked after event polling
+  before presentation changes/fence/acquire and reuses the 50 ms suspended loop.
+  On/Dimmed/unknown release only this gate; other suspension causes remain.
+  Frame time resets after suspended ticks, so returning does not replay the
+  display-off duration. Applications own mixer policy and wall-clock deadlines
+  in `OnSuspendedTick`; no normal audio Update, simulation, statistics or GPU
+  phase runs there. See `docs/SESSION_DISPLAY_SUSPENSION.md` and the
+  `runtime_overlay` opt-in example. Native natural off/on remains a separate
+  validation requirement from CPU payload/policy or source-bound method tests.
+  Opted-in transitions and successful synchronization resets use sparse runtime
+  info calls that survive Release's compile-time removal of general LOG macros;
+  the runtime severity filter still applies. `next_frame_fence` counts normal
+  submit attempts, not successful Presents. Validation must retain info records
+  and exclude `sync-sequence-reset` between entry and release before using equal
+  counters as evidence. Missing logs are missing coverage, not a successful gate.
+
 - Engine clears its borrowed `Application*` and started flag before dispatching
   `OnShutdown`, after submitted GPU work has completed. A later/reentrant shutdown
-  therefore cannot dispatch that callback twice. Application callbacks must still
+  therefore cannot dispatch that callback twice. A shutdown requested by a hidden
+  window's `OnSuspendedTick` finishes the application callback before `Run`
+  returns, and makes a host-driven `Tick` return false on that same tick.
+  Application callbacks must still
   contain their own C++ exception boundaries: the engine's no-exceptions build
   contract is unchanged. Products should isolate fallible save/report steps so
   their failure cannot skip subsequent audio, UI, and GPU resource release.
@@ -56,3 +82,6 @@
 ## Primary examples
 
 Use `examples/input_system`, `events`, `scene_picking`, `frustum_culling`, `split_screen`, `multithreaded_rendering`, and the game examples as patterns.
+
+- Optional `EngineConfig::platform_event_diagnostic_threshold_ms` emits completed long platform calls using monotonic durations and separate UTC boundaries. Default0, negative/non-finite disable logs; Release respects runtime info level. Ordinary PerformanceStats publishes `platform.window_update` and `platform.presentation_changes` after BeginFrameStats clears old scopes. Hidden-window Update also supports sparse logs without GPU work. CPU frame time still starts after PlatformEvents; elapsed scopes are not CPU-busy or driver root-cause evidence. See `docs/PLATFORM_EVENT_DIAGNOSTICS.md`.
+- Use Engine::RequestStillPhoto with validated StillPhotoSettings and a unique UTF-8 path for a clean single exposure. It shares the pending screenshot slot. When geometry, formats or the resolve technique do not support an optical exposure, the request retains the ordinary displayed-frame screenshot. PendingStillPhoto identifies an accepted physical exposure. Its three or five views use one extracted frame, and its output is published atomically after the fence. An I/O error during capture leaves that file unpublished.

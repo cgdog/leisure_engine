@@ -40,6 +40,16 @@ longer selects a default or prunes a supported backend. Set
 shared examples map `--graphics-backend=<d3d12|vulkan|metal>` into that field.
 Runtime shaders and example assets are copied beside the executable for both
 single-configuration and multi-configuration generators.
+Windows MSVC consumers of the static engine inherit `/DELAYLOAD:vulkan-1.dll`
+and `delayimp`. A D3D12 application can start without a Vulkan installation.
+Vulkan device initialization loads the driver's system loader and checks its
+required entry points before use. Packaging checks should examine the normal
+and delay-load import tables separately. With native conformance enabled, run
+`leisure_optional_vulkan_loader` to exercise the missing-loader path and
+initialize a real D3D12 device before loading Vulkan. The companion test
+`leisure_missing_vulkan_runtime` supplies a missing-runtime result at the
+private loader boundary and verifies that the production Vulkan device
+returns failure, then initializes a real D3D12 device in the same process.
 The `leisure_engine` target is compiled without C++ RTTI or exception handling
 on every supported compiler; `src/core/build_contract.cpp` makes the build fail
 if compiler feature macros show either facility was re-enabled. Use `TypeToken` for engine-owned runtime type
@@ -144,6 +154,11 @@ must not pay validation startup and per-command costs by default.
 
 ## Validation selection
 
+- The architecture checker explicitly permits `scene -> math`: the public
+  GaussianSplatComponent tint uses the engine Vec4 value type. Math remains a
+  leaf module; this does not permit native/RHI implementation dependencies in
+  scene or broaden any other public edge.
+
 - Public/core change: focused unit tests plus affected examples.
 - Audio path changes: `leisure_audio_system_tests` loads a generated silent WAV from a mounted directory containing Chinese, spaces and a supplementary Unicode character, in decoded and streaming modes with `play_on_create=false`; it never plays audio. It also checks a missing-file failure does not throw. No-device hosts explicitly skip the native load gate. Run `leisure_resource_locator_tests` for Unicode diagnostic formatting and repeat packaged startup with the same Unicode user directory used by the failure case; an ASCII-only run does not validate this path.
 - Input-capture changes: run `leisure_input_event_tests` and `leisure_retained_overlay_ui_tests`. Exercise the real scheduler order (platform edges, capture update, action evaluation, retained UI) with a button release on the frame UI capture becomes active, keyboard modifiers on both capture transitions, and a held gameplay input across capture release. Raw input must survive while actions cancel and do not replay; synthetic UI-only pointer tests cannot expose an earlier InputSystem edge reset.
@@ -201,6 +216,7 @@ must not pay validation startup and per-command costs by default.
 - UTF-8/native path-boundary changes require `leisure_utf8_path_tests`, existing `leisure_runtime_paths_tests`, and the relevant resource/shader tests. Include a real Unicode installation root, because early runtime-root logging, artifact/reflection lookup, shader search paths, and backend handoffs can fail before a correctly configured font is loaded. Unit path round trips alone do not establish successful rendering; retain each failed package unchanged and create a fresh package for the complete backend validation.
 - UI font paths: stage an unmodified, licensed CJK font under an installation path containing Chinese, spaces, and a supplementary Unicode character; launch from a different working directory. Verify the exact bundled `Runtime Overlay UI font loaded` / `ToolUI font loaded` UTF-8 path and rendered CJK text on available D3D12/Vulkan backends. Keep missing-path fallback coverage separate. A Unicode screenshot/save path alone does not test the font's physical path, and Windows coverage does not establish a native Metal run. See `systems.md` for the public UTF-8 path contract.
 - Runtime OverlayUI's one-time font diagnostics are retained in Release and obey runtime log severity. ToolUI's messages still require compile-time logging enabled. Do not count a product's pre-initialization configured-font message as successful engine loading evidence.
+- Retained text clipping: `leisure_retained_overlay_ui_tests --gtest_filter=OverlayClipGeometryTest.*` covers partial top/bottom glyphs and outline offsets, fully scrolled-out/zero-area quads, nested clips, unchanged text anchors, and DPI 1.5/2 framebuffer-space clipping with atlas UV preservation. Also inspect a real scrolling multiline panel on available D3D12/Vulkan backends; CPU geometry tests do not establish native Metal output.
 
 ## Complete feature inventory
 
@@ -214,3 +230,5 @@ When changing any file under `engine/include`, `engine/src`, or `engine/shaders`
 2. Update the relevant reference in `.agents/skills/leisure-engine/` and its `SKILL.md` routing/description when necessary.
 3. Update `Readme.md`, relevant `docs/` material or ADR, example, and CMake/test registration as applicable.
 4. State in the final handoff which skill files changed, or explicitly state that they were reviewed and remained accurate.
+
+- Shared example `--perf-report` also opts into 50ms sparse platform-event diagnostics; ordinary example options preserve the caller/default threshold. Validate normal/hidden Update, presentation failure and pause ordering, per-invocation cached scope publication, default-disabled/runtime-level logging and monotonic/UTC independence. Do not infer no long stalls from a short run or log absence with a higher runtime severity. See `docs/PLATFORM_EVENT_DIAGNOSTICS.md`.

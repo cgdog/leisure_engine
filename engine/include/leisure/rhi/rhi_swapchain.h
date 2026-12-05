@@ -37,6 +37,9 @@ namespace leisure {
     struct RHIAcquiredImage {
         uint32_t image_index = 0;
         std::unique_ptr<IRHIPresentToken> present_token;
+        // Set by the frame scheduler when a compositor may publish the previous
+        // completed image while the GPU renders this one.
+        bool allow_deferred_composition = false;
 
         explicit operator bool() const { return present_token != nullptr; }
     };

@@ -2077,6 +2077,9 @@ void Renderer::Cleanup() {
   presentation_fragment_ = INVALID_SHADER_MODULE;
   depth_snapshot_fragment_ = INVALID_SHADER_MODULE;
   presentation_pipeline_ = INVALID_TECHNIQUE;
+  aperture_resolve_ = INVALID_TECHNIQUE;
+  still_target_ = INVALID_TEXTURE;
+  still_photo_.reset();
   depth_snapshot_pipeline_ = INVALID_TECHNIQUE;
   shader_diagnostics_.clear();
   for (auto &[handle, resource] : pipelines_) {
@@ -3399,6 +3402,10 @@ TextureHandle Renderer::RegisterBorrowedTexture(IRHITexture *texture,
 }
 
 TextureHandle Renderer::CreateRenderTexture(const RenderTextureDesc &desc) {
+  return CreateRenderTextureWithUsage(desc, static_cast<RHITextureUsage>(0));
+}
+TextureHandle Renderer::CreateRenderTextureWithUsage(const RenderTextureDesc &desc,
+                                                     RHITextureUsage extra) {
   if (!device_ || desc.width == 0 || desc.height == 0 || desc.mip_levels == 0 ||
       desc.array_layers == 0) {
     return INVALID_TEXTURE;
@@ -3430,7 +3437,7 @@ TextureHandle Renderer::CreateRenderTexture(const RenderTextureDesc &desc) {
   texture_desc.layers = desc.array_layers;
   texture_desc.mip_levels = desc.mip_levels;
   texture_desc.format = format_choice.selected_format;
-  texture_desc.usage = usage;
+  texture_desc.usage = usage | extra;
   texture_desc.optimized_clear_value = desc.optimized_clear_value;
   auto texture = CreateRHITexture(device_, texture_desc);
   RHISamplerDesc sampler_desc;
@@ -4168,6 +4175,13 @@ Renderer::ResolveMaterialTextureBinding(const ShaderParameterBlock &parameters,
     }
   }
 
+  // A shader-declared white 2D default is incompatible with a shadow array.
+  // Preserve an application-provided shadow pair when its uniform is bound.
+  if (use_environment_fallback && current_frame_data_ && name == "gShadowMap" &&
+      current_frame_data_->inactive_directional_shadow_map != INVALID_TEXTURE &&
+      !parameters.GetBuffer(ParameterId::Literal("gShadowData"))) {
+    return current_frame_data_->inactive_directional_shadow_map;
+  }
   TextureHandle texture_handle = parameters.GetTexture(id);
   if (texture_handle != INVALID_TEXTURE) {
     return texture_handle;
@@ -4285,6 +4299,12 @@ bool Renderer::PrepareMaterialResources(
       if (const MaterialBufferBinding *material_buffer =
               parameters.GetBuffer(binding.id)) {
         buffer_binding = *material_buffer;
+      } else if (use_environment_fallback && current_frame_data_ &&
+                 binding.name == "gShadowData" &&
+                 current_frame_data_->inactive_directional_shadow_data !=
+                     INVALID_BUFFER) {
+        buffer_binding.buffer =
+            current_frame_data_->inactive_directional_shadow_data;
       } else if (binding.name == "gJointMatrices") {
         buffer_binding.buffer = default_skinning_buffer_;
         buffer_binding.range = sizeof(Mat4);
@@ -6230,12 +6250,18 @@ bool Renderer::RenderRuntimeOverlay(
   return EndBackbufferPass(command_buffer, image_index);
 }
 
-SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
-                                                        uint32_t image_index) {
+SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph, uint32_t image_index,
+                                                        std::optional<FrameParams> lens) {
   if (!graph || !current_frame_data_) {
     return {};
   }
 
+  std::optional<RenderFrameData> aperture_frame;
+  if (lens) {
+    aperture_frame.emplace();
+    aperture_frame->frame = *lens;
+    aperture_frame->environment = current_frame_data_->environment;
+  }
   RenderTextureDesc color_desc;
   color_desc.width = std::max(1u, GetRenderWidth());
   color_desc.height = std::max(1u, GetRenderHeight());
@@ -6295,8 +6321,7 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
     };
     const OpaquePassData opaque = graph->AddPass<OpaquePassData>(
         "Forward Opaque Scene",
-        [this, scene_snapshot, depth](RenderGraphPassBuilder &builder,
-                                      OpaquePassData &data) {
+        [this, scene_snapshot, depth](RenderGraphPassBuilder &builder, OpaquePassData &data) {
           DeclareFrameSampledTextures(builder);
           const Vec4 &clear = current_frame_data_->clear_color;
           data.color = builder.WriteColor(
@@ -6305,9 +6330,13 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
           data.depth = builder.WriteDepth(
               depth, RenderGraphAttachmentOps::ClearDepthStore(1.0f));
         },
-        [this, image_index](const OpaquePassData &data,
-                            const RenderGraphContext &context) {
+        [this, image_index, lens](const OpaquePassData &data, const RenderGraphContext &context) {
           SceneRenderPassDesc desc;
+          if (lens) {
+            desc.frame_override = &*lens;
+            if (!current_frame_data_->views.empty())
+              desc.layer_mask = current_frame_data_->views.front().layer_mask;
+          }
           desc.color_target = context.ResolveTexture(data.color);
           desc.depth_target = context.ResolveTexture(data.depth);
           desc.clear_color = current_frame_data_->clear_color;
@@ -6403,8 +6432,8 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
       const TransparentPassData transparent =
           graph->AddPass<TransparentPassData>(
               "Forward Transparent Scene",
-              [opaque, gaussian_color, copied_scene_depth](
-                  RenderGraphPassBuilder &builder, TransparentPassData &data) {
+              [opaque, gaussian_color, copied_scene_depth](RenderGraphPassBuilder &builder,
+                                                           TransparentPassData &data) {
                 data.scene_color = builder.ReadSampledTexture(opaque.color);
                 if (copied_scene_depth.IsValid()) {
                   data.scene_depth =
@@ -6415,8 +6444,8 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
                 data.depth = builder.WriteDepth(
                     opaque.depth, RenderGraphAttachmentOps::LoadStore());
               },
-              [this, image_index](const TransparentPassData &data,
-                                  const RenderGraphContext &context) {
+              [this, image_index, lens](const TransparentPassData &data,
+                                        const RenderGraphContext &context) {
                 active_scene_color_texture_ =
                     context.ResolveTexture(data.scene_color);
                 active_scene_depth_texture_ =
@@ -6424,6 +6453,11 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
                         ? context.ResolveTexture(data.scene_depth)
                         : INVALID_TEXTURE;
                 SceneRenderPassDesc desc;
+                if (lens) {
+                  desc.frame_override = &*lens;
+                  if (!current_frame_data_->views.empty())
+                    desc.layer_mask = current_frame_data_->views.front().layer_mask;
+                }
                 desc.color_target = context.ResolveTexture(data.output);
                 desc.depth_target = context.ResolveTexture(data.depth);
                 desc.color_attachment_ops =
@@ -6458,10 +6492,9 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
             .color_hdr = current_color,
             .depth = current_depth,
         };
-        current_color =
-            post_processing_->AddTransparentBoundaryRenderGraphPasses(
-                *graph, image_index, *current_frame_data_, boundary_inputs,
-                priority);
+        current_color = post_processing_->AddTransparentBoundaryRenderGraphPasses(
+            *graph, image_index, aperture_frame ? *aperture_frame : *current_frame_data_,
+            boundary_inputs, priority, lens.has_value());
         if (!current_color.IsValid()) {
           return {};
         }
@@ -6507,10 +6540,8 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
       const TransparentPriorityPassData transparent =
           graph->AddPass<TransparentPriorityPassData>(
               "Forward Transparent Priority " + std::to_string(priority),
-              [layer_scene_color, current_color, current_depth,
-               copied_scene_depth](
-                  RenderGraphPassBuilder &builder,
-                  TransparentPriorityPassData &data) {
+              [layer_scene_color, current_color, current_depth, copied_scene_depth](
+                  RenderGraphPassBuilder &builder, TransparentPriorityPassData &data) {
                 data.scene_color =
                     builder.ReadSampledTexture(layer_scene_color);
                 if (copied_scene_depth.IsValid()) {
@@ -6522,9 +6553,8 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
                 data.depth = builder.WriteDepth(
                     current_depth, RenderGraphAttachmentOps::LoadStore());
               },
-              [this, image_index, priority](
-                  const TransparentPriorityPassData &data,
-                  const RenderGraphContext &context) {
+              [this, image_index, priority, lens](const TransparentPriorityPassData &data,
+                                                  const RenderGraphContext &context) {
                 active_scene_color_texture_ =
                     context.ResolveTexture(data.scene_color);
                 active_scene_depth_texture_ =
@@ -6532,6 +6562,11 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
                         ? context.ResolveTexture(data.scene_depth)
                         : INVALID_TEXTURE;
                 SceneRenderPassDesc desc;
+                if (lens) {
+                  desc.frame_override = &*lens;
+                  if (!current_frame_data_->views.empty())
+                    desc.layer_mask = current_frame_data_->views.front().layer_mask;
+                }
                 desc.color_target = context.ResolveTexture(data.output);
                 desc.depth_target = context.ResolveTexture(data.depth);
                 desc.color_attachment_ops =
@@ -6559,8 +6594,7 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
   };
   const ForwardScenePassData pass_data = graph->AddPass<ForwardScenePassData>(
       "Forward HDR Scene",
-      [this, color_hdr, depth](RenderGraphPassBuilder &builder,
-                               ForwardScenePassData &data) {
+      [this, color_hdr, depth](RenderGraphPassBuilder &builder, ForwardScenePassData &data) {
         DeclareFrameSampledTextures(builder);
         const Vec4 &clear = current_frame_data_->clear_color;
         data.color = builder.WriteColor(
@@ -6569,10 +6603,14 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph,
         data.depth = builder.WriteDepth(
             depth, RenderGraphAttachmentOps::ClearDepthStore(1.0f));
       },
-      [this, image_index](const ForwardScenePassData &data,
-                          const RenderGraphContext &context) {
+      [this, image_index, lens](const ForwardScenePassData &data, const RenderGraphContext &context) {
         const Vec4 &clear = current_frame_data_->clear_color;
         SceneRenderPassDesc desc;
+        if (lens) {
+          desc.frame_override = &*lens;
+          if (!current_frame_data_->views.empty())
+            desc.layer_mask = current_frame_data_->views.front().layer_mask;
+        }
         desc.color_target = context.ResolveTexture(data.color);
         desc.depth_target = context.ResolveTexture(data.depth);
         desc.clear_color = clear;
@@ -6740,6 +6778,169 @@ bool Renderer::AddPresentationPass(RenderGraph *graph, uint32_t image_index,
   return true;
 }
 
+void Renderer::PrepareStillPhoto(const StillPhotoSettings &settings) {
+  if (still_target_ != INVALID_TEXTURE) {
+    RetireTexture(still_target_);
+    still_target_ = INVALID_TEXTURE;
+  }
+  still_output_recorded_ = false;
+  still_photo_ = settings;
+}
+
+bool Renderer::ReadStillPhoto(RHISwapchainCapture &out) {
+  still_photo_.reset();
+  if (still_target_ == INVALID_TEXTURE)
+    return false;
+  bool success = false;
+  if (auto *texture = ResolveTexture(still_target_); still_output_recorded_ && texture) {
+    out.width = texture->GetWidth();
+    out.height = texture->GetHeight();
+    out.rgba8.resize(size_t(out.width) * out.height * 4);
+    success = texture->ReadData(out.rgba8.data(), out.rgba8.size());
+  }
+  DestroyTexture(still_target_);
+  still_target_ = INVALID_TEXTURE;
+  return success;
+}
+
+bool Renderer::SupportsStillPhoto(const RenderFrameData &frame) {
+  if (!device_ || !device_->GetCapabilities().supports_texture_readback)
+    return false;
+  using F = RHITextureFormatFeature;
+  const auto color = TextureFormatFeature(F::Sampled) | TextureFormatFeature(F::ColorAttachment) |
+                     TextureFormatFeature(F::LinearFiltering);
+  if (!HasTextureFormatFeatures(device_->GetTextureFormatFeatures(RHIFormat::R16G16B16A16_SFLOAT),
+                                color) ||
+      !HasTextureFormatFeatures(device_->GetTextureFormatFeatures(RHIFormat::R8G8B8A8_SRGB),
+                                color | TextureFormatFeature(F::TransferSrc)))
+    return false;
+  if (!post_processing_ || !post_processing_->IsEnabled() ||
+      (deferred_rendering_ && deferred_rendering_->IsEnabled()) || frame.views.size() > 1 ||
+      !frame.gaussians.empty() || !GetRenderWidth() || !GetRenderHeight())
+    return false;
+  const auto &projection = frame.frame.projection;
+  if (std::abs(projection[2][3] + 1.f) > .001f || std::abs(projection[3][3]) > .001f ||
+      std::abs(projection[0][0]) < 1e-6f || std::abs(projection[1][1]) < 1e-6f)
+    return false;
+  if (!frame.views.empty()) {
+    const auto &view = frame.views.front();
+    const auto &v = view.viewport;
+    if (v.x != 0 || v.y != 0 || v.width != 1 || v.height != 1)
+      return false;
+  }
+  if (aperture_resolve_ == INVALID_TECHNIQUE) {
+    GraphicsPipelineDesc film;
+    film.vertex_shader = presentation_vertex_;
+    film.fragment_shader =
+        LoadShaderModule("engine://shaders/post_processing/film.frag.slang", "main");
+    if (film.fragment_shader == INVALID_SHADER_MODULE)
+      return false;
+    film.color_attachment_format = RHIFormat::R16G16B16A16_SFLOAT;
+    film.cull_mode = CullMode::None;
+    film.depth_attachment_format = RHIFormat::Undefined;
+    film.depth_test_enable = false;
+    film.depth_write_enable = false;
+    aperture_resolve_ = CreateGraphicsTechnique(film);
+    if (aperture_resolve_ == INVALID_TECHNIQUE)
+      return false;
+  }
+  return true;
+}
+
+void Renderer::AddStillPhotoPasses(RenderGraph *graph, uint32_t image_index,
+                                   const SceneRenderGraphOutputs &center) {
+  const auto optics = *still_photo_;
+  const unsigned count = optics.sample_count;
+  const auto &principal = current_frame_data_->frame;
+  const Vec2 dims{float(GetRenderWidth()), float(GetRenderHeight())};
+  std::array<RenderGraphTextureView, 5> inputs{};
+  bool valid = true;
+  for (unsigned i = 0; i < count; i++) {
+    if (count == 5 && !i) {
+      inputs[0] = center.color_hdr;
+      continue;
+    }
+    const auto eye = StillPhotoView(principal, dims, i, optics);
+    const auto sample = AddForwardScenePasses(graph, image_index, eye);
+    inputs[i] = sample.color_hdr;
+    valid &= sample.IsValid();
+  }
+  if (valid) {
+    RenderTextureDesc film;
+    film.width = uint32_t(dims.x);
+    film.height = uint32_t(dims.y);
+    film.format = RHIFormat::R16G16B16A16_SFLOAT;
+    const auto result_handle = graph->CreateTexture(film);
+    struct Film {
+      std::array<RenderGraphTextureView, 5> source;
+      RenderGraphTextureView result;
+    };
+    const auto accumulated = graph->AddPass<Film>(
+        "Still Photo Linear HDR Aperture Resolve",
+        [=](RenderGraphPassBuilder &builder, Film &data) {
+          for (unsigned i = 0; i < 5; ++i)
+            data.source[i] = builder.ReadSampledTexture(inputs[i < count ? i : 0]);
+          data.result = builder.WriteColor(result_handle, RenderGraphAttachmentOps::DontCareStore());
+        },
+        [this, image_index, count](const Film &data, const RenderGraphContext &ctx) {
+          PassParameters params;
+          constexpr std::array<const char *, 5> names = {
+              "gSource", "gPupilView1", "gPupilView2", "gPupilView3", "gPupilView4"};
+          for (size_t i = 0; i < names.size(); ++i)
+            params.SetTexture(ParameterId::FromName(names[i]), ctx.ResolveTexture(data.source[i]));
+          params.SetInt(ParameterId::Literal("sampleCount"), int32_t(count));
+          FullscreenPassDesc desc;
+          desc.technique = aperture_resolve_;
+          desc.color_target = ctx.ResolveTexture(data.result);
+          desc.parameters = std::move(params);
+          desc.color_attachment_ops = RenderGraphAttachmentOps::DontCareStore();
+          return RenderFullscreenPass(ctx.command_buffer, image_index, desc);
+        });
+    const auto display = post_processing_->AddRenderGraphPasses(
+        *graph, image_index, *current_frame_data_,
+        {.color_hdr = accumulated.result, .depth = center.depth}, true);
+    if (!display.IsValid())
+      return;
+    film.format = RHIFormat::R8G8B8A8_SRGB;
+    still_target_ = CreateRenderTextureWithUsage(film, RHITextureUsage::TransferSrc);
+    if (still_target_ != INVALID_TEXTURE) {
+      TextureInfo info;
+      if (!GetTextureInfo(still_target_, &info) || info.format != film.format) {
+        DestroyTexture(still_target_);
+        still_target_ = INVALID_TEXTURE;
+        return;
+      }
+      const auto external = graph->ImportTexture(
+          still_target_, {.texture = film,
+                          .initial_state = RenderGraphResourceState::ColorAttachment,
+                          .final_state = RenderGraphResourceState::TransferTextureSource});
+      struct Copy {
+        RenderGraphTextureView src, dst;
+      };
+      graph->AddPass<Copy>(
+          "Still Photo Offscreen Color",
+          [=](RenderGraphPassBuilder &b, Copy &d) {
+            b.SetOptionalSideEffect();
+            d.src = b.ReadSampledTexture(display.color);
+            d.dst = b.WriteColor(external, RenderGraphAttachmentOps::DontCareStore());
+          },
+          [this, image_index](const Copy &d, const RenderGraphContext &c) {
+            PassParameters params;
+            params.SetTexture(ParameterId::Literal("gSource"), c.ResolveTexture(d.src));
+            FullscreenPassDesc pass;
+            pass.technique = presentation_pipeline_;
+            pass.color_target = c.ResolveTexture(d.dst);
+            pass.parameters = std::move(params);
+            pass.color_attachment_ops = RenderGraphAttachmentOps::DontCareStore();
+            still_output_recorded_ = RenderFullscreenPass(c.command_buffer, image_index, pass);
+            return still_output_recorded_;
+          });
+      LOG_INFO("Still photo exposure: samples={}, focus_m={:.4f}, pupil_px={:.2f}, viewport={}x{}",
+               count, optics.focus_distance, optics.pupil_radius_pixels, film.width, film.height);
+    }
+  }
+}
+
 void Renderer::AddDefaultFramePasses(RenderGraph *graph, uint32_t image_index) {
   SceneRenderGraphOutputs scene_outputs;
   if (deferred_rendering_ && deferred_rendering_->IsEnabled()) {
@@ -6756,6 +6957,8 @@ void Renderer::AddDefaultFramePasses(RenderGraph *graph, uint32_t image_index) {
     scene_outputs = AddForwardScenePasses(graph, image_index);
   }
   if (scene_outputs.IsValid()) {
+    if (still_photo_)
+      AddStillPhotoPasses(graph, image_index, scene_outputs);
     DisplayRenderGraphOutput display_output{.color = scene_outputs.color_hdr};
     if (post_processing_ && post_processing_->IsEnabled()) {
       display_output = post_processing_->AddRenderGraphPasses(
@@ -6826,6 +7029,7 @@ bool Renderer::RenderFrame(IRHICommandBuffer *command_buffer,
   RenderGraph local_graph;
   RenderGraph *active_graph = graph ? graph : &local_graph;
   AddDefaultFramePasses(active_graph, image_index);
+  still_photo_.reset();
   if (late_render_graph_callback_) {
     late_render_graph_callback_(*active_graph, frame_data, image_index);
   }

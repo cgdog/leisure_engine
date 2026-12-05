@@ -2,6 +2,9 @@
 #include "vulkan_rhi_sync.h"
 #include "vulkan_rhi_command_buffer.h"
 #include "vulkan_rhi_format.h"
+#if defined(_WIN32) && defined(_MSC_VER)
+#include "windows_vulkan_loader.h"
+#endif
 #include "core/utf8_path.h"
 #include <GLFW/glfw3.h>
 #include <leisure/core/logger.h>
@@ -91,6 +94,15 @@ namespace leisure {
          * @return true if initialization succeeds, false otherwise.
          */
         bool Initialize() {
+#if defined(_WIN32) && defined(_MSC_VER)
+            if (const auto error = detail::PrepareWindowsVulkanLoader()) {
+                LOG_ERROR("Vulkan backend unavailable: the system vulkan-1.dll loader "
+                          "or one of its required functions could not be loaded "
+                          "(Windows error {}). Install a Vulkan-capable graphics driver "
+                          "or select D3D12.", error);
+                return false;
+            }
+#endif
 #ifdef __APPLE__
             ConfigureBundledVulkanDriver();
 #endif
@@ -990,20 +1002,6 @@ namespace leisure {
             vkDestroyQueryPool(device_, query_pool_, nullptr);
             query_pool_ = VK_NULL_HANDLE;
         }
-    }
-
-    bool VulkanRHITimestampQueryPool::Reset(
-        uint32_t first_query, uint32_t query_count) {
-        if (query_pool_ == VK_NULL_HANDLE || first_query >= query_count_ ||
-            query_count == 0 || query_count > query_count_ - first_query) {
-            return false;
-        }
-        // A query pool belongs to one frame slot and the engine waits for that
-        // slot's timeline value before ResetBindGroupPool reaches this call.
-        // Host reset therefore avoids an otherwise unnecessary GPU command
-        // and keeps timestamp instrumentation off the critical queue path.
-        vkResetQueryPool(device_, query_pool_, first_query, query_count);
-        return true;
     }
 
     bool VulkanRHITimestampQueryPool::GetResults(

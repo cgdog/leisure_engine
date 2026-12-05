@@ -105,7 +105,10 @@ private:
                                         Vec2* uv_min, Vec2* uv_max) const;
     void AddTextGeometry(Vec2 position, std::string_view text,
                          const OverlayTextStyle& style,
-                         const UIColor& color);
+                         const UIColor& color, const UIRect* clip);
+    void TextClipped(Vec2 position, std::string_view text,
+                     const OverlayTextStyle& style, UIAnchor anchor,
+                     const UIRect* clip);
     TextMetrics MeasureTextMetrics(
         std::string_view text,
         const OverlayTextStyle& style = {}) const;

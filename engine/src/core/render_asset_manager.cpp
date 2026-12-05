@@ -150,7 +150,7 @@ RenderAssetManager::LoadShader(const std::string &resource_identifier) {
   const ResourceLocation location = resources_->Locate(resource_identifier);
   if (location.IsValid()) {
     const std::string canonical_identifier =
-        location.scheme + "://" + location.relative_path.generic_string();
+        location.scheme + "://" + GenericPathToUtf8(location.relative_path);
     const auto cached = material_shaders_.find(canonical_identifier);
     if (cached != material_shaders_.end()) {
       return cached->second;
@@ -188,7 +188,7 @@ bool RenderAssetManager::ReloadShader(const std::string &resource_identifier) {
       resources_->Locate(resource_identifier);
   if (requested_location.IsValid()) {
     canonical_identifier = requested_location.scheme + "://" +
-                           requested_location.relative_path.generic_string();
+                           GenericPathToUtf8(requested_location.relative_path);
   }
   const auto mark_failed = [this, &canonical_identifier]() {
     auto record = shader_asset_records_.find(canonical_identifier);
@@ -418,7 +418,7 @@ std::optional<ShaderReloadStatus> RenderAssetManager::GetShaderReloadStatus(
   const ResourceLocation location = resources_->Locate(resource_identifier);
   if (location.IsValid()) {
     canonical_identifier =
-        location.scheme + "://" + location.relative_path.generic_string();
+        location.scheme + "://" + GenericPathToUtf8(location.relative_path);
   }
   const auto found = shader_asset_records_.find(canonical_identifier);
   if (found == shader_asset_records_.end()) {
@@ -703,7 +703,7 @@ MeshHandle RenderAssetManager::LoadMesh(const std::string &path,
   }
 
   const std::string key =
-      "file:" + resources_->ResolvePhysicalPath(path).string() + "#" +
+      "file:" + PathToUtf8(resources_->ResolvePhysicalPath(path)) + "#" +
       std::to_string(submesh_index);
   auto it = meshes_.find(key);
   if (it != meshes_.end()) {
@@ -806,9 +806,7 @@ TextureHandle RenderAssetManager::LoadTexture(
   }
 
   const std::string key = "file:" + ResourceManager::BuildTextureCacheKey(
-                                         resources_->ResolvePhysicalPath(path)
-                                             .string(),
-                                         semantic);
+      PathToUtf8(resources_->ResolvePhysicalPath(path)), semantic);
   auto it = textures_.find(key);
   if (it != textures_.end()) {
     return it->second;
@@ -828,7 +826,7 @@ RenderAssetManager::LoadEnvironmentMap(const std::string &path,
   }
 
   const std::string key =
-      "env:" + resources_->ResolvePhysicalPath(path).string() + "#" +
+      "env:" + PathToUtf8(resources_->ResolvePhysicalPath(path)) + "#" +
       std::to_string(cube_face_size);
   auto it = environments_.find(key);
   if (it != environments_.end()) {
@@ -896,7 +894,7 @@ ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
   }
 
   SceneNode *model_root = scene->CreateNodeForSetup(
-      std::filesystem::path(model.GetPath()).stem().string());
+      PathToUtf8(PathFromUtf8(model.GetPath()).stem()));
   if (!model_root) {
     LOG_ERROR("Cannot create model root node for '{}'", model.GetPath());
     return instance;
