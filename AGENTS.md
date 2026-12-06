@@ -141,13 +141,17 @@ Compile shaders with:
 engine/shaders/compile_shaders.sh
 ```
 
-This script expects `slangc` either on `PATH` or under `$VULKAN_SDK/bin/slangc`.
+This script prefers `LEISURE_SLANGC_EXECUTABLE`, then
+`$SLANG_ROOT/bin/slangc`, then `slangc` on `PATH`. The Vulkan SDK's bundled
+compiler is only a final legacy fallback.
 
 CMake discovers Slang either through `slangConfig.cmake` or through a complete
 SDK binary layout containing headers, the runtime library, `slangc`, and the
-required compiler plugins. It searches `LEISURE_SLANG_ROOT`, `SLANG_ROOT`,
-`VULKAN_SDK`, repository-local Slang installations, and normal CMake package
-paths. Configuration must fail if any required component is missing.
+required compiler plugins. It prefers `LEISURE_SLANG_ROOT` or `SLANG_ROOT`
+before the legacy `VULKAN_SDK` fallback and repository-local Slang
+installations. An explicitly selected root also refreshes stale cached package
+and compiler paths so all Slang components come from the same SDK.
+Configuration must fail if any required component is missing.
 Runtime C++ code must not reconstruct the SDK path from environment variables.
 
 Create the distributable ZIP with:

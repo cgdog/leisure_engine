@@ -183,43 +183,53 @@ at startup through `EngineConfig::graphics_backend`.
 - CMake 3.26 or newer.
 - A C++20 compiler.
 - Ninja, Make, Visual Studio, or another CMake-supported build tool.
-- A Slang installation containing headers, the Slang runtime, `slangc`, and
-  the standard compiler plugins. Windows D3D12 builds also require the adjacent
-  `dxcompiler.dll` used by Slang's downstream DXIL compiler. The installation
-  may provide `slangConfig.cmake`; CMake also supports the standard binary
-  layout shipped by the Vulkan SDK.
-- A Vulkan SDK when building the Vulkan backend. The Windows platform-default
-  D3D12 build does not require Vulkan headers or the Vulkan loader.
+- A standalone Slang installation containing headers, the Slang runtime,
+  `slangc`, and the standard compiler plugins. CMake prefers `LEISURE_SLANG_ROOT`
+  or `SLANG_ROOT`; the Vulkan SDK's bundled Slang is only a legacy fallback.
+- A Vulkan SDK when building the Vulkan backend. Windows builds compile both
+  D3D12 and Vulkan by default. Windows D3D12 also needs `dxcompiler.dll` for
+  Slang's downstream DXIL compiler; this is a separate DXC runtime dependency,
+  not the source of `slangc` or the Slang runtime.
 
-The usual setup points `VULKAN_SDK` at the installed SDK:
+On Windows, point `SLANG_ROOT` at the standalone Slang installation and add
+its `bin` directory to `PATH`:
 
 ```sh
-# macOS/Linux
-export VULKAN_SDK="/path/to/VulkanSDK/<version>/<platform>"
-export PATH="$VULKAN_SDK/bin:$PATH"
+# PowerShell
+$env:SLANG_ROOT = "D:\software\slang"
+$env:PATH = "$env:SLANG_ROOT\bin;$env:PATH"
 ```
 
-On Windows, set `VULKAN_SDK` only when compiling Vulkan or when using the
-Vulkan SDK's bundled Slang installation:
+For macOS/Linux, use the equivalent environment setup:
 
-```bat
-set VULKAN_SDK=C:\VulkanSDK\<version>
-set PATH=%VULKAN_SDK%\Bin;%PATH%
+```sh
+export SLANG_ROOT="/path/to/slang"
+export PATH="$SLANG_ROOT/bin:$PATH"
+```
+
+Set `VULKAN_SDK` separately when building the Vulkan backend; it is not the
+preferred source for Slang:
+
+```powershell
+$env:VULKAN_SDK = "C:\VulkanSDK\<version>"
 ```
 
 All other primary dependencies are vendored under `third_party/`, including the
 `stb_vorbis` source used by miniaudio's OGG decoder.
 
-CMake first uses a discoverable Slang config package and otherwise constructs
-equivalent imported targets from a complete SDK layout. To use a standalone or
-repository-local Slang installation, set:
+CMake uses the selected standalone Slang package or constructs equivalent
+imported targets from its standard binary layout. Pass the root explicitly when
+configuring:
 
 ```sh
 cmake -S . -B build \
-  -DLEISURE_SLANG_ROOT=/path/to/slang/install
+  -DLEISURE_SLANG_ROOT=/path/to/slang
 ```
 
-`LEISURE_SLANGC_EXECUTABLE` can override the build-time compiler executable.
+If the root is selected, stale cached Slang package/compiler paths outside it
+are discarded so headers, runtime libraries, plugins, and `slangc` come from
+the same SDK. `LEISURE_SLANGC_EXECUTABLE` can override the build-time compiler
+when it points inside the selected SDK.
 Configuration fails immediately when any required Slang header, runtime,
 compiler, or plugin is unavailable. Runtime code does not inspect `VULKAN_SDK`
 or launch `slangc`: uncommon dynamic shader variants compile in process through

@@ -130,9 +130,11 @@ For a much faster D3D12-backend-only pass, use
 CPU-side descriptor, upload, swapchain, and command-recording memory faults
 without slowing scene import and renderer preparation.
 
-Compile shaders with `engine/shaders/compile_shaders.sh`. Slang may be
-discovered through its CMake package or a complete SDK binary layout; headers,
-the runtime, `slangc`, and required compiler plugins must all be present.
+Compile shaders with `engine/shaders/compile_shaders.sh`. Prefer a standalone
+Slang SDK selected through `SLANG_ROOT` or `LEISURE_SLANG_ROOT`; CMake and the
+script use the Vulkan SDK's bundled compiler only as a legacy fallback. An
+explicit root refreshes stale cached package/compiler paths. Headers, runtime,
+`slangc`, and required compiler plugins must all be present.
 That script owns only engine runtime shaders. Example/application shaders stay
 under their asset roots and are compiled by `leisure_example_assets` or
 `leisure_copy_runtime_assets`; do not add their sources or generated artifacts

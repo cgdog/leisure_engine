@@ -90,16 +90,21 @@ endfunction()
 
 function(leisure_configure_slang)
     set(LEISURE_SLANG_ROOT "" CACHE PATH
-        "Slang SDK root. Defaults to SLANG_ROOT, VULKAN_SDK, or a discoverable Slang package.")
+        "Preferred Slang SDK root. Defaults to SLANG_ROOT, then legacy VULKAN_SDK discovery.")
     set(LEISURE_SLANGC_EXECUTABLE "" CACHE FILEPATH
         "slangc executable used for build-time shader artifact compilation")
 
     set(_leisure_slang_roots)
+    set(_leisure_preferred_slang_root)
     if(LEISURE_SLANG_ROOT)
         list(APPEND _leisure_slang_roots "${LEISURE_SLANG_ROOT}")
+        set(_leisure_preferred_slang_root "${LEISURE_SLANG_ROOT}")
     endif()
     if(DEFINED ENV{SLANG_ROOT})
         list(APPEND _leisure_slang_roots "$ENV{SLANG_ROOT}")
+        if(NOT _leisure_preferred_slang_root)
+            set(_leisure_preferred_slang_root "$ENV{SLANG_ROOT}")
+        endif()
     endif()
     if(DEFINED ENV{VULKAN_SDK})
         list(APPEND _leisure_slang_roots "$ENV{VULKAN_SDK}")
@@ -109,33 +114,76 @@ function(leisure_configure_slang)
         "${PROJECT_SOURCE_DIR}/third_party/Slang")
     list(REMOVE_DUPLICATES _leisure_slang_roots)
 
-    find_package(slang CONFIG QUIET
-        HINTS ${_leisure_slang_roots}
-        PATH_SUFFIXES lib/cmake/slang)
+    # An explicitly selected Slang root owns all Slang components. Avoid
+    # reusing cached or Vulkan SDK package configurations from another version.
+    if(_leisure_preferred_slang_root)
+        unset(slang_DIR CACHE)
+        find_package(slang CONFIG QUIET
+            PATHS
+                "${_leisure_preferred_slang_root}/cmake"
+                "${_leisure_preferred_slang_root}/cmake/slang"
+                "${_leisure_preferred_slang_root}/lib/cmake/slang"
+            NO_DEFAULT_PATH)
+    else()
+        find_package(slang CONFIG QUIET
+            HINTS ${_leisure_slang_roots}
+            PATH_SUFFIXES lib/cmake/slang)
+    endif()
+
+    foreach(_leisure_slang_target IN ITEMS
+            slang::slang
+            slang::slangc
+            slang::slang-glslang
+            slang::slang-glsl-module)
+        if(TARGET ${_leisure_slang_target})
+            get_target_property(_leisure_slang_target_is_global
+                ${_leisure_slang_target} IMPORTED_GLOBAL)
+            if(NOT _leisure_slang_target_is_global)
+                set_property(TARGET ${_leisure_slang_target}
+                    PROPERTY IMPORTED_GLOBAL TRUE)
+            endif()
+        endif()
+    endforeach()
 
     if(slang_DIR)
         get_filename_component(
-            _leisure_slang_package_root "${slang_DIR}/../../.." ABSOLUTE)
+            _leisure_slang_package_root "${slang_DIR}/.." ABSOLUTE)
+        if(NOT EXISTS "${_leisure_slang_package_root}/include/slang/slang.h")
+            get_filename_component(
+                _leisure_slang_package_root "${slang_DIR}/../../.." ABSOLUTE)
+        endif()
         list(APPEND _leisure_slang_roots "${_leisure_slang_package_root}")
         list(REMOVE_DUPLICATES _leisure_slang_roots)
     endif()
 
-    # LunarG's Vulkan SDK ships a complete Slang binary SDK on some platforms
-    # without a slangConfig.cmake package. Model that layout with the same
-    # imported target names used by the official Slang CMake package.
+    if(_leisure_preferred_slang_root)
+        set(_leisure_slang_component_roots
+            "${_leisure_preferred_slang_root}")
+        if(_leisure_slang_package_root)
+            list(APPEND _leisure_slang_component_roots
+                "${_leisure_slang_package_root}")
+        endif()
+    else()
+        set(_leisure_slang_component_roots "${_leisure_slang_roots}")
+    endif()
+    list(REMOVE_DUPLICATES _leisure_slang_component_roots)
+
+    # Some SDK layouts omit slangConfig.cmake. Model their binaries with the
+    # same imported target names used by the official Slang CMake package.
     if(NOT TARGET slang::slang)
         find_path(_leisure_slang_include_dir
             NAMES slang/slang.h
-            HINTS ${_leisure_slang_roots}
+            HINTS ${_leisure_slang_component_roots}
             PATH_SUFFIXES include Include
             NO_CACHE)
         _leisure_find_slang_runtime_file(
-            _leisure_slang_runtime "slang" "${_leisure_slang_roots}")
+            _leisure_slang_runtime "slang"
+            "${_leisure_slang_component_roots}")
 
         if(WIN32)
             find_library(_leisure_slang_import_library
                 NAMES slang
-                HINTS ${_leisure_slang_roots}
+                HINTS ${_leisure_slang_component_roots}
                 PATH_SUFFIXES lib Lib
                 NO_CACHE)
         else()
@@ -161,32 +209,58 @@ function(leisure_configure_slang)
         set(_leisure_slang_source "CMake package")
     endif()
 
-    if(NOT TARGET slang::slangc)
-        if(LEISURE_SLANGC_EXECUTABLE AND
-           EXISTS "${LEISURE_SLANGC_EXECUTABLE}")
-            set(_leisure_slangc "${LEISURE_SLANGC_EXECUTABLE}")
-        else()
-            find_program(_leisure_slangc
-                NAMES slangc
-                HINTS ${_leisure_slang_roots}
-                PATH_SUFFIXES bin Bin
-                NO_CACHE)
-        endif()
-        if(_leisure_slangc)
-            add_executable(slang::slangc IMPORTED GLOBAL)
-            set_target_properties(slang::slangc PROPERTIES
-                IMPORTED_LOCATION "${_leisure_slangc}")
+    set(_leisure_slangc_override "${LEISURE_SLANGC_EXECUTABLE}")
+    if(_leisure_preferred_slang_root AND
+       _leisure_slangc_override AND
+       EXISTS "${_leisure_slangc_override}")
+        file(REAL_PATH "${_leisure_preferred_slang_root}"
+            _leisure_preferred_slang_root_real)
+        file(REAL_PATH "${_leisure_slangc_override}"
+            _leisure_slangc_override_real)
+        cmake_path(IS_PREFIX _leisure_preferred_slang_root_real
+            "${_leisure_slangc_override_real}" NORMALIZE
+            _leisure_slangc_override_is_preferred)
+        if(NOT _leisure_slangc_override_is_preferred)
+            message(STATUS
+                "Ignoring cached LEISURE_SLANGC_EXECUTABLE outside the "
+                "selected Slang SDK: ${LEISURE_SLANGC_EXECUTABLE}")
+            unset(_leisure_slangc_override)
         endif()
     endif()
 
+    if(_leisure_slangc_override AND
+       EXISTS "${_leisure_slangc_override}")
+        set(_leisure_slangc "${_leisure_slangc_override}")
+    elseif(TARGET slang::slangc)
+        _leisure_get_imported_target_location(
+            slang::slangc _leisure_slangc)
+    else()
+        find_program(_leisure_slangc
+            NAMES slangc
+            HINTS ${_leisure_slang_component_roots}
+            PATH_SUFFIXES bin Bin
+            NO_CACHE)
+    endif()
+    if(_leisure_slangc AND NOT TARGET slang::slangc)
+        add_executable(slang::slangc IMPORTED GLOBAL)
+        set_target_properties(slang::slangc PROPERTIES
+            IMPORTED_LOCATION "${_leisure_slangc}")
+    endif()
+    if(_leisure_slangc)
+        set(LEISURE_SLANGC_EXECUTABLE "${_leisure_slangc}" CACHE FILEPATH
+            "slangc executable used for build-time shader artifact compilation"
+            FORCE)
+    endif()
+
     _leisure_add_slang_runtime_target(
-        slang::slang-glslang "slang-glslang" "${_leisure_slang_roots}")
+        slang::slang-glslang "slang-glslang"
+        "${_leisure_slang_component_roots}")
     _leisure_add_slang_runtime_target(
         slang::slang-glsl-module "slang-glsl-module"
-        "${_leisure_slang_roots}")
+        "${_leisure_slang_component_roots}")
     _leisure_add_slang_runtime_target(
         slang::slang-compiler "slang-compiler"
-        "${_leisure_slang_roots}")
+        "${_leisure_slang_component_roots}")
     if(WIN32 AND "D3D12" IN_LIST LEISURE_RHI_BACKENDS)
         # Slang delegates in-process DXIL generation to DXC at runtime. Keeping
         # this as an imported artifact makes the downstream compiler an explicit
@@ -219,19 +293,11 @@ function(leisure_configure_slang)
         message(FATAL_ERROR
             "Slang SDK is incomplete (missing: "
             "${_leisure_missing_slang_components_text}). Set "
-            "LEISURE_SLANG_ROOT to a Slang installation, or VULKAN_SDK to a "
-            "Vulkan SDK containing Slang headers, libraries, slangc, and the "
-            "required compiler plugins.")
+            "LEISURE_SLANG_ROOT or SLANG_ROOT to a standalone Slang "
+            "installation. VULKAN_SDK is considered only when no standalone "
+            "root is selected.")
     endif()
 
-    if(NOT LEISURE_SLANGC_EXECUTABLE OR
-       NOT EXISTS "${LEISURE_SLANGC_EXECUTABLE}")
-        _leisure_get_imported_target_location(
-            slang::slangc _leisure_slangc)
-        set(LEISURE_SLANGC_EXECUTABLE "${_leisure_slangc}" CACHE FILEPATH
-            "slangc executable used for build-time shader artifact compilation"
-            FORCE)
-    endif()
     if(NOT EXISTS "${LEISURE_SLANGC_EXECUTABLE}")
         message(FATAL_ERROR
             "slangc was not found at '${LEISURE_SLANGC_EXECUTABLE}'. Set "

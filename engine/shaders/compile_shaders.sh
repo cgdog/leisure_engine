@@ -1,18 +1,26 @@
 #!/bin/bash
 # Compile all Slang shaders to SPIR-V
-# Requires slangc (comes with Vulkan SDK)
+# Requires slangc from a Slang SDK.
 
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-# Find slangc
-SLANGC="${SLANGC:-slangc}"
+# Find slangc, preferring the explicitly selected standalone Slang SDK.
 if [ -n "${LEISURE_SLANGC_EXECUTABLE:-}" ]; then
     SLANGC="$LEISURE_SLANGC_EXECUTABLE"
+elif [ -n "${SLANGC:-}" ]; then
+    :
+elif [ -n "${SLANG_ROOT:-}" ] && [ -x "$SLANG_ROOT/bin/slangc" ]; then
+    SLANGC="$SLANG_ROOT/bin/slangc"
+elif command -v slangc >/dev/null 2>&1; then
+    SLANGC="$(command -v slangc)"
 elif [ -n "${VULKAN_SDK:-}" ] && [ -x "$VULKAN_SDK/bin/slangc" ]; then
     SLANGC="$VULKAN_SDK/bin/slangc"
+else
+    echo "slangc not found. Set SLANG_ROOT or LEISURE_SLANGC_EXECUTABLE." >&2
+    exit 127
 fi
 
 echo "Using slangc: $SLANGC"
