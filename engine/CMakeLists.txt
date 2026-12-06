@@ -136,11 +136,22 @@ if("D3D12" IN_LIST LEISURE_RHI_BACKENDS)
         message(FATAL_ERROR "D3D12 RHI backend is only available on Windows")
     endif()
     target_compile_definitions(${engine_name} PRIVATE LEISURE_RHI_D3D12)
+    set(_leisure_d3d12_backend_sources
+        src/rhi/backend/d3d12/d3d12_rhi_backend.cpp
+        src/rhi/backend/d3d12/d3d12_rhi_device.cpp
+        src/rhi/backend/d3d12/d3d12_rhi_sync.cpp
+        src/rhi/backend/d3d12/d3d12_rhi_buffer.cpp
+        src/rhi/backend/d3d12/d3d12_rhi_texture.cpp
+        src/rhi/backend/d3d12/d3d12_rhi_command_buffer.cpp
+        src/rhi/backend/d3d12/d3d12_rhi_pipeline.cpp
+        src/rhi/backend/d3d12/d3d12_rhi_descriptor.cpp
+        src/rhi/backend/d3d12/d3d12_ibl_baker.cpp
+    )
     set(_leisure_d3d12ma_source
         ${LEISURE_ENGINE_ROOT_DIR}/third_party/D3D12MemoryAllocator-3.2.0/src/D3D12MemAlloc.cpp)
     target_sources(${engine_name}
         PRIVATE
-        src/rhi/backend/d3d12/d3d12_rhi_backend.cpp
+        ${_leisure_d3d12_backend_sources}
         src/ui/d3d12_imgui_layer.cpp
         ${_leisure_d3d12ma_source}
     )
@@ -160,7 +171,7 @@ if("D3D12" IN_LIST LEISURE_RHI_BACKENDS)
                 "LEISURE_ENABLE_D3D12_ADDRESS_SANITIZER requires MSVC")
         endif()
         set_source_files_properties(
-            src/rhi/backend/d3d12/d3d12_rhi_backend.cpp
+            ${_leisure_d3d12_backend_sources}
             PROPERTIES
                 COMPILE_OPTIONS "/fsanitize=address"
                 COMPILE_DEFINITIONS "_DISABLE_STL_ANNOTATION")

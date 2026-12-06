@@ -277,13 +277,13 @@
     },
     {
       "artifact": "pbr.vert.spv",
-      "artifact_sha256": "ccd1bf5cf382f141245d73851ccee8f5de48818151a1559e60654b0e58b63e7b",
-      "artifact_size_bytes": 5212,
+      "artifact_sha256": "3a1023960d0152342147bda4c0c0037890f0b776d2895886666d750984b4d7f6",
+      "artifact_size_bytes": 5044,
       "dependencies": [],
       "entry_point": "main",
       "source": "pbr.vert.slang",
-      "source_sha256": "966e507404623726ea53327754c4ab2b5f36179a42092bee7a8c6b9499347397",
-      "source_size_bytes": 2308,
+      "source_sha256": "9c668cbfdf1d68a4294f15a0f412153085ab619b1787261f5ab78dade9633ce9",
+      "source_size_bytes": 2766,
       "target": "spirv"
     },
     {

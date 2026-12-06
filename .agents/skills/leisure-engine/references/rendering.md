@@ -184,6 +184,13 @@
   fail an invalid explicit request rather than silently falling back. Shared
   example runtime options expose the same contract through
   `--gpu-preference` and `--gpu-index`.
+- The D3D12 backend keeps private types in responsibility-specific headers,
+  collected by `../../../../engine/src/rhi/backend/d3d12/d3d12_rhi_internal.h`,
+  with common types in `../../../../engine/src/rhi/backend/d3d12/d3d12_rhi_shared.h`.
+  Device, sync, buffer, texture, command-buffer, pipeline, descriptor, and IBL
+  work live in focused implementation files. Keep backend factory glue in
+  `../../../../engine/src/rhi/backend/d3d12/d3d12_rhi_backend.cpp`; do not move
+  these native types into public RHI headers.
 - Follow ADR 0004 and run RHI conformance tests for contract changes.
 - For D3D12 changes, follow `docs/D3D12_RHI_INTEGRATION_PLAN.md`; it records the
   implemented design, validation evidence, remaining cross-platform gates, and
