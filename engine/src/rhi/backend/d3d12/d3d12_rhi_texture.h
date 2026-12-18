@@ -111,6 +111,7 @@ public:
                 uint32_t layer, uint32_t mip_level) const override;
 
   ID3D12Resource *NativeResource() const { return resource_.Get(); }
+  bool SupportsReadback() const { return HasFlag(usage_, RHITextureUsage::TransferSrc); }
   uint32_t NativeSubresource(uint32_t layer, uint32_t mip) const {
     return mip + layer * mip_levels_;
   }

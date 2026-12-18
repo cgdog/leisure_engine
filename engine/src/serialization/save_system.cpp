@@ -185,7 +185,8 @@ SaveOperationResult WriteSafely(
     const SaveSystemConfig& config,
     const std::filesystem::path& path,
     const SerializationValue& payload,
-    const SaveCustomVersions& custom_versions) {
+    const SaveCustomVersions& custom_versions,
+    SaveBackupMode backup_mode) {
     SaveOperationResult result;
     if (path.empty()) {
         result.error = "Save path is empty";
@@ -247,32 +248,23 @@ SaveOperationResult WriteSafely(
         std::filesystem::remove(temporary, error);
         return result;
     }
-    if (had_existing) {
-        if (config.keep_backup) {
-            std::filesystem::remove(backup, error);
-            error.clear();
-            std::filesystem::rename(path, backup, error);
-            if (error) {
-                result.error =
-                    "Failed to rotate save backup: " + error.message();
-                std::filesystem::remove(temporary, error);
-                return result;
-            }
-        } else {
-            std::filesystem::remove(path, error);
-            if (error) {
-                result.error =
-                    "Failed to replace old save: " + error.message();
-                std::filesystem::remove(temporary, error);
-                return result;
-            }
+    const bool rotate_backup = had_existing && config.keep_backup &&
+        backup_mode == SaveBackupMode::Rotate;
+    if (rotate_backup) {
+        // A failed rename (for example, a Windows sharing violation) must
+        // leave the existing backup available. Rename replaces a file in one step.
+        std::filesystem::rename(path, backup, error);
+        if (error) {
+            result.error = "Failed to rotate save backup: " + error.message();
+            std::filesystem::remove(temporary, error);
+            return result;
         }
     }
 
     error.clear();
     std::filesystem::rename(temporary, path, error);
     if (error) {
-        if (config.keep_backup && had_existing) {
+        if (rotate_backup) {
             std::error_code restore_error;
             std::filesystem::rename(backup, path, restore_error);
         }
@@ -394,25 +386,40 @@ SaveOperationResult SaveSystem::Save(
     const std::filesystem::path& path,
     const SerializationValue& payload,
     const SaveCustomVersions& custom_versions) const {
+    return Save(path, payload, custom_versions, SaveBackupMode::Rotate);
+}
+
+SaveOperationResult SaveSystem::Save(
+    const std::filesystem::path& path,
+    const SerializationValue& payload,
+    const SaveCustomVersions& custom_versions,
+    SaveBackupMode backup_mode) const {
     std::scoped_lock lock(*impl_->write_mutex);
     return WriteSafely(
-        impl_->config, path, payload, custom_versions);
+        impl_->config, path, payload, custom_versions, backup_mode);
 }
 
 std::future<SaveOperationResult> SaveSystem::SaveAsync(
     std::filesystem::path path, SerializationValue payload,
     SaveCustomVersions custom_versions) const {
+    return SaveAsync(std::move(path), std::move(payload),
+                     std::move(custom_versions), SaveBackupMode::Rotate);
+}
+
+std::future<SaveOperationResult> SaveSystem::SaveAsync(
+    std::filesystem::path path, SerializationValue payload,
+    SaveCustomVersions custom_versions, SaveBackupMode backup_mode) const {
     const SaveSystemConfig config = impl_->config;
     std::shared_ptr<std::mutex> write_mutex = impl_->write_mutex;
     return std::async(
         std::launch::async,
-        [config, path = std::move(path),
+        [config, backup_mode, path = std::move(path),
          payload = std::move(payload),
          custom_versions = std::move(custom_versions),
          write_mutex = std::move(write_mutex)]() {
             std::scoped_lock lock(*write_mutex);
             return WriteSafely(
-                config, path, payload, custom_versions);
+                config, path, payload, custom_versions, backup_mode);
         });
 }
 

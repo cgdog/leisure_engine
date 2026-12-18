@@ -13,9 +13,11 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <condition_variable>
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -43,6 +45,8 @@ class WindowsVulkanAlphaCompositor::Impl {
   ~Impl() { Disable(); }
 
   bool Prepare(uint32_t width, uint32_t height) {
+    if (!DrainQueue())
+      return false;
     detail::WriteStartupTrace(
         "vulkan.windows_alpha.prepare.begin",
         "window_valid=" + std::to_string(window_ && IsWindow(window_)) +
@@ -77,6 +81,81 @@ class WindowsVulkanAlphaCompositor::Impl {
 
   bool Present(uint32_t width, uint32_t height, std::span<const uint8_t> pixels,
                bool source_bgra) {
+    return DrainQueue() && Draw(width, height, pixels, source_bgra);
+  }
+
+  bool QueuePresent(uint32_t width, uint32_t height,
+                    std::span<const uint8_t> pixels, bool source_bgra) {
+    std::unique_lock lock(queue_mutex_);
+    if (upload_failed_)
+      return false;
+    pending_.width = width;
+    pending_.height = height;
+    pending_.source_bgra = source_bgra;
+    pending_.pixels.assign(pixels.begin(), pixels.end());
+    has_pending_ = true;
+    if (upload_active_)
+      return true;
+    upload_active_ = true;
+    if (TrySubmitThreadpoolCallback(RunUpload, this, nullptr))
+      return true;
+    // No work was scheduled. The caller still owns a valid readback span.
+    has_pending_ = upload_active_ = false;
+    lock.unlock();
+    return Draw(width, height, pixels, source_bgra);
+  }
+
+  bool IsOperational() const {
+    const std::scoped_lock lock(queue_mutex_);
+    return !upload_failed_;
+  }
+
+ private:
+  struct PendingFrame {
+    std::vector<uint8_t> pixels;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    bool source_bgra = false;
+  };
+
+  static void CALLBACK RunUpload(PTP_CALLBACK_INSTANCE, void* context) {
+    static_cast<Impl*>(context)->UploadPendingFrames();
+  }
+
+  void UploadPendingFrames() {
+    std::unique_lock lock(queue_mutex_);
+    while (has_pending_ && !upload_failed_) {
+      std::swap(pending_, uploading_);
+      has_pending_ = false;
+      lock.unlock();
+      const bool trace = detail::IsStartupTraceEnabled();
+      const auto began = trace ? std::chrono::steady_clock::now()
+                               : std::chrono::steady_clock::time_point{};
+      const bool ok = Draw(uploading_.width, uploading_.height,
+                           uploading_.pixels, uploading_.source_bgra);
+      if (trace) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - began).count();
+        detail::WriteStartupTrace("vulkan.windows_alpha.upload",
+                                  "elapsed_us=" + std::to_string(elapsed) +
+                                  ";ok=" + std::to_string(ok));
+      }
+      lock.lock();
+      upload_failed_ = !ok;
+    }
+    upload_active_ = false;
+    queue_idle_.notify_all();
+  }
+
+  bool DrainQueue() {
+    std::unique_lock lock(queue_mutex_);
+    has_pending_ = false;
+    queue_idle_.wait(lock, [&] { return !upload_active_; });
+    return !upload_failed_;
+  }
+
+  bool Draw(uint32_t width, uint32_t height, std::span<const uint8_t> pixels,
+            bool source_bgra) {
     if (!window_ || !IsWindow(window_) || width == 0 ||
         height == 0) {
       LOG_ERROR("Windows Vulkan alpha compositor received an invalid frame");
@@ -167,7 +246,9 @@ class WindowsVulkanAlphaCompositor::Impl {
     return true;
   }
 
+ public:
   bool Disable() {
+    (void)DrainQueue();
     if (!composition_target_) {
       const bool restored = RestoreWindowRedirectionPolicy();
       ResetCompositionObjects();
@@ -371,6 +452,13 @@ class WindowsVulkanAlphaCompositor::Impl {
   uint32_t surface_width_ = 0;
   uint32_t surface_height_ = 0;
   bool redirection_policy_applied_ = false;
+  mutable std::mutex queue_mutex_;
+  std::condition_variable queue_idle_;
+  PendingFrame pending_;
+  PendingFrame uploading_;
+  bool has_pending_ = false;
+  bool upload_active_ = false;
+  bool upload_failed_ = false;
 };
 
 WindowsVulkanAlphaCompositor::WindowsVulkanAlphaCompositor(
@@ -387,6 +475,16 @@ bool WindowsVulkanAlphaCompositor::Present(
     uint32_t width, uint32_t height, std::span<const uint8_t> pixels,
     bool source_bgra) {
   return impl_ && impl_->Present(width, height, pixels, source_bgra);
+}
+
+bool WindowsVulkanAlphaCompositor::QueuePresent(
+    uint32_t width, uint32_t height, std::span<const uint8_t> pixels,
+    bool source_bgra) {
+  return impl_ && impl_->QueuePresent(width, height, pixels, source_bgra);
+}
+
+bool WindowsVulkanAlphaCompositor::IsOperational() const {
+  return impl_ && impl_->IsOperational();
 }
 
 bool WindowsVulkanAlphaCompositor::Disable() {

@@ -703,20 +703,24 @@ bool VulkanRHITexture::ReadData(void *out_data, size_t data_size,
          VK_SUCCESS;
     if (!ok) {
       LOG_ERROR("Failed to submit texture readback copy");
-    } else {
-      vkQueueWaitIdle(graphics_queue_);
+    } else if (vkQueueWaitIdle(graphics_queue_) != VK_SUCCESS) {
+      LOG_ERROR("Texture readback queue did not become idle");
+      ok = false;
     }
   }
 
   if (ok) {
-    vmaInvalidateAllocation(allocator_, staging_allocation, 0,
-                            static_cast<VkDeviceSize>(required_size));
     void *mapped = nullptr;
     ok = vmaMapMemory(allocator_, staging_allocation, &mapped) == VK_SUCCESS;
     if (!ok) {
       LOG_ERROR("Failed to map texture readback staging buffer");
     } else {
-      std::memcpy(out_data, mapped, required_size);
+      ok = vmaInvalidateAllocation(allocator_, staging_allocation, 0,
+                                    static_cast<VkDeviceSize>(required_size)) == VK_SUCCESS;
+      if (ok)
+        std::memcpy(out_data, mapped, required_size);
+      else
+        LOG_ERROR("Failed to invalidate texture readback staging buffer");
       vmaUnmapMemory(allocator_, staging_allocation);
     }
   }

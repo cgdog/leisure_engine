@@ -5,6 +5,8 @@
 #include <leisure/rhi/rhi_command_buffer.h>
 #include <leisure/scene/scene.h>
 
+#include "../src/core/linear_image_rgba.h"
+
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -18,6 +20,24 @@
 
 namespace leisure {
 namespace {
+
+TEST(LinearEnvironmentImageTest, PreservesLdrRgbTransferAndAlphaCoverage) {
+  std::array<uint8_t, 256 * 4> rgba{};
+  for (std::size_t value = 0; value < 256; ++value) {
+    rgba[4 * value] = static_cast<uint8_t>(value);
+    rgba[4 * value + 1] = static_cast<uint8_t>(255 - value);
+    rgba[4 * value + 2] = static_cast<uint8_t>(value);
+    rgba[4 * value + 3] = static_cast<uint8_t>(value);
+  }
+
+  const auto output = detail::LinearizeLdrImageRgba(rgba);
+  ASSERT_EQ(output.size(), rgba.size());
+  for (std::size_t i = 0; i < rgba.size(); ++i) {
+    const auto coverage = static_cast<float>(rgba[i]) / 255.0f;
+    const float expected = i % 4 == 3 ? coverage : std::pow(coverage, 2.2f);
+    EXPECT_EQ(output[i], expected) << "channel sample " << i;
+  }
+}
 
 TEST(TextureMipChainTest, BuildsCompleteLinearRgba8Chain) {
   std::vector<uint8_t> pixels(4u * 2u * 4u, 0u);
@@ -228,7 +248,7 @@ void WriteMinimalTriangleGLTFWithInvalidTextureSource(
 })";
 }
 
-void WriteMinimalTriangleGLTFWithExternalTexture(
+void WriteMinimalTriangleGLTFWithExternalTextures(
     const std::filesystem::path &path) {
   const std::filesystem::path buffer_path = path.parent_path() / "mesh.bin";
   {
@@ -243,6 +263,13 @@ void WriteMinimalTriangleGLTFWithExternalTexture(
                  static_cast<std::streamsize>(sizeof(indices)));
   }
   WriteTinyBmp(path.parent_path() / "albedo.bmp");
+  const std::array<uint8_t, 26> roughness = {
+      0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 32, 32,
+      255, 0, 0, 255, 0, 255, 0, 255,
+  };
+  std::ofstream texture(path.parent_path() / "roughness.tga", std::ios::binary);
+  texture.write(reinterpret_cast<const char *>(roughness.data()),
+                static_cast<std::streamsize>(roughness.size()));
 
   std::ofstream file(path, std::ios::binary | std::ios::trunc);
   file <<
@@ -269,12 +296,13 @@ void WriteMinimalTriangleGLTFWithExternalTexture(
       "type": "SCALAR"
     }
   ],
-  "images": [{"uri": "albedo.bmp"}],
-  "textures": [{"source": 0}],
+  "images": [{"uri": "albedo.bmp"}, {"uri": "roughness.tga"}],
+  "textures": [{"source": 0}, {"source": 1}],
   "materials": [
     {
       "pbrMetallicRoughness": {
-        "baseColorTexture": {"index": 0}
+        "baseColorTexture": {"index": 0},
+        "metallicRoughnessTexture": {"index": 1}
       }
     }
   ],
@@ -779,7 +807,7 @@ TEST(ResourceManagerTest,
       u8"leisure_resource_manager_prepared_model_鱼缸 🐟";
   std::filesystem::remove_all(root);
   std::filesystem::create_directories(root / "models");
-  WriteMinimalTriangleGLTFWithExternalTexture(
+  WriteMinimalTriangleGLTFWithExternalTextures(
       root / "models" / u8"群游 🐠.gltf");
 
   ResourceLocator locator;
@@ -789,15 +817,21 @@ TEST(ResourceManagerTest,
   PreparedModel prepared =
       resources.PrepareModel("game://models/群游 🐠.gltf");
   ASSERT_TRUE(prepared.IsValid()) << prepared.GetError();
-  EXPECT_EQ(prepared.GetTextureCount(), 1u);
+  EXPECT_EQ(prepared.GetTextureCount(), 2u);
   EXPECT_EQ(resources.GetModelCount(), 0u);
   EXPECT_EQ(resources.GetTextureCount(), 0u);
 
   const PreparedModelCommitResult pending =
-      resources.CommitPreparedModelStep(&prepared, 0);
+      resources.CommitPreparedModelStep(&prepared, 0, 3);
   EXPECT_EQ(pending.status, PreparedModelCommitStatus::InProgress);
   EXPECT_EQ(pending.committed_textures, 0u);
-  EXPECT_EQ(pending.total_textures, 1u);
+  EXPECT_EQ(pending.total_textures, 2u);
+  EXPECT_EQ(pending.started_uploads, 0u);
+
+  const auto paused = resources.CommitPreparedModelStep(&prepared, 2, 0);
+  EXPECT_EQ(paused.status, PreparedModelCommitStatus::InProgress);
+  EXPECT_EQ(paused.committed_textures, 0u);
+  EXPECT_EQ(paused.started_uploads, 0u);
 
   ResourceManager other_resources(nullptr, locator);
   const PreparedModelCommitResult wrong_manager =
@@ -806,24 +840,35 @@ TEST(ResourceManagerTest,
   EXPECT_NE(other_resources.GetLastError().find("original ResourceManager"),
             std::string::npos);
 
-  const PreparedModelCommitResult completed =
-      resources.CommitPreparedModelStep(&prepared, 1);
+  const auto partial = resources.CommitPreparedModelStep(&prepared, 1, 2);
+  EXPECT_EQ(partial.status, PreparedModelCommitStatus::InProgress);
+  EXPECT_EQ(partial.committed_textures, 1u);
+  EXPECT_EQ(partial.started_uploads, 1u);
+  EXPECT_FALSE(partial.model.IsValid());
+  EXPECT_EQ(resources.GetModelCount(), 0u);
+
+  const auto completed = resources.CommitPreparedModelStep(&prepared);
   EXPECT_EQ(completed.status, PreparedModelCommitStatus::Complete);
-  EXPECT_EQ(completed.committed_textures, 1u);
+  EXPECT_EQ(completed.committed_textures, 2u);
+  EXPECT_EQ(completed.started_uploads, 1u);
   const ModelResourceHandle handle = completed.model;
   ASSERT_TRUE(handle.IsValid()) << resources.GetLastError();
   const ModelResource *model = resources.GetModel(handle);
   ASSERT_NE(model, nullptr);
   EXPECT_EQ(model->GetPath(), DiagnosticPath(std::filesystem::canonical(
       root / "models" / u8"群游 🐠.gltf")));
-  ASSERT_EQ(model->GetTextures().size(), 1u);
+  ASSERT_EQ(model->GetTextures().size(), 2u);
   const Texture *texture = resources.GetTexture(model->GetTextures()[0]);
   ASSERT_NE(texture, nullptr);
   EXPECT_TRUE(texture->IsLoaded());
   EXPECT_EQ(texture->GetInfo().width, 1u);
   EXPECT_EQ(texture->GetInfo().height, 1u);
+  const Texture *roughness = resources.GetTexture(model->GetTextures()[1]);
+  ASSERT_NE(roughness, nullptr);
+  EXPECT_EQ(roughness->GetInfo().width, 2u);
+  EXPECT_EQ(roughness->GetInfo().height, 1u);
   EXPECT_EQ(resources.GetModelCount(), 1u);
-  EXPECT_EQ(resources.GetTextureCount(), 1u);
+  EXPECT_EQ(resources.GetTextureCount(), 2u);
 
   const ModelResourceHandle cached =
       resources.LoadModel("game://models/群游 🐠.gltf");

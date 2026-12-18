@@ -41,6 +41,8 @@ namespace leisure {
          */
         bool Begin(const RHICommandBufferBeginInfo& begin_info = {}) override;
         RHICommandBufferLevel GetLevel() const override;
+        std::unique_ptr<IRHIImageReadback>
+        RecordImageReadback(const RHIImageReadbackSource &source) override;
 
         /**
          * @brief Ends recording commands.

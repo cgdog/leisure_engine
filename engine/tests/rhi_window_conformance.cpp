@@ -292,6 +292,8 @@ BackendResult RunBackend(RHIBackend backend, uint32_t width, uint32_t height) {
         result.messages.push_back("failed to transition backbuffer to present");
         return result;
     }
+    auto staged = command_buffer->RecordImageReadback(
+        {.swapchain = swapchain.get(), .image_index = image_index});
     if (!command_buffer->End()) {
         result.messages.push_back("failed to end command buffer");
         return result;
@@ -324,6 +326,16 @@ BackendResult RunBackend(RHIBackend backend, uint32_t width, uint32_t height) {
         if (!result.capture_has_pixels) {
             result.messages.push_back("swapchain capture returned no pixels");
             return result;
+        }
+        if (backend != RHIBackend::Metal) {
+            RHISwapchainCapture deferred;
+            if (!staged || !staged->Read(deferred) ||
+                deferred.width != capture.width || deferred.height != capture.height ||
+                deferred.rgba8 != capture.rgba8) {
+                result.messages.push_back("recorded copy differs from same-frame capture");
+                return result;
+            }
+            result.messages.push_back("recorded and synchronous swapchain bytes match");
         }
     }
 

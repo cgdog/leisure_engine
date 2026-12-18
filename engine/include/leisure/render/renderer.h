@@ -10,6 +10,7 @@
 #include "leisure/render/shader.h"
 #include "leisure/render/still_photo.h"
 #include "leisure/rhi/rhi_buffer.h"
+#include "leisure/rhi/rhi_image_readback.h"
 #include "leisure/rhi/rhi_constants.h"
 #include "leisure/rhi/rhi_pipeline.h"
 #include "leisure/rhi/rhi_shader.h"
@@ -635,6 +636,10 @@ public:
   /** Arm only the next extracted frame. The caller reads the image after its fence. */
   virtual bool SupportsStillPhoto(const RenderFrameData &) { return false; }
   virtual void PrepareStillPhoto(const StillPhotoSettings &) {}
+  /** Consume the recorded target on success. A null result leaves it
+   * available to ReadStillPhoto after waiting for this frame. */
+  virtual std::unique_ptr<IRHIImageReadback>
+  RecordStillPhotoReadback(IRHICommandBuffer &) { return {}; }
   virtual bool ReadStillPhoto(RHISwapchainCapture &) { return false; }
 };
 } // namespace leisure

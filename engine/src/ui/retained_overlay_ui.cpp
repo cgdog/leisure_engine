@@ -1608,24 +1608,73 @@ size_t NextUtf8Boundary(std::string_view text, size_t index) {
     return index;
 }
 
-bool DeletePreviousUtf8Codepoint(std::string& text, size_t& caret) {
-    caret = ClampUtf8Boundary(text, caret);
-    if (caret == 0) {
-        return false;
+std::optional<OverlayShapedLine> MeasureInputLine(
+    std::string_view text, const OverlayTextStyle& style,
+    const OverlayShapedLineMeasure& measure) {
+    if (!measure || text.empty() || text.find('\n') != text.npos) {
+        return std::nullopt;
     }
-    const size_t previous = PreviousUtf8Boundary(text, caret);
-    text.erase(previous, caret - previous);
-    caret = previous;
-    return true;
+    auto shaped = measure(text, style);
+    if (shaped && !detail::IsUsableShapedLine(text, *shaped)) shaped.reset();
+    return shaped;
 }
 
-bool DeleteNextUtf8Codepoint(std::string& text, size_t& caret) {
-    caret = ClampUtf8Boundary(text, caret);
-    if (caret >= text.size()) {
-        return false;
+const OverlayTextCluster* ClusterAt(
+    const OverlayShapedLine& shaped, size_t byte_index) {
+    const auto cluster = std::ranges::upper_bound(
+        shaped.clusters, byte_index, {}, &OverlayTextCluster::utf8_end);
+    return cluster == shaped.clusters.end() ? nullptr : &*cluster;
+}
+
+size_t ClampInputBoundary(
+    std::string_view text, size_t index,
+    const std::optional<OverlayShapedLine>& shaped, bool trailing = false) {
+    if (shaped) {
+        if (const auto* cluster = ClusterAt(*shaped, index)) {
+            if (index != cluster->utf8_begin) {
+                return trailing ? cluster->utf8_end : cluster->utf8_begin;
+            }
+        }
     }
-    const size_t next = NextUtf8Boundary(text, caret);
-    text.erase(caret, next - caret);
+    return ClampUtf8Boundary(text, index);
+}
+
+size_t AdjacentInputBoundary(
+    std::string_view text, size_t index,
+    const std::optional<OverlayShapedLine>& shaped, bool forward) {
+    if (!shaped) {
+        return forward ? NextUtf8Boundary(text, index)
+                       : PreviousUtf8Boundary(text, index);
+    }
+    if (!forward && index == 0) return 0;
+    if (const auto* cluster = ClusterAt(*shaped, forward ? index : index - 1)) {
+        return forward ? cluster->utf8_end : cluster->utf8_begin;
+    }
+    return text.size();
+}
+
+void NormalizeInputBoundaries(
+    InputFieldData& input, const std::optional<OverlayShapedLine>& shaped,
+    bool after_edit = false) {
+    const size_t caret = input.caret_byte_index;
+    const size_t anchor = input.selection_anchor_byte_index;
+    const bool selected = input.has_selection && caret != anchor;
+    input.caret_byte_index = ClampInputBoundary(
+        input.text, caret, shaped, selected ? caret > anchor : after_edit);
+    input.selection_anchor_byte_index = ClampInputBoundary(
+        input.text, anchor, shaped, selected ? anchor > caret : after_edit);
+}
+
+bool DeleteAdjacentInputCluster(
+    InputFieldData& input, const std::optional<OverlayShapedLine>& shaped,
+    bool forward) {
+    const size_t caret = input.caret_byte_index;
+    const size_t adjacent = AdjacentInputBoundary(input.text, caret, shaped, forward);
+    const size_t start = std::min(caret, adjacent);
+    const size_t end = std::max(caret, adjacent);
+    if (start == end) return false;
+    input.text.erase(start, end - start);
+    input.caret_byte_index = start;
     return true;
 }
 
@@ -1712,12 +1761,10 @@ bool InsertInputText(InputFieldData& input, std::string_view text) {
     return true;
 }
 
-std::string BuildInputDisplayText(const InputFieldData& input) {
+std::string BuildInputDisplayText(const InputFieldData& input, size_t anchor) {
     if (!input.composing || input.composition_text.empty()) {
         return input.text;
     }
-    const size_t anchor =
-        ClampUtf8Boundary(input.text, input.composition_anchor_byte_index);
     std::string display;
     display.reserve(input.text.size() + input.composition_text.size());
     display.append(input.text.data(), anchor);
@@ -1915,48 +1962,69 @@ OverlayTextStyle TextStyleFromResolved(const ResolvedStyle& style) {
 struct InputTextGeometry {
     OverlayTextStyle text_style;
     std::string display_text;
+    std::optional<OverlayShapedLine> display_line;
+    size_t composition_anchor = 0;
     float text_start_x = 0.0f;
     float text_y = 0.0f;
     float line_height = 1.0f;
     float caret_x = 0.0f;
     float composition_start_x = 0.0f;
     float composition_end_x = 0.0f;
+    float selection_start_x = 0.0f;
+    float selection_end_x = 0.0f;
     bool composition_active = false;
 };
 
 float MeasureInputPrefixWidth(
-    const InputFieldData& input, size_t byte_index,
+    std::string_view text, size_t byte_index,
     const OverlayTextStyle& text_style,
     const std::function<Vec2(
         std::string_view, const OverlayTextStyle&)>& measure_text) {
-    byte_index = ClampUtf8Boundary(input.text, byte_index);
+    byte_index = ClampUtf8Boundary(text, byte_index);
     return byte_index == 0 ?
         0.0f :
-        measure_text(
-            std::string_view(input.text).substr(0, byte_index), text_style)
-            .x;
+        measure_text(text.substr(0, byte_index), text_style).x;
+}
+
+float InputClusterX(
+    const OverlayShapedLine& line, size_t byte_index, bool trailing) {
+    if (const auto* cluster = ClusterAt(line, byte_index)) {
+        return trailing && byte_index != cluster->utf8_begin
+            ? cluster->x_end : cluster->x_begin;
+    }
+    return line.advance;
 }
 
 InputTextGeometry ResolveInputTextGeometry(
     const UiNode& node, const InputFieldData& input,
     const std::function<Vec2(
         std::string_view, const OverlayTextStyle&)>& measure_text,
-    const std::function<float(const OverlayTextStyle&)>& measure_line_height) {
+    const std::function<float(const OverlayTextStyle&)>& measure_line_height,
+    const OverlayShapedLineMeasure& measure_shaped_line) {
     InputTextGeometry geometry;
     geometry.text_style = TextStyleFromResolved(node.resolved_style);
-    geometry.display_text = BuildInputDisplayText(input);
+    auto committed = MeasureInputLine(input.text, geometry.text_style, measure_shaped_line);
     geometry.composition_active =
         input.composing && !input.composition_text.empty();
+    geometry.composition_anchor = ClampInputBoundary(
+        input.text, input.composition_anchor_byte_index, committed);
+    const size_t caret = ClampInputBoundary(input.text, input.caret_byte_index, committed);
+    geometry.display_text = BuildInputDisplayText(input, geometry.composition_anchor);
+    geometry.display_line = geometry.composition_active
+        ? MeasureInputLine(geometry.display_text, geometry.text_style, measure_shaped_line)
+        : std::move(committed);
 
-    const float text_width = geometry.display_text.empty() ?
+    const float text_width = geometry.display_line ? geometry.display_line->advance :
+        geometry.display_text.empty() ?
         0.0f : measure_text(geometry.display_text, geometry.text_style).x;
     const float content_width = RectWidth(node.layout.content_box);
+    const float spare_width = geometry.display_line ? content_width - text_width :
+        std::max(0.0f, content_width - text_width);
     geometry.text_start_x = node.layout.content_box.min.x;
     if (node.resolved_style.text_align == TextAlign::Center) {
-        geometry.text_start_x +=
-            std::max(0.0f, (content_width - text_width) * 0.5f);
+        geometry.text_start_x += spare_width * 0.5f;
     } else if (node.resolved_style.text_align == TextAlign::Right) {
-        geometry.text_start_x += std::max(0.0f, content_width - text_width);
+        geometry.text_start_x += spare_width;
     }
 
     geometry.line_height = std::min(
@@ -1969,20 +2037,30 @@ InputTextGeometry ResolveInputTextGeometry(
             (RectHeight(node.layout.content_box) - geometry.line_height) *
                 0.5f);
 
-    const size_t caret =
-        ClampUtf8Boundary(input.text, input.caret_byte_index);
-    geometry.caret_x = geometry.text_start_x + MeasureInputPrefixWidth(
-        input, caret, geometry.text_style, measure_text);
+    const auto text_x = [&](size_t index, bool trailing = false) {
+        if (geometry.display_line) {
+            if (geometry.composition_active && index > geometry.composition_anchor) {
+                index += input.composition_text.size();
+            }
+            return geometry.text_start_x + InputClusterX(*geometry.display_line, index, trailing);
+        }
+        return geometry.text_start_x + MeasureInputPrefixWidth(
+            input.text, index, geometry.text_style, measure_text);
+    };
+    geometry.caret_x = text_x(caret);
+    const InputSelectionRange selection = GetInputSelection(input);
+    if (selection.active) {
+        geometry.selection_start_x = text_x(selection.start);
+        geometry.selection_end_x = text_x(selection.end, true);
+    }
     if (geometry.composition_active) {
-        const size_t composition_anchor = ClampUtf8Boundary(
-            input.text, input.composition_anchor_byte_index);
-        geometry.composition_start_x =
-            geometry.text_start_x + MeasureInputPrefixWidth(
-                input, composition_anchor, geometry.text_style,
-                measure_text);
-        geometry.composition_end_x =
-            geometry.composition_start_x +
-            measure_text(input.composition_text, geometry.text_style).x;
+        geometry.composition_start_x = text_x(geometry.composition_anchor);
+        geometry.composition_end_x = geometry.display_line
+            ? geometry.text_start_x + InputClusterX(
+                *geometry.display_line,
+                geometry.composition_anchor + input.composition_text.size(), true)
+            : geometry.composition_start_x +
+                measure_text(input.composition_text, geometry.text_style).x;
         geometry.caret_x = geometry.composition_end_x;
     }
     geometry.caret_x = std::clamp(
@@ -3489,7 +3567,7 @@ std::optional<UiTextInputArea> UiContext::GetTextInputArea() {
     }
 
     const InputTextGeometry geometry = ResolveInputTextGeometry(
-        node, *input, measure_text_, measure_line_height_);
+        node, *input, measure_text_, measure_line_height_, measure_shaped_line_);
     return UiTextInputArea{
         .rect = node.layout.content_box,
         .cursor_offset = geometry.caret_x - node.layout.content_box.min.x,
@@ -3532,13 +3610,15 @@ TextureHandle UiContext::LoadTexture(std::string_view path) {
 
 void UiContext::SetTextMeasureCallbacks(
     std::function<Vec2(std::string_view, const OverlayTextStyle&)> measure,
-    std::function<float(const OverlayTextStyle&)> line_height) {
+    std::function<float(const OverlayTextStyle&)> line_height,
+    OverlayShapedLineMeasure shaped_line) {
     if (measure) {
         measure_text_ = std::move(measure);
     }
     if (line_height) {
         measure_line_height_ = std::move(line_height);
     }
+    measure_shaped_line_ = std::move(shaped_line);
     wrapped_text_layouts_.clear();
     tree_.MarkSubtreeDirty(tree_.GetRoot(), DirtyFlags::Text |
                                DirtyFlags::Layout | DirtyFlags::Paint);
@@ -3837,8 +3917,14 @@ const UiContext::WrappedTextLayout& UiContext::ResolveWrappedText(
     // Unlike the immediate helper's unconstrained width, a retained box with
     // no content width cannot display text. Keep it empty, without a loop.
     if (text.empty() || max_width <= 0.0f) return cached;
-    const auto lines = detail::WrapTextLines(text, max_width,
-        [&](std::string_view line) { return measure_text_(line, style).x; });
+    const auto measure_width = [&](std::string_view line) {
+        return measure_text_(line, style).x;
+    };
+    const auto lines = measure_shaped_line_
+        ? detail::WrapTextLines(text, max_width, measure_width, [&](std::string_view line) {
+            return measure_shaped_line_(line, style);
+        })
+        : detail::WrapTextLines(text, max_width, measure_width);
     for (size_t i = 0; i < lines.size(); ++i) {
         if (i != 0) cached.text += '\n';
         cached.text.append(lines[i]);
@@ -3861,10 +3947,15 @@ Vec2 UiContext::MeasureTextNode(const UiNode& node, float max_width) {
     }
     // InputField retains its horizontal caret/IME scrolling contract.
     if (const auto* input = std::get_if<InputFieldData>(&node.data)) {
-        const std::string text = BuildInputDisplayText(*input);
+        const auto style = TextStyleFromResolved(node.resolved_style);
+        const auto committed = input->composing
+            ? MeasureInputLine(input->text, style, measure_shaped_line_)
+            : std::nullopt;
+        const std::string text = BuildInputDisplayText(*input, ClampInputBoundary(
+            input->text, input->composition_anchor_byte_index, committed));
         if (text.empty()) return Vec2(0.0f);
         ++stats_.text_layout_count;
-        return measure_text_(text, TextStyleFromResolved(node.resolved_style));
+        return measure_text_(text, style);
     }
     return Vec2(0.0f);
 }
@@ -4900,6 +4991,28 @@ size_t UiContext::InputCaretFromPosition(
         return 0;
     }
     OverlayTextStyle text_style = TextStyleFromResolved(node.resolved_style);
+    if (measure_shaped_line_) {
+        const auto geometry = ResolveInputTextGeometry(
+            node, input, measure_text_, measure_line_height_, measure_shaped_line_);
+        if (geometry.display_line) {
+            size_t display_byte = geometry.display_text.size();
+            const float x = position.x - geometry.text_start_x;
+            for (const auto& cluster : geometry.display_line->clusters) {
+                if (x < cluster.x_begin + (cluster.x_end - cluster.x_begin) * 0.5f) {
+                    display_byte = cluster.utf8_begin;
+                    break;
+                }
+            }
+            if (!geometry.composition_active || display_byte <= geometry.composition_anchor) {
+                return display_byte;
+            }
+            const size_t composition_end =
+                geometry.composition_anchor + input.composition_text.size();
+            return display_byte <= composition_end
+                ? geometry.composition_anchor
+                : display_byte - input.composition_text.size();
+        }
+    }
     const float text_width = measure_text_(input.text, text_style).x;
     const float content_width = RectWidth(node.layout.content_box);
     float text_start_x = node.layout.content_box.min.x;
@@ -5106,20 +5219,16 @@ void UiContext::PaintNode(NodeId id, UiDrawList& out) {
                 style.border_radius, id, 1.0f);
         }
         const InputTextGeometry geometry = ResolveInputTextGeometry(
-            node, *input, measure_text_, measure_line_height_);
-        auto prefix_width = [&](size_t byte_index) {
-            return MeasureInputPrefixWidth(
-                *input, byte_index, geometry.text_style, measure_text_);
-        };
+            node, *input, measure_text_, measure_line_height_, measure_shaped_line_);
         if (HasFlag(node.state, UiStateFlags::Focused)) {
             const InputSelectionRange selection = GetInputSelection(*input);
             if (selection.active) {
                 const float selection_min_x = std::clamp(
-                    geometry.text_start_x + prefix_width(selection.start),
+                    geometry.selection_start_x,
                     node.layout.content_box.min.x,
                     node.layout.content_box.max.x);
                 const float selection_max_x = std::clamp(
-                    geometry.text_start_x + prefix_width(selection.end),
+                    geometry.selection_end_x,
                     node.layout.content_box.min.x,
                     node.layout.content_box.max.x);
                 if (selection_max_x > selection_min_x) {
@@ -6837,10 +6946,9 @@ bool UiContext::HandleFocusedInputFieldKey(const UiKeyEvent& key) {
     bool shortcut_consumed = false;
     const bool extend_selection =
         (key.modifiers & ToMask(InputModifier::Shift)) != 0;
-    input->caret_byte_index =
-        ClampUtf8Boundary(input->text, input->caret_byte_index);
-    input->selection_anchor_byte_index =
-        ClampUtf8Boundary(input->text, input->selection_anchor_byte_index);
+    const auto style = TextStyleFromResolved(node->resolved_style);
+    const auto shaped = MeasureInputLine(input->text, style, measure_shaped_line_);
+    NormalizeInputBoundaries(*input, shaped);
     const size_t before_caret = input->caret_byte_index;
     const InputSelectionRange before_selection = GetInputSelection(*input);
     const bool primary_shortcut = IsPrimaryShortcut(key.modifiers);
@@ -6882,14 +6990,14 @@ bool UiContext::HandleFocusedInputFieldKey(const UiKeyEvent& key) {
         case KeyCode::Left: {
             const size_t next = before_selection.active && !extend_selection
                 ? before_selection.start
-                : PreviousUtf8Boundary(input->text, input->caret_byte_index);
+                : AdjacentInputBoundary(input->text, input->caret_byte_index, shaped, false);
             SetInputCaret(*input, next, extend_selection);
             break;
         }
         case KeyCode::Right: {
             const size_t next = before_selection.active && !extend_selection
                 ? before_selection.end
-                : NextUtf8Boundary(input->text, input->caret_byte_index);
+                : AdjacentInputBoundary(input->text, input->caret_byte_index, shaped, true);
             SetInputCaret(*input, next, extend_selection);
             break;
         }
@@ -6901,14 +7009,12 @@ bool UiContext::HandleFocusedInputFieldKey(const UiKeyEvent& key) {
             break;
         case KeyCode::Backspace:
             text_changed = DeleteInputSelection(*input) ||
-                           DeletePreviousUtf8Codepoint(
-                               input->text, input->caret_byte_index);
+                           DeleteAdjacentInputCluster(*input, shaped, false);
             caret_changed = text_changed;
             break;
         case KeyCode::Delete:
             text_changed = DeleteInputSelection(*input) ||
-                           DeleteNextUtf8Codepoint(
-                               input->text, input->caret_byte_index);
+                           DeleteAdjacentInputCluster(*input, shaped, true);
             caret_changed = text_changed;
             break;
         case KeyCode::Enter:
@@ -6920,6 +7026,11 @@ bool UiContext::HandleFocusedInputFieldKey(const UiKeyEvent& key) {
             break;
     }
 
+    if (text_changed) {
+        NormalizeInputBoundaries(
+            *input, MeasureInputLine(input->text, style, measure_shaped_line_), true);
+        ClearInputSelection(*input);
+    }
     const InputSelectionRange after_selection = GetInputSelection(*input);
     caret_changed = caret_changed || before_caret != input->caret_byte_index ||
                     before_selection.active != after_selection.active ||
@@ -6947,8 +7058,9 @@ void UiContext::ProcessTextEvents(
         if (UiNode* node = tree_.Get(focused_)) {
             if (auto* input_field =
                     std::get_if<InputFieldData>(&node->data)) {
-                input_field->caret_byte_index = ClampUtf8Boundary(
-                    input_field->text, input_field->caret_byte_index);
+                const auto style = TextStyleFromResolved(node->resolved_style);
+                NormalizeInputBoundaries(*input_field,
+                    MeasureInputLine(input_field->text, style, measure_shaped_line_));
                 ClearInputComposition(*input_field);
                 bool text_changed = DeleteInputSelection(*input_field);
                 for (const std::string& text : events) {
@@ -6963,6 +7075,9 @@ void UiContext::ProcessTextEvents(
                 }
                 ClearInputSelection(*input_field);
                 if (text_changed) {
+                    NormalizeInputBoundaries(*input_field, MeasureInputLine(
+                        input_field->text, style, measure_shaped_line_), true);
+                    ClearInputSelection(*input_field);
                     tree_.MarkDirty(
                         focused_, DirtyFlags::Text | DirtyFlags::Layout |
                                       DirtyFlags::Paint);
@@ -6988,16 +7103,15 @@ void UiContext::ProcessTextCompositionEvents(
                     std::get_if<InputFieldData>(&node->data)) {
                 bool text_changed = false;
                 bool composition_changed = false;
-                input_field->caret_byte_index = ClampUtf8Boundary(
-                    input_field->text, input_field->caret_byte_index);
-                input_field->selection_anchor_byte_index =
-                    ClampUtf8Boundary(
-                        input_field->text,
-                        input_field->selection_anchor_byte_index);
+                const auto style = TextStyleFromResolved(node->resolved_style);
+                const auto initial_shape =
+                    MeasureInputLine(input_field->text, style, measure_shaped_line_);
+                NormalizeInputBoundaries(*input_field, initial_shape);
                 input_field->composition_anchor_byte_index =
-                    ClampUtf8Boundary(
+                    ClampInputBoundary(
                         input_field->text,
-                        input_field->composition_anchor_byte_index);
+                        input_field->composition_anchor_byte_index,
+                        initial_shape);
                 for (const UiTextCompositionEvent& composition : events) {
                     result.keyboard_consumed = true;
                     switch (composition.type) {
@@ -7012,11 +7126,8 @@ void UiContext::ProcessTextCompositionEvents(
                                 }
                             } else {
                                 if (!input_field->composing) {
-                                    input_field
-                                        ->composition_anchor_byte_index =
-                                        ClampUtf8Boundary(
-                                            input_field->text,
-                                            input_field->caret_byte_index);
+                                    input_field->composition_anchor_byte_index =
+                                        input_field->caret_byte_index;
                                 }
                                 if (!input_field->composing ||
                                     input_field->composition_text !=
@@ -7043,10 +7154,12 @@ void UiContext::ProcessTextCompositionEvents(
                                         ->composition_anchor_byte_index,
                                     false);
                             }
-                            text_changed =
-                                InsertInputText(
-                                    *input_field, committed) ||
-                                text_changed;
+                            if (InsertInputText(*input_field, committed)) {
+                                NormalizeInputBoundaries(*input_field, MeasureInputLine(
+                                    input_field->text, style, measure_shaped_line_), true);
+                                ClearInputSelection(*input_field);
+                                text_changed = true;
+                            }
                             if (input_field->composing ||
                                 !input_field->composition_text.empty()) {
                                 composition_changed = true;

@@ -3111,6 +3111,102 @@ TEST(RetainedOverlayUiTest, InputFieldCaretEditsAtUtf8Boundaries) {
     EXPECT_EQ(ui.GetText(input), "A");
 }
 
+std::optional<OverlayShapedLine> ThaiInputMetrics(
+    std::string_view text, const OverlayTextStyle&) {
+    if (text.find("ก") == std::string_view::npos) return std::nullopt;
+    OverlayShapedLine result;
+    for (size_t start = 0; start < text.size();) {
+        const auto rest = text.substr(start);
+        const bool stacked = rest.starts_with("ก้");
+        const bool base = rest.starts_with("ก");
+        const size_t length = stacked ? std::string_view("ก้").size()
+            : base ? std::string_view("ก").size() : 1;
+        const float width = stacked ? 30.0f : base ? 18.0f : 10.0f;
+        result.clusters.push_back(
+            {start, start + length, result.advance, result.advance + width, false});
+        result.advance += width;
+        start += length;
+    }
+    return result;
+}
+
+void InstallThaiInputMetrics(UiContext& ui) {
+    ui.SetTextMeasureCallbacks(
+        [](std::string_view text, const OverlayTextStyle& style) {
+            if (const auto shaped = ThaiInputMetrics(text, style)) {
+                return Vec2(shaped->advance, 20.0f);
+            }
+            return Vec2(static_cast<float>(text.size()) * 10.0f, 20.0f);
+        },
+        [](const OverlayTextStyle&) { return 20.0f; },
+        ThaiInputMetrics);
+}
+
+TEST(RetainedOverlayUiTest, ThaiInputHitSelectionClipboardAndErasureUseClusters) {
+    UiContext ui;
+    InstallThaiInputMetrics(ui);
+    const NodeId node = ui.CreateInputField("Thai", "Aก้B");
+    ui.SetLayout(node, FixedLayout(0, 0, 180, 28));
+    ui.Tree().AddChild(ui.Tree().GetRoot(), node);
+    ui.LayoutIfNeeded();
+    const float left = ui.GetLayout(node)->content_box.min.x;
+    const float y = ui.GetLayout(node)->content_box.min.y + 8;
+    const auto click = [&](float x) {
+        ui.ProcessInput(ClickFrame({left + x, y}, UiPointerEventType::Down));
+        ui.ProcessInput(ClickFrame({left + x, y}, UiPointerEventType::Up));
+    };
+    const auto& input = std::get<InputFieldData>(ui.Tree().GetChecked(node).data);
+    click(17.0f); // First half of visual cluster [10, 40].
+    EXPECT_EQ(input.caret_byte_index, 1u);
+    ui.ProcessInput(KeyFrame(KeyCode::Right));
+    EXPECT_EQ(input.caret_byte_index, std::string_view("Aก้").size());
+    const auto area = ui.GetTextInputArea();
+    ASSERT_TRUE(area);
+    EXPECT_FLOAT_EQ(area->cursor_offset, 40.0f);
+
+    ui.ProcessInput(KeyFrame(KeyCode::Left, UiKeyEventType::Down, ToMask(InputModifier::Shift)));
+    UiDrawList draw;
+    ui.BuildDrawList(draw);
+    EXPECT_TRUE(std::ranges::any_of(draw.Commands(), [&](const auto& command) {
+        return command.type == UiDrawCommandType::Rect && command.source == node &&
+               command.rect.min.x == left + 10.0f && command.rect.max.x == left + 40.0f;
+    }));
+    ui.ProcessInput(KeyFrame(KeyCode::C, UiKeyEventType::Down, ToMask(InputModifier::Control)));
+    ui.ProcessInput(KeyFrame(KeyCode::Delete));
+    EXPECT_EQ(ui.GetText(node), "AB");
+    ui.ProcessInput(KeyFrame(KeyCode::V, UiKeyEventType::Down, ToMask(InputModifier::Control)));
+    EXPECT_EQ(ui.GetText(node), "Aก้B");
+    ui.ProcessInput(KeyFrame(KeyCode::Backspace));
+    EXPECT_EQ(ui.GetText(node), "AB");
+
+    ui.SetText(node, "Aก้B");
+    click(32.0f);
+    EXPECT_EQ(input.caret_byte_index, std::string_view("Aก้").size());
+    ui.ProcessInput(KeyFrame(KeyCode::Left));
+    ui.ProcessInput(KeyFrame(KeyCode::Delete));
+    EXPECT_EQ(ui.GetText(node), "AB");
+}
+
+TEST(RetainedOverlayUiTest, ThaiImeCombiningMarkUsesComposedClusterGeometry) {
+    UiContext ui;
+    InstallThaiInputMetrics(ui);
+    const NodeId node = ui.CreateInputField("Thai", "AกB");
+    ui.SetLayout(node, FixedLayout(0, 0, 180, 28));
+    ui.Tree().AddChild(ui.Tree().GetRoot(), node);
+    ui.SetFocused(node);
+    ui.ProcessInput(KeyFrame(KeyCode::Left));
+    ui.ProcessInput(CompositionFrame(UiTextCompositionEventType::Update, "้"));
+    EXPECT_EQ(ui.GetText(node), "AกB");
+    const auto area = ui.GetTextInputArea();
+    ASSERT_TRUE(area);
+    EXPECT_FLOAT_EQ(area->cursor_offset, 40.0f);
+
+    ui.ProcessInput(CompositionFrame(UiTextCompositionEventType::Commit, "้"));
+    EXPECT_EQ(ui.GetText(node), "Aก้B");
+    ui.ProcessInput(KeyFrame(KeyCode::Backspace));
+    EXPECT_EQ(ui.GetText(node), "AB");
+}
+
 TEST(RetainedOverlayUiTest, InputFieldHomeEndAndArrowsStayInsideField) {
     UiContext ui;
     NodeId input = ui.CreateInputField("Name", "AB");

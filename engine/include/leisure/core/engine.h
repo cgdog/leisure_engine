@@ -40,6 +40,12 @@ namespace leisure {
     class Renderer;
     class ResourceManager;
     class ToolUIBackend;
+    namespace tooling { class FrameCaptureQueue; }
+    namespace detail { class GpuFrameTrace; }
+
+    /** A ticket is Pending until its requested frame has been copied and
+     * published. Unknown includes zero and expired completion history. */
+    enum class FrameCaptureStatus : uint8_t { Unknown, Pending, Saved, Failed };
 
     /** Observable lifecycle state of one Engine instance. */
     enum class EngineState : uint8_t {
@@ -229,6 +235,8 @@ namespace leisure {
         double platform_event_diagnostic_threshold_ms = 0.0;
         bool enable_performance_stats = false;
         PerformanceStatsConfig performance_stats;
+        /** If a trace stream is open, records fence-correlated GPU frame markers. */
+        bool enable_gpu_frame_trace = false;
         /** Engine-owned tagged allocators and frame arena settings. */
         MemorySystemConfig memory;
         bool enable_physics = false;
@@ -400,6 +408,20 @@ namespace leisure {
          * Readback or filesystem failures during an optical exposure leave it unpublished. */
         bool RequestStillPhoto(std::string output_path, const StillPhotoSettings &settings);
         const auto &PendingStillPhoto() const { return pending_still_photo_; }
+
+        /** Request the next ordinary rendered frame, optionally through the
+         * still-photo lens. Call on the engine thread before rendering.
+         * Returns zero on invalid settings, conflicting paths or a full queue.
+         * Four requests can be outstanding, including at most one optical and
+         * two displayed-frame requests per frame. Unsupported optics fall
+         * back to the displayed frame before exposure. Unsupported deferred
+         * copies use a synchronous read of that same frame. A ticket never
+         * retries a failed read on a later frame. Paths are UTF-8.
+         * Do not mix with legacy requests for the same frame. */
+        uint64_t RequestFrameCapture(std::string output_path,
+            std::optional<StillPhotoSettings> optics = std::nullopt);
+        /** Engine thread only. Keeps the last 32 completed tickets. */
+        FrameCaptureStatus GetFrameCaptureStatus(uint64_t ticket) const;
 
         /**
          * @brief Returns true while the main loop is active.
@@ -695,6 +717,7 @@ namespace leisure {
         bool window_external_cover_visible_frame_rendered_ = false;
         bool first_frame_after_suspension_ = true;
         std::string screenshot_request_path_;
+        std::unique_ptr<tooling::FrameCaptureQueue> frame_captures_;
         std::chrono::high_resolution_clock::time_point tick_last_time_{};
         // Instance-local platform invocation IDs, independent of frame fences.
         uint64_t platform_event_diagnostic_sequence_ = 0;
@@ -708,6 +731,8 @@ namespace leisure {
             last_frame_slot_stall_warning_{};
         uint64_t severe_frame_slot_stall_count_ = 0;
         uint64_t next_frame_fence_value_ = 1;
+        std::unique_ptr<detail::GpuFrameTrace> gpu_frame_trace_;
+        uint64_t gpu_frame_trace_generation_ = 0;
         std::optional<StillPhotoSettings> pending_still_photo_;
     };
 }

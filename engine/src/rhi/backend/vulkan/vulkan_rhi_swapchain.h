@@ -86,6 +86,7 @@ namespace leisure {
         void* NativeImage(uint32_t image_index) const;
         void* NativeImageView(uint32_t image_index) const;
         RHITextureState GetImageState(uint32_t image_index) const;
+        bool SupportsCapture() const;
         void SetImageState(uint32_t image_index, RHITextureState state);
         bool CaptureImage(uint32_t image_index,
                           RHISwapchainCapture* out_capture) override;

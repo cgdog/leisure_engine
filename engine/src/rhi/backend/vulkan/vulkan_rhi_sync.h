@@ -35,6 +35,7 @@ public:
     RHIQueueType GetType() const override { return RHIQueueType::Graphics; }
     bool Submit(const RHISubmitInfo& submit_info) override;
     bool WaitIdle() override;
+    bool SampleClock(RHIQueueClockSample& out) override;
 
 private:
     VulkanRHIDevice* device_ = nullptr;

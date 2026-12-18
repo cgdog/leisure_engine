@@ -51,6 +51,16 @@ bool D3D12RHICommandQueue::Submit(const RHISubmitInfo &submit_info) {
   return !present_token || present_token->MarkSubmitted();
 }
 
+bool D3D12RHICommandQueue::SampleClock(RHIQueueClockSample &out) {
+  UINT64 device_tick = 0;
+  UINT64 host_tick = 0;
+  if (!queue_ || FAILED(queue_->GetClockCalibration(&device_tick, &host_tick)))
+    return false;
+  out = {.device_tick = device_tick, .host_tick = host_tick,
+         .device_valid_bits = 64};
+  return true;
+}
+
 bool D3D12RHICommandQueue::WaitIdle() {
   if (!queue_ || !device_) {
     return false;

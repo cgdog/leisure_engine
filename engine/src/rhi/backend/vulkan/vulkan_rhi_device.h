@@ -88,6 +88,7 @@ namespace leisure {
         VkResult SubmitGraphics(const VkSubmitInfo2& submit_info,
                                 VkFence fence = VK_NULL_HANDLE);
         VkResult WaitGraphicsQueueIdle();
+        bool SampleGraphicsClock(RHIQueueClockSample& out);
 
     private:
 

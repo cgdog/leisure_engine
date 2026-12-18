@@ -4,12 +4,13 @@
 
 namespace leisure::vulkan_detail {
 
-inline void RecordSwapchainReadback(VkCommandBuffer command_buffer,
-                                    VkImage image, VkBuffer staging_buffer,
-                                    uint32_t width, uint32_t height) {
+inline void RecordFrameReadback(VkCommandBuffer command_buffer,
+                                VkImage image, VkBuffer staging_buffer,
+                                uint32_t width, uint32_t height,
+                                bool present) {
   VkImageMemoryBarrier to_transfer{};
   to_transfer.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-  to_transfer.srcAccessMask = 0;
+  to_transfer.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
   to_transfer.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
   to_transfer.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
   to_transfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
@@ -22,9 +23,12 @@ inline void RecordSwapchainReadback(VkCommandBuffer command_buffer,
   to_transfer.subresourceRange.baseArrayLayer = 0;
   to_transfer.subresourceRange.layerCount = 1;
 
-  vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-                       VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
-                       nullptr, 1, &to_transfer);
+  // Offscreen film already has a color-write -> transfer-read dependency
+  // from its graph export. A displayed image has just transitioned to Present.
+  if (present)
+    vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                         nullptr, 1, &to_transfer);
 
   VkBufferImageCopy region{};
   region.bufferOffset = 0;
@@ -57,7 +61,14 @@ inline void RecordSwapchainReadback(VkCommandBuffer command_buffer,
   vkCmdPipelineBarrier(command_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
                        VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT |
                            VK_PIPELINE_STAGE_HOST_BIT,
-                       0, 0, nullptr, 1, &to_host, 1, &to_present);
+                       0, 0, nullptr, 1, &to_host, present ? 1u : 0u,
+                       present ? &to_present : nullptr);
+}
+
+inline void RecordSwapchainReadback(VkCommandBuffer command_buffer,
+                                    VkImage image, VkBuffer staging_buffer,
+                                    uint32_t width, uint32_t height) {
+  RecordFrameReadback(command_buffer, image, staging_buffer, width, height, true);
 }
 
 } // namespace leisure::vulkan_detail
@@ -85,6 +96,7 @@ public:
     void *mapped = nullptr;
     VkFence copied = VK_NULL_HANDLE;
     VkCommandBuffer command = VK_NULL_HANDLE;
+    uint64_t sequence = 0;
   };
   bool Ensure(VkDevice device, VkQueue queue, VmaAllocator allocator,
               VkCommandPool pool, VkExtent2D extent, size_t image_count) {
@@ -159,13 +171,28 @@ public:
     device_ = VK_NULL_HANDLE;
   }
   bool Submit(uint32_t image_index, VkImage image, VkSemaphore render_finished,
+              bool allow_deferred,
               VkSemaphore *ready_for_present) {
     if (image_index >= finished_.size())
       return false;
     Slot &slot = slots_[next_];
-    if (vkWaitForFences(device_, 1, &slot.copied, VK_TRUE, UINT64_MAX) !=
-            VK_SUCCESS ||
-        vkResetCommandBuffer(slot.command, 0) != VK_SUCCESS)
+    if (allow_deferred && published_ != 0) {
+      const VkResult status = vkGetFenceStatus(device_, slot.copied);
+      if (status == VK_NOT_READY ||
+          (status == VK_SUCCESS && slot.sequence > published_)) {
+        // The visible compositor can keep its last image. Release the native
+        // surrogate on the original render semaphore without queuing a copy.
+        // Keep a completed but unseen slot available for PublishReady.
+        *ready_for_present = render_finished;
+        return true;
+      }
+      if (status != VK_SUCCESS)
+        return false;
+    } else if (vkWaitForFences(device_, 1, &slot.copied, VK_TRUE, UINT64_MAX) !=
+               VK_SUCCESS) {
+      return false;
+    }
+    if (vkResetCommandBuffer(slot.command, 0) != VK_SUCCESS)
       return false;
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -189,42 +216,45 @@ public:
     submit.pSignalSemaphores = &finished_[image_index];
     if (vkQueueSubmit(queue_, 1, &submit, slot.copied) != VK_SUCCESS)
       return false;
+    slot.sequence = ++submitted_;
+    next_ = (next_ + 1) % slots_.size();
     *ready_for_present = finished_[image_index];
     return true;
   }
-  // The first image, first-present reveal, screenshots, and resumed frames
-  // must have reached DirectComposition when the caller returns. Regular
-  // frames may display the previous submitted copy while this one renders.
+  // First image, first-present reveal, synchronous capture, and resume need
+  // the current image in DirectComposition. A recorded capture already owns
+  // independent staging, so its presentation can use an older completed copy.
   template <typename Publish>
   bool PublishReady(bool allow_deferred, Publish publish) {
-    const size_t current = next_;
-    const uint64_t frame = ++submitted_;
-    size_t index = current;
-    uint64_t sequence = frame;
-    if (allow_deferred && frame > 1) {
-      const VkResult status = vkGetFenceStatus(device_, slots_[current].copied);
-      if (status == VK_NOT_READY) {
-        index = 1 - current;
-        sequence = frame - 1;
-      } else if (status != VK_SUCCESS) {
-        return false;
+    const bool can_defer = allow_deferred && published_ != 0;
+    Slot *ready = nullptr;
+    for (Slot &candidate : slots_) {
+      if (candidate.sequence <= published_ ||
+          (ready && candidate.sequence <= ready->sequence) ||
+          (!can_defer && candidate.sequence != submitted_))
+        continue;
+      if (can_defer) {
+        const VkResult status = vkGetFenceStatus(device_, candidate.copied);
+        if (status == VK_NOT_READY)
+          continue;
+        if (status != VK_SUCCESS)
+          return false;
       }
+      ready = &candidate;
     }
-    next_ = 1 - current;
-    // The previous copy might already have been published synchronously.
-    if (sequence == published_)
-      return true;
-    Slot &slot = slots_[index];
-    if (vkWaitForFences(device_, 1, &slot.copied, VK_TRUE, UINT64_MAX) !=
-            VK_SUCCESS ||
-        vmaInvalidateAllocation(allocator_, slot.allocation, 0, bytes_) !=
+    if (!ready)
+      return can_defer;
+    if ((!can_defer &&
+         vkWaitForFences(device_, 1, &ready->copied, VK_TRUE, UINT64_MAX) != VK_SUCCESS) ||
+        vmaInvalidateAllocation(allocator_, ready->allocation, 0, bytes_) !=
             VK_SUCCESS) {
       return false;
     }
-    const auto *pixels = static_cast<const uint8_t *>(slot.mapped);
-    if (!publish(std::span<const uint8_t>(pixels, static_cast<size_t>(bytes_))))
+    const auto *pixels = static_cast<const uint8_t *>(ready->mapped);
+    if (!publish(std::span<const uint8_t>(pixels, static_cast<size_t>(bytes_)),
+                 can_defer))
       return false;
-    published_ = sequence;
+    published_ = ready->sequence;
     return true;
   }
 

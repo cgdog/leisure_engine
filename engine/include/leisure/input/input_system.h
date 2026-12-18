@@ -4,6 +4,7 @@
 #include "leisure/input/input_events.h"
 
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -89,6 +90,13 @@ public:
     void ProcessEvent(const TextInputEvent& event);
     /** Queues an IME composition event for ConsumeTextComposition. */
     void ProcessEvent(const TextCompositionEvent& event);
+
+    /**
+     * Raw keyboard transitions since BeginFrame, in arrival order. Repeats
+     * and duplicate edges are ignored. Capture does not filter this stream.
+     * The view is valid until the next keyboard ProcessEvent or BeginFrame.
+     */
+    std::span<const KeyEvent> GetKeyTransitions() const;
 
     /** Returns and clears committed UTF-8 text received this frame. */
     std::vector<std::string> ConsumeTextInput();

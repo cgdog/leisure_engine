@@ -6787,6 +6787,24 @@ void Renderer::PrepareStillPhoto(const StillPhotoSettings &settings) {
   still_photo_ = settings;
 }
 
+std::unique_ptr<IRHIImageReadback>
+Renderer::RecordStillPhotoReadback(IRHICommandBuffer &command) {
+  if (!still_output_recorded_ || still_target_ == INVALID_TEXTURE)
+    return {};
+  auto *texture = ResolveTexture(still_target_);
+  if (!texture)
+    return {};
+  auto staged = command.RecordImageReadback({.texture = texture});
+  if (staged) {
+    // The graph has already executed. Keep the native image alive for
+    // the recorded copy, even if another exposure is requested next frame.
+    RetireTexture(still_target_);
+    still_target_ = INVALID_TEXTURE;
+    still_output_recorded_ = false;
+  }
+  return staged;
+}
+
 bool Renderer::ReadStillPhoto(RHISwapchainCapture &out) {
   still_photo_.reset();
   if (still_target_ == INVALID_TEXTURE)

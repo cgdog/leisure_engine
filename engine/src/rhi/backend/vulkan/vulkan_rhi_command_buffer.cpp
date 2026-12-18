@@ -11,6 +11,8 @@
 #include "vulkan_rhi_pipeline.h"
 #include "vulkan_rhi_swapchain.h"
 #include "vulkan_rhi_texture.h"
+#include "vulkan_swapchain_readback.h"
+#include "rhi/image_readback.h"
 #include <leisure/core/logger.h>
 #include <vulkan/vulkan.h>
 
@@ -21,6 +23,31 @@
 
 namespace leisure {
 namespace {
+class VulkanFrameReadback final : public IRHIImageReadback {
+public:
+  detail::ImageReadbackLayout layout;
+  VmaAllocator allocator = VK_NULL_HANDLE;
+  VkBuffer buffer = VK_NULL_HANDLE;
+  VmaAllocation allocation = VK_NULL_HANDLE;
+
+  ~VulkanFrameReadback() override {
+    if (buffer)
+      vmaDestroyBuffer(allocator, buffer, allocation);
+  }
+
+  bool Read(RHISwapchainCapture &out) override {
+    void *data = nullptr;
+    if (vmaMapMemory(allocator, allocation, &data) != VK_SUCCESS)
+      return false;
+    const bool ok = vmaInvalidateAllocation(allocator, allocation, 0,
+                                            layout.Size()) == VK_SUCCESS &&
+        layout.Copy(static_cast<const uint8_t *>(data), layout.Size(),
+                    layout.RowSize(), out);
+    vmaUnmapMemory(allocator, allocation);
+    return ok;
+  }
+};
+
 VkPipelineBindPoint ToVkBindPoint(RHIPipelineBindPoint bind_point) {
   return bind_point == RHIPipelineBindPoint::Compute
              ? VK_PIPELINE_BIND_POINT_COMPUTE
@@ -348,6 +375,7 @@ public:
     }
 
     recording_ = true;
+    inside_rendering_ = false;
     return true;
   }
 
@@ -522,6 +550,7 @@ public:
     rendering_info.pDepthAttachment = p_depth_attachment;
 
     vkCmdBeginRendering(command_buffer_, &rendering_info);
+    inside_rendering_ = true;
     active_rendering_contents_ = contents;
     return true;
   }
@@ -539,6 +568,7 @@ public:
     }
     (void)image;
     vkCmdEndRendering(command_buffer_);
+    inside_rendering_ = false;
     active_rendering_contents_ = RHIRenderingContents::Inline;
     return true;
   }
@@ -579,7 +609,9 @@ public:
     rendering_info.pColorAttachments = &color_attachment;
 
     vkCmdBeginRendering(command_buffer_, &rendering_info);
+    inside_rendering_ = true;
     vkCmdEndRendering(command_buffer_);
+    inside_rendering_ = false;
 
     return true;
   }
@@ -990,6 +1022,7 @@ public:
     rendering_info.colorAttachmentCount = 0;
     rendering_info.pDepthAttachment = &depth_attachment;
     vkCmdBeginRendering(command_buffer_, &rendering_info);
+    inside_rendering_ = true;
     active_rendering_contents_ = contents;
     return true;
   }
@@ -1000,6 +1033,7 @@ public:
       return false;
     }
     vkCmdEndRendering(command_buffer_);
+    inside_rendering_ = false;
     active_rendering_contents_ = RHIRenderingContents::Inline;
 
     return TransitionTexture(texture, layer, RHITextureState::ShaderRead);
@@ -1091,6 +1125,7 @@ public:
     rendering_info.pDepthAttachment =
         depth_texture ? &depth_attachment : nullptr;
     vkCmdBeginRendering(command_buffer_, &rendering_info);
+    inside_rendering_ = true;
     active_rendering_contents_ = contents;
     return true;
   }
@@ -1122,6 +1157,7 @@ public:
       return false;
     }
     vkCmdEndRendering(command_buffer_);
+    inside_rendering_ = false;
     active_rendering_contents_ = RHIRenderingContents::Inline;
     for (IRHITexture *color_texture : color_textures) {
       if (!TransitionTexture(color_texture, 0, RHITextureState::ShaderRead)) {
@@ -1149,6 +1185,7 @@ private:
   VkImage depth_image_ = VK_NULL_HANDLE;
   VkImageView depth_image_view_ = VK_NULL_HANDLE;
   bool recording_ = false;
+  bool inside_rendering_ = false;
   RHIRenderingContents active_rendering_contents_ =
       RHIRenderingContents::Inline;
 
@@ -1156,6 +1193,7 @@ public:
   VkCommandBuffer NativeHandle() const { return command_buffer_; }
   RHICommandBufferLevel Level() const { return desc_.level; }
   bool IsRecording() const { return recording_; }
+  bool InsideRendering() const { return inside_rendering_; }
   bool IsParallelRenderingActive() const {
     return active_rendering_contents_ ==
            RHIRenderingContents::SecondaryCommandBuffers;
@@ -1210,6 +1248,48 @@ bool VulkanRHICommandBuffer::Begin(
 
 RHICommandBufferLevel VulkanRHICommandBuffer::GetLevel() const {
   return impl_->Level();
+}
+
+std::unique_ptr<IRHIImageReadback> VulkanRHICommandBuffer::RecordImageReadback(
+    const RHIImageReadbackSource &source) {
+  if (!impl_->IsRecording() || impl_->InsideRendering() ||
+      GetLevel() != RHICommandBufferLevel::Primary ||
+      bool(source.texture) == bool(source.swapchain))
+    return {};
+  auto copy = std::make_unique<VulkanFrameReadback>();
+  VkImage image = VK_NULL_HANDLE;
+  if (source.swapchain) {
+    auto *sc = AsVulkanSwapchain(source.swapchain);
+    if (!sc || !sc->SupportsCapture() || source.image_index >= sc->GetImageCount() ||
+        sc->GetImageState(source.image_index) != RHITextureState::Present ||
+        !copy->layout.Set(sc->GetWidth(), sc->GetHeight(), sc->GetColorFormat()))
+      return {};
+    image = NativeSwapchainImage(sc, source.image_index);
+  } else {
+    auto *tex = AsVulkanTexture(source.texture);
+    if (!tex || !tex->SupportsReadback() || tex->GetLayerCount() != 1 ||
+        tex->GetMipLevels() != 1 || tex->GetState() != RHITextureState::CopySource ||
+        !copy->layout.Set(tex->GetWidth(), tex->GetHeight(), tex->GetFormat()))
+      return {};
+    image = tex->NativeImage();
+  }
+  if (!image)
+    return {};
+  copy->allocator = impl_->Device()->NativeVmaAllocator();
+  VkBufferCreateInfo desc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  desc.size = copy->layout.Size();
+  desc.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+  desc.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  VmaAllocationCreateInfo alloc{};
+  alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+  alloc.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
+  if (vmaCreateBuffer(copy->allocator, &desc, &alloc, &copy->buffer,
+                      &copy->allocation, nullptr) != VK_SUCCESS)
+    return {};
+  vulkan_detail::RecordFrameReadback(impl_->NativeHandle(), image, copy->buffer,
+                                    copy->layout.width, copy->layout.height,
+                                    source.swapchain != nullptr);
+  return copy;
 }
 
 bool VulkanRHICommandBuffer::End() { return impl_->End(); }

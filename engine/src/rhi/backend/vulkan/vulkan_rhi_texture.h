@@ -49,6 +49,9 @@ public:
     return image_ != VK_NULL_HANDLE && image_view_ != VK_NULL_HANDLE;
   }
   VkImage NativeImage() const { return image_; }
+  bool SupportsReadback() const {
+    return (usage_ & RHITextureUsage::TransferSrc) == RHITextureUsage::TransferSrc;
+  }
   VkImageView NativeImageView() const { return image_view_; }
   VkImageView NativeLayerView(uint32_t layer) const;
   uint32_t GetLayerCount() const override { return layer_count_; }

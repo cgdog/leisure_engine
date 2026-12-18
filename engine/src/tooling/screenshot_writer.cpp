@@ -1,16 +1,74 @@
 #include "tooling/screenshot_writer.h"
+#include "core/utf8_path.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <utility>
 #include <vector>
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <Windows.h>
+#endif
+
 namespace leisure::tooling {
+
+bool ResolveCapturePath(std::string_view path, std::filesystem::path &resolved) {
+  if (path.empty() || path.find('\0') != std::string_view::npos)
+    return false;
+#ifdef _WIN32
+  if (path.size() > static_cast<size_t>(std::numeric_limits<int>::max()) ||
+      !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.data(),
+                           static_cast<int>(path.size()), nullptr, 0))
+    return false;
+#endif
+  std::error_code error;
+  resolved = std::filesystem::absolute(PathFromUtf8(path), error).lexically_normal();
+  return !error && resolved.has_filename();
+}
+
+bool SameCapturePath(const std::filesystem::path &a, const std::filesystem::path &b) {
+#ifdef _WIN32
+  return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;
+#else
+  return a == b;
+#endif
+}
+
+#ifdef _WIN32
+namespace {
+using WriteTask = std::packaged_task<ScreenshotWriteResult()>;
+void CALLBACK RunScreenshotWork(PTP_CALLBACK_INSTANCE, void *context) {
+  std::unique_ptr<WriteTask> owned(static_cast<WriteTask *>(context));
+  (*owned)();
+}
+} // namespace
+
+std::future<ScreenshotWriteResult> SubmitScreenshotWork(WriteTask task) {
+  auto result = task.get_future();
+  auto work = std::make_unique<WriteTask>(std::move(task));
+  // The callback may run even before TrySubmitThreadpoolCallback returns.
+  auto *context = work.release();
+  if (!TrySubmitThreadpoolCallback(RunScreenshotWork, context, nullptr)) {
+    work.reset(context);
+    return {};
+  }
+  return result;
+}
+#endif
+
 namespace {
 
 void SetError(std::string* error_message, std::string message) {
@@ -227,19 +285,39 @@ bool WriteScreenshot(const std::filesystem::path& output_path,
 
 bool WriteScreenshotAtomically(const std::filesystem::path &path, uint32_t width, uint32_t height,
                                std::span<const uint8_t> rgba8, std::string *error_message) {
-  auto staged = path.parent_path() / path.stem();
-  staged += ".partial";
-  staged += path.extension();
+  if (!PrepareOutputDirectory(path, error_message))
+    return false;
+  // Reserve a private sibling directory atomically. A real photograph named
+  // fish.partial.bmp must never be truncated while publishing fish.bmp.
+  static std::atomic<uint64_t> next_id{0};
+  std::filesystem::path scratch;
   std::error_code error;
+  for (unsigned attempt = 0; attempt != 64; ++attempt) {
+    auto candidate = path.parent_path() /
+        (".leisure-capture-" + std::to_string(next_id.fetch_add(1, std::memory_order_relaxed)));
+    if (std::filesystem::create_directory(candidate, error)) {
+      scratch = std::move(candidate);
+      break;
+    }
+    if (error && error != std::errc::file_exists)
+      break;
+  }
+  if (scratch.empty()) {
+    SetError(error_message, error ? error.message() : "No free screenshot staging directory");
+    return false;
+  }
+  auto staged = scratch / "frame";
+  staged += path.extension();
   const bool encoded = WriteScreenshot(staged, width, height, rgba8, error_message);
   if (encoded)
     std::filesystem::rename(staged, path, error);
-  if (encoded && !error)
-    return true;
+  const bool saved = encoded && !error;
   if (error && error_message)
     *error_message = error.message();
-  std::filesystem::remove(staged, error);
-  return false;
+  if (!saved)
+    std::filesystem::remove(staged, error);
+  std::filesystem::remove(scratch, error);
+  return saved;
 }
 
 }  // namespace leisure::tooling

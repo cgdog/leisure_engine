@@ -216,3 +216,17 @@ flip-model interval 0，Metal 安全回退到 display sync；`UncappedAllowTeari
 
 任何为了修复单一后端而加入的 shader/backend 条件分支，都必须解释它映射的是
 哪一个原生 API 差异，以及为什么 canonical input/output 不变。
+
+## Frame capture readback
+
+A ticket names the frame in which the copy was recorded. The ordinary source is the acquired swapchain image after overlays. The optical source is the resolved still exposure from the same extracted scene before overlays. Startup defers recording through the first-present reveal. Legacy and same-frame synchronous fallback captures disable deferred alpha composition. A recorded capture owns its staging allocation independently and ordinary composition remains eligible for deferral. The copy precedes the end of the original command list and receives that submission's graphics fence only after submission succeeds.
+
+D3D12 uses the native copyable footprint and strips row padding. Vulkan restores the presentation layout after the copy, makes transfer writes visible to the host and invalidates non-coherent memory before reading. Offscreen exposures use a transfer-source layout. Both return tightly packed RGBA8 rows starting at the top left, swizzling BGRA bytes when needed. There is no vertical flip or extra transfer-function conversion. A backend without recording support, including Metal, uses the original synchronous read on that frame. If an already recorded read fails, the ticket fails.
+
+Staging belongs to the engine until completion of the original fence. Device removal does not count as completion. After GPU idle, resize drains old submissions before replacing their timeline and preserves unrecorded requests. Shutdown also joins outstanding writes and fails unfinished tickets. Only owned CPU bytes and the destination cross to the encoder worker. A private staging directory on the destination volume protects neighboring photos, including names ending in `.partial.bmp`. Publication is a rename. A ticket becomes Saved only after this succeeds.
+
+Time spent recording, mapping and encoding is logged separately. These values do not measure all GPU or presentation costs. Compare frame-slot waits, present time and actual exposure spacing on the same workload.
+
+Minimized and hidden ticks may poll already submitted readbacks without acquiring a drawable image. Windows hands owned pixel data to the system thread pool. A rejected submission fails the ticket. Other platforms may encode inline when a worker is unavailable. Synchronous Vulkan fallbacks check queue completion, map before invalidation and refuse to publish if host visibility could not be established.
+
+For Win32 Vulkan with the DirectComposition bridge, ordinary WSI releases use the copy semaphore only when the staging copy has actually been queued. When the compositor has its first image, it may keep that image until a newer copy completes. Completed staging pixels are copied to owned memory. At most one worker uses the D3D11 immediate context, with one additional pending image that may be superseded. The transition paths drain the native upload before surface changes or current-frame publication. Upload errors are visible even on an ordinary frame without a new copy.

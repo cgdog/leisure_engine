@@ -209,6 +209,9 @@ namespace leisure {
         // Request platform surface and swapchain support. Disable for
         // headless/offscreen tests and tools.
         bool enable_presentation = true;
+
+        /** Request optional native GPU/host clock correlation for diagnostics. */
+        bool enable_queue_clock_calibration = false;
     };
 
     /**

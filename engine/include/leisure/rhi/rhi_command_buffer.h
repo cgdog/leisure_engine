@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "leisure/rhi/rhi_buffer.h"
+#include "leisure/rhi/rhi_image_readback.h"
 #include "leisure/rhi/rhi_texture.h"
 
 namespace leisure {
@@ -193,6 +194,12 @@ public:
 
   /** Returns the immutable allocation level of this command buffer. */
   virtual RHICommandBufferLevel GetLevel() const = 0;
+
+  /** Record a copy outside rendering on a primary command buffer. Restore
+   * the source state. A null result records nothing and permits fallback.
+   * The source must belong to this device and survive GPU execution. */
+  virtual std::unique_ptr<IRHIImageReadback>
+  RecordImageReadback(const RHIImageReadbackSource &) { return {}; }
 
   /**
    * @brief Ends recording commands.

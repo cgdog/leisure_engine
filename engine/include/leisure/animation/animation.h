@@ -334,7 +334,9 @@ public:
     /** Allocates one joint-matrix storage buffer per frame slot. */
     bool Initialize(IRenderer* renderer, uint32_t frame_count,
                     uint32_t max_joint_count);
-    /** Releases every palette buffer. */
+    /** Invalidates the palette and retires its buffers after GPU completion.
+     * Detach material bindings that could be read by an unsubmitted draw first.
+     */
     void Cleanup();
     /** Uploads joint matrices for one frame slot. */
     bool Update(uint32_t frame_index,

@@ -1,4 +1,5 @@
 #include <leisure/rhi/rhi_command_buffer.h>
+#include <leisure/rhi/rhi_swapchain.h>
 #include <leisure/rhi/rhi_constants.h>
 #include <leisure/rhi/rhi_factory.h>
 
@@ -1146,6 +1147,59 @@ TEST_P(RHIConformanceTest, TextureBarrierUpdatesOnlySelectedMipRange) {
   EXPECT_EQ(texture->GetState(0, 1), RHITextureState::ShaderRead);
   EXPECT_EQ(texture->GetState(0, 2), RHITextureState::Undefined);
   ASSERT_TRUE(command_buffer->End());
+}
+
+TEST_P(RHIConformanceTest, RecordedFrameCapturesPreserveTwoDistinctExposures) {
+  auto device = CreateInitializedDevice(GetParam());
+  if (!device)
+    GTEST_SKIP() << "No test device";
+  if (GetParam() == RHIBackend::Metal)
+    GTEST_SKIP() << "Metal uses synchronous same-frame capture";
+  // Odd row width exercises native D3D12 copy pitch. Overwrite the source
+  // before the fence and read in reverse order to catch late sampling.
+  constexpr uint32_t w = 37, h = 11;
+  auto image = CreateRHITexture(
+      device.get(), w, h, RHIFormat::R8G8B8A8_SRGB,
+      RHITextureUsage::Sampled | RHITextureUsage::ColorAttachment |
+          RHITextureUsage::TransferSrc);
+  ASSERT_NE(image, nullptr);
+  auto cmd = device->CreateCommandBuffer();
+  ASSERT_NE(cmd, nullptr);
+  EXPECT_FALSE(cmd->RecordImageReadback({.texture = image.get()}));
+  ASSERT_TRUE(cmd->Begin());
+  EXPECT_FALSE(cmd->RecordImageReadback({}));
+  std::array<std::unique_ptr<IRHIImageReadback>, 2> copies;
+  for (size_t i = 0; i < copies.size(); ++i) {
+    ASSERT_TRUE(cmd->ResourceBarrier(
+        {{.texture = image.get(), .before_state = image->GetState(0, 0),
+          .after_state = RHITextureState::ColorAttachment}}, {}));
+    const float color[]{i ? 0.f : 1.f, 0.f, i ? 1.f : 0.f, 1.f};
+    ASSERT_TRUE(cmd->BeginTextureRendering(image.get(), nullptr, w, h, color));
+    EXPECT_FALSE(cmd->RecordImageReadback({.texture = image.get()}));
+    ASSERT_TRUE(cmd->EndTextureRendering(image.get(), nullptr));
+    ASSERT_TRUE(cmd->ResourceBarrier(
+        {{.texture = image.get(), .before_state = image->GetState(0, 0),
+          .after_state = RHITextureState::CopySource}}, {}));
+    copies[i] = cmd->RecordImageReadback({.texture = image.get()});
+    ASSERT_TRUE(copies[i]);
+    EXPECT_EQ(image->GetState(0, 0), RHITextureState::CopySource);
+  }
+  ASSERT_TRUE(cmd->End());
+  ASSERT_TRUE(SubmitAndWait(device.get(), cmd.get()));
+  image.reset();
+  for (int i : {1, 0}) {
+    RHISwapchainCapture out;
+    ASSERT_TRUE(copies[i]->Read(out));
+    ASSERT_EQ(out.width, w);
+    ASSERT_EQ(out.height, h);
+    ASSERT_EQ(out.rgba8.size(), w*h*4u);
+    for (size_t n = 0; n < out.rgba8.size(); n += 4) {
+      ASSERT_EQ(out.rgba8[n], i ? 0 : 255);
+      ASSERT_EQ(out.rgba8[n+1], 0);
+      ASSERT_EQ(out.rgba8[n+2], i ? 255 : 0);
+      ASSERT_EQ(out.rgba8[n+3], 255);
+    }
+  }
 }
 
 TEST_P(RHIConformanceTest, RenderTargetClearAndReadback) {

@@ -540,7 +540,7 @@ bool GPUSkinningPalette::Initialize(IRenderer *renderer, uint32_t frame_count,
 void GPUSkinningPalette::Cleanup() {
   if (renderer_) {
     for (BufferHandle buffer : buffers_) {
-      renderer_->DestroyBuffer(buffer);
+      renderer_->RetireBuffer(buffer);
     }
   }
   buffers_.clear();

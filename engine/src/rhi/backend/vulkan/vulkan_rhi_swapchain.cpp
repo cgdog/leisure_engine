@@ -343,6 +343,16 @@ namespace leisure {
          */
         bool Present(uint32_t image_index, VkSemaphore wait_semaphore,
                      bool allow_deferred_composition) {
+            const bool trace = detail::IsStartupTraceEnabled();
+            using Clock = std::chrono::steady_clock;
+            const auto began = trace ? Clock::now() : Clock::time_point{};
+            auto native_begin = began;
+            auto native_end = began;
+            auto composition_begin = began;
+            auto composition_end = began;
+            Clock::duration publish_duration{};
+            bool enqueued_compositor_copy = false;
+            bool published_compositor_copy = false;
 #if defined(_WIN32) && defined(LEISURE_PLATFORM_DESKTOP)
             VkSemaphore copy_finished = VK_NULL_HANDLE;
             if (software_alpha_composition_) {
@@ -352,13 +362,15 @@ namespace leisure {
                         static_cast<VkCommandPool>(vulkan_device_->NativeCommandPool()),
                         {config_.width, config_.height}, swapchain_images_.size()) ||
                     !alpha_readback_.Submit(image_index, swapchain_images_[image_index],
-                                            wait_semaphore, &copy_finished)) {
+                                            wait_semaphore, allow_deferred_composition,
+                                            &copy_finished)) {
                     LOG_ERROR("Failed to enqueue the Vulkan frame for Windows composition");
                     presentation_valid_ = false;
                     return false;
                 }
                 // The transfer consumes render-finished and signals the WSI
                 // semaphore associated with this particular swapchain image.
+                enqueued_compositor_copy = copy_finished != wait_semaphore;
                 wait_semaphore = copy_finished;
             }
 #endif
@@ -375,7 +387,9 @@ namespace leisure {
             }
 
             const std::uint64_t serial = ++present_serial_;
+            if (trace) native_begin = Clock::now();
             VkResult result = vkQueuePresentKHR(present_queue_, &present_info);
+            if (trace) native_end = Clock::now();
             detail::WriteStartupTrace(
                 "vulkan.present",
                 "serial=" + std::to_string(serial) + ";result=" +
@@ -402,22 +416,48 @@ namespace leisure {
 
 #if defined(_WIN32) && defined(LEISURE_PLATFORM_DESKTOP)
             if (software_alpha_composition_) {
+                if (trace) composition_begin = Clock::now();
                 auto* compositor = GetWindowsSoftwareAlphaCompositor();
                 const bool source_bgra = swapchain_format_ == VK_FORMAT_B8G8R8A8_SRGB ||
                                          swapchain_format_ == VK_FORMAT_B8G8R8A8_UNORM;
-                if (!compositor || !alpha_readback_.PublishReady(
-                        allow_deferred_composition, [&](std::span<const uint8_t> pixels) {
-                            return compositor->Present(config_.width, config_.height,
-                                                       pixels, source_bgra);
+                if (!compositor || !compositor->IsOperational() || !alpha_readback_.PublishReady(
+                        allow_deferred_composition,
+                        [&](std::span<const uint8_t> pixels, bool defer_upload) {
+                            const auto start = trace ? Clock::now() : Clock::time_point{};
+                            const bool published = defer_upload
+                                ? compositor->QueuePresent(config_.width, config_.height,
+                                                           pixels, source_bgra)
+                                : compositor->Present(config_.width, config_.height,
+                                                      pixels, source_bgra);
+                            published_compositor_copy = published;
+                            if (trace) publish_duration = Clock::now() - start;
+                            return published;
                         })) {
                     LOG_ERROR("Failed to publish the Vulkan frame through the Windows compositor");
                     presentation_valid_ = false;
                     return false;
                 }
+                if (trace) composition_end = Clock::now();
             }
 #else
             (void)allow_deferred_composition;
 #endif
+            if (trace) {
+                const auto us = [](Clock::duration duration) {
+                    return std::chrono::duration_cast<std::chrono::microseconds>(
+                        duration).count();
+                };
+                detail::WriteStartupTrace(
+                    "vulkan.present_timing",
+                    "serial=" + std::to_string(serial) +
+                    ";copy_submit_us=" + std::to_string(us(native_begin - began)) +
+                    ";native_present_us=" + std::to_string(us(native_end - native_begin)) +
+                    ";compose_us=" + std::to_string(us(composition_end - composition_begin)) +
+                    ";upload_us=" + std::to_string(us(publish_duration)) +
+                    ";copy=" + std::to_string(enqueued_compositor_copy) +
+                    ";publish=" + std::to_string(published_compositor_copy) +
+                    ";defer=" + std::to_string(allow_deferred_composition));
+            }
 
             return true;
         }
@@ -509,6 +549,8 @@ namespace leisure {
         RHIFormat GetColorFormat() const {
             return color_format_;
         }
+
+        bool SupportsCapture() const { return capture_supported_; }
 
         bool CaptureImage(uint32_t image_index,
                           RHISwapchainCapture* out_capture) {
@@ -606,12 +648,15 @@ namespace leisure {
             }
 
             if (ok) {
-                vmaInvalidateAllocation(allocator, staging_allocation, 0,
-                                        byte_size);
                 void* mapped = nullptr;
                 if (vmaMapMemory(allocator, staging_allocation, &mapped) !=
                     VK_SUCCESS) {
                     LOG_ERROR("CaptureImage: failed to map staging buffer");
+                    ok = false;
+                } else if (vmaInvalidateAllocation(allocator, staging_allocation,
+                                                   0, byte_size) != VK_SUCCESS) {
+                    vmaUnmapMemory(allocator, staging_allocation);
+                    LOG_ERROR("CaptureImage: failed to invalidate staging buffer");
                     ok = false;
                 } else {
                     const auto* src = static_cast<const uint8_t*>(mapped);
@@ -1395,6 +1440,10 @@ namespace leisure {
 
     void* VulkanRHISwapchain::NativeDepthImageView() const {
         return impl_->NativeDepthImageView();
+    }
+
+    bool VulkanRHISwapchain::SupportsCapture() const {
+        return impl_->SupportsCapture();
     }
 
     RHIFormat VulkanRHISwapchain::GetColorFormat() const {

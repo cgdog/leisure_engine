@@ -1,5 +1,6 @@
 #include "leisure/core/engine.h"
 #include "core/frame_scheduler.h"
+#include "core/gpu_frame_trace.h"
 #include "core/platform_event_diagnostics.h"
 #include "core/session_display_policy.h"
 #include "core/startup_trace.h"
@@ -18,6 +19,7 @@
 #include "leisure/ui/performance_stats_ui.h"
 #include "render/cascaded_shadow_map.h"
 #include "tooling/screenshot_writer.h"
+#include "tooling/frame_capture_queue.h"
 #include "ui/overlay_renderer.h"
 #include "ui/tool_ui_backend.h"
 #include <algorithm>
@@ -213,6 +215,10 @@ struct Engine::FrameRunContext {
     }
     if (rendering_suspended) {
       engine->first_frame_after_suspension_ = true;
+      // A completed readback needs no drawable surface. Never acquire an
+      // image or wait for an outstanding fence on a suspended tick.
+      if (!engine->frame_captures_->Empty() && engine->frame_fence_)
+        engine->frame_captures_->Poll(engine->frame_fence_->GetCompletedValue());
       if (engine->application_) {
         engine->application_->OnSuspendedTick(*engine);
       }
@@ -420,9 +426,13 @@ struct Engine::FrameRunContext {
         engine->frame_fence_values_[engine->current_frame_];
     const uint64_t completed_before =
         engine->frame_fence_->GetCompletedValue();
+    const auto trace_wait_begin = engine->gpu_frame_trace_
+        ? detail::startup_trace_detail::ReadCounter() : 0;
     const auto fence_wait_start = std::chrono::high_resolution_clock::now();
     const bool fence_ready =
         engine->frame_fence_->Wait(target_value, UINT64_MAX);
+    const auto trace_wait_end = engine->gpu_frame_trace_
+        ? detail::startup_trace_detail::ReadCounter() : 0;
     const double fence_wait_ms =
         std::chrono::duration<double, std::milli>(
             std::chrono::high_resolution_clock::now() - fence_wait_start)
@@ -470,6 +480,14 @@ struct Engine::FrameRunContext {
       LOG_ERROR("Failed to wait for frame slot {}", engine->current_frame_);
       return false;
     }
+    if (engine->gpu_frame_trace_) {
+      engine->gpu_frame_trace_->Collect(
+          engine->current_frame_, target_value, completed_before,
+          engine->frame_fence_->GetCompletedValue(), trace_wait_begin,
+          trace_wait_end, *engine->graphics_queue_);
+    }
+    if (!engine->frame_captures_->Empty())
+      engine->frame_captures_->Poll(engine->frame_fence_->GetCompletedValue());
     // Frame-local memory may only be recycled after the frame-slot fence has
     // proved that no in-flight GPU work can still reference it.
     if (engine->memory_system_) {
@@ -499,6 +517,8 @@ struct Engine::FrameRunContext {
       LOG_ERROR("Failed to begin command buffer");
       return false;
     }
+    if (engine->gpu_frame_trace_)
+      engine->gpu_frame_trace_->Begin(engine->current_frame_, *command_buffer);
     if (engine->swapchain_) {
       command_buffer->SetSwapchainDepthAttachment(engine->swapchain_.get());
     }
@@ -684,6 +704,18 @@ struct Engine::FrameRunContext {
   }
 
   bool EndCommandRecording() {
+    if (!engine->window_reveal_after_first_present_pending_ &&
+        engine->frame_captures_->Requested()) {
+      synchronous_capture_fallback = engine->frame_captures_->Record([&](bool optical) {
+        if (optical)
+          return engine->renderer_->RecordStillPhotoReadback(*command_buffer);
+        return command_buffer->RecordImageReadback(
+            {.swapchain = engine->swapchain_.get(), .image_index = *image_index});
+      });
+      recorded_captures = true;
+    }
+    if (engine->gpu_frame_trace_)
+      engine->gpu_frame_trace_->End(engine->current_frame_, *command_buffer);
     if (!command_buffer->End()) {
       LOG_ERROR("Failed to end command buffer");
       return false;
@@ -724,6 +756,8 @@ struct Engine::FrameRunContext {
     }
 
     const uint64_t signal_value = engine->next_frame_fence_value_++;
+    const auto trace_submit_begin = engine->gpu_frame_trace_
+        ? detail::startup_trace_detail::ReadCounter() : 0;
     if (!engine->graphics_queue_->Submit({
             .command_buffers = {command_buffer},
             .signal_fences = {{engine->frame_fence_.get(), signal_value}},
@@ -736,8 +770,15 @@ struct Engine::FrameRunContext {
     engine->frame_fence_values_[engine->current_frame_] = signal_value;
     engine->frame_submission_times_[engine->current_frame_] =
         std::chrono::high_resolution_clock::now();
+    if (engine->gpu_frame_trace_)
+      engine->gpu_frame_trace_->Submitted(
+          engine->current_frame_, signal_value, trace_submit_begin,
+          detail::startup_trace_detail::ReadCounter());
     return true;
   }
+
+  bool recorded_captures = false;
+  bool synchronous_capture_fallback = false;
 
   bool CaptureScreenshot() {
     // Do not insert a second readback stall in the deliberately narrow
@@ -745,9 +786,20 @@ struct Engine::FrameRunContext {
     // for the first ordinary frame after reveal.
     acquired_image.allow_deferred_composition =
         !engine->window_reveal_after_first_present_pending_ &&
-        !engine->first_frame_after_suspension_ && engine->screenshot_request_path_.empty();
+        !engine->first_frame_after_suspension_ && engine->screenshot_request_path_.empty() &&
+        !synchronous_capture_fallback;
     if (engine->window_reveal_after_first_present_pending_) {
       return true;
+    }
+    if (recorded_captures) {
+      const auto fence = engine->frame_fence_values_[engine->current_frame_];
+      engine->frame_captures_->Submitted(fence, [&](bool optical, RHISwapchainCapture &out) {
+        if (!engine->frame_fence_->Wait(fence, UINT64_MAX))
+          return false;
+        return optical ? engine->renderer_->ReadStillPhoto(out)
+                       : engine->swapchain_->CaptureImage(*image_index, &out);
+      });
+      engine->pending_still_photo_.reset();
     }
     if (!engine->screenshot_request_path_.empty()) {
       const bool ready =
@@ -1063,7 +1115,7 @@ struct Engine::FrameRunContext {
   }
 };
 
-Engine::Engine() {}
+Engine::Engine() : frame_captures_(std::make_unique<tooling::FrameCaptureQueue>()) {}
 
 Engine::~Engine() {
   Shutdown();
@@ -1436,6 +1488,8 @@ bool Engine::InitializeGraphics(const EngineConfig &config) {
   rhi_config.adapter_index = config.graphics_adapter_index;
   rhi_config.enable_debug_validation =
       config.enable_graphics_debug_validation;
+  rhi_config.enable_queue_clock_calibration =
+      config.enable_gpu_frame_trace && detail::IsStartupTraceEnabled();
 
   rhi_device_ = CreateRHIDevice(rhi_config);
   if (!rhi_device_) {
@@ -1674,6 +1728,10 @@ bool Engine::CreateSyncObjects() {
   last_frame_slot_stall_warning_ = {};
   severe_frame_slot_stall_count_ = 0;
   next_frame_fence_value_ = 1;
+  if (config_.enable_gpu_frame_trace && detail::IsStartupTraceEnabled()) {
+    gpu_frame_trace_ = std::make_unique<detail::GpuFrameTrace>(
+        *rhi_device_, max_frames, ++gpu_frame_trace_generation_);
+  }
   if (config_.suspend_when_display_off) {
     spdlog::info("Session display-off sync-sequence-reset next_frame_fence={}",
                  next_frame_fence_value_);
@@ -1685,6 +1743,7 @@ bool Engine::CreateSyncObjects() {
 }
 
 void Engine::CleanupSyncObjects() {
+  gpu_frame_trace_.reset();
   frame_fence_.reset();
   frame_fence_values_.clear();
   frame_submission_times_.clear();
@@ -1788,6 +1847,8 @@ bool Engine::TickApplication(Application *application) {
     if (renderer_) {
       renderer_->WaitIdle();
     }
+    frame_captures_->AfterIdle(frame_fence_ ? frame_fence_->GetCompletedValue() : 0, true);
+    pending_still_photo_.reset();
     running_ = false;
     if (state_ == EngineState::Running) {
       state_ = shutdown_requested_ ? EngineState::Stopping
@@ -1839,6 +1900,8 @@ bool Engine::TickApplication(Application *application) {
   if (window_ && !window_->IsVisible() &&
       !window_reveal_after_first_present_pending_) {
     first_frame_after_suspension_ = true;
+    if (!frame_captures_->Empty() && frame_fence_)
+      frame_captures_->Poll(frame_fence_->GetCompletedValue());
     // A tray-hidden desktop companion must keep pumping shell messages, but it
     // should consume no simulation or rendering work until shown again.
     if (!detail::MeasurePlatformEventCall(
@@ -1973,6 +2036,7 @@ bool Engine::ApplyPendingPresentationChanges() {
   // to this pre-acquire boundary. One transaction handles both changes, so no
   // frame-local image or present token can outlive the replacement.
   renderer_->WaitIdle();
+  frame_captures_->AfterIdle(frame_fence_ ? frame_fence_->GetCompletedValue() : 0, false);
   const auto refresh_swapchain_dependents = [this]() {
     CleanupSyncObjects();
     if (!CreateSyncObjects()) {
@@ -2078,8 +2142,27 @@ bool Engine::RequestStillPhoto(std::string path, const StillPhotoSettings &setti
 }
 
 void Engine::RequestScreenshot(std::string output_path) {
+  frame_captures_->RejectRequests();
   pending_still_photo_.reset();
   screenshot_request_path_ = std::move(output_path);
+}
+
+uint64_t Engine::RequestFrameCapture(std::string path,
+                                     std::optional<StillPhotoSettings> optics) {
+  if (!running_ || shutdown_requested_ || !screenshot_request_path_.empty() ||
+      path.empty() || (optics && !optics->IsValid()))
+    return 0;
+  if (optics && (!renderer_ || !world_ ||
+                 !renderer_->SupportsStillPhoto(world_->GetRenderFrameData())))
+    optics.reset();
+  const auto ticket = frame_captures_->Request(std::move(path), optics.has_value());
+  if (ticket && optics)
+    pending_still_photo_ = *optics;
+  return ticket;
+}
+
+FrameCaptureStatus Engine::GetFrameCaptureStatus(uint64_t ticket) const {
+  return frame_captures_->Status(ticket);
 }
 
 bool Engine::InitializeCascadedShadows(bool enabled,
@@ -2343,6 +2426,8 @@ void Engine::Shutdown() {
   if (rhi_device_) {
     rhi_device_->WaitIdle();
   }
+  frame_captures_->AfterIdle(frame_fence_ ? frame_fence_->GetCompletedValue() : 0, true);
+  pending_still_photo_.reset();
   Application* stopped_application = application_started_ ? application_ : nullptr;
   application_started_ = false;
   application_ = nullptr;

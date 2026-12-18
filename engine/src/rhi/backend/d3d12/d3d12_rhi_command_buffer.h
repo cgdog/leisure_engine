@@ -70,6 +70,8 @@ public:
     return true;
   }
   RHICommandBufferLevel GetLevel() const override { return desc_.level; }
+  std::unique_ptr<IRHIImageReadback>
+  RecordImageReadback(const RHIImageReadbackSource &source) override;
   bool End() override {
     if (!recording_ || debug_label_depth_ != 0 ||
         !CheckHR(list_->Close(), desc_.level == RHICommandBufferLevel::Secondary

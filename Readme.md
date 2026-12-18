@@ -28,6 +28,7 @@ required entry points during device initialization.
 - Runtime windowed/borderless-fullscreen switching through `Engine::SetFullscreen` and `Engine::SetWindowMode`, plus generation-observable `Engine::RequestTransparentPresentation` commits that merge with resize before the next image acquire. Native alpha capability is independent from the active committed swapchain mode. Windows/D3D12 retains one alpha-capable DirectComposition chain. Windows/Vulkan keeps an OPAQUE WSI swapchain on a hidden surrogate HWND and publishes its premultiplied readback through DirectComposition, so OPAQUE-only Win32 surfaces still support committed transparent/opaque toggles without placing their native presentation over the main window. Other Vulkan hosts require the exact requested native composite-alpha mode. Lower-level UTF-8 title, content bounds, connected-display/work-area enumeration, border, always-on-top, mouse-passthrough, never-activate overlays, minimized-state, data-driven localized tray commands, user-attention state, and power-state queries remain on `IWindow`. The Windows tray uses the current executable's first embedded icon and falls back to the system application icon only when extraction fails. On Windows, the logical always-on-top preference is separate from the temporary effective topmost lease used by opaque-cover startup handoff. Windows implements the passive-overlay and shell queries; unsupported hosts return explicit failure or `std::nullopt`. Hidden, minimized, or zero-framebuffer windows keep pumping events and may invoke `Application::OnSuspendedTick` while normal simulation and swapchain work pause, so tray/power and startup-lease recovery remain responsive without deadlocking Vulkan restore behind image acquisition.
 - CPU scene picking from world rays or camera screen points with stable node-handle results; see `examples/scene_picking`.
 - Screenshot output encodes PNG, JPEG, or BMP according to the requested extension. `Engine::RequestScreenshot` accepts UTF-8 paths on every platform; native filesystem streams preserve Chinese and supplementary Unicode filenames on Windows.
+- For bursts, call `Engine::RequestFrameCapture(path, optional_optics)` on the engine thread, keep the nonzero ticket and poll `GetFrameCaptureStatus` until `Saved` or `Failed`. Windows D3D12 and Vulkan record the copy in the selected frame, then read it after its submission fence completes and encode on a worker. Legacy screenshot calls retain synchronous behavior. See [capture lifetime and fallbacks](docs/RENDERING_COORDINATE_CONVENTIONS.md#frame-capture-readback).
 - Depth-aware Depth of Field post processing with focus distance, focus range, aperture strength, and maximum blur radius controls.
 - macOS external `CAMetalLayer` hosting for Metal or MoltenVK, with host-driven `Engine::Tick()` lifecycle and explicit resize notification; see `docs/MACOS_EXTERNAL_SURFACE_HOST.md`.
 
@@ -95,8 +96,9 @@ required entry points during device initialization.
   roots preserve Unicode on Windows through the native wide-file API.
 - Versioned JSON serialization and save files with tolerant field loading,
   ordered migrations, module-specific versions, checksums, asynchronous I/O,
-  temporary-file commits, and `.bak` recovery. Native Unicode paths are
-  preserved when constructing temporary and backup filenames.
+  temporary-file commits, and `.bak` recovery. A repair write can keep the
+  backup intact. Native Unicode paths are preserved when constructing temporary
+  and backup filenames.
 - Engine-owned runtime path discovery and named `engine://` / `game://`
   resource mounts for stable shader and asset loading independent of the
   process working directory. Runtime-root diagnostics and shader path boundaries
@@ -720,6 +722,12 @@ engine.Run(application);
 
 `ToolUI` currently provides windows, text, separators, checkboxes, buttons, integer/float/angle sliders, color editors, combo boxes, and keyboard/mouse capture queries. The engine owns UI initialization, per-frame setup, command recording, swapchain handling, and shutdown.
 
+For ordered keyboard input, `InputSystem::GetKeyTransitions()` returns this
+frame's raw press/release transitions with per-event modifiers. Retained UI
+uses these to preserve multiple taps and focus changes within a slow frame.
+Repeats and duplicate edges are ignored. Copy the view before dispatching
+callbacks that can feed more input. Polling remains available for actions.
+
 Input capture suppresses and cancels gameplay action state without clearing the
 raw keyboard/mouse stream used by runtime UI. Edges and modifiers remain
 available when capture changes after platform polling, so the first button
@@ -800,6 +808,11 @@ OverlayUI retains its one-time loaded-font and fallback diagnostics in Release;
 these still obey the severity configured through `SetLogLevel`. ToolUI messages
 follow the ordinary compile-time logging policy.
 
+On Windows, Runtime OverlayUI shapes Thai with DirectWrite when a configured
+face contains the text. Font measurement and drawing share the resulting glyph
+positions. Wrapped labels prefer Thai word boundaries, and retained input
+uses the same UTF-8 clusters for caret positions, selection, and deletion.
+
 Dear ImGui, GLFW integration, and Vulkan rendering are private implementation details under `engine/src/ui/`. Examples and engine users should not include `<imgui.h>` or use `ImGui::*`. Replacing the tool UI library should only require another internal `ToolUIBackend` implementation.
 
 Slang compiler and reflection APIs are also implementation details. Slang
@@ -812,7 +825,7 @@ The animation layer is declared in `<leisure/animation/animation.h>`:
 
 - `PropertyAnimator` owns callback-backed keyframe tracks for application and engine properties.
 - `SkeletalAnimator` evaluates format-neutral model translation, rotation, and scale channels, including step, linear, and cubic-spline interpolation. `SetPlaybackRange` can isolate one action inside a baked timeline; `SetLoopBlendDuration` smoothly closes a non-seamless range in either playback direction, and persistent node modifiers can suppress root translation or unwanted joint rotation without altering the source asset.
-- `GPUSkinningPalette` owns one joint-matrix storage buffer per frame in flight and binds it to `gJointMatrices`.
+- `GPUSkinningPalette` owns one joint-matrix storage buffer per frame in flight and binds it to `gJointMatrices`. Remove the bindings before cleanup or replacement. The renderer retains retired buffers until the frame-slot fences complete.
 
 `ResourceManager::LoadModel` imports node hierarchies, mesh instances, joints, weights, inverse bind matrices, skins, and animation clips from glTF/GLB/FBX. The built-in PBR and Blinn-Phong vertex shaders apply up to four joint influences when a skinning palette is bound.
 

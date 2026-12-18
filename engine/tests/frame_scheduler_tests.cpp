@@ -1,4 +1,5 @@
 #include "core/frame_scheduler.h"
+#include "core/gpu_frame_trace.h"
 #include "core/session_display_policy.h"
 #include "core/transparent_presentation_policy.h"
 #include "core/window_reveal_startup_policy.h"
@@ -14,6 +15,17 @@
 
 namespace leisure {
 namespace {
+
+TEST(GpuFrameTrace, TakesTheShortestSignedDistanceAcrossCounterWrap) {
+    EXPECT_EQ(detail::SignedDeviceTickDifference(3, 251, 8), 8.0);
+    EXPECT_EQ(detail::SignedDeviceTickDifference(251, 3, 8), -8.0);
+    EXPECT_EQ(detail::SignedDeviceTickDifference(1, UINT64_MAX, 64), 2.0);
+    EXPECT_EQ(detail::SignedDeviceTickDifference(UINT64_MAX, 1, 64), -2.0);
+    EXPECT_EQ(detail::SignedDeviceTickDifference(0, 0, 64), 0.0);
+    EXPECT_FALSE(detail::SignedDeviceTickDifference(128, 0, 8));
+    EXPECT_FALSE(detail::SignedDeviceTickDifference(1, 0, 0));
+    EXPECT_FALSE(detail::SignedDeviceTickDifference(1, 0, 65));
+}
 
 TEST(SessionDisplaySuspendTest, OptInAndExplicitOffAreBothRequired) {
     const EngineConfig defaults;

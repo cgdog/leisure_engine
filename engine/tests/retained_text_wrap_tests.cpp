@@ -20,6 +20,71 @@ Vec2 TestTextMetrics(std::string_view text, const OverlayTextStyle& style) {
     return {std::max(maximum, width), lines * style.size * 2.0f};
 }
 
+std::optional<OverlayShapedLine> ThaiWrapMetrics(
+    std::string_view text, const OverlayTextStyle& style) {
+    if (text == "ก   A") {
+        const float w = style.size;
+        return OverlayShapedLine{3 * w, {
+            {0, 4, 0, w, false},
+            {4, 6, w, 2 * w, true},
+            {6, 7, 2 * w, 3 * w, true},
+        }};
+    }
+    if (text == "กิ่งไม้") {
+        const float w = style.size;
+        return OverlayShapedLine{4 * w, {
+            {0, 9, 0, w, false},
+            {9, 12, w, 2 * w, true},
+            {12, 15, 2 * w, 3 * w, false},
+            {15, 21, 3 * w, 4 * w, true},
+        }};
+    }
+    if (text == "กิ่ง" || text == "ไม้") {
+        const float w = style.size;
+        const size_t boundary = text == "กิ่ง" ? 9 : 3;
+        return OverlayShapedLine{2 * w, {
+            {0, boundary, 0, w, false},
+            {boundary, text.size(), w, 2 * w, true},
+        }};
+    }
+    return std::nullopt;
+}
+
+Vec2 ThaiTestTextMetrics(std::string_view text, const OverlayTextStyle& style) {
+    if (const auto shaped = ThaiWrapMetrics(text, style)) {
+        return {shaped->advance, style.size * 2.0f};
+    }
+    return TestTextMetrics(text, style);
+}
+
+class MeasuredImmediateOverlay final : public OverlayUI {
+public:
+    Vec2 GetDisplaySize() const override { return {400.0f, 300.0f}; }
+    float GetDPIScale() const override { return 1.0f; }
+    WorldToScreenResult WorldToScreen(
+        const Vec3&, const FrameParams&, const RenderViewport&) const override {
+        return {};
+    }
+    void RectFilled(const UIRect&, const UIColor&, float) override {}
+    void RectOutline(const UIRect&, const UIColor&, float, float) override {}
+    void Line(Vec2, Vec2, const UIColor&, float) override {}
+    void Image(TextureHandle, const UIRect&, const UIColor&) override {}
+    void Text(Vec2, std::string_view text, const OverlayTextStyle&, UIAnchor) override {
+        drawn.emplace_back(text);
+    }
+    Vec2 MeasureText(std::string_view text, const OverlayTextStyle& style) const override {
+        return ThaiTestTextMetrics(text, style);
+    }
+    float MeasureLineHeight(const OverlayTextStyle& style) const override {
+        return style.size * 2.0f;
+    }
+    std::optional<OverlayShapedLine> MeasureShapedLine(
+        std::string_view text, const OverlayTextStyle& style) const override {
+        return ThaiWrapMetrics(text, style);
+    }
+    std::vector<std::string> drawn;
+};
+
 class RetainedTextWrapTest : public testing::Test {
 protected:
     void SetUp() override {
@@ -71,6 +136,42 @@ TEST_F(RetainedTextWrapTest, EnglishWordsMeasureAndDrawTheSameRealLines) {
     EXPECT_FLOAT_EQ(draw[0].rect.max.x - draw[0].rect.min.x, 70.0f);
     EXPECT_EQ(draw[0].text_anchor, UIAnchor::CenterLeft);
     EXPECT_EQ(std::get<TextData>(ui.Tree().GetChecked(node).data).text, "one two three");
+}
+
+TEST_F(RetainedTextWrapTest, ThaiUsesWordBreaksBeforeAnOtherwiseFittingCluster) {
+    ui.SetTextMeasureCallbacks(
+        ThaiTestTextMetrics, [](const OverlayTextStyle& style) { return style.size * 2.0f; },
+        ThaiWrapMetrics);
+    const NodeId node = AddText("กิ่งไม้", 35.0f);
+    const auto draw = Draw(node);
+    ASSERT_EQ(draw.size(), 1u);
+    EXPECT_EQ(draw[0].text, "กิ่ง\nไม้");
+    EXPECT_FLOAT_EQ(ui.GetLayout(node)->measured_size.y, 40.0f);
+
+    MeasuredImmediateOverlay immediate;
+    OverlayTextStyle style;
+    style.size = 10.0f;
+    EXPECT_EQ(immediate.MeasureTextWrapped("กิ่งไม้", 35.0f, style), Vec2(20.0f, 40.0f));
+    immediate.TextWrapped({}, "กิ่งไม้", 35.0f, style);
+    EXPECT_EQ(immediate.drawn, (std::vector<std::string>{"กิ่ง", "ไม้"}));
+}
+
+TEST_F(RetainedTextWrapTest, ThaiTightWidthKeepsClustersAndExplicitParagraphsWhole) {
+    ui.SetTextMeasureCallbacks(
+        ThaiTestTextMetrics, [](const OverlayTextStyle& style) { return style.size * 2.0f; },
+        ThaiWrapMetrics);
+    const NodeId node = AddText("AB\nกิ่งไม้\n\nC\n", 5.0f);
+    const auto draw = Draw(node);
+    ASSERT_EQ(draw.size(), 1u);
+    EXPECT_EQ(draw[0].text, "A\nB\nกิ่\nง\nไ\nม้\n\nC\n");
+}
+
+TEST_F(RetainedTextWrapTest, ShapedWrapTrimsOnlyEntireWhitespaceClusters) {
+    MeasuredImmediateOverlay immediate;
+    OverlayTextStyle style;
+    style.size = 10.0f;
+    immediate.TextWrapped({}, "ก   A", 20.0f, style);
+    EXPECT_EQ(immediate.drawn, (std::vector<std::string>{"ก ", "A"}));
 }
 
 TEST_F(RetainedTextWrapTest, NestedFixedPanelPassesItsPaddedWidthToMeasurement) {

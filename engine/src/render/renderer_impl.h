@@ -210,6 +210,8 @@ public:
   TextureHandle CreateRenderTexture(const RenderTextureDesc &desc) override;
   bool SupportsStillPhoto(const RenderFrameData &frame) override;
   void PrepareStillPhoto(const StillPhotoSettings &settings) override;
+  std::unique_ptr<IRHIImageReadback>
+  RecordStillPhotoReadback(IRHICommandBuffer &command) override;
   bool ReadStillPhoto(RHISwapchainCapture &out) override;
   bool ResizeRenderTexture(TextureHandle texture, uint32_t width,
                            uint32_t height) override;

@@ -97,6 +97,7 @@ public:
   RHIQueueType GetType() const override { return RHIQueueType::Graphics; }
   bool Submit(const RHISubmitInfo &submit_info) override;
   bool WaitIdle() override;
+  bool SampleClock(RHIQueueClockSample &out) override;
   ID3D12CommandQueue *NativeQueue() const { return queue_.Get(); }
 
 private:

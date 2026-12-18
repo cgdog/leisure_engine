@@ -1,5 +1,6 @@
 #include "ui/overlay_renderer.h"
 #include "ui/overlay_clip_geometry.h"
+#include "ui/overlay_input.h"
 
 #include <algorithm>
 #include <cmath>
@@ -143,27 +144,7 @@ UiInputFrame BuildOverlayInputFrame(InputSystem *input_system,
     }
   }
 
-  const IKeyboardDevice *keyboard = input_system->GetKeyboard();
-  if (keyboard) {
-    for (uint16_t key_index = 0;
-         key_index < static_cast<uint16_t>(KeyCode::Count); ++key_index) {
-      const KeyCode key = static_cast<KeyCode>(key_index);
-      if (keyboard->WasKeyPressedThisFrame(key)) {
-        frame.key_events.push_back(UiKeyEvent{
-            .type = UiKeyEventType::Down,
-            .key = key,
-            .modifiers = keyboard->GetPressedModifiersThisFrame(key),
-        });
-      }
-      if (keyboard->WasKeyReleasedThisFrame(key)) {
-        frame.key_events.push_back(UiKeyEvent{
-            .type = UiKeyEventType::Up,
-            .key = key,
-            .modifiers = keyboard->GetReleasedModifiersThisFrame(key),
-        });
-      }
-    }
-  }
+  detail::AppendOverlayKeyEvents(*input_system, frame);
 
   frame.text_events = input_system->ConsumeTextInput();
   for (const TextCompositionEvent &event :
@@ -186,44 +167,6 @@ UiInputFrame BuildOverlayInputFrame(InputSystem *input_system,
     });
   }
   return frame;
-}
-
-uint32_t NextCodepoint(std::string_view text, size_t *index) {
-  if (!index || *index >= text.size()) {
-    return 0;
-  }
-
-  const unsigned char first = static_cast<unsigned char>(text[(*index)++]);
-  if (first < 0x80) {
-    return first;
-  }
-
-  uint32_t codepoint = 0;
-  int continuation_count = 0;
-  if ((first & 0xE0) == 0xC0) {
-    codepoint = first & 0x1F;
-    continuation_count = 1;
-  } else if ((first & 0xF0) == 0xE0) {
-    codepoint = first & 0x0F;
-    continuation_count = 2;
-  } else if ((first & 0xF8) == 0xF0) {
-    codepoint = first & 0x07;
-    continuation_count = 3;
-  } else {
-    return '?';
-  }
-
-  for (int i = 0; i < continuation_count; ++i) {
-    if (*index >= text.size()) {
-      return '?';
-    }
-    const unsigned char next = static_cast<unsigned char>(text[(*index)++]);
-    if ((next & 0xC0) != 0x80) {
-      return '?';
-    }
-    codepoint = (codepoint << 6) | (next & 0x3F);
-  }
-  return codepoint;
 }
 
 std::array<std::string_view, 7> PatternFor(char character) {
@@ -396,6 +339,9 @@ bool OverlayRenderer::Initialize(Renderer *renderer, IRHIDevice *device,
       },
       [this](const OverlayTextStyle &style) {
         return MeasureLineHeight(style);
+      },
+      [this](std::string_view text, const OverlayTextStyle &style) {
+        return MeasureShapedLine(text, style);
       });
   return true;
 }
@@ -442,17 +388,19 @@ void OverlayRenderer::Cleanup() {
   white_texture_.reset();
   font_texture_.reset();
   overlay_sampler_.reset();
+#ifdef _WIN32
+  shaped_lines_.clear();
+  shaped_line_cache_bytes_ = 0;
+#endif
   glyphs_.clear();
+  atlas_glyphs_.clear();
   font_atlas_.clear();
   font_atlas_cursor_x_ = 1;
   font_atlas_cursor_y_ = 1;
   font_atlas_row_height_ = 0;
   font_texture_dirty_ = false;
   true_type_font_loaded_ = false;
-  font_data_.clear();
-  delete font_info_;
-  font_info_ = nullptr;
-  font_scale_ = 1.0f;
+  font_faces_.clear();
   font_ascent_ = 0.0f;
   font_descent_ = 0.0f;
   font_line_gap_ = 0.0f;
@@ -682,59 +630,13 @@ float OverlayRenderer::MeasureLineHeight(const OverlayTextStyle &style) const {
   return ComputeLineHeight(style);
 }
 
-OverlayRenderer::TextMetrics
-OverlayRenderer::MeasureTextMetrics(std::string_view text,
-                                    const OverlayTextStyle &style) const {
-  const float size = std::max(1.0f, style.size);
-  const float base_height =
-      true_type_font_loaded_ ? font_base_size_ : kGlyphBaseHeight;
-  const float scale = size / base_height;
-  const float line_height = ComputeLineHeight(style);
-  float line_width = 0.0f;
-  float max_width = 0.0f;
-  float total_height = line_height;
-  float line_y = 0.0f;
-  TextMetrics metrics;
-  metrics.visible_min = Vec2(std::numeric_limits<float>::max(),
-                             std::numeric_limits<float>::max());
-  metrics.visible_max = Vec2(std::numeric_limits<float>::lowest(),
-                             std::numeric_limits<float>::lowest());
-
-  size_t index = 0;
-  while (index < text.size()) {
-    const uint32_t codepoint = NextCodepoint(text, &index);
-    if (codepoint == '\n') {
-      max_width = std::max(max_width, line_width);
-      line_width = 0.0f;
-      total_height += line_height;
-      line_y += line_height;
-      continue;
-    }
-    EnsureGlyph(codepoint);
-    const Glyph &glyph = GetGlyph(codepoint);
-    if (glyph.visible) {
-      const Vec2 glyph_min = Vec2(line_width, line_y) + glyph.offset * scale;
-      const Vec2 glyph_max = glyph_min + glyph.size * scale;
-      metrics.visible_min = Min(metrics.visible_min, glyph_min);
-      metrics.visible_max = Max(metrics.visible_max, glyph_max);
-      metrics.has_visible = true;
-    }
-    line_width += glyph.advance * scale;
-  }
-  max_width = std::max(max_width, line_width);
-  metrics.layout_size = Vec2(max_width, total_height);
-  if (!metrics.has_visible) {
-    metrics.visible_min = Vec2(0.0f);
-    metrics.visible_max = metrics.layout_size;
-  }
-  return metrics;
+float OverlayRenderer::FontBaseHeight() const {
+  return true_type_font_loaded_ ? font_base_size_ : kGlyphBaseHeight;
 }
 
 float OverlayRenderer::ComputeLineHeight(const OverlayTextStyle &style) const {
   const float size = std::max(1.0f, style.size);
-  const float base_height =
-      true_type_font_loaded_ ? font_base_size_ : kGlyphBaseHeight;
-  const float scale = size / base_height;
+  const float scale = size / FontBaseHeight();
   return (true_type_font_loaded_ ? font_line_height_ : kGlyphBaseHeight) *
          scale;
 }
@@ -958,56 +860,91 @@ bool OverlayRenderer::CreateBuiltinTextures(
   return font_texture_handle_ != INVALID_TEXTURE;
 }
 
+void OverlayRenderer::FontInfoDeleter::operator()(stbtt_fontinfo *info) const {
+  delete info;
+}
+
 bool OverlayRenderer::LoadTrueTypeFont(
     const std::vector<std::string> &font_paths) {
-  // Keep these one-time font provenance/fallback diagnostics in Release too;
-  // the runtime severity set through SetLogLevel still applies.
-  const std::filesystem::path font_path = ResolveUIFontPath(font_paths);
-  if (font_path.empty()) {
+  // Retain the original first existing primary face and its line metrics.
+  const std::filesystem::path primary_path = ResolveUIFontPath(font_paths);
+  if (primary_path.empty()) {
     spdlog::warn("Runtime Overlay UI did not find a CJK-capable UI font; "
-             "falling back to ASCII bitmap text");
+                 "falling back to ASCII bitmap text");
     return false;
   }
+  if (!AppendTrueTypeFace(primary_path)) return false;
 
-  const auto path_utf8 = font_path.u8string();
+  std::vector<std::filesystem::path> loaded_paths{primary_path};
+  for (const std::string &value : font_paths) {
+    if (value.empty()) continue;
+    const auto path = std::filesystem::path(std::u8string(value.begin(), value.end()));
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error)) continue;
+    if (std::ranges::any_of(loaded_paths, [&](const auto &loaded_path) {
+          std::error_code equivalent_error;
+          return path == loaded_path ||
+                 std::filesystem::equivalent(path, loaded_path, equivalent_error);
+        })) continue;
+    if (AppendTrueTypeFace(path)) loaded_paths.push_back(path);
+  }
+  return true;
+}
+
+bool OverlayRenderer::AppendTrueTypeFace(const std::filesystem::path &path) {
+  const auto path_utf8 = path.u8string();
   const std::string font_name(path_utf8.begin(), path_utf8.end());
-  std::vector<uint8_t> data;
-  if (!ReadBinaryFile(font_path, &data)) {
-    spdlog::warn("Failed to read Runtime Overlay UI font '{}'; "
-             "falling back to ASCII bitmap text",
-             font_name);
+  FontFace face;
+  if (!ReadBinaryFile(path, &face.data)) {
+    spdlog::warn("Failed to read Runtime Overlay UI font '{}'{}", font_name,
+                 font_faces_.empty() ? "; falling back to ASCII bitmap text" : "");
     return false;
   }
 
-  auto *info = new stbtt_fontinfo();
-  const int font_offset = stbtt_GetFontOffsetForIndex(data.data(), 0);
-  if (font_offset < 0 || !stbtt_InitFont(info, data.data(), font_offset)) {
-    spdlog::warn("Failed to initialize Runtime Overlay UI font '{}'; "
-             "falling back to ASCII bitmap text",
-             font_name);
-    delete info;
+  face.info.reset(new stbtt_fontinfo());
+  const int font_offset = stbtt_GetFontOffsetForIndex(face.data.data(), kFontFileFaceIndex);
+  if (font_offset < 0 || !stbtt_InitFont(face.info.get(), face.data.data(), font_offset)) {
+    spdlog::warn("Failed to initialize Runtime Overlay UI font '{}'{}", font_name,
+                 font_faces_.empty() ? "; falling back to ASCII bitmap text" : "");
     return false;
   }
 
   int ascent = 0;
   int descent = 0;
   int line_gap = 0;
-  stbtt_GetFontVMetrics(info, &ascent, &descent, &line_gap);
-  font_data_ = std::move(data);
-  font_info_ = info;
+  stbtt_GetFontVMetrics(face.info.get(), &ascent, &descent, &line_gap);
+  face.scale = stbtt_ScaleForPixelHeight(face.info.get(), font_base_size_);
+#ifdef _WIN32
+  std::error_code absolute_error;
+  face.path = std::filesystem::absolute(path, absolute_error);
+#endif
+  if (font_faces_.empty()) {
+    font_ascent_ = static_cast<float>(ascent) * face.scale;
+    font_descent_ = static_cast<float>(descent) * face.scale;
+    font_line_gap_ = static_cast<float>(line_gap) * face.scale;
+    font_line_height_ = std::max(1.0f, font_ascent_ - font_descent_ + font_line_gap_);
+    spdlog::info("Runtime Overlay UI font loaded: {}", font_name);
+  } else {
+    // Fit supplemental metrics on the same baseline without changing existing
+    // line boxes or the metrics of glyphs already present in the primary face.
+    if (ascent > 0 && font_ascent_ > 0.0f)
+      face.scale = std::min(face.scale, font_ascent_ / static_cast<float>(ascent));
+    if (descent < 0 && font_descent_ < 0.0f)
+      face.scale = std::min(face.scale, font_descent_ / static_cast<float>(descent));
+    spdlog::info("Runtime Overlay UI fallback font loaded: {}", font_name);
+  }
+  font_faces_.push_back(std::move(face));
   true_type_font_loaded_ = true;
-  font_scale_ = stbtt_ScaleForPixelHeight(font_info_, font_base_size_);
-  font_ascent_ = static_cast<float>(ascent) * font_scale_;
-  font_descent_ = static_cast<float>(descent) * font_scale_;
-  font_line_gap_ = static_cast<float>(line_gap) * font_scale_;
-  font_line_height_ =
-      std::max(1.0f, font_ascent_ - font_descent_ + font_line_gap_);
-  spdlog::info("Runtime Overlay UI font loaded: {}", font_name);
   return true;
 }
 
 void OverlayRenderer::ResetDynamicFontAtlas() {
+#ifdef _WIN32
+  shaped_lines_.clear();
+  shaped_line_cache_bytes_ = 0;
+#endif
   glyphs_.clear();
+  atlas_glyphs_.clear();
   font_atlas_.assign(kDynamicFontAtlasWidth * kDynamicFontAtlasHeight * 4, 0);
   font_atlas_[0] = 255;
   font_atlas_[1] = 255;
@@ -1024,43 +961,61 @@ bool OverlayRenderer::EnsureGlyph(uint32_t codepoint) const {
     return true;
   }
 
-  if (!true_type_font_loaded_ || !font_info_) {
+  if (font_faces_.empty()) {
     if (codepoint != '?' && glyphs_.find('?') != glyphs_.end()) {
       return true;
     }
     return false;
   }
 
-  uint32_t resolved_codepoint = codepoint;
-  if (stbtt_FindGlyphIndex(font_info_, static_cast<int>(codepoint)) == 0 &&
-      codepoint != '?') {
-    resolved_codepoint = '?';
+  size_t face_index = 0;
+  int glyph_index = 0;
+  for (; face_index < font_faces_.size(); ++face_index) {
+    glyph_index = stbtt_FindGlyphIndex(font_faces_[face_index].info.get(), static_cast<int>(codepoint));
+    if (glyph_index) break;
+  }
+  if (face_index == font_faces_.size()) {
+    if (codepoint != '?') {
+      if (!EnsureGlyph('?')) return false;
+      glyphs_[codepoint] = glyphs_.at('?');
+      return true;
+    }
+    face_index = 0;
   }
 
-  if (resolved_codepoint != codepoint) {
-    if (!EnsureGlyph(resolved_codepoint)) {
-      return false;
-    }
-    glyphs_[codepoint] = glyphs_.at(resolved_codepoint);
+  if (const Glyph* glyph = EnsureAtlasGlyph(face_index, static_cast<uint32_t>(glyph_index))) {
+    glyphs_[codepoint] = *glyph;
     return true;
   }
+  return codepoint == '?' ? false : EnsureGlyph('?');
+}
+
+const OverlayRenderer::Glyph *OverlayRenderer::EnsureAtlasGlyph(size_t face_index,
+                                                                 uint32_t glyph_id) const {
+  const uint64_t key = (static_cast<uint64_t>(face_index) << 32) | glyph_id;
+  if (const auto existing = atlas_glyphs_.find(key); existing != atlas_glyphs_.end()) {
+    return &existing->second;
+  }
+  const FontFace *face = &font_faces_[face_index];
+  if (glyph_id >= static_cast<uint32_t>(face->info->numGlyphs)) return nullptr;
+  const int glyph_index = static_cast<int>(glyph_id);
 
   int advance_width = 0;
   int left_side_bearing = 0;
-  stbtt_GetCodepointHMetrics(font_info_, static_cast<int>(codepoint),
-                             &advance_width, &left_side_bearing);
+  stbtt_GetGlyphHMetrics(face->info.get(), glyph_index, &advance_width,
+                        &left_side_bearing);
 
   int x0 = 0;
   int y0 = 0;
   int x1 = 0;
   int y1 = 0;
-  stbtt_GetCodepointBitmapBox(font_info_, static_cast<int>(codepoint),
-                              font_scale_, font_scale_, &x0, &y0, &x1, &y1);
+  stbtt_GetGlyphBitmapBox(face->info.get(), glyph_index, face->scale,
+                         face->scale, &x0, &y0, &x1, &y1);
 
   const int glyph_width = std::max(0, x1 - x0);
   const int glyph_height = std::max(0, y1 - y0);
   const float advance =
-      std::max(1.0f, static_cast<float>(advance_width) * font_scale_);
+      std::max(1.0f, static_cast<float>(advance_width) * face->scale);
 
   Glyph glyph;
   glyph.size =
@@ -1071,8 +1026,7 @@ bool OverlayRenderer::EnsureGlyph(uint32_t codepoint) const {
   glyph.visible = glyph_width > 0 && glyph_height > 0;
 
   if (!glyph.visible) {
-    glyphs_[codepoint] = glyph;
-    return true;
+    return &atlas_glyphs_.emplace(key, glyph).first->second;
   }
 
   constexpr uint32_t kPadding = 1;
@@ -1082,9 +1036,8 @@ bool OverlayRenderer::EnsureGlyph(uint32_t codepoint) const {
       static_cast<uint32_t>(glyph_height) + kPadding * 2;
   if (packed_width >= kDynamicFontAtlasWidth ||
       packed_height >= kDynamicFontAtlasHeight) {
-    LOG_WARN("Runtime Overlay UI glyph U+{:04X} is too large for the atlas",
-             codepoint);
-    return codepoint == '?' ? false : EnsureGlyph('?');
+    LOG_WARN("Runtime Overlay UI face {} glyph {} is too large for the atlas", face_index, glyph_id);
+    return nullptr;
   }
 
   if (font_atlas_cursor_x_ + packed_width > kDynamicFontAtlasWidth) {
@@ -1093,18 +1046,17 @@ bool OverlayRenderer::EnsureGlyph(uint32_t codepoint) const {
     font_atlas_row_height_ = 0;
   }
   if (font_atlas_cursor_y_ + packed_height > kDynamicFontAtlasHeight) {
-    LOG_WARN("Runtime Overlay UI font atlas is full; missing glyph U+{:04X}",
-             codepoint);
-    return codepoint == '?' ? false : EnsureGlyph('?');
+    LOG_WARN("Runtime Overlay UI font atlas is full; missing face {} glyph {}", face_index, glyph_id);
+    return nullptr;
   }
 
   const uint32_t atlas_x = font_atlas_cursor_x_ + kPadding;
   const uint32_t atlas_y = font_atlas_cursor_y_ + kPadding;
   std::vector<uint8_t> glyph_bitmap(static_cast<size_t>(glyph_width) *
                                     static_cast<size_t>(glyph_height));
-  stbtt_MakeCodepointBitmap(font_info_, glyph_bitmap.data(), glyph_width,
-                            glyph_height, glyph_width, font_scale_, font_scale_,
-                            static_cast<int>(codepoint));
+  stbtt_MakeGlyphBitmap(face->info.get(), glyph_bitmap.data(), glyph_width,
+                       glyph_height, glyph_width, face->scale, face->scale,
+                       glyph_index);
 
   for (int y = 0; y < glyph_height; ++y) {
     for (int x = 0; x < glyph_width; ++x) {
@@ -1133,12 +1085,10 @@ bool OverlayRenderer::EnsureGlyph(uint32_t codepoint) const {
                static_cast<float>(kDynamicFontAtlasWidth),
            static_cast<float>(atlas_y + static_cast<uint32_t>(glyph_height)) /
                static_cast<float>(kDynamicFontAtlasHeight));
-  glyphs_[codepoint] = glyph;
-
   font_atlas_cursor_x_ += packed_width;
   font_atlas_row_height_ = std::max(font_atlas_row_height_, packed_height);
   font_texture_dirty_ = true;
-  return true;
+  return &atlas_glyphs_.emplace(key, glyph).first->second;
 }
 
 bool OverlayRenderer::UploadFontTextureIfNeeded() {
@@ -1426,45 +1376,6 @@ TextureHandle OverlayRenderer::ResolveOverlayTexture(TextureHandle texture,
     return white_texture_handle_;
   }
   return texture;
-}
-
-void OverlayRenderer::AddTextGeometry(Vec2 position, std::string_view text,
-                                      const OverlayTextStyle &style,
-                                       const UIColor &color,
-                                       const UIRect *clip) {
-  const float size = std::max(1.0f, style.size);
-  const float base_height =
-      true_type_font_loaded_ ? font_base_size_ : kGlyphBaseHeight;
-  const float scale = size / base_height;
-  const float line_height =
-      (true_type_font_loaded_ ? font_line_height_ : kGlyphBaseHeight) * scale;
-  const Vec2 origin = position;
-  Vec2 cursor = origin;
-
-  size_t index = 0;
-  while (index < text.size()) {
-    const uint32_t codepoint = NextCodepoint(text, &index);
-    if (codepoint == '\n') {
-      cursor.x = origin.x;
-      cursor.y += line_height;
-      continue;
-    }
-    EnsureGlyph(codepoint);
-    const Glyph &glyph = GetGlyph(codepoint);
-    if (glyph.visible) {
-      const Vec2 glyph_min = cursor + glyph.offset * scale;
-      const Vec2 glyph_size = glyph.size * scale;
-      const UIRect glyph_rect = {glyph_min, glyph_min + glyph_size};
-      UIRect clipped_rect;
-      UIRect clipped_uv;
-      if (detail::ClipOverlayQuad(glyph_rect, {glyph.uv_min, glyph.uv_max},
-                                  clip, &clipped_rect, &clipped_uv)) {
-        AddQuad(font_texture_handle_, clipped_rect,
-                clipped_uv.min, clipped_uv.max, color);
-      }
-    }
-    cursor.x += glyph.advance * scale;
-  }
 }
 
 Vec2 OverlayRenderer::ToClipPosition(Vec2 pixel_position) const {

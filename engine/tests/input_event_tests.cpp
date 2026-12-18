@@ -2,6 +2,8 @@
 #include <leisure/input/input_system.h>
 #include <leisure/ui/overlay_ui.h>
 
+#include "../src/ui/overlay_input.h"
+
 #include <atomic>
 #include <thread>
 #include <utility>
@@ -441,6 +443,65 @@ TEST(InputSystemTest, DefaultActionsCanBeDisabledOrReconfigured) {
     ASSERT_NE(jump, nullptr);
     ASSERT_EQ(jump->GetBindings().size(), 1u);
     EXPECT_EQ(jump->GetBindings().front().key, KeyCode::Enter);
+}
+
+TEST(InputSystemTest, RawTransitionsKeepOrderThroughCaptureWithoutRepeats) {
+    InputSystem input;
+    input.BeginFrame();
+    const auto shift = ToMask(InputModifier::Shift);
+    input.ProcessEvent(KeyEvent{KeyCode::Tab, InputButtonAction::Release});
+    input.ProcessEvent(KeyEvent{KeyCode::Tab, InputButtonAction::Press, shift});
+    input.ProcessEvent(KeyEvent{KeyCode::Tab, InputButtonAction::Repeat});
+    input.ProcessEvent(KeyEvent{KeyCode::Tab, InputButtonAction::Press});
+    EXPECT_TRUE(input.GetKeyboard()->WasKeyPressedThisFrame(KeyCode::Tab));
+    input.SetCaptureState({.keyboard = true});
+    input.ProcessEvent(KeyEvent{KeyCode::Tab, InputButtonAction::Release});
+    input.ProcessEvent(KeyEvent{KeyCode::Tab, InputButtonAction::Press});
+    input.ProcessEvent(KeyEvent{KeyCode::Tab, InputButtonAction::Release, shift});
+    input.SetCaptureState({});
+    const auto edges = input.GetKeyTransitions();
+    ASSERT_EQ(edges.size(), 4u);
+    EXPECT_EQ(edges[0].modifiers, shift);
+    EXPECT_EQ(edges[1].action, InputButtonAction::Release);
+    EXPECT_EQ(edges[2].modifiers, 0u);
+    EXPECT_EQ(edges[3].modifiers, shift);
+    UiInputFrame frame;
+    detail::AppendOverlayKeyEvents(input, frame);
+    input.BeginFrame();
+    EXPECT_TRUE(input.GetKeyTransitions().empty());
+    ASSERT_EQ(frame.key_events.size(), 4u);
+    EXPECT_EQ(frame.key_events[0].modifiers, shift);
+    EXPECT_EQ(frame.key_events[3].type, UiKeyEventType::Up);
+    EXPECT_EQ(frame.key_events[3].modifiers, shift);
+}
+
+TEST(InputSystemTest, OverlayKeepsBothTapsAndSubmitsAfterTabInTheSameFrame) {
+    InputSystem input;
+    UiContext ui;
+    ui.SetViewportSize(Vec2(640, 480));
+    std::string log;
+    for (const auto* id : {"previous", "confirm"}) {
+        const auto button = ui.CreateButton(id);
+        ui.Tree().AddChild(ui.Tree().GetRoot(), button);
+        ui.SetFocusable(button, true);
+        ui.SetCommand(button, id);
+        ui.Commands().Register(id, [&, id](const CommandContext&) { log += id; });
+    }
+    input.BeginFrame();
+    for (const auto key : {KeyCode::Tab, KeyCode::Enter, KeyCode::Enter,
+                           KeyCode::Tab, KeyCode::Enter}) {
+        input.ProcessEvent(KeyEvent{key, InputButtonAction::Press});
+        input.ProcessEvent(KeyEvent{key, InputButtonAction::Release});
+    }
+    UiInputFrame frame;
+    detail::AppendOverlayKeyEvents(input, frame);
+    EXPECT_TRUE(ui.ProcessInput(frame).keyboard_consumed);
+    EXPECT_EQ(log, "previouspreviousconfirm");
+    input.BeginFrame();
+    UiInputFrame next;
+    detail::AppendOverlayKeyEvents(input, next);
+    ui.ProcessInput(next);
+    EXPECT_EQ(log, "previouspreviousconfirm");
 }
 
 TEST(InputSystemTest, KeyboardEventsRememberFrameModifiers) {

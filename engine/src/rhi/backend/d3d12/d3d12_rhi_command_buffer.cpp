@@ -1,7 +1,88 @@
 #include "d3d12_rhi_internal.h"
+#include "rhi/image_readback.h"
 #include "leisure/core/logger.h"
 
 namespace leisure::d3d12_detail {
+
+namespace {
+class FrameImageReadback final : public IRHIImageReadback {
+public:
+  TemporaryResource storage;
+  detail::ImageReadbackLayout layout;
+  D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+  UINT64 bytes = 0;
+
+  bool Read(RHISwapchainCapture &out) override {
+    void *mapped = nullptr;
+    const D3D12_RANGE range{static_cast<SIZE_T>(footprint.Offset),
+                            static_cast<SIZE_T>(bytes)};
+    if (FAILED(storage.resource->Map(0, &range, &mapped)))
+      return false;
+    const bool ok = mapped && layout.Copy(
+        static_cast<const uint8_t *>(mapped) + footprint.Offset,
+        static_cast<size_t>(bytes - footprint.Offset),
+        footprint.Footprint.RowPitch, out);
+    const D3D12_RANGE written{0, 0};
+    storage.resource->Unmap(0, &written);
+    return ok;
+  }
+};
+} // namespace
+
+std::unique_ptr<IRHIImageReadback> D3D12RHICommandBuffer::RecordImageReadback(
+    const RHIImageReadbackSource &source) {
+  if (!recording_ || desc_.level != RHICommandBufferLevel::Primary ||
+      active_swapchain_ || !active_color_textures_.empty() || active_depth_texture_ ||
+      bool(source.texture) == bool(source.swapchain))
+    return {};
+  auto copy = std::make_unique<FrameImageReadback>();
+  ID3D12Resource *image = nullptr;
+  if (source.swapchain) {
+    auto *sc = AsD3D12<D3D12RHISwapchain>(source.swapchain);
+    if (!sc || source.image_index >= sc->GetImageCount() ||
+        sc->State(source.image_index) != RHITextureState::Present ||
+        !copy->layout.Set(sc->GetWidth(), sc->GetHeight(), sc->GetColorFormat()))
+      return {};
+    image = sc->Backbuffer(source.image_index);
+  } else {
+    auto *tex = AsD3D12<D3D12RHITexture>(source.texture);
+    if (!tex || !tex->SupportsReadback() || tex->GetLayerCount() != 1 ||
+        tex->GetMipLevels() != 1 || tex->GetState(0, 0) != RHITextureState::CopySource ||
+        !copy->layout.Set(tex->GetWidth(), tex->GetHeight(), tex->GetFormat()))
+      return {};
+    image = tex->NativeResource();
+  }
+  if (!image)
+    return {};
+  const auto desc = image->GetDesc();
+  device_->NativeDevice()->GetCopyableFootprints(
+      &desc, 0, 1, 0, &copy->footprint, nullptr, nullptr, &copy->bytes);
+  if (!copy->bytes || copy->bytes == UINT64_MAX ||
+      !CreateTemporaryBuffer(device_, static_cast<size_t>(copy->bytes),
+                             D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST,
+                             &copy->storage))
+    return {};
+
+  D3D12_RESOURCE_BARRIER barrier{};
+  barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+  barrier.Transition.pResource = image;
+  barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
+  barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+  if (source.swapchain)
+    list_->ResourceBarrier(1, &barrier);
+  D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+  dst.pResource = copy->storage.resource.Get();
+  dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+  dst.PlacedFootprint = copy->footprint;
+  src.pResource = image;
+  src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+  list_->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+  if (source.swapchain) {
+    std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+    list_->ResourceBarrier(1, &barrier);
+  }
+  return copy;
+}
 
 std::unique_ptr<IRHICommandBuffer> D3D12RHIDevice::CreateCommandBuffer(
     const RHICommandBufferDesc &desc) {

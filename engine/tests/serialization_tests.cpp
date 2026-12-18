@@ -10,6 +10,12 @@
 
 #include <gtest/gtest.h>
 
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 namespace leisure {
 namespace {
 
@@ -319,6 +325,70 @@ TEST_F(SerializationTests, LoadUsesBackupWhenPrimaryIsInvalid) {
     EXPECT_EQ(load_result.payload.GetString(std::string_view("slot")),
               "backup");
 }
+
+TEST_F(SerializationTests, AsyncRepairRetainsBackupAndResumesOrdinaryRotation) {
+    SaveSystem saves;
+    const auto primary = SavePath();
+    const auto backup = AppendSuffix(primary, ".bak");
+    SerializationValue payload = SerializationValue::MakeObject();
+    payload.Set("revision", 1);
+    ASSERT_TRUE(saves.Save(primary, payload).success);
+    payload.Set("revision", 2);
+    ASSERT_TRUE(saves.Save(primary, payload).success);
+    const auto good_backup = ReadText(backup);
+    ASSERT_FALSE(good_backup.empty());
+    WriteText(primary, "damaged primary");
+    ASSERT_TRUE(saves.Load(primary).used_backup);
+
+    payload.Set("revision", 3);
+    auto repaired = saves.SaveAsync(primary, payload, {}, SaveBackupMode::PreserveExisting).get();
+    ASSERT_TRUE(repaired.success) << repaired.error;
+    EXPECT_EQ(ReadText(backup), good_backup);
+    EXPECT_EQ(saves.Load(primary).payload.GetInteger("revision"), 3);
+
+    const auto repaired_bytes = ReadText(primary);
+    payload.Set("revision", 4);
+    ASSERT_TRUE(saves.Save(primary, payload).success);
+    EXPECT_EQ(ReadText(backup), repaired_bytes);
+}
+
+#if defined(_WIN32)
+TEST_F(SerializationTests, LockedPrimaryDoesNotRemoveAnExistingBackup) {
+    SaveSystem saves;
+    for (const auto mode : {SaveBackupMode::Rotate, SaveBackupMode::PreserveExisting}) {
+        const bool repair = mode == SaveBackupMode::PreserveExisting;
+        const auto primary = SavePath(repair ? "repair.lesave" : "regular.lesave");
+        const auto backup = AppendSuffix(primary, ".bak");
+        SerializationValue payload = SerializationValue::MakeObject();
+        payload.Set("revision", 1);
+        ASSERT_TRUE(saves.Save(primary, payload).success);
+        payload.Set("revision", 2);
+        ASSERT_TRUE(saves.Save(primary, payload).success);
+        const auto good_backup = ReadText(backup);
+        ASSERT_FALSE(good_backup.empty());
+        if (repair) WriteText(primary, "damaged primary");
+        const auto previous_primary = ReadText(primary);
+
+        // Read access is allowed, but neither file replacement nor rename can
+        // remove the primary until the foreign reader releases it.
+        const HANDLE reader = CreateFileW(primary.c_str(), GENERIC_READ, FILE_SHARE_READ,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        ASSERT_NE(reader, INVALID_HANDLE_VALUE);
+        const auto recovered = repair ? saves.Load(primary) : SaveLoadResult{};
+        payload.Set("revision", 3);
+        const auto failed = saves.Save(primary, payload, {}, mode);
+        CloseHandle(reader);
+
+        if (repair) EXPECT_TRUE(recovered.used_backup);
+        ASSERT_FALSE(failed.success);
+        EXPECT_EQ(ReadText(primary), previous_primary);
+        EXPECT_EQ(ReadText(backup), good_backup);
+        const auto retried = saves.Save(primary, payload, {}, mode);
+        ASSERT_TRUE(retried.success) << retried.error;
+        EXPECT_EQ(ReadText(backup), repair ? good_backup : previous_primary);
+    }
+}
+#endif
 
 TEST_F(SerializationTests, UnicodePathsPreserveTempBackupAndAsyncCommits) {
     const auto path = temp_dir_ /

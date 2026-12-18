@@ -135,10 +135,14 @@ publishes the texture only after a later non-blocking poll completes. D3D12 and
 Metal currently expose their existing synchronous creation through an
 immediate-completion ticket. `CommitPreparedModel` remains the blocking
 main-thread convenience form, while `CommitPreparedModelStep` lets a caller
-budget new upload starts across frames. Polling and publishing the current
-ticket do not consume that start budget, so a completed texture and the next
-upload can advance in the same frame. Scene instantiation still happens only
-after commit returns the ordinary `ModelResourceHandle`.
+budget new upload starts across frames. The optional third argument caps
+in-flight tickets per model and defaults to one. A value of zero for either
+limit lets existing tickets finish without starting another upload. Polling
+and cache hits do not consume the start budget. The result reports starts for
+the current call and the total number of committed textures. Skipped and
+out-of-order tickets retain their original material texture indices. Scene
+instantiation still happens after commit returns the ordinary
+`ModelResourceHandle`.
 
 ## 4. Canonical ModelResource
 
@@ -282,12 +286,12 @@ parse logs to detect failure.
 Parsing, image decoding, and mip construction can run asynchronously through
 `PrepareModel`. GPU texture creation/submission, destination cache publication,
 renderer upload, and Scene mutation remain on their owning thread.
-`CommitPreparedModelStep` bounds work by new upload starts. Vulkan staging,
+`CommitPreparedModelStep` bounds new starts and in-flight tickets separately. Vulkan staging,
 command-buffer and fence lifetime is carried by `IRHITextureUpload`, whose
 `Poll` never waits for queue/device idle; abandoning an in-flight ticket waits
 before releasing native resources. This is not yet a shared `GPUUploadQueue`,
-byte/time budget, cancellation system, priority scheduler, multiple-upload
-ring, or general `AssetFuture`. A future `LoadModelAsync` should orchestrate
+byte/time budget, cancellation system, priority scheduler, or general
+`AssetFuture`. A future `LoadModelAsync` should orchestrate
 this same two-phase representation rather than introduce another one.
 
 SceneNodeHandle is the only long-lived Scene reference returned to users.

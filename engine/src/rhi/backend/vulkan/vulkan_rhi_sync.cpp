@@ -158,6 +158,10 @@ bool VulkanRHICommandQueue::Submit(const RHISubmitInfo& submit_info) {
     return true;
 }
 
+bool VulkanRHICommandQueue::SampleClock(RHIQueueClockSample& out) {
+    return device_ && device_->SampleGraphicsClock(out);
+}
+
 bool VulkanRHICommandQueue::WaitIdle() {
     return device_ && queue_ != VK_NULL_HANDLE &&
            device_->WaitGraphicsQueueIdle() == VK_SUCCESS;

@@ -56,25 +56,23 @@ public:
         released_modifiers_.fill(0);
     }
 
-    void Process(const KeyEvent& event) {
-        if (event.key == KeyCode::Unknown ||
-            event.key == KeyCode::Count) {
-            return;
-        }
+    bool Process(const KeyEvent& event) {
         const size_t index = EnumIndex(event.key);
-        if (event.action == InputButtonAction::Press) {
-            pressed_[index] = !down_[index];
-            if (pressed_[index]) {
-                pressed_modifiers_[index] = event.modifiers;
-            }
-            down_[index] = true;
-        } else if (event.action == InputButtonAction::Release) {
-            released_[index] = down_[index];
-            if (released_[index]) {
-                released_modifiers_[index] = event.modifiers;
-            }
-            down_[index] = false;
+        if (event.key == KeyCode::Unknown || index >= down_.size()) {
+            return false;
         }
+        if (event.action == InputButtonAction::Press && !down_[index]) {
+            down_[index] = pressed_[index] = true;
+            pressed_modifiers_[index] = event.modifiers;
+            return true;
+        }
+        if (event.action == InputButtonAction::Release && down_[index]) {
+            down_[index] = false;
+            released_[index] = true;
+            released_modifiers_[index] = event.modifiers;
+            return true;
+        }
+        return false;
     }
 
 private:
@@ -483,6 +481,7 @@ public:
     KeyboardDevice action_keyboard;
     MouseDevice action_mouse;
     InputCaptureState capture_state;
+    std::vector<KeyEvent> key_transitions;
     std::vector<std::string> text_input;
     std::vector<TextCompositionEvent> text_composition;
     std::vector<std::unique_ptr<InputActionMap>> action_maps;
@@ -498,6 +497,7 @@ InputSystem::~InputSystem() = default;
 
 void InputSystem::BeginFrame() {
     impl_->keyboard.BeginFrame();
+    impl_->key_transitions.clear();
     impl_->mouse.BeginFrame();
     impl_->action_keyboard.BeginFrame();
     impl_->action_mouse.BeginFrame();
@@ -519,8 +519,14 @@ void InputSystem::Update() {
 }
 
 void InputSystem::ProcessEvent(const KeyEvent& event) {
-    impl_->keyboard.Process(event);
+    if (impl_->keyboard.Process(event)) {
+        impl_->key_transitions.push_back(event);
+    }
     impl_->action_keyboard.Process(event);
+}
+
+std::span<const KeyEvent> InputSystem::GetKeyTransitions() const {
+    return impl_->key_transitions;
 }
 
 void InputSystem::ProcessEvent(const MouseButtonEvent& event) {

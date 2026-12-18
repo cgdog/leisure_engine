@@ -1,4 +1,6 @@
 #include "tooling/screenshot_writer.h"
+#include "tooling/frame_capture_queue.h"
+#include "rhi/image_readback.h"
 #include "leisure/render/still_photo.h"
 
 #include <array>
@@ -37,6 +39,181 @@ protected:
 std::vector<uint8_t> ReadBytes(const std::filesystem::path& path) {
   std::ifstream input(path, std::ios::binary);
   return std::vector<uint8_t>(std::istreambuf_iterator<char>(input), {});
+}
+
+class StagedPixel : public IRHIImageReadback {
+public:
+  StagedPixel(int &calls, uint8_t red, bool valid = true)
+      : calls_(calls), red_(red), valid_(valid) {}
+  bool Read(RHISwapchainCapture &out) override {
+    ++calls_;
+    out = {1, 1, {red_, 20, 35, 255}};
+    return valid_;
+  }
+private:
+  int &calls_;
+  uint8_t red_;
+  bool valid_;
+};
+
+TEST_F(ScreenshotWriterTest, FrameTicketWaitsForItsOwnFenceThenPublishesOnce) {
+  FrameCaptureQueue q;
+  const auto path = output_directory_ / "probe.bmp";
+  const auto id = q.Request(PathToUtf8(path), false);
+  ASSERT_NE(id, 0u);
+  EXPECT_EQ(q.Status(0), FrameCaptureStatus::Unknown);
+  EXPECT_EQ(q.Status(id), FrameCaptureStatus::Pending);
+  EXPECT_EQ(q.Request(PathToUtf8(path), false), 0u);
+  int calls = 0;
+  q.Record([&](bool optical) {
+    EXPECT_FALSE(optical);
+    return std::make_unique<StagedPixel>(calls, 82);
+  });
+  q.Poll(81);
+  EXPECT_EQ(calls, 0);
+  q.Submitted(82, [](bool, auto &) { ADD_FAILURE(); return false; });
+  q.Poll(81);
+  EXPECT_EQ(q.Status(id), FrameCaptureStatus::Pending);
+  EXPECT_EQ(calls, 0);
+  EXPECT_FALSE(std::filesystem::exists(path));
+  q.Poll(82);
+  q.AfterIdle(83, true);
+  ASSERT_EQ(calls, 1);
+  EXPECT_EQ(q.Status(id), FrameCaptureStatus::Saved);
+  ASSERT_EQ(ReadBytes(path).size(), 58u);
+  EXPECT_EQ(ReadBytes(path)[56], 82);
+  EXPECT_TRUE(q.Empty());
+}
+
+TEST_F(ScreenshotWriterTest, OverlappingRequestsPreserveLensAndDisplayFrames) {
+  FrameCaptureQueue q;
+  int calls = 0;
+  auto path = [&](const char *name) { return PathToUtf8(output_directory_ / name); };
+  auto image = q.Request(path("display.bmp"), false);
+  auto film = q.Request(path("film.bmp"), true);
+  auto second = q.Request(path("fallback.bmp"), false);
+  ASSERT_NE(image, 0u);
+  ASSERT_NE(film, 0u);
+  ASSERT_NE(second, 0u);
+  EXPECT_EQ(q.Request(path("extra.bmp"), false), 0u);
+  EXPECT_EQ(q.Request(path("extra.bmp"), true), 0u);
+  EXPECT_FALSE(q.Record([&](bool optical) {
+    return std::make_unique<StagedPixel>(calls, optical ? 77 : 11);
+  }));
+  q.Submitted(4, [](bool, auto &) { return false; });
+  const auto later = q.Request(path("later.bmp"), true);
+  EXPECT_NE(later, 0u);
+  EXPECT_EQ(q.Request(path("overflow.bmp"), false), 0u);
+  q.AfterIdle(4, false); // new timeline on resize
+  EXPECT_EQ(q.Status(later), FrameCaptureStatus::Pending);
+  EXPECT_EQ(calls, 3);
+  q.Record([&](bool) { return std::make_unique<StagedPixel>(calls, 99); });
+  q.Submitted(1, [](bool, auto &) { return false; });
+  q.AfterIdle(1, true);
+  EXPECT_EQ(calls, 4);
+  for (auto id : {image, film, second, later})
+    ASSERT_EQ(q.Status(id), FrameCaptureStatus::Saved);
+  EXPECT_EQ(ReadBytes(path("display.bmp"))[56], 11);
+  EXPECT_EQ(ReadBytes(path("film.bmp"))[56], 77);
+  EXPECT_EQ(ReadBytes(path("later.bmp"))[56], 99);
+}
+
+TEST_F(ScreenshotWriterTest, DiscardedOrFailedCopiesNeverPublishSubstitutePixels) {
+  for (int mode : {0, 1, 2, 3, 4}) {
+    FrameCaptureQueue q;
+    int calls = 0;
+    const auto path = output_directory_ / "missing.bmp";
+    const auto id = q.Request(PathToUtf8(path), true);
+    if (mode != 0)
+      q.Record([&](bool) { return std::make_unique<StagedPixel>(calls, 17, false); });
+    if (mode > 1)
+      q.Submitted(35, [](bool, auto &) { ADD_FAILURE(); return false; });
+    q.AfterIdle(mode == 2 ? UINT64_MAX : (mode == 3 ? 34u : 35u), true);
+    EXPECT_EQ(calls, mode == 4 ? 1 : 0);
+    EXPECT_EQ(q.Status(id), FrameCaptureStatus::Failed);
+    EXPECT_TRUE(q.Empty());
+    EXPECT_FALSE(std::filesystem::exists(path));
+  }
+}
+
+TEST_F(ScreenshotWriterTest, SynchronousReadStillUsesTicketAndAtomicPublication) {
+  FrameCaptureQueue q;
+  const auto path = output_directory_ / std::filesystem::path(u8"新相册/鱼.bmp");
+  const auto id = q.Request(PathToUtf8(path), false);
+  const auto bad = q.Request(PathToUtf8(output_directory_ / "unsupported.xyz"), true);
+  EXPECT_TRUE(q.Record([](bool) { return std::unique_ptr<IRHIImageReadback>{}; }));
+  int reads = 0;
+  q.Submitted(12, [&](bool, RHISwapchainCapture &out) {
+    ++reads;
+    out = {1, 1, {25, 33, 41, 255}};
+    return true;
+  });
+  EXPECT_EQ(reads, 2);
+  q.AfterIdle(12, true);
+  EXPECT_EQ(q.Status(id), FrameCaptureStatus::Saved);
+  EXPECT_EQ(q.Status(bad), FrameCaptureStatus::Failed);
+  ASSERT_EQ(ReadBytes(path).size(), 58u);
+  EXPECT_EQ(ReadBytes(path)[56], 25);
+  EXPECT_FALSE(std::filesystem::exists(output_directory_ / "unsupported.xyz"));
+}
+
+TEST_F(ScreenshotWriterTest, OverlappingFilenamesNeverShareStagingStorage) {
+  const auto first = output_directory_ / "fish.bmp";
+  const auto second = output_directory_ / "fish.partial.bmp";
+  const std::array<uint8_t, 4> red = {255, 0, 0, 255};
+  const std::array<uint8_t, 4> blue = {0, 0, 255, 255};
+  ASSERT_TRUE(WriteScreenshotAtomically(second, 1, 1, red));
+  const auto original = ReadBytes(second);
+  ASSERT_TRUE(WriteScreenshotAtomically(first, 1, 1, blue));
+  EXPECT_EQ(ReadBytes(second), original);
+  EXPECT_NE(ReadBytes(first), original);
+  for (const auto &entry : std::filesystem::directory_iterator(output_directory_))
+    EXPECT_TRUE(entry.path() == first || entry.path() == second);
+}
+
+TEST_F(ScreenshotWriterTest, DestinationAliasesAreRejectedUntilCompletion) {
+  FrameCaptureQueue q;
+  const auto path = output_directory_ / "fish.bmp";
+  const auto ticket = q.Request(PathToUtf8(path), false);
+  ASSERT_NE(ticket, 0u);
+  EXPECT_EQ(q.Request(PathToUtf8(output_directory_ / "." / "fish.bmp"), true), 0u);
+  EXPECT_EQ(q.Request(PathToUtf8(output_directory_ / "dir" / ".." / "fish.bmp"), true), 0u);
+#ifdef _WIN32
+  EXPECT_EQ(q.Request(PathToUtf8(output_directory_ / "FISH.bmp"), true), 0u);
+  EXPECT_EQ(q.Request(std::string("invalid\xff.bmp"), true), 0u);
+#endif
+  q.RejectRequests();
+  EXPECT_NE(q.Request(PathToUtf8(path), false), 0u);
+}
+
+TEST(FrameCaptureTicket, CompletionHistoryIsBoundedAndRejectionDoesNotAlias) {
+  FrameCaptureQueue q;
+  EXPECT_EQ(q.Request("", false), 0u);
+  EXPECT_EQ(q.Request(std::string("a\0b", 3), false), 0u);
+  for (uint64_t i = 1; i <= 33; ++i) {
+    const auto id = q.Request("never.bmp", false);
+    EXPECT_EQ(id, i);
+    q.RejectRequests();
+    EXPECT_EQ(q.Status(id), FrameCaptureStatus::Failed);
+  }
+  EXPECT_EQ(q.Status(1), FrameCaptureStatus::Unknown);
+  EXPECT_EQ(q.Status(2), FrameCaptureStatus::Failed);
+}
+
+TEST(FrameReadbackLayout, DiscardsPaddingAndPreservesRowOrderAndAlpha) {
+  detail::ImageReadbackLayout frame;
+  EXPECT_FALSE(frame.Set(0, 2, RHIFormat::R8G8B8A8_UNORM));
+  EXPECT_FALSE(frame.Set(2, 2, RHIFormat::D32_SFLOAT));
+  ASSERT_TRUE(frame.Set(1, 2, RHIFormat::B8G8R8A8_SRGB));
+  const uint8_t bgra[]{7, 8, 9, 10, 255, 255, 255, 255, 1, 2, 3, 4};
+  RHISwapchainCapture out;
+  EXPECT_FALSE(frame.Copy(bgra, 11, 8, out));
+  EXPECT_FALSE(frame.Copy(bgra, 12, 3, out));
+  EXPECT_TRUE(frame.Copy(bgra, 12, 8, out));
+  EXPECT_EQ(out.rgba8, (std::vector<uint8_t>{9, 8, 7, 10, 3, 2, 1, 4}));
+  ASSERT_TRUE(frame.Set(1, 2, RHIFormat::R8G8B8A8_SRGB));
+  EXPECT_TRUE(frame.Copy(bgra, 12, 8, out));
+  EXPECT_EQ(out.rgba8, (std::vector<uint8_t>{7, 8, 9, 10, 1, 2, 3, 4}));
 }
 
 TEST_F(ScreenshotWriterTest, RejectsInvalidImageData) {
@@ -129,9 +306,9 @@ TEST(StillPhotoTest, AllPupilsConvergeOnFocalPlaneAndDisagreeAtOtherDepths) {
       const auto eye = StillPhotoView(original, extent, i, settings);
       EXPECT_LT(Length(screen(eye, 0.f) - screen(original, 0.f)), .001f);
       const auto delta = screen(eye, 1.f) - screen(original, 1.f);
-      const auto far = screen(eye, -3.f) - screen(original, -3.f);
+      const auto far_delta = screen(eye, -3.f) - screen(original, -3.f);
       if (count != 5 || i != 0)
-        EXPECT_LT(Dot(delta, far), -1.f);
+        EXPECT_LT(Dot(delta, far_delta), -1.f);
       mean += delta;
     }
     EXPECT_LT(Length(mean), .001f);

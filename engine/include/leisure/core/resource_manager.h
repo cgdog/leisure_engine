@@ -436,7 +436,7 @@ public:
   const std::string &GetError() const { return error_; }
   const std::string &GetResolvedPath() const { return cache_key_; }
   size_t GetTextureCount() const { return textures_.size(); }
-  size_t GetCommittedTextureCount() const { return next_texture_to_commit_; }
+  size_t GetCommittedTextureCount() const { return committed_texture_count_; }
 
 private:
   struct PreparedTexture {
@@ -454,7 +454,7 @@ private:
   std::vector<size_t> model_texture_indices_;
   const class ResourceManager *commit_owner_ = nullptr;
   std::vector<TextureResourceHandle> committed_textures_;
-  size_t next_texture_to_commit_ = 0;
+  size_t committed_texture_count_ = 0;
 };
 
 enum class PreparedModelCommitStatus : uint8_t {
@@ -468,6 +468,7 @@ struct PreparedModelCommitResult {
   ModelResourceHandle model;
   size_t committed_textures = 0;
   size_t total_textures = 0;
+  size_t started_uploads = 0;
 };
 
 /**
@@ -623,18 +624,19 @@ public:
    */
   PreparedModel PrepareModel(const std::string &path) const;
   /**
-   * Starts at most max_texture_uploads prepared texture uploads.
+   * Starts at most max_texture_uploads prepared texture uploads per call,
+   * keeping at most max_pending_uploads tickets in flight per model.
    *
    * Repeated calls must use the same destination manager. The model cache
    * entry is published only after every texture is committed. An asynchronous
-   * backend may use one call to begin an upload and a later call to poll and
-   * publish it; polling an existing ticket does not consume the new-upload
-   * budget. A value of zero starts no new upload but may poll an existing one
-   * or publish a texture-free/finished model.
+   * backend may finish textures on later calls. Polling existing tickets does
+   * not consume the new-upload budget. Either limit can be zero to poll and
+   * publish existing work without starting any upload.
    */
   PreparedModelCommitResult
   CommitPreparedModelStep(PreparedModel *prepared,
-                          size_t max_texture_uploads = 1);
+                          size_t max_texture_uploads = 1,
+                          size_t max_pending_uploads = 1);
   /**
    * Synchronously consumes a CPU preparation on this manager's owning thread,
    * waits for its texture uploads, publishes cache entries, and returns the

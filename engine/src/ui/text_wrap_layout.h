@@ -1,9 +1,12 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <string_view>
 #include <vector>
+
+#include <leisure/ui/overlay_ui.h>
 
 namespace leisure::detail {
 
@@ -74,6 +77,87 @@ std::vector<std::string_view> WrapTextLines(
     }
     if (line_start < text.size() || text.back() == '\n') push_line(line_start, text.size());
     return lines;
+}
+
+inline bool IsUsableShapedLine(
+    std::string_view text, const OverlayShapedLine& line) {
+    size_t offset = 0;
+    float pen = 0.0f;
+    for (const auto& cluster : line.clusters) {
+        if (cluster.utf8_begin != offset || cluster.utf8_end <= offset ||
+            cluster.utf8_end > text.size() ||
+            (cluster.utf8_end < text.size() &&
+                (static_cast<unsigned char>(text[cluster.utf8_end]) & 0xc0u) == 0x80u) ||
+            !std::isfinite(cluster.x_begin) || !std::isfinite(cluster.x_end) ||
+            cluster.x_begin < pen || cluster.x_end < cluster.x_begin) {
+            return false;
+        }
+        offset = cluster.utf8_end;
+        pen = cluster.x_end;
+    }
+    return offset == text.size() && std::isfinite(line.advance) &&
+        line.advance >= pen;
+}
+
+inline void WrapShapedParagraph(
+    std::string_view text, float max_width,
+    const OverlayShapedLine& shape, std::vector<std::string_view>& lines) {
+    const auto& clusters = shape.clusters;
+    const auto is_space = [&](size_t index) {
+        const auto& cluster = clusters[index];
+        return std::ranges::all_of(text.substr(cluster.utf8_begin,
+            cluster.utf8_end - cluster.utf8_begin), IsTextBreakSpace);
+    };
+    for (size_t start = 0; start < clusters.size();) {
+        size_t end = start;
+        size_t preferred = start;
+        while (end < clusters.size()) {
+            if (is_space(end) && end > start) preferred = end;
+            const auto& cluster = clusters[end];
+            if (cluster.x_end - clusters[start].x_begin > max_width) break;
+            ++end;
+            if (cluster.break_after) preferred = end;
+        }
+        if (end < clusters.size() && preferred > start) end = preferred;
+        // Put an overwide cluster on its own line.
+        end = std::max(end, start + 1);
+        const size_t begin_byte = clusters[start].utf8_begin;
+        size_t visible_end = end;
+        while (visible_end > start && is_space(visible_end - 1)) --visible_end;
+        const size_t end_byte = visible_end == start ? begin_byte :
+            clusters[visible_end - 1].utf8_end;
+        lines.push_back(text.substr(begin_byte, end_byte - begin_byte));
+        start = end;
+        while (start < clusters.size() && is_space(start)) ++start;
+    }
+}
+
+// The optional provider operates on whole paragraphs, preserving the script's
+// word breaks and cluster advances. An unsupported paragraph uses the codepoint
+// wrapper above without changing its break rules.
+template <class MeasureWidth, class MeasureShapedLine>
+std::vector<std::string_view> WrapTextLines(
+    std::string_view text, float max_width, const MeasureWidth& measure_width,
+    const MeasureShapedLine& measure_shaped_line) {
+    std::vector<std::string_view> lines;
+    if (text.empty()) return lines;
+    if (max_width <= 0.0f) return {text};
+
+    for (;;) {
+        const size_t newline = text.find('\n');
+        const auto paragraph = text.substr(0, newline);
+        if (paragraph.empty()) {
+            lines.push_back(paragraph);
+        } else if (const auto shape = measure_shaped_line(paragraph);
+                   shape && IsUsableShapedLine(paragraph, *shape)) {
+            WrapShapedParagraph(paragraph, max_width, *shape, lines);
+        } else {
+            const auto fallback = WrapTextLines(paragraph, max_width, measure_width);
+            lines.insert(lines.end(), fallback.begin(), fallback.end());
+        }
+        if (newline == std::string_view::npos) return lines;
+        text.remove_prefix(newline + 1);
+    }
 }
 
 }  // namespace leisure::detail

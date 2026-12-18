@@ -25,6 +25,14 @@ struct SaveSystemConfig {
     bool keep_backup = true;
 };
 
+/** Controls whether this write replaces the existing recovery copy. */
+enum class SaveBackupMode {
+    /** When backups are enabled, move the current primary into the backup. */
+    Rotate,
+    /** Keep the backup intact while repairing a primary after recovery. */
+    PreserveExisting,
+};
+
 /** Version and timestamp metadata stored in a save envelope. */
 struct SaveMetadata {
     /** Payload schema version. */
@@ -84,11 +92,23 @@ public:
         const std::filesystem::path& path,
         const SerializationValue& payload,
         const SaveCustomVersions& custom_versions = {}) const;
+    /** Writes with explicit backup handling when repairing a primary. */
+    SaveOperationResult Save(
+        const std::filesystem::path& path,
+        const SerializationValue& payload,
+        const SaveCustomVersions& custom_versions,
+        SaveBackupMode backup_mode) const;
     /** Performs Save asynchronously and returns its completion future. */
     std::future<SaveOperationResult> SaveAsync(
         std::filesystem::path path,
         SerializationValue payload,
         SaveCustomVersions custom_versions = {}) const;
+    /** Performs a write asynchronously with explicit backup handling. */
+    std::future<SaveOperationResult> SaveAsync(
+        std::filesystem::path path,
+        SerializationValue payload,
+        SaveCustomVersions custom_versions,
+        SaveBackupMode backup_mode) const;
     /** Loads, validates, recovers, and migrates a save file. */
     SaveLoadResult Load(const std::filesystem::path& path) const;
 

@@ -14,7 +14,10 @@
   Move the resulting `PreparedModel` to the ResourceManager owning thread and
   call `CommitPreparedModelStep(&prepared, 1)` once per frame to begin at most
   one new texture upload before the normal `ModelResourceHandle` is published;
-  polling/publishing the current ticket does not consume that start budget.
+  polling/publishing an existing ticket does not consume that start budget.
+  Pass a third argument to opt into more than one in-flight ticket per
+  model. Either budget can be zero to poll only. The result reports new
+  starts for the current call and cumulative committed textures.
   Vulkan uses a fence-backed
   `IRHITextureUpload` ticket and never waits queue/device idle while polling;
   D3D12/Metal currently complete the same backend-neutral ticket immediately.
@@ -35,6 +38,7 @@
   requires shared handles, not merely equal material values.
 - `Engine::LoadModel` is the format-neutral convenience path; use advanced model resource/instantiation APIs when customization is needed. See `docs/MODEL_LOADING_ARCHITECTURE.md`.
 - Environment loading produces skybox and baked irradiance, prefiltered specular, and BRDF LUT textures.
+- Float environment imports use a byte lookup for LDR RGB with the existing 2.2-power transfer. Alpha keeps linear coverage and Radiance HDR/EXR keep their float decoding paths.
 
 ## Shaders and materials
 

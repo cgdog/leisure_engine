@@ -30,6 +30,13 @@ class WindowsVulkanAlphaCompositor {
   bool Present(uint32_t width, uint32_t height, std::span<const uint8_t> pixels,
                bool source_bgra);
 
+  /** Replace any queued ordinary frame with these independently owned pixels. */
+  bool QueuePresent(uint32_t width, uint32_t height,
+                    std::span<const uint8_t> pixels, bool source_bgra);
+
+  /** Propagates a native upload failure even when there is no new image. */
+  bool IsOperational() const;
+
   /** Detaches the main-window visual during compositor shutdown. */
   bool Disable();
 

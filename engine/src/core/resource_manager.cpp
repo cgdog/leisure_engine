@@ -1,5 +1,6 @@
 #include "leisure/core/resource_manager.h"
 #include "leisure/core/texture_mip_chain.h"
+#include "core/linear_image_rgba.h"
 #include "core/model_importer_registry.h"
 #include "core/utf8_path.h"
 #include "leisure/rhi/rhi_device.h"
@@ -244,6 +245,20 @@ bool LoadFloatImageRGBA(const std::string &path, std::vector<float> *out_pixels,
   }
 
   int channels = 0;
+  // Avoid applying the same transfer with a power operation to each channel.
+  // Check the encoded format so a mislabeled Radiance image keeps its range.
+  if (extension != ".hdr" && !stbi_is_hdr(path.c_str())) {
+    const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> ldr_pixels(
+        stbi_load(path.c_str(), out_width, out_height, &channels, 4),
+        &stbi_image_free);
+    if (!ldr_pixels) {
+      LOG_ERROR("Failed to load HDR image: {} - {}", path, stbi_failure_reason());
+      return false;
+    }
+    const auto count = static_cast<size_t>(*out_width) * *out_height * 4;
+    *out_pixels = detail::LinearizeLdrImageRgba({ldr_pixels.get(), count});
+    return true;
+  }
   float *hdr_pixels =
       stbi_loadf(path.c_str(), out_width, out_height, &channels, 4);
   if (!hdr_pixels) {
@@ -2963,7 +2978,8 @@ ResourceManager::UploadPreparedTexture(
 }
 
 PreparedModelCommitResult ResourceManager::CommitPreparedModelStep(
-    PreparedModel *prepared, size_t max_texture_uploads) {
+    PreparedModel *prepared, size_t max_texture_uploads,
+    size_t max_pending_uploads) {
   PreparedModelCommitResult result;
   ClearLastError();
   if (!prepared || !prepared->IsValid()) {
@@ -2973,6 +2989,7 @@ PreparedModelCommitResult ResourceManager::CommitPreparedModelStep(
     return result;
   }
   result.total_textures = prepared->textures_.size();
+  result.committed_textures = prepared->committed_texture_count_;
 
   if (prepared->commit_owner_ && prepared->commit_owner_ != this) {
     SetLastError(
@@ -2992,47 +3009,57 @@ PreparedModelCommitResult ResourceManager::CommitPreparedModelStep(
   if (prepared->committed_textures_.empty()) {
     prepared->committed_textures_.resize(prepared->textures_.size());
   }
-  size_t started_uploads = 0;
-  while (prepared->next_texture_to_commit_ < prepared->textures_.size()) {
-    const size_t i = prepared->next_texture_to_commit_;
+  size_t pending_uploads = static_cast<size_t>(std::count_if(
+      prepared->textures_.begin(), prepared->textures_.end(),
+      [](const auto &entry) { return entry.upload != nullptr; }));
+  for (size_t i = 0; i < prepared->textures_.size(); ++i) {
+    if (prepared->committed_textures_[i].IsValid()) {
+      continue;
+    }
     auto &entry = prepared->textures_[i];
-    auto cached_texture = textures_.find(entry.cache_key);
-    if (cached_texture != textures_.end() &&
-        GetTexture(cached_texture->second)) {
-      prepared->committed_textures_[i] = cached_texture->second;
-    } else {
-      const bool upload_was_pending = entry.upload != nullptr;
-      if (!upload_was_pending &&
-          started_uploads >= max_texture_uploads) {
-        break;
+    const bool was_pending = entry.upload != nullptr;
+    auto cached = textures_.find(entry.cache_key);
+    if (was_pending || cached == textures_.end() || !GetTexture(cached->second)) {
+      if (!was_pending && (result.started_uploads >= max_texture_uploads ||
+                           pending_uploads >= max_pending_uploads)) {
+        continue;
       }
       const PreparedTextureUploadStatus upload_status =
           UploadPreparedTexture(entry.texture.get(), &entry.upload);
-      if (!upload_was_pending) {
-        ++started_uploads;
+      if (!was_pending) {
+        ++result.started_uploads;
       }
       if (upload_status == PreparedTextureUploadStatus::InProgress) {
-        result.status = PreparedModelCommitStatus::InProgress;
-        result.committed_textures = prepared->next_texture_to_commit_;
-        return result;
+        if (!was_pending) {
+          ++pending_uploads;
+        }
+        continue;
       }
       if (upload_status == PreparedTextureUploadStatus::Failed) {
-        result.committed_textures = prepared->next_texture_to_commit_;
         return result;
       }
+      if (was_pending) {
+        --pending_uploads;
+      }
+    }
+
+    if (cached != textures_.end() && GetTexture(cached->second)) {
+      // A different model may have published the same texture while this
+      // ticket was in flight. Keep its cache entry and retire our own copy.
+      prepared->committed_textures_[i] = cached->second;
+    } else {
       prepared->committed_textures_[i] = StoreTextureResource(
           entry.cache_key, std::move(entry.texture));
     }
     if (!prepared->committed_textures_[i].IsValid()) {
       SetLastError("Failed to publish prepared texture cache entry");
-      result.committed_textures = prepared->next_texture_to_commit_;
       return result;
     }
-    ++prepared->next_texture_to_commit_;
+    entry.texture.reset();
+    result.committed_textures = ++prepared->committed_texture_count_;
   }
 
-  result.committed_textures = prepared->next_texture_to_commit_;
-  if (prepared->next_texture_to_commit_ < prepared->textures_.size()) {
+  if (result.committed_textures < prepared->textures_.size()) {
     result.status = PreparedModelCommitStatus::InProgress;
     return result;
   }

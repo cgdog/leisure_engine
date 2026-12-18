@@ -55,6 +55,7 @@ target_sources(${engine_name}
     src/ui/retained_overlay_ui.cpp
     src/ui/overlay_ui.cpp
     src/ui/overlay_renderer.cpp
+    src/ui/overlay_text_layout.cpp
     src/ui/audio_debug_ui.cpp
     src/ui/performance_stats_ui.cpp
     src/ui/null_tool_ui_backend.cpp
@@ -79,7 +80,8 @@ if(APPLE)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
 elseif(WIN32)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
-    target_link_libraries(${engine_name} PUBLIC Shell32 Imm32 Dwmapi)
+    target_sources(${engine_name} PRIVATE src/ui/windows_text_shaper.cpp)
+    target_link_libraries(${engine_name} PUBLIC Shell32 Imm32 Dwmapi PRIVATE dwrite)
 elseif(UNIX AND NOT APPLE)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
 endif()
@@ -592,6 +594,9 @@ if(LEISURE_BUILD_TESTS)
             tests/overlay_clip_geometry_tests.cpp
             tests/retained_text_wrap_tests.cpp
     )
+    if(WIN32)
+        target_sources(leisure_retained_overlay_ui_tests PRIVATE tests/windows_text_shaper_tests.cpp)
+    endif()
     target_include_directories(leisure_retained_overlay_ui_tests
         PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(leisure_retained_overlay_ui_tests

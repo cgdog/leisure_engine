@@ -72,6 +72,29 @@ struct OverlayTextStyle {
     float outline_width = 0.0f;
 };
 
+/** One indivisible cluster in a left-to-right shaped line. */
+struct OverlayTextCluster {
+    /** Half-open UTF-8 byte range of the cluster in the source line. */
+    size_t utf8_begin = 0;
+    size_t utf8_end = 0;
+    /** Horizontal pen positions in the same units as the text measurement. */
+    float x_begin = 0.0f;
+    float x_end = 0.0f;
+    /** Whether the line may wrap immediately after this cluster. */
+    bool break_after = false;
+};
+
+/** Single-line geometry with clusters covering every source byte in order. */
+struct OverlayShapedLine {
+    /** Horizontal advance of the entire line. */
+    float advance = 0.0f;
+    std::vector<OverlayTextCluster> clusters;
+};
+
+/** Returns no layout for text the backend leaves on the codepoint path. */
+using OverlayShapedLineMeasure = std::function<std::optional<OverlayShapedLine>(
+    std::string_view, const OverlayTextStyle&)>;
+
 /** Background, border, and corner styling for an overlay panel. */
 struct OverlayPanelStyle {
     UIColor background = {0.02f, 0.025f, 0.03f, 0.78f};
@@ -1257,10 +1280,11 @@ public:
     /** Sets the non-owning resource provider used by loaders. */
     void SetResourceProvider(IUiResourceProvider* resources);
     TextureHandle LoadTexture(std::string_view path);
-    /** Sets backend text measurement callbacks. */
+    /** Sets backend text measurement and optional single-line shaping callbacks. */
     void SetTextMeasureCallbacks(
         std::function<Vec2(std::string_view, const OverlayTextStyle&)> measure,
-        std::function<float(const OverlayTextStyle&)> line_height);
+        std::function<float(const OverlayTextStyle&)> line_height,
+        OverlayShapedLineMeasure shaped_line = {});
     /** Sets platform clipboard read/write callbacks. */
     void SetClipboardCallbacks(
         std::function<std::string()> read,
@@ -1457,6 +1481,7 @@ private:
     std::function<Vec2(std::string_view, const OverlayTextStyle&)>
         measure_text_;
     std::function<float(const OverlayTextStyle&)> measure_line_height_;
+    OverlayShapedLineMeasure measure_shaped_line_;
     std::function<std::string()> read_clipboard_;
     std::function<void(std::string_view)> write_clipboard_;
     std::string fallback_clipboard_;
@@ -1550,6 +1575,11 @@ public:
     virtual Vec2 MeasureText(
         std::string_view text,
         const OverlayTextStyle& style = {}) const = 0;
+    /** Measures cluster boundaries and word breaks for one line, when supported. */
+    virtual std::optional<OverlayShapedLine> MeasureShapedLine(
+        std::string_view, const OverlayTextStyle&) const {
+        return std::nullopt;
+    }
     virtual float MeasureLineHeight(
         const OverlayTextStyle& style = {}) const = 0;
     /** Measures, fits, wraps, and draws text within width constraints. */

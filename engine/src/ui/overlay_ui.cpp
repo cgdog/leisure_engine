@@ -204,8 +204,10 @@ OverlayTextStyle FitTextToRect(
 std::vector<std::string_view> WrapTextLines(
     const OverlayUI& ui, std::string_view text, float max_width,
     const OverlayTextStyle& style) {
-    return detail::WrapTextLines(text, max_width,
-        [&](std::string_view line) { return ui.MeasureText(line, style).x; });
+    return detail::WrapTextLines(
+        text, max_width,
+        [&](std::string_view line) { return ui.MeasureText(line, style).x; },
+        [&](std::string_view line) { return ui.MeasureShapedLine(line, style); });
 }
 
 Vec2 MeasureTextLinesLayout(
