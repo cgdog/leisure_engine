@@ -51,16 +51,18 @@ class BonsaiStagingTests(unittest.TestCase):
         staged = self.root / "build/_CPack_Packages/package"
         staged.mkdir(parents=True)
         (staged / "gaussian_splatting.exe").touch()
-        self.assertCountEqual(fetch.default_targets(self.root), targets)
+        self.assertCountEqual(fetch.default_targets(self.root),
+                              [target.resolve() for target in targets])
 
     def test_installed_package_and_unbuilt_fallback(self):
         self.assertEqual(fetch.default_targets(self.root),
-                         [self.root / "build/bin" / fetch.ASSET_PATH])
+                         [(self.root / "build/bin" / fetch.ASSET_PATH).resolve()])
         (self.root / "build/bin/Debug").mkdir(parents=True)
         self.assertEqual(fetch.default_targets(self.root),
-                         [self.root / "build/bin/Debug" / fetch.ASSET_PATH])
+                         [(self.root / "build/bin/Debug" / fetch.ASSET_PATH).resolve()])
         (self.root / "gaussian_splatting").touch()
-        self.assertEqual(fetch.default_targets(self.root), [self.root / fetch.ASSET_PATH])
+        self.assertEqual(fetch.default_targets(self.root),
+                         [(self.root / fetch.ASSET_PATH).resolve()])
 
     def test_preset_reuses_existing_asset_without_network(self):
         legacy = self.build("build")

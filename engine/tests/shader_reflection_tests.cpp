@@ -517,6 +517,71 @@ TEST(ShaderReflectionTest, KeepsDXILFrameCBVAwayFromTransientDataRegister) {
   EXPECT_NE(frame->binding, layout.fragment_push_constant_binding);
 }
 
+TEST(ShaderReflectionTest, UsesMetalBufferSlotForSkinnedPalette) {
+  const ResourceLocator locator = MakeShaderLocator();
+  Renderer renderer(locator);
+
+  ShaderLayout layout;
+  RHIShaderStage stage = RHIShaderStage::Fragment;
+  ASSERT_TRUE(renderer.ReflectShaderModuleLayoutForBackend(
+      "engine://shaders/pbr.vert.slang", "main", RHIBackend::Metal, &layout,
+      &stage));
+
+  ASSERT_EQ(stage, RHIShaderStage::Vertex);
+  const auto palette = std::find_if(layout.descriptor_bindings.begin(),
+                                    layout.descriptor_bindings.end(),
+                                    [](const ShaderDescriptorBinding &binding) {
+                                      return binding.name == "gJointMatrices";
+                                    });
+  ASSERT_NE(palette, layout.descriptor_bindings.end());
+  EXPECT_EQ(palette->descriptor_type, RHIDescriptorType::ReadOnlyStorageBuffer);
+  EXPECT_EQ(palette->set, 0u);
+  EXPECT_EQ(palette->binding, 8u);
+}
+
+TEST(ShaderReflectionTest, KeepsMetalTextureInShaderResourceNamespace) {
+  const ResourceLocator locator = MakeShaderLocator();
+  Renderer renderer(locator);
+
+  ShaderLayout layout;
+  RHIShaderStage stage = RHIShaderStage::Vertex;
+  ASSERT_TRUE(renderer.ReflectShaderModuleLayoutForBackend(
+      "engine://shaders/pbr.frag.slang", "main", RHIBackend::Metal, &layout,
+      &stage));
+
+  ASSERT_EQ(stage, RHIShaderStage::Fragment);
+  const auto albedo = std::find_if(layout.descriptor_bindings.begin(),
+                                   layout.descriptor_bindings.end(),
+                                   [](const ShaderDescriptorBinding &binding) {
+                                     return binding.name == "gAlbedoMap";
+                                   });
+  ASSERT_NE(albedo, layout.descriptor_bindings.end());
+  EXPECT_EQ(albedo->descriptor_type, RHIDescriptorType::CombinedImageSampler);
+  EXPECT_EQ(albedo->binding, 0u);
+}
+
+TEST(ShaderReflectionTest, UsesMetalBufferSlotForWritableStorage) {
+  const ResourceLocator locator = MakeShaderLocator();
+  Renderer renderer(locator);
+
+  ShaderLayout layout;
+  RHIShaderStage stage = RHIShaderStage::Fragment;
+  ASSERT_TRUE(renderer.ReflectShaderModuleLayoutForBackend(
+      "test://shaders/conformance/compute_write.comp.slang", "main",
+      RHIBackend::Metal, &layout, &stage));
+
+  ASSERT_EQ(stage, RHIShaderStage::Compute);
+  const auto values = std::find_if(layout.descriptor_bindings.begin(),
+                                   layout.descriptor_bindings.end(),
+                                   [](const ShaderDescriptorBinding &binding) {
+                                     return binding.name == "gValues";
+                                   });
+  ASSERT_NE(values, layout.descriptor_bindings.end());
+  EXPECT_EQ(values->descriptor_type, RHIDescriptorType::ReadWriteStorageBuffer);
+  EXPECT_EQ(values->set, 0u);
+  EXPECT_EQ(values->binding, 0u);
+}
+
 TEST(ShaderCompilerArgumentsTest, BuildsDXILArgumentsWithShaderModel) {
   const auto build_result = ShaderCompiler::BuildSlangCompileArguments(
           "shader.slang", RHIShaderTarget::DXIL, "main", "shader.dxil");

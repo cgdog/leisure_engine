@@ -42,6 +42,19 @@ cmake --build --preset release-windows-d3d12 --target gaussian_splatting
 
 ZIP 安装包包含同一下载脚本；在包目录执行 `py -3 tools/fetch_gaussian_bonsai.py` 后直接运行 `gaussian_splatting.exe`。也可离线使用 `gaussian_splatting.exe --synthetic`。
 
+## macOS / Linux 快速运行
+
+在仓库根目录构建并准备 Bonsai 资源（首次准备需要联网下载；模型不会自动打包）：
+
+```sh
+cmake --preset release-macos-arm64
+cmake --build --preset release-macos-arm64 --target gaussian_splatting
+python3 tools/fetch_gaussian_bonsai.py
+./build/presets/release-macos-arm64/bin/Release/gaussian_splatting
+```
+
+下载脚本会把校验过的模型缓存到仓库 `.cache/`，并暂存到已构建的示例运行目录。只准备单个目录或使用仓库外的构建目录时，可用 `python3 tools/fetch_gaussian_bonsai.py --output <可执行文件目录>/resources/game/gaussian_splatting/bonsai.ply`。离线检查可运行 `--synthetic` 或加载已随示例复制的 `game://gaussian_splatting/two_gaussians.ply`。
+
 无需下载的测试：
 
 ```powershell

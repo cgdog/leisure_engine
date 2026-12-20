@@ -289,10 +289,10 @@ TEST(RenderGraphTest, ExecuteHonorsWriterBeforeLaterReader) {
 
   AddTrackedPass(
       &graph, "write color", &executed,
-      [](RenderGraphPassBuilder &builder) { builder.WriteColor(kColor); });
+      [kColor](RenderGraphPassBuilder &builder) { builder.WriteColor(kColor); });
   AddTrackedPass(&graph, "independent", &executed);
   AddTrackedPass(&graph, "read color", &executed,
-                 [](RenderGraphPassBuilder &builder) {
+                 [kColor](RenderGraphPassBuilder &builder) {
                    builder.ReadSampledTexture(kColor);
                  });
 
@@ -308,10 +308,10 @@ TEST(RenderGraphTest, CompileReportsPassOrderAndTextureLifetimeSpans) {
 
   AddTrackedPass(
       &graph, "write color", &executed,
-      [](RenderGraphPassBuilder &builder) { builder.WriteColor(kColor); });
+      [kColor](RenderGraphPassBuilder &builder) { builder.WriteColor(kColor); });
   AddTrackedPass(&graph, "independent", &executed);
   AddTrackedPass(&graph, "read color", &executed,
-                 [](RenderGraphPassBuilder &builder) {
+                 [kColor](RenderGraphPassBuilder &builder) {
                    builder.ReadSampledTexture(kColor);
                  });
 
@@ -698,13 +698,13 @@ TEST(RenderGraphTest, CompileReportsImportedTextureUsesOnce) {
 
   AddTrackedPass(
       &graph, "write color", &executed,
-      [](RenderGraphPassBuilder &builder) { builder.WriteColor(kColor); });
+      [kColor](RenderGraphPassBuilder &builder) { builder.WriteColor(kColor); });
   AddTrackedPass(&graph, "read color", &executed,
-                 [](RenderGraphPassBuilder &builder) {
+                 [kColor](RenderGraphPassBuilder &builder) {
                    builder.ReadSampledTexture(kColor);
                  });
   AddTrackedPass(&graph, "read history", &executed,
-                 [](RenderGraphPassBuilder &builder) {
+                 [kHistory](RenderGraphPassBuilder &builder) {
                    builder.ReadSampledTexture(kHistory);
                  });
 
@@ -820,11 +820,12 @@ TEST(RenderGraphTest, ExecuteContextExposesCurrentPassAttachmentOps) {
 
   graph.AddPass(
       "clear color",
-      [](RenderGraphPassBuilder &builder) {
+      [kColor](RenderGraphPassBuilder &builder) {
         builder.WriteColor(kColor, RenderGraphAttachmentOps::ClearColorStore(
                                        0.1f, 0.2f, 0.3f, 1.0f));
       },
-      [&observed_loads, &observed_orders](const RenderGraphContext &context) {
+      [&observed_loads, &observed_orders,
+       kColor](const RenderGraphContext &context) {
         const RenderGraphAttachmentOps ops =
             context.GetAttachmentOps(RenderGraphResource::Texture(kColor),
                                      RenderGraphTextureAccess::ColorAttachment);
@@ -834,11 +835,12 @@ TEST(RenderGraphTest, ExecuteContextExposesCurrentPassAttachmentOps) {
       });
   graph.AddPass(
       "load color",
-      [](RenderGraphPassBuilder &builder) {
+      [kColor](RenderGraphPassBuilder &builder) {
         builder.SetSideEffect();
         builder.WriteColor(kColor, RenderGraphAttachmentOps::LoadStore());
       },
-      [&observed_loads, &observed_orders](const RenderGraphContext &context) {
+      [&observed_loads, &observed_orders,
+       kColor](const RenderGraphContext &context) {
         const RenderGraphAttachmentOps ops =
             context.GetAttachmentOps(RenderGraphResource::Texture(kColor),
                                      RenderGraphTextureAccess::ColorAttachment);
@@ -1327,15 +1329,15 @@ TEST(RenderGraphTest, CompileReportsImportedBufferUsesOnce) {
       });
 
   AddTrackedPass(&graph, "write output", &executed,
-                 [](RenderGraphPassBuilder &builder) {
+                 [kOutput](RenderGraphPassBuilder &builder) {
                    builder.WriteStorageBuffer(kOutput);
                  });
   AddTrackedPass(&graph, "read output", &executed,
-                 [](RenderGraphPassBuilder &builder) {
+                 [kOutput](RenderGraphPassBuilder &builder) {
                    builder.ReadStorageBuffer(kOutput);
                  });
   AddTrackedPass(&graph, "read history", &executed,
-                 [](RenderGraphPassBuilder &builder) {
+                 [kHistory](RenderGraphPassBuilder &builder) {
                    builder.ReadStorageBuffer(kHistory);
                  });
 
@@ -1552,12 +1554,14 @@ TEST(RenderGraphTest, ExecuteHonorsEarlierReaderBeforeLaterWriter) {
   std::vector<std::string> executed;
 
   AddTrackedPass(&graph, "read history", &executed,
-                 [](RenderGraphPassBuilder &builder) {
+                 [kHistory](RenderGraphPassBuilder &builder) {
                    builder.ReadSampledTexture(kHistory);
                  });
   AddTrackedPass(
       &graph, "write history", &executed,
-      [](RenderGraphPassBuilder &builder) { builder.WriteColor(kHistory); });
+      [kHistory](RenderGraphPassBuilder &builder) {
+        builder.WriteColor(kHistory);
+      });
 
   EXPECT_TRUE(graph.Execute({}));
   EXPECT_EQ(executed,
@@ -1570,12 +1574,14 @@ TEST(RenderGraphTest, CompileReportsReadBeforeWriteTransition) {
   std::vector<std::string> executed;
 
   AddTrackedPass(&graph, "read history", &executed,
-                 [](RenderGraphPassBuilder &builder) {
+                 [kHistory](RenderGraphPassBuilder &builder) {
                    builder.ReadSampledTexture(kHistory);
                  });
   AddTrackedPass(
       &graph, "write history", &executed,
-      [](RenderGraphPassBuilder &builder) { builder.WriteColor(kHistory); });
+      [kHistory](RenderGraphPassBuilder &builder) {
+        builder.WriteColor(kHistory);
+      });
 
   const RenderGraphCompileResult compiled = graph.Compile();
 
@@ -1605,11 +1611,11 @@ TEST(RenderGraphTest, CompileDoesNotReportReadOnlyTransitions) {
   std::vector<std::string> executed;
 
   AddTrackedPass(&graph, "read history a", &executed,
-                 [](RenderGraphPassBuilder &builder) {
+                 [kHistory](RenderGraphPassBuilder &builder) {
                    builder.ReadSampledTexture(kHistory);
                  });
   AddTrackedPass(&graph, "read history b", &executed,
-                 [](RenderGraphPassBuilder &builder) {
+                 [kHistory](RenderGraphPassBuilder &builder) {
                    builder.ReadSampledTexture(kHistory);
                  });
 
@@ -1932,7 +1938,7 @@ TEST(RenderGraphTest, CompileUsesExplicitImportedTextureStateContract) {
                  });
   graph.AddPass(
       "sample imported",
-      [](RenderGraphPassBuilder &builder) {
+      [kImported](RenderGraphPassBuilder &builder) {
         builder.SetSideEffect();
         builder.ReadSampledTexture(kImported);
       },

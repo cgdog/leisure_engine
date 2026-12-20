@@ -1344,12 +1344,15 @@ bool ReflectShaderModuleLayoutWithSlang(
         HasParameterCategory(param, slang::ParameterCategory::SamplerState);
     const bool has_descriptor_slot = HasParameterCategory(
         param, slang::ParameterCategory::DescriptorTableSlot);
-    const bool is_push_constant = HasParameterCategory(
-        param, slang::ParameterCategory::PushConstantBuffer) ||
-        (HasParameterCategory(param,
-                              slang::ParameterCategory::ConstantBuffer) &&
-         push_constant_names.find(param->getName()) !=
-             push_constant_names.end());
+    const bool has_unordered_access =
+        HasParameterCategory(param, slang::ParameterCategory::UnorderedAccess);
+    const bool has_constant_buffer =
+        HasParameterCategory(param, slang::ParameterCategory::ConstantBuffer);
+    const bool is_push_constant =
+        HasParameterCategory(param,
+                             slang::ParameterCategory::PushConstantBuffer) ||
+        (has_constant_buffer && push_constant_names.find(param->getName()) !=
+                                    push_constant_names.end());
     if (is_push_constant) {
       const uint32_t binding = param->getBindingIndex();
       if (stage == RHIShaderStage::Vertex) {
@@ -1389,12 +1392,26 @@ bool ReflectShaderModuleLayoutWithSlang(
     ShaderDescriptorBinding descriptor;
     descriptor.name = param->getName();
     descriptor.id = ParameterId::FromName(descriptor.name);
-    descriptor.binding = static_cast<uint32_t>(has_shader_resource
-        ? param->getOffset(slang::ParameterCategory::ShaderResource)
-        : param->getBindingIndex());
-    descriptor.set = static_cast<uint32_t>(has_shader_resource
-        ? param->getBindingSpace(slang::ParameterCategory::ShaderResource)
-        : param->getBindingSpace(slang::ParameterCategory::RegisterSpace));
+    const bool is_metal_buffer = backend == RHIBackend::Metal && param_type &&
+                                 !IsTextureResource(param_type) &&
+                                 (has_shader_resource || has_descriptor_slot ||
+                                  has_unordered_access || has_constant_buffer);
+    if (is_metal_buffer) {
+      // Metal MSL uses one native buffer namespace for all buffer resources.
+      descriptor.binding = static_cast<uint32_t>(
+          param->getOffset(slang::ParameterCategory::ConstantBuffer));
+      descriptor.set = static_cast<uint32_t>(
+          param->getBindingSpace(slang::ParameterCategory::ConstantBuffer));
+    } else if (has_shader_resource) {
+      descriptor.binding = static_cast<uint32_t>(
+          param->getOffset(slang::ParameterCategory::ShaderResource));
+      descriptor.set = static_cast<uint32_t>(
+          param->getBindingSpace(slang::ParameterCategory::ShaderResource));
+    } else {
+      descriptor.binding = static_cast<uint32_t>(param->getBindingIndex());
+      descriptor.set = static_cast<uint32_t>(
+          param->getBindingSpace(slang::ParameterCategory::RegisterSpace));
+    }
     descriptor.descriptor_count = 1;
     descriptor.stage_flags = stage_flags;
 
@@ -1402,6 +1419,8 @@ bool ReflectShaderModuleLayoutWithSlang(
         param_type &&
         param_type->getKind() == slang::TypeReflection::Kind::ConstantBuffer) {
       descriptor.descriptor_type = RHIDescriptorType::UniformBuffer;
+    } else if (has_unordered_access) {
+      descriptor.descriptor_type = RHIDescriptorType::ReadWriteStorageBuffer;
     } else if (has_shader_resource || has_descriptor_slot) {
       if (IsWritableResource(param_type)) {
         descriptor.descriptor_type = RHIDescriptorType::ReadWriteStorageBuffer;

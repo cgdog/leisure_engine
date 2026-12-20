@@ -618,7 +618,6 @@ private:
 };
 
 MTL::PixelFormat ToMetalPixelFormat(RHIFormat format);
-MTL::PixelFormat ToMetalPixelFormat(RHIFormat format);
 uint32_t BytesPerPixel(RHIFormat format);
 
 } // namespace leisure

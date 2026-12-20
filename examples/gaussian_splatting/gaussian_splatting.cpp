@@ -153,9 +153,15 @@ int main(int argc, char **argv) {
       if (asset == "game://gaussian_splatting/bonsai.ply") {
         const auto destination = engine.GetResourceManager()
                                      ->Locate(asset).physical_path.generic_u8string();
-        LOG_ERROR("Run from the repository/package: py -3 "
+#ifdef _WIN32
+        constexpr std::string_view python_command = "py -3";
+#else
+        constexpr std::string_view python_command = "python3";
+#endif
+        LOG_ERROR("Run from the repository/package: {} "
                   "tools/fetch_gaussian_bonsai.py --output \"{}\"\n"
                   "Or use --synthetic for the built-in two-splat check.",
+                  python_command,
                   std::string(destination.begin(), destination.end()));
       }
       return 1;

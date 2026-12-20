@@ -120,6 +120,30 @@ protected:
 constexpr auto R = RHIDescriptorType::ReadOnlyStorageBuffer;
 constexpr auto W = RHIDescriptorType::ReadWriteStorageBuffer;
 
+double AssociatedLegendre(int degree, int order, double x) {
+  double pmm = 1.0;
+  if (order > 0) {
+    const double root = std::sqrt(1.0 - x * x);
+    for (int i = 1; i <= order; ++i)
+      pmm *= (2 * i - 1) * root;
+  }
+  if (degree == order)
+    return pmm;
+
+  double previous = pmm;
+  double current = (2 * order + 1) * x * pmm;
+  if (degree == order + 1)
+    return current;
+
+  for (int l = order + 2; l <= degree; ++l) {
+    const double next =
+        ((2 * l - 1) * x * current - (l + order - 1) * previous) / (l - order);
+    previous = current;
+    current = next;
+  }
+  return current;
+}
+
 TEST_P(GaussianGPU, ProjectionBindingRegistersRemainDistinctAfterReflection) {
   ResourceLocator locator;
   ASSERT_TRUE(locator.Mount(
@@ -185,7 +209,7 @@ TEST_P(GaussianGPU,
       const int a = std::abs(m), index = l * l + l + m;
       double y = std::sqrt((2 * l + 1) / (4 * std::numbers::pi) *
                            std::tgamma(l - a + 1) / std::tgamma(l + a + 1));
-      y *= std::assoc_legendre(l, a, d.z) * (a % 2 ? -1 : 1);
+      y *= AssociatedLegendre(l, a, d.z) * (a % 2 ? -1 : 1);
       if (m)
         y *= std::sqrt(2.) * (m < 0 ? std::sin(a * phi) : std::cos(a * phi));
       EXPECT_NEAR(actual[index * 4 + 2].x, .5 + .1 * y, 1e-6)

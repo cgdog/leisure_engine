@@ -126,7 +126,11 @@ if("METAL" IN_LIST LEISURE_RHI_BACKENDS)
     target_sources(${engine_name}
         PRIVATE
         src/rhi/backend/metal/metal_cpp_impl.cpp
-        src/rhi/backend/metal/metal_rhi_backend.cpp
+        src/rhi/backend/metal/metal_rhi_utils.cpp
+        src/rhi/backend/metal/metal_rhi_device.cpp
+        src/rhi/backend/metal/metal_rhi_resources.cpp
+        src/rhi/backend/metal/metal_rhi_pipeline.cpp
+        src/rhi/backend/metal/metal_rhi_command_buffer.cpp
         src/rhi/backend/metal/metal_ibl_baker.cpp
         src/platform/macos/macos_glfw_metal_surface_bridge.mm
         src/ui/metal_imgui_layer.cpp
@@ -593,6 +597,10 @@ if(LEISURE_BUILD_TESTS)
             tests/retained_overlay_ui_tests.cpp
             tests/overlay_clip_geometry_tests.cpp
             tests/retained_text_wrap_tests.cpp
+    )
+    target_compile_options(leisure_retained_overlay_ui_tests PRIVATE
+        $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/GR->
+        $<$<COMPILE_LANG_AND_ID:CXX,AppleClang,Clang,GNU>:-fno-rtti>
     )
     if(WIN32)
         target_sources(leisure_retained_overlay_ui_tests PRIVATE tests/windows_text_shaper_tests.cpp)
