@@ -3,6 +3,7 @@
 ## Browser examples
 
 - Use a separate Emscripten/Ninja tree. See the [WebGPU guide](../../../../docs/WEBGPU_RHI_INTEGRATION_PLAN_ZH.md) for exact commands. The host needs Python and Slang. The WebGPU port is vendored under `third_party/emdawnwebgpu`.
+- The port builds `webgpu.cpp` at link time. Top-level CMake exposes the excluded object target `leisure_emdawnwebgpu_check` for IDE indexing and compile checks. Keep `tools/emdawnwebgpu_host` private to the native check. When updating Dawn, build the check in both native and Web trees and compare its host declaration with the SDK. Web targets must use the real Emscripten headers.
 - New targets share the C++ source and `cmake/LeisureExampleAssets.cmake`. Check the generated catalog and the target's individual preloads. Run `tools/test_web_examples.py` on loopback with Playwright and Pillow. With Web tests and display smoke enabled, select `LEISURE_DISPLAY_SMOKE_EXAMPLES=all` and run `ctest --test-dir build/web -L webgpu --output-on-failure`. Treat software and hardware results separately.
 - Use `--frames 70` for 60 measured Canvas submission intervals after warmup. Compare `submits_per_second` with matching browser, adapter, viewport, DPR and scene. This measures submission pacing including backpressure. GPU timings require a separate timestamp capability.
 

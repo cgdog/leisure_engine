@@ -75,6 +75,22 @@ set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
 set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
 
 add_subdirectory(third_party)
+
+# The Emscripten port compiles webgpu.cpp at link time, outside CMake's
+# code model. Give editors a compile command without linking a second copy.
+if(PROJECT_IS_TOP_LEVEL)
+    add_library(leisure_emdawnwebgpu_check OBJECT EXCLUDE_FROM_ALL
+        third_party/emdawnwebgpu/webgpu/src/webgpu.cpp)
+    target_include_directories(leisure_emdawnwebgpu_check PRIVATE
+        third_party/emdawnwebgpu/webgpu/include)
+    if(NOT EMSCRIPTEN)
+        target_include_directories(leisure_emdawnwebgpu_check PRIVATE
+            tools/emdawnwebgpu_host)
+        target_compile_definitions(leisure_emdawnwebgpu_check PRIVATE
+            LEISURE_EMDAWNWEBGPU_HOST_CHECK)
+    endif()
+endif()
+
 add_subdirectory(engine)
 if(LEISURE_BUILD_EXAMPLES)
     add_subdirectory(examples)

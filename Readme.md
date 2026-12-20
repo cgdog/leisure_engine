@@ -190,6 +190,12 @@ selects `WEBGPU` automatically. The repository includes the
 to generate WGSL and reflection data. A Web build needs neither a native
 Dawn library nor a Vulkan SDK.
 
+To edit the port's `webgpu.cpp` in VS Code, run `CMake: Configure` with
+CMake Tools as the C/C++ configuration provider. The top-level project exposes
+`leisure_emdawnwebgpu_check` for indexing and optional compilation. Native
+presets need no Emscripten installation for this check. Web builds use the SDK.
+The check is excluded from the default build and never linked into an app.
+
 ### Set up the toolchain
 
 Install the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html),
