@@ -76,6 +76,7 @@ const char* SlangTargetName(RHIShaderTarget target) noexcept {
             return "metal";
         case RHIShaderTarget::SPIRV:
             return "spirv";
+        case RHIShaderTarget::WGSL:
         case RHIShaderTarget::Unknown:
         default:
             return nullptr;
@@ -322,6 +323,7 @@ std::vector<RHIShaderDefine> BuildInProcessDefines(
             defines.push_back({"LE_SHADER_TARGET_VULKAN", "1"});
             defines.push_back({"LE_SHADER_TARGET_METAL", "0"});
             break;
+        case RHIShaderTarget::WGSL:
         case RHIShaderTarget::Unknown:
             break;
     }
@@ -398,6 +400,7 @@ ShaderCompilerResult<std::vector<uint8_t>> CompileSlangInProcess(
             target_desc.profile =
                 compiler.global->findProfile("spirv_1_5");
             break;
+        case RHIShaderTarget::WGSL:
         case RHIShaderTarget::Unknown:
             return ShaderFailure<std::vector<uint8_t>>(
                 ShaderCompilerError::InvalidTarget,

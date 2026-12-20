@@ -27,10 +27,15 @@ class ExampleSpec:
     name: str
     executable: str
     args: tuple[str, ...] = field(default_factory=tuple)
+    requires_external_asset: bool = False
 
 
 EXAMPLES: dict[str, ExampleSpec] = {
-    "gaussian_splatting": ExampleSpec("gaussian_splatting", "gaussian_splatting", ("--synthetic", "--no-ui")),
+    "gaussian_splatting_synthetic": ExampleSpec(
+        "gaussian_splatting_synthetic", "gaussian_splatting_synthetic", ("--no-ui",)),
+    "gaussian_splatting_bonsai": ExampleSpec(
+        "gaussian_splatting_bonsai", "gaussian_splatting_bonsai", ("--no-ui",),
+        requires_external_asset=True),
     "primitives": ExampleSpec("primitives", "primitives"),
     "gltf_demo": ExampleSpec("gltf_demo", "gltf_demo"),
     "directional_shadow": ExampleSpec(
@@ -934,7 +939,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--examples",
         type=_parse_example_list,
-        default=list(EXAMPLES.keys()),
+        default=[name for name, spec in EXAMPLES.items() if not spec.requires_external_asset],
         help=(
             "comma-separated example names "
             f"(available: {', '.join(EXAMPLES)})"

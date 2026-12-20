@@ -48,6 +48,8 @@ namespace leisure {
         Unknown,
         GLFW,
         MacOSMetalLayer,
+        /** Host-owned UTF-8 selector for the canvas, valid for the surface lifetime. */
+        WebCanvas,
     };
 
     struct RHINativeSurface {

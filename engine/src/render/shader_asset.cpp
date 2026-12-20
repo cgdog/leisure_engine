@@ -417,7 +417,12 @@ bool ValidateShaderPropertyLayouts(
             property.type == ShaderPropertyType::TextureCube
                 ? ShaderTextureDimension::TextureCube
                 : ShaderTextureDimension::Texture2D;
-        if (reflected.texture_dimension != expected) {
+        // The material schema uses texture2D for both single images and
+        // shadow arrays. The pipeline still needs the exact reflected view.
+        const bool is_array =
+            expected == ShaderTextureDimension::Texture2D &&
+            reflected.texture_dimension == ShaderTextureDimension::Texture2DArray;
+        if (reflected.texture_dimension != expected && !is_array) {
           return fail("Shader texture property '" + property.name +
                       "' has the wrong reflected dimension");
         }

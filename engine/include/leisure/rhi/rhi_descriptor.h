@@ -24,9 +24,14 @@ namespace leisure {
         ReadWriteStorageBuffer = 3,
     };
 
-    /**
-     * @brief Bind-group layout binding description.
-     */
+    /** View dimension required by the shader for a sampled texture. */
+    enum class RHISampledTextureDimension : uint8_t {
+        Texture2D,
+        Texture2DArray,
+        TextureCube,
+    };
+
+    /** Binding layout shared by shader reflection and pipeline creation. */
     struct RHIBindGroupLayoutBinding {
         uint32_t set = 0;
         uint32_t binding = 0;
@@ -36,6 +41,10 @@ namespace leisure {
         RHIDescriptorType descriptor_type = RHIDescriptorType::CombinedImageSampler;
         uint32_t descriptor_count = 1;
         uint32_t stage_flags = 0;  // Shader stage visibility flags
+        RHISampledTextureDimension texture_dimension =
+            RHISampledTextureDimension::Texture2D;
+        /** Requires a non-filtering sampler, e.g. for scalar depth reads. */
+        bool unfilterable_float = false;
     };
 
     /**

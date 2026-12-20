@@ -214,6 +214,8 @@ namespace leisure {
         GLFW,
         /** Non-owning CAMetalLayer supplied by a macOS host. */
         MacOSMetalLayer,
+        /** Non-owning, null-terminated CSS selector for an HTML canvas. */
+        WebCanvas,
     };
 
     /**

@@ -12,8 +12,8 @@ push-constant operation. Metal could only approximate parts of that contract,
 and a D3D12 implementation would have required fake native concepts.
 
 The engine targets Vulkan on Windows/Linux/macOS, Metal on macOS, and D3D12 on
-Windows. The public API therefore describes engine behavior and data lifetime;
-native synchronization, descriptor, resource-state, and shader mechanisms stay
+Windows. Emscripten builds target browser WebGPU. The public API describes engine behavior and data lifetime.
+Native synchronization, descriptor, resource-state, and shader mechanisms stay
 inside each backend.
 
 ## Decision
@@ -68,7 +68,7 @@ inside each backend.
 ### Shader artifacts, reflection, and transient data
 
 - `RHIShaderArtifact` carries exactly one concrete target (`SPIRV`, `MetalMSL`,
-  or `DXIL`) using a byte-oriented binary payload or target source. `Unknown`
+  `DXIL` or `WGSL`) using a byte-oriented binary payload or target source. `Unknown`
   is only an invalid/default sentinel; a backend never infers a target.
 - Slang is the sole source of normalized shader reflection. Renderer layout and
   offline manifest metadata share the compiled artifact identity. RHI backends
@@ -100,6 +100,19 @@ inside each backend.
 
 ## Consequences
 
+- The factory chooses a compiled table of constructors once per resource
+  request. Devices and swapchains have explicit initialization. A failed
+  resource allocation must never receive a live renderer handle.
+- Browser WebGPU uses a single ordered queue and completion serials. Timed
+  waits suspend the Wasm stack. Canvas images live for one frame, while frame
+  slots are logical retirement indices. A successful present drops the view
+  and lets the browser composite it. No native GPU type enters public headers.
+- WebGPU material bindings come from offline WGSL reflection. Group 0 carries
+  explicit texture, sampler and buffer slots. Group 1 holds a dynamic uniform
+  range backed by per-command upload pages. A descriptor write invalidates
+  the cached immutable group. The next bind constructs its replacement.
+- Render texture resize preserves layers, mips, usage, clear hints and the
+  public handle. Frame-slot retirement protects the old allocation.
 - Vulkan retains binary acquire/present semaphores and queue-family selection
   internally while exposing timeline submission to the engine.
 - Metal and D3D12 can implement the same public lifetime and submission model

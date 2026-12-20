@@ -1,5 +1,7 @@
 # Core, scene, and input
 
+- Web builds keep the C++ `Engine::Run(Application&)` lifetime. JSPI suspends the Wasm stack while waiting for the next animation frame and for GPU futures. Keep all blocking browser work before acquiring a canvas texture or after submission. The Emscripten GLFW host tracks `#viewport` in CSS pixels and the canvas framebuffer in device pixels. Preserve its visibility and timing reset behavior. Native desktop window policies do not control browser chrome.
+
 - `GaussianSplatComponent` borrows a `GaussianHandle` and tint. Scene extraction creates separate immutable Gaussian submissions with world transform, inherited visibility, enabled state, layer and stable node id. `Scene::SetGaussianSettings` supplies frame color/filter/sort/SH policy. The component does not supply mesh geometry, dynamic lighting, picking or collision.
 
 ## Runtime and lifecycle

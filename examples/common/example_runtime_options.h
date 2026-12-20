@@ -33,8 +33,7 @@ struct ExampleRuntimeOptions {
     bool has_graphics_backend = false;
     RHIBackend graphics_backend = GetPlatformDefaultRHIBackend();
     bool has_gpu_preference = false;
-    RHIAdapterPreference gpu_preference =
-        RHIAdapterPreference::Default;
+    RHIAdapterPreference gpu_preference = kDefaultRHIAdapterPreference;
     bool has_gpu_index = false;
     uint32_t gpu_index = 0;
     std::vector<std::string> positional_args;
@@ -102,6 +101,10 @@ inline bool ParseGraphicsBackend(const std::string& value,
     }
     if (normalized == "metal") {
         *out_backend = RHIBackend::Metal;
+        return true;
+    }
+    if (normalized == "webgpu") {
+        *out_backend = RHIBackend::WebGPU;
         return true;
     }
     return false;
@@ -220,7 +223,7 @@ inline ExampleRuntimeOptions ParseExampleRuntimeOptions(
                 options.valid = false;
                 options.error_message =
                     "Invalid --graphics-backend value '" + value +
-                    "' (expected vulkan, d3d12, or metal)";
+                    "' (expected vulkan, d3d12, metal, or webgpu)";
                 return options;
             }
             options.has_graphics_backend = true;

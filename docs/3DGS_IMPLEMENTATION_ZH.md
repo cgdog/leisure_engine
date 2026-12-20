@@ -1,6 +1,13 @@
 # 3DGS 首版实现与验证
 
-2026-11-03。按 [接入方案](3DGS_INTEGRATION_PLAN_ZH.md) 的基础四边形路线实现 Forward 支持，并完成显卡选择、排序与片元访存的首轮性能修复；Deferred 自动合成、Metal 原生验证和进一步 tile/LOD 优化仍是后续工作。运行方法见 [Bonsai 示例](../examples/gaussian_splatting/README.md)。
+2026-11-03。按 [接入方案](3DGS_INTEGRATION_PLAN_ZH.md) 的基础四边形路线实现 Forward 支持，并完成显卡选择、排序与片元访存的首轮性能修复。Deferred 自动合成、Metal 原生验证和进一步 tile/LOD 优化仍是后续工作。
+
+## 示例入口
+
+[两个示例](../examples/gaussian_splatting/README.md)共用查看器、场景组件与 GPU 渲染流程。两种入口分别构建，浏览器页面也彼此独立。
+
+- `gaussian_splatting_synthetic` 离线创建两个红蓝重叠高斯，适合检查投影、遮挡和混合。通过 `--asset=game://gaussian_splatting/two_gaussians.ply` 还可验证两点 PLY 的导入。
+- `gaussian_splatting_bonsai` 加载经典 Bonsai 场景，适合观察真实场景的视角变化和测量大规模排序、光栅化性能。原生版本读取本地模型，WebGPU 版在构建时用 `LEISURE_WEB_BONSAI_FILE` 指定要预载的文件。
 
 ## 使用接口
 
@@ -44,7 +51,7 @@ Windows / Intel(R) Graphics，Debug，D3D12 和 Vulkan：真实 Bonsai、稳定�
 
 ## 性能定位与修复
 
-本机同时有 Intel(R) Graphics 核显与 NVIDIA GeForce RTX 5070 Laptop GPU。旧示例继承引擎的 `Default` 设备选择，在 D3D12/Vulkan 上保留枚举顺序，实际选中 Intel。新示例在应用显式命令行覆盖之前设为 `HighPerformance`，D3D12/Vulkan 优先选兼容独显；不改变其他应用的引擎默认策略。启动日志、工具面板和性能 JSON 记录实际 GPU，避免只根据机器配置推测。Metal 当前仍使用系统默认设备，尚未原生验证本轮 shader。
+本机同时有 Intel(R) Graphics 核显与 NVIDIA GeForce RTX 5070 Laptop GPU。旧示例继承引擎的 `Default` 设备选择，在 D3D12/Vulkan 上保留枚举顺序，实际选中 Intel。当前引擎默认使用 `HighPerformance`，3DGS 和其他示例都优先选兼容独显。显式传入 `--gpu-preference=default` 可恢复平台选择。启动日志、工具面板和性能 JSON 记录可用的 GPU 信息。Metal 会按设备功耗类别选择，本轮尚未在 macOS 上实测。
 
 2026-11-03，本机 Windows / D3D12 / Release，固定参考相机、677,588 点、SH3、参考颜色、无 UI、无后处理，稳定运行至少 120 帧后的示例报告：
 

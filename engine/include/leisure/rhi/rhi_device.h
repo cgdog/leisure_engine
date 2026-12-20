@@ -15,7 +15,9 @@
 namespace leisure {
     /** Returns the default graphics backend for the target platform. */
     constexpr RHIBackend GetPlatformDefaultRHIBackend() {
-#if defined(_WIN32)
+#if defined(__EMSCRIPTEN__)
+        return RHIBackend::WebGPU;
+#elif defined(_WIN32)
         return RHIBackend::D3D12;
 #elif defined(__APPLE__)
         return RHIBackend::Metal;
@@ -27,11 +29,17 @@ namespace leisure {
     /** Portable adapter-selection intent. Backends may use their closest
      * native match; Software is intended for validation and CI. */
     enum class RHIAdapterPreference {
+        /** Explicitly use the platform's own adapter selection policy. */
         Default,
+        /** Prefer a compatible discrete GPU, with other hardware as fallback. */
         HighPerformance,
         MinimumPower,
         Software,
     };
+
+    /** Shared startup policy for both engine and standalone RHI clients. */
+    inline constexpr RHIAdapterPreference kDefaultRHIAdapterPreference =
+        RHIAdapterPreference::HighPerformance;
 
     enum class RHITextureFormatFeature : uint32_t {
         Sampled = 1u << 0u,
@@ -156,6 +164,7 @@ namespace leisure {
      */
     struct RHIBackendCapabilities {
         bool supports_compute = false;
+        bool supports_wireframe = false;
         bool supports_buffer_readback = false;
         bool supports_texture_readback = false;
         bool supports_depth_sampling = false;
@@ -200,8 +209,7 @@ namespace leisure {
         RHIBackend backend = GetPlatformDefaultRHIBackend();
         std::string application_name = "Leisure Engine";
         uint32_t application_version = 1;
-        RHIAdapterPreference adapter_preference =
-            RHIAdapterPreference::Default;
+        RHIAdapterPreference adapter_preference = kDefaultRHIAdapterPreference;
         /** Zero-based index in the backend's preference-ordered compatible
          * adapter list. Omit to select the first (best) adapter. */
         std::optional<uint32_t> adapter_index;

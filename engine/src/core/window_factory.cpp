@@ -3,6 +3,8 @@
 
 #ifdef LEISURE_PLATFORM_DESKTOP
     #include "platform/desktop/glfw_window.h"
+#elif defined(LEISURE_PLATFORM_WEB)
+    #include "platform/web/web_window.h"
 #endif
 
 namespace leisure {
@@ -113,6 +115,8 @@ namespace leisure {
         }
 #ifdef LEISURE_PLATFORM_DESKTOP
         return std::make_unique<GLFWWindow>(config);
+#elif defined(LEISURE_PLATFORM_WEB)
+        return CreateWebWindow(config);
 #elif defined(LEISURE_PLATFORM_ANDROID)
         // TODO: Implement Android window
         // return std::make_unique<AndroidWindow>(config);

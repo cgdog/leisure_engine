@@ -30,7 +30,19 @@ namespace leisure {
         SPIRV,
         MetalMSL,
         DXIL,
+        WGSL,
     };
+
+    /** The payload format consumed by each backend's shader module. */
+    constexpr RHIShaderTarget RHIShaderTargetForBackend(RHIBackend backend) {
+        switch (backend) {
+        case RHIBackend::Vulkan: return RHIShaderTarget::SPIRV;
+        case RHIBackend::Metal: return RHIShaderTarget::MetalMSL;
+        case RHIBackend::D3D12: return RHIShaderTarget::DXIL;
+        case RHIBackend::WebGPU: return RHIShaderTarget::WGSL;
+        }
+        return RHIShaderTarget::Unknown;
+    }
 
     /**
      * @brief Shader preprocessor define used by a compiled artifact.

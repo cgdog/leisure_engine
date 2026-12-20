@@ -1,8 +1,9 @@
 struct VSInput {
-    float2 position : POSITION;
-    float2 uv : TEXCOORD0;
-    float4 color : COLOR0;
-    float4 params : TEXCOORD1;
+    [[vk::location(0)]] float2 position : POSITION;
+    [[vk::location(1)]] float2 uv : TEXCOORD0;
+    [[vk::location(2)]] float4 color : COLOR0;
+    // Slang's WGSL target reserves numbered semantics before automatic slots.
+    [[vk::location(3)]] float4 params : TEXCOORD3;
 };
 
 struct VSOutput {

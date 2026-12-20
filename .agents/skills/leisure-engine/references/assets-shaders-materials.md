@@ -47,9 +47,15 @@
   stages belong under the owning asset root; shared example-only stages live
   under `examples/common/assets`, never in the engine runtime package.
 - Shader creation artifacts always name a concrete target: SPIR-V for Vulkan,
-  MSL source for Metal, or byte-oriented DXIL for D3D12. `Unknown` is an error
+  MSL source for Metal, WGSL for WebGPU, or byte-oriented DXIL for D3D12. `Unknown` is an error
   sentinel, never a request for a backend to guess. Slang reflection is the
   single normalized layout source; native backends do not re-reflect artifacts.
+- The native and Web providers share `render/shader_artifact.h`. Web uses the
+  host's Slang compiler and `tools/compile_web_shader.py` for WGSL and matching
+  `.wgsl.json` reflection. Web currently packages the default `main` variant.
+  Check vertex input usage, binding dimensions, sampler slots, filtering and
+  transient offsets whenever updating Slang. Keep the virtual roots
+  `/resources/engine` and `/resources/game` and the original logical paths.
 - Runtime Slang compilation and artifact reads return `ShaderCompilerResult`
   with a stable error category and diagnostic message. Renderer and RHI callers
   must handle failure explicitly; do not reintroduce exception-based compiler

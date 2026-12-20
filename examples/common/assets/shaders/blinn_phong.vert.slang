@@ -6,6 +6,7 @@ struct VSInput {
     [[vk::location(1)]] float3 color : COLOR;
     [[vk::location(2)]] float2 texcoord : TEXCOORD;
     [[vk::location(3)]] float3 normal : NORMAL;
+    [[vk::location(4)]] float4 tangent : TANGENT;
     [[vk::location(5)]] uint4 joints : JOINTS;
     [[vk::location(6)]] float4 weights : WEIGHTS;
 };

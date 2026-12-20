@@ -13,6 +13,7 @@
 #include "leisure/rhi/rhi_texture.h"
 #include "leisure/rhi/rhi_vertex_layout.h"
 #include "buffer_retirement_queue.h"
+#include "shader_artifact.h"
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -231,6 +232,7 @@ private:
     std::string source_path;
     std::string entry_point;
     std::string artifact_cache_key;
+    size_t binding_layout_hash = 0;
     ShaderLayout layout;
   };
 
@@ -255,11 +257,6 @@ private:
   struct RetiredMaterialShaderResource {
     MaterialShaderResource resource;
     FrameSlotRetirement retirement;
-  };
-
-  struct ShaderReflectionCacheEntry {
-    ShaderLayout layout;
-    RHIShaderStage stage = RHIShaderStage::Vertex;
   };
 
   struct MeshResource {
@@ -302,6 +299,7 @@ private:
     std::unique_ptr<IRHITexture> owned_texture;
     std::unique_ptr<IRHISampler> owned_sampler;
     RenderTextureDesc render_desc;
+    RHITextureUsage extra_usage{};
     bool render_texture = false;
   };
 
@@ -394,8 +392,8 @@ private:
                                         RHIFormat color_format,
                                         uint32_t color_attachment_count,
                                         bool has_depth);
-  ShaderLayout MergeShaderLayouts(const ShaderLayout &vertex_layout,
-                                  const ShaderLayout &fragment_layout);
+  bool MergeShaderLayouts(ShaderLayout &merged,
+                          const ShaderLayout &fragment_layout) const;
   void FillBuiltinPushConstants(std::vector<uint8_t> &push_data,
                                 const ShaderLayout &layout,
                                 const DrawCall &draw_call,
@@ -543,6 +541,7 @@ private:
   SceneRenderGraphOutputs AddForwardScenePasses(RenderGraph *graph, uint32_t image_index,
                                                 std::optional<FrameParams> lens = {});
   TextureHandle CreateRenderTextureWithUsage(const RenderTextureDesc &desc, RHITextureUsage extra);
+  void RetireTextureResource(TextureResource resource);
   void AddStillPhotoPasses(RenderGraph *graph, uint32_t image_index,
                            const SceneRenderGraphOutputs &center);
   bool AddPresentationPass(RenderGraph *graph, uint32_t image_index,
@@ -589,8 +588,7 @@ private:
   std::unordered_map<BufferHandle, BufferResource> buffers_;
   BufferRetirementQueue retired_buffers_;
   std::unordered_map<std::string, PipelineHandle> pipeline_cache_;
-  std::unordered_map<std::string, ShaderReflectionCacheEntry>
-      shader_reflection_cache_;
+  render_detail::ShaderReflectionCache shader_reflection_cache_;
   std::unordered_set<std::string> shader_diagnostics_;
   ShaderHandle error_shader_ = INVALID_SHADER;
   ShaderModuleHandle presentation_vertex_ = INVALID_SHADER_MODULE;

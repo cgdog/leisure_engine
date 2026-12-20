@@ -4,7 +4,11 @@
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Core/Factory.h>
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+#include <Jolt/Core/JobSystemSingleThreaded.h>
+#else
 #include <Jolt/Core/JobSystemThreadPool.h>
+#endif
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -205,7 +209,7 @@ struct PhysicsWorld::Impl {
         object_vs_broad_phase_filter;
     std::unique_ptr<JPH::PhysicsSystem> physics_system;
     std::unique_ptr<JPH::TempAllocatorImpl> temp_allocator;
-    std::unique_ptr<JPH::JobSystemThreadPool> job_system;
+    std::unique_ptr<JPH::JobSystem> job_system;
     bool runtime_acquired = false;
 
     ~Impl() { Shutdown(); }
@@ -243,6 +247,10 @@ struct PhysicsWorld::Impl {
 
         temp_allocator = std::make_unique<JPH::TempAllocatorImpl>(
             config.temp_allocator_size);
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+        job_system = std::make_unique<JPH::JobSystemSingleThreaded>(
+            JPH::cMaxPhysicsJobs);
+#else
         int worker_threads = config.worker_threads;
         if (worker_threads < 0) {
             const unsigned hardware_threads =
@@ -253,6 +261,7 @@ struct PhysicsWorld::Impl {
         }
         job_system = std::make_unique<JPH::JobSystemThreadPool>(
             JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, worker_threads);
+#endif
         return true;
     }
 

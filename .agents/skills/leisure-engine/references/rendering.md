@@ -1,5 +1,11 @@
 # Rendering
 
+## Browser WebGPU
+
+- The RHI constructor table in `rhi_factory.cpp` selects private implementations. The WebGPU backend owns the single graphics queue, primary encoders, logical frame slots and completion serials. Only advertise implemented capabilities. WebGPU currently has no secondary buffers, timestamp pool, hardware wireframe mode or memory budget. `primitives` demonstrates a line-list fallback.
+- WebGPU uses group 0 for reflected resources and group 1 for dynamic uniform data. Each command buffer packs aligned constants into reusable upload pages. Bind groups are immutable snapshots, rebuilt after writes. Keep usage transitions in RenderGraph and track mip/layer state even when the native API handles synchronization.
+- Canvas resources use UNORM plus a compatible sRGB view and expire at the frame boundary. Encode capture copies before present. Depth-only read passes omit load/store operations. Texture resize retains usage and subresource layout and retires the old allocation through frame slots.
+
 ## Gaussian splatting
 
 - Forward supports `GaussianSplatComponent` / `RenderFrameData::gaussians` through a private `GaussianSplatRenderer`: GPU projection/SH0–3, stable global per-view radix sort, instanced ellipse raster. Shared input assets and frame-slot graph scratch stay separate; no runtime readbacks. Default order is opaque → Gaussian → ordinary transparency → post. Original opaque refraction snapshots exclude Gaussian; subsequent composited snapshots include it.
@@ -119,7 +125,7 @@
   staging before returning and exposes a pollable `IRHITextureUpload`. `Poll`
   must never wait for queue/device idle, and `TakeTexture` succeeds only after
   completion. Vulkan owns a per-ticket command pool, command buffer, staging
-  allocation, and fence until completion; D3D12/Metal currently use an
+  allocation, and fence until completion. D3D12/Metal/WebGPU currently use an
   immediate-completion fallback. Do not publish or sample an in-flight texture.
 - `RHICommandBufferLevel::Secondary` is a graphics-only, non-submittable recording level executed inside a primary pass begun with `SecondaryCommandBuffers` contents. Secondary begin requires primary ownership plus color/depth/sample inheritance. D3D12 maps this to bundles (with viewport/scissor replayed by the primary), Vulkan to secondary command buffers with command-buffer-owned pools, and Metal to parallel child render encoders. Barriers, attachment begin/end, compute, timestamps, and queue submission remain primary-only.
 - `IRHIDevice::GetMemorySnapshot` reports backend-neutral GPU usage and budget, plus allocator block/allocation bytes and counts when `allocator_details_available` is true. D3D12 uses D3D12MA segment budgets, Vulkan uses VMA device-local heap budgets, and Metal exposes device current allocation/recommended working-set telemetry without claiming allocator-detail counters.
@@ -173,18 +179,15 @@
   supported by the target platform, and `EngineConfig::graphics_backend`
   selects one when an Engine instance starts.
 - `EngineConfig::graphics_backend` defaults to D3D12 on Windows, Metal on
-  macOS, and Vulkan on Linux. Windows/D3D12 is the primary development and validation target;
-  keep backend contracts portable while Linux/macOS native work is deferred.
-- `EngineConfig::graphics_adapter_preference` defaults to
-  `RHIAdapterPreference::Default`; D3D12 and Vulkan preserve the native
-  system/driver order for that value so hybrid-GPU presentation is not forced
-  across adapters. Explicit `HighPerformance` and `MinimumPower` requests
-  reorder compatible adapters by that intent. Select entry zero unless
-  `graphics_adapter_index` explicitly chooses another entry. Treat the index
-  as preference-ordered and backend-local, log candidates and selection, and
-  fail an invalid explicit request rather than silently falling back. Shared
-  example runtime options expose the same contract through
-  `--gpu-preference` and `--gpu-index`.
+  macOS, Vulkan on Linux and WebGPU on Emscripten.
+- `EngineConfig::graphics_adapter_preference` and `RHIDeviceConfig::adapter_preference`
+  share `kDefaultRHIAdapterPreference` (`HighPerformance`). Prefer a compatible
+  discrete GPU. Explicit `Default` restores platform selection and `MinimumPower`
+  prefers low-power hardware. D3D12 and Vulkan index compatible adapters in
+  preference order. Metal uses the requested power class with system fallback.
+  WebGPU forwards a hint to the browser. Metal and WebGPU expose the selected
+  adapter at index 0 only. Fail invalid indices. Shared examples honor explicit
+  `--gpu-preference` and `--gpu-index` overrides.
 - The D3D12 backend keeps private types in responsibility-specific headers,
   collected by `../../../../engine/src/rhi/backend/d3d12/d3d12_rhi_internal.h`,
   with common types in `../../../../engine/src/rhi/backend/d3d12/d3d12_rhi_shared.h`.

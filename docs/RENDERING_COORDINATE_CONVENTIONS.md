@@ -44,6 +44,10 @@ Cross(+X, +Y) = +Z.
 
 ## 2. Clip、NDC、viewport 与正面绕序
 
+WebGPU 采用下述标准 NDC 和左上角 framebuffer 原点。直接使用正 viewport 高度、
+显式的 CW/CCW 和深度范围 `0..1`。Slang 的 WGSL 路径与 D3D12 共用矩阵、
+UV 和 cubemap 面顺序，无需额外翻转。
+
 Canonical clip/NDC 约定为：
 
 ```text
@@ -174,6 +178,11 @@ canonical NDC；不能根据后端单独翻转 `ndc.y`。
   转换仍只由负 viewport 完成。
 
 ## 6. 呈现色彩空间与帧节奏
+
+WebGPU 根据 Surface 能力选择 BGRA8 或 RGBA8 UNORM，在 `viewFormats`
+中启用配套的 sRGB 格式。管线、ToolUI 和 RHI 都使用该 sRGB view。
+逻辑帧槽按 fence 轮转，Canvas 的当前纹理每帧重新获取，提交后由浏览器合成。
+浏览器控制刷新时机，页面通过 `requestAnimationFrame` 请求下一帧。
 
 Renderer、RenderGraph 和 shader 的场景输出使用线性色彩。最终 backbuffer 必须
 通过 sRGB attachment/view 完成线性到显示编码，不能让某个后端使用 UNORM view

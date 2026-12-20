@@ -1,78 +1,118 @@
-# 3D Gaussian Splatting / Bonsai
+# 3D Gaussian Splatting 示例
 
-本例演示 Forward 基础 3DGS：读取训练好的 GraphDeco 风格 PLY，GPU 投影、SH0–3 求值、稳定 radix 排序、椭圆光栅化。默认加载经典 Mip-NeRF 360 **Bonsai** 场景（677,588 个高斯）。不需要 CUDA、训练器或 Python 运行时。
+两个示例共用查看器和引擎的 Forward 渲染路径，使用 GPU 完成投影、SH0–3 求值、稳定基数排序和椭圆光栅化。原生程序和浏览器页面使用同名的 CMake 目标，启动时无需传参来选择场景。
 
-示例默认优先选择高性能显卡；启动日志和工具面板显示实际 GPU 与渲染尺寸。双显卡笔记本上请确认显示独显名称。共享参数 `--gpu-preference=minimum-power` 可主动测试核显，`--gpu-preference=default` 恢复系统枚举顺序；这些显式参数覆盖示例默认值。Metal 当前仍使用系统选择的设备。
+| 构建目标 | 启动画面 | 数据要求 |
+| --- | --- | --- |
+| `gaussian_splatting_synthetic` | 红蓝两个重叠的各向异性高斯，适合检查投影和混合 | 内建数据，离线可用。另附两点 PLY 供加载测试 |
+| `gaussian_splatting_bonsai` | Mip-NeRF 360 的 Bonsai 实景重建，含 677,588 个高斯 | 需要单独准备约 160 MiB 的模型，见[数据来源与再分发](#数据来源与再分发) |
+
+两个示例继承引擎的高性能显卡偏好。启动日志和工具面板显示可用的 GPU 信息与渲染尺寸。`--gpu-preference=minimum-power` 优先低功耗设备，`--gpu-preference=default` 恢复平台选择。浏览器决定 WebGPU 最终使用哪块显卡。运行时无需 CUDA、训练器或 Python。
 
 ## Windows 快速运行
 
-在仓库根目录执行（Visual Studio 多配置生成器）：
+在仓库根目录使用 Visual Studio 多配置生成器。先构建并运行离线合成示例。
 
 ```powershell
 cmake -S . -B build -DLEISURE_BUILD_TESTS=ON
-cmake --build build --config Debug --target gaussian_splatting
-py -3 tools/fetch_gaussian_bonsai.py
-.\build\bin\Debug\gaussian_splatting.exe --graphics-backend=d3d12
+cmake --build build --config Debug --target gaussian_splatting_synthetic
+.\build\bin\Debug\gaussian_splatting_synthetic.exe --graphics-backend=d3d12
 ```
 
-下载工具固定来源提交和 SHA256。首次执行会把模型保存到仓库 `.cache/gaussian_splatting/<固定提交>/bonsai.ply`；已有 Debug/其他输出目录中的模型通过校验后可直接复用，不重复下载。此后普通 CMake 构建会从该缓存校验并复制模型到当前配置的资源目录，因此后来新建的 Release preset、单配置输出及仓库外构建目录也不需要重新下载。缓存位于 `build/` 之外，清理构建目录不会删除它。
+要验证 PLY 导入，可在同一示例中使用随包提供的小文件。
 
-下载命令同时补齐仓库 `build/` 下已经构建的示例，包括 VSCode preset 和 Debug/Release 输出。尚未构建示例时，除缓存外会准备传统 `build/bin/Debug`（目录存在时）或 `build/bin`。首次使用仍需显式运行下载命令；缓存不存在时，离线构建正常完成，可运行 `--synthetic`。构建过程不联网、不依赖 Python，也不会把外部模型自动加入安装包。
+```powershell
+.\build\bin\Debug\gaussian_splatting_synthetic.exe --asset=game://gaussian_splatting/two_gaussians.ply
+```
 
-VSCode CMake Tools 选择 `dev-windows-d3d12` preset 时，可先构建示例，再执行同一下载命令：
+查看 Bonsai 时，用 Python 3.11 或更高版本下载一次模型，再构建并启动实景示例。
+
+```powershell
+py -3 tools/fetch_gaussian_bonsai.py
+cmake --build build --config Debug --target gaussian_splatting_bonsai
+.\build\bin\Debug\gaussian_splatting_bonsai.exe --graphics-backend=d3d12
+```
+
+使用 VSCode CMake Tools 或命令行 preset 时，Debug 和 Release 各有自己的输出目录。准备好缓存后可直接构建。
 
 ```powershell
 cmake --preset dev-windows-d3d12
-cmake --build --preset dev-windows-d3d12 --target gaussian_splatting
-py -3 tools/fetch_gaussian_bonsai.py
-.\build\presets\dev-windows-d3d12\bin\Debug\gaussian_splatting.exe
-```
+cmake --build --preset dev-windows-d3d12 --target gaussian_splatting_synthetic gaussian_splatting_bonsai
+.\build\presets\dev-windows-d3d12\bin\Debug\gaussian_splatting_bonsai.exe
 
-只准备一个目录或使用 `build/` 之外的构建目录时，传 `--output <exe目录>/resources/game/gaussian_splatting/bonsai.ply`。加载默认模型失败时，示例日志会给出当前运行目录对应的完整命令。
-
-切换到 Release 时，一旦下载缓存已准备好，直接构建并运行即可：
-
-```powershell
 cmake --preset release-windows-d3d12
-cmake --build --preset release-windows-d3d12 --target gaussian_splatting
-.\build\presets\release-windows-d3d12\bin\Release\gaussian_splatting.exe
+cmake --build --preset release-windows-d3d12 --target gaussian_splatting_bonsai
+.\build\presets\release-windows-d3d12\bin\Release\gaussian_splatting_bonsai.exe
 ```
-
-旧版下载脚本只把模型放在各构建目录中；升级后运行一次 `py -3 tools/fetch_gaussian_bonsai.py` 即可将已有模型迁移到共享缓存。
-
-ZIP 安装包包含同一下载脚本；在包目录执行 `py -3 tools/fetch_gaussian_bonsai.py` 后直接运行 `gaussian_splatting.exe`。也可离线使用 `gaussian_splatting.exe --synthetic`。
 
 ## macOS / Linux 快速运行
 
-在仓库根目录构建并准备 Bonsai 资源（首次准备需要联网下载；模型不会自动打包）：
+macOS Apple Silicon 可使用仓库的 Release preset。
 
 ```sh
-cmake --preset release-macos-arm64
-cmake --build --preset release-macos-arm64 --target gaussian_splatting
 python3 tools/fetch_gaussian_bonsai.py
-./build/presets/release-macos-arm64/bin/Release/gaussian_splatting
+cmake --preset release-macos-arm64
+cmake --build --preset release-macos-arm64 --target gaussian_splatting_synthetic gaussian_splatting_bonsai
+./build/presets/release-macos-arm64/bin/Release/gaussian_splatting_bonsai
 ```
 
-下载脚本会把校验过的模型缓存到仓库 `.cache/`，并暂存到已构建的示例运行目录。只准备单个目录或使用仓库外的构建目录时，可用 `python3 tools/fetch_gaussian_bonsai.py --output <可执行文件目录>/resources/game/gaussian_splatting/bonsai.ply`。离线检查可运行 `--synthetic` 或加载已随示例复制的 `game://gaussian_splatting/two_gaussians.ply`。
+Linux 可使用 Ninja。只看合成场景时跳过下载和最后一条命令即可。
 
-无需下载的测试：
-
-```powershell
-.\build\bin\Debug\gaussian_splatting.exe --synthetic
-.\build\bin\Debug\gaussian_splatting.exe --asset=game://gaussian_splatting/two_gaussians.ply
+```sh
+python3 tools/fetch_gaussian_bonsai.py
+cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/linux --target gaussian_splatting_synthetic gaussian_splatting_bonsai
+./build/linux/bin/gaussian_splatting_synthetic
+./build/linux/bin/gaussian_splatting_bonsai
 ```
 
-鼠标拖动旋转、滚轮缩放，WASD/QE 平移。窗口提供显示开关、SH0/SH3、排序、颜色模式、双视图、orbit 和后处理控制。`--walk` 改为第一人称移动，WASD 行走、空格跳跃；地板和桌子使用手工近似碰撞代理，不是从高斯自动生成的碰撞体。
+## 原生模型缓存与安装包
+
+下载工具固定来源提交和 SHA256。在源码仓库运行时，模型会保存到 `.cache/gaussian_splatting/<固定提交>/bonsai.ply`。工具会复用已校验的本地副本，并将模型放入仓库 `build/` 下已构建的 Bonsai 程序对应的资源目录。若已有同一版本的 Bonsai 文件，也可把它复制到 `<可执行文件目录>/resources/game/gaussian_splatting/bonsai.ply`，保留默认的坐标对齐和相机。
+
+只有原生 `gaussian_splatting_bonsai` 依赖 `leisure_bonsai_assets`。构建时它会检查缓存并复制到当前配置的 `resources/game/gaussian_splatting/`，包括新增的 Release preset、单配置和仓库外构建。清理 `build/` 不影响缓存。缺少缓存时原生程序仍能编译，运行实景示例前需准备模型，合成示例始终可独立运行。
+
+需要指定目标位置时，给下载器传入 `--output <可执行文件目录>/resources/game/gaussian_splatting/bonsai.ply`。原生 ZIP 安装包包含两个程序、两点 PLY 和下载脚本。解压后可直接运行合成示例，或在包目录执行 `python tools/fetch_gaussian_bonsai.py` 后运行 Bonsai 示例。
+
+## WebGPU 快速运行
+
+按[根目录构建指南](../../Readme.md#build-the-webgpu-rhi-and-examples)激活 Emscripten 环境。只构建合成场景时，执行以下命令。
+
+```sh
+emcmake cmake -S . -B build/web -G Ninja -DCMAKE_BUILD_TYPE=Release -DLEISURE_BUILD_EXAMPLES=ON
+cmake --build build/web --target gaussian_splatting_synthetic -j 6
+```
+
+要同时展示两个场景，在同一构建目录指定本地 PLY。已有模型时跳过下载并替换配置中的路径。
+
+```sh
+python tools/fetch_gaussian_bonsai.py --output artifacts/3dgs/bonsai.ply
+emcmake cmake -S . -B build/web -G Ninja -DCMAKE_BUILD_TYPE=Release -DLEISURE_BUILD_EXAMPLES=ON "-DLEISURE_WEB_BONSAI_FILE=artifacts/3dgs/bonsai.ply"
+cmake --build build/web --target gaussian_splatting_synthetic gaussian_splatting_bonsai -j 6
+```
+
+两种构建均使用同一个静态服务器。
+
+```sh
+python -m http.server 8000 --bind 127.0.0.1 --directory build/web/bin
+```
+
+打开[合成场景](http://127.0.0.1:8000/gaussian_splatting_synthetic.html)、[两点 PLY](http://127.0.0.1:8000/gaussian_splatting_synthetic.html?arg=--asset=game://gaussian_splatting/two_gaussians.ply)或已构建的 [Bonsai 场景](http://127.0.0.1:8000/gaussian_splatting_bonsai.html)。模型只打入 Bonsai 页面的资源包，访问合成页面不会加载大模型。
+
+## 操作和参数
+
+鼠标拖动旋转、滚轮缩放，WASD/QE 平移。窗口提供显示开关、SH0/SH3、排序、颜色模式、双视图、orbit 和后处理控制。`--walk` 改为第一人称移动，WASD 行走、空格跳跃。地板和桌子使用手工近似碰撞代理。
+
+原生程序可将其他训练好的 PLY 放入 `<可执行文件目录>/resources/game/`，再用 `--asset=game://my_scene.ply` 加载。Web 页面只能读取预先挂载的资源。
 
 | 参数 | 行为 |
 | --- | --- |
-| `--asset=game://...` | 其他 PLY，使用单位导入变换；请自行设置适合该场景的相机/导入坐标 |
-| `--synthetic` | 内建红蓝各向异性重叠高斯 |
+| `--asset=game://...` | 指定 PLY 资源标识。自定义路径采用单位导入变换，按需调整相机和坐标 |
 | `--linear` | 在线性 HDR 空间混合，适合普通 Mesh / bloom |
 | `--sh0` | 关闭高阶视角颜色 |
 | `--post` | 线性模式、bloom / tone mapping；默认关闭深度景深 |
 | `--split` | 两个视口，分别投影、排序和绘制 |
-| `--instances` | 两个共享源数据、统一排序的实例；建议先配合 `--synthetic` |
+| `--instances` | 两个共享源数据、统一排序的实例，建议先用合成示例验证 |
 | `--offscreen` | 600×400 Render Texture，并在工具面板中预览 |
 | `--proxy` | 可见的不透明立方体，验证 Mesh 深度遮挡 |
 | `--camera=1` / `--camera=2` | 另外两个固定相机 |
@@ -82,25 +122,30 @@ python3 tools/fetch_gaussian_bonsai.py
 | `--fullscreen` | 原生屏幕分辨率的无边框全屏 |
 | `--width=N --height=N` | 窗口尺寸，默认 1200×800；性能报告记录实际渲染尺寸 |
 | `--uncapped` | 关闭呈现同步限制以测吞吐率，允许撕裂；正常运行保留默认同步策略 |
-| `--validate-lifecycle` | 合成场景自动隐藏/显示、删建节点、换代资产、窗口 resize 和渲染 worker 开关；运行至少 60 帧 |
+| `--validate-lifecycle` | 仅适用于合成示例的内建数据，不能与 `--asset=` 同用。自动隐藏和显示、删建节点、更换资产、调整窗口尺寸并切换渲染 worker，运行至少 60 帧 |
 
 默认参考颜色模式：对不透明背景编码后与训练的 SH 颜色混合，再解码回引擎线性 HDR。它用于查看训练产物；混合 Mesh 时建议 `--linear`。颜色模式不改变引擎的最终 sRGB 呈现契约。中心深度排序、过滤和 alpha 截断与某些外部 rasterizer 不完全相同，不声称逐像素复现训练器。
 
 ## 固定截图与测试
 
 ```powershell
-.\build\bin\Debug\gaussian_splatting.exe --graphics-backend=d3d12 --no-ui --fixed-frame 60 --fixed-dt 0.0166667 --screenshot artifacts/3dgs/bonsai-d3d12.bmp --exit-after-screenshot --perf-report artifacts/3dgs/bonsai-d3d12.json
-.\build\bin\Debug\gaussian_splatting.exe --graphics-backend=vulkan --no-ui --fixed-frame 60 --fixed-dt 0.0166667 --screenshot artifacts/3dgs/bonsai-vulkan.bmp --exit-after-screenshot --perf-report artifacts/3dgs/bonsai-vulkan.json
-cmake --build build --config Debug --target leisure_gaussian_tests leisure_gaussian_gpu_tests leisure_render_graph_tests
+.\build\bin\Debug\gaussian_splatting_synthetic.exe --validate-lifecycle --no-ui --fixed-frame 65 --fixed-dt 0.0166667 --screenshot artifacts/3dgs/lifecycle.bmp --exit-after-screenshot
+.\build\bin\Debug\gaussian_splatting_bonsai.exe --graphics-backend=d3d12 --no-ui --fixed-frame 60 --fixed-dt 0.0166667 --screenshot artifacts/3dgs/bonsai-d3d12.bmp --exit-after-screenshot --perf-report artifacts/3dgs/bonsai-d3d12.json
+.\build\bin\Debug\gaussian_splatting_bonsai.exe --graphics-backend=vulkan --no-ui --fixed-frame 60 --fixed-dt 0.0166667 --screenshot artifacts/3dgs/bonsai-vulkan.bmp --exit-after-screenshot --perf-report artifacts/3dgs/bonsai-vulkan.json
+cmake --build build --config Debug --target leisure_gaussian_tests leisure_gaussian_gpu_tests leisure_render_graph_tests leisure_resource_locator_tests
 ctest --test-dir build -C Debug -R "gaussian|render_graph|resource_locator" --output-on-failure
 ```
 
-`tools/example_smoke_runner.py` 中的 `gaussian_splatting` 使用内建合成数据，离线可运行。性能报告记录实际设备、图 pass 时间和内存；Debug 数值用于回归，不能当成 Release 游戏性能结论。
+`tools/example_smoke_runner.py` 默认选择离线合成示例。准备好模型后可单独指定 Bonsai。
+
+```powershell
+py -3 tools/example_smoke_runner.py --bin-dir build/bin/Debug --examples gaussian_splatting_bonsai
+```
 
 性能测试使用 Release，同一相机、SH3、参考颜色模式和实际渲染尺寸；不要同时运行多个 GPU 程序。示例（从仓库根目录执行）：
 
 ```powershell
-.\build\presets\release-windows-d3d12\bin\Release\gaussian_splatting.exe --no-ui --fullscreen --uncapped --fixed-frame 180 --fixed-dt 0.0166667 --screenshot artifacts/3dgs/fullscreen.bmp --exit-after-screenshot --perf-report artifacts/3dgs/fullscreen.json
+.\build\presets\release-windows-d3d12\bin\Release\gaussian_splatting_bonsai.exe --no-ui --fullscreen --uncapped --fixed-frame 180 --fixed-dt 0.0166667 --screenshot artifacts/3dgs/fullscreen.bmp --exit-after-screenshot --perf-report artifacts/3dgs/fullscreen.json
 ```
 
 `--fixed-frame` 指定截图帧，自动退出需同时带 `--screenshot` 和 `--exit-after-screenshot`。JSON schema 8 中 `rhi_device`、`render_width`、`render_height` 是实际设备/尺寸；FPS 是平滑帧率，GPU pass 是最后一次有效采样，不是全程平均，末帧 CPU 时间包含截图开销。此次性能定位、数据和论文实现差异见[实现说明的性能章节](../../docs/3DGS_IMPLEMENTATION_ZH.md#性能定位与修复)。

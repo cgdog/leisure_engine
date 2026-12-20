@@ -98,7 +98,12 @@ int main(int argc, char *argv[]) {
       {"Cone", "cone", Vec3(3.0f, 0.0f, 0.0f)},
   };
 
-  std::vector<SceneNodeHandle> primitive_nodes;
+  struct PrimitiveNode {
+    SceneNodeHandle node;
+    MeshHandle triangles;
+    MeshHandle lines;
+  };
+  std::vector<PrimitiveNode> primitive_nodes;
   std::vector<PrimitiveStats> primitive_stats;
 
   Material fill_material;
@@ -110,7 +115,11 @@ int main(int argc, char *argv[]) {
   const MaterialHandle fill_material_handle =
       assets->CreateMaterialHandle(fill_material);
   Material wireframe_material = fill_material;
-  wireframe_material.GetRenderState().polygon_mode = PolygonMode::Line;
+  const bool wireframe = engine.GetDevice()->GetCapabilities().supports_wireframe;
+  if (wireframe)
+    wireframe_material.GetRenderState().polygon_mode = PolygonMode::Line;
+  else
+    wireframe_material.GetRenderState().topology = Topology::LineList;
   wireframe_material.GetRenderState().cull_mode = CullMode::None;
   const MaterialHandle wireframe_material_handle =
       assets->CreateMaterialHandle(wireframe_material);
@@ -143,7 +152,21 @@ int main(int argc, char *argv[]) {
     node->GetTransform().SetPosition(info.position);
     node->GetTransform().SetScale(Vec3(0.7f));
 
-    primitive_nodes.push_back(node->GetHandle());
+    MeshHandle lines = mesh_handle;
+    if (!wireframe) {
+      // Build the three edges of each procedural triangle once. The same
+      // material and input controls work without non-solid rasterization.
+      MeshData data = mesh->ToMeshData();
+      auto triangles = std::move(data.indices);
+      data.indices.reserve(triangles.size() * 2);
+      for (size_t i = 0; i + 2 < triangles.size(); i += 3) {
+        const auto a = triangles[i], b = triangles[i + 1], c = triangles[i + 2];
+        data.indices.insert(data.indices.end(), {a, b, b, c, c, a});
+      }
+      lines = assets->UploadMeshData(data, std::string("edges:") + info.mesh_key);
+      if (lines == INVALID_MESH) return -1;
+    }
+    primitive_nodes.push_back({node->GetHandle(), mesh_handle, lines});
   }
 
   // ========== Directional light setup ==========
@@ -182,13 +205,15 @@ int main(int argc, char *argv[]) {
   auto apply_render_mode = [&]() {
     const MaterialHandle active_material =
         wireframe_enabled ? wireframe_material_handle : fill_material_handle;
-    for (SceneNodeHandle node_handle : primitive_nodes) {
-      SceneNode *node = scene->GetNode(node_handle);
+    for (const auto &primitive : primitive_nodes) {
+      SceneNode *node = scene->GetNode(primitive.node);
       if (!node) {
         continue;
       }
       if (MeshRenderer *mesh_renderer =
               node->GetComponent<MeshRenderer>()) {
+        if (!wireframe)
+          mesh_renderer->SetMesh(wireframe_enabled ? primitive.lines : primitive.triangles);
         mesh_renderer->SetMaterialHandle(active_material);
       }
     }
@@ -237,7 +262,7 @@ int main(int argc, char *argv[]) {
       for (size_t i = 0; i < primitive_nodes.size(); ++i) {
         float speed_mult = 1.0f + static_cast<float>(i) * 0.15f;
         float angle = rotation_angle * speed_mult;
-        SceneNode *node = scene->GetNode(primitive_nodes[i]);
+        SceneNode *node = scene->GetNode(primitive_nodes[i].node);
         if (!node) {
           continue;
         }

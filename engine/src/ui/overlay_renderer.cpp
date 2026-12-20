@@ -742,7 +742,7 @@ bool OverlayRenderer::CreatePipeline() {
       {
           .location = 3,
           .semantic = RHIVertexSemantic::TexCoord,
-          .semantic_index = 1,
+          .semantic_index = 3,
           .binding = 0,
           .offset = offsetof(OverlayGpuVertex, params),
           .format = RHIFormat::R32G32B32A32_SFLOAT,

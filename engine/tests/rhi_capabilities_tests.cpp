@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <unordered_map>
 
 namespace leisure {
@@ -25,8 +26,25 @@ TEST(RHIBackendSelectionTest, ConfigDefaultsToPlatformBackend) {
 #endif
 }
 
+TEST(RHIBackendSelectionTest, PrefersHighPerformanceWithoutPinningAnAdapter) {
+    const EngineConfig engine_config;
+    const RHIDeviceConfig device_config;
+    EXPECT_EQ(engine_config.graphics_adapter_preference,
+              RHIAdapterPreference::HighPerformance);
+    EXPECT_EQ(device_config.adapter_preference,
+              RHIAdapterPreference::HighPerformance);
+    EXPECT_FALSE(engine_config.graphics_adapter_index.has_value());
+    EXPECT_FALSE(device_config.adapter_index.has_value());
+}
+
 TEST(RHIBackendSelectionTest, BuildIncludesEveryPlatformBackend) {
-#if defined(_WIN32)
+#if defined(__EMSCRIPTEN__)
+    EXPECT_TRUE(IsRHIBackendSupported(RHIBackend::WebGPU));
+    EXPECT_EQ(GetPlatformDefaultRHIBackend(), RHIBackend::WebGPU);
+    EXPECT_FALSE(IsRHIBackendSupported(RHIBackend::D3D12));
+    EXPECT_FALSE(IsRHIBackendSupported(RHIBackend::Vulkan));
+    EXPECT_FALSE(IsRHIBackendSupported(RHIBackend::Metal));
+#elif defined(_WIN32)
     EXPECT_TRUE(IsRHIBackendSupported(RHIBackend::D3D12));
     EXPECT_TRUE(IsRHIBackendSupported(RHIBackend::Vulkan));
     EXPECT_FALSE(IsRHIBackendSupported(RHIBackend::Metal));
@@ -39,6 +57,21 @@ TEST(RHIBackendSelectionTest, BuildIncludesEveryPlatformBackend) {
     EXPECT_FALSE(IsRHIBackendSupported(RHIBackend::Metal));
     EXPECT_FALSE(IsRHIBackendSupported(RHIBackend::D3D12));
 #endif
+}
+
+TEST(RHIBackendSelectionTest, RegistryAndShaderTargetsAreConsistent) {
+    const auto backends = GetSupportedRHIBackends();
+    EXPECT_FALSE(backends.empty());
+    for (auto backend : {RHIBackend::Vulkan, RHIBackend::Metal, RHIBackend::D3D12,
+                         RHIBackend::WebGPU}) {
+        const bool supported = IsRHIBackendSupported(backend);
+        EXPECT_EQ(std::count(backends.begin(), backends.end(), backend),
+                  supported ? 1 : 0);
+        EXPECT_EQ(GetRHIBackendSupportError(backend).empty(), supported);
+        EXPECT_NE(RHIShaderTargetForBackend(backend), RHIShaderTarget::Unknown);
+    }
+    EXPECT_STREQ(GetRHIBackendName(RHIBackend::WebGPU), "WebGPU");
+    EXPECT_EQ(RHIShaderTargetForBackend(RHIBackend::WebGPU), RHIShaderTarget::WGSL);
 }
 
 class FakeRHIDevice final : public IRHIDevice {
@@ -88,6 +121,7 @@ TEST(RHIBackendCapabilitiesTest, DefaultsAreConservative) {
     const RHIBackendCapabilities capabilities{};
 
     EXPECT_FALSE(capabilities.supports_compute);
+    EXPECT_FALSE(capabilities.supports_wireframe);
     EXPECT_FALSE(capabilities.supports_buffer_readback);
     EXPECT_FALSE(capabilities.supports_texture_readback);
     EXPECT_FALSE(capabilities.supports_depth_sampling);

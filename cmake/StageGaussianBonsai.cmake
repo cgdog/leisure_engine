@@ -8,7 +8,7 @@ endforeach()
 
 set(source "${BONSAI_CACHE_DIR}/bonsai.ply")
 if(NOT EXISTS "${source}")
-    return() # Offline builds and --synthetic do not require the external asset.
+    return() # The external model can be acquired after the native build.
 endif()
 file(SHA256 "${source}" source_hash)
 if(NOT source_hash STREQUAL BONSAI_SHA256)

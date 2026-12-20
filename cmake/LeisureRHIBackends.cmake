@@ -1,6 +1,8 @@
 include_guard(GLOBAL)
 
-if(WIN32)
+if(EMSCRIPTEN)
+    set(LEISURE_RHI_BACKENDS WEBGPU)
+elseif(WIN32)
     # A Windows executable can select D3D12 or Vulkan at startup through
     # EngineConfig::graphics_backend. Backend availability is a platform build
     # contract, not a per-configure runtime-default choice.

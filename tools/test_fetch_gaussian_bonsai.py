@@ -33,7 +33,7 @@ class BonsaiStagingTests(unittest.TestCase):
             f"CMAKE_CONFIGURATION_TYPES:STRING={configuration}\n", encoding="utf-8")
         binary_dir = directory / "bin" / configuration
         binary_dir.mkdir(parents=True)
-        (binary_dir / "gaussian_splatting.exe").touch()
+        (binary_dir / "gaussian_splatting_bonsai.exe").touch()
         return binary_dir / fetch.ASSET_PATH
 
     def seed(self, target):
@@ -50,7 +50,7 @@ class BonsaiStagingTests(unittest.TestCase):
         self.build("build/dependency", source=self.root / "third_party")
         staged = self.root / "build/_CPack_Packages/package"
         staged.mkdir(parents=True)
-        (staged / "gaussian_splatting.exe").touch()
+        (staged / "gaussian_splatting_bonsai.exe").touch()
         self.assertCountEqual(fetch.default_targets(self.root),
                               [target.resolve() for target in targets])
 
@@ -60,9 +60,15 @@ class BonsaiStagingTests(unittest.TestCase):
         (self.root / "build/bin/Debug").mkdir(parents=True)
         self.assertEqual(fetch.default_targets(self.root),
                          [(self.root / "build/bin/Debug" / fetch.ASSET_PATH).resolve()])
-        (self.root / "gaussian_splatting").touch()
+        (self.root / "gaussian_splatting_bonsai").touch()
         self.assertEqual(fetch.default_targets(self.root),
                          [(self.root / fetch.ASSET_PATH).resolve()])
+
+    def test_synthetic_executable_does_not_request_bonsai_staging(self):
+        (self.root / "gaussian_splatting_synthetic.exe").touch()
+        self.assertFalse(fetch.has_example(self.root))
+        bonsai = self.build("build/presets/bonsai", "Release")
+        self.assertEqual(fetch.default_targets(self.root), [bonsai.resolve()])
 
     def test_preset_reuses_existing_asset_without_network(self):
         legacy = self.build("build")
@@ -159,7 +165,7 @@ class BonsaiStagingTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), self.payload)
 
     def test_package_fetch_does_not_create_repository_cache(self):
-        (self.root / "gaussian_splatting.exe").touch()
+        (self.root / "gaussian_splatting_bonsai.exe").touch()
         target = self.root / fetch.ASSET_PATH
         self.seed(target)
         with patch.object(fetch.urllib.request, "urlretrieve") as network:

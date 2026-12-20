@@ -3,9 +3,9 @@ struct PSInput {
     float3 color : COLOR;
     float2 texcoord : TEXCOORD;
     float3 world_pos : TEXCOORD1;
-    float3 world_normal : NORMAL;
-    float3 world_tangent : TANGENT;
-    float3 world_bitangent : BITANGENT;
+    float3 world_normal : TEXCOORD2;
+    float3 world_tangent : TEXCOORD3;
+    float tangent_w : TEXCOORD4;
 };
 
 struct ForwardPlusFrame {

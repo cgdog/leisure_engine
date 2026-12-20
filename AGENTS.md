@@ -30,14 +30,14 @@ reviewed and required no content change.
   requests another platform. Linux and macOS development and native regression
   work are deferred to later platform passes; keep public APIs backend-neutral
   so those backends remain maintainable.
-- Shader language: Slang (`.slang`), compiled to DXIL for D3D12 and SPIR-V for
-  Vulkan.
-- Current graphics backends: D3D12, Vulkan, and Metal.
+- Shader language: Slang (`.slang`), compiled to DXIL for D3D12, SPIR-V for
+  Vulkan, MSL for Metal and offline WGSL for WebGPU.
+- Current graphics backends: D3D12, Vulkan, Metal and browser WebGPU.
 - Current physics backend: Jolt Physics 5.5.0.
 - Potential future graphics backends may be added behind the existing RHI.
 
 Every graphics feature or fix must preserve the engine's backend-neutral
-rendering contract across D3D12, Vulkan, and Metal. Define the canonical
+rendering contract across D3D12, Vulkan, Metal and WebGPU. Define the canonical
 coordinate, texture/UV, resource-state, shader-binding, and synchronization
 behavior first, then audit each backend's explicit native mapping. Do not fix
 one backend by introducing an unexplained shader-space flip, winding change,
@@ -63,8 +63,11 @@ Do not use C++20 modules.
 - `engine/src/rhi/backend/d3d12/`: D3D12 RHI implementation details.
 - `engine/src/rhi/backend/vulkan/`: Vulkan RHI implementation details.
 - `engine/src/rhi/backend/metal/`: Metal RHI implementation details.
+- `engine/src/rhi/backend/webgpu/`: WebGPU via a local Emdawnwebgpu port.
+- `examples/web/`: browser shell and example catalog. See
+  `docs/WEBGPU_RHI_INTEGRATION_PLAN_ZH.md` for build and test commands.
 - `engine/src/ui/`: internal `ToolUI` backends, currently Dear ImGui with
-  GLFW plus D3D12, Vulkan, or Metal, and the lightweight runtime overlay
+  GLFW plus D3D12, Vulkan, Metal, or WebGPU, and the lightweight runtime overlay
   renderer.
 - `cmake/LeisureRuntimeAssets.cmake`: helper function for attaching engine
   shaders and game asset roots to external executable targets.
@@ -123,7 +126,8 @@ access. When adding or updating a dependency, place the needed source and
 license files under `third_party/` and wire it into CMake from that local path.
 
 Normal builds compile every backend supported by the target platform: D3D12
-and Vulkan on Windows, Metal and Vulkan on macOS, and Vulkan on Linux. The
+and Vulkan on Windows, Metal and Vulkan on macOS, Vulkan on Linux, and WebGPU
+in a separate Emscripten build. The
 runtime backend is selected only through `EngineConfig::graphics_backend`:
 
 ```cpp
@@ -133,7 +137,7 @@ config.graphics_backend = leisure::RHIBackend::Vulkan;
 
 The shared example command line maps `--graphics-backend=d3d12`, `vulkan`, or
 `metal` into that field; a single Windows executable can therefore launch with
-D3D12 or Vulkan without rebuilding.
+D3D12 or Vulkan without rebuilding. Web builds default to `webgpu`.
 
 Compile shaders with:
 

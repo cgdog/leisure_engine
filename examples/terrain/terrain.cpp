@@ -24,6 +24,36 @@ using namespace leisure;
 
 namespace {
 
+constexpr float kMinCameraDistance = 5.0f;
+constexpr float kMaxCameraDistance = 24.0f;
+
+// Shorten the orbit at the first ridge along the sight line. Keep the user's
+// requested distance so the camera pulls back again once the view is clear.
+float TerrainCameraDistance(const Terrain &terrain, const Vec3 &target,
+                            const Vec3 &forward, float distance) {
+  constexpr float kClearance = 0.35f;
+  constexpr float kStep = 0.5f; // Half a grid cell on this terrain.
+  const Vec2 half_size = terrain.GetDesc().size * 0.5f;
+  float previous_distance = 0.0f;
+  float previous_gap =
+      target.y - terrain.GetHeight(target.x, target.z) - kClearance;
+  while (previous_distance < distance) {
+    const float d = std::min(previous_distance + kStep, distance);
+    const Vec3 point = target - forward * d;
+    if (std::abs(point.x) > half_size.x || std::abs(point.z) > half_size.y) {
+      break;
+    }
+    const float gap =
+        point.y - terrain.GetHeight(point.x, point.z) - kClearance;
+    if (gap <= 0.0f) {
+      return Mix(previous_distance, d, previous_gap / (previous_gap - gap));
+    }
+    previous_distance = d;
+    previous_gap = gap;
+  }
+  return distance;
+}
+
 Material MakeTerrainMaterial() {
   Material material;
   material.SetVector4(leisure::ParameterId::Literal("baseColorFactor"),
@@ -163,7 +193,6 @@ int main(int argc, char *argv[]) {
       0.0f, terrain.GetHeight(0.0f, -2.0f) + kCharacterHalfHeight, -2.0f);
   Vec3 character_velocity(0.0f);
   bool character_grounded = true;
-  bool previous_jump_pressed = false;
   auto character =
       add_marker("terrain_character", capsule, character_position,
                  Vec3(kCharacterRadius * 2.0f), {0.95f, 0.72f, 0.18f, 1.0f});
@@ -184,6 +213,7 @@ int main(int argc, char *argv[]) {
   if (!sun_light_handle)
     return -1;
   Camera::Config camera_config;
+  camera_config.rotation.x = Radians(-28.0f);
   camera_config.fov = Radians(58.0f);
   camera_config.near_plane = 0.1f;
   camera_config.far_plane = 180.0f;
@@ -191,14 +221,17 @@ int main(int argc, char *argv[]) {
   scene->SetActiveCamera(&camera);
   ApplicationCallbacks application;
   application.on_tool_ui = ([&](ToolUI &ui) {
-    ui.SetNextWindowSize(320.0f, 0.0f);
+    ui.SetNextWindowSize(360.0f, 0.0f);
     if (ui.BeginWindow("Terrain")) {
+      ui.Text("WASD: move   Space: jump");
+      ui.Text("RMB drag / arrows: look   Wheel: zoom");
       if (ui.Checkbox("Directional shadows", &shadows_enabled)) {
         engine.SetCascadedShadowsEnabled(shadows_enabled);
       }
       ui.ColorEdit3("Light color", &light_color);
       ui.SliderFloat("Light intensity", &light_intensity, 0.0f, 8.0f);
-      ui.SliderFloat("Camera distance", &camera_distance, 5.0f, 24.0f);
+      ui.SliderFloat("Camera distance", &camera_distance, kMinCameraDistance,
+                     kMaxCameraDistance);
       ui.SliderFloat("Character speed", &character_speed, 2.0f, 14.0f);
       CascadedShadowConfig shadow_settings = engine.GetCascadedShadowConfig();
       bool shadow_settings_changed = ui.SliderFloat(
@@ -215,79 +248,66 @@ int main(int argc, char *argv[]) {
       ui.TextFormat("Quads/component: %u", terrain_desc.quads_per_component);
     }
     ui.EndWindow();
+    // Newly opened tool windows take keyboard focus, even before interaction.
+    if (runtime.FrameCount() == 0 ||
+        (!ui.WantsMouseCapture() &&
+         input->GetMouse()->WasButtonPressedThisFrame(MouseButton::Right))) {
+      ui.ClearWindowFocus();
+    }
   });
 
-  float camera_yaw = 0.0f;
-  float camera_pitch = Radians(28.0f);
-  bool rotating_camera = false;
-  Vec2 last_mouse_position(0.0f);
+  InputActionMap *gameplay = input->FindActionMap(DefaultInputActions::kMap);
+  if (!gameplay)
+    return -1;
+  const auto *move_action = gameplay->FindAction(DefaultInputActions::kMove);
+  const auto *jump = gameplay->FindAction(DefaultInputActions::kJump);
+  const auto *look = gameplay->FindAction(DefaultInputActions::kLook);
+  const auto *drag = gameplay->FindAction(DefaultInputActions::kSecondary);
+  const auto *zoom = gameplay->FindAction(DefaultInputActions::kZoom);
+  const auto *pause = gameplay->FindAction(DefaultInputActions::kPause);
+  if (!move_action || !jump || !look || !drag || !zoom || !pause)
+    return -1;
+  auto &arrows =
+      gameplay->AddAction("TerrainOrbit", InputActionValueType::Axis2D);
+  arrows.AddBinding(InputBinding::CreateKeyboardVector2(
+      KeyCode::Up, KeyCode::Down, KeyCode::Left, KeyCode::Right));
+
   scene->CreateUpdateScript("update_controller", [&](SceneNode &,
                                                      float delta_time) {
     runtime.Update(engine);
     delta_time = runtime.DeltaTime(delta_time);
-    const IKeyboardDevice *keyboard = input->GetKeyboard();
-    const IMouseDevice *mouse = input->GetMouse();
-    if (keyboard->IsKeyDown(KeyCode::Escape)) {
+    if (pause->WasPressedThisFrame()) {
       window->RequestClose();
     }
 
-    const Vec2 mouse_position = mouse->GetPosition();
-    const bool right_mouse_down = mouse->IsButtonDown(MouseButton::Right);
-    if (right_mouse_down) {
-      if (!rotating_camera) {
-        rotating_camera = true;
-        last_mouse_position = mouse_position;
-      } else {
-        const float sensitivity = 0.0035f;
-        const Vec2 delta = mouse_position - last_mouse_position;
-        camera_yaw -= delta.x * sensitivity;
-        camera_pitch -= delta.y * sensitivity;
-        last_mouse_position = mouse_position;
-      }
-    } else {
-      rotating_camera = false;
+    constexpr float kMouseSensitivity = 0.0035f;
+    constexpr float kTurnSpeed = 1.6f;
+    Vec3 rotation = camera.GetRotation();
+    const Vec2 turn = arrows.ReadValue().AsVector2() * kTurnSpeed * delta_time;
+    rotation.y -= turn.x;
+    rotation.x += turn.y * 0.6f;
+    // The press frame can include pointer motion from before the drag.
+    if (drag->IsPressed() && !drag->WasPressedThisFrame()) {
+      const Vec2 delta = look->ReadValue().AsVector2();
+      rotation.y -= delta.x * kMouseSensitivity;
+      rotation.x -= delta.y * kMouseSensitivity;
     }
+    rotation.y = std::remainder(rotation.y, 2.0f * Pi<float>());
+    rotation.x = Clamp(rotation.x, Radians(-72.0f), Radians(-12.0f));
+    camera.SetRotation(rotation);
+    camera_distance = Clamp(camera_distance - zoom->ReadValue().AsVector2().y,
+                            kMinCameraDistance, kMaxCameraDistance);
 
-    const float camera_turn_speed = 1.6f;
-    if (keyboard->IsKeyDown(KeyCode::Left)) {
-      camera_yaw += camera_turn_speed * delta_time;
-    }
-    if (keyboard->IsKeyDown(KeyCode::Right)) {
-      camera_yaw -= camera_turn_speed * delta_time;
-    }
-    if (keyboard->IsKeyDown(KeyCode::Up)) {
-      camera_pitch += camera_turn_speed * 0.6f * delta_time;
-    }
-    if (keyboard->IsKeyDown(KeyCode::Down)) {
-      camera_pitch -= camera_turn_speed * 0.6f * delta_time;
-    }
-    camera_pitch = Clamp(camera_pitch, Radians(12.0f), Radians(72.0f));
-
-    const Vec3 move_forward(std::sin(camera_yaw), 0.0f, -std::cos(camera_yaw));
-    const Vec3 move_right(std::cos(camera_yaw), 0.0f, std::sin(camera_yaw));
-    Vec3 move(0.0f);
-    if (keyboard->IsKeyDown(KeyCode::W)) {
-      move += move_forward;
-    }
-    if (keyboard->IsKeyDown(KeyCode::S)) {
-      move -= move_forward;
-    }
-    if (keyboard->IsKeyDown(KeyCode::D)) {
-      move += move_right;
-    }
-    if (keyboard->IsKeyDown(KeyCode::A)) {
-      move -= move_right;
-    }
-    if (Dot(move, move) > 0.0001f) {
-      move = Normalize(move);
-    }
-
-    const bool jump_pressed = keyboard->IsKeyDown(KeyCode::Space);
-    if (jump_pressed && !previous_jump_pressed && character_grounded) {
+    // Project this frame's view onto the ground so turning and moving together
+    // use the same heading, and looking down never slows the character.
+    Vec3 forward = camera.GetForward();
+    forward.y = 0.0f;
+    const Vec2 axes = move_action->ReadValue().AsVector2();
+    const Vec3 move = Normalize(forward) * axes.y + camera.GetRight() * axes.x;
+    if (jump->WasPressedThisFrame() && character_grounded) {
       character_velocity.y = 7.0f;
       character_grounded = false;
     }
-    previous_jump_pressed = jump_pressed;
 
     character_position.x += move.x * character_speed * delta_time;
     character_position.z += move.z * character_speed * delta_time;
@@ -310,7 +330,7 @@ int main(int argc, char *argv[]) {
     }
     character->GetTransform().SetPosition(character_position);
     if (Dot(move, move) > 0.0001f) {
-      const float yaw = std::atan2(move.x, -move.z);
+      const float yaw = std::atan2(-move.x, -move.z);
       character->GetTransform().SetRotation(Vec3(0.0f, yaw, 0.0f));
     }
 
@@ -318,14 +338,10 @@ int main(int argc, char *argv[]) {
         static_cast<float>(std::max(1u, renderer->GetRenderWidth())) /
         static_cast<float>(std::max(1u, renderer->GetRenderHeight()));
     const Vec3 target = character_position + Vec3(0.0f, 0.75f, 0.0f);
-    const Vec3 camera_offset(
-        std::sin(camera_yaw) * std::cos(camera_pitch) * camera_distance,
-        std::sin(camera_pitch) * camera_distance,
-        std::cos(camera_yaw) * std::cos(camera_pitch) * camera_distance);
-    const Vec3 camera_position(target + camera_offset);
+    const float distance = TerrainCameraDistance(
+        terrain, target, camera.GetForward(), camera_distance);
     camera.SetAspectRatio(aspect);
-    camera.SetPosition(camera_position);
-    camera.LookAt(target);
+    camera.SetPosition(target - camera.GetForward() * distance);
 
     if (LightComponent *sun_light = scene->GetLight(sun_light_handle)) {
       sun_light->SetDirection(light_direction);

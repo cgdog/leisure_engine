@@ -43,6 +43,8 @@ public:
     virtual bool BeginWindow(std::string_view title) = 0;
     virtual void EndWindow() = 0;
     virtual bool IsWindowFocused() const = 0;
+    /** Releases tool-window focus during a UI frame so scene navigation can resume. */
+    virtual void ClearWindowFocus() = 0;
 
     /** Builds menu bars, menus, menu items, and popup windows. */
     virtual bool BeginMainMenuBar() = 0;

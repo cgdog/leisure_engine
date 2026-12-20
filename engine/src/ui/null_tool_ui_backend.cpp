@@ -40,6 +40,7 @@ public:
     bool BeginWindow(std::string_view) override { return false; }
     void EndWindow() override {}
     bool IsWindowFocused() const override { return false; }
+    void ClearWindowFocus() override {}
     bool BeginMainMenuBar() override { return false; }
     void EndMainMenuBar() override {}
     bool BeginMenu(std::string_view, bool) override { return false; }
@@ -163,6 +164,12 @@ std::unique_ptr<ToolUIBackend> CreateToolUIBackend(RHIBackend backend) {
         case RHIBackend::D3D12:
 #ifdef LEISURE_RHI_D3D12
             return CreateD3D12ToolUIBackend();
+#else
+            break;
+#endif
+        case RHIBackend::WebGPU:
+#ifdef LEISURE_RHI_WEBGPU
+            return CreateWebGPUToolUIBackend();
 #else
             break;
 #endif

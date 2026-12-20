@@ -409,6 +409,12 @@ std::future<SaveOperationResult> SaveSystem::SaveAsync(
 std::future<SaveOperationResult> SaveSystem::SaveAsync(
     std::filesystem::path path, SerializationValue payload,
     SaveCustomVersions custom_versions, SaveBackupMode backup_mode) const {
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+    // Polling callers need a ready future, not a deferred operation.
+    std::promise<SaveOperationResult> completed;
+    completed.set_value(Save(path, payload, custom_versions, backup_mode));
+    return completed.get_future();
+#else
     const SaveSystemConfig config = impl_->config;
     std::shared_ptr<std::mutex> write_mutex = impl_->write_mutex;
     return std::async(
@@ -421,6 +427,7 @@ std::future<SaveOperationResult> SaveSystem::SaveAsync(
             return WriteSafely(
                 config, path, payload, custom_versions, backup_mode);
         });
+#endif
 }
 
 SaveLoadResult SaveSystem::Load(

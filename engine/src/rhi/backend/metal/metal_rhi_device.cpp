@@ -16,6 +16,24 @@ namespace {
 
 constexpr uint32_t kMetalSwapchainImageCount = 3;
 
+MetalPtr<MTL::Device> SelectMetalDevice(RHIAdapterPreference preference) {
+  if (preference == RHIAdapterPreference::HighPerformance ||
+      preference == RHIAdapterPreference::MinimumPower) {
+    const bool low_power = preference == RHIAdapterPreference::MinimumPower;
+    MetalPtr<NS::Array> devices(MTL::CopyAllDevices());
+    if (devices) {
+      for (NS::UInteger i = 0; i < devices->count(); ++i) {
+        auto *candidate = devices->object<MTL::Device>(i);
+        if (candidate->isLowPower() == low_power) {
+          // The array owns the borrowed device until it goes out of scope.
+          return MetalPtr<MTL::Device>(candidate->retain());
+        }
+      }
+    }
+  }
+  return MetalPtr<MTL::Device>(MTL::CreateSystemDefaultDevice());
+}
+
 } // namespace
 
 MetalRHIDevice::MetalRHIDevice(const RHIDeviceConfig &config)
@@ -32,13 +50,13 @@ bool MetalRHIDevice::Initialize() {
     return false;
   }
   if (config_.adapter_index && *config_.adapter_index != 0u) {
-    LOG_ERROR("Metal currently exposes the system-selected adapter as index 0; "
+    LOG_ERROR("Metal exposes the selected adapter as index 0; "
               "requested index {}", *config_.adapter_index);
     return false;
   }
-  device_.reset(MTL::CreateSystemDefaultDevice());
+  device_ = SelectMetalDevice(config_.adapter_preference);
   if (!device_) {
-    LOG_ERROR("Failed to create default Metal device");
+    LOG_ERROR("Failed to select a Metal device");
     return false;
   }
   command_queue_.reset(device_->newCommandQueue());

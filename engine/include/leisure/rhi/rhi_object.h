@@ -11,6 +11,8 @@ enum class RHIBackend {
   Vulkan,
   Metal,
   D3D12,
+  /** The WebGPU graphics API exposed by the browser. */
+  WebGPU,
 };
 
 /**

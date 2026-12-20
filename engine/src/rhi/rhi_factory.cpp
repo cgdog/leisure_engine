@@ -4,6 +4,7 @@
 
 #include <leisure/core/logger.h>
 
+#include <type_traits>
 #include <utility>
 
 #ifdef LEISURE_RHI_VULKAN
@@ -27,28 +28,154 @@
 #include "backend/d3d12/d3d12_rhi_backend.h"
 #endif
 
+#ifdef LEISURE_RHI_WEBGPU
+#include "backend/webgpu/webgpu_backend.h"
+#endif
+
 namespace leisure {
 namespace {
 
-[[maybe_unused]] std::string NotCompiledMessage(RHIBackend backend) {
-    return std::string(GetRHIBackendName(backend)) +
-        " RHI backend is not compiled into this build.";
+// Backend selection happens only at construction. Recording and submission
+// continue to use the device's native implementation directly.
+struct BackendFactory {
+    decltype(&CreateRHIDevice) device;
+    std::unique_ptr<IRHISwapchain> (*swapchain)();
+    decltype(&CreateRHIBuffer) buffer;
+    decltype(&CreateRHIShader) shader;
+    decltype(&CreateRHIPipeline) pipeline;
+    std::unique_ptr<IRHITexture> (*texture)(IRHIDevice*, const RHITextureDataDesc&);
+    std::unique_ptr<IRHITexture> (*texture_2d)(
+        IRHIDevice*, uint32_t, uint32_t, RHIFormat, RHITextureUsage, const void*);
+    decltype(&CreateRHICubeMap) cube;
+    decltype(&CreateRHITextureArray) array;
+    decltype(&CreateRHISampler) sampler;
+    decltype(&CreateRHIBindGroupLayout) layout;
+    decltype(&CreateRHIBindGroupPool) pool;
+    decltype(&BakeEnvironmentIBL) bake;
+    decltype(&BeginRHITextureUpload) begin_upload = nullptr;
+};
+
+template <class Implementation, class Interface, class... Args>
+std::unique_ptr<Interface> Construct(Args... args) {
+    auto object = std::make_unique<Implementation>(args...);
+    // Swapchains have a separate Initialize step. Resources that already
+    // failed construction must never enter the renderer's handle registry.
+    if constexpr (!std::is_same_v<Interface, IRHISwapchain> &&
+                  requires(Interface& resource) { resource.IsValid(); }) {
+        if (!object->IsValid()) return nullptr;
+    }
+    return object;
 }
 
-bool ValidateDevice(const IRHIDevice* device,
-                    [[maybe_unused]] const char* resource_name) {
-    if (device) {
-        return true;
+#ifdef LEISURE_RHI_VULKAN
+constexpr BackendFactory kVulkan{
+    .device = Construct<VulkanRHIDevice>,
+    .swapchain = Construct<VulkanRHISwapchain>,
+    .buffer = Construct<VulkanRHIBuffer>,
+    .shader = Construct<VulkanRHIShader>,
+    .pipeline = Construct<VulkanRHIPipeline>,
+    .texture = Construct<VulkanRHITexture>,
+    .texture_2d = Construct<VulkanRHITexture>,
+    .cube = Construct<VulkanRHITexture>,
+    .array = Construct<VulkanRHITexture>,
+    .sampler = Construct<VulkanRHISampler>,
+    .layout = Construct<VulkanRHIBindGroupLayout>,
+    .pool = Construct<VulkanRHIBindGroupPool>,
+    .bake = BakeEnvironmentIBLWithVulkan,
+    .begin_upload = BeginVulkanRHITextureUpload,
+};
+#endif
+
+#ifdef LEISURE_RHI_METAL
+constexpr BackendFactory kMetal{
+    .device = Construct<MetalRHIDevice>,
+    .swapchain = Construct<MetalRHISwapchain>,
+    .buffer = Construct<MetalRHIBuffer>,
+    .shader = Construct<MetalRHIShader>,
+    .pipeline = Construct<MetalRHIPipeline>,
+    .texture = Construct<MetalRHITexture>,
+    .texture_2d = Construct<MetalRHITexture>,
+    .cube = Construct<MetalRHITexture>,
+    .array = Construct<MetalRHITexture>,
+    .sampler = Construct<MetalRHISampler>,
+    .layout = [](IRHIDevice*, const std::vector<RHIBindGroupLayoutBinding>& bindings)
+        -> std::unique_ptr<IRHIBindGroupLayout> {
+        return std::make_unique<MetalRHIBindGroupLayout>(bindings);
+    },
+    .pool = Construct<MetalRHIBindGroupPool>,
+    .bake = BakeEnvironmentIBLWithMetal,
+};
+#endif
+
+#ifdef LEISURE_RHI_D3D12
+constexpr BackendFactory kD3D12{
+    .device = CreateD3D12RHIDevice,
+    .swapchain = CreateD3D12RHISwapchain,
+    .buffer = CreateD3D12RHIBuffer,
+    .shader = CreateD3D12RHIShader,
+    .pipeline = CreateD3D12RHIPipeline,
+    .texture = CreateD3D12RHITexture,
+    .texture_2d = CreateD3D12RHITexture2D,
+    .cube = CreateD3D12RHICubeMap,
+    .array = CreateD3D12RHITextureArray,
+    .sampler = CreateD3D12RHISampler,
+    .layout = CreateD3D12RHIBindGroupLayout,
+    .pool = CreateD3D12RHIBindGroupPool,
+    .bake = BakeEnvironmentIBLWithD3D12,
+};
+#endif
+
+#ifdef LEISURE_RHI_WEBGPU
+constexpr BackendFactory kWebGPU{
+    .device = Construct<webgpu::Device>,
+    .swapchain = Construct<webgpu::Swapchain>,
+    .buffer = Construct<webgpu::Buffer>,
+    .shader = Construct<webgpu::Shader>,
+    .pipeline = Construct<webgpu::Pipeline>,
+    .texture = Construct<webgpu::Texture>,
+    .texture_2d = Construct<webgpu::Texture>,
+    .cube = Construct<webgpu::Texture>,
+    .array = Construct<webgpu::Texture>,
+    .sampler = Construct<webgpu::Sampler>,
+    .layout = Construct<webgpu::Layout>,
+    .pool = Construct<webgpu::Pool>,
+    .bake = webgpu::BakeIBL,
+};
+#endif
+
+const BackendFactory* Factory(RHIBackend backend) {
+    switch (backend) {
+#ifdef LEISURE_RHI_D3D12
+        case RHIBackend::D3D12: return &kD3D12;
+#endif
+#ifdef LEISURE_RHI_METAL
+        case RHIBackend::Metal: return &kMetal;
+#endif
+#ifdef LEISURE_RHI_VULKAN
+        case RHIBackend::Vulkan: return &kVulkan;
+#endif
+#ifdef LEISURE_RHI_WEBGPU
+        case RHIBackend::WebGPU: return &kWebGPU;
+#endif
+        default: return nullptr;
     }
-    LOG_ERROR("Cannot create {} without an RHI device", resource_name);
-    return false;
+}
+
+const BackendFactory* Factory(IRHIDevice* device) {
+    if (!device) {
+        LOG_ERROR("Cannot create an RHI resource without a device");
+        return nullptr;
+    }
+    return Factory(device->GetBackend());
 }
 
 class ImmediateRHITextureUpload final : public IRHITextureUpload {
 public:
     explicit ImmediateRHITextureUpload(
         std::unique_ptr<IRHITexture> texture)
-        : texture_(std::move(texture)) {}
+        : texture_(std::move(texture)) {
+        if (texture_ && !texture_->IsValid()) texture_.reset();
+    }
 
     RHITextureUploadStatus Poll() override {
         return texture_ ? RHITextureUploadStatus::Complete
@@ -67,529 +194,141 @@ private:
 
 const char* GetRHIBackendName(RHIBackend backend) {
     switch (backend) {
-        case RHIBackend::Vulkan:
-            return "Vulkan";
-        case RHIBackend::Metal:
-            return "Metal";
-        case RHIBackend::D3D12:
-            return "D3D12";
-        default:
-            return "Unknown";
+        case RHIBackend::Vulkan: return "Vulkan";
+        case RHIBackend::Metal: return "Metal";
+        case RHIBackend::D3D12: return "D3D12";
+        case RHIBackend::WebGPU: return "WebGPU";
+        default: return "Unknown";
     }
 }
 
 std::string GetRHIBackendSupportError(RHIBackend backend) {
-    switch (backend) {
-        case RHIBackend::Vulkan:
-#ifdef LEISURE_RHI_VULKAN
-            return {};
-#else
-            return NotCompiledMessage(backend);
-#endif
-        case RHIBackend::Metal:
+    if (Factory(backend)) return {};
 #if !defined(__APPLE__)
-            return "Metal RHI backend is only supported on Apple platforms.";
-#elif defined(LEISURE_RHI_METAL)
-            return {};
-#else
-            return NotCompiledMessage(backend);
+    if (backend == RHIBackend::Metal)
+        return "Metal RHI backend is only supported on Apple platforms.";
 #endif
-        case RHIBackend::D3D12:
 #if !defined(_WIN32)
-            return
-                "D3D12 RHI backend is only supported on Windows.";
-#elif defined(LEISURE_RHI_D3D12)
-            return {};
-#else
-            return NotCompiledMessage(backend);
+    if (backend == RHIBackend::D3D12)
+        return "D3D12 RHI backend is only supported on Windows.";
 #endif
-        default:
-            return "Unknown RHI backend.";
-    }
+    const std::string name = GetRHIBackendName(backend);
+    if (name == "Unknown") return "Unknown RHI backend.";
+    return name + " RHI backend is not compiled into this build.";
 }
 
 bool IsRHIBackendSupported(RHIBackend backend) {
-    return GetRHIBackendSupportError(backend).empty();
+    return Factory(backend) != nullptr;
 }
 
 std::vector<RHIBackend> GetSupportedRHIBackends() {
     std::vector<RHIBackend> backends;
-    for (RHIBackend backend :
-         {RHIBackend::Vulkan, RHIBackend::Metal, RHIBackend::D3D12}) {
-        if (IsRHIBackendSupported(backend)) {
-            backends.push_back(backend);
-        }
+    for (RHIBackend backend : {RHIBackend::Vulkan, RHIBackend::Metal,
+                               RHIBackend::D3D12, RHIBackend::WebGPU}) {
+        if (Factory(backend)) backends.push_back(backend);
     }
     return backends;
 }
 
 std::unique_ptr<IRHIDevice> CreateRHIDevice(const RHIDeviceConfig& config) {
-    const std::string support_error =
-        GetRHIBackendSupportError(config.backend);
-    if (!support_error.empty()) {
-        LOG_ERROR("{}", support_error);
-        return nullptr;
-    }
-
-    switch (config.backend) {
-        case RHIBackend::Vulkan:
-#ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHIDevice>(config);
-#else
-            break;
-#endif
-        case RHIBackend::Metal:
-#ifdef LEISURE_RHI_METAL
-            return std::make_unique<MetalRHIDevice>(config);
-#else
-            break;
-#endif
-        case RHIBackend::D3D12:
-#ifdef LEISURE_RHI_D3D12
-            return CreateD3D12RHIDevice(config);
-#else
-            break;
-#endif
-    }
-    LOG_ERROR("No implementation is available for {} RHI backend",
-              GetRHIBackendName(config.backend));
+    if (auto factory = Factory(config.backend)) return factory->device(config);
+    LOG_ERROR("{}", GetRHIBackendSupportError(config.backend));
     return nullptr;
 }
 
 std::unique_ptr<IRHISwapchain> CreateRHISwapchain(RHIBackend backend) {
-    const std::string support_error = GetRHIBackendSupportError(backend);
-    if (!support_error.empty()) {
-        LOG_ERROR("{}", support_error);
-        return nullptr;
-    }
-
-    switch (backend) {
-        case RHIBackend::Vulkan:
-#ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHISwapchain>();
-#else
-            break;
-#endif
-        case RHIBackend::Metal:
-#ifdef LEISURE_RHI_METAL
-            return std::make_unique<MetalRHISwapchain>();
-#else
-            break;
-#endif
-        case RHIBackend::D3D12:
-#ifdef LEISURE_RHI_D3D12
-            return CreateD3D12RHISwapchain();
-#else
-            break;
-#endif
-    }
-    LOG_ERROR("No swapchain implementation is available for {} RHI backend",
-              GetRHIBackendName(backend));
+    if (auto factory = Factory(backend)) return factory->swapchain();
+    LOG_ERROR("{}", GetRHIBackendSupportError(backend));
     return nullptr;
 }
 
 std::unique_ptr<IRHIBuffer> CreateRHIBuffer(
     IRHIDevice* device, const RHIBufferDesc& desc) {
-    if (!ValidateDevice(device, "RHI buffer")) {
-        return nullptr;
-    }
-    switch (device->GetBackend()) {
-        case RHIBackend::Vulkan:
-#ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHIBuffer>(device, desc);
-#else
-            break;
-#endif
-        case RHIBackend::Metal:
-#ifdef LEISURE_RHI_METAL
-            return std::make_unique<MetalRHIBuffer>(device, desc);
-#else
-            break;
-#endif
-        case RHIBackend::D3D12:
-#ifdef LEISURE_RHI_D3D12
-            return CreateD3D12RHIBuffer(device, desc);
-#else
-            break;
-#endif
-    }
-    return nullptr;
+    auto factory = Factory(device);
+    return factory ? factory->buffer(device, desc) : nullptr;
 }
 
 std::unique_ptr<IRHIShader> CreateRHIShader(
     IRHIDevice* device, const RHIShaderArtifact& artifact) {
-    if (!ValidateDevice(device, "RHI shader")) {
-        return nullptr;
-    }
-    switch (device->GetBackend()) {
-        case RHIBackend::Vulkan:
-#ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHIShader>(
-                device, artifact);
-#else
-            break;
-#endif
-        case RHIBackend::Metal:
-#ifdef LEISURE_RHI_METAL
-            return std::make_unique<MetalRHIShader>(
-                device, artifact);
-#else
-            break;
-#endif
-        case RHIBackend::D3D12:
-#ifdef LEISURE_RHI_D3D12
-            return CreateD3D12RHIShader(device, artifact);
-#else
-            break;
-#endif
-    }
-    return nullptr;
+    auto factory = Factory(device);
+    return factory ? factory->shader(device, artifact) : nullptr;
 }
 
 std::unique_ptr<IRHIPipeline> CreateRHIPipeline(
     IRHIDevice* device, const RHIPipelineDesc& desc) {
-    if (!ValidateDevice(device, "RHI pipeline")) {
-        return nullptr;
-    }
-    switch (device->GetBackend()) {
-        case RHIBackend::Vulkan:
-#ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHIPipeline>(device, desc);
-#else
-            break;
-#endif
-        case RHIBackend::Metal:
-#ifdef LEISURE_RHI_METAL
-            return std::make_unique<MetalRHIPipeline>(device, desc);
-#else
-            break;
-#endif
-        case RHIBackend::D3D12:
-#ifdef LEISURE_RHI_D3D12
-            return CreateD3D12RHIPipeline(device, desc);
-#else
-            break;
-#endif
-    }
-    return nullptr;
+    auto factory = Factory(device);
+    return factory ? factory->pipeline(device, desc) : nullptr;
 }
 
 std::unique_ptr<IRHITexture> CreateRHITexture(
-    IRHIDevice* device,
-    uint32_t width,
-    uint32_t height,
-    RHIFormat format,
-    RHITextureUsage usage,
-    const void* data) {
-    if (!ValidateDevice(device, "RHI texture")) {
-        return nullptr;
-    }
-    switch (device->GetBackend()) {
-        case RHIBackend::Vulkan:
-#ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHITexture>(
-                device, width, height, format, usage, data);
-#else
-            break;
-#endif
-        case RHIBackend::Metal:
-#ifdef LEISURE_RHI_METAL
-            return std::make_unique<MetalRHITexture>(
-                device, width, height, format, usage, data);
-#else
-            break;
-#endif
-        case RHIBackend::D3D12:
-#ifdef LEISURE_RHI_D3D12
-            return CreateD3D12RHITexture2D(
-                device, width, height, format, usage, data);
-#else
-            break;
-#endif
-    }
-    return nullptr;
+    IRHIDevice* device, uint32_t width, uint32_t height, RHIFormat format,
+    RHITextureUsage usage, const void* data) {
+    auto factory = Factory(device);
+    return factory ? factory->texture_2d(device, width, height, format, usage, data)
+                   : nullptr;
 }
 
 std::unique_ptr<IRHITexture> CreateRHICubeMap(
-    IRHIDevice* device,
-    uint32_t face_size,
-    RHIFormat format,
-    RHITextureUsage usage,
-    uint32_t mip_levels,
-    const CubeMapFaceData* faces) {
-    if (!ValidateDevice(device, "RHI cube map")) {
-        return nullptr;
-    }
-    switch (device->GetBackend()) {
-        case RHIBackend::Vulkan:
-#ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHITexture>(
-                device, face_size, format, usage, mip_levels, faces);
-#else
-            break;
-#endif
-        case RHIBackend::Metal:
-#ifdef LEISURE_RHI_METAL
-            return std::make_unique<MetalRHITexture>(
-                device, face_size, format, usage, mip_levels, faces);
-#else
-            break;
-#endif
-        case RHIBackend::D3D12:
-#ifdef LEISURE_RHI_D3D12
-            return CreateD3D12RHICubeMap(
-                device, face_size, format, usage, mip_levels, faces);
-#else
-            break;
-#endif
-    }
-    return nullptr;
+    IRHIDevice* device, uint32_t face_size, RHIFormat format,
+    RHITextureUsage usage, uint32_t mip_levels, const CubeMapFaceData* faces) {
+    auto factory = Factory(device);
+    return factory ? factory->cube(device, face_size, format, usage, mip_levels, faces)
+                   : nullptr;
 }
 
 std::unique_ptr<IRHITexture> CreateRHITexture(
-    IRHIDevice* device,
-    const RHITextureDataDesc& desc) {
-    if (!ValidateDevice(device, "RHI texture")) {
-        return nullptr;
-    }
-    switch (device->GetBackend()) {
-        case RHIBackend::Vulkan:
-#ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHITexture>(device, desc);
-#else
-            break;
-#endif
-        case RHIBackend::Metal:
-#ifdef LEISURE_RHI_METAL
-            return std::make_unique<MetalRHITexture>(device, desc);
-#else
-            break;
-#endif
-        case RHIBackend::D3D12:
-#ifdef LEISURE_RHI_D3D12
-            return CreateD3D12RHITexture(device, desc);
-#else
-            break;
-#endif
-    }
-    return nullptr;
+    IRHIDevice* device, const RHITextureDataDesc& desc) {
+    auto factory = Factory(device);
+    return factory ? factory->texture(device, desc) : nullptr;
 }
 
 std::unique_ptr<IRHITextureUpload> BeginRHITextureUpload(
-    IRHIDevice* device,
-    const RHITextureDataDesc& desc) {
-    if (!ValidateDevice(device, "RHI texture upload")) {
-        return nullptr;
-    }
-    if (device->GetBackend() == RHIBackend::Vulkan) {
-#ifdef LEISURE_RHI_VULKAN
-        return BeginVulkanRHITextureUpload(device, desc);
-#endif
-    }
-    return std::make_unique<ImmediateRHITextureUpload>(
-        CreateRHITexture(device, desc));
+    IRHIDevice* device, const RHITextureDataDesc& desc) {
+    auto factory = Factory(device);
+    if (!factory) return nullptr;
+    if (factory->begin_upload) return factory->begin_upload(device, desc);
+    return std::make_unique<ImmediateRHITextureUpload>(factory->texture(device, desc));
 }
 
 std::unique_ptr<IRHITexture> CreateRHITextureArray(
-    IRHIDevice* device,
-    uint32_t width,
-    uint32_t height,
-    uint32_t layers,
-    RHIFormat format,
-    RHITextureUsage usage) {
-    if (!ValidateDevice(device, "RHI texture array")) {
-        return nullptr;
-    }
-    switch (device->GetBackend()) {
-        case RHIBackend::Vulkan:
-#ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHITexture>(
-                device, width, height, layers, format, usage);
-#else
-            break;
-#endif
-        case RHIBackend::Metal:
-#ifdef LEISURE_RHI_METAL
-            return std::make_unique<MetalRHITexture>(
-                device, width, height, layers, format, usage);
-#else
-            break;
-#endif
-        case RHIBackend::D3D12:
-#ifdef LEISURE_RHI_D3D12
-            return CreateD3D12RHITextureArray(
-                device, width, height, layers, format, usage);
-#else
-            break;
-#endif
-    }
-    return nullptr;
+    IRHIDevice* device, uint32_t width, uint32_t height, uint32_t layers,
+    RHIFormat format, RHITextureUsage usage) {
+    auto factory = Factory(device);
+    return factory ? factory->array(device, width, height, layers, format, usage)
+                   : nullptr;
 }
 
 std::unique_ptr<IRHISampler> CreateRHISampler(
     IRHIDevice* device, const RHISamplerDesc& desc) {
-    if (!ValidateDevice(device, "RHI sampler")) {
-        return nullptr;
-    }
-    switch (device->GetBackend()) {
-        case RHIBackend::Vulkan:
-#ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHISampler>(device, desc);
-#else
-            break;
-#endif
-        case RHIBackend::Metal:
-#ifdef LEISURE_RHI_METAL
-            return std::make_unique<MetalRHISampler>(device, desc);
-#else
-            break;
-#endif
-        case RHIBackend::D3D12:
-#ifdef LEISURE_RHI_D3D12
-            return CreateD3D12RHISampler(device, desc);
-#else
-            break;
-#endif
-    }
-    return nullptr;
+    auto factory = Factory(device);
+    return factory ? factory->sampler(device, desc) : nullptr;
 }
 
 std::unique_ptr<IRHIBindGroupLayout> CreateRHIBindGroupLayout(
-    IRHIDevice* device,
-    const std::vector<RHIBindGroupLayoutBinding>& bindings) {
-    if (!ValidateDevice(device, "RHI bind group layout")) {
-        return nullptr;
-    }
-    switch (device->GetBackend()) {
-        case RHIBackend::Vulkan:
-#ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHIBindGroupLayout>(
-                device, bindings);
-#else
-            break;
-#endif
-        case RHIBackend::Metal:
-#ifdef LEISURE_RHI_METAL
-            (void)device;
-            return std::make_unique<MetalRHIBindGroupLayout>(bindings);
-#else
-            break;
-#endif
-        case RHIBackend::D3D12:
-#ifdef LEISURE_RHI_D3D12
-            return CreateD3D12RHIBindGroupLayout(device, bindings);
-#else
-            break;
-#endif
-    }
-    return nullptr;
+    IRHIDevice* device, const std::vector<RHIBindGroupLayoutBinding>& bindings) {
+    auto factory = Factory(device);
+    return factory ? factory->layout(device, bindings) : nullptr;
 }
 
 std::unique_ptr<IRHIBindGroupPool> CreateRHIBindGroupPool(
-    IRHIDevice* device,
-    uint32_t max_sets,
+    IRHIDevice* device, uint32_t max_sets,
     const std::vector<RHIDescriptorType>& pool_types) {
-    if (!ValidateDevice(device, "RHI bind group pool")) {
-        return nullptr;
-    }
-    switch (device->GetBackend()) {
-        case RHIBackend::Vulkan:
-#ifdef LEISURE_RHI_VULKAN
-            return std::make_unique<VulkanRHIBindGroupPool>(
-                device, max_sets, pool_types);
-#else
-            break;
-#endif
-        case RHIBackend::Metal:
-#ifdef LEISURE_RHI_METAL
-            return std::make_unique<MetalRHIBindGroupPool>(
-                device, max_sets, pool_types);
-#else
-            break;
-#endif
-        case RHIBackend::D3D12:
-#ifdef LEISURE_RHI_D3D12
-            return CreateD3D12RHIBindGroupPool(
-                device, max_sets, pool_types);
-#else
-            break;
-#endif
-    }
-    return nullptr;
+    auto factory = Factory(device);
+    return factory ? factory->pool(device, max_sets, pool_types) : nullptr;
 }
 
 bool BakeEnvironmentIBL(IRHIDevice* device,
                         const std::string& engine_shader_directory,
-                        const float* hdr_data,
-                        int hdr_width,
-                        int hdr_height,
+                        const float* hdr_data, int hdr_width, int hdr_height,
                         uint32_t env_cube_size,
                         RHIEnvironmentIBLBakeResult* out_result) {
-    if (!ValidateDevice(device, "environment IBL bake")) {
-        return false;
-    }
-    if (!out_result) {
-        return false;
-    }
-
-    switch (device->GetBackend()) {
-        case RHIBackend::Vulkan:
-#ifdef LEISURE_RHI_VULKAN
-        {
-            VulkanIBLBakeResult vulkan_result;
-            if (!BakeEnvironmentIBLWithVulkan(
-                    device, engine_shader_directory, hdr_data,
-                    hdr_width, hdr_height,
-                    env_cube_size, &vulkan_result)) {
-                return false;
-            }
-
-            out_result->skybox_texture =
-                std::move(vulkan_result.skybox_texture);
-            out_result->skybox_sampler =
-                std::move(vulkan_result.skybox_sampler);
-            out_result->skybox_size = vulkan_result.skybox_size;
-            out_result->irradiance_texture =
-                std::move(vulkan_result.irradiance_texture);
-            out_result->irradiance_sampler =
-                std::move(vulkan_result.irradiance_sampler);
-            out_result->irradiance_size = vulkan_result.irradiance_size;
-            out_result->prefiltered_texture =
-                std::move(vulkan_result.prefiltered_texture);
-            out_result->prefiltered_sampler =
-                std::move(vulkan_result.prefiltered_sampler);
-            out_result->prefiltered_size = vulkan_result.prefiltered_size;
-            out_result->prefiltered_mip_levels =
-                vulkan_result.prefiltered_mip_levels;
-            out_result->brdf_lut_texture =
-                std::move(vulkan_result.brdf_lut_texture);
-            out_result->brdf_lut_sampler =
-                std::move(vulkan_result.brdf_lut_sampler);
-            out_result->brdf_lut_size = vulkan_result.brdf_lut_size;
-            return true;
-        }
-#else
-            break;
-#endif
-        case RHIBackend::Metal:
-#ifdef LEISURE_RHI_METAL
-            return BakeEnvironmentIBLWithMetal(
-                device, engine_shader_directory, hdr_data,
-                hdr_width, hdr_height,
-                env_cube_size, out_result);
-#else
-            break;
-#endif
-        case RHIBackend::D3D12:
-#ifdef LEISURE_RHI_D3D12
-            return BakeEnvironmentIBLWithD3D12(
-                device, engine_shader_directory, hdr_data, hdr_width,
-                hdr_height, env_cube_size, out_result);
-#else
-            break;
-#endif
-    }
-    return false;
+    auto factory = Factory(device);
+    if (!factory || !out_result) return false;
+    RHIEnvironmentIBLBakeResult result;
+    if (!factory->bake(device, engine_shader_directory, hdr_data, hdr_width,
+                       hdr_height, env_cube_size, &result)) return false;
+    *out_result = std::move(result);
+    return true;
 }
 
 }  // namespace leisure

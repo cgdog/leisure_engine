@@ -4,6 +4,8 @@ struct PSInput {
     float2 texcoord : TEXCOORD;
     float3 world_pos : TEXCOORD1;
     float3 world_normal : TEXCOORD2;
+    float3 world_tangent : TEXCOORD3;
+    float tangent_w : TEXCOORD4;
 };
 
 [[vk::binding(5, 0)]] SamplerCube gIrradianceMap : register(t5) : register(s5);

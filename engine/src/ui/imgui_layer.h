@@ -2,22 +2,19 @@
 
 #include "ui/tool_ui_backend.h"
 
-#include <unordered_map>
 #include <vector>
 
 #include <imgui.h>
 
 namespace leisure {
 
-class ImGuiLayer final : public ToolUIBackend {
+struct TextureBindingInfo;
+
+// Shared widgets, texture dependencies and draw accounting. Only submission
+// and native texture binding depend on the active graphics API.
+class ImGuiLayer : public ToolUIBackend {
 public:
-    bool Initialize(IWindow* window, IRHIDevice* device,
-                    IRHISwapchain* swapchain,
-                    const std::vector<std::string>& font_paths) override;
-    void Shutdown() override;
-    void BeginFrame() override;
     void EndFrame() override;
-    void Render(IRHICommandBuffer* command_buffer) override;
     void SetPerformanceStats(PerformanceStats* stats) override {
         performance_stats_ = stats;
     }
@@ -27,7 +24,6 @@ public:
     std::span<const TextureHandle> GetFrameTextureReads() const override {
         return frame_texture_reads_;
     }
-    void OnSwapchainRecreated(IRHISwapchain* swapchain) override;
 
     void SetNextWindowSize(
         float width, float height,
@@ -42,6 +38,9 @@ public:
     bool BeginWindow(std::string_view title) override;
     void EndWindow() override;
     bool IsWindowFocused() const override;
+    void ClearWindowFocus() override {
+        if (initialized_) ImGui::SetWindowFocus(nullptr);
+    }
     bool BeginMainMenuBar() override;
     void EndMainMenuBar() override;
     bool BeginMenu(std::string_view label, bool enabled = true) override;
@@ -134,21 +133,20 @@ public:
     bool WantsKeyboardCapture() const override;
     bool WantsMouseCapture() const override;
 
-private:
-    struct TextureBinding {
-        ImTextureID texture_id = ImTextureID_Invalid;
-        void* image_view = nullptr;
-        void* sampler = nullptr;
-    };
-
-    ImTextureID ResolveImageTexture(TextureHandle texture);
-    void RecordFrameTextureRead(TextureHandle texture);
+protected:
+    static void CreateContext(const std::vector<std::string>& font_paths);
+    ImDrawData* GetDrawData();
 
     bool initialized_ = false;
+    std::vector<TextureHandle> frame_texture_reads_;
+
+private:
+    virtual ImTextureID ResolveImageTexture(
+        TextureHandle texture, const TextureBindingInfo& binding_info) = 0;
+    void RecordFrameTextureRead(TextureHandle texture);
+
     PerformanceStats* performance_stats_ = nullptr;
     IRenderer* renderer_ = nullptr;
-    std::unordered_map<TextureHandle, TextureBinding> image_textures_;
-    std::vector<TextureHandle> frame_texture_reads_;
 };
 
 }  // namespace leisure

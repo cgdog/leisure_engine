@@ -1,8 +1,9 @@
+#include "gaussian_viewer.h"
+
 #include "../common/example_runtime_options.h"
 #include <cmath>
 #include <leisure/core/camera.h>
 #include <leisure/core/engine.h>
-#include <leisure/core/gaussian_asset.h>
 #include <leisure/core/logger.h>
 #include <leisure/core/render_asset_manager.h>
 #include <leisure/core/window.h>
@@ -15,18 +16,18 @@
 #include <leisure/ui/tool_ui.h>
 #include <string_view>
 
-using namespace leisure;
+namespace leisure::examples {
 
-int main(int argc, char **argv) {
+int RunGaussianViewer(int argc, char **argv, std::string title,
+                      GaussianSource source) {
   SetLogLevel(LogLevel::Info);
-  bool synthetic = false;
   bool no_ui = false, sh0 = false, linear = false, post_enabled = false,
        split = false, orbit = false, walk = false, proxy = false,
        offscreen = false, validate_lifecycle = false, instances = false;
   int camera_index = 0;
   bool fullscreen = false, uncapped = false;
   uint32_t width = 1200, height = 800;
-  std::string asset = "game://gaussian_splatting/bonsai.ply";
+  std::string asset;
   for (int i = 1; i < argc; ++i) {
     std::string_view arg(argv[i]);
     if (arg == "--fullscreen")
@@ -36,7 +37,7 @@ int main(int argc, char **argv) {
     if (arg.starts_with("--width=") || arg.starts_with("--height=")) {
       const bool is_width = arg.starts_with("--width=");
       uint64_t size = 0;
-      if (!examples::detail::ParseUnsigned(
+      if (!detail::ParseUnsigned(
               std::string(arg.substr(is_width ? 8 : 9)), &size) ||
           size == 0 || size > 16384) {
         LOG_ERROR("Window dimensions must be between 1 and 16384: {}", arg);
@@ -44,12 +45,12 @@ int main(int argc, char **argv) {
       }
       (is_width ? width : height) = uint32_t(size);
     }
-    if (arg == "--synthetic")
-      synthetic = true;
-    if (arg == "--validate-lifecycle") {
-      synthetic = true;
-      validate_lifecycle = true;
+    if (arg == "--synthetic") {
+      LOG_ERROR("Launch gaussian_splatting_synthetic directly.");
+      return 1;
     }
+    if (arg == "--validate-lifecycle")
+      validate_lifecycle = true;
     if (arg == "--no-ui")
       no_ui = true;
     if (arg == "--sh0")
@@ -79,24 +80,32 @@ int main(int argc, char **argv) {
     if (arg.starts_with("--asset="))
       asset = std::string(arg.substr(8));
   }
-  auto options = examples::ParseExampleRuntimeOptions(argc, argv);
+  const auto *default_ply = std::get_if<GaussianPly>(&source);
+  if (!asset.empty() && (!default_ply || asset != default_ply->path)) {
+    source = GaussianPly{asset, {}};
+    title = "Custom PLY";
+  }
+  const auto *generated = std::get_if<GaussianAssetData>(&source);
+  if (validate_lifecycle && !generated) {
+    LOG_ERROR("--validate-lifecycle requires gaussian_splatting_synthetic "
+              "without an asset override.");
+    return 1;
+  }
+  auto options = ParseExampleRuntimeOptions(argc, argv);
   if (!options.valid) {
     LOG_ERROR("{}", options.error_message);
     return 1;
   }
-  examples::ExampleRuntime runtime(std::move(options));
+  ExampleRuntime runtime(std::move(options));
   EngineConfig config;
   config.application_name = "Gaussian Splatting";
-  config.window_title = "Leisure Engine | 3DGS Bonsai";
+  config.window_title = "Leisure Engine | 3DGS " + title;
   config.window_width = width;
   config.window_height = height;
   config.window_mode = fullscreen ? WindowMode::BorderlessFullscreen
                                   : WindowMode::Windowed;
   if (uncapped)
     config.presentation_policy = PresentationPolicy::UncappedAllowTearing;
-  // Prefer the discrete GPU on hybrid laptops. Explicit shared CLI overrides
-  // are applied below, so integrated-GPU regression runs remain available.
-  config.graphics_adapter_preference = RHIAdapterPreference::HighPerformance;
   config.enable_performance_stats = true;
   config.enable_tool_ui = true;
   config.performance_stats.enable_gpu_timestamps = true;
@@ -106,7 +115,7 @@ int main(int argc, char **argv) {
     config.performance_stats.show_overlay = false;
     config.enable_tool_ui = false;
   }
-  examples::ApplyExampleRuntimeOptions(runtime.Options(), &config);
+  ApplyExampleRuntimeOptions(runtime.Options(), &config);
   Engine engine;
   if (!engine.Initialize(config))
     return 1;
@@ -115,54 +124,26 @@ int main(int argc, char **argv) {
            engine.GetRenderer()->GetRenderWidth(),
            engine.GetRenderer()->GetRenderHeight());
   GaussianHandle handle;
-  GaussianAssetData synthetic_data;
-  if (synthetic) {
-    auto &data = synthetic_data;
-    data.geometry = {{Vec4(-0.4f, 0, -3, 0.9f), Vec4(0.09f, 0.04f, 0, 0.04f),
-                      Vec4(0, 0.01f, 0, 0)},
-                     {Vec4(0.3f, 0, -3.2f, 0.9f), Vec4(0.04f, -0.01f, 0, 0.1f),
-                      Vec4(0, 0.01f, 0, 0)}};
-    constexpr float sh = 0.2820947918f;
-    data.sh = {(1 - 0.5f) / sh, -0.5f / sh, -0.5f / sh,      0,
-               -0.5f / sh,      -0.5f / sh, (1 - 0.5f) / sh, 0};
-    handle = engine.GetRenderer()->CreateGaussianAsset(data);
+  if (generated) {
+    handle = engine.GetRenderer()->CreateGaussianAsset(*generated);
   } else {
-    GaussianImportSettings settings;
-    // Pinned Bonsai alignment: camera coordinates become Leisure's +Y/-Z.
-    // R is source world-to-camera, with rows supplied by
-    // alignment.runtime.json.
-    Mat3 r;
-    r[0] = Vec3(0.456920534f, -0.239306228f, 0.856712411f);
-    r[1] = Vec3(0.639268406f, 0.758052078f, -0.129201207f);
-    r[2] = Vec3(-0.618513970f, 0.606703862f, 0.499350471f);
-    Mat3 flip(1);
-    flip[1][1] = -1;
-    flip[2][2] = -1;
-    settings.source_to_engine_basis = flip * r;
-    settings.unit_scale = 4.449707251f;
-    settings.translation =
-        flip * (r * Vec3(0.069458107f, 0.066803196f, 0.054623551f) +
-                Vec3(0.250633473f, -2.215300334f, 3.591139529f));
-    if (asset != "game://gaussian_splatting/bonsai.ply")
-      settings = {};
+    const auto &ply = std::get<GaussianPly>(source);
     std::string error;
-    handle =
-        engine.GetRenderAssets()->LoadGaussianAsset(asset, settings, &error);
+    handle = engine.GetRenderAssets()->LoadGaussianAsset(ply.path, ply.settings,
+                                                         &error);
     if (!handle.IsValid()) {
       LOG_ERROR("{}", error);
-      if (asset == "game://gaussian_splatting/bonsai.ply") {
-        const auto destination = engine.GetResourceManager()
-                                     ->Locate(asset).physical_path.generic_u8string();
-#ifdef _WIN32
-        constexpr std::string_view python_command = "py -3";
+      if (ply.path == "game://gaussian_splatting/bonsai.ply") {
+#ifdef __EMSCRIPTEN__
+        LOG_ERROR("Rebuild gaussian_splatting_bonsai with a valid "
+                  "LEISURE_WEB_BONSAI_FILE.");
 #else
-        constexpr std::string_view python_command = "python3";
-#endif
-        LOG_ERROR("Run from the repository/package: {} "
-                  "tools/fetch_gaussian_bonsai.py --output \"{}\"\n"
-                  "Or use --synthetic for the built-in two-splat check.",
-                  python_command,
+        const auto destination = engine.GetResourceManager()
+                                     ->Locate(ply.path).physical_path.generic_u8string();
+        LOG_ERROR("Run python tools/fetch_gaussian_bonsai.py --output \"{}\" "
+                  "or launch gaussian_splatting_synthetic for the offline scene.",
                   std::string(destination.begin(), destination.end()));
+#endif
       }
       return 1;
     }
@@ -177,7 +158,7 @@ int main(int argc, char **argv) {
                                        : GaussianColorMode::EngineLinear;
   quality.max_sh_degree = sh3 ? 3 : 0;
   scene->SetGaussianSettings(quality);
-  auto *node = scene->CreateNodeForSetup("Bonsai Gaussian asset");
+  auto *node = scene->CreateNodeForSetup(title);
   auto *gaussian = node->AddComponent<GaussianSplatComponent>(handle);
   if (instances && !validate_lifecycle) {
     auto *second = scene->CreateNodeForSetup("Shared Gaussian instance");
@@ -258,6 +239,7 @@ int main(int argc, char **argv) {
   offscreen_color_desc.format = RHIFormat::R16G16B16A16_SFLOAT;
   auto offscreen_depth_desc = offscreen_color_desc;
   offscreen_depth_desc.format = RHIFormat::D32_SFLOAT;
+  offscreen_depth_desc.filter = RHISamplerFilter::Nearest;
   TextureHandle offscreen_color, offscreen_depth;
   if (offscreen) {
     offscreen_color =
@@ -272,8 +254,7 @@ int main(int argc, char **argv) {
     if (no_ui)
       return;
     if (ui.BeginWindow("3D Gaussian Splatting")) {
-      ui.Text(synthetic ? "Synthetic overlap / anisotropic projection"
-                        : "Mip-NeRF 360 / Bonsai");
+      ui.Text(title);
       ui.Text("GPU projection + SH0-3 + stable radix sort");
       ui.Text("GPU: " + device_name);
       ui.Text("Render size: " +
@@ -372,7 +353,7 @@ int main(int argc, char **argv) {
         gaussian->SetAsset({});
         const auto stale = handle;
         engine.GetRenderer()->DestroyGaussianAsset(stale);
-        handle = engine.GetRenderer()->CreateGaussianAsset(synthetic_data);
+        handle = engine.GetRenderer()->CreateGaussianAsset(*generated);
         if (!handle.IsValid() || handle == stale) {
           lifecycle_failed = true;
           engine.RequestShutdown();
@@ -451,3 +432,5 @@ int main(int argc, char **argv) {
   }
   return lifecycle_failed ? 1 : 0;
 }
+
+} // namespace leisure::examples

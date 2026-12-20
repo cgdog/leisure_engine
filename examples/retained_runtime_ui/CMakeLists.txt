@@ -17,7 +17,7 @@ if(LEISURE_BUILD_TESTS)
             LABELS "example_smoke_no_window;retained_runtime_ui"
     )
 
-    if(LEISURE_ENABLE_DISPLAY_SMOKE_TESTS)
+    if(LEISURE_ENABLE_DISPLAY_SMOKE_TESTS AND NOT EMSCRIPTEN)
         add_test(
             NAME leisure_retained_runtime_ui_display_screenshot
             COMMAND

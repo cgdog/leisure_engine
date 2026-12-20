@@ -12,7 +12,8 @@ set(LEISURE_PACKAGE_TARGETS
     physics_falling
     physics_character
     instancing
-    gaussian_splatting
+    gaussian_splatting_synthetic
+    gaussian_splatting_bonsai
     render_texture
     post_processing
     pbr_refraction

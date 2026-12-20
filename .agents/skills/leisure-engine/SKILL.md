@@ -1,6 +1,6 @@
 ---
 name: leisure-engine
-description: Build, extend, debug, review, test, package, or use the C++20 Leisure Engine and its public APIs. Use for engine/runtime/game/example work involving lifecycle, scenes/components, resources and model loading, shaders/materials, Vulkan/Metal/D3D12 RHI, RenderGraph, forward/deferred rendering, shadows, post processing, render textures, instancing, particles, transparency, animation, physics, input/events, UI, audio, terrain, serialization, localization, memory allocation, performance, threading, packaging, or backend conformance.
+description: Build, extend, debug, review, test, package, or use the C++20 Leisure Engine and its public APIs. Use for engine/runtime/game/example work involving lifecycle, scenes/components, resources and model loading, shaders/materials, Vulkan/Metal/D3D12/WebGPU RHI, browser examples, RenderGraph, forward/deferred rendering, shadows, post processing, render textures, instancing, particles, transparency, animation, physics, input/events, UI, audio, terrain, serialization, localization, memory allocation, performance, threading, packaging, or backend conformance.
 ---
 
 # Leisure Engine
@@ -13,7 +13,8 @@ description: Build, extend, debug, review, test, package, or use the C++20 Leisu
    - lifecycle, scenes, components, cameras, input/events, localization: [core-scene-input.md](references/core-scene-input.md)
    - resources, models, shaders, materials, runtime paths: [assets-shaders-materials.md](references/assets-shaders-materials.md)
    - rendering, RenderGraph, RHI, shadows, post effects, particles: [rendering.md](references/rendering.md)
-   - Gaussian PLY, 3DGS composition, Bonsai viewer: [3DGS implementation](../../../docs/3DGS_IMPLEMENTATION_ZH.md), plus rendering/assets references below
+   - browser WebGPU, Emscripten builds and local validation: [WebGPU guide](../../../docs/WEBGPU_RHI_INTEGRATION_PLAN_ZH.md)
+   - Gaussian PLY, 3DGS composition and the two [synthetic and Bonsai examples](../../../examples/gaussian_splatting/README.md): [3DGS implementation](../../../docs/3DGS_IMPLEMENTATION_ZH.md), plus rendering/assets references below
    - animation, physics, audio, terrain, UI, serialization: [systems.md](references/systems.md)
    - build, examples, tests, packaging, change checklist: [development.md](references/development.md)
 4. Treat public headers and implementation as truth when a reference is stale. Update this skill in the same change so it becomes current again.
@@ -22,9 +23,11 @@ description: Build, extend, debug, review, test, package, or use the C++20 Leisu
 
 - Add user-facing contracts under `engine/include/leisure/`; keep backend details private under `engine/src/`.
 - Keep renderer-facing code backend-independent. Route backend construction
-  through the RHI factory; D3D12, Vulkan, and Metal are implemented. Treat
+  through the RHI factory. D3D12, Vulkan, Metal and browser WebGPU are implemented. Treat
   Windows/D3D12 as the primary development target unless another platform is
   explicitly requested.
+- Engine and standalone RHI configurations prefer high-performance graphics.
+  Verify the selected adapter when comparing frame times, especially on WebGPU.
 - Prefer handles and explicit ownership. Do not introduce `shared_ptr` outside the repository allowlist without architectural justification.
 - Use C++20 without modules. Preserve offline configuration: required third-party source must be vendored under `third_party/`.
 - Prefer `Application`/`Engine` lifecycle APIs, Scene components, `RenderAssetManager`, shader assets, and RenderGraph over backend-specific shortcuts.

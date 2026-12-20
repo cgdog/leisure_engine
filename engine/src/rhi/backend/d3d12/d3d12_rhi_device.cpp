@@ -542,6 +542,7 @@ RHIBackendCapabilities D3D12RHIDevice::GetCapabilities() const {
     return capabilities;
   }
   capabilities.supports_compute = true;
+  capabilities.supports_wireframe = true;
   capabilities.supports_buffer_readback = true;
   capabilities.supports_texture_readback = true;
   capabilities.supports_depth_sampling =

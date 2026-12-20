@@ -1,6 +1,7 @@
 struct VSInput {
-    float3 position : POSITION;
-    float2 texcoord : TEXCOORD;
+    [[vk::location(0)]] float3 position : POSITION;
+    [[vk::location(1)]] float3 color : COLOR;
+    [[vk::location(2)]] float2 texcoord : TEXCOORD;
 };
 
 struct VSOutput {

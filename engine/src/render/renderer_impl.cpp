@@ -11,7 +11,6 @@
 #include "leisure/rhi/rhi_command_buffer.h"
 #include "leisure/rhi/rhi_factory.h"
 #include "render/buffer_alignment.h"
-#include "render/shader_compiler.h"
 #include "render/texture_sampling_transform.h"
 #include "render/transient_pool_policy.h"
 #include "ui/overlay_draw_data.h"
@@ -21,41 +20,16 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <leisure/core/logger.h>
 #include <leisure/math/math.h>
 #include <limits>
 #include <mutex>
 #include <sstream>
-#include <system_error>
 #include <thread>
 #include <unordered_set>
 
-#include <slang/slang-com-ptr.h>
-#include <slang/slang.h>
-
 namespace leisure {
 namespace {
-uint32_t ShaderPropertyTypeSize(ShaderPropertyType type) {
-  switch (type) {
-  case ShaderPropertyType::Float:
-  case ShaderPropertyType::Int:
-    return 4;
-  case ShaderPropertyType::Vector2:
-    return 8;
-  case ShaderPropertyType::Vector3:
-    return 12;
-  case ShaderPropertyType::Vector4:
-    return 16;
-  case ShaderPropertyType::Matrix4:
-    return 64;
-  default:
-    return 0;
-  }
-}
-
 bool IsRendererOwnedTextureBinding(const std::string &name) {
   return name == "gIrradianceMap" || name == "gPrefilteredMap" ||
          name == "gBRDFLUT";
@@ -416,118 +390,22 @@ const ShaderProperty *FindProperty(const ShaderLayout &layout,
   return nullptr;
 }
 
-uint32_t StageFlagsForRHIShaderStage(RHIShaderStage stage) {
-  switch (stage) {
-  case RHIShaderStage::Vertex:
-    return ShaderStage::Vertex;
-  case RHIShaderStage::Fragment:
-    return ShaderStage::Fragment;
-  case RHIShaderStage::Compute:
-    return ShaderStage::Compute;
-  default:
-    return 0;
-  }
-}
-
-std::string CompiledArtifactPathForSource(const std::string &source_path,
-                                          RHIShaderTarget target) {
-  auto artifact_path = PathFromUtf8(source_path);
-  const char *extension = target == RHIShaderTarget::DXIL ? ".dxil" : ".spv";
-  artifact_path.replace_extension(extension);
-  return PathToUtf8(artifact_path);
-}
-
-struct SlangReflectionSourceSnapshot {
-  std::string source;
-  std::unordered_map<std::string, uint64_t> file_versions;
-  std::string fingerprint;
-};
-
-std::string NormalizedReflectionPath(const std::filesystem::path &path) {
-  std::error_code error;
-  const auto canonical = std::filesystem::weakly_canonical(path, error);
-  return GenericPathToUtf8(error ? path.lexically_normal() : canonical);
-}
-
-bool ReadReflectionFileVersion(const std::string &file_path,
-                               uint64_t *out_version,
-                               std::string *out_source = nullptr) {
-  std::ifstream file(PathFromUtf8(file_path), std::ios::binary);
-  if (!file) {
-    return false;
-  }
-  std::string source((std::istreambuf_iterator<char>(file)),
-                      std::istreambuf_iterator<char>());
-  if (file.bad()) {
-    return false;
-  }
-  *out_version = shader_artifact_detail::HashString(source);
-  if (out_source) {
-    *out_source = std::move(source);
-  }
-  return true;
-}
-
-bool ReadSlangReflectionSourceSnapshot(
-    const std::string &file_path, SlangReflectionSourceSnapshot *out_snapshot) {
-  const auto source_path = PathFromUtf8(file_path);
-  const std::string source_key = NormalizedReflectionPath(source_path);
-  std::vector<std::string> paths{source_key};
-  for (const auto &dependency :
-       ShaderCompiler::CollectSourceDependencies(source_path)) {
-    paths.push_back(NormalizedReflectionPath(dependency));
-  }
-  std::sort(paths.begin(), paths.end());
-  paths.erase(std::unique(paths.begin(), paths.end()), paths.end());
-
-  SlangReflectionSourceSnapshot snapshot;
-  std::ostringstream fingerprint;
-  for (const std::string &path : paths) {
-    uint64_t version = 0;
-    if (!ReadReflectionFileVersion(
-            path, &version, path == source_key ? &snapshot.source : nullptr)) {
-      LOG_ERROR("Unable to read shader reflection source/dependency: {}", path);
-      return false;
-    }
-    snapshot.file_versions.emplace(path, version);
-    fingerprint << path.size() << ':' << path << ':' << version << '|';
-  }
-  snapshot.fingerprint = std::to_string(
-      shader_artifact_detail::HashString(fingerprint.str()));
-  *out_snapshot = std::move(snapshot);
-  return true;
-}
-
-std::string BuildShaderReflectionCacheKey(
-    const std::string &file_path, const std::string &entry_point,
-    RHIBackend backend, const std::vector<RHIShaderDefine> &defines) {
-  std::ostringstream key;
-  key << static_cast<uint32_t>(backend) << '|' << file_path << '|'
-      << entry_point;
-  std::vector<RHIShaderDefine> sorted_defines = defines;
-  std::sort(sorted_defines.begin(), sorted_defines.end(),
-            [](const auto &a, const auto &b) {
-              return a.name < b.name || (a.name == b.name && a.value < b.value);
-            });
-  for (const auto &define : sorted_defines) {
-    key << "|D" << define.name.size() << ':' << define.name << '='
-        << define.value.size() << ':' << define.value;
-  }
-
-  return key.str();
-}
-
-RHIShaderTarget ShaderTargetForBackend(RHIBackend backend) {
-  switch (backend) {
-  case RHIBackend::Metal:
-    return RHIShaderTarget::MetalMSL;
-  case RHIBackend::Vulkan:
-    return RHIShaderTarget::SPIRV;
-  case RHIBackend::D3D12:
-    return RHIShaderTarget::DXIL;
-  default:
-    return RHIShaderTarget::Unknown;
-  }
+RHIBindGroupLayoutBinding ToRHIBinding(const ShaderDescriptorBinding &binding) {
+  RHISampledTextureDimension dimension = RHISampledTextureDimension::Texture2D;
+  if (binding.texture_dimension == ShaderTextureDimension::TextureCube)
+    dimension = RHISampledTextureDimension::TextureCube;
+  else if (binding.texture_dimension == ShaderTextureDimension::Texture2DArray)
+    dimension = RHISampledTextureDimension::Texture2DArray;
+  return {
+      .set = binding.set,
+      .binding = binding.binding,
+      .sampler_binding = binding.sampler_binding,
+      .descriptor_type = binding.descriptor_type,
+      .descriptor_count = binding.descriptor_count,
+      .stage_flags = binding.stage_flags,
+      .texture_dimension = dimension,
+      .unfilterable_float = binding.unfilterable_float,
+  };
 }
 
 RHIDepthCompareOp ToRHIDepthCompareOp(DepthCompareOp op) {
@@ -815,9 +693,29 @@ bool ProjectSphereToTiles(const Vec3 &center, float radius,
   return true;
 }
 
-std::string BuildPipelineCacheKey(const GraphicsPipelineDesc &desc) {
+size_t BindingLayoutHash(const ShaderLayout &layout) {
+  size_t hash = layout.descriptor_bindings.size();
+  HashCombine(&hash, layout.uses_vertex_input);
+  HashCombine(&hash, layout.push_constant_size);
+  HashCombine(&hash, layout.push_constant_stage_flags);
+  for (const auto &binding : layout.descriptor_bindings) {
+    HashCombine(&hash, binding.set);
+    HashCombine(&hash, binding.binding);
+    HashCombine(&hash, binding.sampler_binding);
+    HashCombine(&hash, static_cast<size_t>(binding.descriptor_type));
+    HashCombine(&hash, binding.descriptor_count);
+    HashCombine(&hash, binding.stage_flags);
+    HashCombine(&hash, static_cast<size_t>(binding.texture_dimension));
+    HashCombine(&hash, binding.unfilterable_float);
+  }
+  return hash;
+}
+
+std::string BuildPipelineCacheKey(const GraphicsPipelineDesc &desc,
+                                  size_t vertex_layout, size_t fragment_layout) {
   std::ostringstream key;
   key << desc.vertex_shader << '|' << desc.fragment_shader << '|'
+      << vertex_layout << '|' << fragment_layout << '|'
       << desc.topology << '|' << desc.polygon_mode << '|' << desc.cull_mode
       << '|' << desc.front_face << '|' << desc.color_write_mask << '|'
       << desc.dynamic_states << '|'
@@ -848,635 +746,6 @@ std::string BuildPipelineCacheKey(const GraphicsPipelineDesc &desc) {
         << static_cast<uint32_t>(attribute.format);
   }
   return key.str();
-}
-
-std::string BlobText(slang::IBlob *blob) {
-  if (!blob || !blob->getBufferPointer()) {
-    return {};
-  }
-  return std::string(static_cast<const char *>(blob->getBufferPointer()),
-                     blob->getBufferSize());
-}
-
-slang::IGlobalSession *SharedSlangGlobalSession() {
-  struct SharedSession {
-    SharedSession() {
-      if (SLANG_FAILED(slang::createGlobalSession(session.writeRef()))) {
-        session.setNull();
-      }
-    }
-
-    Slang::ComPtr<slang::IGlobalSession> session;
-  };
-  static SharedSession shared;
-  return shared.session.get();
-}
-
-std::string BuildSlangReflectionSessionKey(
-    const slang::TargetDesc &target_desc, const std::string &search_path,
-    const std::vector<RHIShaderDefine> &defines) {
-  std::vector<RHIShaderDefine> canonical_defines = defines;
-  std::sort(canonical_defines.begin(), canonical_defines.end(),
-            [](const RHIShaderDefine &lhs, const RHIShaderDefine &rhs) {
-              return lhs.name == rhs.name ? lhs.value < rhs.value
-                                          : lhs.name < rhs.name;
-            });
-  std::ostringstream key;
-  key << static_cast<uint32_t>(target_desc.format) << ':'
-      << static_cast<uint32_t>(target_desc.profile) << ':'
-      << search_path.size() << ':' << search_path;
-  for (const RHIShaderDefine &define : canonical_defines) {
-    key << '|' << define.name.size() << ':' << define.name << ':'
-        << define.value.size() << ':' << define.value;
-  }
-  return key.str();
-}
-
-Slang::ComPtr<slang::ISession> SharedSlangReflectionSession(
-    slang::IGlobalSession *global_session,
-    const slang::TargetDesc &target_desc, const std::string &search_path,
-    const std::vector<RHIShaderDefine> &defines,
-    const SlangReflectionSourceSnapshot &snapshot) {
-  struct CachedSession {
-    Slang::ComPtr<slang::ISession> session;
-    std::unordered_map<std::string, uint64_t> file_versions;
-  };
-  static std::mutex cache_mutex;
-  static std::unordered_map<std::string, CachedSession> cache;
-  const std::string key =
-      BuildSlangReflectionSessionKey(target_desc, search_path, defines);
-  std::lock_guard<std::mutex> lock(cache_mutex);
-  auto &cached = cache[key];
-  if (cached.session) {
-    for (const auto &[path, version] : cached.file_versions) {
-      uint64_t current = 0;
-      const auto found = snapshot.file_versions.find(path);
-      const bool readable = found != snapshot.file_versions.end()
-          ? (current = found->second, true)
-          : ReadReflectionFileVersion(path, &current);
-      if (!readable || current != version) {
-        // Slang retains parsed files/includes by physical path. A new module
-        // name cannot refresh those entries; replace this compatible session
-        // instead of accumulating a new session key for every hot edit.
-        cached.session.setNull();
-        cached.file_versions.clear();
-        break;
-      }
-    }
-  }
-  if (cached.session) {
-    cached.file_versions.insert(snapshot.file_versions.begin(),
-                                snapshot.file_versions.end());
-    return cached.session;
-  }
-
-  const char *search_paths[] = {search_path.c_str()};
-  std::vector<slang::PreprocessorMacroDesc> macros;
-  macros.reserve(defines.size());
-  for (const RHIShaderDefine &define : defines) {
-    macros.push_back({define.name.c_str(), define.value.c_str()});
-  }
-  slang::SessionDesc session_desc{};
-  session_desc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_COLUMN_MAJOR;
-  session_desc.targets = &target_desc;
-  session_desc.targetCount = 1;
-  session_desc.searchPaths = search_paths;
-  session_desc.searchPathCount = 1;
-  session_desc.preprocessorMacros = macros.data();
-  session_desc.preprocessorMacroCount = static_cast<SlangInt>(macros.size());
-
-  Slang::ComPtr<slang::ISession> session;
-  if (!global_session ||
-      SLANG_FAILED(
-          global_session->createSession(session_desc, session.writeRef())) ||
-      !session) {
-    return {};
-  }
-  cached.session = session;
-  cached.file_versions = snapshot.file_versions;
-  return session;
-}
-
-std::string BuildSlangReflectionModuleName(
-    const std::string &file_path,
-    const SlangReflectionSourceSnapshot &snapshot) {
-  // Entry points share one source module; only their reflected layouts differ.
-  const uint64_t hash = shader_artifact_detail::HashString(
-      file_path + '|' + snapshot.fingerprint);
-  return "leisure_reflection_" + std::to_string(hash);
-}
-
-std::mutex &SlangReflectionUseMutex() {
-  static std::mutex mutex;
-  return mutex;
-}
-
-ShaderPropertyType ToShaderPropertyType(slang::TypeReflection *type) {
-  if (!type) {
-    return ShaderPropertyType::Unknown;
-  }
-  switch (type->getKind()) {
-  case slang::TypeReflection::Kind::Scalar:
-    return type->getScalarType() == slang::TypeReflection::Int32
-               ? ShaderPropertyType::Int
-               : ShaderPropertyType::Float;
-  case slang::TypeReflection::Kind::Vector:
-    if (type->getScalarType() == slang::TypeReflection::Int32) {
-      return ShaderPropertyType::Unknown;
-    }
-    switch (type->getColumnCount()) {
-    case 2:
-      return ShaderPropertyType::Vector2;
-    case 3:
-      return ShaderPropertyType::Vector3;
-    case 4:
-      return ShaderPropertyType::Vector4;
-    default:
-      return ShaderPropertyType::Unknown;
-    }
-  case slang::TypeReflection::Kind::Matrix:
-    if (type->getRowCount() == 4 && type->getColumnCount() == 4) {
-      return ShaderPropertyType::Matrix4;
-    }
-    return ShaderPropertyType::Unknown;
-  default:
-    return ShaderPropertyType::Unknown;
-  }
-}
-
-void ReflectSlangPushConstantFields(slang::VariableLayoutReflection *param,
-                                    ShaderLayout *layout) {
-  if (!param || !layout) {
-    return;
-  }
-
-  auto *type_layout = param->getTypeLayout();
-  if (!type_layout) {
-    return;
-  }
-  if (type_layout->getFieldCount() == 0 &&
-      type_layout->getElementTypeLayout()) {
-    type_layout = type_layout->getElementTypeLayout();
-  }
-
-  const auto field_count = type_layout->getFieldCount();
-  for (unsigned i = 0; i < field_count; ++i) {
-    auto *field = type_layout->getFieldByIndex(i);
-    if (!field || !field->getName()) {
-      continue;
-    }
-
-    ShaderProperty property;
-    property.name = field->getName();
-    property.id = ParameterId::FromName(property.name);
-    property.type = ToShaderPropertyType(field->getType());
-    property.offset = static_cast<uint32_t>(
-        field->getOffset(slang::ParameterCategory::Uniform));
-    auto *field_type_layout = field->getTypeLayout();
-    if (field_type_layout) {
-      property.size = static_cast<uint32_t>(
-          field_type_layout->getSize(slang::ParameterCategory::Uniform));
-    }
-    if (property.size == 0) {
-      property.size = ShaderPropertyTypeSize(property.type);
-    }
-    if (property.size == 0) {
-      continue;
-    }
-
-    layout->push_constant_properties.push_back(property);
-    layout->push_constant_size =
-        std::max(layout->push_constant_size, property.offset + property.size);
-  }
-
-  if (layout->push_constant_size > 0) {
-    layout->push_constant_size = (layout->push_constant_size + 15u) & ~15u;
-  }
-}
-
-bool IsTextureResource(slang::TypeReflection *type) {
-  if (!type || type->getKind() != slang::TypeReflection::Kind::Resource) {
-    return false;
-  }
-
-  const auto shape = static_cast<SlangResourceShape>(
-      type->getResourceShape() & SLANG_RESOURCE_BASE_SHAPE_MASK);
-  return shape == SLANG_TEXTURE_1D || shape == SLANG_TEXTURE_2D ||
-         shape == SLANG_TEXTURE_3D || shape == SLANG_TEXTURE_CUBE;
-}
-
-ShaderTextureDimension GetTextureDimension(slang::TypeReflection *type) {
-  if (!type || type->getKind() != slang::TypeReflection::Kind::Resource) {
-    return ShaderTextureDimension::Unknown;
-  }
-  const auto shape = static_cast<SlangResourceShape>(
-      type->getResourceShape() & SLANG_RESOURCE_BASE_SHAPE_MASK);
-  if (shape == SLANG_TEXTURE_CUBE) {
-    return ShaderTextureDimension::TextureCube;
-  }
-  if (shape == SLANG_TEXTURE_2D) {
-    return ShaderTextureDimension::Texture2D;
-  }
-  return ShaderTextureDimension::Unknown;
-}
-
-bool IsWritableResource(slang::TypeReflection *type) {
-  if (!type || type->getKind() != slang::TypeReflection::Kind::Resource) {
-    return false;
-  }
-
-  const SlangResourceAccess access = type->getResourceAccess();
-  return access == SLANG_RESOURCE_ACCESS_READ_WRITE ||
-         access == SLANG_RESOURCE_ACCESS_RASTER_ORDERED ||
-         access == SLANG_RESOURCE_ACCESS_APPEND ||
-         access == SLANG_RESOURCE_ACCESS_CONSUME ||
-         access == SLANG_RESOURCE_ACCESS_WRITE;
-}
-
-bool HasParameterCategory(slang::VariableLayoutReflection *parameter,
-                          slang::ParameterCategory expected) {
-  if (!parameter) {
-    return false;
-  }
-  for (unsigned index = 0; index < parameter->getCategoryCount(); ++index) {
-    if (parameter->getCategoryByIndex(index) == expected) {
-      return true;
-    }
-  }
-  return false;
-}
-
-bool ToRHIShaderStage(SlangStage stage, RHIShaderStage *out_stage) {
-  if (!out_stage) {
-    return false;
-  }
-  switch (stage) {
-  case SLANG_STAGE_VERTEX:
-    *out_stage = RHIShaderStage::Vertex;
-    return true;
-  case SLANG_STAGE_FRAGMENT:
-    *out_stage = RHIShaderStage::Fragment;
-    return true;
-  case SLANG_STAGE_COMPUTE:
-    *out_stage = RHIShaderStage::Compute;
-    return true;
-  default:
-    return false;
-  }
-}
-
-std::unordered_set<std::string>
-CollectSlangPushConstantNames(const std::string &file_path,
-                              const std::string &entry_point,
-                              const SlangReflectionSourceSnapshot &snapshot,
-                              const std::vector<RHIShaderDefine> &defines) {
-  std::unordered_set<std::string> names;
-
-  slang::IGlobalSession *global_session = SharedSlangGlobalSession();
-  if (!global_session) {
-    return names;
-  }
-
-  slang::TargetDesc target_desc{};
-  target_desc.format = SLANG_SPIRV;
-  target_desc.profile = global_session->findProfile("spirv_1_5");
-
-  const auto shader_path = PathFromUtf8(file_path);
-  const std::string search_path = PathToUtf8(shader_path.parent_path());
-  Slang::ComPtr<slang::ISession> session = SharedSlangReflectionSession(
-      global_session, target_desc, search_path, defines, snapshot);
-  if (!session) {
-    return names;
-  }
-
-  Slang::ComPtr<slang::IBlob> diagnostics;
-  const std::string module_name =
-      BuildSlangReflectionModuleName(file_path, snapshot);
-  slang::IModule *module = session->loadModuleFromSourceString(
-      module_name.c_str(), file_path.c_str(), snapshot.source.c_str(),
-      diagnostics.writeRef());
-  if (!module) {
-    return names;
-  }
-
-  Slang::ComPtr<slang::IEntryPoint> entry;
-  if (SLANG_FAILED(module->findEntryPointByName(entry_point.c_str(),
-                                                entry.writeRef())) ||
-      !entry) {
-    return names;
-  }
-
-  slang::IComponentType *components[] = {module, entry.get()};
-  Slang::ComPtr<slang::IComponentType> composite;
-  diagnostics.setNull();
-  if (SLANG_FAILED(session->createCompositeComponentType(
-          components, 2, composite.writeRef(), diagnostics.writeRef())) ||
-      !composite) {
-    return names;
-  }
-
-  Slang::ComPtr<slang::IComponentType> linked;
-  diagnostics.setNull();
-  if (SLANG_FAILED(
-          composite->link(linked.writeRef(), diagnostics.writeRef())) ||
-      !linked) {
-    return names;
-  }
-
-  diagnostics.setNull();
-  slang::ProgramLayout *program_layout =
-      linked->getLayout(0, diagnostics.writeRef());
-  if (!program_layout) {
-    return names;
-  }
-
-  const unsigned parameter_count = program_layout->getParameterCount();
-  for (unsigned i = 0; i < parameter_count; ++i) {
-    auto *param = program_layout->getParameterByIndex(i);
-    if (param && param->getName() &&
-        param->getCategory() == slang::ParameterCategory::PushConstantBuffer) {
-      names.insert(param->getName());
-    }
-  }
-
-  return names;
-}
-
-bool ReflectShaderModuleLayoutWithSlang(
-    const std::string &file_path, const std::string &entry_point,
-    RHIBackend backend, ShaderLayout *out_layout, RHIShaderStage *out_stage,
-    const std::vector<RHIShaderDefine> &defines,
-    const SlangReflectionSourceSnapshot &snapshot) {
-  if (!out_layout || !out_stage) {
-    return false;
-  }
-
-  // Session lookup, invalidation and all Slang use share this lock. No caller
-  // may concurrently load another module into the same cached session.
-  std::lock_guard<std::mutex> reflection_lock(SlangReflectionUseMutex());
-
-  slang::IGlobalSession *global_session = SharedSlangGlobalSession();
-  if (!global_session) {
-    LOG_ERROR("Failed to create Slang global session");
-    return false;
-  }
-
-  slang::TargetDesc target_desc{};
-  std::unordered_set<std::string> push_constant_names;
-  if (backend == RHIBackend::Metal) {
-    target_desc.format = SLANG_METAL;
-    push_constant_names =
-        CollectSlangPushConstantNames(file_path, entry_point, snapshot, defines);
-  } else if (backend == RHIBackend::D3D12) {
-    target_desc.format = SLANG_DXIL;
-    target_desc.profile = global_session->findProfile("sm_6_0");
-    push_constant_names =
-        CollectSlangPushConstantNames(file_path, entry_point, snapshot, defines);
-  } else {
-    target_desc.format = SLANG_SPIRV;
-    target_desc.profile = global_session->findProfile("spirv_1_5");
-  }
-
-  const auto shader_path = PathFromUtf8(file_path);
-  const std::string search_path = PathToUtf8(shader_path.parent_path());
-  Slang::ComPtr<slang::ISession> session = SharedSlangReflectionSession(
-      global_session, target_desc, search_path, defines, snapshot);
-  if (!session) {
-    LOG_ERROR("Failed to create Slang reflection session for {}", file_path);
-    return false;
-  }
-
-  Slang::ComPtr<slang::IBlob> diagnostics;
-  const std::string module_name =
-      BuildSlangReflectionModuleName(file_path, snapshot);
-  slang::IModule *module = session->loadModuleFromSourceString(
-      module_name.c_str(), file_path.c_str(), snapshot.source.c_str(),
-      diagnostics.writeRef());
-  if (!module) {
-    if (diagnostics) {
-      LOG_ERROR("Slang reflection load failed for {}: {}", file_path,
-                BlobText(diagnostics.get()));
-    } else {
-      LOG_ERROR("Slang reflection load failed for {}", file_path);
-    }
-    return false;
-  }
-
-  Slang::ComPtr<slang::IEntryPoint> entry;
-  if (SLANG_FAILED(module->findEntryPointByName(entry_point.c_str(),
-                                                entry.writeRef())) ||
-      !entry) {
-    LOG_ERROR("Entry point '{}' not found in shader {}", entry_point,
-              file_path);
-    return false;
-  }
-
-  slang::IComponentType *components[] = {module, entry.get()};
-  Slang::ComPtr<slang::IComponentType> composite;
-  diagnostics.setNull();
-  if (SLANG_FAILED(session->createCompositeComponentType(
-          components, 2, composite.writeRef(), diagnostics.writeRef())) ||
-      !composite) {
-    if (diagnostics) {
-      LOG_ERROR("Failed to compose Slang shader {}: {}", file_path,
-                BlobText(diagnostics.get()));
-    }
-    return false;
-  }
-
-  Slang::ComPtr<slang::IComponentType> linked;
-  diagnostics.setNull();
-  if (SLANG_FAILED(
-          composite->link(linked.writeRef(), diagnostics.writeRef())) ||
-      !linked) {
-    if (diagnostics) {
-      LOG_ERROR("Failed to link Slang shader {}: {}", file_path,
-                BlobText(diagnostics.get()));
-    }
-    return false;
-  }
-
-  diagnostics.setNull();
-  slang::ProgramLayout *program_layout =
-      linked->getLayout(0, diagnostics.writeRef());
-  if (!program_layout) {
-    if (diagnostics) {
-      LOG_ERROR("Failed to get Slang reflection layout for {}: {}", file_path,
-                BlobText(diagnostics.get()));
-    } else {
-      LOG_ERROR("Failed to get Slang reflection layout for {}", file_path);
-    }
-    return false;
-  }
-
-  auto *entry_layout =
-      program_layout->findEntryPointByName(entry_point.c_str());
-  if (!entry_layout) {
-    LOG_ERROR("Slang reflection layout missing entry point '{}' in {}",
-              entry_point, file_path);
-    return false;
-  }
-
-  RHIShaderStage stage = RHIShaderStage::Vertex;
-  if (!ToRHIShaderStage(entry_layout->getStage(), &stage)) {
-    LOG_ERROR("Unsupported shader stage {} in {}",
-              static_cast<uint32_t>(entry_layout->getStage()), file_path);
-    return false;
-  }
-
-  const uint32_t stage_flags = StageFlagsForRHIShaderStage(stage);
-  ShaderLayout layout;
-  layout.push_constant_stage_flags = stage_flags;
-
-  const unsigned parameter_count = program_layout->getParameterCount();
-  std::unordered_set<uint64_t> descriptor_keys;
-  std::unordered_map<uint32_t, std::vector<size_t>> unpaired_textures_by_set;
-  for (unsigned i = 0; i < parameter_count; ++i) {
-    auto *param = program_layout->getParameterByIndex(i);
-    if (!param || !param->getName()) {
-      continue;
-    }
-
-    const auto category = param->getCategory();
-    const bool has_shader_resource =
-        HasParameterCategory(param, slang::ParameterCategory::ShaderResource);
-    const bool has_sampler_state =
-        HasParameterCategory(param, slang::ParameterCategory::SamplerState);
-    const bool has_descriptor_slot = HasParameterCategory(
-        param, slang::ParameterCategory::DescriptorTableSlot);
-    const bool has_unordered_access =
-        HasParameterCategory(param, slang::ParameterCategory::UnorderedAccess);
-    const bool has_constant_buffer =
-        HasParameterCategory(param, slang::ParameterCategory::ConstantBuffer);
-    const bool is_push_constant =
-        HasParameterCategory(param,
-                             slang::ParameterCategory::PushConstantBuffer) ||
-        (has_constant_buffer && push_constant_names.find(param->getName()) !=
-                                    push_constant_names.end());
-    if (is_push_constant) {
-      const uint32_t binding = param->getBindingIndex();
-      if (stage == RHIShaderStage::Vertex) {
-        layout.vertex_push_constant_binding = binding;
-      } else if (stage == RHIShaderStage::Fragment) {
-        layout.fragment_push_constant_binding = binding;
-      } else if (stage == RHIShaderStage::Compute) {
-        layout.compute_push_constant_binding = binding;
-      }
-      ReflectSlangPushConstantFields(param, &layout);
-      continue;
-    }
-
-    auto *param_type = param->getType();
-    if ((has_sampler_state || has_descriptor_slot) &&
-        param_type &&
-        param_type->getKind() == slang::TypeReflection::Kind::SamplerState) {
-      const uint32_t set = static_cast<uint32_t>(
-          has_sampler_state
-              ? param->getBindingSpace(
-                    slang::ParameterCategory::SamplerState)
-              : param->getBindingSpace(
-                    slang::ParameterCategory::RegisterSpace));
-      auto pending = unpaired_textures_by_set.find(set);
-      if (pending != unpaired_textures_by_set.end() &&
-          !pending->second.empty()) {
-        const size_t texture_index = pending->second.front();
-        pending->second.erase(pending->second.begin());
-        layout.descriptor_bindings[texture_index].sampler_binding =
-            static_cast<uint32_t>(has_sampler_state
-                ? param->getOffset(slang::ParameterCategory::SamplerState)
-                : param->getBindingIndex());
-      }
-      continue;
-    }
-
-    ShaderDescriptorBinding descriptor;
-    descriptor.name = param->getName();
-    descriptor.id = ParameterId::FromName(descriptor.name);
-    const bool is_metal_buffer = backend == RHIBackend::Metal && param_type &&
-                                 !IsTextureResource(param_type) &&
-                                 (has_shader_resource || has_descriptor_slot ||
-                                  has_unordered_access || has_constant_buffer);
-    if (is_metal_buffer) {
-      // Metal MSL uses one native buffer namespace for all buffer resources.
-      descriptor.binding = static_cast<uint32_t>(
-          param->getOffset(slang::ParameterCategory::ConstantBuffer));
-      descriptor.set = static_cast<uint32_t>(
-          param->getBindingSpace(slang::ParameterCategory::ConstantBuffer));
-    } else if (has_shader_resource) {
-      descriptor.binding = static_cast<uint32_t>(
-          param->getOffset(slang::ParameterCategory::ShaderResource));
-      descriptor.set = static_cast<uint32_t>(
-          param->getBindingSpace(slang::ParameterCategory::ShaderResource));
-    } else {
-      descriptor.binding = static_cast<uint32_t>(param->getBindingIndex());
-      descriptor.set = static_cast<uint32_t>(
-          param->getBindingSpace(slang::ParameterCategory::RegisterSpace));
-    }
-    descriptor.descriptor_count = 1;
-    descriptor.stage_flags = stage_flags;
-
-    if (has_descriptor_slot &&
-        param_type &&
-        param_type->getKind() == slang::TypeReflection::Kind::ConstantBuffer) {
-      descriptor.descriptor_type = RHIDescriptorType::UniformBuffer;
-    } else if (has_unordered_access) {
-      descriptor.descriptor_type = RHIDescriptorType::ReadWriteStorageBuffer;
-    } else if (has_shader_resource || has_descriptor_slot) {
-      if (IsWritableResource(param_type)) {
-        descriptor.descriptor_type = RHIDescriptorType::ReadWriteStorageBuffer;
-      } else {
-        descriptor.descriptor_type = RHIDescriptorType::CombinedImageSampler;
-      }
-      if (!IsTextureResource(param_type) && !IsWritableResource(param_type)) {
-        descriptor.descriptor_type = RHIDescriptorType::ReadOnlyStorageBuffer;
-      }
-      if (descriptor.descriptor_type !=
-          RHIDescriptorType::CombinedImageSampler) {
-        const uint64_t key =
-            (static_cast<uint64_t>(descriptor.set) << 32) |
-            (static_cast<uint64_t>(descriptor.descriptor_type) << 24) |
-            descriptor.binding;
-        if (descriptor_keys.insert(key).second) {
-          layout.descriptor_bindings.push_back(std::move(descriptor));
-        }
-        continue;
-      }
-
-      descriptor.descriptor_type = RHIDescriptorType::CombinedImageSampler;
-      descriptor.texture_dimension = GetTextureDimension(param_type);
-      if (has_sampler_state) {
-        descriptor.sampler_binding = static_cast<uint32_t>(
-            param->getOffset(slang::ParameterCategory::SamplerState));
-      }
-    } else if (category == slang::ParameterCategory::ConstantBuffer) {
-      descriptor.descriptor_type = RHIDescriptorType::UniformBuffer;
-    } else if (category == slang::ParameterCategory::UnorderedAccess) {
-      // Slang reports RWStructuredBuffer and other UAV declarations through
-      // UnorderedAccess on DXIL. Treating this category as an SRV produces a
-      // D3D12 root signature without the shader's required u# range.
-      descriptor.descriptor_type = RHIDescriptorType::ReadWriteStorageBuffer;
-    } else {
-      continue;
-    }
-
-    const uint64_t key =
-        (static_cast<uint64_t>(descriptor.set) << 32) |
-        (static_cast<uint64_t>(descriptor.descriptor_type) << 24) |
-        descriptor.binding;
-    if (descriptor_keys.insert(key).second) {
-      layout.descriptor_bindings.push_back(std::move(descriptor));
-      if (layout.descriptor_bindings.back().descriptor_type ==
-              RHIDescriptorType::CombinedImageSampler &&
-          layout.descriptor_bindings.back().sampler_binding == UINT32_MAX) {
-        unpaired_textures_by_set[layout.descriptor_bindings.back().set]
-            .push_back(layout.descriptor_bindings.size() - 1);
-      }
-    }
-  }
-
-  *out_layout = std::move(layout);
-  *out_stage = stage;
-  return true;
 }
 
 template <typename Handle>
@@ -2182,6 +1451,11 @@ void Renderer::WaitIdle() {
 }
 
 void Renderer::EnsureRenderWorkerPool() {
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+  // Keep the requested mode visible in RenderThreadingStats. A missing pool
+  // selects the serial fallback and reports that no workers were available.
+  return;
+#else
   if (!render_threading_config_.enabled) {
     return;
   }
@@ -2197,6 +1471,7 @@ void Renderer::EnsureRenderWorkerPool() {
   }
   DestroyRenderWorkerPool();
   render_worker_pool_ = std::make_unique<RenderWorkerPool>(desired_workers);
+#endif
 }
 
 void Renderer::DestroyRenderWorkerPool() {
@@ -2227,59 +1502,19 @@ ShaderModuleHandle Renderer::LoadShaderModule(
   RHIShaderStage stage = RHIShaderStage::Vertex;
   if (!ReflectShaderModuleLayout(resource_identifier, entry_point, &layout,
                                  &stage, defines)) {
-    LOG_ERROR("Failed to reflect shader with Slang: {}", resource_identifier);
+    LOG_ERROR("Failed to reflect shader: {}", resource_identifier);
     return INVALID_SHADER_MODULE;
   }
 
   RHIShaderArtifact artifact;
   artifact.stage = stage;
-  artifact.target = ShaderTargetForBackend(device_->GetBackend());
+  artifact.target = RHIShaderTargetForBackend(device_->GetBackend());
   artifact.source_path = file_path;
   artifact.entry_point = entry_point;
   artifact.defines = defines;
-  if (artifact.target == RHIShaderTarget::SPIRV) {
-    artifact.artifact_path =
-        CompiledArtifactPathForSource(file_path, artifact.target);
-  }
-  if (artifact.target == RHIShaderTarget::DXIL && !force_runtime_compile &&
-      defines.empty()) {
-    const auto packaged_path = PathFromUtf8(
-        CompiledArtifactPathForSource(file_path, artifact.target));
-    if (ShaderCompiler::IsCachedArtifactCurrent(PathFromUtf8(file_path), packaged_path)) {
-      auto packaged_artifact =
-          ShaderCompiler::ReadBinaryFile(PathToUtf8(packaged_path));
-      if (packaged_artifact) {
-        artifact.binary = std::move(packaged_artifact.value);
-        artifact.artifact_path = PathToUtf8(packaged_path);
-        LOG_DEBUG("Using packaged DXIL shader artifact: {}",
-                  PathToUtf8(packaged_path));
-      } else {
-        LOG_WARN("Ignoring unreadable packaged DXIL shader '{}': {}",
-                 PathToUtf8(packaged_path), packaged_artifact.message);
-      }
-    }
-  }
-  if ((artifact.target == RHIShaderTarget::DXIL && artifact.binary.empty()) ||
-      ((force_runtime_compile || !defines.empty()) &&
-       artifact.target == RHIShaderTarget::SPIRV)) {
-    const char *extension =
-        artifact.target == RHIShaderTarget::DXIL ? ".dxil" : ".spv";
-    const std::filesystem::path cache_path =
-        ShaderCompiler::BuildArtifactCachePath(artifact, extension);
-    auto compilation = ShaderCompiler::CompileSlangToBinary(
-        file_path, artifact.target, entry_point, PathToUtf8(cache_path),
-        ShaderCompileOptions{.defines = defines,
-                             .force_recompile = force_runtime_compile});
-    if (!compilation) {
-      LOG_ERROR("Failed to compile shader '{}': {}", resource_identifier,
-                compilation.message);
-      return INVALID_SHADER_MODULE;
-    }
-    artifact.binary = std::move(compilation.value);
-    artifact.artifact_path = PathToUtf8(cache_path);
-    if (artifact.binary.empty()) {
-      return INVALID_SHADER_MODULE;
-    }
+  if (!render_detail::LoadShaderArtifactPayload(artifact,
+                                                force_runtime_compile)) {
+    return INVALID_SHADER_MODULE;
   }
   const std::string artifact_cache_key =
       BuildRHIShaderArtifactCacheKey(artifact);
@@ -2298,6 +1533,7 @@ ShaderModuleHandle Renderer::LoadShaderModule(
                            .source_path = file_path,
                            .entry_point = entry_point,
                            .artifact_cache_key = artifact_cache_key,
+                           .binding_layout_hash = BindingLayoutHash(layout),
                            .layout = std::move(layout)};
 
   LOG_DEBUG("Shader loaded: {} (handle={}, artifact_key={})", file_path,
@@ -2385,11 +1621,11 @@ ShaderHandle Renderer::CreateShader(const ShaderDesc &desc) {
                 desc.name);
       return INVALID_SHADER;
     }
+    if (!pass.fragment.resource_identifier.empty() &&
+        !MergeShaderLayouts(vertex_layout, fragment_layout))
+      return INVALID_SHADER;
     resource.passes.push_back({.desc = pass});
-    pass_layouts.push_back(
-        pass.fragment.resource_identifier.empty()
-            ? vertex_layout
-            : MergeShaderLayouts(vertex_layout, fragment_layout));
+    pass_layouts.push_back(std::move(vertex_layout));
   }
 
   std::string property_error;
@@ -3058,13 +2294,11 @@ Renderer::CreateGraphicsRHIPipeline(const GraphicsPipelineDesc &pipeline_desc,
   desc.fragment_shader = pipeline_desc.fragment_shader != INVALID_SHADER_MODULE
                              ? fs_it->second.shader.get()
                              : nullptr;
-  if (!pipeline_desc.vertex_bindings.empty() ||
-      !pipeline_desc.vertex_attributes.empty()) {
+  // WebGPU requires every declared vertex buffer to be bound before a draw,
+  // even when the vertex stage generates its geometry from builtin IDs.
+  if (pipeline_layout.uses_vertex_input) {
     desc.vertex_bindings = pipeline_desc.vertex_bindings;
     desc.vertex_attributes = pipeline_desc.vertex_attributes;
-  } else {
-    desc.vertex_bindings.push_back(default_vertex_binding_);
-    desc.vertex_attributes = default_vertex_attributes_;
   }
   desc.topology = pipeline_desc.topology;
   desc.polygon_mode = pipeline_desc.polygon_mode;
@@ -3109,14 +2343,7 @@ Renderer::CreateGraphicsRHIPipeline(const GraphicsPipelineDesc &pipeline_desc,
   desc.depth_write_enable = pipeline_desc.depth_write_enable;
   desc.depth_compare_op = ToRHIDepthCompareOp(pipeline_desc.depth_compare_op);
   for (const auto &binding : pipeline_layout.descriptor_bindings) {
-    desc.bind_group_bindings.push_back({
-        .set = binding.set,
-        .binding = binding.binding,
-        .sampler_binding = binding.sampler_binding,
-        .descriptor_type = binding.descriptor_type,
-        .descriptor_count = binding.descriptor_count,
-        .stage_flags = binding.stage_flags,
-    });
+    desc.bind_group_bindings.push_back(ToRHIBinding(binding));
   }
   return CreateRHIPipeline(device_, desc);
 }
@@ -3140,16 +2367,6 @@ Renderer::CreateGraphicsPipeline(const GraphicsPipelineDesc &pipeline_desc) {
         1ull << static_cast<uint32_t>(device_->GetBackend());
   }
 
-  const std::string cache_key = BuildPipelineCacheKey(normalized_desc);
-  auto cache_it = pipeline_cache_.find(cache_key);
-  if (cache_it != pipeline_cache_.end()) {
-    auto pipeline_it = pipelines_.find(cache_it->second);
-    if (pipeline_it != pipelines_.end()) {
-      return cache_it->second;
-    }
-    pipeline_cache_.erase(cache_it);
-  }
-
   auto vs_it = shaders_.find(normalized_desc.vertex_shader);
   auto fs_it = shaders_.find(normalized_desc.fragment_shader);
 
@@ -3167,10 +2384,20 @@ Renderer::CreateGraphicsPipeline(const GraphicsPipelineDesc &pipeline_desc) {
     return INVALID_PIPELINE;
   }
 
-  ShaderLayout pipeline_layout =
-      normalized_desc.fragment_shader != INVALID_SHADER_MODULE
-          ? MergeShaderLayouts(vs_it->second.layout, fs_it->second.layout)
-          : vs_it->second.layout;
+  const std::string cache_key = BuildPipelineCacheKey(
+      normalized_desc, vs_it->second.binding_layout_hash,
+      fs_it == shaders_.end() ? 0 : fs_it->second.binding_layout_hash);
+  auto cache_it = pipeline_cache_.find(cache_key);
+  if (cache_it != pipeline_cache_.end()) {
+    if (pipelines_.contains(cache_it->second))
+      return cache_it->second;
+    pipeline_cache_.erase(cache_it);
+  }
+
+  ShaderLayout pipeline_layout = vs_it->second.layout;
+  if (fs_it != shaders_.end() &&
+      !MergeShaderLayouts(pipeline_layout, fs_it->second.layout))
+    return INVALID_PIPELINE;
   auto pipeline = CreateGraphicsRHIPipeline(normalized_desc, pipeline_layout);
   if (!pipeline || !pipeline->IsValid()) {
     LOG_ERROR("Failed to create graphics pipeline");
@@ -3268,14 +2495,7 @@ Renderer::CreateComputePipeline(ShaderModuleHandle compute_shader) {
   desc.compute_transient_data_binding =
       shader_it->second.layout.compute_push_constant_binding;
   for (const auto &binding : shader_it->second.layout.descriptor_bindings) {
-    desc.bind_group_bindings.push_back({
-        .set = binding.set,
-        .binding = binding.binding,
-        .sampler_binding = binding.sampler_binding,
-        .descriptor_type = binding.descriptor_type,
-        .descriptor_count = binding.descriptor_count,
-        .stage_flags = binding.stage_flags,
-    });
+    desc.bind_group_bindings.push_back(ToRHIBinding(binding));
   }
 
   auto pipeline = CreateRHIPipeline(device_, desc);
@@ -3423,18 +2643,21 @@ TextureHandle Renderer::RegisterBorrowedTexture(IRHITexture *texture,
 TextureHandle Renderer::CreateRenderTexture(const RenderTextureDesc &desc) {
   return CreateRenderTextureWithUsage(desc, static_cast<RHITextureUsage>(0));
 }
-TextureHandle Renderer::CreateRenderTextureWithUsage(const RenderTextureDesc &desc,
-                                                     RHITextureUsage extra) {
-  if (!device_ || desc.width == 0 || desc.height == 0 || desc.mip_levels == 0 ||
+
+namespace {
+std::unique_ptr<IRHITexture> AllocateRenderTexture(IRHIDevice *device,
+                                                 const RenderTextureDesc &desc,
+                                                 RHITextureUsage extra) {
+  if (!device || desc.width == 0 || desc.height == 0 || desc.mip_levels == 0 ||
       desc.array_layers == 0) {
-    return INVALID_TEXTURE;
+    return nullptr;
   }
   const RenderTextureFormatChoice format_choice =
-      ChooseRenderTextureFormat(device_, desc);
+      ChooseRenderTextureFormat(device, desc);
   if (!format_choice.supported) {
     LOG_ERROR("Render texture format unsupported: requested={} sampled={}",
               static_cast<uint32_t>(desc.format), desc.sampled);
-    return INVALID_TEXTURE;
+    return nullptr;
   }
   if (format_choice.selected_format != desc.format) {
     LOG_WARN("Render texture format fallback: requested={} selected={} "
@@ -3458,7 +2681,14 @@ TextureHandle Renderer::CreateRenderTextureWithUsage(const RenderTextureDesc &de
   texture_desc.format = format_choice.selected_format;
   texture_desc.usage = usage | extra;
   texture_desc.optimized_clear_value = desc.optimized_clear_value;
-  auto texture = CreateRHITexture(device_, texture_desc);
+  return CreateRHITexture(device, texture_desc);
+}
+} // namespace
+
+TextureHandle Renderer::CreateRenderTextureWithUsage(const RenderTextureDesc &desc,
+                                                     RHITextureUsage extra) {
+  auto texture = AllocateRenderTexture(device_, desc, extra);
+  if (!texture) return INVALID_TEXTURE;
   RHISamplerDesc sampler_desc;
   sampler_desc.min_filter = desc.filter;
   sampler_desc.mag_filter = desc.filter;
@@ -3466,7 +2696,7 @@ TextureHandle Renderer::CreateRenderTextureWithUsage(const RenderTextureDesc &de
   sampler_desc.address_mode_v = desc.address_mode;
   sampler_desc.address_mode_w = desc.address_mode;
   auto sampler = CreateRHISampler(device_, sampler_desc);
-  if (!texture || !sampler) {
+  if (!sampler) {
     return INVALID_TEXTURE;
   }
 
@@ -3476,6 +2706,7 @@ TextureHandle Renderer::CreateRenderTextureWithUsage(const RenderTextureDesc &de
   resource.owned_texture = std::move(texture);
   resource.owned_sampler = std::move(sampler);
   resource.render_desc = desc;
+  resource.extra_usage = extra;
   resource.render_texture = true;
   const TextureHandle handle = handle_allocators_->textures.Allocate();
   textures_[handle] = std::move(resource);
@@ -3495,33 +2726,13 @@ bool Renderer::ResizeRenderTexture(TextureHandle texture, uint32_t width,
   }
   desc.width = width;
   desc.height = height;
-  const RenderTextureFormatChoice format_choice =
-      ChooseRenderTextureFormat(device_, desc);
-  if (!format_choice.supported) {
-    LOG_ERROR("Render texture resize format unsupported: requested={} "
-              "sampled={}",
-              static_cast<uint32_t>(desc.format), desc.sampled);
-    return false;
-  }
-  if (format_choice.selected_format != desc.format) {
-    LOG_WARN("Render texture resize format fallback: requested={} "
-             "selected={} sampled={}",
-             static_cast<uint32_t>(desc.format),
-             static_cast<uint32_t>(format_choice.selected_format),
-             desc.sampled);
-  }
-  const bool depth =
-      format_choice.selected_format == RHIFormat::D32_SFLOAT;
-  RHITextureUsage usage = depth ? RHITextureUsage::DepthAttachment
-                                : RHITextureUsage::ColorAttachment;
-  if (desc.sampled) {
-    usage = usage | RHITextureUsage::Sampled;
-  }
-  auto replacement = CreateRHITexture(device_, width, height,
-                                      format_choice.selected_format, usage);
-  if (!replacement) {
-    return false;
-  }
+  auto replacement = AllocateRenderTexture(device_, desc, it->second.extra_usage);
+  if (!replacement) return false;
+  // Preserve the logical handle and sampler. Recorded frames can still
+  // reference the previous allocation until all frame slots have retired.
+  TextureResource previous;
+  previous.owned_texture = std::move(it->second.owned_texture);
+  RetireTextureResource(std::move(previous));
   it->second.owned_texture = std::move(replacement);
   it->second.rhi_texture = it->second.owned_texture.get();
   it->second.render_desc = desc;
@@ -3595,6 +2806,10 @@ void Renderer::RetireTexture(TextureHandle texture) {
   TextureResource resource = std::move(found->second);
   textures_.erase(found);
   handle_allocators_->textures.Release(texture);
+  RetireTextureResource(std::move(resource));
+}
+
+void Renderer::RetireTextureResource(TextureResource resource) {
   if (!frame_bind_groups_.empty()) {
     retired_textures_.push_back({std::move(resource),
         FrameSlotRetirement(static_cast<uint32_t>(frame_bind_groups_.size()))});
@@ -7455,123 +6670,72 @@ bool Renderer::ReflectShaderModuleLayoutForBackend(
               ResourceLocator::Describe(location));
     return false;
   }
-  const ShaderDependencyValidationResult dependencies =
-      ValidateShaderSourceDependencies(*resource_locator_, resource_identifier);
-  if (!dependencies) {
-    LOG_ERROR("Unable to validate shader dependencies for '{}': {}",
-              resource_identifier, dependencies.message);
-    return false;
-  }
   const std::string file_path = PathToUtf8(location.physical_path);
-  SlangReflectionSourceSnapshot snapshot;
-  if (!ReadSlangReflectionSourceSnapshot(file_path, &snapshot)) {
+  const auto *reflection = render_detail::ReflectShaderArtifact(
+      {*resource_locator_, resource_identifier, file_path, entry_point, backend,
+       defines},
+      shader_reflection_cache_);
+  if (!reflection)
     return false;
-  }
-  const std::string cache_prefix =
-      BuildShaderReflectionCacheKey(file_path, entry_point, backend, defines) +
-      "|content=";
-  const std::string cache_key =
-      cache_prefix + snapshot.fingerprint;
-  auto cached = shader_reflection_cache_.find(cache_key);
-  if (cached != shader_reflection_cache_.end()) {
-    *out_layout = cached->second.layout;
-    *out_stage = cached->second.stage;
-    LOG_DEBUG("Shader reflection cache hit: {} (push={} bytes, "
-              "descriptors={})",
-              file_path, out_layout->push_constant_size,
-              out_layout->descriptor_bindings.size());
-    return true;
-  }
-
-  ShaderLayout reflected_layout;
-  RHIShaderStage reflected_stage = RHIShaderStage::Vertex;
-  if (!ReflectShaderModuleLayoutWithSlang(file_path, entry_point, backend,
-                                          &reflected_layout, &reflected_stage,
-                                          defines, snapshot)) {
-    return false;
-  }
-
-  ShaderReflectionCacheEntry entry;
-  entry.layout = std::move(reflected_layout);
-  entry.stage = reflected_stage;
-  // Keep one content generation per source/entry/backend/define layout key.
-  std::erase_if(shader_reflection_cache_, [&](const auto &cached_entry) {
-    return cached_entry.first.starts_with(cache_prefix);
-  });
-  auto cache_result =
-      shader_reflection_cache_.emplace(cache_key, std::move(entry));
-  *out_layout = cache_result.first->second.layout;
-  *out_stage = cache_result.first->second.stage;
-
-  LOG_DEBUG("Shader reflected with Slang: {} (push={} bytes, descriptors={})",
-            file_path, out_layout->push_constant_size,
-            out_layout->descriptor_bindings.size());
+  *out_layout = reflection->layout;
+  *out_stage = reflection->stage;
   return true;
 }
 
-ShaderLayout Renderer::MergeShaderLayouts(const ShaderLayout &vertex_layout,
-                                          const ShaderLayout &fragment_layout) {
-  ShaderLayout merged;
-  merged.push_constant_properties = vertex_layout.push_constant_properties;
-  merged.push_constant_size = vertex_layout.push_constant_size;
-  merged.push_constant_stage_flags = vertex_layout.push_constant_stage_flags;
-  merged.vertex_push_constant_binding =
-      vertex_layout.vertex_push_constant_binding;
+bool Renderer::MergeShaderLayouts(ShaderLayout &merged,
+                                  const ShaderLayout &fragment_layout) const {
   merged.fragment_push_constant_binding =
       fragment_layout.fragment_push_constant_binding;
-  merged.compute_push_constant_binding =
-      vertex_layout.compute_push_constant_binding;
-
-  std::unordered_set<std::string> property_names;
-  for (const auto &property : merged.push_constant_properties) {
-    property_names.insert(property.name);
-  }
   for (const auto &property : fragment_layout.push_constant_properties) {
-    if (property_names.insert(property.name).second) {
+    const auto *existing = FindProperty(merged, property.name);
+    if (!existing) {
       merged.push_constant_properties.push_back(property);
+    } else if (existing->offset != property.offset ||
+               existing->size != property.size ||
+               existing->type != property.type) {
+      LOG_ERROR("Shader stages disagree on transient property '{}'",
+                property.name);
+      return false;
     }
-    merged.push_constant_size =
-        std::max(merged.push_constant_size, property.offset + property.size);
   }
   merged.push_constant_size =
       std::max(merged.push_constant_size, fragment_layout.push_constant_size);
   merged.push_constant_stage_flags |= fragment_layout.push_constant_stage_flags;
 
-  merged.descriptor_bindings = vertex_layout.descriptor_bindings;
-  std::unordered_map<uint64_t, size_t> descriptor_indices;
-  for (size_t i = 0; i < merged.descriptor_bindings.size(); ++i) {
-    const auto &binding = merged.descriptor_bindings[i];
-    descriptor_indices.emplace(
-        (static_cast<uint64_t>(binding.set) << 32) |
-            (static_cast<uint64_t>(binding.descriptor_type) << 24) |
-            binding.binding,
-        i);
-  }
+  // Vulkan and WebGPU share a physical binding namespace. D3D12 and Metal
+  // can use the same register number for a texture and an unrelated buffer.
+  const auto backend = device_ ? device_->GetBackend() : RHIBackend::Vulkan;
+  const bool shared_slots = backend == RHIBackend::Vulkan ||
+                            backend == RHIBackend::WebGPU;
+  auto &bindings = merged.descriptor_bindings;
   for (const auto &binding : fragment_layout.descriptor_bindings) {
-    const uint64_t key =
-        (static_cast<uint64_t>(binding.set) << 32) |
-        (static_cast<uint64_t>(binding.descriptor_type) << 24) |
-        binding.binding;
-    const auto existing = descriptor_indices.find(key);
-    if (existing == descriptor_indices.end()) {
-      descriptor_indices.emplace(key, merged.descriptor_bindings.size());
-      merged.descriptor_bindings.push_back(binding);
+    const auto existing = std::find_if(
+        bindings.begin(), bindings.end(), [&](const auto &candidate) {
+          return candidate.set == binding.set &&
+                 candidate.binding == binding.binding &&
+                 (shared_slots ||
+                  candidate.descriptor_type == binding.descriptor_type);
+        });
+    if (existing == bindings.end()) {
+      bindings.push_back(binding);
       continue;
     }
-    auto &merged_binding = merged.descriptor_bindings[existing->second];
-    merged_binding.stage_flags |= binding.stage_flags;
-    if (merged_binding.sampler_binding == UINT32_MAX) {
-      merged_binding.sampler_binding = binding.sampler_binding;
-    } else if (binding.sampler_binding != UINT32_MAX &&
-               merged_binding.sampler_binding != binding.sampler_binding) {
-      LOG_ERROR("Shader stages disagree on sampler register for set {} "
-                "binding {} (s{} versus s{})",
-                binding.set, binding.binding, merged_binding.sampler_binding,
-                binding.sampler_binding);
+    if (existing->descriptor_type != binding.descriptor_type ||
+        existing->descriptor_count != binding.descriptor_count ||
+        existing->texture_dimension != binding.texture_dimension ||
+        existing->unfilterable_float != binding.unfilterable_float ||
+        (existing->sampler_binding != UINT32_MAX &&
+         binding.sampler_binding != UINT32_MAX &&
+         existing->sampler_binding != binding.sampler_binding)) {
+      LOG_ERROR("Incompatible shader bindings '{}' and '{}' at set {} slot {}",
+                existing->name, binding.name, binding.set, binding.binding);
+      return false;
     }
+    if (existing->sampler_binding == UINT32_MAX)
+      existing->sampler_binding = binding.sampler_binding;
+    existing->stage_flags |= binding.stage_flags;
   }
-
-  return merged;
+  return true;
 }
 
 void Renderer::FillBuiltinPushConstants(

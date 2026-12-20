@@ -76,6 +76,7 @@ enum class ShaderTextureDimension : uint8_t {
   Unknown,
   Texture2D,
   TextureCube,
+  Texture2DArray,
 };
 
 /** Reflected descriptor-set binding used to build material layouts. */
@@ -90,6 +91,7 @@ struct ShaderDescriptorBinding {
   uint32_t descriptor_count = 1;
   uint32_t stage_flags = 0;
   ParameterId id;
+  bool unfilterable_float = false;
 };
 
 /** Complete reflection output for one shader entry point. */
@@ -104,6 +106,8 @@ struct ShaderLayout {
   uint32_t vertex_push_constant_binding = 0;
   uint32_t fragment_push_constant_binding = 0;
   uint32_t compute_push_constant_binding = 0;
+  /** False for procedural vertices using only vertex/instance IDs. */
+  bool uses_vertex_input = true;
 };
 
 } // namespace leisure

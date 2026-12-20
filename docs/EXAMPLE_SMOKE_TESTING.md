@@ -14,7 +14,19 @@ The smoke runner currently covers:
 - `post_processing`
 - `pbr_refraction`
 - `pbr_scattering`
-- `gaussian_splatting` (offline `--synthetic --no-ui`; optional Bonsai captures are documented in `examples/gaussian_splatting/README.md`)
+- `gaussian_splatting_synthetic` (offline, two built-in Gaussians)
+- `gaussian_splatting_bonsai` (opt in with a local Bonsai model)
+
+The default native smoke set includes the synthetic scene and omits Bonsai.
+To test both scenes, build both targets, [prepare the Bonsai asset](../examples/gaussian_splatting/README.md)
+and pass the two target names explicitly. Set `--bin-dir` to the directory
+containing the executables, such as `build/bin/Debug` for Visual Studio.
+
+```sh
+python tools/example_smoke_runner.py --bin-dir build/bin --examples gaussian_splatting_synthetic,gaussian_splatting_bonsai
+```
+
+Keep separate baseline images and manifest keys for the two target names.
 
 The `retained_runtime_ui` example has a dedicated screenshot validator because
 it checks UI layout regions rather than scene geometry or perf-report schema.

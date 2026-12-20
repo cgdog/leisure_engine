@@ -36,6 +36,28 @@
 #include <utility>
 #include <vector>
 
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+
+// JSPI suspends Run's C++ stack, including the caller-owned Application.
+// Yield between ticks so the browser can present the canvas and dispatch input.
+EM_ASYNC_JS(double, WaitForWebFrame, (double earliest_ms), {
+  let now;
+  do {
+    now = await new Promise(requestAnimationFrame);
+  } while (now + 0.5 < earliest_ms);
+  return now;
+});
+
+EM_JS(void, ReportWebFailure, (const char* description), {
+  const message = UTF8ToString(description);
+  console.error(message);
+  if (typeof Module['onAbort'] === "function") {
+    Module['onAbort'](message);
+  }
+});
+#endif
+
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -79,6 +101,9 @@ RHINativeSurface ToRHINativeSurface(const WindowNativeHandle &window_handle) {
     break;
   case WindowNativeHandleType::MacOSMetalLayer:
     surface.type = RHINativeSurfaceType::MacOSMetalLayer;
+    break;
+  case WindowNativeHandleType::WebCanvas:
+    surface.type = RHINativeSurfaceType::WebCanvas;
     break;
   case WindowNativeHandleType::Unknown:
   default:
@@ -222,7 +247,9 @@ struct Engine::FrameRunContext {
       if (engine->application_) {
         engine->application_->OnSuspendedTick(*engine);
       }
+#if !defined(__EMSCRIPTEN__)
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
+#endif
       *last_time = std::chrono::high_resolution_clock::now();
       return true;
     }
@@ -1224,6 +1251,9 @@ Engine::FailInitialization(EngineInitializationStage stage,
       .message = std::move(message),
   };
   LOG_ERROR("{}", result.message);
+#if defined(__EMSCRIPTEN__)
+  ReportWebFailure(result.message.c_str());
+#endif
   if (window_reveal_after_first_present_pending_ && window_) {
     CancelPendingFirstPresentPresentation("initialization failure");
   }
@@ -1612,6 +1642,12 @@ bool Engine::InitializeGraphics(const EngineConfig &config) {
 }
 
 bool Engine::InitializeUserInterfaces(const EngineConfig &config) {
+#if defined(__EMSCRIPTEN__)
+  // Browsers cannot open desktop system fonts. Append the optional package
+  // font after application-provided paths, retaining each UI's built-in fallback.
+  config_.ui_font_paths.push_back(
+      PathToUtf8(runtime_paths_->EngineResourceRoot() / "fonts" / "ui.ttf"));
+#endif
   const bool needs_performance_overlay = config_.enable_performance_stats &&
                                          config_.performance_stats.show_overlay;
   if (config_.enable_tool_ui || needs_performance_overlay) {
@@ -1777,6 +1813,17 @@ void Engine::RunApplication(Application *application) {
 #endif
   // Tick owns application shutdown and releases the borrowed Application.
   // A request received between frames must still pass through that path.
+#if defined(__EMSCRIPTEN__)
+  double earliest_ms = 0.0;
+  for (;;) {
+    const double frame_ms = WaitForWebFrame(earliest_ms);
+    if (!TickApplication(application)) {
+      break;
+    }
+    const double limit = GetFrameRateLimit();
+    earliest_ms = limit > 0.0 ? frame_ms + 1000.0 / limit : 0.0;
+  }
+#else
   for (;;) {
     const auto frame_start = std::chrono::high_resolution_clock::now();
     if (!TickApplication(application)) {
@@ -1816,6 +1863,7 @@ void Engine::RunApplication(Application *application) {
       std::this_thread::yield();
     }
   }
+#endif
   LOG_INFO("Engine loop ended");
 }
 
@@ -1920,7 +1968,9 @@ bool Engine::TickApplication(Application *application) {
       return false;
     }
     tick_last_time_ = std::chrono::high_resolution_clock::now();
+#if !defined(__EMSCRIPTEN__)
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
+#endif
     return true;
   }
   bool executed = false;
@@ -1947,6 +1997,9 @@ bool Engine::TickApplication(Application *application) {
     CancelPendingFirstPresentPresentation("frame execution failure");
     stop_running_application();
     state_ = EngineState::Failed;
+#if defined(__EMSCRIPTEN__)
+    ReportWebFailure("Engine frame failed. See the browser console for details.");
+#endif
     return false;
   }
   return executed;

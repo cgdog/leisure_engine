@@ -27,7 +27,7 @@ def digest(path):
 
 def has_example(directory):
     return any((directory / name).is_file()
-               for name in ("gaussian_splatting.exe", "gaussian_splatting"))
+               for name in ("gaussian_splatting_bonsai.exe", "gaussian_splatting_bonsai"))
 
 
 def default_targets(root):

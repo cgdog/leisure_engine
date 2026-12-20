@@ -10,9 +10,6 @@ target_sources(${engine_name}
     src/core/world.cpp
     src/core/build_contract.cpp
     src/core/window_factory.cpp
-    src/core/platform/desktop/glfw_window.cpp
-    src/core/platform/desktop/framebuffer_transparency_transaction.h
-    src/core/platform/desktop/startup_topmost_lease.h
     src/core/frame_scheduler.cpp
     src/core/runtime_paths.cpp
     src/core/resource_locator.cpp
@@ -42,7 +39,6 @@ target_sources(${engine_name}
     src/render/post_process_asset.cpp
     src/render/deferred_rendering.cpp
     src/render/particle_system.cpp
-    src/render/shader_compiler.cpp
     src/render/shader_asset.cpp
     src/render/cascaded_shadow_map.cpp
     src/render/local_shadow_map.cpp
@@ -56,6 +52,7 @@ target_sources(${engine_name}
     src/ui/overlay_ui.cpp
     src/ui/overlay_renderer.cpp
     src/ui/overlay_text_layout.cpp
+    src/ui/imgui_layer.cpp
     src/ui/audio_debug_ui.cpp
     src/ui/performance_stats_ui.cpp
     src/ui/null_tool_ui_backend.cpp
@@ -76,18 +73,42 @@ set_source_files_properties(
         "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-w>")
 
 # Platform detection and definitions
-if(APPLE)
+if(EMSCRIPTEN)
+    target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_WEB)
+    target_sources(${engine_name} PRIVATE
+        src/core/platform/web/web_window.cpp
+        src/render/web_shader_artifact.cpp)
+else()
     target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
-elseif(WIN32)
-    target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
+    target_sources(${engine_name} PRIVATE
+        src/core/platform/desktop/glfw_window.cpp
+        src/core/platform/desktop/framebuffer_transparency_transaction.h
+        src/core/platform/desktop/startup_topmost_lease.h
+        src/render/shader_compiler.cpp
+        src/render/slang_shader_artifact.cpp)
+    target_link_libraries(${engine_name} PRIVATE slang::slang)
+    find_package(Threads REQUIRED)
+    target_link_libraries(${engine_name} PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+endif()
+if(WIN32)
     target_sources(${engine_name} PRIVATE src/ui/windows_text_shaper.cpp)
     target_link_libraries(${engine_name} PUBLIC Shell32 Imm32 Dwmapi PRIVATE dwrite)
-elseif(UNIX AND NOT APPLE)
-    target_compile_definitions(${engine_name} PRIVATE LEISURE_PLATFORM_DESKTOP)
 endif()
 
 # Compile every backend supported by the target platform. Runtime selection is
 # controlled exclusively by EngineConfig::graphics_backend.
+if("WEBGPU" IN_LIST LEISURE_RHI_BACKENDS)
+    target_compile_definitions(${engine_name} PRIVATE LEISURE_RHI_WEBGPU)
+    target_sources(${engine_name} PRIVATE
+        src/rhi/backend/webgpu/webgpu_device.cpp
+        src/rhi/backend/webgpu/webgpu_resources.cpp
+        src/rhi/backend/webgpu/webgpu_pipeline.cpp
+        src/rhi/backend/webgpu/webgpu_commands.cpp
+        src/rhi/backend/webgpu/webgpu_ibl.cpp
+        src/ui/webgpu_imgui_layer.cpp)
+    target_link_libraries(${engine_name} PRIVATE leisure_webgpu leisure_imgui)
+endif()
+
 if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
     target_compile_definitions(${engine_name} PRIVATE LEISURE_RHI_VULKAN)
     target_sources(${engine_name}
@@ -102,7 +123,7 @@ if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS)
         src/rhi/backend/vulkan/vulkan_rhi_texture.cpp
         src/rhi/backend/vulkan/vulkan_rhi_descriptor.cpp
         src/rhi/backend/vulkan/vulkan_ibl_baker.cpp
-        src/ui/imgui_layer.cpp
+        src/ui/vulkan_imgui_layer.cpp
     )
     if(WIN32)
         target_sources(${engine_name}
@@ -232,20 +253,8 @@ if("METAL" IN_LIST LEISURE_RHI_BACKENDS)
     target_compile_options(${engine_name} PRIVATE
         "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
 endif()
-set(_leisure_has_window_rhi_backend FALSE)
-if("VULKAN" IN_LIST LEISURE_RHI_BACKENDS OR
-   "METAL" IN_LIST LEISURE_RHI_BACKENDS OR
-   "D3D12" IN_LIST LEISURE_RHI_BACKENDS)
-    set(_leisure_has_window_rhi_backend TRUE)
-endif()
-if(NOT _leisure_has_window_rhi_backend)
-    target_link_libraries(${engine_name} PRIVATE glfw)
-endif()
 target_link_libraries(${engine_name} PRIVATE Jolt)
 target_link_libraries(${engine_name} PRIVATE leisure_tinyexr ktx_read leisure_ufbx)
-target_link_libraries(${engine_name} PRIVATE slang::slang)
-find_package(Threads REQUIRED)
-target_link_libraries(${engine_name} PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 if(WIN32)
     target_link_libraries(${engine_name} PRIVATE winmm)
 endif()
@@ -264,14 +273,16 @@ endif()
 target_link_libraries(${engine_name} PUBLIC glm::glm)
 target_compile_definitions(${engine_name} PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE=1)
 
-# Set log configs
+# Keep diagnostics visible in the browser console for the optimized Web build.
 target_link_libraries(${engine_name} PUBLIC spdlog::spdlog_header_only)
+if(EMSCRIPTEN)
+    set(leisure_release_log_level SPDLOG_LEVEL_INFO)
+else()
+    set(leisure_release_log_level SPDLOG_LEVEL_OFF)
+endif()
 target_compile_definitions(${engine_name}
     PRIVATE
-    $<$<CONFIG:Release>:SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_OFF>
-)
-target_compile_definitions(${engine_name}
-    PRIVATE
+    $<$<CONFIG:Release>:SPDLOG_ACTIVE_LEVEL=${leisure_release_log_level}>
     $<$<CONFIG:Debug>:SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_DEBUG>
 )
 
@@ -325,6 +336,11 @@ if(LEISURE_BUILD_BENCHMARKS)
 endif()
 
 if(LEISURE_BUILD_TESTS)
+    add_executable(leisure_rhi_conformance_tests tests/rhi_conformance_tests.cpp)
+    target_link_libraries(leisure_rhi_conformance_tests PRIVATE leisure_engine GTest::gtest)
+endif()
+
+if(LEISURE_BUILD_TESTS AND NOT EMSCRIPTEN)
     foreach(path_suite utf8_path shader_unicode_path)
         add_executable(leisure_${path_suite}_tests tests/${path_suite}_tests.cpp)
         target_link_libraries(leisure_${path_suite}_tests PRIVATE leisure_engine GTest::gtest_main)
@@ -732,16 +748,6 @@ if(LEISURE_BUILD_TESTS)
         COMMAND leisure_rhi_texture_readback_tests
     )
 
-    add_executable(leisure_rhi_conformance_tests)
-    target_sources(leisure_rhi_conformance_tests
-        PRIVATE
-            tests/rhi_conformance_tests.cpp
-    )
-    target_link_libraries(leisure_rhi_conformance_tests
-        PRIVATE
-            leisure_engine
-            GTest::gtest
-    )
     add_test(
         NAME leisure_rhi_conformance_tests
         COMMAND leisure_rhi_conformance_tests

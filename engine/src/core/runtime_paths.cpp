@@ -46,6 +46,11 @@ std::optional<std::filesystem::path> DiscoverExecutable(std::string* error) {
         return Normalize(buffer.c_str());
     }
     SetError(error, "_NSGetExecutablePath failed to discover the executable");
+#elif defined(__EMSCRIPTEN__)
+    // The package mounts resources at /resources in the virtual file system,
+    // independently of the URL and the name of the generated wasm module.
+    (void)error;
+    return std::filesystem::path("/leisure.wasm");
 #elif defined(__linux__)
     std::array<char, 4096> buffer{};
     const ssize_t length =

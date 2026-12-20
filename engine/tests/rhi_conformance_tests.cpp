@@ -3,7 +3,11 @@
 #include <leisure/rhi/rhi_constants.h>
 #include <leisure/rhi/rhi_factory.h>
 
-#include "../src/render/shader_compiler.h"
+#include "../src/render/shader_artifact.h"
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -159,47 +163,23 @@ std::string BackendNameFromTestName(std::string_view test_name) {
 }
 
 std::filesystem::path ConformanceShaderPath(const char *shader_name) {
+#ifdef __EMSCRIPTEN__
+  return std::filesystem::path("/tests/shaders/conformance") / shader_name;
+#else
   return std::filesystem::path(__FILE__).parent_path() / "assets" / "shaders" /
          "conformance" / shader_name;
+#endif
 }
 
-RHIShaderTarget ShaderTargetForBackend(RHIBackend backend) {
-  switch (backend) {
-  case RHIBackend::Vulkan:
-    return RHIShaderTarget::SPIRV;
-  case RHIBackend::Metal:
-    return RHIShaderTarget::MetalMSL;
-  case RHIBackend::D3D12:
-    return RHIShaderTarget::DXIL;
-  default:
-    return RHIShaderTarget::Unknown;
-  }
-}
-
-RHIShaderArtifact ConformanceShaderArtifact(const char *compiled_shader_name,
+RHIShaderArtifact ConformanceShaderArtifact(const char *shader_name,
                                             RHIShaderStage stage,
                                             RHIBackend backend) {
-  const std::filesystem::path compiled_path =
-      ConformanceShaderPath(compiled_shader_name);
-  std::filesystem::path source_path = compiled_path;
-  if (source_path.extension() == ".spv") {
-    source_path.replace_extension(".slang");
-  }
-
   RHIShaderArtifact artifact;
   artifact.stage = stage;
-  artifact.target = ShaderTargetForBackend(backend);
-  artifact.source_path = source_path.string();
-  if (backend == RHIBackend::Vulkan) {
-    artifact.artifact_path = compiled_path.string();
-  } else if (backend == RHIBackend::D3D12) {
-    auto compilation = ShaderCompiler::CompileSlangToBinary(
-        artifact.source_path, artifact.target, artifact.entry_point);
-    if (compilation) {
-      artifact.binary = std::move(compilation.value);
-    }
-  }
-  artifact.entry_point = "main";
+  artifact.target = RHIShaderTargetForBackend(backend);
+  artifact.source_path = ConformanceShaderPath(shader_name).string();
+  EXPECT_TRUE(render_detail::LoadShaderArtifactPayload(artifact, false))
+      << artifact.source_path;
   return artifact;
 }
 
@@ -736,6 +716,8 @@ std::unique_ptr<IRHIDevice> CreateInitializedDevice(RHIBackend backend) {
 
   auto device = CreateRHIDevice(config);
   if (!device || !device->Initialize()) {
+    if (backend == RHIBackend::WebGPU)
+      ADD_FAILURE() << "WebGPU adapter or device initialization failed";
     return nullptr;
   }
   return device;
@@ -824,6 +806,15 @@ TEST_P(RHIConformanceTest, MemorySnapshotIsInternallyConsistent) {
                  << " device";
   }
   const RHIMemorySnapshot snapshot = device->GetMemorySnapshot();
+  if (GetParam() == RHIBackend::WebGPU) {
+    // A browser exposes binding limits but no adapter heap budget or
+    // allocation statistics. Never present a resource limit as free VRAM.
+    EXPECT_FALSE(snapshot.available);
+    EXPECT_FALSE(snapshot.allocator_details_available);
+    EXPECT_EQ(snapshot.budget_bytes, 0u);
+    EXPECT_EQ(snapshot.usage_bytes, 0u);
+    return;
+  }
   EXPECT_TRUE(snapshot.available);
   EXPECT_GT(snapshot.budget_bytes, 0u);
   if (snapshot.allocator_details_available) {
@@ -872,6 +863,37 @@ TEST_P(RHIConformanceTest, QueueWaitsAndSignalsMonotonicTimelineValues) {
   EXPECT_GE(producer_fence->GetCompletedValue(), 7u);
   EXPECT_GE(completion_fence->GetCompletedValue(), 11u);
 }
+
+#if defined(__EMSCRIPTEN__)
+TEST_P(RHIConformanceTest, RejectsInvalidResourcesAndNonmonotonicSubmission) {
+  auto device = CreateInitializedDevice(GetParam());
+  ASSERT_TRUE(device);
+  EXPECT_FALSE(CreateRHIBuffer(device.get(), {.size = 0}));
+  RHITextureDataDesc desc;
+  desc.width = desc.height = 8;
+  desc.mip_levels = 5;
+  EXPECT_FALSE(CreateRHITexture(device.get(), desc));
+  auto upload = BeginRHITextureUpload(device.get(), desc);
+  ASSERT_TRUE(upload);
+  EXPECT_EQ(upload->Poll(), RHITextureUploadStatus::Failed);
+  EXPECT_FALSE(upload->TakeTexture());
+
+  auto *queue = device->GetQueue(RHIQueueType::Graphics);
+  ASSERT_TRUE(queue);
+  auto fence = device->CreateTimelineFence(1);
+  auto commands = device->CreateCommandBuffer();
+  ASSERT_TRUE(fence && commands && commands->Begin() && commands->End());
+  RHISubmitInfo submit;
+  submit.command_buffers = {commands.get()};
+  submit.signal_fences = {{fence.get(), 3}, {fence.get(), 2}};
+  EXPECT_FALSE(queue->Submit(submit));
+  EXPECT_EQ(fence->GetCompletedValue(), 1u);
+  submit.signal_fences.resize(1);
+  ASSERT_TRUE(queue->Submit(submit));
+  EXPECT_TRUE(fence->Wait(3));
+  EXPECT_EQ(fence->GetCompletedValue(), 3u);
+}
+#endif
 
 TEST_P(RHIConformanceTest, TimestampQueryPoolRecordsMonotonicTicks) {
   auto device = CreateInitializedDevice(GetParam());
@@ -1019,7 +1041,12 @@ TEST_P(RHIConformanceTest, TextureUploadTicketOwnsSourceUntilCompletion) {
       std::chrono::steady_clock::now() + std::chrono::seconds(5);
   while (status == RHITextureUploadStatus::InProgress &&
          std::chrono::steady_clock::now() < deadline) {
+#ifdef __EMSCRIPTEN__
+    // Let the browser deliver WebGPU completion callbacks on the main thread.
+    emscripten_sleep(0);
+#else
     std::this_thread::yield();
+#endif
     status = upload->Poll();
   }
   ASSERT_EQ(status, RHITextureUploadStatus::Complete);
@@ -1269,11 +1296,11 @@ TEST_P(RHIConformanceTest, SecondaryCommandBuffersPreserveOrderedRendering) {
 
   auto vertex_shader = CreateRHIShader(
       device.get(),
-      ConformanceShaderArtifact("depth_test.vert.spv", RHIShaderStage::Vertex,
+      ConformanceShaderArtifact("depth_test.vert.slang", RHIShaderStage::Vertex,
                                 GetParam()));
   auto fragment_shader = CreateRHIShader(
       device.get(),
-      ConformanceShaderArtifact("depth_test.frag.spv",
+      ConformanceShaderArtifact("depth_test.frag.slang",
                                 RHIShaderStage::Fragment, GetParam()));
   ASSERT_NE(vertex_shader, nullptr);
   ASSERT_NE(fragment_shader, nullptr);
@@ -1604,11 +1631,11 @@ TEST_P(RHIConformanceTest, ShaderWrittenMultipleRenderTargets) {
 
   auto vertex_shader = CreateRHIShader(
       device.get(),
-      ConformanceShaderArtifact("depth_test.vert.spv", RHIShaderStage::Vertex,
+      ConformanceShaderArtifact("depth_test.vert.slang", RHIShaderStage::Vertex,
                                 GetParam()));
   auto fragment_shader = CreateRHIShader(
       device.get(),
-      ConformanceShaderArtifact("mrt_test.frag.spv", RHIShaderStage::Fragment,
+      ConformanceShaderArtifact("mrt_test.frag.slang", RHIShaderStage::Fragment,
                                 GetParam()));
   ASSERT_NE(vertex_shader, nullptr);
   ASSERT_NE(fragment_shader, nullptr);
@@ -1834,11 +1861,11 @@ TEST_P(RHIConformanceTest, GeometryDepthTestAndWrite) {
 
   auto vertex_shader = CreateRHIShader(
       device.get(),
-      ConformanceShaderArtifact("depth_test.vert.spv", RHIShaderStage::Vertex,
+      ConformanceShaderArtifact("depth_test.vert.slang", RHIShaderStage::Vertex,
                                 GetParam()));
   auto fragment_shader = CreateRHIShader(
       device.get(),
-      ConformanceShaderArtifact("depth_test.frag.spv", RHIShaderStage::Fragment,
+      ConformanceShaderArtifact("depth_test.frag.slang", RHIShaderStage::Fragment,
                                 GetParam()));
   ASSERT_NE(vertex_shader, nullptr);
   ASSERT_NE(fragment_shader, nullptr);
@@ -1976,7 +2003,7 @@ TEST_P(RHIConformanceTest, ComputeWriteBufferAndReadback) {
 
   auto compute_shader = CreateRHIShader(
       device.get(),
-      ConformanceShaderArtifact("compute_write.comp.spv",
+      ConformanceShaderArtifact("compute_write.comp.slang",
                                 RHIShaderStage::Compute, GetParam()));
   ASSERT_NE(compute_shader, nullptr);
   ASSERT_TRUE(compute_shader->IsValid());

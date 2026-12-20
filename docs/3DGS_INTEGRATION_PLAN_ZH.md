@@ -1,6 +1,6 @@
 # Leisure Engine 3D Gaussian Splatting 接入方案
 
-状态：基础 Forward 路线已实现（2026-11-03），包含 Bonsai example、D3D12/Vulkan 运行验证。本文保留原始分阶段设计；实际接口、验证覆盖和后续缺项以 [实现说明](3DGS_IMPLEMENTATION_ZH.md) 为准，不能把下文全部验收项视为已完成。
+基础 Forward 路线已于 2026-11-03 实现并在 D3D12/Vulkan 上运行验证。当前提供[合成测试和 Bonsai 两个独立示例](../examples/gaussian_splatting/README.md)。本文保留原始分阶段设计，实际接口、验证覆盖和后续缺项以 [实现说明](3DGS_IMPLEMENTATION_ZH.md) 为准。
 
 - 编写日期：2026-10-31。
 - 代码基线：本地 `feat/3dgs` 分支，提交 `1b9b8fe4dd8beb12c5d37294e565db291c3a42fc`。
@@ -462,13 +462,13 @@ tile 与四边形应共用资产、投影/SH 数学、质量配置和场景合�
 - 新增 PLY loader、CPU result、导入 settings、缓存 key 和坏数据诊断。
 - 新增 renderer Gaussian handle/资源池，GPU 静态 Buffer chunk 上传与失败清理。
 - 新增组件、Scene 提取和 `RenderFrameData` submission；两个场景实例共享一份源数据。
-- 加载路径使用 `game://gaussians/...`，支持中文物理路径；小资产和许可说明进入示例。
+- 加载路径使用 `game://gaussian_splatting/...`，支持中文物理路径，小资产和许可说明随示例提供。
 
 验收：格式错误可定位；加载/卸载不泄漏；过期 handle 不解析到新资源；变换、可见性和 layer 提取正确。
 
 ### M2：最小 GPU 画面
 
-- 新增 `gaussian_splatting` 示例和 renderer 内部基础路径，已有默认管线在存在 GS 时创建 HDR 输出。
+- 使用 `gaussian_splatting_synthetic` 验证 renderer 内部基础路径，已有默认管线在存在 GS 时创建 HDR 输出。
 - 实现 Slang 协方差投影、SH0、屏幕四边形、预乘 Alpha、opaque depth test，并接通只读 depth attachment 的图/RHI 契约。
 - 用少量高斯 CPU 参考排序帮助确认结果；该模式留作 debug，不作为性能路径。
 - ToolUI 显示点数、颜色模式、无排序/有排序、中心点/椭圆、单点索引和错误计数。
@@ -479,7 +479,7 @@ tile 与四边形应共用资产、投影/SH 数学、质量配置和场景合�
 
 - 实现稳定 radix sort 与多级 scan，各阶段图内同步；完成 SH1–SH3 与实例旋转后的方向求值。
 - 多资产/多实例统一排序，使用固定输入容量绘制；GPU 工作集按 frame slot 隔离。
-- 建立 1 万、10 万、100 万点档位；记录实际设备名、分辨率、点数、覆盖率和各 pass 耗时。
+- 使用 `gaussian_splatting_bonsai` 检查真实场景，另建立 1 万、10 万、100 万点档位，记录实际设备名、分辨率、点数、覆盖率和各 pass 耗时。
 
 验收：随机/重复 key 的排序结果与 CPU 一致；无逐帧同步回读；连续相机移动不出现因为排序稳定性错误造成的闪烁；真实 PLY 的形状与视角变化可对照。
 
@@ -528,10 +528,10 @@ tile 与四边形应共用资产、投影/SH 数学、质量配置和场景合�
 | `engine/include/leisure/render/render_graph.h`、`engine/src/render/render_graph.cpp` | 必要的只读 depth attachment 便利接口/验证；复用现有 Buffer 图能力 |
 | `engine/include/leisure/rhi/rhi_command_buffer.h`、`engine/src/rhi/backend/` 下三个后端 | 只读 depth attachment 的录制语义、合法 view/state 和 conformance；不只改 graph 枚举 |
 | `engine/shaders/gaussian_splatting/`（新增） | project、radix histogram/scan/scatter、splat vertex/fragment 和共享布局 |
-| `examples/gaussian_splatting/`（新增） | viewer、ToolUI、合成小资产、相机轨迹、许可说明 |
+| `examples/gaussian_splatting/`（新增） | 合成测试和 Bonsai 两个入口，共用查看器、ToolUI 和相机控制，附小型 PLY 和许可说明 |
 | `engine/tests/gaussian_*_tests.cpp`（新增） | loader、数学、排序、图依赖、资源/场景集成验证 |
 | `engine/CMakeLists.txt`、`examples/CMakeLists.txt`、shader 编译与 manifest 规则 | 注册源文件、测试、示例和 shader artifacts；检查新增子目录是否被构建规则覆盖 |
-| `tools/example_smoke_runner.py` 及相关 baseline 配置 | 把新示例加入固定截图/性能报告流程 |
+| `tools/example_smoke_runner.py` 及相关 baseline 配置 | 固定截图和性能报告默认覆盖合成示例，准备好实景模型后可显式选择 Bonsai |
 
 RHI 的 indirect / storage texture 改动只在 M6 选择对应优化时增加，不作为基础四边形路径的先决条件。
 
@@ -557,21 +557,21 @@ RHI 的 indirect / storage texture 改动只在 M6 选择对应优化时增加�
 
 ### 12.3 开发时的检查命令
 
-遵循 [现有 smoke 流程](EXAMPLE_SMOKE_TESTING.md)。基础目标已经提供；多配置生成器的执行文件位于 `build/bin/Debug`，最新可运行命令见 [示例说明](../examples/gaussian_splatting/README.md)：
+以下命令使用 Windows 多配置生成器，适用于[离线 smoke 流程](EXAMPLE_SMOKE_TESTING.md)。准备和运行 Bonsai 的步骤见[示例说明](../examples/gaussian_splatting/README.md)。
 
 ```powershell
 cmake -S . -B build -DLEISURE_BUILD_TESTS=ON
-cmake --build build --config Debug --target gaussian_splatting
+cmake --build build --config Debug --target gaussian_splatting_synthetic leisure_gaussian_tests leisure_gaussian_gpu_tests leisure_render_graph_tests leisure_resource_locator_tests
 ctest --test-dir build -C Debug -R "gaussian|render_graph|resource_locator" --output-on-failure
 ```
 
 引擎 shader 仍用仓库 `engine/shaders/compile_shaders.sh` 工作流，并更新相应 manifest；Windows runtime asset 构建还要验证 DXIL。新增 GPU 数学/排序测试须验证真实设备执行结果，不能只有 mock dispatch。
 
-示例接入共享 runtime options 后，实际可执行文件路径以当前生成器输出为准：
+使用相同的合成数据、时间步和截图帧对比两个原生后端。
 
 ```powershell
-.\build\bin\gaussian_splatting.exe --graphics-backend=d3d12 --fixed-frame 60 --fixed-dt 0.0166667 --screenshot artifacts/3dgs/d3d12.png --exit-after-screenshot --perf-report artifacts/3dgs/d3d12.json
-.\build\bin\gaussian_splatting.exe --graphics-backend=vulkan --fixed-frame 60 --fixed-dt 0.0166667 --screenshot artifacts/3dgs/vulkan.png --exit-after-screenshot --perf-report artifacts/3dgs/vulkan.json
+.\build\bin\Debug\gaussian_splatting_synthetic.exe --graphics-backend=d3d12 --no-ui --fixed-frame 60 --fixed-dt 0.0166667 --screenshot artifacts/3dgs/synthetic-d3d12.bmp --exit-after-screenshot --perf-report artifacts/3dgs/synthetic-d3d12.json
+.\build\bin\Debug\gaussian_splatting_synthetic.exe --graphics-backend=vulkan --no-ui --fixed-frame 60 --fixed-dt 0.0166667 --screenshot artifacts/3dgs/synthetic-vulkan.bmp --exit-after-screenshot --perf-report artifacts/3dgs/synthetic-vulkan.json
 ```
 
 还要跑相关现有 `post_processing`、`pbr_refraction`、`render_texture` 回归；所有权改动运行 `tools/check_shared_ptr_allowlist.py`。公共 API 添加说明，能力变化同步仓库技能。纯本文档变更无需编译引擎。

@@ -568,7 +568,7 @@ bool BakeEnvironmentIBLWithVulkan(IRHIDevice* device,
                                   int hdr_width,
                                   int hdr_height,
                                   uint32_t env_cube_size,
-                                  VulkanIBLBakeResult* out_result) {
+                                  RHIEnvironmentIBLBakeResult* out_result) {
     if (!device || !hdr_data || hdr_width <= 0 || hdr_height <= 0 || !out_result) {
         return false;
     }

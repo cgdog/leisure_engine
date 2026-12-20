@@ -132,8 +132,10 @@ namespace leisure {
         std::string window_title = "Leisure Engine";
         /** Graphics backend selected when this Engine instance starts. */
         RHIBackend graphics_backend = GetPlatformDefaultRHIBackend();
+        /** Prefer high-performance graphics unless explicitly overridden.
+         * Browser WebGPU treats this as a hint and controls final selection. */
         RHIAdapterPreference graphics_adapter_preference =
-            RHIAdapterPreference::Default;
+            kDefaultRHIAdapterPreference;
         /** Optional zero-based index in the selected backend's ordered list
          * of compatible graphics adapters. */
         std::optional<uint32_t> graphics_adapter_index;

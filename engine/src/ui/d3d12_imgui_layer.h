@@ -46,6 +46,9 @@ public:
     bool BeginWindow(std::string_view title) override;
     void EndWindow() override;
     bool IsWindowFocused() const override;
+    void ClearWindowFocus() override {
+        if (initialized_) ImGui::SetWindowFocus(nullptr);
+    }
     bool BeginMainMenuBar() override;
     void EndMainMenuBar() override;
     bool BeginMenu(std::string_view label, bool enabled = true) override;

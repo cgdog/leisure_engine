@@ -45,13 +45,19 @@ TEST(ExampleRuntimeOptionsTest, ParsesGraphicsBackendForms) {
     ASSERT_TRUE(vulkan.valid) << vulkan.error_message;
     EXPECT_TRUE(vulkan.has_graphics_backend);
     EXPECT_EQ(vulkan.graphics_backend, RHIBackend::Vulkan);
+
+    const ExampleRuntimeOptions webgpu =
+        Parse({"example", "--graphics-backend=WebGPU"});
+    ASSERT_TRUE(webgpu.valid) << webgpu.error_message;
+    EXPECT_TRUE(webgpu.has_graphics_backend);
+    EXPECT_EQ(webgpu.graphics_backend, RHIBackend::WebGPU);
 }
 
 TEST(ExampleRuntimeOptionsTest, RejectsInvalidGraphicsBackend) {
     const ExampleRuntimeOptions options =
         Parse({"example", "--graphics-backend=opengl"});
     EXPECT_FALSE(options.valid);
-    EXPECT_NE(options.error_message.find("expected vulkan, d3d12, or metal"),
+    EXPECT_NE(options.error_message.find("expected vulkan, d3d12, metal, or webgpu"),
               std::string::npos);
 }
 
@@ -84,11 +90,20 @@ TEST(ExampleRuntimeOptionsTest, ParsesAndAppliesGpuSelection) {
     EXPECT_EQ(*config.graphics_adapter_index, 2u);
 }
 
-TEST(ExampleRuntimeOptionsTest, DefaultsToSystemSelectedGpu) {
+TEST(ExampleRuntimeOptionsTest, MissingGpuOptionsPreserveApplicationPreference) {
+    const auto options = Parse({"example"});
+    ASSERT_TRUE(options.valid);
+    EXPECT_FALSE(options.has_gpu_preference);
     EngineConfig config;
+    ApplyExampleRuntimeOptions(options, &config);
     EXPECT_EQ(config.graphics_adapter_preference,
-              RHIAdapterPreference::Default);
+              RHIAdapterPreference::HighPerformance);
     EXPECT_FALSE(config.graphics_adapter_index.has_value());
+
+    config.graphics_adapter_preference = RHIAdapterPreference::MinimumPower;
+    ApplyExampleRuntimeOptions(options, &config);
+    EXPECT_EQ(config.graphics_adapter_preference,
+              RHIAdapterPreference::MinimumPower);
 }
 
 TEST(ExampleRuntimeOptionsTest, ParsesExplicitDefaultGpuPreference) {
@@ -97,6 +112,10 @@ TEST(ExampleRuntimeOptionsTest, ParsesExplicitDefaultGpuPreference) {
     ASSERT_TRUE(options.valid) << options.error_message;
     EXPECT_TRUE(options.has_gpu_preference);
     EXPECT_EQ(options.gpu_preference, RHIAdapterPreference::Default);
+    EngineConfig config;
+    ApplyExampleRuntimeOptions(options, &config);
+    EXPECT_EQ(config.graphics_adapter_preference,
+              RHIAdapterPreference::Default);
 }
 
 TEST(ExampleRuntimeOptionsTest, RejectsInvalidGpuSelection) {

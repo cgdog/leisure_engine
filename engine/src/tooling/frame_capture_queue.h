@@ -182,6 +182,10 @@ private:
     };
 #ifdef _WIN32
     slot.write = SubmitScreenshotWork(std::packaged_task<WriteResult()>(std::move(write)));
+#elif defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+    std::promise<WriteResult> completed;
+    completed.set_value(write());
+    slot.write = completed.get_future();
 #else
     // Permit deferred execution if a worker is unavailable.
     slot.write = std::async(std::launch::async | std::launch::deferred, std::move(write));

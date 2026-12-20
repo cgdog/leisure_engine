@@ -83,7 +83,9 @@ float4 main(PSInput input) : SV_Target0 {
 
         float NdotL = max(dot(N, L), 0.0);
         if (NdotL > 0.0) {
-            prefiltered_color += gEnvironmentMap.Sample(L).rgb * NdotL;
+            // The source is the base environment. Implicit derivatives are
+            // undefined here because visibility varies across the pixel quad.
+            prefiltered_color += gEnvironmentMap.SampleLevel(L, 0.0).rgb * NdotL;
             total_weight += NdotL;
         }
     }

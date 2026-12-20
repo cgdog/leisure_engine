@@ -3,7 +3,7 @@ struct PSInput {
     float2 texcoord : TEXCOORD0;
 };
 
-[[vk::binding(0, 0)]] Sampler2D gSource : register(t0) : register(s0);
+[[vk::binding(0, 0)]] Sampler2D<float> gSource : register(t0) : register(s0);
 
 [[vk::push_constant]]
 cbuffer DepthSnapshotConstants {

@@ -1,5 +1,10 @@
 # Engine systems
 
+## Browser runtime
+
+- WebGPU ToolUI uses ImGui's GLFW and WGPU integrations and a private RHI bridge. The Web build can preload a CJK-capable TTF using `LEISURE_WEB_FONT_FILE`. Native system fonts are unavailable there.
+- Current Emscripten targets are single-threaded. Jolt runs locally, render worker requests use serial fallback, and async saves return a ready future. MEMFS saves last for the current page. Web Audio may require user interaction before playback.
+
 ## Animation
 
 - `PropertyAnimator` provides callback-backed keyframes for arbitrary properties.
@@ -9,7 +14,7 @@
 
 ## Physics
 
-- Gaussian assets contain no collision surface. The `gaussian_splatting --walk` example supplies authored Jolt floor/table proxies and a capsule character; these are deliberately separate from trained visual data.
+- Gaussian assets contain no collision surface. Both `gaussian_splatting_synthetic` and `gaussian_splatting_bonsai` support `--walk` through their shared viewer. The viewer supplies authored Jolt floor and table proxies plus a capsule character independently of the visual data.
 
 - Backend-independent `PhysicsWorld` supports rigid bodies, shapes, layers, transforms, forces/impulses, queries, stepping, and scene synchronization.
 - `PhysicsCharacterController` provides capsule character movement/grounding. Jolt 5.5.0 implementation stays private under `engine/src/physics/backend/jolt/`.
@@ -26,7 +31,7 @@
 
 - For tools that share the keyboard with a 3D viewport, call `UiContext::ClearFocus()` after a routed world click and opt in to `SetKeyboardArrowsRequireFocus(true)`. Physical arrow keys continue editing the scene until a widget or modal owns focus. Tab, Shift+Tab and controller navigation still enter the toolbar. Restore the default false setting when leaving the editor.
 
-- `ToolUI` is backend-neutral immediate-mode development UI with windows, menus, widgets, tables, trees, canvas, images, child regions, drag/drop, and capture queries; Dear ImGui/GLFW plus D3D12, Vulkan, or Metal integration stays internal.
+- `ToolUI` is backend-neutral immediate-mode development UI with windows, menus, widgets, tables, trees, canvas, images, child regions, drag/drop, and capture queries. Dear ImGui/GLFW and the graphics integrations stay internal. Call `ToolUI::ClearWindowFocus()` during the UI callback to give keyboard navigation back to the scene on startup or a viewport click. Respect mouse capture before transferring focus.
 - `EngineConfig::ui_font_paths` takes UTF-8 physical paths, not resource URIs. Derive bundled fonts from `RuntimePaths::GameResourceRoot()` and encode `path.u8string()` as bytes. UI resolvers convert UTF-8 to native filesystem paths; OverlayUI reads those native paths, and ToolUI forwards UTF-8 to ImGui's Windows wide-file wrapper. Keep diagnostics UTF-8, existing platform candidates/fallback intact, and bundle the font's redistribution license. See the README UI section and `development.md` for Unicode install-path verification.
 - Runtime OverlayUI uses the ordered configured faces for glyph coverage. The primary face defines the line height and baseline. Supplemental faces provide missing codepoints and are fitted to those metrics. The ToolUI font loader has its own selection and atlas. Use installed system fonts by physical path when the application does not distribute them.
 - On Windows, Runtime OverlayUI shapes Thai runs with DirectWrite using the same physical face as its stb atlas. Measurement and geometry reuse a bounded line cache and glyph positions, and atlas entries share the face and glyph ID across both paths. `MeasureShapedLine` exposes logical UTF-8 clusters, cumulative widths and soft word breaks to wrapping and text editing. A missing face or rejected line uses the existing codepoint path. Windows CPU coverage belongs in `leisure_retained_overlay_ui_tests`. Other scripts and platforms keep their existing behavior.
@@ -42,7 +47,7 @@
 
 ## Terrain
 
-- `Terrain` builds height-grid meshes, normals, sampled heights, and scene nodes from `TerrainDesc`. Follow `examples/terrain`.
+- `Terrain` builds height-grid meshes, normals, sampled heights, and scene nodes from `TerrainDesc`. In `examples/terrain`, right-drag or use the arrows to look around, use the wheel to zoom, and press Space to jump. WASD uses the current camera's horizontal forward and right vectors. The example samples the sight line against the height field and temporarily shortens the orbit at a ridge without changing the requested zoom.
 
 ## Serialization
 

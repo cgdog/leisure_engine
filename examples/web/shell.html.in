@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Leisure Engine · @target@</title>
+  <style>
+    body { margin: 0; background: #14171c; color: #f6f7fa; font: 16px system-ui; }
+    #viewport { width: 100vw; height: 100vh; overflow: hidden; }
+    canvas { display: block; width: 100%; height: 100%; outline: none; }
+    #status { position: fixed; inset: 1rem; margin: auto; height: fit-content;
+              max-height: 95vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <div id="viewport"><canvas id="canvas" tabindex="0" aria-label="@target@"></canvas></div>
+  <div id="status" role="status">Loading @target@…</div>
+  <script>
+    var Module = (() => {
+      const canvas = document.getElementById('canvas');
+      const message = document.getElementById('status');
+      const args = new URLSearchParams(location.search).getAll('arg');
+      canvas.addEventListener('contextmenu', event => event.preventDefault());
+      canvas.focus();
+      function showError(text) {
+        message.hidden = false;
+        if (!WebAssembly.Suspending || !WebAssembly.promising) {
+          text = 'This browser needs WebAssembly JavaScript Promise Integration (JSPI).';
+        } else if (!navigator.gpu && '@target@' !== 'events') {
+          text = 'WebGPU requires a supported browser and a secure context (localhost or HTTPS).';
+        }
+        message.textContent = String(text);
+      }
+      window.addEventListener('error', event => showError(event.message));
+      window.addEventListener('unhandledrejection', event => showError(event.reason));
+      return {
+        canvas,
+        arguments: args,
+        onRuntimeInitialized() {
+          message.hidden = true;
+        },
+        print(text) {
+          console.log(text);
+          if (['events', 'leisure_rhi_conformance_tests'].includes('@target@')) {
+            if (message.hidden) message.textContent = '';
+            message.hidden = false;
+            message.textContent += text + '\n';
+          }
+        },
+        onAbort: showError,
+        onExit(code) {
+          if (code && message.hidden) showError('Example exited with code ' + code);
+        }
+      };
+    })();
+  </script>
+  {{{ SCRIPT }}}
+</body>
+</html>

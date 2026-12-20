@@ -4,7 +4,7 @@ struct PSInput {
 };
 
 [[vk::binding(0, 0)]] Sampler2D gSource : register(t0) : register(s0);
-[[vk::binding(1, 0)]] Sampler2D gDepth : register(t1) : register(s1);
+[[vk::binding(1, 0)]] Sampler2D<float> gDepth : register(t1) : register(s1);
 
 [[vk::push_constant]]
 cbuffer DepthOfFieldConstants {

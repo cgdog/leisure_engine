@@ -287,6 +287,8 @@ namespace leisure {
                      VK_QUEUE_COMPUTE_BIT) != 0;
             }
 
+            // Device initialization requires and enables fillModeNonSolid.
+            capabilities.supports_wireframe = true;
             capabilities.supports_depth_sampling =
                 SupportsTextureFormat(RHIFormat::D32_SFLOAT);
             capabilities.supports_buffer_readback = true;

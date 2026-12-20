@@ -1,8 +1,11 @@
 # Leisure Engine
 
 Leisure Engine is an experimental C++20 rendering and game-engine project. It
-supports D3D12, Vulkan, and Metal graphics backends and uses Slang for shader
+supports D3D12, Vulkan, Metal, and browser WebGPU and uses Slang for shader
 authoring and reflection behind backend-neutral public rendering APIs.
+
+[Build the WebGPU RHI and examples](#build-the-webgpu-rhi-and-examples) ·
+[Native requirements](#native-requirements) · [Native build](#build)
 
 On Windows with MSVC, D3D12 can run without the Vulkan loader. Selecting
 Vulkan loads the graphics driver's system `vulkan-1.dll` and checks the
@@ -21,9 +24,8 @@ required entry points during device initialization.
 - Forward [3D Gaussian Splatting](#3d-gaussian-splatting-3dgs): GraphDeco PLY
   with SH0–3, GPU projection and stable radix sorting, shared Gaussian scene
   components, opaque-depth composition, split views, and offscreen targets.
-  The Bonsai example includes an optional model download and offline synthetic
-  checks. D3D12/Vulkan validated; Deferred integration and native Metal
-  validation remain pending.
+  Separate examples cover a two-point synthetic test and the full Bonsai
+  scene. Both use the same viewer on D3D12, Vulkan, Metal and WebGPU.
 
 - Runtime windowed/borderless-fullscreen switching through `Engine::SetFullscreen` and `Engine::SetWindowMode`, plus generation-observable `Engine::RequestTransparentPresentation` commits that merge with resize before the next image acquire. Native alpha capability is independent from the active committed swapchain mode. Windows/D3D12 retains one alpha-capable DirectComposition chain. Windows/Vulkan keeps an OPAQUE WSI swapchain on a hidden surrogate HWND and publishes its premultiplied readback through DirectComposition, so OPAQUE-only Win32 surfaces still support committed transparent/opaque toggles without placing their native presentation over the main window. Other Vulkan hosts require the exact requested native composite-alpha mode. Lower-level UTF-8 title, content bounds, connected-display/work-area enumeration, border, always-on-top, mouse-passthrough, never-activate overlays, minimized-state, data-driven localized tray commands, user-attention state, and power-state queries remain on `IWindow`. The Windows tray uses the current executable's first embedded icon and falls back to the system application icon only when extraction fails. On Windows, the logical always-on-top preference is separate from the temporary effective topmost lease used by opaque-cover startup handoff. Windows implements the passive-overlay and shell queries; unsupported hosts return explicit failure or `std::nullopt`. Hidden, minimized, or zero-framebuffer windows keep pumping events and may invoke `Application::OnSuspendedTick` while normal simulation and swapchain work pause, so tray/power and startup-lease recovery remain responsive without deadlocking Vulkan restore behind image acquisition.
 - CPU scene picking from world rays or camera screen points with stable node-handle results; see `examples/scene_picking`.
@@ -32,7 +34,7 @@ required entry points during device initialization.
 - Depth-aware Depth of Field post processing with focus distance, focus range, aperture strength, and maximum blur radius controls.
 - macOS external `CAMetalLayer` hosting for Metal or MoltenVK, with host-driven `Engine::Tick()` lifecycle and explicit resize notification; see `docs/MACOS_EXTERNAL_SURFACE_HOST.md`.
 
-- Backend-independent RHI interfaces with D3D12, Vulkan, and Metal implementations, including worker-recorded D3D12 bundles, Vulkan secondary command buffers, and Metal parallel render encoders.
+- Backend-independent RHI interfaces with D3D12, Vulkan, Metal and WebGPU. Native backends support parallel command recording. WebGPU uses an ordered graphics queue for rendering, compute and copies.
 - Graphics and compute pipelines.
 - Renderer-owned Render Textures consumed through the same `TextureHandle`
   material API as loaded textures.
@@ -180,7 +182,140 @@ Vulkan and D3D12 can be compiled into the same Windows build, while Vulkan and
 Metal can be compiled into the same macOS build. Compiled backends are selected
 at startup through `EngineConfig::graphics_backend`.
 
-## Requirements
+## Build the WebGPU RHI and examples
+
+Emscripten builds the same C++ examples for WebAssembly. Its CMake toolchain
+selects `WEBGPU` automatically. The repository includes the
+[Emdawnwebgpu port](third_party/emdawnwebgpu/LEISURE.md). The host runs Slang
+to generate WGSL and reflection data. A Web build needs neither a native
+Dawn library nor a Vulkan SDK.
+
+### Set up the toolchain
+
+Install the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html),
+CMake 3.26+, Ninja, Python 3.11+ and a host [Slang compiler](https://github.com/shader-slang/slang/releases).
+The tested versions include Emscripten 7.0.5 and Slang 2026.23.1.
+Run the following in the SDK directory. Install and activate the SDK once,
+then load its environment in each new shell.
+
+```powershell
+# Windows PowerShell
+.\emsdk.bat install 7.0.5
+.\emsdk.bat activate 7.0.5
+.\emsdk_env.ps1
+```
+
+```sh
+# macOS or Linux
+./emsdk install 7.0.5
+./emsdk activate 7.0.5
+source ./emsdk_env.sh
+```
+
+Return to the **repository root** in the same shell. Put `slangc` on
+`PATH` or pass `"-DLEISURE_SLANGC_EXECUTABLE=/absolute/path/to/slangc"` to
+`emcmake cmake`. Keep Web and native build directories separate. Check
+for `Platform RHI backends: WEBGPU` in the configure output.
+
+### Build the engine only
+
+Skip this step if you want runnable examples. The example targets build the
+engine and shaders as dependencies.
+
+```sh
+emcmake cmake -S . -B build/web-rhi -G Ninja -DCMAKE_BUILD_TYPE=Release -DLEISURE_BUILD_EXAMPLES=OFF
+cmake --build build/web-rhi --target leisure_engine leisure_web_shaders_engine -j 6
+```
+
+The WebGPU RHI is part of `build/web-rhi/lib/libleisure_engine.a`. The shader
+target writes WGSL and JSON reflection to `build/web-rhi/web-assets/engine/`.
+An executable target supplies the final Wasm link and HTML page.
+
+### Build and run the examples
+
+```sh
+emcmake cmake -S . -B build/web -G Ninja -DCMAKE_BUILD_TYPE=Release -DLEISURE_BUILD_EXAMPLES=ON
+cmake --build build/web -j 6
+python -m http.server 8000 --bind 127.0.0.1 --directory build/web/bin
+```
+
+Open the [example catalog](http://127.0.0.1:8000/),
+[deferred rendering](http://127.0.0.1:8000/deferred_rendering.html) or
+[3DGS synthetic test](http://127.0.0.1:8000/gaussian_splatting_synthetic.html)
+in a browser with WebGPU and WebAssembly JSPI. Use localhost or HTTPS.
+Opening the HTML from disk will fail. Keep each page's `.html`, `.js`,
+`.wasm` and any `.data` file together. Press Ctrl+C to stop the server.
+
+For a faster iteration, replace the full build command with a list of targets.
+Only links for built targets will work in the generated catalog.
+
+```sh
+cmake --build build/web --target deferred_rendering gaussian_splatting_synthetic -j 6
+```
+
+### Run the full Bonsai scene
+
+The two 3DGS examples have independent executables and pages.
+
+| Example | Scene | Web build |
+| --- | --- | --- |
+| [Synthetic test](http://127.0.0.1:8000/gaussian_splatting_synthetic.html) | Two overlapping red and blue Gaussians | Always included with examples |
+| [Bonsai](http://127.0.0.1:8000/gaussian_splatting_bonsai.html) | 677,588 Gaussians from Mip-NeRF 360 | Enabled by `LEISURE_WEB_BONSAI_FILE` |
+
+To build both pages in the same catalog, run the following from the repository
+root. Skip the download if you already have the PLY. Only the Bonsai page
+preloads the large model. Review the
+[asset terms](examples/gaussian_splatting/README.md#数据来源与再分发)
+before sharing the resulting 160 MiB data package.
+
+```sh
+python tools/fetch_gaussian_bonsai.py --output artifacts/3dgs/bonsai.ply
+emcmake cmake -S . -B build/web -G Ninja -DCMAKE_BUILD_TYPE=Release -DLEISURE_BUILD_EXAMPLES=ON "-DLEISURE_WEB_BONSAI_FILE=artifacts/3dgs/bonsai.ply"
+cmake --build build/web --target gaussian_splatting_synthetic gaussian_splatting_bonsai -j 6
+python -m http.server 8000 --bind 127.0.0.1 --directory build/web/bin
+```
+
+Reuse the running server if port 8000 is already serving `build/web/bin`.
+Search for `3DGS` in the [catalog](http://127.0.0.1:8000/) or open
+[Bonsai without UI](http://127.0.0.1:8000/gaussian_splatting_bonsai.html?arg=--no-ui).
+
+### Use a discrete GPU on Windows
+
+WebGPU requests `high-performance` by default. [Windows Chromium](https://chromium.googlesource.com/chromium/src/third_party/+/refs/heads/main/blink/renderer/modules/webgpu/gpu.cc)
+can ignore this hint and use its existing browser GPU. With the server running,
+start a separate Chrome process from a second PowerShell window. The dedicated
+profile keeps this launch independent of existing Chrome windows.
+
+```powershell
+& "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" "--user-data-dir=$env:LOCALAPPDATA\LeisureEngine\WebPreview" --force-high-performance-gpu http://127.0.0.1:8000/
+```
+
+Check the browser console for `RHI device`. The browser may expose only a
+vendor and architecture. The [Chromium GPU switch](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/gpu/config/gpu_switches.cc)
+applies to this process, including the Bonsai page if opened in the same window.
+
+### Run the WebGPU tests
+
+Install Playwright and Pillow in the Python environment used by CTest.
+Chrome or Edge can run the tests. If neither is installed, run
+`python -m playwright install chromium`. The runner starts its own loopback server.
+
+```sh
+python -m pip install playwright Pillow
+emcmake cmake -S . -B build/web -G Ninja -DCMAKE_BUILD_TYPE=Release -DLEISURE_BUILD_EXAMPLES=ON -DLEISURE_BUILD_TESTS=ON -DLEISURE_ENABLE_DISPLAY_SMOKE_TESTS=ON -DLEISURE_DISPLAY_SMOKE_EXAMPLES=all
+cmake --build build/web -j 6
+ctest --test-dir build/web -L webgpu --output-on-failure
+```
+
+Use `"-DLEISURE_WEB_TEST_PYTHON=/absolute/path/to/python"` to select a test
+environment explicitly. The RHI conformance and example reports are under
+`build/web/test_artifacts/`. On Windows the runner requests a high-performance
+GPU for its isolated Chromium process. Compare the reported `power_preference`
+and `adapter` to verify which device the browser actually used.
+See the [WebGPU guide](docs/WEBGPU_RHI_INTEGRATION_PLAN_ZH.md)
+for architecture, individual tests and browser limitations.
+
+## Native requirements
 
 - CMake 3.26 or newer.
 - A C++20 compiler.
@@ -312,34 +447,29 @@ Visual Studio developer environment automatically, so VS Code can be launched
 normally instead of from a Developer Command Prompt. Command-line Ninja builds
 still need a configured compiler environment.
 
-`EngineConfig::graphics_backend` is the only runtime backend selection. Its
-default is D3D12 on Windows, Metal on macOS, and Vulkan on Linux; applications
-can override it before `Engine::Initialize` without rebuilding:
+`EngineConfig::graphics_backend` defaults to D3D12 on Windows, Metal on macOS,
+Vulkan on Linux and WebGPU in Emscripten builds. Applications can select
+another compiled backend before `Engine::Initialize`.
 
 ```cpp
 leisure::EngineConfig config;
 config.graphics_backend = leisure::RHIBackend::Vulkan;
 ```
 
-Adapter selection is also backend-neutral. The default is
-`RHIAdapterPreference::Default`, which preserves the system/driver adapter
-order and avoids forcing cross-adapter presentation on hybrid-GPU systems.
-Applications may explicitly request high-performance, minimum-power, or
-software selection, or choose a zero-based entry from the compatible adapters
-after they have been ordered by that preference:
+`EngineConfig` and `RHIDeviceConfig` both start with
+`RHIAdapterPreference::HighPerformance`. They prefer a compatible discrete
+GPU and fall back to other available hardware. Set `Default` explicitly
+to restore platform selection, or `MinimumPower` to prefer a low-power GPU.
 
 ```cpp
 leisure::EngineConfig config;
-config.graphics_adapter_preference =
-    leisure::RHIAdapterPreference::HighPerformance;
-config.graphics_adapter_index = 0;  // Best compatible high-performance GPU.
+config.graphics_adapter_preference = leisure::RHIAdapterPreference::Default;
 ```
 
-D3D12 logs every compatible DXGI adapter and its dedicated memory; Vulkan logs
-the compatible physical-device order. An out-of-range index fails startup with
-a diagnostic instead of silently choosing another GPU. Metal uses the system
-selected device and currently accepts only index 0; software selection is not
-available there.
+D3D12 and Vulkan interpret `graphics_adapter_index` as a zero-based index in
+the compatible adapters ordered by preference. Metal selects by power class
+and falls back to the system device. Metal and browser WebGPU expose just the
+selected adapter at index 0. An out-of-range index fails startup.
 
 Examples that use the shared runtime options expose this through the command
 line, so the same executable can launch either Windows backend:
@@ -532,7 +662,7 @@ Run examples from the repository root:
 ```sh
 ./build/bin/primitives
 ./build/bin/gltf_demo
-./build/bin/gaussian_splatting --synthetic
+./build/bin/gaussian_splatting_synthetic
 ./build/bin/custom_shader
 ./build/bin/resource_test
 ./build/bin/directional_shadow
@@ -559,9 +689,11 @@ The main rendering examples are:
 
 - `primitives`: procedural meshes, including Capsule, with Blinn-Phong rendering.
 - `gltf_demo`: `DamagedHelmet.glb`, PBR, GPU-baked IBL, and an optional skybox.
-- `gaussian_splatting`: the classic Bonsai 3DGS scene, synthetic overlap checks,
-  mesh-depth composition, split views, offscreen rendering, and GPU profiling.
-  See [setup and controls below](#bonsai-example).
+- [`gaussian_splatting_synthetic`](examples/gaussian_splatting/synthetic.cpp)
+  tests projection, overlap and asset recreation with two built-in Gaussians.
+- [`gaussian_splatting_bonsai`](examples/gaussian_splatting/bonsai.cpp)
+  loads the classic Bonsai scene. Both examples share mesh-depth composition,
+  split views, offscreen rendering and [viewer controls](#bonsai-example).
 - `custom_shader`: user-defined Slang material parameters and reflection.
 - `directional_shadow`: directional lighting, compute dispatch, cascaded shadows, and live `ToolUI` controls.
 - `animation_demo`: callback-based property animation plus glTF skeletal animation and GPU skinning using `Fox.glb`.
@@ -582,7 +714,10 @@ The main rendering examples are:
 - `forward_plus_lights`: Forward+ tile light culling, point/spot/area lights,
   local shadows, and live lighting controls.
 - `deferred_rendering`: deferred geometry and lighting passes with local lights.
-- `terrain`: generated height-grid terrain, material controls, and height sampling.
+- `terrain`: generated height-grid terrain with a third-person camera. Move
+  relative to the view with WASD, jump with Space, and look around with the
+  right mouse button held or the arrow keys. Zoom with the wheel or the
+  Camera distance slider. The camera moves closer when a hill blocks the view.
 - `audio_demo`: streamed OGG BGM, WAV/MP3 one-shots, a moving 3D source,
   listener controls, fades, loops, mixer buses, and the audio debug panel.
 - `serialization_demo`: asynchronous safe saves, schema migration, missing
@@ -629,18 +764,33 @@ LOD/compression, tile-based opacity early termination, and native Metal
 validation remain pending. D3D12 and Vulkan have been validated on Windows.
 See the [implementation, tests, and limits](docs/3DGS_IMPLEMENTATION_ZH.md).
 
+### Synthetic Example
+
+This example runs offline with two built-in Gaussians. Use `--asset` to
+exercise PLY import or combine `--proxy`, `--split` and `--offscreen` to
+test depth composition and multiple views.
+
+```powershell
+cmake --preset release-windows-d3d12
+cmake --build --preset release-windows-d3d12 --target gaussian_splatting_synthetic
+$synthetic = ".\build\presets\release-windows-d3d12\bin\Release\gaussian_splatting_synthetic.exe"
+& $synthetic
+& $synthetic --asset=game://gaussian_splatting/two_gaussians.ply
+& $synthetic --linear --proxy --split --offscreen
+```
+
 ### Bonsai Example
 
-`gaussian_splatting` displays a public OpenSplat reconstruction of the classic
+`gaussian_splatting_bonsai` displays a public OpenSplat reconstruction of the classic
 Mip-NeRF 360 **Bonsai** scene: 677,588 Gaussians with SH3 color. This is a
 reconstructed model, not the original paper's checkpoint. Build and launch
 the Release example from the repository root on Windows:
 
 ```powershell
 cmake --preset release-windows-d3d12
-cmake --build --preset release-windows-d3d12 --target gaussian_splatting
+cmake --build --preset release-windows-d3d12 --target gaussian_splatting_bonsai
 py -3 tools/fetch_gaussian_bonsai.py
-$viewer = ".\build\presets\release-windows-d3d12\bin\Release\gaussian_splatting.exe"
+$viewer = ".\build\presets\release-windows-d3d12\bin\Release\gaussian_splatting_bonsai.exe"
 & $viewer
 ```
 
@@ -651,14 +801,6 @@ resource directory without network access. The external Bonsai model is
 excluded from the repository and install packages; consult the example's
 [data source and redistribution notes](examples/gaussian_splatting/README.md#数据来源与再分发)
 before distributing it. Builds also work without the downloaded model.
-
-After building, these modes need no download:
-
-```powershell
-& $viewer --synthetic
-& $viewer --asset=game://gaussian_splatting/two_gaussians.ply
-& $viewer --synthetic --linear --proxy --split --offscreen
-```
 
 Drag to orbit, scroll to zoom, and use WASD/QE to pan. The tool panel controls
 visibility, SH0/SH3, sorting, color mode, split views, and post processing.
@@ -675,9 +817,8 @@ visibility, SH0/SH3, sorting, color mode, split views, and post processing.
 | `--graphics-backend=d3d12` / `--graphics-backend=vulkan` | Select a compiled backend |
 | `--gpu-preference=minimum-power` | Explicitly test the low-power adapter instead of the high-performance default |
 
-The viewer prefers a compatible high-performance GPU on D3D12/Vulkan; Metal
-currently uses the system-selected device. The panel and startup log show
-the actual GPU and render size, and performance reports record them too.
+The viewer inherits the engine's high-performance preference. The panel,
+startup log and performance reports show the available GPU identity and render size.
 Use Release builds for performance comparisons. On the tested RTX 5070
 Laptop GPU, the fixed Bonsai view with SH3 and no UI measured approximately
 214 FPS at 1200×800 and 82–83 FPS at 2560×1600 on 2026-11-03; these are local

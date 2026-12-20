@@ -137,7 +137,7 @@ int main(int argc, char* argv[]) {
                 pending_save = saves.SaveAsync(
                     save_path, BuildPayload(player),
                     {{"2af1df8c-player-progression", 2}});
-                status = "Saving on worker thread...";
+                status = "Saving...";
             }
             if (ui.Button("Load save")) {
                 SaveLoadResult result = saves.Load(save_path);
