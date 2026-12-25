@@ -249,6 +249,24 @@ bool PostProcessing::Initialize(IRenderer *renderer) {
     Cleanup();
     return false;
   }
+  if (!LoadFullscreenShaders() || !CreateFullscreenPipelines()) {
+    LOG_ERROR("Failed to initialize post processing");
+    Cleanup();
+    return false;
+  }
+  if (!AddEffect(BuildBloomEffect()) ||
+      !AddEffect(BuildDepthOfFieldEffect()) ||
+      !AddEffect(BuildVignetteEffect()) ||
+      !AddEffect(BuildToneMappingEffect())) {
+    LOG_ERROR("Failed to initialize built-in post-process effects");
+    Cleanup();
+    return false;
+  }
+  renderer_->SetPostProcessing(this);
+  return true;
+}
+
+bool PostProcessing::LoadFullscreenShaders() {
   fullscreen_vertex_ = renderer_->LoadShaderModule(
       "engine://shaders/post_processing/fullscreen.vert.slang", "main");
   bloom_extract_fragment_ = renderer_->LoadShaderModule(
@@ -263,13 +281,13 @@ bool PostProcessing::Initialize(IRenderer *renderer) {
       "engine://shaders/post_processing/vignette.frag.slang", "main");
   tone_mapping_fragment_ = renderer_->LoadShaderModule(
       "engine://shaders/post_processing/tone_mapping.frag.slang", "main");
-
   if (fullscreen_vertex_ == INVALID_SHADER_MODULE) {
-    LOG_ERROR("Failed to initialize post processing");
-    Cleanup();
     return false;
   }
+  return true;
+}
 
+bool PostProcessing::CreateFullscreenPipelines() {
   bloom_extract_pipeline_ = CreateFullscreenTechnique(bloom_extract_fragment_);
   bloom_blur_pipeline_ = CreateFullscreenTechnique(bloom_blur_fragment_);
   bloom_composite_pipeline_ =
@@ -278,19 +296,16 @@ bool PostProcessing::Initialize(IRenderer *renderer) {
       CreateFullscreenTechnique(depth_of_field_fragment_);
   vignette_pipeline_ = CreateFullscreenTechnique(vignette_fragment_);
   tone_mapping_pipeline_ = CreateFullscreenTechnique(tone_mapping_fragment_);
+  return bloom_extract_pipeline_ != INVALID_TECHNIQUE &&
+         bloom_blur_pipeline_ != INVALID_TECHNIQUE &&
+         bloom_composite_pipeline_ != INVALID_TECHNIQUE &&
+         depth_of_field_pipeline_ != INVALID_TECHNIQUE &&
+         vignette_pipeline_ != INVALID_TECHNIQUE &&
+         tone_mapping_pipeline_ != INVALID_TECHNIQUE;
+}
 
-  if (bloom_extract_pipeline_ == INVALID_TECHNIQUE ||
-      bloom_blur_pipeline_ == INVALID_TECHNIQUE ||
-      bloom_composite_pipeline_ == INVALID_TECHNIQUE ||
-      depth_of_field_pipeline_ == INVALID_TECHNIQUE ||
-      vignette_pipeline_ == INVALID_TECHNIQUE ||
-      tone_mapping_pipeline_ == INVALID_TECHNIQUE) {
-    LOG_ERROR("Failed to initialize post processing");
-    Cleanup();
-    return false;
-  }
-
-  auto bloom = std::make_unique<BuiltinPostProcessEffect>(
+std::unique_ptr<IPostProcessEffect> PostProcessing::BuildBloomEffect() {
+  return std::make_unique<BuiltinPostProcessEffect>(
       PostProcessEffectMetadata{
           .id = "builtin.bloom",
           .name = "Bloom",
@@ -377,7 +392,10 @@ bool PostProcessing::Initialize(IRenderer *renderer) {
             "Bloom Composite", bloom_composite_pipeline_, source,
             context.default_output_desc, std::move(composite_parameters));
       });
-  auto depth_of_field = std::make_unique<BuiltinPostProcessEffect>(
+}
+
+std::unique_ptr<IPostProcessEffect> PostProcessing::BuildDepthOfFieldEffect() {
+  return std::make_unique<BuiltinPostProcessEffect>(
       PostProcessEffectMetadata{
           .id = "builtin.depth_of_field",
           .name = "Depth of Field",
@@ -411,7 +429,10 @@ bool PostProcessing::Initialize(IRenderer *renderer) {
             "Depth of Field", depth_of_field_pipeline_, source,
             context.default_output_desc, std::move(parameters));
       });
-  auto vignette = std::make_unique<BuiltinPostProcessEffect>(
+}
+
+std::unique_ptr<IPostProcessEffect> PostProcessing::BuildVignetteEffect() {
+  return std::make_unique<BuiltinPostProcessEffect>(
       PostProcessEffectMetadata{
           .id = "builtin.vignette",
           .name = "Vignette",
@@ -433,7 +454,10 @@ bool PostProcessing::Initialize(IRenderer *renderer) {
                                            source, context.default_output_desc,
                                            std::move(parameters));
       });
-  auto tone_map = std::make_unique<BuiltinPostProcessEffect>(
+}
+
+std::unique_ptr<IPostProcessEffect> PostProcessing::BuildToneMappingEffect() {
+  return std::make_unique<BuiltinPostProcessEffect>(
       PostProcessEffectMetadata{
           .id = "builtin.tone_map",
           .name = "Tone Mapping",
@@ -452,16 +476,6 @@ bool PostProcessing::Initialize(IRenderer *renderer) {
             "Tone Mapping", tone_mapping_pipeline_, source,
             context.default_output_desc, std::move(parameters));
       });
-  if (!AddEffect(std::move(bloom)) ||
-      !AddEffect(std::move(depth_of_field)) ||
-      !AddEffect(std::move(vignette)) ||
-      !AddEffect(std::move(tone_map))) {
-    LOG_ERROR("Failed to initialize built-in post-process effects");
-    Cleanup();
-    return false;
-  }
-  renderer_->SetPostProcessing(this);
-  return true;
 }
 
 void PostProcessing::Cleanup() {

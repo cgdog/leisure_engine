@@ -272,6 +272,12 @@ public:
 
 private:
   TechniqueHandle CreateFullscreenTechnique(ShaderModuleHandle fragment_shader);
+  bool LoadFullscreenShaders();
+  bool CreateFullscreenPipelines();
+  std::unique_ptr<IPostProcessEffect> BuildBloomEffect();
+  std::unique_ptr<IPostProcessEffect> BuildDepthOfFieldEffect();
+  std::unique_ptr<IPostProcessEffect> BuildVignetteEffect();
+  std::unique_ptr<IPostProcessEffect> BuildToneMappingEffect();
   RenderGraphTextureView
   AddFullscreenPass(RenderGraph &graph, const std::string &name,
                     TechniqueHandle pipeline, RenderGraphTextureView input,
