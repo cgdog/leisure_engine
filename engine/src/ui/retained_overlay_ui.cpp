@@ -6672,210 +6672,234 @@ void UiContext::ProcessPointerEvents(
         }
         const NodeId pointer_capture =
             GetPointerCapture(pointer.pointer_id);
-        NodeId hit = pointer_capture.IsValid() ?
+        const NodeId hit = pointer_capture.IsValid() ?
             pointer_capture : HitTest(pointer.position);
         switch (pointer.type) {
-            case UiPointerEventType::Move: {
-                SetHover(hit, pointer);
-                if (tree_.IsAlive(pointer_capture)) {
-                    if (UiNode* node = tree_.Get(pointer_capture)) {
-                        if (auto* slider =
-                                std::get_if<SliderData>(&node->data);
-                            slider && slider->dragging) {
-                            SetSliderValueFromPointer(
-                                pointer_capture, pointer.position);
-                        }
-                        if (auto* scroll =
-                                std::get_if<ScrollViewData>(&node->data);
-                            scroll && scroll->dragging) {
-                            UpdateScrollbarDrag(
-                                pointer_capture, pointer.position);
-                        }
-                    }
-                }
-                if (tree_.IsAlive(hit)) {
-                    UiEvent event{
-                        .type = UiEventType::PointerMove,
-                        .target = hit,
-                        .pointer = pointer,
-                    };
-                    DispatchEvent(event);
-                    result.pointer_consumed = true;
-                }
+            case UiPointerEventType::Move:
+                HandlePointerMove(pointer, hit, pointer_capture, result);
                 break;
-            }
-            case UiPointerEventType::Down: {
-                const auto clear_focused_input = [this]() {
-                    const UiNode* focused_node = tree_.Get(focused_);
-                    if (focused_node &&
-                        std::holds_alternative<InputFieldData>(
-                            focused_node->data)) {
-                        ClearFocus();
-                    }
-                };
-                if (tree_.IsAlive(hit)) {
-                    result.pointer_consumed = true;
-                    CapturePointer(pointer.pointer_id, hit);
-                    PressPointer(pointer.pointer_id, hit);
-                    UiNode& node = tree_.GetChecked(hit);
-                    if (node.focusable) {
-                        SetFocused(hit);
-                    } else if (!IsDescendantOrSelf(tree_, hit, focused_)) {
-                        clear_focused_input();
-                    }
-                    if (auto* input_field =
-                            std::get_if<InputFieldData>(&node.data)) {
-                        SetInputCaret(
-                            *input_field,
-                            InputCaretFromPosition(
-                                node, *input_field, pointer.position),
-                            false);
-                        tree_.MarkDirty(hit, DirtyFlags::Paint);
-                        paint_dirty_ = true;
-                    }
-                    if (auto* button = std::get_if<ButtonData>(&node.data)) {
-                        button->pressed_inside = true;
-                    }
-                    if (auto* slider = std::get_if<SliderData>(&node.data)) {
-                        slider->dragging = true;
-                        SetSliderValueFromPointer(hit, pointer.position);
-                    }
-                    if (std::holds_alternative<ScrollViewData>(node.data)) {
-                        BeginScrollbarDrag(hit, pointer.position);
-                    }
-                    UiEvent event{
-                        .type = UiEventType::PointerDown,
-                        .target = hit,
-                        .pointer = pointer,
-                    };
-                    DispatchEvent(event);
-                } else {
-                    clear_focused_input();
-                }
+            case UiPointerEventType::Down:
+                HandlePointerDown(pointer, hit, result);
                 break;
-            }
-            case UiPointerEventType::Up: {
-                const NodeId release_target =
-                    tree_.IsAlive(pointer_capture) ? pointer_capture : hit;
-                if (tree_.IsAlive(release_target)) {
-                    result.pointer_consumed = true;
-                    UiEvent event{
-                        .type = UiEventType::PointerUp,
-                        .target = release_target,
-                        .pointer = pointer,
-                    };
-                    DispatchEvent(event);
-                }
-                // Without capture, hit already came from this position. Avoid
-                // walking the UI tree a second time on every pointer release.
-                const NodeId clicked = pointer_capture.IsValid()
-                    ? HitTest(pointer.position)
-                    : hit;
-                const NodeId pressed =
-                    ReleasePointerPressed(pointer.pointer_id);
-                if (tree_.IsAlive(pressed)) {
-                    UiNode& pressed_node = tree_.GetChecked(pressed);
-                    bool pressed_inside = false;
-                    if (auto* button =
-                            std::get_if<ButtonData>(&pressed_node.data)) {
-                        pressed_inside = button->pressed_inside;
-                        button->pressed_inside = false;
-                    }
-                    if (auto* slider =
-                            std::get_if<SliderData>(&pressed_node.data)) {
-                        slider->dragging = false;
-                        CommitTwoWayBinding(
-                            pressed, UiProperty::Value,
-                            static_cast<double>(slider->value),
-                            BindingUpdateSourceTrigger::OnCommit);
-                    }
-                    if (std::holds_alternative<ScrollViewData>(
-                            pressed_node.data)) {
-                        EndScrollbarDrag(pressed);
-                    }
-                    if (pressed_inside &&
-                        IsDescendantOrSelf(tree_, clicked, pressed)) {
-                        UiEvent click{
-                            .type = UiEventType::Click,
-                            .target = pressed,
-                            .pointer = pointer,
-                        };
-                        DispatchEvent(click);
-                        if (auto* button =
-                                std::get_if<ButtonData>(&pressed_node.data)) {
-                            commands_.Execute(
-                                button->command, this, pressed);
-                        }
-                    }
-                    if (IsDescendantOrSelf(tree_, clicked, pressed)) {
-                        if (auto* toggle =
-                                std::get_if<ToggleData>(&pressed_node.data)) {
-                            toggle->checked = !toggle->checked;
-                            tree_.SetState(
-                                pressed, UiStateFlags::Checked,
-                                toggle->checked);
-                            CommitTwoWayBinding(
-                                pressed, UiProperty::Checked,
-                                toggle->checked);
-                            CommitTwoWayBinding(
-                                pressed, UiProperty::Checked,
-                                toggle->checked,
-                                BindingUpdateSourceTrigger::OnCommit);
-                            UiEvent click{
-                                .type = UiEventType::Click,
-                                .target = pressed,
-                                .pointer = pointer,
-                            };
-                            DispatchEvent(click);
-                            commands_.Execute(
-                                toggle->command, this, pressed);
-                            style_dirty_ = true;
-                            paint_dirty_ = true;
-                        }
-                    }
-                }
-                ReleasePointerCapture(pointer.pointer_id);
-                SetHover(clicked, pointer);
+            case UiPointerEventType::Up:
+                HandlePointerUp(pointer, hit, pointer_capture, result);
                 break;
-            }
             case UiPointerEventType::Wheel:
-                if (tree_.IsAlive(hit)) {
-                    NodeId scroll_target = FindScrollAncestor(hit);
-                    if (tree_.IsAlive(scroll_target)) {
-                        const Vec2 scroll_delta(
-                            -pointer.delta.x * 40.0f,
-                            -pointer.wheel_delta * 40.0f);
-                        ScrollNode(scroll_target, scroll_delta);
-                    }
-                    result.pointer_consumed = true;
-                    UiEvent event{
-                        .type = UiEventType::PointerMove,
-                        .target = hit,
-                        .pointer = pointer,
-                    };
-                    DispatchEvent(event);
-                }
+                HandlePointerWheel(pointer, hit, result);
                 break;
             case UiPointerEventType::Cancel:
-                if (const NodeId pressed =
-                        ReleasePointerPressed(pointer.pointer_id);
-                    tree_.IsAlive(pressed)) {
-                    if (UiNode* node = tree_.Get(pressed)) {
-                        if (auto* slider =
-                                std::get_if<SliderData>(&node->data)) {
-                            slider->dragging = false;
-                        }
-                        if (std::holds_alternative<ScrollViewData>(
-                                node->data)) {
-                            EndScrollbarDrag(pressed);
-                        }
-                    }
-                }
-                ReleasePointerCapture(pointer.pointer_id);
+                HandlePointerCancel(pointer);
                 break;
         }
     }
 }
+
+void UiContext::HandlePointerMove(
+    const UiPointerEvent& pointer, NodeId hit, NodeId pointer_capture,
+    UiInputResult& result) {
+    SetHover(hit, pointer);
+    if (tree_.IsAlive(pointer_capture)) {
+        if (UiNode* node = tree_.Get(pointer_capture)) {
+            if (auto* slider =
+                    std::get_if<SliderData>(&node->data);
+                slider && slider->dragging) {
+                SetSliderValueFromPointer(
+                    pointer_capture, pointer.position);
+            }
+            if (auto* scroll =
+                    std::get_if<ScrollViewData>(&node->data);
+                scroll && scroll->dragging) {
+                UpdateScrollbarDrag(
+                    pointer_capture, pointer.position);
+            }
+        }
+    }
+    if (tree_.IsAlive(hit)) {
+        UiEvent event{
+            .type = UiEventType::PointerMove,
+            .target = hit,
+            .pointer = pointer,
+        };
+        DispatchEvent(event);
+        result.pointer_consumed = true;
+    }
+}
+
+void UiContext::HandlePointerDown(
+    const UiPointerEvent& pointer, NodeId hit, UiInputResult& result) {
+    const auto clear_focused_input = [this]() {
+        const UiNode* focused_node = tree_.Get(focused_);
+        if (focused_node &&
+            std::holds_alternative<InputFieldData>(
+                focused_node->data)) {
+            ClearFocus();
+        }
+    };
+    if (tree_.IsAlive(hit)) {
+        result.pointer_consumed = true;
+        CapturePointer(pointer.pointer_id, hit);
+        PressPointer(pointer.pointer_id, hit);
+        UiNode& node = tree_.GetChecked(hit);
+        if (node.focusable) {
+            SetFocused(hit);
+        } else if (!IsDescendantOrSelf(tree_, hit, focused_)) {
+            clear_focused_input();
+        }
+        if (auto* input_field =
+                std::get_if<InputFieldData>(&node.data)) {
+            SetInputCaret(
+                *input_field,
+                InputCaretFromPosition(
+                    node, *input_field, pointer.position),
+                false);
+            tree_.MarkDirty(hit, DirtyFlags::Paint);
+            paint_dirty_ = true;
+        }
+        if (auto* button = std::get_if<ButtonData>(&node.data)) {
+            button->pressed_inside = true;
+        }
+        if (auto* slider = std::get_if<SliderData>(&node.data)) {
+            slider->dragging = true;
+            SetSliderValueFromPointer(hit, pointer.position);
+        }
+        if (std::holds_alternative<ScrollViewData>(node.data)) {
+            BeginScrollbarDrag(hit, pointer.position);
+        }
+        UiEvent event{
+            .type = UiEventType::PointerDown,
+            .target = hit,
+            .pointer = pointer,
+        };
+        DispatchEvent(event);
+    } else {
+        clear_focused_input();
+    }
+}
+
+void UiContext::HandlePointerUp(
+    const UiPointerEvent& pointer, NodeId hit, NodeId pointer_capture,
+    UiInputResult& result) {
+    const NodeId release_target =
+        tree_.IsAlive(pointer_capture) ? pointer_capture : hit;
+    if (tree_.IsAlive(release_target)) {
+        result.pointer_consumed = true;
+        UiEvent event{
+            .type = UiEventType::PointerUp,
+            .target = release_target,
+            .pointer = pointer,
+        };
+        DispatchEvent(event);
+    }
+    // Without capture, hit already came from this position. Avoid
+    // walking the UI tree a second time on every pointer release.
+    const NodeId clicked = pointer_capture.IsValid()
+        ? HitTest(pointer.position)
+        : hit;
+    const NodeId pressed =
+        ReleasePointerPressed(pointer.pointer_id);
+    if (tree_.IsAlive(pressed)) {
+        UiNode& pressed_node = tree_.GetChecked(pressed);
+        bool pressed_inside = false;
+        if (auto* button =
+                std::get_if<ButtonData>(&pressed_node.data)) {
+            pressed_inside = button->pressed_inside;
+            button->pressed_inside = false;
+        }
+        if (auto* slider =
+                std::get_if<SliderData>(&pressed_node.data)) {
+            slider->dragging = false;
+            CommitTwoWayBinding(
+                pressed, UiProperty::Value,
+                static_cast<double>(slider->value),
+                BindingUpdateSourceTrigger::OnCommit);
+        }
+        if (std::holds_alternative<ScrollViewData>(
+                pressed_node.data)) {
+            EndScrollbarDrag(pressed);
+        }
+        if (pressed_inside &&
+            IsDescendantOrSelf(tree_, clicked, pressed)) {
+            UiEvent click{
+                .type = UiEventType::Click,
+                .target = pressed,
+                .pointer = pointer,
+            };
+            DispatchEvent(click);
+            if (auto* button =
+                    std::get_if<ButtonData>(&pressed_node.data)) {
+                commands_.Execute(
+                    button->command, this, pressed);
+            }
+        }
+        if (IsDescendantOrSelf(tree_, clicked, pressed)) {
+            if (auto* toggle =
+                    std::get_if<ToggleData>(&pressed_node.data)) {
+                toggle->checked = !toggle->checked;
+                tree_.SetState(
+                    pressed, UiStateFlags::Checked,
+                    toggle->checked);
+                CommitTwoWayBinding(
+                    pressed, UiProperty::Checked,
+                    toggle->checked);
+                CommitTwoWayBinding(
+                    pressed, UiProperty::Checked,
+                    toggle->checked,
+                    BindingUpdateSourceTrigger::OnCommit);
+                UiEvent click{
+                    .type = UiEventType::Click,
+                    .target = pressed,
+                    .pointer = pointer,
+                };
+                DispatchEvent(click);
+                commands_.Execute(
+                    toggle->command, this, pressed);
+                style_dirty_ = true;
+                paint_dirty_ = true;
+            }
+        }
+    }
+    ReleasePointerCapture(pointer.pointer_id);
+    SetHover(clicked, pointer);
+}
+
+void UiContext::HandlePointerWheel(
+    const UiPointerEvent& pointer, NodeId hit, UiInputResult& result) {
+    if (tree_.IsAlive(hit)) {
+        NodeId scroll_target = FindScrollAncestor(hit);
+        if (tree_.IsAlive(scroll_target)) {
+            const Vec2 scroll_delta(
+                -pointer.delta.x * 40.0f,
+                -pointer.wheel_delta * 40.0f);
+            ScrollNode(scroll_target, scroll_delta);
+        }
+        result.pointer_consumed = true;
+        UiEvent event{
+            .type = UiEventType::PointerMove,
+            .target = hit,
+            .pointer = pointer,
+        };
+        DispatchEvent(event);
+    }
+}
+
+void UiContext::HandlePointerCancel(const UiPointerEvent& pointer) {
+    if (const NodeId pressed =
+            ReleasePointerPressed(pointer.pointer_id);
+        tree_.IsAlive(pressed)) {
+        if (UiNode* node = tree_.Get(pressed)) {
+            if (auto* slider =
+                    std::get_if<SliderData>(&node->data)) {
+                slider->dragging = false;
+            }
+            if (std::holds_alternative<ScrollViewData>(
+                    node->data)) {
+                EndScrollbarDrag(pressed);
+            }
+        }
+    }
+    ReleasePointerCapture(pointer.pointer_id);
+}
+
 
 void UiContext::ProcessNavigationEvents(
     std::span<const UiNavigationEvent> events, UiInputResult* output) {

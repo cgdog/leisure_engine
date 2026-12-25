@@ -1370,6 +1370,15 @@ private:
     bool CancelNavigation(const UiNavigationEvent& event);
     void ProcessPointerEvents(
         std::span<const UiPointerEvent> events, UiInputResult* result);
+    void HandlePointerMove(const UiPointerEvent& pointer, NodeId hit,
+                            NodeId pointer_capture, UiInputResult& result);
+    void HandlePointerDown(const UiPointerEvent& pointer, NodeId hit,
+                           UiInputResult& result);
+    void HandlePointerUp(const UiPointerEvent& pointer, NodeId hit,
+                         NodeId pointer_capture, UiInputResult& result);
+    void HandlePointerWheel(const UiPointerEvent& pointer, NodeId hit,
+                            UiInputResult& result);
+    void HandlePointerCancel(const UiPointerEvent& pointer);
     void ProcessNavigationEvents(
         std::span<const UiNavigationEvent> events, UiInputResult* result);
     void ProcessKeyEvents(
