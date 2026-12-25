@@ -7591,10 +7591,7 @@ static void ParseStyleJson(UiStyle& style, const Json& json) {
     }
 }
 
-static void ParseStylePatchJson(UiStylePatch& patch, const Json& json) {
-    if (!json.is_object()) {
-        return;
-    }
+static void ParseStyleLayoutFields(UiStylePatch& patch, const Json& json) {
     if (auto it = json.find("mode"); it != json.end() && it->is_string()) {
         if (auto value = ParseLayoutMode(it->get<std::string>())) {
             patch.layout_mode = *value;
@@ -7669,7 +7666,9 @@ static void ParseStylePatchJson(UiStylePatch& patch, const Json& json) {
     if (auto it = json.find("position"); it != json.end()) {
         if (auto value = ParseVec2(*it)) patch.position = *value;
     }
+}
 
+static void ParseStyleAnchorFields(UiStylePatch& patch, const Json& json) {
     UiAnchorLayout anchor;
     bool has_anchor = false;
     if (auto it = json.find("anchorMin"); it != json.end()) {
@@ -7705,7 +7704,9 @@ static void ParseStylePatchJson(UiStylePatch& patch, const Json& json) {
     if (has_anchor) {
         patch.anchor = anchor;
     }
+}
 
+static void ParseStyleAppearanceFields(UiStylePatch& patch, const Json& json) {
     if (auto it = json.find("backgroundColor"); it != json.end()) {
         if (auto token = ParseThemeToken(*it)) {
             patch.background_color_token = *token;
@@ -7742,6 +7743,9 @@ static void ParseStylePatchJson(UiStylePatch& patch, const Json& json) {
             patch.opacity = std::clamp(*value, 0.0f, 1.0f);
         }
     }
+}
+
+static void ParseStyleTextFields(UiStylePatch& patch, const Json& json) {
     if (auto it = json.find("fontFamily"); it != json.end() &&
         it->is_string()) {
         if (auto token = ParseThemeToken(*it)) {
@@ -7783,6 +7787,16 @@ static void ParseStylePatchJson(UiStylePatch& patch, const Json& json) {
             patch.pointer_events = *value;
         }
     }
+}
+
+static void ParseStylePatchJson(UiStylePatch& patch, const Json& json) {
+    if (!json.is_object()) {
+        return;
+    }
+    ParseStyleLayoutFields(patch, json);
+    ParseStyleAnchorFields(patch, json);
+    ParseStyleAppearanceFields(patch, json);
+    ParseStyleTextFields(patch, json);
 }
 
 std::optional<UiStateFlags> ParseStateSelector(std::string_view state) {
