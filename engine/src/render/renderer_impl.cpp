@@ -6438,6 +6438,92 @@ void Renderer::ExecuteDrawCall(IRHICommandBuffer *command_buffer,
   }
 }
 
+namespace {
+
+struct DrawViewportRect {
+  float viewport_x = 0.0f;
+  float viewport_y = 0.0f;
+  float viewport_width = 1.0f;
+  float viewport_height = 1.0f;
+  int32_t scissor_x = 0;
+  int32_t scissor_y = 0;
+  uint32_t scissor_width = 1;
+  uint32_t scissor_height = 1;
+};
+
+DrawViewportRect ResolveDrawViewportRect(const RenderViewport &viewport,
+                                         uint32_t render_width,
+                                         uint32_t render_height) {
+  const float normalized_x = Clamp(viewport.x, 0.0f, 1.0f);
+  const float normalized_y = Clamp(viewport.y, 0.0f, 1.0f);
+  const float normalized_right =
+      Clamp(viewport.x + viewport.width, normalized_x, 1.0f);
+  const float normalized_bottom =
+      Clamp(viewport.y + viewport.height, normalized_y, 1.0f);
+  const uint32_t viewport_x =
+      static_cast<uint32_t>(normalized_x * render_width);
+  const uint32_t viewport_y =
+      static_cast<uint32_t>(normalized_y * render_height);
+  const uint32_t viewport_right =
+      static_cast<uint32_t>(normalized_right * render_width);
+  const uint32_t viewport_bottom =
+      static_cast<uint32_t>(normalized_bottom * render_height);
+  const uint32_t viewport_width = std::max(1u, viewport_right - viewport_x);
+  const uint32_t viewport_height = std::max(1u, viewport_bottom - viewport_y);
+
+  DrawViewportRect rect;
+  rect.viewport_x = static_cast<float>(viewport_x);
+  rect.viewport_y = static_cast<float>(viewport_y);
+  rect.viewport_width = static_cast<float>(viewport_width);
+  rect.viewport_height = static_cast<float>(viewport_height);
+  rect.scissor_x = static_cast<int32_t>(viewport_x);
+  rect.scissor_y = static_cast<int32_t>(viewport_y);
+  rect.scissor_width = viewport_width;
+  rect.scissor_height = viewport_height;
+  return rect;
+}
+
+template <typename Prepared, typename Mesh, typename Range>
+bool FillPreparedDrawGeometry(Prepared &prepared, const Mesh &mesh,
+                              const Range &draw_range,
+                              uint32_t instance_count, bool triangle_list) {
+  if (mesh.index_count > 0 && mesh.index_buffer) {
+    const uint32_t index_count = draw_range.index_count > 0
+                                     ? draw_range.index_count
+                                     : mesh.index_count;
+    if (index_count == 0) {
+      return false;
+    }
+    prepared.indexed = true;
+    prepared.index_buffer = mesh.index_buffer.get();
+    prepared.element_count = index_count;
+    prepared.instance_count = instance_count;
+    prepared.first_element = draw_range.first_index;
+    prepared.vertex_offset = draw_range.vertex_offset;
+    prepared.triangle_count =
+        triangle_list
+            ? static_cast<uint64_t>(index_count / 3) * instance_count
+            : 0;
+  } else {
+    const uint32_t vertex_count = draw_range.vertex_count > 0
+                                      ? draw_range.vertex_count
+                                      : mesh.vertex_count;
+    if (vertex_count == 0) {
+      return false;
+    }
+    prepared.element_count = vertex_count;
+    prepared.instance_count = instance_count;
+    prepared.first_element = draw_range.first_vertex;
+    prepared.triangle_count =
+        triangle_list
+            ? static_cast<uint64_t>(vertex_count / 3) * instance_count
+            : 0;
+  }
+  return true;
+}
+
+}  // namespace
+
 bool Renderer::PrepareDrawCommand(
     const DrawCall &draw_call, uint32_t render_width, uint32_t render_height,
     const RenderViewport &viewport, const FrameParams *frame_override,
@@ -6501,31 +6587,16 @@ bool Renderer::PrepareDrawCommand(
     return false;
   }
 
-  const float normalized_x = Clamp(viewport.x, 0.0f, 1.0f);
-  const float normalized_y = Clamp(viewport.y, 0.0f, 1.0f);
-  const float normalized_right =
-      Clamp(viewport.x + viewport.width, normalized_x, 1.0f);
-  const float normalized_bottom =
-      Clamp(viewport.y + viewport.height, normalized_y, 1.0f);
-  const uint32_t viewport_x =
-      static_cast<uint32_t>(normalized_x * render_width);
-  const uint32_t viewport_y =
-      static_cast<uint32_t>(normalized_y * render_height);
-  const uint32_t viewport_right =
-      static_cast<uint32_t>(normalized_right * render_width);
-  const uint32_t viewport_bottom =
-      static_cast<uint32_t>(normalized_bottom * render_height);
-  const uint32_t viewport_width = std::max(1u, viewport_right - viewport_x);
-  const uint32_t viewport_height = std::max(1u, viewport_bottom - viewport_y);
-
-  prepared->viewport_x = static_cast<float>(viewport_x);
-  prepared->viewport_y = static_cast<float>(viewport_y);
-  prepared->viewport_width = static_cast<float>(viewport_width);
-  prepared->viewport_height = static_cast<float>(viewport_height);
-  prepared->scissor_x = static_cast<int32_t>(viewport_x);
-  prepared->scissor_y = static_cast<int32_t>(viewport_y);
-  prepared->scissor_width = viewport_width;
-  prepared->scissor_height = viewport_height;
+  const DrawViewportRect draw_viewport =
+      ResolveDrawViewportRect(viewport, render_width, render_height);
+  prepared->viewport_x = draw_viewport.viewport_x;
+  prepared->viewport_y = draw_viewport.viewport_y;
+  prepared->viewport_width = draw_viewport.viewport_width;
+  prepared->viewport_height = draw_viewport.viewport_height;
+  prepared->scissor_x = draw_viewport.scissor_x;
+  prepared->scissor_y = draw_viewport.scissor_y;
+  prepared->scissor_width = draw_viewport.scissor_width;
+  prepared->scissor_height = draw_viewport.scissor_height;
   prepared->pipeline = pipeline;
   prepared->vertex_buffer = mesh_resource.vertex_buffer.get();
 
@@ -6581,38 +6652,10 @@ bool Renderer::PrepareDrawCommand(
 
   const MeshResource::SubmeshRange &draw_range =
       ResolveDrawRange(mesh_resource, draw.submesh_index);
-
-  if (mesh_resource.index_count > 0 && mesh_resource.index_buffer) {
-    const uint32_t index_count = draw_range.index_count > 0
-                                     ? draw_range.index_count
-                                     : mesh_resource.index_count;
-    if (index_count == 0) {
-      return false;
-    }
-    prepared->indexed = true;
-    prepared->index_buffer = mesh_resource.index_buffer.get();
-    prepared->element_count = index_count;
-    prepared->instance_count = instance_count;
-    prepared->first_element = draw_range.first_index;
-    prepared->vertex_offset = draw_range.vertex_offset;
-    prepared->triangle_count =
-        pipeline_resource.topology == Topology::TriangleList
-            ? static_cast<uint64_t>(index_count / 3) * instance_count
-            : 0;
-  } else {
-    const uint32_t vertex_count = draw_range.vertex_count > 0
-                                      ? draw_range.vertex_count
-                                      : mesh_resource.vertex_count;
-    if (vertex_count == 0) {
-      return false;
-    }
-    prepared->element_count = vertex_count;
-    prepared->instance_count = instance_count;
-    prepared->first_element = draw_range.first_vertex;
-    prepared->triangle_count =
-        pipeline_resource.topology == Topology::TriangleList
-            ? static_cast<uint64_t>(vertex_count / 3) * instance_count
-            : 0;
+  if (!FillPreparedDrawGeometry(
+          *prepared, mesh_resource, draw_range, instance_count,
+          pipeline_resource.topology == Topology::TriangleList)) {
+    return false;
   }
   return true;
 }
