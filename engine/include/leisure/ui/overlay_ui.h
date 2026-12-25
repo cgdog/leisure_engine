@@ -1316,6 +1316,11 @@ private:
     bool MatchesSelector(const UiStyleSelector& selector,
                          const UiNode& node) const;
     Vec2 MeasureNode(NodeId id, LayoutConstraints constraints);
+    Vec2 MeasureGridContent(const UiNode& node, const LayoutStyle& layout,
+                            Vec2 content_available);
+    Vec2 MeasureFlexContent(const UiNode& node, const LayoutStyle& layout,
+                            Vec2 content_available);
+    Vec2 MeasureFreeContent(const UiNode& node, Vec2 content_available);
     void ArrangeNode(NodeId id, const UIRect& rect);
     void ArrangeGridChildren(NodeId id, const UIRect& content,
                              Vec2 content_size,

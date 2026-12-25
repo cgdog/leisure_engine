@@ -3960,6 +3960,170 @@ Vec2 UiContext::MeasureTextNode(const UiNode& node, float max_width) {
     return Vec2(0.0f);
 }
 
+Vec2 UiContext::MeasureGridContent(const UiNode& node,
+                                    const LayoutStyle& layout,
+                                    Vec2 content_available) {
+    Vec2 content_size = Vec2(0.0f);
+    std::vector<NodeId> visible_children;
+    visible_children.reserve(node.children.size());
+    for (NodeId child : node.children) {
+        const UiNode& child_node = tree_.GetChecked(child);
+        if (child_node.visible) {
+            visible_children.push_back(child);
+        }
+    }
+
+    const size_t columns =
+        GridColumnCount(layout, visible_children.size());
+    const size_t rows =
+        GridRowCount(layout, visible_children.size(), columns);
+    std::vector<GridPlacement> placements;
+    placements.reserve(visible_children.size());
+    size_t resolved_columns = columns;
+    size_t resolved_rows = rows;
+    for (size_t i = 0; i < visible_children.size(); ++i) {
+        const UiNode& child_node = tree_.GetChecked(visible_children[i]);
+        GridPlacement placement = ResolveGridPlacement(
+            child_node.resolved_style.layout, i, columns);
+        resolved_columns = std::max(
+            resolved_columns, placement.column + placement.column_span);
+        resolved_rows = std::max(
+            resolved_rows, placement.row + placement.row_span);
+        placements.push_back(placement);
+    }
+
+    std::vector<float> auto_columns(resolved_columns, 0.0f);
+    std::vector<float> auto_rows(resolved_rows, 0.0f);
+
+    for (size_t i = 0; i < visible_children.size(); ++i) {
+        UiNode& child_node = tree_.GetChecked(visible_children[i]);
+        const Vec2 child_size =
+            MeasureNode(visible_children[i], {content_available});
+        const LayoutStyle& child_layout =
+            child_node.resolved_style.layout;
+        const Vec2 measured_with_margin =
+            child_size + Vec2(
+                HorizontalEdges(child_layout.margin),
+                VerticalEdges(child_layout.margin));
+        AccumulateSpannedAutoTracks(
+            auto_columns, placements[i].column,
+            placements[i].column_span, measured_with_margin.x,
+            layout.gap);
+        AccumulateSpannedAutoTracks(
+            auto_rows, placements[i].row, placements[i].row_span,
+            measured_with_margin.y, layout.gap);
+    }
+
+    const std::vector<float> column_sizes = ResolveGridTrackSizes(
+        layout.grid_columns, resolved_columns, content_available.x,
+        layout.gap, auto_columns);
+    const std::vector<float> row_sizes = ResolveGridTrackSizes(
+        layout.grid_rows, resolved_rows, content_available.y,
+        layout.gap, auto_rows);
+    content_size = Vec2(
+        SumTracks(column_sizes, layout.gap),
+        SumTracks(row_sizes, layout.gap));
+    
+    return content_size;
+}
+
+Vec2 UiContext::MeasureFlexContent(const UiNode& node,
+                                   const LayoutStyle& layout,
+                                   Vec2 content_available) {
+    Vec2 content_size = Vec2(0.0f);
+    const bool horizontal = layout.mode != LayoutMode::Vertical;
+    const bool flex = layout.mode == LayoutMode::Flex;
+    const bool wrap = flex && layout.flex_wrap && horizontal;
+    float main = 0.0f;
+    float cross = 0.0f;
+    size_t visible_count = 0;
+    if (wrap) {
+        float line_main = 0.0f;
+        float line_cross = 0.0f;
+        size_t line_count = 0;
+        const float available_main = std::max(0.0f, content_available.x);
+        for (NodeId child : node.children) {
+            UiNode& child_node = tree_.GetChecked(child);
+            if (!child_node.visible) {
+                continue;
+            }
+            const Vec2 child_size =
+                MeasureNode(child, {content_available});
+            const float child_main = ResolveFlexBasis(
+                child_node.resolved_style.layout, child_size,
+                available_main, true);
+            const float child_cross = child_size.y;
+            const float gap = line_count > 0 ?
+                std::max(0.0f, layout.gap) : 0.0f;
+            if (line_count > 0 &&
+                line_main + gap + child_main > available_main) {
+                main = std::max(main, line_main);
+                cross += line_cross;
+                if (visible_count > 0) {
+                    cross += std::max(0.0f, layout.gap);
+                }
+                line_main = child_main;
+                line_cross = child_cross;
+                line_count = 1;
+            } else {
+                line_main += gap + child_main;
+                line_cross = std::max(line_cross, child_cross);
+                ++line_count;
+            }
+            ++visible_count;
+        }
+        if (line_count > 0) {
+            main = std::max(main, line_main);
+            cross += line_cross;
+        }
+        content_size = Vec2(main, cross);
+    } else {
+        for (NodeId child : node.children) {
+            UiNode& child_node = tree_.GetChecked(child);
+            if (!child_node.visible) {
+                continue;
+            }
+            Vec2 child_size = MeasureNode(child, {content_available});
+            if (visible_count > 0) {
+                main += std::max(0.0f, layout.gap);
+            }
+            main += flex ?
+                ResolveFlexBasis(
+                    child_node.resolved_style.layout, child_size,
+                    horizontal ? content_available.x : content_available.y,
+                    horizontal) :
+                (horizontal ? child_size.x : child_size.y);
+            cross = std::max(
+                cross, horizontal ? child_size.y : child_size.x);
+            ++visible_count;
+        }
+        content_size = horizontal ? Vec2(main, cross) : Vec2(cross, main);
+    }
+    
+    return content_size;
+}
+
+Vec2 UiContext::MeasureFreeContent(const UiNode& node,
+                                   Vec2 content_available) {
+    Vec2 content_size = Vec2(0.0f);
+    for (NodeId child : node.children) {
+        UiNode& child_node = tree_.GetChecked(child);
+        if (!child_node.visible) {
+            continue;
+        }
+        Vec2 child_size = MeasureNode(child, {content_available});
+        const LayoutStyle& child_layout =
+            child_node.resolved_style.layout;
+        child_size += Vec2(
+            HorizontalEdges(child_layout.margin),
+            VerticalEdges(child_layout.margin));
+        content_size = Max(content_size,
+                           child_layout.absolute_position + child_size);
+    }
+    
+    return content_size;
+}
+
 Vec2 UiContext::MeasureNode(NodeId id, LayoutConstraints constraints) {
     UiNode& node = tree_.GetChecked(id);
     if (!node.visible) {
@@ -3999,149 +4163,11 @@ Vec2 UiContext::MeasureNode(NodeId id, LayoutConstraints constraints) {
     } else if (node.type == WidgetType::Image) {
         content_size = Vec2(64.0f);
     } else if (layout.mode == LayoutMode::Grid) {
-        std::vector<NodeId> visible_children;
-        visible_children.reserve(node.children.size());
-        for (NodeId child : node.children) {
-            const UiNode& child_node = tree_.GetChecked(child);
-            if (child_node.visible) {
-                visible_children.push_back(child);
-            }
-        }
-
-        const size_t columns =
-            GridColumnCount(layout, visible_children.size());
-        const size_t rows =
-            GridRowCount(layout, visible_children.size(), columns);
-        std::vector<GridPlacement> placements;
-        placements.reserve(visible_children.size());
-        size_t resolved_columns = columns;
-        size_t resolved_rows = rows;
-        for (size_t i = 0; i < visible_children.size(); ++i) {
-            const UiNode& child_node = tree_.GetChecked(visible_children[i]);
-            GridPlacement placement = ResolveGridPlacement(
-                child_node.resolved_style.layout, i, columns);
-            resolved_columns = std::max(
-                resolved_columns, placement.column + placement.column_span);
-            resolved_rows = std::max(
-                resolved_rows, placement.row + placement.row_span);
-            placements.push_back(placement);
-        }
-
-        std::vector<float> auto_columns(resolved_columns, 0.0f);
-        std::vector<float> auto_rows(resolved_rows, 0.0f);
-
-        for (size_t i = 0; i < visible_children.size(); ++i) {
-            UiNode& child_node = tree_.GetChecked(visible_children[i]);
-            const Vec2 child_size =
-                MeasureNode(visible_children[i], {content_available});
-            const LayoutStyle& child_layout =
-                child_node.resolved_style.layout;
-            const Vec2 measured_with_margin =
-                child_size + Vec2(
-                    HorizontalEdges(child_layout.margin),
-                    VerticalEdges(child_layout.margin));
-            AccumulateSpannedAutoTracks(
-                auto_columns, placements[i].column,
-                placements[i].column_span, measured_with_margin.x,
-                layout.gap);
-            AccumulateSpannedAutoTracks(
-                auto_rows, placements[i].row, placements[i].row_span,
-                measured_with_margin.y, layout.gap);
-        }
-
-        const std::vector<float> column_sizes = ResolveGridTrackSizes(
-            layout.grid_columns, resolved_columns, content_available.x,
-            layout.gap, auto_columns);
-        const std::vector<float> row_sizes = ResolveGridTrackSizes(
-            layout.grid_rows, resolved_rows, content_available.y,
-            layout.gap, auto_rows);
-        content_size = Vec2(
-            SumTracks(column_sizes, layout.gap),
-            SumTracks(row_sizes, layout.gap));
+        content_size = MeasureGridContent(node, layout, content_available);
     } else if (IsStackOrFlex(layout.mode)) {
-        const bool horizontal = layout.mode != LayoutMode::Vertical;
-        const bool flex = layout.mode == LayoutMode::Flex;
-        const bool wrap = flex && layout.flex_wrap && horizontal;
-        float main = 0.0f;
-        float cross = 0.0f;
-        size_t visible_count = 0;
-        if (wrap) {
-            float line_main = 0.0f;
-            float line_cross = 0.0f;
-            size_t line_count = 0;
-            const float available_main = std::max(0.0f, content_available.x);
-            for (NodeId child : node.children) {
-                UiNode& child_node = tree_.GetChecked(child);
-                if (!child_node.visible) {
-                    continue;
-                }
-                const Vec2 child_size =
-                    MeasureNode(child, {content_available});
-                const float child_main = ResolveFlexBasis(
-                    child_node.resolved_style.layout, child_size,
-                    available_main, true);
-                const float child_cross = child_size.y;
-                const float gap = line_count > 0 ?
-                    std::max(0.0f, layout.gap) : 0.0f;
-                if (line_count > 0 &&
-                    line_main + gap + child_main > available_main) {
-                    main = std::max(main, line_main);
-                    cross += line_cross;
-                    if (visible_count > 0) {
-                        cross += std::max(0.0f, layout.gap);
-                    }
-                    line_main = child_main;
-                    line_cross = child_cross;
-                    line_count = 1;
-                } else {
-                    line_main += gap + child_main;
-                    line_cross = std::max(line_cross, child_cross);
-                    ++line_count;
-                }
-                ++visible_count;
-            }
-            if (line_count > 0) {
-                main = std::max(main, line_main);
-                cross += line_cross;
-            }
-            content_size = Vec2(main, cross);
-        } else {
-            for (NodeId child : node.children) {
-                UiNode& child_node = tree_.GetChecked(child);
-                if (!child_node.visible) {
-                    continue;
-                }
-                Vec2 child_size = MeasureNode(child, {content_available});
-                if (visible_count > 0) {
-                    main += std::max(0.0f, layout.gap);
-                }
-                main += flex ?
-                    ResolveFlexBasis(
-                        child_node.resolved_style.layout, child_size,
-                        horizontal ? content_available.x : content_available.y,
-                        horizontal) :
-                    (horizontal ? child_size.x : child_size.y);
-                cross = std::max(
-                    cross, horizontal ? child_size.y : child_size.x);
-                ++visible_count;
-            }
-            content_size = horizontal ? Vec2(main, cross) : Vec2(cross, main);
-        }
+        content_size = MeasureFlexContent(node, layout, content_available);
     } else {
-        for (NodeId child : node.children) {
-            UiNode& child_node = tree_.GetChecked(child);
-            if (!child_node.visible) {
-                continue;
-            }
-            Vec2 child_size = MeasureNode(child, {content_available});
-            const LayoutStyle& child_layout =
-                child_node.resolved_style.layout;
-            child_size += Vec2(
-                HorizontalEdges(child_layout.margin),
-                VerticalEdges(child_layout.margin));
-            content_size = Max(content_size,
-                               child_layout.absolute_position + child_size);
-        }
+        content_size = MeasureFreeContent(node, content_available);
     }
 
     Vec2 measured = content_size +
