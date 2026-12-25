@@ -833,6 +833,10 @@ private:
   std::unique_ptr<Mesh> CreateCapsule();
   std::unique_ptr<Mesh> CreateQuad();
   std::unique_ptr<Mesh> CreateCylinder();
+  void AppendCylinderSide(Mesh &mesh, uint32_t segments, float radius,
+                          float half_height);
+  void AppendCylinderCap(Mesh &mesh, uint32_t segments, float radius,
+                         float half_height, bool top);
   std::unique_ptr<Mesh> CreateCone();
 };
 

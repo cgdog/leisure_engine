@@ -4114,14 +4114,8 @@ std::unique_ptr<Mesh> ResourceManager::CreateQuad() {
   return mesh;
 }
 
-std::unique_ptr<Mesh> ResourceManager::CreateCylinder() {
-  auto mesh = std::make_unique<Mesh>();
-  mesh->path_ = "procedural:cylinder";
-
-  const uint32_t segments = 32;
-  const float radius = 0.5f;
-  const float half_height = 0.5f;
-
+void ResourceManager::AppendCylinderSide(Mesh &mesh, uint32_t segments,
+                                         float radius, float half_height) {
   for (uint32_t i = 0; i <= segments; ++i) {
     float angle = static_cast<float>(i) / segments * 2.0f * 3.14159265f;
     float x = std::cos(angle) * radius;
@@ -4141,7 +4135,7 @@ std::unique_ptr<Mesh> ResourceManager::CreateCylinder() {
     v_bottom.tangent[1] = 0.0f;
     v_bottom.tangent[2] = x / radius;
     v_bottom.tangent[3] = 1.0f;
-    mesh->vertices_.push_back(v_bottom);
+    mesh.vertices_.push_back(v_bottom);
 
     Mesh::Vertex v_top;
     v_top.position[0] = x;
@@ -4156,7 +4150,7 @@ std::unique_ptr<Mesh> ResourceManager::CreateCylinder() {
     v_top.tangent[1] = 0.0f;
     v_top.tangent[2] = x / radius;
     v_top.tangent[3] = 1.0f;
-    mesh->vertices_.push_back(v_top);
+    mesh.vertices_.push_back(v_top);
   }
 
   for (uint32_t i = 0; i < segments; ++i) {
@@ -4165,24 +4159,29 @@ std::unique_ptr<Mesh> ResourceManager::CreateCylinder() {
     uint32_t br = (i + 1) * 2;
     uint32_t tr = (i + 1) * 2 + 1;
 
-    mesh->indices_.push_back(bl);
-    mesh->indices_.push_back(tl);
-    mesh->indices_.push_back(br);
+    mesh.indices_.push_back(bl);
+    mesh.indices_.push_back(tl);
+    mesh.indices_.push_back(br);
 
-    mesh->indices_.push_back(tl);
-    mesh->indices_.push_back(tr);
-    mesh->indices_.push_back(br);
+    mesh.indices_.push_back(tl);
+    mesh.indices_.push_back(tr);
+    mesh.indices_.push_back(br);
   }
+}
 
-  // Top cap
-  uint32_t top_center_idx = static_cast<uint32_t>(mesh->vertices_.size());
+void ResourceManager::AppendCylinderCap(Mesh &mesh, uint32_t segments,
+                                       float radius, float half_height,
+                                       bool top) {
+  const float cap_height = top ? half_height : -half_height;
+  const float normal_y = top ? 1.0f : -1.0f;
+  const uint32_t center_index = static_cast<uint32_t>(mesh.vertices_.size());
   {
     Mesh::Vertex v;
     v.position[0] = 0.0f;
-    v.position[1] = half_height;
+    v.position[1] = cap_height;
     v.position[2] = 0.0f;
     v.normal[0] = 0.0f;
-    v.normal[1] = 1.0f;
+    v.normal[1] = normal_y;
     v.normal[2] = 0.0f;
     v.uv[0] = 0.5f;
     v.uv[1] = 0.5f;
@@ -4190,7 +4189,7 @@ std::unique_ptr<Mesh> ResourceManager::CreateCylinder() {
     v.tangent[1] = 0.0f;
     v.tangent[2] = 0.0f;
     v.tangent[3] = 1.0f;
-    mesh->vertices_.push_back(v);
+    mesh.vertices_.push_back(v);
   }
 
   for (uint32_t i = 0; i <= segments; ++i) {
@@ -4199,10 +4198,10 @@ std::unique_ptr<Mesh> ResourceManager::CreateCylinder() {
     float z = std::sin(angle) * radius;
     Mesh::Vertex v;
     v.position[0] = x;
-    v.position[1] = half_height;
+    v.position[1] = cap_height;
     v.position[2] = z;
     v.normal[0] = 0.0f;
-    v.normal[1] = 1.0f;
+    v.normal[1] = normal_y;
     v.normal[2] = 0.0f;
     v.uv[0] = (x / radius) * 0.5f + 0.5f;
     v.uv[1] = (z / radius) * 0.5f + 0.5f;
@@ -4210,62 +4209,27 @@ std::unique_ptr<Mesh> ResourceManager::CreateCylinder() {
     v.tangent[1] = 0.0f;
     v.tangent[2] = 0.0f;
     v.tangent[3] = 1.0f;
-    mesh->vertices_.push_back(v);
+    mesh.vertices_.push_back(v);
   }
 
-  uint32_t top_ring_start = top_center_idx + 1;
+  const uint32_t ring_start = center_index + 1;
   for (uint32_t i = 0; i < segments; ++i) {
-    mesh->indices_.push_back(top_center_idx);
-    mesh->indices_.push_back(top_ring_start + i + 1);
-    mesh->indices_.push_back(top_ring_start + i);
+    mesh.indices_.push_back(center_index);
+    mesh.indices_.push_back(ring_start + (top ? i + 1 : i));
+    mesh.indices_.push_back(ring_start + (top ? i : i + 1));
   }
+}
 
-  // Bottom cap
-  uint32_t bottom_center_idx = static_cast<uint32_t>(mesh->vertices_.size());
-  {
-    Mesh::Vertex v;
-    v.position[0] = 0.0f;
-    v.position[1] = -half_height;
-    v.position[2] = 0.0f;
-    v.normal[0] = 0.0f;
-    v.normal[1] = -1.0f;
-    v.normal[2] = 0.0f;
-    v.uv[0] = 0.5f;
-    v.uv[1] = 0.5f;
-    v.tangent[0] = 1.0f;
-    v.tangent[1] = 0.0f;
-    v.tangent[2] = 0.0f;
-    v.tangent[3] = 1.0f;
-    mesh->vertices_.push_back(v);
-  }
+std::unique_ptr<Mesh> ResourceManager::CreateCylinder() {
+  auto mesh = std::make_unique<Mesh>();
+  mesh->path_ = "procedural:cylinder";
 
-  for (uint32_t i = 0; i <= segments; ++i) {
-    float angle = static_cast<float>(i) / segments * 2.0f * 3.14159265f;
-    float x = std::cos(angle) * radius;
-    float z = std::sin(angle) * radius;
-    Mesh::Vertex v;
-    v.position[0] = x;
-    v.position[1] = -half_height;
-    v.position[2] = z;
-    v.normal[0] = 0.0f;
-    v.normal[1] = -1.0f;
-    v.normal[2] = 0.0f;
-    v.uv[0] = (x / radius) * 0.5f + 0.5f;
-    v.uv[1] = (z / radius) * 0.5f + 0.5f;
-    v.tangent[0] = 1.0f;
-    v.tangent[1] = 0.0f;
-    v.tangent[2] = 0.0f;
-    v.tangent[3] = 1.0f;
-    mesh->vertices_.push_back(v);
-  }
-
-  uint32_t bottom_ring_start = bottom_center_idx + 1;
-  for (uint32_t i = 0; i < segments; ++i) {
-    mesh->indices_.push_back(bottom_center_idx);
-    mesh->indices_.push_back(bottom_ring_start + i);
-    mesh->indices_.push_back(bottom_ring_start + i + 1);
-  }
-
+  constexpr uint32_t segments = 32;
+  constexpr float radius = 0.5f;
+  constexpr float half_height = 0.5f;
+  AppendCylinderSide(*mesh, segments, radius, half_height);
+  AppendCylinderCap(*mesh, segments, radius, half_height, true);
+  AppendCylinderCap(*mesh, segments, radius, half_height, false);
   mesh->loaded_ = true;
   return mesh;
 }

@@ -671,6 +671,40 @@ TEST(ResourceManagerTest, MeshResourceHandlesCacheAndInvalidateOnClear) {
   EXPECT_NE(resources.GetMesh(reloaded_cube), nullptr);
 }
 
+TEST(ResourceManagerTest, CylinderPrimitiveHasSideStripAndTwoCaps) {
+  ResourceLocator locator;
+  ResourceManager resources(nullptr, locator);
+
+  const MeshResourceHandle cylinder =
+      resources.CreateProceduralMesh(PrimitiveMeshType::Cylinder);
+  ASSERT_TRUE(cylinder.IsValid());
+  const Mesh *mesh = resources.GetMesh(cylinder);
+  ASSERT_NE(mesh, nullptr);
+  const MeshData data = mesh->ToMeshData();
+  ASSERT_EQ(data.vertices.size(), 134u);
+  ASSERT_EQ(data.indices.size(), 384u);
+
+  // Side strip: 32 segments, two vertices per segment boundary, six indices
+  // per quad; then the top (34 vertices) and bottom (34 vertices) caps.
+  EXPECT_EQ(data.indices[0], 0u);
+  EXPECT_EQ(data.indices[1], 1u);
+  EXPECT_EQ(data.indices[2], 2u);
+  EXPECT_EQ(data.indices[191], 64u);
+  EXPECT_EQ(data.vertices[66].position.x, 0.0f);
+  EXPECT_EQ(data.vertices[66].position.y, 0.5f);
+  EXPECT_EQ(data.vertices[66].normal.y, 1.0f);
+  EXPECT_EQ(data.vertices[100].position.y, -0.5f);
+  EXPECT_EQ(data.vertices[100].normal.y, -1.0f);
+  // Top cap triangle winding: centre, next ring vertex, current ring vertex.
+  EXPECT_EQ(data.indices[192], 66u);
+  EXPECT_EQ(data.indices[193], 68u);
+  EXPECT_EQ(data.indices[194], 67u);
+  // Bottom cap triangle winding is the opposite side: centre, current, next.
+  EXPECT_EQ(data.indices[288], 100u);
+  EXPECT_EQ(data.indices[289], 101u);
+  EXPECT_EQ(data.indices[290], 102u);
+}
+
 TEST(ResourceManagerTest, PrimitiveMeshNamesRoundTripAndRejectUnknownNames) {
   for (PrimitiveMeshType type :
        {PrimitiveMeshType::Cube, PrimitiveMeshType::Sphere,
