@@ -2145,6 +2145,72 @@ RenderGraphCompileResult RenderGraph::Compile() const {
   return RenderGraphCompiler{}.Compile(*this);
 }
 
+namespace {
+
+template <typename Pass, typename PassContext>
+bool ExecuteRenderGraphPass(const RenderGraphCompiledPass &compiled_pass,
+                            const Pass &pass, PassContext &pass_context,
+                            uint32_t order_index,
+                            bool timestamp_queries_active) {
+  bool debug_label_open = false;
+  if (pass_context.command_buffer && !pass_context.profiling_label.empty()) {
+    debug_label_open = pass_context.command_buffer->BeginDebugLabel(
+        pass_context.profiling_label);
+    if (!debug_label_open) {
+      LOG_WARN("RenderGraph debug label begin failed: {}",
+               pass_context.profiling_label);
+    }
+  }
+  const uint32_t begin_query_index = order_index * 2u;
+  const uint32_t end_query_index = begin_query_index + 1u;
+  bool timestamp_begin_written = false;
+  bool timestamp_end_written = false;
+  if (timestamp_queries_active) {
+    timestamp_begin_written = pass_context.command_buffer->WriteTimestamp(
+        pass_context.timestamp_query_pool, begin_query_index);
+  }
+  const auto pass_start = std::chrono::steady_clock::now();
+  const bool pass_succeeded = !pass.execute || pass.execute(pass_context);
+  const auto pass_end = std::chrono::steady_clock::now();
+  if (timestamp_queries_active) {
+    timestamp_end_written = pass_context.command_buffer->WriteTimestamp(
+        pass_context.timestamp_query_pool, end_query_index);
+  }
+  if (debug_label_open && !pass_context.command_buffer->EndDebugLabel()) {
+    LOG_WARN("RenderGraph debug label end failed: {}",
+             pass_context.profiling_label);
+  }
+  if (pass_context.record_profile_sample) {
+    pass_context.record_profile_sample({
+        .pass_name = compiled_pass.name,
+        .profiling_label = compiled_pass.profiling_label,
+        .pass_order = order_index,
+        .pass_index = compiled_pass.pass_index,
+        .cpu_time_ms =
+            std::chrono::duration<double, std::milli>(pass_end - pass_start)
+                .count(),
+    });
+  }
+  if (timestamp_begin_written && timestamp_end_written &&
+      pass_context.record_gpu_timestamp_sample) {
+    pass_context.record_gpu_timestamp_sample({
+        .pass_name = compiled_pass.name,
+        .profiling_label = compiled_pass.profiling_label,
+        .pass_order = order_index,
+        .pass_index = compiled_pass.pass_index,
+        .begin_query_index = begin_query_index,
+        .end_query_index = end_query_index,
+    });
+  }
+  if (!pass_succeeded) {
+    LOG_ERROR("RenderGraph pass failed: {}", pass.name);
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
 bool RenderGraphExecutor::Execute(RenderGraph &graph,
                                   const RenderGraphContext &context) const {
   const auto &passes_ = graph.passes_;
@@ -2256,62 +2322,11 @@ bool RenderGraphExecutor::Execute(RenderGraph &graph,
     pass_context.pass_order = order_index;
     pass_context.pass_index = compiled_pass.pass_index;
     pass_context.profiling_label = compiled_pass.profiling_label;
-    bool debug_label_open = false;
-    if (pass_context.command_buffer && !pass_context.profiling_label.empty()) {
-      debug_label_open = pass_context.command_buffer->BeginDebugLabel(
-          pass_context.profiling_label);
-      if (!debug_label_open) {
-        LOG_WARN("RenderGraph debug label begin failed: {}",
-                 pass_context.profiling_label);
-      }
-    }
-    const uint32_t begin_query_index = order_index * 2u;
-    const uint32_t end_query_index = begin_query_index + 1u;
-    bool timestamp_begin_written = false;
-    bool timestamp_end_written = false;
-    if (timestamp_queries_active) {
-      timestamp_begin_written = pass_context.command_buffer->WriteTimestamp(
-          pass_context.timestamp_query_pool, begin_query_index);
-    }
-    const auto pass_start = std::chrono::steady_clock::now();
-    const bool pass_succeeded = !pass.execute || pass.execute(pass_context);
-    const auto pass_end = std::chrono::steady_clock::now();
-    if (timestamp_queries_active) {
-      timestamp_end_written = pass_context.command_buffer->WriteTimestamp(
-          pass_context.timestamp_query_pool, end_query_index);
-    }
-    if (debug_label_open && !pass_context.command_buffer->EndDebugLabel()) {
-      LOG_WARN("RenderGraph debug label end failed: {}",
-               pass_context.profiling_label);
-    }
-    if (pass_context.record_profile_sample) {
-      pass_context.record_profile_sample({
-          .pass_name = compiled_pass.name,
-          .profiling_label = compiled_pass.profiling_label,
-          .pass_order = order_index,
-          .pass_index = compiled_pass.pass_index,
-          .cpu_time_ms =
-              std::chrono::duration<double, std::milli>(pass_end - pass_start)
-                  .count(),
-      });
-    }
-    if (timestamp_begin_written && timestamp_end_written &&
-        pass_context.record_gpu_timestamp_sample) {
-      pass_context.record_gpu_timestamp_sample({
-          .pass_name = compiled_pass.name,
-          .profiling_label = compiled_pass.profiling_label,
-          .pass_order = order_index,
-          .pass_index = compiled_pass.pass_index,
-          .begin_query_index = begin_query_index,
-          .end_query_index = end_query_index,
-      });
-    }
-    if (!pass_succeeded) {
-      LOG_ERROR("RenderGraph pass failed: {}", pass.name);
+    if (!ExecuteRenderGraphPass(compiled_pass, pass, pass_context, order_index,
+                                timestamp_queries_active)) {
       return false;
     }
-
-    RenderGraphBarrierBatch exit_batch = lifecycle_barrier_batch(
+        RenderGraphBarrierBatch exit_batch = lifecycle_barrier_batch(
         compiled.barrier_plan.exit_barriers, order_index,
         compiled_pass.pass_index, compiled_pass.name,
         RenderGraphBarrierBatchTiming::AfterPass);
