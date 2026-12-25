@@ -5509,9 +5509,16 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph, uint
   depth_desc.filter = RHISamplerFilter::Nearest;
   const RenderGraphTextureHandle depth = graph->CreateTexture(depth_desc);
 
-  const bool uses_scene_color = FrameUsesSceneColor();
-  const bool uses_scene_depth = FrameUsesSceneDepth();
-  const bool uses_composited_scene_color = FrameUsesCompositedSceneColor();
+  const ShaderFrameInputMask required_frame_inputs = FrameRequiredInputs();
+  const bool uses_scene_color =
+      (required_frame_inputs &
+       ShaderFrameInputBit(ShaderFrameInput::SceneColor)) != 0;
+  const bool uses_scene_depth =
+      (required_frame_inputs &
+       ShaderFrameInputBit(ShaderFrameInput::SceneDepth)) != 0;
+  const bool uses_composited_scene_color =
+      (required_frame_inputs &
+       ShaderFrameInputBit(ShaderFrameInput::CompositedSceneColor)) != 0;
   const std::vector<int32_t> post_process_boundary_priorities =
       post_processing_ ? post_processing_->ActiveTransparentBoundaryPriorities()
                        : std::vector<int32_t>{};
@@ -5863,10 +5870,9 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph, uint
   return {.color_hdr = pass_data.color, .depth = pass_data.depth};
 }
 
-bool Renderer::FrameUsesInput(ShaderFrameInput input) const {
-  if (!current_frame_data_) {
-    return false;
-  }
+ShaderFrameInputMask Renderer::FrameRequiredInputs() const {
+  ShaderFrameInputMask required = 0;
+  if (!current_frame_data_) return required;
   for (const DrawCall &draw : current_frame_data_->draws) {
     Material material;
     if (!ResolveMaterialResource(draw.material_handle, &material)) {
@@ -5876,24 +5882,9 @@ bool Renderer::FrameUsesInput(ShaderFrameInput input) const {
     if (shader == material_shaders_.end()) {
       continue;
     }
-    if ((shader->second.desc.required_frame_inputs & ShaderFrameInputBit(input)) !=
-        0) {
-      return true;
-    }
+    required |= shader->second.desc.required_frame_inputs;
   }
-  return false;
-}
-
-bool Renderer::FrameUsesSceneColor() const {
-  return FrameUsesInput(ShaderFrameInput::SceneColor);
-}
-
-bool Renderer::FrameUsesSceneDepth() const {
-  return FrameUsesInput(ShaderFrameInput::SceneDepth);
-}
-
-bool Renderer::FrameUsesCompositedSceneColor() const {
-  return FrameUsesInput(ShaderFrameInput::CompositedSceneColor);
+  return required;
 }
 
 std::vector<int32_t> Renderer::FrameTransparentPriorities() const {
@@ -6204,8 +6195,11 @@ void Renderer::AddDefaultFramePasses(RenderGraph *graph, uint32_t image_index) {
     scene_outputs = AddForwardScenePasses(graph, image_index);
   }
   if (!scene_outputs.IsValid() &&
-      (FrameUsesSceneColor() || FrameUsesSceneDepth() ||
-       FrameUsesCompositedSceneColor() || !current_frame_data_->gaussians.empty())) {
+      ((FrameRequiredInputs() &
+        (ShaderFrameInputBit(ShaderFrameInput::SceneColor) |
+         ShaderFrameInputBit(ShaderFrameInput::SceneDepth) |
+         ShaderFrameInputBit(ShaderFrameInput::CompositedSceneColor))) != 0 ||
+       !current_frame_data_->gaussians.empty())) {
     scene_outputs = AddForwardScenePasses(graph, image_index);
   }
   if (scene_outputs.IsValid()) {

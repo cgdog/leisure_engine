@@ -495,6 +495,161 @@ CollectSlangPushConstantNames(const std::string &file_path,
   return names;
 }
 
+// Accumulates the push-constant and descriptor layout for one shader stage.
+// Each helper owns one Slang parameter category so the parameter loop below
+// stays short enough to read.
+struct ShaderLayoutReflector {
+  RHIBackend backend;
+  RHIShaderStage stage;
+  uint32_t stage_flags;
+  const std::unordered_set<std::string> &push_constant_names;
+  ShaderLayout layout;
+  std::unordered_set<uint64_t> descriptor_keys;
+  std::unordered_map<uint32_t, std::vector<size_t>> unpaired_textures_by_set;
+
+  static uint64_t DescriptorKey(const ShaderDescriptorBinding &descriptor) {
+    return (static_cast<uint64_t>(descriptor.set) << 32) |
+           (static_cast<uint64_t>(descriptor.descriptor_type) << 24) |
+           descriptor.binding;
+  }
+
+  bool ReflectPushConstant(slang::VariableLayoutReflection *param) {
+    const bool has_constant_buffer = HasParameterCategory(
+        param, slang::ParameterCategory::ConstantBuffer);
+    const bool is_push_constant =
+        HasParameterCategory(param,
+                             slang::ParameterCategory::PushConstantBuffer) ||
+        (has_constant_buffer &&
+         push_constant_names.find(param->getName()) !=
+             push_constant_names.end());
+    if (!is_push_constant) return false;
+
+    const uint32_t binding = param->getBindingIndex();
+    if (stage == RHIShaderStage::Vertex) {
+      layout.vertex_push_constant_binding = binding;
+    } else if (stage == RHIShaderStage::Fragment) {
+      layout.fragment_push_constant_binding = binding;
+    } else if (stage == RHIShaderStage::Compute) {
+      layout.compute_push_constant_binding = binding;
+    }
+    ReflectSlangPushConstantFields(param, &layout);
+    return true;
+  }
+
+  bool PairSamplerWithTexture(slang::VariableLayoutReflection *param,
+                              bool has_sampler_state,
+                              bool has_descriptor_slot) {
+    auto *param_type = param->getType();
+    if ((!has_sampler_state && !has_descriptor_slot) || !param_type ||
+        param_type->getKind() != slang::TypeReflection::Kind::SamplerState) {
+      return false;
+    }
+    const uint32_t set = static_cast<uint32_t>(
+        has_sampler_state
+            ? param->getBindingSpace(slang::ParameterCategory::SamplerState)
+            : param->getBindingSpace(slang::ParameterCategory::RegisterSpace));
+    const auto pending = unpaired_textures_by_set.find(set);
+    if (pending != unpaired_textures_by_set.end() &&
+        !pending->second.empty()) {
+      const size_t texture_index = pending->second.front();
+      pending->second.erase(pending->second.begin());
+      layout.descriptor_bindings[texture_index].sampler_binding =
+          static_cast<uint32_t>(
+              has_sampler_state
+                  ? param->getOffset(slang::ParameterCategory::SamplerState)
+                  : param->getBindingIndex());
+    }
+    return true;
+  }
+
+  void AddDescriptor(ShaderDescriptorBinding descriptor) {
+    if (!descriptor_keys.insert(DescriptorKey(descriptor)).second) return;
+    layout.descriptor_bindings.push_back(std::move(descriptor));
+    // A sampler parameter later in the reflection order binds to the first
+    // combined image/sampler in its register space that has no sampler yet.
+    if (layout.descriptor_bindings.back().descriptor_type ==
+            RHIDescriptorType::CombinedImageSampler &&
+        layout.descriptor_bindings.back().sampler_binding == UINT32_MAX) {
+      unpaired_textures_by_set[layout.descriptor_bindings.back().set].push_back(
+          layout.descriptor_bindings.size() - 1);
+    }
+  }
+
+  void ReflectDescriptor(slang::VariableLayoutReflection *param,
+                         bool has_shader_resource, bool has_sampler_state,
+                         bool has_descriptor_slot, bool has_unordered_access,
+                         bool has_constant_buffer) {
+    const auto category = param->getCategory();
+    auto *param_type = param->getType();
+    ShaderDescriptorBinding descriptor;
+    descriptor.name = param->getName();
+    descriptor.id = ParameterId::FromName(descriptor.name);
+    const bool is_metal_buffer =
+        backend == RHIBackend::Metal && param_type &&
+        !IsTextureResource(param_type) &&
+        (has_shader_resource || has_descriptor_slot || has_unordered_access ||
+         has_constant_buffer);
+    if (is_metal_buffer) {
+      // Metal MSL uses one native buffer namespace for all buffer resources.
+      descriptor.binding = static_cast<uint32_t>(
+          param->getOffset(slang::ParameterCategory::ConstantBuffer));
+      descriptor.set = static_cast<uint32_t>(
+          param->getBindingSpace(slang::ParameterCategory::ConstantBuffer));
+    } else if (has_shader_resource) {
+      descriptor.binding = static_cast<uint32_t>(
+          param->getOffset(slang::ParameterCategory::ShaderResource));
+      descriptor.set = static_cast<uint32_t>(
+          param->getBindingSpace(slang::ParameterCategory::ShaderResource));
+    } else {
+      descriptor.binding = static_cast<uint32_t>(param->getBindingIndex());
+      descriptor.set = static_cast<uint32_t>(
+          param->getBindingSpace(slang::ParameterCategory::RegisterSpace));
+    }
+    descriptor.descriptor_count = 1;
+    descriptor.stage_flags = stage_flags;
+
+    if (has_descriptor_slot && param_type &&
+        param_type->getKind() == slang::TypeReflection::Kind::ConstantBuffer) {
+      descriptor.descriptor_type = RHIDescriptorType::UniformBuffer;
+    } else if (has_unordered_access) {
+      descriptor.descriptor_type = RHIDescriptorType::ReadWriteStorageBuffer;
+    } else if (has_shader_resource || has_descriptor_slot) {
+      if (IsWritableResource(param_type)) {
+        descriptor.descriptor_type = RHIDescriptorType::ReadWriteStorageBuffer;
+      } else if (IsTextureResource(param_type)) {
+        descriptor.descriptor_type = RHIDescriptorType::CombinedImageSampler;
+      } else {
+        descriptor.descriptor_type = RHIDescriptorType::ReadOnlyStorageBuffer;
+      }
+      if (descriptor.descriptor_type !=
+          RHIDescriptorType::CombinedImageSampler) {
+        AddDescriptor(std::move(descriptor));
+        return;
+      }
+
+      descriptor.texture_dimension = GetTextureDimension(param_type);
+      auto *sample = param_type->getResourceResultType();
+      descriptor.unfilterable_float =
+          sample && sample->getKind() == slang::TypeReflection::Kind::Scalar &&
+          sample->getScalarType() == slang::TypeReflection::Float32;
+      if (has_sampler_state) {
+        descriptor.sampler_binding = static_cast<uint32_t>(
+            param->getOffset(slang::ParameterCategory::SamplerState));
+      }
+    } else if (category == slang::ParameterCategory::ConstantBuffer) {
+      descriptor.descriptor_type = RHIDescriptorType::UniformBuffer;
+    } else if (category == slang::ParameterCategory::UnorderedAccess) {
+      // Slang reports RWStructuredBuffer and other UAV declarations through
+      // UnorderedAccess on DXIL. Treating this category as an SRV produces a
+      // D3D12 root signature without the shader's required u# range.
+      descriptor.descriptor_type = RHIDescriptorType::ReadWriteStorageBuffer;
+    } else {
+      return;
+    }
+    AddDescriptor(std::move(descriptor));
+  }
+};
+
 bool ReflectShaderModuleLayoutWithSlang(
     const std::string &file_path, const std::string &entry_point,
     RHIBackend backend, ShaderLayout *out_layout, RHIShaderStage *out_stage,
@@ -618,19 +773,20 @@ bool ReflectShaderModuleLayoutWithSlang(
   }
 
   const uint32_t stage_flags = StageFlagsForRHIShaderStage(stage);
-  ShaderLayout layout;
-  layout.push_constant_stage_flags = stage_flags;
+  ShaderLayoutReflector reflector{backend, stage, stage_flags,
+                                  push_constant_names};
+  reflector.layout.push_constant_stage_flags = stage_flags;
 
   const unsigned parameter_count = program_layout->getParameterCount();
-  std::unordered_set<uint64_t> descriptor_keys;
-  std::unordered_map<uint32_t, std::vector<size_t>> unpaired_textures_by_set;
   for (unsigned i = 0; i < parameter_count; ++i) {
     auto *param = program_layout->getParameterByIndex(i);
     if (!param || !param->getName()) {
       continue;
     }
+    if (reflector.ReflectPushConstant(param)) {
+      continue;
+    }
 
-    const auto category = param->getCategory();
     const bool has_shader_resource =
         HasParameterCategory(param, slang::ParameterCategory::ShaderResource);
     const bool has_sampler_state =
@@ -641,137 +797,16 @@ bool ReflectShaderModuleLayoutWithSlang(
         HasParameterCategory(param, slang::ParameterCategory::UnorderedAccess);
     const bool has_constant_buffer =
         HasParameterCategory(param, slang::ParameterCategory::ConstantBuffer);
-    const bool is_push_constant =
-        HasParameterCategory(param,
-                             slang::ParameterCategory::PushConstantBuffer) ||
-        (has_constant_buffer && push_constant_names.find(param->getName()) !=
-                                    push_constant_names.end());
-    if (is_push_constant) {
-      const uint32_t binding = param->getBindingIndex();
-      if (stage == RHIShaderStage::Vertex) {
-        layout.vertex_push_constant_binding = binding;
-      } else if (stage == RHIShaderStage::Fragment) {
-        layout.fragment_push_constant_binding = binding;
-      } else if (stage == RHIShaderStage::Compute) {
-        layout.compute_push_constant_binding = binding;
-      }
-      ReflectSlangPushConstantFields(param, &layout);
+    if (reflector.PairSamplerWithTexture(param, has_sampler_state,
+                                         has_descriptor_slot)) {
       continue;
     }
-
-    auto *param_type = param->getType();
-    if ((has_sampler_state || has_descriptor_slot) &&
-        param_type &&
-        param_type->getKind() == slang::TypeReflection::Kind::SamplerState) {
-      const uint32_t set = static_cast<uint32_t>(
-          has_sampler_state
-              ? param->getBindingSpace(
-                    slang::ParameterCategory::SamplerState)
-              : param->getBindingSpace(
-                    slang::ParameterCategory::RegisterSpace));
-      auto pending = unpaired_textures_by_set.find(set);
-      if (pending != unpaired_textures_by_set.end() &&
-          !pending->second.empty()) {
-        const size_t texture_index = pending->second.front();
-        pending->second.erase(pending->second.begin());
-        layout.descriptor_bindings[texture_index].sampler_binding =
-            static_cast<uint32_t>(has_sampler_state
-                ? param->getOffset(slang::ParameterCategory::SamplerState)
-                : param->getBindingIndex());
-      }
-      continue;
-    }
-
-    ShaderDescriptorBinding descriptor;
-    descriptor.name = param->getName();
-    descriptor.id = ParameterId::FromName(descriptor.name);
-    const bool is_metal_buffer = backend == RHIBackend::Metal && param_type &&
-                                 !IsTextureResource(param_type) &&
-                                 (has_shader_resource || has_descriptor_slot ||
-                                  has_unordered_access || has_constant_buffer);
-    if (is_metal_buffer) {
-      // Metal MSL uses one native buffer namespace for all buffer resources.
-      descriptor.binding = static_cast<uint32_t>(
-          param->getOffset(slang::ParameterCategory::ConstantBuffer));
-      descriptor.set = static_cast<uint32_t>(
-          param->getBindingSpace(slang::ParameterCategory::ConstantBuffer));
-    } else if (has_shader_resource) {
-      descriptor.binding = static_cast<uint32_t>(
-          param->getOffset(slang::ParameterCategory::ShaderResource));
-      descriptor.set = static_cast<uint32_t>(
-          param->getBindingSpace(slang::ParameterCategory::ShaderResource));
-    } else {
-      descriptor.binding = static_cast<uint32_t>(param->getBindingIndex());
-      descriptor.set = static_cast<uint32_t>(
-          param->getBindingSpace(slang::ParameterCategory::RegisterSpace));
-    }
-    descriptor.descriptor_count = 1;
-    descriptor.stage_flags = stage_flags;
-
-    if (has_descriptor_slot &&
-        param_type &&
-        param_type->getKind() == slang::TypeReflection::Kind::ConstantBuffer) {
-      descriptor.descriptor_type = RHIDescriptorType::UniformBuffer;
-    } else if (has_unordered_access) {
-      descriptor.descriptor_type = RHIDescriptorType::ReadWriteStorageBuffer;
-    } else if (has_shader_resource || has_descriptor_slot) {
-      if (IsWritableResource(param_type)) {
-        descriptor.descriptor_type = RHIDescriptorType::ReadWriteStorageBuffer;
-      } else {
-        descriptor.descriptor_type = RHIDescriptorType::CombinedImageSampler;
-      }
-      if (!IsTextureResource(param_type) && !IsWritableResource(param_type)) {
-        descriptor.descriptor_type = RHIDescriptorType::ReadOnlyStorageBuffer;
-      }
-      if (descriptor.descriptor_type !=
-          RHIDescriptorType::CombinedImageSampler) {
-        const uint64_t key =
-            (static_cast<uint64_t>(descriptor.set) << 32) |
-            (static_cast<uint64_t>(descriptor.descriptor_type) << 24) |
-            descriptor.binding;
-        if (descriptor_keys.insert(key).second) {
-          layout.descriptor_bindings.push_back(std::move(descriptor));
-        }
-        continue;
-      }
-
-      descriptor.descriptor_type = RHIDescriptorType::CombinedImageSampler;
-      descriptor.texture_dimension = GetTextureDimension(param_type);
-      auto *sample = param_type->getResourceResultType();
-      descriptor.unfilterable_float =
-          sample && sample->getKind() == slang::TypeReflection::Kind::Scalar &&
-          sample->getScalarType() == slang::TypeReflection::Float32;
-      if (has_sampler_state) {
-        descriptor.sampler_binding = static_cast<uint32_t>(
-            param->getOffset(slang::ParameterCategory::SamplerState));
-      }
-    } else if (category == slang::ParameterCategory::ConstantBuffer) {
-      descriptor.descriptor_type = RHIDescriptorType::UniformBuffer;
-    } else if (category == slang::ParameterCategory::UnorderedAccess) {
-      // Slang reports RWStructuredBuffer and other UAV declarations through
-      // UnorderedAccess on DXIL. Treating this category as an SRV produces a
-      // D3D12 root signature without the shader's required u# range.
-      descriptor.descriptor_type = RHIDescriptorType::ReadWriteStorageBuffer;
-    } else {
-      continue;
-    }
-
-    const uint64_t key =
-        (static_cast<uint64_t>(descriptor.set) << 32) |
-        (static_cast<uint64_t>(descriptor.descriptor_type) << 24) |
-        descriptor.binding;
-    if (descriptor_keys.insert(key).second) {
-      layout.descriptor_bindings.push_back(std::move(descriptor));
-      if (layout.descriptor_bindings.back().descriptor_type ==
-              RHIDescriptorType::CombinedImageSampler &&
-          layout.descriptor_bindings.back().sampler_binding == UINT32_MAX) {
-        unpaired_textures_by_set[layout.descriptor_bindings.back().set]
-            .push_back(layout.descriptor_bindings.size() - 1);
-      }
-    }
+    reflector.ReflectDescriptor(param, has_shader_resource, has_sampler_state,
+                                has_descriptor_slot, has_unordered_access,
+                                has_constant_buffer);
   }
 
-  *out_layout = std::move(layout);
+  *out_layout = std::move(reflector.layout);
   *out_stage = stage;
   return true;
 }

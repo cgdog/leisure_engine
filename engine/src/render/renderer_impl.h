@@ -456,10 +456,9 @@ private:
       SceneRenderQueueFilter queue_filter,
       bool use_transparent_priority_filter,
       int32_t transparent_priority);
-  bool FrameUsesSceneColor() const;
-  bool FrameUsesSceneDepth() const;
-  bool FrameUsesCompositedSceneColor() const;
-  bool FrameUsesInput(ShaderFrameInput input) const;
+  // Inputs required by at least one draw in the current frame. Resolving the
+  // material once for all inputs avoids re-walking every draw for each bit.
+  ShaderFrameInputMask FrameRequiredInputs() const;
   std::vector<int32_t> FrameTransparentPriorities() const;
   bool TransparentPriorityUsesInput(int32_t priority,
                                      ShaderFrameInput input) const;
