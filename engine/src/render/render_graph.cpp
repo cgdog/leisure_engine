@@ -480,12 +480,12 @@ ResolveRuntimeBarrierBatch(const RenderGraphContext &context,
 
 } // namespace
 
-std::string RenderGraphCompileResult::DebugDump() const {
-  std::ostringstream out;
-  out << "RenderGraphCompileResult valid=" << BoolString(valid) << "\n";
+namespace {
 
-  out << "diagnostics (" << diagnostics.size() << "):\n";
-  for (const RenderGraphDiagnostic &diagnostic : diagnostics) {
+void AppendCompiledPassSummary(std::ostringstream &out,
+                               const RenderGraphCompileResult &result) {
+  out << "diagnostics (" << result.diagnostics.size() << "):\n";
+  for (const RenderGraphDiagnostic &diagnostic : result.diagnostics) {
     out << "  severity=" << ToString(diagnostic.severity)
         << " code=" << ToString(diagnostic.code);
     if (diagnostic.pass_index != UINT32_MAX) {
@@ -495,28 +495,33 @@ std::string RenderGraphCompileResult::DebugDump() const {
         << diagnostic.message << "\"\n";
   }
 
-  out << "passes (" << passes.size() << "):\n";
-  for (const RenderGraphCompiledPass &pass : passes) {
+  out << "passes (" << result.passes.size() << "):\n";
+  for (const RenderGraphCompiledPass &pass : result.passes) {
     out << "  [" << pass.pass_index << "] name=\"" << pass.name
         << "\" profiling_label=\"" << pass.profiling_label << "\"\n";
   }
 
-  out << "culled_passes (" << culled_passes.size() << "):\n";
-  for (const RenderGraphCompiledPass &pass : culled_passes) {
+  out << "culled_passes (" << result.culled_passes.size() << "):\n";
+  for (const RenderGraphCompiledPass &pass : result.culled_passes) {
     out << "  [" << pass.pass_index << "] name=\"" << pass.name
         << "\" profiling_label=\"" << pass.profiling_label << "\"\n";
   }
+}
 
-  out << "transient_textures (" << transient_textures.size() << "):\n";
-  for (const RenderGraphTransientTexture &texture : transient_textures) {
+void AppendCompiledResources(std::ostringstream &out,
+                             const RenderGraphCompileResult &result) {
+  out << "transient_textures (" << result.transient_textures.size() << "):\n";
+  for (const RenderGraphTransientTexture &texture :
+       result.transient_textures) {
     out << "  " << ResourceName(texture.resource)
         << " size=" << texture.desc.width << "x" << texture.desc.height
         << " format=" << static_cast<uint32_t>(texture.desc.format)
         << " sampled=" << BoolString(texture.desc.sampled) << "\n";
   }
 
-  out << "imported_textures (" << imported_textures.size() << "):\n";
-  for (const RenderGraphImportedTexture &texture : imported_textures) {
+  out << "imported_textures (" << result.imported_textures.size() << "):\n";
+  for (const RenderGraphImportedTexture &texture :
+       result.imported_textures) {
     out << "  " << ResourceName(texture.resource)
         << " has_desc=" << BoolString(texture.has_desc);
     if (texture.has_desc) {
@@ -531,14 +536,14 @@ std::string RenderGraphCompileResult::DebugDump() const {
     out << "\n";
   }
 
-  out << "transient_buffers (" << transient_buffers.size() << "):\n";
-  for (const RenderGraphTransientBuffer &buffer : transient_buffers) {
+  out << "transient_buffers (" << result.transient_buffers.size() << "):\n";
+  for (const RenderGraphTransientBuffer &buffer : result.transient_buffers) {
     out << "  " << ResourceName(buffer.resource) << " size=" << buffer.desc.size
         << " usage=" << static_cast<uint32_t>(buffer.desc.usage) << "\n";
   }
 
-  out << "imported_buffers (" << imported_buffers.size() << "):\n";
-  for (const RenderGraphImportedBuffer &buffer : imported_buffers) {
+  out << "imported_buffers (" << result.imported_buffers.size() << "):\n";
+  for (const RenderGraphImportedBuffer &buffer : result.imported_buffers) {
     out << "  " << ResourceName(buffer.resource)
         << " has_desc=" << BoolString(buffer.has_desc);
     if (buffer.has_desc) {
@@ -551,9 +556,13 @@ std::string RenderGraphCompileResult::DebugDump() const {
     }
     out << "\n";
   }
+}
 
-  out << "resource_lifetimes (" << resource_lifetimes.size() << "):\n";
-  for (const RenderGraphResourceLifetime &lifetime : resource_lifetimes) {
+void AppendCompiledLifetimesAndBarriers(
+    std::ostringstream &out, const RenderGraphCompileResult &result) {
+  out << "resource_lifetimes (" << result.resource_lifetimes.size() << "):\n";
+  for (const RenderGraphResourceLifetime &lifetime :
+       result.resource_lifetimes) {
     out << "  " << ResourceName(lifetime.resource)
         << " first=" << lifetime.first_use_order
         << " last=" << lifetime.last_use_order
@@ -565,8 +574,10 @@ std::string RenderGraphCompileResult::DebugDump() const {
         << " last_use=" << ToString(lifetime.last_use_state) << "\n";
   }
 
-  out << "resource_transitions (" << resource_transitions.size() << "):\n";
-  for (const RenderGraphResourceTransition &transition : resource_transitions) {
+  out << "resource_transitions (" << result.resource_transitions.size()
+      << "):\n";
+  for (const RenderGraphResourceTransition &transition :
+       result.resource_transitions) {
     out << "  " << ResourceName(transition.resource) << " "
         << transition.from_order << "->" << transition.to_order;
     if (transition.resource.type == RenderGraphResourceType::Buffer ||
@@ -580,13 +591,18 @@ std::string RenderGraphCompileResult::DebugDump() const {
     out << "\n";
   }
 
-  out << "resource_barriers (" << resource_barriers.size() << "):\n";
-  for (const RenderGraphResourceBarrier &barrier : resource_barriers) {
+  out << "resource_barriers (" << result.resource_barriers.size() << "):\n";
+  for (const RenderGraphResourceBarrier &barrier :
+       result.resource_barriers) {
     out << "  " << ResourceName(barrier.resource) << " " << barrier.from_order
         << "->" << barrier.to_order << " " << ToString(barrier.before_state)
         << "->" << ToString(barrier.after_state) << "\n";
   }
+}
 
+void AppendCompiledBarrierPlan(std::ostringstream &out,
+                               const RenderGraphCompileResult &result) {
+  const RenderGraphCompiledBarrierPlan &barrier_plan = result.barrier_plan;
   out << "barrier_plan resources (" << barrier_plan.resource_states.size()
       << "):\n";
   for (const RenderGraphResourceStateRange &state :
@@ -609,7 +625,8 @@ std::string RenderGraphCompileResult::DebugDump() const {
 
   out << "barrier_plan barriers (" << barrier_plan.pass_barriers.size()
       << "):\n";
-  for (const RenderGraphResourceBarrier &barrier : barrier_plan.pass_barriers) {
+  for (const RenderGraphResourceBarrier &barrier :
+       barrier_plan.pass_barriers) {
     out << "  " << ResourceName(barrier.resource) << " " << barrier.from_order
         << "->" << barrier.to_order << " " << ToString(barrier.before_state)
         << "->" << ToString(barrier.after_state) << "\n";
@@ -617,7 +634,8 @@ std::string RenderGraphCompileResult::DebugDump() const {
 
   out << "barrier_plan exit_barriers (" << barrier_plan.exit_barriers.size()
       << "):\n";
-  for (const RenderGraphResourceBarrier &barrier : barrier_plan.exit_barriers) {
+  for (const RenderGraphResourceBarrier &barrier :
+       barrier_plan.exit_barriers) {
     out << "  " << ResourceName(barrier.resource) << " " << barrier.from_order
         << "->" << barrier.to_order << " " << ToString(barrier.before_state)
         << "->" << ToString(barrier.after_state) << "\n";
@@ -638,7 +656,11 @@ std::string RenderGraphCompileResult::DebugDump() const {
           << ToString(barrier.after_state) << "\n";
     }
   }
+}
 
+void AppendCompiledAliasing(std::ostringstream &out,
+                            const RenderGraphCompileResult &result) {
+  const RenderGraphCompiledAliasingPlan &aliasing_plan = result.aliasing_plan;
   out << "aliasing_plan allocations (" << aliasing_plan.allocations.size()
       << "):\n";
   for (const RenderGraphTransientAllocation &allocation :
@@ -675,9 +697,12 @@ std::string RenderGraphCompileResult::DebugDump() const {
         << " aliases=" << BoolString(allocation.aliases_existing_allocation)
         << "\n";
   }
+}
 
-  out << "attachment_uses (" << attachment_uses.size() << "):\n";
-  for (const RenderGraphAttachmentUse &use : attachment_uses) {
+void AppendCompiledAttachmentUses(std::ostringstream &out,
+                                  const RenderGraphCompileResult &result) {
+  out << "attachment_uses (" << result.attachment_uses.size() << "):\n";
+  for (const RenderGraphAttachmentUse &use : result.attachment_uses) {
     out << "  " << ResourceName(use.resource)
         << " pass_order=" << use.pass_order << " pass_index=" << use.pass_index
         << " access=" << ToString(use.access)
@@ -692,9 +717,22 @@ std::string RenderGraphCompileResult::DebugDump() const {
     }
     out << "\n";
   }
+}
 
+} // namespace
+
+std::string RenderGraphCompileResult::DebugDump() const {
+  std::ostringstream out;
+  out << "RenderGraphCompileResult valid=" << BoolString(valid) << "\n";
+  AppendCompiledPassSummary(out, *this);
+  AppendCompiledResources(out, *this);
+  AppendCompiledLifetimesAndBarriers(out, *this);
+  AppendCompiledBarrierPlan(out, *this);
+  AppendCompiledAliasing(out, *this);
+  AppendCompiledAttachmentUses(out, *this);
   return out.str();
 }
+
 
 RenderGraphAttachmentOps
 RenderGraphContext::GetAttachmentOps(RenderGraphResource resource,
