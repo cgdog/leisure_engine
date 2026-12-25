@@ -693,6 +693,194 @@ bool ProjectSphereToTiles(const Vec3 &center, float radius,
   return true;
 }
 
+struct ForwardPlusTileLayout {
+  uint32_t tile_size = kForwardPlusDefaultTileSize;
+  uint32_t tile_count_x = 1;
+  uint32_t tile_count_y = 1;
+  uint32_t max_lights_per_tile = kForwardPlusFallbackMaxLightsPerTile;
+};
+
+struct ForwardPlusTileGrid {
+  std::vector<GPUForwardTile> tiles;
+  std::vector<uint32_t> indices;
+};
+
+std::vector<GPUForwardLight> BuildForwardPlusLights(
+    const RenderFrameData &frame_data, uint32_t max_lights) {
+  std::vector<GPUForwardLight> lights;
+  lights.reserve(max_lights);
+  auto push_light = [&](const GPUForwardLight &light) {
+    if (lights.size() < max_lights) {
+      lights.push_back(light);
+    }
+  };
+
+  for (const DirectionalLight &source : frame_data.directional_lights) {
+    GPUForwardLight light;
+    light.position_range = Vec4(0.0f);
+    light.direction_outer_cos = Vec4(Normalize(source.direction), 0.0f);
+    light.color_intensity = Vec4(source.color, source.intensity);
+    light.params =
+        Vec4(static_cast<float>(GPULightType::Directional), -1.0f, 0.0f, 0.0f);
+    light.extra = Vec4(0.0f);
+    push_light(light);
+  }
+
+  int32_t shadow_layer = 0;
+  for (const PointLight &source : frame_data.point_lights) {
+    GPUForwardLight light;
+    light.position_range = Vec4(source.position, std::max(0.01f, source.range));
+    light.direction_outer_cos = Vec4(0.0f);
+    light.color_intensity = Vec4(source.color, source.intensity);
+    const float first_shadow_layer =
+        source.casts_shadow ? static_cast<float>(shadow_layer) : -1.0f;
+    light.params = Vec4(static_cast<float>(GPULightType::Point),
+                        first_shadow_layer, source.shadow_bias, 0.0f);
+    light.extra = Vec4(0.0f);
+    push_light(light);
+    if (source.casts_shadow) {
+      shadow_layer += 6;
+    }
+  }
+  for (const SpotLight &source : frame_data.spot_lights) {
+    GPUForwardLight light;
+    light.position_range = Vec4(source.position, std::max(0.01f, source.range));
+    light.direction_outer_cos =
+        Vec4(Normalize(source.direction), std::cos(source.outer_cone_angle));
+    light.color_intensity = Vec4(source.color, source.intensity);
+    const float first_shadow_layer =
+        source.casts_shadow ? static_cast<float>(shadow_layer) : -1.0f;
+    light.params = Vec4(static_cast<float>(GPULightType::Spot),
+                        std::cos(source.inner_cone_angle), first_shadow_layer,
+                        source.shadow_bias);
+    light.extra = Vec4(0.0f);
+    push_light(light);
+    if (source.casts_shadow) {
+      ++shadow_layer;
+    }
+  }
+  for (const AreaLight &source : frame_data.area_lights) {
+    GPUForwardLight light;
+    light.position_range = Vec4(source.position, std::max(0.01f, source.range));
+    light.direction_outer_cos = Vec4(Normalize(source.direction), 0.0f);
+    light.color_intensity = Vec4(source.color, source.intensity);
+    const float first_shadow_layer =
+        source.casts_shadow ? static_cast<float>(shadow_layer) : -1.0f;
+    const GPULightType type = source.shape == AreaLightShape::Circle
+                                  ? GPULightType::CircleArea
+                                  : GPULightType::RectangleArea;
+    light.params = Vec4(static_cast<float>(type), source.width, source.height,
+                        first_shadow_layer);
+    light.extra = Vec4(source.up, source.shadow_bias);
+    push_light(light);
+    if (source.casts_shadow) {
+      ++shadow_layer;
+    }
+  }
+  if (lights.empty()) {
+    GPUForwardLight empty_light;
+    empty_light.color_intensity = Vec4(0.0f);
+    lights.push_back(empty_light);
+  }
+  return lights;
+}
+
+ForwardPlusTileGrid BuildForwardPlusTileGrid(
+    const RenderFrameData &frame_data,
+    const std::vector<GPUForwardLight> &lights,
+    const ForwardPlusTileLayout &layout, uint32_t render_width,
+    uint32_t render_height) {
+  const uint32_t tile_count = layout.tile_count_x * layout.tile_count_y;
+  std::vector<GPUForwardTile> tiles(tile_count);
+  std::vector<uint32_t> indices(
+      static_cast<size_t>(tile_count) * layout.max_lights_per_tile, 0);
+  const FrameParams &frame = frame_data.frame;
+  struct LightTileBounds {
+    bool visible = false;
+    bool full_screen = false;
+    uint32_t min_x = 0;
+    uint32_t min_y = 0;
+    uint32_t max_x = 0;
+    uint32_t max_y = 0;
+  };
+  std::vector<LightTileBounds> light_bounds(lights.size());
+  const bool can_project = frame_data.forward_plus.enabled &&
+                           MatrixLooksUsable(frame.view) &&
+                           MatrixLooksUsable(frame.projection) &&
+                           MatrixLooksUsable(frame.view_proj);
+  for (uint32_t light_index = 0;
+       light_index < static_cast<uint32_t>(lights.size()); ++light_index) {
+    const GPUForwardLight &light = lights[light_index];
+    LightTileBounds &bounds = light_bounds[light_index];
+    const uint32_t type = static_cast<uint32_t>(light.params.x);
+    if (type == static_cast<uint32_t>(GPULightType::Directional) ||
+        !can_project) {
+      bounds.visible = true;
+      bounds.full_screen = true;
+      bounds.max_x = layout.tile_count_x - 1;
+      bounds.max_y = layout.tile_count_y - 1;
+      continue;
+    }
+    bounds.visible = ProjectSphereToTiles(
+        Vec3(light.position_range), light.position_range.w, frame, render_width,
+        render_height, layout.tile_size, layout.tile_count_x,
+        layout.tile_count_y, &bounds.min_x, &bounds.min_y, &bounds.max_x,
+        &bounds.max_y);
+  }
+  for (uint32_t tile_y = 0; tile_y < layout.tile_count_y; ++tile_y) {
+    for (uint32_t tile_x = 0; tile_x < layout.tile_count_x; ++tile_x) {
+      const uint32_t tile_index = tile_y * layout.tile_count_x + tile_x;
+      GPUForwardTile &tile = tiles[tile_index];
+      tile.offset = tile_index * layout.max_lights_per_tile;
+      tile.count = 0;
+      for (uint32_t light_index = 0;
+           light_index < static_cast<uint32_t>(lights.size()); ++light_index) {
+        const LightTileBounds &bounds = light_bounds[light_index];
+        const bool affects_tile =
+            bounds.visible &&
+            (bounds.full_screen ||
+             (tile_x >= bounds.min_x && tile_x <= bounds.max_x &&
+              tile_y >= bounds.min_y && tile_y <= bounds.max_y));
+        if (!affects_tile || tile.count >= layout.max_lights_per_tile) {
+          continue;
+        }
+        indices[tile.offset + tile.count] = light_index;
+        ++tile.count;
+      }
+    }
+  }
+  return {std::move(tiles), std::move(indices)};
+}
+
+GPUForwardPlusFrame BuildForwardPlusFrameUniforms(
+    const RenderFrameData &frame_data,
+    const std::vector<GPUForwardLight> &lights,
+    const ForwardPlusTileLayout &layout, uint32_t render_width,
+    uint32_t render_height) {
+  GPUForwardPlusFrame gpu_frame;
+  gpu_frame.light_counts =
+      UVec4(static_cast<uint32_t>(lights.size()),
+            static_cast<uint32_t>(frame_data.point_lights.size()),
+            static_cast<uint32_t>(frame_data.spot_lights.size()),
+            static_cast<uint32_t>(frame_data.area_lights.size()));
+  gpu_frame.tile_info =
+      UVec4(layout.tile_count_x, layout.tile_count_y, layout.tile_size,
+            layout.max_lights_per_tile);
+  gpu_frame.ambient =
+      Vec4(frame_data.ambient.color, frame_data.ambient.intensity);
+  gpu_frame.camera_pos_time =
+      Vec4(frame_data.frame.camera_pos, frame_data.frame.time);
+  gpu_frame.view = frame_data.frame.view;
+  gpu_frame.projection = frame_data.frame.projection;
+  gpu_frame.view_proj = frame_data.frame.view_proj;
+  gpu_frame.inverse_view_proj = Inverse(frame_data.frame.view_proj);
+  gpu_frame.screen_size =
+      Vec4(static_cast<float>(render_width), static_cast<float>(render_height),
+           1.0f / static_cast<float>(render_width),
+           1.0f / static_cast<float>(render_height));
+  return gpu_frame;
+}
+
 size_t BindingLayoutHash(const ShaderLayout &layout) {
   size_t hash = layout.descriptor_bindings.size();
   HashCombine(&hash, layout.uses_vertex_input);
@@ -3767,176 +3955,30 @@ void Renderer::UpdateForwardPlusBuffers() {
 
   const uint32_t render_width = std::max(1u, GetRenderWidth());
   const uint32_t render_height = std::max(1u, GetRenderHeight());
-  const uint32_t tile_size =
+  ForwardPlusTileLayout layout;
+  layout.tile_size =
       std::max(1u, current_frame_data_->forward_plus.tile_size == 0
                        ? kForwardPlusDefaultTileSize
                        : current_frame_data_->forward_plus.tile_size);
-  const uint32_t tile_count_x =
-      std::max(1u, (render_width + tile_size - 1) / tile_size);
-  const uint32_t tile_count_y =
-      std::max(1u, (render_height + tile_size - 1) / tile_size);
-  const uint32_t tile_count = tile_count_x * tile_count_y;
+  layout.tile_count_x =
+      std::max(1u, (render_width + layout.tile_size - 1) / layout.tile_size);
+  layout.tile_count_y =
+      std::max(1u, (render_height + layout.tile_size - 1) / layout.tile_size);
+  layout.max_lights_per_tile =
+      std::max(1u, current_frame_data_->forward_plus.max_lights_per_tile == 0
+                       ? kForwardPlusFallbackMaxLightsPerTile
+                       : current_frame_data_->forward_plus.max_lights_per_tile);
   const uint32_t max_lights =
       std::max(1u, current_frame_data_->forward_plus.max_lights == 0
                        ? kForwardPlusFallbackMaxLights
                        : current_frame_data_->forward_plus.max_lights);
-  const uint32_t max_lights_per_tile =
-      std::max(1u, current_frame_data_->forward_plus.max_lights_per_tile == 0
-                       ? kForwardPlusFallbackMaxLightsPerTile
-                       : current_frame_data_->forward_plus.max_lights_per_tile);
 
-  std::vector<GPUForwardLight> lights;
-  lights.reserve(max_lights);
-  auto push_light = [&](const GPUForwardLight &light) {
-    if (lights.size() < max_lights) {
-      lights.push_back(light);
-    }
-  };
-
-  for (const DirectionalLight &source :
-       current_frame_data_->directional_lights) {
-    GPUForwardLight light;
-    light.position_range = Vec4(0.0f);
-    light.direction_outer_cos = Vec4(Normalize(source.direction), 0.0f);
-    light.color_intensity = Vec4(source.color, source.intensity);
-    light.params =
-        Vec4(static_cast<float>(GPULightType::Directional), -1.0f, 0.0f, 0.0f);
-    light.extra = Vec4(0.0f);
-    push_light(light);
-  }
-
-  int32_t shadow_layer = 0;
-  for (const PointLight &source : current_frame_data_->point_lights) {
-    GPUForwardLight light;
-    light.position_range = Vec4(source.position, std::max(0.01f, source.range));
-    light.direction_outer_cos = Vec4(0.0f);
-    light.color_intensity = Vec4(source.color, source.intensity);
-    const float first_shadow_layer =
-        source.casts_shadow ? static_cast<float>(shadow_layer) : -1.0f;
-    light.params = Vec4(static_cast<float>(GPULightType::Point),
-                        first_shadow_layer, source.shadow_bias, 0.0f);
-    light.extra = Vec4(0.0f);
-    push_light(light);
-    if (source.casts_shadow)
-      shadow_layer += 6;
-  }
-  for (const SpotLight &source : current_frame_data_->spot_lights) {
-    GPUForwardLight light;
-    light.position_range = Vec4(source.position, std::max(0.01f, source.range));
-    light.direction_outer_cos =
-        Vec4(Normalize(source.direction), std::cos(source.outer_cone_angle));
-    light.color_intensity = Vec4(source.color, source.intensity);
-    const float first_shadow_layer =
-        source.casts_shadow ? static_cast<float>(shadow_layer) : -1.0f;
-    light.params = Vec4(static_cast<float>(GPULightType::Spot),
-                        std::cos(source.inner_cone_angle), first_shadow_layer,
-                        source.shadow_bias);
-    light.extra = Vec4(0.0f);
-    push_light(light);
-    if (source.casts_shadow)
-      ++shadow_layer;
-  }
-  for (const AreaLight &source : current_frame_data_->area_lights) {
-    GPUForwardLight light;
-    light.position_range = Vec4(source.position, std::max(0.01f, source.range));
-    light.direction_outer_cos = Vec4(Normalize(source.direction), 0.0f);
-    light.color_intensity = Vec4(source.color, source.intensity);
-    const float first_shadow_layer =
-        source.casts_shadow ? static_cast<float>(shadow_layer) : -1.0f;
-    const GPULightType type = source.shape == AreaLightShape::Circle
-                                  ? GPULightType::CircleArea
-                                  : GPULightType::RectangleArea;
-    light.params = Vec4(static_cast<float>(type), source.width, source.height,
-                        first_shadow_layer);
-    light.extra = Vec4(source.up, source.shadow_bias);
-    push_light(light);
-    if (source.casts_shadow)
-      ++shadow_layer;
-  }
-  if (lights.empty()) {
-    GPUForwardLight empty_light;
-    empty_light.color_intensity = Vec4(0.0f);
-    lights.push_back(empty_light);
-  }
-
-  std::vector<GPUForwardTile> tiles(tile_count);
-  std::vector<uint32_t> indices(
-      static_cast<size_t>(tile_count) * max_lights_per_tile, 0);
-  const FrameParams &frame = current_frame_data_->frame;
-  struct LightTileBounds {
-    bool visible = false;
-    bool full_screen = false;
-    uint32_t min_x = 0;
-    uint32_t min_y = 0;
-    uint32_t max_x = 0;
-    uint32_t max_y = 0;
-  };
-  std::vector<LightTileBounds> light_bounds(lights.size());
-  const bool can_project = current_frame_data_->forward_plus.enabled &&
-                           MatrixLooksUsable(frame.view) &&
-                           MatrixLooksUsable(frame.projection) &&
-                           MatrixLooksUsable(frame.view_proj);
-  for (uint32_t light_index = 0;
-       light_index < static_cast<uint32_t>(lights.size()); ++light_index) {
-    const GPUForwardLight &light = lights[light_index];
-    LightTileBounds &bounds = light_bounds[light_index];
-    const uint32_t type = static_cast<uint32_t>(light.params.x);
-    if (type == static_cast<uint32_t>(GPULightType::Directional) ||
-        !can_project) {
-      bounds.visible = true;
-      bounds.full_screen = true;
-      bounds.max_x = tile_count_x - 1;
-      bounds.max_y = tile_count_y - 1;
-      continue;
-    }
-    bounds.visible = ProjectSphereToTiles(
-        Vec3(light.position_range), light.position_range.w, frame, render_width,
-        render_height, tile_size, tile_count_x, tile_count_y, &bounds.min_x,
-        &bounds.min_y, &bounds.max_x, &bounds.max_y);
-  }
-  for (uint32_t tile_y = 0; tile_y < tile_count_y; ++tile_y) {
-    for (uint32_t tile_x = 0; tile_x < tile_count_x; ++tile_x) {
-      const uint32_t tile_index = tile_y * tile_count_x + tile_x;
-      GPUForwardTile &tile = tiles[tile_index];
-      tile.offset = tile_index * max_lights_per_tile;
-      tile.count = 0;
-      for (uint32_t light_index = 0;
-           light_index < static_cast<uint32_t>(lights.size()); ++light_index) {
-        const LightTileBounds &bounds = light_bounds[light_index];
-        const bool affects_tile =
-            bounds.visible &&
-            (bounds.full_screen ||
-             (tile_x >= bounds.min_x && tile_x <= bounds.max_x &&
-              tile_y >= bounds.min_y && tile_y <= bounds.max_y));
-        if (!affects_tile || tile.count >= max_lights_per_tile) {
-          continue;
-        }
-        indices[tile.offset + tile.count] = light_index;
-        ++tile.count;
-      }
-    }
-  }
-
-  GPUForwardPlusFrame gpu_frame;
-  gpu_frame.light_counts =
-      UVec4(static_cast<uint32_t>(lights.size()),
-            static_cast<uint32_t>(current_frame_data_->point_lights.size()),
-            static_cast<uint32_t>(current_frame_data_->spot_lights.size()),
-            static_cast<uint32_t>(current_frame_data_->area_lights.size()));
-  gpu_frame.tile_info =
-      UVec4(tile_count_x, tile_count_y, tile_size, max_lights_per_tile);
-  gpu_frame.ambient = Vec4(current_frame_data_->ambient.color,
-                           current_frame_data_->ambient.intensity);
-  gpu_frame.camera_pos_time = Vec4(current_frame_data_->frame.camera_pos,
-                                   current_frame_data_->frame.time);
-  gpu_frame.view = current_frame_data_->frame.view;
-  gpu_frame.projection = current_frame_data_->frame.projection;
-  gpu_frame.view_proj = current_frame_data_->frame.view_proj;
-  gpu_frame.inverse_view_proj = Inverse(current_frame_data_->frame.view_proj);
-  gpu_frame.screen_size =
-      Vec4(static_cast<float>(render_width), static_cast<float>(render_height),
-           1.0f / static_cast<float>(render_width),
-           1.0f / static_cast<float>(render_height));
+  const std::vector<GPUForwardLight> lights =
+      BuildForwardPlusLights(*current_frame_data_, max_lights);
+  ForwardPlusTileGrid tile_grid = BuildForwardPlusTileGrid(
+      *current_frame_data_, lights, layout, render_width, render_height);
+  const GPUForwardPlusFrame gpu_frame = BuildForwardPlusFrameUniforms(
+      *current_frame_data_, lights, layout, render_width, render_height);
 
   auto ensure_buffer = [&](BufferHandle *handle, size_t *capacity, size_t size,
                            RHIBufferUsage usage, uint32_t structure_stride,
@@ -3965,14 +4007,14 @@ void Renderer::UpdateForwardPlusBuffers() {
   ensure_buffer(&forward_plus_lights_buffer_, &forward_plus_lights_capacity_,
                  lights_size, RHIBufferUsage::Storage,
                  sizeof(GPUForwardLight), lights.data());
-  const size_t tiles_size = sizeof(GPUForwardTile) * tiles.size();
+  const size_t tiles_size = sizeof(GPUForwardTile) * tile_grid.tiles.size();
   ensure_buffer(&forward_plus_tiles_buffer_, &forward_plus_tiles_capacity_,
                  tiles_size, RHIBufferUsage::Storage,
-                 sizeof(GPUForwardTile), tiles.data());
-  const size_t indices_size = sizeof(uint32_t) * indices.size();
+                 sizeof(GPUForwardTile), tile_grid.tiles.data());
+  const size_t indices_size = sizeof(uint32_t) * tile_grid.indices.size();
   ensure_buffer(&forward_plus_indices_buffer_, &forward_plus_indices_capacity_,
                  indices_size, RHIBufferUsage::Storage, sizeof(uint32_t),
-                 indices.data());
+                 tile_grid.indices.data());
 }
 
 bool Renderer::BeginColorPass(
