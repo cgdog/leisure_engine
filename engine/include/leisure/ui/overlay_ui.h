@@ -1435,6 +1435,15 @@ private:
     bool ApplyPropertyValue(
         NodeId id, UiProperty property, const VariantValue& value,
         std::string_view format = {});
+    bool ApplyActivationProperty(NodeId id, UiProperty property,
+                                 const VariantValue& value);
+    bool ApplyTextProperty(NodeId id, UiNode* node, const VariantValue& value,
+                           std::string_view format);
+    bool ApplyTextureProperty(NodeId id, const VariantValue& value);
+    bool ApplyStyleProperty(NodeId id, UiNode* node, UiProperty property,
+                            const VariantValue& value);
+    bool ApplyValueProperty(NodeId id, UiNode* node, UiProperty property,
+                            const VariantValue& value);
     VariantValue ReadAnimProperty(NodeId id, AnimProperty property) const;
     bool ApplyAnimProperty(
         NodeId id, AnimProperty property, const VariantValue& value);

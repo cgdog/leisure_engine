@@ -5433,6 +5433,159 @@ void UiContext::BuildDrawList(UiDrawList& out) {
     stats_.visible_node_count = CountVisibleNodes(tree_, tree_.GetRoot());
 }
 
+bool UiContext::ApplyActivationProperty(
+    NodeId id, UiProperty property, const VariantValue& value) {
+    bool enabled = false;
+    if (!VariantToBool(value, &enabled)) {
+        return false;
+    }
+    if (property == UiProperty::Visible) {
+        SetVisible(id, enabled);
+        return true;
+    }
+    if (property == UiProperty::Enabled) {
+        SetEnabled(id, enabled);
+        return true;
+    }
+    return false;
+}
+
+bool UiContext::ApplyTextProperty(
+    NodeId id, UiNode* node, const VariantValue& value,
+    std::string_view format) {
+    const std::string text = FormatBindingValue(format, value);
+    if (node->type == WidgetType::Button) {
+        for (NodeId child : node->children) {
+            const UiNode* child_node = tree_.Get(child);
+            if (child_node && child_node->type == WidgetType::Text) {
+                SetText(child, text);
+                return true;
+            }
+        }
+    }
+    SetText(id, text);
+    return true;
+}
+
+bool UiContext::ApplyTextureProperty(
+    NodeId id, const VariantValue& value) {
+    if (const auto* path = std::get_if<std::string>(&value)) {
+        const TextureHandle texture = LoadTexture(*path);
+        if (texture == INVALID_TEXTURE) {
+            return false;
+        }
+        SetTexture(id, texture);
+        return true;
+    }
+    double numeric = 0.0;
+    if (!VariantToDouble(value, &numeric) || !std::isfinite(numeric) ||
+        numeric < 0.0 || numeric >= 18446744073709551616.0 ||
+        std::floor(numeric) != numeric) {
+        return false;
+    }
+    SetTexture(
+        id, TextureHandle::FromPacked(static_cast<uint64_t>(numeric)));
+    return true;
+}
+
+bool UiContext::ApplyStyleProperty(
+    NodeId id, UiNode* node, UiProperty property,
+    const VariantValue& value) {
+    if (property == UiProperty::Opacity) {
+        double opacity = 0.0;
+        if (!VariantToDouble(value, &opacity)) {
+            return false;
+        }
+        node->style.opacity = std::clamp(
+            static_cast<float>(opacity), 0.0f, 1.0f);
+        tree_.MarkDirty(id, DirtyFlags::Style | DirtyFlags::Paint);
+        style_dirty_ = true;
+        paint_dirty_ = true;
+        return true;
+    }
+    if (property == UiProperty::BackgroundColor ||
+        property == UiProperty::TextColor) {
+        UIColor color;
+        if (!VariantToColor(value, &color)) {
+            return false;
+        }
+        if (property == UiProperty::BackgroundColor) {
+            SetBackgroundColor(id, color);
+        } else {
+            SetTextColor(id, color);
+        }
+        return true;
+    }
+    if (property == UiProperty::Width || property == UiProperty::Height) {
+        double number = 0.0;
+        if (!VariantToDouble(value, &number)) {
+            return false;
+        }
+        LayoutStyle layout = node->style.layout;
+        if (property == UiProperty::Width) {
+            layout.width = UiLength::Px(static_cast<float>(number));
+        } else {
+            layout.height = UiLength::Px(static_cast<float>(number));
+        }
+        SetLayout(id, layout);
+        return true;
+    }
+    if (property == UiProperty::Position) {
+        Vec2 position;
+        if (!VariantToVec2(value, &position)) {
+            return false;
+        }
+        LayoutStyle layout = node->style.layout;
+        layout.absolute_position = position;
+        SetLayout(id, layout);
+        return true;
+    }
+    return false;
+}
+
+bool UiContext::ApplyValueProperty(
+    NodeId id, UiNode* node, UiProperty property,
+    const VariantValue& value) {
+    if (property == UiProperty::Value) {
+        double numeric = 0.0;
+        if (!VariantToDouble(value, &numeric)) {
+            return false;
+        }
+        if (auto* slider = std::get_if<SliderData>(&node->data)) {
+            slider->value = std::clamp(
+                static_cast<float>(numeric), slider->min, slider->max);
+            tree_.MarkDirty(id, DirtyFlags::Paint);
+            paint_dirty_ = true;
+            return true;
+        }
+        if (auto* progress =
+                std::get_if<ProgressBarData>(&node->data)) {
+            progress->value = std::clamp(
+                static_cast<float>(numeric), progress->min,
+                progress->max);
+            tree_.MarkDirty(id, DirtyFlags::Paint);
+            paint_dirty_ = true;
+            return true;
+        }
+        return false;
+    }
+    if (property == UiProperty::Checked) {
+        bool checked = false;
+        if (!VariantToBool(value, &checked)) {
+            return false;
+        }
+        if (auto* toggle = std::get_if<ToggleData>(&node->data)) {
+            toggle->checked = checked;
+            tree_.SetState(id, UiStateFlags::Checked, checked);
+            tree_.MarkDirty(id, DirtyFlags::Style | DirtyFlags::Paint);
+            style_dirty_ = true;
+            paint_dirty_ = true;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool UiContext::ApplyPropertyValue(
     NodeId id, UiProperty property, const VariantValue& value,
     std::string_view format) {
@@ -5440,156 +5593,28 @@ bool UiContext::ApplyPropertyValue(
     if (!node) {
         return false;
     }
-
     switch (property) {
-        case UiProperty::Visible: {
-            bool visible = false;
-            if (!VariantToBool(value, &visible)) {
-                return false;
-            }
-            SetVisible(id, visible);
-            return true;
-        }
-        case UiProperty::Enabled: {
-            bool enabled = false;
-            if (!VariantToBool(value, &enabled)) {
-                return false;
-            }
-            SetEnabled(id, enabled);
-            return true;
-        }
-        case UiProperty::Text: {
-            const std::string text = FormatBindingValue(format, value);
-            if (node->type == WidgetType::Button) {
-                for (NodeId child : node->children) {
-                    const UiNode* child_node = tree_.Get(child);
-                    if (child_node && child_node->type == WidgetType::Text) {
-                        SetText(child, text);
-                        return true;
-                    }
-                }
-            }
-            SetText(id, text);
-            return true;
-        }
-        case UiProperty::Texture: {
-            if (const auto* path = std::get_if<std::string>(&value)) {
-                const TextureHandle texture = LoadTexture(*path);
-                if (texture == INVALID_TEXTURE) {
-                    return false;
-                }
-                SetTexture(id, texture);
-                return true;
-            }
-            double numeric = 0.0;
-            if (!VariantToDouble(value, &numeric) || !std::isfinite(numeric) ||
-                numeric < 0.0 || numeric >= 18446744073709551616.0 ||
-                std::floor(numeric) != numeric) {
-                return false;
-            }
-            SetTexture(
-                id, TextureHandle::FromPacked(static_cast<uint64_t>(numeric)));
-            return true;
-        }
-        case UiProperty::Opacity: {
-            double opacity = 0.0;
-            if (!VariantToDouble(value, &opacity)) {
-                return false;
-            }
-            node->style.opacity = std::clamp(
-                static_cast<float>(opacity), 0.0f, 1.0f);
-            tree_.MarkDirty(id, DirtyFlags::Style | DirtyFlags::Paint);
-            style_dirty_ = true;
-            paint_dirty_ = true;
-            return true;
-        }
-        case UiProperty::BackgroundColor: {
-            UIColor color;
-            if (!VariantToColor(value, &color)) {
-                return false;
-            }
-            SetBackgroundColor(id, color);
-            return true;
-        }
-        case UiProperty::TextColor: {
-            UIColor color;
-            if (!VariantToColor(value, &color)) {
-                return false;
-            }
-            SetTextColor(id, color);
-            return true;
-        }
-        case UiProperty::Width: {
-            double width = 0.0;
-            if (!VariantToDouble(value, &width)) {
-                return false;
-            }
-            LayoutStyle layout = node->style.layout;
-            layout.width = UiLength::Px(static_cast<float>(width));
-            SetLayout(id, layout);
-            return true;
-        }
-        case UiProperty::Height: {
-            double height = 0.0;
-            if (!VariantToDouble(value, &height)) {
-                return false;
-            }
-            LayoutStyle layout = node->style.layout;
-            layout.height = UiLength::Px(static_cast<float>(height));
-            SetLayout(id, layout);
-            return true;
-        }
-        case UiProperty::Position: {
-            Vec2 position;
-            if (!VariantToVec2(value, &position)) {
-                return false;
-            }
-            LayoutStyle layout = node->style.layout;
-            layout.absolute_position = position;
-            SetLayout(id, layout);
-            return true;
-        }
-        case UiProperty::Value: {
-            double numeric = 0.0;
-            if (!VariantToDouble(value, &numeric)) {
-                return false;
-            }
-            if (auto* slider = std::get_if<SliderData>(&node->data)) {
-                slider->value = std::clamp(
-                    static_cast<float>(numeric), slider->min, slider->max);
-                tree_.MarkDirty(id, DirtyFlags::Paint);
-                paint_dirty_ = true;
-                return true;
-            }
-            if (auto* progress =
-                    std::get_if<ProgressBarData>(&node->data)) {
-                progress->value = std::clamp(
-                    static_cast<float>(numeric), progress->min,
-                    progress->max);
-                tree_.MarkDirty(id, DirtyFlags::Paint);
-                paint_dirty_ = true;
-                return true;
-            }
-            return false;
-        }
-        case UiProperty::Checked: {
-            bool checked = false;
-            if (!VariantToBool(value, &checked)) {
-                return false;
-            }
-            if (auto* toggle = std::get_if<ToggleData>(&node->data)) {
-                toggle->checked = checked;
-                tree_.SetState(id, UiStateFlags::Checked, checked);
-                tree_.MarkDirty(id, DirtyFlags::Style | DirtyFlags::Paint);
-                style_dirty_ = true;
-                paint_dirty_ = true;
-                return true;
-            }
-            return false;
-        }
+        case UiProperty::Visible:
+        case UiProperty::Enabled:
+            return ApplyActivationProperty(id, property, value);
+        case UiProperty::Text:
+            return ApplyTextProperty(id, node, value, format);
+        case UiProperty::Texture:
+            return ApplyTextureProperty(id, value);
+        case UiProperty::Opacity:
+        case UiProperty::BackgroundColor:
+        case UiProperty::TextColor:
+        case UiProperty::Width:
+        case UiProperty::Height:
+        case UiProperty::Position:
+            return ApplyStyleProperty(id, node, property, value);
+        case UiProperty::Value:
+        case UiProperty::Checked:
+            return ApplyValueProperty(id, node, property, value);
     }
     return false;
 }
+
 
 VariantValue UiContext::ReadAnimProperty(
     NodeId id, AnimProperty property) const {
