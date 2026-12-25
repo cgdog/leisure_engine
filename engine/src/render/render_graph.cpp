@@ -1383,33 +1383,45 @@ RenderGraphCompileResult RenderGraphCompiler::Compile(const RenderGraph &graph,
   return result;
 }
 
-bool RenderGraphCompiler::Validate(
-    const RenderGraph &graph, RenderGraphCompileResult *output) const {
-  const auto &transient_textures_ = graph.transient_textures_;
-  const auto &imported_textures_ = graph.imported_textures_;
-  const auto &transient_buffers_ = graph.transient_buffers_;
-  const auto &imported_buffers_ = graph.imported_buffers_;
-  const auto &passes_ = graph.passes_;
-  const auto &exported_resources_ = graph.exported_resources_;
-  RenderGraphCompileResult &result = *output;
+namespace {
 
-  auto add_error = [&](RenderGraphDiagnosticCode code, uint32_t pass_index,
-                       RenderGraphResource resource, std::string message) {
-    result.diagnostics.push_back({
-        .severity = RenderGraphDiagnosticSeverity::Error,
-        .code = code,
-        .pass_index = pass_index,
-        .resource = resource,
-        .message = std::move(message),
-    });
-  };
-
+struct ResourceValidationState {
   std::unordered_set<uint32_t> declared_transient_textures;
   std::unordered_set<uint32_t> declared_transient_buffers;
   std::unordered_map<uint32_t, RenderTextureDesc> transient_texture_descs;
   std::unordered_map<uint32_t, RenderGraphBufferDesc> transient_buffer_descs;
   std::unordered_map<TextureHandle, RenderTextureDesc> imported_texture_descs;
   std::unordered_map<BufferHandle, RenderGraphBufferDesc> imported_buffer_descs;
+  std::unordered_set<uint64_t> initialized_transients;
+  std::unordered_map<uint64_t, bool> pass_accesses;
+};
+
+void AddValidationError(RenderGraphCompileResult &result,
+                        RenderGraphDiagnosticCode code, uint32_t pass_index,
+                        RenderGraphResource resource, std::string message) {
+  result.diagnostics.push_back({
+      .severity = RenderGraphDiagnosticSeverity::Error,
+      .code = code,
+      .pass_index = pass_index,
+      .resource = resource,
+      .message = std::move(message),
+  });
+}
+
+template <typename TransientTextures, typename TransientBuffers,
+          typename ImportedTextures, typename ImportedBuffers>
+void CollectValidationTables(
+    const TransientTextures &transient_textures_,
+    const TransientBuffers &transient_buffers_,
+    const ImportedTextures &imported_textures_,
+    const ImportedBuffers &imported_buffers_,
+    RenderGraphCompileResult &result, ResourceValidationState &state) {
+  auto &declared_transient_textures = state.declared_transient_textures;
+  auto &declared_transient_buffers = state.declared_transient_buffers;
+  auto &transient_texture_descs = state.transient_texture_descs;
+  auto &transient_buffer_descs = state.transient_buffer_descs;
+  auto &imported_texture_descs = state.imported_texture_descs;
+  auto &imported_buffer_descs = state.imported_buffer_descs;
   declared_transient_textures.reserve(transient_textures_.size());
   declared_transient_buffers.reserve(transient_buffers_.size());
   transient_texture_descs.reserve(transient_textures_.size());
@@ -1421,7 +1433,7 @@ bool RenderGraphCompiler::Validate(
     transient_texture_descs.emplace(texture.handle.id, texture.desc);
     if (texture.desc.width == 0 || texture.desc.height == 0 ||
         texture.desc.mip_levels == 0 || texture.desc.array_layers == 0) {
-      add_error(RenderGraphDiagnosticCode::InvalidTextureDescription,
+      AddValidationError(result, RenderGraphDiagnosticCode::InvalidTextureDescription,
                 UINT32_MAX, texture.resource,
                 "Transient texture dimensions must be greater than zero");
     }
@@ -1430,7 +1442,7 @@ bool RenderGraphCompiler::Validate(
     declared_transient_buffers.insert(buffer.handle.id);
     transient_buffer_descs.emplace(buffer.handle.id, buffer.desc);
     if (buffer.desc.size == 0) {
-      add_error(RenderGraphDiagnosticCode::InvalidBufferDescription, UINT32_MAX,
+      AddValidationError(result, RenderGraphDiagnosticCode::InvalidBufferDescription, UINT32_MAX,
                 buffer.resource,
                 "Transient buffer size must be greater than zero");
     }
@@ -1442,7 +1454,7 @@ bool RenderGraphCompiler::Validate(
     if (!texture.has_state_contract ||
         texture.initial_state == RenderGraphResourceState::Unknown ||
         texture.final_state == RenderGraphResourceState::Unknown) {
-      add_error(RenderGraphDiagnosticCode::InvalidImportState, UINT32_MAX,
+      AddValidationError(result, RenderGraphDiagnosticCode::InvalidImportState, UINT32_MAX,
                 texture.resource,
                 "Imported textures require known initial and final states");
     }
@@ -1454,24 +1466,34 @@ bool RenderGraphCompiler::Validate(
     if (!buffer.has_state_contract ||
         buffer.initial_state == RenderGraphResourceState::Unknown ||
         buffer.final_state == RenderGraphResourceState::Unknown) {
-      add_error(RenderGraphDiagnosticCode::InvalidImportState, UINT32_MAX,
+      AddValidationError(result, RenderGraphDiagnosticCode::InvalidImportState, UINT32_MAX,
                 buffer.resource,
                 "Imported buffers require known initial and final states");
     }
   }
-
-  std::unordered_set<uint64_t> initialized_transients;
-  initialized_transients.reserve(
+  state.initialized_transients.reserve(
       transient_textures_.size() + transient_buffers_.size());
-  std::unordered_map<uint64_t, bool> pass_accesses;
+}
+
+template <typename Passes>
+void ValidatePassUses(const Passes &passes_, RenderGraphCompileResult &result,
+                      ResourceValidationState &state) {
+  auto &declared_transient_textures = state.declared_transient_textures;
+  auto &declared_transient_buffers = state.declared_transient_buffers;
+  auto &transient_texture_descs = state.transient_texture_descs;
+  auto &transient_buffer_descs = state.transient_buffer_descs;
+  auto &imported_texture_descs = state.imported_texture_descs;
+  auto &imported_buffer_descs = state.imported_buffer_descs;
+  auto &initialized_transients = state.initialized_transients;
+  auto &pass_accesses = state.pass_accesses;
   for (uint32_t pass_index = 0;
        pass_index < static_cast<uint32_t>(passes_.size()); ++pass_index) {
-    const RenderGraph::Pass &pass = passes_[pass_index];
+    const auto &pass = passes_[pass_index];
     // Reuse buckets across passes; this validation runs every frame and most
     // passes have a similarly small resource-use set.
     pass_accesses.clear();
     pass_accesses.reserve(pass.uses.size());
-    for (const RenderGraphPassBuilder::ResourceUse &use : pass.uses) {
+    for (const auto &use : pass.uses) {
       const uint64_t key = ResourceKey(use.resource);
       const bool transient_texture =
           use.resource.type == RenderGraphResourceType::TransientTexture;
@@ -1482,7 +1504,7 @@ bool RenderGraphCompiler::Validate(
 
       if (transient_texture && !declared_transient_textures.contains(
                                    use.resource.transient_texture.id)) {
-        add_error(RenderGraphDiagnosticCode::InvalidTransientTexture,
+        AddValidationError(result, RenderGraphDiagnosticCode::InvalidTransientTexture,
                   pass_index, use.resource,
                   "Pass references a transient texture not created by "
                   "this graph");
@@ -1490,7 +1512,7 @@ bool RenderGraphCompiler::Validate(
       }
       if (transient_buffer && !declared_transient_buffers.contains(
                                   use.resource.transient_buffer.id)) {
-        add_error(RenderGraphDiagnosticCode::InvalidTransientBuffer, pass_index,
+        AddValidationError(result, RenderGraphDiagnosticCode::InvalidTransientBuffer, pass_index,
                   use.resource,
                   "Pass references a transient buffer not created by "
                   "this graph");
@@ -1512,7 +1534,7 @@ bool RenderGraphCompiler::Validate(
                 : use.buffer_range.size;
         if (range_size == 0 || use.buffer_range.offset >= capacity ||
             range_size > capacity - use.buffer_range.offset) {
-          add_error(RenderGraphDiagnosticCode::InvalidSubresourceRange,
+          AddValidationError(result, RenderGraphDiagnosticCode::InvalidSubresourceRange,
                     pass_index, use.resource,
                     "Buffer view byte range exceeds its buffer "
                     "description");
@@ -1521,7 +1543,7 @@ bool RenderGraphCompiler::Validate(
 
       const auto [access_it, inserted] = pass_accesses.emplace(key, use_writes);
       if (!inserted && (access_it->second || use_writes)) {
-        add_error(RenderGraphDiagnosticCode::ConflictingPassAccess, pass_index,
+        AddValidationError(result, RenderGraphDiagnosticCode::ConflictingPassAccess, pass_index,
                   use.resource,
                   "A pass may not declare multiple accesses when any "
                   "access writes the resource");
@@ -1529,7 +1551,7 @@ bool RenderGraphCompiler::Validate(
 
       const bool transient = transient_texture || transient_buffer;
       if (transient && !use_writes && !initialized_transients.contains(key)) {
-        add_error(RenderGraphDiagnosticCode::TransientReadBeforeWrite,
+        AddValidationError(result, RenderGraphDiagnosticCode::TransientReadBeforeWrite,
                   pass_index, use.resource,
                   "Transient resource is read before any pass "
                   "initializes it");
@@ -1547,7 +1569,7 @@ bool RenderGraphCompiler::Validate(
         if (predecessor_initialized) {
           initialized_transients.insert(key);
         } else {
-          add_error(RenderGraphDiagnosticCode::InvalidAttachmentLoad,
+          AddValidationError(result, RenderGraphDiagnosticCode::InvalidAttachmentLoad,
                     pass_index, use.resource,
                     "A transient attachment cannot Load before it has "
                     "defined contents");
@@ -1577,7 +1599,7 @@ bool RenderGraphCompiler::Validate(
             mip_count > desc.mip_levels - use.texture_range.base_mip ||
             use.texture_range.base_layer >= desc.array_layers ||
             layer_count > desc.array_layers - use.texture_range.base_layer) {
-          add_error(RenderGraphDiagnosticCode::InvalidSubresourceRange,
+          AddValidationError(result, RenderGraphDiagnosticCode::InvalidSubresourceRange,
                     pass_index, use.resource,
                     "Texture view mip/layer range exceeds its "
                     "texture description");
@@ -1591,28 +1613,28 @@ bool RenderGraphCompiler::Validate(
             use.access == RenderGraphTextureAccess::DepthWrite ||
             use.access == RenderGraphTextureAccess::DepthRead;
         if (!attachment_access && depth_aspect != depth_format) {
-          add_error(RenderGraphDiagnosticCode::InvalidSubresourceRange,
+          AddValidationError(result, RenderGraphDiagnosticCode::InvalidSubresourceRange,
                     pass_index, use.resource,
                     "Texture view aspect is incompatible with its "
                     "texture format");
         }
         if (use.access == RenderGraphTextureAccess::ColorAttachment &&
             depth_format) {
-          add_error(RenderGraphDiagnosticCode::InvalidAttachmentFormat,
+          AddValidationError(result, RenderGraphDiagnosticCode::InvalidAttachmentFormat,
                     pass_index, use.resource,
                     "A depth-format texture cannot be used as a color "
                     "attachment");
         }
         if (use.access == RenderGraphTextureAccess::DepthWrite &&
             !depth_format) {
-          add_error(RenderGraphDiagnosticCode::InvalidAttachmentFormat,
+          AddValidationError(result, RenderGraphDiagnosticCode::InvalidAttachmentFormat,
                     pass_index, use.resource,
                     "A color-format texture cannot be used as a depth "
                     "attachment");
         }
         if (use.access == RenderGraphTextureAccess::SampledRead &&
             !desc.sampled) {
-          add_error(RenderGraphDiagnosticCode::InvalidTextureUsage, pass_index,
+          AddValidationError(result, RenderGraphDiagnosticCode::InvalidTextureUsage, pass_index,
                     use.resource,
                     "A transient texture read requires sampled=true");
         }
@@ -1622,15 +1644,33 @@ bool RenderGraphCompiler::Validate(
       }
     }
   }
+}
 
+template <typename ExportedResources>
+void ValidateExportedResources(
+    const ExportedResources &exported_resources_,
+    RenderGraphCompileResult &result, const ResourceValidationState &state) {
+  const auto &initialized_transients = state.initialized_transients;
   for (const auto &[exported, resource] : exported_resources_) {
     if (!initialized_transients.contains(exported)) {
-      add_error(RenderGraphDiagnosticCode::InvalidExport, UINT32_MAX, resource,
+      AddValidationError(result, RenderGraphDiagnosticCode::InvalidExport, UINT32_MAX, resource,
                 "Exported transient resource has no producer in this "
                 "graph");
     }
   }
+}
 
+}  // namespace
+
+bool RenderGraphCompiler::Validate(
+    const RenderGraph &graph, RenderGraphCompileResult *output) const {
+  RenderGraphCompileResult &result = *output;
+  ResourceValidationState state;
+  CollectValidationTables(
+      graph.transient_textures_, graph.transient_buffers_,
+      graph.imported_textures_, graph.imported_buffers_, result, state);
+  ValidatePassUses(graph.passes_, result, state);
+  ValidateExportedResources(graph.exported_resources_, result, state);
   const bool has_validation_error = std::any_of(
       result.diagnostics.begin(), result.diagnostics.end(),
       [](const RenderGraphDiagnostic &diagnostic) {
