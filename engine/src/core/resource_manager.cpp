@@ -1951,26 +1951,178 @@ void ResourceManager::ImportKhronosTextures(
   }
 }
 
+namespace {
+
+template <typename Textures>
+const std::string *ResolveKhronosTexturePath(
+    const Textures &textures, int gltf_texture_index) {
+  if (gltf_texture_index < 0 ||
+      gltf_texture_index >=
+          static_cast<int>(textures.source_to_pending.size())) {
+    return nullptr;
+  }
+  const int pending_index = textures.source_to_pending[gltf_texture_index];
+  if (pending_index < 0 ||
+      pending_index >= static_cast<int>(textures.textures.size()) ||
+      !textures.textures[pending_index]) {
+    return nullptr;
+  }
+  return &textures.textures[pending_index]->GetPath();
+}
+
+MaterialAlphaMode ConfigureKhronosMaterialAlpha(
+    Material &material, const tinygltf::Material &gltf_mat) {
+  MaterialAlphaMode alpha_mode = MaterialAlphaMode::Opaque;
+  if (gltf_mat.alphaMode == "MASK") {
+    alpha_mode = MaterialAlphaMode::Mask;
+  } else if (gltf_mat.alphaMode == "BLEND") {
+    alpha_mode = MaterialAlphaMode::Blend;
+  }
+  material.SetAlphaMode(alpha_mode);
+  material.SetAlphaCutoff(static_cast<float>(gltf_mat.alphaCutoff));
+  material.SetDoubleSided(gltf_mat.doubleSided);
+  RenderState &render_state = material.GetRenderState();
+  if (alpha_mode == MaterialAlphaMode::Blend) {
+    render_state.render_queue = RenderQueue::Transparent;
+    render_state.blend_enable = true;
+    render_state.depth_write_enable = false;
+    render_state.source_color_blend_factor = BlendFactor::SourceAlpha;
+    render_state.destination_color_blend_factor =
+        BlendFactor::OneMinusSourceAlpha;
+    render_state.source_alpha_blend_factor = BlendFactor::One;
+    render_state.destination_alpha_blend_factor =
+        BlendFactor::OneMinusSourceAlpha;
+  }
+    return alpha_mode;
+}
+
+struct KhronosMaterialFactors {
+  Vec4 base_color = Vec4(1.0f);
+  float metallic = 1.0f;
+  float roughness = 1.0f;
+  float occlusion_strength = 1.0f;
+  float emissive_strength = 0.0f;
+};
+
+KhronosMaterialFactors ReadKhronosMaterialFactors(
+    const tinygltf::Material &gltf_mat) {
+  KhronosMaterialFactors factors;
+  if (const auto it = gltf_mat.values.find("baseColorFactor");
+      it != gltf_mat.values.end()) {
+    const auto &v = it->second;
+    factors.base_color = Vec4(static_cast<float>(v.ColorFactor()[0]),
+                              static_cast<float>(v.ColorFactor()[1]),
+                              static_cast<float>(v.ColorFactor()[2]),
+                              static_cast<float>(v.ColorFactor()[3]));
+  }
+  if (const auto it = gltf_mat.values.find("metallicFactor");
+      it != gltf_mat.values.end()) {
+    factors.metallic = static_cast<float>(it->second.Factor());
+  }
+  if (const auto it = gltf_mat.values.find("roughnessFactor");
+      it != gltf_mat.values.end()) {
+    factors.roughness = static_cast<float>(it->second.Factor());
+  }
+  if (const auto it = gltf_mat.additionalValues.find("emissiveFactor");
+      it != gltf_mat.additionalValues.end()) {
+    const auto &v = it->second;
+    const Vec3 emissive_factor = Vec3(static_cast<float>(v.ColorFactor()[0]),
+                                      static_cast<float>(v.ColorFactor()[1]),
+                                      static_cast<float>(v.ColorFactor()[2]));
+    factors.emissive_strength = std::max(
+        emissive_factor.r, std::max(emissive_factor.g, emissive_factor.b));
+  }
+  return factors;
+}
+
+template <typename Textures>
+void BindKhronosMaterialTextures(Material &material,
+                                 const tinygltf::Material &gltf_mat,
+                                 const Textures &textures) {
+  const auto get_texture_path = [&](int gltf_texture_index) {
+    return ResolveKhronosTexturePath(textures, gltf_texture_index);
+  };
+  // Base color texture
+  if (gltf_mat.values.find("baseColorTexture") != gltf_mat.values.end()) {
+    int tex_idx = gltf_mat.values.at("baseColorTexture").TextureIndex();
+    if (const std::string *texture_path = get_texture_path(tex_idx)) {
+      material.SetTexturePath("gAlbedoMap", *texture_path);
+      material.SetInt(leisure::ParameterId::Literal("useAlbedoTexture"), 1);
+    }
+  }
+
+  // Metallic-roughness texture
+  if (gltf_mat.values.find("metallicRoughnessTexture") !=
+      gltf_mat.values.end()) {
+    int tex_idx =
+        gltf_mat.values.at("metallicRoughnessTexture").TextureIndex();
+    if (const std::string *texture_path = get_texture_path(tex_idx)) {
+      material.SetTexturePath("gMetallicRoughnessMap", *texture_path);
+      material.SetInt(
+          leisure::ParameterId::Literal("useMetallicRoughnessTexture"), 1);
+    }
+  }
+
+  // Normal texture
+  if (gltf_mat.additionalValues.find("normalTexture") !=
+      gltf_mat.additionalValues.end()) {
+    int tex_idx =
+        gltf_mat.additionalValues.at("normalTexture").TextureIndex();
+    if (const std::string *texture_path = get_texture_path(tex_idx)) {
+      material.SetTexturePath("gNormalMap", *texture_path);
+      material.SetInt(leisure::ParameterId::Literal("useNormalTexture"), 1);
+    }
+  }
+
+  // Occlusion texture
+  if (gltf_mat.additionalValues.find("occlusionTexture") !=
+      gltf_mat.additionalValues.end()) {
+    int tex_idx =
+        gltf_mat.additionalValues.at("occlusionTexture").TextureIndex();
+    if (const std::string *texture_path = get_texture_path(tex_idx)) {
+      material.SetTexturePath("gOcclusionMap", *texture_path);
+      material.SetInt(leisure::ParameterId::Literal("useOcclusionTexture"),
+                      1);
+    }
+  }
+
+  // Emissive texture
+  if (gltf_mat.additionalValues.find("emissiveTexture") !=
+      gltf_mat.additionalValues.end()) {
+    int tex_idx =
+        gltf_mat.additionalValues.at("emissiveTexture").TextureIndex();
+    if (const std::string *texture_path = get_texture_path(tex_idx)) {
+      material.SetTexturePath("gEmissiveMap", *texture_path);
+      material.SetInt(leisure::ParameterId::Literal("useEmissiveTexture"), 1);
+    }
+  }
+}
+
+void FinalizeKhronosMaterial(Material &material,
+                             const KhronosMaterialFactors &factors,
+                             MaterialAlphaMode alpha_mode) {
+  material.SetVector4(leisure::ParameterId::Literal("baseColorFactor"),
+                      factors.base_color);
+  material.SetFloat(leisure::ParameterId::Literal("metallicFactor"),
+                    factors.metallic);
+  material.SetFloat(leisure::ParameterId::Literal("roughnessFactor"),
+                    factors.roughness);
+  material.SetFloat(leisure::ParameterId::Literal("occlusionStrength"),
+                    factors.occlusion_strength);
+  material.SetFloat(leisure::ParameterId::Literal("emissiveStrength"),
+                    factors.emissive_strength);
+  material.SetFloat(leisure::ParameterId::Literal("iblIntensity"), 1.0f);
+  material.SetInt(leisure::ParameterId::Literal("useIBL"), 0);
+  material.SetInt(leisure::ParameterId::Literal("alphaPacked"),
+                  PackMaterialAlphaState(alpha_mode,
+                                         material.GetAlphaCutoff()));
+}
+
+}  // namespace
+
 void ResourceManager::ImportKhronosMaterials(
     const tinygltf::Model &gltf, const std::string &resolved_path,
     const KhronosTextureImport &textures, ModelResource *model) {
-  const auto &pending_textures = textures.textures;
-  const auto &gltf_tex_to_pending = textures.source_to_pending;
-  auto get_texture_path = [&](int gltf_texture_index) -> const std::string * {
-    if (gltf_texture_index < 0 ||
-        gltf_texture_index >= static_cast<int>(gltf_tex_to_pending.size())) {
-      return nullptr;
-    }
-    const int pending_index = gltf_tex_to_pending[gltf_texture_index];
-    if (pending_index < 0 ||
-        pending_index >= static_cast<int>(pending_textures.size()) ||
-        !pending_textures[pending_index]) {
-      return nullptr;
-    }
-    return &pending_textures[pending_index]->GetPath();
-  };
-
-  // ========== Load materials ==========
   for (size_t i = 0; i < gltf.materials.size(); ++i) {
     const auto &gltf_mat = gltf.materials[i];
     Material material;
@@ -1978,134 +2130,12 @@ void ResourceManager::ImportKhronosMaterials(
     material.name_ =
         gltf_mat.name.empty() ? "material_" + std::to_string(i) : gltf_mat.name;
 
-    Vec4 base_color = Vec4(1.0f);
-    float metallic = 1.0f;
-    float roughness = 1.0f;
-    float occlusion_strength = 1.0f;
-    float emissive_strength = 0.0f;
-
-    MaterialAlphaMode alpha_mode = MaterialAlphaMode::Opaque;
-    if (gltf_mat.alphaMode == "MASK") {
-      alpha_mode = MaterialAlphaMode::Mask;
-    } else if (gltf_mat.alphaMode == "BLEND") {
-      alpha_mode = MaterialAlphaMode::Blend;
-    }
-    material.SetAlphaMode(alpha_mode);
-    material.SetAlphaCutoff(static_cast<float>(gltf_mat.alphaCutoff));
-    material.SetDoubleSided(gltf_mat.doubleSided);
-    RenderState &render_state = material.GetRenderState();
-    if (alpha_mode == MaterialAlphaMode::Blend) {
-      render_state.render_queue = RenderQueue::Transparent;
-      render_state.blend_enable = true;
-      render_state.depth_write_enable = false;
-      render_state.source_color_blend_factor = BlendFactor::SourceAlpha;
-      render_state.destination_color_blend_factor =
-          BlendFactor::OneMinusSourceAlpha;
-      render_state.source_alpha_blend_factor = BlendFactor::One;
-      render_state.destination_alpha_blend_factor =
-          BlendFactor::OneMinusSourceAlpha;
-    }
-
-    // PBR Metallic-Roughness
-    if (gltf_mat.values.find("baseColorFactor") != gltf_mat.values.end()) {
-      const auto &v = gltf_mat.values.at("baseColorFactor");
-      base_color = Vec4(static_cast<float>(v.ColorFactor()[0]),
-                        static_cast<float>(v.ColorFactor()[1]),
-                        static_cast<float>(v.ColorFactor()[2]),
-                        static_cast<float>(v.ColorFactor()[3]));
-    }
-
-    if (gltf_mat.values.find("metallicFactor") != gltf_mat.values.end()) {
-      metallic =
-          static_cast<float>(gltf_mat.values.at("metallicFactor").Factor());
-    }
-
-    if (gltf_mat.values.find("roughnessFactor") != gltf_mat.values.end()) {
-      roughness =
-          static_cast<float>(gltf_mat.values.at("roughnessFactor").Factor());
-    }
-
-    // Base color texture
-    if (gltf_mat.values.find("baseColorTexture") != gltf_mat.values.end()) {
-      int tex_idx = gltf_mat.values.at("baseColorTexture").TextureIndex();
-      if (const std::string *texture_path = get_texture_path(tex_idx)) {
-        material.SetTexturePath("gAlbedoMap", *texture_path);
-        material.SetInt(leisure::ParameterId::Literal("useAlbedoTexture"), 1);
-      }
-    }
-
-    // Metallic-roughness texture
-    if (gltf_mat.values.find("metallicRoughnessTexture") !=
-        gltf_mat.values.end()) {
-      int tex_idx =
-          gltf_mat.values.at("metallicRoughnessTexture").TextureIndex();
-      if (const std::string *texture_path = get_texture_path(tex_idx)) {
-        material.SetTexturePath("gMetallicRoughnessMap", *texture_path);
-        material.SetInt(
-            leisure::ParameterId::Literal("useMetallicRoughnessTexture"), 1);
-      }
-    }
-
-    // Normal texture
-    if (gltf_mat.additionalValues.find("normalTexture") !=
-        gltf_mat.additionalValues.end()) {
-      int tex_idx =
-          gltf_mat.additionalValues.at("normalTexture").TextureIndex();
-      if (const std::string *texture_path = get_texture_path(tex_idx)) {
-        material.SetTexturePath("gNormalMap", *texture_path);
-        material.SetInt(leisure::ParameterId::Literal("useNormalTexture"), 1);
-      }
-    }
-
-    // Occlusion texture
-    if (gltf_mat.additionalValues.find("occlusionTexture") !=
-        gltf_mat.additionalValues.end()) {
-      int tex_idx =
-          gltf_mat.additionalValues.at("occlusionTexture").TextureIndex();
-      if (const std::string *texture_path = get_texture_path(tex_idx)) {
-        material.SetTexturePath("gOcclusionMap", *texture_path);
-        material.SetInt(leisure::ParameterId::Literal("useOcclusionTexture"),
-                        1);
-      }
-    }
-
-    // Emissive texture
-    if (gltf_mat.additionalValues.find("emissiveTexture") !=
-        gltf_mat.additionalValues.end()) {
-      int tex_idx =
-          gltf_mat.additionalValues.at("emissiveTexture").TextureIndex();
-      if (const std::string *texture_path = get_texture_path(tex_idx)) {
-        material.SetTexturePath("gEmissiveMap", *texture_path);
-        material.SetInt(leisure::ParameterId::Literal("useEmissiveTexture"), 1);
-      }
-    }
-
-    // Emissive factor
-    if (gltf_mat.additionalValues.find("emissiveFactor") !=
-        gltf_mat.additionalValues.end()) {
-      const auto &v = gltf_mat.additionalValues.at("emissiveFactor");
-      Vec3 emissive_factor = Vec3(static_cast<float>(v.ColorFactor()[0]),
-                                  static_cast<float>(v.ColorFactor()[1]),
-                                  static_cast<float>(v.ColorFactor()[2]));
-      emissive_strength = std::max(
-          emissive_factor.r, std::max(emissive_factor.g, emissive_factor.b));
-    }
-
-    material.SetVector4(leisure::ParameterId::Literal("baseColorFactor"),
-                        base_color);
-    material.SetFloat(leisure::ParameterId::Literal("metallicFactor"),
-                      metallic);
-    material.SetFloat(leisure::ParameterId::Literal("roughnessFactor"),
-                      roughness);
-    material.SetFloat(leisure::ParameterId::Literal("occlusionStrength"),
-                      occlusion_strength);
-    material.SetFloat(leisure::ParameterId::Literal("emissiveStrength"),
-                      emissive_strength);
-    material.SetFloat(leisure::ParameterId::Literal("iblIntensity"), 1.0f);
-    material.SetInt(leisure::ParameterId::Literal("useIBL"), 0);
-    material.SetInt(
-        leisure::ParameterId::Literal("alphaPacked"),
-        PackMaterialAlphaState(alpha_mode, material.GetAlphaCutoff()));
+    const MaterialAlphaMode alpha_mode =
+        ConfigureKhronosMaterialAlpha(material, gltf_mat);
+    const KhronosMaterialFactors factors =
+        ReadKhronosMaterialFactors(gltf_mat);
+    BindKhronosMaterialTextures(material, gltf_mat, textures);
+    FinalizeKhronosMaterial(material, factors, alpha_mode);
 
     material.loaded_ = true;
     LOG_DEBUG("glTF material loaded: {}", material.name_);
