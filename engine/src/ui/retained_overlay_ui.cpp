@@ -4565,24 +4565,35 @@ void UiContext::ArrangeWrappedFlexChildren(
 }
 
 
-void UiContext::ArrangeGridChildren(NodeId id, const UIRect& content,
-                                    Vec2 content_size,
-                                    const LayoutStyle& layout) {
-    UiNode& node = tree_.GetChecked(id);
+namespace {
+
+struct GridLayoutState {
     std::vector<NodeId> visible_children;
-    visible_children.reserve(node.children.size());
-    for (NodeId child : node.children) {
+    std::vector<GridPlacement> placements;
+    std::vector<float> column_sizes;
+    std::vector<float> row_sizes;
+    std::vector<float> column_offsets;
+    std::vector<float> row_offsets;
+    size_t resolved_columns = 0;
+    size_t resolved_rows = 0;
+};
+
+GridLayoutState CollectGridLayoutState(
+    const UiTree& tree_, const std::vector<NodeId>& children,
+    const UIRect& content, Vec2 content_size, const LayoutStyle& layout) {
+    GridLayoutState state;
+    auto& visible_children = state.visible_children;
+    visible_children.reserve(children.size());
+    for (NodeId child : children) {
         const UiNode& child_node = tree_.GetChecked(child);
         if (child_node.visible) {
             visible_children.push_back(child);
         }
     }
 
-    const size_t columns =
-        GridColumnCount(layout, visible_children.size());
-    const size_t rows =
-        GridRowCount(layout, visible_children.size(), columns);
-    std::vector<GridPlacement> placements;
+    const size_t columns = GridColumnCount(layout, visible_children.size());
+    const size_t rows = GridRowCount(layout, visible_children.size(), columns);
+    auto& placements = state.placements;
     placements.reserve(visible_children.size());
     size_t resolved_columns = columns;
     size_t resolved_rows = rows;
@@ -4601,38 +4612,62 @@ void UiContext::ArrangeGridChildren(NodeId id, const UIRect& content,
     std::vector<float> auto_rows(resolved_rows, 0.0f);
     for (size_t i = 0; i < visible_children.size(); ++i) {
         const UiNode& child_node = tree_.GetChecked(visible_children[i]);
-        const LayoutStyle& child_layout =
-            child_node.resolved_style.layout;
+        const LayoutStyle& child_layout = child_node.resolved_style.layout;
         const Vec2 child_size =
             child_node.layout.measured_size + Vec2(
                 HorizontalEdges(child_layout.margin),
                 VerticalEdges(child_layout.margin));
         AccumulateSpannedAutoTracks(
-            auto_columns, placements[i].column,
-            placements[i].column_span, child_size.x, layout.gap);
+            auto_columns, placements[i].column, placements[i].column_span,
+            child_size.x, layout.gap);
         AccumulateSpannedAutoTracks(
             auto_rows, placements[i].row, placements[i].row_span,
             child_size.y, layout.gap);
     }
 
-    const std::vector<float> column_sizes = ResolveGridTrackSizes(
-        layout.grid_columns, resolved_columns, content_size.x,
-        layout.gap, auto_columns);
-    const std::vector<float> row_sizes = ResolveGridTrackSizes(
-        layout.grid_rows, resolved_rows, content_size.y,
-        layout.gap, auto_rows);
+    std::vector<float> column_sizes = ResolveGridTrackSizes(
+        layout.grid_columns, resolved_columns, content_size.x, layout.gap,
+        auto_columns);
+    std::vector<float> row_sizes = ResolveGridTrackSizes(
+        layout.grid_rows, resolved_rows, content_size.y, layout.gap,
+        auto_rows);
 
     std::vector<float> column_offsets(resolved_columns, content.min.x);
     for (size_t i = 1; i < resolved_columns; ++i) {
-        column_offsets[i] = column_offsets[i - 1] +
-            column_sizes[i - 1] + std::max(0.0f, layout.gap);
+        column_offsets[i] = column_offsets[i - 1] + column_sizes[i - 1] +
+                            std::max(0.0f, layout.gap);
     }
     std::vector<float> row_offsets(resolved_rows, content.min.y);
     for (size_t i = 1; i < resolved_rows; ++i) {
-        row_offsets[i] = row_offsets[i - 1] +
-            row_sizes[i - 1] + std::max(0.0f, layout.gap);
+        row_offsets[i] = row_offsets[i - 1] + row_sizes[i - 1] +
+                         std::max(0.0f, layout.gap);
     }
 
+    state.resolved_columns = resolved_columns;
+    state.resolved_rows = resolved_rows;
+    state.column_sizes = std::move(column_sizes);
+    state.row_sizes = std::move(row_sizes);
+    state.column_offsets = std::move(column_offsets);
+    state.row_offsets = std::move(row_offsets);
+    return state;
+}
+
+}  // namespace
+
+void UiContext::ArrangeGridChildren(NodeId id, const UIRect& content,
+                                    Vec2 content_size,
+                                    const LayoutStyle& layout) {
+    UiNode& node = tree_.GetChecked(id);
+    GridLayoutState state = CollectGridLayoutState(
+        tree_, node.children, content, content_size, layout);
+    const auto& visible_children = state.visible_children;
+    const auto& placements = state.placements;
+    const auto& column_sizes = state.column_sizes;
+    const auto& row_sizes = state.row_sizes;
+    const auto& column_offsets = state.column_offsets;
+    const auto& row_offsets = state.row_offsets;
+    const size_t resolved_columns = state.resolved_columns;
+    const size_t resolved_rows = state.resolved_rows;
     for (size_t i = 0; i < visible_children.size(); ++i) {
         NodeId child = visible_children[i];
         UiNode& child_node = tree_.GetChecked(child);
@@ -4673,6 +4708,7 @@ void UiContext::ArrangeGridChildren(NodeId id, const UIRect& content,
         ArrangeNode(child, MakeRect(Vec2(x, y), child_size));
     }
 }
+
 
 namespace {
 
