@@ -5075,38 +5075,13 @@ void UiContext::LayoutIfNeeded() {
     paint_dirty_ = true;
 }
 
-void UiContext::PaintNode(NodeId id, UiDrawList& out) {
-    UiNode& node = tree_.GetChecked(id);
-    if (!node.visible) {
-        return;
-    }
-    ++stats_.painted_node_count;
+void UiContext::PaintImageNode(NodeId id, const UiNode& node, UiDrawList& out) {
     const ResolvedStyle& style = node.resolved_style;
     const float opacity = std::clamp(style.opacity, 0.0f, 1.0f);
     auto with_opacity = [opacity](UIColor color) {
         color.a *= opacity;
         return color;
     };
-
-    if (style.background_color.a * opacity > 0.0f) {
-        out.AddRect(
-            node.layout.border_box, with_opacity(style.background_color),
-            style.border_radius, id);
-    }
-    if (style.border_width > 0.0f &&
-        style.border_color.a * opacity > 0.0f) {
-        out.AddRect(
-            node.layout.border_box, with_opacity(style.border_color),
-            style.border_radius, id, style.border_width);
-    }
-
-    const bool should_clip = node.clipping ||
-        node.type == WidgetType::ScrollView ||
-        node.type == WidgetType::ListView;
-    if (should_clip) {
-        out.PushClip(node.layout.content_box, id);
-    }
-
     if (const auto* image = std::get_if<ImageData>(&node.data)) {
         if (image->texture != INVALID_TEXTURE) {
             const ImagePaintGeometry geometry =
@@ -5116,6 +5091,15 @@ void UiContext::PaintNode(NodeId id, UiDrawList& out) {
                 with_opacity(style.tint_color), id);
         }
     }
+}
+
+void UiContext::PaintToggleNode(NodeId id, const UiNode& node, UiDrawList& out) {
+    const ResolvedStyle& style = node.resolved_style;
+    const float opacity = std::clamp(style.opacity, 0.0f, 1.0f);
+    auto with_opacity = [opacity](UIColor color) {
+        color.a *= opacity;
+        return color;
+    };
     if (const auto* toggle = std::get_if<ToggleData>(&node.data)) {
         const UIRect box = node.layout.content_box;
         const float side =
@@ -5143,6 +5127,15 @@ void UiContext::PaintNode(NodeId id, UiDrawList& out) {
                 std::min(3.0f, side * 0.16f), id);
         }
     }
+}
+
+void UiContext::PaintSliderNode(NodeId id, const UiNode& node, UiDrawList& out) {
+    const ResolvedStyle& style = node.resolved_style;
+    const float opacity = std::clamp(style.opacity, 0.0f, 1.0f);
+    auto with_opacity = [opacity](UIColor color) {
+        color.a *= opacity;
+        return color;
+    };
     if (const auto* slider = std::get_if<SliderData>(&node.data)) {
         const UIRect rect = node.layout.content_box;
         const float height = std::max(4.0f, RectHeight(rect) * 0.22f);
@@ -5172,6 +5165,15 @@ void UiContext::PaintNode(NodeId id, UiDrawList& out) {
             with_opacity(UIColor{0.86f, 0.97f, 1.0f, 1.0f}),
             thumb * 0.5f, id);
     }
+}
+
+void UiContext::PaintProgressBarNode(NodeId id, const UiNode& node, UiDrawList& out) {
+    const ResolvedStyle& style = node.resolved_style;
+    const float opacity = std::clamp(style.opacity, 0.0f, 1.0f);
+    auto with_opacity = [opacity](UIColor color) {
+        color.a *= opacity;
+        return color;
+    };
     if (const auto* progress = std::get_if<ProgressBarData>(&node.data)) {
         const UIRect rect = node.layout.content_box;
         const float radius =
@@ -5192,6 +5194,15 @@ void UiContext::PaintNode(NodeId id, UiDrawList& out) {
             out.AddRect(fill, with_opacity(style.tint_color), radius, id);
         }
     }
+}
+
+void UiContext::PaintTextNode(NodeId id, const UiNode& node, UiDrawList& out) {
+    const ResolvedStyle& style = node.resolved_style;
+    const float opacity = std::clamp(style.opacity, 0.0f, 1.0f);
+    auto with_opacity = [opacity](UIColor color) {
+        color.a *= opacity;
+        return color;
+    };
     if (const auto* text = std::get_if<TextData>(&node.data)) {
         if (!text->text.empty()) {
             OverlayTextStyle text_style = TextStyleFromResolved(style);
@@ -5207,6 +5218,15 @@ void UiContext::PaintNode(NodeId id, UiDrawList& out) {
             }
         }
     }
+}
+
+void UiContext::PaintInputFieldNode(NodeId id, const UiNode& node, UiDrawList& out) {
+    const ResolvedStyle& style = node.resolved_style;
+    const float opacity = std::clamp(style.opacity, 0.0f, 1.0f);
+    auto with_opacity = [opacity](UIColor color) {
+        color.a *= opacity;
+        return color;
+    };
     if (const auto* input = std::get_if<InputFieldData>(&node.data)) {
         out.AddRect(
             node.layout.content_box,
@@ -5280,6 +5300,46 @@ void UiContext::PaintNode(NodeId id, UiDrawList& out) {
                 0.0f, id);
         }
     }
+}
+
+void UiContext::PaintNode(NodeId id, UiDrawList& out) {
+    UiNode& node = tree_.GetChecked(id);
+    if (!node.visible) {
+        return;
+    }
+    ++stats_.painted_node_count;
+    const ResolvedStyle& style = node.resolved_style;
+    const float opacity = std::clamp(style.opacity, 0.0f, 1.0f);
+    auto with_opacity = [opacity](UIColor color) {
+        color.a *= opacity;
+        return color;
+    };
+
+    if (style.background_color.a * opacity > 0.0f) {
+        out.AddRect(
+            node.layout.border_box, with_opacity(style.background_color),
+            style.border_radius, id);
+    }
+    if (style.border_width > 0.0f &&
+        style.border_color.a * opacity > 0.0f) {
+        out.AddRect(
+            node.layout.border_box, with_opacity(style.border_color),
+            style.border_radius, id, style.border_width);
+    }
+
+    const bool should_clip = node.clipping ||
+        node.type == WidgetType::ScrollView ||
+        node.type == WidgetType::ListView;
+    if (should_clip) {
+        out.PushClip(node.layout.content_box, id);
+    }
+
+    PaintImageNode(id, node, out);
+    PaintToggleNode(id, node, out);
+    PaintSliderNode(id, node, out);
+    PaintProgressBarNode(id, node, out);
+    PaintTextNode(id, node, out);
+    PaintInputFieldNode(id, node, out);
 
     std::vector<NodeId> children = node.children;
     std::stable_sort(

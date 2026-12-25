@@ -1329,6 +1329,12 @@ private:
     void ArrangePositionedChildren(NodeId id, const UIRect& content,
                                    Vec2 content_size);
     void PaintNode(NodeId id, UiDrawList& out);
+    void PaintImageNode(NodeId id, const UiNode& node, UiDrawList& out);
+    void PaintToggleNode(NodeId id, const UiNode& node, UiDrawList& out);
+    void PaintSliderNode(NodeId id, const UiNode& node, UiDrawList& out);
+    void PaintProgressBarNode(NodeId id, const UiNode& node, UiDrawList& out);
+    void PaintTextNode(NodeId id, const UiNode& node, UiDrawList& out);
+    void PaintInputFieldNode(NodeId id, const UiNode& node, UiDrawList& out);
     NodeId HitTestNode(NodeId id, Vec2 position);
     NodeId FindScrollAncestor(NodeId id) const;
     bool ScrollNode(NodeId id, Vec2 delta);
