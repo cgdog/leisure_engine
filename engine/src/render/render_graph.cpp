@@ -1898,6 +1898,130 @@ void RenderGraphCompiler::BuildBarrierPlan(
   }
 }
 
+namespace {
+
+RenderGraphTransientAllocation *FindTextureAliasingAllocation(
+    const RenderGraphResourceLifetime &lifetime,
+    const RenderTextureDesc &desc, RenderGraphCompileResult &result) {
+  RenderGraphTransientAllocation *target_allocation = nullptr;
+  const bool loads_predecessor = std::any_of(
+      result.attachment_uses.begin(), result.attachment_uses.end(),
+      [&lifetime](const RenderGraphAttachmentUse &use) {
+        return use.resource == lifetime.resource &&
+               use.ops.load_op == RenderGraphLoadOp::Load;
+      });
+  if (loads_predecessor &&
+      lifetime.resource.transient_texture.version > 0) {
+    RenderGraphResource predecessor = lifetime.resource;
+    --predecessor.transient_texture.version;
+    const auto predecessor_mapping = std::find_if(
+        result.aliasing_plan.resource_allocations.begin(),
+        result.aliasing_plan.resource_allocations.end(),
+        [&predecessor](
+            const RenderGraphTransientResourceAllocation &mapping) {
+          return mapping.resource == predecessor;
+        });
+    if (predecessor_mapping !=
+        result.aliasing_plan.resource_allocations.end()) {
+      const auto predecessor_allocation = std::find_if(
+          result.aliasing_plan.allocations.begin(),
+          result.aliasing_plan.allocations.end(),
+          [&predecessor_mapping](
+              const RenderGraphTransientAllocation &allocation) {
+            return allocation.allocation_index ==
+                   predecessor_mapping->allocation_index;
+          });
+      if (predecessor_allocation !=
+              result.aliasing_plan.allocations.end() &&
+          predecessor_allocation->resource_type ==
+              RenderGraphResourceType::TransientTexture &&
+          CanAppendToAllocation(*predecessor_allocation, lifetime) &&
+          TextureDescCompatible(predecessor_allocation->texture_desc,
+                                desc)) {
+        // A Load attachment consumes the bytes stored by the preceding
+        // version of the same logical texture. Generic first-fit aliasing
+        // may otherwise pick an unrelated, compatible allocation whose
+        // lifetime ended earlier and silently load those stale bytes.
+        target_allocation = &*predecessor_allocation;
+      }
+    }
+  }
+  for (RenderGraphTransientAllocation &allocation :
+       result.aliasing_plan.allocations) {
+    if (target_allocation) {
+      break;
+    }
+    if (allocation.resource_type !=
+            RenderGraphResourceType::TransientTexture ||
+        !CanAppendToAllocation(allocation, lifetime) ||
+        !TextureDescCompatible(allocation.texture_desc, desc)) {
+      continue;
+    }
+    target_allocation = &allocation;
+    break;
+  }
+  return target_allocation;
+}
+
+RenderGraphTransientAllocation *FindBufferAliasingAllocation(
+    const RenderGraphResourceLifetime &lifetime,
+    const RenderGraphBufferDesc &desc, RenderGraphCompileResult &result) {
+  for (RenderGraphTransientAllocation &allocation :
+       result.aliasing_plan.allocations) {
+    if (allocation.resource_type !=
+            RenderGraphResourceType::TransientBuffer ||
+        !CanAppendToAllocation(allocation, lifetime) ||
+        !BufferDescCompatible(allocation.buffer_desc, desc)) {
+      continue;
+    }
+    return &allocation;
+  }
+  return nullptr;
+}
+
+RenderGraphTransientAllocation *AppendAliasingAllocation(
+    RenderGraphCompileResult &result,
+    const RenderGraphResourceLifetime &lifetime,
+    uint32_t &next_allocation_index,
+    RenderGraphTransientAllocation *target_allocation,
+    const RenderTextureDesc *texture_desc,
+    const RenderGraphBufferDesc *buffer_desc) {
+  const bool aliases_existing_allocation =
+      target_allocation != nullptr &&
+      !target_allocation->resources.empty();
+  if (!target_allocation) {
+    RenderGraphTransientAllocation allocation;
+    allocation.allocation_index = next_allocation_index++;
+    allocation.resource_type = lifetime.resource.type;
+    if (texture_desc) {
+      allocation.texture_desc = *texture_desc;
+    }
+    if (buffer_desc) {
+      allocation.buffer_desc = *buffer_desc;
+    }
+    allocation.first_use_order = lifetime.first_use_order;
+    allocation.last_use_order = lifetime.last_use_order;
+    result.aliasing_plan.allocations.push_back(std::move(allocation));
+    target_allocation = &result.aliasing_plan.allocations.back();
+  } else {
+    target_allocation->first_use_order = std::min(
+        target_allocation->first_use_order, lifetime.first_use_order);
+    target_allocation->last_use_order = std::max(
+        target_allocation->last_use_order, lifetime.last_use_order);
+  }
+  target_allocation->resources.push_back(lifetime.resource);
+  result.aliasing_plan.resource_allocations.push_back({
+      .resource = lifetime.resource,
+      .allocation_index = target_allocation->allocation_index,
+      .first_use_order = lifetime.first_use_order,
+      .last_use_order = lifetime.last_use_order,
+      .aliases_existing_allocation = aliases_existing_allocation,
+  });
+  return target_allocation;
+}
+
+}  // namespace
+
 void RenderGraphCompiler::BuildAliasingPlan(
     RenderGraphCompileResult *output) const {
   RenderGraphCompileResult &result = *output;
@@ -1913,90 +2037,11 @@ void RenderGraphCompiler::BuildAliasingPlan(
       if (!desc) {
         continue;
       }
-
-      RenderGraphTransientAllocation *target_allocation = nullptr;
-      const bool loads_predecessor = std::any_of(
-          result.attachment_uses.begin(), result.attachment_uses.end(),
-          [&lifetime](const RenderGraphAttachmentUse &use) {
-            return use.resource == lifetime.resource &&
-                   use.ops.load_op == RenderGraphLoadOp::Load;
-          });
-      if (loads_predecessor &&
-          lifetime.resource.transient_texture.version > 0) {
-        RenderGraphResource predecessor = lifetime.resource;
-        --predecessor.transient_texture.version;
-        const auto predecessor_mapping = std::find_if(
-            result.aliasing_plan.resource_allocations.begin(),
-            result.aliasing_plan.resource_allocations.end(),
-            [&predecessor](
-                const RenderGraphTransientResourceAllocation &mapping) {
-              return mapping.resource == predecessor;
-            });
-        if (predecessor_mapping !=
-            result.aliasing_plan.resource_allocations.end()) {
-          const auto predecessor_allocation = std::find_if(
-              result.aliasing_plan.allocations.begin(),
-              result.aliasing_plan.allocations.end(),
-              [&predecessor_mapping](
-                  const RenderGraphTransientAllocation &allocation) {
-                return allocation.allocation_index ==
-                       predecessor_mapping->allocation_index;
-              });
-          if (predecessor_allocation !=
-                  result.aliasing_plan.allocations.end() &&
-              predecessor_allocation->resource_type ==
-                  RenderGraphResourceType::TransientTexture &&
-              CanAppendToAllocation(*predecessor_allocation, lifetime) &&
-              TextureDescCompatible(predecessor_allocation->texture_desc,
-                                    *desc)) {
-            // A Load attachment consumes the bytes stored by the preceding
-            // version of the same logical texture. Generic first-fit aliasing
-            // may otherwise pick an unrelated, compatible allocation whose
-            // lifetime ended earlier and silently load those stale bytes.
-            target_allocation = &*predecessor_allocation;
-          }
-        }
-      }
-      for (RenderGraphTransientAllocation &allocation :
-           result.aliasing_plan.allocations) {
-        if (target_allocation) {
-          break;
-        }
-        if (allocation.resource_type !=
-                RenderGraphResourceType::TransientTexture ||
-            !CanAppendToAllocation(allocation, lifetime) ||
-            !TextureDescCompatible(allocation.texture_desc, *desc)) {
-          continue;
-        }
-        target_allocation = &allocation;
-        break;
-      }
-
-      bool aliases_existing_allocation = false;
-      if (!target_allocation) {
-        result.aliasing_plan.allocations.push_back({
-            .allocation_index = next_allocation_index++,
-            .resource_type = RenderGraphResourceType::TransientTexture,
-            .texture_desc = *desc,
-            .first_use_order = lifetime.first_use_order,
-            .last_use_order = lifetime.last_use_order,
-        });
-        target_allocation = &result.aliasing_plan.allocations.back();
-      } else {
-        aliases_existing_allocation = !target_allocation->resources.empty();
-        target_allocation->first_use_order = std::min(
-            target_allocation->first_use_order, lifetime.first_use_order);
-        target_allocation->last_use_order = std::max(
-            target_allocation->last_use_order, lifetime.last_use_order);
-      }
-      target_allocation->resources.push_back(lifetime.resource);
-      result.aliasing_plan.resource_allocations.push_back({
-          .resource = lifetime.resource,
-          .allocation_index = target_allocation->allocation_index,
-          .first_use_order = lifetime.first_use_order,
-          .last_use_order = lifetime.last_use_order,
-          .aliases_existing_allocation = aliases_existing_allocation,
-      });
+      RenderGraphTransientAllocation *target_allocation =
+          FindTextureAliasingAllocation(lifetime, *desc, result);
+      AppendAliasingAllocation(
+          result, lifetime, next_allocation_index, target_allocation, desc,
+          nullptr);
     } else if (lifetime.resource.type ==
                RenderGraphResourceType::TransientBuffer) {
       const RenderGraphBufferDesc *desc = FindTransientBufferDesc(
@@ -2004,48 +2049,13 @@ void RenderGraphCompiler::BuildAliasingPlan(
       if (!desc) {
         continue;
       }
-
-      RenderGraphTransientAllocation *target_allocation = nullptr;
-      for (RenderGraphTransientAllocation &allocation :
-           result.aliasing_plan.allocations) {
-        if (allocation.resource_type !=
-                RenderGraphResourceType::TransientBuffer ||
-            !CanAppendToAllocation(allocation, lifetime) ||
-            !BufferDescCompatible(allocation.buffer_desc, *desc)) {
-          continue;
-        }
-        target_allocation = &allocation;
-        break;
-      }
-
-      bool aliases_existing_allocation = false;
-      if (!target_allocation) {
-        result.aliasing_plan.allocations.push_back({
-            .allocation_index = next_allocation_index++,
-            .resource_type = RenderGraphResourceType::TransientBuffer,
-            .buffer_desc = *desc,
-            .first_use_order = lifetime.first_use_order,
-            .last_use_order = lifetime.last_use_order,
-        });
-        target_allocation = &result.aliasing_plan.allocations.back();
-      } else {
-        aliases_existing_allocation = !target_allocation->resources.empty();
-        target_allocation->first_use_order = std::min(
-            target_allocation->first_use_order, lifetime.first_use_order);
-        target_allocation->last_use_order = std::max(
-            target_allocation->last_use_order, lifetime.last_use_order);
-      }
-      target_allocation->resources.push_back(lifetime.resource);
-      result.aliasing_plan.resource_allocations.push_back({
-          .resource = lifetime.resource,
-          .allocation_index = target_allocation->allocation_index,
-          .first_use_order = lifetime.first_use_order,
-          .last_use_order = lifetime.last_use_order,
-          .aliases_existing_allocation = aliases_existing_allocation,
-      });
+      RenderGraphTransientAllocation *target_allocation =
+          FindBufferAliasingAllocation(lifetime, *desc, result);
+      AppendAliasingAllocation(
+          result, lifetime, next_allocation_index, target_allocation, nullptr,
+          desc);
     }
   }
-
 }
 
 RenderGraphCompileResult RenderGraph::Compile() const {
