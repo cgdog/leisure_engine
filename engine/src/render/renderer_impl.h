@@ -539,6 +539,20 @@ private:
   void AddDefaultFramePasses(RenderGraph *graph, uint32_t image_index);
   SceneRenderGraphOutputs AddForwardScenePasses(RenderGraph *graph, uint32_t image_index,
                                                 std::optional<FrameParams> lens = {});
+  struct LayeredTransparentPassContext {
+    RenderGraphTextureView scene_color;
+    RenderGraphTextureView current_color;
+    RenderGraphTextureView current_depth;
+    RenderGraphTextureView copied_scene_depth;
+    RenderTextureDesc color_desc;
+    std::vector<int32_t> boundary_priorities;
+    std::vector<int32_t> draw_priorities;
+    std::vector<int32_t> all_priorities;
+    std::optional<RenderFrameData> aperture_frame;
+  };
+  SceneRenderGraphOutputs AddLayeredTransparentPasses(
+      RenderGraph *graph, uint32_t image_index, std::optional<FrameParams> lens,
+      LayeredTransparentPassContext context);
   TextureHandle CreateRenderTextureWithUsage(const RenderTextureDesc &desc, RHITextureUsage extra);
   void RetireTextureResource(TextureResource resource);
   void AddStillPhotoPasses(RenderGraph *graph, uint32_t image_index,

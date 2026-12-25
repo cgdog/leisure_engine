@@ -5715,118 +5715,17 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph, uint
       return {.color_hdr = transparent.output, .depth = transparent.depth};
     }
 
-    struct TransparentPriorityPassData {
-      RenderGraphTextureView scene_color;
-      RenderGraphTextureView scene_depth;
-      RenderGraphTextureView output;
-      RenderGraphTextureView depth;
-    };
-    RenderGraphTextureView current_color = gaussian_color;
-    RenderGraphTextureView current_depth = opaque.depth;
-    for (size_t priority_index = 0;
-         priority_index < transparent_priorities.size(); ++priority_index) {
-      const int32_t priority = transparent_priorities[priority_index];
-      if (std::binary_search(post_process_boundary_priorities.begin(),
-                             post_process_boundary_priorities.end(),
-                             priority)) {
-        const SceneRenderGraphOutputs boundary_inputs{
-            .color_hdr = current_color,
-            .depth = current_depth,
-        };
-        current_color = post_processing_->AddTransparentBoundaryRenderGraphPasses(
-            *graph, image_index, aperture_frame ? *aperture_frame : *current_frame_data_,
-            boundary_inputs, priority, lens.has_value());
-        if (!current_color.IsValid()) {
-          return {};
-        }
-      }
-      if (!std::binary_search(transparent_draw_priorities.begin(),
-                              transparent_draw_priorities.end(), priority)) {
-        continue;
-      }
-      const bool priority_uses_composited_scene_color =
-          TransparentPriorityUsesInput(priority,
-                                       ShaderFrameInput::CompositedSceneColor);
-      RenderGraphTextureView layer_scene_color = opaque.color;
-      if (priority_uses_composited_scene_color) {
-        RenderTextureDesc snapshot_desc = color_desc;
-        snapshot_desc.width = std::max(1u, snapshot_desc.width / 2u);
-        snapshot_desc.height = std::max(1u, snapshot_desc.height / 2u);
-        const RenderGraphTextureHandle layer_snapshot =
-            graph->CreateTexture(snapshot_desc);
-        const CopyPassData layer_copy = graph->AddPass<CopyPassData>(
-            "Composited Scene Snapshot " + std::to_string(priority),
-            [current_color, layer_snapshot](RenderGraphPassBuilder &builder,
-                                            CopyPassData &data) {
-              data.source = builder.ReadSampledTexture(current_color);
-              data.output = builder.WriteColor(
-                  layer_snapshot, RenderGraphAttachmentOps::DontCareStore());
-            },
-            [this, image_index](const CopyPassData &data,
-                                const RenderGraphContext &context) {
-              PassParameters parameters;
-              parameters.SetTexture(leisure::ParameterId::Literal("gSource"),
-                                    context.ResolveTexture(data.source));
-              FullscreenPassDesc desc;
-              desc.technique = presentation_pipeline_;
-              desc.color_target = context.ResolveTexture(data.output);
-              desc.parameters = std::move(parameters);
-              desc.color_attachment_ops =
-                  RenderGraphAttachmentOps::DontCareStore();
-              return RenderFullscreenPass(context.command_buffer, image_index,
-                                          desc);
-            });
-        layer_scene_color = layer_copy.output;
-      }
-      const TransparentPriorityPassData transparent =
-          graph->AddPass<TransparentPriorityPassData>(
-              "Forward Transparent Priority " + std::to_string(priority),
-              [layer_scene_color, current_color, current_depth, copied_scene_depth](
-                  RenderGraphPassBuilder &builder, TransparentPriorityPassData &data) {
-                data.scene_color =
-                    builder.ReadSampledTexture(layer_scene_color);
-                if (copied_scene_depth.IsValid()) {
-                  data.scene_depth =
-                      builder.ReadSampledTexture(copied_scene_depth);
-                }
-                data.output = builder.WriteColor(
-                    current_color, RenderGraphAttachmentOps::LoadStore());
-                data.depth = builder.WriteDepth(
-                    current_depth, RenderGraphAttachmentOps::LoadStore());
-              },
-              [this, image_index, priority, lens](const TransparentPriorityPassData &data,
-                                                  const RenderGraphContext &context) {
-                active_scene_color_texture_ =
-                    context.ResolveTexture(data.scene_color);
-                active_scene_depth_texture_ =
-                    data.scene_depth.IsValid()
-                        ? context.ResolveTexture(data.scene_depth)
-                        : INVALID_TEXTURE;
-                SceneRenderPassDesc desc;
-                if (lens) {
-                  desc.frame_override = &*lens;
-                  if (!current_frame_data_->views.empty())
-                    desc.layer_mask = current_frame_data_->views.front().layer_mask;
-                }
-                desc.color_target = context.ResolveTexture(data.output);
-                desc.depth_target = context.ResolveTexture(data.depth);
-                desc.color_attachment_ops =
-                    RenderGraphAttachmentOps::LoadStore();
-                desc.depth_attachment_ops =
-                    RenderGraphAttachmentOps::LoadStore();
-                desc.queue_filter = SceneRenderQueueFilter::Transparent;
-                desc.use_transparent_priority_filter = true;
-                desc.transparent_priority = priority;
-                const bool rendered = RenderScenePass(
-                    context.command_buffer, image_index, desc);
-                active_scene_color_texture_ = INVALID_TEXTURE;
-                active_scene_depth_texture_ = INVALID_TEXTURE;
-                return rendered;
-              });
-      current_color = transparent.output;
-      current_depth = transparent.depth;
-    }
-    return {.color_hdr = current_color, .depth = current_depth};
+    return AddLayeredTransparentPasses(
+        graph, image_index, lens,
+        {.scene_color = opaque.color,
+         .current_color = gaussian_color,
+         .current_depth = opaque.depth,
+         .copied_scene_depth = copied_scene_depth,
+         .color_desc = color_desc,
+         .boundary_priorities = post_process_boundary_priorities,
+         .draw_priorities = transparent_draw_priorities,
+         .all_priorities = transparent_priorities,
+         .aperture_frame = aperture_frame});
   }
 
   struct ForwardScenePassData {
@@ -5868,6 +5767,133 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph, uint
       });
 
   return {.color_hdr = pass_data.color, .depth = pass_data.depth};
+}
+
+SceneRenderGraphOutputs Renderer::AddLayeredTransparentPasses(
+    RenderGraph *graph, uint32_t image_index, std::optional<FrameParams> lens,
+    LayeredTransparentPassContext context) {
+  struct CopyPassData {
+    RenderGraphTextureView source;
+    RenderGraphTextureView output;
+  };
+  struct TransparentPriorityPassData {
+    RenderGraphTextureView scene_color;
+    RenderGraphTextureView scene_depth;
+    RenderGraphTextureView output;
+    RenderGraphTextureView depth;
+  };
+
+  for (const int32_t priority : context.all_priorities) {
+    if (std::binary_search(context.boundary_priorities.begin(),
+                           context.boundary_priorities.end(), priority)) {
+      const SceneRenderGraphOutputs boundary_inputs{
+          .color_hdr = context.current_color,
+          .depth = context.current_depth,
+      };
+      context.current_color =
+          post_processing_->AddTransparentBoundaryRenderGraphPasses(
+              *graph, image_index,
+              context.aperture_frame ? *context.aperture_frame
+                                     : *current_frame_data_,
+              boundary_inputs, priority, lens.has_value());
+      if (!context.current_color.IsValid()) {
+        return {};
+      }
+    }
+    if (!std::binary_search(context.draw_priorities.begin(),
+                            context.draw_priorities.end(), priority)) {
+      continue;
+    }
+    const bool priority_uses_composited_scene_color =
+        TransparentPriorityUsesInput(priority,
+                                     ShaderFrameInput::CompositedSceneColor);
+    RenderGraphTextureView layer_scene_color = context.scene_color;
+    if (priority_uses_composited_scene_color) {
+      RenderTextureDesc snapshot_desc = context.color_desc;
+      snapshot_desc.width = std::max(1u, snapshot_desc.width / 2u);
+      snapshot_desc.height = std::max(1u, snapshot_desc.height / 2u);
+      const RenderGraphTextureHandle layer_snapshot =
+          graph->CreateTexture(snapshot_desc);
+      const RenderGraphTextureView current_color = context.current_color;
+      const CopyPassData layer_copy = graph->AddPass<CopyPassData>(
+          "Composited Scene Snapshot " + std::to_string(priority),
+          [current_color, layer_snapshot](RenderGraphPassBuilder &builder,
+                                          CopyPassData &data) {
+            data.source = builder.ReadSampledTexture(current_color);
+            data.output = builder.WriteColor(
+                layer_snapshot, RenderGraphAttachmentOps::DontCareStore());
+          },
+          [this, image_index](const CopyPassData &data,
+                              const RenderGraphContext &context) {
+            PassParameters parameters;
+            parameters.SetTexture(leisure::ParameterId::Literal("gSource"),
+                                  context.ResolveTexture(data.source));
+            FullscreenPassDesc desc;
+            desc.technique = presentation_pipeline_;
+            desc.color_target = context.ResolveTexture(data.output);
+            desc.parameters = std::move(parameters);
+            desc.color_attachment_ops =
+                RenderGraphAttachmentOps::DontCareStore();
+            return RenderFullscreenPass(context.command_buffer, image_index,
+                                        desc);
+          });
+      layer_scene_color = layer_copy.output;
+    }
+    const RenderGraphTextureView current_color = context.current_color;
+    const RenderGraphTextureView current_depth = context.current_depth;
+    const RenderGraphTextureView copied_scene_depth = context.copied_scene_depth;
+    const TransparentPriorityPassData transparent =
+        graph->AddPass<TransparentPriorityPassData>(
+            "Forward Transparent Priority " + std::to_string(priority),
+            [layer_scene_color, current_color, current_depth,
+             copied_scene_depth](RenderGraphPassBuilder &builder,
+                                 TransparentPriorityPassData &data) {
+              data.scene_color =
+                  builder.ReadSampledTexture(layer_scene_color);
+              if (copied_scene_depth.IsValid()) {
+                data.scene_depth =
+                    builder.ReadSampledTexture(copied_scene_depth);
+              }
+              data.output = builder.WriteColor(
+                  current_color, RenderGraphAttachmentOps::LoadStore());
+              data.depth = builder.WriteDepth(
+                  current_depth, RenderGraphAttachmentOps::LoadStore());
+            },
+            [this, image_index, priority,
+             lens](const TransparentPriorityPassData &data,
+                   const RenderGraphContext &context) {
+              active_scene_color_texture_ =
+                  context.ResolveTexture(data.scene_color);
+              active_scene_depth_texture_ =
+                  data.scene_depth.IsValid()
+                      ? context.ResolveTexture(data.scene_depth)
+                      : INVALID_TEXTURE;
+              SceneRenderPassDesc desc;
+              if (lens) {
+                desc.frame_override = &*lens;
+                if (!current_frame_data_->views.empty())
+                  desc.layer_mask =
+                      current_frame_data_->views.front().layer_mask;
+              }
+              desc.color_target = context.ResolveTexture(data.output);
+              desc.depth_target = context.ResolveTexture(data.depth);
+              desc.color_attachment_ops =
+                  RenderGraphAttachmentOps::LoadStore();
+              desc.depth_attachment_ops =
+                  RenderGraphAttachmentOps::LoadStore();
+              desc.queue_filter = SceneRenderQueueFilter::Transparent;
+              desc.use_transparent_priority_filter = true;
+              desc.transparent_priority = priority;
+              const bool rendered =
+                  RenderScenePass(context.command_buffer, image_index, desc);
+              active_scene_color_texture_ = INVALID_TEXTURE;
+              active_scene_depth_texture_ = INVALID_TEXTURE;
+              return rendered;
+            });
+    context.current_color = transparent.output;
+    context.current_depth = transparent.depth;
+  }
+  return {.color_hdr = context.current_color, .depth = context.current_depth};
 }
 
 ShaderFrameInputMask Renderer::FrameRequiredInputs() const {
