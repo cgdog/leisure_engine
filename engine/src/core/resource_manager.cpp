@@ -4234,14 +4234,8 @@ std::unique_ptr<Mesh> ResourceManager::CreateCylinder() {
   return mesh;
 }
 
-std::unique_ptr<Mesh> ResourceManager::CreateCone() {
-  auto mesh = std::make_unique<Mesh>();
-  mesh->path_ = "procedural:cone";
-
-  const uint32_t segments = 32;
-  const float radius = 0.5f;
-  const float half_height = 0.5f;
-
+void ResourceManager::AppendConeSide(Mesh &mesh, uint32_t segments,
+                                     float radius, float half_height) {
   Mesh::Vertex apex;
   apex.position[0] = 0.0f;
   apex.position[1] = half_height;
@@ -4256,7 +4250,7 @@ std::unique_ptr<Mesh> ResourceManager::CreateCone() {
   apex.tangent[2] = 0.0f;
   apex.tangent[3] = 1.0f;
   uint32_t apex_index = 0;
-  mesh->vertices_.push_back(apex);
+  mesh.vertices_.push_back(apex);
 
   for (uint32_t i = 0; i <= segments; ++i) {
     float angle = static_cast<float>(i) / segments * 2.0f * 3.14159265f;
@@ -4282,17 +4276,22 @@ std::unique_ptr<Mesh> ResourceManager::CreateCone() {
     v.tangent[1] = 0.0f;
     v.tangent[2] = x / radius;
     v.tangent[3] = 1.0f;
-    mesh->vertices_.push_back(v);
+    mesh.vertices_.push_back(v);
   }
 
   for (uint32_t i = 0; i < segments; ++i) {
     uint32_t curr = apex_index + 1 + i;
     uint32_t next = apex_index + 1 + i + 1;
-    mesh->indices_.push_back(apex_index);
-    mesh->indices_.push_back(next);
-    mesh->indices_.push_back(curr);
+    mesh.indices_.push_back(apex_index);
+    mesh.indices_.push_back(next);
+    mesh.indices_.push_back(curr);
   }
 
+}
+
+void ResourceManager::AppendConeBaseCap(Mesh &mesh, uint32_t segments,
+                                       float radius, float half_height) {
+  const uint32_t apex_index = 0;
   Mesh::Vertex center;
   center.position[0] = 0.0f;
   center.position[1] = -half_height;
@@ -4306,19 +4305,31 @@ std::unique_ptr<Mesh> ResourceManager::CreateCone() {
   center.tangent[1] = 0.0f;
   center.tangent[2] = 0.0f;
   center.tangent[3] = 1.0f;
-  uint32_t center_index = static_cast<uint32_t>(mesh->vertices_.size());
-  mesh->vertices_.push_back(center);
+  uint32_t center_index = static_cast<uint32_t>(mesh.vertices_.size());
+  mesh.vertices_.push_back(center);
 
   for (uint32_t i = 0; i < segments; ++i) {
     uint32_t curr = apex_index + 1 + i;
     uint32_t next = apex_index + 1 + i + 1;
-    mesh->indices_.push_back(center_index);
-    mesh->indices_.push_back(curr);
-    mesh->indices_.push_back(next);
+    mesh.indices_.push_back(center_index);
+    mesh.indices_.push_back(curr);
+    mesh.indices_.push_back(next);
   }
 
+}
+
+std::unique_ptr<Mesh> ResourceManager::CreateCone() {
+  auto mesh = std::make_unique<Mesh>();
+  mesh->path_ = "procedural:cone";
+
+  constexpr uint32_t segments = 32;
+  constexpr float radius = 0.5f;
+  constexpr float half_height = 0.5f;
+  AppendConeSide(*mesh, segments, radius, half_height);
+  AppendConeBaseCap(*mesh, segments, radius, half_height);
   mesh->loaded_ = true;
   return mesh;
 }
+
 
 } // namespace leisure

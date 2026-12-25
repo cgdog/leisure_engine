@@ -705,6 +705,39 @@ TEST(ResourceManagerTest, CylinderPrimitiveHasSideStripAndTwoCaps) {
   EXPECT_EQ(data.indices[290], 102u);
 }
 
+TEST(ResourceManagerTest, ConePrimitiveHasApexSideRingAndBaseCap) {
+  ResourceLocator locator;
+  ResourceManager resources(nullptr, locator);
+
+  const MeshResourceHandle cone =
+      resources.CreateProceduralMesh(PrimitiveMeshType::Cone);
+  ASSERT_TRUE(cone.IsValid());
+  const Mesh *mesh = resources.GetMesh(cone);
+  ASSERT_NE(mesh, nullptr);
+  const MeshData data = mesh->ToMeshData();
+  ASSERT_EQ(data.vertices.size(), 35u);
+  ASSERT_EQ(data.indices.size(), 192u);
+
+  // Apex, 33 side-ring vertices, then one base-centre vertex.
+  EXPECT_EQ(data.vertices[0].position.y, 0.5f);
+  EXPECT_EQ(data.vertices[0].normal.y, 1.0f);
+  EXPECT_EQ(data.vertices[34].position.y, -0.5f);
+  EXPECT_EQ(data.vertices[34].normal.y, -1.0f);
+  // Side triangles fan from the apex; the base cap faces down.
+  EXPECT_EQ(data.indices[0], 0u);
+  EXPECT_EQ(data.indices[1], 2u);
+  EXPECT_EQ(data.indices[2], 1u);
+  EXPECT_EQ(data.indices[93], 0u);
+  EXPECT_EQ(data.indices[94], 33u);
+  EXPECT_EQ(data.indices[95], 32u);
+  EXPECT_EQ(data.indices[96], 34u);
+  EXPECT_EQ(data.indices[97], 1u);
+  EXPECT_EQ(data.indices[98], 2u);
+  EXPECT_EQ(data.indices[189], 34u);
+  EXPECT_EQ(data.indices[190], 32u);
+  EXPECT_EQ(data.indices[191], 33u);
+}
+
 TEST(ResourceManagerTest, PrimitiveMeshNamesRoundTripAndRejectUnknownNames) {
   for (PrimitiveMeshType type :
        {PrimitiveMeshType::Cube, PrimitiveMeshType::Sphere,

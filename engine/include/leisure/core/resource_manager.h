@@ -837,6 +837,10 @@ private:
                           float half_height);
   void AppendCylinderCap(Mesh &mesh, uint32_t segments, float radius,
                          float half_height, bool top);
+  void AppendConeSide(Mesh &mesh, uint32_t segments, float radius,
+                       float half_height);
+  void AppendConeBaseCap(Mesh &mesh, uint32_t segments, float radius,
+                          float half_height);
   std::unique_ptr<Mesh> CreateCone();
 };
 
