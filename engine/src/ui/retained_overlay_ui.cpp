@@ -4394,32 +4394,33 @@ void UiContext::ArrangeListView(NodeId id) {
     }
 }
 
-void UiContext::ArrangeWrappedFlexChildren(
-    NodeId id, const UIRect& content, Vec2 content_size,
-    const LayoutStyle& layout) {
-    UiNode& node = tree_.GetChecked(id);
-    struct FlexWrapItem {
-        NodeId node = {};
-        Vec2 measured = Vec2(0.0f);
-        float base_main = 0.0f;
-        float final_main = 0.0f;
-        float cross = 0.0f;
-        float weight = 0.0f;
-    };
-    struct FlexWrapLine {
-        size_t begin = 0;
-        size_t end = 0;
-        float base_main = 0.0f;
-        float cross = 0.0f;
-        float weight = 0.0f;
-    };
+namespace {
 
-    std::vector<FlexWrapItem> items;
-    std::vector<FlexWrapLine> lines;
+struct FlexWrapItem {
+  NodeId node = {};
+  Vec2 measured = Vec2(0.0f);
+  float base_main = 0.0f;
+  float final_main = 0.0f;
+  float cross = 0.0f;
+  float weight = 0.0f;
+};
+
+struct FlexWrapLine {
+  size_t begin = 0;
+  size_t end = 0;
+  float base_main = 0.0f;
+  float cross = 0.0f;
+  float weight = 0.0f;
+};
+
+void CollectHorizontalWrapItems(
+    const UiTree& tree_, const std::vector<NodeId>& children,
+    const LayoutStyle& layout, float available_main, float gap_value,
+    std::vector<FlexWrapItem>& items, std::vector<FlexWrapLine>& lines) {
+    items.clear();
+    lines.clear();
     FlexWrapLine current_line;
     size_t line_count = 0;
-    const float gap_value = std::max(0.0f, layout.gap);
-    const float available_main = content_size.x;
     auto finish_line = [&]() {
         if (line_count == 0) {
             return;
@@ -4430,7 +4431,7 @@ void UiContext::ArrangeWrappedFlexChildren(
         line_count = 0;
     };
 
-    for (NodeId child : node.children) {
+    for (NodeId child : children) {
         const UiNode& child_node = tree_.GetChecked(child);
         if (!child_node.visible) {
             continue;
@@ -4465,40 +4466,62 @@ void UiContext::ArrangeWrappedFlexChildren(
         ++line_count;
     }
     finish_line();
+}
+
+void ResolveHorizontalWrapLineMain(
+    const UiTree& tree_, std::vector<FlexWrapItem>& items,
+    const FlexWrapLine& line, const LayoutStyle& layout,
+    float available_main, float gap_total) {
+    float total_base = 0.0f;
+    for (size_t i = line.begin; i < line.end; ++i) {
+        total_base += items[i].base_main;
+    }
+    const float remaining =
+        available_main - gap_total - total_base;
+    if (remaining > 0.0f && line.weight > 0.0f) {
+        for (size_t i = line.begin; i < line.end; ++i) {
+            const UiNode& child_node =
+                tree_.GetChecked(items[i].node);
+            items[i].final_main = ClampMainLength(
+                child_node.resolved_style.layout,
+                items[i].base_main +
+                    remaining * (items[i].weight / line.weight),
+                available_main, true);
+        }
+    } else if (remaining < 0.0f && total_base > 0.0f) {
+        const float deficit = -remaining;
+        for (size_t i = line.begin; i < line.end; ++i) {
+            const UiNode& child_node =
+                tree_.GetChecked(items[i].node);
+            items[i].final_main = ClampMainLength(
+                child_node.resolved_style.layout,
+                items[i].base_main -
+                    deficit * (items[i].base_main / total_base),
+                available_main, true);
+        }
+    }
+}
+
+}  // namespace
+
+void UiContext::ArrangeWrappedFlexChildren(
+    NodeId id, const UIRect& content, Vec2 content_size,
+    const LayoutStyle& layout) {
+    UiNode& node = tree_.GetChecked(id);
+    const float gap_value = std::max(0.0f, layout.gap);
+    const float available_main = content_size.x;
+    std::vector<FlexWrapItem> items;
+    std::vector<FlexWrapLine> lines;
+    CollectHorizontalWrapItems(tree_, node.children, layout, available_main,
+                               gap_value, items, lines);
 
     float row_y = content.min.y;
     for (const FlexWrapLine& line : lines) {
         const size_t item_count = line.end - line.begin;
         const float gap_total = item_count > 1 ?
             gap_value * static_cast<float>(item_count - 1) : 0.0f;
-        float total_base = 0.0f;
-        for (size_t i = line.begin; i < line.end; ++i) {
-            total_base += items[i].base_main;
-        }
-        const float remaining =
-            available_main - gap_total - total_base;
-        if (remaining > 0.0f && line.weight > 0.0f) {
-            for (size_t i = line.begin; i < line.end; ++i) {
-                const UiNode& child_node =
-                    tree_.GetChecked(items[i].node);
-                items[i].final_main = ClampMainLength(
-                    child_node.resolved_style.layout,
-                    items[i].base_main +
-                        remaining * (items[i].weight / line.weight),
-                    available_main, true);
-            }
-        } else if (remaining < 0.0f && total_base > 0.0f) {
-            const float deficit = -remaining;
-            for (size_t i = line.begin; i < line.end; ++i) {
-                const UiNode& child_node =
-                    tree_.GetChecked(items[i].node);
-                items[i].final_main = ClampMainLength(
-                    child_node.resolved_style.layout,
-                    items[i].base_main -
-                        deficit * (items[i].base_main / total_base),
-                    available_main, true);
-            }
-        }
+        ResolveHorizontalWrapLineMain(tree_, items, line, layout,
+                                      available_main, gap_total);
 
         float total_main = gap_total;
         for (size_t i = line.begin; i < line.end; ++i) {
@@ -4540,6 +4563,7 @@ void UiContext::ArrangeWrappedFlexChildren(
         row_y += line.cross + gap_value;
     }
 }
+
 
 void UiContext::ArrangeGridChildren(NodeId id, const UIRect& content,
                                     Vec2 content_size,
