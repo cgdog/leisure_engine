@@ -4674,24 +4674,29 @@ void UiContext::ArrangeGridChildren(NodeId id, const UIRect& content,
     }
 }
 
-void UiContext::ArrangeStackChildren(NodeId id, const UIRect& content,
-                                     Vec2 content_size,
-                                     const LayoutStyle& layout) {
-    UiNode& node = tree_.GetChecked(id);
-    const bool horizontal = layout.mode != LayoutMode::Vertical;
-    const bool flex = layout.mode == LayoutMode::Flex;
-    if (flex && layout.flex_wrap && horizontal) {
-        ArrangeWrappedFlexChildren(id, content, content_size, layout);
-        return;
-    }
+namespace {
 
-    std::vector<NodeId> visible_children;
-    std::vector<float> flex_base_main;
-    std::vector<float> flex_weight;
-    float total_main = 0.0f;
-    float total_base_main = 0.0f;
-    float total_flex_weight = 0.0f;
-    for (NodeId child : node.children) {
+struct StackLayoutItems {
+  std::vector<NodeId> visible_children;
+  std::vector<float> flex_base_main;
+  std::vector<float> flex_weight;
+  float total_main = 0.0f;
+  float total_base_main = 0.0f;
+  float total_flex_weight = 0.0f;
+};
+
+void CollectStackLayoutItems(
+    const UiTree& tree_, const std::vector<NodeId>& children,
+    const LayoutStyle& layout, Vec2 content_size, bool horizontal,
+    bool flex, StackLayoutItems& state) {
+    state = StackLayoutItems{};
+    auto& visible_children = state.visible_children;
+    auto& flex_base_main = state.flex_base_main;
+    auto& flex_weight = state.flex_weight;
+    auto& total_main = state.total_main;
+    auto& total_base_main = state.total_base_main;
+    auto& total_flex_weight = state.total_flex_weight;
+    for (NodeId child : children) {
         const UiNode& child_node = tree_.GetChecked(child);
         if (!child_node.visible) {
             continue;
@@ -4722,41 +4727,75 @@ void UiContext::ArrangeStackChildren(NodeId id, const UIRect& content,
         }
         total_main += child_main;
     }
+}
+
+void ResolveStackFlexMain(const UiTree& tree_, StackLayoutItems& state,
+                          const LayoutStyle& layout, float available_main,
+                          bool horizontal) {
+    auto& visible_children = state.visible_children;
+    auto& flex_base_main = state.flex_base_main;
+    auto& flex_weight = state.flex_weight;
+    auto& total_main = state.total_main;
+    auto& total_base_main = state.total_base_main;
+    auto& total_flex_weight = state.total_flex_weight;
+    const float gap_total = std::max(0.0f, layout.gap) *
+        static_cast<float>(visible_children.size() - 1);
+    const float remaining = available_main - gap_total -
+        total_base_main;
+    total_main = gap_total;
+    if (remaining > 0.0f && total_flex_weight > 0.0f) {
+        for (size_t i = 0; i < flex_base_main.size(); ++i) {
+            const UiNode& child_node =
+                tree_.GetChecked(visible_children[i]);
+            flex_base_main[i] = ClampMainLength(
+                child_node.resolved_style.layout,
+                flex_base_main[i] +
+                    remaining * (flex_weight[i] / total_flex_weight),
+                available_main, horizontal);
+        }
+    } else if (remaining < 0.0f && total_base_main > 0.0f) {
+        const float deficit = -remaining;
+        for (size_t i = 0; i < flex_base_main.size(); ++i) {
+            const UiNode& child_node =
+                tree_.GetChecked(visible_children[i]);
+            flex_base_main[i] = ClampMainLength(
+                child_node.resolved_style.layout,
+                flex_base_main[i] -
+                    deficit * (flex_base_main[i] / total_base_main),
+                available_main, horizontal);
+        }
+    }
+    for (float main : flex_base_main) {
+        total_main += main;
+    }
+
+}
+
+}  // namespace
+
+void UiContext::ArrangeStackChildren(NodeId id, const UIRect& content,
+                                     Vec2 content_size,
+                                     const LayoutStyle& layout) {
+    UiNode& node = tree_.GetChecked(id);
+    const bool horizontal = layout.mode != LayoutMode::Vertical;
+    const bool flex = layout.mode == LayoutMode::Flex;
+    if (flex && layout.flex_wrap && horizontal) {
+        ArrangeWrappedFlexChildren(id, content, content_size, layout);
+        return;
+    }
+
+    StackLayoutItems state;
+    CollectStackLayoutItems(tree_, node.children, layout, content_size,
+                            horizontal, flex, state);
+    auto& visible_children = state.visible_children;
+    auto& flex_base_main = state.flex_base_main;
+    auto& total_main = state.total_main;
 
     float cursor = horizontal ? content.min.x : content.min.y;
     const float available_main =
         horizontal ? content_size.x : content_size.y;
     if (flex && !visible_children.empty()) {
-        const float gap_total = std::max(0.0f, layout.gap) *
-            static_cast<float>(visible_children.size() - 1);
-        const float remaining = available_main - gap_total -
-            total_base_main;
-        total_main = gap_total;
-        if (remaining > 0.0f && total_flex_weight > 0.0f) {
-            for (size_t i = 0; i < flex_base_main.size(); ++i) {
-                const UiNode& child_node =
-                    tree_.GetChecked(visible_children[i]);
-                flex_base_main[i] = ClampMainLength(
-                    child_node.resolved_style.layout,
-                    flex_base_main[i] +
-                        remaining * (flex_weight[i] / total_flex_weight),
-                    available_main, horizontal);
-            }
-        } else if (remaining < 0.0f && total_base_main > 0.0f) {
-            const float deficit = -remaining;
-            for (size_t i = 0; i < flex_base_main.size(); ++i) {
-                const UiNode& child_node =
-                    tree_.GetChecked(visible_children[i]);
-                flex_base_main[i] = ClampMainLength(
-                    child_node.resolved_style.layout,
-                    flex_base_main[i] -
-                        deficit * (flex_base_main[i] / total_base_main),
-                    available_main, horizontal);
-            }
-        }
-        for (float main : flex_base_main) {
-            total_main += main;
-        }
+        ResolveStackFlexMain(tree_, state, layout, available_main, horizontal);
     }
     if (layout.justify_content == JustifyContent::Center) {
         cursor += std::max(0.0f, (available_main - total_main) * 0.5f);
@@ -4810,6 +4849,7 @@ void UiContext::ArrangeStackChildren(NodeId id, const UIRect& content,
         cursor += (horizontal ? size.x : size.y) + gap;
     }
 }
+
 
 void UiContext::ArrangePositionedChildren(NodeId id, const UIRect& content,
                                           Vec2 content_size) {
