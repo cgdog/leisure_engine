@@ -1657,13 +1657,209 @@ void RenderGraphCompiler::AppendCulledPasses(
   }
 }
 
+namespace {
+
+struct ResourcePlanLookupState {
+  std::unordered_map<uint64_t, size_t> lifetime_indices;
+  std::unordered_map<uint64_t, CompiledResourceAccess> last_access;
+  std::unordered_set<uint64_t> imported_texture_keys;
+  std::unordered_set<uint64_t> imported_buffer_keys;
+  std::unordered_map<TextureHandle, RenderGraphImportedTexture>
+      imported_texture_by_handle;
+  std::unordered_map<BufferHandle, RenderGraphImportedBuffer>
+      imported_buffer_by_handle;
+};
+
+ResourcePlanLookupState BuildResourcePlanLookupState(
+    size_t resource_use_count,
+    const std::vector<RenderGraphImportedTexture> &imported_textures,
+    const std::vector<RenderGraphImportedBuffer> &imported_buffers) {
+  ResourcePlanLookupState state;
+  state.lifetime_indices.reserve(resource_use_count);
+  state.last_access.reserve(resource_use_count);
+  state.imported_texture_keys.reserve(imported_textures.size());
+  state.imported_buffer_keys.reserve(imported_buffers.size());
+  state.imported_texture_by_handle.reserve(imported_textures.size());
+  state.imported_buffer_by_handle.reserve(imported_buffers.size());
+  for (const RenderGraphImportedTexture &imported : imported_textures) {
+    // Preserve the graph's original first-import-wins lookup semantics while
+    // avoiding a linear search for every resource use.
+    state.imported_texture_by_handle.try_emplace(imported.texture, imported);
+  }
+  for (const RenderGraphImportedBuffer &imported : imported_buffers) {
+    state.imported_buffer_by_handle.try_emplace(imported.buffer, imported);
+  }
+  return state;
+}
+
+RenderGraphImportedTexture ResolveImportedTexture(
+    const std::unordered_map<TextureHandle, RenderGraphImportedTexture>
+        &by_handle,
+    TextureHandle texture) {
+  const auto found = by_handle.find(texture);
+  return found != by_handle.end()
+      ? found->second
+      : RenderGraphImportedTexture{
+            .texture = texture,
+            .resource = RenderGraphResource::Texture(texture),
+        };
+}
+
+RenderGraphImportedBuffer ResolveImportedBuffer(
+    const std::unordered_map<BufferHandle, RenderGraphImportedBuffer>
+        &by_handle,
+    BufferHandle buffer) {
+  const auto found = by_handle.find(buffer);
+  return found != by_handle.end()
+      ? found->second
+      : RenderGraphImportedBuffer{
+            .buffer = buffer,
+            .resource = RenderGraphResource::Buffer(buffer),
+        };
+}
+
+struct ResourcePlanUseContext {
+  ResourcePlanLookupState *lookup = nullptr;
+  RenderGraphCompileResult *result = nullptr;
+  uint32_t order_index = 0;
+  uint32_t pass_index = 0;
+};
+
+template <typename ResourceUse>
+void RecordResourcePlanUse(const ResourceUse &use,
+                           const ResourcePlanUseContext &context) {
+  ResourcePlanLookupState &state = *context.lookup;
+  RenderGraphCompileResult &result = *context.result;
+  const uint32_t order_index = context.order_index;
+  const uint32_t pass_index = context.pass_index;
+  auto &lifetime_indices = state.lifetime_indices;
+  auto &last_access = state.last_access;
+  auto &imported_texture_keys = state.imported_texture_keys;
+  auto &imported_buffer_keys = state.imported_buffer_keys;
+  const uint64_t key = ResourceKey(use.resource);
+  const bool use_writes =
+      use.buffer ? IsWrite(use.buffer_access) : IsWrite(use.access);
+  const RenderGraphResourceState use_state =
+      use.buffer ? ResourceStateForAccess(use.buffer_access)
+                 : ResourceStateForAccess(use.access);
+  const bool external_present_resource =
+      use.resource.type == RenderGraphResourceType::Backbuffer;
+  RenderGraphImportedTexture imported_texture;
+  RenderGraphImportedBuffer imported_buffer;
+  if (use.resource.type == RenderGraphResourceType::Texture) {
+    imported_texture = ResolveImportedTexture(state.imported_texture_by_handle, use.resource.texture);
+    if (imported_texture_keys.insert(key).second) {
+      result.imported_textures.push_back(imported_texture);
+    }
+  }
+  if (use.resource.type == RenderGraphResourceType::Buffer) {
+    imported_buffer = ResolveImportedBuffer(state.imported_buffer_by_handle, use.resource.buffer);
+    if (imported_buffer_keys.insert(key).second) {
+      result.imported_buffers.push_back(imported_buffer);
+    }
+  }
+  const bool has_import_contract = imported_texture.has_state_contract ||
+                                   imported_buffer.has_state_contract;
+  const RenderGraphResourceState imported_initial_state =
+      imported_texture.has_state_contract ? imported_texture.initial_state
+                                          : imported_buffer.initial_state;
+  const RenderGraphResourceState imported_final_state =
+      imported_texture.has_state_contract ? imported_texture.final_state
+                                          : imported_buffer.final_state;
+  const RenderGraphResourceState initial_state =
+      external_present_resource ? RenderGraphResourceState::Present
+      : has_import_contract     ? imported_initial_state
+                                : use_state;
+  const RenderGraphResourceState final_state =
+      external_present_resource ? RenderGraphResourceState::Present
+      : has_import_contract     ? imported_final_state
+                                : use_state;
+
+  if (!use.buffer && (use_writes || use.access == RenderGraphTextureAccess::DepthRead)) {
+    result.attachment_uses.push_back({
+        .resource = use.resource,
+        .pass_order = order_index,
+        .pass_index = pass_index,
+        .access = use.access,
+        .ops = use.attachment_ops,
+    });
+  }
+
+  auto [it, inserted] =
+      lifetime_indices.emplace(key, result.resource_lifetimes.size());
+  if (inserted) {
+    result.resource_lifetimes.push_back({
+        .resource = use.resource,
+        .first_use_order = order_index,
+        .last_use_order = order_index,
+        .read_count = 0,
+        .write_count = 0,
+        .initial_state = initial_state,
+        .final_state = final_state,
+        .first_use_state = use_state,
+        .last_use_state = use_state,
+    });
+  }
+
+  RenderGraphResourceLifetime &lifetime =
+      result.resource_lifetimes[it->second];
+  lifetime.last_use_order = order_index;
+  lifetime.final_state = final_state;
+  lifetime.last_use_state = use_state;
+  if (use_writes) {
+    ++lifetime.write_count;
+  } else {
+    ++lifetime.read_count;
+  }
+
+  const auto last_access_it = last_access.find(key);
+  if (last_access_it != last_access.end() &&
+      last_access_it->second.order != order_index &&
+      ((last_access_it->second.buffer
+            ? IsWrite(last_access_it->second.buffer_access)
+            : IsWrite(last_access_it->second.access)) ||
+       use_writes)) {
+    result.resource_transitions.push_back({
+        .resource = use.resource,
+        .from_order = last_access_it->second.order,
+        .to_order = order_index,
+        .before_access = last_access_it->second.access,
+        .after_access = use.access,
+        .before_buffer_access = last_access_it->second.buffer_access,
+        .after_buffer_access = use.buffer_access,
+        .texture_range = use.texture_range,
+        .buffer_range = use.buffer_range,
+    });
+    result.resource_barriers.push_back({
+        .resource = use.resource,
+        .from_order = last_access_it->second.order,
+        .to_order = order_index,
+        .before_state =
+            last_access_it->second.buffer
+                ? ResourceStateForAccess(
+                      last_access_it->second.buffer_access)
+                : ResourceStateForAccess(last_access_it->second.access),
+        .after_state = use_state,
+        .texture_range = use.texture_range,
+        .buffer_range = use.buffer_range,
+    });
+  }
+  last_access[key] = {
+      .order = order_index,
+      .access = use.access,
+      .buffer_access = use.buffer_access,
+      .buffer = use.buffer,
+  };
+
+}
+
+}  // namespace
+
 void RenderGraphCompiler::BuildResourcePlan(
     const RenderGraph &graph, std::span<const uint32_t> order,
     RenderGraphCompileResult *output) const {
   RenderGraphCompileResult &result = *output;
   const auto &passes_ = graph.passes_;
-  const auto &imported_textures_ = graph.imported_textures_;
-  const auto &imported_buffers_ = graph.imported_buffers_;
   size_t resource_use_count = 0;
   for (uint32_t pass_index : order) {
     resource_use_count += passes_[pass_index].uses.size();
@@ -1674,50 +1870,8 @@ void RenderGraphCompiler::BuildResourcePlan(
   result.resource_barriers.reserve(resource_use_count);
   result.attachment_uses.reserve(resource_use_count);
 
-  std::unordered_map<uint64_t, size_t> lifetime_indices;
-  std::unordered_map<uint64_t, CompiledResourceAccess> last_access;
-  std::unordered_set<uint64_t> imported_texture_keys;
-  std::unordered_set<uint64_t> imported_buffer_keys;
-  std::unordered_map<TextureHandle, RenderGraphImportedTexture>
-      imported_texture_by_handle;
-  std::unordered_map<BufferHandle, RenderGraphImportedBuffer>
-      imported_buffer_by_handle;
-  lifetime_indices.reserve(resource_use_count);
-  last_access.reserve(resource_use_count);
-  imported_texture_keys.reserve(imported_textures_.size());
-  imported_buffer_keys.reserve(imported_buffers_.size());
-  imported_texture_by_handle.reserve(imported_textures_.size());
-  imported_buffer_by_handle.reserve(imported_buffers_.size());
-  for (const RenderGraphImportedTexture &imported : imported_textures_) {
-    // Preserve the graph's original first-import-wins lookup semantics while
-    // avoiding a linear search for every resource use.
-    imported_texture_by_handle.try_emplace(imported.texture, imported);
-  }
-  for (const RenderGraphImportedBuffer &imported : imported_buffers_) {
-    imported_buffer_by_handle.try_emplace(imported.buffer, imported);
-  }
-
-  const auto imported_texture_desc =
-      [&imported_texture_by_handle](TextureHandle texture) {
-        const auto found = imported_texture_by_handle.find(texture);
-        return found != imported_texture_by_handle.end()
-            ? found->second
-            : RenderGraphImportedTexture{
-                  .texture = texture,
-                  .resource = RenderGraphResource::Texture(texture),
-              };
-      };
-  const auto imported_buffer_desc =
-      [&imported_buffer_by_handle](BufferHandle buffer) {
-        const auto found = imported_buffer_by_handle.find(buffer);
-        return found != imported_buffer_by_handle.end()
-            ? found->second
-            : RenderGraphImportedBuffer{
-                  .buffer = buffer,
-                  .resource = RenderGraphResource::Buffer(buffer),
-              };
-      };
-
+  ResourcePlanLookupState lookup = BuildResourcePlanLookupState(
+      resource_use_count, graph.imported_textures_, graph.imported_buffers_);
   for (uint32_t order_index = 0; order_index < order.size(); ++order_index) {
     const uint32_t pass_index = order[order_index];
     const RenderGraph::Pass &pass = passes_[pass_index];
@@ -1726,125 +1880,14 @@ void RenderGraphCompiler::BuildResourcePlan(
         .profiling_label = pass.profiling_label,
         .pass_index = pass_index,
     });
-
+    const ResourcePlanUseContext context{
+        &lookup, &result, order_index, pass_index};
     for (const auto &use : pass.uses) {
-      const uint64_t key = ResourceKey(use.resource);
-      const bool use_writes =
-          use.buffer ? IsWrite(use.buffer_access) : IsWrite(use.access);
-      const RenderGraphResourceState use_state =
-          use.buffer ? ResourceStateForAccess(use.buffer_access)
-                     : ResourceStateForAccess(use.access);
-      const bool external_present_resource =
-          use.resource.type == RenderGraphResourceType::Backbuffer;
-      RenderGraphImportedTexture imported_texture;
-      RenderGraphImportedBuffer imported_buffer;
-      if (use.resource.type == RenderGraphResourceType::Texture) {
-        imported_texture = imported_texture_desc(use.resource.texture);
-        if (imported_texture_keys.insert(key).second) {
-          result.imported_textures.push_back(imported_texture);
-        }
-      }
-      if (use.resource.type == RenderGraphResourceType::Buffer) {
-        imported_buffer = imported_buffer_desc(use.resource.buffer);
-        if (imported_buffer_keys.insert(key).second) {
-          result.imported_buffers.push_back(imported_buffer);
-        }
-      }
-      const bool has_import_contract = imported_texture.has_state_contract ||
-                                       imported_buffer.has_state_contract;
-      const RenderGraphResourceState imported_initial_state =
-          imported_texture.has_state_contract ? imported_texture.initial_state
-                                              : imported_buffer.initial_state;
-      const RenderGraphResourceState imported_final_state =
-          imported_texture.has_state_contract ? imported_texture.final_state
-                                              : imported_buffer.final_state;
-      const RenderGraphResourceState initial_state =
-          external_present_resource ? RenderGraphResourceState::Present
-          : has_import_contract     ? imported_initial_state
-                                    : use_state;
-      const RenderGraphResourceState final_state =
-          external_present_resource ? RenderGraphResourceState::Present
-          : has_import_contract     ? imported_final_state
-                                    : use_state;
-
-      if (!use.buffer && (use_writes || use.access == RenderGraphTextureAccess::DepthRead)) {
-        result.attachment_uses.push_back({
-            .resource = use.resource,
-            .pass_order = order_index,
-            .pass_index = pass_index,
-            .access = use.access,
-            .ops = use.attachment_ops,
-        });
-      }
-
-      auto [it, inserted] =
-          lifetime_indices.emplace(key, result.resource_lifetimes.size());
-      if (inserted) {
-        result.resource_lifetimes.push_back({
-            .resource = use.resource,
-            .first_use_order = order_index,
-            .last_use_order = order_index,
-            .read_count = 0,
-            .write_count = 0,
-            .initial_state = initial_state,
-            .final_state = final_state,
-            .first_use_state = use_state,
-            .last_use_state = use_state,
-        });
-      }
-
-      RenderGraphResourceLifetime &lifetime =
-          result.resource_lifetimes[it->second];
-      lifetime.last_use_order = order_index;
-      lifetime.final_state = final_state;
-      lifetime.last_use_state = use_state;
-      if (use_writes) {
-        ++lifetime.write_count;
-      } else {
-        ++lifetime.read_count;
-      }
-
-      const auto last_access_it = last_access.find(key);
-      if (last_access_it != last_access.end() &&
-          last_access_it->second.order != order_index &&
-          ((last_access_it->second.buffer
-                ? IsWrite(last_access_it->second.buffer_access)
-                : IsWrite(last_access_it->second.access)) ||
-           use_writes)) {
-        result.resource_transitions.push_back({
-            .resource = use.resource,
-            .from_order = last_access_it->second.order,
-            .to_order = order_index,
-            .before_access = last_access_it->second.access,
-            .after_access = use.access,
-            .before_buffer_access = last_access_it->second.buffer_access,
-            .after_buffer_access = use.buffer_access,
-            .texture_range = use.texture_range,
-            .buffer_range = use.buffer_range,
-        });
-        result.resource_barriers.push_back({
-            .resource = use.resource,
-            .from_order = last_access_it->second.order,
-            .to_order = order_index,
-            .before_state =
-                last_access_it->second.buffer
-                    ? ResourceStateForAccess(
-                          last_access_it->second.buffer_access)
-                    : ResourceStateForAccess(last_access_it->second.access),
-            .after_state = use_state,
-            .texture_range = use.texture_range,
-            .buffer_range = use.buffer_range,
-        });
-      }
-      last_access[key] = {
-          .order = order_index,
-          .access = use.access,
-          .buffer_access = use.buffer_access,
-          .buffer = use.buffer,
-      };
+      RecordResourcePlanUse(use, context);
     }
   }
 }
+
 
 void RenderGraphCompiler::BuildBarrierPlan(
     RenderGraphCompileResult *output) const {
