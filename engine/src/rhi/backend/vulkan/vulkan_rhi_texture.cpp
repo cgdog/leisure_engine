@@ -565,56 +565,10 @@ static VkPipelineStageFlags StageForState(RHITextureState state) {
   }
 }
 
-bool VulkanRHITexture::ReadData(void *out_data, size_t data_size,
-                                size_t row_bytes, uint32_t layer,
-                                uint32_t mip_level) const {
-  if (!out_data || image_ == VK_NULL_HANDLE || layer >= layer_count_ ||
-      mip_level >= mip_levels_) {
-    return false;
-  }
-  if (!HasUsage(usage_, RHITextureUsage::TransferSrc) ||
-      IsBlockCompressedFormat(format_)) {
-    return false;
-  }
-  const RHITextureState source_state = GetState(layer);
-  if (source_state == RHITextureState::Undefined) {
-    return false;
-  }
-
-  const uint32_t mip_width = std::max(1u, width_ >> mip_level);
-  const uint32_t mip_height = std::max(1u, height_ >> mip_level);
-  const size_t bytes_per_pixel = BytesPerPixel(format_);
-  const size_t tight_row_bytes =
-      static_cast<size_t>(mip_width) * bytes_per_pixel;
-  if (row_bytes == 0) {
-    row_bytes = tight_row_bytes;
-  }
-  if (row_bytes < tight_row_bytes || row_bytes % bytes_per_pixel != 0) {
-    return false;
-  }
-  const size_t required_size = row_bytes * static_cast<size_t>(mip_height);
-  if (data_size < required_size) {
-    return false;
-  }
-
-  VkBuffer staging_buffer = VK_NULL_HANDLE;
-  VmaAllocation staging_allocation = VK_NULL_HANDLE;
-  VkBufferCreateInfo buffer_info{};
-  buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-  buffer_info.size = static_cast<VkDeviceSize>(required_size);
-  buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-  buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
-  VmaAllocationCreateInfo alloc_info{};
-  alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
-  alloc_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
-
-  if (vmaCreateBuffer(allocator_, &buffer_info, &alloc_info, &staging_buffer,
-                      &staging_allocation, nullptr) != VK_SUCCESS) {
-    LOG_ERROR("Failed to create staging buffer for texture readback");
-    return false;
-  }
-
+bool VulkanRHITexture::CopyTextureToStagingBuffer(
+    VkBuffer staging_buffer, uint32_t mip_level, uint32_t layer,
+    uint32_t mip_width, uint32_t mip_height, uint32_t row_bytes,
+    size_t bytes_per_pixel, RHITextureState source_state) const {
   VkCommandBuffer command_buffer = VK_NULL_HANDLE;
   VkCommandBufferAllocateInfo cmd_alloc_info{};
   cmd_alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -708,29 +662,92 @@ bool VulkanRHITexture::ReadData(void *out_data, size_t data_size,
       ok = false;
     }
   }
-
-  if (ok) {
-    void *mapped = nullptr;
-    ok = vmaMapMemory(allocator_, staging_allocation, &mapped) == VK_SUCCESS;
-    if (!ok) {
-      LOG_ERROR("Failed to map texture readback staging buffer");
-    } else {
-      ok = vmaInvalidateAllocation(allocator_, staging_allocation, 0,
-                                    static_cast<VkDeviceSize>(required_size)) == VK_SUCCESS;
-      if (ok)
-        std::memcpy(out_data, mapped, required_size);
-      else
-        LOG_ERROR("Failed to invalidate texture readback staging buffer");
-      vmaUnmapMemory(allocator_, staging_allocation);
-    }
-  }
-
   if (command_buffer != VK_NULL_HANDLE) {
     vkFreeCommandBuffers(logical_device_, command_pool_, 1, &command_buffer);
+  }
+  return ok;
+}
+
+bool VulkanRHITexture::ReadStagingBuffer(
+    void *out_data, size_t required_size,
+    VmaAllocation staging_allocation) const {
+  bool ok = true;
+  void *mapped = nullptr;
+  ok = vmaMapMemory(allocator_, staging_allocation, &mapped) == VK_SUCCESS;
+  if (!ok) {
+    LOG_ERROR("Failed to map texture readback staging buffer");
+  } else {
+    ok = vmaInvalidateAllocation(allocator_, staging_allocation, 0,
+                                  static_cast<VkDeviceSize>(required_size)) == VK_SUCCESS;
+    if (ok)
+      std::memcpy(out_data, mapped, required_size);
+    else
+      LOG_ERROR("Failed to invalidate texture readback staging buffer");
+    vmaUnmapMemory(allocator_, staging_allocation);
+  }
+  return ok;
+}
+
+bool VulkanRHITexture::ReadData(void *out_data, size_t data_size,
+                                size_t row_bytes, uint32_t layer,
+                                uint32_t mip_level) const {
+  if (!out_data || image_ == VK_NULL_HANDLE || layer >= layer_count_ ||
+      mip_level >= mip_levels_) {
+    return false;
+  }
+  if (!HasUsage(usage_, RHITextureUsage::TransferSrc) ||
+      IsBlockCompressedFormat(format_)) {
+    return false;
+  }
+  const RHITextureState source_state = GetState(layer);
+  if (source_state == RHITextureState::Undefined) {
+    return false;
+  }
+
+  const uint32_t mip_width = std::max(1u, width_ >> mip_level);
+  const uint32_t mip_height = std::max(1u, height_ >> mip_level);
+  const size_t bytes_per_pixel = BytesPerPixel(format_);
+  const size_t tight_row_bytes =
+      static_cast<size_t>(mip_width) * bytes_per_pixel;
+  if (row_bytes == 0) {
+    row_bytes = tight_row_bytes;
+  }
+  if (row_bytes < tight_row_bytes || row_bytes % bytes_per_pixel != 0) {
+    return false;
+  }
+  const size_t required_size = row_bytes * static_cast<size_t>(mip_height);
+  if (data_size < required_size) {
+    return false;
+  }
+
+  VkBuffer staging_buffer = VK_NULL_HANDLE;
+  VmaAllocation staging_allocation = VK_NULL_HANDLE;
+  VkBufferCreateInfo buffer_info{};
+  buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+  buffer_info.size = static_cast<VkDeviceSize>(required_size);
+  buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+  buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+  VmaAllocationCreateInfo alloc_info{};
+  alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+  alloc_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT;
+
+  if (vmaCreateBuffer(allocator_, &buffer_info, &alloc_info, &staging_buffer,
+                      &staging_allocation, nullptr) != VK_SUCCESS) {
+    LOG_ERROR("Failed to create staging buffer for texture readback");
+    return false;
+  }
+
+  bool ok = CopyTextureToStagingBuffer(
+      staging_buffer, mip_level, layer, mip_width, mip_height, row_bytes,
+      bytes_per_pixel, source_state);
+  if (ok) {
+    ok = ReadStagingBuffer(out_data, required_size, staging_allocation);
   }
   vmaDestroyBuffer(allocator_, staging_buffer, staging_allocation);
   return ok;
 }
+
 
 void VulkanRHITexture::UploadData(const void *data) {
   if (!data || image_ == VK_NULL_HANDLE)

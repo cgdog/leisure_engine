@@ -88,6 +88,13 @@ private:
   void UploadData(const void *data);
   void UploadCubeFaces(const CubeMapFaceData *faces);
   void UploadSubresources(const RHITextureDataDesc &desc);
+  bool CopyTextureToStagingBuffer(VkBuffer staging_buffer, uint32_t mip_level,
+                                  uint32_t layer, uint32_t mip_width,
+                                  uint32_t mip_height, uint32_t row_bytes,
+                                  size_t bytes_per_pixel,
+                                  RHITextureState source_state) const;
+  bool ReadStagingBuffer(void *out_data, size_t required_size,
+                         VmaAllocation staging_allocation) const;
 
   VkDevice logical_device_ = VK_NULL_HANDLE;
   VmaAllocator allocator_ = VK_NULL_HANDLE;
