@@ -5,7 +5,12 @@ supports D3D12, Vulkan, Metal, and browser WebGPU and uses Slang for shader
 authoring and reflection behind backend-neutral public rendering APIs.
 
 [Build the WebGPU RHI and examples](#build-the-webgpu-rhi-and-examples) ·
+[Live WebGPU examples](https://cgdog.github.io/leisure_engine_examples/) ·
 [Native requirements](#native-requirements) · [Native build](#build)
+
+The [published WebGPU examples](https://cgdog.github.io/leisure_engine_examples/)
+require a browser with WebGPU and WebAssembly JSPI support, served over HTTPS
+or localhost.
 
 On Windows with MSVC, D3D12 can run without the Vulkan loader. Selecting
 Vulkan loads the graphics driver's system `vulkan-1.dll` and checks the
@@ -258,6 +263,45 @@ Only links for built targets will work in the generated catalog.
 ```sh
 cmake --build build/web --target deferred_rendering gaussian_splatting_synthetic -j 6
 ```
+
+### Publish the Release examples to GitHub Pages
+
+For a local first publish, initialize the sibling output directory once. If
+you already created the GitHub repository, clone it to this path instead.
+Activate the Emscripten SDK and ensure `slangc`, CMake, Ninja, Git, and Python
+are on `PATH`, then run:
+
+```powershell
+Set-Location D:\code\leisure
+New-Item -ItemType Directory -Force .\leisure_engine_examples
+git -C .\leisure_engine_examples init --initial-branch=main
+Set-Location .\leisure_engine
+python tools\publish_web_examples.py
+git -C ..\leisure_engine_examples add -A
+git -C ..\leisure_engine_examples commit -m "Publish Release WebGPU examples"
+```
+
+The command uses the dedicated `build/web-examples-release` directory, builds
+the default WebGPU examples in Release, and syncs the catalog plus each page's
+HTML/JS/WASM/data files to the sibling repository root. It preserves `.git`,
+README, and other unmanaged repository files, while removing stale files from
+previous runs that it tracks in a publish manifest. The optional 160 MiB Bonsai
+scene is excluded; review its asset terms before publishing it separately. It
+also adds `.gitattributes` to keep `.data` and `.wasm` binary: Git for Windows
+must not convert line endings in Emscripten's indexed data packages.
+
+When ready, create an **empty** GitHub repository named
+`leisure_engine_examples`, attach it, and push:
+
+```powershell
+git -C ..\leisure_engine_examples remote add origin https://github.com/<owner>/leisure_engine_examples.git
+git -C ..\leisure_engine_examples push -u origin main
+```
+
+Then select **Settings → Pages → Deploy from a branch → `main` → `/ (root)`**.
+The site is served at `https://<owner>.github.io/leisure_engine_examples/`.
+Repeat the Python command after changing examples; it rebuilds and updates the
+existing checkout without replacing its Git metadata.
 
 ### Run the full Bonsai scene
 

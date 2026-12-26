@@ -20,6 +20,9 @@
     a::after { content: '↗'; color: #98a8bd }
     a:hover, a:focus-visible, input:focus { border-color: #78dbbf; background: #202d30 }
     aside { margin: 1rem 0; color: #ffca85 }
+    footer { margin-top: 2.5rem; color: #a5b2c5; font-size: .9rem }
+    footer a { display: inline; padding: 0; border: 0; color: #78dbbf; background: transparent; text-decoration: underline }
+    footer a::after { content: none }
   </style>
 </head>
 <body>
@@ -27,6 +30,10 @@
   <main>
     <h1>Examples</h1>
     <aside id="notice" hidden>Graphics examples need WebGPU and WebAssembly JSPI. Use a compatible browser on localhost or HTTPS.</aside>
+    <footer>
+      These examples require a browser with WebGPU and WebAssembly JSPI support, served over HTTPS or localhost.
+      Source: <a href="https://github.com/cgdog/leisure_engine" target="_blank" rel="noopener noreferrer">Leisure Engine on GitHub</a>.
+    </footer>
     <nav>
       <input id="search" type="search" aria-label="Filter examples" placeholder="Find an example…">
       <span id="count" aria-live="polite"></span>

@@ -8,6 +8,7 @@
 - Use `--frames 70` for 60 measured Canvas submission intervals after warmup. Compare `submits_per_second` with matching browser, adapter, viewport, DPR and scene. This measures submission pacing including backpressure. GPU timings require a separate timestamp capability.
 
 - For WebGPU builds, follow the [engine-only and example commands](../../../../Readme.md#build-the-webgpu-rhi-and-examples). The Windows smoke runner starts isolated Chromium with `--force-high-performance-gpu` for the default hardware path. Compare each report's `power_preference` with the actual `adapter`. Explicit `--arg=--gpu-preference=default` leaves browser GPU selection alone.
+- To publish default Release examples to the sibling GitHub Pages checkout, activate Emscripten and run `python tools/publish_web_examples.py` from the repository root. It builds in `build/web-examples-release`, requires `../leisure_engine_examples` to be its own Git checkout, preserves unmanaged files, and excludes optional Bonsai data by default. See the [publish instructions](../../../../Readme.md#publish-the-release-examples-to-github-pages).
 
 ## Gaussian splatting examples
 

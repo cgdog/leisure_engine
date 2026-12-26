@@ -140,40 +140,27 @@ macOS 使用 `cmake --preset dev-macos-arm64`、`cmake --build --preset dev-maco
 
 ### 目录和永久链接
 
-仓库在 `examples/` 保存各平台共用的 C++ 源码，在 `examples/web/` 保存目录和启动模板。当前本地输出采用 `build/web/bin/<目标名>.html`。今后发布时可将已验证的示例整理到独立的 `build/web/site/`，同时把目录页的链接改成下述永久路径。GitHub Pages 和国内镜像使用同一次构建的发布目录。
+仓库在 `examples/` 保存各平台共用的 C++ 源码，在 `examples/web/` 保存目录和启动模板。本地输出采用 `build/web/bin/<目标名>.html`。运行 `python tools/publish_web_examples.py` 会使用独立的 `build/web-examples-release/` 完成 Release WebGPU 构建，并将目录页和示例运行文件同步到仓库同级的 `leisure_engine_examples/`。站点入口、示例页和 Emscripten 加载器文件位于发布仓库根目录；相对链接兼容 GitHub Pages 项目站点的仓库名前缀。同步保留目标仓库的 `.git` 和未由发布清单管理的文件，并删除上次生成、此次已不再存在的文件。发布仓库带有 `.gitattributes`，将 `.data` 和 `.wasm` 标记为二进制，避免 Windows Git 的自动换行转换破坏 Emscripten `.data` 包中由 JS 索引的字节偏移。
 
 ```text
-build/web/site/                         # 部署根目录
-├── index.html                          # 示例目录、操作说明、源码链接
-└── examples/
-    ├── primitives/
-    │   ├── index.html
-    │   ├── primitives.js
-    │   ├── primitives.wasm
-    │   └── primitives.data
-    ├── gaussian-splatting-synthetic/
-    │   ├── index.html
-    │   ├── gaussian_splatting_synthetic.js
-    │   ├── gaussian_splatting_synthetic.wasm
-    │   └── gaussian_splatting_synthetic.data
-    └── gaussian-splatting-bonsai/       # 仅在允许分发模型时发布
-        ├── index.html
-        ├── gaussian_splatting_bonsai.js
-        ├── gaussian_splatting_bonsai.wasm
-        ├── gaussian_splatting_bonsai.data
-        └── assets/                     # 可选，存放发布许可明确的按需资产
+leisure_engine_examples/                # 独立 GitHub Pages 仓库根目录
+├── index.html                           # 示例目录
+├── .nojekyll
+├── primitives.html
+├── primitives.js
+├── primitives.wasm
+└── ...
 ```
 
-- 首页列出已发布的示例、启动链接和对应的源码路径。每个示例用稳定目录链接，例如 `https://<owner>.github.io/leisure_engine/examples/gaussian-splatting-synthetic/`。3DGS 默认加载小型场景，较大模型由用户主动选择后下载。 [GitHub Pages 项目站点地址](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages)
-- 项目站点通常带 `/<仓库名>/` 前缀。首页用 `./examples/gaussian-splatting-synthetic/`，示例页用 `./gaussian_splatting_synthetic.js` 和 `./assets/...`。将 Emscripten 生成的 JS、WASM、可选 `.data` 及其他运行时文件按原文件名一起复制。如覆盖 `Module.locateFile`，以示例页面或加载器的 URL 为基准，保留仓库名前缀。HTML、JS、WASM 与 `.data` 应作为同一版本发布。 [Emscripten 资源定位](https://emscripten.org/docs/api_reference/module.html#Module.locateFile)
+- 首页列出构建完成的示例。页面位于站点根目录，例如 `https://<owner>.github.io/leisure_engine_examples/primitives.html`。HTML、JS、WASM 与可选 `.data` 按原文件名在同一目录发布，使页面相对加载适用于带 `/<仓库名>/` 前缀的 GitHub Pages 项目站点。 [GitHub Pages 项目站点地址](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) · [Emscripten 资源定位](https://emscripten.org/docs/api_reference/module.html#Module.locateFile)
 - 优先从同一站点提供首屏依赖。大型且允许分发的模型可放到对象存储，跨域加载时检查实际响应的 CORS 配置和目标地区下载表现。资产预算同时检查模型和 `.data`，因为预载内容会计入 `.data`。GitHub Pages 已发布站点上限为 1 GB，每月带宽软限制为 100 GB。现有 Bonsai 继续作为按需验证资产，分发按上文的数据来源说明处理。 [GitHub Pages 用量限制](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)
 
 ### GitHub Pages 首发流程
 
-1. 在 GitHub 仓库打开 **Settings → Pages → Build and deployment → Source**，选择 **GitHub Actions**。工作流可放在拟新增的 `.github/workflows/deploy-web-examples.yml`，由默认分支推送或 `workflow_dispatch` 触发。PR 可运行同一构建与测试流程。发布 job 仅由允许发布的默认分支触发。 [设置发布来源](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
-2. 构建 job 准备固定版本的 Emscripten、主机 `slangc` 和本地 Emdawnwebgpu port，使用第 4 节的 Web 构建命令。在有可用 WebGPU adapter 的环境运行浏览器验收，再将公开示例的运行文件整理到 `build/web/site/`，以此目录的 `index.html` 作为归档顶层入口。将测试报告与浏览器 conformance 页作为独立 CI 产物，公开站点只含示例。 [创建 Pages 站点](https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-github-pages-site)
-3. 构建 job 使用 `contents: read` 检出源码，用 `actions/configure-pages@v5` 配置 Pages，再用 `actions/upload-pages-artifact@v4` 上传 `path: build/web/site`。部署 job 依赖构建 job，使用 `github-pages` 环境，授予 `pages: write`、`id-token: write`，再调用 `actions/deploy-pages@v4`。首次成功后用部署 job 返回的 `page_url` 验证访问，再把示例入口写入项目 README。 [GitHub 官方部署工作流](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages) · [官方 Actions 示例](https://docs.github.com/en/get-started/start-your-journey/deploying-your-website-automatically)
-4. 发布前可在本地用 `/<仓库名>/` 路径预览。发布后从一个干净浏览器会话访问首页以及直接分享的 3DGS 链接，刷新子页面，检查 JS、WASM、`.data` 与模型均能加载。确认 `.wasm` 的响应类型为 `application/wasm`。若面向中国大陆观众，用目标用户的网络再测首屏耗时和资源下载。首版按单线程构建，后续启用 WASM pthreads 时将跨源隔离响应头和 `crossOriginIsolated` 加入托管验收。 [Emscripten WASM 部署](https://emscripten.org/docs/compiling/WebAssembly.html) · [Emscripten pthreads](https://emscripten.org/docs/porting/pthreads.html)
+1. 如果先本地生成，创建同级目录 `leisure_engine_examples/` 并运行 `git init --initial-branch=main`；如果 GitHub 仓库已经存在，则直接克隆到该位置。每次发布前激活 Emscripten SDK，并确保主机 `slangc`、CMake、Ninja、Git 和 Python 可用。
+2. 在 `leisure_engine` 根目录运行 `python tools/publish_web_examples.py`。脚本用专用 CMake 构建目录编译默认 Web 示例的 Release 版本，随后仅同步目录页、示例 HTML 和对应 JS/WASM/数据文件。它验证目标是独立 Git 仓库，并保留 `.git`、README 和其他非托管文件。发布清单用于移除后续版本不再生成的旧运行文件。默认不包含可选的大型 Bonsai 资产。
+3. 需要发布时，在 GitHub 创建空仓库，给本地仓库添加 remote 并推送；随后在 **Settings → Pages → Build and deployment → Source** 选择 **Deploy from a branch**，分支选择 `main`、目录选择 `/ (root)`。页面可通过 `https://<owner>.github.io/leisure_engine_examples/` 访问。此流程不需要在构建仓库添加 Pages workflow。 [设置发布来源](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+4. 发布后从干净浏览器会话访问首页和示例页，检查 JS、WASM、`.data` 均能加载，确认 `.wasm` 响应类型为 `application/wasm`。如果后续切换到 Actions 工作流自动构建/部署，再采用 GitHub 官方自定义工作流和 Pages artifact 流程。 [Emscripten WASM 部署](https://emscripten.org/docs/compiling/WebAssembly.html) · [GitHub 官方部署工作流](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
 
 ### Gitee 与中国大陆镜像
 
@@ -181,7 +168,7 @@ build/web/site/                         # 部署根目录
 
 | 国内托管选择 | 如何接入同一份发布产物 |
 | --- | --- |
-| **腾讯云 CloudBase 静态网站托管** | 先在本地或 CI 构建 `build/web/site/`，开通静态网站托管后上传该目录，或使用 `tcb hosting deploy ./build/web/site -e <环境ID>`。需要从 Gitee 自动发布时，可把同一步放进 Gitee Go 流水线。官方快速开始为文件管理列出 50 MB 单文件限制，发布前按选用的上传入口核对 `.wasm` 和 `.data`。 [CloudBase 快速开始](https://docs.cloudbase.net/hosting/quick-start) · [Gitee 流水线部署](https://docs.cloudbase.net/hosting/cli-devops) |
-| **阿里云 OSS 静态网站托管** | 将同一发布目录上传到 Bucket，配置 `index.html`，绑定自定义域名并开启 HTTPS。也可只用 OSS 提供按需加载的大型模型。中国内地 Bucket 绑定自定义域名时，按阿里云文档办理域名备案。 [OSS 静态网站部署](https://help.aliyun.com/zh/oos/use-cases/run-oos-to-quickly-deploy-a-static-website-to-oss) · [OSS HTTPS 配置](https://help.aliyun.com/zh/oss/user-guide/access-oss-by-https-protocol) |
+| **腾讯云 CloudBase 静态网站托管** | 将 `leisure_engine_examples/` 发布仓库根目录上传，或使用 `tcb hosting deploy ./leisure_engine_examples -e <环境ID>`。需要从 Gitee 自动发布时，可把同一步放进 Gitee Go 流水线。官方快速开始为文件管理列出 50 MB 单文件限制，发布前按选用的上传入口核对 `.wasm` 和 `.data`。 [CloudBase 快速开始](https://docs.cloudbase.net/hosting/quick-start) · [Gitee 流水线部署](https://docs.cloudbase.net/hosting/cli-devops) |
+| **阿里云 OSS 静态网站托管** | 将 `leisure_engine_examples/` 的站点文件上传到 Bucket，配置 `index.html`，绑定自定义域名并开启 HTTPS。也可只用 OSS 提供按需加载的大型模型。中国内地 Bucket 绑定自定义域名时，按阿里云文档办理域名备案。 [OSS 静态网站部署](https://help.aliyun.com/zh/oos/use-cases/run-oos-to-quickly-deploy-a-static-website-to-oss) · [OSS HTTPS 配置](https://help.aliyun.com/zh/oss/user-guide/access-oss-by-https-protocol) |
 
-建议先用 GitHub Pages 作为公开入口，通过大陆网络的实测决定是否增加镜像。启用镜像时，同步同一提交的 `build/web/site/`，沿用相同的示例路径，并在 README 并列标出访问入口。采用中国内地托管或加速节点时，按选用服务核对域名和 ICP 备案要求。
+建议先用 GitHub Pages 作为公开入口，通过大陆网络的实测决定是否增加镜像。启用镜像时，同步 `leisure_engine_examples/` 中同一提交的静态站点文件，沿用相同的示例路径，并在 README 并列标出访问入口。采用中国内地托管或加速节点时，按选用服务核对域名和 ICP 备案要求。
