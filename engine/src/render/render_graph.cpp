@@ -2211,18 +2211,58 @@ bool ExecuteRenderGraphPass(const RenderGraphCompiledPass &compiled_pass,
 
 }  // namespace
 
+namespace {
+
+void LogRenderGraphCompileDiagnostics(const RenderGraphCompileResult &compiled) {
+  for (const RenderGraphDiagnostic &diagnostic : compiled.diagnostics) {
+    (void)diagnostic;
+    LOG_ERROR("RenderGraph compile {} {} pass={} resource={}: {}",
+              ToString(diagnostic.severity), ToString(diagnostic.code),
+              diagnostic.pass_index, ResourceName(diagnostic.resource),
+              diagnostic.message);
+  }
+}
+
+bool EmitRuntimeBarrierBatch(const RenderGraphContext &context,
+                             const RenderGraphBarrierBatch &batch) {
+  const RenderGraphBarrierBatch resolved_batch =
+      ResolveRuntimeBarrierBatch(context, batch);
+  if (context.emit_barriers && !context.emit_barriers(resolved_batch)) {
+    LOG_ERROR("RenderGraph barrier emission failed around pass: {}",
+              batch.before_pass_name);
+    return false;
+  }
+  return true;
+}
+
+RenderGraphBarrierBatch BuildLifecycleBarrierBatch(
+    const std::vector<RenderGraphResourceBarrier> &barriers,
+    uint32_t order_index, uint32_t pass_index,
+    const std::string &pass_name, RenderGraphBarrierBatchTiming timing) {
+  RenderGraphBarrierBatch batch;
+  batch.before_pass_order = order_index;
+  batch.before_pass_index = pass_index;
+  batch.before_pass_name = pass_name;
+  batch.timing = timing;
+  for (const RenderGraphResourceBarrier &barrier : barriers) {
+    if ((timing == RenderGraphBarrierBatchTiming::BeforePass &&
+         barrier.to_order == order_index) ||
+        (timing == RenderGraphBarrierBatchTiming::AfterPass &&
+         barrier.from_order == order_index)) {
+      batch.barriers.push_back(barrier);
+    }
+  }
+  return batch;
+}
+
+}  // namespace
+
 bool RenderGraphExecutor::Execute(RenderGraph &graph,
                                   const RenderGraphContext &context) const {
   const auto &passes_ = graph.passes_;
   RenderGraphCompileResult compiled = RenderGraphCompiler{}.Compile(graph);
   if (!compiled.valid) {
-    for (const RenderGraphDiagnostic &diagnostic : compiled.diagnostics) {
-      (void)diagnostic;
-      LOG_ERROR("RenderGraph compile {} {} pass={} resource={}: {}",
-                ToString(diagnostic.severity), ToString(diagnostic.code),
-                diagnostic.pass_index, ResourceName(diagnostic.resource),
-                diagnostic.message);
-    }
+    LogRenderGraphCompileDiagnostics(compiled);
     return false;
   }
   std::vector<RenderGraphRuntimeTexture> runtime_textures;
@@ -2256,40 +2296,6 @@ bool RenderGraphExecutor::Execute(RenderGraph &graph,
       runtime_context.command_buffer->ResetTimestampQueries(
           runtime_context.timestamp_query_pool, 0, timestamp_query_count);
 
-  auto emit_runtime_barrier_batch =
-      [&](const RenderGraphBarrierBatch &batch) -> bool {
-    const RenderGraphBarrierBatch resolved_batch =
-        ResolveRuntimeBarrierBatch(runtime_context, batch);
-    if (runtime_context.emit_barriers &&
-        !runtime_context.emit_barriers(resolved_batch)) {
-      LOG_ERROR("RenderGraph barrier emission failed around pass: {}",
-                batch.before_pass_name);
-      return false;
-    }
-    return true;
-  };
-
-  auto lifecycle_barrier_batch =
-      [](const std::vector<RenderGraphResourceBarrier> &barriers,
-         uint32_t order_index, uint32_t pass_index,
-         const std::string &pass_name,
-         RenderGraphBarrierBatchTiming timing) -> RenderGraphBarrierBatch {
-    RenderGraphBarrierBatch batch;
-    batch.before_pass_order = order_index;
-    batch.before_pass_index = pass_index;
-    batch.before_pass_name = pass_name;
-    batch.timing = timing;
-    for (const RenderGraphResourceBarrier &barrier : barriers) {
-      if ((timing == RenderGraphBarrierBatchTiming::BeforePass &&
-           barrier.to_order == order_index) ||
-          (timing == RenderGraphBarrierBatchTiming::AfterPass &&
-           barrier.from_order == order_index)) {
-        batch.barriers.push_back(barrier);
-      }
-    }
-    return batch;
-  };
-
   size_t next_barrier_batch = 0;
   for (uint32_t order_index = 0;
        order_index < static_cast<uint32_t>(compiled.passes.size());
@@ -2297,12 +2303,12 @@ bool RenderGraphExecutor::Execute(RenderGraph &graph,
     const RenderGraphCompiledPass &compiled_pass = compiled.passes[order_index];
     const RenderGraph::Pass &pass = passes_[compiled_pass.pass_index];
 
-    const RenderGraphBarrierBatch entry_batch = lifecycle_barrier_batch(
+    const RenderGraphBarrierBatch entry_batch = BuildLifecycleBarrierBatch(
         compiled.barrier_plan.entry_barriers, order_index,
         compiled_pass.pass_index, compiled_pass.name,
         RenderGraphBarrierBatchTiming::BeforePass);
     if (!entry_batch.barriers.empty() &&
-        !emit_runtime_barrier_batch(entry_batch)) {
+        !EmitRuntimeBarrierBatch(runtime_context, entry_batch)) {
       return false;
     }
 
@@ -2312,7 +2318,7 @@ bool RenderGraphExecutor::Execute(RenderGraph &graph,
                    .before_pass_order == order_index) {
       const RenderGraphBarrierBatch &batch =
           compiled.barrier_plan.pass_barrier_batches[next_barrier_batch];
-      if (!emit_runtime_barrier_batch(batch)) {
+      if (!EmitRuntimeBarrierBatch(runtime_context, batch)) {
         return false;
       }
       ++next_barrier_batch;
@@ -2326,12 +2332,12 @@ bool RenderGraphExecutor::Execute(RenderGraph &graph,
                                 timestamp_queries_active)) {
       return false;
     }
-        RenderGraphBarrierBatch exit_batch = lifecycle_barrier_batch(
+    RenderGraphBarrierBatch exit_batch = BuildLifecycleBarrierBatch(
         compiled.barrier_plan.exit_barriers, order_index,
         compiled_pass.pass_index, compiled_pass.name,
         RenderGraphBarrierBatchTiming::AfterPass);
     if (!exit_batch.barriers.empty() &&
-        !emit_runtime_barrier_batch(exit_batch)) {
+        !EmitRuntimeBarrierBatch(runtime_context, exit_batch)) {
       return false;
     }
   }
