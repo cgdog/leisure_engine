@@ -5564,6 +5564,50 @@ bool Renderer::RenderRuntimeOverlay(
   return EndBackbufferPass(command_buffer, image_index);
 }
 
+std::optional<Renderer::ForwardSceneInputs>
+Renderer::ResolveForwardSceneInputs() const {
+  ForwardSceneInputs inputs;
+  const ShaderFrameInputMask required_frame_inputs = FrameRequiredInputs();
+  inputs.uses_scene_color =
+      (required_frame_inputs &
+       ShaderFrameInputBit(ShaderFrameInput::SceneColor)) != 0;
+  inputs.uses_scene_depth =
+      (required_frame_inputs &
+       ShaderFrameInputBit(ShaderFrameInput::SceneDepth)) != 0;
+  const bool uses_composited_scene_color =
+      (required_frame_inputs &
+       ShaderFrameInputBit(ShaderFrameInput::CompositedSceneColor)) != 0;
+  inputs.boundary_priorities =
+      post_processing_ ? post_processing_->ActiveTransparentBoundaryPriorities()
+                       : std::vector<int32_t>{};
+  inputs.uses_layered_transparency =
+      uses_composited_scene_color || !inputs.boundary_priorities.empty();
+  if (inputs.uses_layered_transparency) {
+    inputs.draw_priorities = FrameTransparentPriorities();
+    for (const int32_t priority : inputs.draw_priorities) {
+      const bool priority_uses_scene_color =
+          TransparentPriorityUsesInput(priority, ShaderFrameInput::SceneColor);
+      const bool priority_uses_composited_scene_color =
+          TransparentPriorityUsesInput(priority,
+                                       ShaderFrameInput::CompositedSceneColor);
+      if (!TransparentPriorityFrameInputsAdmit(
+              priority_uses_scene_color,
+              priority_uses_composited_scene_color)) {
+        spdlog::error("Transparent priority {} mixes scene_color and "
+                      "composited_scene_color; assign distinct priorities",
+                      priority);
+        return std::nullopt;
+      }
+    }
+    std::set_union(inputs.draw_priorities.begin(),
+                   inputs.draw_priorities.end(),
+                   inputs.boundary_priorities.begin(),
+                   inputs.boundary_priorities.end(),
+                   std::back_inserter(inputs.all_priorities));
+  }
+  return inputs;
+}
+
 SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph, uint32_t image_index,
                                                         std::optional<FrameParams> lens) {
   if (!graph || !current_frame_data_) {
@@ -5589,46 +5633,15 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph, uint
   depth_desc.filter = RHISamplerFilter::Nearest;
   const RenderGraphTextureHandle depth = graph->CreateTexture(depth_desc);
 
-  const ShaderFrameInputMask required_frame_inputs = FrameRequiredInputs();
-  const bool uses_scene_color =
-      (required_frame_inputs &
-       ShaderFrameInputBit(ShaderFrameInput::SceneColor)) != 0;
-  const bool uses_scene_depth =
-      (required_frame_inputs &
-       ShaderFrameInputBit(ShaderFrameInput::SceneDepth)) != 0;
-  const bool uses_composited_scene_color =
-      (required_frame_inputs &
-       ShaderFrameInputBit(ShaderFrameInput::CompositedSceneColor)) != 0;
-  const std::vector<int32_t> post_process_boundary_priorities =
-      post_processing_ ? post_processing_->ActiveTransparentBoundaryPriorities()
-                       : std::vector<int32_t>{};
-  const bool uses_layered_transparency =
-      uses_composited_scene_color || !post_process_boundary_priorities.empty();
-  std::vector<int32_t> transparent_draw_priorities;
-  std::vector<int32_t> transparent_priorities;
-  if (uses_layered_transparency) {
-    transparent_draw_priorities = FrameTransparentPriorities();
-    for (const int32_t priority : transparent_draw_priorities) {
-      const bool priority_uses_scene_color =
-          TransparentPriorityUsesInput(priority, ShaderFrameInput::SceneColor);
-      const bool priority_uses_composited_scene_color =
-          TransparentPriorityUsesInput(priority,
-                                       ShaderFrameInput::CompositedSceneColor);
-      if (!TransparentPriorityFrameInputsAdmit(
-              priority_uses_scene_color,
-              priority_uses_composited_scene_color)) {
-        spdlog::error("Transparent priority {} mixes scene_color and "
-                      "composited_scene_color; assign distinct priorities",
-                      priority);
-        return {};
-      }
-    }
-    std::set_union(transparent_draw_priorities.begin(),
-                   transparent_draw_priorities.end(),
-                   post_process_boundary_priorities.begin(),
-                   post_process_boundary_priorities.end(),
-                   std::back_inserter(transparent_priorities));
+  const std::optional<ForwardSceneInputs> forward_inputs =
+      ResolveForwardSceneInputs();
+  if (!forward_inputs) {
+    return {};
   }
+  const bool uses_scene_color = forward_inputs->uses_scene_color;
+  const bool uses_scene_depth = forward_inputs->uses_scene_depth;
+  const bool uses_layered_transparency =
+      forward_inputs->uses_layered_transparency;
   if (uses_scene_color || uses_scene_depth || uses_layered_transparency ||
       !current_frame_data_->gaussians.empty()) {
     const RenderGraphTextureHandle scene_snapshot =
@@ -5802,9 +5815,9 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph, uint
          .current_depth = opaque.depth,
          .copied_scene_depth = copied_scene_depth,
          .color_desc = color_desc,
-         .boundary_priorities = post_process_boundary_priorities,
-         .draw_priorities = transparent_draw_priorities,
-         .all_priorities = transparent_priorities,
+         .boundary_priorities = forward_inputs->boundary_priorities,
+         .draw_priorities = forward_inputs->draw_priorities,
+         .all_priorities = forward_inputs->all_priorities,
          .aperture_frame = aperture_frame});
   }
 

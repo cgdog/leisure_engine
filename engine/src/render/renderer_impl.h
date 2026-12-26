@@ -458,6 +458,15 @@ private:
       int32_t transparent_priority);
   // Inputs required by at least one draw in the current frame. Resolving the
   // material once for all inputs avoids re-walking every draw for each bit.
+  struct ForwardSceneInputs {
+    bool uses_scene_color = false;
+    bool uses_scene_depth = false;
+    bool uses_layered_transparency = false;
+    std::vector<int32_t> boundary_priorities;
+    std::vector<int32_t> draw_priorities;
+    std::vector<int32_t> all_priorities;
+  };
+  std::optional<ForwardSceneInputs> ResolveForwardSceneInputs() const;
   ShaderFrameInputMask FrameRequiredInputs() const;
   std::vector<int32_t> FrameTransparentPriorities() const;
   bool TransparentPriorityUsesInput(int32_t priority,
