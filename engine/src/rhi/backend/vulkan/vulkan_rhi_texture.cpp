@@ -864,90 +864,60 @@ void VulkanRHITexture::UploadData(const void *data) {
   vmaDestroyBuffer(allocator_, staging_buffer, staging_allocation);
 }
 
-void VulkanRHITexture::UploadSubresources(const RHITextureDataDesc &desc) {
-  if (image_ == VK_NULL_HANDLE || desc.subresources.empty()) {
-    return;
-  }
+namespace {
 
-  struct PackedSubresource {
-    const RHITextureSubresourceData *source = nullptr;
-    size_t offset = 0;
-  };
+struct PackedSubresource {
+  const RHITextureSubresourceData *source = nullptr;
+  size_t offset = 0;
+};
 
-  std::vector<PackedSubresource> packed;
-  packed.reserve(desc.subresources.size());
-  size_t total_size = 0;
+bool PackTextureSubresources(const RHITextureDataDesc &desc,
+                             uint32_t mip_levels, uint32_t layer_count,
+                             std::vector<PackedSubresource> *packed,
+                             size_t *total_size) {
+  packed->reserve(desc.subresources.size());
   for (const RHITextureSubresourceData &subresource : desc.subresources) {
     if (!subresource.data || subresource.data_size == 0 ||
-        subresource.mip_level >= mip_levels_ ||
-        subresource.array_layer >= layer_count_) {
+        subresource.mip_level >= mip_levels ||
+        subresource.array_layer >= layer_count) {
       continue;
     }
-    total_size = AlignUp(total_size, 4);
-    packed.push_back({&subresource, total_size});
-    total_size += subresource.data_size;
+    *total_size = AlignUp(*total_size, 4);
+    packed->push_back({&subresource, *total_size});
+    *total_size += subresource.data_size;
   }
+  return !packed->empty() && *total_size != 0;
+}
 
-  if (packed.empty() || total_size == 0) {
-    return;
-  }
-
-  VkBuffer staging_buffer = VK_NULL_HANDLE;
-  VmaAllocation staging_allocation = VK_NULL_HANDLE;
-  VkBufferCreateInfo buffer_info{};
-  buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-  buffer_info.size = total_size;
-  buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-  buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
-  VmaAllocationCreateInfo staging_alloc_info{};
-  staging_alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
-  staging_alloc_info.flags =
-      VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
-
-  if (vmaCreateBuffer(allocator_, &buffer_info, &staging_alloc_info,
-                      &staging_buffer, &staging_allocation,
-                      nullptr) != VK_SUCCESS) {
-    LOG_ERROR("Failed to create staging buffer for texture subresources");
-    return;
-  }
-
+void CopyPackedSubresources(VmaAllocator allocator, VmaAllocation allocation,
+                            const std::vector<PackedSubresource> &packed) {
   void *mapped_data = nullptr;
-  if (vmaMapMemory(allocator_, staging_allocation, &mapped_data) ==
-      VK_SUCCESS) {
+  if (vmaMapMemory(allocator, allocation, &mapped_data) == VK_SUCCESS) {
     uint8_t *dst = static_cast<uint8_t *>(mapped_data);
     for (const PackedSubresource &item : packed) {
-      std::memcpy(dst + item.offset, item.source->data, item.source->data_size);
+      std::memcpy(dst + item.offset, item.source->data,
+                  item.source->data_size);
     }
-    vmaUnmapMemory(allocator_, staging_allocation);
+    vmaUnmapMemory(allocator, allocation);
   }
+}
 
-  VkCommandBufferAllocateInfo cmd_alloc_info{};
-  cmd_alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-  cmd_alloc_info.commandPool = command_pool_;
-  cmd_alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-  cmd_alloc_info.commandBufferCount = 1;
-
-  VkCommandBuffer cmd_buffer = VK_NULL_HANDLE;
-  vkAllocateCommandBuffers(logical_device_, &cmd_alloc_info, &cmd_buffer);
-
-  VkCommandBufferBeginInfo begin_info{};
-  begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-  begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-  vkBeginCommandBuffer(cmd_buffer, &begin_info);
-
+void RecordSubresourceCopies(VkCommandBuffer cmd_buffer, VkImage image,
+                             VkBuffer staging_buffer, uint32_t mip_levels,
+                             uint32_t layer_count,
+                             const std::vector<PackedSubresource> &packed) {
   VkImageMemoryBarrier barrier{};
   barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
   barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
   barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
   barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
   barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-  barrier.image = image_;
+  barrier.image = image;
   barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
   barrier.subresourceRange.baseMipLevel = 0;
-  barrier.subresourceRange.levelCount = mip_levels_;
+  barrier.subresourceRange.levelCount = mip_levels;
   barrier.subresourceRange.baseArrayLayer = 0;
-  barrier.subresourceRange.layerCount = layer_count_;
+  barrier.subresourceRange.layerCount = layer_count;
   barrier.srcAccessMask = 0;
   barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
 
@@ -976,7 +946,7 @@ void VulkanRHITexture::UploadSubresources(const RHITextureDataDesc &desc) {
     regions.push_back(region);
   }
 
-  vkCmdCopyBufferToImage(cmd_buffer, staging_buffer, image_,
+  vkCmdCopyBufferToImage(cmd_buffer, staging_buffer, image,
                          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                          static_cast<uint32_t>(regions.size()), regions.data());
 
@@ -988,6 +958,60 @@ void VulkanRHITexture::UploadSubresources(const RHITextureDataDesc &desc) {
   vkCmdPipelineBarrier(cmd_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0,
                        nullptr, 1, &barrier);
+}
+
+}  // namespace
+
+void VulkanRHITexture::UploadSubresources(const RHITextureDataDesc &desc) {
+  if (image_ == VK_NULL_HANDLE || desc.subresources.empty()) {
+    return;
+  }
+
+  std::vector<PackedSubresource> packed;
+  size_t total_size = 0;
+  if (!PackTextureSubresources(desc, mip_levels_, layer_count_, &packed,
+                               &total_size)) {
+    return;
+  }
+
+  VkBuffer staging_buffer = VK_NULL_HANDLE;
+  VmaAllocation staging_allocation = VK_NULL_HANDLE;
+  VkBufferCreateInfo buffer_info{};
+  buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+  buffer_info.size = total_size;
+  buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+  buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+  VmaAllocationCreateInfo staging_alloc_info{};
+  staging_alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+  staging_alloc_info.flags =
+      VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+
+  if (vmaCreateBuffer(allocator_, &buffer_info, &staging_alloc_info,
+                      &staging_buffer, &staging_allocation,
+                      nullptr) != VK_SUCCESS) {
+    LOG_ERROR("Failed to create staging buffer for texture subresources");
+    return;
+  }
+
+  CopyPackedSubresources(allocator_, staging_allocation, packed);
+
+  VkCommandBufferAllocateInfo cmd_alloc_info{};
+  cmd_alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+  cmd_alloc_info.commandPool = command_pool_;
+  cmd_alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  cmd_alloc_info.commandBufferCount = 1;
+
+  VkCommandBuffer cmd_buffer = VK_NULL_HANDLE;
+  vkAllocateCommandBuffers(logical_device_, &cmd_alloc_info, &cmd_buffer);
+
+  VkCommandBufferBeginInfo begin_info{};
+  begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+  begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  vkBeginCommandBuffer(cmd_buffer, &begin_info);
+
+  RecordSubresourceCopies(cmd_buffer, image_, staging_buffer, mip_levels_,
+                          layer_count_, packed);
 
   vkEndCommandBuffer(cmd_buffer);
 
