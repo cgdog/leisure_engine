@@ -883,6 +883,64 @@ RenderAssetManager::InstantiateModel(Scene *scene,
   return InstantiateModelResource(scene, *model, desc);
 }
 
+bool RenderAssetManager::AttachModelMesh(
+    SceneNode *node, const ModelResource &model, uint32_t mesh_index,
+    const ModelInstantiationOptions &desc,
+    const std::string &mesh_cache_prefix,
+    const std::unordered_map<std::string, TextureHandle> &texture_handles) {
+  if (!node || mesh_index >= model.GetMeshes().size()) {
+    return false;
+  }
+  const Mesh &mesh = model.GetMeshes()[mesh_index];
+  const std::string mesh_key = "model:" + mesh_cache_prefix + ":" +
+                               std::to_string(mesh_index) + ":all";
+  const MeshHandle mesh_handle = UploadMeshWithSubmeshes(mesh, mesh_key);
+  if (mesh_handle == INVALID_MESH) {
+    return false;
+  }
+  auto *renderer = node->AddComponent<MeshRenderer>();
+  renderer->SetMesh(mesh_handle);
+  renderer->SetSubmeshCount(mesh.GetSubMeshCount());
+  for (uint32_t submesh_index = 0; submesh_index < mesh.GetSubMeshCount();
+       ++submesh_index) {
+    const SubMesh &submesh = mesh.GetSubMeshes()[submesh_index];
+    const bool has_source_material =
+        submesh.material_index >= 0 &&
+        submesh.material_index <
+            static_cast<int>(model.GetMaterials().size());
+    const std::string material_key =
+        "model-material:" + model.GetPath() + ":shader=" +
+        std::to_string(desc.shader.ToPacked()) + ":source=" +
+        std::to_string(has_source_material ? submesh.material_index : -1) +
+        ":textures=" + (desc.bind_material_textures ? "1" : "0");
+    MaterialHandle material_handle = INVALID_MATERIAL;
+    const auto cached_material = model_materials_.find(material_key);
+    if (cached_material != model_materials_.end()) {
+      material_handle = cached_material->second;
+    } else {
+      Material material;
+      material.SetShader(desc.shader);
+      if (has_source_material) {
+        material = model.GetMaterials()[submesh.material_index];
+        material.SetShader(desc.shader);
+        if (desc.bind_material_textures) {
+          BindMaterialTexturePaths(&material, texture_handles);
+        }
+      } else {
+        SetDefaultPBRMaterialValues(&material);
+      }
+      material_handle = CreateMaterialHandle(material);
+      if (material_handle == INVALID_MATERIAL) {
+        return false;
+      }
+      model_materials_[material_key] = material_handle;
+    }
+    renderer->SetSubmeshIndex(submesh_index, submesh_index);
+    renderer->SetSubmeshMaterialHandle(submesh_index, material_handle);
+  }
+  return true;
+}
+
 ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
     Scene *scene, const ModelResource &model,
     const ModelInstantiationOptions &desc) {
@@ -919,59 +977,6 @@ ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
   const std::string mesh_cache_prefix =
       desc.mesh_cache_prefix.empty() ? model.GetPath() : desc.mesh_cache_prefix;
 
-  auto attach_mesh = [&](SceneNode *node, uint32_t mesh_index) -> bool {
-    if (!node || mesh_index >= model.GetMeshes().size()) {
-      return false;
-    }
-    const Mesh &mesh = model.GetMeshes()[mesh_index];
-    const std::string mesh_key = "model:" + mesh_cache_prefix + ":" +
-                                 std::to_string(mesh_index) + ":all";
-    const MeshHandle mesh_handle = UploadMeshWithSubmeshes(mesh, mesh_key);
-    if (mesh_handle == INVALID_MESH) {
-      return false;
-    }
-    auto *renderer = node->AddComponent<MeshRenderer>();
-    renderer->SetMesh(mesh_handle);
-    renderer->SetSubmeshCount(mesh.GetSubMeshCount());
-    for (uint32_t submesh_index = 0; submesh_index < mesh.GetSubMeshCount();
-         ++submesh_index) {
-      const SubMesh &submesh = mesh.GetSubMeshes()[submesh_index];
-      const bool has_source_material =
-          submesh.material_index >= 0 &&
-          submesh.material_index <
-              static_cast<int>(model.GetMaterials().size());
-      const std::string material_key =
-          "model-material:" + model.GetPath() + ":shader=" +
-          std::to_string(desc.shader.ToPacked()) + ":source=" +
-          std::to_string(has_source_material ? submesh.material_index : -1) +
-          ":textures=" + (desc.bind_material_textures ? "1" : "0");
-      MaterialHandle material_handle = INVALID_MATERIAL;
-      const auto cached_material = model_materials_.find(material_key);
-      if (cached_material != model_materials_.end()) {
-        material_handle = cached_material->second;
-      } else {
-        Material material;
-        material.SetShader(desc.shader);
-        if (has_source_material) {
-          material = model.GetMaterials()[submesh.material_index];
-          material.SetShader(desc.shader);
-          if (desc.bind_material_textures) {
-            BindMaterialTexturePaths(&material, texture_handles);
-          }
-        } else {
-          SetDefaultPBRMaterialValues(&material);
-        }
-        material_handle = CreateMaterialHandle(material);
-        if (material_handle == INVALID_MATERIAL) {
-          return false;
-        }
-        model_materials_[material_key] = material_handle;
-      }
-      renderer->SetSubmeshIndex(submesh_index, submesh_index);
-      renderer->SetSubmeshMaterialHandle(submesh_index, material_handle);
-    }
-    return true;
-  };
 
   const auto &model_nodes = model.GetNodes();
   std::vector<SceneNode *> scene_nodes(model_nodes.size(), nullptr);
@@ -996,7 +1001,9 @@ ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
     model_root->AddChild(node);
     instance.nodes_.push_back({node->GetHandle(), source.transform.ToMatrix()});
     if (source.mesh_index >= 0) {
-      if (!attach_mesh(node, static_cast<uint32_t>(source.mesh_index))) {
+      if (!AttachModelMesh(node, model,
+                          static_cast<uint32_t>(source.mesh_index), desc,
+                          mesh_cache_prefix, texture_handles)) {
         LOG_ERROR("Failed to instantiate mesh {} for model node '{}'",
                   source.mesh_index, name);
         scene->RemoveNode(instance.root_);
@@ -1023,7 +1030,8 @@ ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
       SceneNode *node =
           scene->CreateNodeForSetup("mesh_" + std::to_string(mesh_index));
       model_root->AddChild(node);
-      if (!attach_mesh(node, mesh_index)) {
+      if (!AttachModelMesh(node, model, mesh_index, desc,
+                          mesh_cache_prefix, texture_handles)) {
         scene->RemoveNode(instance.root_);
         instance.root_ = {};
         instance.nodes_.clear();

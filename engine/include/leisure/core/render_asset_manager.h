@@ -245,6 +245,11 @@ private:
   ModelInstantiationResult
   InstantiateModelResource(Scene *scene, const ModelResource &model,
                            const ModelInstantiationOptions &desc);
+  bool AttachModelMesh(
+      SceneNode *node, const ModelResource &model, uint32_t mesh_index,
+      const ModelInstantiationOptions &desc,
+      const std::string &mesh_cache_prefix,
+      const std::unordered_map<std::string, TextureHandle> &texture_handles);
   bool CaptureShaderDependencySnapshot(const std::string &identifier,
                                        const ShaderDesc &desc,
                                        ShaderDependencySnapshot *snapshot,
