@@ -1722,25 +1722,10 @@ struct ResourceManager::KhronosTextureImport {
   std::vector<int> source_to_pending;
 };
 
-void ResourceManager::ImportKhronosTextures(
-    const tinygltf::Model &gltf, const std::string &resolved_path,
-    const ResourceLocation &resolution, ModelResource *model,
-    KhronosTextureImport *texture_import) {
-  if (!model || !texture_import) {
-    return;
-  }
-  auto add_subresource_diagnostic =
-      [model](std::string kind, int32_t source_index, std::string uri,
-              std::string resolved_subresource_path, std::string detail) {
-        model->subresource_diagnostics_.push_back(ModelSubresourceDiagnostic{
-            .kind = std::move(kind),
-            .source_index = source_index,
-            .uri = std::move(uri),
-            .resolved_path = std::move(resolved_subresource_path),
-            .detail = std::move(detail),
-        });
-      };
-  // ========== Load textures ==========
+namespace {
+
+std::vector<TextureMipSemantic> ResolveTextureMipSemantics(
+    const tinygltf::Model& gltf) {
   std::vector<TextureMipSemantic> texture_semantics(
       gltf.textures.size(), TextureMipSemantic::Linear);
   for (const auto &gltf_mat : gltf.materials) {
@@ -1773,6 +1758,32 @@ void ResourceManager::ImportKhronosTextures(
       texture_semantics[normal_index] = TextureMipSemantic::NormalMap;
     }
   }
+  return texture_semantics;
+}
+
+}  // namespace
+
+void ResourceManager::ImportKhronosTextures(
+    const tinygltf::Model &gltf, const std::string &resolved_path,
+    const ResourceLocation &resolution, ModelResource *model,
+    KhronosTextureImport *texture_import) {
+  if (!model || !texture_import) {
+    return;
+  }
+  auto add_subresource_diagnostic =
+      [model](std::string kind, int32_t source_index, std::string uri,
+              std::string resolved_subresource_path, std::string detail) {
+        model->subresource_diagnostics_.push_back(ModelSubresourceDiagnostic{
+            .kind = std::move(kind),
+            .source_index = source_index,
+            .uri = std::move(uri),
+            .resolved_path = std::move(resolved_subresource_path),
+            .detail = std::move(detail),
+        });
+      };
+  // ========== Load textures ==========
+  const std::vector<TextureMipSemantic> texture_semantics =
+      ResolveTextureMipSemantics(gltf);
 
   auto &pending_textures = texture_import->textures;
   auto &pending_texture_cache_keys = texture_import->cache_keys;
