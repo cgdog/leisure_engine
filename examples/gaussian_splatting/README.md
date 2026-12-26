@@ -76,7 +76,7 @@ cmake --build build/linux --target gaussian_splatting_synthetic gaussian_splatti
 
 ## WebGPU 快速运行
 
-按[根目录构建指南](../../Readme.md#build-the-webgpu-rhi-and-examples)激活 Emscripten 环境。只构建合成场景时，执行以下命令。
+按[WebGPU 构建指南](../../docs/WEBGPU_BUILD.md)激活 Emscripten 环境。只构建合成场景时，执行以下命令。
 
 ```sh
 emcmake cmake -S . -B build/web -G Ninja -DCMAKE_BUILD_TYPE=Release -DLEISURE_BUILD_EXAMPLES=ON

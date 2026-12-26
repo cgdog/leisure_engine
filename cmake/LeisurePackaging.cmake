@@ -168,18 +168,31 @@ install(
         "${PROJECT_SOURCE_DIR}/examples/audio/sfx.wav"
         "${PROJECT_SOURCE_DIR}/examples/audio/ui.mp3"
     DESTINATION "resources/game/audio")
-install(FILES "${PROJECT_SOURCE_DIR}/Readme.md" DESTINATION ".")
+install(FILES "${PROJECT_SOURCE_DIR}/Readme.md" DESTINATION "." COMPONENT Documentation)
 
 # Only the authored fixture is redistributable here. Never sweep a downloaded
 # Bonsai asset from the staged runtime directory into the package.
 install(DIRECTORY "${PROJECT_SOURCE_DIR}/examples/gaussian_splatting/assets/"
     DESTINATION "resources/game/gaussian_splatting")
 install(FILES "${PROJECT_SOURCE_DIR}/examples/gaussian_splatting/README.md"
-    DESTINATION "examples/gaussian_splatting")
+    DESTINATION "examples/gaussian_splatting" COMPONENT Documentation)
 install(FILES
     "${PROJECT_SOURCE_DIR}/docs/3DGS_IMPLEMENTATION_ZH.md"
     "${PROJECT_SOURCE_DIR}/docs/3DGS_INTEGRATION_PLAN_ZH.md"
-    DESTINATION "docs")
+    "${PROJECT_SOURCE_DIR}/docs/EXAMPLES.md"
+    "${PROJECT_SOURCE_DIR}/docs/FEATURES.md"
+    "${PROJECT_SOURCE_DIR}/docs/GAME_INTEGRATION.md"
+    "${PROJECT_SOURCE_DIR}/docs/NATIVE_BUILD.md"
+    "${PROJECT_SOURCE_DIR}/docs/PLATFORM_EVENT_DIAGNOSTICS.md"
+    "${PROJECT_SOURCE_DIR}/docs/PROJECT_LAYOUT.md"
+    "${PROJECT_SOURCE_DIR}/docs/RENDERING_COORDINATE_CONVENTIONS.md"
+    "${PROJECT_SOURCE_DIR}/docs/RENDERING_GUIDE.md"
+    "${PROJECT_SOURCE_DIR}/docs/RUNTIME_SYSTEMS.md"
+    "${PROJECT_SOURCE_DIR}/docs/SESSION_DISPLAY_SUSPENSION.md"
+    "${PROJECT_SOURCE_DIR}/docs/UI_GUIDE.md"
+    "${PROJECT_SOURCE_DIR}/docs/WEBGPU_BUILD.md"
+    "${PROJECT_SOURCE_DIR}/docs/WEBGPU_RHI_INTEGRATION_PLAN_ZH.md"
+    DESTINATION "docs" COMPONENT Documentation)
 install(FILES "${PROJECT_SOURCE_DIR}/tools/fetch_gaussian_bonsai.py"
     DESTINATION "tools")
 

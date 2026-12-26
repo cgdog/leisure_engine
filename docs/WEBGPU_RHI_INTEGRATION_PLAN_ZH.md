@@ -52,7 +52,7 @@
 
 ### 本地 Web 构建
 
-本机验证环境为 Emscripten 7.0.5、Emdawnwebgpu v20261105.214757、Slang 2026.23.1、CMake 4.4、Ninja 1.13 和 Chrome 159。先激活已安装的 Emscripten SDK，确保主机 Python 和 `slangc` 在 PATH 内，也可传入 `"-DLEISURE_SLANGC_EXECUTABLE=<绝对路径>"`。仅构建引擎库和 WGSL 可参考 [Readme](../Readme.md#build-the-engine-only)。在仓库根目录执行以下命令。
+本机验证环境为 Emscripten 7.0.5、Emdawnwebgpu v20261105.214757、Slang 2026.23.1、CMake 4.4、Ninja 1.13 和 Chrome 159。先激活已安装的 Emscripten SDK，确保主机 Python 和 `slangc` 在 PATH 内，也可传入 `"-DLEISURE_SLANGC_EXECUTABLE=<绝对路径>"`。仅构建引擎库和 WGSL 可参考 [WebGPU 构建指南](WEBGPU_BUILD.md#build-the-engine-only)。在仓库根目录执行以下命令。
 
 ```sh
 emcmake cmake -S . -B build/web -G Ninja -DCMAKE_BUILD_TYPE=Release -DLEISURE_BUILD_EXAMPLES=ON -DLEISURE_BUILD_TESTS=ON -DLEISURE_ENABLE_DISPLAY_SMOKE_TESTS=ON -DLEISURE_DISPLAY_SMOKE_EXAMPLES=all
@@ -75,7 +75,7 @@ cmake --build build/web --target gaussian_splatting_synthetic gaussian_splatting
 
 ### 选择 GPU
 
-`EngineConfig` 和 `RHIDeviceConfig` 默认采用 `HighPerformance`。WebGPU 将 `powerPreference: "high-performance"` 传给浏览器。Windows 上的 Chromium 可能忽略网页请求并沿用浏览器进程选中的 GPU。可按 [Readme 的启动命令](../Readme.md#use-a-discrete-gpu-on-windows) 使用独立的高性能 Chrome 实例。控制台的 `RHI device` 记录实际返回的设备信息，部分浏览器只提供厂商和架构。
+`EngineConfig` 和 `RHIDeviceConfig` 默认采用 `HighPerformance`。WebGPU 将 `powerPreference: "high-performance"` 传给浏览器。Windows 上的 Chromium 可能忽略网页请求并沿用浏览器进程选中的 GPU。可按 [WebGPU 指南的启动命令](WEBGPU_BUILD.md#use-a-discrete-gpu-on-windows) 使用独立的高性能 Chrome 实例。控制台的 `RHI device` 记录实际返回的设备信息，部分浏览器只提供厂商和架构。
 
 Windows 的自动化测试默认给独立 Chromium 进程添加 `--force-high-performance-gpu`。测试报告分别记录启动开关、网页的 `power_preference` 和实际的 `adapter`。用 `--arg=--gpu-preference=default` 测试平台默认选择，或用 `--arg=--gpu-preference=minimum-power` 请求低功耗。两种模式都会省去高性能启动开关。
 
