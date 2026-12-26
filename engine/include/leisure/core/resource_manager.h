@@ -22,6 +22,7 @@ struct ufbx_scene;
 
 namespace tinygltf {
 class Model;
+struct Primitive;
 }
 
 namespace leisure {
@@ -741,6 +742,10 @@ public:
 private:
   void ImportFilmboxMeshes(const ufbx_scene *scene,
                            std::vector<Mesh> &meshes);
+  void AppendKhronosPrimitive(const tinygltf::Model &gltf,
+                              const tinygltf::Primitive &prim,
+                              size_t mesh_index, size_t primitive_index,
+                              Mesh &mesh);
 
   template <typename T> struct ResourceSlot {
     std::unique_ptr<T> resource;

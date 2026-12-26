@@ -2319,6 +2319,186 @@ void GenerateMissingVertexTangents(std::vector<Vertex>& vertices,
 
 }  // namespace
 
+void ResourceManager::AppendKhronosPrimitive(
+    const tinygltf::Model &gltf, const tinygltf::Primitive &prim,
+    size_t mesh_index, size_t primitive_index, Mesh &mesh) {
+  const auto &gltf_mesh = gltf.meshes[mesh_index];
+  if (prim.mode != -1 && prim.mode != TINYGLTF_MODE_TRIANGLES) {
+    LOG_DEBUG("Ignoring non-triangle glTF mesh primitive {}:{}", mesh_index, primitive_index);
+    return;
+  }
+
+  SubMesh submesh;
+  submesh.name = gltf_mesh.name.empty()
+                     ? "prim_" + std::to_string(primitive_index)
+                     : gltf_mesh.name + "_" + std::to_string(primitive_index);
+  submesh.index_offset = static_cast<uint32_t>(mesh.indices_.size());
+  submesh.material_index = prim.material;
+
+  GltfAccessorView position = FindAttributeView(gltf, prim, "POSITION");
+  if (!position.HasType(TINYGLTF_TYPE_VEC3) ||
+      position.accessor->count > std::numeric_limits<uint32_t>::max()) {
+    LOG_WARN("glTF primitive has no valid POSITION attribute, skipping");
+    return;
+  }
+  const uint32_t vertex_count =
+      static_cast<uint32_t>(position.accessor->count);
+
+  auto optional_attribute = [&](const char *semantic, int expected_type) {
+    GltfAccessorView view = FindAttributeView(gltf, prim, semantic);
+    if (!view.HasType(expected_type) ||
+        view.accessor->count < vertex_count) {
+      return GltfAccessorView{};
+    }
+    return view;
+  };
+  const GltfAccessorView normal =
+      optional_attribute("NORMAL", TINYGLTF_TYPE_VEC3);
+  const GltfAccessorView texcoord =
+      optional_attribute("TEXCOORD_0", TINYGLTF_TYPE_VEC2);
+  const GltfAccessorView tangent =
+      optional_attribute("TANGENT", TINYGLTF_TYPE_VEC4);
+  const GltfAccessorView joints =
+      optional_attribute("JOINTS_0", TINYGLTF_TYPE_VEC4);
+  const GltfAccessorView weights =
+      optional_attribute("WEIGHTS_0", TINYGLTF_TYPE_VEC4);
+  const GltfAccessorView indices = MakeAccessorView(gltf, prim.indices);
+  const bool has_indices = prim.indices >= 0;
+  const bool supported_index_type =
+      indices &&
+      (indices.accessor->componentType ==
+           TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE ||
+       indices.accessor->componentType ==
+           TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT ||
+       indices.accessor->componentType ==
+           TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT);
+  if (has_indices &&
+      (!indices.HasType(TINYGLTF_TYPE_SCALAR) || !supported_index_type ||
+       indices.accessor->count >
+           std::numeric_limits<uint32_t>::max())) {
+    LOG_WARN("glTF primitive has invalid indices, skipping");
+    return;
+  }
+  const size_t triangle_index_count =
+      has_indices ? indices.accessor->count : position.accessor->count;
+  if (triangle_index_count == 0 || triangle_index_count % 3 != 0) {
+    LOG_WARN("glTF triangle primitive has an invalid element count, "
+             "skipping");
+    return;
+  }
+
+  // Build vertices
+  uint32_t base_vertex = static_cast<uint32_t>(mesh.vertices_.size());
+  for (uint32_t v = 0; v < vertex_count; ++v) {
+    Mesh::Vertex vertex{};
+
+    // Position
+    vertex.position[0] = position.ReadFloat(v, 0);
+    vertex.position[1] = position.ReadFloat(v, 1);
+    vertex.position[2] = position.ReadFloat(v, 2);
+    ExpandBounds(&mesh.bounds_, Vec3(vertex.position[0], vertex.position[1],
+                                     vertex.position[2]));
+
+    // Normal
+    if (normal) {
+      vertex.normal[0] = normal.ReadFloat(v, 0);
+      vertex.normal[1] = normal.ReadFloat(v, 1);
+      vertex.normal[2] = normal.ReadFloat(v, 2);
+    } else {
+      vertex.normal[0] = 0.0f;
+      vertex.normal[1] = 1.0f;
+      vertex.normal[2] = 0.0f;
+    }
+
+    // Texcoord
+    if (texcoord) {
+      vertex.uv[0] = texcoord.ReadFloat(v, 0);
+      vertex.uv[1] = texcoord.ReadFloat(v, 1);
+    }
+
+    // Tangent
+    if (tangent) {
+      vertex.tangent[0] = tangent.ReadFloat(v, 0);
+      vertex.tangent[1] = tangent.ReadFloat(v, 1);
+      vertex.tangent[2] = tangent.ReadFloat(v, 2);
+      vertex.tangent[3] = tangent.ReadFloat(v, 3);
+    } else {
+      // Generate default tangent
+      vertex.tangent[0] = 1.0f;
+      vertex.tangent[1] = 0.0f;
+      vertex.tangent[2] = 0.0f;
+      vertex.tangent[3] = 1.0f;
+    }
+
+    if (joints) {
+      for (size_t component = 0; component < 4; ++component) {
+        vertex.joints[component] = joints.ReadUnsigned(v, component);
+      }
+    }
+
+    if (weights) {
+      float weight_sum = 0.0f;
+      for (size_t component = 0; component < 4; ++component) {
+        vertex.weights[component] = weights.ReadFloat(v, component);
+        weight_sum += vertex.weights[component];
+      }
+      if (weight_sum > 0.0f) {
+        for (float &weight : vertex.weights) {
+          weight /= weight_sum;
+        }
+      }
+    }
+
+    mesh.vertices_.push_back(vertex);
+  }
+
+  // Indices
+  if (has_indices) {
+    const uint32_t index_count =
+        static_cast<uint32_t>(indices.accessor->count);
+    const size_t index_begin = mesh.indices_.size();
+    bool valid_indices = true;
+    for (uint32_t i = 0; i < index_count; ++i) {
+      const uint32_t index = indices.ReadUnsigned(i, 0);
+      if (index >= vertex_count) {
+        valid_indices = false;
+        break;
+      }
+      mesh.indices_.push_back(base_vertex + index);
+    }
+    if (!valid_indices) {
+      mesh.indices_.resize(index_begin);
+      mesh.vertices_.resize(base_vertex);
+      LOG_WARN("glTF primitive contains an out-of-range index, skipping");
+      return;
+    }
+    submesh.index_count = index_count;
+  } else {
+    // Non-indexed: generate sequential indices
+    uint32_t count = vertex_count;
+    for (uint32_t i = 0; i < count; ++i) {
+      mesh.indices_.push_back(base_vertex + i);
+    }
+    submesh.index_count = count;
+  }
+
+  if (!normal) {
+    GenerateMissingVertexNormals(mesh.vertices_, mesh.indices_,
+                                 base_vertex, vertex_count,
+                                 submesh.index_count);
+  }
+
+  // If no tangent data, compute tangents from position/normal/uv
+  if (!tangent && texcoord) {
+    GenerateMissingVertexTangents(mesh.vertices_, mesh.indices_,
+                                  base_vertex, vertex_count,
+                                  submesh.index_count, mesh_index);
+  }
+
+  submesh.vertex_offset = base_vertex;
+  mesh.sub_meshes_.push_back(submesh);
+}
+
 bool ResourceManager::ImportKhronosMeshes(const tinygltf::Model &gltf,
                                            const std::string &resolved_path,
                                            ModelResource *model) {
@@ -2330,181 +2510,7 @@ bool ResourceManager::ImportKhronosMeshes(const tinygltf::Model &gltf,
 
     // Collect all vertices and indices across primitives
     for (size_t pi = 0; pi < gltf_mesh.primitives.size(); ++pi) {
-      const auto &prim = gltf_mesh.primitives[pi];
-      if (prim.mode != -1 && prim.mode != TINYGLTF_MODE_TRIANGLES) {
-        LOG_DEBUG("Ignoring non-triangle glTF mesh primitive {}:{}", mi, pi);
-        continue;
-      }
-
-      SubMesh submesh;
-      submesh.name = gltf_mesh.name.empty()
-                         ? "prim_" + std::to_string(pi)
-                         : gltf_mesh.name + "_" + std::to_string(pi);
-      submesh.index_offset = static_cast<uint32_t>(mesh.indices_.size());
-      submesh.material_index = prim.material;
-
-      GltfAccessorView position = FindAttributeView(gltf, prim, "POSITION");
-      if (!position.HasType(TINYGLTF_TYPE_VEC3) ||
-          position.accessor->count > std::numeric_limits<uint32_t>::max()) {
-        LOG_WARN("glTF primitive has no valid POSITION attribute, skipping");
-        continue;
-      }
-      const uint32_t vertex_count =
-          static_cast<uint32_t>(position.accessor->count);
-
-      auto optional_attribute = [&](const char *semantic, int expected_type) {
-        GltfAccessorView view = FindAttributeView(gltf, prim, semantic);
-        if (!view.HasType(expected_type) ||
-            view.accessor->count < vertex_count) {
-          return GltfAccessorView{};
-        }
-        return view;
-      };
-      const GltfAccessorView normal =
-          optional_attribute("NORMAL", TINYGLTF_TYPE_VEC3);
-      const GltfAccessorView texcoord =
-          optional_attribute("TEXCOORD_0", TINYGLTF_TYPE_VEC2);
-      const GltfAccessorView tangent =
-          optional_attribute("TANGENT", TINYGLTF_TYPE_VEC4);
-      const GltfAccessorView joints =
-          optional_attribute("JOINTS_0", TINYGLTF_TYPE_VEC4);
-      const GltfAccessorView weights =
-          optional_attribute("WEIGHTS_0", TINYGLTF_TYPE_VEC4);
-      const GltfAccessorView indices = MakeAccessorView(gltf, prim.indices);
-      const bool has_indices = prim.indices >= 0;
-      const bool supported_index_type =
-          indices &&
-          (indices.accessor->componentType ==
-               TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE ||
-           indices.accessor->componentType ==
-               TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT ||
-           indices.accessor->componentType ==
-               TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT);
-      if (has_indices &&
-          (!indices.HasType(TINYGLTF_TYPE_SCALAR) || !supported_index_type ||
-           indices.accessor->count >
-               std::numeric_limits<uint32_t>::max())) {
-        LOG_WARN("glTF primitive has invalid indices, skipping");
-        continue;
-      }
-      const size_t triangle_index_count =
-          has_indices ? indices.accessor->count : position.accessor->count;
-      if (triangle_index_count == 0 || triangle_index_count % 3 != 0) {
-        LOG_WARN("glTF triangle primitive has an invalid element count, "
-                 "skipping");
-        continue;
-      }
-
-      // Build vertices
-      uint32_t base_vertex = static_cast<uint32_t>(mesh.vertices_.size());
-      for (uint32_t v = 0; v < vertex_count; ++v) {
-        Mesh::Vertex vertex{};
-
-        // Position
-        vertex.position[0] = position.ReadFloat(v, 0);
-        vertex.position[1] = position.ReadFloat(v, 1);
-        vertex.position[2] = position.ReadFloat(v, 2);
-        ExpandBounds(&mesh.bounds_, Vec3(vertex.position[0], vertex.position[1],
-                                         vertex.position[2]));
-
-        // Normal
-        if (normal) {
-          vertex.normal[0] = normal.ReadFloat(v, 0);
-          vertex.normal[1] = normal.ReadFloat(v, 1);
-          vertex.normal[2] = normal.ReadFloat(v, 2);
-        } else {
-          vertex.normal[0] = 0.0f;
-          vertex.normal[1] = 1.0f;
-          vertex.normal[2] = 0.0f;
-        }
-
-        // Texcoord
-        if (texcoord) {
-          vertex.uv[0] = texcoord.ReadFloat(v, 0);
-          vertex.uv[1] = texcoord.ReadFloat(v, 1);
-        }
-
-        // Tangent
-        if (tangent) {
-          vertex.tangent[0] = tangent.ReadFloat(v, 0);
-          vertex.tangent[1] = tangent.ReadFloat(v, 1);
-          vertex.tangent[2] = tangent.ReadFloat(v, 2);
-          vertex.tangent[3] = tangent.ReadFloat(v, 3);
-        } else {
-          // Generate default tangent
-          vertex.tangent[0] = 1.0f;
-          vertex.tangent[1] = 0.0f;
-          vertex.tangent[2] = 0.0f;
-          vertex.tangent[3] = 1.0f;
-        }
-
-        if (joints) {
-          for (size_t component = 0; component < 4; ++component) {
-            vertex.joints[component] = joints.ReadUnsigned(v, component);
-          }
-        }
-
-        if (weights) {
-          float weight_sum = 0.0f;
-          for (size_t component = 0; component < 4; ++component) {
-            vertex.weights[component] = weights.ReadFloat(v, component);
-            weight_sum += vertex.weights[component];
-          }
-          if (weight_sum > 0.0f) {
-            for (float &weight : vertex.weights) {
-              weight /= weight_sum;
-            }
-          }
-        }
-
-        mesh.vertices_.push_back(vertex);
-      }
-
-      // Indices
-      if (has_indices) {
-        const uint32_t index_count =
-            static_cast<uint32_t>(indices.accessor->count);
-        const size_t index_begin = mesh.indices_.size();
-        bool valid_indices = true;
-        for (uint32_t i = 0; i < index_count; ++i) {
-          const uint32_t index = indices.ReadUnsigned(i, 0);
-          if (index >= vertex_count) {
-            valid_indices = false;
-            break;
-          }
-          mesh.indices_.push_back(base_vertex + index);
-        }
-        if (!valid_indices) {
-          mesh.indices_.resize(index_begin);
-          mesh.vertices_.resize(base_vertex);
-          LOG_WARN("glTF primitive contains an out-of-range index, skipping");
-          continue;
-        }
-        submesh.index_count = index_count;
-      } else {
-        // Non-indexed: generate sequential indices
-        uint32_t count = vertex_count;
-        for (uint32_t i = 0; i < count; ++i) {
-          mesh.indices_.push_back(base_vertex + i);
-        }
-        submesh.index_count = count;
-      }
-
-      if (!normal) {
-        GenerateMissingVertexNormals(mesh.vertices_, mesh.indices_,
-                                     base_vertex, vertex_count,
-                                     submesh.index_count);
-      }
-
-      // If no tangent data, compute tangents from position/normal/uv
-      if (!tangent && texcoord) {
-        GenerateMissingVertexTangents(mesh.vertices_, mesh.indices_,
-                                      base_vertex, vertex_count,
-                                      submesh.index_count, mi);
-      }
-
-      submesh.vertex_offset = base_vertex;
-      mesh.sub_meshes_.push_back(submesh);
+      AppendKhronosPrimitive(gltf, gltf_mesh.primitives[pi], mi, pi, mesh);
     }
 
     if (mesh.sub_meshes_.empty()) {
