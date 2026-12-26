@@ -4717,6 +4717,58 @@ bool Renderer::RecordPreparedDrawsParallel(
   return true;
 }
 
+namespace {
+
+template <typename Context>
+size_t MergePreparedVisibility(Context& context,
+                               std::vector<const DrawCall*>* visible_draws,
+                               size_t* visible_count) {
+  visible_draws->clear();
+  size_t total_visible = 0;
+  size_t transparent_count = 0;
+  size_t skybox_count = 0;
+  for (const auto &chunk : context.chunks) {
+    total_visible += chunk.visible_count;
+    transparent_count += chunk.transparent_draws.size();
+    skybox_count += chunk.skybox_draws.size();
+  }
+  visible_draws->reserve(total_visible);
+
+  auto &transparent_draws =
+      context.transparent_draws;
+  transparent_draws.clear();
+  transparent_draws.reserve(transparent_count);
+  auto &skybox_draws = context.skybox_draws;
+  skybox_draws.clear();
+  skybox_draws.reserve(skybox_count);
+  for (auto &chunk : context.chunks) {
+    visible_draws->insert(visible_draws->end(), chunk.opaque_draws.begin(),
+                          chunk.opaque_draws.end());
+    skybox_draws.insert(skybox_draws.end(), chunk.skybox_draws.begin(),
+                        chunk.skybox_draws.end());
+    transparent_draws.insert(transparent_draws.end(),
+                             chunk.transparent_draws.begin(),
+                             chunk.transparent_draws.end());
+  }
+  std::stable_sort(transparent_draws.begin(), transparent_draws.end(),
+                   [](const auto &lhs, const auto &rhs) {
+                     return TransparentDrawOrderBefore(
+                         lhs.priority, lhs.distance_sq, lhs.source_index,
+                         rhs.priority, rhs.distance_sq, rhs.source_index);
+                   });
+  visible_draws->insert(visible_draws->end(), skybox_draws.begin(),
+                        skybox_draws.end());
+  for (const auto &transparent : transparent_draws) {
+    visible_draws->push_back(transparent.draw);
+  }
+  if (visible_count) {
+    *visible_count = total_visible;
+  }
+  return total_visible;
+}
+
+}  // namespace
+
 bool Renderer::PrepareVisibleDrawsParallel(
     LayerMask view_layer_mask, LayerMask pass_layer_mask,
     const FrameParams *view_frame, bool frustum_culling,
@@ -4838,48 +4890,8 @@ bool Renderer::PrepareVisibleDrawsParallel(
     return false;
   }
 
-  visible_draws->clear();
-  size_t total_visible = 0;
-  size_t transparent_count = 0;
-  size_t skybox_count = 0;
-  for (const PreparedDrawChunk &chunk : context.chunks) {
-    total_visible += chunk.visible_count;
-    transparent_count += chunk.transparent_draws.size();
-    skybox_count += chunk.skybox_draws.size();
-  }
-  visible_draws->reserve(total_visible);
-
-  std::vector<PreparedDrawChunk::TransparentDraw> &transparent_draws =
-      context.transparent_draws;
-  transparent_draws.clear();
-  transparent_draws.reserve(transparent_count);
-  std::vector<const DrawCall *> &skybox_draws = context.skybox_draws;
-  skybox_draws.clear();
-  skybox_draws.reserve(skybox_count);
-  for (PreparedDrawChunk &chunk : context.chunks) {
-    visible_draws->insert(visible_draws->end(), chunk.opaque_draws.begin(),
-                          chunk.opaque_draws.end());
-    skybox_draws.insert(skybox_draws.end(), chunk.skybox_draws.begin(),
-                        chunk.skybox_draws.end());
-    transparent_draws.insert(transparent_draws.end(),
-                             chunk.transparent_draws.begin(),
-                             chunk.transparent_draws.end());
-  }
-  std::stable_sort(transparent_draws.begin(), transparent_draws.end(),
-                   [](const PreparedDrawChunk::TransparentDraw &lhs,
-                      const PreparedDrawChunk::TransparentDraw &rhs) {
-                     return TransparentDrawOrderBefore(
-                         lhs.priority, lhs.distance_sq, lhs.source_index,
-                         rhs.priority, rhs.distance_sq, rhs.source_index);
-                   });
-  visible_draws->insert(visible_draws->end(), skybox_draws.begin(),
-                        skybox_draws.end());
-  for (const auto &transparent : transparent_draws) {
-    visible_draws->push_back(transparent.draw);
-  }
-  if (visible_count) {
-    *visible_count = total_visible;
-  }
+  const size_t total_visible =
+      MergePreparedVisibility(context, visible_draws, visible_count);
 
   const auto prepare_end = std::chrono::high_resolution_clock::now();
   const double prepare_ms =
