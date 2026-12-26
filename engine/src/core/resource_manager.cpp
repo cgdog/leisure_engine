@@ -3596,6 +3596,41 @@ ResourceManager::LoadEXRTextureFromFile(const std::string &path) {
   return texture;
 }
 
+namespace {
+
+KTX_error_code AppendKTX2Subresources(RHITextureDataDesc& desc,
+                                      ktxTexture* base_texture,
+                                      uint32_t num_faces,
+                                      uint32_t layer_count,
+                                      const uint8_t* data) {
+  for (uint32_t level = 0; level < desc.mip_levels; ++level) {
+    const uint32_t mip_width = std::max(1u, desc.width >> level);
+    const uint32_t mip_height = std::max(1u, desc.height >> level);
+    const ktx_size_t image_size = ktxTexture_GetImageSize(base_texture, level);
+    for (uint32_t layer = 0; layer < layer_count; ++layer) {
+      for (uint32_t face = 0; face < num_faces; ++face) {
+        ktx_size_t offset = 0;
+        const KTX_error_code result = ktxTexture_GetImageOffset(
+            base_texture, level, layer, face, &offset);
+        if (result != KTX_SUCCESS) return result;
+
+        RHITextureSubresourceData subresource;
+        subresource.data = data + offset;
+        subresource.data_size = image_size;
+        subresource.width = mip_width;
+        subresource.height = mip_height;
+        subresource.depth = 1;
+        subresource.mip_level = level;
+        subresource.array_layer = layer * num_faces + face;
+        desc.subresources.push_back(subresource);
+      }
+    }
+  }
+  return KTX_SUCCESS;
+}
+
+}  // namespace
+
 std::unique_ptr<Texture>
 ResourceManager::LoadKTX2TextureFromFile(const std::string &path) {
   ktxTexture2 *raw_texture = nullptr;
@@ -3725,34 +3760,14 @@ ResourceManager::LoadKTX2TextureFromFile(const std::string &path) {
   desc.cube_compatible = ktx_texture->numFaces == 6 && layer_count == 1;
   desc.subresources.reserve(static_cast<size_t>(desc.mip_levels) * desc.layers);
 
-  for (uint32_t level = 0; level < desc.mip_levels; ++level) {
-    const uint32_t mip_width = std::max(1u, desc.width >> level);
-    const uint32_t mip_height = std::max(1u, desc.height >> level);
-    const ktx_size_t image_size = ktxTexture_GetImageSize(base_texture, level);
-    for (uint32_t layer = 0; layer < layer_count; ++layer) {
-      for (uint32_t face = 0; face < ktx_texture->numFaces; ++face) {
-        ktx_size_t offset = 0;
-        result = ktxTexture_GetImageOffset(base_texture, level, layer, face,
-                                           &offset);
-        if (result != KTX_SUCCESS) {
-          SetLastError("Failed to get KTX2 image offset for '" + path +
-                       "': " + ktxErrorString(result));
-          LOG_ERROR("Failed to get KTX2 image offset: {} - {}", path,
-                    ktxErrorString(result));
-          return nullptr;
-        }
-
-        RHITextureSubresourceData subresource;
-        subresource.data = data + offset;
-        subresource.data_size = image_size;
-        subresource.width = mip_width;
-        subresource.height = mip_height;
-        subresource.depth = 1;
-        subresource.mip_level = level;
-        subresource.array_layer = layer * ktx_texture->numFaces + face;
-        desc.subresources.push_back(subresource);
-      }
-    }
+  const KTX_error_code subresource_result = AppendKTX2Subresources(
+      desc, base_texture, ktx_texture->numFaces, layer_count, data);
+  if (subresource_result != KTX_SUCCESS) {
+    SetLastError("Failed to get KTX2 image offset for '" + path +
+                 "': " + ktxErrorString(subresource_result));
+    LOG_ERROR("Failed to get KTX2 image offset: {} - {}", path,
+              ktxErrorString(subresource_result));
+    return nullptr;
   }
 
   auto texture = std::make_unique<Texture>();
