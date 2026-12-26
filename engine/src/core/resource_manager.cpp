@@ -3682,6 +3682,59 @@ KTX_error_code AppendKTX2Subresources(RHITextureDataDesc& desc,
 
 }  // namespace
 
+bool ResourceManager::ResolveKTX2UploadFormat(
+    uint32_t vk_format, uint32_t base_depth, uint32_t num_faces,
+    uint32_t num_layers, const std::string &path, RHIFormat *format,
+    uint32_t *layer_count) {
+  if (!TextureFormatFromVkFormat(vk_format, format)) {
+    SetLastError("Unsupported KTX2 vkFormat " +
+                 std::to_string(vk_format) + " in " + path);
+    LOG_ERROR("Unsupported KTX2 vkFormat {} in {}", vk_format,
+              path);
+    return false;
+  }
+  const TextureUploadFormatChoice upload_format =
+      ChooseKTX2UploadFormat(device_, *format);
+  if (!upload_format.supported) {
+    SetLastError(
+        "KTX2 format " +
+        std::string(RHIFormatName(upload_format.requested_format)) +
+        " is not supported for sampled uploads by this RHI device for " + path +
+        " (" + DescribeTextureUploadFormatChoice(device_, upload_format) + ")");
+    LOG_ERROR("KTX2 format {} is not supported for sampled uploads by this RHI "
+              "device for {} ({})",
+              RHIFormatName(upload_format.requested_format), path,
+              DescribeTextureUploadFormatChoice(device_, upload_format));
+    return false;
+  }
+  if (upload_format.used_fallback) {
+    LOG_WARN("Falling back KTX2 texture upload format for {} from {} to {}",
+             path, RHIFormatName(upload_format.requested_format),
+             RHIFormatName(upload_format.selected_format));
+    *format = upload_format.selected_format;
+  }
+  if (base_depth > 1) {
+    SetLastError("3D KTX2 textures are not supported yet: " + path);
+    LOG_ERROR("3D KTX2 textures are not supported yet: {}", path);
+    return false;
+  }
+  if (num_faces != 1 && num_faces != 6) {
+    SetLastError("Unsupported KTX2 face count " +
+                 std::to_string(num_faces) + " in " + path);
+    LOG_ERROR("Unsupported KTX2 face count {} in {}", num_faces,
+              path);
+    return false;
+  }
+
+  *layer_count = std::max(1u, num_layers);
+  if (num_faces == 6 && *layer_count != 1) {
+    SetLastError("Cube-map array KTX2 textures are not supported yet: " + path);
+    LOG_ERROR("Cube-map array KTX2 textures are not supported yet: {}", path);
+    return false;
+  }
+  return true;
+}
+
 std::unique_ptr<Texture>
 ResourceManager::LoadKTX2TextureFromFile(const std::string &path) {
   ktxTexture2 *raw_texture = nullptr;
@@ -3746,50 +3799,11 @@ ResourceManager::LoadKTX2TextureFromFile(const std::string &path) {
   }
 
   RHIFormat format = RHIFormat::R8G8B8A8_UNORM;
-  if (!TextureFormatFromVkFormat(ktx_texture->vkFormat, &format)) {
-    SetLastError("Unsupported KTX2 vkFormat " +
-                 std::to_string(ktx_texture->vkFormat) + " in " + path);
-    LOG_ERROR("Unsupported KTX2 vkFormat {} in {}", ktx_texture->vkFormat,
-              path);
-    return nullptr;
-  }
-  const TextureUploadFormatChoice upload_format =
-      ChooseKTX2UploadFormat(device_, format);
-  if (!upload_format.supported) {
-    SetLastError(
-        "KTX2 format " +
-        std::string(RHIFormatName(upload_format.requested_format)) +
-        " is not supported for sampled uploads by this RHI device for " + path +
-        " (" + DescribeTextureUploadFormatChoice(device_, upload_format) + ")");
-    LOG_ERROR("KTX2 format {} is not supported for sampled uploads by this RHI "
-              "device for {} ({})",
-              RHIFormatName(upload_format.requested_format), path,
-              DescribeTextureUploadFormatChoice(device_, upload_format));
-    return nullptr;
-  }
-  if (upload_format.used_fallback) {
-    LOG_WARN("Falling back KTX2 texture upload format for {} from {} to {}",
-             path, RHIFormatName(upload_format.requested_format),
-             RHIFormatName(upload_format.selected_format));
-    format = upload_format.selected_format;
-  }
-  if (ktx_texture->baseDepth > 1) {
-    SetLastError("3D KTX2 textures are not supported yet: " + path);
-    LOG_ERROR("3D KTX2 textures are not supported yet: {}", path);
-    return nullptr;
-  }
-  if (ktx_texture->numFaces != 1 && ktx_texture->numFaces != 6) {
-    SetLastError("Unsupported KTX2 face count " +
-                 std::to_string(ktx_texture->numFaces) + " in " + path);
-    LOG_ERROR("Unsupported KTX2 face count {} in {}", ktx_texture->numFaces,
-              path);
-    return nullptr;
-  }
-
-  const uint32_t layer_count = std::max(1u, ktx_texture->numLayers);
-  if (ktx_texture->numFaces == 6 && layer_count != 1) {
-    SetLastError("Cube-map array KTX2 textures are not supported yet: " + path);
-    LOG_ERROR("Cube-map array KTX2 textures are not supported yet: {}", path);
+  uint32_t layer_count = 1;
+  if (!ResolveKTX2UploadFormat(ktx_texture->vkFormat,
+                               ktx_texture->baseDepth,
+                               ktx_texture->numFaces, ktx_texture->numLayers,
+                               path, &format, &layer_count)) {
     return nullptr;
   }
 

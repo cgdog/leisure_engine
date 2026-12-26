@@ -799,6 +799,10 @@ private:
                                                  TextureMipSemantic semantic);
   std::unique_ptr<Texture> LoadEXRTextureFromFile(const std::string &path);
   std::unique_ptr<Texture> LoadKTX2TextureFromFile(const std::string &path);
+  bool ResolveKTX2UploadFormat(uint32_t vk_format, uint32_t base_depth,
+                               uint32_t num_faces, uint32_t num_layers,
+                               const std::string &path, RHIFormat *format,
+                               uint32_t *layer_count);
   enum class PreparedTextureUploadStatus : uint8_t {
     InProgress,
     Complete,
