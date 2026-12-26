@@ -70,84 +70,84 @@ UiEdges MaxEdges(const UiEdges& edges, float minimum) {
 Vec2 UiContext::MeasureFreeContent(const UiNode& node,
                                    Vec2 content_available) {
     Vec2 content_size = Vec2(0.0f);
-        for (NodeId child : node.children) {
-            UiNode& child_node = tree_.GetChecked(child);
-            if (!child_node.visible) {
-                continue;
-            }
-            Vec2 child_size = MeasureNode(child, {content_available});
-            const LayoutStyle& child_layout =
-                child_node.resolved_style.layout;
-            child_size += Vec2(
-                HorizontalEdges(child_layout.margin),
-                VerticalEdges(child_layout.margin));
-            content_size = Max(content_size,
-                               child_layout.absolute_position + child_size);
+    for (NodeId child : node.children) {
+        UiNode& child_node = tree_.GetChecked(child);
+        if (!child_node.visible) {
+            continue;
         }
-
-        return content_size;
+        Vec2 child_size = MeasureNode(child, {content_available});
+        const LayoutStyle& child_layout =
+            child_node.resolved_style.layout;
+        child_size += Vec2(
+            HorizontalEdges(child_layout.margin),
+            VerticalEdges(child_layout.margin));
+        content_size = Max(content_size,
+                           child_layout.absolute_position + child_size);
     }
 
-    Vec2 UiContext::MeasureNode(NodeId id, LayoutConstraints constraints) {
-        UiNode& node = tree_.GetChecked(id);
-        if (!node.visible) {
-            node.layout.measured_size = Vec2(0.0f);
-            return node.layout.measured_size;
-        }
+    return content_size;
+}
 
-        const auto constraints_it = cached_constraints_.find(id.index);
-        if (!HasFlag(node.dirty, DirtyFlags::Layout) &&
-            constraints_it != cached_constraints_.end() &&
-            constraints_it->second == constraints) {
-            return node.layout.measured_size;
-        }
-
-        const ResolvedStyle& style = node.resolved_style;
-        const LayoutStyle& layout = style.layout;
-        const UiEdges padding = MaxEdges(layout.padding, 0.0f);
-        Vec2 content_size = Vec2(0.0f);
-        Vec2 content_available =
-            Max(constraints.available -
-                    Vec2(HorizontalEdges(padding), VerticalEdges(padding)),
-                Vec2(0.0f));
-        // Propagate authored/clamped widths before measuring wrapped children;
-        // otherwise a fixed narrow panel measures at the viewport's full width.
-        const float resolved_width = ApplyExplicitSize(
-            layout, constraints.available, constraints.available).x;
-        content_available.x = std::max(
-            0.0f, resolved_width - HorizontalEdges(padding));
-
-        if (const auto* list = std::get_if<ListViewData>(&node.data)) {
-            content_size = Vec2(
-                content_available.x,
-                GetListContentHeight(*list));
-        } else if (node.type == WidgetType::Text ||
-            std::holds_alternative<InputFieldData>(node.data)) {
-            content_size = MeasureTextNode(node, content_available.x);
-        } else if (node.type == WidgetType::Image) {
-            content_size = Vec2(64.0f);
-        } else if (layout.mode == LayoutMode::Grid) {
-            content_size = MeasureGridContent(node, layout, content_available);
-        } else if (IsStackOrFlex(layout.mode)) {
-            content_size = MeasureFlexContent(node, layout, content_available);
-        } else {
-            content_size = MeasureFreeContent(node, content_available);
-        }
-
-        Vec2 measured = content_size +
-            Vec2(HorizontalEdges(padding), VerticalEdges(padding));
-        measured = ApplyExplicitSize(layout, measured, constraints.available);
-        measured = ClampLayoutSize(measured, limits_.max_layout_size);
-        node.layout.measured_size = measured;
-        node.dirty &= ~DirtyFlags::Layout;
-        cached_constraints_[id.index] = constraints;
-        ++stats_.layout_measured_count;
-        return measured;
+Vec2 UiContext::MeasureNode(NodeId id, LayoutConstraints constraints) {
+    UiNode& node = tree_.GetChecked(id);
+    if (!node.visible) {
+        node.layout.measured_size = Vec2(0.0f);
+        return node.layout.measured_size;
     }
 
-    void UiContext::ArrangePositionedChildren(NodeId id, const UIRect& content,
-                                              Vec2 content_size) {
-        UiNode& node = tree_.GetChecked(id);
+    const auto constraints_it = cached_constraints_.find(id.index);
+    if (!HasFlag(node.dirty, DirtyFlags::Layout) &&
+        constraints_it != cached_constraints_.end() &&
+        constraints_it->second == constraints) {
+        return node.layout.measured_size;
+    }
+
+    const ResolvedStyle& style = node.resolved_style;
+    const LayoutStyle& layout = style.layout;
+    const UiEdges padding = MaxEdges(layout.padding, 0.0f);
+    Vec2 content_size = Vec2(0.0f);
+    Vec2 content_available =
+        Max(constraints.available -
+                Vec2(HorizontalEdges(padding), VerticalEdges(padding)),
+            Vec2(0.0f));
+    // Propagate authored/clamped widths before measuring wrapped children;
+    // otherwise a fixed narrow panel measures at the viewport's full width.
+    const float resolved_width = ApplyExplicitSize(
+        layout, constraints.available, constraints.available).x;
+    content_available.x = std::max(
+        0.0f, resolved_width - HorizontalEdges(padding));
+
+    if (const auto* list = std::get_if<ListViewData>(&node.data)) {
+        content_size = Vec2(
+            content_available.x,
+            GetListContentHeight(*list));
+    } else if (node.type == WidgetType::Text ||
+        std::holds_alternative<InputFieldData>(node.data)) {
+        content_size = MeasureTextNode(node, content_available.x);
+    } else if (node.type == WidgetType::Image) {
+        content_size = Vec2(64.0f);
+    } else if (layout.mode == LayoutMode::Grid) {
+        content_size = MeasureGridContent(node, layout, content_available);
+    } else if (IsStackOrFlex(layout.mode)) {
+        content_size = MeasureFlexContent(node, layout, content_available);
+    } else {
+        content_size = MeasureFreeContent(node, content_available);
+    }
+
+    Vec2 measured = content_size +
+        Vec2(HorizontalEdges(padding), VerticalEdges(padding));
+    measured = ApplyExplicitSize(layout, measured, constraints.available);
+    measured = ClampLayoutSize(measured, limits_.max_layout_size);
+    node.layout.measured_size = measured;
+    node.dirty &= ~DirtyFlags::Layout;
+    cached_constraints_[id.index] = constraints;
+    ++stats_.layout_measured_count;
+    return measured;
+}
+
+void UiContext::ArrangePositionedChildren(NodeId id, const UIRect& content,
+                                          Vec2 content_size) {
+    UiNode& node = tree_.GetChecked(id);
     for (NodeId child : node.children) {
         UiNode& child_node = tree_.GetChecked(child);
         if (!child_node.visible) {
