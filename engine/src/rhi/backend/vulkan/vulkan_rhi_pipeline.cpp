@@ -106,6 +106,104 @@ VkShaderModule GetShaderModule(IRHIShader* shader) {
 
 }  // namespace
 
+bool VulkanRHIPipeline::CreateDescriptorSetLayouts(
+    const RHIPipelineDesc& desc) {
+  uint32_t max_set = 0;
+  const bool has_descriptors = !desc.bind_group_bindings.empty();
+  for (const auto& binding : desc.bind_group_bindings) {
+      max_set = std::max(max_set, binding.set);
+  }
+
+  std::vector<VkDescriptorSetLayout> set_layouts;
+  if (has_descriptors) {
+      std::vector<std::vector<VkDescriptorSetLayoutBinding>> bindings_by_set(max_set + 1);
+      for (const auto& binding : desc.bind_group_bindings) {
+          VkDescriptorSetLayoutBinding vk_binding{};
+          vk_binding.binding = binding.binding;
+          vk_binding.descriptorType = ToVkDescriptorType(binding.descriptor_type);
+          vk_binding.descriptorCount = binding.descriptor_count;
+          vk_binding.stageFlags = ToVkShaderStages(binding.stage_flags);
+          bindings_by_set[binding.set].push_back(vk_binding);
+      }
+
+      descriptor_set_layouts_.resize(max_set + 1, VK_NULL_HANDLE);
+      set_layouts.resize(max_set + 1, VK_NULL_HANDLE);
+      for (uint32_t set = 0; set <= max_set; ++set) {
+          VkDescriptorSetLayoutCreateInfo layout_info{};
+          layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+          layout_info.bindingCount =
+              static_cast<uint32_t>(bindings_by_set[set].size());
+          layout_info.pBindings = bindings_by_set[set].empty() ?
+              nullptr : bindings_by_set[set].data();
+          if (vkCreateDescriptorSetLayout(logical_device_, &layout_info, nullptr,
+                                          &descriptor_set_layouts_[set]) != VK_SUCCESS) {
+              LOG_ERROR("Failed to create descriptor set layout {}", set);
+              return false;
+          }
+          set_layouts[set] = descriptor_set_layouts_[set];
+      }
+  }
+  return true;
+}
+
+bool VulkanRHIPipeline::CreatePipelineLayout(const RHIPipelineDesc& desc) {
+  const auto &set_layouts = descriptor_set_layouts_;
+  VkPushConstantRange push_range{};
+  if (desc.transient_shader_data_size > 0) {
+      push_range.stageFlags =
+          ToVkShaderStages(desc.transient_shader_data_stage_flags);
+      if (push_range.stageFlags == 0) {
+          push_range.stageFlags = bind_point_ == RHIPipelineBindPoint::Compute ?
+              VK_SHADER_STAGE_COMPUTE_BIT :
+              VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+      }
+      push_range.offset = 0;
+      push_range.size = desc.transient_shader_data_size;
+  }
+
+  VkPipelineLayoutCreateInfo pipeline_layout_info{};
+  pipeline_layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+  pipeline_layout_info.setLayoutCount = static_cast<uint32_t>(set_layouts.size());
+  pipeline_layout_info.pSetLayouts =
+      set_layouts.empty() ? nullptr : set_layouts.data();
+  if (desc.transient_shader_data_size > 0) {
+      pipeline_layout_info.pushConstantRangeCount = 1;
+      pipeline_layout_info.pPushConstantRanges = &push_range;
+  }
+  if (vkCreatePipelineLayout(logical_device_, &pipeline_layout_info, nullptr,
+                             &pipeline_layout_) != VK_SUCCESS) {
+      LOG_ERROR("Failed to create pipeline layout");
+      return false;
+  }
+  return true;
+}
+
+bool VulkanRHIPipeline::CreateComputePipeline(const RHIPipelineDesc& desc) {
+  const VkShaderModule compute_module = GetShaderModule(desc.compute_shader);
+  if (compute_module == VK_NULL_HANDLE) {
+    LOG_ERROR("Invalid compute shader");
+    return false;
+  }
+
+  VkPipelineShaderStageCreateInfo stage{};
+  stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+  stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+  stage.module = compute_module;
+  stage.pName = "main";
+
+  VkComputePipelineCreateInfo pipeline_info{};
+  pipeline_info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+  pipeline_info.stage = stage;
+  pipeline_info.layout = pipeline_layout_;
+  if (vkCreateComputePipelines(logical_device_, VK_NULL_HANDLE, 1,
+                               &pipeline_info, nullptr,
+                               &pipeline_) != VK_SUCCESS) {
+    LOG_ERROR("Failed to create compute pipeline");
+    return false;
+  }
+  return true;
+}
+
 VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& desc) {
     auto* vulkan_device = static_cast<VulkanRHIDevice*>(device);
     logical_device_ = vulkan_device->NativeDevice();
@@ -126,91 +224,11 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
         }
     }
 
-    uint32_t max_set = 0;
-    const bool has_descriptors = !desc.bind_group_bindings.empty();
-    for (const auto& binding : desc.bind_group_bindings) {
-        max_set = std::max(max_set, binding.set);
-    }
-
-    std::vector<VkDescriptorSetLayout> set_layouts;
-    if (has_descriptors) {
-        std::vector<std::vector<VkDescriptorSetLayoutBinding>> bindings_by_set(max_set + 1);
-        for (const auto& binding : desc.bind_group_bindings) {
-            VkDescriptorSetLayoutBinding vk_binding{};
-            vk_binding.binding = binding.binding;
-            vk_binding.descriptorType = ToVkDescriptorType(binding.descriptor_type);
-            vk_binding.descriptorCount = binding.descriptor_count;
-            vk_binding.stageFlags = ToVkShaderStages(binding.stage_flags);
-            bindings_by_set[binding.set].push_back(vk_binding);
-        }
-
-        descriptor_set_layouts_.resize(max_set + 1, VK_NULL_HANDLE);
-        set_layouts.resize(max_set + 1, VK_NULL_HANDLE);
-        for (uint32_t set = 0; set <= max_set; ++set) {
-            VkDescriptorSetLayoutCreateInfo layout_info{};
-            layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-            layout_info.bindingCount =
-                static_cast<uint32_t>(bindings_by_set[set].size());
-            layout_info.pBindings = bindings_by_set[set].empty() ?
-                nullptr : bindings_by_set[set].data();
-            if (vkCreateDescriptorSetLayout(logical_device_, &layout_info, nullptr,
-                                            &descriptor_set_layouts_[set]) != VK_SUCCESS) {
-                LOG_ERROR("Failed to create descriptor set layout {}", set);
-                return;
-            }
-            set_layouts[set] = descriptor_set_layouts_[set];
-        }
-    }
-
-    VkPushConstantRange push_range{};
-    if (desc.transient_shader_data_size > 0) {
-        push_range.stageFlags =
-            ToVkShaderStages(desc.transient_shader_data_stage_flags);
-        if (push_range.stageFlags == 0) {
-            push_range.stageFlags = bind_point_ == RHIPipelineBindPoint::Compute ?
-                VK_SHADER_STAGE_COMPUTE_BIT :
-                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-        }
-        push_range.offset = 0;
-        push_range.size = desc.transient_shader_data_size;
-    }
-
-    VkPipelineLayoutCreateInfo pipeline_layout_info{};
-    pipeline_layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    pipeline_layout_info.setLayoutCount = static_cast<uint32_t>(set_layouts.size());
-    pipeline_layout_info.pSetLayouts =
-        set_layouts.empty() ? nullptr : set_layouts.data();
-    if (desc.transient_shader_data_size > 0) {
-        pipeline_layout_info.pushConstantRangeCount = 1;
-        pipeline_layout_info.pPushConstantRanges = &push_range;
-    }
-    if (vkCreatePipelineLayout(logical_device_, &pipeline_layout_info, nullptr,
-                               &pipeline_layout_) != VK_SUCCESS) {
-        LOG_ERROR("Failed to create pipeline layout");
+    if (!CreateDescriptorSetLayouts(desc) || !CreatePipelineLayout(desc)) {
         return;
     }
-
     if (bind_point_ == RHIPipelineBindPoint::Compute) {
-        const VkShaderModule compute_module = GetShaderModule(desc.compute_shader);
-        if (compute_module == VK_NULL_HANDLE) {
-            LOG_ERROR("Invalid compute shader");
-            return;
-        }
-
-        VkPipelineShaderStageCreateInfo stage{};
-        stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-        stage.module = compute_module;
-        stage.pName = "main";
-
-        VkComputePipelineCreateInfo pipeline_info{};
-        pipeline_info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-        pipeline_info.stage = stage;
-        pipeline_info.layout = pipeline_layout_;
-        if (vkCreateComputePipelines(logical_device_, VK_NULL_HANDLE, 1,
-                                     &pipeline_info, nullptr, &pipeline_) != VK_SUCCESS) {
-            LOG_ERROR("Failed to create compute pipeline");
-        }
+        (void)CreateComputePipeline(desc);
         return;
     }
 

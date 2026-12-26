@@ -35,6 +35,10 @@ namespace leisure {
         RHIPipelineBindPoint GetBindPoint() const override { return bind_point_; }
 
     private:
+        bool CreateDescriptorSetLayouts(const RHIPipelineDesc& desc);
+        bool CreatePipelineLayout(const RHIPipelineDesc& desc);
+        bool CreateComputePipeline(const RHIPipelineDesc& desc);
+
         VkDevice logical_device_ = VK_NULL_HANDLE;
         VkPipeline pipeline_ = VK_NULL_HANDLE;
         VkPipelineLayout pipeline_layout_ = VK_NULL_HANDLE;
