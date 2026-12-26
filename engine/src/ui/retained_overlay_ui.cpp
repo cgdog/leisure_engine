@@ -7037,6 +7037,40 @@ void UiContext::ProcessNavigationEvents(
     }
 }
 
+namespace {
+
+bool IsInputEditNavigationKey(KeyCode key) {
+  return key == KeyCode::Left || key == KeyCode::Right ||
+         key == KeyCode::Home || key == KeyCode::End ||
+         key == KeyCode::Backspace || key == KeyCode::Delete;
+}
+
+std::optional<NavigationDirection> ResolveNavigationForKey(
+    const UiKeyEvent& key, bool focused_input_edit_key) {
+  switch (key.key) {
+    case KeyCode::Tab:
+      return (key.modifiers & ToMask(InputModifier::Shift)) != 0
+                 ? NavigationDirection::Previous
+                 : NavigationDirection::Next;
+    case KeyCode::Up:
+      return NavigationDirection::Up;
+    case KeyCode::Down:
+      return NavigationDirection::Down;
+    case KeyCode::Left:
+      return focused_input_edit_key ? std::nullopt
+                                    : std::optional<NavigationDirection>(
+                                          NavigationDirection::Left);
+    case KeyCode::Right:
+      return focused_input_edit_key ? std::nullopt
+                                    : std::optional<NavigationDirection>(
+                                          NavigationDirection::Right);
+    default:
+      return std::nullopt;
+  }
+}
+
+}  // namespace
+
 void UiContext::ProcessKeyEvents(
     std::span<const UiKeyEvent> events, UiInputResult* output) {
     UiInputResult& result = *output;
@@ -7059,51 +7093,23 @@ void UiContext::ProcessKeyEvents(
                     }
                 }
             }
-            std::optional<NavigationDirection> navigation;
             const bool focused_input_edit_key =
                 tree_.IsAlive(focused_) &&
                 std::holds_alternative<InputFieldData>(
                     tree_.GetChecked(focused_).data) &&
-                (key.key == KeyCode::Left || key.key == KeyCode::Right ||
-                 key.key == KeyCode::Home || key.key == KeyCode::End ||
-                 key.key == KeyCode::Backspace ||
-                 key.key == KeyCode::Delete);
-            switch (key.key) {
-                case KeyCode::Tab:
-                    navigation =
-                        (key.modifiers & ToMask(InputModifier::Shift)) != 0 ?
-                            NavigationDirection::Previous :
-                            NavigationDirection::Next;
-                    break;
-                case KeyCode::Up:
-                    navigation = NavigationDirection::Up;
-                    break;
-                case KeyCode::Down:
-                    navigation = NavigationDirection::Down;
-                    break;
-                case KeyCode::Left:
-                    if (!focused_input_edit_key) {
-                        navigation = NavigationDirection::Left;
-                    }
-                    break;
-                case KeyCode::Right:
-                    if (!focused_input_edit_key) {
-                        navigation = NavigationDirection::Right;
-                    }
-                    break;
-                case KeyCode::Escape:
-                    if (IsModalActive() && PopModal()) {
-                        result.keyboard_consumed = true;
-                        result.navigation_consumed = true;
-                    } else if (tree_.IsAlive(focused_)) {
-                        ClearFocus();
-                        result.keyboard_consumed = true;
-                        result.navigation_consumed = true;
-                    }
-                    break;
-                default:
-                    break;
+                IsInputEditNavigationKey(key.key);
+            if (key.key == KeyCode::Escape) {
+                if (IsModalActive() && PopModal()) {
+                    result.keyboard_consumed = true;
+                    result.navigation_consumed = true;
+                } else if (tree_.IsAlive(focused_)) {
+                    ClearFocus();
+                    result.keyboard_consumed = true;
+                    result.navigation_consumed = true;
+                }
             }
+            const std::optional<NavigationDirection> navigation =
+                ResolveNavigationForKey(key, focused_input_edit_key);
             const bool can_enter_ui = !keyboard_arrows_require_focus_ ||
                 key.key == KeyCode::Tab || tree_.IsAlive(focused_) || IsModalActive();
             if (navigation && can_enter_ui && MoveFocus(*navigation)) {
