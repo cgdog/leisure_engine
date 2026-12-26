@@ -324,6 +324,111 @@ RenderGraphBufferView GaussianSplatRenderer::SortGaussianKeys(
   return keys;
 }
 
+bool GaussianSplatRenderer::AddProjectionPass(
+    RenderGraph &graph, uint32_t image_index, const RenderFrameData &frame,
+    const std::vector<GaussianSplatSubmission> &submissions,
+    const RenderView &view, bool reference, uint32_t width, uint32_t height,
+    GaussianProjection *out) {
+  struct Job {
+    Chunk chunk;
+    uint32_t stride;
+    PassParameters params;
+  };
+  std::vector<Job> jobs;
+  uint32_t count = 0;
+  const Vec4 viewport(view.viewport.x * width, view.viewport.y * height,
+                      view.viewport.width * width,
+                      view.viewport.height * height);
+  if (viewport.z < 1 || viewport.w < 1)
+    return true;
+  for (const auto &instance : submissions) {
+    if (!(instance.layer_mask & view.layer_mask) ||
+        !instance.asset.IsValid() || instance.asset.index >= assets_.size())
+      continue;
+    const auto &asset = assets_[instance.asset.index];
+    if (!asset.live || asset.generation != instance.asset.generation)
+      continue;
+    if (!SupportedTransform(instance.model)) {
+      LOG_ERROR(
+          "Gaussian instance requires positive uniform scale, no shear");
+      continue;
+    }
+    const uint64_t total = uint64_t(count) + asset.count;
+    const uint64_t limit = std::min<uint64_t>(
+        4'000'000,
+        renderer_.device_->GetCapabilities().max_storage_buffer_range / 64);
+    if (total > limit) {
+      LOG_ERROR("Gaussian view exceeds output storage budget ({} > {})",
+                total, limit);
+      return false;
+    }
+    for (auto chunk : asset.chunks) {
+      PassParameters p;
+      p.SetMatrix4("modelView", view.frame.view * instance.model);
+      p.SetMatrix4("projection", view.frame.projection);
+      p.SetVector4("sourceRow0", Vec4(asset.basis[0], 0));
+      p.SetVector4("sourceRow1", Vec4(asset.basis[1], 0));
+      p.SetVector4("sourceRow2", Vec4(asset.basis[2], 0));
+      p.SetVector4("cameraLocal", glm::inverse(instance.model) *
+                                      Vec4(view.frame.camera_pos, 1));
+      p.SetVector4("viewport", viewport);
+      p.SetVector4("tint", instance.tint);
+      const auto &s = frame.gaussian_settings;
+      p.SetVector4("quality", Vec4(std::max(s.filter_variance, 0.0f),
+                                   std::clamp(s.alpha_min, 1e-6f, 0.99f),
+                                   std::clamp(s.alpha_max, 0.0f, 0.999f),
+                                   std::clamp(s.max_radius, 1.0f, 65536.0f)));
+      p.SetInt("count", chunk.count);
+      p.SetInt("outputOffset", count);
+      p.SetInt("shStride", asset.stride);
+      p.SetInt("degree",
+               std::min(asset.degree, s.max_sh_degree) | (reference ? 4 : 0));
+      jobs.push_back({chunk, asset.stride, std::move(p)});
+      count += chunk.count;
+    }
+  }
+  if (!count)
+    return true;
+  const auto projected = Buffer(graph, count, 64, "Gaussian projected");
+  const auto key_buffer = Buffer(graph, count, 8, "Gaussian keys");
+  struct ProjectData {
+    RenderGraphBufferView projected, keys;
+  };
+  const auto projection = graph.AddPass<ProjectData>(
+      "GS Project and SH",
+      [=](RenderGraphPassBuilder &b, ProjectData &d) {
+        for (const auto &job : jobs) {
+          b.ReadStorageBuffer(job.chunk.geometry,
+                              {0, size_t(job.chunk.count) * 48});
+          b.ReadStorageBuffer(job.chunk.sh,
+                              {0, size_t(job.chunk.count) * job.stride * 4});
+        }
+        d.projected = b.WriteStorageBuffer(projected);
+        d.keys = b.WriteStorageBuffer(key_buffer);
+      },
+      [=, this](const ProjectData &d, const RenderGraphContext &c) {
+        for (const auto &job : jobs) {
+          auto p = job.params;
+          Bind(p, "gGeometry", job.chunk.geometry,
+               size_t(job.chunk.count) * 48);
+          Bind(p, "gSH", job.chunk.sh,
+               size_t(job.chunk.count) * job.stride * 4);
+          Bind(p, "gProjected", c.ResolveBuffer(d.projected),
+               size_t(count) * 64);
+          Bind(p, "gKeys", c.ResolveBuffer(d.keys), size_t(count) * 8);
+          if (!renderer_.DispatchCompute(c.command_buffer, project_,
+                                         Groups(job.chunk.count), 1, 1, p))
+            return false;
+        }
+        return true;
+      });
+  out->projected = projection.projected;
+  out->keys = projection.keys;
+  out->count = count;
+  out->viewport = viewport;
+  return true;
+}
+
 SceneRenderGraphOutputs GaussianSplatRenderer::AddPasses(
     RenderGraph &graph, uint32_t image_index, const RenderFrameData &frame,
     SceneRenderGraphOutputs inputs, uint32_t width, uint32_t height) {
@@ -349,99 +454,15 @@ SceneRenderGraphOutputs GaussianSplatRenderer::AddPasses(
     views.push_back(view);
   }
   for (const auto &view : views) {
-    struct Job {
-      Chunk chunk;
-      uint32_t stride;
-      PassParameters params;
-    };
-    std::vector<Job> jobs;
-    uint32_t count = 0;
-    const Vec4 viewport(view.viewport.x * width, view.viewport.y * height,
-                        view.viewport.width * width,
-                        view.viewport.height * height);
-    if (viewport.z < 1 || viewport.w < 1)
-      continue;
-    for (const auto &instance : submissions) {
-      if (!(instance.layer_mask & view.layer_mask) ||
-          !instance.asset.IsValid() || instance.asset.index >= assets_.size())
-        continue;
-      const auto &asset = assets_[instance.asset.index];
-      if (!asset.live || asset.generation != instance.asset.generation)
-        continue;
-      if (!SupportedTransform(instance.model)) {
-        LOG_ERROR(
-            "Gaussian instance requires positive uniform scale, no shear");
-        continue;
-      }
-      const uint64_t total = uint64_t(count) + asset.count;
-      const uint64_t limit = std::min<uint64_t>(
-          4'000'000,
-          renderer_.device_->GetCapabilities().max_storage_buffer_range / 64);
-      if (total > limit) {
-        LOG_ERROR("Gaussian view exceeds output storage budget ({} > {})",
-                  total, limit);
-        return {};
-      }
-      for (auto chunk : asset.chunks) {
-        PassParameters p;
-        p.SetMatrix4("modelView", view.frame.view * instance.model);
-        p.SetMatrix4("projection", view.frame.projection);
-        p.SetVector4("sourceRow0", Vec4(asset.basis[0], 0));
-        p.SetVector4("sourceRow1", Vec4(asset.basis[1], 0));
-        p.SetVector4("sourceRow2", Vec4(asset.basis[2], 0));
-        p.SetVector4("cameraLocal", glm::inverse(instance.model) *
-                                        Vec4(view.frame.camera_pos, 1));
-        p.SetVector4("viewport", viewport);
-        p.SetVector4("tint", instance.tint);
-        const auto &s = frame.gaussian_settings;
-        p.SetVector4("quality", Vec4(std::max(s.filter_variance, 0.0f),
-                                     std::clamp(s.alpha_min, 1e-6f, 0.99f),
-                                     std::clamp(s.alpha_max, 0.0f, 0.999f),
-                                     std::clamp(s.max_radius, 1.0f, 65536.0f)));
-        p.SetInt("count", chunk.count);
-        p.SetInt("outputOffset", count);
-        p.SetInt("shStride", asset.stride);
-        p.SetInt("degree",
-                 std::min(asset.degree, s.max_sh_degree) | (reference ? 4 : 0));
-        jobs.push_back({chunk, asset.stride, std::move(p)});
-        count += chunk.count;
-      }
+    GaussianProjection projection;
+    if (!AddProjectionPass(graph, image_index, frame, submissions, view,
+                           reference, width, height, &projection)) {
+      return {};
     }
-    if (!count)
+    if (!projection.count)
       continue;
-    const auto projected = Buffer(graph, count, 64, "Gaussian projected");
-    const auto key_buffer = Buffer(graph, count, 8, "Gaussian keys");
-    struct ProjectData {
-      RenderGraphBufferView projected, keys;
-    };
-    const auto projection = graph.AddPass<ProjectData>(
-        "GS Project and SH",
-        [=](RenderGraphPassBuilder &b, ProjectData &d) {
-          for (const auto &job : jobs) {
-            b.ReadStorageBuffer(job.chunk.geometry,
-                                {0, size_t(job.chunk.count) * 48});
-            b.ReadStorageBuffer(job.chunk.sh,
-                                {0, size_t(job.chunk.count) * job.stride * 4});
-          }
-          d.projected = b.WriteStorageBuffer(projected);
-          d.keys = b.WriteStorageBuffer(key_buffer);
-        },
-        [=, this](const ProjectData &d, const RenderGraphContext &c) {
-          for (const auto &job : jobs) {
-            auto p = job.params;
-            Bind(p, "gGeometry", job.chunk.geometry,
-                 size_t(job.chunk.count) * 48);
-            Bind(p, "gSH", job.chunk.sh,
-                 size_t(job.chunk.count) * job.stride * 4);
-            Bind(p, "gProjected", c.ResolveBuffer(d.projected),
-                 size_t(count) * 64);
-            Bind(p, "gKeys", c.ResolveBuffer(d.keys), size_t(count) * 8);
-            if (!renderer_.DispatchCompute(c.command_buffer, project_,
-                                           Groups(job.chunk.count), 1, 1, p))
-              return false;
-          }
-          return true;
-        });
+    const uint32_t count = projection.count;
+    const Vec4 viewport = projection.viewport;
     RenderGraphBufferView keys = SortGaussianKeys(
         graph, projection.keys, count, Groups(count),
         frame.gaussian_settings.sort);

@@ -38,6 +38,17 @@ private:
   bool Raster(const RenderGraphContext &context, TextureHandle color,
               TextureHandle depth, BufferHandle projected, BufferHandle keys,
               uint32_t count, Vec4 viewport);
+  struct GaussianProjection {
+    RenderGraphBufferView projected, keys;
+    uint32_t count = 0;
+    Vec4 viewport;
+  };
+  bool AddProjectionPass(RenderGraph &graph, uint32_t image_index,
+                         const RenderFrameData &frame,
+                         const std::vector<GaussianSplatSubmission> &submissions,
+                         const RenderView &view, bool reference,
+                         uint32_t width, uint32_t height,
+                         GaussianProjection *out);
   RenderGraphBufferView SortGaussianKeys(RenderGraph &graph,
                                            RenderGraphBufferView keys,
                                            uint32_t count, uint32_t groups,
