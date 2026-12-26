@@ -375,15 +375,17 @@ bool SelectD3D12Adapter(IDXGIFactory6* factory,
 
 }  // namespace
 
-bool D3D12RHIDevice::Initialize() {
-  if (device_) {
-    return true;
-  }
+namespace {
 
+struct D3D12DebugFeatureSetup {
   UINT factory_flags = 0;
   bool debug_layer_enabled = false;
   bool dred_enabled = false;
-  if (config_.enable_debug_validation) {
+};
+
+D3D12DebugFeatureSetup EnableD3D12DebugFeatures(bool enable) {
+  D3D12DebugFeatureSetup setup;
+  if (enable) {
     ComPtr<ID3D12DeviceRemovedExtendedDataSettings1> dred_settings;
     if (SUCCEEDED(
             D3D12GetDebugInterface(IID_PPV_ARGS(&dred_settings)))) {
@@ -392,24 +394,36 @@ bool D3D12RHIDevice::Initialize() {
       dred_settings->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
       dred_settings->SetBreadcrumbContextEnablement(
           D3D12_DRED_ENABLEMENT_FORCED_ON);
-      dred_enabled = true;
+      setup.dred_enabled = true;
     } else {
       LOG_WARN("D3D12 DRED was requested but is unavailable");
     }
     ComPtr<ID3D12Debug> debug;
     if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) {
       debug->EnableDebugLayer();
-      factory_flags |= DXGI_CREATE_FACTORY_DEBUG;
-      debug_layer_enabled = true;
+      setup.factory_flags |= DXGI_CREATE_FACTORY_DEBUG;
+      setup.debug_layer_enabled = true;
     } else {
       LOG_WARN("D3D12 debug layer was requested but is unavailable");
     }
   }
-  if (!CheckHR(CreateDXGIFactory2(factory_flags, IID_PPV_ARGS(&factory_)),
+  return setup;
+}
+
+}  // namespace
+
+bool D3D12RHIDevice::Initialize() {
+  if (device_) {
+    return true;
+  }
+
+  const D3D12DebugFeatureSetup debug_setup =
+      EnableD3D12DebugFeatures(config_.enable_debug_validation);
+  if (!CheckHR(CreateDXGIFactory2(debug_setup.factory_flags,
+                                  IID_PPV_ARGS(&factory_)),
                "DXGI factory creation")) {
     return false;
   }
-
   if (!SelectD3D12Adapter(factory_.Get(), config_, adapter_)) {
     return false;
   }
@@ -456,7 +470,7 @@ bool D3D12RHIDevice::Initialize() {
       LOG_WARN("D3D12 InfoQueue was requested but is unavailable");
     }
     LOG_INFO("D3D12 diagnostics: DebugLayer={}, DRED={}, InfoQueue={}",
-             debug_layer_enabled, dred_enabled,
+             debug_setup.debug_layer_enabled, debug_setup.dred_enabled,
              static_cast<bool>(info_queue_));
   }
 
