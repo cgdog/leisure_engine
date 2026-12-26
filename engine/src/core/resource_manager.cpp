@@ -1226,6 +1226,136 @@ MeshResourceHandle ResourceManager::LoadMesh(const std::string &path) {
   }
 }
 
+namespace {
+
+template <typename Node, typename Mesh, typename RootIndex, typename Bounds>
+void ImportFilmboxNodes(const ufbx_scene* scene, std::vector<Node>& nodes,
+                        std::vector<RootIndex>& scene_root_nodes,
+                        const std::vector<Mesh>& meshes, Bounds& bounds) {
+  nodes.resize(scene->nodes.count);
+  for (const ufbx_node *source : scene->nodes) {
+    if (!source || source->typed_id >= nodes.size()) {
+      continue;
+    }
+    auto &node = nodes[source->typed_id];
+    node.name.assign(source->name.data, source->name.length);
+    node.parent_index =
+        source->parent ? static_cast<int32_t>(source->parent->typed_id) : -1;
+    node.mesh_index =
+        source->mesh ? static_cast<int32_t>(source->mesh->typed_id) : -1;
+    if (source->mesh && source->mesh->skin_deformers.count > 0 &&
+        source->mesh->skin_deformers.data[0]) {
+      node.skin_index =
+          static_cast<int32_t>(source->mesh->skin_deformers.data[0]->typed_id);
+    }
+    const ufbx_transform &transform = source->local_transform;
+    node.transform.translation =
+        Vec3(static_cast<float>(transform.translation.x),
+             static_cast<float>(transform.translation.y),
+             static_cast<float>(transform.translation.z));
+    node.transform.rotation = Quat(static_cast<float>(transform.rotation.w),
+                                   static_cast<float>(transform.rotation.x),
+                                   static_cast<float>(transform.rotation.y),
+                                   static_cast<float>(transform.rotation.z));
+    node.transform.scale = Vec3(static_cast<float>(transform.scale.x),
+                                static_cast<float>(transform.scale.y),
+                                static_cast<float>(transform.scale.z));
+    for (const ufbx_node *child : source->children) {
+      node.children.push_back(child->typed_id);
+    }
+    if (node.parent_index < 0) {
+      scene_root_nodes.push_back(source->typed_id);
+    }
+  }
+
+  for (const auto &node : nodes) {
+    if (node.mesh_index >= 0 &&
+        node.mesh_index < static_cast<int32_t>(meshes.size())) {
+      MergeTransformedBounds(&bounds,
+                             meshes[node.mesh_index].GetBounds(),
+                             node.transform.ToMatrix());
+    }
+  }
+}
+
+template <typename Animations, typename Diagnostics>
+void ImportFilmboxAnimations(const ufbx_scene* scene, Animations& animations,
+                             Diagnostics& diagnostics) {
+  for (const ufbx_anim_stack *stack : scene->anim_stacks) {
+    if (!stack || !stack->anim) {
+      continue;
+    }
+    ufbx_bake_opts bake_options{};
+    bake_options.trim_start_time = true;
+    bake_options.resample_rate = 30.0;
+    bake_options.key_reduction_enabled = true;
+    bake_options.key_reduction_rotation = true;
+    ufbx_error bake_error{};
+    ufbx_baked_anim *baked =
+        ufbx_bake_anim(scene, stack->anim, &bake_options, &bake_error);
+    if (!baked) {
+      char buffer[1024]{};
+      ufbx_format_error(buffer, sizeof(buffer), &bake_error);
+      diagnostics.push_back({
+          .kind = "animation",
+          .source_index = static_cast<int32_t>(stack->typed_id),
+          .detail = std::string("Failed to bake FBX animation: ") + buffer,
+      });
+      continue;
+    }
+
+    ModelAnimationClip clip;
+    clip.name.assign(stack->name.data, stack->name.length);
+    clip.duration = static_cast<float>(baked->playback_duration);
+    auto append_vec3_channel = [&](const ufbx_baked_node &node,
+                                   const ufbx_baked_vec3_list &keys,
+                                   ModelAnimationPath path_kind) {
+      if (keys.count == 0) {
+        return;
+      }
+      ModelAnimationChannel channel;
+      channel.node_index = node.typed_id;
+      channel.path = path_kind;
+      channel.interpolation = AnimationInterpolation::Linear;
+      channel.times.reserve(keys.count);
+      channel.values.reserve(keys.count);
+      for (const ufbx_baked_vec3 &key : keys) {
+        channel.times.push_back(static_cast<float>(key.time));
+        channel.values.emplace_back(static_cast<float>(key.value.x),
+                                    static_cast<float>(key.value.y),
+                                    static_cast<float>(key.value.z), 0.0f);
+      }
+      clip.channels.push_back(std::move(channel));
+    };
+    for (const ufbx_baked_node &node : baked->nodes) {
+      append_vec3_channel(node, node.translation_keys,
+                          ModelAnimationPath::Translation);
+      if (node.rotation_keys.count > 0) {
+        ModelAnimationChannel channel;
+        channel.node_index = node.typed_id;
+        channel.path = ModelAnimationPath::Rotation;
+        channel.interpolation = AnimationInterpolation::Linear;
+        channel.times.reserve(node.rotation_keys.count);
+        channel.values.reserve(node.rotation_keys.count);
+        for (const ufbx_baked_quat &key : node.rotation_keys) {
+          channel.times.push_back(static_cast<float>(key.time));
+          channel.values.emplace_back(
+              static_cast<float>(key.value.x), static_cast<float>(key.value.y),
+              static_cast<float>(key.value.z), static_cast<float>(key.value.w));
+        }
+        clip.channels.push_back(std::move(channel));
+      }
+      append_vec3_channel(node, node.scale_keys, ModelAnimationPath::Scale);
+    }
+    ufbx_free_baked_anim(baked);
+    if (!clip.channels.empty()) {
+      animations.push_back(std::move(clip));
+    }
+  }
+}
+
+}  // namespace
+
 std::unique_ptr<ModelResource>
 ResourceManager::ImportFilmboxModel(const std::string &path,
                                     const ResourceLocation &source_location) {
@@ -1591,122 +1721,12 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
     }
   }
 
-  model->nodes_.resize(scene->nodes.count);
-  for (const ufbx_node *source : scene->nodes) {
-    if (!source || source->typed_id >= model->nodes_.size()) {
-      continue;
-    }
-    ModelNodeData &node = model->nodes_[source->typed_id];
-    node.name.assign(source->name.data, source->name.length);
-    node.parent_index =
-        source->parent ? static_cast<int32_t>(source->parent->typed_id) : -1;
-    node.mesh_index =
-        source->mesh ? static_cast<int32_t>(source->mesh->typed_id) : -1;
-    if (source->mesh && source->mesh->skin_deformers.count > 0 &&
-        source->mesh->skin_deformers.data[0]) {
-      node.skin_index =
-          static_cast<int32_t>(source->mesh->skin_deformers.data[0]->typed_id);
-    }
-    const ufbx_transform &transform = source->local_transform;
-    node.transform.translation =
-        Vec3(static_cast<float>(transform.translation.x),
-             static_cast<float>(transform.translation.y),
-             static_cast<float>(transform.translation.z));
-    node.transform.rotation = Quat(static_cast<float>(transform.rotation.w),
-                                   static_cast<float>(transform.rotation.x),
-                                   static_cast<float>(transform.rotation.y),
-                                   static_cast<float>(transform.rotation.z));
-    node.transform.scale = Vec3(static_cast<float>(transform.scale.x),
-                                static_cast<float>(transform.scale.y),
-                                static_cast<float>(transform.scale.z));
-    for (const ufbx_node *child : source->children) {
-      node.children.push_back(child->typed_id);
-    }
-    if (node.parent_index < 0) {
-      model->scene_root_nodes_.push_back(source->typed_id);
-    }
-  }
+  ImportFilmboxNodes(scene, model->nodes_, model->scene_root_nodes_,
+                     model->meshes_, model->bounds_);
 
-  for (const ModelNodeData &node : model->nodes_) {
-    if (node.mesh_index >= 0 &&
-        node.mesh_index < static_cast<int32_t>(model->meshes_.size())) {
-      MergeTransformedBounds(&model->bounds_,
-                             model->meshes_[node.mesh_index].GetBounds(),
-                             node.transform.ToMatrix());
-    }
-  }
+  ImportFilmboxAnimations(scene, model->animations_,
+                          model->subresource_diagnostics_);
 
-  for (const ufbx_anim_stack *stack : scene->anim_stacks) {
-    if (!stack || !stack->anim) {
-      continue;
-    }
-    ufbx_bake_opts bake_options{};
-    bake_options.trim_start_time = true;
-    bake_options.resample_rate = 30.0;
-    bake_options.key_reduction_enabled = true;
-    bake_options.key_reduction_rotation = true;
-    ufbx_error bake_error{};
-    ufbx_baked_anim *baked =
-        ufbx_bake_anim(scene, stack->anim, &bake_options, &bake_error);
-    if (!baked) {
-      char buffer[1024]{};
-      ufbx_format_error(buffer, sizeof(buffer), &bake_error);
-      model->subresource_diagnostics_.push_back({
-          .kind = "animation",
-          .source_index = static_cast<int32_t>(stack->typed_id),
-          .detail = std::string("Failed to bake FBX animation: ") + buffer,
-      });
-      continue;
-    }
-
-    ModelAnimationClip clip;
-    clip.name.assign(stack->name.data, stack->name.length);
-    clip.duration = static_cast<float>(baked->playback_duration);
-    auto append_vec3_channel = [&](const ufbx_baked_node &node,
-                                   const ufbx_baked_vec3_list &keys,
-                                   ModelAnimationPath path_kind) {
-      if (keys.count == 0) {
-        return;
-      }
-      ModelAnimationChannel channel;
-      channel.node_index = node.typed_id;
-      channel.path = path_kind;
-      channel.interpolation = AnimationInterpolation::Linear;
-      channel.times.reserve(keys.count);
-      channel.values.reserve(keys.count);
-      for (const ufbx_baked_vec3 &key : keys) {
-        channel.times.push_back(static_cast<float>(key.time));
-        channel.values.emplace_back(static_cast<float>(key.value.x),
-                                    static_cast<float>(key.value.y),
-                                    static_cast<float>(key.value.z), 0.0f);
-      }
-      clip.channels.push_back(std::move(channel));
-    };
-    for (const ufbx_baked_node &node : baked->nodes) {
-      append_vec3_channel(node, node.translation_keys,
-                          ModelAnimationPath::Translation);
-      if (node.rotation_keys.count > 0) {
-        ModelAnimationChannel channel;
-        channel.node_index = node.typed_id;
-        channel.path = ModelAnimationPath::Rotation;
-        channel.interpolation = AnimationInterpolation::Linear;
-        channel.times.reserve(node.rotation_keys.count);
-        channel.values.reserve(node.rotation_keys.count);
-        for (const ufbx_baked_quat &key : node.rotation_keys) {
-          channel.times.push_back(static_cast<float>(key.time));
-          channel.values.emplace_back(
-              static_cast<float>(key.value.x), static_cast<float>(key.value.y),
-              static_cast<float>(key.value.z), static_cast<float>(key.value.w));
-        }
-        clip.channels.push_back(std::move(channel));
-      }
-      append_vec3_channel(node, node.scale_keys, ModelAnimationPath::Scale);
-    }
-    ufbx_free_baked_anim(baked);
-    if (!clip.channels.empty()) {
-      model->animations_.push_back(std::move(clip));
-    }
-  }
   model->loaded_ = !model->meshes_.empty() && !model->nodes_.empty();
   if (!model->loaded_) {
     SetLastError("FBX contains no loadable model data: '" + path + "'");
