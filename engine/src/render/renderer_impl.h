@@ -562,9 +562,10 @@ private:
   SceneRenderGraphOutputs AddLayeredTransparentPasses(
       RenderGraph *graph, uint32_t image_index, std::optional<FrameParams> lens,
       LayeredTransparentPassContext context);
-  RenderGraphTextureView AddColorSnapshotPass(
+  RenderGraphTextureView AddSnapshotPass(
       RenderGraph *graph, uint32_t image_index,
-      RenderGraphTextureView source, RenderGraphTextureHandle output);
+      RenderGraphTextureView source, RenderGraphTextureHandle output,
+      TechniqueHandle technique, const std::string &pass_name);
   TextureHandle CreateRenderTextureWithUsage(const RenderTextureDesc &desc, RHITextureUsage extra);
   void RetireTextureResource(TextureResource resource);
   void AddStillPhotoPasses(RenderGraph *graph, uint32_t image_index,

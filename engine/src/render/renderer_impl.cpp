@@ -5608,27 +5608,28 @@ Renderer::ResolveForwardSceneInputs() const {
   return inputs;
 }
 
-RenderGraphTextureView Renderer::AddColorSnapshotPass(
+RenderGraphTextureView Renderer::AddSnapshotPass(
     RenderGraph *graph, uint32_t image_index,
-    RenderGraphTextureView source, RenderGraphTextureHandle output) {
+    RenderGraphTextureView source, RenderGraphTextureHandle output,
+    TechniqueHandle technique, const std::string &pass_name) {
   struct CopyPassData {
     RenderGraphTextureView source;
     RenderGraphTextureView output;
   };
   const CopyPassData copied = graph->AddPass<CopyPassData>(
-      "Scene Color Snapshot",
+      pass_name,
       [source, output](RenderGraphPassBuilder &builder, CopyPassData &data) {
         data.source = builder.ReadSampledTexture(source);
         data.output = builder.WriteColor(
             output, RenderGraphAttachmentOps::DontCareStore());
       },
-      [this, image_index](const CopyPassData &data,
+      [this, image_index, technique](const CopyPassData &data,
                           const RenderGraphContext &context) {
         PassParameters parameters;
         parameters.SetTexture(leisure::ParameterId::Literal("gSource"),
                               context.ResolveTexture(data.source));
         FullscreenPassDesc desc;
-        desc.technique = presentation_pipeline_;
+        desc.technique = technique;
         desc.color_target = context.ResolveTexture(data.output);
         desc.parameters = std::move(parameters);
         desc.color_attachment_ops = RenderGraphAttachmentOps::DontCareStore();
@@ -5712,8 +5713,9 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph, uint
           return RenderScenePass(context.command_buffer, image_index, desc);
         });
 
-    const RenderGraphTextureView copied = AddColorSnapshotPass(
-        graph, image_index, opaque.color, composited_color);
+    const RenderGraphTextureView copied = AddSnapshotPass(
+        graph, image_index, opaque.color, composited_color,
+        presentation_pipeline_, "Scene Color Snapshot");
     RenderGraphTextureView copied_scene_depth;
     if (uses_scene_depth) {
       RenderTextureDesc depth_snapshot_desc;
@@ -5724,34 +5726,9 @@ SceneRenderGraphOutputs Renderer::AddForwardScenePasses(RenderGraph *graph, uint
       const RenderGraphTextureHandle depth_snapshot =
           graph->CreateTexture(depth_snapshot_desc);
 
-      struct DepthSnapshotPassData {
-        RenderGraphTextureView source;
-        RenderGraphTextureView output;
-      };
-      const DepthSnapshotPassData depth_copied =
-          graph->AddPass<DepthSnapshotPassData>(
-              "Scene Depth Snapshot",
-              [opaque, depth_snapshot](RenderGraphPassBuilder &builder,
-                                       DepthSnapshotPassData &data) {
-                data.source = builder.ReadSampledTexture(opaque.depth);
-                data.output = builder.WriteColor(
-                    depth_snapshot, RenderGraphAttachmentOps::DontCareStore());
-              },
-              [this, image_index](const DepthSnapshotPassData &data,
-                                  const RenderGraphContext &context) {
-                PassParameters parameters;
-                parameters.SetTexture(leisure::ParameterId::Literal("gSource"),
-                                      context.ResolveTexture(data.source));
-                FullscreenPassDesc desc;
-                desc.technique = depth_snapshot_pipeline_;
-                desc.color_target = context.ResolveTexture(data.output);
-                desc.parameters = std::move(parameters);
-                desc.color_attachment_ops =
-                    RenderGraphAttachmentOps::DontCareStore();
-                return RenderFullscreenPass(context.command_buffer, image_index,
-                                            desc);
-              });
-      copied_scene_depth = depth_copied.output;
+      copied_scene_depth = AddSnapshotPass(
+          graph, image_index, opaque.depth, depth_snapshot,
+          depth_snapshot_pipeline_, "Scene Depth Snapshot");
     }
 
     RenderGraphTextureView gaussian_color = copied;
@@ -5912,8 +5889,10 @@ SceneRenderGraphOutputs Renderer::AddLayeredTransparentPasses(
       snapshot_desc.height = std::max(1u, snapshot_desc.height / 2u);
       const RenderGraphTextureHandle layer_snapshot =
           graph->CreateTexture(snapshot_desc);
-      layer_scene_color = AddColorSnapshotPass(
-          graph, image_index, context.current_color, layer_snapshot);
+      layer_scene_color = AddSnapshotPass(
+          graph, image_index, context.current_color, layer_snapshot,
+          presentation_pipeline_,
+          "Composited Scene Snapshot " + std::to_string(priority));
     }
     const RenderGraphTextureView current_color = context.current_color;
     const RenderGraphTextureView current_depth = context.current_depth;
