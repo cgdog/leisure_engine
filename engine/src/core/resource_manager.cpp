@@ -1783,6 +1783,52 @@ std::vector<TextureMipSemantic> ResolveTextureMipSemantics(
 
 }  // namespace
 
+namespace {
+
+void ConvertEmbeddedImageToRgba(const tinygltf::Image& image, int& width,
+                                 int& height,
+                                 std::vector<uint8_t>& pixel_data) {
+  width = static_cast<int>(image.width);
+  height = static_cast<int>(image.height);
+  int channels = static_cast<int>(image.component);
+  if (channels == 0)
+    channels = 4;
+
+  // Always convert to RGBA for GPU upload consistency
+  if (channels == 4) {
+    pixel_data.assign(image.image.begin(), image.image.end());
+  } else {
+    // Expand 1/2/3-channel data to RGBA
+    pixel_data.resize(static_cast<size_t>(width) * height * 4, 255);
+    for (size_t pixel_index = 0;
+         pixel_index < static_cast<size_t>(width) * height;
+         ++pixel_index) {
+      for (int c = 0; c < channels; ++c) {
+        pixel_data[pixel_index * 4 + c] =
+            image.image[pixel_index * channels + c];
+      }
+    }
+  }
+}
+
+template <typename TexturePtr, typename Textures, typename CacheKeys,
+          typename IndexMap>
+int AppendPendingKhronosTexture(TexturePtr texture, const std::string& cache_key,
+                                Textures& textures, CacheKeys& cache_keys,
+                                IndexMap& indices) {
+  const auto pending = indices.find(cache_key);
+  if (pending != indices.end()) {
+    return pending->second;
+  }
+  const int pending_index = static_cast<int>(textures.size());
+  indices.emplace(cache_key, pending_index);
+  cache_keys.push_back(cache_key);
+  textures.push_back(std::move(texture));
+  return pending_index;
+}
+
+}  // namespace
+
 void ResourceManager::ImportKhronosTextures(
     const tinygltf::Model &gltf, const std::string &resolved_path,
     const ResourceLocation &resolution, ModelResource *model,
@@ -1838,28 +1884,10 @@ void ResourceManager::ImportKhronosTextures(
     if (!image.image.empty()) {
       // Embedded image — copy data out to ensure pointer stability
       // (image.image is inside tinygltf::Model and may be relocated)
-      int width = static_cast<int>(image.width);
-      int height = static_cast<int>(image.height);
-      int channels = static_cast<int>(image.component);
-      if (channels == 0)
-        channels = 4;
-
-      // Always convert to RGBA for GPU upload consistency
+      int width = 0;
+      int height = 0;
       std::vector<uint8_t> pixel_data;
-      if (channels == 4) {
-        pixel_data.assign(image.image.begin(), image.image.end());
-      } else {
-        // Expand 1/2/3-channel data to RGBA
-        pixel_data.resize(static_cast<size_t>(width) * height * 4, 255);
-        for (size_t pixel_index = 0;
-             pixel_index < static_cast<size_t>(width) * height;
-             ++pixel_index) {
-          for (int c = 0; c < channels; ++c) {
-            pixel_data[pixel_index * 4 + c] =
-                image.image[pixel_index * channels + c];
-          }
-        }
-      }
+      ConvertEmbeddedImageToRgba(image, width, height, pixel_data);
 
       texture = std::make_unique<Texture>();
       texture->path_ = resolved_path + "::texture_" + std::to_string(i);
@@ -1966,16 +1994,9 @@ void ResourceManager::ImportKhronosTextures(
     if (texture && texture->IsLoaded()) {
       const std::string cache_key =
           BuildTextureCacheKey(texture->GetPath(), texture_semantics[i]);
-      auto pending = pending_texture_indices.find(cache_key);
-      if (pending != pending_texture_indices.end()) {
-        gltf_tex_to_pending[i] = pending->second;
-      } else {
-        const int pending_index = static_cast<int>(pending_textures.size());
-        pending_texture_indices.emplace(cache_key, pending_index);
-        pending_texture_cache_keys.push_back(cache_key);
-        pending_textures.push_back(std::move(texture));
-        gltf_tex_to_pending[i] = pending_index;
-      }
+      gltf_tex_to_pending[i] = AppendPendingKhronosTexture(
+          std::move(texture), cache_key, pending_textures,
+          pending_texture_cache_keys, pending_texture_indices);
       LOG_DEBUG("glTF texture loaded: texture[{}] -> pending[{}]", i,
                 gltf_tex_to_pending[i]);
     }
