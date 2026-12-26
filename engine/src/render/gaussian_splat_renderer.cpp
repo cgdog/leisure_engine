@@ -269,6 +269,61 @@ GaussianSplatRenderer::Transfer(RenderGraph &graph, uint32_t image_index,
       .output;
 }
 
+RenderGraphBufferView GaussianSplatRenderer::SortGaussianKeys(
+    RenderGraph &graph, RenderGraphBufferView keys, uint32_t count,
+    uint32_t groups, bool sort_enabled) {
+  for (uint32_t shift = 0; sort_enabled && shift < 32;
+       shift += 4) {
+    auto histogram = Buffer(graph, groups * 16, 4, "Gaussian histogram");
+    struct SortData {
+      RenderGraphBufferView keys, offsets, output;
+    };
+    const auto hist = graph.AddPass<SortData>(
+        "GS Histogram",
+        [=](RenderGraphPassBuilder &b, SortData &d) {
+          d.keys = b.ReadStorageBuffer(keys);
+          d.output = b.WriteStorageBuffer(histogram);
+        },
+        [=, this](const SortData &d, const RenderGraphContext &c) {
+          PassParameters p;
+          p.SetInt("count", count);
+          p.SetInt("groups", groups);
+          p.SetInt("shift", shift);
+          Bind(p, "gKeys", c.ResolveBuffer(d.keys), size_t(count) * 8);
+          Bind(p, "gHistogram", c.ResolveBuffer(d.output),
+               size_t(groups) * 16 * 4);
+          return renderer_.DispatchCompute(c.command_buffer, histogram_,
+                                           groups, 1, 1, p);
+        });
+    auto offsets = Scan(graph, hist.output, groups * 16);
+    auto output = Buffer(graph, count, 8, "Gaussian sorted keys");
+    keys = graph
+               .AddPass<SortData>(
+                   "GS Stable Scatter",
+                   [=](RenderGraphPassBuilder &b, SortData &d) {
+                     d.keys = b.ReadStorageBuffer(keys);
+                     d.offsets = b.ReadStorageBuffer(offsets);
+                     d.output = b.WriteStorageBuffer(output);
+                   },
+                   [=, this](const SortData &d, const RenderGraphContext &c) {
+                     PassParameters p;
+                     p.SetInt("count", count);
+                     p.SetInt("groups", groups);
+                     p.SetInt("shift", shift);
+                     Bind(p, "gKeys", c.ResolveBuffer(d.keys),
+                          size_t(count) * 8);
+                     Bind(p, "gOffsets", c.ResolveBuffer(d.offsets),
+                          size_t(groups) * 16 * 4);
+                     Bind(p, "gOutput", c.ResolveBuffer(d.output),
+                          size_t(count) * 8);
+                     return renderer_.DispatchCompute(
+                         c.command_buffer, scatter_, groups, 1, 1, p);
+                   })
+               .output;
+  }
+  return keys;
+}
+
 SceneRenderGraphOutputs GaussianSplatRenderer::AddPasses(
     RenderGraph &graph, uint32_t image_index, const RenderFrameData &frame,
     SceneRenderGraphOutputs inputs, uint32_t width, uint32_t height) {
@@ -387,57 +442,9 @@ SceneRenderGraphOutputs GaussianSplatRenderer::AddPasses(
           }
           return true;
         });
-    RenderGraphBufferView keys = projection.keys;
-    const uint32_t groups = Groups(count);
-    for (uint32_t shift = 0; frame.gaussian_settings.sort && shift < 32;
-         shift += 4) {
-      auto histogram = Buffer(graph, groups * 16, 4, "Gaussian histogram");
-      struct SortData {
-        RenderGraphBufferView keys, offsets, output;
-      };
-      const auto hist = graph.AddPass<SortData>(
-          "GS Histogram",
-          [=](RenderGraphPassBuilder &b, SortData &d) {
-            d.keys = b.ReadStorageBuffer(keys);
-            d.output = b.WriteStorageBuffer(histogram);
-          },
-          [=, this](const SortData &d, const RenderGraphContext &c) {
-            PassParameters p;
-            p.SetInt("count", count);
-            p.SetInt("groups", groups);
-            p.SetInt("shift", shift);
-            Bind(p, "gKeys", c.ResolveBuffer(d.keys), size_t(count) * 8);
-            Bind(p, "gHistogram", c.ResolveBuffer(d.output),
-                 size_t(groups) * 16 * 4);
-            return renderer_.DispatchCompute(c.command_buffer, histogram_,
-                                             groups, 1, 1, p);
-          });
-      auto offsets = Scan(graph, hist.output, groups * 16);
-      auto output = Buffer(graph, count, 8, "Gaussian sorted keys");
-      keys = graph
-                 .AddPass<SortData>(
-                     "GS Stable Scatter",
-                     [=](RenderGraphPassBuilder &b, SortData &d) {
-                       d.keys = b.ReadStorageBuffer(keys);
-                       d.offsets = b.ReadStorageBuffer(offsets);
-                       d.output = b.WriteStorageBuffer(output);
-                     },
-                     [=, this](const SortData &d, const RenderGraphContext &c) {
-                       PassParameters p;
-                       p.SetInt("count", count);
-                       p.SetInt("groups", groups);
-                       p.SetInt("shift", shift);
-                       Bind(p, "gKeys", c.ResolveBuffer(d.keys),
-                            size_t(count) * 8);
-                       Bind(p, "gOffsets", c.ResolveBuffer(d.offsets),
-                            size_t(groups) * 16 * 4);
-                       Bind(p, "gOutput", c.ResolveBuffer(d.output),
-                            size_t(count) * 8);
-                       return renderer_.DispatchCompute(
-                           c.command_buffer, scatter_, groups, 1, 1, p);
-                     })
-                 .output;
-    }
+    RenderGraphBufferView keys = SortGaussianKeys(
+        graph, projection.keys, count, Groups(count),
+        frame.gaussian_settings.sort);
     struct RasterData {
       RenderGraphTextureView color, depth;
       RenderGraphBufferView projected, keys;

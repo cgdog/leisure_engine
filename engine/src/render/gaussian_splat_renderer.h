@@ -38,6 +38,10 @@ private:
   bool Raster(const RenderGraphContext &context, TextureHandle color,
               TextureHandle depth, BufferHandle projected, BufferHandle keys,
               uint32_t count, Vec4 viewport);
+  RenderGraphBufferView SortGaussianKeys(RenderGraph &graph,
+                                           RenderGraphBufferView keys,
+                                           uint32_t count, uint32_t groups,
+                                           bool sort_enabled);
   Renderer &renderer_;
   std::vector<Asset> assets_;
   std::vector<ShaderModuleHandle> shaders_;
