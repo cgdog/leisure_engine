@@ -1,4 +1,4 @@
-﻿#include "d3d12_rhi_internal.h"
+#include "d3d12_rhi_internal.h"
 #include "leisure/core/logger.h"
 
 namespace leisure::d3d12_detail {
@@ -412,6 +412,42 @@ D3D12DebugFeatureSetup EnableD3D12DebugFeatures(bool enable) {
 
 }  // namespace
 
+namespace {
+
+void ConfigureD3D12InfoQueue(ID3D12Device* device,
+                             ComPtr<ID3D12InfoQueue1>& info_queue,
+                             DWORD& callback_cookie,
+                             bool& callback_registered) {
+  if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&info_queue)))) {
+    std::array<D3D12_MESSAGE_ID, 2> ignored_advisories = {
+        D3D12_MESSAGE_ID_CLEARRENDERTARGETVIEW_MISMATCHINGCLEARVALUE,
+        D3D12_MESSAGE_ID_CLEARDEPTHSTENCILVIEW_MISMATCHINGCLEARVALUE,
+    };
+    D3D12_INFO_QUEUE_FILTER storage_filter{};
+    storage_filter.DenyList.NumIDs =
+        static_cast<UINT>(ignored_advisories.size());
+    storage_filter.DenyList.pIDList = ignored_advisories.data();
+    info_queue->AddStorageFilterEntries(&storage_filter);
+    if (IsDebuggerPresent()) {
+      info_queue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION,
+                                      TRUE);
+      info_queue->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, TRUE);
+    }
+    if (SUCCEEDED(info_queue->RegisterMessageCallback(
+            &D3D12DebugMessageCallback,
+            D3D12_MESSAGE_CALLBACK_FLAG_NONE, nullptr,
+            &callback_cookie))) {
+      callback_registered = true;
+    } else {
+      LOG_WARN("D3D12 InfoQueue callback registration failed");
+    }
+  } else {
+    LOG_WARN("D3D12 InfoQueue was requested but is unavailable");
+  }
+}
+
+}  // namespace
+
 bool D3D12RHIDevice::Initialize() {
   if (device_) {
     return true;
@@ -443,32 +479,9 @@ bool D3D12RHIDevice::Initialize() {
   }
 
   if (config_.enable_debug_validation) {
-    if (SUCCEEDED(device_.As(&info_queue_))) {
-      std::array<D3D12_MESSAGE_ID, 2> ignored_advisories = {
-          D3D12_MESSAGE_ID_CLEARRENDERTARGETVIEW_MISMATCHINGCLEARVALUE,
-          D3D12_MESSAGE_ID_CLEARDEPTHSTENCILVIEW_MISMATCHINGCLEARVALUE,
-      };
-      D3D12_INFO_QUEUE_FILTER storage_filter{};
-      storage_filter.DenyList.NumIDs =
-          static_cast<UINT>(ignored_advisories.size());
-      storage_filter.DenyList.pIDList = ignored_advisories.data();
-      info_queue_->AddStorageFilterEntries(&storage_filter);
-      if (IsDebuggerPresent()) {
-        info_queue_->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION,
-                                        TRUE);
-        info_queue_->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, TRUE);
-      }
-      if (SUCCEEDED(info_queue_->RegisterMessageCallback(
-              &D3D12DebugMessageCallback,
-              D3D12_MESSAGE_CALLBACK_FLAG_NONE, nullptr,
-              &info_queue_callback_cookie_))) {
-        info_queue_callback_registered_ = true;
-      } else {
-        LOG_WARN("D3D12 InfoQueue callback registration failed");
-      }
-    } else {
-      LOG_WARN("D3D12 InfoQueue was requested but is unavailable");
-    }
+    ConfigureD3D12InfoQueue(device_.Get(), info_queue_,
+                            info_queue_callback_cookie_,
+                            info_queue_callback_registered_);
     LOG_INFO("D3D12 diagnostics: DebugLayer={}, DRED={}, InfoQueue={}",
              debug_setup.debug_layer_enabled, debug_setup.dred_enabled,
              static_cast<bool>(info_queue_));
@@ -638,4 +651,3 @@ bool D3D12RHIDevice::ExecuteImmediate(
 }
 
 } // namespace leisure::d3d12_detail
-
