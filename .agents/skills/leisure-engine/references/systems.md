@@ -29,6 +29,8 @@
 
 ## UI
 
+- Keep the retained frame bridge in `engine/src/ui/retained_overlay_ui.cpp` and runtime implementation in `engine/src/ui/retained/`. Use `tree.cpp` and `context.cpp` for node lifetime and mutation deferral, `events.cpp` and `navigation.cpp` for input routing and focus, `input_field.cpp` for edits, and `text_layout.cpp` for measurement, caret hit testing, painting and IME positioning. Keep JSON parsing in the `document*` files. The public entry point is still `leisure/ui/overlay_ui.h`. See [UI design](../../../../engine/docs/ui/UI_DESIGN.md) for the source map.
+
 - For tools that share the keyboard with a 3D viewport, call `UiContext::ClearFocus()` after a routed world click and opt in to `SetKeyboardArrowsRequireFocus(true)`. Physical arrow keys continue editing the scene until a widget or modal owns focus. Tab, Shift+Tab and controller navigation still enter the toolbar. Restore the default false setting when leaving the editor.
 
 - `ToolUI` is backend-neutral immediate-mode development UI with windows, menus, widgets, tables, trees, canvas, images, child regions, drag/drop, and capture queries. Dear ImGui/GLFW and the graphics integrations stay internal. Call `ToolUI::ClearWindowFocus()` during the UI callback to give keyboard navigation back to the scene on startup or a viewport click. Respect mouse capture before transferring focus.

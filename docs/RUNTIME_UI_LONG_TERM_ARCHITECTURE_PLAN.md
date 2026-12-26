@@ -20,7 +20,7 @@
 本次阅读了以下主路径：
 
 - 公共 API：`engine/include/leisure/ui/overlay_ui.h`
-- retained 实现：`engine/src/ui/retained_overlay_ui.cpp`
+- retained 帧入口：`engine/src/ui/retained_overlay_ui.cpp`，各职责实现位于 `engine/src/ui/retained/`。详见 [UI 源码入口](../engine/docs/ui/UI_DESIGN.md#retained-ui-源码入口)。
 - immediate helper：`engine/src/ui/overlay_ui.cpp`
 - GPU backend：`engine/src/ui/overlay_renderer.*`、`overlay_draw_data.h`
 - Engine 帧集成与输入捕获：`engine/src/core/engine.cpp`
@@ -32,7 +32,7 @@
 关键事实：
 
 - `overlay_ui.h` 约 1600 行，同时公开 immediate draw、retained tree、样式、布局、事件、binding、animation、document loader、inspector 和 backend 抽象。
-- `retained_overlay_ui.cpp` 超过 8000 行，集中实现 JSON 解析、树、样式、布局、事件、控件、文本编辑、动画、binding、paint 与 inspector。
+- 原先集中在 `retained_overlay_ui.cpp` 的实现已按职责拆分。当前各模块仍通过同一个 `UiContext` 共享状态，公共接口的分层属于后续工作。
 - retained 单元测试约 105 个，核心行为已有不错的回归基础，但测试集中在一个 target/文件中。
 - renderer 在 UI 构建阶段直接把 draw list 翻译为 CPU 顶点、索引和 batches；draw data 持有可变 vector，尚未形成明确的不可变跨线程快照。
 - 文本使用 `imstb_truetype`、单字体文件、单张动态 atlas；`font_family` 已进入样式/主题 API，但 renderer 没有对应的字体族解析和 fallback 架构。

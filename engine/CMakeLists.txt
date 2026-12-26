@@ -49,6 +49,29 @@ target_sources(${engine_name}
     src/scene/mesh_renderer.cpp
     src/terrain/terrain.cpp
     src/ui/retained_overlay_ui.cpp
+    src/ui/retained/animation.cpp
+    src/ui/retained/binding.cpp
+    src/ui/retained/context.cpp
+    src/ui/retained/document.cpp
+    src/ui/retained/document_json.cpp
+    src/ui/retained/document_node.cpp
+    src/ui/retained/document_style.cpp
+    src/ui/retained/document_values.cpp
+    src/ui/retained/events.cpp
+    src/ui/retained/grid_layout.cpp
+    src/ui/retained/input_field.cpp
+    src/ui/retained/inspector.cpp
+    src/ui/retained/layout.cpp
+    src/ui/retained/navigation.cpp
+    src/ui/retained/paint.cpp
+    src/ui/retained/scroll_view.cpp
+    src/ui/retained/scrollbar.cpp
+    src/ui/retained/stack_layout.cpp
+    src/ui/retained/style.cpp
+    src/ui/retained/text_layout.cpp
+    src/ui/retained/tree.cpp
+    src/ui/retained/utf8.cpp
+    src/ui/retained/widgets.cpp
     src/ui/overlay_ui.cpp
     src/ui/overlay_renderer.cpp
     src/ui/overlay_text_layout.cpp

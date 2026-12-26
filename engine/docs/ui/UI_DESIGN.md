@@ -134,12 +134,30 @@ Runtime Overlay pass 对 backbuffer 使用 load，不清屏，不绑定 depth。
 engine/include/leisure/ui/overlay_ui.h
 engine/src/ui/overlay_ui.cpp
 engine/src/ui/retained_overlay_ui.cpp
+engine/src/ui/retained/
 engine/src/ui/overlay_renderer.h
 engine/src/ui/overlay_renderer.cpp
 engine/src/ui/overlay_draw_data.h
 engine/shaders/ui/overlay.vert.slang
 engine/shaders/ui/overlay.frag.slang
 ```
+
+### Retained UI 源码入口
+
+`retained_overlay_ui.cpp` 连接 `OverlayUI` 和 `UiContext`，负责帧开始、输入和绘制列表提交。下表中的实现位于 `engine/src/ui/retained/`，同目录的头文件只供引擎内部使用。
+
+| 职责 | 实现文件 |
+| --- | --- |
+| 节点生命周期、命令、延迟变更、控件属性 | `tree.cpp`、`context.cpp`、`widgets.cpp` |
+| 样式与主题、状态过渡、绑定、动画 | `style.cpp`、`binding.cpp`、`animation.cpp` |
+| 测量与定位、网格、堆叠、弹性布局 | `layout.cpp`、`grid_layout.cpp`、`stack_layout.cpp` |
+| 滚动容器、虚拟列表、滚动条绘制与拖动 | `scroll_view.cpp`、`scrollbar.cpp` |
+| 事件派发、指针捕获、焦点与模态导航 | `events.cpp`、`navigation.cpp` |
+| UTF-8 边界、输入法与编辑、文本测量与绘制 | `utf8.cpp`、`input_field.cpp`、`text_layout.cpp` |
+| JSON 加载、诊断、节点、样式和属性解析 | `document.cpp`、`document_json.cpp`、`document_node.cpp`、`document_style.cpp`、`document_values.cpp` |
+| 绘制命令、批次统计、检查器 | `paint.cpp`、`inspector.cpp` |
+
+文本命中测试、插入点绘制和系统输入法候选框定位共享 `text_layout.cpp` 中的几何计算。滚动条的命中测试、绘制和拖动共享 `MakeScrollbarGeometry`。改动这些路径后运行 `leisure_retained_overlay_ui_tests` 和 `leisure_input_event_tests`。
 
 数据流：
 
