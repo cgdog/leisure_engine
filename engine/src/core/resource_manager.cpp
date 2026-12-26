@@ -2143,6 +2143,126 @@ void ResourceManager::ImportKhronosMaterials(
   }
 }
 
+namespace {
+
+template <typename Vertex, typename Index>
+void GenerateMissingVertexNormals(std::vector<Vertex>& vertices,
+                                  const std::vector<Index>& indices,
+                                  uint32_t base_vertex,
+                                  uint32_t vertex_count,
+                                  uint32_t index_count) {
+  std::vector<Vec3> normal_accum(vertex_count, Vec3(0.0f));
+  const uint32_t index_begin =
+      static_cast<uint32_t>(indices.size()) - index_count;
+  for (uint32_t i = index_begin; i + 2 < indices.size(); i += 3) {
+    const uint32_t i0 = indices[i] - base_vertex;
+    const uint32_t i1 = indices[i + 1] - base_vertex;
+    const uint32_t i2 = indices[i + 2] - base_vertex;
+    const auto &v0 = vertices[base_vertex + i0];
+    const auto &v1 = vertices[base_vertex + i1];
+    const auto &v2 = vertices[base_vertex + i2];
+    const Vec3 p0(v0.position[0], v0.position[1], v0.position[2]);
+    const Vec3 p1(v1.position[0], v1.position[1], v1.position[2]);
+    const Vec3 p2(v2.position[0], v2.position[1], v2.position[2]);
+    const Vec3 face_normal = Cross(p1 - p0, p2 - p0);
+    normal_accum[i0] += face_normal;
+    normal_accum[i1] += face_normal;
+    normal_accum[i2] += face_normal;
+  }
+  for (uint32_t v = 0; v < vertex_count; ++v) {
+    Vec3 generated_normal = normal_accum[v];
+    if (Length(generated_normal) < 0.0001f) {
+      generated_normal = Vec3(0.0f, 1.0f, 0.0f);
+    } else {
+      generated_normal = Normalize(generated_normal);
+    }
+    auto &vertex = vertices[base_vertex + v];
+    vertex.normal[0] = generated_normal.x;
+    vertex.normal[1] = generated_normal.y;
+    vertex.normal[2] = generated_normal.z;
+  }
+}
+
+template <typename Vertex, typename Index>
+void GenerateMissingVertexTangents(std::vector<Vertex>& vertices,
+                                   const std::vector<Index>& indices,
+                                   uint32_t base_vertex,
+                                   uint32_t vertex_count,
+                                   uint32_t index_count,
+                                   size_t mesh_index) {
+  // Accumulate tangents per vertex
+  std::vector<Vec3> tan_accum(vertex_count, Vec3(0.0f));
+  std::vector<Vec3> btan_accum(vertex_count, Vec3(0.0f));
+
+  uint32_t idx_count = index_count;
+  const size_t idx_begin = indices.size() - idx_count;
+  for (size_t i = idx_begin; i + 2 < indices.size(); i += 3) {
+    uint32_t i0 = indices[i] - base_vertex;
+    uint32_t i1 = indices[i + 1] - base_vertex;
+    uint32_t i2 = indices[i + 2] - base_vertex;
+
+    const auto &v0 = vertices[base_vertex + i0];
+    const auto &v1 = vertices[base_vertex + i1];
+    const auto &v2 = vertices[base_vertex + i2];
+
+    Vec3 p0(v0.position[0], v0.position[1], v0.position[2]);
+    Vec3 p1(v1.position[0], v1.position[1], v1.position[2]);
+    Vec3 p2(v2.position[0], v2.position[1], v2.position[2]);
+
+    Vec2 uv0(v0.uv[0], v0.uv[1]);
+    Vec2 uv1(v1.uv[0], v1.uv[1]);
+    Vec2 uv2(v2.uv[0], v2.uv[1]);
+
+    Vec3 e1 = p1 - p0;
+    Vec3 e2 = p2 - p0;
+    float du1 = uv1.x - uv0.x;
+    float dv1 = uv1.y - uv0.y;
+    float du2 = uv2.x - uv0.x;
+    float dv2 = uv2.y - uv0.y;
+
+    float inv_det = 1.0f / (du1 * dv2 - du2 * dv1);
+    if (!std::isfinite(inv_det))
+      inv_det = 1.0f;
+
+    Vec3 T = (e1 * dv2 - e2 * dv1) * inv_det;
+    Vec3 B = (e2 * du1 - e1 * du2) * inv_det;
+
+    tan_accum[i0] += T;
+    tan_accum[i1] += T;
+    tan_accum[i2] += T;
+    btan_accum[i0] += B;
+    btan_accum[i1] += B;
+    btan_accum[i2] += B;
+  }
+
+  // Orthogonalize and store
+  for (uint32_t v = 0; v < vertex_count; ++v) {
+    auto &vert = vertices[base_vertex + v];
+    Vec3 N(vert.normal[0], vert.normal[1], vert.normal[2]);
+
+    Vec3 T = tan_accum[v];
+    if (Length(T) < 0.0001f) {
+      T = (std::abs(N.x) < 0.9f) ? Vec3(1, 0, 0) : Vec3(0, 0, 1);
+    }
+    // Gram-Schmidt orthogonalize
+    T = Normalize(T - N * Dot(N, T));
+
+    // Determine handedness
+    float handedness =
+        (Dot(Cross(N, T), btan_accum[v]) < 0.0f) ? -1.0f : 1.0f;
+
+    vert.tangent[0] = T.x;
+    vert.tangent[1] = T.y;
+    vert.tangent[2] = T.z;
+    vert.tangent[3] = handedness;
+  }
+
+  LOG_DEBUG("Generated tangents for mesh {} primitive ({} vertices)", mi,
+            vertex_count);
+}
+
+}  // namespace
+
 bool ResourceManager::ImportKhronosMeshes(const tinygltf::Model &gltf,
                                            const std::string &resolved_path,
                                            ModelResource *model) {
@@ -2315,109 +2435,16 @@ bool ResourceManager::ImportKhronosMeshes(const tinygltf::Model &gltf,
       }
 
       if (!normal) {
-        std::vector<Vec3> normal_accum(vertex_count, Vec3(0.0f));
-        const uint32_t index_begin =
-            static_cast<uint32_t>(mesh.indices_.size()) - submesh.index_count;
-        for (uint32_t i = index_begin; i + 2 < mesh.indices_.size(); i += 3) {
-          const uint32_t i0 = mesh.indices_[i] - base_vertex;
-          const uint32_t i1 = mesh.indices_[i + 1] - base_vertex;
-          const uint32_t i2 = mesh.indices_[i + 2] - base_vertex;
-          const auto &v0 = mesh.vertices_[base_vertex + i0];
-          const auto &v1 = mesh.vertices_[base_vertex + i1];
-          const auto &v2 = mesh.vertices_[base_vertex + i2];
-          const Vec3 p0(v0.position[0], v0.position[1], v0.position[2]);
-          const Vec3 p1(v1.position[0], v1.position[1], v1.position[2]);
-          const Vec3 p2(v2.position[0], v2.position[1], v2.position[2]);
-          const Vec3 face_normal = Cross(p1 - p0, p2 - p0);
-          normal_accum[i0] += face_normal;
-          normal_accum[i1] += face_normal;
-          normal_accum[i2] += face_normal;
-        }
-        for (uint32_t v = 0; v < vertex_count; ++v) {
-          Vec3 generated_normal = normal_accum[v];
-          if (Length(generated_normal) < 0.0001f) {
-            generated_normal = Vec3(0.0f, 1.0f, 0.0f);
-          } else {
-            generated_normal = Normalize(generated_normal);
-          }
-          auto &vertex = mesh.vertices_[base_vertex + v];
-          vertex.normal[0] = generated_normal.x;
-          vertex.normal[1] = generated_normal.y;
-          vertex.normal[2] = generated_normal.z;
-        }
+        GenerateMissingVertexNormals(mesh.vertices_, mesh.indices_,
+                                     base_vertex, vertex_count,
+                                     submesh.index_count);
       }
 
       // If no tangent data, compute tangents from position/normal/uv
       if (!tangent && texcoord) {
-        // Accumulate tangents per vertex
-        std::vector<Vec3> tan_accum(vertex_count, Vec3(0.0f));
-        std::vector<Vec3> btan_accum(vertex_count, Vec3(0.0f));
-
-        uint32_t idx_count = submesh.index_count;
-        const size_t idx_begin = mesh.indices_.size() - idx_count;
-        for (size_t i = idx_begin; i + 2 < mesh.indices_.size(); i += 3) {
-          uint32_t i0 = mesh.indices_[i] - base_vertex;
-          uint32_t i1 = mesh.indices_[i + 1] - base_vertex;
-          uint32_t i2 = mesh.indices_[i + 2] - base_vertex;
-
-          const auto &v0 = mesh.vertices_[base_vertex + i0];
-          const auto &v1 = mesh.vertices_[base_vertex + i1];
-          const auto &v2 = mesh.vertices_[base_vertex + i2];
-
-          Vec3 p0(v0.position[0], v0.position[1], v0.position[2]);
-          Vec3 p1(v1.position[0], v1.position[1], v1.position[2]);
-          Vec3 p2(v2.position[0], v2.position[1], v2.position[2]);
-
-          Vec2 uv0(v0.uv[0], v0.uv[1]);
-          Vec2 uv1(v1.uv[0], v1.uv[1]);
-          Vec2 uv2(v2.uv[0], v2.uv[1]);
-
-          Vec3 e1 = p1 - p0;
-          Vec3 e2 = p2 - p0;
-          float du1 = uv1.x - uv0.x;
-          float dv1 = uv1.y - uv0.y;
-          float du2 = uv2.x - uv0.x;
-          float dv2 = uv2.y - uv0.y;
-
-          float inv_det = 1.0f / (du1 * dv2 - du2 * dv1);
-          if (!std::isfinite(inv_det))
-            inv_det = 1.0f;
-
-          Vec3 T = (e1 * dv2 - e2 * dv1) * inv_det;
-          Vec3 B = (e2 * du1 - e1 * du2) * inv_det;
-
-          tan_accum[i0] += T;
-          tan_accum[i1] += T;
-          tan_accum[i2] += T;
-          btan_accum[i0] += B;
-          btan_accum[i1] += B;
-          btan_accum[i2] += B;
-        }
-
-        // Orthogonalize and store
-        for (uint32_t v = 0; v < vertex_count; ++v) {
-          auto &vert = mesh.vertices_[base_vertex + v];
-          Vec3 N(vert.normal[0], vert.normal[1], vert.normal[2]);
-
-          Vec3 T = tan_accum[v];
-          if (Length(T) < 0.0001f) {
-            T = (std::abs(N.x) < 0.9f) ? Vec3(1, 0, 0) : Vec3(0, 0, 1);
-          }
-          // Gram-Schmidt orthogonalize
-          T = Normalize(T - N * Dot(N, T));
-
-          // Determine handedness
-          float handedness =
-              (Dot(Cross(N, T), btan_accum[v]) < 0.0f) ? -1.0f : 1.0f;
-
-          vert.tangent[0] = T.x;
-          vert.tangent[1] = T.y;
-          vert.tangent[2] = T.z;
-          vert.tangent[3] = handedness;
-        }
-
-        LOG_DEBUG("Generated tangents for mesh {} primitive ({} vertices)", mi,
-                  vertex_count);
+        GenerateMissingVertexTangents(mesh.vertices_, mesh.indices_,
+                                      base_vertex, vertex_count,
+                                      submesh.index_count, mi);
       }
 
       submesh.vertex_offset = base_vertex;
