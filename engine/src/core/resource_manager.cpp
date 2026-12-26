@@ -1356,6 +1356,116 @@ void ImportFilmboxAnimations(const ufbx_scene* scene, Animations& animations,
 
 }  // namespace
 
+void ResourceManager::ImportFilmboxMeshes(const ufbx_scene *scene,
+                                           std::vector<Mesh> &meshes) {
+  meshes.resize(scene->meshes.count);
+  for (const ufbx_mesh *source : scene->meshes) {
+    if (!source || source->typed_id >= meshes.size() ||
+        !source->vertex_position.exists) {
+      continue;
+    }
+    Mesh &mesh = meshes[source->typed_id];
+    const size_t material_count = std::max<size_t>(source->materials.count, 1);
+    std::vector<uint32_t> triangle_indices(
+        std::max<size_t>(source->max_face_triangles * 3, 3));
+    for (size_t material_slot = 0; material_slot < material_count;
+         ++material_slot) {
+      SubMesh submesh;
+      submesh.index_offset = static_cast<uint32_t>(mesh.indices_.size());
+      submesh.vertex_offset = static_cast<uint32_t>(mesh.vertices_.size());
+      submesh.name = "material_" + std::to_string(material_slot);
+      if (material_slot < source->materials.count &&
+          source->materials.data[material_slot]) {
+        submesh.material_index = static_cast<int32_t>(
+            source->materials.data[material_slot]->typed_id);
+      }
+
+      for (size_t face_index = 0; face_index < source->faces.count;
+           ++face_index) {
+        const uint32_t face_material =
+            source->face_material.count > face_index
+                ? source->face_material.data[face_index]
+                : 0;
+        if (face_material != material_slot) {
+          continue;
+        }
+        const ufbx_face face = source->faces.data[face_index];
+        const uint32_t triangle_count = ufbx_triangulate_face(
+            triangle_indices.data(), triangle_indices.size(), source, face);
+        for (uint32_t corner = 0; corner < triangle_count * 3; ++corner) {
+          const uint32_t source_index = triangle_indices[corner];
+          const ufbx_vec3 p =
+              ufbx_get_vertex_vec3(&source->vertex_position, source_index);
+          const ufbx_vec3 n =
+              ufbx_get_vertex_vec3(&source->vertex_normal, source_index);
+          const ufbx_vec2 uv =
+              source->vertex_uv.exists
+                  ? ufbx_get_vertex_vec2(&source->vertex_uv, source_index)
+                  : ufbx_vec2{};
+          ufbx_vec3 tangent{};
+          tangent.x = 1.0;
+          if (source->vertex_tangent.exists) {
+            tangent =
+                ufbx_get_vertex_vec3(&source->vertex_tangent, source_index);
+          }
+          Mesh::Vertex vertex{};
+          vertex.position[0] = static_cast<float>(p.x);
+          vertex.position[1] = static_cast<float>(p.y);
+          vertex.position[2] = static_cast<float>(p.z);
+          vertex.normal[0] = static_cast<float>(n.x);
+          vertex.normal[1] = static_cast<float>(n.y);
+          vertex.normal[2] = static_cast<float>(n.z);
+          vertex.uv[0] = static_cast<float>(uv.x);
+          vertex.uv[1] = 1.0f - static_cast<float>(uv.y);
+          vertex.tangent[0] = static_cast<float>(tangent.x);
+          vertex.tangent[1] = static_cast<float>(tangent.y);
+          vertex.tangent[2] = static_cast<float>(tangent.z);
+          vertex.tangent[3] = 1.0f;
+          if (source->skin_deformers.count > 0) {
+            const ufbx_skin_deformer *skin = source->skin_deformers.data[0];
+            const uint32_t logical_vertex =
+                source->vertex_indices.data[source_index];
+            if (skin && logical_vertex < skin->vertices.count) {
+              const ufbx_skin_vertex weights =
+                  skin->vertices.data[logical_vertex];
+              const uint32_t influence_count =
+                  std::min<uint32_t>(weights.num_weights, 4);
+              float weight_sum = 0.0f;
+              for (uint32_t influence = 0; influence < influence_count;
+                   ++influence) {
+                const ufbx_skin_weight source_weight =
+                    skin->weights.data[weights.weight_begin + influence];
+                vertex.joints[influence] = source_weight.cluster_index;
+                vertex.weights[influence] =
+                    static_cast<float>(source_weight.weight);
+                weight_sum += vertex.weights[influence];
+              }
+              if (weight_sum > 0.0f) {
+                for (uint32_t influence = 0; influence < influence_count;
+                     ++influence) {
+                  vertex.weights[influence] /= weight_sum;
+                }
+              }
+            }
+          }
+          mesh.vertices_.push_back(vertex);
+          mesh.indices_.push_back(
+              static_cast<uint32_t>(mesh.vertices_.size() - 1));
+          ExpandBounds(
+              &mesh.bounds_,
+              Vec3(vertex.position[0], vertex.position[1], vertex.position[2]));
+        }
+      }
+      submesh.index_count =
+          static_cast<uint32_t>(mesh.indices_.size()) - submesh.index_offset;
+      if (submesh.index_count > 0) {
+        mesh.sub_meshes_.push_back(std::move(submesh));
+      }
+    }
+    mesh.loaded_ = !mesh.indices_.empty();
+  }
+}
+
 std::unique_ptr<ModelResource>
 ResourceManager::ImportFilmboxModel(const std::string &path,
                                     const ResourceLocation &source_location) {
@@ -1594,113 +1704,7 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
     }
   }
 
-  model->meshes_.resize(scene->meshes.count);
-  for (const ufbx_mesh *source : scene->meshes) {
-    if (!source || source->typed_id >= model->meshes_.size() ||
-        !source->vertex_position.exists) {
-      continue;
-    }
-    Mesh &mesh = model->meshes_[source->typed_id];
-    const size_t material_count = std::max<size_t>(source->materials.count, 1);
-    std::vector<uint32_t> triangle_indices(
-        std::max<size_t>(source->max_face_triangles * 3, 3));
-    for (size_t material_slot = 0; material_slot < material_count;
-         ++material_slot) {
-      SubMesh submesh;
-      submesh.index_offset = static_cast<uint32_t>(mesh.indices_.size());
-      submesh.vertex_offset = static_cast<uint32_t>(mesh.vertices_.size());
-      submesh.name = "material_" + std::to_string(material_slot);
-      if (material_slot < source->materials.count &&
-          source->materials.data[material_slot]) {
-        submesh.material_index = static_cast<int32_t>(
-            source->materials.data[material_slot]->typed_id);
-      }
-
-      for (size_t face_index = 0; face_index < source->faces.count;
-           ++face_index) {
-        const uint32_t face_material =
-            source->face_material.count > face_index
-                ? source->face_material.data[face_index]
-                : 0;
-        if (face_material != material_slot) {
-          continue;
-        }
-        const ufbx_face face = source->faces.data[face_index];
-        const uint32_t triangle_count = ufbx_triangulate_face(
-            triangle_indices.data(), triangle_indices.size(), source, face);
-        for (uint32_t corner = 0; corner < triangle_count * 3; ++corner) {
-          const uint32_t source_index = triangle_indices[corner];
-          const ufbx_vec3 p =
-              ufbx_get_vertex_vec3(&source->vertex_position, source_index);
-          const ufbx_vec3 n =
-              ufbx_get_vertex_vec3(&source->vertex_normal, source_index);
-          const ufbx_vec2 uv =
-              source->vertex_uv.exists
-                  ? ufbx_get_vertex_vec2(&source->vertex_uv, source_index)
-                  : ufbx_vec2{};
-          ufbx_vec3 tangent{};
-          tangent.x = 1.0;
-          if (source->vertex_tangent.exists) {
-            tangent =
-                ufbx_get_vertex_vec3(&source->vertex_tangent, source_index);
-          }
-          Mesh::Vertex vertex{};
-          vertex.position[0] = static_cast<float>(p.x);
-          vertex.position[1] = static_cast<float>(p.y);
-          vertex.position[2] = static_cast<float>(p.z);
-          vertex.normal[0] = static_cast<float>(n.x);
-          vertex.normal[1] = static_cast<float>(n.y);
-          vertex.normal[2] = static_cast<float>(n.z);
-          vertex.uv[0] = static_cast<float>(uv.x);
-          vertex.uv[1] = 1.0f - static_cast<float>(uv.y);
-          vertex.tangent[0] = static_cast<float>(tangent.x);
-          vertex.tangent[1] = static_cast<float>(tangent.y);
-          vertex.tangent[2] = static_cast<float>(tangent.z);
-          vertex.tangent[3] = 1.0f;
-          if (source->skin_deformers.count > 0) {
-            const ufbx_skin_deformer *skin = source->skin_deformers.data[0];
-            const uint32_t logical_vertex =
-                source->vertex_indices.data[source_index];
-            if (skin && logical_vertex < skin->vertices.count) {
-              const ufbx_skin_vertex weights =
-                  skin->vertices.data[logical_vertex];
-              const uint32_t influence_count =
-                  std::min<uint32_t>(weights.num_weights, 4);
-              float weight_sum = 0.0f;
-              for (uint32_t influence = 0; influence < influence_count;
-                   ++influence) {
-                const ufbx_skin_weight source_weight =
-                    skin->weights.data[weights.weight_begin + influence];
-                vertex.joints[influence] = source_weight.cluster_index;
-                vertex.weights[influence] =
-                    static_cast<float>(source_weight.weight);
-                weight_sum += vertex.weights[influence];
-              }
-              if (weight_sum > 0.0f) {
-                for (uint32_t influence = 0; influence < influence_count;
-                     ++influence) {
-                  vertex.weights[influence] /= weight_sum;
-                }
-              }
-            }
-          }
-          mesh.vertices_.push_back(vertex);
-          mesh.indices_.push_back(
-              static_cast<uint32_t>(mesh.vertices_.size() - 1));
-          ExpandBounds(
-              &mesh.bounds_,
-              Vec3(vertex.position[0], vertex.position[1], vertex.position[2]));
-        }
-      }
-      submesh.index_count =
-          static_cast<uint32_t>(mesh.indices_.size()) - submesh.index_offset;
-      if (submesh.index_count > 0) {
-        mesh.sub_meshes_.push_back(std::move(submesh));
-      }
-    }
-    mesh.loaded_ = !mesh.indices_.empty();
-  }
-
+  ImportFilmboxMeshes(scene, model->meshes_);
   // FBX materials are instance-scoped. The canonical model mesh currently
   // stores one material layout, so use the first node instance as the source
   // when the mesh-level material list did not provide a binding.

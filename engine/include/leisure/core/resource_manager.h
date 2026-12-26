@@ -18,6 +18,8 @@
 #include <utility>
 #include <vector>
 
+struct ufbx_scene;
+
 namespace tinygltf {
 class Model;
 }
@@ -737,6 +739,9 @@ public:
   IRHIDevice *GetDevice() const { return device_; }
 
 private:
+  void ImportFilmboxMeshes(const ufbx_scene *scene,
+                           std::vector<Mesh> &meshes);
+
   template <typename T> struct ResourceSlot {
     std::unique_ptr<T> resource;
     uint32_t generation = 0;
