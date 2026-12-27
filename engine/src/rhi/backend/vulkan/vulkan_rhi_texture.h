@@ -108,6 +108,8 @@ private:
   bool ReadStagingBuffer(void *out_data, size_t required_size,
                          VmaAllocation staging_allocation) const;
   void RecordMipmapBlits(VkCommandBuffer cmd_buffer);
+  bool CreateCubeImage(uint32_t face_size);
+  void CreateCubeImageView();
 
   VkDevice logical_device_ = VK_NULL_HANDLE;
   VmaAllocator allocator_ = VK_NULL_HANDLE;

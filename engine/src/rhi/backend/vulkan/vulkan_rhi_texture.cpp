@@ -215,24 +215,11 @@ VulkanRHITexture::VulkanRHITexture(IRHIDevice *device,
   }
 }
 
-VulkanRHITexture::VulkanRHITexture(IRHIDevice *device, uint32_t face_size,
-                                   RHIFormat format,
-                                   RHITextureUsage usage, uint32_t mip_levels,
-                                   const CubeMapFaceData *faces)
-    : width_(face_size), height_(face_size), format_(format), usage_(usage),
-      mip_levels_(mip_levels > 0 ? mip_levels : 1), is_cube_map_(true) {
-  layer_count_ = 6;
-
-  logical_device_ = static_cast<VulkanRHIDevice *>(device)->NativeDevice();
-  allocator_ = static_cast<VulkanRHIDevice *>(device)->NativeVmaAllocator();
-  graphics_queue_ =
-      static_cast<VulkanRHIDevice *>(device)->NativeGraphicsQueue();
-  command_pool_ = static_cast<VulkanRHIDevice *>(device)->NativeCommandPool();
-
-  VkFormat vk_format = ToVulkanFormat(format);
+bool VulkanRHITexture::CreateCubeImage(uint32_t face_size) {
+  VkFormat vk_format = ToVulkanFormat(format_);
 
   VkImageUsageFlags vk_usage = 0;
-  uint32_t usage_bits = static_cast<uint32_t>(usage);
+  uint32_t usage_bits = static_cast<uint32_t>(usage_);
   if (usage_bits & static_cast<uint32_t>(RHITextureUsage::Sampled)) {
     vk_usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
   }
@@ -278,17 +265,14 @@ VulkanRHITexture::VulkanRHITexture(IRHIDevice *device, uint32_t face_size,
               face_size, face_size, mip_levels_);
     image_ = VK_NULL_HANDLE;
     allocation_ = VK_NULL_HANDLE;
-    return;
+    return false;
   }
 
-  // Upload face data if provided
-  if (faces) {
-    UploadCubeFaces(faces);
-    states_.assign(layer_count_ * mip_levels_, RHITextureState::ShaderRead);
-  } else {
-    states_.assign(layer_count_ * mip_levels_, RHITextureState::Undefined);
-  }
+  return true;
+}
 
+void VulkanRHITexture::CreateCubeImageView() {
+  const VkFormat vk_format = ToVulkanFormat(format_);
   // Create cube map image view
   VkImageViewCreateInfo view_info{};
   view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -311,6 +295,36 @@ VulkanRHITexture::VulkanRHITexture(IRHIDevice *device, uint32_t face_size,
     image_view_ = VK_NULL_HANDLE;
   }
 }
+
+VulkanRHITexture::VulkanRHITexture(IRHIDevice *device, uint32_t face_size,
+                                   RHIFormat format,
+                                   RHITextureUsage usage, uint32_t mip_levels,
+                                   const CubeMapFaceData *faces)
+    : width_(face_size), height_(face_size), format_(format), usage_(usage),
+      mip_levels_(mip_levels > 0 ? mip_levels : 1), is_cube_map_(true) {
+  layer_count_ = 6;
+
+  logical_device_ = static_cast<VulkanRHIDevice *>(device)->NativeDevice();
+  allocator_ = static_cast<VulkanRHIDevice *>(device)->NativeVmaAllocator();
+  graphics_queue_ =
+      static_cast<VulkanRHIDevice *>(device)->NativeGraphicsQueue();
+  command_pool_ = static_cast<VulkanRHIDevice *>(device)->NativeCommandPool();
+
+  if (!CreateCubeImage(face_size)) {
+    return;
+  }
+
+  // Upload face data if provided
+  if (faces) {
+    UploadCubeFaces(faces);
+    states_.assign(layer_count_ * mip_levels_, RHITextureState::ShaderRead);
+  } else {
+    states_.assign(layer_count_ * mip_levels_, RHITextureState::Undefined);
+  }
+
+  CreateCubeImageView();
+}
+
 
 VulkanRHITexture::VulkanRHITexture(IRHIDevice *device, uint32_t width,
                                    uint32_t height, uint32_t layers,
