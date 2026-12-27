@@ -57,10 +57,7 @@ bool IsKnownStyleProperty(std::string_view key) {
     return IsKnownLayoutProperty(key) || IsOneOf(key, kKnown);
 }
 
-void ParseLayoutJson(LayoutStyle& layout, const Json& json) {
-    if (!json.is_object()) {
-        return;
-    }
+static void ParseLayoutDimensionsJson(LayoutStyle& layout, const Json& json) {
     if (auto it = json.find("mode"); it != json.end() && it->is_string()) {
         if (auto mode = ParseLayoutMode(it->get<std::string>())) {
             layout.mode = *mode;
@@ -87,6 +84,9 @@ void ParseLayoutJson(LayoutStyle& layout, const Json& json) {
     if (auto it = json.find("flexBasis"); it != json.end()) {
         if (auto value = ParseLength(*it)) layout.flex_basis = *value;
     }
+}
+
+static void ParseLayoutGridJson(LayoutStyle& layout, const Json& json) {
     if (auto it = json.find("gridColumns"); it != json.end()) {
         if (auto value = ParseLengthList(*it)) {
             layout.grid_columns = std::move(*value);
@@ -130,6 +130,9 @@ void ParseLayoutJson(LayoutStyle& layout, const Json& json) {
     if (auto it = json.find("padding"); it != json.end()) {
         if (auto value = ParseEdges(*it)) layout.padding = *value;
     }
+}
+
+static void ParseLayoutSpacingJson(LayoutStyle& layout, const Json& json) {
     if (auto it = json.find("gap"); it != json.end()) {
         if (const auto value = ParseFiniteFloat(*it)) {
             layout.gap = *value;
@@ -147,6 +150,9 @@ void ParseLayoutJson(LayoutStyle& layout, const Json& json) {
             layout.justify_content = *value;
         }
     }
+}
+
+static void ParseLayoutAnchorJson(LayoutStyle& layout, const Json& json) {
     if (auto it = json.find("anchorMin"); it != json.end()) {
         if (auto value = ParseVec2(*it)) layout.anchor.min = *value;
     }
@@ -162,6 +168,16 @@ void ParseLayoutJson(LayoutStyle& layout, const Json& json) {
     if (auto it = json.find("offsetMax"); it != json.end()) {
         if (auto value = ParseVec2(*it)) layout.anchor.offset_max = *value;
     }
+}
+
+void ParseLayoutJson(LayoutStyle& layout, const Json& json) {
+    if (!json.is_object()) {
+        return;
+    }
+    ParseLayoutDimensionsJson(layout, json);
+    ParseLayoutGridJson(layout, json);
+    ParseLayoutSpacingJson(layout, json);
+    ParseLayoutAnchorJson(layout, json);
 }
 
 void ParseStyleJson(UiStyle& style, const Json& json) {
