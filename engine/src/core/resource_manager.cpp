@@ -4258,46 +4258,43 @@ std::unique_ptr<Mesh> ResourceManager::CreateIcosphere() {
   return mesh;
 }
 
-std::unique_ptr<Mesh> ResourceManager::CreateCapsule() {
-  auto mesh = std::make_unique<Mesh>();
-  mesh->path_ = "procedural:capsule";
-
-  constexpr uint32_t kSegments = 32;
-  constexpr uint32_t kHemisphereRings = 8;
-  constexpr float kRadius = 0.5f;
-  constexpr float kCylinderHalfHeight = 0.5f;
+std::vector<ResourceManager::CapsuleRing>
+ResourceManager::BuildCapsuleRings(uint32_t hemisphere_rings,
+                                   float cylinder_half_height) {
   constexpr float kPi = 3.14159265f;
-
-  struct CapsuleRing {
-    float center_y;
-    float angle;
-  };
   std::vector<CapsuleRing> rings;
-  rings.reserve((kHemisphereRings + 1) * 2);
+  rings.reserve((hemisphere_rings + 1) * 2);
 
-  for (uint32_t ring = 0; ring <= kHemisphereRings; ++ring) {
-    const float t = static_cast<float>(ring) / kHemisphereRings;
+  for (uint32_t ring = 0; ring <= hemisphere_rings; ++ring) {
+    const float t = static_cast<float>(ring) / hemisphere_rings;
     rings.push_back({
-        .center_y = -kCylinderHalfHeight,
+        .center_y = -cylinder_half_height,
         .angle = -0.5f * kPi + t * 0.5f * kPi,
     });
   }
-  for (uint32_t ring = 0; ring <= kHemisphereRings; ++ring) {
-    const float t = static_cast<float>(ring) / kHemisphereRings;
+  for (uint32_t ring = 0; ring <= hemisphere_rings; ++ring) {
+    const float t = static_cast<float>(ring) / hemisphere_rings;
     rings.push_back({
-        .center_y = kCylinderHalfHeight,
+        .center_y = cylinder_half_height,
         .angle = t * 0.5f * kPi,
     });
   }
 
+  return rings;
+}
+
+void ResourceManager::AppendCapsuleVertices(
+    const std::vector<CapsuleRing>& rings, uint32_t segments, float radius,
+    Mesh* mesh) {
+  constexpr float kPi = 3.14159265f;
   for (uint32_t ring_index = 0; ring_index < rings.size(); ++ring_index) {
     const CapsuleRing &ring = rings[ring_index];
-    const float ring_radius = std::cos(ring.angle) * kRadius;
-    const float y = ring.center_y + std::sin(ring.angle) * kRadius;
+    const float ring_radius = std::cos(ring.angle) * radius;
+    const float y = ring.center_y + std::sin(ring.angle) * radius;
     const float normal_y = std::sin(ring.angle);
 
-    for (uint32_t segment = 0; segment <= kSegments; ++segment) {
-      const float u = static_cast<float>(segment) / kSegments;
+    for (uint32_t segment = 0; segment <= segments; ++segment) {
+      const float u = static_cast<float>(segment) / segments;
       const float theta = u * 2.0f * kPi;
       const float cos_theta = std::cos(theta);
       const float sin_theta = std::sin(theta);
@@ -4320,10 +4317,14 @@ std::unique_ptr<Mesh> ResourceManager::CreateCapsule() {
     }
   }
 
-  for (uint32_t ring = 0; ring + 1 < rings.size(); ++ring) {
-    for (uint32_t segment = 0; segment < kSegments; ++segment) {
-      const uint32_t current = ring * (kSegments + 1) + segment;
-      const uint32_t next = current + kSegments + 1;
+}
+
+void ResourceManager::AppendCapsuleIndices(size_t ring_count,
+                                           uint32_t segments, Mesh* mesh) {
+  for (uint32_t ring = 0; ring + 1 < ring_count; ++ring) {
+    for (uint32_t segment = 0; segment < segments; ++segment) {
+      const uint32_t current = ring * (segments + 1) + segment;
+      const uint32_t next = current + segments + 1;
       mesh->indices_.push_back(current);
       mesh->indices_.push_back(next);
       mesh->indices_.push_back(current + 1);
@@ -4333,9 +4334,26 @@ std::unique_ptr<Mesh> ResourceManager::CreateCapsule() {
     }
   }
 
+}
+
+std::unique_ptr<Mesh> ResourceManager::CreateCapsule() {
+  auto mesh = std::make_unique<Mesh>();
+  mesh->path_ = "procedural:capsule";
+
+  constexpr uint32_t kSegments = 32;
+  constexpr uint32_t kHemisphereRings = 8;
+  constexpr float kRadius = 0.5f;
+  constexpr float kCylinderHalfHeight = 0.5f;
+
+  const std::vector<CapsuleRing> rings =
+      BuildCapsuleRings(kHemisphereRings, kCylinderHalfHeight);
+  AppendCapsuleVertices(rings, kSegments, kRadius, mesh.get());
+  AppendCapsuleIndices(rings.size(), kSegments, mesh.get());
+
   mesh->loaded_ = true;
   return mesh;
 }
+
 
 std::unique_ptr<Mesh> ResourceManager::CreateQuad() {
   auto mesh = std::make_unique<Mesh>();

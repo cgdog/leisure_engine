@@ -879,6 +879,17 @@ private:
   static void AppendIcosphereVertices(const std::vector<Vec3>& positions,
                                       float radius, Mesh* mesh);
   std::unique_ptr<Mesh> CreateCapsule();
+  struct CapsuleRing {
+    float center_y;
+    float angle;
+  };
+  static std::vector<CapsuleRing>
+  BuildCapsuleRings(uint32_t hemisphere_rings, float cylinder_half_height);
+  static void AppendCapsuleVertices(const std::vector<CapsuleRing>& rings,
+                                    uint32_t segments, float radius,
+                                    Mesh* mesh);
+  static void AppendCapsuleIndices(size_t ring_count, uint32_t segments,
+                                   Mesh* mesh);
   std::unique_ptr<Mesh> CreateQuad();
   std::unique_ptr<Mesh> CreateCylinder();
   void AppendCylinderSide(Mesh &mesh, uint32_t segments, float radius,
