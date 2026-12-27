@@ -276,23 +276,23 @@ SaveOperationResult WriteSafely(
     return result;
 }
 
-SaveLoadResult LoadSingle(const std::filesystem::path& path) {
-    SaveLoadResult result;
+bool ReadAndVerifySaveEnvelope(const std::filesystem::path& path,
+                               Json* envelope_out, SaveLoadResult* result) {
     std::ifstream stream(path, std::ios::binary);
     if (!stream) {
-        result.error = "Save file does not exist or cannot be opened";
-        return result;
+        result->error = "Save file does not exist or cannot be opened";
+        return false;
     }
     std::ostringstream contents;
     contents << stream.rdbuf();
     Json envelope = Json::parse(contents.str(), nullptr, false);
     if (envelope.is_discarded()) {
-        result.error = "Failed to parse save JSON";
-        return result;
+        result->error = "Failed to parse save JSON";
+        return false;
     }
     if (!envelope.is_object()) {
-        result.error = "Unrecognized save file format";
-        return result;
+        result->error = "Unrecognized save file format";
+        return false;
     }
     const auto format = envelope.find("format");
     const auto format_version = envelope.find("format_version");
@@ -305,58 +305,76 @@ SaveLoadResult LoadSingle(const std::filesystem::path& path) {
         !ReadUint32(*format_version, &parsed_format_version) ||
         parsed_format_version != 1 || payload == envelope.end() ||
         checksum == envelope.end() || !checksum->is_string()) {
-        result.error = "Unrecognized save file format";
-        return result;
+        result->error = "Unrecognized save file format";
+        return false;
     }
     const std::string expected = checksum->get<std::string>();
     envelope.erase("checksum");
     const std::string actual = Fnv1a64(DumpJson(envelope));
     if (actual != expected) {
-        result.error = "Save checksum mismatch";
-        return result;
+        result->error = "Save checksum mismatch";
+        return false;
     }
 
+    *envelope_out = envelope;
+    return true;
+}
+
+bool ReadSaveMetadata(const Json& envelope, SaveLoadResult* result) {
     const auto schema_version = envelope.find("schema_version");
     if (schema_version == envelope.end() ||
-        !ReadUint32(*schema_version, &result.metadata.schema_version)) {
-        result.error = "Save schema_version must be an unsigned 32-bit integer";
-        return result;
+        !ReadUint32(*schema_version, &result->metadata.schema_version)) {
+        result->error = "Save schema_version must be an unsigned 32-bit integer";
+        return false;
     }
     const auto engine_version = envelope.find("engine_version");
     const auto saved_at = envelope.find("saved_at_utc");
     if (engine_version == envelope.end() || !engine_version->is_string() ||
         saved_at == envelope.end() || !saved_at->is_string()) {
-        result.error = "Save metadata strings are missing or invalid";
-        return result;
+        result->error = "Save metadata strings are missing or invalid";
+        return false;
     }
-    result.metadata.engine_version = engine_version->get<std::string>();
-    result.metadata.saved_at_utc = saved_at->get<std::string>();
+    result->metadata.engine_version = engine_version->get<std::string>();
+    result->metadata.saved_at_utc = saved_at->get<std::string>();
 
     if (const auto custom_versions = envelope.find("custom_versions");
         custom_versions != envelope.end()) {
         if (!custom_versions->is_object()) {
-            result.error = "Save custom_versions must be an object";
-            return result;
+            result->error = "Save custom_versions must be an object";
+            return false;
         }
         for (auto version = custom_versions->begin();
              version != custom_versions->end(); ++version) {
             uint32_t parsed_version = 0;
             if (!ReadUint32(version.value(), &parsed_version)) {
-                result.error = "Save custom version must be an unsigned 32-bit integer: " +
+                result->error = "Save custom version must be an unsigned 32-bit integer: " +
                                version.key();
-                return result;
+                return false;
             }
-            result.metadata.custom_versions.emplace(
+            result->metadata.custom_versions.emplace(
                 version.key(), parsed_version);
         }
     }
-    if (!FromJson(*payload, &result.payload)) {
+    return true;
+}
+
+SaveLoadResult LoadSingle(const std::filesystem::path& path) {
+    SaveLoadResult result;
+    Json envelope;
+    if (!ReadAndVerifySaveEnvelope(path, &envelope, &result)) {
+        return result;
+    }
+    if (!ReadSaveMetadata(envelope, &result)) {
+        return result;
+    }
+    if (!FromJson(*envelope.find("payload"), &result.payload)) {
         result.error = "Save payload contains an unsupported numeric value";
         return result;
     }
     result.success = true;
     return result;
 }
+
 
 }  // namespace
 
