@@ -5820,23 +5820,12 @@ RenderGraphTextureView Renderer::AddSnapshotPass(
   return copied.output;
 }
 
-SceneRenderGraphOutputs Renderer::AddSnapshotForwardScenePasses(
-    const ForwardScenePassContext &context) {
+Renderer::ForwardOpaquePassOutputs Renderer::AddForwardOpaqueSnapshotPass(
+    const ForwardScenePassContext &context,
+    RenderGraphTextureHandle scene_snapshot, RenderGraphTextureHandle depth) {
   RenderGraph *graph = context.graph;
   const uint32_t image_index = context.image_index;
   const std::optional<FrameParams> lens = context.lens;
-  const std::optional<RenderFrameData> aperture_frame = context.aperture_frame;
-  const RenderGraphTextureHandle depth = context.depth;
-  const RenderTextureDesc &color_desc = context.color_desc;
-  const ForwardSceneInputs *forward_inputs = &context.forward_inputs;
-  const bool uses_scene_depth = forward_inputs->uses_scene_depth;
-  const bool uses_layered_transparency =
-      forward_inputs->uses_layered_transparency;
-
-  const RenderGraphTextureHandle scene_snapshot =
-      graph->CreateTexture(color_desc);
-  const RenderGraphTextureHandle composited_color =
-      graph->CreateTexture(color_desc);
 
   struct OpaquePassData {
     RenderGraphTextureView color;
@@ -5871,23 +5860,109 @@ SceneRenderGraphOutputs Renderer::AddSnapshotForwardScenePasses(
         desc.queue_filter = SceneRenderQueueFilter::Opaque;
         return RenderScenePass(context.command_buffer, image_index, desc);
       });
+  return {.color = opaque.color, .depth = opaque.depth};
+}
 
+RenderGraphTextureView Renderer::AddSceneDepthSnapshot(
+    const ForwardScenePassContext &context,
+    const RenderGraphTextureView &opaque_depth) {
+  RenderGraph *graph = context.graph;
+  const RenderTextureDesc &color_desc = context.color_desc;
+  RenderTextureDesc depth_snapshot_desc;
+  depth_snapshot_desc.width = color_desc.width;
+  depth_snapshot_desc.height = color_desc.height;
+  depth_snapshot_desc.format = RHIFormat::R32_SFLOAT;
+  depth_snapshot_desc.filter = RHISamplerFilter::Nearest;
+  const RenderGraphTextureHandle depth_snapshot =
+      graph->CreateTexture(depth_snapshot_desc);
+  return AddSnapshotPass(graph, context.image_index, opaque_depth,
+                         depth_snapshot, depth_snapshot_pipeline_,
+                         "Scene Depth Snapshot");
+}
+
+SceneRenderGraphOutputs Renderer::AddForwardTransparentPass(
+    const ForwardScenePassContext &context,
+    const ForwardOpaquePassOutputs &opaque,
+    const RenderGraphTextureView &gaussian_color,
+    const RenderGraphTextureView &copied_scene_depth) {
+  RenderGraph *graph = context.graph;
+  const uint32_t image_index = context.image_index;
+  const std::optional<FrameParams> lens = context.lens;
+
+  struct TransparentPassData {
+    RenderGraphTextureView scene_color;
+    RenderGraphTextureView scene_depth;
+    RenderGraphTextureView output;
+    RenderGraphTextureView depth;
+  };
+  const TransparentPassData transparent =
+      graph->AddPass<TransparentPassData>(
+          "Forward Transparent Scene",
+          [opaque, gaussian_color, copied_scene_depth](RenderGraphPassBuilder &builder,
+                                                       TransparentPassData &data) {
+            data.scene_color = builder.ReadSampledTexture(opaque.color);
+            if (copied_scene_depth.IsValid()) {
+              data.scene_depth =
+                  builder.ReadSampledTexture(copied_scene_depth);
+            }
+            data.output = builder.WriteColor(
+                gaussian_color, RenderGraphAttachmentOps::LoadStore());
+            data.depth = builder.WriteDepth(
+                opaque.depth, RenderGraphAttachmentOps::LoadStore());
+          },
+          [this, image_index, lens](const TransparentPassData &data,
+                                    const RenderGraphContext &context) {
+            active_scene_color_texture_ =
+                context.ResolveTexture(data.scene_color);
+            active_scene_depth_texture_ =
+                data.scene_depth.IsValid()
+                    ? context.ResolveTexture(data.scene_depth)
+                    : INVALID_TEXTURE;
+            SceneRenderPassDesc desc;
+            if (lens) {
+              desc.frame_override = &*lens;
+              if (!current_frame_data_->views.empty())
+                desc.layer_mask = current_frame_data_->views.front().layer_mask;
+            }
+            desc.color_target = context.ResolveTexture(data.output);
+            desc.depth_target = context.ResolveTexture(data.depth);
+            desc.color_attachment_ops =
+                RenderGraphAttachmentOps::LoadStore();
+            desc.depth_attachment_ops =
+                RenderGraphAttachmentOps::LoadStore();
+            desc.queue_filter = SceneRenderQueueFilter::Transparent;
+            const bool rendered =
+                RenderScenePass(context.command_buffer, image_index, desc);
+            active_scene_color_texture_ = INVALID_TEXTURE;
+            active_scene_depth_texture_ = INVALID_TEXTURE;
+            return rendered;
+          });
+  return {.color_hdr = transparent.output, .depth = transparent.depth};
+}
+
+SceneRenderGraphOutputs Renderer::AddSnapshotForwardScenePasses(
+    const ForwardScenePassContext &context) {
+  RenderGraph *graph = context.graph;
+  const uint32_t image_index = context.image_index;
+  const std::optional<FrameParams> lens = context.lens;
+  const std::optional<RenderFrameData> aperture_frame = context.aperture_frame;
+  const RenderGraphTextureHandle depth = context.depth;
+  const RenderTextureDesc &color_desc = context.color_desc;
+  const ForwardSceneInputs *forward_inputs = &context.forward_inputs;
+
+  const RenderGraphTextureHandle scene_snapshot =
+      graph->CreateTexture(color_desc);
+  const RenderGraphTextureHandle composited_color =
+      graph->CreateTexture(color_desc);
+
+  const ForwardOpaquePassOutputs opaque =
+      AddForwardOpaqueSnapshotPass(context, scene_snapshot, depth);
   const RenderGraphTextureView copied = AddSnapshotPass(
       graph, image_index, opaque.color, composited_color,
       presentation_pipeline_, "Scene Color Snapshot");
   RenderGraphTextureView copied_scene_depth;
-  if (uses_scene_depth) {
-    RenderTextureDesc depth_snapshot_desc;
-    depth_snapshot_desc.width = color_desc.width;
-    depth_snapshot_desc.height = color_desc.height;
-    depth_snapshot_desc.format = RHIFormat::R32_SFLOAT;
-    depth_snapshot_desc.filter = RHISamplerFilter::Nearest;
-    const RenderGraphTextureHandle depth_snapshot =
-        graph->CreateTexture(depth_snapshot_desc);
-
-    copied_scene_depth = AddSnapshotPass(
-        graph, image_index, opaque.depth, depth_snapshot,
-        depth_snapshot_pipeline_, "Scene Depth Snapshot");
+  if (forward_inputs->uses_scene_depth) {
+    copied_scene_depth = AddSceneDepthSnapshot(context, opaque.depth);
   }
 
   RenderGraphTextureView gaussian_color = copied;
@@ -5897,56 +5972,9 @@ SceneRenderGraphOutputs Renderer::AddSnapshotForwardScenePasses(
     if (!composed.IsValid()) return {};
     gaussian_color = composed.color_hdr;
   }
-  if (!uses_layered_transparency) {
-    struct TransparentPassData {
-      RenderGraphTextureView scene_color;
-      RenderGraphTextureView scene_depth;
-      RenderGraphTextureView output;
-      RenderGraphTextureView depth;
-    };
-    const TransparentPassData transparent =
-        graph->AddPass<TransparentPassData>(
-            "Forward Transparent Scene",
-            [opaque, gaussian_color, copied_scene_depth](RenderGraphPassBuilder &builder,
-                                                         TransparentPassData &data) {
-              data.scene_color = builder.ReadSampledTexture(opaque.color);
-              if (copied_scene_depth.IsValid()) {
-                data.scene_depth =
-                    builder.ReadSampledTexture(copied_scene_depth);
-              }
-              data.output = builder.WriteColor(
-                  gaussian_color, RenderGraphAttachmentOps::LoadStore());
-              data.depth = builder.WriteDepth(
-                  opaque.depth, RenderGraphAttachmentOps::LoadStore());
-            },
-            [this, image_index, lens](const TransparentPassData &data,
-                                      const RenderGraphContext &context) {
-              active_scene_color_texture_ =
-                  context.ResolveTexture(data.scene_color);
-              active_scene_depth_texture_ =
-                  data.scene_depth.IsValid()
-                      ? context.ResolveTexture(data.scene_depth)
-                      : INVALID_TEXTURE;
-              SceneRenderPassDesc desc;
-              if (lens) {
-                desc.frame_override = &*lens;
-                if (!current_frame_data_->views.empty())
-                  desc.layer_mask = current_frame_data_->views.front().layer_mask;
-              }
-              desc.color_target = context.ResolveTexture(data.output);
-              desc.depth_target = context.ResolveTexture(data.depth);
-              desc.color_attachment_ops =
-                  RenderGraphAttachmentOps::LoadStore();
-              desc.depth_attachment_ops =
-                  RenderGraphAttachmentOps::LoadStore();
-              desc.queue_filter = SceneRenderQueueFilter::Transparent;
-              const bool rendered =
-                  RenderScenePass(context.command_buffer, image_index, desc);
-              active_scene_color_texture_ = INVALID_TEXTURE;
-              active_scene_depth_texture_ = INVALID_TEXTURE;
-              return rendered;
-            });
-    return {.color_hdr = transparent.output, .depth = transparent.depth};
+  if (!forward_inputs->uses_layered_transparency) {
+    return AddForwardTransparentPass(context, opaque, gaussian_color,
+                                     copied_scene_depth);
   }
 
   return AddLayeredTransparentPasses(

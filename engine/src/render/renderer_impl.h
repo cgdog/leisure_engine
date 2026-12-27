@@ -620,6 +620,21 @@ private:
   };
   SceneRenderGraphOutputs AddSnapshotForwardScenePasses(
       const ForwardScenePassContext &context);
+  struct ForwardOpaquePassOutputs {
+    RenderGraphTextureView color;
+    RenderGraphTextureView depth;
+  };
+  ForwardOpaquePassOutputs AddForwardOpaqueSnapshotPass(
+      const ForwardScenePassContext &context,
+      RenderGraphTextureHandle scene_snapshot, RenderGraphTextureHandle depth);
+  RenderGraphTextureView AddSceneDepthSnapshot(
+      const ForwardScenePassContext &context,
+      const RenderGraphTextureView &opaque_depth);
+  SceneRenderGraphOutputs AddForwardTransparentPass(
+      const ForwardScenePassContext &context,
+      const ForwardOpaquePassOutputs &opaque,
+      const RenderGraphTextureView &gaussian_color,
+      const RenderGraphTextureView &copied_scene_depth);
   SceneRenderGraphOutputs AddDirectForwardScenePass(
       const ForwardScenePassContext &context);
   struct LayeredTransparentPassContext {
