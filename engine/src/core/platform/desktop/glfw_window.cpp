@@ -1002,43 +1002,46 @@ namespace leisure {
         }
 #endif
 
+        auto BuildExternalCoverPrepareOperations() {
+            return detail::WindowRevealExternalCoverOperations{
+                [this]() {
+#if defined(_WIN32)
+                    HWND hwnd = glfwGetWin32Window(window_);
+                    if (!hwnd) return false;
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    return SetWindowPos(
+                               hwnd,
+                               ShouldBeEffectivelyTopmost()
+                                   ? HWND_TOPMOST
+                                   : HWND_TOP,
+                               0, 0, 0, 0,
+                               SWP_NOMOVE | SWP_NOSIZE |
+                                   SWP_NOACTIVATE | SWP_SHOWWINDOW) !=
+                               FALSE &&
+                           IsWindowVisible(hwnd) != FALSE;
+#else
+                    glfwShowWindow(window_);
+                    return IsVisible();
+#endif
+                },
+                []() { return true; },
+                [this]() { return SetVisible(false); },
+                [this]() { return IsVisible(); },
+                []() {
+#if defined(_WIN32)
+                    return SUCCEEDED(DwmFlush());
+#else
+                    return true;
+#endif
+                },
+            };
+        }
+
         bool PrepareFirstPresentReveal() {
             if (!window_) return false;
             if (config_.first_present_reveal_mode ==
                 FirstPresentRevealMode::ExternalOpaqueCover) {
-                auto operations =
-                    detail::WindowRevealExternalCoverOperations{
-                        [this]() {
-#if defined(_WIN32)
-                            HWND hwnd = glfwGetWin32Window(window_);
-                            if (!hwnd) return false;
-                            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                            return SetWindowPos(
-                                       hwnd,
-                                       ShouldBeEffectivelyTopmost()
-                                           ? HWND_TOPMOST
-                                           : HWND_TOP,
-                                       0, 0, 0, 0,
-                                       SWP_NOMOVE | SWP_NOSIZE |
-                                           SWP_NOACTIVATE | SWP_SHOWWINDOW) !=
-                                       FALSE &&
-                                   IsWindowVisible(hwnd) != FALSE;
-#else
-                            glfwShowWindow(window_);
-                            return IsVisible();
-#endif
-                        },
-                        []() { return true; },
-                        [this]() { return SetVisible(false); },
-                        [this]() { return IsVisible(); },
-                        []() {
-#if defined(_WIN32)
-                            return SUCCEEDED(DwmFlush());
-#else
-                            return true;
-#endif
-                        },
-                    };
+                auto operations = BuildExternalCoverPrepareOperations();
                 const auto result = detail::PrepareExternalCoverReveal(
                     first_present_reveal_external_cover_state_, operations);
                 if (!result.succeeded) {
