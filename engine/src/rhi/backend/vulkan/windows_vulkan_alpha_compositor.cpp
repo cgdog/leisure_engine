@@ -275,16 +275,7 @@ class WindowsVulkanAlphaCompositor::Impl {
   }
 
  private:
-  bool EnsureDevice() {
-    if (d3d_device_ && d3d_context_ && composition_device_ &&
-        composition_target_ && visual_) {
-      return true;
-    }
-    if (!window_ || !IsWindow(window_)) {
-      return false;
-    }
-    ResetCompositionObjects();
-
+  bool CreateD3D11Device() {
     constexpr D3D_FEATURE_LEVEL feature_levels[] = {
         D3D_FEATURE_LEVEL_11_1,
         D3D_FEATURE_LEVEL_11_0,
@@ -314,6 +305,11 @@ class WindowsVulkanAlphaCompositor::Impl {
       return false;
     }
 
+    return true;
+  }
+
+  bool CreateCompositionTarget() {
+    HRESULT result = S_OK;
     ComPtr<IDXGIDevice> dxgi_device;
     result = d3d_device_.As(&dxgi_device);
     if (FAILED(result)) {
@@ -351,6 +347,26 @@ class WindowsVulkanAlphaCompositor::Impl {
     }
     return true;
   }
+
+  bool EnsureDevice() {
+    if (d3d_device_ && d3d_context_ && composition_device_ &&
+        composition_target_ && visual_) {
+      return true;
+    }
+    if (!window_ || !IsWindow(window_)) {
+      return false;
+    }
+    ResetCompositionObjects();
+
+    if (!CreateD3D11Device()) {
+      return false;
+    }
+    if (!CreateCompositionTarget()) {
+      return false;
+    }
+    return true;
+  }
+
 
   bool EnsureSurface(uint32_t width, uint32_t height) {
     if (surface_ && surface_width_ == width && surface_height_ == height) {
