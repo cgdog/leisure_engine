@@ -1566,54 +1566,72 @@ namespace leisure {
 #endif
 
 #if defined(_WIN32)
-        bool EnterDesktopBackground(HWND hwnd) {
-            const DesktopHost desktop_host = FindDesktopHost(true);
-            const HWND host = desktop_host.window;
-            if (!host) return false;
-            RECT bounds{};
-            if (!ResolveDesktopHostBounds(host, desktop_background_extent_,
-                                          &bounds)) return false;
-            const HWND previous_parent = GetParent(hwnd);
+        struct DesktopEntrySnapshot {
+            HWND previous_parent = nullptr;
+            LONG_PTR previous_style = 0;
+            LONG_PTR previous_ex_style = 0;
+            detail::StartupTopmostLeaseState previous_startup_lease{};
+            int windowed_x = 0;
+            int windowed_y = 0;
+            int windowed_width = 0;
+            int windowed_height = 0;
+        };
+
+        bool CaptureDesktopEntry(HWND hwnd, DesktopEntrySnapshot* snapshot) {
+            snapshot->previous_parent = GetParent(hwnd);
             SetLastError(ERROR_SUCCESS);
-            const LONG_PTR previous_style =
-                GetWindowLongPtrW(hwnd, GWL_STYLE);
-            if (previous_style == 0 &&
-                GetLastError() != ERROR_SUCCESS) return false;
+            snapshot->previous_style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            if (snapshot->previous_style == 0 &&
+                GetLastError() != ERROR_SUCCESS) {
+                return false;
+            }
             SetLastError(ERROR_SUCCESS);
-            const LONG_PTR previous_ex_style =
-                GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            if (previous_ex_style == 0 &&
-                GetLastError() != ERROR_SUCCESS) return false;
-            const auto previous_startup_lease =
-                startup_topmost_lease_state_;
+            snapshot->previous_ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            if (snapshot->previous_ex_style == 0 &&
+                GetLastError() != ERROR_SUCCESS) {
+                return false;
+            }
+            snapshot->previous_startup_lease = startup_topmost_lease_state_;
             glfwGetWindowPos(window_, &windowed_x_, &windowed_y_);
             glfwGetWindowSize(window_, &windowed_width_, &windowed_height_);
-            const auto rollback = [&]() {
-                SetParent(hwnd, previous_parent);
-                SetWindowLongPtrW(hwnd, GWL_STYLE, previous_style);
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, previous_ex_style);
-                SetWindowPos(hwnd, nullptr, windowed_x_, windowed_y_,
-                             std::max(windowed_width_, 1),
-                             std::max(windowed_height_, 1),
-                             SWP_FRAMECHANGED | SWP_NOZORDER |
-                                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
-                if (previous_startup_lease.lease_active) {
-                    startup_topmost_lease_state_ = previous_startup_lease;
-                    auto operations =
-                        MakeStartupTopmostLeaseOperations(hwnd);
-                    // Restoring WS_EX_TOPMOST alone does not restore the
-                    // native topmost z-order band. Re-promote and flush
-                    // the original lease after restoring top-level form.
-                    if (!operations.set_effective_topmost(true) ||
-                        !operations.flush_compositor() ||
-                        !detail::ReadStartupEffectiveTopmost(
-                            startup_topmost_lease_state_, operations,
-                            true)) {
-                        LOG_ERROR("Failed to restore startup topmost "
-                                  "lease after desktop attachment failed");
-                    }
+            snapshot->windowed_x = windowed_x_;
+            snapshot->windowed_y = windowed_y_;
+            snapshot->windowed_width = windowed_width_;
+            snapshot->windowed_height = windowed_height_;
+            return true;
+        }
+
+        void RestoreDesktopEntry(HWND hwnd,
+                                 const DesktopEntrySnapshot& snapshot) {
+            SetParent(hwnd, snapshot.previous_parent);
+            SetWindowLongPtrW(hwnd, GWL_STYLE, snapshot.previous_style);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, snapshot.previous_ex_style);
+            SetWindowPos(hwnd, nullptr, snapshot.windowed_x,
+                         snapshot.windowed_y,
+                         std::max(snapshot.windowed_width, 1),
+                         std::max(snapshot.windowed_height, 1),
+                         SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE |
+                             SWP_SHOWWINDOW);
+            if (snapshot.previous_startup_lease.lease_active) {
+                startup_topmost_lease_state_ = snapshot.previous_startup_lease;
+                auto operations = MakeStartupTopmostLeaseOperations(hwnd);
+                // Restoring WS_EX_TOPMOST alone does not restore the
+                // native topmost z-order band. Re-promote and flush
+                // the original lease after restoring top-level form.
+                if (!operations.set_effective_topmost(true) ||
+                    !operations.flush_compositor() ||
+                    !detail::ReadStartupEffectiveTopmost(
+                        startup_topmost_lease_state_, operations, true)) {
+                    LOG_ERROR("Failed to restore startup topmost "
+                              "lease after desktop attachment failed");
                 }
-            };
+            }
+        }
+
+        bool AttachWindowToDesktopHost(HWND hwnd,
+                                       const DesktopHost& desktop_host,
+                                       const RECT& bounds,
+                                       const DesktopEntrySnapshot& snapshot) {
             // Reparenting an ordinary top-level HWND can activate it even
             // when the subsequent SetWindowPos is no-activate. Keep the
             // entire desktop-host transaction passive; leaving desktop
@@ -1621,7 +1639,7 @@ namespace leisure {
             SetLastError(ERROR_SUCCESS);
             const LONG_PTR old_ex_style = SetWindowLongPtrW(
                 hwnd, GWL_EXSTYLE,
-                previous_ex_style | WS_EX_NOACTIVATE);
+                snapshot.previous_ex_style | WS_EX_NOACTIVATE);
             if (old_ex_style == 0 &&
                 GetLastError() != ERROR_SUCCESS) return false;
             if (startup_topmost_lease_state_.lease_active) {
@@ -1634,24 +1652,24 @@ namespace leisure {
                         detail::StartupTopmostLeaseLifecycle::
                             DesktopTransition,
                         operations)) {
-                    rollback();
+                    RestoreDesktopEntry(hwnd, snapshot);
                     return false;
                 }
             }
             SetLastError(ERROR_SUCCESS);
-            const HWND previous = SetParent(hwnd, host);
+            const HWND previous = SetParent(hwnd, desktop_host.window);
             if (!previous && GetLastError() != ERROR_SUCCESS) {
-                rollback();
+                RestoreDesktopEntry(hwnd, snapshot);
                 return false;
             }
             SetLastError(ERROR_SUCCESS);
             const LONG_PTR old_style = SetWindowLongPtrW(
                 hwnd, GWL_STYLE,
-                (previous_style &
+                (snapshot.previous_style &
                  ~(WS_OVERLAPPEDWINDOW | WS_POPUP)) |
                     WS_CHILD | WS_VISIBLE);
             if (old_style == 0 && GetLastError() != ERROR_SUCCESS) {
-                rollback();
+                RestoreDesktopEntry(hwnd, snapshot);
                 return false;
             }
             // A dedicated WorkerW is already behind desktop icons. Keep
@@ -1665,23 +1683,39 @@ namespace leisure {
                               bounds.bottom - bounds.top,
                               SWP_FRAMECHANGED | SWP_NOACTIVATE |
                                   SWP_SHOWWINDOW)) {
-                rollback();
+                RestoreDesktopEntry(hwnd, snapshot);
                 return false;
             }
             ShowWindow(hwnd, SW_SHOWNA);
-            RedrawWindow(host, nullptr, nullptr,
+            RedrawWindow(desktop_host.window, nullptr, nullptr,
                          RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
-            desktop_previous_parent_ = previous_parent;
-            desktop_previous_style_ = previous_style;
+            desktop_previous_parent_ = snapshot.previous_parent;
+            desktop_previous_style_ = snapshot.previous_style;
             // The native TOPMOST bit may have belonged only to the
             // startup continuity lease that the desktop transition just
             // released. Never persist that temporary ownership into the
             // normal-window restoration snapshot.
             desktop_previous_ex_style_ =
                 startup_topmost_lease_state_.logical_always_on_top
-                    ? previous_ex_style
-                    : previous_ex_style &
+                    ? snapshot.previous_ex_style
+                    : snapshot.previous_ex_style &
                           ~static_cast<LONG_PTR>(WS_EX_TOPMOST);
+            return true;
+        }
+
+        bool EnterDesktopBackground(HWND hwnd) {
+            const DesktopHost desktop_host = FindDesktopHost(true);
+            const HWND host = desktop_host.window;
+            if (!host) return false;
+            RECT bounds{};
+            if (!ResolveDesktopHostBounds(host, desktop_background_extent_,
+                                          &bounds)) return false;
+            DesktopEntrySnapshot snapshot{};
+            if (!CaptureDesktopEntry(hwnd, &snapshot)) return false;
+            if (!AttachWindowToDesktopHost(hwnd, desktop_host, bounds,
+                                           snapshot)) {
+                return false;
+            }
             LOG_INFO("Window attached to desktop {} host",
                      desktop_host.dedicated_worker
                          ? "WorkerW" : "icon/Progman fallback");
