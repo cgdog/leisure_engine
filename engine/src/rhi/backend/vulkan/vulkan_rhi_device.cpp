@@ -595,6 +595,81 @@ namespace leisure {
             LOG_INFO("===================================");
         }
 
+        struct AdapterCandidate {
+            VkPhysicalDevice device = VK_NULL_HANDLE;
+            uint32_t native_index = 0;
+            VkPhysicalDeviceProperties properties{};
+            uint32_t preference_rank = 0;
+        };
+
+        uint32_t AdapterPreferenceRank(VkPhysicalDeviceType type) const {
+            // Default preserves the loader/driver order. On hybrid
+            // Windows systems this keeps presentation on the adapter
+            // chosen by the platform instead of forcing a cross-adapter
+            // path to the discrete GPU.
+            if (config_.adapter_preference ==
+                RHIAdapterPreference::Default) {
+                return 0u;
+            }
+            if (config_.adapter_preference ==
+                RHIAdapterPreference::MinimumPower) {
+                switch (type) {
+                    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return 0u;
+                    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return 1u;
+                    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return 2u;
+                    case VK_PHYSICAL_DEVICE_TYPE_CPU: return 3u;
+                    default: return 4u;
+                }
+            }
+            switch (type) {
+                case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return 0u;
+                case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return 1u;
+                case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return 2u;
+                case VK_PHYSICAL_DEVICE_TYPE_CPU: return 3u;
+                default: return 4u;
+            }
+        }
+
+        std::vector<AdapterCandidate> CollectAdapterCandidates(
+            const std::vector<VkPhysicalDevice> &devices) {
+            std::vector<AdapterCandidate> candidates;
+            for (uint32_t native_index = 0;
+                 native_index < static_cast<uint32_t>(devices.size());
+                 ++native_index) {
+                VkPhysicalDeviceProperties properties{};
+                vkGetPhysicalDeviceProperties(devices[native_index],
+                                              &properties);
+                if (config_.adapter_preference == RHIAdapterPreference::Software &&
+                    properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) {
+                    continue;
+                }
+                if (!IsDeviceSuitable(devices[native_index])) {
+                    LOG_DEBUG("Vulkan device {} is not compatible",
+                              native_index);
+                    continue;
+                }
+                candidates.push_back({devices[native_index], native_index,
+                                      properties,
+                                      AdapterPreferenceRank(properties.deviceType)});
+            }
+            std::stable_sort(
+                candidates.begin(), candidates.end(),
+                [](const AdapterCandidate& left, const AdapterCandidate& right) {
+                    if (left.preference_rank != right.preference_rank) {
+                        return left.preference_rank < right.preference_rank;
+                    }
+                    return left.native_index < right.native_index;
+                });
+            for (std::size_t index = 0; index < candidates.size(); ++index) {
+                LOG_INFO("Vulkan compatible adapter [{}]: {} ({}, native {})",
+                         index, candidates[index].properties.deviceName,
+                         GetDeviceTypeString(
+                             candidates[index].properties.deviceType),
+                         candidates[index].native_index);
+            }
+            return candidates;
+        }
+
         /**
          * @brief Selects a suitable physical device.
          * 
@@ -622,68 +697,8 @@ namespace leisure {
                 VkPhysicalDeviceProperties properties{};
                 uint32_t preference_rank = 0;
             };
-            auto preference_rank = [this](VkPhysicalDeviceType type) {
-                // Default preserves the loader/driver order. On hybrid
-                // Windows systems this keeps presentation on the adapter
-                // chosen by the platform instead of forcing a cross-adapter
-                // path to the discrete GPU.
-                if (config_.adapter_preference ==
-                    RHIAdapterPreference::Default) {
-                    return 0u;
-                }
-                if (config_.adapter_preference ==
-                    RHIAdapterPreference::MinimumPower) {
-                    switch (type) {
-                        case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return 0u;
-                        case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return 1u;
-                        case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return 2u;
-                        case VK_PHYSICAL_DEVICE_TYPE_CPU: return 3u;
-                        default: return 4u;
-                    }
-                }
-                switch (type) {
-                    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return 0u;
-                    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return 1u;
-                    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return 2u;
-                    case VK_PHYSICAL_DEVICE_TYPE_CPU: return 3u;
-                    default: return 4u;
-                }
-            };
-            std::vector<Candidate> candidates;
-            for (uint32_t native_index = 0;
-                 native_index < static_cast<uint32_t>(devices.size());
-                 ++native_index) {
-                VkPhysicalDeviceProperties properties{};
-                vkGetPhysicalDeviceProperties(devices[native_index],
-                                              &properties);
-                if (config_.adapter_preference == RHIAdapterPreference::Software &&
-                    properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) {
-                    continue;
-                }
-                if (!IsDeviceSuitable(devices[native_index])) {
-                    LOG_DEBUG("Vulkan device {} is not compatible",
-                              native_index);
-                    continue;
-                }
-                candidates.push_back({devices[native_index], native_index,
-                                      properties,
-                                      preference_rank(properties.deviceType)});
-            }
-            std::stable_sort(
-                candidates.begin(), candidates.end(),
-                [](const Candidate& left, const Candidate& right) {
-                    if (left.preference_rank != right.preference_rank) {
-                        return left.preference_rank < right.preference_rank;
-                    }
-                    return left.native_index < right.native_index;
-                });
-            for (std::size_t index = 0; index < candidates.size(); ++index) {
-                LOG_INFO("Vulkan compatible adapter [{}]: {} ({}, native {})",
-                         index, candidates[index].properties.deviceName,
-                         GetDeviceTypeString(
-                             candidates[index].properties.deviceType),
-                         candidates[index].native_index);
-            }
+            std::vector<AdapterCandidate> candidates =
+                CollectAdapterCandidates(devices);
             const std::size_t selected_index = config_.adapter_index
                 ? static_cast<std::size_t>(*config_.adapter_index)
                 : 0u;
