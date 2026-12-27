@@ -658,6 +658,8 @@ namespace leisure {
          */
         bool CreateSyncObjects();
         bool InitializeRuntimeServices(const EngineConfig& config);
+        bool ValidateRevealConfiguration(
+            const EngineConfig& config, EngineInitializationResult* failure);
         bool InitializeWindow(const EngineConfig& config);
         void InstallWindowCallbacks();
         bool InitializeGraphics(const EngineConfig& config);

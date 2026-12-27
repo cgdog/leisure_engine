@@ -1150,6 +1150,43 @@ Engine::~Engine() {
   LOG_INFO("Engine destroyed");
 }
 
+bool Engine::ValidateRevealConfiguration(
+    const EngineConfig &config, EngineInitializationResult *failure) {
+  const bool host_owns_window = config.external_macos_metal_layer != nullptr;
+#if !defined(_WIN32)
+  if (!host_owns_window &&
+      config.window_first_present_reveal_mode ==
+          FirstPresentRevealMode::ExternalOpaqueCover) {
+    LOG_ERROR("External opaque-cover startup is supported only for "
+              "engine-owned Windows windows");
+    *failure = FailInitialization(
+        EngineInitializationStage::Validation,
+        "External opaque-cover startup is unsupported on this platform");
+    return false;
+  }
+#endif
+  if (!host_owns_window &&
+      config.window_first_present_reveal_mode ==
+          FirstPresentRevealMode::ExternalOpaqueCover) {
+    if (!config.window_reveal_after_first_present ||
+        config.window_transparent ||
+        config.window_decorated ||
+        config.window_mode != WindowMode::Windowed ||
+        config.desktop_integration != DesktopIntegrationMode::Normal ||
+        config.tray_icon.visible || config.window_always_on_top) {
+      LOG_ERROR("External opaque-cover startup requires first-present "
+                "reveal, an opaque undecorated windowed bootstrap, normal desktop "
+                "integration, no startup tray icon, and a non-topmost main "
+                "window");
+      *failure = FailInitialization(
+          EngineInitializationStage::Validation,
+          "External opaque-cover startup configuration is invalid");
+      return false;
+    }
+  }
+  return true;
+}
+
 EngineInitializationResult Engine::Initialize(const EngineConfig &config) {
   LOG_INFO("Engine Initialize()");
 
@@ -1166,36 +1203,11 @@ EngineInitializationResult Engine::Initialize(const EngineConfig &config) {
   state_ = EngineState::Initializing;
 
   config_ = config;
-  const bool host_owns_window = config.external_macos_metal_layer != nullptr;
-#if !defined(_WIN32)
-  if (!host_owns_window &&
-      config.window_first_present_reveal_mode ==
-          FirstPresentRevealMode::ExternalOpaqueCover) {
-    LOG_ERROR("External opaque-cover startup is supported only for "
-              "engine-owned Windows windows");
-    return FailInitialization(
-        EngineInitializationStage::Validation,
-        "External opaque-cover startup is unsupported on this platform");
+  EngineInitializationResult failure;
+  if (!ValidateRevealConfiguration(config, &failure)) {
+    return failure;
   }
-#endif
-  if (!host_owns_window &&
-      config.window_first_present_reveal_mode ==
-          FirstPresentRevealMode::ExternalOpaqueCover) {
-    if (!config.window_reveal_after_first_present ||
-        config.window_transparent ||
-        config.window_decorated ||
-        config.window_mode != WindowMode::Windowed ||
-        config.desktop_integration != DesktopIntegrationMode::Normal ||
-        config.tray_icon.visible || config.window_always_on_top) {
-      LOG_ERROR("External opaque-cover startup requires first-present "
-                "reveal, an opaque undecorated windowed bootstrap, normal desktop "
-                "integration, no startup tray icon, and a non-topmost main "
-                "window");
-      return FailInitialization(
-          EngineInitializationStage::Validation,
-          "External opaque-cover startup configuration is invalid");
-    }
-  }
+
   const auto reveal_state = detail::ResolveWindowRevealStartup(
       config.window_initially_visible,
       config.window_reveal_after_first_present,
