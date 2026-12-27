@@ -1408,45 +1408,37 @@ private:
     texture_.reset();
   }
 
-  void Initialize(const RHITextureDataDesc &desc) {
-    if (!device_ || logical_device_ == VK_NULL_HANDLE || !allocator_) {
-      Fail("Cannot begin Vulkan texture upload without an initialized device");
-      return;
-    }
-
-    texture_ = std::make_unique<VulkanRHITexture>(device_, desc, false);
-    if (!texture_ || !texture_->IsValid()) {
-      Fail("Failed to create destination image for Vulkan texture upload");
-      return;
-    }
-    if (desc.subresources.empty()) {
-      status_ = RHITextureUploadStatus::Complete;
-      return;
-    }
-
-    std::vector<PackedSubresource> packed;
-    packed.reserve(desc.subresources.size());
-    size_t total_size = 0;
+  bool PackUploadSubresources(const RHITextureDataDesc &desc,
+                              std::vector<PackedSubresource> *packed,
+                              size_t *total_size) {
+    packed->clear();
+    packed->reserve(desc.subresources.size());
+    *total_size = 0;
     for (const RHITextureSubresourceData &subresource : desc.subresources) {
       if (!subresource.data || subresource.data_size == 0 ||
           subresource.mip_level >= texture_->GetMipLevels() ||
           subresource.array_layer >= texture_->GetLayerCount()) {
         continue;
       }
-      total_size = AlignUp(total_size, 4);
+      *total_size = AlignUp(*total_size, 4);
       if (subresource.data_size >
-          std::numeric_limits<size_t>::max() - total_size) {
+          std::numeric_limits<size_t>::max() - *total_size) {
         Fail("Vulkan texture upload staging size overflow");
-        return;
+        return false;
       }
-      packed.push_back({&subresource, total_size});
-      total_size += subresource.data_size;
+      packed->push_back({&subresource, *total_size});
+      *total_size += subresource.data_size;
     }
-    if (packed.empty() || total_size == 0) {
+    if (packed->empty() || *total_size == 0) {
       Fail("Vulkan texture upload contains no valid subresources");
-      return;
+      return false;
     }
 
+    return true;
+  }
+
+  bool CreateUploadStagingBuffer(
+      const std::vector<PackedSubresource> &packed, size_t total_size) {
     VkBufferCreateInfo buffer_info{};
     buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     buffer_info.size = static_cast<VkDeviceSize>(total_size);
@@ -1463,7 +1455,7 @@ private:
     if (result != VK_SUCCESS) {
       Fail("Failed to create Vulkan asynchronous texture staging buffer",
            result);
-      return;
+      return false;
     }
 
     void *mapped_data = nullptr;
@@ -1471,7 +1463,7 @@ private:
     if (result != VK_SUCCESS) {
       Fail("Failed to map Vulkan asynchronous texture staging buffer",
            result);
-      return;
+      return false;
     }
     uint8_t *destination = static_cast<uint8_t *>(mapped_data);
     for (const PackedSubresource &item : packed) {
@@ -1484,18 +1476,22 @@ private:
     if (result != VK_SUCCESS) {
       Fail("Failed to flush Vulkan asynchronous texture staging buffer",
            result);
-      return;
+      return false;
     }
 
+    return true;
+  }
+
+  bool CreateUploadCommandBuffer() {
     VkCommandPoolCreateInfo pool_info{};
     pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     pool_info.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
     pool_info.queueFamilyIndex = device_->NativeGraphicsQueueFamilyIndex();
-    result = vkCreateCommandPool(logical_device_, &pool_info, nullptr,
-                                 &command_pool_);
+    VkResult result = vkCreateCommandPool(logical_device_, &pool_info, nullptr,
+                                          &command_pool_);
     if (result != VK_SUCCESS) {
       Fail("Failed to create Vulkan texture upload command pool", result);
-      return;
+      return false;
     }
 
     VkCommandBufferAllocateInfo allocate_info{};
@@ -1507,7 +1503,7 @@ private:
                                       &command_buffer_);
     if (result != VK_SUCCESS) {
       Fail("Failed to allocate Vulkan texture upload command buffer", result);
-      return;
+      return false;
     }
 
     VkCommandBufferBeginInfo begin_info{};
@@ -1516,9 +1512,14 @@ private:
     result = vkBeginCommandBuffer(command_buffer_, &begin_info);
     if (result != VK_SUCCESS) {
       Fail("Failed to begin Vulkan texture upload command buffer", result);
-      return;
+      return false;
     }
 
+    return true;
+  }
+
+  void RecordUploadCopyCommands(const RHITextureDataDesc &desc,
+                                const std::vector<PackedSubresource> &packed) {
     VkImageMemoryBarrier barrier{};
     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -1571,7 +1572,36 @@ private:
                          VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
                          nullptr, 1, &barrier);
 
-    result = vkEndCommandBuffer(command_buffer_);
+  }
+
+  void Initialize(const RHITextureDataDesc &desc) {
+    if (!device_ || logical_device_ == VK_NULL_HANDLE || !allocator_) {
+      Fail("Cannot begin Vulkan texture upload without an initialized device");
+      return;
+    }
+
+    texture_ = std::make_unique<VulkanRHITexture>(device_, desc, false);
+    if (!texture_ || !texture_->IsValid()) {
+      Fail("Failed to create destination image for Vulkan texture upload");
+      return;
+    }
+    if (desc.subresources.empty()) {
+      status_ = RHITextureUploadStatus::Complete;
+      return;
+    }
+
+    std::vector<PackedSubresource> packed;
+    size_t total_size = 0;
+    if (!PackUploadSubresources(desc, &packed, &total_size)) {
+      return;
+    }
+    if (!CreateUploadStagingBuffer(packed, total_size) ||
+        !CreateUploadCommandBuffer()) {
+      return;
+    }
+    RecordUploadCopyCommands(desc, packed);
+
+    VkResult result = vkEndCommandBuffer(command_buffer_);
     if (result != VK_SUCCESS) {
       Fail("Failed to end Vulkan texture upload command buffer", result);
       return;
