@@ -1251,6 +1251,66 @@ void VulkanRHITexture::RecordCubeUploadCommands(
   vkEndCommandBuffer(cmd_buffer);
 }
 
+void VulkanRHITexture::RecordMipmapBlit(
+  VkCommandBuffer cmd_buffer, VkImageMemoryBarrier &barrier,
+  uint32_t mip_level, int32_t mip_width, int32_t mip_height) {
+  // Transition the previous level to TRANSFER_SRC_OPTIMAL
+  barrier.subresourceRange.baseMipLevel = mip_level - 1;
+  barrier.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+  barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+
+  vkCmdPipelineBarrier(cmd_buffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                       VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                       nullptr, 1, &barrier);
+
+  // Blit from level mip_level - 1 to mip_level
+  VkImageBlit blit{};
+  blit.srcOffsets[0] = {0, 0, 0};
+  blit.srcOffsets[1] = {mip_width, mip_height, 1};
+  blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+  blit.srcSubresource.mipLevel = mip_level - 1;
+  blit.srcSubresource.baseArrayLayer = 0;
+  blit.srcSubresource.layerCount = 6;
+  blit.dstOffsets[0] = {0, 0, 0};
+  blit.dstOffsets[1] = {mip_width > 1 ? mip_width / 2 : 1,
+                        mip_height > 1 ? mip_height / 2 : 1, 1};
+  blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+  blit.dstSubresource.mipLevel = mip_level;
+  blit.dstSubresource.baseArrayLayer = 0;
+  blit.dstSubresource.layerCount = 6;
+
+  vkCmdBlitImage(cmd_buffer, image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                 image_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+                 VK_FILTER_LINEAR);
+
+  // Transition the previous level back to SHADER_READ_ONLY_OPTIMAL
+  barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+  barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+  vkCmdPipelineBarrier(cmd_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr,
+                       0, nullptr, 1, &barrier);
+
+}
+void VulkanRHITexture::RecordFinalMipLayoutTransition(
+    VkCommandBuffer cmd_buffer, VkImageMemoryBarrier &barrier) {
+  // Transition last mip level from TRANSFER_DST_OPTIMAL to
+  // SHADER_READ_ONLY_OPTIMAL
+  barrier.subresourceRange.baseMipLevel = mip_levels_ - 1;
+  barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+  vkCmdPipelineBarrier(cmd_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0,
+                       nullptr, 1, &barrier);
+}
+
 void VulkanRHITexture::RecordMipmapBlits(VkCommandBuffer cmd_buffer) {
   VkImageMemoryBarrier barrier{};
   barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1265,66 +1325,15 @@ void VulkanRHITexture::RecordMipmapBlits(VkCommandBuffer cmd_buffer) {
   int32_t mip_width = static_cast<int32_t>(width_);
   int32_t mip_height = static_cast<int32_t>(height_);
 
-  for (uint32_t i = 1; i < mip_levels_; ++i) {
-    // Transition level i-1 to TRANSFER_SRC_OPTIMAL
-    barrier.subresourceRange.baseMipLevel = i - 1;
-    barrier.oldLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-    barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-
-    vkCmdPipelineBarrier(cmd_buffer, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
-                         nullptr, 1, &barrier);
-
-    // Blit from level i-1 to level i
-    VkImageBlit blit{};
-    blit.srcOffsets[0] = {0, 0, 0};
-    blit.srcOffsets[1] = {mip_width, mip_height, 1};
-    blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    blit.srcSubresource.mipLevel = i - 1;
-    blit.srcSubresource.baseArrayLayer = 0;
-    blit.srcSubresource.layerCount = 6;
-    blit.dstOffsets[0] = {0, 0, 0};
-    blit.dstOffsets[1] = {mip_width > 1 ? mip_width / 2 : 1,
-                          mip_height > 1 ? mip_height / 2 : 1, 1};
-    blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    blit.dstSubresource.mipLevel = i;
-    blit.dstSubresource.baseArrayLayer = 0;
-    blit.dstSubresource.layerCount = 6;
-
-    vkCmdBlitImage(cmd_buffer, image_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                   image_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
-                   VK_FILTER_LINEAR);
-
-    // Transition level i-1 back to SHADER_READ_ONLY_OPTIMAL
-    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-    barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-
-    vkCmdPipelineBarrier(cmd_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr,
-                         0, nullptr, 1, &barrier);
-
+  for (uint32_t mip_level = 1; mip_level < mip_levels_; ++mip_level) {
+    RecordMipmapBlit(cmd_buffer, barrier, mip_level, mip_width, mip_height);
     if (mip_width > 1)
       mip_width /= 2;
     if (mip_height > 1)
       mip_height /= 2;
   }
 
-  // Transition last mip level from TRANSFER_DST_OPTIMAL to
-  // SHADER_READ_ONLY_OPTIMAL
-  barrier.subresourceRange.baseMipLevel = mip_levels_ - 1;
-  barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-  barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-  barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-  barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-
-  vkCmdPipelineBarrier(cmd_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0,
-                       nullptr, 1, &barrier);
-
+  RecordFinalMipLayoutTransition(cmd_buffer, barrier);
 }
 
 void VulkanRHITexture::GenerateMipmaps() {

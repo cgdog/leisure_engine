@@ -108,6 +108,12 @@ private:
   bool ReadStagingBuffer(void *out_data, size_t required_size,
                          VmaAllocation staging_allocation) const;
   void RecordMipmapBlits(VkCommandBuffer cmd_buffer);
+  void RecordMipmapBlit(VkCommandBuffer cmd_buffer,
+                        VkImageMemoryBarrier &barrier,
+                        uint32_t mip_level, int32_t mip_width,
+                        int32_t mip_height);
+  void RecordFinalMipLayoutTransition(VkCommandBuffer cmd_buffer,
+                                      VkImageMemoryBarrier &barrier);
   bool CreateCubeImage(uint32_t face_size);
   void CreateCubeImageView();
   bool CreateArrayImage();
