@@ -183,8 +183,9 @@ static void ApplyTransitionProperty(
     }
 }
 
-static void ApplyInlineStyle(ResolvedStyle& resolved, const UiStyle& style) {
-    const UiStyle defaults;
+static void ApplyInlineLayoutStyle(ResolvedStyle& resolved,
+                                   const UiStyle& style,
+                                   const UiStyle& defaults) {
     if (style.layout.mode != defaults.layout.mode) {
         resolved.layout.mode = style.layout.mode;
     }
@@ -262,6 +263,11 @@ static void ApplyInlineStyle(ResolvedStyle& resolved, const UiStyle& style) {
             defaults.layout.anchor.offset_max)) {
         resolved.layout.anchor = style.layout.anchor;
     }
+}
+
+static void ApplyInlineVisualStyle(ResolvedStyle& resolved,
+                                 const UiStyle& style,
+                                 const UiStyle& defaults) {
     if (!SameColor(style.background_color, defaults.background_color)) {
         resolved.background_color = style.background_color;
     }
@@ -316,6 +322,12 @@ static void ApplyInlineStyle(ResolvedStyle& resolved, const UiStyle& style) {
     if (style.pointer_events != defaults.pointer_events) {
         resolved.pointer_events = style.pointer_events;
     }
+}
+
+static void ApplyInlineStyle(ResolvedStyle& resolved, const UiStyle& style) {
+    const UiStyle defaults;
+    ApplyInlineLayoutStyle(resolved, style, defaults);
+    ApplyInlineVisualStyle(resolved, style, defaults);
     resolved.classes = style.classes;
 }
 
