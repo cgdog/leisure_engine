@@ -243,43 +243,15 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
     VkPipelineColorBlendStateCreateInfo color_blending{};
     BuildColorBlendState(desc, blend_attachments, color_blending);
     std::vector<VkDynamicState> dynamic_states;
-    if (desc.dynamic_states & DynamicState::Viewport) {
-        dynamic_states.push_back(VK_DYNAMIC_STATE_VIEWPORT);
-    }
-    if (desc.dynamic_states & DynamicState::Scissor) {
-        dynamic_states.push_back(VK_DYNAMIC_STATE_SCISSOR);
-    }
     VkPipelineDynamicStateCreateInfo dynamic_state{};
-    dynamic_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-    dynamic_state.dynamicStateCount = static_cast<uint32_t>(dynamic_states.size());
-    dynamic_state.pDynamicStates =
-        dynamic_states.empty() ? nullptr : dynamic_states.data();
-
+    BuildDynamicState(desc, dynamic_states, dynamic_state);
     VkPipelineDepthStencilStateCreateInfo depth_stencil{};
-    depth_stencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-    depth_stencil.depthTestEnable = desc.depth_test_enable ? VK_TRUE : VK_FALSE;
-    depth_stencil.depthWriteEnable = desc.depth_write_enable ? VK_TRUE : VK_FALSE;
-    depth_stencil.depthCompareOp = ToVkCompareOp(desc.depth_compare_op);
-
-    const VkFormat depth_format = ToVkAttachmentFormat(desc.depth_attachment_format);
+    BuildDepthStencilState(desc, depth_stencil);
     std::vector<VkFormat> color_formats;
-    color_formats.reserve(desc.color_attachments.size());
-    for (const RHIColorAttachmentDesc& attachment : desc.color_attachments) {
-        const VkFormat format = ToVkAttachmentFormat(attachment.format);
-        if (format == VK_FORMAT_UNDEFINED) {
-            LOG_ERROR("Unsupported Vulkan color attachment format {}",
-                      RHIFormatName(attachment.format));
-            return;
-        }
-        color_formats.push_back(format);
-    }
     VkPipelineRenderingCreateInfo rendering_info{};
-    rendering_info.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-    rendering_info.colorAttachmentCount =
-        static_cast<uint32_t>(color_formats.size());
-    rendering_info.pColorAttachmentFormats =
-        color_formats.empty() ? nullptr : color_formats.data();
-    rendering_info.depthAttachmentFormat = depth_format;
+    if (!BuildRenderingInfo(desc, color_formats, rendering_info)) {
+        return;
+    }
 
     VkGraphicsPipelineCreateInfo pipeline_info{};
     pipeline_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -299,6 +271,58 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
                                   &pipeline_info, nullptr, &pipeline_) != VK_SUCCESS) {
         LOG_ERROR("Failed to create graphics pipeline");
     }
+}
+
+void VulkanRHIPipeline::BuildDynamicState(
+    const RHIPipelineDesc& desc,
+    std::vector<VkDynamicState>& dynamic_states,
+    VkPipelineDynamicStateCreateInfo& dynamic_state) const {
+    if (desc.dynamic_states & DynamicState::Viewport) {
+        dynamic_states.push_back(VK_DYNAMIC_STATE_VIEWPORT);
+    }
+    if (desc.dynamic_states & DynamicState::Scissor) {
+        dynamic_states.push_back(VK_DYNAMIC_STATE_SCISSOR);
+    }
+    dynamic_state.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    dynamic_state.dynamicStateCount = static_cast<uint32_t>(dynamic_states.size());
+    dynamic_state.pDynamicStates =
+        dynamic_states.empty() ? nullptr : dynamic_states.data();
+
+}
+
+void VulkanRHIPipeline::BuildDepthStencilState(
+    const RHIPipelineDesc& desc,
+    VkPipelineDepthStencilStateCreateInfo& depth_stencil) const {
+    depth_stencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depth_stencil.depthTestEnable = desc.depth_test_enable ? VK_TRUE : VK_FALSE;
+    depth_stencil.depthWriteEnable = desc.depth_write_enable ? VK_TRUE : VK_FALSE;
+    depth_stencil.depthCompareOp = ToVkCompareOp(desc.depth_compare_op);
+
+}
+
+bool VulkanRHIPipeline::BuildRenderingInfo(
+    const RHIPipelineDesc& desc,
+    std::vector<VkFormat>& color_formats,
+    VkPipelineRenderingCreateInfo& rendering_info) const {
+    const VkFormat depth_format = ToVkAttachmentFormat(desc.depth_attachment_format);
+    color_formats.reserve(desc.color_attachments.size());
+    for (const RHIColorAttachmentDesc& attachment : desc.color_attachments) {
+        const VkFormat format = ToVkAttachmentFormat(attachment.format);
+        if (format == VK_FORMAT_UNDEFINED) {
+            LOG_ERROR("Unsupported Vulkan color attachment format {}",
+                      RHIFormatName(attachment.format));
+            return false;
+        }
+        color_formats.push_back(format);
+    }
+    rendering_info.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+    rendering_info.colorAttachmentCount =
+        static_cast<uint32_t>(color_formats.size());
+    rendering_info.pColorAttachmentFormats =
+        color_formats.empty() ? nullptr : color_formats.data();
+    rendering_info.depthAttachmentFormat = depth_format;
+
+    return true;
 }
 
 bool VulkanRHIPipeline::ValidatePushConstantLimit(

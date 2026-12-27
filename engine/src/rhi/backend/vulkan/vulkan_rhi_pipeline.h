@@ -61,6 +61,17 @@ namespace leisure {
             const RHIPipelineDesc& desc,
             std::vector<VkPipelineColorBlendAttachmentState>& blend_attachments,
             VkPipelineColorBlendStateCreateInfo& color_blending) const;
+        void BuildDynamicState(
+            const RHIPipelineDesc& desc,
+            std::vector<VkDynamicState>& dynamic_states,
+            VkPipelineDynamicStateCreateInfo& dynamic_state) const;
+        void BuildDepthStencilState(
+            const RHIPipelineDesc& desc,
+            VkPipelineDepthStencilStateCreateInfo& depth_stencil) const;
+        bool BuildRenderingInfo(
+            const RHIPipelineDesc& desc,
+            std::vector<VkFormat>& color_formats,
+            VkPipelineRenderingCreateInfo& rendering_info) const;
 
         VkDevice logical_device_ = VK_NULL_HANDLE;
         VkPipeline pipeline_ = VK_NULL_HANDLE;
