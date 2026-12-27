@@ -5053,26 +5053,12 @@ void ActivateAutoInstanceBatches(Scratch& scratch, Result& result,
 
 }  // namespace
 
-Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
+void Renderer::CollectAutoInstanceBatches(
     const std::vector<const DrawCall *> &visible_draws,
     ShaderPassType pass_type, RHIFormat color_format,
     uint32_t color_attachment_count, bool has_depth,
-    std::vector<DrawCall> *render_draws, PipelineHandle pipeline_override,
-    bool ignore_material_state) {
-  AutoInstanceBatchResult result;
-  if (!render_draws) {
-    return result;
-  }
-
-  render_draws->clear();
-  render_draws->reserve(visible_draws.size());
-
-  if (!auto_instance_scratch_) {
-    auto_instance_scratch_ = std::make_unique<AutoInstanceScratch>();
-  }
-  AutoInstanceScratch &scratch = *auto_instance_scratch_;
-  scratch.Reset(visible_draws.size());
-
+    PipelineHandle pipeline_override, bool ignore_material_state,
+    AutoInstanceScratch &scratch) {
   for (size_t draw_index = 0; draw_index < visible_draws.size(); ++draw_index) {
     const DrawCall *draw = visible_draws[draw_index];
     if (!draw) {
@@ -5137,6 +5123,60 @@ Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
     batch.instances.push_back(instance);
     scratch.batch_by_draw[draw_index] = batch_index;
   }
+}
+
+void Renderer::EmitAutoInstancedDraws(
+    const std::vector<const DrawCall *> &visible_draws,
+    AutoInstanceScratch &scratch, std::vector<DrawCall> *render_draws) {
+  for (size_t draw_index = 0; draw_index < visible_draws.size(); ++draw_index) {
+    const DrawCall *draw = visible_draws[draw_index];
+    if (!draw) {
+      continue;
+    }
+
+    const size_t batch_index = scratch.batch_by_draw[draw_index];
+    if (batch_index == AutoInstanceScratch::kInvalidBatchIndex ||
+        batch_index >= scratch.batch_count) {
+      render_draws->push_back(*draw);
+      continue;
+    }
+
+    AutoInstanceScratch::Batch &batch = scratch.batches[batch_index];
+    if (!batch.active) {
+      render_draws->push_back(*draw);
+      continue;
+    }
+    if (batch.emitted) {
+      continue;
+    }
+    render_draws->push_back(batch.representative);
+    batch.emitted = true;
+  }
+}
+
+Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
+    const std::vector<const DrawCall *> &visible_draws,
+    ShaderPassType pass_type, RHIFormat color_format,
+    uint32_t color_attachment_count, bool has_depth,
+    std::vector<DrawCall> *render_draws, PipelineHandle pipeline_override,
+    bool ignore_material_state) {
+  AutoInstanceBatchResult result;
+  if (!render_draws) {
+    return result;
+  }
+
+  render_draws->clear();
+  render_draws->reserve(visible_draws.size());
+
+  if (!auto_instance_scratch_) {
+    auto_instance_scratch_ = std::make_unique<AutoInstanceScratch>();
+  }
+  AutoInstanceScratch &scratch = *auto_instance_scratch_;
+  scratch.Reset(visible_draws.size());
+
+  CollectAutoInstanceBatches(visible_draws, pass_type, color_format,
+                             color_attachment_count, has_depth,
+                             pipeline_override, ignore_material_state, scratch);
 
   const size_t packed_instance_count =
       CountAutoInstanceBatchesToPack(scratch);
@@ -5170,30 +5210,7 @@ Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
     ActivateAutoInstanceBatches(scratch, result, packed_instance_buffer);
   }
 
-  for (size_t draw_index = 0; draw_index < visible_draws.size(); ++draw_index) {
-    const DrawCall *draw = visible_draws[draw_index];
-    if (!draw) {
-      continue;
-    }
-
-    const size_t batch_index = scratch.batch_by_draw[draw_index];
-    if (batch_index == AutoInstanceScratch::kInvalidBatchIndex ||
-        batch_index >= scratch.batch_count) {
-      render_draws->push_back(*draw);
-      continue;
-    }
-
-    AutoInstanceScratch::Batch &batch = scratch.batches[batch_index];
-    if (!batch.active) {
-      render_draws->push_back(*draw);
-      continue;
-    }
-    if (batch.emitted) {
-      continue;
-    }
-    render_draws->push_back(batch.representative);
-    batch.emitted = true;
-  }
+  EmitAutoInstancedDraws(visible_draws, scratch, render_draws);
 
   return result;
 }

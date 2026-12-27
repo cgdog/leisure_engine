@@ -518,6 +518,15 @@ private:
                           std::vector<DrawCall> *render_draws,
                           PipelineHandle pipeline_override = INVALID_PIPELINE,
                           bool ignore_material_state = false);
+  void CollectAutoInstanceBatches(
+      const std::vector<const DrawCall *> &visible_draws,
+      ShaderPassType pass_type, RHIFormat color_format,
+      uint32_t color_attachment_count, bool has_depth,
+      PipelineHandle pipeline_override, bool ignore_material_state,
+      AutoInstanceScratch &scratch);
+  void EmitAutoInstancedDraws(const std::vector<const DrawCall *> &visible_draws,
+                              AutoInstanceScratch &scratch,
+                              std::vector<DrawCall> *render_draws);
   std::vector<MeshResource::SubmeshRange>
   BuildSubmeshRanges(const MeshData &mesh_data,
                      const BoundingSphere &full_bounds) const;
