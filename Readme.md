@@ -4,12 +4,14 @@ Leisure Engine is an experimental C++20 rendering and game-engine project. It
 supports D3D12, Vulkan, Metal, and browser WebGPU and uses Slang for shader
 authoring and reflection behind backend-neutral public rendering APIs.
 
+## Games Powered by Leisure Engine
+
+- **Leisure Aquarium** — In development, built with Leisure Engine. [Steam store and wishlist](https://store.steampowered.com/app/5215330/Leisure_Aquarium/)
+
 ## Quick start
 
 - **Windows** — Install the [native requirements](docs/NATIVE_BUILD.md#native-requirements), then run the commands below from the repository root. The development preset builds the examples and the no-window tests.
 - **Browser** — [Try the live WebGPU examples](https://cgdog.github.io/leisure_engine_examples/) in a browser with WebGPU and WebAssembly JSPI over HTTPS or localhost. To run your own build, follow the [WebGPU build guide](docs/WEBGPU_BUILD.md).
-
-**In development with Leisure Engine:** [Leisure Aquarium · Steam store and wishlist](https://store.steampowered.com/app/5215330/Leisure_Aquarium/)
 
 ```sh
 cmake --preset dev-windows-d3d12
