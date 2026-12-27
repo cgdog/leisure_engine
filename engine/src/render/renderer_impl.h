@@ -238,6 +238,11 @@ private:
     ShaderLayout layout;
   };
 
+  struct GraphicsPipelineShaders {
+    const ShaderModuleResource *vertex = nullptr;
+    const ShaderModuleResource *fragment = nullptr;
+  };
+
   struct MaterialShaderResource {
     struct Pass {
       struct Variant {
@@ -392,6 +397,12 @@ private:
                                 uint32_t *instance_count);
   bool RecordPreparedDrawCommand(IRHICommandBuffer *command_buffer,
                                  const PreparedDrawCommand &prepared) const;
+  GraphicsPipelineDesc NormalizeGraphicsPipelineDesc(
+      const GraphicsPipelineDesc &pipeline_desc) const;
+  GraphicsPipelineShaders ResolveGraphicsPipelineShaders(
+      const GraphicsPipelineDesc &pipeline_desc) const;
+  PipelineVariantKey MakeGraphicsPipelineVariantKey(
+      const GraphicsPipelineDesc &pipeline_desc) const;
   std::unique_ptr<IRHIPipeline>
   CreateGraphicsRHIPipeline(const GraphicsPipelineDesc &pipeline_desc,
                             const ShaderLayout &pipeline_layout);

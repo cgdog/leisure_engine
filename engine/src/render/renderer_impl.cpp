@@ -2600,12 +2600,8 @@ Renderer::CreateGraphicsRHIPipeline(const GraphicsPipelineDesc &pipeline_desc,
   return CreateRHIPipeline(device_, desc);
 }
 
-PipelineHandle
-Renderer::CreateGraphicsPipeline(const GraphicsPipelineDesc &pipeline_desc) {
-  if (!device_) {
-    return INVALID_PIPELINE;
-  }
-
+GraphicsPipelineDesc Renderer::NormalizeGraphicsPipelineDesc(
+    const GraphicsPipelineDesc &pipeline_desc) const {
   GraphicsPipelineDesc normalized_desc = pipeline_desc;
   if (normalized_desc.vertex_bindings.empty()) {
     normalized_desc.vertex_bindings.push_back(default_vertex_binding_);
@@ -2618,27 +2614,58 @@ Renderer::CreateGraphicsPipeline(const GraphicsPipelineDesc &pipeline_desc) {
     normalized_desc.backend_compatibility_bits =
         1ull << static_cast<uint32_t>(device_->GetBackend());
   }
+  return normalized_desc;
+}
 
-  auto vs_it = shaders_.find(normalized_desc.vertex_shader);
-  auto fs_it = shaders_.find(normalized_desc.fragment_shader);
-
-  if (vs_it == shaders_.end() ||
-      (normalized_desc.fragment_shader != INVALID_SHADER_MODULE &&
-       fs_it == shaders_.end())) {
+Renderer::GraphicsPipelineShaders Renderer::ResolveGraphicsPipelineShaders(
+    const GraphicsPipelineDesc &pipeline_desc) const {
+  const auto vs_it = shaders_.find(pipeline_desc.vertex_shader);
+  const auto fs_it = shaders_.find(pipeline_desc.fragment_shader);
+  const bool has_fragment =
+      pipeline_desc.fragment_shader != INVALID_SHADER_MODULE;
+  if (vs_it == shaders_.end() || (has_fragment && fs_it == shaders_.end())) {
     LOG_ERROR("Invalid shader handles for pipeline creation");
+    return {};
+  }
+  if (!vs_it->second.shader || (has_fragment && !fs_it->second.shader)) {
+    LOG_ERROR("Invalid shaders for pipeline creation");
+    return {};
+  }
+  return {.vertex = &vs_it->second,
+          .fragment = fs_it == shaders_.end() ? nullptr : &fs_it->second};
+}
+
+PipelineVariantKey Renderer::MakeGraphicsPipelineVariantKey(
+    const GraphicsPipelineDesc &pipeline_desc) const {
+  PipelineVariantKey variant_key;
+  variant_key.color_attachment_format = pipeline_desc.color_attachment_format;
+  variant_key.color_attachment_count = pipeline_desc.color_attachment_count;
+  variant_key.depth_attachment_format = pipeline_desc.depth_attachment_format;
+  variant_key.vertex_bindings = pipeline_desc.vertex_bindings;
+  variant_key.vertex_attributes = pipeline_desc.vertex_attributes;
+  variant_key.sample_count = pipeline_desc.sample_count;
+  variant_key.backend_compatibility_bits =
+      pipeline_desc.backend_compatibility_bits;
+  return variant_key;
+}
+
+PipelineHandle
+Renderer::CreateGraphicsPipeline(const GraphicsPipelineDesc &pipeline_desc) {
+  if (!device_) {
     return INVALID_PIPELINE;
   }
 
-  if (!vs_it->second.shader ||
-      (normalized_desc.fragment_shader != INVALID_SHADER_MODULE &&
-       !fs_it->second.shader)) {
-    LOG_ERROR("Invalid shaders for pipeline creation");
+  const GraphicsPipelineDesc normalized_desc =
+      NormalizeGraphicsPipelineDesc(pipeline_desc);
+  const GraphicsPipelineShaders shaders =
+      ResolveGraphicsPipelineShaders(normalized_desc);
+  if (!shaders.vertex) {
     return INVALID_PIPELINE;
   }
 
   const std::string cache_key = BuildPipelineCacheKey(
-      normalized_desc, vs_it->second.binding_layout_hash,
-      fs_it == shaders_.end() ? 0 : fs_it->second.binding_layout_hash);
+      normalized_desc, shaders.vertex->binding_layout_hash,
+      shaders.fragment ? shaders.fragment->binding_layout_hash : 0);
   auto cache_it = pipeline_cache_.find(cache_key);
   if (cache_it != pipeline_cache_.end()) {
     if (pipelines_.contains(cache_it->second))
@@ -2646,9 +2673,9 @@ Renderer::CreateGraphicsPipeline(const GraphicsPipelineDesc &pipeline_desc) {
     pipeline_cache_.erase(cache_it);
   }
 
-  ShaderLayout pipeline_layout = vs_it->second.layout;
-  if (fs_it != shaders_.end() &&
-      !MergeShaderLayouts(pipeline_layout, fs_it->second.layout))
+  ShaderLayout pipeline_layout = shaders.vertex->layout;
+  if (shaders.fragment &&
+      !MergeShaderLayouts(pipeline_layout, shaders.fragment->layout))
     return INVALID_PIPELINE;
   auto pipeline = CreateGraphicsRHIPipeline(normalized_desc, pipeline_layout);
   if (!pipeline || !pipeline->IsValid()) {
@@ -2657,15 +2684,6 @@ Renderer::CreateGraphicsPipeline(const GraphicsPipelineDesc &pipeline_desc) {
   }
 
   const PipelineHandle handle = handle_allocators_->pipelines.Allocate();
-  PipelineVariantKey variant_key;
-  variant_key.color_attachment_format = normalized_desc.color_attachment_format;
-  variant_key.color_attachment_count = normalized_desc.color_attachment_count;
-  variant_key.depth_attachment_format = normalized_desc.depth_attachment_format;
-  variant_key.vertex_bindings = normalized_desc.vertex_bindings;
-  variant_key.vertex_attributes = normalized_desc.vertex_attributes;
-  variant_key.sample_count = normalized_desc.sample_count;
-  variant_key.backend_compatibility_bits =
-      normalized_desc.backend_compatibility_bits;
   pipelines_[handle] =
       PipelineResource{.pipeline = std::move(pipeline),
                        .vertex_shader = normalized_desc.vertex_shader,
@@ -2673,7 +2691,8 @@ Renderer::CreateGraphicsPipeline(const GraphicsPipelineDesc &pipeline_desc) {
                        .compute_shader = INVALID_SHADER_MODULE,
                        .layout = std::move(pipeline_layout),
                        .graphics_desc = normalized_desc,
-                       .variant_key = variant_key,
+                       .variant_key =
+                           MakeGraphicsPipelineVariantKey(normalized_desc),
                        .render_queue = normalized_desc.render_queue,
                        .blend_enable = normalized_desc.blend_enable,
                        .topology = normalized_desc.topology};
