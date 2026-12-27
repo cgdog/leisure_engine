@@ -1905,15 +1905,8 @@ std::unique_ptr<Texture> ResourceManager::ImportEmbeddedKhronosTexture(
         texture->info_.height, upload_format.selected_format, semantic,
         &texture->info_.mip_levels);
 
-    RHISamplerDesc sampler_desc;
-    sampler_desc.min_filter = RHISamplerFilter::Linear;
-    sampler_desc.mag_filter = RHISamplerFilter::Linear;
-    sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
-    sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
-    sampler_desc.max_anisotropy = kDefaultTextureAnisotropy;
-    sampler_desc.max_lod = static_cast<float>(
-        std::max(1u, texture->info_.mip_levels) - 1u);
-    texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
+    texture->rhi_sampler_ =
+        CreateDefaultTextureSampler(texture->info_.mip_levels);
 
     texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
     if (!texture->loaded_) {
@@ -3400,6 +3393,60 @@ ResourceManager::LoadEnvironmentMap(const std::string &path,
 
 // Private implementation methods
 
+std::unique_ptr<IRHISampler> ResourceManager::CreateDefaultTextureSampler(
+    uint32_t mip_levels) {
+  RHISamplerDesc sampler_desc;
+  sampler_desc.min_filter = RHISamplerFilter::Linear;
+  sampler_desc.mag_filter = RHISamplerFilter::Linear;
+  sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
+  sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
+  sampler_desc.max_anisotropy = kDefaultTextureAnisotropy;
+  sampler_desc.max_lod =
+      static_cast<float>(std::max(1u, mip_levels) - 1u);
+  return CreateRHISampler(device_, sampler_desc);
+}
+
+bool ResourceManager::UploadRgba8Texture(
+    Texture &texture, const uint8_t *pixels, const std::string &path,
+    TextureMipSemantic semantic) {
+  const bool srgb = semantic == TextureMipSemantic::Srgb;
+  const TextureUploadFormatChoice upload_format =
+      ChooseTextureUploadFormat(device_, srgb);
+  if (!upload_format.supported) {
+    SetLastError(
+        "No sampled uploadable R8G8B8A8 texture format is supported for "
+        "image '" +
+        path + "' (" +
+        DescribeTextureUploadFormatChoice(device_, upload_format) + ")");
+    LOG_ERROR("No sampled uploadable R8G8B8A8 texture format is supported for "
+              "{} ({})",
+              path, DescribeTextureUploadFormatChoice(device_, upload_format));
+    return false;
+  }
+  if (upload_format.used_fallback) {
+    LOG_WARN("Falling back texture upload format for {} from {} to {}", path,
+             RHIFormatName(upload_format.requested_format),
+             RHIFormatName(upload_format.selected_format));
+  }
+
+  texture.rhi_texture_ = CreateRgba8TextureWithMipChain(
+      device_, pixels,
+      static_cast<size_t>(texture.info_.width) * texture.info_.height * 4u,
+      texture.info_.width, texture.info_.height,
+      upload_format.selected_format, semantic, &texture.info_.mip_levels);
+
+  // Create a sampler for this texture
+  texture.rhi_sampler_ =
+      CreateDefaultTextureSampler(texture.info_.mip_levels);
+
+  texture.loaded_ = texture.rhi_texture_ && texture.rhi_sampler_;
+  if (!texture.loaded_) {
+    SetLastError("Failed to create GPU texture for image: " + path);
+    return false;
+  }
+  return true;
+}
+
 std::unique_ptr<EnvironmentMap> ResourceManager::BuildEnvironmentMap(
     const std::string &resolved_path, uint32_t cube_face_size,
     RHIEnvironmentIBLBakeResult &bake_result) {
@@ -3497,47 +3544,10 @@ ResourceManager::LoadTextureFromFile(const std::string &path,
     return texture->loaded_ ? std::move(texture) : nullptr;
   }
 
-  const TextureUploadFormatChoice upload_format =
-      ChooseTextureUploadFormat(device_, srgb);
-  if (!upload_format.supported) {
-    stbi_image_free(pixels);
-    SetLastError(
-        "No sampled uploadable R8G8B8A8 texture format is supported for "
-        "image '" +
-        path + "' (" +
-        DescribeTextureUploadFormatChoice(device_, upload_format) + ")");
-    LOG_ERROR("No sampled uploadable R8G8B8A8 texture format is supported for "
-              "{} ({})",
-              path, DescribeTextureUploadFormatChoice(device_, upload_format));
-    return nullptr;
-  }
-  if (upload_format.used_fallback) {
-    LOG_WARN("Falling back texture upload format for {} from {} to {}", path,
-             RHIFormatName(upload_format.requested_format),
-             RHIFormatName(upload_format.selected_format));
-  }
-
-  texture->rhi_texture_ = CreateRgba8TextureWithMipChain(
-      device_, pixels,
-      static_cast<size_t>(texture->info_.width) * texture->info_.height * 4u,
-      texture->info_.width, texture->info_.height,
-      upload_format.selected_format, semantic, &texture->info_.mip_levels);
-
-  // Create a sampler for this texture
-  RHISamplerDesc sampler_desc;
-  sampler_desc.min_filter = RHISamplerFilter::Linear;
-  sampler_desc.mag_filter = RHISamplerFilter::Linear;
-  sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
-  sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
-  sampler_desc.max_anisotropy = kDefaultTextureAnisotropy;
-  sampler_desc.max_lod =
-      static_cast<float>(std::max(1u, texture->info_.mip_levels) - 1u);
-  texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
-
+  const bool uploaded =
+      UploadRgba8Texture(*texture, pixels, path, semantic);
   stbi_image_free(pixels);
-  texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
-  if (!texture->loaded_) {
-    SetLastError("Failed to create GPU texture for image: " + path);
+  if (!uploaded) {
     return nullptr;
   }
 

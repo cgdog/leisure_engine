@@ -742,6 +742,10 @@ public:
   IRHIDevice *GetDevice() const { return device_; }
 
 private:
+  std::unique_ptr<IRHISampler> CreateDefaultTextureSampler(uint32_t mip_levels);
+  bool UploadRgba8Texture(Texture &texture, const uint8_t *pixels,
+                          const std::string &path,
+                          TextureMipSemantic semantic);
   std::unique_ptr<EnvironmentMap> BuildEnvironmentMap(
       const std::string &resolved_path, uint32_t cube_face_size,
       RHIEnvironmentIBLBakeResult &bake_result);
