@@ -1943,6 +1943,55 @@ void Engine::StopRunningApplication() {
   }
 }
 
+bool Engine::StartRunningApplication(Application *application) {
+  application_ = application;
+  running_ = true;
+  state_ = EngineState::Running;
+  elapsed_time_ = 0.0f;
+  tick_last_time_ = std::chrono::high_resolution_clock::now();
+  if (application_ && !application_started_) {
+    application_started_ = true;
+    application_->OnStart(*this);
+    // Application startup may synchronously load assets and compile shaders.
+    // Do not report that setup time as the first simulation-frame delta.
+    tick_last_time_ = std::chrono::high_resolution_clock::now();
+  }
+  if (shutdown_requested_ || state_ == EngineState::Stopping) {
+    CancelPendingFirstPresentPresentation("application startup shutdown");
+    StopRunningApplication();
+    return false;
+  }
+  return true;
+}
+
+bool Engine::TickHiddenWindow() {
+  first_frame_after_suspension_ = true;
+  if (!frame_captures_->Empty() && frame_fence_)
+    frame_captures_->Poll(frame_fence_->GetCompletedValue());
+  // A tray-hidden desktop companion must keep pumping shell messages, but it
+  // should consume no simulation or rendering work until shown again.
+  if (!detail::MeasurePlatformEventCall(
+          config_.platform_event_diagnostic_threshold_ms,
+          platform_event_diagnostic_sequence_, "window_update.hidden", nullptr,
+          [this] { return window_->Update(); })) {
+    shutdown_requested_ = true;
+    StopRunningApplication();
+    return false;
+  }
+  if (application_) {
+    application_->OnSuspendedTick(*this);
+  }
+  if (shutdown_requested_) {
+    StopRunningApplication();
+    return false;
+  }
+  tick_last_time_ = std::chrono::high_resolution_clock::now();
+#if !defined(__EMSCRIPTEN__)
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+#endif
+  return true;
+}
+
 bool Engine::TickApplication(Application *application) {
   if (state_ != EngineState::Ready && state_ != EngineState::Running &&
       state_ != EngineState::Stopping) {
@@ -1959,51 +2008,13 @@ bool Engine::TickApplication(Application *application) {
     return false;
   }
   if (!running_) {
-    application_ = application;
-    running_ = true;
-    state_ = EngineState::Running;
-    elapsed_time_ = 0.0f;
-    tick_last_time_ = std::chrono::high_resolution_clock::now();
-    if (application_ && !application_started_) {
-      application_started_ = true;
-      application_->OnStart(*this);
-      // Application startup may synchronously load assets and compile shaders.
-      // Do not report that setup time as the first simulation-frame delta.
-      tick_last_time_ = std::chrono::high_resolution_clock::now();
-    }
-    if (shutdown_requested_ || state_ == EngineState::Stopping) {
-      CancelPendingFirstPresentPresentation("application startup shutdown");
-      StopRunningApplication();
+    if (!StartRunningApplication(application)) {
       return false;
     }
   }
   if (window_ && !window_->IsVisible() &&
       !window_reveal_after_first_present_pending_) {
-    first_frame_after_suspension_ = true;
-    if (!frame_captures_->Empty() && frame_fence_)
-      frame_captures_->Poll(frame_fence_->GetCompletedValue());
-    // A tray-hidden desktop companion must keep pumping shell messages, but it
-    // should consume no simulation or rendering work until shown again.
-    if (!detail::MeasurePlatformEventCall(
-            config_.platform_event_diagnostic_threshold_ms,
-            platform_event_diagnostic_sequence_, "window_update.hidden", nullptr,
-            [this] { return window_->Update(); })) {
-      shutdown_requested_ = true;
-      StopRunningApplication();
-      return false;
-    }
-    if (application_) {
-      application_->OnSuspendedTick(*this);
-    }
-    if (shutdown_requested_) {
-      StopRunningApplication();
-      return false;
-    }
-    tick_last_time_ = std::chrono::high_resolution_clock::now();
-#if !defined(__EMSCRIPTEN__)
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-#endif
-    return true;
+    return TickHiddenWindow();
   }
   bool executed = false;
   {
