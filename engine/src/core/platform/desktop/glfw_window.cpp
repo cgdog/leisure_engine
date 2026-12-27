@@ -1743,9 +1743,8 @@ namespace leisure {
             return desktop_background_extent_;
         }
 
-        bool SetTrayIcon(const TrayIconConfig& config) {
 #if defined(_WIN32)
-            if (!window_) return false;
+        bool ValidateTrayIconConfig(const TrayIconConfig& config) const {
             if ((!config.menu_items.empty() ||
                  config.primary_command_id != 0) &&
                 !config.command_callback) {
@@ -1759,19 +1758,26 @@ namespace leisure {
                     return false;
                 }
             }
-            config_.tray_icon = config;
+            return true;
+        }
+
+        bool HideTrayIcon() {
             NOTIFYICONDATAW data{};
             data.cbSize = sizeof(data);
             data.uID = 1;
-            if (!config.visible) {
-                data.hWnd = tray_owner_window_;
-                const bool result = !tray_icon_visible_ ||
-                    (tray_owner_window_ &&
-                     Shell_NotifyIconW(NIM_DELETE, &data) != FALSE);
-                tray_icon_visible_ = false;
-                DestroyTrayOwnerWindow();
-                return result;
-            }
+            data.hWnd = tray_owner_window_;
+            const bool result = !tray_icon_visible_ ||
+                (tray_owner_window_ &&
+                 Shell_NotifyIconW(NIM_DELETE, &data) != FALSE);
+            tray_icon_visible_ = false;
+            DestroyTrayOwnerWindow();
+            return result;
+        }
+
+        bool PublishTrayIcon(const TrayIconConfig& config) {
+            NOTIFYICONDATAW data{};
+            data.cbSize = sizeof(data);
+            data.uID = 1;
             if (!EnsureTrayOwnerWindow()) {
                 return false;
             }
@@ -1838,6 +1844,20 @@ namespace leisure {
             }
             tray_icon_visible_ = true;
             return true;
+        }
+#endif
+
+        bool SetTrayIcon(const TrayIconConfig& config) {
+#if defined(_WIN32)
+            if (!window_) return false;
+            if (!ValidateTrayIconConfig(config)) {
+                return false;
+            }
+            config_.tray_icon = config;
+            if (!config.visible) {
+                return HideTrayIcon();
+            }
+            return PublishTrayIcon(config);
 #else
             (void)config;
             return false;
