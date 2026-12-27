@@ -335,53 +335,9 @@ std::unique_ptr<IPostProcessEffect> PostProcessing::BuildBloomEffect() {
             std::move(extract_parameters));
 
         std::vector<RenderGraphTextureView> levels;
-        levels.reserve(pyramid_descs.size());
-        RenderGraphTextureView downsample_source = extracted;
-        for (size_t level = 0; level < pyramid_descs.size(); ++level) {
-          const RenderTextureDesc &level_desc = pyramid_descs[level];
-          const Vec2 texel_size(
-              1.0f / static_cast<float>(level_desc.width),
-              1.0f / static_cast<float>(level_desc.height));
-          PassParameters horizontal_parameters;
-          horizontal_parameters.SetVector2(
-              leisure::ParameterId::Literal("texelSize"), texel_size);
-          horizontal_parameters.SetVector2(
-              leisure::ParameterId::Literal("direction"), Vec2(1.0f, 0.0f));
-          horizontal_parameters.SetFloat(
-              leisure::ParameterId::Literal("radius"), bloom_.radius);
-          const std::string suffix = " Mip " + std::to_string(level);
-          const RenderGraphTextureView horizontal =
-              context.add_fullscreen_pass(
-                  "Bloom Downsample Horizontal" + suffix,
-                  bloom_blur_pipeline_, downsample_source, level_desc,
-                  std::move(horizontal_parameters));
-
-          PassParameters vertical_parameters;
-          vertical_parameters.SetVector2(
-              leisure::ParameterId::Literal("texelSize"), texel_size);
-          vertical_parameters.SetVector2(
-              leisure::ParameterId::Literal("direction"), Vec2(0.0f, 1.0f));
-          vertical_parameters.SetFloat(
-              leisure::ParameterId::Literal("radius"), bloom_.radius);
-          downsample_source = context.add_fullscreen_pass(
-              "Bloom Downsample Vertical" + suffix, bloom_blur_pipeline_,
-              horizontal, level_desc, std::move(vertical_parameters));
-          levels.push_back(downsample_source);
-        }
-
-        RenderGraphTextureView accumulated = levels.back();
-        for (size_t level = levels.size(); level-- > 1;) {
-          const size_t target_level = level - 1;
-          PassParameters upsample_parameters;
-          upsample_parameters.SetFloat(
-              leisure::ParameterId::Literal("intensity"), 1.0f);
-          upsample_parameters.SetTexture(
-              leisure::ParameterId::Literal("gBloom"), accumulated);
-          accumulated = context.add_fullscreen_pass(
-              "Bloom Upsample Mip " + std::to_string(target_level),
-              bloom_composite_pipeline_, levels[target_level],
-              pyramid_descs[target_level], std::move(upsample_parameters));
-        }
+        AddBloomDownsampleChain(context, pyramid_descs, extracted, &levels);
+        const RenderGraphTextureView accumulated =
+            AddBloomUpsampleChain(context, pyramid_descs, levels);
 
         PassParameters composite_parameters;
         composite_parameters.SetFloat(
@@ -392,6 +348,68 @@ std::unique_ptr<IPostProcessEffect> PostProcessing::BuildBloomEffect() {
             "Bloom Composite", bloom_composite_pipeline_, source,
             context.default_output_desc, std::move(composite_parameters));
       });
+}
+
+void PostProcessing::AddBloomDownsampleChain(
+    const PostProcessEffectBuildContext &context,
+    const std::vector<RenderTextureDesc> &pyramid_descs,
+    RenderGraphTextureView source,
+    std::vector<RenderGraphTextureView> *levels) const {
+    levels->reserve(pyramid_descs.size());
+    RenderGraphTextureView downsample_source = source;
+    for (size_t level = 0; level < pyramid_descs.size(); ++level) {
+      const RenderTextureDesc &level_desc = pyramid_descs[level];
+      const Vec2 texel_size(
+          1.0f / static_cast<float>(level_desc.width),
+          1.0f / static_cast<float>(level_desc.height));
+      PassParameters horizontal_parameters;
+      horizontal_parameters.SetVector2(
+          leisure::ParameterId::Literal("texelSize"), texel_size);
+      horizontal_parameters.SetVector2(
+          leisure::ParameterId::Literal("direction"), Vec2(1.0f, 0.0f));
+      horizontal_parameters.SetFloat(
+          leisure::ParameterId::Literal("radius"), bloom_.radius);
+      const std::string suffix = " Mip " + std::to_string(level);
+      const RenderGraphTextureView horizontal =
+          context.add_fullscreen_pass(
+              "Bloom Downsample Horizontal" + suffix,
+              bloom_blur_pipeline_, downsample_source, level_desc,
+              std::move(horizontal_parameters));
+
+      PassParameters vertical_parameters;
+      vertical_parameters.SetVector2(
+          leisure::ParameterId::Literal("texelSize"), texel_size);
+      vertical_parameters.SetVector2(
+          leisure::ParameterId::Literal("direction"), Vec2(0.0f, 1.0f));
+      vertical_parameters.SetFloat(
+          leisure::ParameterId::Literal("radius"), bloom_.radius);
+      downsample_source = context.add_fullscreen_pass(
+          "Bloom Downsample Vertical" + suffix, bloom_blur_pipeline_,
+          horizontal, level_desc, std::move(vertical_parameters));
+      levels->push_back(downsample_source);
+    }
+
+}
+
+RenderGraphTextureView PostProcessing::AddBloomUpsampleChain(
+    const PostProcessEffectBuildContext &context,
+    const std::vector<RenderTextureDesc> &pyramid_descs,
+    const std::vector<RenderGraphTextureView> &levels) const {
+    RenderGraphTextureView accumulated = levels.back();
+    for (size_t level = levels.size(); level-- > 1;) {
+      const size_t target_level = level - 1;
+      PassParameters upsample_parameters;
+      upsample_parameters.SetFloat(
+          leisure::ParameterId::Literal("intensity"), 1.0f);
+      upsample_parameters.SetTexture(
+          leisure::ParameterId::Literal("gBloom"), accumulated);
+      accumulated = context.add_fullscreen_pass(
+          "Bloom Upsample Mip " + std::to_string(target_level),
+          bloom_composite_pipeline_, levels[target_level],
+          pyramid_descs[target_level], std::move(upsample_parameters));
+    }
+
+    return accumulated;
 }
 
 std::unique_ptr<IPostProcessEffect> PostProcessing::BuildDepthOfFieldEffect() {

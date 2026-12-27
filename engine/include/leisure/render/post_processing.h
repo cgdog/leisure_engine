@@ -275,6 +275,15 @@ private:
   bool LoadFullscreenShaders();
   bool CreateFullscreenPipelines();
   std::unique_ptr<IPostProcessEffect> BuildBloomEffect();
+  void AddBloomDownsampleChain(
+      const PostProcessEffectBuildContext &context,
+      const std::vector<RenderTextureDesc> &pyramid_descs,
+      RenderGraphTextureView source,
+      std::vector<RenderGraphTextureView> *levels) const;
+  RenderGraphTextureView AddBloomUpsampleChain(
+      const PostProcessEffectBuildContext &context,
+      const std::vector<RenderTextureDesc> &pyramid_descs,
+      const std::vector<RenderGraphTextureView> &levels) const;
   std::unique_ptr<IPostProcessEffect> BuildDepthOfFieldEffect();
   std::unique_ptr<IPostProcessEffect> BuildVignetteEffect();
   std::unique_ptr<IPostProcessEffect> BuildToneMappingEffect();
