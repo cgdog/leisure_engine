@@ -2388,6 +2388,36 @@ void Engine::StepPhysicsOnce() {
   }
 }
 
+bool Engine::IsSupportedModelPath(const std::string &path,
+                                  std::string *error) const {
+  const std::filesystem::path source_path = PathFromUtf8(path);
+  std::string extension = PathToUtf8(source_path.extension());
+  std::transform(extension.begin(), extension.end(), extension.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  if (extension == ".gltf" || extension == ".glb" || extension == ".fbx") {
+    return true;
+  }
+  if (error) {
+    *error = "Unsupported model format '" + extension +
+             "' for '" + path + "' (supported: .gltf, .glb, .fbx)";
+  }
+  return false;
+}
+
+ShaderHandle Engine::ResolveModelShader(const ModelLoadOptions &options,
+                                        const std::string &path,
+                                        std::string *error) const {
+  ShaderHandle shader = options.material_shader;
+  if (shader == INVALID_SHADER) {
+    shader = render_assets_->LoadShader("engine://shaders/pbr.leshader");
+  }
+  if (shader == INVALID_SHADER && error) {
+    *error = "Failed to load the default model PBR shader for '" + path +
+             "': " + render_assets_->GetLastShaderError();
+  }
+  return shader;
+}
+
 ModelLoadResult
 Engine::LoadModel(const std::string &path, const ModelLoadOptions &options) {
   ModelLoadResult result;
@@ -2397,13 +2427,7 @@ Engine::LoadModel(const std::string &path, const ModelLoadOptions &options) {
     return result;
   }
 
-  const std::filesystem::path source_path = PathFromUtf8(path);
-  std::string extension = PathToUtf8(source_path.extension());
-  std::transform(extension.begin(), extension.end(), extension.begin(),
-                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  if (extension != ".gltf" && extension != ".glb" && extension != ".fbx") {
-    result.error = "Unsupported model format '" + extension +
-                   "' for '" + path + "' (supported: .gltf, .glb, .fbx)";
+  if (!IsSupportedModelPath(path, &result.error)) {
     return result;
   }
 
@@ -2414,13 +2438,8 @@ Engine::LoadModel(const std::string &path, const ModelLoadOptions &options) {
   }
   result.resource = resource;
 
-  ShaderHandle shader = options.material_shader;
+  const ShaderHandle shader = ResolveModelShader(options, path, &result.error);
   if (shader == INVALID_SHADER) {
-    shader = render_assets_->LoadShader("engine://shaders/pbr.leshader");
-  }
-  if (shader == INVALID_SHADER) {
-    result.error = "Failed to load the default model PBR shader for '" + path +
-                   "': " + render_assets_->GetLastShaderError();
     return result;
   }
 

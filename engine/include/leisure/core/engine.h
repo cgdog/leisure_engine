@@ -685,6 +685,11 @@ namespace leisure {
         bool HandleSwapchainReconfigureFailure(uint64_t packed_extent,
                                                  uint64_t transparency_generation,
                                                  uint32_t width, uint32_t height);
+        bool IsSupportedModelPath(const std::string& path,
+                                  std::string* error) const;
+        ShaderHandle ResolveModelShader(const ModelLoadOptions& options,
+                                       const std::string& path,
+                                       std::string* error) const;
         bool RefreshSwapchainDependents();
         bool RollbackRejectedTransparency(uint64_t packed_extent,
                                           uint64_t transparency_generation);
