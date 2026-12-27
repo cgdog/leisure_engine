@@ -38,6 +38,16 @@ public:
     bool SampleClock(RHIQueueClockSample& out) override;
 
 private:
+    bool BuildSubmitCommandInfos(
+        const RHISubmitInfo& submit_info,
+        std::vector<VkCommandBufferSubmitInfo>* command_infos) const;
+    bool AppendFenceSemaphoreInfos(
+        const std::vector<RHIFencePoint>& fences,
+        std::vector<VkSemaphoreSubmitInfo>* infos) const;
+    VkSubmitInfo2 BuildSubmitInfo2(
+        const std::vector<VkCommandBufferSubmitInfo>& command_infos,
+        const std::vector<VkSemaphoreSubmitInfo>& wait_infos,
+        const std::vector<VkSemaphoreSubmitInfo>& signal_infos) const;
     VulkanRHIDevice* device_ = nullptr;
     VkQueue queue_ = VK_NULL_HANDLE;
 };

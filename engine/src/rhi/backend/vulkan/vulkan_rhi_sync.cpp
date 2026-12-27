@@ -61,14 +61,10 @@ VulkanRHICommandQueue::VulkanRHICommandQueue(VulkanRHIDevice* device,
                                              VkQueue queue)
     : device_(device), queue_(queue) {}
 
-bool VulkanRHICommandQueue::Submit(const RHISubmitInfo& submit_info) {
-    if (!device_ || queue_ == VK_NULL_HANDLE ||
-        submit_info.command_buffers.empty()) {
-        return false;
-    }
-
-    std::vector<VkCommandBufferSubmitInfo> command_infos;
-    command_infos.reserve(submit_info.command_buffers.size());
+bool VulkanRHICommandQueue::BuildSubmitCommandInfos(
+    const RHISubmitInfo& submit_info,
+    std::vector<VkCommandBufferSubmitInfo>* command_infos) const {
+    command_infos->reserve(submit_info.command_buffers.size());
     for (IRHICommandBuffer* command_buffer : submit_info.command_buffers) {
         auto* vulkan_command_buffer =
             AsVulkan<VulkanRHICommandBuffer>(command_buffer);
@@ -81,12 +77,17 @@ bool VulkanRHICommandQueue::Submit(const RHISubmitInfo& submit_info) {
         VkCommandBufferSubmitInfo command_info{};
         command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
         command_info.commandBuffer = vulkan_command_buffer->NativeHandle();
-        command_infos.push_back(command_info);
+        command_infos->push_back(command_info);
     }
 
-    std::vector<VkSemaphoreSubmitInfo> wait_infos;
-    wait_infos.reserve(submit_info.wait_fences.size() + 1);
-    for (const RHIFencePoint& point : submit_info.wait_fences) {
+    return true;
+}
+
+bool VulkanRHICommandQueue::AppendFenceSemaphoreInfos(
+    const std::vector<RHIFencePoint>& fences,
+    std::vector<VkSemaphoreSubmitInfo>* infos) const {
+    infos->reserve(fences.size() + 1);
+    for (const RHIFencePoint& point : fences) {
         auto* fence = AsVulkan<VulkanRHITimelineFence>(point.fence);
         if (!fence || !fence->IsValid()) {
             return false;
@@ -96,22 +97,50 @@ bool VulkanRHICommandQueue::Submit(const RHISubmitInfo& submit_info) {
         wait_info.semaphore = fence->NativeHandle();
         wait_info.value = point.value;
         wait_info.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-        wait_infos.push_back(wait_info);
+        infos->push_back(wait_info);
+    }
+
+    return true;
+}
+
+VkSubmitInfo2 VulkanRHICommandQueue::BuildSubmitInfo2(
+    const std::vector<VkCommandBufferSubmitInfo>& command_infos,
+    const std::vector<VkSemaphoreSubmitInfo>& wait_infos,
+    const std::vector<VkSemaphoreSubmitInfo>& signal_infos) const {
+    VkSubmitInfo2 submit_info_vk{};
+    submit_info_vk.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
+    submit_info_vk.waitSemaphoreInfoCount =
+        static_cast<uint32_t>(wait_infos.size());
+    submit_info_vk.pWaitSemaphoreInfos = wait_infos.data();
+    submit_info_vk.commandBufferInfoCount =
+        static_cast<uint32_t>(command_infos.size());
+    submit_info_vk.pCommandBufferInfos = command_infos.data();
+    submit_info_vk.signalSemaphoreInfoCount =
+        static_cast<uint32_t>(signal_infos.size());
+    submit_info_vk.pSignalSemaphoreInfos = signal_infos.data();
+
+    return submit_info_vk;
+}
+
+bool VulkanRHICommandQueue::Submit(const RHISubmitInfo& submit_info) {
+    if (!device_ || queue_ == VK_NULL_HANDLE ||
+        submit_info.command_buffers.empty()) {
+        return false;
+    }
+
+    std::vector<VkCommandBufferSubmitInfo> command_infos;
+    if (!BuildSubmitCommandInfos(submit_info, &command_infos)) {
+        return false;
+    }
+
+    std::vector<VkSemaphoreSubmitInfo> wait_infos;
+    if (!AppendFenceSemaphoreInfos(submit_info.wait_fences, &wait_infos)) {
+        return false;
     }
 
     std::vector<VkSemaphoreSubmitInfo> signal_infos;
-    signal_infos.reserve(submit_info.signal_fences.size() + 1);
-    for (const RHIFencePoint& point : submit_info.signal_fences) {
-        auto* fence = AsVulkan<VulkanRHITimelineFence>(point.fence);
-        if (!fence || !fence->IsValid()) {
-            return false;
-        }
-        VkSemaphoreSubmitInfo signal_info{};
-        signal_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-        signal_info.semaphore = fence->NativeHandle();
-        signal_info.value = point.value;
-        signal_info.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-        signal_infos.push_back(signal_info);
+    if (!AppendFenceSemaphoreInfos(submit_info.signal_fences, &signal_infos)) {
+        return false;
     }
 
     VulkanRHIPresentToken* present_token = nullptr;
@@ -136,18 +165,8 @@ bool VulkanRHICommandQueue::Submit(const RHISubmitInfo& submit_info) {
         signal_infos.push_back(render_signal);
     }
 
-    VkSubmitInfo2 submit_info_vk{};
-    submit_info_vk.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
-    submit_info_vk.waitSemaphoreInfoCount =
-        static_cast<uint32_t>(wait_infos.size());
-    submit_info_vk.pWaitSemaphoreInfos = wait_infos.data();
-    submit_info_vk.commandBufferInfoCount =
-        static_cast<uint32_t>(command_infos.size());
-    submit_info_vk.pCommandBufferInfos = command_infos.data();
-    submit_info_vk.signalSemaphoreInfoCount =
-        static_cast<uint32_t>(signal_infos.size());
-    submit_info_vk.pSignalSemaphoreInfos = signal_infos.data();
-
+    VkSubmitInfo2 submit_info_vk =
+        BuildSubmitInfo2(command_infos, wait_infos, signal_infos);
     if (device_->SubmitGraphics(submit_info_vk) != VK_SUCCESS) {
         LOG_ERROR("Failed to submit Vulkan command buffers");
         return false;
