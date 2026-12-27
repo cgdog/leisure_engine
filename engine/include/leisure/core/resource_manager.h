@@ -876,6 +876,8 @@ private:
   std::unique_ptr<Mesh> CreateCube();
   std::unique_ptr<Mesh> CreateSphere();
   std::unique_ptr<Mesh> CreateIcosphere();
+  static void AppendIcosphereVertices(const std::vector<Vec3>& positions,
+                                      float radius, Mesh* mesh);
   std::unique_ptr<Mesh> CreateCapsule();
   std::unique_ptr<Mesh> CreateQuad();
   std::unique_ptr<Mesh> CreateCylinder();

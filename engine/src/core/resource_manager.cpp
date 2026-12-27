@@ -4156,27 +4156,9 @@ std::unique_ptr<Mesh> ResourceManager::CreateSphere() {
   return mesh;
 }
 
-std::unique_ptr<Mesh> ResourceManager::CreateIcosphere() {
-  auto mesh = std::make_unique<Mesh>();
-  mesh->path_ = "procedural:icosphere";
-
-  const uint32_t subdivisions = 3;
-  const float radius = 0.5f;
-
-  const float X = 0.525731112119133606f;
-  const float Z = 0.850650808352039932f;
-
-  std::vector<Vec3> positions = {{-X, 0.0f, Z}, {X, 0.0f, Z},   {-X, 0.0f, -Z},
-                                 {X, 0.0f, -Z}, {0.0f, Z, X},   {0.0f, Z, -X},
-                                 {0.0f, -Z, X}, {0.0f, -Z, -X}, {Z, X, 0.0f},
-                                 {-Z, X, 0.0f}, {Z, -X, 0.0f},  {-Z, -X, 0.0f}};
-
-  std::vector<UVec3> faces = {{0, 4, 1},  {0, 9, 4},  {9, 5, 4},  {4, 5, 8},
-                              {4, 8, 1},  {8, 10, 1}, {8, 3, 10}, {5, 3, 8},
-                              {5, 2, 3},  {2, 7, 3},  {7, 10, 3}, {7, 6, 10},
-                              {7, 11, 6}, {11, 0, 6}, {0, 1, 6},  {6, 1, 10},
-                              {9, 0, 11}, {9, 11, 2}, {9, 2, 5},  {7, 2, 11}};
-
+static void SubdivideIcosphere(std::vector<Vec3>& positions,
+                               std::vector<UVec3>& faces,
+                               uint32_t subdivisions) {
   std::unordered_map<uint64_t, uint32_t> edge_midpoints;
 
   auto get_midpoint = [&](uint32_t a, uint32_t b) -> uint32_t {
@@ -4208,6 +4190,10 @@ std::unique_ptr<Mesh> ResourceManager::CreateIcosphere() {
     faces = std::move(new_faces);
   }
 
+}
+
+void ResourceManager::AppendIcosphereVertices(
+    const std::vector<Vec3>& positions, float radius, Mesh* mesh) {
   for (const auto &p : positions) {
     Vec3 n = Normalize(p);
     Mesh::Vertex v;
@@ -4230,6 +4216,32 @@ std::unique_ptr<Mesh> ResourceManager::CreateIcosphere() {
 
     mesh->vertices_.push_back(v);
   }
+
+}
+
+std::unique_ptr<Mesh> ResourceManager::CreateIcosphere() {
+  auto mesh = std::make_unique<Mesh>();
+  mesh->path_ = "procedural:icosphere";
+
+  const uint32_t subdivisions = 3;
+  const float radius = 0.5f;
+
+  const float X = 0.525731112119133606f;
+  const float Z = 0.850650808352039932f;
+
+  std::vector<Vec3> positions = {{-X, 0.0f, Z}, {X, 0.0f, Z},   {-X, 0.0f, -Z},
+                                 {X, 0.0f, -Z}, {0.0f, Z, X},   {0.0f, Z, -X},
+                                 {0.0f, -Z, X}, {0.0f, -Z, -X}, {Z, X, 0.0f},
+                                 {-Z, X, 0.0f}, {Z, -X, 0.0f},  {-Z, -X, 0.0f}};
+
+  std::vector<UVec3> faces = {{0, 4, 1},  {0, 9, 4},  {9, 5, 4},  {4, 5, 8},
+                              {4, 8, 1},  {8, 10, 1}, {8, 3, 10}, {5, 3, 8},
+                              {5, 2, 3},  {2, 7, 3},  {7, 10, 3}, {7, 6, 10},
+                              {7, 11, 6}, {11, 0, 6}, {0, 1, 6},  {6, 1, 10},
+                              {9, 0, 11}, {9, 11, 2}, {9, 2, 5},  {7, 2, 11}};
+
+  SubdivideIcosphere(positions, faces, subdivisions);
+  AppendIcosphereVertices(positions, radius, mesh.get());
 
   for (const auto &f : faces) {
     mesh->indices_.push_back(f.x);
