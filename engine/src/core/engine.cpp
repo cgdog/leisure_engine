@@ -1064,6 +1064,56 @@ struct Engine::FrameRunContext {
     return true;
   }
 
+  bool HandlePresentFailure(
+      detail::ExternalCoverPresentAction external_cover_action,
+      bool external_cover_mode) {
+    LOG_WARN("Failed to present frame");
+    if (!engine->swapchain_->IsValid()) {
+      LOG_ERROR("Presentation failed and the swapchain is no longer valid");
+      engine->shutdown_requested_ = true;
+      return false;
+    }
+    if (external_cover_action ==
+                detail::ExternalCoverPresentAction::RestageHidden ||
+        (!external_cover_mode && first_present_reveal_armed)) {
+      const bool canceled =
+          engine->window_ && engine->window_->CancelFirstPresentReveal();
+      const bool restaged = canceled &&
+          engine->window_->PrepareFirstPresentReveal();
+      engine->window_external_cover_visible_frame_pending_ = false;
+      engine->window_external_cover_visible_frame_rendered_ = false;
+      if (!restaged) {
+        LOG_ERROR("Failed to restore the cloaked startup state after a "
+                  "first-present failure");
+        engine->shutdown_requested_ = true;
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool HandlePresentSuccess(
+      bool pending_staged_resize,
+      detail::ExternalCoverPresentAction external_cover_action,
+      bool external_cover_mode) {
+    engine->first_frame_after_suspension_ = false;
+    if (pending_staged_resize) {
+      LOG_INFO("First-present staging remains active until a frame at the "
+               "deferred framebuffer extent is ready");
+      return true;
+    }
+    if (external_cover_action ==
+        detail::ExternalCoverPresentAction::ArmForNextFrame) {
+      return HandleExternalCoverArmForNextFrame();
+    }
+    if (first_present_reveal_armed &&
+        (!external_cover_mode ||
+         external_cover_action ==
+             detail::ExternalCoverPresentAction::Handoff)) {
+      return RevealAfterFirstPresentHandoff(external_cover_mode);
+    }
+    return true;
+  }
 
   bool PresentFrame() {
     const bool external_cover_mode = detail::ResolveExternalCoverStaging(
@@ -1088,48 +1138,12 @@ struct Engine::FrameRunContext {
               present_succeeded)
         : detail::ExternalCoverPresentAction::KeepHidden;
     if (!present_succeeded) {
-      LOG_WARN("Failed to present frame");
-      if (!engine->swapchain_->IsValid()) {
-        LOG_ERROR("Presentation failed and the swapchain is no longer valid");
-        engine->shutdown_requested_ = true;
-        return false;
-      }
-      if (external_cover_action ==
-                  detail::ExternalCoverPresentAction::RestageHidden ||
-          (!external_cover_mode && first_present_reveal_armed)) {
-        const bool canceled =
-            engine->window_ && engine->window_->CancelFirstPresentReveal();
-        const bool restaged = canceled &&
-            engine->window_->PrepareFirstPresentReveal();
-        engine->window_external_cover_visible_frame_pending_ = false;
-        engine->window_external_cover_visible_frame_rendered_ = false;
-        if (!restaged) {
-          LOG_ERROR("Failed to restore the cloaked startup state after a "
-                    "first-present failure");
-          engine->shutdown_requested_ = true;
-          return false;
-        }
-      }
-      return true;
+      return HandlePresentFailure(external_cover_action,
+                                  external_cover_mode);
     }
-
-    engine->first_frame_after_suspension_ = false;
-    if (pending_staged_resize) {
-      LOG_INFO("First-present staging remains active until a frame at the "
-               "deferred framebuffer extent is ready");
-      return true;
-    }
-    if (external_cover_action ==
-        detail::ExternalCoverPresentAction::ArmForNextFrame) {
-      return HandleExternalCoverArmForNextFrame();
-    }
-    if (first_present_reveal_armed &&
-        (!external_cover_mode ||
-         external_cover_action ==
-             detail::ExternalCoverPresentAction::Handoff)) {
-      return RevealAfterFirstPresentHandoff(external_cover_mode);
-    }
-    return true;
+    return HandlePresentSuccess(pending_staged_resize,
+                                external_cover_action,
+                                external_cover_mode);
   }
 
   bool EndFrameStats() {
