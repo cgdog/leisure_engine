@@ -1180,68 +1180,71 @@ namespace leisure {
             return startup_topmost_lease_state_.lease_active;
         }
 
+        auto BuildExternalCoverRevealOperations() {
+            return detail::WindowRevealExternalCoverOperations{
+                [this]() {
+#if defined(_WIN32)
+                    HWND hwnd = glfwGetWin32Window(window_);
+                    if (!hwnd) return false;
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    return IsWindowVisible(hwnd) != FALSE;
+#else
+                    glfwShowWindow(window_);
+                    return IsVisible();
+#endif
+                },
+                [this]() {
+#if defined(_WIN32)
+                    HWND hwnd = glfwGetWin32Window(window_);
+                    if (!hwnd) return false;
+                    detail::TraceStartupNativeWindowSnapshot(
+                        "window.external_cover.arm.before_materialize",
+                        hwnd, startup_topmost_lease_state_.lease_active);
+                    RECT rect{};
+                    const bool read = GetWindowRect(hwnd, &rect) != FALSE;
+                    const bool materialized = read &&
+                        SetWindowPos(
+                            hwnd,
+                            ShouldBeEffectivelyTopmost()
+                                ? HWND_TOPMOST
+                                : HWND_TOP,
+                            rect.left, rect.top,
+                            rect.right - rect.left,
+                            rect.bottom - rect.top,
+                            SWP_FRAMECHANGED | SWP_NOACTIVATE |
+                                SWP_SHOWWINDOW) != FALSE;
+                    detail::TraceStartupNativeWindowSnapshot(
+                        "window.external_cover.arm.after_materialize",
+                        hwnd, startup_topmost_lease_state_.lease_active);
+                    return materialized;
+#else
+                    return true;
+#endif
+                },
+                [this]() { return SetVisible(false); },
+                [this]() { return IsVisible(); },
+                [this]() {
+#if defined(_WIN32)
+                    const bool flushed = SUCCEEDED(DwmFlush());
+                    if (HWND hwnd = glfwGetWin32Window(window_)) {
+                        detail::TraceStartupNativeWindowSnapshot(
+                            "window.external_cover.arm.after_flush",
+                            hwnd,
+                            startup_topmost_lease_state_.lease_active);
+                    }
+                    return flushed;
+#else
+                    return true;
+#endif
+                },
+            };
+        }
+
         FirstPresentRevealArmResult ArmFirstPresentReveal() {
             if (!window_) return FirstPresentRevealArmResult::FatalFailure;
             if (config_.first_present_reveal_mode ==
                 FirstPresentRevealMode::ExternalOpaqueCover) {
-                auto operations =
-                    detail::WindowRevealExternalCoverOperations{
-                        [this]() {
-#if defined(_WIN32)
-                            HWND hwnd = glfwGetWin32Window(window_);
-                            if (!hwnd) return false;
-                            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                            return IsWindowVisible(hwnd) != FALSE;
-#else
-                            glfwShowWindow(window_);
-                            return IsVisible();
-#endif
-                        },
-                        [this]() {
-#if defined(_WIN32)
-                            HWND hwnd = glfwGetWin32Window(window_);
-                            if (!hwnd) return false;
-                            detail::TraceStartupNativeWindowSnapshot(
-                                "window.external_cover.arm.before_materialize",
-                                hwnd, startup_topmost_lease_state_.lease_active);
-                            RECT rect{};
-                            const bool read = GetWindowRect(hwnd, &rect) != FALSE;
-                            const bool materialized = read &&
-                                SetWindowPos(
-                                    hwnd,
-                                    ShouldBeEffectivelyTopmost()
-                                        ? HWND_TOPMOST
-                                        : HWND_TOP,
-                                    rect.left, rect.top,
-                                    rect.right - rect.left,
-                                    rect.bottom - rect.top,
-                                    SWP_FRAMECHANGED | SWP_NOACTIVATE |
-                                        SWP_SHOWWINDOW) != FALSE;
-                            detail::TraceStartupNativeWindowSnapshot(
-                                "window.external_cover.arm.after_materialize",
-                                hwnd, startup_topmost_lease_state_.lease_active);
-                            return materialized;
-#else
-                            return true;
-#endif
-                        },
-                        [this]() { return SetVisible(false); },
-                        [this]() { return IsVisible(); },
-                        [this]() {
-#if defined(_WIN32)
-                            const bool flushed = SUCCEEDED(DwmFlush());
-                            if (HWND hwnd = glfwGetWin32Window(window_)) {
-                                detail::TraceStartupNativeWindowSnapshot(
-                                    "window.external_cover.arm.after_flush",
-                                    hwnd,
-                                    startup_topmost_lease_state_.lease_active);
-                            }
-                            return flushed;
-#else
-                            return true;
-#endif
-                        },
-                    };
+                auto operations = BuildExternalCoverRevealOperations();
 #if defined(_WIN32)
                 if (HWND hwnd = glfwGetWin32Window(window_)) {
                     detail::TraceStartupNativeWindowSnapshot(
