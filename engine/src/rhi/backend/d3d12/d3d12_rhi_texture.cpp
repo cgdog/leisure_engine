@@ -4,110 +4,141 @@
 namespace leisure::d3d12_detail {
 
 bool D3D12RHITexture::CreateViews() {
+  if (HasFlag(usage_, RHITextureUsage::ColorAttachment) &&
+      !CreateRenderTargetViews()) {
+    return false;
+  }
+  if (HasFlag(usage_, RHITextureUsage::DepthAttachment) &&
+      !CreateDepthStencilViews()) {
+    return false;
+  }
+  if (HasFlag(usage_, RHITextureUsage::Sampled) &&
+      !CreateShaderResourceView()) {
+    return false;
+  }
+  if (HasFlag(usage_, RHITextureUsage::Storage) &&
+      !CreateUnorderedAccessViews()) {
+    return false;
+  }
+  return true;
+}
+
+bool D3D12RHITexture::CreateRenderTargetViews() {
   ID3D12Device *device = device_->NativeDevice();
   const size_t subresource_count =
       static_cast<size_t>(layers_) * mip_levels_;
-  if (HasFlag(usage_, RHITextureUsage::ColorAttachment)) {
-    rtvs_.resize(subresource_count);
-    for (uint32_t layer = 0; layer < layers_; ++layer) {
-      for (uint32_t mip = 0; mip < mip_levels_; ++mip) {
-        DescriptorAllocation allocation = device_->RTVArena().Allocate();
-        if (!allocation) {
-          return false;
-        }
-        D3D12_RENDER_TARGET_VIEW_DESC view{};
-        view.Format = ToDXGIFormat(format_);
-        if (layers_ > 1) {
-          view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
-          view.Texture2DArray.MipSlice = mip;
-          view.Texture2DArray.FirstArraySlice = layer;
-          view.Texture2DArray.ArraySize = 1;
-        } else {
-          view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
-          view.Texture2D.MipSlice = mip;
-        }
-        device->CreateRenderTargetView(resource_.Get(), &view, allocation.cpu);
-        rtvs_[SubresourceIndex(layer, mip)] = allocation;
+  rtvs_.resize(subresource_count);
+  for (uint32_t layer = 0; layer < layers_; ++layer) {
+    for (uint32_t mip = 0; mip < mip_levels_; ++mip) {
+      DescriptorAllocation allocation = device_->RTVArena().Allocate();
+      if (!allocation) {
+        return false;
       }
+      D3D12_RENDER_TARGET_VIEW_DESC view{};
+      view.Format = ToDXGIFormat(format_);
+      if (layers_ > 1) {
+        view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+        view.Texture2DArray.MipSlice = mip;
+        view.Texture2DArray.FirstArraySlice = layer;
+        view.Texture2DArray.ArraySize = 1;
+      } else {
+        view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+        view.Texture2D.MipSlice = mip;
+      }
+      device->CreateRenderTargetView(resource_.Get(), &view, allocation.cpu);
+      rtvs_[SubresourceIndex(layer, mip)] = allocation;
     }
   }
-  if (HasFlag(usage_, RHITextureUsage::DepthAttachment)) {
-    dsvs_.resize(subresource_count);
-    read_only_dsvs_.resize(subresource_count);
-    for (uint32_t layer = 0; layer < layers_; ++layer) {
-      for (uint32_t mip = 0; mip < mip_levels_; ++mip) {
-        DescriptorAllocation allocation = device_->DSVArena().Allocate();
-        if (!allocation) {
-          return false;
-        }
-        D3D12_DEPTH_STENCIL_VIEW_DESC view{};
-        view.Format = DXGI_FORMAT_D32_FLOAT;
-        if (layers_ > 1) {
-          view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
-          view.Texture2DArray.MipSlice = mip;
-          view.Texture2DArray.FirstArraySlice = layer;
-          view.Texture2DArray.ArraySize = 1;
-        } else {
-          view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
-          view.Texture2D.MipSlice = mip;
-        }
-        device->CreateDepthStencilView(resource_.Get(), &view, allocation.cpu);
-        dsvs_[SubresourceIndex(layer, mip)] = allocation;
-        auto read_only = device_->DSVArena().Allocate();
-        if (!read_only) return false;
-        view.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH;
-        device->CreateDepthStencilView(resource_.Get(), &view, read_only.cpu);
-        read_only_dsvs_[SubresourceIndex(layer, mip)] = read_only;
+  return true;
+}
+
+bool D3D12RHITexture::CreateDepthStencilViews() {
+  ID3D12Device *device = device_->NativeDevice();
+  const size_t subresource_count =
+      static_cast<size_t>(layers_) * mip_levels_;
+  dsvs_.resize(subresource_count);
+  read_only_dsvs_.resize(subresource_count);
+  for (uint32_t layer = 0; layer < layers_; ++layer) {
+    for (uint32_t mip = 0; mip < mip_levels_; ++mip) {
+      DescriptorAllocation allocation = device_->DSVArena().Allocate();
+      if (!allocation) {
+        return false;
       }
+      D3D12_DEPTH_STENCIL_VIEW_DESC view{};
+      view.Format = DXGI_FORMAT_D32_FLOAT;
+      if (layers_ > 1) {
+        view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+        view.Texture2DArray.MipSlice = mip;
+        view.Texture2DArray.FirstArraySlice = layer;
+        view.Texture2DArray.ArraySize = 1;
+      } else {
+        view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+        view.Texture2D.MipSlice = mip;
+      }
+      device->CreateDepthStencilView(resource_.Get(), &view, allocation.cpu);
+      dsvs_[SubresourceIndex(layer, mip)] = allocation;
+      auto read_only = device_->DSVArena().Allocate();
+      if (!read_only) return false;
+      view.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH;
+      device->CreateDepthStencilView(resource_.Get(), &view, read_only.cpu);
+      read_only_dsvs_[SubresourceIndex(layer, mip)] = read_only;
     }
   }
-  if (HasFlag(usage_, RHITextureUsage::Sampled)) {
-    srv_ = device_->ResourceViewArena().Allocate();
-    if (!srv_) {
-      return false;
-    }
-    D3D12_SHADER_RESOURCE_VIEW_DESC view{};
-    view.Format = format_ == RHIFormat::D32_SFLOAT
-                      ? DXGI_FORMAT_R32_FLOAT
-                      : ToDXGIFormat(format_);
-    view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    if (cube_compatible_ && layers_ == 6) {
-      view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
-      view.TextureCube.MipLevels = mip_levels_;
-    } else if (layers_ > 1) {
-      view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
-      view.Texture2DArray.MipLevels = mip_levels_;
-      view.Texture2DArray.ArraySize = layers_;
-    } else {
-      view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-      view.Texture2D.MipLevels = mip_levels_;
-    }
-    device->CreateShaderResourceView(resource_.Get(), &view, srv_.cpu);
+  return true;
+}
+
+bool D3D12RHITexture::CreateShaderResourceView() {
+  ID3D12Device *device = device_->NativeDevice();
+  srv_ = device_->ResourceViewArena().Allocate();
+  if (!srv_) {
+    return false;
   }
-  if (HasFlag(usage_, RHITextureUsage::Storage)) {
-    uavs_.resize(subresource_count);
-    for (uint32_t layer = 0; layer < layers_; ++layer) {
-      for (uint32_t mip = 0; mip < mip_levels_; ++mip) {
-        DescriptorAllocation allocation =
-            device_->ResourceViewArena().Allocate();
-        if (!allocation) {
-          return false;
-        }
-        D3D12_UNORDERED_ACCESS_VIEW_DESC view{};
-        view.Format = ToDXGIFormat(format_);
-        if (layers_ > 1) {
-          view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
-          view.Texture2DArray.MipSlice = mip;
-          view.Texture2DArray.FirstArraySlice = layer;
-          view.Texture2DArray.ArraySize = 1;
-        } else {
-          view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-          view.Texture2D.MipSlice = mip;
-        }
-        device->CreateUnorderedAccessView(resource_.Get(), nullptr, &view,
-                                          allocation.cpu);
-        uavs_[SubresourceIndex(layer, mip)] = allocation;
+  D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+  view.Format = format_ == RHIFormat::D32_SFLOAT
+                    ? DXGI_FORMAT_R32_FLOAT
+                    : ToDXGIFormat(format_);
+  view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+  if (cube_compatible_ && layers_ == 6) {
+    view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+    view.TextureCube.MipLevels = mip_levels_;
+  } else if (layers_ > 1) {
+    view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+    view.Texture2DArray.MipLevels = mip_levels_;
+    view.Texture2DArray.ArraySize = layers_;
+  } else {
+    view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    view.Texture2D.MipLevels = mip_levels_;
+  }
+  device->CreateShaderResourceView(resource_.Get(), &view, srv_.cpu);
+  return true;
+}
+
+bool D3D12RHITexture::CreateUnorderedAccessViews() {
+  ID3D12Device *device = device_->NativeDevice();
+  const size_t subresource_count =
+      static_cast<size_t>(layers_) * mip_levels_;
+  uavs_.resize(subresource_count);
+  for (uint32_t layer = 0; layer < layers_; ++layer) {
+    for (uint32_t mip = 0; mip < mip_levels_; ++mip) {
+      DescriptorAllocation allocation =
+          device_->ResourceViewArena().Allocate();
+      if (!allocation) {
+        return false;
       }
+      D3D12_UNORDERED_ACCESS_VIEW_DESC view{};
+      view.Format = ToDXGIFormat(format_);
+      if (layers_ > 1) {
+        view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+        view.Texture2DArray.MipSlice = mip;
+        view.Texture2DArray.FirstArraySlice = layer;
+        view.Texture2DArray.ArraySize = 1;
+      } else {
+        view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        view.Texture2D.MipSlice = mip;
+      }
+      device->CreateUnorderedAccessView(resource_.Get(), nullptr, &view,
+                                        allocation.cpu);
+      uavs_[SubresourceIndex(layer, mip)] = allocation;
     }
   }
   return true;

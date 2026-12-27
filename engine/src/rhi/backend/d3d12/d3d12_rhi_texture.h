@@ -156,6 +156,10 @@ private:
   }
   bool CreateViews();
   bool Upload(const std::vector<RHITextureSubresourceData> &subresources);
+  bool CreateRenderTargetViews();
+  bool CreateDepthStencilViews();
+  bool CreateShaderResourceView();
+  bool CreateUnorderedAccessViews();
 
   D3D12RHIDevice *device_ = nullptr;
   uint32_t width_ = 0;
