@@ -180,11 +180,7 @@ void ParseLayoutJson(LayoutStyle& layout, const Json& json) {
     ParseLayoutAnchorJson(layout, json);
 }
 
-void ParseStyleJson(UiStyle& style, const Json& json) {
-    if (!json.is_object()) {
-        return;
-    }
-    ParseLayoutJson(style.layout, json);
+static void ParseStyleSurfaceJson(UiStyle& style, const Json& json) {
     if (auto it = json.find("backgroundColor"); it != json.end()) {
         if (auto token = ParseThemeToken(*it)) {
             style.background_color_token = *token;
@@ -221,6 +217,9 @@ void ParseStyleJson(UiStyle& style, const Json& json) {
             style.opacity = std::clamp(*value, 0.0f, 1.0f);
         }
     }
+}
+
+static void ParseStyleTextJson(UiStyle& style, const Json& json) {
     if (auto it = json.find("fontFamily"); it != json.end() &&
         it->is_string()) {
         if (auto token = ParseThemeToken(*it)) {
@@ -262,6 +261,15 @@ void ParseStyleJson(UiStyle& style, const Json& json) {
             style.pointer_events = *value;
         }
     }
+}
+
+void ParseStyleJson(UiStyle& style, const Json& json) {
+    if (!json.is_object()) {
+        return;
+    }
+    ParseLayoutJson(style.layout, json);
+    ParseStyleSurfaceJson(style, json);
+    ParseStyleTextJson(style, json);
 }
 
 static void ParseStyleLayoutFields(UiStylePatch& patch, const Json& json) {
