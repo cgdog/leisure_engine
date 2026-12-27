@@ -383,6 +383,11 @@ private:
                           ShaderPassType shader_pass,
                           PipelineHandle technique_pipeline,
                           PreparedDrawCommand *prepared);
+  const DrawCall *ResolveDrawMaterial(const DrawCall &draw_call,
+                                      DrawCall *material_draw);
+  bool ResolveDrawInstanceCount(const DrawCall &draw,
+                                MaterialParameters *draw_material,
+                                uint32_t *instance_count);
   bool RecordPreparedDrawCommand(IRHICommandBuffer *command_buffer,
                                  const PreparedDrawCommand &prepared) const;
   std::unique_ptr<IRHIPipeline>

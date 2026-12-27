@@ -6537,6 +6537,69 @@ bool FillPreparedDrawGeometry(Prepared &prepared, const Mesh &mesh,
 
 }  // namespace
 
+const DrawCall *Renderer::ResolveDrawMaterial(const DrawCall &draw_call,
+                                              DrawCall *material_draw) {
+  if (draw_call.material_handle == INVALID_MATERIAL) {
+    return &draw_call;
+  }
+  Material resolved_parameters;
+  if (!ResolveMaterialResource(draw_call.material_handle,
+                               &resolved_parameters)) {
+    ReportShaderDiagnosticOnce("invalid-material:" +
+                                   std::to_string(
+                                       draw_call.material_handle.ToPacked()),
+                               "Draw references an invalid Material handle " +
+                                   std::to_string(
+                                       draw_call.material_handle.ToPacked()));
+    return &draw_call;
+  }
+  *material_draw = draw_call;
+  material_draw->material = resolved_parameters.GetParameters();
+  // Per-draw parameters are deliberately an open set. They include
+  // transient animation buffers, pass parameters, and scene-owned values
+  // that are reflected by the active pipeline but are not persistent
+  // entries in the material asset schema. Persistent materials and
+  // instances are normalized when they are created, updated, or reloaded;
+  // applying schema migration after this merge would incorrectly delete
+  // valid transient overrides such as `time` and `gJointMatrices`.
+  material_draw->material.MergeFrom(draw_call.material);
+  return material_draw;
+}
+
+bool Renderer::ResolveDrawInstanceCount(const DrawCall &draw,
+                                        MaterialParameters *draw_material,
+                                        uint32_t *instance_count) {
+  if (draw.instance_buffer == INVALID_INSTANCE_BUFFER) {
+    if (draw.instance_count > 1) {
+      LOG_WARN("Draw call requests {} instances without an instance buffer",
+               draw.instance_count);
+    }
+    return true;
+  }
+  const auto instance_buffer = buffers_.find(draw.instance_buffer);
+  if (instance_buffer == buffers_.end()) {
+    LOG_WARN("Invalid instance buffer in draw call");
+    return false;
+  }
+  const size_t required_size = sizeof(InstanceData) * draw.instance_count;
+  const size_t buffer_size = instance_buffer->second.buffer
+                                 ? instance_buffer->second.buffer->GetSize()
+                                 : 0;
+  if (!instance_buffer->second.buffer ||
+      draw.instance_buffer_offset > buffer_size ||
+      required_size > buffer_size - draw.instance_buffer_offset) {
+    LOG_WARN("Instance draw range [{}..{}) exceeds the {} byte buffer",
+             draw.instance_buffer_offset,
+             draw.instance_buffer_offset + required_size, buffer_size);
+    return false;
+  }
+  *instance_count = draw.instance_count;
+  draw_material->SetBuffer(leisure::ParameterId::Literal("gInstanceData"),
+                          draw.instance_buffer, draw.instance_buffer_offset,
+                          required_size);
+  return true;
+}
+
 bool Renderer::PrepareDrawCommand(
     const DrawCall &draw_call, uint32_t render_width, uint32_t render_height,
     const RenderViewport &viewport, const FrameParams *frame_override,
@@ -6548,31 +6611,9 @@ bool Renderer::PrepareDrawCommand(
   }
   *prepared = PreparedDrawCommand{};
   DrawCall material_draw;
-  Material resolved_parameters;
-  const DrawCall *effective_draw = &draw_call;
-  if (draw_call.material_handle != INVALID_MATERIAL) {
-    if (ResolveMaterialResource(draw_call.material_handle,
-                                &resolved_parameters)) {
-      material_draw = draw_call;
-      material_draw.material = resolved_parameters.GetParameters();
-      // Per-draw parameters are deliberately an open set. They include
-      // transient animation buffers, pass parameters, and scene-owned values
-      // that are reflected by the active pipeline but are not persistent
-      // entries in the material asset schema. Persistent materials and
-      // instances are normalized when they are created, updated, or reloaded;
-      // applying schema migration after this merge would incorrectly delete
-      // valid transient overrides such as `time` and `gJointMatrices`.
-      material_draw.material.MergeFrom(draw_call.material);
-      effective_draw = &material_draw;
-    } else {
-      ReportShaderDiagnosticOnce("invalid-material:" +
-                                     std::to_string(
-                                         draw_call.material_handle.ToPacked()),
-                                 "Draw references an invalid Material handle " +
-                                     std::to_string(
-                                         draw_call.material_handle.ToPacked()));
-    }
-  }
+  const DrawCall *effective_draw =
+      ResolveDrawMaterial(draw_call, &material_draw);
+
   const DrawCall &draw = *effective_draw;
   const PipelineHandle pipeline_handle =
       technique_pipeline != INVALID_PIPELINE
@@ -6615,32 +6656,8 @@ bool Renderer::PrepareDrawCommand(
 
   MaterialParameters draw_material = draw.material;
   uint32_t instance_count = 1;
-  if (draw.instance_buffer != INVALID_INSTANCE_BUFFER) {
-    const auto instance_buffer = buffers_.find(draw.instance_buffer);
-    if (instance_buffer == buffers_.end()) {
-      LOG_WARN("Invalid instance buffer in draw call");
-      return false;
-    }
-    const size_t required_size = sizeof(InstanceData) * draw.instance_count;
-    const size_t buffer_size = instance_buffer->second.buffer
-                                   ? instance_buffer->second.buffer->GetSize()
-                                   : 0;
-    if (!instance_buffer->second.buffer ||
-        draw.instance_buffer_offset > buffer_size ||
-        required_size > buffer_size - draw.instance_buffer_offset) {
-      LOG_WARN(
-          "Instance draw range [{}..{}) exceeds the {} byte buffer",
-          draw.instance_buffer_offset,
-          draw.instance_buffer_offset + required_size, buffer_size);
-      return false;
-    }
-    instance_count = draw.instance_count;
-    draw_material.SetBuffer(leisure::ParameterId::Literal("gInstanceData"),
-                            draw.instance_buffer,
-                            draw.instance_buffer_offset, required_size);
-  } else if (draw.instance_count > 1) {
-    LOG_WARN("Draw call requests {} instances without an instance buffer",
-             draw.instance_count);
+  if (!ResolveDrawInstanceCount(draw, &draw_material, &instance_count)) {
+    return false;
   }
 
   ShaderParameterBlock resolved_draw_material =
