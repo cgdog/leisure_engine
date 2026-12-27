@@ -6,6 +6,7 @@
 
 namespace leisure {
     class IRHIDevice;
+    class VulkanRHIDevice;
 
     /**
      * @brief Vulkan-based graphics pipeline implementation.
@@ -38,6 +39,28 @@ namespace leisure {
         bool CreateDescriptorSetLayouts(const RHIPipelineDesc& desc);
         bool CreatePipelineLayout(const RHIPipelineDesc& desc);
         bool CreateComputePipeline(const RHIPipelineDesc& desc);
+        bool ValidatePushConstantLimit(VulkanRHIDevice* vulkan_device,
+                                       const RHIPipelineDesc& desc) const;
+        bool BuildGraphicsShaderStages(
+            const RHIPipelineDesc& desc,
+            std::vector<VkPipelineShaderStageCreateInfo>& shader_stages) const;
+        bool BuildVertexInputState(
+            const RHIPipelineDesc& desc,
+            std::vector<VkVertexInputBindingDescription>& binding_descs,
+            std::vector<VkVertexInputAttributeDescription>& attribute_descs,
+            VkPipelineVertexInputStateCreateInfo& vertex_input) const;
+        void BuildInputAssemblyState(
+            const RHIPipelineDesc& desc,
+            VkPipelineInputAssemblyStateCreateInfo& input_assembly) const;
+        void BuildRasterizationState(
+            const RHIPipelineDesc& desc,
+            VkPipelineViewportStateCreateInfo& viewport_state,
+            VkPipelineRasterizationStateCreateInfo& rasterizer,
+            VkPipelineMultisampleStateCreateInfo& multisampling) const;
+        void BuildColorBlendState(
+            const RHIPipelineDesc& desc,
+            std::vector<VkPipelineColorBlendAttachmentState>& blend_attachments,
+            VkPipelineColorBlendStateCreateInfo& color_blending) const;
 
         VkDevice logical_device_ = VK_NULL_HANDLE;
         VkPipeline pipeline_ = VK_NULL_HANDLE;

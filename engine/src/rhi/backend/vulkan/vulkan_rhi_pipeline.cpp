@@ -210,18 +210,8 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
     bind_point_ = desc.compute_shader ?
         RHIPipelineBindPoint::Compute : RHIPipelineBindPoint::Graphics;
 
-    if (desc.transient_shader_data_size > 0) {
-        VkPhysicalDeviceProperties properties{};
-        vkGetPhysicalDeviceProperties(vulkan_device->NativePhysicalDevice(),
-                                      &properties);
-        if (desc.transient_shader_data_size >
-            properties.limits.maxPushConstantsSize) {
-            LOG_ERROR("Vulkan transient shader data size {} exceeds device "
-                      "push-constant limit {}",
-                      desc.transient_shader_data_size,
-                      properties.limits.maxPushConstantsSize);
-            return;
-        }
+    if (!ValidatePushConstantLimit(vulkan_device, desc)) {
+        return;
     }
 
     if (!CreateDescriptorSetLayouts(desc) || !CreatePipelineLayout(desc)) {
@@ -232,135 +222,26 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
         return;
     }
 
-    const VkShaderModule vertex_module = GetShaderModule(desc.vertex_shader);
-    const VkShaderModule fragment_module = GetShaderModule(desc.fragment_shader);
-    if (vertex_module == VK_NULL_HANDLE ||
-        (!desc.color_attachments.empty() &&
-         fragment_module == VK_NULL_HANDLE)) {
-        LOG_ERROR("Invalid shaders for graphics pipeline creation");
+    std::vector<VkPipelineShaderStageCreateInfo> shader_stages;
+    if (!BuildGraphicsShaderStages(desc, shader_stages)) {
         return;
     }
-
-    std::vector<VkPipelineShaderStageCreateInfo> shader_stages;
-    VkPipelineShaderStageCreateInfo vertex_stage{};
-    vertex_stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    vertex_stage.stage = VK_SHADER_STAGE_VERTEX_BIT;
-    vertex_stage.module = vertex_module;
-    vertex_stage.pName = "main";
-    shader_stages.push_back(vertex_stage);
-    if (fragment_module != VK_NULL_HANDLE) {
-        VkPipelineShaderStageCreateInfo fragment_stage{};
-        fragment_stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        fragment_stage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-        fragment_stage.module = fragment_module;
-        fragment_stage.pName = "main";
-        shader_stages.push_back(fragment_stage);
-    }
-
-    std::vector<VkVertexInputBindingDescription> binding_descs(
-        desc.vertex_bindings.size());
-    for (size_t i = 0; i < desc.vertex_bindings.size(); ++i) {
-        binding_descs[i].binding = desc.vertex_bindings[i].binding;
-        binding_descs[i].stride = desc.vertex_bindings[i].stride;
-        binding_descs[i].inputRate =
-            static_cast<VkVertexInputRate>(desc.vertex_bindings[i].input_rate);
-    }
-
-    std::vector<VkVertexInputAttributeDescription> attribute_descs(
-        desc.vertex_attributes.size());
-    for (size_t i = 0; i < desc.vertex_attributes.size(); ++i) {
-        const auto& attribute = desc.vertex_attributes[i];
-        auto& vk_attribute = attribute_descs[i];
-        vk_attribute.location = attribute.location;
-        vk_attribute.binding = attribute.binding;
-        vk_attribute.offset = attribute.offset;
-        vk_attribute.format = ToVkAttributeFormat(attribute.format);
-        if (vk_attribute.format == VK_FORMAT_UNDEFINED) {
-            LOG_ERROR("Unsupported Vulkan vertex attribute format {}",
-                      RHIFormatName(attribute.format));
-            return;
-        }
-    }
-
+    std::vector<VkVertexInputBindingDescription> binding_descs;
+    std::vector<VkVertexInputAttributeDescription> attribute_descs;
     VkPipelineVertexInputStateCreateInfo vertex_input{};
-    vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-    vertex_input.vertexBindingDescriptionCount =
-        static_cast<uint32_t>(binding_descs.size());
-    vertex_input.pVertexBindingDescriptions =
-        binding_descs.empty() ? nullptr : binding_descs.data();
-    vertex_input.vertexAttributeDescriptionCount =
-        static_cast<uint32_t>(attribute_descs.size());
-    vertex_input.pVertexAttributeDescriptions =
-        attribute_descs.empty() ? nullptr : attribute_descs.data();
-
+    if (!BuildVertexInputState(desc, binding_descs, attribute_descs,
+                               vertex_input)) {
+        return;
+    }
     VkPipelineInputAssemblyStateCreateInfo input_assembly{};
-    input_assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-    switch (desc.topology) {
-        case Topology::LineList:
-            input_assembly.topology = VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
-            break;
-        case Topology::PointList:
-            input_assembly.topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
-            break;
-        default:
-            input_assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-            break;
-    }
-
+    BuildInputAssemblyState(desc, input_assembly);
     VkPipelineViewportStateCreateInfo viewport_state{};
-    viewport_state.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-    viewport_state.viewportCount = desc.viewport_count;
-    viewport_state.scissorCount = desc.scissor_count;
-
     VkPipelineRasterizationStateCreateInfo rasterizer{};
-    rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-    rasterizer.polygonMode = static_cast<VkPolygonMode>(desc.polygon_mode);
-    rasterizer.cullMode = static_cast<VkCullModeFlags>(desc.cull_mode);
-    rasterizer.frontFace = ToVkFrontFace(desc.front_face);
-    rasterizer.lineWidth = desc.line_width;
-
     VkPipelineMultisampleStateCreateInfo multisampling{};
-    multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    switch (desc.sample_count) {
-        case 2:
-            multisampling.rasterizationSamples = VK_SAMPLE_COUNT_2_BIT;
-            break;
-        case 4:
-            multisampling.rasterizationSamples = VK_SAMPLE_COUNT_4_BIT;
-            break;
-        case 8:
-            multisampling.rasterizationSamples = VK_SAMPLE_COUNT_8_BIT;
-            break;
-        default:
-            multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-            break;
-    }
-
+    BuildRasterizationState(desc, viewport_state, rasterizer, multisampling);
     std::vector<VkPipelineColorBlendAttachmentState> blend_attachments;
-    blend_attachments.reserve(desc.color_attachments.size());
-    for (const RHIColorAttachmentDesc& attachment : desc.color_attachments) {
-        VkPipelineColorBlendAttachmentState native{};
-        native.colorWriteMask = attachment.write_mask;
-        native.blendEnable = attachment.blend_enable ? VK_TRUE : VK_FALSE;
-        native.srcColorBlendFactor =
-            ToVkBlendFactor(attachment.source_color_blend_factor);
-        native.dstColorBlendFactor =
-            ToVkBlendFactor(attachment.destination_color_blend_factor);
-        native.colorBlendOp = ToVkBlendOp(attachment.color_blend_op);
-        native.srcAlphaBlendFactor =
-            ToVkBlendFactor(attachment.source_alpha_blend_factor);
-        native.dstAlphaBlendFactor =
-            ToVkBlendFactor(attachment.destination_alpha_blend_factor);
-        native.alphaBlendOp = ToVkBlendOp(attachment.alpha_blend_op);
-        blend_attachments.push_back(native);
-    }
     VkPipelineColorBlendStateCreateInfo color_blending{};
-    color_blending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    color_blending.attachmentCount =
-        static_cast<uint32_t>(blend_attachments.size());
-    color_blending.pAttachments =
-        blend_attachments.empty() ? nullptr : blend_attachments.data();
-
+    BuildColorBlendState(desc, blend_attachments, color_blending);
     std::vector<VkDynamicState> dynamic_states;
     if (desc.dynamic_states & DynamicState::Viewport) {
         dynamic_states.push_back(VK_DYNAMIC_STATE_VIEWPORT);
@@ -418,6 +299,176 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
                                   &pipeline_info, nullptr, &pipeline_) != VK_SUCCESS) {
         LOG_ERROR("Failed to create graphics pipeline");
     }
+}
+
+bool VulkanRHIPipeline::ValidatePushConstantLimit(
+    VulkanRHIDevice* vulkan_device, const RHIPipelineDesc& desc) const {
+    if (desc.transient_shader_data_size > 0) {
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(vulkan_device->NativePhysicalDevice(),
+                                      &properties);
+        if (desc.transient_shader_data_size >
+            properties.limits.maxPushConstantsSize) {
+            LOG_ERROR("Vulkan transient shader data size {} exceeds device "
+                      "push-constant limit {}",
+                      desc.transient_shader_data_size,
+                      properties.limits.maxPushConstantsSize);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool VulkanRHIPipeline::BuildGraphicsShaderStages(
+    const RHIPipelineDesc& desc,
+    std::vector<VkPipelineShaderStageCreateInfo>& shader_stages) const {
+    const VkShaderModule vertex_module = GetShaderModule(desc.vertex_shader);
+    const VkShaderModule fragment_module = GetShaderModule(desc.fragment_shader);
+    if (vertex_module == VK_NULL_HANDLE ||
+        (!desc.color_attachments.empty() &&
+         fragment_module == VK_NULL_HANDLE)) {
+        LOG_ERROR("Invalid shaders for graphics pipeline creation");
+        return false;
+    }
+
+    VkPipelineShaderStageCreateInfo vertex_stage{};
+    vertex_stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    vertex_stage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+    vertex_stage.module = vertex_module;
+    vertex_stage.pName = "main";
+    shader_stages.push_back(vertex_stage);
+    if (fragment_module != VK_NULL_HANDLE) {
+        VkPipelineShaderStageCreateInfo fragment_stage{};
+        fragment_stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        fragment_stage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        fragment_stage.module = fragment_module;
+        fragment_stage.pName = "main";
+        shader_stages.push_back(fragment_stage);
+    }
+
+    return true;
+}
+
+bool VulkanRHIPipeline::BuildVertexInputState(
+    const RHIPipelineDesc& desc,
+    std::vector<VkVertexInputBindingDescription>& binding_descs,
+    std::vector<VkVertexInputAttributeDescription>& attribute_descs,
+    VkPipelineVertexInputStateCreateInfo& vertex_input) const {
+    binding_descs.resize(desc.vertex_bindings.size());
+    for (size_t i = 0; i < desc.vertex_bindings.size(); ++i) {
+        binding_descs[i].binding = desc.vertex_bindings[i].binding;
+        binding_descs[i].stride = desc.vertex_bindings[i].stride;
+        binding_descs[i].inputRate =
+            static_cast<VkVertexInputRate>(desc.vertex_bindings[i].input_rate);
+    }
+
+    attribute_descs.resize(desc.vertex_attributes.size());
+    for (size_t i = 0; i < desc.vertex_attributes.size(); ++i) {
+        const auto& attribute = desc.vertex_attributes[i];
+        auto& vk_attribute = attribute_descs[i];
+        vk_attribute.location = attribute.location;
+        vk_attribute.binding = attribute.binding;
+        vk_attribute.offset = attribute.offset;
+        vk_attribute.format = ToVkAttributeFormat(attribute.format);
+        if (vk_attribute.format == VK_FORMAT_UNDEFINED) {
+            LOG_ERROR("Unsupported Vulkan vertex attribute format {}",
+                      RHIFormatName(attribute.format));
+            return false;
+        }
+    }
+
+    vertex_input.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    vertex_input.vertexBindingDescriptionCount =
+        static_cast<uint32_t>(binding_descs.size());
+    vertex_input.pVertexBindingDescriptions =
+        binding_descs.empty() ? nullptr : binding_descs.data();
+    vertex_input.vertexAttributeDescriptionCount =
+        static_cast<uint32_t>(attribute_descs.size());
+    vertex_input.pVertexAttributeDescriptions =
+        attribute_descs.empty() ? nullptr : attribute_descs.data();
+
+    return true;
+}
+
+void VulkanRHIPipeline::BuildInputAssemblyState(
+    const RHIPipelineDesc& desc,
+    VkPipelineInputAssemblyStateCreateInfo& input_assembly) const {
+    input_assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    switch (desc.topology) {
+        case Topology::LineList:
+            input_assembly.topology = VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
+            break;
+        case Topology::PointList:
+            input_assembly.topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
+            break;
+        default:
+            input_assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+            break;
+    }
+
+}
+
+void VulkanRHIPipeline::BuildRasterizationState(
+    const RHIPipelineDesc& desc,
+    VkPipelineViewportStateCreateInfo& viewport_state,
+    VkPipelineRasterizationStateCreateInfo& rasterizer,
+    VkPipelineMultisampleStateCreateInfo& multisampling) const {
+    viewport_state.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    viewport_state.viewportCount = desc.viewport_count;
+    viewport_state.scissorCount = desc.scissor_count;
+
+    rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    rasterizer.polygonMode = static_cast<VkPolygonMode>(desc.polygon_mode);
+    rasterizer.cullMode = static_cast<VkCullModeFlags>(desc.cull_mode);
+    rasterizer.frontFace = ToVkFrontFace(desc.front_face);
+    rasterizer.lineWidth = desc.line_width;
+
+    multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    switch (desc.sample_count) {
+        case 2:
+            multisampling.rasterizationSamples = VK_SAMPLE_COUNT_2_BIT;
+            break;
+        case 4:
+            multisampling.rasterizationSamples = VK_SAMPLE_COUNT_4_BIT;
+            break;
+        case 8:
+            multisampling.rasterizationSamples = VK_SAMPLE_COUNT_8_BIT;
+            break;
+        default:
+            multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+            break;
+    }
+
+}
+
+void VulkanRHIPipeline::BuildColorBlendState(
+    const RHIPipelineDesc& desc,
+    std::vector<VkPipelineColorBlendAttachmentState>& blend_attachments,
+    VkPipelineColorBlendStateCreateInfo& color_blending) const {
+    blend_attachments.reserve(desc.color_attachments.size());
+    for (const RHIColorAttachmentDesc& attachment : desc.color_attachments) {
+        VkPipelineColorBlendAttachmentState native{};
+        native.colorWriteMask = attachment.write_mask;
+        native.blendEnable = attachment.blend_enable ? VK_TRUE : VK_FALSE;
+        native.srcColorBlendFactor =
+            ToVkBlendFactor(attachment.source_color_blend_factor);
+        native.dstColorBlendFactor =
+            ToVkBlendFactor(attachment.destination_color_blend_factor);
+        native.colorBlendOp = ToVkBlendOp(attachment.color_blend_op);
+        native.srcAlphaBlendFactor =
+            ToVkBlendFactor(attachment.source_alpha_blend_factor);
+        native.dstAlphaBlendFactor =
+            ToVkBlendFactor(attachment.destination_alpha_blend_factor);
+        native.alphaBlendOp = ToVkBlendOp(attachment.alpha_blend_op);
+        blend_attachments.push_back(native);
+    }
+    color_blending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    color_blending.attachmentCount =
+        static_cast<uint32_t>(blend_attachments.size());
+    color_blending.pAttachments =
+        blend_attachments.empty() ? nullptr : blend_attachments.data();
+
 }
 
 VulkanRHIPipeline::~VulkanRHIPipeline() {
