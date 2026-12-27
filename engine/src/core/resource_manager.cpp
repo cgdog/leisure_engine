@@ -1833,6 +1833,94 @@ int AppendPendingKhronosTexture(TexturePtr texture, const std::string& cache_key
 
 }  // namespace
 
+std::unique_ptr<Texture> ResourceManager::ImportEmbeddedKhronosTexture(
+    const tinygltf::Image &image, size_t texture_index,
+    const std::string &resolved_path, TextureMipSemantic semantic,
+    int32_t image_idx, ModelResource *model) {
+  std::unique_ptr<Texture> texture;
+  // Embedded image — copy data out to ensure pointer stability
+  // (image.image is inside tinygltf::Model and may be relocated)
+  int width = 0;
+  int height = 0;
+  std::vector<uint8_t> pixel_data;
+  ConvertEmbeddedImageToRgba(image, width, height, pixel_data);
+
+  texture = std::make_unique<Texture>();
+  texture->path_ =
+      resolved_path + "::texture_" + std::to_string(texture_index);
+  texture->info_.width = static_cast<uint32_t>(width);
+  texture->info_.height = static_cast<uint32_t>(height);
+  texture->info_.channels = 4; // Always RGBA on GPU
+
+  // Base-color and emissive textures are sRGB. Normal, metallic-roughness,
+  // and occlusion textures store linear data and must not be decoded.
+  texture->mip_semantic_ = semantic;
+  if (defer_gpu_uploads_) {
+    texture->prepared_mips_ = BuildTextureMipChainRGBA8(
+        pixel_data.data(), pixel_data.size(), texture->info_.width,
+        texture->info_.height, semantic);
+    texture->info_.mip_levels =
+        static_cast<uint32_t>(texture->prepared_mips_.size());
+    texture->loaded_ = !texture->prepared_mips_.empty();
+  } else {
+    const bool srgb = semantic == TextureMipSemantic::Srgb;
+    const TextureUploadFormatChoice upload_format =
+        ChooseTextureUploadFormat(device_, srgb);
+    if (!upload_format.supported) {
+      const std::string detail =
+          "No sampled uploadable R8G8B8A8 texture format is "
+          "supported for embedded glTF image '" +
+          texture->path_ + "' (" +
+          DescribeTextureUploadFormatChoice(device_, upload_format) + ")";
+      SetLastError(detail);
+      model->subresource_diagnostics_.push_back(ModelSubresourceDiagnostic{
+          .kind = "image", .source_index = image_idx, .uri = image.uri,
+          .resolved_path = texture->path_, .detail = detail});
+      LOG_ERROR("No sampled uploadable R8G8B8A8 texture format is "
+                "supported for embedded glTF image {} ({})",
+                texture->path_,
+                DescribeTextureUploadFormatChoice(device_, upload_format));
+      return nullptr;
+    }
+    if (upload_format.used_fallback) {
+      LOG_WARN("Falling back embedded glTF texture upload format for {} "
+               "from {} to {}",
+               texture->path_,
+               RHIFormatName(upload_format.requested_format),
+               RHIFormatName(upload_format.selected_format));
+    }
+
+    texture->rhi_texture_ = CreateRgba8TextureWithMipChain(
+        device_, pixel_data.data(), pixel_data.size(), texture->info_.width,
+        texture->info_.height, upload_format.selected_format, semantic,
+        &texture->info_.mip_levels);
+
+    RHISamplerDesc sampler_desc;
+    sampler_desc.min_filter = RHISamplerFilter::Linear;
+    sampler_desc.mag_filter = RHISamplerFilter::Linear;
+    sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
+    sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
+    sampler_desc.max_anisotropy = kDefaultTextureAnisotropy;
+    sampler_desc.max_lod = static_cast<float>(
+        std::max(1u, texture->info_.mip_levels) - 1u);
+    texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
+
+    texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
+    if (!texture->loaded_) {
+      const std::string detail =
+          "Failed to create GPU texture for embedded glTF image: " +
+          texture->path_;
+      SetLastError(detail);
+      model->subresource_diagnostics_.push_back(ModelSubresourceDiagnostic{
+          .kind = "image", .source_index = image_idx, .uri = image.uri,
+          .resolved_path = texture->path_, .detail = detail});
+      LOG_ERROR("Failed to create GPU texture for embedded glTF image: {}",
+                texture->path_);
+    }
+  }
+  return texture;
+}
+
 void ResourceManager::ImportKhronosTextures(
     const tinygltf::Model &gltf, const std::string &resolved_path,
     const ResourceLocation &resolution, ModelResource *model,
@@ -1886,84 +1974,8 @@ void ResourceManager::ImportKhronosTextures(
     }
 
     if (!image.image.empty()) {
-      // Embedded image — copy data out to ensure pointer stability
-      // (image.image is inside tinygltf::Model and may be relocated)
-      int width = 0;
-      int height = 0;
-      std::vector<uint8_t> pixel_data;
-      ConvertEmbeddedImageToRgba(image, width, height, pixel_data);
-
-      texture = std::make_unique<Texture>();
-      texture->path_ = resolved_path + "::texture_" + std::to_string(i);
-      texture->info_.width = static_cast<uint32_t>(width);
-      texture->info_.height = static_cast<uint32_t>(height);
-      texture->info_.channels = 4; // Always RGBA on GPU
-
-      // Base-color and emissive textures are sRGB. Normal, metallic-roughness,
-      // and occlusion textures store linear data and must not be decoded.
-      const TextureMipSemantic semantic = texture_semantics[i];
-      texture->mip_semantic_ = semantic;
-      if (defer_gpu_uploads_) {
-        texture->prepared_mips_ = BuildTextureMipChainRGBA8(
-            pixel_data.data(), pixel_data.size(), texture->info_.width,
-            texture->info_.height, semantic);
-        texture->info_.mip_levels =
-            static_cast<uint32_t>(texture->prepared_mips_.size());
-        texture->loaded_ = !texture->prepared_mips_.empty();
-      } else {
-        const bool srgb = semantic == TextureMipSemantic::Srgb;
-        const TextureUploadFormatChoice upload_format =
-            ChooseTextureUploadFormat(device_, srgb);
-        if (!upload_format.supported) {
-          const std::string detail =
-              "No sampled uploadable R8G8B8A8 texture format is "
-              "supported for embedded glTF image '" +
-              texture->path_ + "' (" +
-              DescribeTextureUploadFormatChoice(device_, upload_format) + ")";
-          SetLastError(detail);
-          add_subresource_diagnostic("image", image_idx, image.uri,
-                                     texture->path_, detail);
-          LOG_ERROR("No sampled uploadable R8G8B8A8 texture format is "
-                    "supported for embedded glTF image {} ({})",
-                    texture->path_,
-                    DescribeTextureUploadFormatChoice(device_, upload_format));
-          continue;
-        }
-        if (upload_format.used_fallback) {
-          LOG_WARN("Falling back embedded glTF texture upload format for {} "
-                   "from {} to {}",
-                   texture->path_,
-                   RHIFormatName(upload_format.requested_format),
-                   RHIFormatName(upload_format.selected_format));
-        }
-
-        texture->rhi_texture_ = CreateRgba8TextureWithMipChain(
-            device_, pixel_data.data(), pixel_data.size(), texture->info_.width,
-            texture->info_.height, upload_format.selected_format, semantic,
-            &texture->info_.mip_levels);
-
-        RHISamplerDesc sampler_desc;
-        sampler_desc.min_filter = RHISamplerFilter::Linear;
-        sampler_desc.mag_filter = RHISamplerFilter::Linear;
-        sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
-        sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
-        sampler_desc.max_anisotropy = kDefaultTextureAnisotropy;
-        sampler_desc.max_lod = static_cast<float>(
-            std::max(1u, texture->info_.mip_levels) - 1u);
-        texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
-
-        texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
-        if (!texture->loaded_) {
-          const std::string detail =
-              "Failed to create GPU texture for embedded glTF image: " +
-              texture->path_;
-          SetLastError(detail);
-          add_subresource_diagnostic("image", image_idx, image.uri,
-                                     texture->path_, detail);
-          LOG_ERROR("Failed to create GPU texture for embedded glTF image: {}",
-                    texture->path_);
-        }
-      }
+      texture = ImportEmbeddedKhronosTexture(
+          image, i, resolved_path, texture_semantics[i], image_idx, model);
     } else if (!image.uri.empty()) {
       // External image file
       const std::filesystem::path texture_relative =

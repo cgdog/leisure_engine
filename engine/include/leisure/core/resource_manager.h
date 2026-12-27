@@ -22,6 +22,7 @@ struct ufbx_scene;
 
 namespace tinygltf {
 class Model;
+struct Image;
 struct Primitive;
 }
 
@@ -824,6 +825,10 @@ private:
                               const ResourceLocation &source_location,
                               ModelResource *model,
                               KhronosTextureImport *textures);
+  std::unique_ptr<Texture> ImportEmbeddedKhronosTexture(
+      const tinygltf::Image &image, size_t texture_index,
+      const std::string &resolved_path, TextureMipSemantic semantic,
+      int32_t image_idx, ModelResource *model);
   void ImportKhronosMaterials(const tinygltf::Model &source,
                                const std::string &source_path,
                                const KhronosTextureImport &textures,
