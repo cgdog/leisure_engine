@@ -700,6 +700,17 @@ private:
   void RetireTextureResource(TextureResource resource);
   void AddStillPhotoPasses(RenderGraph *graph, uint32_t image_index,
                            const SceneRenderGraphOutputs &center);
+  bool CollectStillPhotoSamples(
+      RenderGraph *graph, uint32_t image_index, const StillPhotoSettings &optics,
+      const SceneRenderGraphOutputs &center,
+      std::array<RenderGraphTextureView, 5> *inputs);
+  RenderGraphTextureView AddStillPhotoFilmPass(
+      RenderGraph *graph, uint32_t image_index,
+      const std::array<RenderGraphTextureView, 5> &inputs, unsigned count);
+  void AddStillPhotoOffscreenCopy(RenderGraph *graph, uint32_t image_index,
+                                  const DisplayRenderGraphOutput &display,
+                                  unsigned count,
+                                  const StillPhotoSettings &optics);
   bool AddPresentationPass(RenderGraph *graph, uint32_t image_index,
                            DisplayRenderGraphOutput display_output);
   bool EmitRenderGraphBarriers(IRHICommandBuffer *command_buffer,

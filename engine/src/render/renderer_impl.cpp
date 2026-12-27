@@ -6479,98 +6479,125 @@ bool Renderer::SupportsStillPhoto(const RenderFrameData &frame) {
   return true;
 }
 
-void Renderer::AddStillPhotoPasses(RenderGraph *graph, uint32_t image_index,
-                                   const SceneRenderGraphOutputs &center) {
-  const auto optics = *still_photo_;
+bool Renderer::CollectStillPhotoSamples(
+    RenderGraph *graph, uint32_t image_index, const StillPhotoSettings &optics,
+    const SceneRenderGraphOutputs &center,
+    std::array<RenderGraphTextureView, 5> *inputs) {
   const unsigned count = optics.sample_count;
   const auto &principal = current_frame_data_->frame;
   const Vec2 dims{float(GetRenderWidth()), float(GetRenderHeight())};
-  std::array<RenderGraphTextureView, 5> inputs{};
   bool valid = true;
   for (unsigned i = 0; i < count; i++) {
     if (count == 5 && !i) {
-      inputs[0] = center.color_hdr;
+      (*inputs)[0] = center.color_hdr;
       continue;
     }
     const auto eye = StillPhotoView(principal, dims, i, optics);
     const auto sample = AddForwardScenePasses(graph, image_index, eye);
-    inputs[i] = sample.color_hdr;
+    (*inputs)[i] = sample.color_hdr;
     valid &= sample.IsValid();
   }
-  if (valid) {
-    RenderTextureDesc film;
-    film.width = uint32_t(dims.x);
-    film.height = uint32_t(dims.y);
-    film.format = RHIFormat::R16G16B16A16_SFLOAT;
-    const auto result_handle = graph->CreateTexture(film);
-    struct Film {
-      std::array<RenderGraphTextureView, 5> source;
-      RenderGraphTextureView result;
-    };
-    const auto accumulated = graph->AddPass<Film>(
-        "Still Photo Linear HDR Aperture Resolve",
-        [=](RenderGraphPassBuilder &builder, Film &data) {
-          for (unsigned i = 0; i < 5; ++i)
-            data.source[i] = builder.ReadSampledTexture(inputs[i < count ? i : 0]);
-          data.result = builder.WriteColor(result_handle, RenderGraphAttachmentOps::DontCareStore());
-        },
-        [this, image_index, count](const Film &data, const RenderGraphContext &ctx) {
-          PassParameters params;
-          constexpr std::array<const char *, 5> names = {
-              "gSource", "gPupilView1", "gPupilView2", "gPupilView3", "gPupilView4"};
-          for (size_t i = 0; i < names.size(); ++i)
-            params.SetTexture(ParameterId::FromName(names[i]), ctx.ResolveTexture(data.source[i]));
-          params.SetInt(ParameterId::Literal("sampleCount"), int32_t(count));
-          FullscreenPassDesc desc;
-          desc.technique = aperture_resolve_;
-          desc.color_target = ctx.ResolveTexture(data.result);
-          desc.parameters = std::move(params);
-          desc.color_attachment_ops = RenderGraphAttachmentOps::DontCareStore();
-          return RenderFullscreenPass(ctx.command_buffer, image_index, desc);
-        });
-    const auto display = post_processing_->AddRenderGraphPasses(
-        *graph, image_index, *current_frame_data_,
-        {.color_hdr = accumulated.result, .depth = center.depth}, true);
-    if (!display.IsValid())
+  return valid;
+}
+
+RenderGraphTextureView Renderer::AddStillPhotoFilmPass(
+    RenderGraph *graph, uint32_t image_index,
+    const std::array<RenderGraphTextureView, 5> &inputs, unsigned count) {
+  RenderTextureDesc film;
+  film.width = uint32_t(GetRenderWidth());
+  film.height = uint32_t(GetRenderHeight());
+  film.format = RHIFormat::R16G16B16A16_SFLOAT;
+  const auto result_handle = graph->CreateTexture(film);
+  struct Film {
+    std::array<RenderGraphTextureView, 5> source;
+    RenderGraphTextureView result;
+  };
+  const auto accumulated = graph->AddPass<Film>(
+      "Still Photo Linear HDR Aperture Resolve",
+      [=](RenderGraphPassBuilder &builder, Film &data) {
+        for (unsigned i = 0; i < 5; ++i)
+          data.source[i] = builder.ReadSampledTexture(inputs[i < count ? i : 0]);
+        data.result = builder.WriteColor(result_handle, RenderGraphAttachmentOps::DontCareStore());
+      },
+      [this, image_index, count](const Film &data, const RenderGraphContext &ctx) {
+        PassParameters params;
+        constexpr std::array<const char *, 5> names = {
+            "gSource", "gPupilView1", "gPupilView2", "gPupilView3", "gPupilView4"};
+        for (size_t i = 0; i < names.size(); ++i)
+          params.SetTexture(ParameterId::FromName(names[i]), ctx.ResolveTexture(data.source[i]));
+        params.SetInt(ParameterId::Literal("sampleCount"), int32_t(count));
+        FullscreenPassDesc desc;
+        desc.technique = aperture_resolve_;
+        desc.color_target = ctx.ResolveTexture(data.result);
+        desc.parameters = std::move(params);
+        desc.color_attachment_ops = RenderGraphAttachmentOps::DontCareStore();
+        return RenderFullscreenPass(ctx.command_buffer, image_index, desc);
+      });
+  return accumulated.result;
+}
+
+void Renderer::AddStillPhotoOffscreenCopy(
+    RenderGraph *graph, uint32_t image_index,
+    const DisplayRenderGraphOutput &display, unsigned count,
+    const StillPhotoSettings &optics) {
+  RenderTextureDesc film;
+  film.width = uint32_t(GetRenderWidth());
+  film.height = uint32_t(GetRenderHeight());
+  film.format = RHIFormat::R8G8B8A8_SRGB;
+  still_target_ = CreateRenderTextureWithUsage(film, RHITextureUsage::TransferSrc);
+  if (still_target_ != INVALID_TEXTURE) {
+    TextureInfo info;
+    if (!GetTextureInfo(still_target_, &info) || info.format != film.format) {
+      DestroyTexture(still_target_);
+      still_target_ = INVALID_TEXTURE;
       return;
-    film.format = RHIFormat::R8G8B8A8_SRGB;
-    still_target_ = CreateRenderTextureWithUsage(film, RHITextureUsage::TransferSrc);
-    if (still_target_ != INVALID_TEXTURE) {
-      TextureInfo info;
-      if (!GetTextureInfo(still_target_, &info) || info.format != film.format) {
-        DestroyTexture(still_target_);
-        still_target_ = INVALID_TEXTURE;
-        return;
-      }
-      const auto external = graph->ImportTexture(
-          still_target_, {.texture = film,
-                          .initial_state = RenderGraphResourceState::ColorAttachment,
-                          .final_state = RenderGraphResourceState::TransferTextureSource});
-      struct Copy {
-        RenderGraphTextureView src, dst;
-      };
-      graph->AddPass<Copy>(
-          "Still Photo Offscreen Color",
-          [=](RenderGraphPassBuilder &b, Copy &d) {
-            b.SetOptionalSideEffect();
-            d.src = b.ReadSampledTexture(display.color);
-            d.dst = b.WriteColor(external, RenderGraphAttachmentOps::DontCareStore());
-          },
-          [this, image_index](const Copy &d, const RenderGraphContext &c) {
-            PassParameters params;
-            params.SetTexture(ParameterId::Literal("gSource"), c.ResolveTexture(d.src));
-            FullscreenPassDesc pass;
-            pass.technique = presentation_pipeline_;
-            pass.color_target = c.ResolveTexture(d.dst);
-            pass.parameters = std::move(params);
-            pass.color_attachment_ops = RenderGraphAttachmentOps::DontCareStore();
-            still_output_recorded_ = RenderFullscreenPass(c.command_buffer, image_index, pass);
-            return still_output_recorded_;
-          });
-      LOG_INFO("Still photo exposure: samples={}, focus_m={:.4f}, pupil_px={:.2f}, viewport={}x{}",
-               count, optics.focus_distance, optics.pupil_radius_pixels, film.width, film.height);
     }
+    const auto external = graph->ImportTexture(
+        still_target_, {.texture = film,
+                        .initial_state = RenderGraphResourceState::ColorAttachment,
+                        .final_state = RenderGraphResourceState::TransferTextureSource});
+    struct Copy {
+      RenderGraphTextureView src, dst;
+    };
+    graph->AddPass<Copy>(
+        "Still Photo Offscreen Color",
+        [=](RenderGraphPassBuilder &b, Copy &d) {
+          b.SetOptionalSideEffect();
+          d.src = b.ReadSampledTexture(display.color);
+          d.dst = b.WriteColor(external, RenderGraphAttachmentOps::DontCareStore());
+        },
+        [this, image_index](const Copy &d, const RenderGraphContext &c) {
+          PassParameters params;
+          params.SetTexture(ParameterId::Literal("gSource"), c.ResolveTexture(d.src));
+          FullscreenPassDesc pass;
+          pass.technique = presentation_pipeline_;
+          pass.color_target = c.ResolveTexture(d.dst);
+          pass.parameters = std::move(params);
+          pass.color_attachment_ops = RenderGraphAttachmentOps::DontCareStore();
+          still_output_recorded_ = RenderFullscreenPass(c.command_buffer, image_index, pass);
+          return still_output_recorded_;
+        });
+    LOG_INFO("Still photo exposure: samples={}, focus_m={:.4f}, pupil_px={:.2f}, viewport={}x{}",
+             count, optics.focus_distance, optics.pupil_radius_pixels, film.width, film.height);
   }
+}
+
+void Renderer::AddStillPhotoPasses(RenderGraph *graph, uint32_t image_index,
+                                   const SceneRenderGraphOutputs &center) {
+  const StillPhotoSettings optics = *still_photo_;
+  const unsigned count = optics.sample_count;
+  std::array<RenderGraphTextureView, 5> inputs{};
+  if (!CollectStillPhotoSamples(graph, image_index, optics, center, &inputs)) {
+    return;
+  }
+  const RenderGraphTextureView accumulated =
+      AddStillPhotoFilmPass(graph, image_index, inputs, count);
+  const auto display = post_processing_->AddRenderGraphPasses(
+      *graph, image_index, *current_frame_data_,
+      {.color_hdr = accumulated, .depth = center.depth}, true);
+  if (!display.IsValid())
+    return;
+  AddStillPhotoOffscreenCopy(graph, image_index, display, count, optics);
 }
 
 void Renderer::AddDefaultFramePasses(RenderGraph *graph, uint32_t image_index) {
