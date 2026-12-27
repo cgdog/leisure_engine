@@ -176,6 +176,16 @@ private:
   bool CreateDepthStencilViews();
   bool CreateShaderResourceView();
   bool CreateUnorderedAccessViews();
+  void RecordReadbackCopyCommands(
+      ID3D12GraphicsCommandList *list, uint32_t subresource,
+      D3D12_RESOURCE_STATES before,
+      const D3D12_PLACED_SUBRESOURCE_FOOTPRINT &footprint,
+      ID3D12Resource *readback_resource) const;
+  bool CopyReadbackRows(
+      ID3D12Resource *readback_resource,
+      const D3D12_PLACED_SUBRESOURCE_FOOTPRINT &footprint, UINT64 total_size,
+      void *out_data, uint32_t rows, size_t tight_row_bytes,
+      size_t destination_row_bytes) const;
 
   D3D12RHIDevice *device_ = nullptr;
   uint32_t width_ = 0;

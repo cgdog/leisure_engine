@@ -278,6 +278,64 @@ bool D3D12RHITexture::RecordUploadCopyCommands(
   return true;
 }
 
+void D3D12RHITexture::RecordReadbackCopyCommands(
+    ID3D12GraphicsCommandList *list, uint32_t subresource,
+    D3D12_RESOURCE_STATES before,
+    const D3D12_PLACED_SUBRESOURCE_FOOTPRINT &footprint,
+    ID3D12Resource *readback_resource) const {
+  if (before != D3D12_RESOURCE_STATE_COPY_SOURCE) {
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = resource_.Get();
+    barrier.Transition.StateBefore = before;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    barrier.Transition.Subresource = subresource;
+    list->ResourceBarrier(1, &barrier);
+  }
+  D3D12_TEXTURE_COPY_LOCATION destination{};
+  destination.pResource = readback_resource;
+  destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+  destination.PlacedFootprint = footprint;
+  D3D12_TEXTURE_COPY_LOCATION source{};
+  source.pResource = resource_.Get();
+  source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+  source.SubresourceIndex = subresource;
+  list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+  if (before != D3D12_RESOURCE_STATE_COPY_SOURCE) {
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = resource_.Get();
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    barrier.Transition.StateAfter = before;
+    barrier.Transition.Subresource = subresource;
+    list->ResourceBarrier(1, &barrier);
+  }
+}
+
+bool D3D12RHITexture::CopyReadbackRows(
+    ID3D12Resource *readback_resource,
+    const D3D12_PLACED_SUBRESOURCE_FOOTPRINT &footprint, UINT64 total_size,
+    void *out_data, uint32_t rows, size_t tight_row_bytes,
+    size_t destination_row_bytes) const {
+  const uint8_t *mapped = nullptr;
+  D3D12_RANGE read_range{0, static_cast<SIZE_T>(total_size)};
+  if (FAILED(readback_resource->Map(
+          0, &read_range,
+          reinterpret_cast<void **>(const_cast<uint8_t **>(&mapped))))) {
+    return false;
+  }
+  auto *destination = static_cast<uint8_t *>(out_data);
+  for (uint32_t row = 0; row < rows; ++row) {
+    std::memcpy(destination + static_cast<size_t>(row) * destination_row_bytes,
+                mapped + footprint.Offset +
+                    static_cast<size_t>(row) * footprint.Footprint.RowPitch,
+                tight_row_bytes);
+  }
+  D3D12_RANGE written{0, 0};
+  readback_resource->Unmap(0, &written);
+  return true;
+}
+
 bool D3D12RHITexture::ReadData(void *out_data, size_t data_size,
                                size_t row_bytes, uint32_t layer,
                                uint32_t mip_level) const {
@@ -320,54 +378,16 @@ bool D3D12RHITexture::ReadData(void *out_data, size_t data_size,
   const RHITextureState logical_state = GetState(layer, mip_level);
   const D3D12_RESOURCE_STATES before = ToD3D12TextureState(logical_state);
   if (!device_->ExecuteImmediate([&](ID3D12GraphicsCommandList *list) {
-        if (before != D3D12_RESOURCE_STATE_COPY_SOURCE) {
-          D3D12_RESOURCE_BARRIER barrier{};
-          barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-          barrier.Transition.pResource = resource_.Get();
-          barrier.Transition.StateBefore = before;
-          barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
-          barrier.Transition.Subresource = subresource;
-          list->ResourceBarrier(1, &barrier);
-        }
-        D3D12_TEXTURE_COPY_LOCATION destination{};
-        destination.pResource = readback.resource.Get();
-        destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-        destination.PlacedFootprint = footprint;
-        D3D12_TEXTURE_COPY_LOCATION source{};
-        source.pResource = resource_.Get();
-        source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-        source.SubresourceIndex = subresource;
-        list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
-        if (before != D3D12_RESOURCE_STATE_COPY_SOURCE) {
-          D3D12_RESOURCE_BARRIER barrier{};
-          barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-          barrier.Transition.pResource = resource_.Get();
-          barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
-          barrier.Transition.StateAfter = before;
-          barrier.Transition.Subresource = subresource;
-          list->ResourceBarrier(1, &barrier);
-        }
+        RecordReadbackCopyCommands(list, subresource, before, footprint,
+                                   readback.resource.Get());
         return true;
       })) {
     return false;
   }
-  const uint8_t *mapped = nullptr;
-  D3D12_RANGE read_range{0, static_cast<SIZE_T>(total_size)};
-  if (FAILED(readback.resource->Map(
-          0, &read_range,
-          reinterpret_cast<void **>(const_cast<uint8_t **>(&mapped))))) {
-    return false;
-  }
-  auto *destination = static_cast<uint8_t *>(out_data);
-  for (uint32_t row = 0; row < rows; ++row) {
-    std::memcpy(destination + static_cast<size_t>(row) * destination_row_bytes,
-                mapped + footprint.Offset +
-                    static_cast<size_t>(row) * footprint.Footprint.RowPitch,
-                tight_row_bytes);
-  }
-  D3D12_RANGE written{0, 0};
-  readback.resource->Unmap(0, &written);
-  return true;
+  return CopyReadbackRows(readback.resource.Get(), footprint, total_size,
+                          out_data, rows, tight_row_bytes,
+                          destination_row_bytes);
 }
+
 
 } // namespace leisure::d3d12_detail
