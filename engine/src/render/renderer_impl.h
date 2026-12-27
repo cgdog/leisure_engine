@@ -551,6 +551,13 @@ private:
       MaterialShaderResource &shader, MaterialShaderResource::Pass &pass,
       const std::vector<std::string> &keywords, const RenderState &render_state,
       const PipelineVariantKey &pipeline_key);
+  bool LoadShaderPassVariantModules(
+      MaterialShaderResource &shader, MaterialShaderResource::Pass &pass,
+      const std::vector<std::string> &normalized,
+      MaterialShaderResource::Pass::Variant &variant);
+  GraphicsPipelineDesc BuildShaderPassPipelineDesc(
+      const MaterialShaderResource::Pass::Variant &variant,
+      const RenderState &render_state, const PipelineVariantKey &pipeline_key);
   PipelineVariantKey BuildPipelineVariantKey(
       RHIFormat color_format, uint32_t color_attachment_count,
       bool has_depth,

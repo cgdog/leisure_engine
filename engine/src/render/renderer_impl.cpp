@@ -1927,36 +1927,9 @@ PipelineHandle Renderer::ResolveShaderPassVariant(
   std::string key = BuildShaderKeywordVariantKey(normalized);
   auto existing = pass.variants.find(key);
   if (existing == pass.variants.end()) {
-    std::vector<RHIShaderDefine> defines;
-    defines.reserve(normalized.size());
-    for (const std::string &keyword : normalized) {
-      defines.push_back({keyword, "1"});
-    }
-
     MaterialShaderResource::Pass::Variant variant;
-    const ShaderModuleHandle vertex = LoadShaderModule(
-        pass.desc.vertex.resource_identifier, pass.desc.vertex.entry_point,
-        defines, shader.version > 1);
-    const ShaderModuleHandle fragment =
-        pass.desc.fragment.resource_identifier.empty()
-            ? INVALID_SHADER_MODULE
-            : LoadShaderModule(pass.desc.fragment.resource_identifier,
-                               pass.desc.fragment.entry_point, defines,
-                               shader.version > 1);
-    if (vertex == INVALID_SHADER_MODULE ||
-        (!pass.desc.fragment.resource_identifier.empty() &&
-         fragment == INVALID_SHADER_MODULE)) {
-      if (vertex != INVALID_SHADER_MODULE) {
-        DestroyShaderModule(vertex);
-      }
-      if (fragment != INVALID_SHADER_MODULE) {
-        DestroyShaderModule(fragment);
-      }
+    if (!LoadShaderPassVariantModules(shader, pass, normalized, variant)) {
       return INVALID_PIPELINE;
-    }
-    variant.modules.push_back(vertex);
-    if (fragment != INVALID_SHADER_MODULE) {
-      variant.modules.push_back(fragment);
     }
     existing = pass.variants.emplace(std::move(key), std::move(variant)).first;
   }
@@ -1969,6 +1942,56 @@ PipelineHandle Renderer::ResolveShaderPassVariant(
     return pipeline_existing->second;
   }
 
+  const GraphicsPipelineDesc pipeline_desc =
+      BuildShaderPassPipelineDesc(variant, render_state, pipeline_key);
+  const PipelineHandle pipeline = CreateGraphicsPipeline(pipeline_desc);
+  if (pipeline == INVALID_PIPELINE) {
+    return INVALID_PIPELINE;
+  }
+  variant.pipelines.emplace(material_pipeline_key, pipeline);
+  return pipeline;
+}
+
+bool Renderer::LoadShaderPassVariantModules(
+    MaterialShaderResource &shader, MaterialShaderResource::Pass &pass,
+    const std::vector<std::string> &normalized,
+    MaterialShaderResource::Pass::Variant &variant) {
+  std::vector<RHIShaderDefine> defines;
+  defines.reserve(normalized.size());
+  for (const std::string &keyword : normalized) {
+    defines.push_back({keyword, "1"});
+  }
+
+  const ShaderModuleHandle vertex = LoadShaderModule(
+      pass.desc.vertex.resource_identifier, pass.desc.vertex.entry_point,
+      defines, shader.version > 1);
+  const ShaderModuleHandle fragment =
+      pass.desc.fragment.resource_identifier.empty()
+          ? INVALID_SHADER_MODULE
+          : LoadShaderModule(pass.desc.fragment.resource_identifier,
+                             pass.desc.fragment.entry_point, defines,
+                             shader.version > 1);
+  if (vertex == INVALID_SHADER_MODULE ||
+      (!pass.desc.fragment.resource_identifier.empty() &&
+       fragment == INVALID_SHADER_MODULE)) {
+    if (vertex != INVALID_SHADER_MODULE) {
+      DestroyShaderModule(vertex);
+    }
+    if (fragment != INVALID_SHADER_MODULE) {
+      DestroyShaderModule(fragment);
+    }
+    return false;
+  }
+  variant.modules.push_back(vertex);
+  if (fragment != INVALID_SHADER_MODULE) {
+    variant.modules.push_back(fragment);
+  }
+  return true;
+}
+
+GraphicsPipelineDesc Renderer::BuildShaderPassPipelineDesc(
+    const MaterialShaderResource::Pass::Variant &variant,
+    const RenderState &render_state, const PipelineVariantKey &pipeline_key) {
   GraphicsPipelineDesc pipeline_desc;
   pipeline_desc.vertex_shader = variant.modules.front();
   pipeline_desc.fragment_shader =
@@ -1982,35 +2005,30 @@ PipelineHandle Renderer::ResolveShaderPassVariant(
   pipeline_desc.backend_compatibility_bits =
       pipeline_key.backend_compatibility_bits;
   pipeline_desc.render_queue = render_state.render_queue;
-  const RenderState &state = render_state;
-  pipeline_desc.topology = state.topology;
-  pipeline_desc.polygon_mode = state.polygon_mode;
-  pipeline_desc.cull_mode = state.cull_mode;
-  pipeline_desc.front_face = state.front_face;
-  pipeline_desc.color_write_mask = state.color_write_mask;
-  pipeline_desc.depth_test_enable = state.depth_test_enable;
-  pipeline_desc.depth_write_enable = state.depth_write_enable;
-  pipeline_desc.depth_compare_op = state.depth_compare_op;
-  pipeline_desc.blend_enable = state.blend_enable;
-  pipeline_desc.source_color_blend_factor = state.source_color_blend_factor;
+  pipeline_desc.topology = render_state.topology;
+  pipeline_desc.polygon_mode = render_state.polygon_mode;
+  pipeline_desc.cull_mode = render_state.cull_mode;
+  pipeline_desc.front_face = render_state.front_face;
+  pipeline_desc.color_write_mask = render_state.color_write_mask;
+  pipeline_desc.depth_test_enable = render_state.depth_test_enable;
+  pipeline_desc.depth_write_enable = render_state.depth_write_enable;
+  pipeline_desc.depth_compare_op = render_state.depth_compare_op;
+  pipeline_desc.blend_enable = render_state.blend_enable;
+  pipeline_desc.source_color_blend_factor = render_state.source_color_blend_factor;
   pipeline_desc.destination_color_blend_factor =
-      state.destination_color_blend_factor;
-  pipeline_desc.color_blend_op = state.color_blend_op;
-  pipeline_desc.source_alpha_blend_factor = state.source_alpha_blend_factor;
+      render_state.destination_color_blend_factor;
+  pipeline_desc.color_blend_op = render_state.color_blend_op;
+  pipeline_desc.source_alpha_blend_factor = render_state.source_alpha_blend_factor;
   pipeline_desc.destination_alpha_blend_factor =
-      state.destination_alpha_blend_factor;
-  pipeline_desc.alpha_blend_op = state.alpha_blend_op;
+      render_state.destination_alpha_blend_factor;
+  pipeline_desc.alpha_blend_op = render_state.alpha_blend_op;
   if (pipeline_key.depth_attachment_format == RHIFormat::Undefined) {
     pipeline_desc.depth_test_enable = false;
     pipeline_desc.depth_write_enable = false;
   }
-  const PipelineHandle pipeline = CreateGraphicsPipeline(pipeline_desc);
-  if (pipeline == INVALID_PIPELINE) {
-    return INVALID_PIPELINE;
-  }
-  variant.pipelines.emplace(material_pipeline_key, pipeline);
-  return pipeline;
+  return pipeline_desc;
 }
+
 
 PipelineHandle Renderer::GetMaterialPassPipeline(MaterialHandle material,
                                                  ShaderPassType pass_type) {
