@@ -1086,50 +1086,54 @@ namespace leisure {
 #endif
         }
 
+        bool RevealExternalCoverFirstPresent() {
+            auto operations =
+                detail::WindowRevealExternalCoverOperations{
+                    [this]() {
+#if defined(_WIN32)
+                        HWND hwnd = glfwGetWin32Window(window_);
+                        if (!hwnd) return false;
+                        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                        return IsWindowVisible(hwnd) != FALSE;
+#else
+                        glfwShowWindow(window_);
+                        return IsVisible();
+#endif
+                    },
+                    []() { return true; },
+                    [this]() { return SetVisible(false); },
+                    [this]() { return IsVisible(); },
+                    []() {
+#if defined(_WIN32)
+                        return SUCCEEDED(DwmFlush());
+#else
+                        return true;
+#endif
+                    },
+                };
+            const auto result = detail::CommitExternalCoverReveal(
+                first_present_reveal_external_cover_state_, operations);
+#if defined(_WIN32)
+            if (HWND hwnd = glfwGetWin32Window(window_)) {
+                detail::TraceStartupNativeWindowSnapshot(
+                    "window.external_cover.commit.after_flush", hwnd,
+                    startup_topmost_lease_state_.lease_active);
+            }
+#endif
+            if (!result.succeeded) {
+                LOG_ERROR("Failed to commit external-cover startup "
+                          "reveal: {}",
+                          detail::WindowRevealExternalCoverErrorName(
+                              result.error));
+            }
+            return result.succeeded;
+        }
+
         bool RevealAfterFirstPresent() {
             if (!window_) return false;
             if (config_.first_present_reveal_mode ==
                 FirstPresentRevealMode::ExternalOpaqueCover) {
-                auto operations =
-                    detail::WindowRevealExternalCoverOperations{
-                        [this]() {
-#if defined(_WIN32)
-                            HWND hwnd = glfwGetWin32Window(window_);
-                            if (!hwnd) return false;
-                            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                            return IsWindowVisible(hwnd) != FALSE;
-#else
-                            glfwShowWindow(window_);
-                            return IsVisible();
-#endif
-                        },
-                        []() { return true; },
-                        [this]() { return SetVisible(false); },
-                        [this]() { return IsVisible(); },
-                        []() {
-#if defined(_WIN32)
-                            return SUCCEEDED(DwmFlush());
-#else
-                            return true;
-#endif
-                        },
-                    };
-                const auto result = detail::CommitExternalCoverReveal(
-                    first_present_reveal_external_cover_state_, operations);
-#if defined(_WIN32)
-                if (HWND hwnd = glfwGetWin32Window(window_)) {
-                    detail::TraceStartupNativeWindowSnapshot(
-                        "window.external_cover.commit.after_flush", hwnd,
-                        startup_topmost_lease_state_.lease_active);
-                }
-#endif
-                if (!result.succeeded) {
-                    LOG_ERROR("Failed to commit external-cover startup "
-                              "reveal: {}",
-                              detail::WindowRevealExternalCoverErrorName(
-                                  result.error));
-                }
-                return result.succeeded;
+                return RevealExternalCoverFirstPresent();
             }
 #if defined(_WIN32)
             HWND hwnd = glfwGetWin32Window(window_);
