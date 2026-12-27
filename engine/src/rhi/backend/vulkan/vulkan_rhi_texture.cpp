@@ -1060,9 +1060,53 @@ void VulkanRHITexture::UploadCubeFaces(const CubeMapFaceData *faces) {
       static_cast<size_t>(width_) * height_ * bytes_per_pixel;
   size_t total_size = face_size_bytes * 6;
 
+  VkBuffer staging_buffer = VK_NULL_HANDLE;
+  VmaAllocation staging_allocation = VK_NULL_HANDLE;
+  if (!CreateCubeStagingBuffer(faces, face_size_bytes, total_size,
+                               &staging_buffer, &staging_allocation)) {
+    return;
+  }
+
+  // Create command buffer for copy
+  VkCommandBufferAllocateInfo cmd_alloc_info{};
+  cmd_alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+  cmd_alloc_info.commandPool = command_pool_;
+  cmd_alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  cmd_alloc_info.commandBufferCount = 1;
+
+  VkCommandBuffer cmd_buffer;
+  vkAllocateCommandBuffers(logical_device_, &cmd_alloc_info, &cmd_buffer);
+
+  VkCommandBufferBeginInfo begin_info{};
+  begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+  begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+
+  vkBeginCommandBuffer(cmd_buffer, &begin_info);
+
+  RecordCubeUploadCommands(cmd_buffer, staging_buffer, face_size_bytes);
+
+
+  // Submit
+  VkSubmitInfo submit_info{};
+  submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+  submit_info.commandBufferCount = 1;
+  submit_info.pCommandBuffers = &cmd_buffer;
+
+  vkQueueSubmit(graphics_queue_, 1, &submit_info, VK_NULL_HANDLE);
+  vkQueueWaitIdle(graphics_queue_);
+
+  vkFreeCommandBuffers(logical_device_, command_pool_, 1, &cmd_buffer);
+
+  // Destroy staging buffer
+  vmaDestroyBuffer(allocator_, staging_buffer, staging_allocation);
+}
+bool VulkanRHITexture::CreateCubeStagingBuffer(
+    const CubeMapFaceData *faces, size_t face_size_bytes, size_t total_size,
+    VkBuffer *out_buffer, VmaAllocation *out_allocation) {
+  const size_t bytes_per_pixel = BytesPerPixel(format_);
   // Create staging buffer
-  VkBuffer staging_buffer;
-  VmaAllocation staging_allocation;
+  VkBuffer staging_buffer = VK_NULL_HANDLE;
+  VmaAllocation staging_allocation = VK_NULL_HANDLE;
 
   VkBufferCreateInfo buffer_info{};
   buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -1079,7 +1123,7 @@ void VulkanRHITexture::UploadCubeFaces(const CubeMapFaceData *faces) {
                       &staging_buffer, &staging_allocation,
                       nullptr) != VK_SUCCESS) {
     LOG_ERROR("Failed to create staging buffer for cube map upload");
-    return;
+    return false;
   }
 
   // Copy face data to staging buffer
@@ -1100,22 +1144,14 @@ void VulkanRHITexture::UploadCubeFaces(const CubeMapFaceData *faces) {
     vmaUnmapMemory(allocator_, staging_allocation);
   }
 
-  // Create command buffer for copy
-  VkCommandBufferAllocateInfo cmd_alloc_info{};
-  cmd_alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-  cmd_alloc_info.commandPool = command_pool_;
-  cmd_alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-  cmd_alloc_info.commandBufferCount = 1;
+  *out_buffer = staging_buffer;
+  *out_allocation = staging_allocation;
+  return true;
+}
 
-  VkCommandBuffer cmd_buffer;
-  vkAllocateCommandBuffers(logical_device_, &cmd_alloc_info, &cmd_buffer);
-
-  VkCommandBufferBeginInfo begin_info{};
-  begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-  begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-
-  vkBeginCommandBuffer(cmd_buffer, &begin_info);
-
+void VulkanRHITexture::RecordCubeUploadCommands(
+    VkCommandBuffer cmd_buffer, VkBuffer staging_buffer,
+    size_t face_size_bytes) const {
   // Transition image to TRANSFER_DST_OPTIMAL for all layers and mips
   VkImageMemoryBarrier barrier{};
   barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1165,20 +1201,6 @@ void VulkanRHITexture::UploadCubeFaces(const CubeMapFaceData *faces) {
                        nullptr, 1, &barrier);
 
   vkEndCommandBuffer(cmd_buffer);
-
-  // Submit
-  VkSubmitInfo submit_info{};
-  submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-  submit_info.commandBufferCount = 1;
-  submit_info.pCommandBuffers = &cmd_buffer;
-
-  vkQueueSubmit(graphics_queue_, 1, &submit_info, VK_NULL_HANDLE);
-  vkQueueWaitIdle(graphics_queue_);
-
-  vkFreeCommandBuffers(logical_device_, command_pool_, 1, &cmd_buffer);
-
-  // Destroy staging buffer
-  vmaDestroyBuffer(allocator_, staging_buffer, staging_allocation);
 }
 
 void VulkanRHITexture::GenerateMipmaps() {

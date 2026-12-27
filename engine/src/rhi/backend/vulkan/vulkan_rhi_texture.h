@@ -87,6 +87,13 @@ private:
   void CreateImageView(VkFormat vk_format);
   void UploadData(const void *data);
   void UploadCubeFaces(const CubeMapFaceData *faces);
+  bool CreateCubeStagingBuffer(const CubeMapFaceData *faces,
+                               size_t face_size_bytes, size_t total_size,
+                               VkBuffer *out_buffer,
+                               VmaAllocation *out_allocation);
+  void RecordCubeUploadCommands(VkCommandBuffer cmd_buffer,
+                                VkBuffer staging_buffer,
+                                size_t face_size_bytes) const;
   void UploadSubresources(const RHITextureDataDesc &desc);
   bool CopyTextureToStagingBuffer(VkBuffer staging_buffer, uint32_t mip_level,
                                   uint32_t layer, uint32_t mip_width,
