@@ -1298,44 +1298,46 @@ namespace leisure {
 #endif
         }
 
-        bool CancelFirstPresentReveal() {
-            if (!window_) return false;
-            if (config_.first_present_reveal_mode ==
-                FirstPresentRevealMode::ExternalOpaqueCover) {
-                auto operations =
-                    detail::WindowRevealExternalCoverOperations{
-                        [this]() {
+        auto BuildExternalCoverCancelOperations() {
+            return detail::WindowRevealExternalCoverOperations{
+                [this]() {
 #if defined(_WIN32)
-                            HWND hwnd = glfwGetWin32Window(window_);
-                            if (!hwnd) return false;
-                            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                            return IsWindowVisible(hwnd) != FALSE;
+                    HWND hwnd = glfwGetWin32Window(window_);
+                    if (!hwnd) return false;
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    return IsWindowVisible(hwnd) != FALSE;
 #else
-                            glfwShowWindow(window_);
-                            return IsVisible();
+                    glfwShowWindow(window_);
+                    return IsVisible();
 #endif
-                        },
-                        []() { return true; },
-                        [this]() { return SetVisible(false); },
-                        [this]() { return IsVisible(); },
-                        []() {
+                },
+                []() { return true; },
+                [this]() { return SetVisible(false); },
+                [this]() { return IsVisible(); },
+                []() {
 #if defined(_WIN32)
-                            return SUCCEEDED(DwmFlush());
+                    return SUCCEEDED(DwmFlush());
 #else
-                            return true;
+                    return true;
 #endif
-                        },
-                    };
-                const auto result = detail::CancelExternalCoverReveal(
-                    first_present_reveal_external_cover_state_, operations);
-                if (!result.succeeded) {
-                    LOG_ERROR("Failed to cancel external-cover startup "
-                              "reveal: {}",
-                              detail::WindowRevealExternalCoverErrorName(
-                                  result.error));
-                }
-                return result.succeeded;
+                },
+            };
+        }
+
+        bool CancelExternalCoverReveal() {
+            auto operations = BuildExternalCoverCancelOperations();
+            const auto result = detail::CancelExternalCoverReveal(
+                first_present_reveal_external_cover_state_, operations);
+            if (!result.succeeded) {
+                LOG_ERROR("Failed to cancel external-cover startup "
+                          "reveal: {}",
+                          detail::WindowRevealExternalCoverErrorName(
+                              result.error));
             }
+            return result.succeeded;
+        }
+
+        bool CancelCloakedFirstPresentReveal() {
 #if defined(_WIN32)
             if (!first_present_reveal_cloak_state_.owns_app_cloak &&
                 !first_present_reveal_cloak_state_.prepared &&
@@ -1372,6 +1374,16 @@ namespace leisure {
             return SetVisible(false);
 #endif
         }
+
+        bool CancelFirstPresentReveal() {
+            if (!window_) return false;
+            if (config_.first_present_reveal_mode ==
+                FirstPresentRevealMode::ExternalOpaqueCover) {
+                return CancelExternalCoverReveal();
+            }
+            return CancelCloakedFirstPresentReveal();
+        }
+
 
         bool IsVisible() const {
             return window_ && glfwGetWindowAttrib(window_, GLFW_VISIBLE);
