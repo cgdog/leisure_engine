@@ -226,18 +226,8 @@ D3D12_COMPARISON_FUNC ToD3D12Compare(RHIDepthCompareOp op) {
 
 bool D3D12RHIPipeline::CreatePipeline(const RHIPipelineDesc &desc) {
   if (bind_point_ == RHIPipelineBindPoint::Compute) {
-    auto *shader = AsD3D12<D3D12RHIShader>(desc.compute_shader);
-    if (!shader || !shader->IsValid()) {
-      return false;
-    }
-    D3D12_COMPUTE_PIPELINE_STATE_DESC native{};
-    native.pRootSignature = root_signature_.Get();
-    native.CS = shader->NativeBytecode();
-    return CheckHR(device_->NativeDevice()->CreateComputePipelineState(
-                       &native, IID_PPV_ARGS(&pipeline_state_)),
-                   "compute pipeline creation");
+    return CreateComputePipelineState(desc);
   }
-
   auto *vertex_shader = AsD3D12<D3D12RHIShader>(desc.vertex_shader);
   auto *fragment_shader = AsD3D12<D3D12RHIShader>(desc.fragment_shader);
   if (!vertex_shader || !vertex_shader->IsValid() ||
@@ -246,13 +236,48 @@ bool D3D12RHIPipeline::CreatePipeline(const RHIPipelineDesc &desc) {
     return false;
   }
 
+  std::vector<std::string> semantic_names;
+  std::vector<D3D12_INPUT_ELEMENT_DESC> input_elements;
+  if (!BuildGraphicsInputLayout(desc, semantic_names, input_elements)) {
+    return false;
+  }
+
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC native{};
+  native.pRootSignature = root_signature_.Get();
+  native.VS = vertex_shader->NativeBytecode();
+  if (fragment_shader) {
+    native.PS = fragment_shader->NativeBytecode();
+  }
+  native.InputLayout = {input_elements.data(),
+                        static_cast<UINT>(input_elements.size())};
+  ConfigureGraphicsPipelineState(desc, native);
+  return CheckHR(device_->NativeDevice()->CreateGraphicsPipelineState(
+                     &native, IID_PPV_ARGS(&pipeline_state_)),
+                 "graphics pipeline creation");
+}
+
+bool D3D12RHIPipeline::CreateComputePipelineState(
+    const RHIPipelineDesc &desc) {
+  auto *shader = AsD3D12<D3D12RHIShader>(desc.compute_shader);
+  if (!shader || !shader->IsValid()) {
+    return false;
+  }
+  D3D12_COMPUTE_PIPELINE_STATE_DESC native{};
+  native.pRootSignature = root_signature_.Get();
+  native.CS = shader->NativeBytecode();
+  return CheckHR(device_->NativeDevice()->CreateComputePipelineState(
+                     &native, IID_PPV_ARGS(&pipeline_state_)),
+                 "compute pipeline creation");
+}
+
+bool D3D12RHIPipeline::BuildGraphicsInputLayout(
+    const RHIPipelineDesc &desc, std::vector<std::string> &semantic_names,
+    std::vector<D3D12_INPUT_ELEMENT_DESC> &input_elements) const {
   std::unordered_map<uint32_t, RHIVertexBinding> bindings;
   for (const auto &binding : desc.vertex_bindings) {
     bindings[binding.binding] = binding;
   }
-  std::vector<std::string> semantic_names;
   semantic_names.reserve(desc.vertex_attributes.size());
-  std::vector<D3D12_INPUT_ELEMENT_DESC> input_elements;
   input_elements.reserve(desc.vertex_attributes.size());
   for (const auto &attribute : desc.vertex_attributes) {
     const std::string_view semantic = attribute.GetSemanticName();
@@ -276,15 +301,12 @@ bool D3D12RHIPipeline::CreatePipeline(const RHIPipelineDesc &desc) {
         binding->second.input_rate == InputRate::Instance ? 1 : 0;
     input_elements.push_back(element);
   }
+  return true;
+}
 
-  D3D12_GRAPHICS_PIPELINE_STATE_DESC native{};
-  native.pRootSignature = root_signature_.Get();
-  native.VS = vertex_shader->NativeBytecode();
-  if (fragment_shader) {
-    native.PS = fragment_shader->NativeBytecode();
-  }
-  native.InputLayout = {input_elements.data(),
-                        static_cast<UINT>(input_elements.size())};
+void D3D12RHIPipeline::ConfigureGraphicsPipelineState(
+    const RHIPipelineDesc &desc,
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC &native) const {
   native.RasterizerState.FillMode =
       desc.polygon_mode == PolygonMode::Line ? D3D12_FILL_MODE_WIREFRAME
                                              : D3D12_FILL_MODE_SOLID;
@@ -336,9 +358,6 @@ bool D3D12RHIPipeline::CreatePipeline(const RHIPipelineDesc &desc) {
     break;
   }
   native.SampleDesc.Count = std::max(1u, desc.sample_count);
-  return CheckHR(device_->NativeDevice()->CreateGraphicsPipelineState(
-                     &native, IID_PPV_ARGS(&pipeline_state_)),
-                 "graphics pipeline creation");
 }
 
 } // namespace leisure::d3d12_detail

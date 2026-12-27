@@ -238,6 +238,13 @@ public:
 private:
   bool CreateRootSignature(const RHIPipelineDesc &desc);
   bool CreatePipeline(const RHIPipelineDesc &desc);
+  bool CreateComputePipelineState(const RHIPipelineDesc &desc);
+  bool BuildGraphicsInputLayout(
+      const RHIPipelineDesc &desc, std::vector<std::string> &semantic_names,
+      std::vector<D3D12_INPUT_ELEMENT_DESC> &input_elements) const;
+  void ConfigureGraphicsPipelineState(
+      const RHIPipelineDesc &desc,
+      D3D12_GRAPHICS_PIPELINE_STATE_DESC &native) const;
   void AppendTransientRootParameter(
       const RHIPipelineDesc &desc,
       std::vector<D3D12_ROOT_PARAMETER1> &parameters);
