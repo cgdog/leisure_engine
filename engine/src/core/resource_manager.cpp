@@ -2616,6 +2616,86 @@ void ResourceManager::ImportKhronosSkins(const tinygltf::Model &gltf,
 
 }
 
+void ResourceManager::AppendKhronosAnimationChannels(
+    const tinygltf::Model &gltf, size_t animation_index,
+    ModelAnimationClip &clip) {
+  const auto &source_animation = gltf.animations[animation_index];
+  for (const auto &source_channel : source_animation.channels) {
+    if (source_channel.sampler < 0 ||
+        source_channel.sampler >=
+            static_cast<int>(source_animation.samplers.size()) ||
+        source_channel.target_node < 0 ||
+        source_channel.target_node >= static_cast<int>(gltf.nodes.size())) {
+      continue;
+    }
+    if (source_channel.target_path != "translation" &&
+        source_channel.target_path != "rotation" &&
+        source_channel.target_path != "scale") {
+      LOG_DEBUG("Ignoring unsupported glTF animation path '{}'",
+                source_channel.target_path);
+      continue;
+    }
+
+    const auto &source_sampler =
+        source_animation.samplers[source_channel.sampler];
+    if (source_sampler.input < 0 ||
+        source_sampler.input >= static_cast<int>(gltf.accessors.size()) ||
+        source_sampler.output < 0 ||
+        source_sampler.output >= static_cast<int>(gltf.accessors.size())) {
+      continue;
+    }
+
+    ModelAnimationChannel channel;
+    channel.node_index = static_cast<uint32_t>(source_channel.target_node);
+    if (source_channel.target_path == "rotation") {
+      channel.path = ModelAnimationPath::Rotation;
+    } else if (source_channel.target_path == "scale") {
+      channel.path = ModelAnimationPath::Scale;
+    } else {
+      channel.path = ModelAnimationPath::Translation;
+    }
+    if (source_sampler.interpolation == "STEP") {
+      channel.interpolation = AnimationInterpolation::Step;
+    } else if (source_sampler.interpolation == "CUBICSPLINE") {
+      channel.interpolation = AnimationInterpolation::CubicSpline;
+    }
+
+    std::vector<Vec4> output_values;
+    if (!ReadScalarAccessor(gltf, gltf.accessors[source_sampler.input],
+                            &channel.times) ||
+        !ReadVectorAccessor(gltf, gltf.accessors[source_sampler.output],
+                            &output_values) ||
+        channel.times.empty()) {
+      LOG_WARN("Unable to read channel in animation '{}'", clip.name);
+      continue;
+    }
+
+    if (channel.interpolation == AnimationInterpolation::CubicSpline) {
+      if (output_values.size() != channel.times.size() * 3) {
+        LOG_WARN("Invalid cubic spline output count in animation '{}'",
+                 clip.name);
+        continue;
+      }
+      channel.in_tangents.reserve(channel.times.size());
+      channel.values.reserve(channel.times.size());
+      channel.out_tangents.reserve(channel.times.size());
+      for (size_t i = 0; i < channel.times.size(); ++i) {
+        channel.in_tangents.push_back(output_values[i * 3]);
+        channel.values.push_back(output_values[i * 3 + 1]);
+        channel.out_tangents.push_back(output_values[i * 3 + 2]);
+      }
+    } else {
+      if (output_values.size() != channel.times.size()) {
+        LOG_WARN("Animation input/output count mismatch in '{}'", clip.name);
+        continue;
+      }
+      channel.values = std::move(output_values);
+    }
+    clip.duration = std::max(clip.duration, channel.times.back());
+    clip.channels.push_back(std::move(channel));
+  }
+}
+
 void ResourceManager::ImportKhronosAnimations(const tinygltf::Model &gltf,
                                               ModelResource *model) {
   // ========== Load animations ==========
@@ -2628,80 +2708,8 @@ void ResourceManager::ImportKhronosAnimations(const tinygltf::Model &gltf,
                     ? "animation_" + std::to_string(animation_index)
                     : source_animation.name;
 
-    for (const auto &source_channel : source_animation.channels) {
-      if (source_channel.sampler < 0 ||
-          source_channel.sampler >=
-              static_cast<int>(source_animation.samplers.size()) ||
-          source_channel.target_node < 0 ||
-          source_channel.target_node >= static_cast<int>(gltf.nodes.size())) {
-        continue;
-      }
-      if (source_channel.target_path != "translation" &&
-          source_channel.target_path != "rotation" &&
-          source_channel.target_path != "scale") {
-        LOG_DEBUG("Ignoring unsupported glTF animation path '{}'",
-                  source_channel.target_path);
-        continue;
-      }
+    AppendKhronosAnimationChannels(gltf, animation_index, clip);
 
-      const auto &source_sampler =
-          source_animation.samplers[source_channel.sampler];
-      if (source_sampler.input < 0 ||
-          source_sampler.input >= static_cast<int>(gltf.accessors.size()) ||
-          source_sampler.output < 0 ||
-          source_sampler.output >= static_cast<int>(gltf.accessors.size())) {
-        continue;
-      }
-
-      ModelAnimationChannel channel;
-      channel.node_index = static_cast<uint32_t>(source_channel.target_node);
-      if (source_channel.target_path == "rotation") {
-        channel.path = ModelAnimationPath::Rotation;
-      } else if (source_channel.target_path == "scale") {
-        channel.path = ModelAnimationPath::Scale;
-      } else {
-        channel.path = ModelAnimationPath::Translation;
-      }
-      if (source_sampler.interpolation == "STEP") {
-        channel.interpolation = AnimationInterpolation::Step;
-      } else if (source_sampler.interpolation == "CUBICSPLINE") {
-        channel.interpolation = AnimationInterpolation::CubicSpline;
-      }
-
-      std::vector<Vec4> output_values;
-      if (!ReadScalarAccessor(gltf, gltf.accessors[source_sampler.input],
-                              &channel.times) ||
-          !ReadVectorAccessor(gltf, gltf.accessors[source_sampler.output],
-                              &output_values) ||
-          channel.times.empty()) {
-        LOG_WARN("Unable to read channel in animation '{}'", clip.name);
-        continue;
-      }
-
-      if (channel.interpolation == AnimationInterpolation::CubicSpline) {
-        if (output_values.size() != channel.times.size() * 3) {
-          LOG_WARN("Invalid cubic spline output count in animation '{}'",
-                   clip.name);
-          continue;
-        }
-        channel.in_tangents.reserve(channel.times.size());
-        channel.values.reserve(channel.times.size());
-        channel.out_tangents.reserve(channel.times.size());
-        for (size_t i = 0; i < channel.times.size(); ++i) {
-          channel.in_tangents.push_back(output_values[i * 3]);
-          channel.values.push_back(output_values[i * 3 + 1]);
-          channel.out_tangents.push_back(output_values[i * 3 + 2]);
-        }
-      } else {
-        if (output_values.size() != channel.times.size()) {
-          LOG_WARN("Animation input/output count mismatch in '{}'", clip.name);
-          continue;
-        }
-        channel.values = std::move(output_values);
-      }
-      clip.duration = std::max(clip.duration, channel.times.back());
-      clip.channels.push_back(std::move(channel));
-    }
 
     if (!clip.channels.empty()) {
       model->animations_.push_back(std::move(clip));

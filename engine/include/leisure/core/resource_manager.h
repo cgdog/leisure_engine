@@ -753,6 +753,9 @@ private:
       ResourceManager &staging,
       const std::vector<TextureResourceHandle> &staged_textures,
       PreparedModel &prepared) const;
+  void AppendKhronosAnimationChannels(const tinygltf::Model &gltf,
+                                      size_t animation_index,
+                                      ModelAnimationClip &clip);
   void ImportFilmboxMeshes(const ufbx_scene *scene,
                            std::vector<Mesh> &meshes);
   void ImportFilmboxSkins(const ufbx_scene *scene,
