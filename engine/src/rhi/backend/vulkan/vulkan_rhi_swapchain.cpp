@@ -149,6 +149,114 @@ namespace leisure {
             return Reconfigure(requested);
         }
 
+        bool ValidateReconfigureSurface(const SwapchainConfig& requested) {
+            VkSurfaceCapabilitiesKHR capabilities{};
+            if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
+                    physical_device_, surface_, &capabilities) != VK_SUCCESS) {
+                LOG_ERROR("Failed to query Vulkan surface capabilities for "
+                          "swapchain reconfiguration");
+                return false;
+            }
+            detail::WriteStartupTrace(
+                "vulkan.swapchain.surface_capabilities",
+                "requested_transparent=" +
+                    std::to_string(requested.transparent) +
+                    ";supported_composite_alpha=" +
+                    std::to_string(static_cast<std::uint32_t>(
+                        capabilities.supportedCompositeAlpha)));
+            if (!vulkan_detail::SelectCompositeAlpha(
+                    requested.transparent,
+                    capabilities.supportedCompositeAlpha,
+                    AllowsWindowsSoftwareAlphaComposition())) {
+                LOG_ERROR("Vulkan surface cannot satisfy the requested {} "
+                          "composite-alpha presentation (supported mask={})",
+                          requested.transparent ? "transparent" : "opaque",
+                          static_cast<std::uint32_t>(
+                              capabilities.supportedCompositeAlpha));
+                return false;
+            }
+            if (vkDeviceWaitIdle(logical_device_) != VK_SUCCESS) {
+                LOG_ERROR("Vulkan device did not become idle before swapchain "
+                          "reconfiguration");
+                return false;
+            }
+
+            return true;
+        }
+
+        bool CreateSwapchainCandidate(const SwapchainConfig& requested,
+                                      SwapchainBundle* candidate,
+                                      bool* restore_window) {
+            *restore_window = false;
+            if (!CreateSwapchainBundle(requested, swapchain_, candidate)) {
+                // CreateSwapchainBundle owns and destroys only candidate
+                // resources on failure. The currently installed images,
+                // views, depth target, and presentation semaphores are never
+                // moved or destroyed by the failed transaction.
+                LOG_ERROR("Requested Vulkan swapchain transaction failed; "
+                          "the previous bundle remains installed");
+                // With oldSwapchain set, a successful native create may retire
+                // the prior handle before later candidate resources fail.
+                // Installed C++ objects remain owned, but acquire capability
+                // is no longer guaranteed, so never report this as a safe
+                // rollback to Engine.
+                if (candidate_creation_retired_old_swapchain_) {
+                    presentation_valid_ = false;
+                }
+                *restore_window = true;
+                return false;
+            }
+            if (candidate->software_alpha_composition &&
+                !PrepareWindowsSoftwareAlphaComposition(
+                    candidate->config.width, candidate->config.height)) {
+                DestroySwapchainBundle(*candidate);
+                // A successfully created replacement retires oldSwapchain,
+                // even if preparing its presentation bridge subsequently
+                // fails. Never let Engine continue against that retired
+                // installed bundle.
+                presentation_valid_ = false;
+                LOG_ERROR("Failed to prepare Windows Vulkan alpha "
+                          "composition for swapchain reconfiguration");
+                return false;
+            }
+
+            // candidate becomes current in one member exchange; candidate now
+            // owns the previous bundle, which is retired only after the new
+            // swapchain and every dependent object are known to be complete.
+            return true;
+        }
+
+        bool CommitSwapchainCandidate(
+            SwapchainBundle& candidate,
+            bool previous_software_alpha_composition) {
+            SwapWithCurrentBundle(candidate);
+            ++swapchain_generation_;
+            bool compositor_transition_succeeded = true;
+#if defined(_WIN32)
+            if (previous_software_alpha_composition &&
+                !software_alpha_composition_ &&
+                software_alpha_compositor_) {
+                compositor_transition_succeeded =
+                    software_alpha_compositor_->Disable();
+            }
+#endif
+            DestroySwapchainBundle(candidate);
+            if (!compositor_transition_succeeded) {
+                presentation_valid_ = false;
+                LOG_ERROR("Vulkan swapchain changed alpha mode, but the "
+                          "previous DirectComposition visual could not be "
+                          "detached");
+                return false;
+            }
+            presentation_valid_ = true;
+
+            LOG_INFO("Swapchain recreated: {}x{}, transparent={}, "
+                     "software_alpha={}",
+                     config_.width, config_.height, config_.transparent,
+                     software_alpha_composition_);
+            return true;
+        }
+
         bool Reconfigure(const SwapchainConfig& requested) {
             if (requested.width == 0 || requested.height == 0) {
                 return false;
@@ -181,101 +289,22 @@ namespace leisure {
 #else
             const auto fail_reconfiguration = []() { return false; };
 #endif
-            VkSurfaceCapabilitiesKHR capabilities{};
-            if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
-                    physical_device_, surface_, &capabilities) != VK_SUCCESS) {
-                LOG_ERROR("Failed to query Vulkan surface capabilities for "
-                          "swapchain reconfiguration");
-                return fail_reconfiguration();
-            }
-            detail::WriteStartupTrace(
-                "vulkan.swapchain.surface_capabilities",
-                "requested_transparent=" +
-                    std::to_string(requested.transparent) +
-                    ";supported_composite_alpha=" +
-                    std::to_string(static_cast<std::uint32_t>(
-                        capabilities.supportedCompositeAlpha)));
-            if (!vulkan_detail::SelectCompositeAlpha(
-                    requested.transparent,
-                    capabilities.supportedCompositeAlpha,
-                    AllowsWindowsSoftwareAlphaComposition())) {
-                LOG_ERROR("Vulkan surface cannot satisfy the requested {} "
-                          "composite-alpha presentation (supported mask={})",
-                          requested.transparent ? "transparent" : "opaque",
-                          static_cast<std::uint32_t>(
-                              capabilities.supportedCompositeAlpha));
-                return fail_reconfiguration();
-            }
-            if (vkDeviceWaitIdle(logical_device_) != VK_SUCCESS) {
-                LOG_ERROR("Vulkan device did not become idle before swapchain "
-                          "reconfiguration");
+            if (!ValidateReconfigureSurface(requested)) {
                 return fail_reconfiguration();
             }
 
             const bool previous_software_alpha_composition =
                 software_alpha_composition_;
             SwapchainBundle candidate;
-            if (!CreateSwapchainBundle(requested, swapchain_, &candidate)) {
-                // CreateSwapchainBundle owns and destroys only candidate
-                // resources on failure. The currently installed images,
-                // views, depth target, and presentation semaphores are never
-                // moved or destroyed by the failed transaction.
-                LOG_ERROR("Requested Vulkan swapchain transaction failed; "
-                          "the previous bundle remains installed");
-                // With oldSwapchain set, a successful native create may retire
-                // the prior handle before later candidate resources fail.
-                // Installed C++ objects remain owned, but acquire capability
-                // is no longer guaranteed, so never report this as a safe
-                // rollback to Engine.
-                if (candidate_creation_retired_old_swapchain_) {
-                    presentation_valid_ = false;
-                }
-                return fail_reconfiguration();
+            bool restore_window = false;
+            if (!CreateSwapchainCandidate(requested, &candidate,
+                                          &restore_window)) {
+                return restore_window ? fail_reconfiguration() : false;
             }
-            if (candidate.software_alpha_composition &&
-                !PrepareWindowsSoftwareAlphaComposition(
-                    candidate.config.width, candidate.config.height)) {
-                DestroySwapchainBundle(candidate);
-                // A successfully created replacement retires oldSwapchain,
-                // even if preparing its presentation bridge subsequently
-                // fails. Never let Engine continue against that retired
-                // installed bundle.
-                presentation_valid_ = false;
-                LOG_ERROR("Failed to prepare Windows Vulkan alpha "
-                          "composition for swapchain reconfiguration");
-                return false;
-            }
-
-            // candidate becomes current in one member exchange; candidate now
-            // owns the previous bundle, which is retired only after the new
-            // swapchain and every dependent object are known to be complete.
-            SwapWithCurrentBundle(candidate);
-            ++swapchain_generation_;
-            bool compositor_transition_succeeded = true;
-#if defined(_WIN32)
-            if (previous_software_alpha_composition &&
-                !software_alpha_composition_ &&
-                software_alpha_compositor_) {
-                compositor_transition_succeeded =
-                    software_alpha_compositor_->Disable();
-            }
-#endif
-            DestroySwapchainBundle(candidate);
-            if (!compositor_transition_succeeded) {
-                presentation_valid_ = false;
-                LOG_ERROR("Vulkan swapchain changed alpha mode, but the "
-                          "previous DirectComposition visual could not be "
-                          "detached");
-                return false;
-            }
-            presentation_valid_ = true;
-
-            LOG_INFO("Swapchain recreated: {}x{}, transparent={}, "
-                     "software_alpha={}",
-                     config_.width, config_.height, config_.transparent,
-                     software_alpha_composition_);
-            return true;
+            return CommitSwapchainCandidate(
+                candidate, previous_software_alpha_composition);
         }
+
 
         /**
          * @brief Acquires next image.
