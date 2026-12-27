@@ -178,23 +178,8 @@ void UiContext::ArrangeScrollView(NodeId id) {
     }
 }
 
-void UiContext::ArrangeListView(NodeId id) {
-    if (!std::holds_alternative<ListViewData>(tree_.GetChecked(id).data)) {
-        return;
-    }
-
-    const NodeId scroll_id = FindScrollAncestor(tree_.GetChecked(id).parent);
-    float scroll_y = 0.0f;
-    float viewport_height = RectHeight(tree_.GetChecked(id).layout.content_box);
-    if (const UiNode* scroll_node = tree_.Get(scroll_id)) {
-        if (const auto* scroll =
-                std::get_if<ScrollViewData>(&scroll_node->data)) {
-            scroll_y = scroll->scroll_offset.y;
-            viewport_height = RectHeight(scroll_node->layout.content_box);
-        }
-    }
-
-    ListViewData* list = std::get_if<ListViewData>(&tree_.GetChecked(id).data);
+float UiContext::UpdateListViewVisibleRange(ListViewData* list, float scroll_y,
+                                            float viewport_height) {
     float first_top = 0.0f;
     const uint32_t first =
         FindFirstVisibleListIndex(*list, scroll_y, &first_top);
@@ -216,9 +201,12 @@ void UiContext::ArrangeListView(NodeId id) {
 
     list->first_visible_index = first;
     list->visible_count = visible;
-    const float default_item_height =
-        SanitizeListItemHeight(list->item_height);
+    return first_top;
+}
 
+void UiContext::EnsureListViewPool(NodeId id, uint32_t visible,
+                                   float default_item_height) {
+    ListViewData* list = std::get_if<ListViewData>(&tree_.GetChecked(id).data);
     while (std::get_if<ListViewData>(&tree_.GetChecked(id).data)
                ->pooled_items.size() < visible) {
         NodeId item = tree_.CreateNode(WidgetType::Text, "ListItem");
@@ -239,6 +227,11 @@ void UiContext::ArrangeListView(NodeId id) {
         list->pooled_indices.resize(list->pooled_items.size(), UINT32_MAX);
     }
 
+}
+
+void UiContext::ArrangeListViewItems(NodeId id, uint32_t first,
+                                     uint32_t visible, float first_top) {
+    ListViewData* list = std::get_if<ListViewData>(&tree_.GetChecked(id).data);
     const UiNode& node = tree_.GetChecked(id);
     const UIRect content = node.layout.content_box;
     const float width = RectWidth(content);
@@ -275,5 +268,33 @@ void UiContext::ArrangeListView(NodeId id) {
         item_top += row_height;
     }
 }
+
+void UiContext::ArrangeListView(NodeId id) {
+    if (!std::holds_alternative<ListViewData>(tree_.GetChecked(id).data)) {
+        return;
+    }
+
+    const NodeId scroll_id = FindScrollAncestor(tree_.GetChecked(id).parent);
+    float scroll_y = 0.0f;
+    float viewport_height = RectHeight(tree_.GetChecked(id).layout.content_box);
+    if (const UiNode* scroll_node = tree_.Get(scroll_id)) {
+        if (const auto* scroll =
+                std::get_if<ScrollViewData>(&scroll_node->data)) {
+            scroll_y = scroll->scroll_offset.y;
+            viewport_height = RectHeight(scroll_node->layout.content_box);
+        }
+    }
+
+    ListViewData* list = std::get_if<ListViewData>(&tree_.GetChecked(id).data);
+    const float first_top =
+        UpdateListViewVisibleRange(list, scroll_y, viewport_height);
+    const uint32_t first = list->first_visible_index;
+    const uint32_t visible = list->visible_count;
+    const float default_item_height =
+        SanitizeListItemHeight(list->item_height);
+    EnsureListViewPool(id, visible, default_item_height);
+    ArrangeListViewItems(id, first, visible, first_top);
+}
+
 
 }  // namespace leisure

@@ -1346,6 +1346,12 @@ private:
     Vec2 ClampScrollOffset(const UiNode& node, Vec2 offset) const;
     void ArrangeScrollView(NodeId id);
     void ArrangeListView(NodeId id);
+    float UpdateListViewVisibleRange(ListViewData* list, float scroll_y,
+                                     float viewport_height);
+    void EnsureListViewPool(NodeId id, uint32_t visible,
+                            float default_item_height);
+    void ArrangeListViewItems(NodeId id, uint32_t first, uint32_t visible,
+                              float first_top);
     void PaintScrollbars(const UiNode& node, UiDrawList& out);
     bool BeginScrollbarDrag(NodeId id, Vec2 position);
     bool UpdateScrollbarDrag(NodeId id, Vec2 position);
