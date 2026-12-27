@@ -5,6 +5,7 @@
 #include "leisure/render/renderer.h"
 #include "leisure/render/shader_asset.h"
 #include "leisure/rhi/rhi_buffer.h"
+#include "leisure/rhi/rhi_command_buffer.h"
 #include "leisure/rhi/rhi_constants.h"
 #include "leisure/rhi/rhi_descriptor.h"
 #include "leisure/rhi/rhi_device.h"
@@ -29,6 +30,7 @@ class DeferredRendering;
 class GaussianSplatRenderer;
 class RenderGraphPassBuilder;
 struct RenderGraphBarrierBatch;
+struct RenderGraphResourceBarrier;
 struct RenderGraphGpuTimestampSample;
 struct RuntimeOverlayDrawData;
 
@@ -606,6 +608,17 @@ private:
   bool EmitRenderGraphBarriers(IRHICommandBuffer *command_buffer,
                                uint32_t image_index,
                                const RenderGraphBarrierBatch &batch);
+  bool AppendRenderGraphTextureBarrier(
+      const RenderGraphResourceBarrier &barrier,
+      const std::string &before_pass_name,
+      std::vector<RHITextureBarrier> &texture_barriers);
+  bool AppendRenderGraphBufferBarrier(
+      const RenderGraphResourceBarrier &barrier,
+      const std::string &before_pass_name,
+      std::vector<RHIBufferBarrier> &buffer_barriers);
+  bool AppendRenderGraphBackbufferBarrier(
+      const RenderGraphResourceBarrier &barrier, uint32_t image_index,
+      std::vector<RHIBackbufferBarrier> &backbuffer_barriers);
   bool EmitBackbufferBarrier(IRHICommandBuffer *command_buffer,
                              uint32_t image_index, RHITextureState before_state,
                              RHITextureState after_state);

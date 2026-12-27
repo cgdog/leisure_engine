@@ -249,6 +249,20 @@ bool ToRHIBufferState(RenderGraphResourceState state,
   return false;
 }
 
+RHITextureAspect ToRHITextureAspect(RenderGraphTextureAspect aspect) {
+  switch (aspect) {
+  case RenderGraphTextureAspect::Color:
+    return RHITextureAspect::Color;
+  case RenderGraphTextureAspect::Depth:
+    return RHITextureAspect::Depth;
+  case RenderGraphTextureAspect::Stencil:
+    return RHITextureAspect::Stencil;
+  case RenderGraphTextureAspect::DepthStencil:
+    return RHITextureAspect::DepthStencil;
+  }
+  return RHITextureAspect::Color;
+}
+
 RHIAttachmentOps ClearColorOps(const Vec4 &color) {
   return RHIAttachmentOps::ClearColorStore(color.r, color.g, color.b, color.a);
 }
@@ -3457,99 +3471,26 @@ bool Renderer::EmitRenderGraphBarriers(IRHICommandBuffer *command_buffer,
 
   for (const RenderGraphResourceBarrier &barrier : batch.barriers) {
     switch (barrier.resource.type) {
-    case RenderGraphResourceType::Texture: {
-      if (barrier.resource.texture == BACKBUFFER_TEXTURE ||
-          barrier.resource.texture == INVALID_TEXTURE) {
-        break;
-      }
-      RHITextureState before_state;
-      RHITextureState after_state;
-      if (!ToRHITextureState(barrier.before_state, &before_state) ||
-          !ToRHITextureState(barrier.after_state, &after_state)) {
-        break;
-      }
-      IRHITexture *texture = ResolveTexture(barrier.resource.texture);
-      if (!texture) {
-        LOG_ERROR("RenderGraph barrier references missing texture "
-                  "handle {} before pass '{}'",
-                  barrier.resource.texture.ToPacked(), batch.before_pass_name);
+    case RenderGraphResourceType::Texture:
+      if (!AppendRenderGraphTextureBarrier(
+              barrier, batch.before_pass_name, texture_barriers)) {
         return false;
       }
-      texture_barriers.push_back({
-          .texture = texture,
-          .before_state = before_state,
-          .after_state = after_state,
-          .base_mip = barrier.texture_range.base_mip,
-          .mip_count = barrier.texture_range.mip_count == UINT32_MAX
-                           ? 0
-                           : barrier.texture_range.mip_count,
-          .base_layer = barrier.texture_range.base_layer,
-          .layer_count = barrier.texture_range.layer_count == UINT32_MAX
-                             ? 0
-                             : barrier.texture_range.layer_count,
-          .aspect =
-              [&]() {
-                switch (barrier.texture_range.aspect) {
-                case RenderGraphTextureAspect::Color:
-                  return RHITextureAspect::Color;
-                case RenderGraphTextureAspect::Depth:
-                  return RHITextureAspect::Depth;
-                case RenderGraphTextureAspect::Stencil:
-                  return RHITextureAspect::Stencil;
-                case RenderGraphTextureAspect::DepthStencil:
-                  return RHITextureAspect::DepthStencil;
-                }
-                return RHITextureAspect::Color;
-              }(),
-      });
       break;
-    }
-    case RenderGraphResourceType::Buffer: {
-      if (barrier.resource.buffer == INVALID_BUFFER) {
-        break;
-      }
-      RHIBufferState before_state;
-      RHIBufferState after_state;
-      if (!ToRHIBufferState(barrier.before_state, &before_state) ||
-          !ToRHIBufferState(barrier.after_state, &after_state)) {
-        break;
-      }
-      IRHIBuffer *buffer = ResolveBuffer(barrier.resource.buffer);
-      if (!buffer) {
-        LOG_ERROR("RenderGraph barrier references missing buffer "
-                  "handle {} before pass '{}'",
-                  barrier.resource.buffer.ToPacked(), batch.before_pass_name);
+    case RenderGraphResourceType::Buffer:
+      if (!AppendRenderGraphBufferBarrier(
+              barrier, batch.before_pass_name, buffer_barriers)) {
         return false;
       }
-      buffer_barriers.push_back({
-          .buffer = buffer,
-          .before_state = before_state,
-          .after_state = after_state,
-          .offset = barrier.buffer_range.offset,
-          .size = barrier.buffer_range.size,
-      });
       break;
-    }
     case RenderGraphResourceType::TransientTexture:
     case RenderGraphResourceType::TransientBuffer:
       break;
     case RenderGraphResourceType::Backbuffer:
-      if (!swapchain_) {
+      if (!AppendRenderGraphBackbufferBarrier(
+              barrier, image_index, backbuffer_barriers)) {
         return false;
       }
-      RHITextureState before_state;
-      RHITextureState after_state;
-      if (!ToRHITextureState(barrier.before_state, &before_state) ||
-          !ToRHITextureState(barrier.after_state, &after_state) ||
-          before_state == after_state) {
-        break;
-      }
-      backbuffer_barriers.push_back({
-          .swapchain = swapchain_,
-          .image_index = image_index,
-          .before_state = before_state,
-          .after_state = after_state,
-      });
       break;
     }
   }
@@ -3561,6 +3502,97 @@ bool Renderer::EmitRenderGraphBarriers(IRHICommandBuffer *command_buffer,
   return command_buffer->ResourceBarrier(texture_barriers, buffer_barriers,
                                          backbuffer_barriers);
 }
+
+bool Renderer::AppendRenderGraphTextureBarrier(
+    const RenderGraphResourceBarrier &barrier,
+    const std::string &before_pass_name,
+    std::vector<RHITextureBarrier> &texture_barriers) {
+  if (barrier.resource.texture == BACKBUFFER_TEXTURE ||
+      barrier.resource.texture == INVALID_TEXTURE) {
+    return true;
+  }
+  RHITextureState before_state;
+  RHITextureState after_state;
+  if (!ToRHITextureState(barrier.before_state, &before_state) ||
+      !ToRHITextureState(barrier.after_state, &after_state)) {
+    return true;
+  }
+  IRHITexture *texture = ResolveTexture(barrier.resource.texture);
+  if (!texture) {
+    LOG_ERROR("RenderGraph barrier references missing texture "
+              "handle {} before pass '{}'",
+              barrier.resource.texture.ToPacked(), before_pass_name);
+    return false;
+  }
+  texture_barriers.push_back({
+      .texture = texture,
+      .before_state = before_state,
+      .after_state = after_state,
+      .base_mip = barrier.texture_range.base_mip,
+      .mip_count = barrier.texture_range.mip_count == UINT32_MAX
+                       ? 0
+                       : barrier.texture_range.mip_count,
+      .base_layer = barrier.texture_range.base_layer,
+      .layer_count = barrier.texture_range.layer_count == UINT32_MAX
+                         ? 0
+                         : barrier.texture_range.layer_count,
+      .aspect = ToRHITextureAspect(barrier.texture_range.aspect),
+  });
+  return true;
+}
+
+bool Renderer::AppendRenderGraphBufferBarrier(
+    const RenderGraphResourceBarrier &barrier,
+    const std::string &before_pass_name,
+    std::vector<RHIBufferBarrier> &buffer_barriers) {
+  if (barrier.resource.buffer == INVALID_BUFFER) {
+    return true;
+  }
+  RHIBufferState before_state;
+  RHIBufferState after_state;
+  if (!ToRHIBufferState(barrier.before_state, &before_state) ||
+      !ToRHIBufferState(barrier.after_state, &after_state)) {
+    return true;
+  }
+  IRHIBuffer *buffer = ResolveBuffer(barrier.resource.buffer);
+  if (!buffer) {
+    LOG_ERROR("RenderGraph barrier references missing buffer "
+              "handle {} before pass '{}'",
+              barrier.resource.buffer.ToPacked(), before_pass_name);
+    return false;
+  }
+  buffer_barriers.push_back({
+      .buffer = buffer,
+      .before_state = before_state,
+      .after_state = after_state,
+      .offset = barrier.buffer_range.offset,
+      .size = barrier.buffer_range.size,
+  });
+  return true;
+}
+
+bool Renderer::AppendRenderGraphBackbufferBarrier(
+    const RenderGraphResourceBarrier &barrier, uint32_t image_index,
+    std::vector<RHIBackbufferBarrier> &backbuffer_barriers) {
+  if (!swapchain_) {
+    return false;
+  }
+  RHITextureState before_state;
+  RHITextureState after_state;
+  if (!ToRHITextureState(barrier.before_state, &before_state) ||
+      !ToRHITextureState(barrier.after_state, &after_state) ||
+      before_state == after_state) {
+    return true;
+  }
+  backbuffer_barriers.push_back({
+      .swapchain = swapchain_,
+      .image_index = image_index,
+      .before_state = before_state,
+      .after_state = after_state,
+  });
+  return true;
+}
+
 
 bool Renderer::EmitBackbufferBarrier(IRHICommandBuffer *command_buffer,
                                      uint32_t image_index,
