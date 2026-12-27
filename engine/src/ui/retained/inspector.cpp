@@ -91,6 +91,92 @@ std::string StateFlagsToString(UiStateFlags flags) {
 
 }  // namespace
 
+UiInspectorNode UiContext::MakeInspectorNode(
+    NodeId id, const UiNode& node, uint32_t depth,
+    const std::vector<NodeId>& focusables) const {
+    UiInspectorNode inspector_node{
+        .id = id,
+        .parent = node.parent,
+        .depth = depth,
+        .type = node.type,
+        .name = node.name,
+        .visible = node.visible,
+        .enabled = node.enabled,
+        .focusable = node.focusable,
+        .state = node.state,
+        .dirty = node.dirty,
+        .border_box = node.layout.border_box,
+        .content_box = node.layout.content_box,
+        .resolved_style = node.resolved_style,
+        .child_count = static_cast<uint32_t>(node.children.size()),
+    };
+    FillInspectorListInfo(node, &inspector_node);
+    FillInspectorNavigationLinks(id, node, focusables, &inspector_node);
+    return inspector_node;
+}
+
+void UiContext::FillInspectorListInfo(
+    const UiNode& node, UiInspectorNode* inspector_node) const {
+    if (const auto* list = std::get_if<ListViewData>(&node.data)) {
+        inspector_node->list_item_count = list->item_count;
+        inspector_node->list_first_visible_index =
+            list->first_visible_index;
+        inspector_node->list_visible_count = list->visible_count;
+        inspector_node->list_pooled_count =
+            static_cast<uint32_t>(list->pooled_items.size());
+        inspector_node->list_variable_item_heights =
+            !list->item_heights.empty();
+        inspector_node->list_items.reserve(list->pooled_items.size());
+        for (size_t i = 0; i < list->pooled_items.size(); ++i) {
+            NodeId item = list->pooled_items[i];
+            const UiNode* item_node = tree_.Get(item);
+            const uint32_t item_index =
+                i < list->pooled_indices.size() ?
+                    list->pooled_indices[i] : UINT32_MAX;
+            inspector_node->list_items.push_back(UiInspectorListItem{
+                .node = item,
+                .item_index = item_index,
+                .rect = item_node ? item_node->layout.border_box :
+                    UIRect{},
+                .visible = item_node ? item_node->visible : false,
+            });
+        }
+    }
+}
+
+void UiContext::FillInspectorNavigationLinks(
+    NodeId id, const UiNode& node, const std::vector<NodeId>& focusables,
+    UiInspectorNode* inspector_node) const {
+    constexpr NavigationDirection kDebugDirections[] = {
+        NavigationDirection::Up,
+        NavigationDirection::Down,
+        NavigationDirection::Left,
+        NavigationDirection::Right,
+        NavigationDirection::Next,
+        NavigationDirection::Previous,
+    };
+    if (node.focusable &&
+        node.navigation.mode != NavigationMode::None) {
+        inspector_node->navigation_links.reserve(
+            sizeof(kDebugDirections) / sizeof(kDebugDirections[0]));
+        for (NavigationDirection direction : kDebugDirections) {
+            const NodeId explicit_target =
+                ResolveExplicitNavigation(id, direction);
+            const NodeId target = explicit_target.IsValid() ?
+                explicit_target :
+                ResolveAutomaticNavigation(id, direction, focusables);
+            if (target.IsValid() && target != id) {
+                inspector_node->navigation_links.push_back(
+                    UiInspectorNavigationLink{
+                        .direction = direction,
+                        .target = target,
+                        .explicit_link = explicit_target.IsValid(),
+                    });
+            }
+        }
+    }
+}
+
 UiInspectorSnapshot UiContext::BuildInspectorSnapshot() const {
     UiInspectorSnapshot snapshot;
     snapshot.root = tree_.GetRoot();
@@ -104,14 +190,6 @@ UiInspectorSnapshot UiContext::BuildInspectorSnapshot() const {
     snapshot.stats.node_count = static_cast<uint32_t>(tree_.AliveCount());
     std::vector<NodeId> focusables;
     CollectFocusable(tree_.GetRoot(), focusables);
-    constexpr NavigationDirection kDebugDirections[] = {
-        NavigationDirection::Up,
-        NavigationDirection::Down,
-        NavigationDirection::Left,
-        NavigationDirection::Right,
-        NavigationDirection::Next,
-        NavigationDirection::Previous,
-    };
 
     std::function<void(NodeId, uint32_t)> visit =
         [&](NodeId id, uint32_t depth) {
@@ -119,68 +197,8 @@ UiInspectorSnapshot UiContext::BuildInspectorSnapshot() const {
                 return;
             }
             const UiNode& node = tree_.GetChecked(id);
-            UiInspectorNode inspector_node{
-                .id = id,
-                .parent = node.parent,
-                .depth = depth,
-                .type = node.type,
-                .name = node.name,
-                .visible = node.visible,
-                .enabled = node.enabled,
-                .focusable = node.focusable,
-                .state = node.state,
-                .dirty = node.dirty,
-                .border_box = node.layout.border_box,
-                .content_box = node.layout.content_box,
-                .resolved_style = node.resolved_style,
-                .child_count = static_cast<uint32_t>(node.children.size()),
-            };
-            if (const auto* list = std::get_if<ListViewData>(&node.data)) {
-                inspector_node.list_item_count = list->item_count;
-                inspector_node.list_first_visible_index =
-                    list->first_visible_index;
-                inspector_node.list_visible_count = list->visible_count;
-                inspector_node.list_pooled_count =
-                    static_cast<uint32_t>(list->pooled_items.size());
-                inspector_node.list_variable_item_heights =
-                    !list->item_heights.empty();
-                inspector_node.list_items.reserve(list->pooled_items.size());
-                for (size_t i = 0; i < list->pooled_items.size(); ++i) {
-                    NodeId item = list->pooled_items[i];
-                    const UiNode* item_node = tree_.Get(item);
-                    const uint32_t item_index =
-                        i < list->pooled_indices.size() ?
-                            list->pooled_indices[i] : UINT32_MAX;
-                    inspector_node.list_items.push_back(UiInspectorListItem{
-                        .node = item,
-                        .item_index = item_index,
-                        .rect = item_node ? item_node->layout.border_box :
-                            UIRect{},
-                        .visible = item_node ? item_node->visible : false,
-                    });
-                }
-            }
-            if (node.focusable &&
-                node.navigation.mode != NavigationMode::None) {
-                inspector_node.navigation_links.reserve(
-                    sizeof(kDebugDirections) / sizeof(kDebugDirections[0]));
-                for (NavigationDirection direction : kDebugDirections) {
-                    const NodeId explicit_target =
-                        ResolveExplicitNavigation(id, direction);
-                    const NodeId target = explicit_target.IsValid() ?
-                        explicit_target :
-                        ResolveAutomaticNavigation(id, direction, focusables);
-                    if (target.IsValid() && target != id) {
-                        inspector_node.navigation_links.push_back(
-                            UiInspectorNavigationLink{
-                                .direction = direction,
-                                .target = target,
-                                .explicit_link = explicit_target.IsValid(),
-                            });
-                    }
-                }
-            }
-            snapshot.nodes.push_back(std::move(inspector_node));
+            snapshot.nodes.push_back(
+                MakeInspectorNode(id, node, depth, focusables));
             for (NodeId child : node.children) {
                 visit(child, depth + 1);
             }
@@ -188,6 +206,7 @@ UiInspectorSnapshot UiContext::BuildInspectorSnapshot() const {
     visit(tree_.GetRoot(), 0);
     return snapshot;
 }
+
 
 namespace {
 

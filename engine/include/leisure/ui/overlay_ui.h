@@ -1352,6 +1352,15 @@ private:
                             float default_item_height);
     void ArrangeListViewItems(NodeId id, uint32_t first, uint32_t visible,
                               float first_top);
+    UiInspectorNode MakeInspectorNode(NodeId id, const UiNode& node,
+                                      uint32_t depth,
+                                      const std::vector<NodeId>& focusables) const;
+    void FillInspectorListInfo(const UiNode& node,
+                               UiInspectorNode* inspector_node) const;
+    void FillInspectorNavigationLinks(
+        NodeId id, const UiNode& node,
+        const std::vector<NodeId>& focusables,
+        UiInspectorNode* inspector_node) const;
     void PaintScrollbars(const UiNode& node, UiDrawList& out);
     bool BeginScrollbarDrag(NodeId id, Vec2 position);
     bool UpdateScrollbarDrag(NodeId id, Vec2 position);
