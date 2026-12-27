@@ -294,6 +294,75 @@ size_t UiContext::InputCaretFromPosition(
     return input.text.size();
 }
 
+static void PaintInputSelection(const UiNode& node,
+                                const InputTextGeometry& geometry,
+                                const InputFieldData& input, NodeId id,
+                                UiDrawList& out) {
+    const float opacity = std::clamp(node.resolved_style.opacity, 0.0f, 1.0f);
+    auto with_opacity = [opacity](UIColor color) {
+        color.a *= opacity;
+        return color;
+    };
+    const InputSelectionRange selection = GetInputSelection(input);
+    if (selection.active) {
+        const float selection_min_x = std::clamp(
+            geometry.selection_start_x,
+            node.layout.content_box.min.x,
+            node.layout.content_box.max.x);
+        const float selection_max_x = std::clamp(
+            geometry.selection_end_x,
+            node.layout.content_box.min.x,
+            node.layout.content_box.max.x);
+        if (selection_max_x > selection_min_x) {
+            out.AddRect(
+                {Vec2(selection_min_x, geometry.text_y),
+                 Vec2(
+                     selection_max_x,
+                     geometry.text_y + geometry.line_height)},
+                with_opacity(UIColor{0.24f, 0.58f, 0.86f, 0.58f}),
+                1.5f, id);
+            }
+        }
+}
+
+static void PaintInputCaretAndComposition(const UiNode& node,
+                                          const InputTextGeometry& geometry,
+                                          NodeId id, UiDrawList& out) {
+    const float opacity = std::clamp(node.resolved_style.opacity, 0.0f, 1.0f);
+    auto with_opacity = [opacity](UIColor color) {
+        color.a *= opacity;
+        return color;
+    };
+    if (geometry.composition_active) {
+        const float underline_y =
+            std::min(
+                node.layout.content_box.max.y - 1.0f,
+                geometry.text_y + geometry.line_height - 2.0f);
+        out.AddLine(
+            Vec2(
+                std::clamp(
+                    geometry.composition_start_x,
+                    node.layout.content_box.min.x,
+                    node.layout.content_box.max.x),
+                underline_y),
+            Vec2(
+                std::clamp(
+                    geometry.composition_end_x,
+                    node.layout.content_box.min.x,
+                    node.layout.content_box.max.x),
+                underline_y),
+            with_opacity(UIColor{0.80f, 0.95f, 1.0f, 0.95f}),
+            1.5f, id);
+        }
+        out.AddRect(
+            {Vec2(geometry.caret_x, geometry.text_y),
+             Vec2(
+                 geometry.caret_x + 1.5f,
+                 geometry.text_y + geometry.line_height)},
+            with_opacity(UIColor{0.88f, 0.98f, 1.0f, 0.95f}),
+            0.0f, id);
+}
+
 void UiContext::PaintInputFieldNode(NodeId id, const UiNode& node, UiDrawList& out) {
     const ResolvedStyle& style = node.resolved_style;
     const float opacity = std::clamp(style.opacity, 0.0f, 1.0f);
@@ -315,26 +384,7 @@ void UiContext::PaintInputFieldNode(NodeId id, const UiNode& node, UiDrawList& o
         const InputTextGeometry geometry = ResolveInputTextGeometry(
             node, *input, measure_text_, measure_line_height_, measure_shaped_line_);
         if (HasFlag(node.state, UiStateFlags::Focused)) {
-            const InputSelectionRange selection = GetInputSelection(*input);
-            if (selection.active) {
-                const float selection_min_x = std::clamp(
-                    geometry.selection_start_x,
-                    node.layout.content_box.min.x,
-                    node.layout.content_box.max.x);
-                const float selection_max_x = std::clamp(
-                    geometry.selection_end_x,
-                    node.layout.content_box.min.x,
-                    node.layout.content_box.max.x);
-                if (selection_max_x > selection_min_x) {
-                    out.AddRect(
-                        {Vec2(selection_min_x, geometry.text_y),
-                         Vec2(
-                             selection_max_x,
-                             geometry.text_y + geometry.line_height)},
-                        with_opacity(UIColor{0.24f, 0.58f, 0.86f, 0.58f}),
-                        1.5f, id);
-                }
-            }
+            PaintInputSelection(node, geometry, *input, id, out);
         }
         if (!geometry.display_text.empty()) {
             OverlayTextStyle text_style = geometry.text_style;
@@ -344,34 +394,7 @@ void UiContext::PaintInputFieldNode(NodeId id, const UiNode& node, UiDrawList& o
                 TextAnchorFromAlign(style.text_align), id);
         }
         if (HasFlag(node.state, UiStateFlags::Focused)) {
-            if (geometry.composition_active) {
-                const float underline_y =
-                    std::min(
-                        node.layout.content_box.max.y - 1.0f,
-                        geometry.text_y + geometry.line_height - 2.0f);
-                out.AddLine(
-                    Vec2(
-                        std::clamp(
-                            geometry.composition_start_x,
-                            node.layout.content_box.min.x,
-                            node.layout.content_box.max.x),
-                        underline_y),
-                    Vec2(
-                        std::clamp(
-                            geometry.composition_end_x,
-                            node.layout.content_box.min.x,
-                            node.layout.content_box.max.x),
-                        underline_y),
-                    with_opacity(UIColor{0.80f, 0.95f, 1.0f, 0.95f}),
-                    1.5f, id);
-            }
-            out.AddRect(
-                {Vec2(geometry.caret_x, geometry.text_y),
-                 Vec2(
-                     geometry.caret_x + 1.5f,
-                     geometry.text_y + geometry.line_height)},
-                with_opacity(UIColor{0.88f, 0.98f, 1.0f, 0.95f}),
-                0.0f, id);
+            PaintInputCaretAndComposition(node, geometry, id, out);
         }
     }
 }
