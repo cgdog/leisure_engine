@@ -395,6 +395,84 @@ void UiContext::ProcessTextEvents(
     }
 }
 
+bool UiContext::ApplyTextCompositionUpdate(
+    InputFieldData* input_field, const UiTextCompositionEvent& composition) {
+    bool composition_changed = false;
+    const std::string sanitized =
+        SanitizeUtf8(composition.utf8);
+    if (sanitized.empty()) {
+        if (input_field->composing ||
+            !input_field->composition_text.empty()) {
+            ClearInputComposition(*input_field);
+            composition_changed = true;
+        }
+    } else {
+        if (!input_field->composing) {
+            input_field->composition_anchor_byte_index =
+                input_field->caret_byte_index;
+        }
+        if (!input_field->composing ||
+            input_field->composition_text !=
+                sanitized) {
+            input_field->composition_text = sanitized;
+            input_field->composing = true;
+            composition_changed = true;
+        }
+    }
+    return composition_changed;
+}
+
+bool UiContext::ApplyTextCompositionCommit(
+    InputFieldData* input_field, const UiTextCompositionEvent& composition,
+    const UiNode& node, bool* text_changed) {
+    bool composition_changed = false;
+    const auto style = TextStyleFromResolved(node.resolved_style);
+    std::string committed =
+        SanitizeUtf8(composition.utf8);
+    if (committed.empty() &&
+        input_field->composing) {
+        committed = input_field->composition_text;
+    }
+    if (input_field->composing &&
+        !input_field->has_selection) {
+        SetInputCaret(
+            *input_field,
+            input_field
+                ->composition_anchor_byte_index,
+            false);
+    }
+    if (InsertInputText(*input_field, committed)) {
+        NormalizeInputBoundaries(*input_field, MeasureInputLine(
+            input_field->text, style, measure_shaped_line_), true);
+        ClearInputSelection(*input_field);
+        *text_changed = true;
+    }
+    if (input_field->composing ||
+        !input_field->composition_text.empty()) {
+        composition_changed = true;
+    }
+    ClearInputComposition(*input_field);
+    return composition_changed;
+}
+
+void UiContext::FinishTextComposition(InputFieldData* input_field,
+                                      bool text_changed,
+                                      bool composition_changed) {
+    if (text_changed || composition_changed) {
+        tree_.MarkDirty(
+            focused_,
+            DirtyFlags::Text | DirtyFlags::Layout |
+                DirtyFlags::Paint);
+        layout_dirty_ = true;
+        paint_dirty_ = true;
+    }
+    if (text_changed) {
+        CommitTwoWayBinding(
+            focused_, UiProperty::Text,
+            std::string(input_field->text));
+    }
+}
+
 void UiContext::ProcessTextCompositionEvents(
     std::span<const UiTextCompositionEvent> events,
     UiInputResult* output) {
@@ -417,58 +495,19 @@ void UiContext::ProcessTextCompositionEvents(
                 for (const UiTextCompositionEvent& composition : events) {
                     result.keyboard_consumed = true;
                     switch (composition.type) {
-                        case UiTextCompositionEventType::Update: {
-                            const std::string sanitized =
-                                SanitizeUtf8(composition.utf8);
-                            if (sanitized.empty()) {
-                                if (input_field->composing ||
-                                    !input_field->composition_text.empty()) {
-                                    ClearInputComposition(*input_field);
-                                    composition_changed = true;
-                                }
-                            } else {
-                                if (!input_field->composing) {
-                                    input_field->composition_anchor_byte_index =
-                                        input_field->caret_byte_index;
-                                }
-                                if (!input_field->composing ||
-                                    input_field->composition_text !=
-                                        sanitized) {
-                                    input_field->composition_text = sanitized;
-                                    input_field->composing = true;
-                                    composition_changed = true;
-                                }
-                            }
-                            break;
-                        }
-                        case UiTextCompositionEventType::Commit: {
-                            std::string committed =
-                                SanitizeUtf8(composition.utf8);
-                            if (committed.empty() &&
-                                input_field->composing) {
-                                committed = input_field->composition_text;
-                            }
-                            if (input_field->composing &&
-                                !input_field->has_selection) {
-                                SetInputCaret(
-                                    *input_field,
-                                    input_field
-                                        ->composition_anchor_byte_index,
-                                    false);
-                            }
-                            if (InsertInputText(*input_field, committed)) {
-                                NormalizeInputBoundaries(*input_field, MeasureInputLine(
-                                    input_field->text, style, measure_shaped_line_), true);
-                                ClearInputSelection(*input_field);
-                                text_changed = true;
-                            }
-                            if (input_field->composing ||
-                                !input_field->composition_text.empty()) {
+                        case UiTextCompositionEventType::Update:
+                            if (ApplyTextCompositionUpdate(input_field,
+                                                           composition)) {
                                 composition_changed = true;
                             }
-                            ClearInputComposition(*input_field);
                             break;
-                        }
+                        case UiTextCompositionEventType::Commit:
+                            if (ApplyTextCompositionCommit(
+                                    input_field, composition, *node,
+                                    &text_changed)) {
+                                composition_changed = true;
+                            }
+                            break;
                         case UiTextCompositionEventType::Cancel:
                             if (input_field->composing ||
                                 !input_field->composition_text.empty()) {
@@ -478,22 +517,12 @@ void UiContext::ProcessTextCompositionEvents(
                             break;
                     }
                 }
-                if (text_changed || composition_changed) {
-                    tree_.MarkDirty(
-                        focused_,
-                        DirtyFlags::Text | DirtyFlags::Layout |
-                            DirtyFlags::Paint);
-                    layout_dirty_ = true;
-                    paint_dirty_ = true;
-                }
-                if (text_changed) {
-                    CommitTwoWayBinding(
-                        focused_, UiProperty::Text,
-                        std::string(input_field->text));
-                }
+                FinishTextComposition(input_field, text_changed,
+                                      composition_changed);
             }
         }
     }
 }
+
 
 }  // namespace leisure

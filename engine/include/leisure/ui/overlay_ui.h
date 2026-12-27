@@ -1361,6 +1361,13 @@ private:
         NodeId id, const UiNode& node,
         const std::vector<NodeId>& focusables,
         UiInspectorNode* inspector_node) const;
+    bool ApplyTextCompositionUpdate(InputFieldData* input_field,
+                                    const UiTextCompositionEvent& composition);
+    bool ApplyTextCompositionCommit(InputFieldData* input_field,
+                                    const UiTextCompositionEvent& composition,
+                                    const UiNode& node, bool* text_changed);
+    void FinishTextComposition(InputFieldData* input_field, bool text_changed,
+                               bool composition_changed);
     void PaintScrollbars(const UiNode& node, UiDrawList& out);
     bool BeginScrollbarDrag(NodeId id, Vec2 position);
     bool UpdateScrollbarDrag(NodeId id, Vec2 position);
