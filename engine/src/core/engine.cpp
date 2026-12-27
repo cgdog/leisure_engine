@@ -1510,7 +1510,7 @@ void Engine::CancelPendingFirstPresentPresentation(const char* context) {
   window_external_cover_visible_frame_rendered_ = false;
 }
 
-bool Engine::InitializeGraphics(const EngineConfig &config) {
+bool Engine::InitializeGraphicsDevice(const EngineConfig &config) {
   RHIDeviceConfig rhi_config;
   rhi_config.backend = config.graphics_backend;
   rhi_config.application_name = config.application_name.empty()
@@ -1550,7 +1550,11 @@ bool Engine::InitializeGraphics(const EngineConfig &config) {
     performance_stats_->SetRHIBackendName(
         GetRHIBackendName(rhi_device_->GetBackend()));
   }
+  return true;
+}
 
+bool Engine::InitializeSwapchain(const EngineConfig &config,
+                                 SwapchainConfig *out_config) {
   // Initialize swapchain
   SwapchainConfig swapchain_config;
   swapchain_config.width =
@@ -1608,6 +1612,19 @@ bool Engine::InitializeGraphics(const EngineConfig &config) {
       (!window_->SetVisible(true) || !window_->IsVisible())) {
     LOG_ERROR("Failed to reveal the initially visible window after "
               "initializing alpha composition");
+    return false;
+  }
+  *out_config = swapchain_config;
+  return true;
+}
+
+bool Engine::InitializeGraphics(const EngineConfig &config) {
+  if (!InitializeGraphicsDevice(config)) {
+    return false;
+  }
+
+  SwapchainConfig swapchain_config;
+  if (!InitializeSwapchain(config, &swapchain_config)) {
     return false;
   }
 
