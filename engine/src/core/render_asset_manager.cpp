@@ -958,6 +958,10 @@ ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
     return instance;
   }
   instance.root_ = model_root->GetHandle();
+  const auto rollback = [&]() -> ModelInstantiationResult {
+    scene->RemoveNode(instance.root_);
+    return {};
+  };
 
   std::unordered_map<std::string, TextureHandle> texture_handles;
   if (desc.bind_material_textures) {
@@ -987,29 +991,23 @@ ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
                                  ? "node_" + std::to_string(node_index)
                                  : source.name;
     SceneNode *node = scene->CreateNodeForSetup(name);
-    if (!node ||
-        !node->GetTransform().SetLocalMatrix(source.transform.ToMatrix())) {
+    // A newly created node is a scene root until it is attached. Adopt it
+    // before validating the transform so rollback owns it on every failure.
+    model_root->AddChild(node);
+    const Mat4 local = source.transform.ToMatrix();
+    if (!node || !node->GetTransform().SetLocalMatrix(local)) {
       LOG_ERROR("Failed to create model node '{}'", name);
-      scene->RemoveNode(instance.root_);
-      instance.root_ = {};
-      instance.nodes_.clear();
-      return instance;
+      return rollback();
     }
     scene_nodes[node_index] = node;
-    // Keep every provisional node under the transaction root immediately so
-    // any later failure can remove the complete partial hierarchy atomically.
-    model_root->AddChild(node);
-    instance.nodes_.push_back({node->GetHandle(), source.transform.ToMatrix()});
+    instance.nodes_.push_back({node->GetHandle(), local});
     if (source.mesh_index >= 0) {
       if (!AttachModelMesh(node, model,
                           static_cast<uint32_t>(source.mesh_index), desc,
                           mesh_cache_prefix, texture_handles)) {
         LOG_ERROR("Failed to instantiate mesh {} for model node '{}'",
                   source.mesh_index, name);
-        scene->RemoveNode(instance.root_);
-        instance.root_ = {};
-        instance.nodes_.clear();
-        return instance;
+        return rollback();
       }
       has_renderable = true;
     }
@@ -1030,12 +1028,9 @@ ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
       SceneNode *node =
           scene->CreateNodeForSetup("mesh_" + std::to_string(mesh_index));
       model_root->AddChild(node);
-      if (!AttachModelMesh(node, model, mesh_index, desc,
+      if (!node || !AttachModelMesh(node, model, mesh_index, desc,
                           mesh_cache_prefix, texture_handles)) {
-        scene->RemoveNode(instance.root_);
-        instance.root_ = {};
-        instance.nodes_.clear();
-        return instance;
+        return rollback();
       }
       has_renderable = true;
       instance.nodes_.push_back({node->GetHandle(), Mat4(1.0f)});
@@ -1043,8 +1038,7 @@ ModelInstantiationResult RenderAssetManager::InstantiateModelResource(
   }
 
   if (!has_renderable) {
-    scene->RemoveNode(instance.root_);
-    instance.root_ = {};
+    return rollback();
   }
 
   return instance;

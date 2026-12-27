@@ -228,6 +228,11 @@ Instantiation proceeds transactionally:
 8. Parent the synthetic root when `options.parent` is valid.
 9. Commit and return the synthetic root handle.
 
+Scene creation initially registers each node as a root. Attach it to the
+synthetic root before decomposing its local transform. If decomposition or
+mesh attachment fails, removing the synthetic root also removes that node.
+The failed result contains no handles, and existing scene nodes survive retries.
+
 The synthetic root makes transform, visibility, parenting, duplication, and
 removal ordinary Scene operations. No `GLTFSceneInstance::SetModelMatrix`
 equivalent is needed.

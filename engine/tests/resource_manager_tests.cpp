@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
@@ -367,7 +368,8 @@ void WriteMinimalTriangleGLTFWithAlphaMaterials(
 }
 
 void WriteMinimalTriangleGLTFWithNormalizedTexcoords(
-    const std::filesystem::path &path) {
+    const std::filesystem::path &path,
+    std::string_view nodes = R"([{"mesh": 0}])") {
   const std::filesystem::path buffer_path =
       path.parent_path() / "normalized_texcoords.bin";
   {
@@ -404,7 +406,7 @@ void WriteMinimalTriangleGLTFWithNormalizedTexcoords(
   "meshes": [{"primitives": [{
     "attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "indices": 2
   }]}],
-  "nodes": [{"mesh": 0}],
+  "nodes": )" << nodes << R"(,
   "scenes": [{"nodes": [0]}],
   "scene": 0
 })";
@@ -1373,6 +1375,39 @@ TEST(ResourceManagerTest, ModelLoadImportsFBXSkinWeights) {
     found_skinned_node |= node.skin_index >= 0;
   }
   EXPECT_TRUE(found_skinned_node);
+}
+
+TEST(ResourceManagerTest, InvalidModelNodeTransformRollsBackEveryAttempt) {
+  const auto root = std::filesystem::temp_directory_path() /
+                    "leisure_resource_manager_invalid_node_transform_tests";
+  std::filesystem::create_directories(root);
+  WriteMinimalTriangleGLTFWithNormalizedTexcoords(
+      root / "zero_scale.gltf",
+      R"([{"children": [1]}, {"mesh": 0, "scale": [1, 0, 1]}])");
+  ResourceLocator locator;
+  ASSERT_TRUE(locator.Mount({"game", root, ResourceMountAccess::ReadOnly}));
+  ResourceManager resources(nullptr, locator);
+  const auto handle = resources.LoadModel("game://zero_scale.gltf");
+  ASSERT_TRUE(handle.IsValid()) << resources.GetLastError();
+  const auto *model = resources.GetModel(handle);
+  ASSERT_NE(model, nullptr);
+  ASSERT_EQ(model->GetNodes().size(), 2u);
+  Transform transform;
+  ASSERT_FALSE(transform.SetLocalMatrix(model->GetNodes()[1].transform.ToMatrix()));
+
+  Scene scene;
+  const auto existing = scene.CreateNode("existing");
+  RenderAssetManager assets(&resources, nullptr);
+  ModelInstantiationOptions options;
+  options.shader = ShaderHandle::FromParts(1, 1);
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    const auto result = assets.InstantiateModel(&scene, handle, options);
+    EXPECT_FALSE(result.GetRoot().IsValid());
+    EXPECT_TRUE(result.GetNodes().empty());
+    EXPECT_EQ(scene.GetNodeCount(), 1u);
+    EXPECT_NE(scene.GetNode(existing), nullptr);
+  }
+  std::filesystem::remove_all(root);
 }
 
 TEST(ResourceManagerTest, ModelInstantiationFailureRollsBackSceneNodes) {

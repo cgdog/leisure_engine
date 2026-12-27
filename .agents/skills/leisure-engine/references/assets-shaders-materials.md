@@ -37,6 +37,7 @@
   Preserve that cache when changing instantiation: automatic instancing
   requires shared handles, not merely equal material values.
 - `Engine::LoadModel` is the format-neutral convenience path; use advanced model resource/instantiation APIs when customization is needed. See `docs/MODEL_LOADING_ARCHITECTURE.md`.
+- `InstantiateModel` attaches provisional nodes to the synthetic root before validating local transforms. On failure it removes the complete partial hierarchy and returns an empty result. Keep the repeated zero-scale regression in `leisure_resource_manager_tests` when changing this order.
 - Environment loading produces skybox and baked irradiance, prefiltered specular, and BRDF LUT textures.
 - Float environment imports use a byte lookup for LDR RGB with the existing 2.2-power transfer. Alpha keeps linear coverage and Radiance HDR/EXR keep their float decoding paths.
 
