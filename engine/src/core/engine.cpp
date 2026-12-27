@@ -2182,6 +2182,42 @@ bool Engine::RollbackRejectedTransparency(uint64_t packed_extent,
   return true;
 }
 
+bool Engine::HandleSwapchainReconfigureFailure(
+    uint64_t packed_extent, uint64_t transparency_generation, uint32_t width,
+    uint32_t height) {
+  const bool transparency_pending =
+      transparent_presentation_state_.transition ==
+      TransparentPresentationTransitionResult::Pending;
+  if (detail::ClassifySwapchainReconfigureFailure(
+          swapchain_->IsValid()) ==
+      detail::SwapchainReconfigureFailureDisposition::FatalSwapchainLoss) {
+    LOG_ERROR("Swapchain reconfiguration failed and the previous native "
+              "swapchain could not be restored");
+    return false;
+  }
+  if (!RefreshSwapchainDependents()) {
+    return false;
+  }
+  if (!transparency_pending) {
+    LOG_ERROR("Failed to recreate swapchain on resize to {}x{}", width,
+              height);
+    return false;
+  }
+  transparent_presentation_state_ =
+      detail::ResolveTransparentPresentation(
+          transparent_presentation_state_, transparency_generation, false);
+  if (packed_extent != 0) {
+    // The failed alpha transaction did not commit the resize either. Keep
+    // the independent extent request for the following frame.
+    pending_framebuffer_resize_.store(
+        packed_extent, std::memory_order_release);
+  }
+  LOG_ERROR("Transparent presentation generation {} was rejected; the "
+            "previous native swapchain was restored and remains committed",
+            transparency_generation);
+  return true;
+}
+
 bool Engine::ApplyPendingPresentationChanges() {
   const uint64_t packed_extent =
       pending_framebuffer_resize_.exchange(0, std::memory_order_acq_rel);
@@ -2217,34 +2253,9 @@ bool Engine::ApplyPendingPresentationChanges() {
   renderer_->WaitIdle();
   frame_captures_->AfterIdle(frame_fence_ ? frame_fence_->GetCompletedValue() : 0, false);
   if (!swapchain_->Reconfigure(requested_config)) {
-    if (detail::ClassifySwapchainReconfigureFailure(
-            swapchain_->IsValid()) ==
-        detail::SwapchainReconfigureFailureDisposition::FatalSwapchainLoss) {
-      LOG_ERROR("Swapchain reconfiguration failed and the previous native "
-                "swapchain could not be restored");
-      return false;
-    }
-    if (!RefreshSwapchainDependents()) {
-      return false;
-    }
-    if (!transparency_pending) {
-      LOG_ERROR("Failed to recreate swapchain on resize to {}x{}", width,
-                height);
-      return false;
-    }
-    transparent_presentation_state_ =
-        detail::ResolveTransparentPresentation(
-            transparent_presentation_state_, transparency_generation, false);
-    if (packed_extent != 0) {
-      // The failed alpha transaction did not commit the resize either. Keep
-      // the independent extent request for the following frame.
-      pending_framebuffer_resize_.store(
-          packed_extent, std::memory_order_release);
-    }
-    LOG_ERROR("Transparent presentation generation {} was rejected; the "
-              "previous native swapchain was restored and remains committed",
-              transparency_generation);
-    return true;
+    return HandleSwapchainReconfigureFailure(packed_extent,
+                                             transparency_generation, width,
+                                             height);
   }
 
   if (transparency_pending && window_ &&

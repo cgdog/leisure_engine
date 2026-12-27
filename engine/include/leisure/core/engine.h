@@ -682,6 +682,9 @@ namespace leisure {
         bool InitializeCascadedShadows(bool enabled, const CascadedShadowConfig &config);
         void QueueFramebufferResize(int width, int height);
         bool ApplyPendingPresentationChanges();
+        bool HandleSwapchainReconfigureFailure(uint64_t packed_extent,
+                                                 uint64_t transparency_generation,
+                                                 uint32_t width, uint32_t height);
         bool RefreshSwapchainDependents();
         bool RollbackRejectedTransparency(uint64_t packed_extent,
                                           uint64_t transparency_generation);
