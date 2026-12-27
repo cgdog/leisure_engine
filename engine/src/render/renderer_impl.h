@@ -498,6 +498,16 @@ private:
                        const RenderViewport &viewport,
                        LayerMask view_layer_mask,
                        const FrameParams *view_frame);
+  void PrepareSceneViewDraws(const ScenePassRenderContext &pass,
+                             LayerMask view_layer_mask,
+                             const FrameParams *view_frame,
+                             std::vector<const DrawCall *> *visible_draws);
+  std::vector<DrawCall> BuildSceneViewDraws(
+      const ScenePassRenderContext &pass,
+      const std::vector<const DrawCall *> &visible_draws);
+  bool RecordSceneViewSecondaryDraws(
+      const ScenePassRenderContext &pass, const RenderViewport &viewport,
+      const FrameParams *view_frame, const std::vector<DrawCall> &render_draws);
   bool RenderSceneOverlay(IRHICommandBuffer *command_buffer,
                           const RHIRenderingInheritanceInfo &rendering_inheritance,
                           bool secondary_contents);

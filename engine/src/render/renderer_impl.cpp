@@ -5345,36 +5345,18 @@ Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
   return result;
 }
 
-bool Renderer::RenderSceneView(const ScenePassRenderContext &pass,
-                               const RenderViewport &viewport,
-                               LayerMask view_layer_mask,
-                               const FrameParams *view_frame) {
-  IRHICommandBuffer *command_buffer = pass.command_buffer;
-  const uint32_t width = pass.width;
-  const uint32_t height = pass.height;
-  const RHIFormat color_format = pass.color_format;
-  const uint32_t color_attachment_count = pass.color_attachment_count;
-  const bool has_depth = pass.has_depth;
-  const bool secondary_contents = pass.secondary_contents;
-  const RHIRenderingInheritanceInfo &rendering_inheritance =
-      pass.rendering_inheritance;
-  const LayerMask layer_mask = pass.layer_mask;
-  const bool frustum_culling = pass.frustum_culling;
-  const ShaderPassType shader_pass = pass.shader_pass;
-  const SceneRenderQueueFilter queue_filter = pass.queue_filter;
-  const bool use_transparent_priority_filter =
-      pass.use_transparent_priority_filter;
-  const int32_t transparent_priority = pass.transparent_priority;
-
-  std::vector<const DrawCall *> visible_draws;
+void Renderer::PrepareSceneViewDraws(
+    const ScenePassRenderContext &pass, LayerMask view_layer_mask,
+    const FrameParams *view_frame,
+    std::vector<const DrawCall *> *visible_draws) {
   size_t visible_count = 0;
   const bool prepared_parallel = PrepareVisibleDrawsParallel(
-      view_layer_mask, layer_mask, view_frame, frustum_culling,
-      &visible_draws, &visible_count);
+      view_layer_mask, pass.layer_mask, view_frame, pass.frustum_culling,
+      visible_draws, &visible_count);
   if (!prepared_parallel) {
     const auto prepare_start = std::chrono::high_resolution_clock::now();
-    PrepareVisibleDrawsSerial(view_layer_mask, layer_mask, view_frame,
-                              frustum_culling, &visible_draws,
+    PrepareVisibleDrawsSerial(view_layer_mask, pass.layer_mask, view_frame,
+                              pass.frustum_culling, visible_draws,
                               &visible_count);
     const double prepare_ms =
         std::chrono::duration<double, std::milli>(
@@ -5389,26 +5371,30 @@ bool Renderer::RenderSceneView(const ScenePassRenderContext &pass,
           "render.visibility.prepare", "render.visibility", 0, prepare_ms);
     }
   }
-  if (queue_filter != SceneRenderQueueFilter::All) {
-    std::erase_if(visible_draws, [&](const DrawCall *draw) {
+  if (pass.queue_filter != SceneRenderQueueFilter::All) {
+    std::erase_if(*visible_draws, [&](const DrawCall *draw) {
       if (!draw) {
         return true;
       }
       const RenderQueue queue = ResolveDrawRenderQueue(*draw);
       const bool transparent = queue == RenderQueue::Transparent;
-      return queue_filter == SceneRenderQueueFilter::Transparent
+      return pass.queue_filter == SceneRenderQueueFilter::Transparent
                  ? !transparent
                  : transparent;
     });
   }
-  if (use_transparent_priority_filter) {
-    std::erase_if(visible_draws, [&](const DrawCall *draw) {
+  if (pass.use_transparent_priority_filter) {
+    std::erase_if(*visible_draws, [&](const DrawCall *draw) {
       return !draw || ResolveDrawRenderQueue(*draw) !=
                           RenderQueue::Transparent ||
-             ResolveDrawTransparentPriority(*draw) != transparent_priority;
+             ResolveDrawTransparentPriority(*draw) != pass.transparent_priority;
     });
   }
+}
 
+std::vector<DrawCall> Renderer::BuildSceneViewDraws(
+    const ScenePassRenderContext &pass,
+    const std::vector<const DrawCall *> &visible_draws) {
   std::vector<DrawCall> render_draws;
   AutoInstanceBatchResult batch_result;
   double auto_instance_ms = 0.0;
@@ -5416,8 +5402,8 @@ bool Renderer::RenderSceneView(const ScenePassRenderContext &pass,
     const auto auto_instance_start =
         std::chrono::high_resolution_clock::now();
     batch_result = BuildAutoInstancedDraws(
-        visible_draws, shader_pass, color_format, color_attachment_count,
-        has_depth, &render_draws);
+        visible_draws, pass.shader_pass, pass.color_format, pass.color_attachment_count,
+        pass.has_depth, &render_draws);
     auto_instance_ms =
         std::chrono::duration<double, std::milli>(
             std::chrono::high_resolution_clock::now() - auto_instance_start)
@@ -5446,24 +5432,21 @@ bool Renderer::RenderSceneView(const ScenePassRenderContext &pass,
         auto_instance_ms);
   }
 
-  if (!secondary_contents) {
-    for (const DrawCall &draw : render_draws) {
-      ExecuteDrawCall(command_buffer, draw, width, height, viewport,
-                      view_frame, color_format, color_attachment_count,
-                      has_depth, shader_pass);
-    }
-    return true;
-  }
+  return render_draws;
+}
 
+bool Renderer::RecordSceneViewSecondaryDraws(
+    const ScenePassRenderContext &pass, const RenderViewport &viewport,
+    const FrameParams *view_frame, const std::vector<DrawCall> &render_draws) {
   const auto command_prepare_start =
       std::chrono::high_resolution_clock::now();
   std::vector<PreparedDrawCommand> prepared_draws;
   prepared_draws.reserve(render_draws.size());
   for (const DrawCall &draw : render_draws) {
     PreparedDrawCommand prepared;
-    if (PrepareDrawCommand(draw, width, height, viewport, view_frame,
-                           color_format, color_attachment_count, has_depth,
-                           shader_pass, INVALID_PIPELINE, &prepared)) {
+    if (PrepareDrawCommand(draw, pass.width, pass.height, viewport, view_frame,
+                           pass.color_format, pass.color_attachment_count, pass.has_depth,
+                           pass.shader_pass, INVALID_PIPELINE, &prepared)) {
       prepared_draws.push_back(std::move(prepared));
     }
   }
@@ -5482,9 +5465,9 @@ bool Renderer::RenderSceneView(const ScenePassRenderContext &pass,
   }
 
   std::vector<IRHICommandBuffer *> secondaries;
-  if (!RecordPreparedDrawsParallel(command_buffer, prepared_draws,
-                                   rendering_inheritance, &secondaries) ||
-      !command_buffer->ExecuteSecondaryCommandBuffers(secondaries)) {
+  if (!RecordPreparedDrawsParallel(pass.command_buffer, prepared_draws,
+                                   pass.rendering_inheritance, &secondaries) ||
+      !pass.command_buffer->ExecuteSecondaryCommandBuffers(secondaries)) {
     render_threading_stats_.fallback = true;
     render_threading_stats_.fallback_reason =
         "secondary command recording failed";
@@ -5496,6 +5479,27 @@ bool Renderer::RenderSceneView(const ScenePassRenderContext &pass,
     }
   }
   return true;
+}
+
+bool Renderer::RenderSceneView(const ScenePassRenderContext &pass,
+                               const RenderViewport &viewport,
+                               LayerMask view_layer_mask,
+                               const FrameParams *view_frame) {
+  std::vector<const DrawCall *> visible_draws;
+  PrepareSceneViewDraws(pass, view_layer_mask, view_frame, &visible_draws);
+  const std::vector<DrawCall> render_draws =
+      BuildSceneViewDraws(pass, visible_draws);
+  if (!pass.secondary_contents) {
+    for (const DrawCall &draw : render_draws) {
+      ExecuteDrawCall(pass.command_buffer, draw, pass.width, pass.height,
+                      viewport, view_frame, pass.color_format,
+                      pass.color_attachment_count, pass.has_depth,
+                      pass.shader_pass);
+    }
+    return true;
+  }
+  return RecordSceneViewSecondaryDraws(pass, viewport, view_frame,
+                                       render_draws);
 }
 
 bool Renderer::RenderSceneOverlay(
