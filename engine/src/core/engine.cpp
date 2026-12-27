@@ -457,6 +457,66 @@ struct Engine::FrameRunContext {
     return true;
   }
 
+  void ReportFrameSlotStall(double fence_wait_ms, uint64_t target_value,
+                            uint64_t completed_before) {
+    ++engine->severe_frame_slot_stall_count_;
+    const uint64_t completed_after =
+        engine->frame_fence_->GetCompletedValue();
+    const auto diagnostic_time =
+        std::chrono::high_resolution_clock::now();
+    double submission_age_ms = 0.0;
+    if (engine->current_frame_ < engine->frame_submission_times_.size() &&
+        engine->frame_submission_times_[engine->current_frame_]
+                .time_since_epoch()
+                .count() != 0) {
+      submission_age_ms =
+          std::chrono::duration<double, std::milli>(
+              std::chrono::high_resolution_clock::now() -
+              engine->frame_submission_times_[engine->current_frame_])
+              .count();
+    }
+    constexpr auto kWarningInterval = std::chrono::seconds(5);
+    if (engine->last_frame_slot_stall_warning_.time_since_epoch().count() ==
+            0 ||
+        diagnostic_time - engine->last_frame_slot_stall_warning_ >=
+            kWarningInterval) {
+      // Keep severe wait diagnostics available in optimized builds even
+      // when compile-time filtering removes ordinary warning macros.
+      spdlog::warn(
+          "Frame-slot wait warning #{}: slot {} waited {:.2f} ms for "
+          "fence {} (completed {} -> {}, submission age {:.2f} ms, "
+          "slots={}); correlate with queue/presentation scheduling",
+          engine->severe_frame_slot_stall_count_, engine->current_frame_,
+          fence_wait_ms, target_value, completed_before, completed_after,
+          submission_age_ms, engine->frame_fence_values_.size());
+      engine->last_frame_slot_stall_warning_ = diagnostic_time;
+    }
+  }
+
+  void OnFrameSlotReady(uint64_t target_value, uint64_t completed_before,
+                        uint64_t trace_wait_begin,
+                        uint64_t trace_wait_end) {
+    if (engine->gpu_frame_trace_) {
+      engine->gpu_frame_trace_->Collect(
+          engine->current_frame_, target_value, completed_before,
+          engine->frame_fence_->GetCompletedValue(), trace_wait_begin,
+          trace_wait_end, *engine->graphics_queue_);
+    }
+    if (!engine->frame_captures_->Empty())
+      engine->frame_captures_->Poll(engine->frame_fence_->GetCompletedValue());
+    // Frame-local memory may only be recycled after the frame-slot fence has
+    // proved that no in-flight GPU work can still reference it.
+    if (engine->memory_system_) {
+      engine->memory_system_->BeginFrame();
+    }
+    if (engine->renderer_) {
+      engine->renderer_->ResetBindGroupPool(engine->current_frame_);
+    }
+    if (engine->render_assets_) {
+      engine->render_assets_->PollShaderHotReload();
+    }
+  }
+
   bool WaitForFrameSlot() {
     const uint64_t target_value =
         engine->frame_fence_values_[engine->current_frame_];
@@ -479,64 +539,17 @@ struct Engine::FrameRunContext {
           fence_wait_ms);
     }
     if (fence_wait_ms >= 100.0) {
-      ++engine->severe_frame_slot_stall_count_;
-      const uint64_t completed_after =
-          engine->frame_fence_->GetCompletedValue();
-      const auto diagnostic_time =
-          std::chrono::high_resolution_clock::now();
-      double submission_age_ms = 0.0;
-      if (engine->current_frame_ < engine->frame_submission_times_.size() &&
-          engine->frame_submission_times_[engine->current_frame_]
-                  .time_since_epoch()
-                  .count() != 0) {
-        submission_age_ms =
-            std::chrono::duration<double, std::milli>(
-                std::chrono::high_resolution_clock::now() -
-                engine->frame_submission_times_[engine->current_frame_])
-                .count();
-      }
-      constexpr auto kWarningInterval = std::chrono::seconds(5);
-      if (engine->last_frame_slot_stall_warning_.time_since_epoch().count() ==
-              0 ||
-          diagnostic_time - engine->last_frame_slot_stall_warning_ >=
-              kWarningInterval) {
-        // Keep severe wait diagnostics available in optimized builds even
-        // when compile-time filtering removes ordinary warning macros.
-        spdlog::warn(
-            "Frame-slot wait warning #{}: slot {} waited {:.2f} ms for "
-            "fence {} (completed {} -> {}, submission age {:.2f} ms, "
-            "slots={}); correlate with queue/presentation scheduling",
-            engine->severe_frame_slot_stall_count_, engine->current_frame_,
-            fence_wait_ms, target_value, completed_before, completed_after,
-            submission_age_ms, engine->frame_fence_values_.size());
-        engine->last_frame_slot_stall_warning_ = diagnostic_time;
-      }
+      ReportFrameSlotStall(fence_wait_ms, target_value, completed_before);
     }
     if (!fence_ready) {
       LOG_ERROR("Failed to wait for frame slot {}", engine->current_frame_);
       return false;
     }
-    if (engine->gpu_frame_trace_) {
-      engine->gpu_frame_trace_->Collect(
-          engine->current_frame_, target_value, completed_before,
-          engine->frame_fence_->GetCompletedValue(), trace_wait_begin,
-          trace_wait_end, *engine->graphics_queue_);
-    }
-    if (!engine->frame_captures_->Empty())
-      engine->frame_captures_->Poll(engine->frame_fence_->GetCompletedValue());
-    // Frame-local memory may only be recycled after the frame-slot fence has
-    // proved that no in-flight GPU work can still reference it.
-    if (engine->memory_system_) {
-      engine->memory_system_->BeginFrame();
-    }
-    if (engine->renderer_) {
-      engine->renderer_->ResetBindGroupPool(engine->current_frame_);
-    }
-    if (engine->render_assets_) {
-      engine->render_assets_->PollShaderHotReload();
-    }
+    OnFrameSlotReady(target_value, completed_before, trace_wait_begin,
+                     trace_wait_end);
     return true;
   }
+
 
   bool AcquireSwapchainImage() {
     if (!engine->swapchain_->AcquireNextImage(&acquired_image)) {
