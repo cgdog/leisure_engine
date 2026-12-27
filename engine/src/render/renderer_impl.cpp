@@ -714,6 +714,24 @@ struct ForwardPlusTileLayout {
   uint32_t max_lights_per_tile = kForwardPlusFallbackMaxLightsPerTile;
 };
 
+ForwardPlusTileLayout ResolveForwardPlusTileLayout(
+    const ForwardPlusConfig &config, uint32_t render_width,
+    uint32_t render_height) {
+  ForwardPlusTileLayout layout;
+  layout.tile_size = std::max(
+      1u, config.tile_size == 0 ? kForwardPlusDefaultTileSize
+                                : config.tile_size);
+  layout.tile_count_x =
+      std::max(1u, (render_width + layout.tile_size - 1) / layout.tile_size);
+  layout.tile_count_y =
+      std::max(1u, (render_height + layout.tile_size - 1) / layout.tile_size);
+  layout.max_lights_per_tile = std::max(
+      1u, config.max_lights_per_tile == 0
+              ? kForwardPlusFallbackMaxLightsPerTile
+              : config.max_lights_per_tile);
+  return layout;
+}
+
 struct ForwardPlusTileGrid {
   std::vector<GPUForwardTile> tiles;
   std::vector<uint32_t> indices;
@@ -4080,6 +4098,28 @@ bool Renderer::RenderDepthPass(IRHICommandBuffer *command_buffer,
   return command_buffer->EndDepthRendering(desc.depth_texture, desc.layer);
 }
 
+void Renderer::EnsureForwardPlusBuffer(BufferHandle &handle, size_t &capacity,
+                                       size_t size, RHIBufferUsage usage,
+                                       uint32_t structure_stride,
+                                       const void *data) {
+  if (handle == INVALID_BUFFER || capacity < size) {
+    if (handle != INVALID_BUFFER) {
+      DestroyBuffer(handle);
+    }
+    handle = CreateBuffer({
+        .size = size,
+        .usage = usage,
+        .structure_stride = structure_stride,
+        .memory_class = RHIMemoryClass::CpuToGpu,
+        .initial_data = data,
+        .debug_name = "Forward+ frame buffer",
+    });
+    capacity = handle == INVALID_BUFFER ? 0 : size;
+  } else {
+    UpdateBuffer(handle, data, size);
+  }
+}
+
 void Renderer::UpdateForwardPlusBuffers() {
   if (!device_) {
     return;
@@ -4087,23 +4127,12 @@ void Renderer::UpdateForwardPlusBuffers() {
 
   const uint32_t render_width = std::max(1u, GetRenderWidth());
   const uint32_t render_height = std::max(1u, GetRenderHeight());
-  ForwardPlusTileLayout layout;
-  layout.tile_size =
-      std::max(1u, current_frame_data_->forward_plus.tile_size == 0
-                       ? kForwardPlusDefaultTileSize
-                       : current_frame_data_->forward_plus.tile_size);
-  layout.tile_count_x =
-      std::max(1u, (render_width + layout.tile_size - 1) / layout.tile_size);
-  layout.tile_count_y =
-      std::max(1u, (render_height + layout.tile_size - 1) / layout.tile_size);
-  layout.max_lights_per_tile =
-      std::max(1u, current_frame_data_->forward_plus.max_lights_per_tile == 0
-                       ? kForwardPlusFallbackMaxLightsPerTile
-                       : current_frame_data_->forward_plus.max_lights_per_tile);
+  const ForwardPlusConfig &config = current_frame_data_->forward_plus;
+  const ForwardPlusTileLayout layout =
+      ResolveForwardPlusTileLayout(config, render_width, render_height);
   const uint32_t max_lights =
-      std::max(1u, current_frame_data_->forward_plus.max_lights == 0
-                       ? kForwardPlusFallbackMaxLights
-                       : current_frame_data_->forward_plus.max_lights);
+      std::max(1u, config.max_lights == 0 ? kForwardPlusFallbackMaxLights
+                                          : config.max_lights);
 
   const std::vector<GPUForwardLight> lights =
       BuildForwardPlusLights(*current_frame_data_, max_lights);
@@ -4112,41 +4141,24 @@ void Renderer::UpdateForwardPlusBuffers() {
   const GPUForwardPlusFrame gpu_frame = BuildForwardPlusFrameUniforms(
       *current_frame_data_, lights, layout, render_width, render_height);
 
-  auto ensure_buffer = [&](BufferHandle *handle, size_t *capacity, size_t size,
-                           RHIBufferUsage usage, uint32_t structure_stride,
-                           const void *data) {
-    if (*handle == INVALID_BUFFER || *capacity < size) {
-      if (*handle != INVALID_BUFFER) {
-        DestroyBuffer(*handle);
-      }
-      *handle = CreateBuffer({
-          .size = size,
-          .usage = usage,
-          .structure_stride = structure_stride,
-          .memory_class = RHIMemoryClass::CpuToGpu,
-          .initial_data = data,
-          .debug_name = "Forward+ frame buffer",
-      });
-      *capacity = *handle == INVALID_BUFFER ? 0 : size;
-    } else {
-      UpdateBuffer(*handle, data, size);
-    }
-  };
-
-  ensure_buffer(&forward_plus_frame_buffer_, &forward_plus_frame_capacity_,
-                 sizeof(gpu_frame), RHIBufferUsage::Uniform, 0, &gpu_frame);
+  EnsureForwardPlusBuffer(forward_plus_frame_buffer_,
+                          forward_plus_frame_capacity_, sizeof(gpu_frame),
+                          RHIBufferUsage::Uniform, 0, &gpu_frame);
   const size_t lights_size = sizeof(GPUForwardLight) * lights.size();
-  ensure_buffer(&forward_plus_lights_buffer_, &forward_plus_lights_capacity_,
-                 lights_size, RHIBufferUsage::Storage,
-                 sizeof(GPUForwardLight), lights.data());
+  EnsureForwardPlusBuffer(forward_plus_lights_buffer_,
+                          forward_plus_lights_capacity_, lights_size,
+                          RHIBufferUsage::Storage, sizeof(GPUForwardLight),
+                          lights.data());
   const size_t tiles_size = sizeof(GPUForwardTile) * tile_grid.tiles.size();
-  ensure_buffer(&forward_plus_tiles_buffer_, &forward_plus_tiles_capacity_,
-                 tiles_size, RHIBufferUsage::Storage,
-                 sizeof(GPUForwardTile), tile_grid.tiles.data());
+  EnsureForwardPlusBuffer(forward_plus_tiles_buffer_,
+                          forward_plus_tiles_capacity_, tiles_size,
+                          RHIBufferUsage::Storage, sizeof(GPUForwardTile),
+                          tile_grid.tiles.data());
   const size_t indices_size = sizeof(uint32_t) * tile_grid.indices.size();
-  ensure_buffer(&forward_plus_indices_buffer_, &forward_plus_indices_capacity_,
-                 indices_size, RHIBufferUsage::Storage, sizeof(uint32_t),
-                 tile_grid.indices.data());
+  EnsureForwardPlusBuffer(forward_plus_indices_buffer_,
+                          forward_plus_indices_capacity_, indices_size,
+                          RHIBufferUsage::Storage, sizeof(uint32_t),
+                          tile_grid.indices.data());
 }
 
 bool Renderer::BeginColorPass(

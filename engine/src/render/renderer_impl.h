@@ -637,6 +637,10 @@ private:
   bool EndBackbufferPass(IRHICommandBuffer *command_buffer,
                          uint32_t image_index);
   void UpdateForwardPlusBuffers();
+  void EnsureForwardPlusBuffer(BufferHandle &handle, size_t &capacity,
+                               size_t size, RHIBufferUsage usage,
+                               uint32_t structure_stride,
+                               const void *data);
   void DeclareFrameSampledTextures(RenderGraphPassBuilder &builder) const;
   void AddDefaultFramePasses(RenderGraph *graph, uint32_t image_index);
   SceneRenderGraphOutputs AddForwardScenePasses(RenderGraph *graph, uint32_t image_index,
