@@ -94,6 +94,11 @@ private:
   void RecordCubeUploadCommands(VkCommandBuffer cmd_buffer,
                                 VkBuffer staging_buffer,
                                 size_t face_size_bytes) const;
+  bool CreateTextureStagingBuffer(const void *data, size_t image_size,
+                                  VkBuffer *out_buffer,
+                                  VmaAllocation *out_allocation);
+  void RecordTextureUploadCommands(VkCommandBuffer cmd_buffer,
+                                   VkBuffer staging_buffer) const;
   void UploadSubresources(const RHITextureDataDesc &desc);
   bool CopyTextureToStagingBuffer(VkBuffer staging_buffer, uint32_t mip_level,
                                   uint32_t layer, uint32_t mip_width,

@@ -756,34 +756,11 @@ void VulkanRHITexture::UploadData(const void *data) {
   size_t image_size =
       static_cast<size_t>(width_) * height_ * BytesPerPixel(format_);
 
-  // Create staging buffer
-  VkBuffer staging_buffer;
-  VmaAllocation staging_allocation;
-
-  VkBufferCreateInfo buffer_info{};
-  buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-  buffer_info.size = image_size;
-  buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-  buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
-  VmaAllocationCreateInfo staging_alloc_info{};
-  staging_alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
-  staging_alloc_info.flags =
-      VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
-
-  if (vmaCreateBuffer(allocator_, &buffer_info, &staging_alloc_info,
-                      &staging_buffer, &staging_allocation,
-                      nullptr) != VK_SUCCESS) {
-    LOG_ERROR("Failed to create staging buffer for texture upload");
+  VkBuffer staging_buffer = VK_NULL_HANDLE;
+  VmaAllocation staging_allocation = VK_NULL_HANDLE;
+  if (!CreateTextureStagingBuffer(data, image_size, &staging_buffer,
+                                  &staging_allocation)) {
     return;
-  }
-
-  // Copy data to staging buffer
-  void *mapped_data;
-  if (vmaMapMemory(allocator_, staging_allocation, &mapped_data) ==
-      VK_SUCCESS) {
-    std::memcpy(mapped_data, data, image_size);
-    vmaUnmapMemory(allocator_, staging_allocation);
   }
 
   // Create temporary command buffer for copy
@@ -802,6 +779,63 @@ void VulkanRHITexture::UploadData(const void *data) {
 
   vkBeginCommandBuffer(cmd_buffer, &begin_info);
 
+  RecordTextureUploadCommands(cmd_buffer, staging_buffer);
+
+
+  // Submit
+  VkSubmitInfo submit_info{};
+  submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+  submit_info.commandBufferCount = 1;
+  submit_info.pCommandBuffers = &cmd_buffer;
+
+  vkQueueSubmit(graphics_queue_, 1, &submit_info, VK_NULL_HANDLE);
+  vkQueueWaitIdle(graphics_queue_);
+
+  vkFreeCommandBuffers(logical_device_, command_pool_, 1, &cmd_buffer);
+
+  // Destroy staging buffer
+  vmaDestroyBuffer(allocator_, staging_buffer, staging_allocation);
+}
+bool VulkanRHITexture::CreateTextureStagingBuffer(
+    const void *data, size_t image_size, VkBuffer *out_buffer,
+    VmaAllocation *out_allocation) {
+  // Create staging buffer
+  VkBuffer staging_buffer = VK_NULL_HANDLE;
+  VmaAllocation staging_allocation = VK_NULL_HANDLE;
+
+  VkBufferCreateInfo buffer_info{};
+  buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+  buffer_info.size = image_size;
+  buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+  buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+  VmaAllocationCreateInfo staging_alloc_info{};
+  staging_alloc_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
+  staging_alloc_info.flags =
+      VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+
+  if (vmaCreateBuffer(allocator_, &buffer_info, &staging_alloc_info,
+                      &staging_buffer, &staging_allocation,
+                      nullptr) != VK_SUCCESS) {
+    LOG_ERROR("Failed to create staging buffer for texture upload");
+    return false;
+  }
+
+  // Copy data to staging buffer
+  void *mapped_data;
+  if (vmaMapMemory(allocator_, staging_allocation, &mapped_data) ==
+      VK_SUCCESS) {
+    std::memcpy(mapped_data, data, image_size);
+    vmaUnmapMemory(allocator_, staging_allocation);
+  }
+
+  *out_buffer = staging_buffer;
+  *out_allocation = staging_allocation;
+  return true;
+}
+
+void VulkanRHITexture::RecordTextureUploadCommands(
+    VkCommandBuffer cmd_buffer, VkBuffer staging_buffer) const {
   // Transition image to TRANSFER_DST_OPTIMAL
   VkImageMemoryBarrier barrier{};
   barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -848,20 +882,6 @@ void VulkanRHITexture::UploadData(const void *data) {
                        nullptr, 1, &barrier);
 
   vkEndCommandBuffer(cmd_buffer);
-
-  // Submit
-  VkSubmitInfo submit_info{};
-  submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-  submit_info.commandBufferCount = 1;
-  submit_info.pCommandBuffers = &cmd_buffer;
-
-  vkQueueSubmit(graphics_queue_, 1, &submit_info, VK_NULL_HANDLE);
-  vkQueueWaitIdle(graphics_queue_);
-
-  vkFreeCommandBuffers(logical_device_, command_pool_, 1, &cmd_buffer);
-
-  // Destroy staging buffer
-  vmaDestroyBuffer(allocator_, staging_buffer, staging_allocation);
 }
 
 namespace {
