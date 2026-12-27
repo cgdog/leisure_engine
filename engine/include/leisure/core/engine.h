@@ -664,6 +664,9 @@ namespace leisure {
         bool InitializeRuntimeServices(const EngineConfig& config);
         bool ValidateRevealConfiguration(
             const EngineConfig& config, EngineInitializationResult* failure);
+        void PrepareInitialPresentationState(const EngineConfig& config);
+        bool InitializeSubsystems(const EngineConfig& config,
+                                  EngineInitializationResult* failure);
         bool InitializeWindow(const EngineConfig& config);
         WindowConfig BuildWindowConfig(const EngineConfig& config);
         void InstallWindowCallbacks();

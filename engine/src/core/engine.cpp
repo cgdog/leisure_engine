@@ -1250,6 +1250,55 @@ bool Engine::ValidateRevealConfiguration(
   return true;
 }
 
+void Engine::PrepareInitialPresentationState(const EngineConfig &config) {
+  const auto reveal_state = detail::ResolveWindowRevealStartup(
+      config.window_initially_visible,
+      config.window_reveal_after_first_present,
+      config.external_macos_metal_layer != nullptr,
+      kDeferWindowsShellIntegrationsForFirstPresent);
+  window_reveal_after_first_present_pending_ =
+      reveal_state.reveal_pending;
+  window_external_cover_visible_frame_pending_ = false;
+  window_external_cover_visible_frame_rendered_ = false;
+  pending_framebuffer_resize_.store(0, std::memory_order_relaxed);
+  transparent_presentation_state_ = {
+      .capable = config.window_transparency_capable ||
+                 config.window_transparent,
+      .desired = config.window_transparent,
+      .committed = config.window_transparent,
+  };
+}
+
+bool Engine::InitializeSubsystems(
+    const EngineConfig &config, EngineInitializationResult *failure) {
+  if (!InitializeRuntimeServices(config)) {
+    *failure = FailInitialization(EngineInitializationStage::RuntimeServices,
+                                  "Failed to initialize runtime services");
+    return false;
+  }
+  if (!InitializeWindow(config)) {
+    *failure = FailInitialization(EngineInitializationStage::Window,
+                                  "Failed to initialize the platform window");
+    return false;
+  }
+  if (!InitializeGraphics(config)) {
+    *failure = FailInitialization(EngineInitializationStage::Graphics,
+                                  "Failed to initialize graphics services");
+    return false;
+  }
+  if (!InitializeUserInterfaces(config)) {
+    *failure = FailInitialization(EngineInitializationStage::UserInterfaces,
+                                  "Failed to initialize user interfaces");
+    return false;
+  }
+  if (!FinalizeInitialization()) {
+    *failure = FailInitialization(EngineInitializationStage::Finalization,
+                                  "Failed to finalize Engine initialization");
+    return false;
+  }
+  return true;
+}
+
 EngineInitializationResult Engine::Initialize(const EngineConfig &config) {
   LOG_INFO("Engine Initialize()");
 
@@ -1271,41 +1320,9 @@ EngineInitializationResult Engine::Initialize(const EngineConfig &config) {
     return failure;
   }
 
-  const auto reveal_state = detail::ResolveWindowRevealStartup(
-      config.window_initially_visible,
-      config.window_reveal_after_first_present,
-      config.external_macos_metal_layer != nullptr,
-      kDeferWindowsShellIntegrationsForFirstPresent);
-  window_reveal_after_first_present_pending_ =
-      reveal_state.reveal_pending;
-  window_external_cover_visible_frame_pending_ = false;
-  window_external_cover_visible_frame_rendered_ = false;
-  pending_framebuffer_resize_.store(0, std::memory_order_relaxed);
-  transparent_presentation_state_ = {
-      .capable = config.window_transparency_capable ||
-                 config.window_transparent,
-      .desired = config.window_transparent,
-      .committed = config.window_transparent,
-  };
-  if (!InitializeRuntimeServices(config)) {
-    return FailInitialization(EngineInitializationStage::RuntimeServices,
-                              "Failed to initialize runtime services");
-  }
-  if (!InitializeWindow(config)) {
-    return FailInitialization(EngineInitializationStage::Window,
-                              "Failed to initialize the platform window");
-  }
-  if (!InitializeGraphics(config)) {
-    return FailInitialization(EngineInitializationStage::Graphics,
-                              "Failed to initialize graphics services");
-  }
-  if (!InitializeUserInterfaces(config)) {
-    return FailInitialization(EngineInitializationStage::UserInterfaces,
-                              "Failed to initialize user interfaces");
-  }
-  if (!FinalizeInitialization()) {
-    return FailInitialization(EngineInitializationStage::Finalization,
-                              "Failed to finalize Engine initialization");
+  PrepareInitialPresentationState(config);
+  if (!InitializeSubsystems(config, &failure)) {
+    return failure;
   }
 
   state_ = EngineState::Ready;
