@@ -3794,106 +3794,99 @@ bool ResourceManager::ResolveKTX2UploadFormat(
   return true;
 }
 
-std::unique_ptr<Texture>
-ResourceManager::LoadKTX2TextureFromFile(const std::string &path) {
-  ktxTexture2 *raw_texture = nullptr;
-  KTX_error_code result = ktxTexture2_CreateFromNamedFile(
-      path.c_str(), KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &raw_texture);
-  if (result != KTX_SUCCESS || !raw_texture) {
-    SetLastError("Failed to load KTX2 '" + path +
-                 "': " + ktxErrorString(result));
-    LOG_ERROR("Failed to load KTX2: {} - {}", path, ktxErrorString(result));
-    return nullptr;
-  }
-
-  auto destroy_ktx_texture = [](ktxTexture2 *texture) {
-    if (texture) {
-      ktxTexture_Destroy(ktxTexture(texture));
-    }
-  };
-  std::unique_ptr<ktxTexture2, decltype(destroy_ktx_texture)> ktx_texture(
-      raw_texture, destroy_ktx_texture);
-
+bool ResourceManager::ValidateKTX2TextureOrientation(
+    const ktxTexture2 &texture, const std::string &path) {
   // Leisure's canonical sampled-texture convention is S right, T down. KTX
   // metadata describes logical orientation, but block-compressed payloads
   // cannot be flipped in place without a decode/re-encode path. Reject a
   // non-canonical asset explicitly instead of applying backend-specific UV or
   // cube-face fixes that would diverge across D3D12, Vulkan, and Metal.
-  if (ktx_texture->orientation.x != KTX_ORIENT_X_RIGHT ||
-      (ktx_texture->numDimensions >= 2 &&
-       ktx_texture->orientation.y != KTX_ORIENT_Y_DOWN)) {
-    const std::string orientation =
-        std::string("S=") +
-        static_cast<char>(ktx_texture->orientation.x) + ",T=" +
-        static_cast<char>(ktx_texture->orientation.y);
-    SetLastError("Unsupported KTX2 orientation " + orientation + " in " +
-                 path + "; Leisure requires S=r,T=d");
-    LOG_ERROR("Unsupported KTX2 orientation {} in {}; expected S=r,T=d",
-              orientation, path);
-    return nullptr;
+  if (texture.orientation.x == KTX_ORIENT_X_RIGHT &&
+      (texture.numDimensions < 2 ||
+       texture.orientation.y == KTX_ORIENT_Y_DOWN)) {
+    return true;
   }
+  const std::string orientation =
+      std::string("S=") + static_cast<char>(texture.orientation.x) +
+      ",T=" + static_cast<char>(texture.orientation.y);
+  SetLastError("Unsupported KTX2 orientation " + orientation + " in " + path +
+               "; Leisure requires S=r,T=d");
+  LOG_ERROR("Unsupported KTX2 orientation {} in {}; expected S=r,T=d",
+            orientation, path);
+  return false;
+}
 
-  if (ktxTexture2_NeedsTranscoding(ktx_texture.get())) {
-    const KTX2TranscodeTargetChoice target = ChooseKTX2TranscodeTarget(device_);
-    if (!target.supported) {
-      SetLastError("No sampled uploadable KTX2 transcode target is supported "
-                   "for " +
-                   path + " (" +
-                   DescribeRGBA32KTXFallbackFeatureState(device_) + ")");
-      LOG_ERROR("No sampled uploadable KTX2 transcode target is supported "
-                "for {} ({})",
-                path, DescribeRGBA32KTXFallbackFeatureState(device_));
-      return nullptr;
-    }
-    LOG_INFO("Transcoding KTX2 texture {} to {}", path, target.name);
-    result = ktxTexture2_TranscodeBasis(ktx_texture.get(),
-                                        ToKTXTranscodeFormat(target.target), 0);
-    if (result != KTX_SUCCESS) {
-      SetLastError("Failed to transcode KTX2 '" + path +
-                   "': " + ktxErrorString(result));
-      LOG_ERROR("Failed to transcode KTX2: {} - {}", path,
-                ktxErrorString(result));
-      return nullptr;
-    }
+bool ResourceManager::TranscodeKTX2Texture(ktxTexture2 *texture,
+                                           const std::string &path) {
+  if (!ktxTexture2_NeedsTranscoding(texture)) {
+    return true;
   }
+  const KTX2TranscodeTargetChoice target = ChooseKTX2TranscodeTarget(device_);
+  if (!target.supported) {
+    SetLastError("No sampled uploadable KTX2 transcode target is supported "
+                 "for " + path + " (" +
+                 DescribeRGBA32KTXFallbackFeatureState(device_) + ")");
+    LOG_ERROR("No sampled uploadable KTX2 transcode target is supported "
+              "for {} ({})",
+              path, DescribeRGBA32KTXFallbackFeatureState(device_));
+    return false;
+  }
+  LOG_INFO("Transcoding KTX2 texture {} to {}", path, target.name);
+  const KTX_error_code result = ktxTexture2_TranscodeBasis(
+      texture, ToKTXTranscodeFormat(target.target), 0);
+  if (result != KTX_SUCCESS) {
+    SetLastError("Failed to transcode KTX2 '" + path +
+                 "': " + ktxErrorString(result));
+    LOG_ERROR("Failed to transcode KTX2: {} - {}", path,
+              ktxErrorString(result));
+    return false;
+  }
+  return true;
+}
 
+bool ResourceManager::BuildKTX2TextureData(ktxTexture2 *texture,
+                                           const std::string &path,
+                                           RHITextureDataDesc *desc) {
   RHIFormat format = RHIFormat::R8G8B8A8_UNORM;
   uint32_t layer_count = 1;
-  if (!ResolveKTX2UploadFormat(ktx_texture->vkFormat,
-                               ktx_texture->baseDepth,
-                               ktx_texture->numFaces, ktx_texture->numLayers,
-                               path, &format, &layer_count)) {
-    return nullptr;
+  if (!ResolveKTX2UploadFormat(texture->vkFormat, texture->baseDepth,
+                               texture->numFaces, texture->numLayers, path,
+                               &format, &layer_count)) {
+    return false;
   }
 
-  ktxTexture *base_texture = ktxTexture(ktx_texture.get());
+  ktxTexture *base_texture = ktxTexture(texture);
   uint8_t *data = ktxTexture_GetData(base_texture);
   if (!data) {
     SetLastError("KTX2 texture has no image data: " + path);
     LOG_ERROR("KTX2 texture has no image data: {}", path);
-    return nullptr;
+    return false;
   }
 
-  RHITextureDataDesc desc;
-  desc.width = ktx_texture->baseWidth;
-  desc.height = std::max(1u, ktx_texture->baseHeight);
-  desc.layers = layer_count * ktx_texture->numFaces;
-  desc.mip_levels = std::max(1u, ktx_texture->numLevels);
-  desc.format = format;
-  desc.usage = RHITextureUsage::Sampled;
-  desc.cube_compatible = ktx_texture->numFaces == 6 && layer_count == 1;
-  desc.subresources.reserve(static_cast<size_t>(desc.mip_levels) * desc.layers);
+  desc->width = texture->baseWidth;
+  desc->height = std::max(1u, texture->baseHeight);
+  desc->layers = layer_count * texture->numFaces;
+  desc->mip_levels = std::max(1u, texture->numLevels);
+  desc->format = format;
+  desc->usage = RHITextureUsage::Sampled;
+  desc->cube_compatible = texture->numFaces == 6 && layer_count == 1;
+  desc->subresources.reserve(static_cast<size_t>(desc->mip_levels) *
+                             desc->layers);
 
   const KTX_error_code subresource_result = AppendKTX2Subresources(
-      desc, base_texture, ktx_texture->numFaces, layer_count, data);
+      *desc, base_texture, texture->numFaces, layer_count, data);
   if (subresource_result != KTX_SUCCESS) {
     SetLastError("Failed to get KTX2 image offset for '" + path +
                  "': " + ktxErrorString(subresource_result));
     LOG_ERROR("Failed to get KTX2 image offset: {} - {}", path,
               ktxErrorString(subresource_result));
-    return nullptr;
+    return false;
   }
+  return true;
+}
 
+std::unique_ptr<Texture> ResourceManager::CreateTextureFromKTX2Data(
+    const std::string &path, const RHITextureDataDesc &desc) {
   auto texture = std::make_unique<Texture>();
   texture->path_ = path;
   texture->info_.width = desc.width;
@@ -3919,10 +3912,45 @@ ResourceManager::LoadKTX2TextureFromFile(const std::string &path) {
     LOG_ERROR("Failed to create GPU texture for KTX2: {}", path);
     return nullptr;
   }
+  return texture;
+}
+
+std::unique_ptr<Texture>
+ResourceManager::LoadKTX2TextureFromFile(const std::string &path) {
+  ktxTexture2 *raw_texture = nullptr;
+  KTX_error_code result = ktxTexture2_CreateFromNamedFile(
+      path.c_str(), KTX_TEXTURE_CREATE_LOAD_IMAGE_DATA_BIT, &raw_texture);
+  if (result != KTX_SUCCESS || !raw_texture) {
+    SetLastError("Failed to load KTX2 '" + path +
+                 "': " + ktxErrorString(result));
+    LOG_ERROR("Failed to load KTX2: {} - {}", path, ktxErrorString(result));
+    return nullptr;
+  }
+
+  auto destroy_ktx_texture = [](ktxTexture2 *texture) {
+    if (texture) {
+      ktxTexture_Destroy(ktxTexture(texture));
+    }
+  };
+  std::unique_ptr<ktxTexture2, decltype(destroy_ktx_texture)> ktx_texture(
+      raw_texture, destroy_ktx_texture);
+
+  if (!ValidateKTX2TextureOrientation(*ktx_texture, path) ||
+      !TranscodeKTX2Texture(ktx_texture.get(), path)) {
+    return nullptr;
+  }
+  RHITextureDataDesc desc;
+  if (!BuildKTX2TextureData(ktx_texture.get(), path, &desc)) {
+    return nullptr;
+  }
+  std::unique_ptr<Texture> texture = CreateTextureFromKTX2Data(path, desc);
+  if (!texture) {
+    return nullptr;
+  }
 
   LOG_INFO("KTX2 loaded: {} ({}x{}, {} layer(s), {} mip(s), format={})", path,
            desc.width, desc.height, desc.layers, desc.mip_levels,
-           static_cast<uint32_t>(format));
+           static_cast<uint32_t>(desc.format));
   return texture;
 }
 

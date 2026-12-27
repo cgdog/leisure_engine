@@ -20,6 +20,7 @@
 #include <vector>
 
 struct ufbx_scene;
+struct ktxTexture2;
 
 namespace tinygltf {
 class Model;
@@ -819,6 +820,13 @@ private:
                                                  TextureMipSemantic semantic);
   std::unique_ptr<Texture> LoadEXRTextureFromFile(const std::string &path);
   std::unique_ptr<Texture> LoadKTX2TextureFromFile(const std::string &path);
+  bool ValidateKTX2TextureOrientation(const ktxTexture2 &texture,
+                                      const std::string &path);
+  bool TranscodeKTX2Texture(ktxTexture2 *texture, const std::string &path);
+  bool BuildKTX2TextureData(ktxTexture2 *texture, const std::string &path,
+                            RHITextureDataDesc *desc);
+  std::unique_ptr<Texture> CreateTextureFromKTX2Data(
+      const std::string &path, const RHITextureDataDesc &desc);
   bool ResolveKTX2UploadFormat(uint32_t vk_format, uint32_t base_depth,
                                uint32_t num_faces, uint32_t num_layers,
                                const std::string &path, RHIFormat *format,
