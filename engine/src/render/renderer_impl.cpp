@@ -7028,95 +7028,70 @@ bool Renderer::MergeShaderLayouts(ShaderLayout &merged,
   return true;
 }
 
+template <typename T>
+void CopyBuiltinPushProperty(std::vector<uint8_t> &push_data,
+                             const ShaderLayout &layout, const char *name,
+                             const T &value) {
+  if (const auto *property = FindProperty(layout, name)) {
+    CopyPropertyValue(push_data, property, value);
+  }
+}
+
 void Renderer::FillBuiltinPushConstants(
     std::vector<uint8_t> &push_data, const ShaderLayout &layout,
     const DrawCall &draw_call, const FrameParams *frame_override) const {
   const FrameParams &frame =
       frame_override ? *frame_override : current_frame_data_->frame;
-  const Mat4 &world_matrix = draw_call.model_matrix;
-  if (const auto *property = FindProperty(layout, "modelMatrix")) {
-    CopyPropertyValue(push_data, property, world_matrix);
-  }
-  if (const auto *property = FindProperty(layout, "viewProjMatrix")) {
-    CopyPropertyValue(push_data, property, frame.view_proj);
-  }
-  if (const auto *property = FindProperty(layout, "viewMatrix")) {
-    CopyPropertyValue(push_data, property, frame.view);
-  }
-  if (const auto *property = FindProperty(layout, "projectionMatrix")) {
-    CopyPropertyValue(push_data, property, frame.projection);
-  }
+  CopyBuiltinPushProperty(push_data, layout, "modelMatrix",
+                          draw_call.model_matrix);
+  CopyBuiltinPushProperty(push_data, layout, "viewProjMatrix", frame.view_proj);
+  CopyBuiltinPushProperty(push_data, layout, "viewMatrix", frame.view);
+  CopyBuiltinPushProperty(push_data, layout, "projectionMatrix",
+                          frame.projection);
   if (const auto *property = FindProperty(layout, "inverseViewProjMatrix")) {
-    const Mat4 inverse_view_proj = Inverse(frame.view_proj);
-    CopyPropertyValue(push_data, property, inverse_view_proj);
+    CopyPropertyValue(push_data, property, Inverse(frame.view_proj));
   }
-  if (const auto *property = FindProperty(layout, "cameraPos")) {
-    const Vec3 &camera_pos = frame.camera_pos;
-    CopyPropertyValue(push_data, property, camera_pos);
-  }
-  if (const auto *property = FindProperty(layout, "time")) {
-    CopyPropertyValue(push_data, property, frame.time);
-  }
-  // Refractive materials expose the two existing projection depth terms in
-  // otherwise unused slots of their portable 256-byte push layout. Keeping
-  // the values renderer-owned prevents application materials from drifting
-  // away from the projection that produced the sampled scene depth.
-  if (const auto *property = FindProperty(layout, "projectionDepthA")) {
-    CopyPropertyValue(push_data, property, frame.projection[2][2]);
-  }
-  if (const auto *property = FindProperty(layout, "projectionDepthB")) {
-    CopyPropertyValue(push_data, property, frame.projection[3][2]);
-  }
+  CopyBuiltinPushProperty(push_data, layout, "cameraPos", frame.camera_pos);
+  CopyBuiltinPushProperty(push_data, layout, "time", frame.time);
+  // Refractive materials expose the two projection depth terms in otherwise
+  // unused slots of their portable 256-byte push layout; renderer-owned values
+  // keep application materials aligned with sampled scene depth.
+  CopyBuiltinPushProperty(push_data, layout, "projectionDepthA",
+                          frame.projection[2][2]);
+  CopyBuiltinPushProperty(push_data, layout, "projectionDepthB",
+                          frame.projection[3][2]);
   if (!current_frame_data_->directional_lights.empty()) {
     const DirectionalLight &light =
         current_frame_data_->directional_lights.front();
-    if (const auto *property = FindProperty(layout, "lightDir")) {
-      CopyPropertyValue(push_data, property, light.direction);
-    }
-    if (const auto *property = FindProperty(layout, "lightColor")) {
-      CopyPropertyValue(push_data, property, light.color);
-    }
-    if (const auto *property = FindProperty(layout, "lightIntensity")) {
-      CopyPropertyValue(push_data, property, light.intensity);
-    }
+    CopyBuiltinPushProperty(push_data, layout, "lightDir", light.direction);
+    CopyBuiltinPushProperty(push_data, layout, "lightColor", light.color);
+    CopyBuiltinPushProperty(push_data, layout, "lightIntensity",
+                            light.intensity);
   }
-  if (const auto *property = FindProperty(layout, "ambientColor")) {
-    CopyPropertyValue(push_data, property, current_frame_data_->ambient.color);
-  }
-  if (const auto *property = FindProperty(layout, "iblIntensity")) {
-    CopyPropertyValue(push_data, property,
-                      current_frame_data_->environment.intensity);
-  }
-  if (const auto *property = FindProperty(layout, "useIBL")) {
-    const int32_t use_ibl =
-        current_frame_data_->environment.irradiance != INVALID_TEXTURE &&
-                current_frame_data_->environment.prefiltered !=
-                    INVALID_TEXTURE &&
-                current_frame_data_->environment.brdf_lut != INVALID_TEXTURE
-            ? 1
-            : 0;
-    CopyPropertyValue(push_data, property, use_ibl);
-  }
-  if (const auto *property = FindProperty(layout, "fogColor")) {
-    CopyPropertyValue(push_data, property, current_frame_data_->fog.color);
-  }
-  if (const auto *property = FindProperty(layout, "fogDensity")) {
-    CopyPropertyValue(push_data, property, current_frame_data_->fog.density);
-  }
-  if (const auto *property = FindProperty(layout, "fogStart")) {
-    CopyPropertyValue(push_data, property, current_frame_data_->fog.start);
-  }
-  if (const auto *property = FindProperty(layout, "fogEnd")) {
-    CopyPropertyValue(push_data, property, current_frame_data_->fog.end);
-  }
+  CopyBuiltinPushProperty(push_data, layout, "ambientColor",
+                          current_frame_data_->ambient.color);
+  CopyBuiltinPushProperty(push_data, layout, "iblIntensity",
+                          current_frame_data_->environment.intensity);
+  const int32_t use_ibl =
+      current_frame_data_->environment.irradiance != INVALID_TEXTURE &&
+              current_frame_data_->environment.prefiltered != INVALID_TEXTURE &&
+              current_frame_data_->environment.brdf_lut != INVALID_TEXTURE
+          ? 1
+          : 0;
+  CopyBuiltinPushProperty(push_data, layout, "useIBL", use_ibl);
+  CopyBuiltinPushProperty(push_data, layout, "fogColor",
+                          current_frame_data_->fog.color);
+  CopyBuiltinPushProperty(push_data, layout, "fogDensity",
+                          current_frame_data_->fog.density);
+  CopyBuiltinPushProperty(push_data, layout, "fogStart",
+                          current_frame_data_->fog.start);
+  CopyBuiltinPushProperty(push_data, layout, "fogEnd",
+                          current_frame_data_->fog.end);
   const int32_t use_fog = current_frame_data_->fog.enabled ? 1 : 0;
-  if (const auto *property = FindProperty(layout, "useFog")) {
-    CopyPropertyValue(push_data, property, use_fog);
-  }
-  if (const auto *property = FindProperty(layout, "fogEnabled")) {
-    CopyPropertyValue(push_data, property, use_fog);
-  }
+  CopyBuiltinPushProperty(push_data, layout, "useFog", use_fog);
+  CopyBuiltinPushProperty(push_data, layout, "fogEnabled", use_fog);
 }
+
 
 void Renderer::ApplyMaterialPushConstants(
     std::vector<uint8_t> &push_data, const ShaderLayout &layout,
