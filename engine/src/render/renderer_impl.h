@@ -588,6 +588,11 @@ private:
   void RetireMaterialShaderResource(MaterialShaderResource resource);
   void ReleaseRetiredShaderResources(uint32_t frame_index);
   void DestroyMaterialShaderResource(MaterialShaderResource *resource);
+  const Material *FindRootMaterial(MaterialHandle material) const;
+  void MigrateMaterialsToReloadedShader(
+      ShaderHandle shader, const MaterialShaderResource &resource);
+  void MigrateMaterialInstancesToReloadedShader(
+      ShaderHandle shader, const MaterialShaderResource &resource);
   bool ResolveMaterialResourceRecursive(
       MaterialHandle handle, Material *resolved,
       std::unordered_set<MaterialHandle> *resolving) const;

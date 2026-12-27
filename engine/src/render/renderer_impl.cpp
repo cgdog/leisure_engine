@@ -2272,6 +2272,87 @@ bool Renderer::ResolveMaterialResourceRecursive(
   return true;
 }
 
+const Material *Renderer::FindRootMaterial(MaterialHandle material) const {
+  std::unordered_set<MaterialHandle> visited;
+  while (material != INVALID_MATERIAL && visited.insert(material).second) {
+    const auto base = materials_.find(material);
+    if (base != materials_.end()) {
+      return &base->second;
+    }
+    const auto parent = material_instances_.find(material);
+    if (parent == material_instances_.end()) {
+      break;
+    }
+    material = parent->second.GetParent();
+  }
+  return nullptr;
+}
+
+void Renderer::MigrateMaterialsToReloadedShader(
+    ShaderHandle shader, const MaterialShaderResource &resource) {
+  for (auto &[material_handle, material] : materials_) {
+    if (material.GetShader() != shader) {
+      continue;
+    }
+    MaterialParameters migrated;
+    MaterialSchemaMigrationReport report;
+    std::string diagnostic;
+    if (!MigrateShaderMaterialParameters(resource.desc, material.GetParameters(),
+                                         &migrated, &report, &diagnostic)) {
+      continue;
+    }
+    material.GetParameters() = std::move(migrated);
+    material.SetShaderVersion(resource.version);
+    const std::vector<std::string> enabled = material.GetEnabledKeywords();
+    for (const std::string &keyword : enabled) {
+      if (std::find(resource.desc.keywords.begin(), resource.desc.keywords.end(),
+                    keyword) == resource.desc.keywords.end()) {
+        material.DisableKeyword(keyword);
+      }
+    }
+    if (report.IsLossy()) {
+      ReportMaterialMigrationOnce(
+          "resource-reload:" + std::to_string(material_handle.ToPacked()) +
+              ':' + std::to_string(resource.version),
+          diagnostic);
+    }
+  }
+}
+
+void Renderer::MigrateMaterialInstancesToReloadedShader(
+    ShaderHandle shader, const MaterialShaderResource &resource) {
+  for (auto &[instance_handle, instance] : material_instances_) {
+    const Material *root_material = FindRootMaterial(instance.GetParent());
+    if (!root_material || root_material->GetShader() != shader) {
+      continue;
+    }
+    MaterialParameters migrated_overrides;
+    MaterialSchemaMigrationReport override_report;
+    if (MigrateShaderMaterialOverrides(resource.desc, instance.GetOverrides(),
+                                       &migrated_overrides,
+                                       &override_report)) {
+      instance.GetOverrides() = std::move(migrated_overrides);
+      if (override_report.IsLossy()) {
+        ReportMaterialMigrationOnce(
+            "instance-reload:" +
+                std::to_string(instance_handle.ToPacked()) + ':' +
+                std::to_string(resource.version),
+            "MaterialInstance overrides migrated for Shader '" +
+                resource.desc.name + "'");
+      }
+    }
+    std::vector<std::string> overridden = instance.GetEnabledKeywords();
+    overridden.insert(overridden.end(), instance.GetDisabledKeywords().begin(),
+                      instance.GetDisabledKeywords().end());
+    for (const std::string &keyword : overridden) {
+      if (std::find(resource.desc.keywords.begin(), resource.desc.keywords.end(),
+                    keyword) == resource.desc.keywords.end()) {
+        instance.ClearKeywordOverride(keyword);
+      }
+    }
+  }
+}
+
 bool Renderer::ReloadShader(ShaderHandle shader, const ShaderDesc &desc) {
   auto current = material_shaders_.find(shader);
   if (current == material_shaders_.end() || shader == error_shader_) {
@@ -2298,81 +2379,8 @@ bool Renderer::ReloadShader(ShaderHandle shader, const ShaderDesc &desc) {
   replacement.version = next_version;
   MaterialShaderResource retired = std::move(current->second);
   current->second = std::move(replacement);
-  for (auto &[material_handle, material] : materials_) {
-    if (material.GetShader() != shader) {
-      continue;
-    }
-    MaterialParameters migrated;
-    MaterialSchemaMigrationReport report;
-    std::string diagnostic;
-    if (!MigrateShaderMaterialParameters(current->second.desc,
-                                         material.GetParameters(), &migrated,
-                                         &report, &diagnostic)) {
-      continue;
-    }
-    material.GetParameters() = std::move(migrated);
-    material.SetShaderVersion(current->second.version);
-    const std::vector<std::string> enabled = material.GetEnabledKeywords();
-    for (const std::string &keyword : enabled) {
-      if (std::find(current->second.desc.keywords.begin(),
-                    current->second.desc.keywords.end(),
-                    keyword) == current->second.desc.keywords.end()) {
-        material.DisableKeyword(keyword);
-      }
-    }
-    if (report.IsLossy()) {
-      ReportMaterialMigrationOnce(
-          "resource-reload:" + std::to_string(material_handle.ToPacked()) +
-          ':' +
-              std::to_string(current->second.version),
-          diagnostic);
-    }
-  }
-  for (auto &[instance_handle, instance] : material_instances_) {
-    MaterialHandle ancestor = instance.GetParent();
-    std::unordered_set<MaterialHandle> visited;
-    const Material *root_material = nullptr;
-    while (ancestor != INVALID_MATERIAL && visited.insert(ancestor).second) {
-      const auto base = materials_.find(ancestor);
-      if (base != materials_.end()) {
-        root_material = &base->second;
-        break;
-      }
-      const auto parent = material_instances_.find(ancestor);
-      if (parent == material_instances_.end()) {
-        break;
-      }
-      ancestor = parent->second.GetParent();
-    }
-    if (!root_material || root_material->GetShader() != shader) {
-      continue;
-    }
-    MaterialParameters migrated_overrides;
-    MaterialSchemaMigrationReport override_report;
-    if (MigrateShaderMaterialOverrides(current->second.desc,
-                                       instance.GetOverrides(),
-                                       &migrated_overrides, &override_report)) {
-      instance.GetOverrides() = std::move(migrated_overrides);
-      if (override_report.IsLossy()) {
-        ReportMaterialMigrationOnce(
-            "instance-reload:" +
-            std::to_string(instance_handle.ToPacked()) + ':' +
-                std::to_string(current->second.version),
-            "MaterialInstance overrides migrated for Shader '" +
-                current->second.desc.name + "'");
-      }
-    }
-    std::vector<std::string> overridden = instance.GetEnabledKeywords();
-    overridden.insert(overridden.end(), instance.GetDisabledKeywords().begin(),
-                      instance.GetDisabledKeywords().end());
-    for (const std::string &keyword : overridden) {
-      if (std::find(current->second.desc.keywords.begin(),
-                    current->second.desc.keywords.end(),
-                    keyword) == current->second.desc.keywords.end()) {
-        instance.ClearKeywordOverride(keyword);
-      }
-    }
-  }
+  MigrateMaterialsToReloadedShader(shader, current->second);
+  MigrateMaterialInstancesToReloadedShader(shader, current->second);
   RetireMaterialShaderResource(std::move(retired));
   shader_diagnostics_.clear();
   LOG_INFO("Shader reloaded: {} (handle={}, version={})", desc.name,
