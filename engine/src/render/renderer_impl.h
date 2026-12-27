@@ -496,6 +496,12 @@ private:
                                    size_t *visible_count);
   bool ExecutePrepareDrawJob(PrepareDrawContext *context, uint32_t job_index);
   bool ExecuteRecordDrawJob(RecordDrawContext *context, uint32_t job_index);
+  bool BeginRecordDrawJobs(
+      IRHICommandBuffer *primary,
+      const RHIRenderingInheritanceInfo &inheritance,
+      const std::vector<PreparedDrawCommand> &prepared_draws,
+      uint32_t job_count,
+      std::vector<IRHICommandBuffer *> *executed_secondaries);
   bool RecordPreparedDrawsParallel(
       IRHICommandBuffer *primary,
       const std::vector<PreparedDrawCommand> &prepared_draws,

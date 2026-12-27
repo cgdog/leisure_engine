@@ -4591,6 +4591,49 @@ Renderer::AcquireSecondaryCommandBuffer(uint32_t frame_index) {
   return pool.command_buffers[pool.cursor++].get();
 }
 
+bool Renderer::BeginRecordDrawJobs(
+    IRHICommandBuffer *primary, const RHIRenderingInheritanceInfo &inheritance,
+    const std::vector<PreparedDrawCommand> &prepared_draws,
+    uint32_t job_count, std::vector<IRHICommandBuffer *> *executed_secondaries) {
+if (!record_draw_context_) {
+  record_draw_context_ = std::make_unique<RecordDrawContext>();
+}
+RecordDrawContext &context = *record_draw_context_;
+context.renderer = this;
+context.draws = &prepared_draws;
+context.jobs.resize(job_count);
+context.failed.store(false, std::memory_order_relaxed);
+executed_secondaries->clear();
+executed_secondaries->reserve(job_count);
+
+const size_t chunk_size =
+    (prepared_draws.size() + job_count - 1u) / job_count;
+uint32_t begun_count = 0;
+for (uint32_t i = 0; i < job_count; ++i) {
+  const size_t begin = static_cast<size_t>(i) * chunk_size;
+  const size_t end = std::min(prepared_draws.size(), begin + chunk_size);
+  IRHICommandBuffer *secondary =
+      AcquireSecondaryCommandBuffer(current_frame_slot_);
+  RHICommandBufferBeginInfo begin_info;
+  begin_info.primary = primary;
+  begin_info.rendering = inheritance;
+  if (!secondary || begin >= end || !secondary->Begin(begin_info)) {
+    for (uint32_t j = 0; j < begun_count; ++j) {
+      context.jobs[j].command_buffer->End();
+    }
+    return false;
+  }
+  context.jobs[i] = {
+      .begin = begin,
+      .end = end,
+      .command_buffer = secondary,
+  };
+  executed_secondaries->push_back(secondary);
+  ++begun_count;
+}
+  return true;
+}
+
 bool Renderer::RecordPreparedDrawsParallel(
     IRHICommandBuffer *primary,
     const std::vector<PreparedDrawCommand> &prepared_draws,
@@ -4615,42 +4658,11 @@ bool Renderer::RecordPreparedDrawsParallel(
                 std::max(1u, available_workers),
                 static_cast<uint32_t>(prepared_draws.size())});
 
-  if (!record_draw_context_) {
-    record_draw_context_ = std::make_unique<RecordDrawContext>();
+  if (!BeginRecordDrawJobs(primary, inheritance, prepared_draws, job_count,
+                          executed_secondaries)) {
+    return false;
   }
   RecordDrawContext &context = *record_draw_context_;
-  context.renderer = this;
-  context.draws = &prepared_draws;
-  context.jobs.resize(job_count);
-  context.failed.store(false, std::memory_order_relaxed);
-  executed_secondaries->clear();
-  executed_secondaries->reserve(job_count);
-
-  const size_t chunk_size =
-      (prepared_draws.size() + job_count - 1u) / job_count;
-  uint32_t begun_count = 0;
-  for (uint32_t i = 0; i < job_count; ++i) {
-    const size_t begin = static_cast<size_t>(i) * chunk_size;
-    const size_t end = std::min(prepared_draws.size(), begin + chunk_size);
-    IRHICommandBuffer *secondary =
-        AcquireSecondaryCommandBuffer(current_frame_slot_);
-    RHICommandBufferBeginInfo begin_info;
-    begin_info.primary = primary;
-    begin_info.rendering = inheritance;
-    if (!secondary || begin >= end || !secondary->Begin(begin_info)) {
-      for (uint32_t j = 0; j < begun_count; ++j) {
-        context.jobs[j].command_buffer->End();
-      }
-      return false;
-    }
-    context.jobs[i] = {
-        .begin = begin,
-        .end = end,
-        .command_buffer = secondary,
-    };
-    executed_secondaries->push_back(secondary);
-    ++begun_count;
-  }
 
   const auto record_start = std::chrono::high_resolution_clock::now();
   size_t queue_high_watermark = 0;
