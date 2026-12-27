@@ -5345,6 +5345,186 @@ Renderer::AutoInstanceBatchResult Renderer::BuildAutoInstancedDraws(
   return result;
 }
 
+bool Renderer::RenderSceneView(const ScenePassRenderContext &pass,
+                               const RenderViewport &viewport,
+                               LayerMask view_layer_mask,
+                               const FrameParams *view_frame) {
+  IRHICommandBuffer *command_buffer = pass.command_buffer;
+  const uint32_t width = pass.width;
+  const uint32_t height = pass.height;
+  const RHIFormat color_format = pass.color_format;
+  const uint32_t color_attachment_count = pass.color_attachment_count;
+  const bool has_depth = pass.has_depth;
+  const bool secondary_contents = pass.secondary_contents;
+  const RHIRenderingInheritanceInfo &rendering_inheritance =
+      pass.rendering_inheritance;
+  const LayerMask layer_mask = pass.layer_mask;
+  const bool frustum_culling = pass.frustum_culling;
+  const ShaderPassType shader_pass = pass.shader_pass;
+  const SceneRenderQueueFilter queue_filter = pass.queue_filter;
+  const bool use_transparent_priority_filter =
+      pass.use_transparent_priority_filter;
+  const int32_t transparent_priority = pass.transparent_priority;
+
+  std::vector<const DrawCall *> visible_draws;
+  size_t visible_count = 0;
+  const bool prepared_parallel = PrepareVisibleDrawsParallel(
+      view_layer_mask, layer_mask, view_frame, frustum_culling,
+      &visible_draws, &visible_count);
+  if (!prepared_parallel) {
+    const auto prepare_start = std::chrono::high_resolution_clock::now();
+    PrepareVisibleDrawsSerial(view_layer_mask, layer_mask, view_frame,
+                              frustum_culling, &visible_draws,
+                              &visible_count);
+    const double prepare_ms =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::high_resolution_clock::now() - prepare_start)
+            .count();
+    render_threading_stats_.source_draw_count +=
+        current_frame_data_->draws.size();
+    render_threading_stats_.visible_draw_count += visible_count;
+    render_threading_stats_.prepare_cpu_time_ms += prepare_ms;
+    if (performance_stats_) {
+      performance_stats_->RecordCpuScope(
+          "render.visibility.prepare", "render.visibility", 0, prepare_ms);
+    }
+  }
+  if (queue_filter != SceneRenderQueueFilter::All) {
+    std::erase_if(visible_draws, [&](const DrawCall *draw) {
+      if (!draw) {
+        return true;
+      }
+      const RenderQueue queue = ResolveDrawRenderQueue(*draw);
+      const bool transparent = queue == RenderQueue::Transparent;
+      return queue_filter == SceneRenderQueueFilter::Transparent
+                 ? !transparent
+                 : transparent;
+    });
+  }
+  if (use_transparent_priority_filter) {
+    std::erase_if(visible_draws, [&](const DrawCall *draw) {
+      return !draw || ResolveDrawRenderQueue(*draw) !=
+                          RenderQueue::Transparent ||
+             ResolveDrawTransparentPriority(*draw) != transparent_priority;
+    });
+  }
+
+  std::vector<DrawCall> render_draws;
+  AutoInstanceBatchResult batch_result;
+  double auto_instance_ms = 0.0;
+  if (automatic_instancing_enabled_) {
+    const auto auto_instance_start =
+        std::chrono::high_resolution_clock::now();
+    batch_result = BuildAutoInstancedDraws(
+        visible_draws, shader_pass, color_format, color_attachment_count,
+        has_depth, &render_draws);
+    auto_instance_ms =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::high_resolution_clock::now() - auto_instance_start)
+            .count();
+  } else {
+    render_draws.reserve(visible_draws.size());
+    for (const DrawCall *draw : visible_draws) {
+      if (draw) {
+        render_draws.push_back(*draw);
+      }
+    }
+  }
+  render_threading_stats_.submitted_draw_count += render_draws.size();
+  current_frame_max_post_batch_draw_count_ =
+      std::max(current_frame_max_post_batch_draw_count_, render_draws.size());
+  render_threading_stats_.instanced_batch_count +=
+      batch_result.instanced_batch_count;
+  render_threading_stats_.instanced_instance_count +=
+      batch_result.instanced_instance_count;
+  render_threading_stats_.draw_reduction_count +=
+      batch_result.draw_reduction_count;
+  render_threading_stats_.auto_instancing_cpu_time_ms += auto_instance_ms;
+  if (performance_stats_ && automatic_instancing_enabled_) {
+    performance_stats_->RecordCpuScope(
+        "render.auto_instancing", "render.visibility", 1,
+        auto_instance_ms);
+  }
+
+  if (!secondary_contents) {
+    for (const DrawCall &draw : render_draws) {
+      ExecuteDrawCall(command_buffer, draw, width, height, viewport,
+                      view_frame, color_format, color_attachment_count,
+                      has_depth, shader_pass);
+    }
+    return true;
+  }
+
+  const auto command_prepare_start =
+      std::chrono::high_resolution_clock::now();
+  std::vector<PreparedDrawCommand> prepared_draws;
+  prepared_draws.reserve(render_draws.size());
+  for (const DrawCall &draw : render_draws) {
+    PreparedDrawCommand prepared;
+    if (PrepareDrawCommand(draw, width, height, viewport, view_frame,
+                           color_format, color_attachment_count, has_depth,
+                           shader_pass, INVALID_PIPELINE, &prepared)) {
+      prepared_draws.push_back(std::move(prepared));
+    }
+  }
+  const double command_prepare_ms =
+      std::chrono::duration<double, std::milli>(
+          std::chrono::high_resolution_clock::now() - command_prepare_start)
+          .count();
+  render_threading_stats_.command_prepare_cpu_time_ms += command_prepare_ms;
+  if (performance_stats_) {
+    performance_stats_->RecordCpuScope("render.commands.prepare",
+                                       "render.threading", 1,
+                                       command_prepare_ms);
+  }
+  if (prepared_draws.empty()) {
+    return true;
+  }
+
+  std::vector<IRHICommandBuffer *> secondaries;
+  if (!RecordPreparedDrawsParallel(command_buffer, prepared_draws,
+                                   rendering_inheritance, &secondaries) ||
+      !command_buffer->ExecuteSecondaryCommandBuffers(secondaries)) {
+    render_threading_stats_.fallback = true;
+    render_threading_stats_.fallback_reason =
+        "secondary command recording failed";
+    return false;
+  }
+  if (performance_stats_) {
+    for (const PreparedDrawCommand &prepared : prepared_draws) {
+      performance_stats_->RecordDrawCall(prepared.triangle_count);
+    }
+  }
+  return true;
+}
+
+bool Renderer::RenderSceneOverlay(
+    IRHICommandBuffer *command_buffer,
+    const RHIRenderingInheritanceInfo &rendering_inheritance,
+    bool secondary_contents) {
+  if (!secondary_contents) {
+    overlay_callback_(command_buffer);
+    return true;
+  }
+  IRHICommandBuffer *overlay =
+      AcquireSecondaryCommandBuffer(current_frame_slot_);
+  RHICommandBufferBeginInfo begin_info;
+  begin_info.primary = command_buffer;
+  begin_info.rendering = rendering_inheritance;
+  if (!overlay || !overlay->Begin(begin_info)) {
+    return false;
+  }
+  overlay_callback_(overlay);
+  const bool rendered =
+      overlay->End() &&
+      command_buffer->ExecuteSecondaryCommandBuffers(
+          std::vector<IRHICommandBuffer *>{overlay});
+  if (rendered) {
+    ++render_threading_stats_.secondary_command_buffer_count;
+  }
+  return rendered;
+}
+
 bool Renderer::RenderScenePassInternal(
     IRHICommandBuffer *command_buffer, uint32_t image_index,
     const std::vector<TextureHandle> &color_targets, TextureHandle depth_target,
@@ -5404,153 +5584,39 @@ bool Renderer::RenderScenePassInternal(
                  ? RHIFormat::D32_SFLOAT
                  : ResolveTargetFormat(depth_target));
 
-  auto render_view = [&](const RenderViewport &viewport,
-                         LayerMask view_layer_mask,
-                         const FrameParams *view_frame) -> bool {
-    std::vector<const DrawCall *> visible_draws;
-    size_t visible_count = 0;
-    const bool prepared_parallel = PrepareVisibleDrawsParallel(
-        view_layer_mask, layer_mask, view_frame, frustum_culling,
-        &visible_draws, &visible_count);
-    if (!prepared_parallel) {
-      const auto prepare_start = std::chrono::high_resolution_clock::now();
-      PrepareVisibleDrawsSerial(view_layer_mask, layer_mask, view_frame,
-                                frustum_culling, &visible_draws,
-                                &visible_count);
-      const double prepare_ms =
-          std::chrono::duration<double, std::milli>(
-              std::chrono::high_resolution_clock::now() - prepare_start)
-              .count();
-      render_threading_stats_.source_draw_count +=
-          current_frame_data_->draws.size();
-      render_threading_stats_.visible_draw_count += visible_count;
-      render_threading_stats_.prepare_cpu_time_ms += prepare_ms;
-      if (performance_stats_) {
-        performance_stats_->RecordCpuScope(
-            "render.visibility.prepare", "render.visibility", 0, prepare_ms);
-      }
-    }
-    if (queue_filter != SceneRenderQueueFilter::All) {
-      std::erase_if(visible_draws, [&](const DrawCall *draw) {
-        if (!draw) {
-          return true;
-        }
-        const RenderQueue queue = ResolveDrawRenderQueue(*draw);
-        const bool transparent = queue == RenderQueue::Transparent;
-        return queue_filter == SceneRenderQueueFilter::Transparent
-                   ? !transparent
-                   : transparent;
-      });
-    }
-    if (use_transparent_priority_filter) {
-      std::erase_if(visible_draws, [&](const DrawCall *draw) {
-        return !draw || ResolveDrawRenderQueue(*draw) !=
-                            RenderQueue::Transparent ||
-               ResolveDrawTransparentPriority(*draw) != transparent_priority;
-      });
-    }
-
-    std::vector<DrawCall> render_draws;
-    AutoInstanceBatchResult batch_result;
-    double auto_instance_ms = 0.0;
-    if (automatic_instancing_enabled_) {
-      const auto auto_instance_start =
-          std::chrono::high_resolution_clock::now();
-      batch_result = BuildAutoInstancedDraws(
-          visible_draws, shader_pass, color_format, color_attachment_count,
-          has_depth, &render_draws);
-      auto_instance_ms =
-          std::chrono::duration<double, std::milli>(
-              std::chrono::high_resolution_clock::now() - auto_instance_start)
-              .count();
-    } else {
-      render_draws.reserve(visible_draws.size());
-      for (const DrawCall *draw : visible_draws) {
-        if (draw) {
-          render_draws.push_back(*draw);
-        }
-      }
-    }
-    render_threading_stats_.submitted_draw_count += render_draws.size();
-    current_frame_max_post_batch_draw_count_ =
-        std::max(current_frame_max_post_batch_draw_count_, render_draws.size());
-    render_threading_stats_.instanced_batch_count +=
-        batch_result.instanced_batch_count;
-    render_threading_stats_.instanced_instance_count +=
-        batch_result.instanced_instance_count;
-    render_threading_stats_.draw_reduction_count +=
-        batch_result.draw_reduction_count;
-    render_threading_stats_.auto_instancing_cpu_time_ms += auto_instance_ms;
-    if (performance_stats_ && automatic_instancing_enabled_) {
-      performance_stats_->RecordCpuScope(
-          "render.auto_instancing", "render.visibility", 1,
-          auto_instance_ms);
-    }
-
-    if (!secondary_contents) {
-      for (const DrawCall &draw : render_draws) {
-        ExecuteDrawCall(command_buffer, draw, width, height, viewport,
-                        view_frame, color_format, color_attachment_count,
-                        has_depth, shader_pass);
-      }
-      return true;
-    }
-
-    const auto command_prepare_start =
-        std::chrono::high_resolution_clock::now();
-    std::vector<PreparedDrawCommand> prepared_draws;
-    prepared_draws.reserve(render_draws.size());
-    for (const DrawCall &draw : render_draws) {
-      PreparedDrawCommand prepared;
-      if (PrepareDrawCommand(draw, width, height, viewport, view_frame,
-                             color_format, color_attachment_count, has_depth,
-                             shader_pass, INVALID_PIPELINE, &prepared)) {
-        prepared_draws.push_back(std::move(prepared));
-      }
-    }
-    const double command_prepare_ms =
-        std::chrono::duration<double, std::milli>(
-            std::chrono::high_resolution_clock::now() - command_prepare_start)
-            .count();
-    render_threading_stats_.command_prepare_cpu_time_ms += command_prepare_ms;
-    if (performance_stats_) {
-      performance_stats_->RecordCpuScope("render.commands.prepare",
-                                         "render.threading", 1,
-                                         command_prepare_ms);
-    }
-    if (prepared_draws.empty()) {
-      return true;
-    }
-
-    std::vector<IRHICommandBuffer *> secondaries;
-    if (!RecordPreparedDrawsParallel(command_buffer, prepared_draws,
-                                     rendering_inheritance, &secondaries) ||
-        !command_buffer->ExecuteSecondaryCommandBuffers(secondaries)) {
-      render_threading_stats_.fallback = true;
-      render_threading_stats_.fallback_reason =
-          "secondary command recording failed";
-      return false;
-    }
-    if (performance_stats_) {
-      for (const PreparedDrawCommand &prepared : prepared_draws) {
-        performance_stats_->RecordDrawCall(prepared.triangle_count);
-      }
-    }
-    return true;
-  };
+  ScenePassRenderContext pass_context;
+  pass_context.command_buffer = command_buffer;
+  pass_context.width = width;
+  pass_context.height = height;
+  pass_context.color_format = color_format;
+  pass_context.color_attachment_count = color_attachment_count;
+  pass_context.has_depth = has_depth;
+  pass_context.secondary_contents = secondary_contents;
+  pass_context.rendering_inheritance = rendering_inheritance;
+  pass_context.layer_mask = layer_mask;
+  pass_context.frustum_culling = frustum_culling;
+  pass_context.shader_pass = shader_pass;
+  pass_context.queue_filter = queue_filter;
+  pass_context.use_transparent_priority_filter =
+      use_transparent_priority_filter;
+  pass_context.transparent_priority = transparent_priority;
 
   bool render_success = true;
   if (render_view_override) {
-    render_success = render_view(
-        render_view_override->viewport, render_view_override->layer_mask,
-        &render_view_override->frame);
+    render_success = RenderSceneView(
+        pass_context, render_view_override->viewport,
+        render_view_override->layer_mask, &render_view_override->frame);
   } else if (frame_override) {
-    render_success = render_view(RenderViewport{}, layer_mask, frame_override);
+    render_success =
+        RenderSceneView(pass_context, RenderViewport{}, layer_mask,
+                        frame_override);
   } else if (current_frame_data_->views.empty()) {
-    render_success = render_view(RenderViewport{}, layer_mask, nullptr);
+    render_success =
+        RenderSceneView(pass_context, RenderViewport{}, layer_mask, nullptr);
   } else {
     for (const RenderView &view : current_frame_data_->views) {
-      if (!render_view(view.viewport, view.layer_mask, &view.frame)) {
+      if (!RenderSceneView(pass_context, view.viewport, view.layer_mask,
+                           &view.frame)) {
         render_success = false;
         break;
       }
@@ -5558,26 +5624,8 @@ bool Renderer::RenderScenePassInternal(
   }
 
   if (render_success && render_overlay && overlay_callback_) {
-    if (!secondary_contents) {
-      overlay_callback_(command_buffer);
-    } else {
-      IRHICommandBuffer *overlay =
-          AcquireSecondaryCommandBuffer(current_frame_slot_);
-      RHICommandBufferBeginInfo begin_info;
-      begin_info.primary = command_buffer;
-      begin_info.rendering = rendering_inheritance;
-      if (!overlay || !overlay->Begin(begin_info)) {
-        render_success = false;
-      } else {
-        overlay_callback_(overlay);
-        render_success = overlay->End() &&
-                         command_buffer->ExecuteSecondaryCommandBuffers(
-                             std::vector<IRHICommandBuffer *>{overlay});
-        if (render_success) {
-          ++render_threading_stats_.secondary_command_buffer_count;
-        }
-      }
-    }
+    render_success = RenderSceneOverlay(command_buffer, rendering_inheritance,
+                                        secondary_contents);
   }
   const bool ended =
       backbuffer

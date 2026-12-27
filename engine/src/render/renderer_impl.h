@@ -478,6 +478,29 @@ private:
       SceneRenderQueueFilter queue_filter,
       bool use_transparent_priority_filter,
       int32_t transparent_priority);
+  struct ScenePassRenderContext {
+    IRHICommandBuffer *command_buffer = nullptr;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    RHIFormat color_format = RHIFormat::B8G8R8A8_SRGB;
+    uint32_t color_attachment_count = 1;
+    bool has_depth = false;
+    bool secondary_contents = false;
+    RHIRenderingInheritanceInfo rendering_inheritance;
+    LayerMask layer_mask = 0;
+    bool frustum_culling = false;
+    ShaderPassType shader_pass = ShaderPassType::Forward;
+    SceneRenderQueueFilter queue_filter = SceneRenderQueueFilter::All;
+    bool use_transparent_priority_filter = false;
+    int32_t transparent_priority = 0;
+  };
+  bool RenderSceneView(const ScenePassRenderContext &pass,
+                       const RenderViewport &viewport,
+                       LayerMask view_layer_mask,
+                       const FrameParams *view_frame);
+  bool RenderSceneOverlay(IRHICommandBuffer *command_buffer,
+                          const RHIRenderingInheritanceInfo &rendering_inheritance,
+                          bool secondary_contents);
   // Inputs required by at least one draw in the current frame. Resolving the
   // material once for all inputs avoids re-walking every draw for each bit.
   struct ForwardSceneInputs {
