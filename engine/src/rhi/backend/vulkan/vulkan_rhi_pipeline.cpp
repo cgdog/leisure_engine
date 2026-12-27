@@ -204,6 +204,61 @@ bool VulkanRHIPipeline::CreateComputePipeline(const RHIPipelineDesc& desc) {
   return true;
 }
 
+bool VulkanRHIPipeline::CreateGraphicsPipeline(
+    const RHIPipelineDesc& desc) {
+  std::vector<VkPipelineShaderStageCreateInfo> shader_stages;
+  if (!BuildGraphicsShaderStages(desc, shader_stages)) {
+    return false;
+  }
+  std::vector<VkVertexInputBindingDescription> binding_descs;
+  std::vector<VkVertexInputAttributeDescription> attribute_descs;
+  VkPipelineVertexInputStateCreateInfo vertex_input{};
+  if (!BuildVertexInputState(desc, binding_descs, attribute_descs,
+                             vertex_input)) {
+    return false;
+  }
+  VkPipelineInputAssemblyStateCreateInfo input_assembly{};
+  BuildInputAssemblyState(desc, input_assembly);
+  VkPipelineViewportStateCreateInfo viewport_state{};
+  VkPipelineRasterizationStateCreateInfo rasterizer{};
+  VkPipelineMultisampleStateCreateInfo multisampling{};
+  BuildRasterizationState(desc, viewport_state, rasterizer, multisampling);
+  std::vector<VkPipelineColorBlendAttachmentState> blend_attachments;
+  VkPipelineColorBlendStateCreateInfo color_blending{};
+  BuildColorBlendState(desc, blend_attachments, color_blending);
+  std::vector<VkDynamicState> dynamic_states;
+  VkPipelineDynamicStateCreateInfo dynamic_state{};
+  BuildDynamicState(desc, dynamic_states, dynamic_state);
+  VkPipelineDepthStencilStateCreateInfo depth_stencil{};
+  BuildDepthStencilState(desc, depth_stencil);
+  std::vector<VkFormat> color_formats;
+  VkPipelineRenderingCreateInfo rendering_info{};
+  if (!BuildRenderingInfo(desc, color_formats, rendering_info)) {
+    return false;
+  }
+
+  VkGraphicsPipelineCreateInfo pipeline_info{};
+  pipeline_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+  pipeline_info.pNext = &rendering_info;
+  pipeline_info.stageCount = static_cast<uint32_t>(shader_stages.size());
+  pipeline_info.pStages = shader_stages.data();
+  pipeline_info.pVertexInputState = &vertex_input;
+  pipeline_info.pInputAssemblyState = &input_assembly;
+  pipeline_info.pViewportState = &viewport_state;
+  pipeline_info.pRasterizationState = &rasterizer;
+  pipeline_info.pMultisampleState = &multisampling;
+  pipeline_info.pDepthStencilState = &depth_stencil;
+  pipeline_info.pColorBlendState = &color_blending;
+  pipeline_info.pDynamicState = &dynamic_state;
+  pipeline_info.layout = pipeline_layout_;
+  if (vkCreateGraphicsPipelines(logical_device_, VK_NULL_HANDLE, 1,
+                                &pipeline_info, nullptr, &pipeline_) != VK_SUCCESS) {
+    LOG_ERROR("Failed to create graphics pipeline");
+    return false;
+  }
+  return true;
+}
+
 VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& desc) {
     auto* vulkan_device = static_cast<VulkanRHIDevice*>(device);
     logical_device_ = vulkan_device->NativeDevice();
@@ -222,55 +277,7 @@ VulkanRHIPipeline::VulkanRHIPipeline(IRHIDevice* device, const RHIPipelineDesc& 
         return;
     }
 
-    std::vector<VkPipelineShaderStageCreateInfo> shader_stages;
-    if (!BuildGraphicsShaderStages(desc, shader_stages)) {
-        return;
-    }
-    std::vector<VkVertexInputBindingDescription> binding_descs;
-    std::vector<VkVertexInputAttributeDescription> attribute_descs;
-    VkPipelineVertexInputStateCreateInfo vertex_input{};
-    if (!BuildVertexInputState(desc, binding_descs, attribute_descs,
-                               vertex_input)) {
-        return;
-    }
-    VkPipelineInputAssemblyStateCreateInfo input_assembly{};
-    BuildInputAssemblyState(desc, input_assembly);
-    VkPipelineViewportStateCreateInfo viewport_state{};
-    VkPipelineRasterizationStateCreateInfo rasterizer{};
-    VkPipelineMultisampleStateCreateInfo multisampling{};
-    BuildRasterizationState(desc, viewport_state, rasterizer, multisampling);
-    std::vector<VkPipelineColorBlendAttachmentState> blend_attachments;
-    VkPipelineColorBlendStateCreateInfo color_blending{};
-    BuildColorBlendState(desc, blend_attachments, color_blending);
-    std::vector<VkDynamicState> dynamic_states;
-    VkPipelineDynamicStateCreateInfo dynamic_state{};
-    BuildDynamicState(desc, dynamic_states, dynamic_state);
-    VkPipelineDepthStencilStateCreateInfo depth_stencil{};
-    BuildDepthStencilState(desc, depth_stencil);
-    std::vector<VkFormat> color_formats;
-    VkPipelineRenderingCreateInfo rendering_info{};
-    if (!BuildRenderingInfo(desc, color_formats, rendering_info)) {
-        return;
-    }
-
-    VkGraphicsPipelineCreateInfo pipeline_info{};
-    pipeline_info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-    pipeline_info.pNext = &rendering_info;
-    pipeline_info.stageCount = static_cast<uint32_t>(shader_stages.size());
-    pipeline_info.pStages = shader_stages.data();
-    pipeline_info.pVertexInputState = &vertex_input;
-    pipeline_info.pInputAssemblyState = &input_assembly;
-    pipeline_info.pViewportState = &viewport_state;
-    pipeline_info.pRasterizationState = &rasterizer;
-    pipeline_info.pMultisampleState = &multisampling;
-    pipeline_info.pDepthStencilState = &depth_stencil;
-    pipeline_info.pColorBlendState = &color_blending;
-    pipeline_info.pDynamicState = &dynamic_state;
-    pipeline_info.layout = pipeline_layout_;
-    if (vkCreateGraphicsPipelines(logical_device_, VK_NULL_HANDLE, 1,
-                                  &pipeline_info, nullptr, &pipeline_) != VK_SUCCESS) {
-        LOG_ERROR("Failed to create graphics pipeline");
-    }
+    (void)CreateGraphicsPipeline(desc);
 }
 
 void VulkanRHIPipeline::BuildDynamicState(

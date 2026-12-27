@@ -39,6 +39,7 @@ namespace leisure {
         bool CreateDescriptorSetLayouts(const RHIPipelineDesc& desc);
         bool CreatePipelineLayout(const RHIPipelineDesc& desc);
         bool CreateComputePipeline(const RHIPipelineDesc& desc);
+        bool CreateGraphicsPipeline(const RHIPipelineDesc& desc);
         bool ValidatePushConstantLimit(VulkanRHIDevice* vulkan_device,
                                        const RHIPipelineDesc& desc) const;
         bool BuildGraphicsShaderStages(
