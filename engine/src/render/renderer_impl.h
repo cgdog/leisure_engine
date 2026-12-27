@@ -742,6 +742,8 @@ private:
   void DiscardRenderGraphTransientBuffer(BufferHandle buffer);
   void ReleaseFrameTransientResources(uint32_t frame_index);
   void PruneTransientResourcePool();
+  void PruneTransientTexturePool();
+  void PruneTransientBufferPool();
   void DestroyTransientResourcePool();
   IRHITimestampQueryPool *PrepareFrameGpuTimestamps(RenderGraph &graph,
                                                     uint32_t frame_index);

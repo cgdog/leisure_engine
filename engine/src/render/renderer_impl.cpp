@@ -3278,7 +3278,7 @@ void Renderer::ReleaseFrameTransientResources(uint32_t frame_index) {
   resources.buffers.clear();
 }
 
-void Renderer::PruneTransientResourcePool() {
+void Renderer::PruneTransientTexturePool() {
   auto destroy_texture_it =
       [this](std::vector<PooledTransientTexture>::iterator it)
       -> std::vector<PooledTransientTexture>::iterator {
@@ -3288,16 +3288,6 @@ void Renderer::PruneTransientResourcePool() {
     ++transient_texture_evictions_;
     return free_transient_textures_.erase(it);
   };
-  auto destroy_buffer_it =
-      [this](std::vector<PooledTransientBuffer>::iterator it)
-      -> std::vector<PooledTransientBuffer>::iterator {
-    free_transient_buffer_bytes_ -=
-        std::min(free_transient_buffer_bytes_, it->estimated_bytes);
-    DestroyBuffer(it->buffer);
-    ++transient_buffer_evictions_;
-    return free_transient_buffers_.erase(it);
-  };
-
   for (auto it = free_transient_textures_.begin();
        it != free_transient_textures_.end();) {
     const uint64_t idle_releases =
@@ -3310,6 +3300,29 @@ void Renderer::PruneTransientResourcePool() {
       ++it;
     }
   }
+  while (free_transient_texture_bytes_ >
+             transient_pool_policy_.texture_budget_bytes &&
+         !free_transient_textures_.empty()) {
+    auto oldest = std::min_element(
+        free_transient_textures_.begin(), free_transient_textures_.end(),
+        [](const PooledTransientTexture &a, const PooledTransientTexture &b) {
+          return a.last_used_serial < b.last_used_serial;
+        });
+    destroy_texture_it(oldest);
+  }
+}
+
+void Renderer::PruneTransientBufferPool() {
+  auto destroy_buffer_it =
+      [this](std::vector<PooledTransientBuffer>::iterator it)
+      -> std::vector<PooledTransientBuffer>::iterator {
+    free_transient_buffer_bytes_ -=
+        std::min(free_transient_buffer_bytes_, it->estimated_bytes);
+    DestroyBuffer(it->buffer);
+    ++transient_buffer_evictions_;
+    return free_transient_buffers_.erase(it);
+  };
+
   for (auto it = free_transient_buffers_.begin();
        it != free_transient_buffers_.end();) {
     const uint64_t idle_releases =
@@ -3323,16 +3336,6 @@ void Renderer::PruneTransientResourcePool() {
     }
   }
 
-  while (free_transient_texture_bytes_ >
-             transient_pool_policy_.texture_budget_bytes &&
-         !free_transient_textures_.empty()) {
-    auto oldest = std::min_element(
-        free_transient_textures_.begin(), free_transient_textures_.end(),
-        [](const PooledTransientTexture &a, const PooledTransientTexture &b) {
-          return a.last_used_serial < b.last_used_serial;
-        });
-    destroy_texture_it(oldest);
-  }
   while (free_transient_buffer_bytes_ >
              transient_pool_policy_.buffer_budget_bytes &&
          !free_transient_buffers_.empty()) {
@@ -3343,6 +3346,11 @@ void Renderer::PruneTransientResourcePool() {
         });
     destroy_buffer_it(oldest);
   }
+}
+
+void Renderer::PruneTransientResourcePool() {
+  PruneTransientTexturePool();
+  PruneTransientBufferPool();
 }
 
 void Renderer::DestroyTransientResourcePool() {
