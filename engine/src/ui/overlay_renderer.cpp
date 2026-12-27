@@ -1147,18 +1147,8 @@ bool OverlayRenderer::UploadFontTextureIfNeeded() {
   return font_texture_handle_ != INVALID_TEXTURE;
 }
 
-bool OverlayRenderer::EnsureBuffers() {
-  if (vertices_.empty() || indices_.empty() || !renderer_) {
-    return false;
-  }
-
-  if (dynamic_buffer_slots_.size() <= current_frame_slot_) {
-    dynamic_buffer_slots_.resize(
-        static_cast<size_t>(current_frame_slot_) + 1);
-  }
-  DynamicBufferSlot &slot = dynamic_buffer_slots_[current_frame_slot_];
+void OverlayRenderer::EnsureFrameVertexBuffer(DynamicBufferSlot &slot) {
   const size_t vertex_size = vertices_.size() * sizeof(OverlayGpuVertex);
-  const size_t index_size = indices_.size() * sizeof(uint32_t);
 
   if (vertex_size > slot.vertex_capacity) {
     if (slot.vertex_buffer != INVALID_BUFFER) {
@@ -1177,7 +1167,10 @@ bool OverlayRenderer::EnsureBuffers() {
     renderer_->UpdateBuffer(
         slot.vertex_buffer, vertices_.data(), vertex_size);
   }
+}
 
+void OverlayRenderer::EnsureFrameIndexBuffer(DynamicBufferSlot &slot) {
+  const size_t index_size = indices_.size() * sizeof(uint32_t);
   if (index_size > slot.index_capacity) {
     if (slot.index_buffer != INVALID_BUFFER) {
       renderer_->DestroyBuffer(slot.index_buffer);
@@ -1195,6 +1188,20 @@ bool OverlayRenderer::EnsureBuffers() {
     renderer_->UpdateBuffer(
         slot.index_buffer, indices_.data(), index_size);
   }
+}
+
+bool OverlayRenderer::EnsureBuffers() {
+  if (vertices_.empty() || indices_.empty() || !renderer_) {
+    return false;
+  }
+
+  if (dynamic_buffer_slots_.size() <= current_frame_slot_) {
+    dynamic_buffer_slots_.resize(
+        static_cast<size_t>(current_frame_slot_) + 1);
+  }
+  DynamicBufferSlot &slot = dynamic_buffer_slots_[current_frame_slot_];
+  EnsureFrameVertexBuffer(slot);
+  EnsureFrameIndexBuffer(slot);
 
   if (slot.vertex_buffer == INVALID_BUFFER ||
       slot.index_buffer == INVALID_BUFFER) {
