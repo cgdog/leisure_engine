@@ -110,6 +110,8 @@ private:
   void RecordMipmapBlits(VkCommandBuffer cmd_buffer);
   bool CreateCubeImage(uint32_t face_size);
   void CreateCubeImageView();
+  bool CreateArrayImage();
+  void CreateArrayImageViews();
 
   VkDevice logical_device_ = VK_NULL_HANDLE;
   VmaAllocator allocator_ = VK_NULL_HANDLE;

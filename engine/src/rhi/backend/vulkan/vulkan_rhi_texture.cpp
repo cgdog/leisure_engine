@@ -326,23 +326,10 @@ VulkanRHITexture::VulkanRHITexture(IRHIDevice *device, uint32_t face_size,
 }
 
 
-VulkanRHITexture::VulkanRHITexture(IRHIDevice *device, uint32_t width,
-                                   uint32_t height, uint32_t layers,
-                                   RHIFormat format,
-                                   RHITextureUsage usage)
-    : width_(width), height_(height), format_(format), usage_(usage),
-      layer_count_(std::max(1u, layers)) {
-  states_.assign(layer_count_ * mip_levels_, RHITextureState::Undefined);
-  logical_device_ = static_cast<VulkanRHIDevice *>(device)->NativeDevice();
-  allocator_ = static_cast<VulkanRHIDevice *>(device)->NativeVmaAllocator();
-  graphics_queue_ =
-      static_cast<VulkanRHIDevice *>(device)->NativeGraphicsQueue();
-  command_pool_ = static_cast<VulkanRHIDevice *>(device)->NativeCommandPool();
-
-  const VkFormat vk_format = ToVulkanFormat(format);
-  const bool is_depth = format == RHIFormat::D32_SFLOAT;
+bool VulkanRHITexture::CreateArrayImage() {
+  const VkFormat vk_format = ToVulkanFormat(format_);
   VkImageUsageFlags vk_usage = 0;
-  const uint32_t usage_bits = static_cast<uint32_t>(usage);
+  const uint32_t usage_bits = static_cast<uint32_t>(usage_);
   if (usage_bits & static_cast<uint32_t>(RHITextureUsage::Sampled)) {
     vk_usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
   }
@@ -375,9 +362,15 @@ VulkanRHITexture::VulkanRHITexture(IRHIDevice *device, uint32_t width,
                      &allocation_, nullptr) != VK_SUCCESS) {
     LOG_ERROR("Failed to create Vulkan texture array ({}x{}x{})", width_,
               height_, layer_count_);
-    return;
+    return false;
   }
 
+  return true;
+}
+
+void VulkanRHITexture::CreateArrayImageViews() {
+  const VkFormat vk_format = ToVulkanFormat(format_);
+  const bool is_depth = format_ == RHIFormat::D32_SFLOAT;
   const VkImageAspectFlags aspect =
       is_depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
   VkImageViewCreateInfo view_info{};
@@ -405,6 +398,27 @@ VulkanRHITexture::VulkanRHITexture(IRHIDevice *device, uint32_t width,
     }
   }
 }
+
+VulkanRHITexture::VulkanRHITexture(IRHIDevice *device, uint32_t width,
+                                   uint32_t height, uint32_t layers,
+                                   RHIFormat format,
+                                   RHITextureUsage usage)
+    : width_(width), height_(height), format_(format), usage_(usage),
+      layer_count_(std::max(1u, layers)) {
+  states_.assign(layer_count_ * mip_levels_, RHITextureState::Undefined);
+  logical_device_ = static_cast<VulkanRHIDevice *>(device)->NativeDevice();
+  allocator_ = static_cast<VulkanRHIDevice *>(device)->NativeVmaAllocator();
+  graphics_queue_ =
+      static_cast<VulkanRHIDevice *>(device)->NativeGraphicsQueue();
+  command_pool_ = static_cast<VulkanRHIDevice *>(device)->NativeCommandPool();
+
+  if (!CreateArrayImage()) {
+    return;
+  }
+
+  CreateArrayImageViews();
+}
+
 
 VulkanRHITexture::~VulkanRHITexture() {
   for (VkImageView view : layer_views_) {
