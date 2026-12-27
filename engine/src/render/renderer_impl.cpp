@@ -4804,6 +4804,59 @@ size_t MergePreparedVisibility(Context& context,
 
 }  // namespace
 
+Renderer::PrepareDrawContext &Renderer::ConfigurePrepareDrawContext(
+    LayerMask view_layer_mask, LayerMask pass_layer_mask,
+    const FrameParams *view_frame, bool frustum_culling,
+    size_t source_draw_count, uint32_t job_count) {
+  if (!prepare_draw_context_) {
+    prepare_draw_context_ = std::make_unique<PrepareDrawContext>();
+  }
+  PrepareDrawContext &context = *prepare_draw_context_;
+  context.renderer = this;
+  context.view_layer_mask = view_layer_mask;
+  context.pass_layer_mask = pass_layer_mask;
+  context.view_frame = view_frame;
+  context.frustum_culling = frustum_culling;
+  context.failed.store(false, std::memory_order_relaxed);
+  context.jobs.resize(job_count);
+  context.chunks.resize(job_count);
+
+  const size_t chunk_size =
+      (source_draw_count + job_count - 1u) / job_count;
+  for (uint32_t i = 0; i < job_count; ++i) {
+    const size_t begin = static_cast<size_t>(i) * chunk_size;
+    const size_t end = std::min(source_draw_count, begin + chunk_size);
+    context.jobs[i] = PrepareDrawContext::JobRange{
+        .begin = begin,
+        .end = end,
+        .chunk_index = i,
+    };
+  }
+  return context;
+}
+
+void Renderer::EnqueuePrepareDrawJobs(Renderer::PrepareDrawContext &context,
+                                       uint32_t job_count,
+                                       uint32_t *enqueued_jobs,
+                                       size_t *queue_high_watermark) {
+  *enqueued_jobs = 0;
+  *queue_high_watermark = 0;
+  for (uint32_t i = 0; i < job_count; ++i) {
+    RenderWorkerPool::WorkItem item{
+        .renderer = this,
+        .context = &context,
+        .job_index = i,
+    };
+    while (!render_worker_pool_->Enqueue(item)) {
+      render_worker_pool_->TryExecuteOneOnCallingThread();
+      std::this_thread::yield();
+    }
+    ++(*enqueued_jobs);
+    *queue_high_watermark =
+        std::max(*queue_high_watermark, render_worker_pool_->QueueApproxSize());
+  }
+}
+
 bool Renderer::PrepareVisibleDrawsParallel(
     LayerMask view_layer_mask, LayerMask pass_layer_mask,
     const FrameParams *view_frame, bool frustum_culling,
@@ -4858,46 +4911,14 @@ bool Renderer::PrepareVisibleDrawsParallel(
     return false;
   }
 
-  if (!prepare_draw_context_) {
-    prepare_draw_context_ = std::make_unique<PrepareDrawContext>();
-  }
-  PrepareDrawContext &context = *prepare_draw_context_;
-  context.renderer = this;
-  context.view_layer_mask = view_layer_mask;
-  context.pass_layer_mask = pass_layer_mask;
-  context.view_frame = view_frame;
-  context.frustum_culling = frustum_culling;
-  context.failed.store(false, std::memory_order_relaxed);
-  context.jobs.resize(job_count);
-  context.chunks.resize(job_count);
-
-  const size_t chunk_size = (source_draw_count + job_count - 1u) / job_count;
-  for (uint32_t i = 0; i < job_count; ++i) {
-    const size_t begin = static_cast<size_t>(i) * chunk_size;
-    const size_t end = std::min(source_draw_count, begin + chunk_size);
-    context.jobs[i] = PrepareDrawContext::JobRange{
-        .begin = begin,
-        .end = end,
-        .chunk_index = i,
-    };
-  }
+  PrepareDrawContext &context = ConfigurePrepareDrawContext(
+      view_layer_mask, pass_layer_mask, view_frame, frustum_culling,
+      source_draw_count, job_count);
 
   uint32_t enqueued_jobs = 0;
   size_t queue_high_watermark = 0;
-  for (uint32_t i = 0; i < job_count; ++i) {
-    RenderWorkerPool::WorkItem item{
-        .renderer = this,
-        .context = &context,
-        .job_index = i,
-    };
-    while (!render_worker_pool_->Enqueue(item)) {
-      render_worker_pool_->TryExecuteOneOnCallingThread();
-      std::this_thread::yield();
-    }
-    ++enqueued_jobs;
-    queue_high_watermark =
-        std::max(queue_high_watermark, render_worker_pool_->QueueApproxSize());
-  }
+  EnqueuePrepareDrawJobs(context, job_count, &enqueued_jobs,
+                         &queue_high_watermark);
 
   const auto wait_start = std::chrono::high_resolution_clock::now();
   uint32_t completed_jobs = 0;

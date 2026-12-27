@@ -494,6 +494,13 @@ private:
                                    bool frustum_culling,
                                    std::vector<const DrawCall *> *visible_draws,
                                    size_t *visible_count);
+  PrepareDrawContext &ConfigurePrepareDrawContext(
+      LayerMask view_layer_mask, LayerMask pass_layer_mask,
+      const FrameParams *view_frame, bool frustum_culling,
+      size_t source_draw_count, uint32_t job_count);
+  void EnqueuePrepareDrawJobs(PrepareDrawContext &context, uint32_t job_count,
+                              uint32_t *enqueued_jobs,
+                              size_t *queue_high_watermark);
   bool ExecutePrepareDrawJob(PrepareDrawContext *context, uint32_t job_index);
   bool ExecuteRecordDrawJob(RecordDrawContext *context, uint32_t job_index);
   bool BeginRecordDrawJobs(
