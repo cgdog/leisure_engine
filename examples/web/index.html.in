@@ -13,6 +13,12 @@
     header span, h2, #count { font: 600 .8rem ui-monospace, monospace; color: #a5b2c5 }
     h1 { font-size: clamp(2.2rem, 6vw, 4rem); letter-spacing: -.05em; margin: 2.4rem 0 1.6rem }
     h2 { text-transform: uppercase; letter-spacing: .09em; color: #78dbbf; margin-top: 2.5rem }
+    .game-promo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.25rem; margin: 1.5rem 0 2rem; padding: 1.5rem; border: 1px solid #4c9b85; border-radius: .8rem; background: linear-gradient(115deg, #18352f, #1b2028 75%) }
+    .game-promo h2 { margin: 0 0 .4rem; color: #a2f0d6; font: 650 1.15rem system-ui, sans-serif; letter-spacing: 0 }
+    .game-promo p { margin: 0; color: #c4d2d4 }
+    .game-promo a { flex: 0 0 auto; padding: .8rem 1.2rem; border-color: #78dbbf; background: #78dbbf; color: #10211c; font-weight: 700 }
+    .game-promo a::after { content: '↗'; color: #315d4f }
+    .game-promo a:hover, .game-promo a:focus-visible { border-color: #a2f0d6; background: #a2f0d6 }
     input, a { padding: .9rem 1.1rem; border: 1px solid #333a45; border-radius: .55rem; font: inherit }
     input { background: #101317; min-width: 0; flex: 1; max-width: 30rem }
     section { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 245px), 1fr)); gap: .65rem }
@@ -30,6 +36,14 @@
   <main>
     <h1>Examples</h1>
     <aside id="notice" hidden>Graphics examples need WebGPU and WebAssembly JSPI. Use a compatible browser on localhost or HTTPS.</aside>
+    <section class="game-promo" aria-labelledby="game-promo-title">
+      <div>
+        <h2 id="game-promo-title">Built with Leisure Engine</h2>
+        <p>Leisure Aquarium is an in-development Steam game made with this engine.</p>
+      </div>
+      <a href="https://store.steampowered.com/app/5215330/Leisure_Aquarium/"
+         target="_blank" rel="noopener noreferrer">Wishlist Leisure Aquarium</a>
+    </section>
     <footer>
       These examples require a browser with WebGPU and WebAssembly JSPI support, served over HTTPS or localhost.
       Source: <a href="https://github.com/cgdog/leisure_engine" target="_blank" rel="noopener noreferrer">Leisure Engine on GitHub</a>.
