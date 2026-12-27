@@ -238,6 +238,14 @@ public:
 private:
   bool CreateRootSignature(const RHIPipelineDesc &desc);
   bool CreatePipeline(const RHIPipelineDesc &desc);
+  void AppendTransientRootParameter(
+      const RHIPipelineDesc &desc,
+      std::vector<D3D12_ROOT_PARAMETER1> &parameters);
+  void AppendSetRootParameters(
+      const std::vector<std::vector<D3D12_DESCRIPTOR_RANGE1>> &resource_ranges,
+      const std::vector<std::vector<D3D12SamplerRootRange>> &sampler_ranges,
+      const std::vector<uint32_t> &set_stage_flags,
+      std::vector<D3D12_ROOT_PARAMETER1> &parameters);
 
   D3D12RHIDevice *device_ = nullptr;
   RHIPipelineBindPoint bind_point_ = RHIPipelineBindPoint::Graphics;

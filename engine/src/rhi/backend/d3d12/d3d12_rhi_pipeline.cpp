@@ -27,21 +27,12 @@ ToD3D12RangeType(RHIDescriptorType descriptor_type) {
   }
 }
 
-bool D3D12RHIPipeline::CreateRootSignature(const RHIPipelineDesc &desc) {
-  uint32_t max_set = 0;
-  for (const auto &binding : bindings_) {
-    max_set = std::max(max_set, binding.set);
-  }
-  if (!bindings_.empty()) {
-    set_layouts_.resize(max_set + 1);
-  }
-
-  std::vector<std::vector<D3D12_DESCRIPTOR_RANGE1>> resource_ranges(
-      set_layouts_.size());
-  std::vector<std::vector<D3D12SamplerRootRange>> sampler_ranges(
-      set_layouts_.size());
-  std::vector<uint32_t> set_stage_flags(set_layouts_.size(), 0);
-  for (const auto &binding : bindings_) {
+void CollectRootSignatureRanges(
+    const std::vector<RHIBindGroupLayoutBinding> &bindings,
+    std::vector<std::vector<D3D12_DESCRIPTOR_RANGE1>> &resource_ranges,
+    std::vector<std::vector<D3D12SamplerRootRange>> &sampler_ranges,
+    std::vector<uint32_t> &set_stage_flags) {
+  for (const auto &binding : bindings) {
     D3D12_DESCRIPTOR_RANGE1 range{};
     range.RangeType = ToD3D12RangeType(binding.descriptor_type);
     range.NumDescriptors = binding.descriptor_count;
@@ -77,6 +68,24 @@ bool D3D12RHIPipeline::CreateRootSignature(const RHIPipelineDesc &desc) {
     }
     set_stage_flags[binding.set] |= binding.stage_flags;
   }
+}
+
+bool D3D12RHIPipeline::CreateRootSignature(const RHIPipelineDesc &desc) {
+  uint32_t max_set = 0;
+  for (const auto &binding : bindings_) {
+    max_set = std::max(max_set, binding.set);
+  }
+  if (!bindings_.empty()) {
+    set_layouts_.resize(max_set + 1);
+  }
+
+  std::vector<std::vector<D3D12_DESCRIPTOR_RANGE1>> resource_ranges(
+      set_layouts_.size());
+  std::vector<std::vector<D3D12SamplerRootRange>> sampler_ranges(
+      set_layouts_.size());
+  std::vector<uint32_t> set_stage_flags(set_layouts_.size(), 0);
+  CollectRootSignatureRanges(bindings_, resource_ranges, sampler_ranges,
+                             set_stage_flags);
 
   std::vector<D3D12_ROOT_PARAMETER1> parameters;
   size_t sampler_parameter_count = 0;
@@ -84,6 +93,38 @@ bool D3D12RHIPipeline::CreateRootSignature(const RHIPipelineDesc &desc) {
     sampler_parameter_count += set_samplers.size();
   }
   parameters.reserve(1 + set_layouts_.size() + sampler_parameter_count);
+  AppendTransientRootParameter(desc, parameters);
+  AppendSetRootParameters(resource_ranges, sampler_ranges, set_stage_flags,
+                          parameters);
+
+  D3D12_VERSIONED_ROOT_SIGNATURE_DESC root_desc{};
+  root_desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+  root_desc.Desc_1_1.NumParameters = static_cast<UINT>(parameters.size());
+  root_desc.Desc_1_1.pParameters = parameters.data();
+  root_desc.Desc_1_1.Flags =
+      bind_point_ == RHIPipelineBindPoint::Graphics
+          ? D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT
+          : D3D12_ROOT_SIGNATURE_FLAG_NONE;
+  ComPtr<ID3DBlob> serialized;
+  ComPtr<ID3DBlob> errors;
+  const HRESULT result = D3D12SerializeVersionedRootSignature(
+      &root_desc, &serialized, &errors);
+  if (FAILED(result)) {
+    LOG_ERROR("Failed to serialize D3D12 root signature: {}",
+              errors ? static_cast<const char *>(errors->GetBufferPointer())
+                     : "unknown error");
+    return false;
+  }
+  return CheckHR(device_->NativeDevice()->CreateRootSignature(
+                     0, serialized->GetBufferPointer(),
+                     serialized->GetBufferSize(),
+                     IID_PPV_ARGS(&root_signature_)),
+                 "root signature creation");
+}
+
+void D3D12RHIPipeline::AppendTransientRootParameter(
+    const RHIPipelineDesc &desc,
+    std::vector<D3D12_ROOT_PARAMETER1> &parameters) {
   if (transient_data_size_ > 0) {
     D3D12_ROOT_PARAMETER1 parameter{};
     parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
@@ -102,6 +143,13 @@ bool D3D12RHIPipeline::CreateRootSignature(const RHIPipelineDesc &desc) {
     transient_data_parameter_ = static_cast<int>(parameters.size());
     parameters.push_back(parameter);
   }
+}
+
+void D3D12RHIPipeline::AppendSetRootParameters(
+    const std::vector<std::vector<D3D12_DESCRIPTOR_RANGE1>> &resource_ranges,
+    const std::vector<std::vector<D3D12SamplerRootRange>> &sampler_ranges,
+    const std::vector<uint32_t> &set_stage_flags,
+    std::vector<D3D12_ROOT_PARAMETER1> &parameters) {
   for (uint32_t set = 0; set < set_layouts_.size(); ++set) {
     if (!resource_ranges[set].empty()) {
       D3D12_ROOT_PARAMETER1 parameter{};
@@ -128,30 +176,6 @@ bool D3D12RHIPipeline::CreateRootSignature(const RHIPipelineDesc &desc) {
       parameters.push_back(parameter);
     }
   }
-
-  D3D12_VERSIONED_ROOT_SIGNATURE_DESC root_desc{};
-  root_desc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
-  root_desc.Desc_1_1.NumParameters = static_cast<UINT>(parameters.size());
-  root_desc.Desc_1_1.pParameters = parameters.data();
-  root_desc.Desc_1_1.Flags =
-      bind_point_ == RHIPipelineBindPoint::Graphics
-          ? D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT
-          : D3D12_ROOT_SIGNATURE_FLAG_NONE;
-  ComPtr<ID3DBlob> serialized;
-  ComPtr<ID3DBlob> errors;
-  const HRESULT result = D3D12SerializeVersionedRootSignature(
-      &root_desc, &serialized, &errors);
-  if (FAILED(result)) {
-    LOG_ERROR("Failed to serialize D3D12 root signature: {}",
-              errors ? static_cast<const char *>(errors->GetBufferPointer())
-                     : "unknown error");
-    return false;
-  }
-  return CheckHR(device_->NativeDevice()->CreateRootSignature(
-                     0, serialized->GetBufferPointer(),
-                     serialized->GetBufferSize(),
-                     IID_PPV_ARGS(&root_signature_)),
-                 "root signature creation");
 }
 
 D3D12_BLEND ToD3D12Blend(RHIBlendFactor factor) {
