@@ -651,6 +651,7 @@ namespace leisure {
 
         void RunApplication(Application* application);
         bool TickApplication(Application* application);
+        void StopRunningApplication();
 
         /**
          * @brief Creates synchronization objects for frame management.

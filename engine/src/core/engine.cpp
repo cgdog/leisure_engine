@@ -1904,34 +1904,34 @@ bool Engine::Tick(Application &application) {
   return TickApplication(&application);
 }
 
+void Engine::StopRunningApplication() {
+  if (!running_) {
+    return;
+  }
+
+  // GPU work submitted by the final frame must be complete before the
+  // application releases renderer-owned resources in OnShutdown().
+  if (renderer_) {
+    renderer_->WaitIdle();
+  }
+  frame_captures_->AfterIdle(frame_fence_ ? frame_fence_->GetCompletedValue() : 0, true);
+  pending_still_photo_.reset();
+  running_ = false;
+  if (state_ == EngineState::Running) {
+    state_ = shutdown_requested_ ? EngineState::Stopping
+                                 : EngineState::Ready;
+  }
+  Application* stopped_application = application_started_ ? application_ : nullptr;
+  application_started_ = false;
+  application_ = nullptr;
+  // Release the borrowed callback before invoking user code. A reentrant
+  // shutdown or an application-side failure must not dispatch it twice.
+  if (stopped_application) {
+    stopped_application->OnShutdown(*this);
+  }
+}
+
 bool Engine::TickApplication(Application *application) {
-  const auto stop_running_application = [this]() {
-    if (!running_) {
-      return;
-    }
-
-    // GPU work submitted by the final frame must be complete before the
-    // application releases renderer-owned resources in OnShutdown().
-    if (renderer_) {
-      renderer_->WaitIdle();
-    }
-    frame_captures_->AfterIdle(frame_fence_ ? frame_fence_->GetCompletedValue() : 0, true);
-    pending_still_photo_.reset();
-    running_ = false;
-    if (state_ == EngineState::Running) {
-      state_ = shutdown_requested_ ? EngineState::Stopping
-                                   : EngineState::Ready;
-    }
-    Application* stopped_application = application_started_ ? application_ : nullptr;
-    application_started_ = false;
-    application_ = nullptr;
-    // Release the borrowed callback before invoking user code. A reentrant
-    // shutdown or an application-side failure must not dispatch it twice.
-    if (stopped_application) {
-      stopped_application->OnShutdown(*this);
-    }
-  };
-
   if (state_ != EngineState::Ready && state_ != EngineState::Running &&
       state_ != EngineState::Stopping) {
     LOG_ERROR("Engine Tick() requires Ready, Running, or Stopping state");
@@ -1943,7 +1943,7 @@ bool Engine::TickApplication(Application *application) {
   }
   if (shutdown_requested_ || state_ == EngineState::Stopping) {
     CancelPendingFirstPresentPresentation("early shutdown");
-    stop_running_application();
+    StopRunningApplication();
     return false;
   }
   if (!running_) {
@@ -1961,7 +1961,7 @@ bool Engine::TickApplication(Application *application) {
     }
     if (shutdown_requested_ || state_ == EngineState::Stopping) {
       CancelPendingFirstPresentPresentation("application startup shutdown");
-      stop_running_application();
+      StopRunningApplication();
       return false;
     }
   }
@@ -1977,14 +1977,14 @@ bool Engine::TickApplication(Application *application) {
             platform_event_diagnostic_sequence_, "window_update.hidden", nullptr,
             [this] { return window_->Update(); })) {
       shutdown_requested_ = true;
-      stop_running_application();
+      StopRunningApplication();
       return false;
     }
     if (application_) {
       application_->OnSuspendedTick(*this);
     }
     if (shutdown_requested_) {
-      stop_running_application();
+      StopRunningApplication();
       return false;
     }
     tick_last_time_ = std::chrono::high_resolution_clock::now();
@@ -2010,12 +2010,12 @@ bool Engine::TickApplication(Application *application) {
     // Destroy frame-local graph data before application shutdown. OnShutdown()
     // is allowed to release the renderer resources referenced by that data.
     CancelPendingFirstPresentPresentation("frame shutdown");
-    stop_running_application();
+    StopRunningApplication();
     return false;
   }
   if (!executed) {
     CancelPendingFirstPresentPresentation("frame execution failure");
-    stop_running_application();
+    StopRunningApplication();
     state_ = EngineState::Failed;
 #if defined(__EMSCRIPTEN__)
     ReportWebFailure("Engine frame failed. See the browser console for details.");
