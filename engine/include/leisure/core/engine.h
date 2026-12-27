@@ -663,6 +663,7 @@ namespace leisure {
         bool ValidateRevealConfiguration(
             const EngineConfig& config, EngineInitializationResult* failure);
         bool InitializeWindow(const EngineConfig& config);
+        WindowConfig BuildWindowConfig(const EngineConfig& config);
         void InstallWindowCallbacks();
         bool InitializeGraphics(const EngineConfig& config);
         bool InitializeGraphicsDevice(const EngineConfig& config);

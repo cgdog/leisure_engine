@@ -1339,7 +1339,7 @@ bool Engine::InitializeRuntimeServices(const EngineConfig &config) {
   return true;
 }
 
-bool Engine::InitializeWindow(const EngineConfig &config) {
+WindowConfig Engine::BuildWindowConfig(const EngineConfig &config) {
   const auto reveal_state = detail::ResolveWindowRevealStartup(
       config.window_initially_visible,
       config.window_reveal_after_first_present,
@@ -1392,7 +1392,11 @@ bool Engine::InitializeWindow(const EngineConfig &config) {
         WindowNativeHandleType::MacOSMetalLayer;
     window_config.external_surface = config.external_macos_metal_layer;
   }
+  return window_config;
+}
 
+bool Engine::InitializeWindow(const EngineConfig &config) {
+  WindowConfig window_config = BuildWindowConfig(config);
   window_ = CreatePlatformWindow(window_config);
   if (!window_) {
     LOG_ERROR("Failed to create platform window");
