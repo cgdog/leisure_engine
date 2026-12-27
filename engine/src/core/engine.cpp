@@ -1673,6 +1673,76 @@ bool Engine::InitializeGraphics(const EngineConfig &config) {
   return true;
 }
 
+bool Engine::InitializeToolUiBackend(const EngineConfig &config) {
+  const bool needs_performance_overlay = config_.enable_performance_stats &&
+                                         config_.performance_stats.show_overlay;
+  if (!config_.enable_tool_ui && !needs_performance_overlay) {
+    return true;
+  }
+  tool_ui_backend_ = CreateToolUIBackend(config.graphics_backend);
+  if (!tool_ui_backend_ || !tool_ui_backend_->Initialize(
+                               window_.get(), rhi_device_.get(),
+                               swapchain_.get(), config_.ui_font_paths)) {
+    LOG_ERROR("Failed to initialize the ToolUI backend");
+    return false;
+  }
+  tool_ui_backend_->SetPerformanceStats(performance_stats_.get());
+  tool_ui_backend_->SetRenderer(renderer_.get());
+  return true;
+}
+
+bool Engine::InitializeOverlayRenderer() {
+  overlay_renderer_ = std::make_unique<OverlayRenderer>();
+  if (!overlay_renderer_->Initialize(renderer_impl_, rhi_device_.get(),
+                                     config_.ui_font_paths)) {
+    LOG_ERROR("Failed to initialize the Runtime Overlay UI");
+    return false;
+  }
+  overlay_renderer_->GetUI().Retained().SetClipboardCallbacks(
+      [this]() {
+        return window_ ? window_->GetClipboardText().value_or(std::string{})
+                       : std::string{};
+      },
+      [this](std::string_view text) {
+        if (window_) (void)window_->SetClipboardText(text);
+      });
+  return true;
+}
+
+void Engine::InstallUiLateRenderGraphCallback() {
+  renderer_->SetLateRenderGraphCallback([this](RenderGraph &graph,
+                                               const RenderFrameData &,
+                                               uint32_t image_index) {
+    if (overlay_renderer_ && overlay_renderer_->HasDrawCommands()) {
+      overlay_renderer_->AddRenderGraphPass(graph, image_index);
+    }
+    if (tool_ui_backend_) {
+      graph.AddPass(
+          "Tool UI",
+          [this](RenderGraphPassBuilder &builder) {
+            for (TextureHandle texture :
+                 tool_ui_backend_->GetFrameTextureReads()) {
+              builder.ReadSampledTexture(texture);
+            }
+            builder.WriteBackbuffer(RenderGraphAttachmentOps::LoadStore());
+          },
+          [this, image_index](const RenderGraphContext &context) {
+            const RenderGraphAttachmentOps color_ops =
+                context.GetAttachmentOps(
+                    RenderGraphResource::Backbuffer(),
+                    RenderGraphTextureAccess::ColorAttachment,
+                    RenderGraphAttachmentOps::LoadStore());
+            return context.renderer->RenderBackbufferOverlayPass(
+                context.command_buffer, image_index,
+                [this](IRHICommandBuffer *command_buffer) {
+                  tool_ui_backend_->Render(command_buffer);
+                },
+                color_ops);
+          });
+    }
+  });
+}
+
 bool Engine::InitializeUserInterfaces(const EngineConfig &config) {
 #if defined(__EMSCRIPTEN__)
   // Browsers cannot open desktop system fonts. Append the optional package
@@ -1680,72 +1750,18 @@ bool Engine::InitializeUserInterfaces(const EngineConfig &config) {
   config_.ui_font_paths.push_back(
       PathToUtf8(runtime_paths_->EngineResourceRoot() / "fonts" / "ui.ttf"));
 #endif
-  const bool needs_performance_overlay = config_.enable_performance_stats &&
-                                         config_.performance_stats.show_overlay;
-  if (config_.enable_tool_ui || needs_performance_overlay) {
-    tool_ui_backend_ = CreateToolUIBackend(config.graphics_backend);
-    if (!tool_ui_backend_ || !tool_ui_backend_->Initialize(
-                                 window_.get(), rhi_device_.get(),
-                                 swapchain_.get(), config_.ui_font_paths)) {
-      LOG_ERROR("Failed to initialize the ToolUI backend");
-      return false;
-    }
-    tool_ui_backend_->SetPerformanceStats(performance_stats_.get());
-    tool_ui_backend_->SetRenderer(renderer_.get());
+  if (!InitializeToolUiBackend(config)) {
+    return false;
   }
-
-  if (config_.enable_overlay_ui) {
-    overlay_renderer_ = std::make_unique<OverlayRenderer>();
-    if (!overlay_renderer_->Initialize(renderer_impl_, rhi_device_.get(),
-                                       config_.ui_font_paths)) {
-      LOG_ERROR("Failed to initialize the Runtime Overlay UI");
-      return false;
-    }
-    overlay_renderer_->GetUI().Retained().SetClipboardCallbacks(
-        [this]() {
-          return window_ ? window_->GetClipboardText().value_or(std::string{})
-                         : std::string{};
-        },
-        [this](std::string_view text) {
-          if (window_) (void)window_->SetClipboardText(text);
-        });
+  if (config_.enable_overlay_ui && !InitializeOverlayRenderer()) {
+    return false;
   }
-
   if (tool_ui_backend_ || overlay_renderer_) {
-    renderer_->SetLateRenderGraphCallback([this](RenderGraph &graph,
-                                                 const RenderFrameData &,
-                                                 uint32_t image_index) {
-      if (overlay_renderer_ && overlay_renderer_->HasDrawCommands()) {
-        overlay_renderer_->AddRenderGraphPass(graph, image_index);
-      }
-      if (tool_ui_backend_) {
-        graph.AddPass(
-            "Tool UI",
-            [this](RenderGraphPassBuilder &builder) {
-              for (TextureHandle texture :
-                   tool_ui_backend_->GetFrameTextureReads()) {
-                builder.ReadSampledTexture(texture);
-              }
-              builder.WriteBackbuffer(RenderGraphAttachmentOps::LoadStore());
-            },
-            [this, image_index](const RenderGraphContext &context) {
-              const RenderGraphAttachmentOps color_ops =
-                  context.GetAttachmentOps(
-                      RenderGraphResource::Backbuffer(),
-                      RenderGraphTextureAccess::ColorAttachment,
-                      RenderGraphAttachmentOps::LoadStore());
-              return context.renderer->RenderBackbufferOverlayPass(
-                  context.command_buffer, image_index,
-                  [this](IRHICommandBuffer *command_buffer) {
-                    tool_ui_backend_->Render(command_buffer);
-                  },
-                  color_ops);
-            });
-      }
-    });
+    InstallUiLateRenderGraphCallback();
   }
   return true;
 }
+
 
 bool Engine::FinalizeInitialization() {
   if (!world_ || !world_->IsInitialized()) {

@@ -671,6 +671,9 @@ namespace leisure {
         bool ApplyDeferredFirstPresentWindowState();
         void CancelPendingFirstPresentPresentation(const char* context);
         bool InitializeUserInterfaces(const EngineConfig& config);
+        bool InitializeToolUiBackend(const EngineConfig& config);
+        bool InitializeOverlayRenderer();
+        void InstallUiLateRenderGraphCallback();
         bool FinalizeInitialization();
         EngineInitializationResult
         FailInitialization(EngineInitializationStage stage,
