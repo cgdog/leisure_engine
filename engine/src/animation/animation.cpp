@@ -310,84 +310,74 @@ bool SkeletalAnimator::BuildSkinMatrices(uint32_t skin_index,
   return true;
 }
 
-void SkeletalAnimator::EvaluatePose() {
-  if (!model_) {
-    return;
+void SkeletalAnimator::ApplyAnimationClip(
+    const ModelAnimationClip &clip) {
+  const float range_end = playback_end_time_ > playback_start_time_
+                              ? playback_end_time_
+                              : clip.duration;
+  const float range_duration = range_end - playback_start_time_;
+  const float blend_duration =
+      std::min(loop_blend_duration_, range_duration * 0.5f);
+  float blend_alpha = 0.0f;
+  float blend_target_time = playback_start_time_;
+  bool blend_loop_boundary = false;
+  if (looping_ && blend_duration > 0.0f && speed_ > 0.0f &&
+      time_ >= range_end - blend_duration) {
+    const float linear_alpha =
+        std::clamp((time_ - (range_end - blend_duration)) /
+                       blend_duration,
+                   0.0f, 1.0f);
+    blend_alpha =
+        linear_alpha * linear_alpha * (3.0f - 2.0f * linear_alpha);
+    blend_loop_boundary = true;
+  } else if (looping_ && blend_duration > 0.0f && speed_ < 0.0f &&
+             time_ <= playback_start_time_ + blend_duration) {
+    const float linear_alpha =
+        std::clamp((playback_start_time_ + blend_duration - time_) /
+                       blend_duration,
+                   0.0f, 1.0f);
+    blend_alpha =
+        linear_alpha * linear_alpha * (3.0f - 2.0f * linear_alpha);
+    blend_target_time = range_end;
+    blend_loop_boundary = true;
   }
+  for (const auto &channel : clip.channels) {
+    if (channel.node_index >= local_pose_.size() || channel.times.empty() ||
+        channel.values.empty()) {
+      continue;
+    }
+    auto &transform = local_pose_[channel.node_index];
+    transform.uses_matrix = false;
+    Vec4 value = SampleChannel(channel, time_);
+    if (blend_loop_boundary) {
+      const Vec4 target = SampleChannel(channel, blend_target_time);
+      if (channel.path == ModelAnimationPath::Rotation) {
+        const Quat rotation(value.w, value.x, value.y, value.z);
+        const Quat target_rotation(target.w, target.x, target.y, target.z);
+        const Quat blended =
+            Normalize(Slerp(rotation, target_rotation, blend_alpha));
+        value = Vec4(blended.x, blended.y, blended.z, blended.w);
+      } else {
+        value = Mix(value, target, blend_alpha);
+      }
+    }
+    switch (channel.path) {
+    case ModelAnimationPath::Translation:
+      transform.translation = Vec3(value);
+      break;
+    case ModelAnimationPath::Rotation:
+      transform.rotation =
+          Normalize(Quat(value.w, value.x, value.y, value.z));
+      break;
+    case ModelAnimationPath::Scale:
+      transform.scale = Vec3(value);
+      break;
+    }
+  }
+}
 
+void SkeletalAnimator::ApplyNodePoseModifiers() {
   const auto &nodes = model_->GetNodes();
-  if (local_pose_.size() != nodes.size()) {
-    ResetPose();
-  }
-  for (size_t i = 0; i < nodes.size(); ++i) {
-    local_pose_[i] = nodes[i].transform;
-  }
-
-  if (animation_index_ < model_->GetAnimations().size()) {
-    const auto &animation = model_->GetAnimations()[animation_index_];
-    const float range_end = playback_end_time_ > playback_start_time_
-                                ? playback_end_time_
-                                : animation.duration;
-    const float range_duration = range_end - playback_start_time_;
-    const float blend_duration =
-        std::min(loop_blend_duration_, range_duration * 0.5f);
-    float blend_alpha = 0.0f;
-    float blend_target_time = playback_start_time_;
-    bool blend_loop_boundary = false;
-    if (looping_ && blend_duration > 0.0f && speed_ > 0.0f &&
-        time_ >= range_end - blend_duration) {
-      const float linear_alpha =
-          std::clamp((time_ - (range_end - blend_duration)) /
-                         blend_duration,
-                     0.0f, 1.0f);
-      blend_alpha =
-          linear_alpha * linear_alpha * (3.0f - 2.0f * linear_alpha);
-      blend_loop_boundary = true;
-    } else if (looping_ && blend_duration > 0.0f && speed_ < 0.0f &&
-               time_ <= playback_start_time_ + blend_duration) {
-      const float linear_alpha =
-          std::clamp((playback_start_time_ + blend_duration - time_) /
-                         blend_duration,
-                     0.0f, 1.0f);
-      blend_alpha =
-          linear_alpha * linear_alpha * (3.0f - 2.0f * linear_alpha);
-      blend_target_time = range_end;
-      blend_loop_boundary = true;
-    }
-    for (const auto &channel : animation.channels) {
-      if (channel.node_index >= local_pose_.size() || channel.times.empty() ||
-          channel.values.empty()) {
-        continue;
-      }
-      auto &transform = local_pose_[channel.node_index];
-      transform.uses_matrix = false;
-      Vec4 value = SampleChannel(channel, time_);
-      if (blend_loop_boundary) {
-        const Vec4 target = SampleChannel(channel, blend_target_time);
-        if (channel.path == ModelAnimationPath::Rotation) {
-          const Quat rotation(value.w, value.x, value.y, value.z);
-          const Quat target_rotation(target.w, target.x, target.y, target.z);
-          const Quat blended =
-              Normalize(Slerp(rotation, target_rotation, blend_alpha));
-          value = Vec4(blended.x, blended.y, blended.z, blended.w);
-        } else {
-          value = Mix(value, target, blend_alpha);
-        }
-      }
-      switch (channel.path) {
-      case ModelAnimationPath::Translation:
-        transform.translation = Vec3(value);
-        break;
-      case ModelAnimationPath::Rotation:
-        transform.rotation =
-            Normalize(Quat(value.w, value.x, value.y, value.z));
-        break;
-      case ModelAnimationPath::Scale:
-        transform.scale = Vec3(value);
-        break;
-      }
-    }
-  }
   for (size_t i = 0; i < local_pose_.size(); ++i) {
     auto &transform = local_pose_[i];
     const bool modifies_translation =
@@ -422,6 +412,25 @@ void SkeletalAnimator::EvaluatePose() {
       transform.scale *= node_scale_multipliers_[i];
     }
   }
+}
+
+void SkeletalAnimator::EvaluatePose() {
+  if (!model_) {
+    return;
+  }
+
+  const auto &nodes = model_->GetNodes();
+  if (local_pose_.size() != nodes.size()) {
+    ResetPose();
+  }
+  for (size_t i = 0; i < nodes.size(); ++i) {
+    local_pose_[i] = nodes[i].transform;
+  }
+
+  if (animation_index_ < model_->GetAnimations().size()) {
+    ApplyAnimationClip(model_->GetAnimations()[animation_index_]);
+  }
+  ApplyNodePoseModifiers();
   UpdateWorldTransforms();
 }
 

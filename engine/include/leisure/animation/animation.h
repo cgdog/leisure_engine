@@ -302,6 +302,8 @@ private:
     void UpdateWorldTransforms();
     Vec4 SampleChannel(const ModelAnimationChannel& channel,
                             float time) const;
+    void ApplyAnimationClip(const ModelAnimationClip& animation);
+    void ApplyNodePoseModifiers();
 
     const ModelResource* model_ = nullptr;
     std::vector<ModelNodeTransform> local_pose_;
