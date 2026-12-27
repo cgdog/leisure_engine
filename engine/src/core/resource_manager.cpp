@@ -272,43 +272,39 @@ bool LoadFloatImageRGBA(const std::string &path, std::vector<float> *out_pixels,
   return true;
 }
 
-bool TextureFormatFromVkFormat(uint32_t vk_format, RHIFormat *out) {
-  if (!out) {
-    return false;
-  }
+// KTX2 stores texture format identifiers using VkFormat numbers.
+// Keep those file-format values explicit instead of coupling
+// RHIFormat's public enum values to Vulkan.
+constexpr uint32_t kVkFormatR8Unorm = 9;
+constexpr uint32_t kVkFormatR8G8B8A8Unorm = 37;
+constexpr uint32_t kVkFormatR8G8B8A8Srgb = 43;
+constexpr uint32_t kVkFormatB8G8R8A8Unorm = 44;
+constexpr uint32_t kVkFormatB8G8R8A8Srgb = 50;
+constexpr uint32_t kVkFormatR16G16Sfloat = 83;
+constexpr uint32_t kVkFormatR16G16B16A16Sfloat = 97;
+constexpr uint32_t kVkFormatR32G32B32A32Sfloat = 109;
+constexpr uint32_t kVkFormatBc1RgbUnormBlock = 131;
+constexpr uint32_t kVkFormatBc1RgbSrgbBlock = 132;
+constexpr uint32_t kVkFormatBc1RgbaUnormBlock = 133;
+constexpr uint32_t kVkFormatBc1RgbaSrgbBlock = 134;
+constexpr uint32_t kVkFormatBc2UnormBlock = 135;
+constexpr uint32_t kVkFormatBc2SrgbBlock = 136;
+constexpr uint32_t kVkFormatBc3UnormBlock = 137;
+constexpr uint32_t kVkFormatBc3SrgbBlock = 138;
+constexpr uint32_t kVkFormatBc4UnormBlock = 139;
+constexpr uint32_t kVkFormatBc5UnormBlock = 141;
+constexpr uint32_t kVkFormatBc6hUfloatBlock = 143;
+constexpr uint32_t kVkFormatBc6hSfloatBlock = 144;
+constexpr uint32_t kVkFormatBc7UnormBlock = 145;
+constexpr uint32_t kVkFormatBc7SrgbBlock = 146;
+constexpr uint32_t kVkFormatEtc2R8G8B8UnormBlock = 147;
+constexpr uint32_t kVkFormatEtc2R8G8B8SrgbBlock = 148;
+constexpr uint32_t kVkFormatEtc2R8G8B8A8UnormBlock = 151;
+constexpr uint32_t kVkFormatEtc2R8G8B8A8SrgbBlock = 152;
+constexpr uint32_t kVkFormatAstc4x4UnormBlock = 157;
+constexpr uint32_t kVkFormatAstc4x4SrgbBlock = 158;
 
-  // KTX2 stores texture format identifiers using VkFormat numbers.
-  // Keep those file-format values explicit instead of coupling
-  // RHIFormat's public enum values to Vulkan.
-  constexpr uint32_t kVkFormatR8Unorm = 9;
-  constexpr uint32_t kVkFormatR8G8B8A8Unorm = 37;
-  constexpr uint32_t kVkFormatR8G8B8A8Srgb = 43;
-  constexpr uint32_t kVkFormatB8G8R8A8Unorm = 44;
-  constexpr uint32_t kVkFormatB8G8R8A8Srgb = 50;
-  constexpr uint32_t kVkFormatR16G16Sfloat = 83;
-  constexpr uint32_t kVkFormatR16G16B16A16Sfloat = 97;
-  constexpr uint32_t kVkFormatR32G32B32A32Sfloat = 109;
-  constexpr uint32_t kVkFormatBc1RgbUnormBlock = 131;
-  constexpr uint32_t kVkFormatBc1RgbSrgbBlock = 132;
-  constexpr uint32_t kVkFormatBc1RgbaUnormBlock = 133;
-  constexpr uint32_t kVkFormatBc1RgbaSrgbBlock = 134;
-  constexpr uint32_t kVkFormatBc2UnormBlock = 135;
-  constexpr uint32_t kVkFormatBc2SrgbBlock = 136;
-  constexpr uint32_t kVkFormatBc3UnormBlock = 137;
-  constexpr uint32_t kVkFormatBc3SrgbBlock = 138;
-  constexpr uint32_t kVkFormatBc4UnormBlock = 139;
-  constexpr uint32_t kVkFormatBc5UnormBlock = 141;
-  constexpr uint32_t kVkFormatBc6hUfloatBlock = 143;
-  constexpr uint32_t kVkFormatBc6hSfloatBlock = 144;
-  constexpr uint32_t kVkFormatBc7UnormBlock = 145;
-  constexpr uint32_t kVkFormatBc7SrgbBlock = 146;
-  constexpr uint32_t kVkFormatEtc2R8G8B8UnormBlock = 147;
-  constexpr uint32_t kVkFormatEtc2R8G8B8SrgbBlock = 148;
-  constexpr uint32_t kVkFormatEtc2R8G8B8A8UnormBlock = 151;
-  constexpr uint32_t kVkFormatEtc2R8G8B8A8SrgbBlock = 152;
-  constexpr uint32_t kVkFormatAstc4x4UnormBlock = 157;
-  constexpr uint32_t kVkFormatAstc4x4SrgbBlock = 158;
-
+bool TryVkUncompressedTextureFormat(uint32_t vk_format, RHIFormat *out) {
   switch (vk_format) {
   case kVkFormatR8Unorm:
     *out = RHIFormat::R8_UNORM;
@@ -334,6 +330,13 @@ bool TextureFormatFromVkFormat(uint32_t vk_format, RHIFormat *out) {
   case kVkFormatR32G32B32A32Sfloat:
     *out = RHIFormat::R32G32B32A32_SFLOAT;
     return true;
+  default:
+    return false;
+  }
+}
+
+bool TryVkBcTextureFormat(uint32_t vk_format, RHIFormat *out) {
+  switch (vk_format) {
   case kVkFormatBc1RgbUnormBlock:
     *out = RHIFormat::BC1_RGB_UNORM_BLOCK;
     return true;
@@ -376,6 +379,13 @@ bool TextureFormatFromVkFormat(uint32_t vk_format, RHIFormat *out) {
   case kVkFormatBc7SrgbBlock:
     *out = RHIFormat::BC7_SRGB_BLOCK;
     return true;
+  default:
+    return false;
+  }
+}
+
+bool TryVkEtc2TextureFormat(uint32_t vk_format, RHIFormat *out) {
+  switch (vk_format) {
   case kVkFormatEtc2R8G8B8UnormBlock:
     *out = RHIFormat::ETC2_R8G8B8_UNORM_BLOCK;
     return true;
@@ -388,6 +398,13 @@ bool TextureFormatFromVkFormat(uint32_t vk_format, RHIFormat *out) {
   case kVkFormatEtc2R8G8B8A8SrgbBlock:
     *out = RHIFormat::ETC2_R8G8B8A8_SRGB_BLOCK;
     return true;
+  default:
+    return false;
+  }
+}
+
+bool TryVkAstcTextureFormat(uint32_t vk_format, RHIFormat *out) {
+  switch (vk_format) {
   case kVkFormatAstc4x4UnormBlock:
     *out = RHIFormat::ASTC_4x4_UNORM_BLOCK;
     return true;
@@ -397,6 +414,16 @@ bool TextureFormatFromVkFormat(uint32_t vk_format, RHIFormat *out) {
   default:
     return false;
   }
+}
+
+bool TextureFormatFromVkFormat(uint32_t vk_format, RHIFormat *out) {
+  if (!out) {
+    return false;
+  }
+  return TryVkUncompressedTextureFormat(vk_format, out) ||
+         TryVkBcTextureFormat(vk_format, out) ||
+         TryVkEtc2TextureFormat(vk_format, out) ||
+         TryVkAstcTextureFormat(vk_format, out);
 }
 
 bool LinearEquivalentTextureFormat(RHIFormat format,
