@@ -1902,6 +1902,59 @@ namespace leisure {
             return result;
         }
 
+        struct TrayIconHandles {
+            HICON large_icon = nullptr;
+            HICON small_icon = nullptr;
+            bool owned = false;
+
+            ~TrayIconHandles() {
+                if (!owned) return;
+                if (small_icon) {
+                    DestroyIcon(small_icon);
+                }
+                if (large_icon && large_icon != small_icon) {
+                    DestroyIcon(large_icon);
+                }
+            }
+        };
+
+        HICON LoadTrayIcon(TrayIconHandles& icons) {
+            std::wstring executable_path(32768, L'\0');
+            const DWORD executable_path_length = GetModuleFileNameW(
+                nullptr, executable_path.data(),
+                static_cast<DWORD>(executable_path.size()));
+            if (executable_path_length > 0 &&
+                executable_path_length <
+                    static_cast<DWORD>(executable_path.size())) {
+                executable_path.resize(executable_path_length);
+                icons.owned = ExtractIconExW(
+                    executable_path.c_str(), 0, &icons.large_icon,
+                    &icons.small_icon, 1) > 0;
+            }
+            return icons.small_icon
+                ? icons.small_icon
+                : icons.large_icon
+                    ? icons.large_icon
+                    : LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+        }
+
+        bool NotifyTrayIcon(NOTIFYICONDATAW& data, DWORD action) {
+            bool notified = Shell_NotifyIconW(action, &data) != FALSE;
+            // Duplicate TaskbarCreated broadcasts can arrive while our icon
+            // already exists. Re-publication must be idempotent and retain
+            // the independent callback owner in that case.
+            if (!notified && action == NIM_ADD) {
+                notified = Shell_NotifyIconW(NIM_MODIFY, &data) != FALSE;
+            }
+            // A shell icon can disappear without a delivered TaskbarCreated
+            // broadcast. Re-publish only this application's own icon when a
+            // normal refresh finds it missing.
+            if (!notified && action == NIM_MODIFY) {
+                notified = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
+            }
+            return notified;
+        }
+
         bool PublishTrayIcon(const TrayIconConfig& config) {
             NOTIFYICONDATAW data{};
             data.cbSize = sizeof(data);
@@ -1920,52 +1973,13 @@ namespace leisure {
             data.hWnd = tray_owner_window_;
             data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
             data.uCallbackMessage = kTrayCallbackMessage;
-            HICON extracted_large_icon = nullptr;
-            HICON extracted_small_icon = nullptr;
-            std::wstring executable_path(32768, L'\0');
-            const DWORD executable_path_length = GetModuleFileNameW(
-                nullptr, executable_path.data(),
-                static_cast<DWORD>(executable_path.size()));
-            bool owns_extracted_icon = false;
-            if (executable_path_length > 0 &&
-                executable_path_length <
-                    static_cast<DWORD>(executable_path.size())) {
-                executable_path.resize(executable_path_length);
-                owns_extracted_icon = ExtractIconExW(
-                    executable_path.c_str(), 0, &extracted_large_icon,
-                    &extracted_small_icon, 1) > 0;
-            }
-            data.hIcon = extracted_small_icon
-                ? extracted_small_icon
-                : extracted_large_icon
-                    ? extracted_large_icon
-                    : LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+            TrayIconHandles icons;
+            data.hIcon = LoadTrayIcon(icons);
             const std::wstring tooltip = Utf8ToWide(config.tooltip);
             wcsncpy_s(data.szTip, tooltip.empty() ? L"Leisure Engine" :
                       tooltip.c_str(), _TRUNCATE);
             const DWORD action = tray_icon_visible_ ? NIM_MODIFY : NIM_ADD;
-            bool notified = Shell_NotifyIconW(action, &data) != FALSE;
-            // Duplicate TaskbarCreated broadcasts can arrive while our icon
-            // already exists. Re-publication must be idempotent and retain
-            // the independent callback owner in that case.
-            if (!notified && action == NIM_ADD) {
-                notified = Shell_NotifyIconW(NIM_MODIFY, &data) != FALSE;
-            }
-            // A shell icon can disappear without a delivered TaskbarCreated
-            // broadcast. Re-publish only this application's own icon when a
-            // normal refresh finds it missing.
-            if (!notified && action == NIM_MODIFY) {
-                notified = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
-            }
-            if (owns_extracted_icon) {
-                if (extracted_small_icon) {
-                    DestroyIcon(extracted_small_icon);
-                }
-                if (extracted_large_icon &&
-                    extracted_large_icon != extracted_small_icon) {
-                    DestroyIcon(extracted_large_icon);
-                }
-            }
+            const bool notified = NotifyTrayIcon(data, action);
             if (!notified) {
                 if (!tray_icon_visible_) DestroyTrayOwnerWindow();
                 return false;
@@ -1973,6 +1987,7 @@ namespace leisure {
             tray_icon_visible_ = true;
             return true;
         }
+
 #endif
 
         bool SetTrayIcon(const TrayIconConfig& config) {
