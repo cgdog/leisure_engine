@@ -658,6 +658,7 @@ namespace leisure {
         bool CreateSyncObjects();
         bool InitializeRuntimeServices(const EngineConfig& config);
         bool InitializeWindow(const EngineConfig& config);
+        void InstallWindowCallbacks();
         bool InitializeGraphics(const EngineConfig& config);
         bool ApplyDeferredFirstPresentWindowState();
         void CancelPendingFirstPresentPresentation(const char* context);

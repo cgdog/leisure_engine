@@ -1398,11 +1398,16 @@ bool Engine::InitializeWindow(const EngineConfig &config) {
     return false;
   }
 
+  InstallWindowCallbacks();
+  return true;
+}
+
+void Engine::InstallWindowCallbacks() {
   window_->SetResizeCallback([this](int width, int height) {
     if (event_bus_) {
       event_bus_->Publish(WindowResizeEvent{
-          .width = width,
-          .height = height,
+        .width = width,
+        .height = height,
       });
     }
     LOG_INFO("Window resized: {}x{}", width, height);
@@ -1423,43 +1428,41 @@ bool Engine::InitializeWindow(const EngineConfig &config) {
   });
   window_->SetKeyCallback([this](const KeyEvent &event) {
     if (input_system_)
-      input_system_->ProcessEvent(event);
+    input_system_->ProcessEvent(event);
     if (event_bus_)
-      event_bus_->Publish(event);
+    event_bus_->Publish(event);
   });
   window_->SetMouseButtonCallback([this](const MouseButtonEvent &event) {
     if (input_system_)
-      input_system_->ProcessEvent(event);
+    input_system_->ProcessEvent(event);
     if (event_bus_)
-      event_bus_->Publish(event);
+    event_bus_->Publish(event);
   });
   window_->SetMouseMoveCallback([this](const MouseMoveEvent &event) {
     if (input_system_)
-      input_system_->ProcessEvent(event);
+    input_system_->ProcessEvent(event);
     if (event_bus_)
-      event_bus_->Publish(event);
+    event_bus_->Publish(event);
   });
   window_->SetMouseScrollCallback([this](const MouseScrollEvent &event) {
     if (input_system_)
-      input_system_->ProcessEvent(event);
+    input_system_->ProcessEvent(event);
     if (event_bus_)
-      event_bus_->Publish(event);
+    event_bus_->Publish(event);
   });
   window_->SetTextInputCallback([this](const TextInputEvent &event) {
     if (input_system_)
-      input_system_->ProcessEvent(event);
+    input_system_->ProcessEvent(event);
     if (event_bus_)
-      event_bus_->Publish(event);
+    event_bus_->Publish(event);
   });
   window_->SetTextCompositionCallback(
-      [this](const TextCompositionEvent &event) {
-        if (input_system_)
-          input_system_->ProcessEvent(event);
-        if (event_bus_)
-          event_bus_->Publish(event);
-      });
-
-  return true;
+  [this](const TextCompositionEvent &event) {
+    if (input_system_)
+    input_system_->ProcessEvent(event);
+    if (event_bus_)
+    event_bus_->Publish(event);
+  });
 }
 
 bool Engine::ApplyDeferredFirstPresentWindowState() {
