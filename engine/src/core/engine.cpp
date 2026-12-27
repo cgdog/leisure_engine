@@ -978,6 +978,56 @@ struct Engine::FrameRunContext {
     return true;
   }
 
+  FirstPresentHandoffResult InvokeExternalCoverHandoff() {
+    // Consume the member before invoking user code. The local copy keeps
+    // its target alive if the callback reconfigures the Engine, while the
+    // one-shot contract cannot leak a stale application capture into a
+    // later Engine lifecycle.
+    const auto handoff = engine->first_present_handoff_callback_;
+    engine->first_present_handoff_callback_ = {};
+    if (handoff) {
+      return handoff(*engine->window_);
+    }
+    LOG_ERROR("External opaque-cover handoff callback was cleared "
+              "after startup arm");
+    return FirstPresentHandoffResult::Failed;
+  }
+
+  void HandleFailedExternalCoverHandoff(
+      FirstPresentHandoffResult handoff_result) {
+    const auto handoff_action =
+        detail::ResolveExternalCoverHandoffAction(handoff_result);
+    if (handoff_action == detail::ExternalCoverHandoffAction::
+                              CancelMainAfterVerifiedCoverRestore) {
+      LOG_ERROR("Application restored its external opaque cover after a "
+                "failed handoff");
+      if (engine->window_->CancelFirstPresentReveal()) {
+        engine->window_reveal_after_first_present_pending_ = false;
+      } else {
+        LOG_ERROR("Failed to hide and flush the main window behind the "
+                  "verified restored cover");
+      }
+    } else {
+      // RevealAfterFirstPresent already committed the native staging
+      // transaction. The callback could not verify a restored cover, so
+      // an additional Cancel would manufacture a two-hidden-window gap.
+      // Explicitly terminate the scheduling state as a failure while
+      // leaving the last potentially visible main surface untouched.
+      engine->window_reveal_after_first_present_pending_ = false;
+      if (handoff_result == FirstPresentHandoffResult::MainPreserved) {
+        LOG_ERROR("External opaque-cover handoff failed; the verified "
+                  "main surface will remain published until shutdown");
+      } else {
+        LOG_ERROR("External opaque-cover handoff and recovery could not "
+                  "be verified; preserving native visibility state until "
+                  "shutdown");
+      }
+    }
+    engine->window_external_cover_visible_frame_pending_ = false;
+    engine->window_external_cover_visible_frame_rendered_ = false;
+    engine->shutdown_requested_ = true;
+  }
+
   bool RevealAfterFirstPresentHandoff(bool external_cover_mode) {
     if (!engine->window_->RevealAfterFirstPresent()) {
       LOG_ERROR("Failed to reveal the window after its first present");
@@ -991,19 +1041,7 @@ struct Engine::FrameRunContext {
     FirstPresentHandoffResult handoff_result =
         FirstPresentHandoffResult::Completed;
     if (external_cover_mode) {
-      // Consume the member before invoking user code. The local copy keeps
-      // its target alive if the callback reconfigures the Engine, while the
-      // one-shot contract cannot leak a stale application capture into a
-      // later Engine lifecycle.
-      const auto handoff = engine->first_present_handoff_callback_;
-      engine->first_present_handoff_callback_ = {};
-      handoff_result = FirstPresentHandoffResult::Failed;
-      if (handoff) {
-        handoff_result = handoff(*engine->window_);
-      } else {
-        LOG_ERROR("External opaque-cover handoff callback was cleared "
-                  "after startup arm");
-      }
+      handoff_result = InvokeExternalCoverHandoff();
     }
     detail::WriteStartupTrace(
         "engine.external_cover.handoff_result",
@@ -1013,35 +1051,7 @@ struct Engine::FrameRunContext {
         detail::ResolveExternalCoverHandoffAction(handoff_result);
     if (handoff_action !=
         detail::ExternalCoverHandoffAction::Complete) {
-      if (handoff_action == detail::ExternalCoverHandoffAction::
-                                CancelMainAfterVerifiedCoverRestore) {
-        LOG_ERROR("Application restored its external opaque cover after a "
-                  "failed handoff");
-        if (engine->window_->CancelFirstPresentReveal()) {
-          engine->window_reveal_after_first_present_pending_ = false;
-        } else {
-          LOG_ERROR("Failed to hide and flush the main window behind the "
-                    "verified restored cover");
-        }
-      } else {
-        // RevealAfterFirstPresent already committed the native staging
-        // transaction. The callback could not verify a restored cover, so
-        // an additional Cancel would manufacture a two-hidden-window gap.
-        // Explicitly terminate the scheduling state as a failure while
-        // leaving the last potentially visible main surface untouched.
-        engine->window_reveal_after_first_present_pending_ = false;
-        if (handoff_result == FirstPresentHandoffResult::MainPreserved) {
-          LOG_ERROR("External opaque-cover handoff failed; the verified "
-                    "main surface will remain published until shutdown");
-        } else {
-          LOG_ERROR("External opaque-cover handoff and recovery could not "
-                    "be verified; preserving native visibility state until "
-                    "shutdown");
-        }
-      }
-      engine->window_external_cover_visible_frame_pending_ = false;
-      engine->window_external_cover_visible_frame_rendered_ = false;
-      engine->shutdown_requested_ = true;
+      HandleFailedExternalCoverHandoff(handoff_result);
       return false;
     }
     engine->window_reveal_after_first_present_pending_ =
@@ -1053,6 +1063,7 @@ struct Engine::FrameRunContext {
     LOG_INFO("Window revealed after its first successful present");
     return true;
   }
+
 
   bool PresentFrame() {
     const bool external_cover_mode = detail::ResolveExternalCoverStaging(
