@@ -547,6 +547,10 @@ private:
       uint32_t color_attachment_count = 1, bool has_depth = true);
   RenderQueue ResolveDrawRenderQueue(const DrawCall &draw) const;
   int32_t ResolveDrawTransparentPriority(const DrawCall &draw) const;
+  bool ValidateShaderDeclarations(const ShaderDesc &desc);
+  bool BuildShaderPasses(const ShaderDesc &desc,
+                         MaterialShaderResource &resource,
+                         std::vector<ShaderLayout> &pass_layouts);
   PipelineHandle ResolveShaderPassVariant(
       MaterialShaderResource &shader, MaterialShaderResource::Pass &pass,
       const std::vector<std::string> &keywords, const RenderState &render_state,

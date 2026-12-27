@@ -1768,48 +1768,42 @@ void Renderer::DestroyShaderModule(ShaderModuleHandle shader) {
   }
 }
 
-ShaderHandle Renderer::CreateShader(const ShaderDesc &desc) {
-  if (desc.name.empty() || desc.passes.empty()) {
-    LOG_ERROR("Shader requires a name and at least one pass");
-    return INVALID_SHADER;
-  }
-
+bool Renderer::ValidateShaderDeclarations(const ShaderDesc &desc) {
   std::unordered_set<std::string> property_names;
   std::unordered_map<ParameterId, std::string, ParameterIdHash> property_ids;
   for (const ShaderPropertyDesc &property : desc.properties) {
     if (property.name.empty() || property.type == ShaderPropertyType::Unknown ||
         !property_names.insert(property.name).second) {
       LOG_ERROR("Shader '{}' has invalid property declarations", desc.name);
-      return INVALID_SHADER;
+      return false;
     }
     const ParameterId id = ParameterId::FromName(property.name);
     const auto [id_it, inserted] = property_ids.emplace(id, property.name);
     if (!inserted && id_it->second != property.name) {
       LOG_ERROR("Shader '{}' has a ParameterId collision between '{}' and '{}'",
                 desc.name, id_it->second, property.name);
-      return INVALID_SHADER;
+      return false;
     }
   }
   std::unordered_set<std::string> keywords;
   for (const std::string &keyword : desc.keywords) {
     if (keyword.empty() || !keywords.insert(keyword).second) {
       LOG_ERROR("Shader '{}' has invalid keyword declarations", desc.name);
-      return INVALID_SHADER;
+      return false;
     }
   }
+  return true;
+}
 
-  MaterialShaderResource resource;
-  resource.desc = desc;
-  for (ShaderPropertyDesc &property : resource.desc.properties) {
-    property.id = ParameterId::FromName(property.name);
-  }
+bool Renderer::BuildShaderPasses(const ShaderDesc &desc,
+                                 MaterialShaderResource &resource,
+                                 std::vector<ShaderLayout> &pass_layouts) {
   resource.passes.reserve(desc.passes.size());
-  std::vector<ShaderLayout> pass_layouts;
   pass_layouts.reserve(desc.passes.size());
   for (const ShaderPassDesc &pass : desc.passes) {
     if (pass.name.empty() || pass.vertex.resource_identifier.empty()) {
       LOG_ERROR("Shader '{}' contains an invalid pass", desc.name);
-      return INVALID_SHADER;
+      return false;
     }
     for (const auto &existing : resource.passes) {
       if (existing.desc.name == pass.name ||
@@ -1817,7 +1811,7 @@ ShaderHandle Renderer::CreateShader(const ShaderDesc &desc) {
            existing.desc.type == pass.type)) {
         LOG_ERROR("Shader '{}' has duplicate pass name or semantic: '{}'",
                   desc.name, pass.name);
-        return INVALID_SHADER;
+        return false;
       }
     }
 
@@ -1836,13 +1830,36 @@ ShaderHandle Renderer::CreateShader(const ShaderDesc &desc) {
           fragment_stage != RHIShaderStage::Fragment))) {
       LOG_ERROR("Failed to validate pass '{}' for Shader '{}'", pass.name,
                 desc.name);
-      return INVALID_SHADER;
+      return false;
     }
     if (!pass.fragment.resource_identifier.empty() &&
         !MergeShaderLayouts(vertex_layout, fragment_layout))
-      return INVALID_SHADER;
+      return false;
     resource.passes.push_back({.desc = pass});
     pass_layouts.push_back(std::move(vertex_layout));
+  }
+  return true;
+}
+
+ShaderHandle Renderer::CreateShader(const ShaderDesc &desc) {
+  if (desc.name.empty() || desc.passes.empty()) {
+    LOG_ERROR("Shader requires a name and at least one pass");
+    return INVALID_SHADER;
+  }
+
+  if (!ValidateShaderDeclarations(desc)) {
+    return INVALID_SHADER;
+  }
+
+
+  MaterialShaderResource resource;
+  resource.desc = desc;
+  for (ShaderPropertyDesc &property : resource.desc.properties) {
+    property.id = ParameterId::FromName(property.name);
+  }
+  std::vector<ShaderLayout> pass_layouts;
+  if (!BuildShaderPasses(desc, resource, pass_layouts)) {
+    return INVALID_SHADER;
   }
 
   std::string property_error;
