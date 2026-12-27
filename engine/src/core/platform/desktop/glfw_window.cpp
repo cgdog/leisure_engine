@@ -1427,6 +1427,72 @@ namespace leisure {
         }
 
 #if defined(_WIN32)
+        bool ReattachDesktopHostChild(HWND hwnd, const DesktopHost &host) {
+            const HWND previous_parent = GetParent(hwnd);
+            const LONG_PTR previous_style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            const LONG_PTR previous_ex_style =
+                GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            RECT previous_bounds{};
+            RECT host_bounds{};
+            if (!GetWindowRect(hwnd, &previous_bounds) ||
+                !ResolveDesktopHostBounds(host.window,
+                    desktop_background_extent_, &host_bounds)) {
+                return false;
+            }
+            MapWindowPoints(HWND_DESKTOP, previous_parent,
+                            reinterpret_cast<POINT*>(&previous_bounds), 2);
+            // IsWindowVisible also includes the parent's visibility. Read our
+            // own WS_VISIBLE bit so a hidden old WorkerW is recoverable while
+            // an explicit application/tray hide stays hidden after recovery.
+            const bool was_visible = (previous_style & WS_VISIBLE) != 0;
+            const UINT visibility = was_visible
+                ? SWP_SHOWWINDOW : SWP_HIDEWINDOW;
+            const auto rollback = [&]() {
+                SetParent(hwnd, IsWindow(previous_parent)
+                    ? previous_parent : nullptr);
+                SetWindowLongPtrW(hwnd, GWL_STYLE, previous_style);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, previous_ex_style);
+                SetWindowPos(hwnd, nullptr,
+                             previous_bounds.left, previous_bounds.top,
+                             previous_bounds.right - previous_bounds.left,
+                             previous_bounds.bottom - previous_bounds.top,
+                             SWP_FRAMECHANGED | SWP_NOZORDER |
+                                 SWP_NOACTIVATE | visibility);
+            };
+            SetLastError(ERROR_SUCCESS);
+            if (!SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
+                                  previous_ex_style | WS_EX_NOACTIVATE) &&
+                GetLastError() != ERROR_SUCCESS) {
+                return false;
+            }
+            SetLastError(ERROR_SUCCESS);
+            if (!SetParent(hwnd, host.window) &&
+                GetLastError() != ERROR_SUCCESS) {
+                rollback();
+                return false;
+            }
+            SetLastError(ERROR_SUCCESS);
+            if (!SetWindowLongPtrW(hwnd, GWL_STYLE,
+                    (previous_style & ~(WS_OVERLAPPEDWINDOW | WS_POPUP)) |
+                        WS_CHILD) && GetLastError() != ERROR_SUCCESS) {
+                rollback();
+                return false;
+            }
+            if (!SetWindowPos(hwnd,
+                    host.dedicated_worker ? HWND_TOP : HWND_BOTTOM,
+                    host_bounds.left, host_bounds.top,
+                    host_bounds.right - host_bounds.left,
+                    host_bounds.bottom - host_bounds.top,
+                    SWP_FRAMECHANGED | SWP_NOACTIVATE | visibility) ||
+                !DesktopChildMatchesHost(hwnd, host, desktop_background_extent_) ||
+                ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0) !=
+                    was_visible) {
+                rollback();
+                return false;
+            }
+            return true;
+        }
+
         void MaintainDesktopHost() {
             if (!window_ || ShouldClose() || desktop_integration_ !=
                     DesktopIntegrationMode::DesktopBackground) return;
@@ -1458,69 +1524,8 @@ namespace leisure {
                 warn();
                 return;
             }
-            const HWND previous_parent = GetParent(hwnd);
-            const LONG_PTR previous_style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-            const LONG_PTR previous_ex_style =
-                GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            RECT previous_bounds{};
-            RECT host_bounds{};
-            if (!GetWindowRect(hwnd, &previous_bounds) ||
-                !ResolveDesktopHostBounds(host.window,
-                    desktop_background_extent_, &host_bounds)) {
+            if (!ReattachDesktopHostChild(hwnd, host)) {
                 warn();
-                return;
-            }
-            MapWindowPoints(HWND_DESKTOP, previous_parent,
-                            reinterpret_cast<POINT*>(&previous_bounds), 2);
-            // IsWindowVisible also includes the parent's visibility. Read our
-            // own WS_VISIBLE bit so a hidden old WorkerW is recoverable while
-            // an explicit application/tray hide stays hidden after recovery.
-            const bool was_visible = (previous_style & WS_VISIBLE) != 0;
-            const UINT visibility = was_visible
-                ? SWP_SHOWWINDOW : SWP_HIDEWINDOW;
-            const auto rollback = [&]() {
-                SetParent(hwnd, IsWindow(previous_parent)
-                    ? previous_parent : nullptr);
-                SetWindowLongPtrW(hwnd, GWL_STYLE, previous_style);
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, previous_ex_style);
-                SetWindowPos(hwnd, nullptr,
-                             previous_bounds.left, previous_bounds.top,
-                             previous_bounds.right - previous_bounds.left,
-                             previous_bounds.bottom - previous_bounds.top,
-                             SWP_FRAMECHANGED | SWP_NOZORDER |
-                                 SWP_NOACTIVATE | visibility);
-                warn();
-            };
-            SetLastError(ERROR_SUCCESS);
-            if (!SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
-                                  previous_ex_style | WS_EX_NOACTIVATE) &&
-                GetLastError() != ERROR_SUCCESS) {
-                warn();
-                return;
-            }
-            SetLastError(ERROR_SUCCESS);
-            if (!SetParent(hwnd, host.window) &&
-                GetLastError() != ERROR_SUCCESS) {
-                rollback();
-                return;
-            }
-            SetLastError(ERROR_SUCCESS);
-            if (!SetWindowLongPtrW(hwnd, GWL_STYLE,
-                    (previous_style & ~(WS_OVERLAPPEDWINDOW | WS_POPUP)) |
-                        WS_CHILD) && GetLastError() != ERROR_SUCCESS) {
-                rollback();
-                return;
-            }
-            if (!SetWindowPos(hwnd,
-                    host.dedicated_worker ? HWND_TOP : HWND_BOTTOM,
-                    host_bounds.left, host_bounds.top,
-                    host_bounds.right - host_bounds.left,
-                    host_bounds.bottom - host_bounds.top,
-                    SWP_FRAMECHANGED | SWP_NOACTIVATE | visibility) ||
-                !DesktopChildMatchesHost(hwnd, host, desktop_background_extent_) ||
-                ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0) !=
-                    was_visible) {
-                rollback();
                 return;
             }
             // Recovery deliberately leaves desktop_previous_* and windowed_*
