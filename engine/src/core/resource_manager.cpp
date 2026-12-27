@@ -3391,6 +3391,18 @@ ResourceManager::LoadEnvironmentMap(const std::string &path,
     return {};
   }
 
+  auto environment =
+      BuildEnvironmentMap(resolved_path, cube_face_size, bake_result);
+
+  LOG_INFO("Environment map loaded and IBL textures generated successfully");
+  return StoreEnvironmentMapResource(cache_key, std::move(environment));
+}
+
+// Private implementation methods
+
+std::unique_ptr<EnvironmentMap> ResourceManager::BuildEnvironmentMap(
+    const std::string &resolved_path, uint32_t cube_face_size,
+    RHIEnvironmentIBLBakeResult &bake_result) {
   auto skybox_texture = std::make_unique<Texture>();
   skybox_texture->path_ = resolved_path + "::skybox";
   skybox_texture->info_.width = bake_result.skybox_size;
@@ -3437,12 +3449,9 @@ ResourceManager::LoadEnvironmentMap(const std::string &path,
   environment->prefiltered_ = std::move(prefiltered_texture);
   environment->brdf_lut_ = std::move(lut_texture);
   environment->loaded_ = true;
-
-  LOG_INFO("Environment map loaded and IBL textures generated successfully");
-  return StoreEnvironmentMapResource(cache_key, std::move(environment));
+  return environment;
 }
 
-// Private implementation methods
 
 std::unique_ptr<Texture>
 ResourceManager::LoadTextureFromFile(const std::string &path,

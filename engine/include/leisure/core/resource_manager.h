@@ -9,6 +9,7 @@
 #include "leisure/render/renderer.h"
 #include "leisure/rhi/rhi_device.h"
 #include "leisure/rhi/rhi_texture.h"
+#include "leisure/rhi/rhi_environment.h"
 #include <cstdint>
 #include <leisure/math/math.h>
 #include <limits>
@@ -741,6 +742,9 @@ public:
   IRHIDevice *GetDevice() const { return device_; }
 
 private:
+  std::unique_ptr<EnvironmentMap> BuildEnvironmentMap(
+      const std::string &resolved_path, uint32_t cube_face_size,
+      RHIEnvironmentIBLBakeResult &bake_result);
   void ImportFilmboxMeshes(const ufbx_scene *scene,
                            std::vector<Mesh> &meshes);
   void ImportFilmboxSkins(const ufbx_scene *scene,
