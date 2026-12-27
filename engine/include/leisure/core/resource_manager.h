@@ -749,6 +749,10 @@ private:
   std::unique_ptr<EnvironmentMap> BuildEnvironmentMap(
       const std::string &resolved_path, uint32_t cube_face_size,
       RHIEnvironmentIBLBakeResult &bake_result);
+  bool AssignPreparedModelTextures(
+      ResourceManager &staging,
+      const std::vector<TextureResourceHandle> &staged_textures,
+      PreparedModel &prepared) const;
   void ImportFilmboxMeshes(const ufbx_scene *scene,
                            std::vector<Mesh> &meshes);
   void ImportFilmboxSkins(const ufbx_scene *scene,

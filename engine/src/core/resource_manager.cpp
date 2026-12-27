@@ -2916,6 +2916,68 @@ ModelResourceHandle ResourceManager::LoadModel(const std::string &path) {
   return StoreModelResource(resolved_path, std::move(model));
 }
 
+bool ResourceManager::AssignPreparedModelTextures(
+    ResourceManager &staging,
+    const std::vector<TextureResourceHandle> &staged_textures,
+    PreparedModel &prepared) const {
+  prepared.model_texture_indices_.reserve(staged_textures.size());
+
+  for (TextureResourceHandle staged_texture : staged_textures) {
+    auto existing = std::find_if(
+        prepared.textures_.begin(), prepared.textures_.end(),
+        [staged_texture](const PreparedModel::PreparedTexture &entry) {
+          return entry.staging_handle == staged_texture;
+        });
+    if (existing != prepared.textures_.end()) {
+      prepared.model_texture_indices_.push_back(
+          static_cast<size_t>(
+              std::distance(prepared.textures_.begin(), existing)));
+      continue;
+    }
+    if (!staged_texture.IsValid() ||
+        staged_texture.id.index >= staging.texture_slots_.size()) {
+      prepared.error_ = "Prepared model referenced an invalid texture handle";
+      prepared.model_.reset();
+      prepared.textures_.clear();
+      prepared.model_texture_indices_.clear();
+      return false;
+    }
+    auto &texture_slot = staging.texture_slots_[staged_texture.id.index];
+    if (!texture_slot.resource ||
+        texture_slot.generation != staged_texture.id.generation) {
+      prepared.error_ =
+          "Prepared model texture became invalid in staging storage";
+      prepared.model_.reset();
+      prepared.textures_.clear();
+      prepared.model_texture_indices_.clear();
+      return false;
+    }
+
+    std::string texture_cache_key;
+    for (const auto &[cache_key, handle] : staging.textures_) {
+      if (handle == staged_texture) {
+        texture_cache_key = cache_key;
+        break;
+      }
+    }
+    if (texture_cache_key.empty()) {
+      prepared.error_ = "Prepared model texture has no staging cache key";
+      prepared.model_.reset();
+      prepared.textures_.clear();
+      prepared.model_texture_indices_.clear();
+      return false;
+    }
+
+    prepared.textures_.push_back({
+        .staging_handle = staged_texture,
+        .cache_key = std::move(texture_cache_key),
+        .texture = std::move(texture_slot.resource),
+    });
+    prepared.model_texture_indices_.push_back(prepared.textures_.size() - 1u);
+  }
+  return true;
+}
+
 PreparedModel ResourceManager::PrepareModel(const std::string &path) const {
   PreparedModel prepared;
   if (!locator_) {
@@ -2950,60 +3012,8 @@ PreparedModel ResourceManager::PrepareModel(const std::string &path) const {
       model_slot.resource->textures_;
   prepared.model_ = std::move(model_slot.resource);
   prepared.model_->textures_.clear();
-  prepared.model_texture_indices_.reserve(staged_textures.size());
-
-  for (TextureResourceHandle staged_texture : staged_textures) {
-    auto existing = std::find_if(
-        prepared.textures_.begin(), prepared.textures_.end(),
-        [staged_texture](const PreparedModel::PreparedTexture &entry) {
-          return entry.staging_handle == staged_texture;
-        });
-    if (existing != prepared.textures_.end()) {
-      prepared.model_texture_indices_.push_back(
-          static_cast<size_t>(
-              std::distance(prepared.textures_.begin(), existing)));
-      continue;
-    }
-    if (!staged_texture.IsValid() ||
-        staged_texture.id.index >= staging.texture_slots_.size()) {
-      prepared.error_ = "Prepared model referenced an invalid texture handle";
-      prepared.model_.reset();
-      prepared.textures_.clear();
-      prepared.model_texture_indices_.clear();
-      return prepared;
-    }
-    auto &texture_slot = staging.texture_slots_[staged_texture.id.index];
-    if (!texture_slot.resource ||
-        texture_slot.generation != staged_texture.id.generation) {
-      prepared.error_ =
-          "Prepared model texture became invalid in staging storage";
-      prepared.model_.reset();
-      prepared.textures_.clear();
-      prepared.model_texture_indices_.clear();
-      return prepared;
-    }
-
-    std::string texture_cache_key;
-    for (const auto &[cache_key, handle] : staging.textures_) {
-      if (handle == staged_texture) {
-        texture_cache_key = cache_key;
-        break;
-      }
-    }
-    if (texture_cache_key.empty()) {
-      prepared.error_ = "Prepared model texture has no staging cache key";
-      prepared.model_.reset();
-      prepared.textures_.clear();
-      prepared.model_texture_indices_.clear();
-      return prepared;
-    }
-
-    prepared.textures_.push_back({
-        .staging_handle = staged_texture,
-        .cache_key = std::move(texture_cache_key),
-        .texture = std::move(texture_slot.resource),
-    });
-    prepared.model_texture_indices_.push_back(prepared.textures_.size() - 1u);
+  if (!AssignPreparedModelTextures(staging, staged_textures, prepared)) {
+    return prepared;
   }
 
   return prepared;
