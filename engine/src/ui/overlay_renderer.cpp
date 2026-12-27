@@ -169,7 +169,10 @@ UiInputFrame BuildOverlayInputFrame(InputSystem *input_system,
   return frame;
 }
 
-std::array<std::string_view, 7> PatternFor(char character) {
+constexpr std::array<std::string_view, 7> kMissingGlyphPattern =
+    {" ### ", "#   #", "    #", "   # ", "  #  ", "     ", "  #  "};
+
+std::array<std::string_view, 7> DigitPatternFor(char character) {
   switch (character) {
   case '0':
     return {" ### ", "#   #", "#  ##", "# # #", "##  #", "#   #", " ### "};
@@ -191,6 +194,13 @@ std::array<std::string_view, 7> PatternFor(char character) {
     return {" ### ", "#   #", "#   #", " ### ", "#   #", "#   #", " ### "};
   case '9':
     return {" ### ", "#   #", "#   #", " ####", "    #", "#   #", " ### "};
+  default:
+    return kMissingGlyphPattern;
+  }
+}
+
+std::array<std::string_view, 7> UpperPatternFor(char character) {
+  switch (character) {
   case 'A':
     return {" ### ", "#   #", "#   #", "#####", "#   #", "#   #", "#   #"};
   case 'B':
@@ -243,6 +253,13 @@ std::array<std::string_view, 7> PatternFor(char character) {
     return {"#   #", "#   #", " # # ", "  #  ", "  #  ", "  #  ", "  #  "};
   case 'Z':
     return {"#####", "    #", "   # ", "  #  ", " #   ", "#    ", "#####"};
+  default:
+    return kMissingGlyphPattern;
+  }
+}
+
+std::array<std::string_view, 7> SymbolPatternFor(char character) {
+  switch (character) {
   case '-':
     return {"     ", "     ", "     ", "#####", "     ", "     ", "     "};
   case '+':
@@ -266,8 +283,18 @@ std::array<std::string_view, 7> PatternFor(char character) {
   case ' ':
     return {"     ", "     ", "     ", "     ", "     ", "     ", "     "};
   default:
-    return {" ### ", "#   #", "    #", "   # ", "  #  ", "     ", "  #  "};
+    return kMissingGlyphPattern;
   }
+}
+
+std::array<std::string_view, 7> PatternFor(char character) {
+  if (character >= '0' && character <= '9') {
+    return DigitPatternFor(character);
+  }
+  if (character >= 'A' && character <= 'Z') {
+    return UpperPatternFor(character);
+  }
+  return SymbolPatternFor(character);
 }
 
 uint64_t NextCapacity(uint64_t size) {
