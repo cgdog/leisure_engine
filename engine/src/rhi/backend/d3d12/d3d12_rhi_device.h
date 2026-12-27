@@ -88,6 +88,10 @@ public:
   DescriptorArena &SamplerArena() { return sampler_arena_; }
 
 private:
+  bool CreateDevice();
+  bool CreateGraphicsQueue();
+  bool CreateAllocator();
+  bool InitializeDescriptorArenas();
   RHIDeviceConfig config_;
   ComPtr<IDXGIFactory6> factory_;
   ComPtr<IDXGIAdapter1> adapter_;

@@ -448,11 +448,7 @@ void ConfigureD3D12InfoQueue(ID3D12Device* device,
 
 }  // namespace
 
-bool D3D12RHIDevice::Initialize() {
-  if (device_) {
-    return true;
-  }
-
+bool D3D12RHIDevice::CreateDevice() {
   const D3D12DebugFeatureSetup debug_setup =
       EnableD3D12DebugFeatures(config_.enable_debug_validation);
   if (!CheckHR(CreateDXGIFactory2(debug_setup.factory_flags,
@@ -487,10 +483,10 @@ bool D3D12RHIDevice::Initialize() {
              static_cast<bool>(info_queue_));
   }
 
-  DXGI_ADAPTER_DESC1 adapter_desc{};
-  adapter_->GetDesc1(&adapter_desc);
-  device_name_ = ToUTF8(adapter_desc.Description);
+  return true;
+}
 
+bool D3D12RHIDevice::CreateGraphicsQueue() {
   D3D12_COMMAND_QUEUE_DESC queue_desc{};
   queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
   ComPtr<ID3D12CommandQueue> native_queue;
@@ -503,6 +499,10 @@ bool D3D12RHIDevice::Initialize() {
   graphics_queue_ =
       std::make_unique<D3D12RHICommandQueue>(this, std::move(native_queue));
 
+  return true;
+}
+
+bool D3D12RHIDevice::CreateAllocator() {
   D3D12MA::ALLOCATOR_DESC allocator_desc{};
   allocator_desc.pDevice = device_.Get();
   allocator_desc.pAdapter = adapter_.Get();
@@ -511,6 +511,10 @@ bool D3D12RHIDevice::Initialize() {
     return false;
   }
 
+  return true;
+}
+
+bool D3D12RHIDevice::InitializeDescriptorArenas() {
   if (!rtv_arena_.Initialize(device_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
                              16384, false) ||
       !dsv_arena_.Initialize(device_.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
@@ -521,6 +525,32 @@ bool D3D12RHIDevice::Initialize() {
       !sampler_arena_.Initialize(device_.Get(),
                                  D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 8192,
                                  false)) {
+    return false;
+  }
+
+  return true;
+}
+
+bool D3D12RHIDevice::Initialize() {
+  if (device_) {
+    return true;
+  }
+
+  if (!CreateDevice()) {
+    return false;
+  }
+
+  DXGI_ADAPTER_DESC1 adapter_desc{};
+  adapter_->GetDesc1(&adapter_desc);
+  device_name_ = ToUTF8(adapter_desc.Description);
+
+  if (!CreateGraphicsQueue()) {
+    return false;
+  }
+  if (!CreateAllocator()) {
+    return false;
+  }
+  if (!InitializeDescriptorArenas()) {
     return false;
   }
 
