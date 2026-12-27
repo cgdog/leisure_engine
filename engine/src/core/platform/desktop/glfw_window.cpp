@@ -2112,9 +2112,7 @@ namespace leisure {
                                 : std::nullopt;
         }
 
-        void ShowTrayContextMenu(HWND owner) {
-            HMENU menu = CreatePopupMenu();
-            if (!menu) return;
+        bool BuildTrayContextMenu(HMENU menu) {
             const bool data_driven = !config_.tray_icon.menu_items.empty();
             bool menu_built = true;
             if (data_driven) {
@@ -2157,7 +2155,13 @@ namespace leisure {
                     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr) != FALSE &&
                     AppendMenuW(menu, MF_STRING, 3, exit.c_str()) != FALSE;
             }
-            if (!menu_built) {
+            return menu_built;
+        }
+
+        void ShowTrayContextMenu(HWND owner) {
+            HMENU menu = CreatePopupMenu();
+            if (!menu) return;
+            if (!BuildTrayContextMenu(menu)) {
                 DestroyMenu(menu);
                 LOG_WARN("Windows tray context menu could not be built");
                 return;
