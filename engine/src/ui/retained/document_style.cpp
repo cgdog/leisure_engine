@@ -272,21 +272,7 @@ void ParseStyleJson(UiStyle& style, const Json& json) {
     ParseStyleTextJson(style, json);
 }
 
-static void ParseStyleLayoutFields(UiStylePatch& patch, const Json& json) {
-    if (auto it = json.find("mode"); it != json.end() && it->is_string()) {
-        if (auto value = ParseLayoutMode(it->get<std::string>())) {
-            patch.layout_mode = *value;
-        }
-    }
-    if (auto it = json.find("width"); it != json.end()) {
-        if (auto value = ParseLength(*it)) patch.width = *value;
-    }
-    if (auto it = json.find("height"); it != json.end()) {
-        if (auto value = ParseLength(*it)) patch.height = *value;
-    }
-    if (auto it = json.find("flexBasis"); it != json.end()) {
-        if (auto value = ParseLength(*it)) patch.flex_basis = *value;
-    }
+static void ParseStyleGridFields(UiStylePatch& patch, const Json& json) {
     if (auto it = json.find("gridColumns"); it != json.end()) {
         if (auto value = ParseLengthList(*it)) {
             patch.grid_columns = std::move(*value);
@@ -317,20 +303,15 @@ static void ParseStyleLayoutFields(UiStylePatch& patch, const Json& json) {
             patch.grid_row_span = *value;
         }
     }
+}
+
+static void ParseStyleFlexFields(UiStylePatch& patch, const Json& json) {
+    if (auto it = json.find("flexBasis"); it != json.end()) {
+        if (auto value = ParseLength(*it)) patch.flex_basis = *value;
+    }
     if (auto it = json.find("flexWrap"); it != json.end() &&
         it->is_boolean()) {
         patch.flex_wrap = it->get<bool>();
-    }
-    if (auto it = json.find("margin"); it != json.end()) {
-        if (auto value = ParseEdges(*it)) patch.margin = *value;
-    }
-    if (auto it = json.find("padding"); it != json.end()) {
-        if (auto value = ParseEdges(*it)) patch.padding = *value;
-    }
-    if (auto it = json.find("gap"); it != json.end()) {
-        if (const auto value = ParseFiniteFloat(*it)) {
-            patch.gap = *value;
-        }
     }
     if (auto it = json.find("alignItems"); it != json.end() &&
         it->is_string()) {
@@ -342,6 +323,33 @@ static void ParseStyleLayoutFields(UiStylePatch& patch, const Json& json) {
         it->is_string()) {
         if (auto value = ParseJustifyContent(it->get<std::string>())) {
             patch.justify_content = *value;
+        }
+    }
+}
+
+static void ParseStyleLayoutFields(UiStylePatch& patch, const Json& json) {
+    if (auto it = json.find("mode"); it != json.end() && it->is_string()) {
+        if (auto value = ParseLayoutMode(it->get<std::string>())) {
+            patch.layout_mode = *value;
+        }
+    }
+    if (auto it = json.find("width"); it != json.end()) {
+        if (auto value = ParseLength(*it)) patch.width = *value;
+    }
+    if (auto it = json.find("height"); it != json.end()) {
+        if (auto value = ParseLength(*it)) patch.height = *value;
+    }
+    ParseStyleGridFields(patch, json);
+    ParseStyleFlexFields(patch, json);
+    if (auto it = json.find("margin"); it != json.end()) {
+        if (auto value = ParseEdges(*it)) patch.margin = *value;
+    }
+    if (auto it = json.find("padding"); it != json.end()) {
+        if (auto value = ParseEdges(*it)) patch.padding = *value;
+    }
+    if (auto it = json.find("gap"); it != json.end()) {
+        if (const auto value = ParseFiniteFloat(*it)) {
+            patch.gap = *value;
         }
     }
     if (auto it = json.find("position"); it != json.end()) {
