@@ -754,6 +754,10 @@ private:
   bool InitializeFallbackResources();
   bool InitializeBuiltInPipelines();
   void DestroyRenderWorkerPool();
+  void ReleaseFrameRenderResources();
+  void ReleaseMaterialPipelineResources();
+  void ReleaseMeshAndShaderResources();
+  void ReleaseResourceTables();
 
 private:
   IRHIDevice *device_ = nullptr;

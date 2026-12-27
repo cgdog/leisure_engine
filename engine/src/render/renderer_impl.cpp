@@ -1579,7 +1579,7 @@ void Renderer::SetMultithreadedRenderingEnabled(bool enabled) {
   SetRenderThreadingConfig(config);
 }
 
-void Renderer::Cleanup() {
+void Renderer::ReleaseFrameRenderResources() {
   gaussian_renderer_.reset();
   DestroyRenderWorkerPool();
   prepare_draw_context_.reset();
@@ -1590,7 +1590,9 @@ void Renderer::Cleanup() {
   fallback_sampler_.reset();
   fallback_texture_cube_.reset();
   fallback_texture_2d_.reset();
+}
 
+void Renderer::ReleaseMaterialPipelineResources() {
   material_shaders_.clear();
   materials_.clear();
   material_instances_.clear();
@@ -1610,7 +1612,9 @@ void Renderer::Cleanup() {
   }
   pipelines_.clear();
   pipeline_cache_.clear();
+}
 
+void Renderer::ReleaseMeshAndShaderResources() {
   for (auto &[handle, resource] : meshes_) {
     resource.vertex_buffer.reset();
     resource.index_buffer.reset();
@@ -1622,7 +1626,9 @@ void Renderer::Cleanup() {
   }
   shaders_.clear();
   shader_reflection_cache_.clear();
+}
 
+void Renderer::ReleaseResourceTables() {
   DestroyTransientResourcePool();
   DestroyGpuTimestampResources();
   textures_.clear();
@@ -1641,6 +1647,13 @@ void Renderer::Cleanup() {
   forward_plus_indices_capacity_ = 0;
   current_frame_data_ = nullptr;
   frame_bind_groups_.clear();
+}
+
+void Renderer::Cleanup() {
+  ReleaseFrameRenderResources();
+  ReleaseMaterialPipelineResources();
+  ReleaseMeshAndShaderResources();
+  ReleaseResourceTables();
 
   device_ = nullptr;
   swapchain_ = nullptr;
