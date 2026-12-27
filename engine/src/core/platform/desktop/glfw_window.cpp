@@ -1722,26 +1722,36 @@ namespace leisure {
             return true;
         }
 
-        bool LeaveDesktopBackground(HWND hwnd) {
-            const HWND desktop_host = GetParent(hwnd);
-            SetLastError(ERROR_SUCCESS);
-            const LONG_PTR desktop_style =
-                GetWindowLongPtrW(hwnd, GWL_STYLE);
-            if (desktop_style == 0 &&
-                GetLastError() != ERROR_SUCCESS) return false;
-            SetLastError(ERROR_SUCCESS);
-            const LONG_PTR desktop_ex_style =
-                GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            if (desktop_ex_style == 0 &&
-                GetLastError() != ERROR_SUCCESS) return false;
-            const auto restore_desktop_child = [&]() {
-                SetParent(hwnd, desktop_host);
-                SetWindowLongPtrW(hwnd, GWL_STYLE, desktop_style);
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desktop_ex_style);
-            };
-            SetLastError(ERROR_SUCCESS);
-            const HWND previous = SetParent(hwnd, desktop_previous_parent_);
-            if (!previous && GetLastError() != ERROR_SUCCESS) return false;
+        void RestoreDesktopChild(HWND hwnd, HWND desktop_host,
+                                 LONG_PTR desktop_style,
+                                 LONG_PTR desktop_ex_style) {
+            SetParent(hwnd, desktop_host);
+            SetWindowLongPtrW(hwnd, GWL_STYLE, desktop_style);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desktop_ex_style);
+        }
+
+        bool DemoteDesktopChildTopmost(HWND hwnd) {
+            if (startup_topmost_lease_state_.logical_always_on_top ||
+                startup_topmost_lease_state_.lease_active) {
+                return true;
+            }
+            auto lease_operations = MakeStartupTopmostLeaseOperations(hwnd);
+            // SetWindowLongPtr can clear the style readback without
+            // moving the HWND out of the topmost z-order band. Always
+            // execute and flush the native demotion transaction here,
+            // then verify the resulting style instead of accepting an
+            // early matching read.
+            return lease_operations.set_effective_topmost &&
+                lease_operations.set_effective_topmost(false) &&
+                lease_operations.flush_compositor &&
+                lease_operations.flush_compositor() &&
+                detail::ReadStartupEffectiveTopmost(
+                    startup_topmost_lease_state_, lease_operations, false);
+        }
+
+        bool RestoreTopLevelDesktopWindow(HWND hwnd, HWND desktop_host,
+                                          LONG_PTR desktop_style,
+                                          LONG_PTR desktop_ex_style) {
             SetLastError(ERROR_SUCCESS);
             const LONG_PTR old_style = SetWindowLongPtrW(
                 hwnd, GWL_STYLE,
@@ -1749,7 +1759,8 @@ namespace leisure {
                     ? desktop_previous_style_
                     : (config_.decorated ? WS_OVERLAPPEDWINDOW : WS_POPUP));
             if (old_style == 0 && GetLastError() != ERROR_SUCCESS) {
-                restore_desktop_child();
+                RestoreDesktopChild(hwnd, desktop_host, desktop_style,
+                                    desktop_ex_style);
                 return false;
             }
             SetLastError(ERROR_SUCCESS);
@@ -1762,7 +1773,8 @@ namespace leisure {
             const LONG_PTR old_ex_style = SetWindowLongPtrW(
                 hwnd, GWL_EXSTYLE, restored_ex_style);
             if (old_ex_style == 0 && GetLastError() != ERROR_SUCCESS) {
-                restore_desktop_child();
+                RestoreDesktopChild(hwnd, desktop_host, desktop_style,
+                                    desktop_ex_style);
                 return false;
             }
             if (!SetWindowPos(hwnd, nullptr, windowed_x_, windowed_y_,
@@ -1770,28 +1782,36 @@ namespace leisure {
                               std::max(windowed_height_, 1),
                               SWP_FRAMECHANGED | SWP_NOZORDER |
                                   SWP_NOACTIVATE | SWP_SHOWWINDOW)) {
-                restore_desktop_child();
+                RestoreDesktopChild(hwnd, desktop_host, desktop_style,
+                                    desktop_ex_style);
                 return false;
             }
-            if (!startup_topmost_lease_state_.logical_always_on_top &&
-                !startup_topmost_lease_state_.lease_active) {
-                auto lease_operations =
-                    MakeStartupTopmostLeaseOperations(hwnd);
-                // SetWindowLongPtr can clear the style readback without
-                // moving the HWND out of the topmost z-order band. Always
-                // execute and flush the native demotion transaction here,
-                // then verify the resulting style instead of accepting an
-                // early matching read.
-                if (!lease_operations.set_effective_topmost ||
-                    !lease_operations.set_effective_topmost(false) ||
-                    !lease_operations.flush_compositor ||
-                    !lease_operations.flush_compositor() ||
-                    !detail::ReadStartupEffectiveTopmost(
-                        startup_topmost_lease_state_, lease_operations,
-                        false)) {
-                    restore_desktop_child();
-                    return false;
-                }
+            if (!DemoteDesktopChildTopmost(hwnd)) {
+                RestoreDesktopChild(hwnd, desktop_host, desktop_style,
+                                    desktop_ex_style);
+                return false;
+            }
+            return true;
+        }
+
+        bool LeaveDesktopBackground(HWND hwnd) {
+            const HWND desktop_host = GetParent(hwnd);
+            SetLastError(ERROR_SUCCESS);
+            const LONG_PTR desktop_style =
+                GetWindowLongPtrW(hwnd, GWL_STYLE);
+            if (desktop_style == 0 &&
+                GetLastError() != ERROR_SUCCESS) return false;
+            SetLastError(ERROR_SUCCESS);
+            const LONG_PTR desktop_ex_style =
+                GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            if (desktop_ex_style == 0 &&
+                GetLastError() != ERROR_SUCCESS) return false;
+            SetLastError(ERROR_SUCCESS);
+            const HWND previous = SetParent(hwnd, desktop_previous_parent_);
+            if (!previous && GetLastError() != ERROR_SUCCESS) return false;
+            if (!RestoreTopLevelDesktopWindow(
+                    hwnd, desktop_host, desktop_style, desktop_ex_style)) {
+                return false;
             }
             desktop_previous_parent_ = nullptr;
             desktop_previous_style_ = 0;
@@ -1799,6 +1819,7 @@ namespace leisure {
             LOG_INFO("Window detached from desktop WorkerW host");
             return true;
         }
+
 #endif
 
         bool SetDesktopIntegration(DesktopIntegrationMode mode) {
