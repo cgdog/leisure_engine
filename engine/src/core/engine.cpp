@@ -2088,6 +2088,53 @@ void Engine::QueueFramebufferResize(int width, int height) {
   pending_framebuffer_resize_.store(packed_extent, std::memory_order_release);
 }
 
+bool Engine::RefreshSwapchainDependents() {
+  CleanupSyncObjects();
+  if (!CreateSyncObjects()) {
+    LOG_ERROR("Failed to recreate frame synchronization after swapchain "
+              "reconfiguration");
+    return false;
+  }
+  if (!InitializeCascadedShadows(config_.enable_cascaded_shadows,
+                                 config_.cascaded_shadows)) {
+    LOG_ERROR("Failed to recreate cascaded shadows after swapchain "
+              "reconfiguration");
+    return false;
+  }
+  if (tool_ui_backend_) {
+    tool_ui_backend_->OnSwapchainRecreated(swapchain_.get());
+  }
+  return true;
+}
+
+bool Engine::RollbackRejectedTransparency(uint64_t packed_extent,
+                                          uint64_t transparency_generation) {
+  if (!swapchain_->Reconfigure(swapchain_config_)) {
+    LOG_ERROR("Swapchain rollback failed after the window rejected its "
+              "transparency commit");
+    return false;
+  }
+  if (!window_->SetTransparent(
+          transparent_presentation_state_.committed) ||
+      window_->IsTransparent() !=
+          transparent_presentation_state_.committed) {
+    LOG_ERROR("Native window transparency could not be restored after a "
+              "rejected commit");
+    return false;
+  }
+  if (!RefreshSwapchainDependents()) {
+    return false;
+  }
+  transparent_presentation_state_ =
+      detail::ResolveTransparentPresentation(
+          transparent_presentation_state_, transparency_generation, false);
+  if (packed_extent != 0) {
+    pending_framebuffer_resize_.store(
+        packed_extent, std::memory_order_release);
+  }
+  return true;
+}
+
 bool Engine::ApplyPendingPresentationChanges() {
   const uint64_t packed_extent =
       pending_framebuffer_resize_.exchange(0, std::memory_order_acq_rel);
@@ -2122,24 +2169,6 @@ bool Engine::ApplyPendingPresentationChanges() {
   // frame-local image or present token can outlive the replacement.
   renderer_->WaitIdle();
   frame_captures_->AfterIdle(frame_fence_ ? frame_fence_->GetCompletedValue() : 0, false);
-  const auto refresh_swapchain_dependents = [this]() {
-    CleanupSyncObjects();
-    if (!CreateSyncObjects()) {
-      LOG_ERROR("Failed to recreate frame synchronization after swapchain "
-                "reconfiguration");
-      return false;
-    }
-    if (!InitializeCascadedShadows(config_.enable_cascaded_shadows,
-                                   config_.cascaded_shadows)) {
-      LOG_ERROR("Failed to recreate cascaded shadows after swapchain "
-                "reconfiguration");
-      return false;
-    }
-    if (tool_ui_backend_) {
-      tool_ui_backend_->OnSwapchainRecreated(swapchain_.get());
-    }
-    return true;
-  };
   if (!swapchain_->Reconfigure(requested_config)) {
     if (detail::ClassifySwapchainReconfigureFailure(
             swapchain_->IsValid()) ==
@@ -2148,7 +2177,7 @@ bool Engine::ApplyPendingPresentationChanges() {
                 "swapchain could not be restored");
       return false;
     }
-    if (!refresh_swapchain_dependents()) {
+    if (!RefreshSwapchainDependents()) {
       return false;
     }
     if (!transparency_pending) {
@@ -2177,30 +2206,8 @@ bool Engine::ApplyPendingPresentationChanges() {
     LOG_ERROR("Native window rejected transparent presentation generation {}; "
               "rolling the swapchain back",
               transparency_generation);
-    if (!swapchain_->Reconfigure(swapchain_config_)) {
-      LOG_ERROR("Swapchain rollback failed after the window rejected its "
-                "transparency commit");
-      return false;
-    }
-    if (!window_->SetTransparent(
-            transparent_presentation_state_.committed) ||
-        window_->IsTransparent() !=
-            transparent_presentation_state_.committed) {
-      LOG_ERROR("Native window transparency could not be restored after a "
-                "rejected commit");
-      return false;
-    }
-    if (!refresh_swapchain_dependents()) {
-      return false;
-    }
-    transparent_presentation_state_ =
-        detail::ResolveTransparentPresentation(
-            transparent_presentation_state_, transparency_generation, false);
-    if (packed_extent != 0) {
-      pending_framebuffer_resize_.store(
-          packed_extent, std::memory_order_release);
-    }
-    return true;
+    return RollbackRejectedTransparency(
+        packed_extent, transparency_generation);
   }
   swapchain_config_ = requested_config;
   if (transparency_pending) {
@@ -2209,7 +2216,7 @@ bool Engine::ApplyPendingPresentationChanges() {
             transparent_presentation_state_, transparency_generation, true);
   }
 
-  if (!refresh_swapchain_dependents()) return false;
+  if (!RefreshSwapchainDependents()) return false;
   LOG_INFO("Swapchain reconfigured: {}x{}, transparent={}", width, height,
            swapchain_config_.transparent);
   return true;
