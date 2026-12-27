@@ -1250,6 +1250,44 @@ void OverlayRenderer::AddQuad(TextureHandle texture,
   }
 }
 
+void OverlayRenderer::SubmitRetainedDrawCommand(
+    const UiDrawCommand &command, const UIRect &command_rect,
+    const UIRect &rect, const UIRect *clip) {
+  switch (command.type) {
+  case UiDrawCommandType::Rect:
+    if (command.thickness > 0.0f) {
+      RectOutline(rect, command.color, command.thickness * dpi_scale_,
+                  command.radius * dpi_scale_);
+    } else {
+      RectFilled(rect, command.color, command.radius * dpi_scale_);
+    }
+    break;
+  case UiDrawCommandType::Image: {
+    const UIRect uv =
+        detail::AdjustOverlayUvForClip(command_rect, rect, command.uv);
+    AddQuad(command.texture, SnapRect(rect), uv.min, uv.max, command.color);
+    break;
+  }
+  case UiDrawCommandType::Text: {
+    OverlayTextStyle text_style = command.text_style;
+    text_style.size *= dpi_scale_;
+    text_style.outline_width *= dpi_scale_;
+    TextClipped(detail::ResolveRetainedOverlayTextPoint(
+                    command.rect, command.text_anchor, dpi_scale_),
+                command.text, text_style, command.text_anchor,
+                clip);
+    break;
+  }
+  case UiDrawCommandType::Line:
+    Line(command_rect.min, command_rect.max, command.color,
+         std::max(1.0f, command.thickness * dpi_scale_));
+    break;
+  case UiDrawCommandType::PushClip:
+  case UiDrawCommandType::PopClip:
+    break;
+  }
+}
+
 void OverlayRenderer::SubmitRetainedDrawList() {
   std::vector<UIRect> clip_stack;
   for (const UiDrawCommand &command : RetainedDrawList().Commands()) {
@@ -1287,39 +1325,9 @@ void OverlayRenderer::SubmitRetainedDrawList() {
       }
     }
 
-    switch (command.type) {
-    case UiDrawCommandType::Rect:
-      if (command.thickness > 0.0f) {
-        RectOutline(rect, command.color, command.thickness * dpi_scale_,
-                    command.radius * dpi_scale_);
-      } else {
-        RectFilled(rect, command.color, command.radius * dpi_scale_);
-      }
-      break;
-    case UiDrawCommandType::Image: {
-      const UIRect uv =
-          detail::AdjustOverlayUvForClip(command_rect, rect, command.uv);
-      AddQuad(command.texture, SnapRect(rect), uv.min, uv.max, command.color);
-      break;
-    }
-    case UiDrawCommandType::Text: {
-      OverlayTextStyle text_style = command.text_style;
-      text_style.size *= dpi_scale_;
-      text_style.outline_width *= dpi_scale_;
-      TextClipped(detail::ResolveRetainedOverlayTextPoint(
-                      command.rect, command.text_anchor, dpi_scale_),
-                  command.text, text_style, command.text_anchor,
-                  clip_stack.empty() ? nullptr : &clip_stack.back());
-      break;
-    }
-    case UiDrawCommandType::Line:
-      Line(command_rect.min, command_rect.max, command.color,
-           std::max(1.0f, command.thickness * dpi_scale_));
-      break;
-    case UiDrawCommandType::PushClip:
-    case UiDrawCommandType::PopClip:
-      break;
-    }
+    SubmitRetainedDrawCommand(
+        command, command_rect, rect,
+        clip_stack.empty() ? nullptr : &clip_stack.back());
   }
 }
 

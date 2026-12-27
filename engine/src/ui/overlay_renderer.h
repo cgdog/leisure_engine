@@ -162,6 +162,9 @@ private:
     Vec2 ResolveAnchoredTextPosition(
         Vec2 position, const TextMetrics& metrics, UIAnchor anchor) const;
     void SubmitRetainedDrawList();
+    void SubmitRetainedDrawCommand(const UiDrawCommand& command,
+                                   const UIRect& command_rect,
+                                   const UIRect& rect, const UIRect* clip);
     Vec2 SnapPixel(Vec2 position) const;
     UIRect SnapRect(const UIRect& rect) const;
     Vec2 ToClipPosition(Vec2 pixel_position) const;
