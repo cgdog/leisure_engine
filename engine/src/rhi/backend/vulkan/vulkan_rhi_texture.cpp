@@ -1223,25 +1223,7 @@ void VulkanRHITexture::RecordCubeUploadCommands(
   vkEndCommandBuffer(cmd_buffer);
 }
 
-void VulkanRHITexture::GenerateMipmaps() {
-  if (mip_levels_ <= 1 || image_ == VK_NULL_HANDLE)
-    return;
-
-  VkCommandBufferAllocateInfo cmd_alloc_info{};
-  cmd_alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-  cmd_alloc_info.commandPool = command_pool_;
-  cmd_alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-  cmd_alloc_info.commandBufferCount = 1;
-
-  VkCommandBuffer cmd_buffer;
-  vkAllocateCommandBuffers(logical_device_, &cmd_alloc_info, &cmd_buffer);
-
-  VkCommandBufferBeginInfo begin_info{};
-  begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-  begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-
-  vkBeginCommandBuffer(cmd_buffer, &begin_info);
-
+void VulkanRHITexture::RecordMipmapBlits(VkCommandBuffer cmd_buffer) {
   VkImageMemoryBarrier barrier{};
   barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
   barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -1314,6 +1296,29 @@ void VulkanRHITexture::GenerateMipmaps() {
   vkCmdPipelineBarrier(cmd_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0,
                        nullptr, 1, &barrier);
+
+}
+
+void VulkanRHITexture::GenerateMipmaps() {
+  if (mip_levels_ <= 1 || image_ == VK_NULL_HANDLE)
+    return;
+
+  VkCommandBufferAllocateInfo cmd_alloc_info{};
+  cmd_alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+  cmd_alloc_info.commandPool = command_pool_;
+  cmd_alloc_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  cmd_alloc_info.commandBufferCount = 1;
+
+  VkCommandBuffer cmd_buffer;
+  vkAllocateCommandBuffers(logical_device_, &cmd_alloc_info, &cmd_buffer);
+
+  VkCommandBufferBeginInfo begin_info{};
+  begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+  begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+
+  vkBeginCommandBuffer(cmd_buffer, &begin_info);
+
+  RecordMipmapBlits(cmd_buffer);
 
   vkEndCommandBuffer(cmd_buffer);
 
