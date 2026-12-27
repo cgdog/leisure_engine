@@ -2503,14 +2503,7 @@ SceneNode *Engine::CreateSkybox(TextureHandle skybox, float intensity,
   return skybox_node;
 }
 
-void Engine::Shutdown() {
-  if (state_ == EngineState::Stopped) {
-    return;
-  }
-  LOG_INFO("Engine Shutdown()");
-  state_ = EngineState::Stopping;
-  shutdown_requested_ = true;
-  running_ = false;
+void Engine::DrainGpuAndStopApplication() {
   CancelPendingFirstPresentPresentation("engine shutdown");
 
   // Application shutdown may destroy renderer-owned resources. Complete all
@@ -2526,7 +2519,9 @@ void Engine::Shutdown() {
   if (stopped_application) {
     stopped_application->OnShutdown(*this);
   }
+}
 
+void Engine::ShutdownFrontendServices() {
   if (renderer_) {
     renderer_->SetLateRenderGraphCallback(nullptr);
     renderer_->SetOverlayCallback(nullptr);
@@ -2548,7 +2543,9 @@ void Engine::Shutdown() {
     audio_system_.reset();
   }
   performance_stats_.reset();
+}
 
+void Engine::ShutdownContentAndRenderer() {
   // 2. Destroy simulation state before renderer-facing asset registries.
   if (world_) {
     world_->Shutdown();
@@ -2566,7 +2563,9 @@ void Engine::Shutdown() {
   }
   resource_locator_.reset();
   runtime_paths_.reset();
+}
 
+void Engine::ShutdownGraphicsDevices() {
   // 4. Cleanup synchronization objects (semaphores, fences)
   CleanupSyncObjects();
 
@@ -2580,7 +2579,20 @@ void Engine::Shutdown() {
 
   // 7. Destroy window
   window_.reset();
+}
 
+void Engine::Shutdown() {
+  if (state_ == EngineState::Stopped) {
+    return;
+  }
+  LOG_INFO("Engine Shutdown()");
+  state_ = EngineState::Stopping;
+  shutdown_requested_ = true;
+  running_ = false;
+  DrainGpuAndStopApplication();
+  ShutdownFrontendServices();
+  ShutdownContentAndRenderer();
+  ShutdownGraphicsDevices();
   input_system_.reset();
   event_bus_.reset();
   // Keep the allocator alive until every possible engine allocation owner has

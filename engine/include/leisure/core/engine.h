@@ -684,6 +684,10 @@ namespace leisure {
          * @brief Cleans up synchronization objects.
          */
         void CleanupSyncObjects();
+        void DrainGpuAndStopApplication();
+        void ShutdownFrontendServices();
+        void ShutdownContentAndRenderer();
+        void ShutdownGraphicsDevices();
 
     private:
         EngineConfig config_;
