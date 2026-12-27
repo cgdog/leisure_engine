@@ -626,6 +626,8 @@ private:
   void CollectFrameGpuTimestamps(uint32_t frame_index);
   void DestroyGpuTimestampResources();
   void EnsureRenderWorkerPool();
+  bool InitializeFallbackResources();
+  bool InitializeBuiltInPipelines();
   void DestroyRenderWorkerPool();
 
 private:

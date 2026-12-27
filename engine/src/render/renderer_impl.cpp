@@ -1384,10 +1384,23 @@ bool Renderer::Initialize(IRHIDevice *device, IRHISwapchain *swapchain,
     return false;
   }
 
+  if (!InitializeFallbackResources()) {
+    return false;
+  }
+
+  if (!InitializeBuiltInPipelines()) {
+    return false;
+  }
+
+  LOG_INFO("Renderer initialized successfully");
+  return true;
+}
+
+bool Renderer::InitializeFallbackResources() {
   const uint8_t white_pixel[4] = {255, 255, 255, 255};
   fallback_texture_2d_ =
-      CreateRHITexture(device_, 1, 1, RHIFormat::R8G8B8A8_UNORM,
-                       RHITextureUsage::Sampled, white_pixel);
+  CreateRHITexture(device_, 1, 1, RHIFormat::R8G8B8A8_UNORM,
+  RHITextureUsage::Sampled, white_pixel);
   CubeMapFaceData fallback_faces[6];
   for (auto &face : fallback_faces) {
     face.data = white_pixel;
@@ -1395,8 +1408,8 @@ bool Renderer::Initialize(IRHIDevice *device, IRHISwapchain *swapchain,
     face.height = 1;
   }
   fallback_texture_cube_ =
-      CreateRHICubeMap(device_, 1, RHIFormat::R8G8B8A8_UNORM,
-                       RHITextureUsage::Sampled, 1, fallback_faces);
+  CreateRHICubeMap(device_, 1, RHIFormat::R8G8B8A8_UNORM,
+  RHITextureUsage::Sampled, 1, fallback_faces);
   RHISamplerDesc fallback_sampler_desc;
   fallback_sampler_desc.min_filter = RHISamplerFilter::Linear;
   fallback_sampler_desc.mag_filter = RHISamplerFilter::Linear;
@@ -1408,12 +1421,15 @@ bool Renderer::Initialize(IRHIDevice *device, IRHISwapchain *swapchain,
     LOG_ERROR("Failed to create fallback texture resources");
     return false;
   }
+  return true;
+}
 
+bool Renderer::InitializeBuiltInPipelines() {
   const ShaderAssetLoadResult error_shader_asset =
-      LoadShaderAsset(resource_locator, "engine://shaders/error.leshader");
+  LoadShaderAsset(*resource_locator_, "engine://shaders/error.leshader");
   if (!error_shader_asset) {
     LOG_ERROR("Failed to load built-in error Shader: {}",
-              error_shader_asset.message);
+    error_shader_asset.message);
     return false;
   }
   error_shader_ = CreateShader(error_shader_asset.desc);
@@ -1423,11 +1439,11 @@ bool Renderer::Initialize(IRHIDevice *device, IRHISwapchain *swapchain,
   }
 
   presentation_vertex_ = LoadShaderModule(
-      "engine://shaders/post_processing/fullscreen.vert.slang", "main");
+  "engine://shaders/post_processing/fullscreen.vert.slang", "main");
   presentation_fragment_ = LoadShaderModule(
-      "engine://shaders/post_processing/present.frag.slang", "main");
+  "engine://shaders/post_processing/present.frag.slang", "main");
   depth_snapshot_fragment_ = LoadShaderModule(
-      "engine://shaders/post_processing/depth_snapshot.frag.slang", "main");
+  "engine://shaders/post_processing/depth_snapshot.frag.slang", "main");
   GraphicsPipelineDesc presentation_desc;
   presentation_desc.vertex_shader = presentation_vertex_;
   presentation_desc.fragment_shader = presentation_fragment_;
@@ -1442,25 +1458,24 @@ bool Renderer::Initialize(IRHIDevice *device, IRHISwapchain *swapchain,
   depth_snapshot_desc.color_attachment_format = RHIFormat::R32_SFLOAT;
   depth_snapshot_pipeline_ = CreateGraphicsTechnique(depth_snapshot_desc);
   if (presentation_vertex_ == INVALID_SHADER_MODULE ||
-      presentation_fragment_ == INVALID_SHADER_MODULE ||
-      depth_snapshot_fragment_ == INVALID_SHADER_MODULE ||
-      presentation_pipeline_ == INVALID_TECHNIQUE ||
-      depth_snapshot_pipeline_ == INVALID_TECHNIQUE) {
+  presentation_fragment_ == INVALID_SHADER_MODULE ||
+  depth_snapshot_fragment_ == INVALID_SHADER_MODULE ||
+  presentation_pipeline_ == INVALID_TECHNIQUE ||
+  depth_snapshot_pipeline_ == INVALID_TECHNIQUE) {
     spdlog::error(
-        "Built-in pipeline initialization failed: presentation_vertex={}, "
-        "presentation_fragment={}, depth_snapshot_fragment={}, "
-        "presentation_pipeline={}, depth_snapshot_pipeline={}",
-        presentation_vertex_.ToPacked(), presentation_fragment_.ToPacked(),
-        depth_snapshot_fragment_.ToPacked(),
-        presentation_pipeline_.pipeline.ToPacked(),
-        depth_snapshot_pipeline_.pipeline.ToPacked());
+    "Built-in pipeline initialization failed: presentation_vertex={}, "
+    "presentation_fragment={}, depth_snapshot_fragment={}, "
+    "presentation_pipeline={}, depth_snapshot_pipeline={}",
+    presentation_vertex_.ToPacked(), presentation_fragment_.ToPacked(),
+    depth_snapshot_fragment_.ToPacked(),
+    presentation_pipeline_.pipeline.ToPacked(),
+    depth_snapshot_pipeline_.pipeline.ToPacked());
     LOG_ERROR("Failed to create built-in presentation/depth snapshot pipeline");
     return false;
   }
-
-  LOG_INFO("Renderer initialized successfully");
   return true;
 }
+
 
 void Renderer::SetRenderGraphTransientPoolPolicy(
     RenderGraphTransientPoolPolicy policy) {
