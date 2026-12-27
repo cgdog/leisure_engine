@@ -1384,6 +1384,9 @@ private:
     void ProcessKeyEvents(
         std::span<const UiKeyEvent> events, UiInputResult* result);
     bool HandleFocusedInputFieldKey(const UiKeyEvent& key);
+    bool ApplyInputFieldClipboardShortcut(KeyCode key, InputFieldData* input,
+                                          bool primary_shortcut,
+                                          bool* text_changed);
     void ProcessTextEvents(
         std::span<const std::string> events, UiInputResult* result);
     void ProcessTextCompositionEvents(

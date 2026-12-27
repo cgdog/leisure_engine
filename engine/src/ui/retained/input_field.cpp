@@ -202,26 +202,12 @@ void UiContext::WriteClipboardText(std::string_view text) {
     }
 }
 
-bool UiContext::HandleFocusedInputFieldKey(const UiKeyEvent& key) {
-    UiNode* node = tree_.Get(focused_);
-    auto* input = node ? std::get_if<InputFieldData>(&node->data) : nullptr;
-    if (!input) {
-        return false;
-    }
-
-    bool text_changed = false;
-    bool caret_changed = false;
+bool UiContext::ApplyInputFieldClipboardShortcut(KeyCode key,
+                                                 InputFieldData* input,
+                                                 bool primary_shortcut,
+                                                 bool* text_changed) {
     bool shortcut_consumed = false;
-    const bool extend_selection =
-        (key.modifiers & ToMask(InputModifier::Shift)) != 0;
-    const auto style = TextStyleFromResolved(node->resolved_style);
-    const auto shaped = MeasureInputLine(input->text, style, measure_shaped_line_);
-    NormalizeInputBoundaries(*input, shaped);
-    const size_t before_caret = input->caret_byte_index;
-    const InputSelectionRange before_selection = GetInputSelection(*input);
-    const bool primary_shortcut = IsPrimaryShortcut(key.modifiers);
-
-    switch (key.key) {
+    switch (key) {
         case KeyCode::A:
             if (primary_shortcut) {
                 SelectAllInputText(*input);
@@ -243,18 +229,27 @@ bool UiContext::HandleFocusedInputFieldKey(const UiKeyEvent& key) {
                 if (!selected.empty()) {
                     WriteClipboardText(selected);
                 }
-                text_changed = DeleteInputSelection(*input);
-                caret_changed = text_changed;
-                shortcut_consumed = true;
+                *text_changed = DeleteInputSelection(*input);
+                    shortcut_consumed = true;
             }
             break;
         case KeyCode::V:
             if (primary_shortcut) {
-                text_changed = InsertInputText(*input, ReadClipboardText());
-                caret_changed = text_changed;
-                shortcut_consumed = true;
+                *text_changed = InsertInputText(*input, ReadClipboardText());
+                    shortcut_consumed = true;
             }
             break;
+        default:
+            break;
+    }
+    return shortcut_consumed;
+}
+
+static bool ApplyInputFieldNavigationKey(
+    KeyCode key, InputFieldData* input,
+    const std::optional<OverlayShapedLine>& shaped, bool extend_selection,
+    const InputSelectionRange& before_selection) {
+    switch (key) {
         case KeyCode::Left: {
             const size_t next = before_selection.active && !extend_selection
                 ? before_selection.start
@@ -275,23 +270,62 @@ bool UiContext::HandleFocusedInputFieldKey(const UiKeyEvent& key) {
         case KeyCode::End:
             SetInputCaret(*input, input->text.size(), extend_selection);
             break;
+        default:
+            return false;
+    }
+    return true;
+}
+
+static bool ApplyInputFieldEditKey(
+    KeyCode key, InputFieldData* input,
+    const std::optional<OverlayShapedLine>& shaped, bool* text_changed) {
+    switch (key) {
         case KeyCode::Backspace:
-            text_changed = DeleteInputSelection(*input) ||
+            *text_changed = DeleteInputSelection(*input) ||
                            DeleteAdjacentInputCluster(*input, shaped, false);
-            caret_changed = text_changed;
             break;
         case KeyCode::Delete:
-            text_changed = DeleteInputSelection(*input) ||
+            *text_changed = DeleteInputSelection(*input) ||
                            DeleteAdjacentInputCluster(*input, shaped, true);
-            caret_changed = text_changed;
             break;
-        case KeyCode::Enter:
+        default:
+            return false;
+    }
+    return true;
+}
+
+bool UiContext::HandleFocusedInputFieldKey(const UiKeyEvent& key) {
+    UiNode* node = tree_.Get(focused_);
+    auto* input = node ? std::get_if<InputFieldData>(&node->data) : nullptr;
+    if (!input) {
+        return false;
+    }
+
+    bool text_changed = false;
+    bool caret_changed = false;
+    bool shortcut_consumed = false;
+    const bool extend_selection =
+        (key.modifiers & ToMask(InputModifier::Shift)) != 0;
+    const auto style = TextStyleFromResolved(node->resolved_style);
+    const auto shaped = MeasureInputLine(input->text, style, measure_shaped_line_);
+    NormalizeInputBoundaries(*input, shaped);
+    const size_t before_caret = input->caret_byte_index;
+    const InputSelectionRange before_selection = GetInputSelection(*input);
+    const bool primary_shortcut = IsPrimaryShortcut(key.modifiers);
+    shortcut_consumed = ApplyInputFieldClipboardShortcut(
+        key.key, input, primary_shortcut, &text_changed);
+    caret_changed = text_changed;
+    if (!shortcut_consumed) {
+        if (ApplyInputFieldNavigationKey(key.key, input, shaped,
+                                         extend_selection, before_selection)) {
+        } else if (ApplyInputFieldEditKey(key.key, input, shaped,
+                                          &text_changed)) {
+            caret_changed = text_changed;
+        } else if (key.key == KeyCode::Enter) {
             CommitTwoWayBinding(
                 focused_, UiProperty::Text, std::string(input->text),
                 BindingUpdateSourceTrigger::OnCommit);
-            break;
-        default:
-            break;
+        }
     }
 
     if (text_changed) {
