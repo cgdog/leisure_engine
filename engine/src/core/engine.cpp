@@ -163,55 +163,75 @@ struct Engine::FrameRunContext {
   bool rendering_suspended = false;
   bool first_present_reveal_armed = false;
 
-  bool Execute() {
-    const FrameScheduler frame_scheduler;
-    const std::array<FramePhaseStep, 22> frame_steps = {
+  static std::array<FramePhaseStep, 22> BuildFrameSteps(
+      FrameRunContext *context) {
+    return {
         FramePhaseStep{FramePhase::InputBeginFrame,
-                       &FrameRunContext::InputBeginFrameCallback, this},
+                       &FrameRunContext::InputBeginFrameCallback, context},
         FramePhaseStep{FramePhase::PlatformEvents,
-                       &FrameRunContext::PlatformEventsCallback, this, false},
+                       &FrameRunContext::PlatformEventsCallback, context, false},
         FramePhaseStep{FramePhase::FrameTiming,
-                       &FrameRunContext::FrameTimingCallback, this},
+                       &FrameRunContext::FrameTimingCallback, context},
         FramePhaseStep{FramePhase::BeginFrameStats,
-                       &FrameRunContext::BeginFrameStatsCallback, this},
+                       &FrameRunContext::BeginFrameStatsCallback, context},
         FramePhaseStep{FramePhase::AudioUpdate,
-                       &FrameRunContext::AudioUpdateCallback, this},
+                       &FrameRunContext::AudioUpdateCallback, context},
         FramePhaseStep{FramePhase::WaitForFrameSlot,
-                       &FrameRunContext::WaitForFrameSlotCallback, this},
+                       &FrameRunContext::WaitForFrameSlotCallback, context},
         FramePhaseStep{FramePhase::AcquireSwapchainImage,
-                       &FrameRunContext::AcquireSwapchainImageCallback, this},
+                       &FrameRunContext::AcquireSwapchainImageCallback, context},
         FramePhaseStep{FramePhase::BeginCommandRecording,
-                       &FrameRunContext::BeginCommandRecordingCallback, this},
+                       &FrameRunContext::BeginCommandRecordingCallback, context},
         FramePhaseStep{FramePhase::ToolUI, &FrameRunContext::ToolUICallback,
-                       this},
+                       context},
         FramePhaseStep{FramePhase::InputUpdate,
-                       &FrameRunContext::InputUpdateCallback, this},
+                       &FrameRunContext::InputUpdateCallback, context},
         FramePhaseStep{FramePhase::ApplicationUpdate,
-                       &FrameRunContext::ApplicationUpdateCallback, this},
+                       &FrameRunContext::ApplicationUpdateCallback, context},
         FramePhaseStep{FramePhase::Physics, &FrameRunContext::PhysicsCallback,
-                       this},
+                       context},
         FramePhaseStep{FramePhase::SceneUpdateAndExtraction,
                        &FrameRunContext::SceneUpdateAndExtractionCallback,
-                       this},
+                       context},
         FramePhaseStep{FramePhase::OverlayBuild,
-                       &FrameRunContext::OverlayBuildCallback, this},
+                       &FrameRunContext::OverlayBuildCallback, context},
         FramePhaseStep{FramePhase::RenderGraphSetup,
-                       &FrameRunContext::RenderGraphSetupCallback, this},
+                       &FrameRunContext::RenderGraphSetupCallback, context},
         FramePhaseStep{FramePhase::RenderFrame,
-                       &FrameRunContext::RenderFrameCallback, this},
+                       &FrameRunContext::RenderFrameCallback, context},
         FramePhaseStep{FramePhase::EndCommandRecording,
-                       &FrameRunContext::EndCommandRecordingCallback, this},
+                       &FrameRunContext::EndCommandRecordingCallback, context},
         FramePhaseStep{FramePhase::SubmitFrame,
-                       &FrameRunContext::SubmitFrameCallback, this},
+                       &FrameRunContext::SubmitFrameCallback, context},
         FramePhaseStep{FramePhase::CaptureScreenshot,
-                       &FrameRunContext::CaptureScreenshotCallback, this},
+                       &FrameRunContext::CaptureScreenshotCallback, context},
         FramePhaseStep{FramePhase::PresentFrame,
-                       &FrameRunContext::PresentFrameCallback, this},
+                       &FrameRunContext::PresentFrameCallback, context},
         FramePhaseStep{FramePhase::EndFrameStats,
-                       &FrameRunContext::EndFrameStatsCallback, this},
+                       &FrameRunContext::EndFrameStatsCallback, context},
         FramePhaseStep{FramePhase::AdvanceFrame,
-                       &FrameRunContext::AdvanceFrameCallback, this},
+                       &FrameRunContext::AdvanceFrameCallback, context},
     };
+  }
+
+  void HandleSuspendedFrame() {
+    engine->first_frame_after_suspension_ = true;
+    // A completed readback needs no drawable surface. Never acquire an
+    // image or wait for an outstanding fence on a suspended tick.
+    if (!engine->frame_captures_->Empty() && engine->frame_fence_)
+      engine->frame_captures_->Poll(engine->frame_fence_->GetCompletedValue());
+    if (engine->application_) {
+      engine->application_->OnSuspendedTick(*engine);
+    }
+#if !defined(__EMSCRIPTEN__)
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+#endif
+    *last_time = std::chrono::high_resolution_clock::now();
+  }
+
+  bool Execute() {
+    const FrameScheduler frame_scheduler;
+    const auto frame_steps = BuildFrameSteps(this);
     if (engine->performance_stats_) {
       phase_timings.clear();
       phase_timings.reserve(frame_steps.size());
@@ -239,18 +259,7 @@ struct Engine::FrameRunContext {
       return false;
     }
     if (rendering_suspended) {
-      engine->first_frame_after_suspension_ = true;
-      // A completed readback needs no drawable surface. Never acquire an
-      // image or wait for an outstanding fence on a suspended tick.
-      if (!engine->frame_captures_->Empty() && engine->frame_fence_)
-        engine->frame_captures_->Poll(engine->frame_fence_->GetCompletedValue());
-      if (engine->application_) {
-        engine->application_->OnSuspendedTick(*engine);
-      }
-#if !defined(__EMSCRIPTEN__)
-      std::this_thread::sleep_for(std::chrono::milliseconds(50));
-#endif
-      *last_time = std::chrono::high_resolution_clock::now();
+      HandleSuspendedFrame();
       return true;
     }
     return execute_steps(steps.subspan(kPlatformStepCount));
