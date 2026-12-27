@@ -109,6 +109,74 @@ struct AudioSystem::Impl {
         }
         return generation == 0 ? AllocateGeneration() : generation;
     }
+
+    bool InitializeSourceSound(AudioSourceComponent::Impl& source_impl,
+                               const AudioSourceDesc& desc,
+                               const ResourceLocation& location) {
+        ma_uint32 flags = 0;
+        if (desc.streaming) {
+            flags |= MA_SOUND_FLAG_STREAM;
+        } else {
+            flags |= MA_SOUND_FLAG_DECODE;
+        }
+        if (desc.spatial_mode == AudioSpatialMode::TwoDimensional) {
+            flags |= MA_SOUND_FLAG_NO_SPATIALIZATION;
+        }
+    #if defined(_WIN32)
+        // The mounted root may contain characters outside the active ANSI code
+        // page. Pass the native UTF-16 path directly to miniaudio's Windows API.
+        const ma_result result = ma_sound_init_from_file_w(
+            &engine, location.physical_path.c_str(), flags,
+            GroupForBus(desc.bus), nullptr, &source_impl.sound);
+    #else
+        const ma_result result = ma_sound_init_from_file(
+            &engine, location.physical_path.c_str(), flags,
+            GroupForBus(desc.bus), nullptr, &source_impl.sound);
+    #endif
+        if (result != MA_SUCCESS) {
+            LOG_ERROR(
+                "Failed to load audio '{}': {}",
+                ResourceLocator::Describe(location),
+                ma_result_description(result));
+            return false;
+        }
+        source_impl.initialized = true;
+        return true;
+    }
+
+    bool ApplySourceDesc(AudioSourceComponent& source,
+                         const AudioSourceDesc& desc) {
+        source.SetVolume(desc.volume);
+        source.SetPitch(desc.pitch);
+        source.SetLooping(desc.loop);
+        source.SetSpatialMode(desc.spatial_mode);
+        source.SetPosition(desc.position);
+        source.SetVelocity(desc.velocity);
+        source.SetDistanceRange(desc.min_distance, desc.max_distance);
+        source.SetAttenuationModel(desc.attenuation);
+        return !desc.play_on_create || source.Play();
+    }
+
+    AudioSourceHandle RegisterSource(
+        std::unique_ptr<AudioSourceComponent> source) {
+        AudioSourceHandle handle;
+        if (!free_source_slots.empty()) {
+            handle.id.index = free_source_slots.back();
+            free_source_slots.pop_back();
+            auto& slot = sources[handle.id.index];
+            slot.component = std::move(source);
+            slot.generation = AllocateGeneration();
+            handle.id.generation = slot.generation;
+        } else {
+            handle.id.index = static_cast<uint32_t>(sources.size());
+            handle.id.generation = AllocateGeneration();
+            sources.push_back({
+                .component = std::move(source),
+                .generation = handle.id.generation,
+            });
+        }
+        return handle;
+    }
 };
 
 AudioSourceComponent::AudioSourceComponent(std::unique_ptr<Impl> impl)
@@ -589,66 +657,15 @@ AudioSourceHandle AudioSystem::CreateSource(const AudioSourceDesc& desc) {
     source_impl->desc = desc;
     source_impl->desc.debug_name = DefaultDebugName(desc);
     source_impl->volume = std::max(0.0f, desc.volume);
-
-    ma_uint32 flags = 0;
-    if (desc.streaming) {
-        flags |= MA_SOUND_FLAG_STREAM;
-    } else {
-        flags |= MA_SOUND_FLAG_DECODE;
-    }
-    if (desc.spatial_mode == AudioSpatialMode::TwoDimensional) {
-        flags |= MA_SOUND_FLAG_NO_SPATIALIZATION;
-    }
-#if defined(_WIN32)
-    // The mounted root may contain characters outside the active ANSI code
-    // page. Pass the native UTF-16 path directly to miniaudio's Windows API.
-    const ma_result result = ma_sound_init_from_file_w(
-        &impl_->engine, location.physical_path.c_str(), flags,
-        impl_->GroupForBus(desc.bus), nullptr, &source_impl->sound);
-#else
-    const ma_result result = ma_sound_init_from_file(
-        &impl_->engine, location.physical_path.c_str(), flags,
-        impl_->GroupForBus(desc.bus), nullptr, &source_impl->sound);
-#endif
-    if (result != MA_SUCCESS) {
-        LOG_ERROR(
-            "Failed to load audio '{}': {}",
-            ResourceLocator::Describe(location),
-            ma_result_description(result));
+    if (!impl_->InitializeSourceSound(*source_impl, desc, location)) {
         return {};
     }
-    source_impl->initialized = true;
     std::unique_ptr<AudioSourceComponent> source(
         new AudioSourceComponent(std::move(source_impl)));
-    source->SetVolume(desc.volume);
-    source->SetPitch(desc.pitch);
-    source->SetLooping(desc.loop);
-    source->SetSpatialMode(desc.spatial_mode);
-    source->SetPosition(desc.position);
-    source->SetVelocity(desc.velocity);
-    source->SetDistanceRange(desc.min_distance, desc.max_distance);
-    source->SetAttenuationModel(desc.attenuation);
-    if (desc.play_on_create && !source->Play()) {
+    if (!impl_->ApplySourceDesc(*source, desc)) {
         return {};
     }
-
-    AudioSourceHandle handle;
-    if (!impl_->free_source_slots.empty()) {
-        handle.id.index = impl_->free_source_slots.back();
-        impl_->free_source_slots.pop_back();
-        auto& slot = impl_->sources[handle.id.index];
-        slot.component = std::move(source);
-        slot.generation = impl_->AllocateGeneration();
-        handle.id.generation = slot.generation;
-    } else {
-        handle.id.index = static_cast<uint32_t>(impl_->sources.size());
-        handle.id.generation = impl_->AllocateGeneration();
-        impl_->sources.push_back({
-            .component = std::move(source),
-            .generation = handle.id.generation,
-        });
-    }
-    return handle;
+    return impl_->RegisterSource(std::move(source));
 }
 
 AudioSourceHandle AudioSystem::PlayOneShot(const AudioSourceDesc& desc) {
