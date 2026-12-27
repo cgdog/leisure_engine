@@ -454,6 +454,30 @@ namespace leisure {
         }
 #endif
 
+#if defined(_WIN32)
+        void PaintStartupBackground() {
+            // GLFW's default Win32 class brush exposes a bright client area
+            // before the first swapchain present. Paint a stable dark startup
+            // surface immediately so shader/resource initialization never
+            // appears as a frozen white window.
+            HWND native_window = glfwGetWin32Window(window_);
+            if (!native_window) return;
+            SetClassLongPtrW(
+                native_window, GCLP_HBRBACKGROUND,
+                reinterpret_cast<LONG_PTR>(GetStockObject(BLACK_BRUSH)));
+            RECT client_rect{};
+            HDC device_context = GetDC(native_window);
+            if (device_context && GetClientRect(native_window,
+                                                 &client_rect)) {
+                FillRect(device_context, &client_rect,
+                         static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+            }
+            if (device_context) {
+                ReleaseDC(native_window, device_context);
+            }
+        }
+#endif
+
         bool Initialize() {
 #if !defined(_WIN32)
             if (config_.first_present_reveal_mode ==
@@ -480,25 +504,7 @@ namespace leisure {
             }
 
 #if defined(_WIN32)
-            // GLFW's default Win32 class brush exposes a bright client area
-            // before the first swapchain present. Paint a stable dark startup
-            // surface immediately so shader/resource initialization never
-            // appears as a frozen white window.
-            if (HWND native_window = glfwGetWin32Window(window_)) {
-                SetClassLongPtrW(
-                    native_window, GCLP_HBRBACKGROUND,
-                    reinterpret_cast<LONG_PTR>(GetStockObject(BLACK_BRUSH)));
-                RECT client_rect{};
-                HDC device_context = GetDC(native_window);
-                if (device_context && GetClientRect(native_window,
-                                                     &client_rect)) {
-                    FillRect(device_context, &client_rect,
-                             static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
-                }
-                if (device_context) {
-                    ReleaseDC(native_window, device_context);
-                }
-            }
+            PaintStartupBackground();
 #endif
 
             InstallGlfwCallbacks();
@@ -508,6 +514,10 @@ namespace leisure {
             }
 #endif
 
+            return ApplyInitialPresentation();
+        }
+
+        bool ApplyInitialPresentation() {
             if (!SetActivationPolicy(config_.activation_policy)) {
                 LOG_ERROR("Requested window activation policy is unavailable");
                 return false;
@@ -541,7 +551,6 @@ namespace leisure {
                 return false;
             }
 #endif
-            
             return true;
         }
 
