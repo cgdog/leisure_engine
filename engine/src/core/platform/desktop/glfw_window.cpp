@@ -362,20 +362,7 @@ namespace leisure {
          * 
          * @return true if initialization succeeds, false otherwise.
          */
-        bool Initialize() {
-#if !defined(_WIN32)
-            if (config_.first_present_reveal_mode ==
-                FirstPresentRevealMode::ExternalOpaqueCover) {
-                LOG_ERROR("External opaque-cover startup is supported only "
-                          "by the Windows desktop implementation");
-                return false;
-            }
-#endif
-            if (!glfwInit()) {
-                LOG_ERROR("Failed to initialize GLFW");
-                return false;
-            }
-
+        void ConfigureWindowHints() {
             glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
             glfwWindowHint(GLFW_DECORATED,
                            config_.decorated ? GLFW_TRUE : GLFW_FALSE);
@@ -403,6 +390,85 @@ namespace leisure {
             if (!config_.resizable) {
                 glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
             }
+        }
+
+        void InstallGlfwCallbacks() {
+            glfwSetWindowUserPointer(window_, this);
+            glfwGetWindowSize(window_, &content_width_, &content_height_);
+            glfwGetFramebufferSize(window_, &framebuffer_width_,
+                                   &framebuffer_height_);
+            glfwSetFramebufferSizeCallback(window_, FramebufferSizeCallback);
+            glfwSetWindowSizeCallback(window_, WindowSizeCallback);
+            glfwSetWindowCloseCallback(window_, WindowCloseCallback);
+            glfwSetKeyCallback(window_, KeyCallback);
+            glfwSetCharCallback(window_, CharCallback);
+            glfwSetMouseButtonCallback(window_, MouseButtonCallback);
+            glfwSetCursorPosCallback(window_, CursorPositionCallback);
+            glfwSetScrollCallback(window_, ScrollCallback);
+        }
+
+#if defined(_WIN32)
+        bool ApplyInitialWin32StartupState() {
+            if (!EnsureWindowSubclass()) {
+                LOG_ERROR("Failed to install the Windows lifecycle/input hook");
+                return false;
+            }
+            RegisterSessionDisplayNotification();
+            if (glfwGetWindowAttrib(
+                    window_, GLFW_TRANSPARENT_FRAMEBUFFER) == GLFW_TRUE) {
+                HWND native_window = glfwGetWin32Window(window_);
+                if (!detail::ApplyFramebufferTransparencyTransaction(
+                        config_.transparent, transparent_enabled_,
+                        [native_window](bool enabled) {
+                            return ApplyNativeFramebufferTransparency(
+                                native_window, enabled);
+                        })) {
+                    native_transparency_policy_valid_ = false;
+                    LOG_ERROR("Failed to apply the initial Windows framebuffer "
+                              "transparency policy");
+                    return false;
+                }
+            }
+            if (HWND native_window = glfwGetWin32Window(window_)) {
+                default_ime_context_ = ImmGetContext(native_window);
+                if (default_ime_context_) {
+                    ImmReleaseContext(native_window, default_ime_context_);
+                }
+            }
+            return true;
+        }
+
+        bool VerifyInitialTopmostState() {
+            if (HWND native_window = glfwGetWin32Window(window_)) {
+                startup_topmost_lease_state_.effective_topmost =
+                    ReadNativeTopmost(native_window);
+                if (!startup_topmost_lease_state_.effective_topmost ||
+                    *startup_topmost_lease_state_.effective_topmost !=
+                        startup_topmost_lease_state_.logical_always_on_top) {
+                    LOG_ERROR("Initial native always-on-top state did not "
+                              "match the logical window configuration");
+                    return false;
+                }
+            }
+            return true;
+        }
+#endif
+
+        bool Initialize() {
+#if !defined(_WIN32)
+            if (config_.first_present_reveal_mode ==
+                FirstPresentRevealMode::ExternalOpaqueCover) {
+                LOG_ERROR("External opaque-cover startup is supported only "
+                          "by the Windows desktop implementation");
+                return false;
+            }
+#endif
+            if (!glfwInit()) {
+                LOG_ERROR("Failed to initialize GLFW");
+                return false;
+            }
+
+            ConfigureWindowHints();
 
             window_ = glfwCreateWindow(config_.width, config_.height,
                                        config_.title.c_str(), nullptr, nullptr);
@@ -435,44 +501,10 @@ namespace leisure {
             }
 #endif
 
-            glfwSetWindowUserPointer(window_, this);
-            glfwGetWindowSize(window_, &content_width_, &content_height_);
-            glfwGetFramebufferSize(window_, &framebuffer_width_,
-                                   &framebuffer_height_);
-            glfwSetFramebufferSizeCallback(window_, FramebufferSizeCallback);
-            glfwSetWindowSizeCallback(window_, WindowSizeCallback);
-            glfwSetWindowCloseCallback(window_, WindowCloseCallback);
-            glfwSetKeyCallback(window_, KeyCallback);
-            glfwSetCharCallback(window_, CharCallback);
-            glfwSetMouseButtonCallback(window_, MouseButtonCallback);
-            glfwSetCursorPosCallback(window_, CursorPositionCallback);
-            glfwSetScrollCallback(window_, ScrollCallback);
+            InstallGlfwCallbacks();
 #if defined(_WIN32)
-            if (!EnsureWindowSubclass()) {
-                LOG_ERROR("Failed to install the Windows lifecycle/input hook");
+            if (!ApplyInitialWin32StartupState()) {
                 return false;
-            }
-            RegisterSessionDisplayNotification();
-            if (glfwGetWindowAttrib(
-                    window_, GLFW_TRANSPARENT_FRAMEBUFFER) == GLFW_TRUE) {
-                HWND native_window = glfwGetWin32Window(window_);
-                if (!detail::ApplyFramebufferTransparencyTransaction(
-                        config_.transparent, transparent_enabled_,
-                        [native_window](bool enabled) {
-                            return ApplyNativeFramebufferTransparency(
-                                native_window, enabled);
-                        })) {
-                    native_transparency_policy_valid_ = false;
-                    LOG_ERROR("Failed to apply the initial Windows framebuffer "
-                              "transparency policy");
-                    return false;
-                }
-            }
-            if (HWND native_window = glfwGetWin32Window(window_)) {
-                default_ime_context_ = ImmGetContext(native_window);
-                if (default_ime_context_) {
-                    ImmReleaseContext(native_window, default_ime_context_);
-                }
             }
 #endif
 
@@ -481,16 +513,8 @@ namespace leisure {
                 return false;
             }
 #if defined(_WIN32)
-            if (HWND native_window = glfwGetWin32Window(window_)) {
-                startup_topmost_lease_state_.effective_topmost =
-                    ReadNativeTopmost(native_window);
-                if (!startup_topmost_lease_state_.effective_topmost ||
-                    *startup_topmost_lease_state_.effective_topmost !=
-                        startup_topmost_lease_state_.logical_always_on_top) {
-                    LOG_ERROR("Initial native always-on-top state did not "
-                              "match the logical window configuration");
-                    return false;
-                }
+            if (!VerifyInitialTopmostState()) {
+                return false;
             }
 #endif
             if (config_.activation_policy ==
