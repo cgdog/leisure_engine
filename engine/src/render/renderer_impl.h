@@ -424,6 +424,10 @@ private:
       const PipelineResource &pipeline_resource, IRHIPipeline *pipeline,
       bool use_environment_fallback,
       std::vector<PreparedBindGroup> *prepared_bind_groups);
+  bool ResolveMaterialBufferBinding(
+      const ShaderParameterBlock &parameters,
+      const ShaderDescriptorBinding &binding, bool use_environment_fallback,
+      MaterialBufferBinding *out) const;
   IRHITexture *ResolveTexture(TextureHandle texture) const;
   bool GetTextureLogicalExtent(TextureHandle texture, uint32_t *width,
                                uint32_t *height) const;

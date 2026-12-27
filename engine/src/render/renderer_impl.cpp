@@ -3659,6 +3659,55 @@ ShaderParameterBlock Renderer::BuildParametersWithTextureSamplingTransforms(
   return parameters;
 }
 
+bool Renderer::ResolveMaterialBufferBinding(
+    const ShaderParameterBlock &parameters,
+    const ShaderDescriptorBinding &binding, bool use_environment_fallback,
+    MaterialBufferBinding *out) const {
+  if (const MaterialBufferBinding *material_buffer =
+          parameters.GetBuffer(binding.id)) {
+    *out = *material_buffer;
+    return true;
+  }
+  if (use_environment_fallback && current_frame_data_ &&
+      binding.name == "gShadowData" &&
+      current_frame_data_->inactive_directional_shadow_data != INVALID_BUFFER) {
+    out->buffer = current_frame_data_->inactive_directional_shadow_data;
+    return true;
+  }
+  if (binding.name == "gJointMatrices") {
+    out->buffer = default_skinning_buffer_;
+    out->range = sizeof(Mat4);
+    return true;
+  }
+  if (binding.name == "gInstanceData") {
+    out->buffer = default_instance_buffer_;
+    out->range = sizeof(InstanceData);
+    return true;
+  }
+  if (binding.name == "gForwardPlusFrame") {
+    out->buffer = forward_plus_frame_buffer_;
+    out->range = sizeof(GPUForwardPlusFrame);
+    return true;
+  }
+  if (binding.name == "gForwardPlusLights") {
+    out->buffer = forward_plus_lights_buffer_;
+    out->range = forward_plus_lights_capacity_;
+    return true;
+  }
+  if (binding.name == "gForwardPlusTiles") {
+    out->buffer = forward_plus_tiles_buffer_;
+    out->range = forward_plus_tiles_capacity_;
+    return true;
+  }
+  if (binding.name == "gForwardPlusLightIndices") {
+    out->buffer = forward_plus_indices_buffer_;
+    out->range = forward_plus_indices_capacity_;
+    return true;
+  }
+  LOG_ERROR("Missing required buffer descriptor '{}'", binding.name);
+  return false;
+}
+
 bool Renderer::PrepareMaterialResources(
     const ShaderParameterBlock &parameters,
     const PipelineResource &pipeline_resource, IRHIPipeline *pipeline,
@@ -3718,35 +3767,9 @@ bool Renderer::PrepareMaterialResources(
                                           sampler);
     } else {
       MaterialBufferBinding buffer_binding;
-      if (const MaterialBufferBinding *material_buffer =
-              parameters.GetBuffer(binding.id)) {
-        buffer_binding = *material_buffer;
-      } else if (use_environment_fallback && current_frame_data_ &&
-                 binding.name == "gShadowData" &&
-                 current_frame_data_->inactive_directional_shadow_data !=
-                     INVALID_BUFFER) {
-        buffer_binding.buffer =
-            current_frame_data_->inactive_directional_shadow_data;
-      } else if (binding.name == "gJointMatrices") {
-        buffer_binding.buffer = default_skinning_buffer_;
-        buffer_binding.range = sizeof(Mat4);
-      } else if (binding.name == "gInstanceData") {
-        buffer_binding.buffer = default_instance_buffer_;
-        buffer_binding.range = sizeof(InstanceData);
-      } else if (binding.name == "gForwardPlusFrame") {
-        buffer_binding.buffer = forward_plus_frame_buffer_;
-        buffer_binding.range = sizeof(GPUForwardPlusFrame);
-      } else if (binding.name == "gForwardPlusLights") {
-        buffer_binding.buffer = forward_plus_lights_buffer_;
-        buffer_binding.range = forward_plus_lights_capacity_;
-      } else if (binding.name == "gForwardPlusTiles") {
-        buffer_binding.buffer = forward_plus_tiles_buffer_;
-        buffer_binding.range = forward_plus_tiles_capacity_;
-      } else if (binding.name == "gForwardPlusLightIndices") {
-        buffer_binding.buffer = forward_plus_indices_buffer_;
-        buffer_binding.range = forward_plus_indices_capacity_;
-      } else {
-        LOG_ERROR("Missing required buffer descriptor '{}'", binding.name);
+      if (!ResolveMaterialBufferBinding(parameters, binding,
+                                        use_environment_fallback,
+                                        &buffer_binding)) {
         return false;
       }
       auto buffer_it = buffers_.find(buffer_binding.buffer);
