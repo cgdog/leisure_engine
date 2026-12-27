@@ -1076,7 +1076,7 @@ GaussianHandle RenderAssetManager::LoadGaussianAsset(const std::string &identifi
   return handle;
 }
 
-void RenderAssetManager::ClearCaches() {
+void RenderAssetManager::ReleaseRendererOwnedResources() {
   if (renderer_) {
     renderer_->WaitIdle();
     for (const auto &[key, handle] : gaussians_) renderer_->DestroyGaussianAsset(handle);
@@ -1141,6 +1141,10 @@ void RenderAssetManager::ClearCaches() {
       renderer_->DestroyTexture(handle);
     }
   }
+}
+
+void RenderAssetManager::ClearCaches() {
+  ReleaseRendererOwnedResources();
 
   shaders_.clear();
   gaussians_.clear();
