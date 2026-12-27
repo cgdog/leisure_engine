@@ -608,6 +608,20 @@ private:
   void AddDefaultFramePasses(RenderGraph *graph, uint32_t image_index);
   SceneRenderGraphOutputs AddForwardScenePasses(RenderGraph *graph, uint32_t image_index,
                                                 std::optional<FrameParams> lens = {});
+  struct ForwardScenePassContext {
+    RenderGraph *graph = nullptr;
+    uint32_t image_index = 0;
+    std::optional<FrameParams> lens;
+    std::optional<RenderFrameData> aperture_frame;
+    RenderGraphTextureHandle color_hdr;
+    RenderGraphTextureHandle depth;
+    RenderTextureDesc color_desc;
+    ForwardSceneInputs forward_inputs;
+  };
+  SceneRenderGraphOutputs AddSnapshotForwardScenePasses(
+      const ForwardScenePassContext &context);
+  SceneRenderGraphOutputs AddDirectForwardScenePass(
+      const ForwardScenePassContext &context);
   struct LayeredTransparentPassContext {
     RenderGraphTextureView scene_color;
     RenderGraphTextureView current_color;
