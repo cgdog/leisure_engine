@@ -684,6 +684,14 @@ private:
   SceneRenderGraphOutputs AddLayeredTransparentPasses(
       RenderGraph *graph, uint32_t image_index, std::optional<FrameParams> lens,
       LayeredTransparentPassContext context);
+  bool AddTransparentBoundaryPass(RenderGraph *graph, uint32_t image_index,
+                                  const std::optional<FrameParams> &lens,
+                                  LayeredTransparentPassContext &context,
+                                  int32_t priority);
+  bool AddTransparentPriorityPass(RenderGraph *graph, uint32_t image_index,
+                                  const std::optional<FrameParams> &lens,
+                                  LayeredTransparentPassContext &context,
+                                  int32_t priority);
   RenderGraphTextureView AddSnapshotPass(
       RenderGraph *graph, uint32_t image_index,
       RenderGraphTextureView source, RenderGraphTextureHandle output,
