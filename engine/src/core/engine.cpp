@@ -1909,12 +1909,18 @@ void Engine::RunApplication(Application *application) {
     LOG_ERROR("Engine Run() cannot change Application while running");
     return;
   }
-#if defined(_WIN32)
-  ScopedWindowsTimerResolution timer_resolution;
-#endif
   // Tick owns application shutdown and releases the borrowed Application.
   // A request received between frames must still pass through that path.
 #if defined(__EMSCRIPTEN__)
+  RunWebFrameLoop(application);
+#else
+  RunPacedFrameLoop(application);
+#endif
+  LOG_INFO("Engine loop ended");
+}
+
+#if defined(__EMSCRIPTEN__)
+void Engine::RunWebFrameLoop(Application *application) {
   double earliest_ms = 0.0;
   for (;;) {
     const double frame_ms = WaitForWebFrame(earliest_ms);
@@ -1924,7 +1930,14 @@ void Engine::RunApplication(Application *application) {
     const double limit = GetFrameRateLimit();
     earliest_ms = limit > 0.0 ? frame_ms + 1000.0 / limit : 0.0;
   }
-#else
+}
+#endif
+
+#if !defined(__EMSCRIPTEN__)
+void Engine::RunPacedFrameLoop(Application *application) {
+#if defined(_WIN32)
+  ScopedWindowsTimerResolution timer_resolution;
+#endif
   for (;;) {
     const auto frame_start = std::chrono::high_resolution_clock::now();
     if (!TickApplication(application)) {
@@ -1964,9 +1977,8 @@ void Engine::RunApplication(Application *application) {
       std::this_thread::yield();
     }
   }
-#endif
-  LOG_INFO("Engine loop ended");
 }
+#endif
 
 void Engine::SetFrameRateLimit(double frames_per_second) {
   if (!std::isfinite(frames_per_second) || frames_per_second <= 0.0) {

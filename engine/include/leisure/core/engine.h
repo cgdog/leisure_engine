@@ -651,6 +651,8 @@ namespace leisure {
 
         void RunApplication(Application* application);
         bool TickApplication(Application* application);
+        void RunWebFrameLoop(Application* application);
+        void RunPacedFrameLoop(Application* application);
         bool StartRunningApplication(Application* application);
         bool TickHiddenWindow();
         void StopRunningApplication();
