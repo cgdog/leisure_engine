@@ -21,6 +21,67 @@ bool Fail(std::string message, std::string* error) {
     return false;
 }
 
+bool MergeCatalogLanguage(
+    const Json& language, std::vector<std::string>& catalog_language_ids,
+    std::unordered_map<std::string,
+                       std::unordered_map<std::string, std::string>>&
+        merged_translations,
+    std::vector<LocalizationLanguage>& merged_languages,
+    std::string* error) {
+    if (!language.is_object()) {
+        return Fail("Localization language entry must be an object", error);
+    }
+    const auto id_value = language.find("id");
+    const auto display_name_value = language.find("display_name");
+    const auto table = language.find("translations");
+    if (id_value == language.end() || !id_value->is_string() ||
+        display_name_value == language.end() ||
+        !display_name_value->is_string() || table == language.end() ||
+        !table->is_object()) {
+        return Fail(
+            "Localization language requires id, display_name, and translations",
+            error);
+    }
+    const std::string id = id_value->get<std::string>();
+    const std::string display_name =
+        display_name_value->get<std::string>();
+    if (id.empty() || display_name.empty()) {
+        return Fail(
+            "Localization language requires non-empty id and display_name",
+            error);
+    }
+    if (std::find(catalog_language_ids.begin(), catalog_language_ids.end(),
+                  id) != catalog_language_ids.end()) {
+        return Fail("Duplicate localization language id: " + id, error);
+    }
+    catalog_language_ids.push_back(id);
+
+    std::unordered_map<std::string, std::string> parsed_table;
+    parsed_table.reserve(table->size());
+    for (auto text = table->begin(); text != table->end(); ++text) {
+        if (!text.value().is_string()) {
+            return Fail("Localization translation must be a string: " +
+                            id + "." + text.key(),
+                        error);
+        }
+        parsed_table.emplace(text.key(), text.value().get<std::string>());
+    }
+    auto& destination = merged_translations[id];
+    for (auto& [key, text] : parsed_table) {
+        destination.insert_or_assign(std::move(key), std::move(text));
+    }
+
+    const auto existing = std::find_if(
+        merged_languages.begin(), merged_languages.end(),
+        [&id](const LocalizationLanguage& item) { return item.id == id; });
+    if (existing == merged_languages.end()) {
+        merged_languages.push_back({id, display_name});
+    } else {
+        existing->display_name = display_name;
+    }
+    return true;
+}
+
 }  // namespace
 
 bool Localization::LoadCatalog(
@@ -57,56 +118,10 @@ bool Localization::LoadCatalog(
     std::vector<std::string> catalog_language_ids;
     catalog_language_ids.reserve(languages->size());
     for (const Json& language : *languages) {
-        if (!language.is_object()) {
-            return Fail("Localization language entry must be an object", error);
-        }
-        const auto id_value = language.find("id");
-        const auto display_name_value = language.find("display_name");
-        const auto table = language.find("translations");
-        if (id_value == language.end() || !id_value->is_string() ||
-            display_name_value == language.end() ||
-            !display_name_value->is_string() || table == language.end() ||
-            !table->is_object()) {
-            return Fail(
-                "Localization language requires id, display_name, and translations",
-                error);
-        }
-        const std::string id = id_value->get<std::string>();
-        const std::string display_name =
-            display_name_value->get<std::string>();
-        if (id.empty() || display_name.empty()) {
-            return Fail(
-                "Localization language requires non-empty id and display_name",
-                error);
-        }
-        if (std::find(catalog_language_ids.begin(), catalog_language_ids.end(),
-                      id) != catalog_language_ids.end()) {
-            return Fail("Duplicate localization language id: " + id, error);
-        }
-        catalog_language_ids.push_back(id);
-
-        TranslationTable parsed_table;
-        parsed_table.reserve(table->size());
-        for (auto text = table->begin(); text != table->end(); ++text) {
-            if (!text.value().is_string()) {
-                return Fail("Localization translation must be a string: " +
-                                id + "." + text.key(),
-                            error);
-            }
-            parsed_table.emplace(text.key(), text.value().get<std::string>());
-        }
-        auto& destination = merged_translations[id];
-        for (auto& [key, text] : parsed_table) {
-            destination.insert_or_assign(std::move(key), std::move(text));
-        }
-
-        const auto existing = std::find_if(
-            merged_languages.begin(), merged_languages.end(),
-            [&id](const LocalizationLanguage& item) { return item.id == id; });
-        if (existing == merged_languages.end()) {
-            merged_languages.push_back({id, display_name});
-        } else {
-            existing->display_name = display_name;
+        if (!MergeCatalogLanguage(language, catalog_language_ids,
+                                  merged_translations, merged_languages,
+                                  error)) {
+            return false;
         }
     }
 
