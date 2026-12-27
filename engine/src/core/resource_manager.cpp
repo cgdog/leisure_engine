@@ -1466,6 +1466,58 @@ void ResourceManager::ImportFilmboxMeshes(const ufbx_scene *scene,
   }
 }
 
+void ResourceManager::ImportFilmboxSkins(const ufbx_scene *scene,
+                                         std::vector<ModelSkin> &skins) {
+  skins.resize(scene->skin_deformers.count);
+  for (const ufbx_skin_deformer *source : scene->skin_deformers) {
+    if (!source || source->typed_id >= skins.size()) {
+      continue;
+    }
+    ModelSkin &skin = skins[source->typed_id];
+    skin.name.assign(source->name.data, source->name.length);
+    skin.joints.reserve(source->clusters.count);
+    skin.inverse_bind_matrices.reserve(source->clusters.count);
+    for (const ufbx_skin_cluster *cluster : source->clusters) {
+      if (!cluster || !cluster->bone_node) {
+        continue;
+      }
+      skin.joints.push_back(cluster->bone_node->typed_id);
+      skin.inverse_bind_matrices.push_back(
+      UFBXMatrixToMat4(cluster->geometry_to_bone));
+      if (skin.skeleton_root < 0) {
+        const ufbx_node *root = cluster->bone_node;
+        while (root->parent && !root->parent->is_root) {
+          root = root->parent;
+        }
+        skin.skeleton_root = static_cast<int32_t>(root->typed_id);
+      }
+    }
+  }
+}
+
+void ResourceManager::BindFilmboxNodeMaterialSlots(
+    const ufbx_scene *scene, std::vector<Mesh> &meshes) {
+  // FBX materials are instance-scoped. The canonical model mesh currently
+  // stores one material layout, so use the first node instance as the source
+  // when the mesh-level material list did not provide a binding.
+  for (const ufbx_node *source_node : scene->nodes) {
+    if (!source_node || !source_node->mesh ||
+    source_node->mesh->typed_id >= meshes.size()) {
+      continue;
+    }
+    Mesh &mesh = meshes[source_node->mesh->typed_id];
+    const size_t count =
+    std::min(mesh.sub_meshes_.size(), source_node->materials.count);
+    for (size_t material_slot = 0; material_slot < count; ++material_slot) {
+      if (mesh.sub_meshes_[material_slot].material_index < 0 &&
+      source_node->materials.data[material_slot]) {
+        mesh.sub_meshes_[material_slot].material_index = static_cast<int32_t>(
+        source_node->materials.data[material_slot]->typed_id);
+      }
+    }
+  }
+}
+
 std::unique_ptr<ModelResource>
 ResourceManager::ImportFilmboxModel(const std::string &path,
                                     const ResourceLocation &source_location) {
@@ -1678,52 +1730,10 @@ ResourceManager::ImportFilmboxModel(const std::string &path,
     model->materials_.push_back(std::move(material));
   }
 
-  model->skins_.resize(scene->skin_deformers.count);
-  for (const ufbx_skin_deformer *source : scene->skin_deformers) {
-    if (!source || source->typed_id >= model->skins_.size()) {
-      continue;
-    }
-    ModelSkin &skin = model->skins_[source->typed_id];
-    skin.name.assign(source->name.data, source->name.length);
-    skin.joints.reserve(source->clusters.count);
-    skin.inverse_bind_matrices.reserve(source->clusters.count);
-    for (const ufbx_skin_cluster *cluster : source->clusters) {
-      if (!cluster || !cluster->bone_node) {
-        continue;
-      }
-      skin.joints.push_back(cluster->bone_node->typed_id);
-      skin.inverse_bind_matrices.push_back(
-          UFBXMatrixToMat4(cluster->geometry_to_bone));
-      if (skin.skeleton_root < 0) {
-        const ufbx_node *root = cluster->bone_node;
-        while (root->parent && !root->parent->is_root) {
-          root = root->parent;
-        }
-        skin.skeleton_root = static_cast<int32_t>(root->typed_id);
-      }
-    }
-  }
+  ImportFilmboxSkins(scene, model->skins_);
 
   ImportFilmboxMeshes(scene, model->meshes_);
-  // FBX materials are instance-scoped. The canonical model mesh currently
-  // stores one material layout, so use the first node instance as the source
-  // when the mesh-level material list did not provide a binding.
-  for (const ufbx_node *source_node : scene->nodes) {
-    if (!source_node || !source_node->mesh ||
-        source_node->mesh->typed_id >= model->meshes_.size()) {
-      continue;
-    }
-    Mesh &mesh = model->meshes_[source_node->mesh->typed_id];
-    const size_t count =
-        std::min(mesh.sub_meshes_.size(), source_node->materials.count);
-    for (size_t material_slot = 0; material_slot < count; ++material_slot) {
-      if (mesh.sub_meshes_[material_slot].material_index < 0 &&
-          source_node->materials.data[material_slot]) {
-        mesh.sub_meshes_[material_slot].material_index = static_cast<int32_t>(
-            source_node->materials.data[material_slot]->typed_id);
-      }
-    }
-  }
+  BindFilmboxNodeMaterialSlots(scene, model->meshes_);
 
   ImportFilmboxNodes(scene, model->nodes_, model->scene_root_nodes_,
                      model->meshes_, model->bounds_);

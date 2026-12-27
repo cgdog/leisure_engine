@@ -743,6 +743,10 @@ public:
 private:
   void ImportFilmboxMeshes(const ufbx_scene *scene,
                            std::vector<Mesh> &meshes);
+  void ImportFilmboxSkins(const ufbx_scene *scene,
+                          std::vector<ModelSkin> &skins);
+  void BindFilmboxNodeMaterialSlots(const ufbx_scene *scene,
+                                    std::vector<Mesh> &meshes);
   void AppendKhronosPrimitive(const tinygltf::Model &gltf,
                               const tinygltf::Primitive &prim,
                               size_t mesh_index, size_t primitive_index,
