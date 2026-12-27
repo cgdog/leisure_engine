@@ -156,6 +156,22 @@ private:
   }
   bool CreateViews();
   bool Upload(const std::vector<RHITextureSubresourceData> &subresources);
+  struct D3D12UploadLayout {
+    std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints;
+    std::vector<uint32_t> native_indices;
+    UINT64 total_size = 0;
+  };
+  bool BuildUploadLayout(
+      const std::vector<RHITextureSubresourceData> &subresources,
+      const D3D12_RESOURCE_DESC &resource_desc,
+      D3D12UploadLayout *layout) const;
+  bool StageUploadRows(
+      const std::vector<RHITextureSubresourceData> &subresources,
+      const D3D12UploadLayout &layout,
+      ID3D12Resource *upload_resource) const;
+  bool RecordUploadCopyCommands(
+      ID3D12GraphicsCommandList *list, const D3D12UploadLayout &layout,
+      ID3D12Resource *upload_resource) const;
   bool CreateRenderTargetViews();
   bool CreateDepthStencilViews();
   bool CreateShaderResourceView();

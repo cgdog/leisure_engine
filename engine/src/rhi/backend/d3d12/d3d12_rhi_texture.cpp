@@ -147,19 +147,47 @@ bool D3D12RHITexture::CreateUnorderedAccessViews() {
 bool D3D12RHITexture::Upload(
     const std::vector<RHITextureSubresourceData> &subresources) {
   const D3D12_RESOURCE_DESC resource_desc = resource_->GetDesc();
-  std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(
-      subresources.size());
+  D3D12UploadLayout layout;
+  if (!BuildUploadLayout(subresources, resource_desc, &layout)) {
+    return false;
+  }
+  TemporaryResource upload;
+  if (!CreateTemporaryBuffer(device_, static_cast<size_t>(layout.total_size),
+                             D3D12_HEAP_TYPE_UPLOAD,
+                             D3D12_RESOURCE_STATE_GENERIC_READ, &upload)) {
+    return false;
+  }
+  if (!StageUploadRows(subresources, layout, upload.resource.Get())) {
+    return false;
+  }
+  if (!device_->ExecuteImmediate([&](ID3D12GraphicsCommandList *list) {
+        return RecordUploadCopyCommands(list, layout, upload.resource.Get());
+      })) {
+    return false;
+  }
+  std::fill(states_.begin(), states_.end(), RHITextureState::ShaderRead);
+  for (const auto &source : subresources) {
+    MarkInitialized(source.array_layer, source.mip_level);
+  }
+  return true;
+}
+
+bool D3D12RHITexture::BuildUploadLayout(
+    const std::vector<RHITextureSubresourceData> &subresources,
+    const D3D12_RESOURCE_DESC &resource_desc,
+    D3D12UploadLayout *layout) const {
+  layout->footprints.resize(subresources.size());
   std::vector<UINT> row_counts(subresources.size());
   std::vector<UINT64> row_sizes(subresources.size());
   UINT64 total_size = 0;
-  std::vector<uint32_t> native_indices;
-  native_indices.reserve(subresources.size());
+  layout->native_indices.clear();
+  layout->native_indices.reserve(subresources.size());
   for (const auto &source : subresources) {
     if (!source.data || source.array_layer >= layers_ ||
         source.mip_level >= mip_levels_) {
       return false;
     }
-    native_indices.push_back(
+    layout->native_indices.push_back(
         NativeSubresource(source.array_layer, source.mip_level));
   }
 
@@ -167,20 +195,21 @@ bool D3D12RHITexture::Upload(
   for (size_t i = 0; i < subresources.size(); ++i) {
     UINT64 required = 0;
     device_->NativeDevice()->GetCopyableFootprints(
-        &resource_desc, native_indices[i], 1, cursor, &footprints[i],
+        &resource_desc, layout->native_indices[i], 1, cursor,
+        &layout->footprints[i],
         &row_counts[i], &row_sizes[i], &required);
-    cursor = footprints[i].Offset + required;
+    cursor = layout->footprints[i].Offset + required;
   }
-  total_size = cursor;
-  TemporaryResource upload;
-  if (!CreateTemporaryBuffer(device_, static_cast<size_t>(total_size),
-                             D3D12_HEAP_TYPE_UPLOAD,
-                             D3D12_RESOURCE_STATE_GENERIC_READ, &upload)) {
-    return false;
-  }
+  layout->total_size = cursor;
+  return true;
+}
+
+bool D3D12RHITexture::StageUploadRows(
+    const std::vector<RHITextureSubresourceData> &subresources,
+    const D3D12UploadLayout &layout, ID3D12Resource *upload_resource) const {
   uint8_t *mapped = nullptr;
   D3D12_RANGE read_range{0, 0};
-  if (FAILED(upload.resource->Map(0, &read_range,
+  if (FAILED(upload_resource->Map(0, &read_range,
                                   reinterpret_cast<void **>(&mapped)))) {
     return false;
   }
@@ -201,53 +230,51 @@ bool D3D12RHITexture::Upload(
         IsBlockCompressed(format_) ? (height + 3u) / 4u : height;
     if (source.data_size != 0 &&
         source.data_size < tight_row_bytes * rows) {
-      upload.resource->Unmap(0, nullptr);
+      upload_resource->Unmap(0, nullptr);
       return false;
     }
-    auto *destination = mapped + footprints[i].Offset;
+    auto *destination = mapped + layout.footprints[i].Offset;
     const auto *source_bytes = static_cast<const uint8_t *>(source.data);
     for (uint32_t row = 0; row < rows; ++row) {
       std::memcpy(destination +
-                      static_cast<size_t>(row) * footprints[i].Footprint.RowPitch,
+                      static_cast<size_t>(row) *
+                          layout.footprints[i].Footprint.RowPitch,
                   source_bytes + static_cast<size_t>(row) * tight_row_bytes,
                   tight_row_bytes);
     }
   }
-  upload.resource->Unmap(0, nullptr);
+  upload_resource->Unmap(0, nullptr);
 
-  if (!device_->ExecuteImmediate([&](ID3D12GraphicsCommandList *list) {
-        D3D12_RESOURCE_BARRIER to_copy{};
-        to_copy.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        to_copy.Transition.pResource = resource_.Get();
-        to_copy.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
-        to_copy.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
-        to_copy.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-        list->ResourceBarrier(1, &to_copy);
-        for (size_t i = 0; i < subresources.size(); ++i) {
-          D3D12_TEXTURE_COPY_LOCATION destination{};
-          destination.pResource = resource_.Get();
-          destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-          destination.SubresourceIndex = native_indices[i];
-          D3D12_TEXTURE_COPY_LOCATION source{};
-          source.pResource = upload.resource.Get();
-          source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-          source.PlacedFootprint = footprints[i];
-          list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
-        }
-        D3D12_RESOURCE_BARRIER to_read = to_copy;
-        to_read.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-        to_read.Transition.StateAfter =
-            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
-            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-        list->ResourceBarrier(1, &to_read);
-        return true;
-      })) {
-    return false;
+  return true;
+}
+
+bool D3D12RHITexture::RecordUploadCopyCommands(
+    ID3D12GraphicsCommandList *list, const D3D12UploadLayout &layout,
+    ID3D12Resource *upload_resource) const {
+  D3D12_RESOURCE_BARRIER to_copy{};
+  to_copy.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+  to_copy.Transition.pResource = resource_.Get();
+  to_copy.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
+  to_copy.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+  to_copy.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+  list->ResourceBarrier(1, &to_copy);
+  for (size_t i = 0; i < layout.native_indices.size(); ++i) {
+    D3D12_TEXTURE_COPY_LOCATION destination{};
+    destination.pResource = resource_.Get();
+    destination.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    destination.SubresourceIndex = layout.native_indices[i];
+    D3D12_TEXTURE_COPY_LOCATION source{};
+    source.pResource = upload_resource;
+    source.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    source.PlacedFootprint = layout.footprints[i];
+    list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
   }
-  std::fill(states_.begin(), states_.end(), RHITextureState::ShaderRead);
-  for (const auto &source : subresources) {
-    MarkInitialized(source.array_layer, source.mip_level);
-  }
+  D3D12_RESOURCE_BARRIER to_read = to_copy;
+  to_read.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+  to_read.Transition.StateAfter =
+      D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
+      D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+  list->ResourceBarrier(1, &to_read);
   return true;
 }
 
