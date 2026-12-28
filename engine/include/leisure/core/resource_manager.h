@@ -819,6 +819,10 @@ private:
                                                  const std::string &cache_path,
                                                  TextureMipSemantic semantic);
   std::unique_ptr<Texture> LoadEXRTextureFromFile(const std::string &path);
+  bool ResolveFloatTextureUploadFormat(const std::string &path,
+                                       TextureUploadFormatChoice *out);
+  void CreateTextureGpuResources(Texture *texture, RHIFormat format,
+                                 const void *upload_pixels);
   std::unique_ptr<Texture> LoadKTX2TextureFromFile(const std::string &path);
   bool ValidateKTX2TextureOrientation(const ktxTexture2 &texture,
                                       const std::string &path);

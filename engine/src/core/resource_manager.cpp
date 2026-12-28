@@ -3669,6 +3669,44 @@ ResourceManager::LoadTextureFromMemory(const uint8_t *data, size_t size,
   return texture;
 }
 
+bool ResourceManager::ResolveFloatTextureUploadFormat(
+    const std::string &path, TextureUploadFormatChoice *out) {
+  *out = ChooseFloatTextureUploadFormat(device_);
+  if (!out->supported) {
+    SetLastError("No sampled uploadable floating-point RGBA texture format is "
+                 "supported for EXR/HDR image '" +
+                 path + "' (" +
+                 DescribeTextureUploadFormatChoice(device_, *out) +
+                 ")");
+    LOG_ERROR("No sampled uploadable floating-point RGBA texture format is "
+              "supported for EXR/HDR image {} ({})",
+              path, DescribeTextureUploadFormatChoice(device_, *out));
+    return false;
+  }
+  if (out->used_fallback) {
+    LOG_WARN("Falling back EXR/HDR texture upload format for {} from {} to {}",
+             path, RHIFormatName(out->requested_format),
+             RHIFormatName(out->selected_format));
+  }
+  return true;
+}
+
+void ResourceManager::CreateTextureGpuResources(Texture *texture,
+                                                RHIFormat format,
+                                                const void *upload_pixels) {
+  texture->rhi_texture_ = CreateRHITexture(
+      device_, texture->info_.width, texture->info_.height,
+      format, RHITextureUsage::Sampled, upload_pixels);
+
+  RHISamplerDesc sampler_desc;
+  sampler_desc.min_filter = RHISamplerFilter::Linear;
+  sampler_desc.mag_filter = RHISamplerFilter::Linear;
+  sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
+  sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
+  sampler_desc.max_anisotropy = 1.0f;
+  texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
+}
+
 std::unique_ptr<Texture>
 ResourceManager::LoadEXRTextureFromFile(const std::string &path) {
   int width = 0;
@@ -3687,23 +3725,9 @@ ResourceManager::LoadEXRTextureFromFile(const std::string &path) {
   texture->info_.height = static_cast<uint32_t>(height);
   texture->info_.channels = 4;
 
-  const TextureUploadFormatChoice upload_format =
-      ChooseFloatTextureUploadFormat(device_);
-  if (!upload_format.supported) {
-    SetLastError("No sampled uploadable floating-point RGBA texture format is "
-                 "supported for EXR/HDR image '" +
-                 path + "' (" +
-                 DescribeTextureUploadFormatChoice(device_, upload_format) +
-                 ")");
-    LOG_ERROR("No sampled uploadable floating-point RGBA texture format is "
-              "supported for EXR/HDR image {} ({})",
-              path, DescribeTextureUploadFormatChoice(device_, upload_format));
+  TextureUploadFormatChoice upload_format;
+  if (!ResolveFloatTextureUploadFormat(path, &upload_format)) {
     return nullptr;
-  }
-  if (upload_format.used_fallback) {
-    LOG_WARN("Falling back EXR/HDR texture upload format for {} from {} to {}",
-             path, RHIFormatName(upload_format.requested_format),
-             RHIFormatName(upload_format.selected_format));
   }
 
   std::vector<uint16_t> half_pixels;
@@ -3713,17 +3737,8 @@ ResourceManager::LoadEXRTextureFromFile(const std::string &path) {
     upload_pixels = half_pixels.data();
   }
 
-  texture->rhi_texture_ = CreateRHITexture(
-      device_, texture->info_.width, texture->info_.height,
-      upload_format.selected_format, RHITextureUsage::Sampled, upload_pixels);
-
-  RHISamplerDesc sampler_desc;
-  sampler_desc.min_filter = RHISamplerFilter::Linear;
-  sampler_desc.mag_filter = RHISamplerFilter::Linear;
-  sampler_desc.address_mode_u = RHISamplerAddressMode::Repeat;
-  sampler_desc.address_mode_v = RHISamplerAddressMode::Repeat;
-  sampler_desc.max_anisotropy = 1.0f;
-  texture->rhi_sampler_ = CreateRHISampler(device_, sampler_desc);
+  CreateTextureGpuResources(texture.get(), upload_format.selected_format,
+                            upload_pixels);
 
   texture->loaded_ = texture->rhi_texture_ && texture->rhi_sampler_;
   if (!texture->loaded_) {
