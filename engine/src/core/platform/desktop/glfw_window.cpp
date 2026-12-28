@@ -1458,70 +1458,103 @@ namespace leisure {
         }
 
 #if defined(_WIN32)
-        bool ReattachDesktopHostChild(HWND hwnd, const DesktopHost &host) {
-            const HWND previous_parent = GetParent(hwnd);
-            const LONG_PTR previous_style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-            const LONG_PTR previous_ex_style =
-                GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        struct DesktopChildSnapshot {
+            HWND previous_parent = nullptr;
+            LONG_PTR previous_style = 0;
+            LONG_PTR previous_ex_style = 0;
             RECT previous_bounds{};
             RECT host_bounds{};
-            if (!GetWindowRect(hwnd, &previous_bounds) ||
+            bool was_visible = false;
+        };
+
+        bool CaptureDesktopChildState(HWND hwnd, const DesktopHost &host,
+                                      DesktopChildSnapshot *snapshot) {
+            snapshot->previous_parent = GetParent(hwnd);
+            snapshot->previous_style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            snapshot->previous_ex_style =
+                GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            if (!GetWindowRect(hwnd, &snapshot->previous_bounds) ||
                 !ResolveDesktopHostBounds(host.window,
-                    desktop_background_extent_, &host_bounds)) {
+                    desktop_background_extent_, &snapshot->host_bounds)) {
                 return false;
             }
-            MapWindowPoints(HWND_DESKTOP, previous_parent,
-                            reinterpret_cast<POINT*>(&previous_bounds), 2);
+            MapWindowPoints(HWND_DESKTOP, snapshot->previous_parent,
+                            reinterpret_cast<POINT*>(&snapshot->previous_bounds),
+                            2);
             // IsWindowVisible also includes the parent's visibility. Read our
             // own WS_VISIBLE bit so a hidden old WorkerW is recoverable while
             // an explicit application/tray hide stays hidden after recovery.
-            const bool was_visible = (previous_style & WS_VISIBLE) != 0;
-            const UINT visibility = was_visible
+            snapshot->was_visible =
+                (snapshot->previous_style & WS_VISIBLE) != 0;
+            return true;
+        }
+
+        void RestoreDesktopChildAttachment(
+            HWND hwnd, const DesktopChildSnapshot &snapshot) {
+            const UINT visibility = snapshot.was_visible
                 ? SWP_SHOWWINDOW : SWP_HIDEWINDOW;
-            const auto rollback = [&]() {
-                SetParent(hwnd, IsWindow(previous_parent)
-                    ? previous_parent : nullptr);
-                SetWindowLongPtrW(hwnd, GWL_STYLE, previous_style);
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, previous_ex_style);
-                SetWindowPos(hwnd, nullptr,
-                             previous_bounds.left, previous_bounds.top,
-                             previous_bounds.right - previous_bounds.left,
-                             previous_bounds.bottom - previous_bounds.top,
-                             SWP_FRAMECHANGED | SWP_NOZORDER |
-                                 SWP_NOACTIVATE | visibility);
-            };
+            SetParent(hwnd, IsWindow(snapshot.previous_parent)
+                ? snapshot.previous_parent : nullptr);
+            SetWindowLongPtrW(hwnd, GWL_STYLE, snapshot.previous_style);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, snapshot.previous_ex_style);
+            SetWindowPos(hwnd, nullptr,
+                         snapshot.previous_bounds.left,
+                         snapshot.previous_bounds.top,
+                         snapshot.previous_bounds.right -
+                             snapshot.previous_bounds.left,
+                         snapshot.previous_bounds.bottom -
+                             snapshot.previous_bounds.top,
+                         SWP_FRAMECHANGED | SWP_NOZORDER |
+                             SWP_NOACTIVATE | visibility);
+        }
+
+        bool AttachDesktopChildToHost(HWND hwnd, const DesktopHost &host,
+                                      const DesktopChildSnapshot &snapshot) {
+            const UINT visibility = snapshot.was_visible
+                ? SWP_SHOWWINDOW : SWP_HIDEWINDOW;
             SetLastError(ERROR_SUCCESS);
             if (!SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
-                                  previous_ex_style | WS_EX_NOACTIVATE) &&
+                                  snapshot.previous_ex_style |
+                                      WS_EX_NOACTIVATE) &&
                 GetLastError() != ERROR_SUCCESS) {
                 return false;
             }
             SetLastError(ERROR_SUCCESS);
             if (!SetParent(hwnd, host.window) &&
                 GetLastError() != ERROR_SUCCESS) {
-                rollback();
+                RestoreDesktopChildAttachment(hwnd, snapshot);
                 return false;
             }
             SetLastError(ERROR_SUCCESS);
             if (!SetWindowLongPtrW(hwnd, GWL_STYLE,
-                    (previous_style & ~(WS_OVERLAPPEDWINDOW | WS_POPUP)) |
+                    (snapshot.previous_style &
+                     ~(WS_OVERLAPPEDWINDOW | WS_POPUP)) |
                         WS_CHILD) && GetLastError() != ERROR_SUCCESS) {
-                rollback();
+                RestoreDesktopChildAttachment(hwnd, snapshot);
                 return false;
             }
             if (!SetWindowPos(hwnd,
                     host.dedicated_worker ? HWND_TOP : HWND_BOTTOM,
-                    host_bounds.left, host_bounds.top,
-                    host_bounds.right - host_bounds.left,
-                    host_bounds.bottom - host_bounds.top,
+                    snapshot.host_bounds.left, snapshot.host_bounds.top,
+                    snapshot.host_bounds.right - snapshot.host_bounds.left,
+                    snapshot.host_bounds.bottom - snapshot.host_bounds.top,
                     SWP_FRAMECHANGED | SWP_NOACTIVATE | visibility) ||
-                !DesktopChildMatchesHost(hwnd, host, desktop_background_extent_) ||
+                !DesktopChildMatchesHost(hwnd, host,
+                    desktop_background_extent_) ||
                 ((GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0) !=
-                    was_visible) {
-                rollback();
+                    snapshot.was_visible) {
+                RestoreDesktopChildAttachment(hwnd, snapshot);
                 return false;
             }
             return true;
+        }
+
+        bool ReattachDesktopHostChild(HWND hwnd, const DesktopHost &host) {
+            DesktopChildSnapshot snapshot{};
+            if (!CaptureDesktopChildState(hwnd, host, &snapshot)) {
+                return false;
+            }
+            return AttachDesktopChildToHost(hwnd, host, snapshot);
         }
 
         void MaintainDesktopHost() {
