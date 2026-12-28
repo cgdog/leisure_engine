@@ -130,9 +130,10 @@ renderer, or Scene state. It also builds the complete semantic RGBA8 mip chain
 on the worker. A `PreparedModel` is move-only; incremental commit must continue
 on the same destination manager. The commit path uses
 `BeginRHITextureUpload`; that call owns a staging copy of every subresource when
-it returns. Vulkan submits the copy with a fence, returns `InProgress`, and
-publishes the texture only after a later non-blocking poll completes. D3D12 and
-Metal currently expose their existing synchronous creation through an
+it returns. Vulkan and D3D12 submit the copy with a fence. A pending copy
+reports `InProgress` until a non-blocking poll observes completion. The
+D3D12 ticket owns the staging buffer, command list and allocator until then.
+Dropping a pending ticket can wait for its copy to finish. Metal returns an
 immediate-completion ticket. `CommitPreparedModel` remains the blocking
 main-thread convenience form, while `CommitPreparedModelStep` lets a caller
 budget new upload starts across frames. The optional third argument caps

@@ -59,9 +59,9 @@ The runtime path-policy slice is implemented:
   ResourceManager handles on the destination manager's owning thread.
   `BeginRHITextureUpload`
   copies source bytes into backend-owned staging and returns a backend-neutral
-  pollable ticket. Vulkan submits the copy with a fence and never waits queue
-  idle from `Poll`; D3D12 and Metal currently return immediate-completion
-  tickets. A texture enters the ResourceManager cache only after its ticket
+  pollable ticket. Vulkan and D3D12 submit the copy with a fence. Polling
+  checks completion without waiting. Metal returns an immediate-completion
+  ticket. A texture enters the ResourceManager cache only after its ticket
   completes. The synchronous `LoadModel` and `CommitPreparedModel` paths remain
   available.
 - Editor project changes replace the `game://` mount and call

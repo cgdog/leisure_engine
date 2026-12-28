@@ -75,11 +75,6 @@ public:
       allocation_ = nullptr;
       return;
     }
-    if (!desc.subresources.empty() && !Upload(desc.subresources)) {
-      resource_.Reset();
-      allocation_->Release();
-      allocation_ = nullptr;
-    }
   }
 
   ~D3D12RHITexture() override {
@@ -148,6 +143,7 @@ public:
   }
 
 private:
+  friend class D3D12TextureUpload;
   size_t SubresourceIndex(uint32_t layer, uint32_t mip) const {
     if (layer >= layers_ || mip >= mip_levels_) {
       return states_.size();
@@ -155,7 +151,9 @@ private:
     return static_cast<size_t>(layer) * mip_levels_ + mip;
   }
   bool CreateViews();
-  bool Upload(const std::vector<RHITextureSubresourceData> &subresources);
+  std::unique_ptr<D3D12ImmediateSubmission> SubmitUpload(
+      const std::vector<RHITextureSubresourceData> &subresources,
+      TemporaryResource &staging);
   struct D3D12UploadLayout {
     std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints;
     std::vector<uint32_t> native_indices;
@@ -204,6 +202,21 @@ private:
   std::vector<DescriptorAllocation> read_only_dsvs_;
   std::vector<DescriptorAllocation> uavs_;
   DescriptorAllocation srv_;
+};
+
+class D3D12TextureUpload final : public IRHITextureUpload {
+public:
+  D3D12TextureUpload(D3D12RHIDevice *device, const RHITextureDataDesc &desc);
+  RHITextureUploadStatus Poll() override;
+  std::unique_ptr<IRHITexture> TakeTexture() override;
+  bool Wait();
+
+private:
+  std::unique_ptr<D3D12RHITexture> texture_;
+  TemporaryResource staging_;
+  // Destroy the submission first so cancellation cannot free a live copy.
+  std::unique_ptr<D3D12ImmediateSubmission> submission_;
+  RHITextureUploadStatus status_ = RHITextureUploadStatus::Failed;
 };
 
 void RecordTextureTransition(ID3D12GraphicsCommandList *list,

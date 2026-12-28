@@ -45,8 +45,14 @@ std::unique_ptr<IRHITexture> CreateD3D12RHITexture(
   if (!native) {
     return nullptr;
   }
-  auto result = std::make_unique<D3D12RHITexture>(native, desc);
-  return result->IsValid() ? std::move(result) : nullptr;
+  D3D12TextureUpload upload(native, desc);
+  return upload.Wait() ? upload.TakeTexture() : nullptr;
+}
+
+std::unique_ptr<IRHITextureUpload> BeginD3D12RHITextureUpload(
+    IRHIDevice *device, const RHITextureDataDesc &desc) {
+  auto *native = AsD3D12<D3D12RHIDevice>(device);
+  return native ? std::make_unique<D3D12TextureUpload>(native, desc) : nullptr;
 }
 std::unique_ptr<IRHITexture> CreateD3D12RHITexture2D(
     IRHIDevice *device, uint32_t width, uint32_t height, RHIFormat format,

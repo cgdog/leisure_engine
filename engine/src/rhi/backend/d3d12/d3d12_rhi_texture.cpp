@@ -144,32 +144,77 @@ bool D3D12RHITexture::CreateUnorderedAccessViews() {
   return true;
 }
 
-bool D3D12RHITexture::Upload(
-    const std::vector<RHITextureSubresourceData> &subresources) {
+D3D12TextureUpload::D3D12TextureUpload(D3D12RHIDevice *device,
+                                       const RHITextureDataDesc &desc)
+    : texture_(std::make_unique<D3D12RHITexture>(device, desc)) {
+  if (!texture_->IsValid()) {
+    return;
+  }
+  if (desc.subresources.empty()) {
+    status_ = RHITextureUploadStatus::Complete;
+    return;
+  }
+  submission_ = texture_->SubmitUpload(desc.subresources, staging_);
+  if (submission_) {
+    status_ = RHITextureUploadStatus::InProgress;
+  }
+}
+
+RHITextureUploadStatus D3D12TextureUpload::Poll() {
+  if (status_ != RHITextureUploadStatus::InProgress) {
+    return status_;
+  }
+  const uint64_t completed = submission_->CompletedValue();
+  if (completed == 0) {
+    return status_;
+  }
+  status_ = completed == UINT64_MAX ? RHITextureUploadStatus::Failed
+                                    : RHITextureUploadStatus::Complete;
+  submission_.reset();
+  return status_;
+}
+
+bool D3D12TextureUpload::Wait() {
+  if (submission_ && !submission_->Wait()) {
+    return false;
+  }
+  return Poll() == RHITextureUploadStatus::Complete;
+}
+
+std::unique_ptr<IRHITexture> D3D12TextureUpload::TakeTexture() {
+  if (status_ != RHITextureUploadStatus::Complete) {
+    return nullptr;
+  }
+  return std::move(texture_);
+}
+
+std::unique_ptr<D3D12ImmediateSubmission> D3D12RHITexture::SubmitUpload(
+    const std::vector<RHITextureSubresourceData> &subresources,
+    TemporaryResource &staging) {
   const D3D12_RESOURCE_DESC resource_desc = resource_->GetDesc();
   D3D12UploadLayout layout;
   if (!BuildUploadLayout(subresources, resource_desc, &layout)) {
-    return false;
+    return nullptr;
   }
-  TemporaryResource upload;
   if (!CreateTemporaryBuffer(device_, static_cast<size_t>(layout.total_size),
                              D3D12_HEAP_TYPE_UPLOAD,
-                             D3D12_RESOURCE_STATE_GENERIC_READ, &upload)) {
-    return false;
+                             D3D12_RESOURCE_STATE_GENERIC_READ, &staging)) {
+    return nullptr;
   }
-  if (!StageUploadRows(subresources, layout, upload.resource.Get())) {
-    return false;
+  if (!StageUploadRows(subresources, layout, staging.resource.Get())) {
+    return nullptr;
   }
-  if (!device_->ExecuteImmediate([&](ID3D12GraphicsCommandList *list) {
-        return RecordUploadCopyCommands(list, layout, upload.resource.Get());
-      })) {
-    return false;
+  auto submission = device_->SubmitImmediate([&](ID3D12GraphicsCommandList *list) {
+    return RecordUploadCopyCommands(list, layout, staging.resource.Get());
+  });
+  if (!submission) {
+    return nullptr;
   }
   std::fill(states_.begin(), states_.end(), RHITextureState::ShaderRead);
   for (const auto &source : subresources) {
     MarkInitialized(source.array_layer, source.mip_level);
   }
-  return true;
+  return submission;
 }
 
 bool D3D12RHITexture::BuildUploadLayout(
@@ -179,7 +224,6 @@ bool D3D12RHITexture::BuildUploadLayout(
   layout->footprints.resize(subresources.size());
   std::vector<UINT> row_counts(subresources.size());
   std::vector<UINT64> row_sizes(subresources.size());
-  UINT64 total_size = 0;
   layout->native_indices.clear();
   layout->native_indices.reserve(subresources.size());
   for (const auto &source : subresources) {

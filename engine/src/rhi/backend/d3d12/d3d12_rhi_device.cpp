@@ -653,31 +653,48 @@ RHIMemorySnapshot D3D12RHIDevice::GetMemorySnapshot() const {
   return snapshot;
 }
 
-bool D3D12RHIDevice::ExecuteImmediate(
+D3D12ImmediateSubmission::~D3D12ImmediateSubmission() {
+  if (submitted_ && CompletedValue() == 0) {
+    Wait();
+  }
+}
+
+bool D3D12ImmediateSubmission::Wait() const {
+  return fence_->Wait(1, UINT64_MAX);
+}
+
+std::unique_ptr<D3D12ImmediateSubmission> D3D12RHIDevice::SubmitImmediate(
     const std::function<bool(ID3D12GraphicsCommandList *)> &record) const {
   if (!device_ || !graphics_queue_ || !record) {
-    return false;
+    return nullptr;
   }
-  ComPtr<ID3D12CommandAllocator> allocator;
-  ComPtr<ID3D12GraphicsCommandList> list;
-  if (FAILED(device_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                             IID_PPV_ARGS(&allocator))) ||
-      FAILED(device_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
-                                        allocator.Get(), nullptr,
-                                        IID_PPV_ARGS(&list)))) {
-    return false;
+  auto submission = std::make_unique<D3D12ImmediateSubmission>();
+  submission->fence_ = std::make_unique<D3D12RHITimelineFence>(device_.Get(), 0);
+  if (!submission->fence_->IsValid() ||
+      FAILED(device_->CreateCommandAllocator(
+          D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&submission->allocator_))) ||
+      FAILED(device_->CreateCommandList(
+          0, D3D12_COMMAND_LIST_TYPE_DIRECT, submission->allocator_.Get(), nullptr,
+          IID_PPV_ARGS(&submission->list_)))) {
+    return nullptr;
   }
-  if (!record(list.Get()) || FAILED(list->Close())) {
-    return false;
+  auto *list = submission->list_.Get();
+  if (!record(list) || FAILED(list->Close())) {
+    return nullptr;
   }
-  ID3D12CommandList *lists[] = {list.Get()};
+  ID3D12CommandList *lists[] = {list};
   NativeGraphicsQueue()->ExecuteCommandLists(1, lists);
-  auto fence = std::make_unique<D3D12RHITimelineFence>(device_.Get(), 0);
-  if (!fence->IsValid() ||
-      FAILED(NativeGraphicsQueue()->Signal(fence->NativeFence(), 1))) {
-    return false;
+  if (FAILED(NativeGraphicsQueue()->Signal(submission->fence_->NativeFence(), 1))) {
+    return nullptr;
   }
-  return fence->Wait(1, UINT64_MAX);
+  submission->submitted_ = true;
+  return submission;
+}
+
+bool D3D12RHIDevice::ExecuteImmediate(
+    const std::function<bool(ID3D12GraphicsCommandList *)> &record) const {
+  const auto submission = SubmitImmediate(record);
+  return submission && submission->Wait();
 }
 
 } // namespace leisure::d3d12_detail

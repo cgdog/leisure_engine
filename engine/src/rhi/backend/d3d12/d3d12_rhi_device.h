@@ -4,6 +4,21 @@
 
 namespace leisure::d3d12_detail {
 
+// Keep the command allocator and list alive until this submission retires.
+class D3D12ImmediateSubmission {
+public:
+  ~D3D12ImmediateSubmission();
+  bool Wait() const;
+  uint64_t CompletedValue() const { return fence_->GetCompletedValue(); }
+
+private:
+  friend class D3D12RHIDevice;
+  ComPtr<ID3D12CommandAllocator> allocator_;
+  ComPtr<ID3D12GraphicsCommandList> list_;
+  std::unique_ptr<D3D12RHITimelineFence> fence_;
+  bool submitted_ = false;
+};
+
 class D3D12RHIDevice final : public IRHIDevice {
 public:
   explicit D3D12RHIDevice(RHIDeviceConfig config)
@@ -60,6 +75,8 @@ public:
   std::unique_ptr<IRHITimestampQueryPool>
   CreateTimestampQueryPool(uint32_t query_count) override;
   bool ExecuteImmediate(
+      const std::function<bool(ID3D12GraphicsCommandList *)> &record) const;
+  std::unique_ptr<D3D12ImmediateSubmission> SubmitImmediate(
       const std::function<bool(ID3D12GraphicsCommandList *)> &record) const;
   bool CreateAllocatedResource(const D3D12MA::ALLOCATION_DESC &allocation_desc,
                                const D3D12_RESOURCE_DESC &resource_desc,

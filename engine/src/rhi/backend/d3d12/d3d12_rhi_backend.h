@@ -30,6 +30,8 @@ std::unique_ptr<IRHIPipeline> CreateD3D12RHIPipeline(
     IRHIDevice *device, const RHIPipelineDesc &desc);
 std::unique_ptr<IRHITexture> CreateD3D12RHITexture(
     IRHIDevice *device, const RHITextureDataDesc &desc);
+std::unique_ptr<IRHITextureUpload> BeginD3D12RHITextureUpload(
+    IRHIDevice *device, const RHITextureDataDesc &desc);
 std::unique_ptr<IRHITexture> CreateD3D12RHITexture2D(
     IRHIDevice *device, uint32_t width, uint32_t height, RHIFormat format,
     RHITextureUsage usage, const void *data);

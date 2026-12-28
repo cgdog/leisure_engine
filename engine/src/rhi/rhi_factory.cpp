@@ -122,6 +122,7 @@ constexpr BackendFactory kD3D12{
     .layout = CreateD3D12RHIBindGroupLayout,
     .pool = CreateD3D12RHIBindGroupPool,
     .bake = BakeEnvironmentIBLWithD3D12,
+    .begin_upload = BeginD3D12RHITextureUpload,
 };
 #endif
 

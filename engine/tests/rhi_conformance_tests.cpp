@@ -1033,6 +1033,10 @@ TEST_P(RHIConformanceTest, TextureUploadTicketOwnsSourceUntilCompletion) {
   auto upload = BeginRHITextureUpload(device.get(), desc);
   ASSERT_NE(upload, nullptr);
 
+  // A D3D12 copy is only published after the caller observes its fence.
+  if (GetParam() == RHIBackend::D3D12) {
+    EXPECT_EQ(upload->TakeTexture(), nullptr);
+  }
   // Begin owns a staging copy when it returns.
   pixels.fill(0);
 

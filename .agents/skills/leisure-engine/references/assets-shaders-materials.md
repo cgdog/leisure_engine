@@ -18,9 +18,10 @@
   Pass a third argument to opt into more than one in-flight ticket per
   model. Either budget can be zero to poll only. The result reports new
   starts for the current call and cumulative committed textures.
-  Vulkan uses a fence-backed
-  `IRHITextureUpload` ticket and never waits queue/device idle while polling;
-  D3D12/Metal currently complete the same backend-neutral ticket immediately.
+  Vulkan and D3D12 use fence-backed `IRHITextureUpload` tickets. Polling
+  checks completion without waiting. D3D12 retains the staging allocation,
+  command list and allocator until the copy retires. Releasing a pending
+  ticket can wait for its own fence. Metal returns an immediate ticket.
   Keep every step on the same destination manager; renderer/Scene
   instantiation remains on its owning thread. `CommitPreparedModel` is the
   blocking synchronous convenience form, not a frame-budgeted path.
