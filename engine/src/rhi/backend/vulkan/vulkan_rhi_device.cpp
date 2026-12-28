@@ -478,18 +478,7 @@ namespace leisure {
             return true;
         }
 
-        /**
-         * @brief Checks if a physical device is suitable for rendering.
-         * 
-         * @param device Physical device to check.
-         * @return true if device meets requirements.
-         */
-        bool IsDeviceSuitable(VkPhysicalDevice device) {
-            if (FindGraphicsQueueFamily(device) == UINT32_MAX) {
-                LOG_DEBUG("Device has no graphics queue family");
-                return false;
-            }
-
+        bool HasRequiredDeviceExtensions(VkPhysicalDevice device) {
             uint32_t extension_count = 0;
             vkEnumerateDeviceExtensionProperties(
                 device, nullptr, &extension_count, nullptr);
@@ -511,7 +500,10 @@ namespace leisure {
                     return false;
                 }
             }
+            return true;
+        }
 
+        bool SupportsRequiredFeatures(VkPhysicalDevice device) {
             VkPhysicalDeviceVulkan11Features vulkan11{};
             vulkan11.sType =
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
@@ -543,6 +535,21 @@ namespace leisure {
                    vulkan12.timelineSemaphore &&
                    dynamic_rendering.dynamicRendering &&
                    synchronization2.synchronization2;
+        }
+
+        /**
+         * @brief Checks if a physical device is suitable for rendering.
+         * 
+         * @param device Physical device to check.
+         * @return true if device meets requirements.
+         */
+        bool IsDeviceSuitable(VkPhysicalDevice device) {
+            if (FindGraphicsQueueFamily(device) == UINT32_MAX) {
+                LOG_DEBUG("Device has no graphics queue family");
+                return false;
+            }
+            return HasRequiredDeviceExtensions(device) &&
+                   SupportsRequiredFeatures(device);
         }
 
         /**
