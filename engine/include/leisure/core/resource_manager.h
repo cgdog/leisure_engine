@@ -882,6 +882,10 @@ private:
   std::unique_ptr<Mesh> CreateIcosphere();
   static void AppendIcosphereVertices(const std::vector<Vec3>& positions,
                                       float radius, Mesh* mesh);
+  static void AppendSphereVertices(uint32_t segments, uint32_t rings,
+                                   float radius, Mesh* mesh);
+  static void AppendSphereIndices(uint32_t segments, uint32_t rings,
+                                  Mesh* mesh);
   std::unique_ptr<Mesh> CreateCapsule();
   struct CapsuleRing {
     float center_y;

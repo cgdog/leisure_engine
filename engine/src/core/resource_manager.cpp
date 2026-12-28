@@ -4142,15 +4142,8 @@ std::unique_ptr<Mesh> ResourceManager::CreateCube() {
   return mesh;
 }
 
-std::unique_ptr<Mesh> ResourceManager::CreateSphere() {
-  auto mesh = std::make_unique<Mesh>();
-  mesh->path_ = "procedural:sphere";
-
-  const uint32_t segments = 32;
-  const uint32_t rings = 16;
-  const float radius = 0.5f;
-
-  // Generate vertices
+void ResourceManager::AppendSphereVertices(uint32_t segments, uint32_t rings,
+                                           float radius, Mesh* mesh) {
   for (uint32_t ring = 0; ring <= rings; ++ring) {
     float phi = static_cast<float>(ring) / rings * 3.14159265f;
     float y = std::cos(phi) * radius;
@@ -4178,8 +4171,10 @@ std::unique_ptr<Mesh> ResourceManager::CreateSphere() {
       mesh->vertices_.push_back(v);
     }
   }
+}
 
-  // Generate indices
+void ResourceManager::AppendSphereIndices(uint32_t segments, uint32_t rings,
+                                          Mesh* mesh) {
   for (uint32_t ring = 0; ring < rings; ++ring) {
     for (uint32_t seg = 0; seg < segments; ++seg) {
       uint32_t current = ring * (segments + 1) + seg;
@@ -4198,6 +4193,20 @@ std::unique_ptr<Mesh> ResourceManager::CreateSphere() {
       }
     }
   }
+}
+
+std::unique_ptr<Mesh> ResourceManager::CreateSphere() {
+  auto mesh = std::make_unique<Mesh>();
+  mesh->path_ = "procedural:sphere";
+
+  const uint32_t segments = 32;
+  const uint32_t rings = 16;
+  const float radius = 0.5f;
+
+  // Generate vertices
+  AppendSphereVertices(segments, rings, radius, mesh.get());
+  // Generate indices
+  AppendSphereIndices(segments, rings, mesh.get());
 
   mesh->loaded_ = true;
   return mesh;
