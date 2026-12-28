@@ -172,6 +172,44 @@ const ResourceMount* ResourceLocator::FindMount(std::string_view scheme) const {
     return found == mounts_.end() ? nullptr : &found->second;
 }
 
+bool ResourceLocator::ResolveRelativePath(std::string_view relative,
+                                          ResourceLocation* result) {
+    if (relative.empty()) {
+        result->error = ResourceLocationError::EmptyResourcePath;
+        return false;
+    }
+    result->relative_path = PathFromUtf8(relative).lexically_normal();
+    if (result->relative_path.empty() || result->relative_path.is_absolute() ||
+        result->relative_path.has_root_name()) {
+        result->error = ResourceLocationError::InvalidIdentifier;
+        return false;
+    }
+    return true;
+}
+
+void ResourceLocator::ResolvePhysicalPath(const ResourceMount& mount,
+                                          ResourceLocation* result) {
+    const auto candidate = mount.root / result->relative_path;
+    std::error_code canonical_error;
+    result->physical_path =
+        CanonicalizeExistingPrefix(candidate, canonical_error);
+    if (canonical_error) {
+        // Containment cannot be proven safely when canonicalization fails
+        // (notably for inaccessible or unsupported directory symlinks).
+        result->physical_path = candidate.lexically_normal();
+        result->error = ResourceLocationError::EscapesMount;
+        return;
+    }
+    if (!IsInsideRoot(result->physical_path, mount.root)) {
+        result->error = ResourceLocationError::EscapesMount;
+        return;
+    }
+    std::error_code filesystem_error;
+    result->exists = std::filesystem::exists(
+        result->physical_path, filesystem_error);
+    result->error = ResourceLocationError::None;
+}
+
 ResourceLocation ResourceLocator::Resolve(std::string_view identifier) const {
     ResourceLocation result;
     result.identifier = std::string(identifier);
@@ -202,36 +240,10 @@ ResourceLocation ResourceLocator::Resolve(std::string_view identifier) const {
 
     const std::string_view relative =
         identifier.substr(separator_index + separator.size());
-    if (relative.empty()) {
-        result.error = ResourceLocationError::EmptyResourcePath;
+    if (!ResolveRelativePath(relative, &result)) {
         return result;
     }
-    result.relative_path = PathFromUtf8(relative).lexically_normal();
-    if (result.relative_path.empty() || result.relative_path.is_absolute() ||
-        result.relative_path.has_root_name()) {
-        result.error = ResourceLocationError::InvalidIdentifier;
-        return result;
-    }
-
-    const auto candidate = mount->root / result.relative_path;
-    std::error_code canonical_error;
-    result.physical_path =
-        CanonicalizeExistingPrefix(candidate, canonical_error);
-    if (canonical_error) {
-        // Containment cannot be proven safely when canonicalization fails
-        // (notably for inaccessible or unsupported directory symlinks).
-        result.physical_path = candidate.lexically_normal();
-        result.error = ResourceLocationError::EscapesMount;
-        return result;
-    }
-    if (!IsInsideRoot(result.physical_path, mount->root)) {
-        result.error = ResourceLocationError::EscapesMount;
-        return result;
-    }
-    std::error_code filesystem_error;
-    result.exists = std::filesystem::exists(
-        result.physical_path, filesystem_error);
-    result.error = ResourceLocationError::None;
+    ResolvePhysicalPath(*mount, &result);
     return result;
 }
 

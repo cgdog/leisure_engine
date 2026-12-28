@@ -125,6 +125,12 @@ public:
     static std::string Describe(const ResourceLocation& location);
 
 private:
+    /** Parses and validates the mount-relative path of an identifier. */
+    static bool ResolveRelativePath(std::string_view relative,
+                                    ResourceLocation* result);
+    /** Resolves the physical path and enforces mount containment. */
+    static void ResolvePhysicalPath(const ResourceMount& mount,
+                                    ResourceLocation* result);
     std::unordered_map<std::string, ResourceMount> mounts_;
 };
 
