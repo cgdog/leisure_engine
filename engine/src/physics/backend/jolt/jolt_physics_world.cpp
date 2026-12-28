@@ -286,11 +286,7 @@ struct PhysicsCharacterController::Impl {
         character = nullptr;
     }
 
-    void FixedStep(float delta_time) {
-        if (!world || !character) {
-            return;
-        }
-
+    JPH::Vec3 ComputeStepVelocity(float delta_time) {
         character->UpdateGroundVelocity();
         const JPH::Vec3 up = character->GetUp();
         const JPH::Vec3 current_velocity = character->GetLinearVelocity();
@@ -319,7 +315,27 @@ struct PhysicsCharacterController::Impl {
             movement = Normalize(movement);
         }
         velocity += ToJolt(movement * desc.move_speed);
-        character->SetLinearVelocity(velocity);
+        return velocity;
+    }
+
+    void UpdateNodeTransform() {
+        if (SceneNode* scene_node = node.Resolve()) {
+            const Vec3 feet_position =
+                ToGlm(character->GetPosition());
+            scene_node->GetTransform().SetPosition(
+                feet_position +
+                Vec3(0.0f, 0.5f * desc.height + desc.radius, 0.0f));
+            scene_node->GetTransform().SetRotation(
+                ToGlm(character->GetRotation()));
+        }
+    }
+
+    void FixedStep(float delta_time) {
+        if (!world || !character) {
+            return;
+        }
+
+        character->SetLinearVelocity(ComputeStepVelocity(delta_time));
 
         JPH::CharacterVirtual::ExtendedUpdateSettings update_settings;
         update_settings.mWalkStairsStepUp =
@@ -334,18 +350,9 @@ struct PhysicsCharacterController::Impl {
             world->physics_system->GetDefaultLayerFilter(kMovingLayer),
             {}, {}, *world->temp_allocator);
         jump_requested = false;
-
-        if (SceneNode* scene_node = node.Resolve()) {
-            const Vec3 feet_position =
-                ToGlm(character->GetPosition());
-            scene_node->GetTransform().SetPosition(
-                feet_position +
-                Vec3(0.0f,
-                          0.5f * desc.height + desc.radius, 0.0f));
-            scene_node->GetTransform().SetRotation(
-                ToGlm(character->GetRotation()));
-        }
+        UpdateNodeTransform();
     }
+
 };
 
 void PhysicsWorld::Impl::Shutdown() {
