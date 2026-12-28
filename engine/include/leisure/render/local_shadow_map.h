@@ -96,6 +96,8 @@ private:
                 "Local-shadow upload data must stay 16-byte packed");
 
   bool AddShadowView(const Mat4 &light_view_proj, float far_plane, float bias);
+  void ReleaseGpuResources();
+  void ResetState();
 
   IRHIDevice *device_ = nullptr;
   IRenderer *renderer_ = nullptr;
