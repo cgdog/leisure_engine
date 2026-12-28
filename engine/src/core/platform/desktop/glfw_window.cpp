@@ -135,24 +135,15 @@ namespace leisure {
                 worker_bounds.bottom >= desktop_bounds.bottom;
         }
 
-        DesktopHost FindDesktopHost(bool request_worker) {
-            const HWND progman = FindWindowW(L"Progman", nullptr);
-            if (!progman) return {};
+        struct DesktopHostSearch {
+            HWND def_view_host = nullptr;
+            HWND sibling_worker = nullptr;
             DWORD shell_process_id = 0;
-            GetWindowThreadProcessId(progman, &shell_process_id);
-            if (request_worker) {
-                DWORD_PTR ignored = 0;
-                SendMessageTimeoutW(progman, 0x052Cu, 0, 0,
-                                    SMTO_ABORTIFHUNG, 1000, &ignored);
-            }
-            struct Search {
-                HWND def_view_host = nullptr;
-                HWND sibling_worker = nullptr;
-                DWORD shell_process_id = 0;
-            } search;
-            search.shell_process_id = shell_process_id;
+        };
+
+        void FindDesktopHostCandidates(DesktopHostSearch* search) {
             EnumWindows([](HWND top, LPARAM data) -> BOOL {
-                auto* result = reinterpret_cast<Search*>(data);
+                auto* result = reinterpret_cast<DesktopHostSearch*>(data);
                 wchar_t class_name[32]{};
                 DWORD process_id = 0;
                 GetWindowThreadProcessId(top, &process_id);
@@ -180,24 +171,48 @@ namespace leisure {
                     }
                 }
                 return FALSE;
-            }, reinterpret_cast<LPARAM>(&search));
+            }, reinterpret_cast<LPARAM>(search));
+        }
+
+        HWND FindWallpaperWorkerUnder(HWND parent, HWND icon_host,
+                                      DWORD shell_process_id) {
+            for (HWND worker = FindWindowExW(
+                     parent, nullptr, L"WorkerW", nullptr);
+                 worker;
+                 worker = FindWindowExW(
+                     parent, worker, L"WorkerW", nullptr)) {
+                if (IsWallpaperWorker(worker, icon_host, shell_process_id)) {
+                    return worker;
+                }
+            }
+            return nullptr;
+        }
+
+        DesktopHost FindDesktopHost(bool request_worker) {
+            const HWND progman = FindWindowW(L"Progman", nullptr);
+            if (!progman) return {};
+            DWORD shell_process_id = 0;
+            GetWindowThreadProcessId(progman, &shell_process_id);
+            if (request_worker) {
+                DWORD_PTR ignored = 0;
+                SendMessageTimeoutW(progman, 0x052Cu, 0, 0,
+                                    SMTO_ABORTIFHUNG, 1000, &ignored);
+            }
+            DesktopHostSearch search;
+            search.shell_process_id = shell_process_id;
+            FindDesktopHostCandidates(&search);
             if (search.sibling_worker) return {search.sibling_worker, true};
             // Windows 11 can keep its wallpaper WorkerW below Progman rather
             // than beside the icon host, as on Windows 10. Hidden workers can
             // survive a wallpaper transition; skip them when finding the live
             // host instead of treating a still-valid HWND as a healthy host.
+            const HWND icon_host =
+                search.def_view_host ? search.def_view_host : progman;
             for (HWND parent : {search.def_view_host, progman}) {
                 if (!parent) continue;
-                for (HWND worker = FindWindowExW(
-                         parent, nullptr, L"WorkerW", nullptr);
-                     worker;
-                     worker = FindWindowExW(
-                         parent, worker, L"WorkerW", nullptr)) {
-                    if (IsWallpaperWorker(worker,
-                            search.def_view_host ? search.def_view_host
-                                                 : progman,
-                            shell_process_id)) return {worker, true};
-                }
+                const HWND worker = FindWallpaperWorkerUnder(
+                    parent, icon_host, shell_process_id);
+                if (worker) return {worker, true};
             }
             if (IsUsableDesktopHost(search.def_view_host)) {
                 return {search.def_view_host, false};
