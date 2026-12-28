@@ -287,16 +287,7 @@ void GPUParticleSystem::NormalizeDesc() {
   desc_.drag = std::max(0.0f, desc_.drag);
 }
 
-bool GPUParticleSystem::CreateBuffers() {
-  if (!renderer_ || frames_in_flight_ == 0 || desc_.max_particles == 0) {
-    return false;
-  }
-
-  particle_state_buffer_size_ = sizeof(GPUParticleState) * desc_.max_particles;
-  instance_buffer_size_ = sizeof(InstanceData) * desc_.max_particles;
-  dispatch_group_count_ = (desc_.max_particles + kParticleThreadsPerGroup - 1) /
-                          kParticleThreadsPerGroup;
-
+bool GPUParticleSystem::CreateParticleStateBuffer() {
   std::vector<GPUParticleState> initial_states(desc_.max_particles);
   particle_state_buffer_ = renderer_->CreateBuffer({
       .size = particle_state_buffer_size_,
@@ -309,7 +300,10 @@ bool GPUParticleSystem::CreateBuffers() {
   if (particle_state_buffer_ == INVALID_BUFFER) {
     return false;
   }
+  return true;
+}
 
+bool GPUParticleSystem::CreateParticleInstanceBuffers() {
   std::vector<InstanceData> initial_instances(desc_.max_particles);
   for (InstanceData &instance : initial_instances) {
     instance.transform = Mat4(0.0f);
@@ -334,7 +328,10 @@ bool GPUParticleSystem::CreateBuffers() {
       return false;
     }
   }
+  return true;
+}
 
+bool GPUParticleSystem::CreateParticleParameterBuffers() {
   GPUParticleDispatchParams initial_params;
   parameter_buffers_.assign(frames_in_flight_, INVALID_BUFFER);
   for (BufferHandle &buffer : parameter_buffers_) {
@@ -350,7 +347,23 @@ bool GPUParticleSystem::CreateBuffers() {
       return false;
     }
   }
+  return true;
+}
 
+bool GPUParticleSystem::CreateBuffers() {
+  if (!renderer_ || frames_in_flight_ == 0 || desc_.max_particles == 0) {
+    return false;
+  }
+
+  particle_state_buffer_size_ = sizeof(GPUParticleState) * desc_.max_particles;
+  instance_buffer_size_ = sizeof(InstanceData) * desc_.max_particles;
+  dispatch_group_count_ = (desc_.max_particles + kParticleThreadsPerGroup - 1) /
+                          kParticleThreadsPerGroup;
+
+  if (!CreateParticleStateBuffer() || !CreateParticleInstanceBuffers() ||
+      !CreateParticleParameterBuffers()) {
+    return false;
+  }
   clear_requested_ = true;
   return true;
 }

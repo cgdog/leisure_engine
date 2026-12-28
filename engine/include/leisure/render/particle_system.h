@@ -126,6 +126,9 @@ public:
 private:
   void NormalizeDesc();
   bool CreateBuffers();
+  bool CreateParticleStateBuffer();
+  bool CreateParticleInstanceBuffers();
+  bool CreateParticleParameterBuffers();
   void DestroyBuffers();
   void ResetScheduling();
 
