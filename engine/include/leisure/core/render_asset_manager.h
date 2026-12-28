@@ -243,6 +243,10 @@ private:
   std::string BuildShaderKey(const std::string &path,
                              const std::string &entry_point) const;
   void ReleaseRendererOwnedResources();
+  void ReleaseGaussianAndMaterialResources();
+  void ReleaseComputePipelineResources();
+  void ReleaseShaderResources();
+  void ReleaseGeometryResources();
   ModelInstantiationResult
   InstantiateModelResource(Scene *scene, const ModelResource &model,
                            const ModelInstantiationOptions &desc);

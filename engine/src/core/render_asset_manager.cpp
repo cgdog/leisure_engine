@@ -1076,71 +1076,87 @@ GaussianHandle RenderAssetManager::LoadGaussianAsset(const std::string &identifi
   return handle;
 }
 
-void RenderAssetManager::ReleaseRendererOwnedResources() {
-  if (renderer_) {
-    renderer_->WaitIdle();
-    for (const auto &[key, handle] : gaussians_) renderer_->DestroyGaussianAsset(handle);
+void RenderAssetManager::ReleaseGaussianAndMaterialResources() {
+  for (const auto &[key, handle] : gaussians_) {
+    renderer_->DestroyGaussianAsset(handle);
+  }
 
-    std::unordered_set<MaterialHandle> materials;
-    for (const auto &[key, handle] : model_materials_) {
-      if (handle != INVALID_MATERIAL) {
-        materials.insert(handle);
-      }
-    }
-    for (MaterialHandle handle : materials) {
-      renderer_->DestroyMaterialResource(handle);
-    }
-
-    std::unordered_set<PipelineHandle> techniques;
-    for (const auto &[key, handle] : compute_pipelines_) {
-      if (handle.IsValid()) {
-        techniques.insert(handle.pipeline);
-      }
-    }
-    for (PipelineHandle handle : techniques) {
-      renderer_->DestroyPipeline(handle);
-    }
-
-    std::unordered_set<ShaderHandle> material_shaders;
-    for (const auto &[key, handle] : material_shaders_) {
-      if (handle != INVALID_SHADER) {
-        material_shaders.insert(handle);
-      }
-    }
-    for (ShaderHandle handle : material_shaders) {
-      renderer_->DestroyShader(handle);
-    }
-
-    std::unordered_set<ShaderModuleHandle> shader_modules;
-    for (const auto &[key, handle] : shaders_) {
-      if (handle != INVALID_SHADER_MODULE) {
-        shader_modules.insert(handle);
-      }
-    }
-    for (ShaderModuleHandle handle : shader_modules) {
-      renderer_->DestroyShaderModule(handle);
-    }
-
-    std::unordered_set<MeshHandle> meshes;
-    for (const auto &[key, handle] : meshes_) {
-      if (handle != INVALID_MESH) {
-        meshes.insert(handle);
-      }
-    }
-    for (MeshHandle handle : meshes) {
-      renderer_->DestroyMesh(handle);
-    }
-
-    std::unordered_set<TextureHandle> textures;
-    for (const auto &[key, handle] : textures_) {
-      if (handle != INVALID_TEXTURE && handle != BACKBUFFER_TEXTURE) {
-        textures.insert(handle);
-      }
-    }
-    for (TextureHandle handle : textures) {
-      renderer_->DestroyTexture(handle);
+  std::unordered_set<MaterialHandle> materials;
+  for (const auto &[key, handle] : model_materials_) {
+    if (handle != INVALID_MATERIAL) {
+      materials.insert(handle);
     }
   }
+  for (MaterialHandle handle : materials) {
+    renderer_->DestroyMaterialResource(handle);
+  }
+}
+
+void RenderAssetManager::ReleaseComputePipelineResources() {
+  std::unordered_set<PipelineHandle> techniques;
+  for (const auto &[key, handle] : compute_pipelines_) {
+    if (handle.IsValid()) {
+      techniques.insert(handle.pipeline);
+    }
+  }
+  for (PipelineHandle handle : techniques) {
+    renderer_->DestroyPipeline(handle);
+  }
+}
+
+void RenderAssetManager::ReleaseShaderResources() {
+  std::unordered_set<ShaderHandle> material_shaders;
+  for (const auto &[key, handle] : material_shaders_) {
+    if (handle != INVALID_SHADER) {
+      material_shaders.insert(handle);
+    }
+  }
+  for (ShaderHandle handle : material_shaders) {
+    renderer_->DestroyShader(handle);
+  }
+
+  std::unordered_set<ShaderModuleHandle> shader_modules;
+  for (const auto &[key, handle] : shaders_) {
+    if (handle != INVALID_SHADER_MODULE) {
+      shader_modules.insert(handle);
+    }
+  }
+  for (ShaderModuleHandle handle : shader_modules) {
+    renderer_->DestroyShaderModule(handle);
+  }
+}
+
+void RenderAssetManager::ReleaseGeometryResources() {
+  std::unordered_set<MeshHandle> meshes;
+  for (const auto &[key, handle] : meshes_) {
+    if (handle != INVALID_MESH) {
+      meshes.insert(handle);
+    }
+  }
+  for (MeshHandle handle : meshes) {
+    renderer_->DestroyMesh(handle);
+  }
+
+  std::unordered_set<TextureHandle> textures;
+  for (const auto &[key, handle] : textures_) {
+    if (handle != INVALID_TEXTURE && handle != BACKBUFFER_TEXTURE) {
+      textures.insert(handle);
+    }
+  }
+  for (TextureHandle handle : textures) {
+    renderer_->DestroyTexture(handle);
+  }
+}
+
+void RenderAssetManager::ReleaseRendererOwnedResources() {
+  if (!renderer_) {
+    return;
+  }
+  renderer_->WaitIdle();
+  ReleaseGaussianAndMaterialResources();
+  ReleaseComputePipelineResources();
+  ReleaseShaderResources();
+  ReleaseGeometryResources();
 }
 
 void RenderAssetManager::ClearCaches() {
