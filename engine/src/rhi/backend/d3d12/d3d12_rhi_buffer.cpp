@@ -24,23 +24,35 @@ bool CreateTemporaryBuffer(D3D12RHIDevice *device, size_t size,
       allocation_desc, resource_desc, initial_state, &out->allocation,
       out->resource.ReleaseAndGetAddressOf());
 }
-bool D3D12RHIBuffer::UpdateData(const void *data, size_t size, size_t offset) {
-  if (!IsValid() || !data || size == 0 || offset > size_ ||
-      size > size_ - offset) {
+
+static void RecordBufferTransition(ID3D12GraphicsCommandList *list,
+                                   ID3D12Resource *resource,
+                                   D3D12_RESOURCE_STATES before,
+                                   D3D12_RESOURCE_STATES after) {
+  D3D12_RESOURCE_BARRIER barrier{};
+  barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+  barrier.Transition.pResource = resource;
+  barrier.Transition.StateBefore = before;
+  barrier.Transition.StateAfter = after;
+  barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+  list->ResourceBarrier(1, &barrier);
+}
+
+bool D3D12RHIBuffer::UpdateCpuToGpuData(const void *data, size_t size,
+                                        size_t offset) {
+  void *mapped = nullptr;
+  D3D12_RANGE read_range{0, 0};
+  if (FAILED(resource_->Map(0, &read_range, &mapped))) {
     return false;
   }
-  if (memory_class_ == RHIMemoryClass::CpuToGpu) {
-    void *mapped = nullptr;
-    D3D12_RANGE read_range{0, 0};
-    if (FAILED(resource_->Map(0, &read_range, &mapped))) {
-      return false;
-    }
-    std::memcpy(static_cast<uint8_t *>(mapped) + offset, data, size);
-    D3D12_RANGE written{offset, offset + size};
-    resource_->Unmap(0, &written);
-    return true;
-  }
+  std::memcpy(static_cast<uint8_t *>(mapped) + offset, data, size);
+  D3D12_RANGE written{offset, offset + size};
+  resource_->Unmap(0, &written);
+  return true;
+}
 
+bool D3D12RHIBuffer::UpdateStagedData(const void *data, size_t size,
+                                      size_t offset) {
   TemporaryResource upload;
   if (!CreateTemporaryBuffer(device_, size, D3D12_HEAP_TYPE_UPLOAD,
                              D3D12_RESOURCE_STATE_GENERIC_READ, &upload)) {
@@ -56,31 +68,30 @@ bool D3D12RHIBuffer::UpdateData(const void *data, size_t size, size_t offset) {
   upload.resource->Unmap(0, &written);
 
   const D3D12_RESOURCE_STATES before = native_state_;
-  const bool result = device_->ExecuteImmediate(
-      [&](ID3D12GraphicsCommandList *list) {
-        if (before != D3D12_RESOURCE_STATE_COPY_DEST) {
-          D3D12_RESOURCE_BARRIER barrier{};
-          barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-          barrier.Transition.pResource = resource_.Get();
-          barrier.Transition.StateBefore = before;
-          barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
-          barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-          list->ResourceBarrier(1, &barrier);
-        }
-        list->CopyBufferRegion(resource_.Get(), offset, upload.resource.Get(), 0,
-                               size);
-        if (before != D3D12_RESOURCE_STATE_COPY_DEST) {
-          D3D12_RESOURCE_BARRIER barrier{};
-          barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-          barrier.Transition.pResource = resource_.Get();
-          barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
-          barrier.Transition.StateAfter = before;
-          barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-          list->ResourceBarrier(1, &barrier);
-        }
-        return true;
-      });
-  return result;
+  return device_->ExecuteImmediate([&](ID3D12GraphicsCommandList *list) {
+    if (before != D3D12_RESOURCE_STATE_COPY_DEST) {
+      RecordBufferTransition(list, resource_.Get(), before,
+                             D3D12_RESOURCE_STATE_COPY_DEST);
+    }
+    list->CopyBufferRegion(resource_.Get(), offset, upload.resource.Get(), 0,
+                           size);
+    if (before != D3D12_RESOURCE_STATE_COPY_DEST) {
+      RecordBufferTransition(list, resource_.Get(),
+                             D3D12_RESOURCE_STATE_COPY_DEST, before);
+    }
+    return true;
+  });
+}
+
+bool D3D12RHIBuffer::UpdateData(const void *data, size_t size, size_t offset) {
+  if (!IsValid() || !data || size == 0 || offset > size_ ||
+      size > size_ - offset) {
+    return false;
+  }
+  if (memory_class_ == RHIMemoryClass::CpuToGpu) {
+    return UpdateCpuToGpuData(data, size, offset);
+  }
+  return UpdateStagedData(data, size, offset);
 }
 
 bool D3D12RHIBuffer::ReadData(void *out_data, size_t size,

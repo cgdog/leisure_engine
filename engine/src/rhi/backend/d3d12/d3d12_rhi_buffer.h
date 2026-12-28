@@ -91,6 +91,8 @@ public:
   }
 
 private:
+  bool UpdateCpuToGpuData(const void *data, size_t size, size_t offset);
+  bool UpdateStagedData(const void *data, size_t size, size_t offset);
   D3D12RHIDevice *device_ = nullptr;
   size_t size_ = 0;
   RHIBufferUsage usage_ = RHIBufferUsage::Storage;
