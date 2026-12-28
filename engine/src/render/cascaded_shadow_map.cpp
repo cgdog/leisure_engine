@@ -228,43 +228,47 @@ bool CascadedShadowMap::Initialize(
   return true;
 }
 
-void CascadedShadowMap::Cleanup() {
-  if (renderer_) {
-    if (masked_instanced_depth_pipeline_ != INVALID_TECHNIQUE) {
-      renderer_->DestroyTechnique(masked_instanced_depth_pipeline_);
-    }
-    if (masked_depth_pipeline_ != INVALID_TECHNIQUE) {
-      renderer_->DestroyTechnique(masked_depth_pipeline_);
-    }
-    if (masked_depth_fragment_shader_ != INVALID_SHADER_MODULE) {
-      renderer_->DestroyShaderModule(masked_depth_fragment_shader_);
-    }
-    if (masked_instanced_depth_shader_ != INVALID_SHADER_MODULE) {
-      renderer_->DestroyShaderModule(masked_instanced_depth_shader_);
-    }
-    if (masked_depth_shader_ != INVALID_SHADER_MODULE) {
-      renderer_->DestroyShaderModule(masked_depth_shader_);
-    }
-    if (instanced_depth_pipeline_ != INVALID_TECHNIQUE) {
-      renderer_->DestroyTechnique(instanced_depth_pipeline_);
-    }
-    if (instanced_depth_shader_ != INVALID_SHADER_MODULE) {
-      renderer_->DestroyShaderModule(instanced_depth_shader_);
-    }
-    if (depth_pipeline_ != INVALID_TECHNIQUE) {
-      renderer_->DestroyTechnique(depth_pipeline_);
-    }
-    if (depth_shader_ != INVALID_SHADER_MODULE) {
-      renderer_->DestroyShaderModule(depth_shader_);
-    }
-    if (texture_handle_ != INVALID_TEXTURE) {
-      renderer_->DestroyTexture(texture_handle_);
-    }
-    for (BufferHandle handle : data_buffer_handles_) {
-      if (handle != INVALID_BUFFER)
-        renderer_->DestroyBuffer(handle);
-    }
+void CascadedShadowMap::ReleaseGpuResources() {
+  if (!renderer_) {
+    return;
   }
+  if (masked_instanced_depth_pipeline_ != INVALID_TECHNIQUE) {
+    renderer_->DestroyTechnique(masked_instanced_depth_pipeline_);
+  }
+  if (masked_depth_pipeline_ != INVALID_TECHNIQUE) {
+    renderer_->DestroyTechnique(masked_depth_pipeline_);
+  }
+  if (masked_depth_fragment_shader_ != INVALID_SHADER_MODULE) {
+    renderer_->DestroyShaderModule(masked_depth_fragment_shader_);
+  }
+  if (masked_instanced_depth_shader_ != INVALID_SHADER_MODULE) {
+    renderer_->DestroyShaderModule(masked_instanced_depth_shader_);
+  }
+  if (masked_depth_shader_ != INVALID_SHADER_MODULE) {
+    renderer_->DestroyShaderModule(masked_depth_shader_);
+  }
+  if (instanced_depth_pipeline_ != INVALID_TECHNIQUE) {
+    renderer_->DestroyTechnique(instanced_depth_pipeline_);
+  }
+  if (instanced_depth_shader_ != INVALID_SHADER_MODULE) {
+    renderer_->DestroyShaderModule(instanced_depth_shader_);
+  }
+  if (depth_pipeline_ != INVALID_TECHNIQUE) {
+    renderer_->DestroyTechnique(depth_pipeline_);
+  }
+  if (depth_shader_ != INVALID_SHADER_MODULE) {
+    renderer_->DestroyShaderModule(depth_shader_);
+  }
+  if (texture_handle_ != INVALID_TEXTURE) {
+    renderer_->DestroyTexture(texture_handle_);
+  }
+  for (BufferHandle handle : data_buffer_handles_) {
+    if (handle != INVALID_BUFFER)
+      renderer_->DestroyBuffer(handle);
+  }
+}
+
+void CascadedShadowMap::ResetState() {
   depth_pipeline_ = INVALID_TECHNIQUE;
   instanced_depth_pipeline_ = INVALID_TECHNIQUE;
   masked_depth_pipeline_ = INVALID_TECHNIQUE;
@@ -283,6 +287,11 @@ void CascadedShadowMap::Cleanup() {
   gpu_data_ = GPUData{};
   renderer_ = nullptr;
   device_ = nullptr;
+}
+
+void CascadedShadowMap::Cleanup() {
+  ReleaseGpuResources();
+  ResetState();
 }
 
 void CascadedShadowMap::Update(const Mat4 &view_matrix,

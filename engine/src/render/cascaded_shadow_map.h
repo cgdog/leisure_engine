@@ -71,6 +71,9 @@ private:
   static_assert(sizeof(GPUData) % 16 == 0,
                 "Cascade-shadow upload data must stay 16-byte packed");
 
+  void ReleaseGpuResources();
+  void ResetState();
+
   IRHIDevice *device_ = nullptr;
   IRenderer *renderer_ = nullptr;
   CascadedShadowConfig config_;
