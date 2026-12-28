@@ -65,66 +65,64 @@ TimingSummary SummarizeCpuScopes(
     return summary;
 }
 
+constexpr LocalizedText kPerformanceStatsEnglish[] = {
+    {"engine.perf.title", "Performance"},
+    {"engine.perf.rhi_backend", "RHI backend"},
+    {"engine.perf.fps", "FPS"},
+    {"engine.perf.frame_time", "Frame time"},
+    {"engine.perf.cpu_frame", "CPU frame"},
+    {"engine.perf.draw_calls", "Draw calls"},
+    {"engine.perf.triangles", "Triangles"},
+    {"engine.perf.scene_draws", "Scene draws"},
+    {"engine.perf.scene_tris", "Scene tris"},
+    {"engine.perf.ui_draws", "UI draws"},
+    {"engine.perf.ui_tris", "UI tris"},
+    {"engine.perf.other_draws", "Other draws"},
+    {"engine.perf.other_tris", "Other tris"},
+    {"engine.perf.render_graph_cpu", "RenderGraph CPU"},
+    {"engine.perf.render_graph_gpu", "RenderGraph GPU"},
+    {"engine.perf.cpu_scopes", "CPU scopes"},
+    {"engine.perf.cpu_memory", "CPU memory"},
+    {"engine.perf.gpu_memory", "GPU memory"},
+    {"engine.perf.resident", "resident"},
+    {"engine.perf.private", "private"},
+    {"engine.perf.tracked", "tracked"},
+    {"engine.perf.allocator", "allocator"},
+    {"engine.perf.timings_unavailable", "unavailable"},
+};
+
+constexpr LocalizedText kPerformanceStatsChinese[] = {
+    {"engine.perf.title", "性能"},
+    {"engine.perf.rhi_backend", "RHI后端"},
+    {"engine.perf.fps", "FPS"},
+    {"engine.perf.frame_time", "帧时间"},
+    {"engine.perf.cpu_frame", "CPU帧"},
+    {"engine.perf.draw_calls", "绘制调用"},
+    {"engine.perf.triangles", "三角形"},
+    {"engine.perf.scene_draws", "场景绘制"},
+    {"engine.perf.scene_tris", "场景三角形"},
+    {"engine.perf.ui_draws", "UI绘制"},
+    {"engine.perf.ui_tris", "UI三角形"},
+    {"engine.perf.other_draws", "其他绘制"},
+    {"engine.perf.other_tris", "其他三角形"},
+    {"engine.perf.render_graph_cpu", "RenderGraph CPU"},
+    {"engine.perf.render_graph_gpu", "RenderGraph GPU"},
+    {"engine.perf.cpu_scopes", "CPU scope"},
+    {"engine.perf.cpu_memory", "CPU memory"},
+    {"engine.perf.gpu_memory", "GPU memory"},
+    {"engine.perf.resident", "resident"},
+    {"engine.perf.private", "private"},
+    {"engine.perf.tracked", "tracked"},
+    {"engine.perf.allocator", "allocator"},
+    {"engine.perf.timings_unavailable", "不可用"},
+};
+
 }  // namespace
 
 void RegisterPerformanceStatsUILocalization(Localization* localization) {
     if (!localization) return;
-    using LT = LocalizedText;
-
-    constexpr LT kEnglish[] = {
-        {"engine.perf.title", "Performance"},
-        {"engine.perf.rhi_backend", "RHI backend"},
-        {"engine.perf.fps", "FPS"},
-        {"engine.perf.frame_time", "Frame time"},
-        {"engine.perf.cpu_frame", "CPU frame"},
-        {"engine.perf.draw_calls", "Draw calls"},
-        {"engine.perf.triangles", "Triangles"},
-        {"engine.perf.scene_draws", "Scene draws"},
-        {"engine.perf.scene_tris", "Scene tris"},
-        {"engine.perf.ui_draws", "UI draws"},
-        {"engine.perf.ui_tris", "UI tris"},
-        {"engine.perf.other_draws", "Other draws"},
-        {"engine.perf.other_tris", "Other tris"},
-        {"engine.perf.render_graph_cpu", "RenderGraph CPU"},
-        {"engine.perf.render_graph_gpu", "RenderGraph GPU"},
-        {"engine.perf.cpu_scopes", "CPU scopes"},
-        {"engine.perf.cpu_memory", "CPU memory"},
-        {"engine.perf.gpu_memory", "GPU memory"},
-        {"engine.perf.resident", "resident"},
-        {"engine.perf.private", "private"},
-        {"engine.perf.tracked", "tracked"},
-        {"engine.perf.allocator", "allocator"},
-        {"engine.perf.timings_unavailable", "unavailable"},
-    };
-
-    constexpr LT kChinese[] = {
-        {"engine.perf.title", "性能"},
-        {"engine.perf.rhi_backend", "RHI后端"},
-        {"engine.perf.fps", "FPS"},
-        {"engine.perf.frame_time", "帧时间"},
-        {"engine.perf.cpu_frame", "CPU帧"},
-        {"engine.perf.draw_calls", "绘制调用"},
-        {"engine.perf.triangles", "三角形"},
-        {"engine.perf.scene_draws", "场景绘制"},
-        {"engine.perf.scene_tris", "场景三角形"},
-        {"engine.perf.ui_draws", "UI绘制"},
-        {"engine.perf.ui_tris", "UI三角形"},
-        {"engine.perf.other_draws", "其他绘制"},
-        {"engine.perf.other_tris", "其他三角形"},
-        {"engine.perf.render_graph_cpu", "RenderGraph CPU"},
-        {"engine.perf.render_graph_gpu", "RenderGraph GPU"},
-        {"engine.perf.cpu_scopes", "CPU scope"},
-        {"engine.perf.cpu_memory", "CPU memory"},
-        {"engine.perf.gpu_memory", "GPU memory"},
-        {"engine.perf.resident", "resident"},
-        {"engine.perf.private", "private"},
-        {"engine.perf.tracked", "tracked"},
-        {"engine.perf.allocator", "allocator"},
-        {"engine.perf.timings_unavailable", "不可用"},
-    };
-
-    localization->AddTranslations("en", kEnglish);
-    localization->AddTranslations("zh-Hans", kChinese);
+    localization->AddTranslations("en", kPerformanceStatsEnglish);
+    localization->AddTranslations("zh-Hans", kPerformanceStatsChinese);
 }
 
 void DrawPerformanceStatsUI(
