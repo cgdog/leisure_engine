@@ -1353,7 +1353,7 @@ Engine::FailInitialization(EngineInitializationStage stage,
   return result;
 }
 
-bool Engine::InitializeRuntimeServices(const EngineConfig &config) {
+bool Engine::InitializeRuntimeEnvironment(const EngineConfig &config) {
   std::string runtime_path_error;
   std::optional<RuntimePaths> discovered_paths = RuntimePaths::Discover(
       config.application_name, config.runtime_path_overrides,
@@ -1376,6 +1376,10 @@ bool Engine::InitializeRuntimeServices(const EngineConfig &config) {
     LOG_INFO("Resource mount {}:// -> {}", mount.scheme, PathToUtf8(mount.root));
   }
   SetFrameRateLimit(config.frame_rate_limit);
+  return true;
+}
+
+bool Engine::ValidateGraphicsBackend(const EngineConfig &config) {
   const std::string backend_error =
       GetRHIBackendSupportError(config.graphics_backend);
   if (!backend_error.empty()) {
@@ -1384,7 +1388,10 @@ bool Engine::InitializeRuntimeServices(const EngineConfig &config) {
   }
   LOG_INFO("Requested RHI backend: {}",
            GetRHIBackendName(config.graphics_backend));
+  return true;
+}
 
+bool Engine::InitializeCoreSystems(const EngineConfig &config) {
   RegisterPerformanceStatsUILocalization(&localization_);
   running_ = false;
   shutdown_requested_ = false;
@@ -1417,6 +1424,16 @@ bool Engine::InitializeRuntimeServices(const EngineConfig &config) {
     return false;
   }
   return true;
+}
+
+bool Engine::InitializeRuntimeServices(const EngineConfig &config) {
+  if (!InitializeRuntimeEnvironment(config)) {
+    return false;
+  }
+  if (!ValidateGraphicsBackend(config)) {
+    return false;
+  }
+  return InitializeCoreSystems(config);
 }
 
 WindowConfig Engine::BuildWindowConfig(const EngineConfig &config) {
