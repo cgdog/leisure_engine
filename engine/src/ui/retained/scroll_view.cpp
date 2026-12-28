@@ -116,15 +116,8 @@ bool UiContext::ScrollNode(NodeId id, Vec2 delta) {
     return true;
 }
 
-void UiContext::ArrangeScrollView(NodeId id) {
-    UiNode& node = tree_.GetChecked(id);
-    auto* scroll = std::get_if<ScrollViewData>(&node.data);
-    if (!scroll) {
-        return;
-    }
-
-    const UIRect content = node.layout.content_box;
-    const Vec2 viewport_size = RectSizeRetained(content);
+Vec2 UiContext::ResolveScrollContentExtent(const UiNode& node,
+                                           const Vec2& viewport_size) const {
     Vec2 content_extent = viewport_size;
     for (NodeId child : node.children) {
         const UiNode& child_node = tree_.GetChecked(child);
@@ -136,12 +129,13 @@ void UiContext::ArrangeScrollView(NodeId id) {
             content_extent,
             child_layout.absolute_position + child_node.layout.measured_size);
     }
-    scroll->content_size = Max(content_extent, viewport_size);
-    const Vec2 clamped = ClampScrollOffset(node, scroll->scroll_offset);
-    if (!SameVec2(clamped, scroll->scroll_offset)) {
-        scroll->scroll_offset = clamped;
-    }
+    return content_extent;
+}
 
+void UiContext::ArrangeScrollChildren(const UiNode& node,
+                                      ScrollViewData* scroll,
+                                      const UIRect& content,
+                                      const Vec2& viewport_size) {
     for (NodeId child : node.children) {
         UiNode& child_node = tree_.GetChecked(child);
         if (!child_node.visible) {
@@ -176,6 +170,25 @@ void UiContext::ArrangeScrollView(NodeId id) {
         }
         ArrangeNode(child, MakeRect(child_min, child_size));
     }
+}
+
+void UiContext::ArrangeScrollView(NodeId id) {
+    UiNode& node = tree_.GetChecked(id);
+    auto* scroll = std::get_if<ScrollViewData>(&node.data);
+    if (!scroll) {
+        return;
+    }
+
+    const UIRect content = node.layout.content_box;
+    const Vec2 viewport_size = RectSizeRetained(content);
+    scroll->content_size = Max(
+        ResolveScrollContentExtent(node, viewport_size), viewport_size);
+    const Vec2 clamped = ClampScrollOffset(node, scroll->scroll_offset);
+    if (!SameVec2(clamped, scroll->scroll_offset)) {
+        scroll->scroll_offset = clamped;
+    }
+
+    ArrangeScrollChildren(node, scroll, content, viewport_size);
 }
 
 float UiContext::UpdateListViewVisibleRange(ListViewData* list, float scroll_y,

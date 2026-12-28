@@ -1345,6 +1345,11 @@ private:
     bool ScrollNode(NodeId id, Vec2 delta);
     Vec2 ClampScrollOffset(const UiNode& node, Vec2 offset) const;
     void ArrangeScrollView(NodeId id);
+    Vec2 ResolveScrollContentExtent(const UiNode& node,
+                                    const Vec2& viewport_size) const;
+    void ArrangeScrollChildren(const UiNode& node, ScrollViewData* scroll,
+                               const UIRect& content,
+                               const Vec2& viewport_size);
     void ArrangeListView(NodeId id);
     float UpdateListViewVisibleRange(ListViewData* list, float scroll_y,
                                      float viewport_height);
