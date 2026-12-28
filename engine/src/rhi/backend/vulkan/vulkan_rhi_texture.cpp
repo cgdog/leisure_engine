@@ -914,11 +914,6 @@ void VulkanRHITexture::RecordTextureUploadCommands(
 
 namespace {
 
-struct PackedSubresource {
-  const RHITextureSubresourceData *source = nullptr;
-  size_t offset = 0;
-};
-
 bool PackTextureSubresources(const RHITextureDataDesc &desc,
                              uint32_t mip_levels, uint32_t layer_count,
                              std::vector<PackedSubresource> *packed,
@@ -1010,18 +1005,9 @@ void RecordSubresourceCopies(VkCommandBuffer cmd_buffer, VkImage image,
 
 }  // namespace
 
-void VulkanRHITexture::UploadSubresources(const RHITextureDataDesc &desc) {
-  if (image_ == VK_NULL_HANDLE || desc.subresources.empty()) {
-    return;
-  }
-
-  std::vector<PackedSubresource> packed;
-  size_t total_size = 0;
-  if (!PackTextureSubresources(desc, mip_levels_, layer_count_, &packed,
-                               &total_size)) {
-    return;
-  }
-
+bool VulkanRHITexture::CreateSubresourceStagingBuffer(
+    size_t total_size, VkBuffer *out_buffer,
+    VmaAllocation *out_allocation) {
   VkBuffer staging_buffer = VK_NULL_HANDLE;
   VmaAllocation staging_allocation = VK_NULL_HANDLE;
   VkBufferCreateInfo buffer_info{};
@@ -1039,11 +1025,16 @@ void VulkanRHITexture::UploadSubresources(const RHITextureDataDesc &desc) {
                       &staging_buffer, &staging_allocation,
                       nullptr) != VK_SUCCESS) {
     LOG_ERROR("Failed to create staging buffer for texture subresources");
-    return;
+    return false;
   }
+  *out_buffer = staging_buffer;
+  *out_allocation = staging_allocation;
+  return true;
+}
 
-  CopyPackedSubresources(allocator_, staging_allocation, packed);
-
+void VulkanRHITexture::SubmitSubresourceUpload(
+    VkBuffer staging_buffer, VmaAllocation staging_allocation,
+    const std::vector<PackedSubresource> &packed) {
   VkCommandBufferAllocateInfo cmd_alloc_info{};
   cmd_alloc_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
   cmd_alloc_info.commandPool = command_pool_;
@@ -1072,6 +1063,29 @@ void VulkanRHITexture::UploadSubresources(const RHITextureDataDesc &desc) {
 
   vkFreeCommandBuffers(logical_device_, command_pool_, 1, &cmd_buffer);
   vmaDestroyBuffer(allocator_, staging_buffer, staging_allocation);
+}
+
+void VulkanRHITexture::UploadSubresources(const RHITextureDataDesc &desc) {
+  if (image_ == VK_NULL_HANDLE || desc.subresources.empty()) {
+    return;
+  }
+
+  std::vector<PackedSubresource> packed;
+  size_t total_size = 0;
+  if (!PackTextureSubresources(desc, mip_levels_, layer_count_, &packed,
+                               &total_size)) {
+    return;
+  }
+
+  VkBuffer staging_buffer = VK_NULL_HANDLE;
+  VmaAllocation staging_allocation = VK_NULL_HANDLE;
+  if (!CreateSubresourceStagingBuffer(total_size, &staging_buffer,
+                                      &staging_allocation)) {
+    return;
+  }
+
+  CopyPackedSubresources(allocator_, staging_allocation, packed);
+  SubmitSubresourceUpload(staging_buffer, staging_allocation, packed);
 }
 
 void VulkanRHITexture::CreateImageView(VkFormat vk_format) {

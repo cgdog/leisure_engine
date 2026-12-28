@@ -8,6 +8,11 @@
 namespace leisure {
 class IRHIDevice;
 
+struct PackedSubresource {
+  const RHITextureSubresourceData *source = nullptr;
+  size_t offset = 0;
+};
+
 /**
  * @brief Vulkan-based texture implementation.
  */
@@ -100,6 +105,11 @@ private:
   void RecordTextureUploadCommands(VkCommandBuffer cmd_buffer,
                                    VkBuffer staging_buffer) const;
   void UploadSubresources(const RHITextureDataDesc &desc);
+  bool CreateSubresourceStagingBuffer(size_t total_size, VkBuffer *out_buffer,
+                                      VmaAllocation *out_allocation);
+  void SubmitSubresourceUpload(VkBuffer staging_buffer,
+                               VmaAllocation staging_allocation,
+                               const std::vector<PackedSubresource> &packed);
   bool CopyTextureToStagingBuffer(VkBuffer staging_buffer, uint32_t mip_level,
                                   uint32_t layer, uint32_t mip_width,
                                   uint32_t mip_height, uint32_t row_bytes,
