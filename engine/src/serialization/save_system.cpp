@@ -54,6 +54,9 @@ Json ToJson(const SerializationValue& value) {
     }
 }
 
+bool FromJsonArray(const Json& json, SerializationValue* result);
+bool FromJsonObject(const Json& json, SerializationValue* result);
+
 bool FromJson(const Json& json, SerializationValue* result) {
     if (!result) {
         return false;
@@ -83,35 +86,43 @@ bool FromJson(const Json& json, SerializationValue* result) {
         return true;
     }
     if (json.is_array()) {
-        SerializationValue::Array array;
-        array.reserve(json.size());
-        for (const Json& child : json) {
-            SerializationValue parsed_child;
-            if (!FromJson(child, &parsed_child)) {
-                return false;
-            }
-            array.push_back(std::move(parsed_child));
-        }
-        *result = SerializationValue(std::move(array));
-        return true;
+        return FromJsonArray(json, result);
     }
     if (json.is_object()) {
-        SerializationValue::Object object;
-        for (auto it = json.begin(); it != json.end(); ++it) {
-            SerializationValue parsed_child;
-            if (!FromJson(it.value(), &parsed_child)) {
-                return false;
-            }
-            object.emplace(it.key(), std::move(parsed_child));
-        }
-        *result = SerializationValue(std::move(object));
-        return true;
+        return FromJsonObject(json, result);
     }
     if (json.is_null()) {
         *result = SerializationValue{};
         return true;
     }
     return false;
+}
+
+bool FromJsonArray(const Json& json, SerializationValue* result) {
+    SerializationValue::Array array;
+    array.reserve(json.size());
+    for (const Json& child : json) {
+        SerializationValue parsed_child;
+        if (!FromJson(child, &parsed_child)) {
+            return false;
+        }
+        array.push_back(std::move(parsed_child));
+    }
+    *result = SerializationValue(std::move(array));
+    return true;
+}
+
+bool FromJsonObject(const Json& json, SerializationValue* result) {
+    SerializationValue::Object object;
+    for (auto it = json.begin(); it != json.end(); ++it) {
+        SerializationValue parsed_child;
+        if (!FromJson(it.value(), &parsed_child)) {
+            return false;
+        }
+        object.emplace(it.key(), std::move(parsed_child));
+    }
+    *result = SerializationValue(std::move(object));
+    return true;
 }
 
 std::string DumpJson(const Json& json, int indent = -1) {
