@@ -373,7 +373,7 @@ bool OverlayRenderer::Initialize(Renderer *renderer, IRHIDevice *device,
   return true;
 }
 
-void OverlayRenderer::Cleanup() {
+void OverlayRenderer::ReleaseRendererResources() {
   if (renderer_) {
     for (const DynamicBufferSlot &slot : dynamic_buffer_slots_) {
       if (slot.vertex_buffer != INVALID_BUFFER) {
@@ -399,7 +399,9 @@ void OverlayRenderer::Cleanup() {
       renderer_->DestroyTexture(font_texture_handle_);
     }
   }
+}
 
+void OverlayRenderer::ResetCachedResources() {
   dynamic_buffer_slots_.clear();
   current_frame_slot_ = 0;
   pipeline_ = INVALID_PIPELINE;
@@ -434,6 +436,11 @@ void OverlayRenderer::Cleanup() {
   font_line_height_ = font_base_size_;
   renderer_ = nullptr;
   device_ = nullptr;
+}
+
+void OverlayRenderer::Cleanup() {
+  ReleaseRendererResources();
+  ResetCachedResources();
 }
 
 void OverlayRenderer::BeginFrame(uint32_t width, uint32_t height,

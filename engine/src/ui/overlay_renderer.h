@@ -137,6 +137,8 @@ private:
     bool EnsureBuffers();
     void EnsureFrameVertexBuffer(DynamicBufferSlot& slot);
     void EnsureFrameIndexBuffer(DynamicBufferSlot& slot);
+    void ReleaseRendererResources();
+    void ResetCachedResources();
     void AddQuad(TextureHandle texture, const UIRect& rect,
                  const Vec2& uv_min, const Vec2& uv_max,
                  const UIColor& color);
