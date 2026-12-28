@@ -673,6 +673,8 @@ namespace leisure {
         bool InitializeWindow(const EngineConfig& config);
         WindowConfig BuildWindowConfig(const EngineConfig& config);
         void InstallWindowCallbacks();
+        void InstallFrameWindowCallbacks();
+        void InstallInputForwardingCallbacks();
         bool InitializeGraphics(const EngineConfig& config);
         bool InitializeGraphicsDevice(const EngineConfig& config);
         bool InitializeSwapchain(const EngineConfig& config,

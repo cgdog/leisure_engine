@@ -1515,7 +1515,22 @@ bool Engine::InitializeWindow(const EngineConfig &config) {
   return true;
 }
 
-void Engine::InstallWindowCallbacks() {
+namespace {
+
+template <typename Event>
+void ForwardInputEvent(InputSystem *input_system, EventBus *event_bus,
+                       const Event &event) {
+  if (input_system) {
+    input_system->ProcessEvent(event);
+  }
+  if (event_bus) {
+    event_bus->Publish(event);
+  }
+}
+
+}  // namespace
+
+void Engine::InstallFrameWindowCallbacks() {
   window_->SetResizeCallback([this](int width, int height) {
     if (event_bus_) {
       event_bus_->Publish(WindowResizeEvent{
@@ -1539,43 +1554,33 @@ void Engine::InstallWindowCallbacks() {
     LOG_INFO("Window close requested");
     return true;
   });
+}
+
+void Engine::InstallInputForwardingCallbacks() {
   window_->SetKeyCallback([this](const KeyEvent &event) {
-    if (input_system_)
-    input_system_->ProcessEvent(event);
-    if (event_bus_)
-    event_bus_->Publish(event);
+    ForwardInputEvent(input_system_.get(), event_bus_.get(), event);
   });
   window_->SetMouseButtonCallback([this](const MouseButtonEvent &event) {
-    if (input_system_)
-    input_system_->ProcessEvent(event);
-    if (event_bus_)
-    event_bus_->Publish(event);
+    ForwardInputEvent(input_system_.get(), event_bus_.get(), event);
   });
   window_->SetMouseMoveCallback([this](const MouseMoveEvent &event) {
-    if (input_system_)
-    input_system_->ProcessEvent(event);
-    if (event_bus_)
-    event_bus_->Publish(event);
+    ForwardInputEvent(input_system_.get(), event_bus_.get(), event);
   });
   window_->SetMouseScrollCallback([this](const MouseScrollEvent &event) {
-    if (input_system_)
-    input_system_->ProcessEvent(event);
-    if (event_bus_)
-    event_bus_->Publish(event);
+    ForwardInputEvent(input_system_.get(), event_bus_.get(), event);
   });
   window_->SetTextInputCallback([this](const TextInputEvent &event) {
-    if (input_system_)
-    input_system_->ProcessEvent(event);
-    if (event_bus_)
-    event_bus_->Publish(event);
+    ForwardInputEvent(input_system_.get(), event_bus_.get(), event);
   });
   window_->SetTextCompositionCallback(
-  [this](const TextCompositionEvent &event) {
-    if (input_system_)
-    input_system_->ProcessEvent(event);
-    if (event_bus_)
-    event_bus_->Publish(event);
-  });
+      [this](const TextCompositionEvent &event) {
+        ForwardInputEvent(input_system_.get(), event_bus_.get(), event);
+      });
+}
+
+void Engine::InstallWindowCallbacks() {
+  InstallFrameWindowCallbacks();
+  InstallInputForwardingCallbacks();
 }
 
 bool Engine::ApplyDeferredFirstPresentWindowState() {
