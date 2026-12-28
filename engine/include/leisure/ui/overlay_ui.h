@@ -1341,6 +1341,8 @@ private:
     void PaintTextNode(NodeId id, const UiNode& node, UiDrawList& out);
     void PaintInputFieldNode(NodeId id, const UiNode& node, UiDrawList& out);
     NodeId HitTestNode(NodeId id, Vec2 position);
+    bool HitTestScrollbar(const UiNode& node, Vec2 position) const;
+    NodeId HitTestChildren(const UiNode& node, Vec2 position);
     NodeId FindScrollAncestor(NodeId id) const;
     bool ScrollNode(NodeId id, Vec2 delta);
     Vec2 ClampScrollOffset(const UiNode& node, Vec2 offset) const;

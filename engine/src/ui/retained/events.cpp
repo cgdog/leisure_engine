@@ -57,37 +57,25 @@ void UiContext::AddEventHandler(
     }
 }
 
-NodeId UiContext::HitTestNode(NodeId id, Vec2 position) {
-    if (!tree_.IsAlive(id)) {
-        return {};
+bool UiContext::HitTestScrollbar(const UiNode& node,
+                                 Vec2 position) const {
+    const auto* scroll = std::get_if<ScrollViewData>(&node.data);
+    if (!scroll) {
+        return false;
     }
-    ++stats_.hit_test_count;
-    const UiNode& node = tree_.GetChecked(id);
-    if (!node.visible || !node.enabled ||
-        !RectContains(node.layout.border_box, position)) {
-        return {};
+    const ScrollbarGeometry vertical =
+        MakeScrollbarGeometry(node, *scroll, ScrollbarAxis::Vertical);
+    if (vertical.visible && RectContains(vertical.track, position)) {
+        return true;
     }
+    const ScrollbarGeometry horizontal =
+        MakeScrollbarGeometry(
+            node, *scroll, ScrollbarAxis::Horizontal);
+    return horizontal.visible &&
+           RectContains(horizontal.track, position);
+}
 
-    const bool self_hit_testable =
-        node.resolved_style.pointer_events != UiPointerEvents::None;
-
-    if (self_hit_testable) {
-        if (const auto* scroll = std::get_if<ScrollViewData>(&node.data)) {
-            const ScrollbarGeometry vertical =
-                MakeScrollbarGeometry(node, *scroll, ScrollbarAxis::Vertical);
-            if (vertical.visible && RectContains(vertical.track, position)) {
-                return id;
-            }
-            const ScrollbarGeometry horizontal =
-                MakeScrollbarGeometry(
-                    node, *scroll, ScrollbarAxis::Horizontal);
-            if (horizontal.visible &&
-                RectContains(horizontal.track, position)) {
-                return id;
-            }
-        }
-    }
-
+NodeId UiContext::HitTestChildren(const UiNode& node, Vec2 position) {
     std::vector<NodeId> children = node.children;
     std::stable_sort(
         children.begin(), children.end(),
@@ -103,6 +91,29 @@ NodeId UiContext::HitTestNode(NodeId id, Vec2 position) {
         if (NodeId hit = HitTestNode(*it, position); hit.IsValid()) {
             return hit;
         }
+    }
+    return {};
+}
+
+NodeId UiContext::HitTestNode(NodeId id, Vec2 position) {
+    if (!tree_.IsAlive(id)) {
+        return {};
+    }
+    ++stats_.hit_test_count;
+    const UiNode& node = tree_.GetChecked(id);
+    if (!node.visible || !node.enabled ||
+        !RectContains(node.layout.border_box, position)) {
+        return {};
+    }
+
+    const bool self_hit_testable =
+        node.resolved_style.pointer_events != UiPointerEvents::None;
+
+    if (self_hit_testable && HitTestScrollbar(node, position)) {
+        return id;
+    }
+    if (const NodeId hit = HitTestChildren(node, position); hit.IsValid()) {
+        return hit;
     }
 
     if (!self_hit_testable) {
