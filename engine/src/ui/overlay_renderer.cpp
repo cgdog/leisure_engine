@@ -342,6 +342,58 @@ RoundedRectGeometry RoundedRectPoints(const UIRect &rect, float radius) {
   return geometry;
 }
 
+GraphicsPipelineDesc BuildOverlayPipelineDesc(ShaderModuleHandle vertex_shader,
+                                             ShaderModuleHandle fragment_shader) {
+  GraphicsPipelineDesc desc;
+  desc.vertex_shader = vertex_shader;
+  desc.fragment_shader = fragment_shader;
+  desc.cull_mode = CullMode::None;
+  desc.depth_test_enable = false;
+  desc.depth_write_enable = false;
+  desc.blend_enable = true;
+  desc.source_color_blend_factor = BlendFactor::SourceAlpha;
+  desc.destination_color_blend_factor = BlendFactor::OneMinusSourceAlpha;
+  desc.source_alpha_blend_factor = BlendFactor::One;
+  desc.destination_alpha_blend_factor = BlendFactor::OneMinusSourceAlpha;
+  desc.vertex_bindings.push_back({
+      .binding = 0,
+      .stride = sizeof(OverlayGpuVertex),
+      .input_rate = InputRate::Vertex,
+  });
+  desc.vertex_attributes = {
+      {
+          .location = 0,
+          .semantic = RHIVertexSemantic::Position,
+          .binding = 0,
+          .offset = offsetof(OverlayGpuVertex, position),
+          .format = RHIFormat::R32G32_SFLOAT,
+      },
+      {
+          .location = 1,
+          .semantic = RHIVertexSemantic::TexCoord,
+          .binding = 0,
+          .offset = offsetof(OverlayGpuVertex, uv),
+          .format = RHIFormat::R32G32_SFLOAT,
+      },
+      {
+          .location = 2,
+          .semantic = RHIVertexSemantic::Color,
+          .binding = 0,
+          .offset = offsetof(OverlayGpuVertex, color),
+          .format = RHIFormat::R32G32B32A32_SFLOAT,
+      },
+      {
+          .location = 3,
+          .semantic = RHIVertexSemantic::TexCoord,
+          .semantic_index = 3,
+          .binding = 0,
+          .offset = offsetof(OverlayGpuVertex, params),
+          .format = RHIFormat::R32G32B32A32_SFLOAT,
+      },
+  };
+  return desc;
+}
+
 } // namespace
 
 bool OverlayRenderer::Initialize(Renderer *renderer, IRHIDevice *device,
@@ -735,54 +787,8 @@ bool OverlayRenderer::CreatePipeline() {
     return false;
   }
 
-  GraphicsPipelineDesc desc;
-  desc.vertex_shader = vertex_shader_;
-  desc.fragment_shader = fragment_shader_;
-  desc.cull_mode = CullMode::None;
-  desc.depth_test_enable = false;
-  desc.depth_write_enable = false;
-  desc.blend_enable = true;
-  desc.source_color_blend_factor = BlendFactor::SourceAlpha;
-  desc.destination_color_blend_factor = BlendFactor::OneMinusSourceAlpha;
-  desc.source_alpha_blend_factor = BlendFactor::One;
-  desc.destination_alpha_blend_factor = BlendFactor::OneMinusSourceAlpha;
-  desc.vertex_bindings.push_back({
-      .binding = 0,
-      .stride = sizeof(OverlayGpuVertex),
-      .input_rate = InputRate::Vertex,
-  });
-  desc.vertex_attributes = {
-      {
-          .location = 0,
-          .semantic = RHIVertexSemantic::Position,
-          .binding = 0,
-          .offset = offsetof(OverlayGpuVertex, position),
-          .format = RHIFormat::R32G32_SFLOAT,
-      },
-      {
-          .location = 1,
-          .semantic = RHIVertexSemantic::TexCoord,
-          .binding = 0,
-          .offset = offsetof(OverlayGpuVertex, uv),
-          .format = RHIFormat::R32G32_SFLOAT,
-      },
-      {
-          .location = 2,
-          .semantic = RHIVertexSemantic::Color,
-          .binding = 0,
-          .offset = offsetof(OverlayGpuVertex, color),
-          .format = RHIFormat::R32G32B32A32_SFLOAT,
-      },
-      {
-          .location = 3,
-          .semantic = RHIVertexSemantic::TexCoord,
-          .semantic_index = 3,
-          .binding = 0,
-          .offset = offsetof(OverlayGpuVertex, params),
-          .format = RHIFormat::R32G32B32A32_SFLOAT,
-      },
-  };
-  pipeline_ = renderer_->CreateGraphicsPipeline(desc);
+  pipeline_ = renderer_->CreateGraphicsPipeline(
+      BuildOverlayPipelineDesc(vertex_shader_, fragment_shader_));
   return pipeline_ != INVALID_PIPELINE;
 }
 
