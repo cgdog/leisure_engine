@@ -700,6 +700,13 @@ namespace leisure {
         ShaderHandle ResolveModelShader(const ModelLoadOptions& options,
                                        const std::string& path,
                                        std::string* error) const;
+        bool InstantiateModelAsset(Scene* target_scene, const std::string& path,
+                                   const ModelLoadOptions& options,
+                                   ModelLoadResult* result);
+        bool ConfigureModelRoot(Scene* target_scene,
+                                const ModelLoadOptions& options,
+                                const std::string& path,
+                                ModelLoadResult* result);
         bool RefreshSwapchainDependents();
         bool RollbackRejectedTransparency(uint64_t packed_extent,
                                           uint64_t transparency_generation);

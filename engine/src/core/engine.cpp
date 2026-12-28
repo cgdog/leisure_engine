@@ -2516,6 +2516,68 @@ ShaderHandle Engine::ResolveModelShader(const ModelLoadOptions &options,
   return shader;
 }
 
+bool Engine::InstantiateModelAsset(Scene *target_scene,
+                                   const std::string &path,
+                                   const ModelLoadOptions &options,
+                                   ModelLoadResult *result) {
+  const ModelResourceHandle resource = resource_manager_->LoadModel(path);
+  if (!resource.IsValid()) {
+    result->error = resource_manager_->GetLastError();
+    return false;
+  }
+  result->resource = resource;
+
+  const ShaderHandle shader = ResolveModelShader(options, path, &result->error);
+  if (shader == INVALID_SHADER) {
+    return false;
+  }
+
+  ModelInstantiationOptions instance_options;
+  instance_options.shader = shader;
+  instance_options.mesh_cache_prefix = path;
+  instance_options.bind_material_textures = options.load_textures;
+  ModelInstantiationResult instance = render_assets_->InstantiateModel(
+      target_scene, resource, instance_options);
+  result->root = instance.GetRoot();
+  if (!result->root.IsValid()) {
+    result->error = "Failed to instantiate model '" + path + "'";
+    return false;
+  }
+  return true;
+}
+
+bool Engine::ConfigureModelRoot(Scene *target_scene,
+                                const ModelLoadOptions &options,
+                                const std::string &path,
+                                ModelLoadResult *result) {
+  SceneNode *root = target_scene->GetNode(result->root);
+  if (!root) {
+    result->root = {};
+    result->error = "Model root became invalid while loading '" + path + "'";
+    return false;
+  }
+  if (!options.name.empty()) {
+    root->SetName(options.name);
+  }
+  if (!root->GetTransform().SetLocalMatrix(options.local_transform)) {
+    target_scene->RemoveNode(result->root);
+    result->root = {};
+    result->error = "Invalid model root transform for '" + path + "'";
+    return false;
+  }
+  if (options.parent.IsValid()) {
+    SceneNode *parent = target_scene->GetNode(options.parent);
+    if (!parent) {
+      target_scene->RemoveNode(result->root);
+      result->root = {};
+      result->error = "Invalid parent node while loading model '" + path + "'";
+      return false;
+    }
+    parent->AddChild(root);
+  }
+  return true;
+}
+
 ModelLoadResult
 Engine::LoadModel(const std::string &path, const ModelLoadOptions &options) {
   ModelLoadResult result;
@@ -2529,55 +2591,10 @@ Engine::LoadModel(const std::string &path, const ModelLoadOptions &options) {
     return result;
   }
 
-  const ModelResourceHandle resource = resource_manager_->LoadModel(path);
-  if (!resource.IsValid()) {
-    result.error = resource_manager_->GetLastError();
+  if (!InstantiateModelAsset(target_scene, path, options, &result)) {
     return result;
   }
-  result.resource = resource;
-
-  const ShaderHandle shader = ResolveModelShader(options, path, &result.error);
-  if (shader == INVALID_SHADER) {
-    return result;
-  }
-
-  ModelInstantiationOptions instance_options;
-  instance_options.shader = shader;
-  instance_options.mesh_cache_prefix = path;
-  instance_options.bind_material_textures = options.load_textures;
-  ModelInstantiationResult instance = render_assets_->InstantiateModel(
-      target_scene, resource, instance_options);
-  result.root = instance.GetRoot();
-  if (!result.root.IsValid()) {
-    result.error = "Failed to instantiate model '" + path + "'";
-    return result;
-  }
-
-  SceneNode *root = target_scene->GetNode(result.root);
-  if (!root) {
-    result.root = {};
-    result.error = "Model root became invalid while loading '" + path + "'";
-    return result;
-  }
-  if (!options.name.empty()) {
-    root->SetName(options.name);
-  }
-  if (!root->GetTransform().SetLocalMatrix(options.local_transform)) {
-    target_scene->RemoveNode(result.root);
-    result.root = {};
-    result.error = "Invalid model root transform for '" + path + "'";
-    return result;
-  }
-  if (options.parent.IsValid()) {
-    SceneNode *parent = target_scene->GetNode(options.parent);
-    if (!parent) {
-      target_scene->RemoveNode(result.root);
-      result.root = {};
-      result.error = "Invalid parent node while loading model '" + path + "'";
-      return result;
-    }
-    parent->AddChild(root);
-  }
+  ConfigureModelRoot(target_scene, options, path, &result);
   return result;
 }
 
